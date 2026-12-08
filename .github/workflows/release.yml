@@ -1,0 +1,84 @@
+# Builds code-code for Windows and Linux and attaches the binaries to a GitHub release.
+# Runs when a release is published, or by hand (Actions > Release binaries > Run workflow)
+# for an existing release tag.
+name: Release binaries
+
+on:
+  release:
+    types: [published]
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: Release tag to build and attach binaries to (e.g. v0.0.1)
+        required: true
+
+permissions:
+  contents: write
+
+env:
+  TAG: ${{ github.event.release.tag_name || inputs.tag }}
+  CARGO_TERM_COLOR: always
+
+jobs:
+  build:
+    name: ${{ matrix.name }}
+    runs-on: ${{ matrix.os }}
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - name: Linux x86_64
+            os: ubuntu-latest
+            suffix: x86_64-linux
+          - name: Windows x86_64
+            os: windows-latest
+            suffix: x86_64-windows
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ env.TAG }}
+
+      - uses: dtolnay/rust-toolchain@stable
+
+      # Dependencies are most of the build time; keep them between releases.
+      - uses: Swatinem/rust-cache@v2
+        with:
+          key: ${{ matrix.suffix }}
+
+      - name: Install Linux build dependencies
+        if: runner.os == 'Linux'
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends \
+            pkg-config libxkbcommon-dev libxkbcommon-x11-dev libwayland-dev \
+            libfontconfig-dev libfreetype-dev libvulkan-dev libx11-xcb-dev
+
+      - name: Test
+        run: cargo test --release --locked
+
+      - name: Build
+        run: cargo build --release --locked
+
+      - name: Package (Linux)
+        if: runner.os == 'Linux'
+        run: |
+          name="code-code-${TAG}-${{ matrix.suffix }}"
+          mkdir "$name"
+          cp target/release/code-code README.md "$name/"
+          tar -czf "$name.tar.gz" "$name"
+          echo "ASSET=$name.tar.gz" >> "$GITHUB_ENV"
+
+      - name: Package (Windows)
+        if: runner.os == 'Windows'
+        shell: pwsh
+        run: |
+          $name = "code-code-$env:TAG-${{ matrix.suffix }}"
+          New-Item -ItemType Directory $name | Out-Null
+          Copy-Item target/release/code-code.exe, README.md $name
+          Compress-Archive -Path $name -DestinationPath "$name.zip"
+          "ASSET=$name.zip" | Out-File -FilePath $env:GITHUB_ENV -Append
+
+      - name: Attach to the release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: gh release upload "${{ env.TAG }}" "${{ env.ASSET }}" --clobber
