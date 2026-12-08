@@ -9,7 +9,8 @@ use std::path::{Path, PathBuf};
 
 use gpui_kit::component::tree::TreeItem;
 
-use crate::solution::{SlnNode, Solution};
+use crate::dotnet::{SlnNode, Solution};
+use crate::paths;
 
 /// Directories never shown (Visual Studio hides them as well).
 const HIDDEN_DIRS: &[&str] = &["bin", "obj", "node_modules", ".vs", ".git", ".idea", ".angular", "TestResults"];
@@ -82,7 +83,7 @@ fn sln_nodes(nodes: &[SlnNode], solution: &Solution, project_dirs: &HashSet<Path
             }
             SlnNode::File(path) => Node {
                 id: file_id(path),
-                label: path.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default(),
+                label: paths::file_name(path),
                 children: Vec::new(),
             },
         })
@@ -169,6 +170,16 @@ fn nest_files(files: Vec<Node>) -> Vec<Node> {
         }
     }
     top
+}
+
+/// The paths of every file at or below `node`.
+pub fn collect_files(node: &Node, out: &mut Vec<PathBuf>) {
+    if let Some(path) = node.id.strip_prefix("f:") {
+        out.push(PathBuf::from(path));
+    }
+    for child in &node.children {
+        collect_files(child, out);
+    }
 }
 
 /// Convert to tree items, keeping the given ids expanded.

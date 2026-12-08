@@ -1,0 +1,77 @@
+//! The status bar: the MCP server on the left, then the branch, the last status
+//! message, the build's counts and the caret position.
+
+use gpui_kit::component::tooltip::Tooltip;
+use gpui_kit::component::{ActiveTheme as _, Icon, Sizable as _, h_flex};
+use gpui_kit::prelude::FluentBuilder as _;
+use gpui_kit::*;
+
+use super::Workspace;
+use super::run::RunState;
+use crate::mcp;
+use crate::theme;
+use crate::ui::status_bar;
+
+impl Workspace {
+    pub(super) fn render_status_bar(&self, cx: &mut Context<Self>) -> impl IntoElement {
+        let theme = cx.theme();
+        let (bg, fg) = match self.run.state {
+            RunState::Idle => (theme.primary, theme.primary_foreground),
+            RunState::Building | RunState::Running => (rgb(theme::BUSY).into(), rgb(0xffffff).into()),
+        };
+        let position = self.docs.active().and_then(|doc| Some((doc, doc.editor()?))).map(|(doc, editor)| {
+            let editor = editor.read(cx);
+            let pos = editor.cursor_position();
+            let eol = if doc.format.crlf { "CRLF" } else { "LF" };
+            let encoding = if doc.format.bom { "UTF-8 with BOM" } else { "UTF-8" };
+            format!("Ln: {}   Ch: {}   {eol}   {encoding}", pos.line + 1, pos.character + 1)
+        });
+        let port = self.state.borrow().mcp_port();
+        let mcp_url = mcp::local_url(port);
+        // The left column's own status bar: the MCP server agents connect to.
+        let left = h_flex()
+            .id("left-status")
+            .w(self.projects_panel.read(cx).width())
+            .h_full()
+            .flex_none()
+            .px_3()
+            .gap_1()
+            // The same bar as the right part, divided from it where the column ends.
+            .bg(bg)
+            .border_r_1()
+            .border_color(fg.opacity(0.25))
+            .text_color(fg)
+            .cursor_pointer()
+            .child(Icon::new(gpui_kit::assets::IconName::Plug).xsmall())
+            .child(format!("MCP {port}"))
+            .on_click({
+                let url = mcp_url.clone();
+                move |_, _, cx| cx.write_to_clipboard(ClipboardItem::new_string(url.clone()))
+            })
+            .tooltip(move |window, cx| Tooltip::new(format!("MCP server for coding agents: {mcp_url} (click to copy)")).build(window, cx));
+        let right = h_flex()
+            .flex_1()
+            .min_w_0()
+            .h_full()
+            .px_3()
+            .gap_4()
+            .bg(bg)
+            .text_color(fg)
+            .when_some(self.branch.clone(), |this, branch| {
+                // The branch / worktree picker opens above it.
+                let (anchor, icon) = (&self.branch_anchor, Icon::new(gpui_kit::assets::IconName::GitBranch));
+                this.child(
+                    status_bar::popup_button("branch-button", icon, branch, fg, anchor, self.has_status_popup(anchor))
+                        .ml(px(-8.))
+                        .tooltip(|window, cx| Tooltip::new("Switch branch or worktree").build(window, cx))
+                        .on_click(cx.listener(|this, _, window, cx| this.toggle_branch_picker(window, cx))),
+                )
+            })
+            .child(div().flex_1().truncate().child(self.status.clone()))
+            .when(self.run.errors + self.run.warnings > 0, |this| {
+                this.child(format!("{} errors, {} warnings", self.run.errors, self.run.warnings))
+            })
+            .children(position);
+        h_flex().h(px(24.)).flex_none().text_xs().child(left).child(right)
+    }
+}

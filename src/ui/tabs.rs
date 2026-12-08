@@ -4,7 +4,6 @@
 //! content's background, with rounded top corners and inverted ("flared")
 //! bottom corners, so it reads as one shape with the content below it.
 
-use gpui_kit::component::button::{Button, ButtonCustomVariant, ButtonVariants as _};
 use gpui_kit::component::{ActiveTheme as _, Icon, IconName, Sizable as _, h_flex};
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
@@ -109,27 +108,4 @@ pub fn dirty_close_button(id: impl Into<ElementId>, group: SharedString, active:
 
 fn close_slot(id: impl Into<ElementId>, colors: TabColors) -> Stateful<Div> {
     div().id(id).size(px(16.)).flex().items_center().justify_center().rounded_sm().hover(|s| s.bg(colors.hover))
-}
-
-/// Background of the left column (the Projects panel with its header and status bar),
-/// a little darker than the rest so the column reads as one strip from top to bottom.
-pub fn left_column_bg() -> Hsla {
-    rgb(0x181818).into()
-}
-
-/// Corner radius of the title-bar buttons, rounder than the default to match the tabs.
-pub const BUTTON_RADIUS: Pixels = px(8.);
-
-/// A title-bar button with a soft fill instead of an outline (the dropdowns).
-pub fn filled_button(button: Button, cx: &App) -> Button {
-    let style = ButtonCustomVariant::new(cx)
-        .color(rgb(0x5a5a62).into())
-        .hover(rgb(0x3a3a3f).into())
-        .active(rgb(0x444449).into());
-    button.custom(style).rounded(BUTTON_RADIUS).h(px(28.)).px_3()
-}
-
-/// A borderless title-bar button that only shows a fill while hovered.
-pub fn ghost_button(button: Button) -> Button {
-    button.ghost().rounded(BUTTON_RADIUS)
 }

@@ -8,20 +8,17 @@ use std::ops::Range;
 use std::path::{Path, PathBuf};
 use std::rc::Rc;
 
-use gpui_kit::component::command::{Command, CommandItem, CommandState};
-use gpui_kit::component::{ActiveTheme as _, Icon, Sizable as _, h_flex, v_flex};
+use gpui_kit::component::command::CommandItem;
+use gpui_kit::component::{ActiveTheme as _, Icon, Sizable as _, h_flex};
 use gpui_kit::*;
 
-use crate::explorer::Node;
-use crate::icons;
+use crate::explorer::{self, Node};
+use crate::paths;
+use crate::ui::icons;
+use crate::ui::palette::{PaletteDelegate, PaletteRow};
 
 /// Rows shown at most; more would only slow typing down.
 const MAX_RESULTS: usize = 60;
-
-pub enum QuickOpenEvent {
-    Open(PathBuf),
-    Dismiss,
-}
 
 #[derive(Clone)]
 struct Candidate {
@@ -31,46 +28,35 @@ struct Candidate {
     dir: String,
 }
 
+/// The contents of the Go to File palette; choosing a row yields the file's path.
 pub struct QuickOpen {
-    state: Entity<CommandState>,
     candidates: Rc<Vec<Candidate>>,
     /// Shown first for an empty query: the open documents, most relevant first.
     recent: Vec<PathBuf>,
-    query: String,
 }
 
-impl EventEmitter<QuickOpenEvent> for QuickOpen {}
-
 impl QuickOpen {
-    pub fn new(root: Option<&Node>, base: &Path, recent: Vec<PathBuf>, window: &mut Window, cx: &mut Context<Self>) -> Self {
+    pub fn new(root: Option<&Node>, base: &Path, recent: Vec<PathBuf>) -> Self {
         let mut paths = Vec::new();
         if let Some(root) = root {
-            collect_files(root, &mut paths);
+            explorer::collect_files(root, &mut paths);
         }
         paths.sort();
         paths.dedup();
         let candidates = paths
             .into_iter()
             .map(|path| {
-                let name = path.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default();
-                let dir = path
-                    .parent()
-                    .map(|p| p.strip_prefix(base).unwrap_or(p).to_string_lossy().replace('\\', "/"))
-                    .unwrap_or_default();
+                let name = paths::file_name(&path);
+                let dir = paths::relative_dir(&path, base);
                 Candidate { path, name, dir }
             })
             .collect();
-        let state = cx.new(|cx| CommandState::new(window, cx));
-        Self { state, candidates: Rc::new(candidates), recent, query: String::new() }
+        Self { candidates: Rc::new(candidates), recent }
     }
 
-    pub fn focus(&self, window: &mut Window, cx: &mut App) {
-        self.state.update(cx, |state, cx| state.focus(window, cx));
-    }
-
-    /// Indices into `candidates` to show for the current query, best first.
-    fn results(&self) -> Vec<(usize, Vec<usize>)> {
-        let query: String = self.query.chars().filter(|c| !c.is_whitespace()).collect::<String>().replace('\\', "/");
+    /// Indices into `candidates` to show for `query`, best first.
+    fn results(&self, query: &str) -> Vec<(usize, Vec<usize>)> {
+        let query: String = query.chars().filter(|c| !c.is_whitespace()).collect::<String>().replace('\\', "/");
         if query.is_empty() {
             let recent = self.recent.iter().filter_map(|r| self.candidates.iter().position(|c| &c.path == r));
             let rest = (0..self.candidates.len()).filter(|i| !self.recent.contains(&self.candidates[*i].path));
@@ -91,63 +77,32 @@ impl QuickOpen {
     }
 }
 
-impl Render for QuickOpen {
-    fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+impl PaletteDelegate for QuickOpen {
+    type Choice = PathBuf;
+
+    const ID: &'static str = "quick-open";
+    const PLACEHOLDER: &'static str = "Search files by name";
+    const WIDTH: Pixels = px(640.);
+    const MAX_HEIGHT: Pixels = px(420.);
+    const LARGE: bool = true;
+    const SHRINKS_WITH_WINDOW: bool = true;
+    const MATCHES_QUERY: bool = true;
+
+    fn rows(&self, query: &str, cx: &App) -> Vec<PaletteRow<PathBuf>> {
         let theme = cx.theme();
-        let (fg, muted, primary, popover, border) = (theme.foreground, theme.muted_foreground, theme.primary, theme.popover, theme.border);
-        let results = self.results();
-        let paths: Rc<Vec<PathBuf>> = Rc::new(results.iter().map(|(i, _)| self.candidates[*i].path.clone()).collect());
-        let items = results.into_iter().map(|(i, positions)| {
-            let c = self.candidates[i].clone();
-            CommandItem::new().child(move |_, _| row(&c, &positions, fg, muted, primary))
-        });
-
-        let weak = cx.weak_entity();
-        let on_query = weak.clone();
-        let on_confirm = weak.clone();
-        let on_cancel = weak.clone();
-        let command = Command::new(&self.state)
-            .filterable(false)
-            .bordered(false)
-            .large()
-            .max_h(px(420.))
-            .placeholder("Search files by name")
-            .items(items)
-            .empty(|_, _, _| div().p_3().text_sm().child("No matching files"))
-            .on_query(move |query, _, cx| {
-                let _ = on_query.update(cx, |this, cx| {
-                    this.query = query.to_string();
-                    cx.notify();
-                });
+        let (fg, muted, primary) = (theme.foreground, theme.muted_foreground, theme.primary);
+        self.results(query)
+            .into_iter()
+            .map(|(i, positions)| {
+                let c = self.candidates[i].clone();
+                let choice = c.path.clone();
+                PaletteRow { item: CommandItem::new().child(move |_, _| row(&c, &positions, fg, muted, primary)), choice }
             })
-            .on_confirm(move |index, _, cx| {
-                if let Some(path) = paths.get(index.row).cloned() {
-                    let _ = on_confirm.update(cx, |_, cx| cx.emit(QuickOpenEvent::Open(path)));
-                }
-            })
-            .on_cancel(move |_, cx| {
-                let _ = on_cancel.update(cx, |_, cx| cx.emit(QuickOpenEvent::Dismiss));
-            });
+            .collect()
+    }
 
-        v_flex()
-            .id("quick-open")
-            .occlude()
-            .w(px(640.))
-            .max_w(relative(0.9))
-            .p_1()
-            .bg(popover)
-            .border_1()
-            .border_color(border)
-            .rounded(px(10.))
-            .shadow_lg()
-            // Escape closes at once, as in VS Code (the palette alone would first clear the query).
-            .capture_key_down(cx.listener(|_, event: &KeyDownEvent, _, cx| {
-                if event.keystroke.key == "escape" {
-                    cx.stop_propagation();
-                    cx.emit(QuickOpenEvent::Dismiss);
-                }
-            }))
-            .child(command)
+    fn empty_text(&self) -> &'static str {
+        "No matching files"
     }
 }
 
@@ -187,15 +142,6 @@ fn byte_ranges(text: &str, char_positions: &[usize]) -> Vec<Range<usize>> {
         }
     }
     ranges
-}
-
-pub fn collect_files(node: &Node, out: &mut Vec<PathBuf>) {
-    if let Some(path) = node.id.strip_prefix("f:") {
-        out.push(PathBuf::from(path));
-    }
-    for child in &node.children {
-        collect_files(child, out);
-    }
 }
 
 /// Score how well `query` (no spaces) matches a file, VS Code-style: its letters

@@ -16,8 +16,9 @@ use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
 use regex::{Regex, RegexBuilder};
 
-use crate::icons;
-use crate::tabs;
+use crate::paths;
+use crate::ui::buttons::BUTTON_RADIUS;
+use crate::ui::icons;
 
 /// Stop collecting after this many matches; past it the list is no help anyway.
 const MAX_MATCHES: usize = 5000;
@@ -346,7 +347,7 @@ impl Render for SearchPanel {
                     .border_b_1()
                     .border_color(border)
                     .child(
-                        Input::new(&self.input).h(px(32.)).rounded(tabs::BUTTON_RADIUS).cleanable(true).suffix(
+                        Input::new(&self.input).h(px(32.)).rounded(BUTTON_RADIUS).cleanable(true).suffix(
                             h_flex()
                                 .gap_0p5()
                                 .child(toggle("match-case", "Aa", "Match Case", options.match_case).on_click(
@@ -416,8 +417,7 @@ fn search(files: &[PathBuf], base: &Path, pattern: &Regex) -> (Vec<FileMatches>,
             }
         }
         if !matches.is_empty() {
-            let name = path.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default();
-            let dir = path.parent().map(|p| p.strip_prefix(base).unwrap_or(p).to_string_lossy().replace('\\', "/")).unwrap_or_default();
+            let (name, dir) = (paths::file_name(path), paths::relative_dir(path, base));
             results.push(FileMatches { path: path.clone(), name: name.into(), dir: dir.into(), matches });
         }
         if total >= MAX_MATCHES {

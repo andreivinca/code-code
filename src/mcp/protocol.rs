@@ -1,0 +1,102 @@
+//! The JSON-RPC messages of MCP: the handshake and the tool list are answered here,
+//! tool calls are handed to the UI thread.
+
+use serde_json::{Value, json};
+use smol::channel::{Sender, bounded};
+
+use super::tools::{Tool, ToolArgs, catalog};
+
+const PROTOCOL_VERSIONS: &[&str] = &["2025-06-18", "2025-03-26", "2024-11-05"];
+
+const INSTRUCTIONS: &str = "code-code is a minimal Visual Studio-like IDE for .NET. Each open solution is a \
+project. Most tools take an optional `project` (its name, git branch or solution path); without it they act \
+on the project shown in the IDE. `build` compiles and returns the compiler errors and warnings. `start` is \
+Visual Studio's F5: it builds the startup projects and runs them, each in its own terminal tab; read their \
+output with `get_terminal_output` and end them with `stop`.";
+
+/// A `tools/call` for the UI thread to run.
+pub struct ToolCall {
+    pub tool: Tool,
+    pub args: ToolArgs,
+    pub reply: Sender<Result<Value, String>>,
+}
+
+/// One message or a batch; `None` when nothing needs answering (notifications, responses).
+pub(super) fn handle_payload(payload: Value, calls: &Sender<ToolCall>) -> Option<Value> {
+    match payload {
+        Value::Array(messages) => {
+            let responses: Vec<Value> = messages.into_iter().filter_map(|m| handle_message(m, calls)).collect();
+            (!responses.is_empty()).then(|| Value::Array(responses))
+        }
+        message => handle_message(message, calls),
+    }
+}
+
+fn handle_message(message: Value, calls: &Sender<ToolCall>) -> Option<Value> {
+    let method = message.get("method")?.as_str()?.to_string();
+    let id = message.get("id")?.clone();
+    let params = message.get("params").cloned().unwrap_or(Value::Null);
+    let result = match method.as_str() {
+        "initialize" => {
+            let requested = params.get("protocolVersion").and_then(Value::as_str).unwrap_or_default();
+            let version = PROTOCOL_VERSIONS.iter().find(|v| **v == requested).unwrap_or(&PROTOCOL_VERSIONS[0]);
+            Ok(json!({
+                "protocolVersion": version,
+                "capabilities": { "tools": { "listChanged": false } },
+                "serverInfo": { "name": "code-code", "title": "code-code", "version": env!("CARGO_PKG_VERSION") },
+                "instructions": INSTRUCTIONS,
+            }))
+        }
+        "ping" => Ok(json!({})),
+        "tools/list" => Ok(json!({ "tools": catalog() })),
+        "tools/call" => call_tool(&params, calls),
+        _ => Err((-32601, format!("Method not found: {method}"))),
+    };
+    Some(match result {
+        Ok(result) => json!({ "jsonrpc": "2.0", "id": id, "result": result }),
+        Err((code, message)) => error_response(id, code, &message),
+    })
+}
+
+pub(super) fn error_response(id: Value, code: i64, message: &str) -> Value {
+    json!({ "jsonrpc": "2.0", "id": id, "error": { "code": code, "message": message } })
+}
+
+fn call_tool(params: &Value, calls: &Sender<ToolCall>) -> Result<Value, (i64, String)> {
+    let name = params.get("name").and_then(Value::as_str).ok_or((-32602, "Missing tool name".to_string()))?;
+    let Some(tool) = Tool::from_name(name) else {
+        return Err((-32602, format!("Unknown tool: {name}")));
+    };
+    let args = ToolArgs::new(params.get("arguments").cloned().unwrap_or_else(|| json!({})));
+    let (reply, answer) = bounded(1);
+    calls
+        .send_blocking(ToolCall { tool, args, reply })
+        .map_err(|_| (-32603, "code-code is shutting down".to_string()))?;
+    let outcome = answer.recv_blocking().map_err(|_| (-32603, "code-code dropped the request".to_string()))?;
+    // Tool failures are results the model should see, not protocol errors.
+    Ok(match outcome {
+        Ok(value) => {
+            let text = if let Value::String(s) = &value { s.clone() } else { serde_json::to_string_pretty(&value).unwrap_or_default() };
+            json!({ "content": [{ "type": "text", "text": text }], "isError": false })
+        }
+        Err(message) => json!({ "content": [{ "type": "text", "text": message }], "isError": true }),
+    })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::handle_payload;
+    use serde_json::json;
+
+    #[test]
+    fn answers_protocol_messages_without_the_ui() {
+        let (tx, _rx) = smol::channel::unbounded();
+        let init = handle_payload(json!({"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocolVersion":"2025-03-26"}}), &tx).unwrap();
+        assert_eq!(init["result"]["protocolVersion"], "2025-03-26");
+        assert!(handle_payload(json!({"jsonrpc":"2.0","method":"notifications/initialized"}), &tx).is_none());
+        let list = handle_payload(json!({"jsonrpc":"2.0","id":2,"method":"tools/list"}), &tx).unwrap();
+        assert!(list["result"]["tools"].as_array().unwrap().iter().any(|t| t["name"] == "build"));
+        let unknown = handle_payload(json!({"jsonrpc":"2.0","id":3,"method":"nope"}), &tx).unwrap();
+        assert_eq!(unknown["error"]["code"], -32601);
+    }
+}

@@ -1,0 +1,129 @@
+//! The editor area: the document tabs in the title bar, the document shown
+//! under them, and the start page when none is open.
+
+use gpui_kit::component::button::{Button, ButtonVariants as _};
+use gpui_kit::component::diff::Diff;
+use gpui_kit::component::input::Editor;
+use gpui_kit::component::menu::{ContextMenuExt as _, PopupMenuItem};
+use gpui_kit::component::{ActiveTheme as _, Icon, Sizable as _, h_flex, v_flex};
+use gpui_kit::prelude::FluentBuilder as _;
+use gpui_kit::*;
+
+use super::Workspace;
+use super::actions::{OpenFile, OpenSolution};
+use super::documents::{Doc, DocView};
+use super::tab_list::TabList;
+use crate::theme;
+use crate::ui::icons;
+use crate::ui::tabs::{self, TabColors};
+
+impl Workspace {
+    pub(super) fn render_editor_area(&self, cx: &mut Context<Self>) -> AnyElement {
+        let theme = cx.theme();
+        let Some(doc) = self.docs.active() else {
+            return self.render_start_page(cx).into_any_element();
+        };
+        div()
+            .size_full()
+            .bg(theme.background)
+            .map(|el| match &doc.view {
+                DocView::Editor(editor) => el.child(Editor::new(editor).bordered(false).h(relative(1.))),
+                DocView::Diff { state, .. } => el.child(Diff::new(state).size_full()),
+            })
+            .into_any_element()
+    }
+
+    /// Open documents, shown in the title bar as browser-style tabs (see `tabs`).
+    pub(super) fn render_doc_tabs(&self, cx: &mut Context<Self>) -> Option<AnyElement> {
+        let active_ix = self.docs.active_index()?;
+        let colors = TabColors::new(cx);
+        let tabs = self.docs.iter().enumerate().map(|(ix, doc)| {
+            let is_active = ix == active_ix;
+            let group: SharedString = format!("doc-tab-{ix}").into();
+            let weak = cx.weak_entity();
+            let close = if doc.dirty {
+                tabs::dirty_close_button(("close-tab", ix), group.clone(), is_active, colors)
+            } else {
+                tabs::close_button(("close-tab", ix), group.clone(), is_active, colors)
+            }
+            .on_click(cx.listener(move |this, _, window, cx| {
+                cx.stop_propagation();
+                this.close_doc(ix, window, cx);
+            }));
+            let menu_weak = weak.clone();
+            tabs::tab(("doc-tab", ix), group, is_active, colors)
+                .occlude()
+                .child({
+                    let (icon, color) = icons::file_icon(&doc.title);
+                    Icon::new(icon).xsmall().text_color(color)
+                })
+                .child(div().max_w(px(220.)).truncate().child(doc.title.clone()))
+                .when_some(disambiguation(&self.docs, ix), |el, hint| {
+                    el.child(div().text_xs().text_color(colors.muted).max_w(px(160.)).truncate().child(hint))
+                })
+                .when(doc.is_diff(), |el| el.child(div().text_xs().text_color(rgb(theme::MODIFIED)).child("changes")))
+                .child(close)
+                .on_click(cx.listener(move |this, _, window, cx| this.activate(ix, true, window, cx)))
+                .on_mouse_down(
+                    MouseButton::Middle,
+                    cx.listener(move |this, _, window, cx| this.close_doc(ix, window, cx)),
+                )
+                .context_menu(move |menu, _, _| {
+                    let (w1, w2, w3, w4) = (menu_weak.clone(), menu_weak.clone(), menu_weak.clone(), menu_weak.clone());
+                    menu.item(PopupMenuItem::new("Close").on_click(move |_, window, cx| {
+                        let _ = w1.update(cx, |this, cx| this.close_doc(ix, window, cx));
+                    }))
+                    .item(PopupMenuItem::new("Close All But This").on_click(move |_, window, cx| {
+                        let _ = w2.update(cx, |this, cx| this.close_others(ix, window, cx));
+                    }))
+                    .separator()
+                    .item(PopupMenuItem::new("Copy Full Path").on_click(move |_, _, cx| {
+                        if let Some(path) = w3.read_with(cx, |this, _| this.docs.get(ix).map(|d| d.path.clone())).ok().flatten() {
+                            cx.write_to_clipboard(ClipboardItem::new_string(path.display().to_string()));
+                        }
+                    }))
+                    .item(PopupMenuItem::new("Open Containing Folder").on_click(move |_, _, cx| {
+                        if let Some(path) = w4.read_with(cx, |this, _| this.docs.get(ix).map(|d| d.path.clone())).ok().flatten() {
+                            cx.reveal_path(&path);
+                        }
+                    }))
+                })
+        });
+        Some(
+            tabs::strip("doc-tabs")
+                .children(tabs)
+                .into_any_element(),
+        )
+    }
+
+    fn render_start_page(&self, cx: &mut Context<Self>) -> impl IntoElement {
+        let theme = cx.theme();
+        v_flex()
+            .size_full()
+            .p_8()
+            .gap_4()
+            .bg(theme.background)
+            .child(div().text_2xl().font_weight(FontWeight::SEMIBOLD).child(if self.solution.is_some() { "No document open" } else { "code-code" }))
+            .child(
+                div()
+                    .text_color(theme.muted_foreground)
+                    .child(if self.solution.is_some() { "Open a file from the Solution Explorer." } else { "Open a .sln, .slnx or project file to get started." }),
+            )
+            .child(
+                h_flex()
+                    .gap_2()
+                    .child(Button::new("open-solution").label("Open Solution...").primary().on_click(|_, window, cx| window.dispatch_action(Box::new(OpenSolution), cx)))
+                    .child(Button::new("open-file").label("Open File...").outline().on_click(|_, window, cx| window.dispatch_action(Box::new(OpenFile), cx))),
+            )
+    }
+}
+
+/// For tabs sharing a file name (e.g. several `Program.cs`), the parent folder that tells them apart.
+fn disambiguation(docs: &TabList<Doc>, ix: usize) -> Option<String> {
+    let doc = &docs[ix];
+    let duplicate = docs.iter().enumerate().any(|(i, d)| i != ix && d.title.eq_ignore_ascii_case(&doc.title) && d.path != doc.path);
+    if !duplicate {
+        return None;
+    }
+    doc.path.parent().and_then(|p| p.file_name()).map(|n| n.to_string_lossy().into_owned())
+}

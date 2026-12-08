@@ -1,6 +1,9 @@
 //! An embedded terminal: alacritty_terminal does the emulation and the PTY
 //! (ConPTY on Windows), this view draws the grid with GPUI and sends keys back.
 
+mod colors;
+mod keys;
+
 use std::borrow::Cow;
 use std::cell::Cell as StdCell;
 use std::collections::HashMap;
@@ -16,10 +19,13 @@ use alacritty_terminal::sync::FairMutex;
 use alacritty_terminal::term::cell::Flags;
 use alacritty_terminal::term::{Config, Term, TermMode};
 use alacritty_terminal::tty;
-use alacritty_terminal::vte::ansi::{Color, CursorShape, NamedColor, Rgb};
+use alacritty_terminal::vte::ansi::{Color, CursorShape, NamedColor};
 use gpui_kit::component::ActiveTheme as _;
 use gpui_kit::*;
 use smol::channel::Sender;
+
+use colors::{palette, to_hsla};
+use keys::key_to_bytes;
 
 const FONT_SIZE: f32 = 13.;
 const LINE_HEIGHT: f32 = 18.;
@@ -32,8 +38,36 @@ pub enum TerminalKind {
     Run(String),
 }
 
+/// How a terminal's process ended.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Exit {
+    Code(i32),
+    /// Killed by us, or gone without reporting a code.
+    Killed,
+}
+
+impl Exit {
+    fn from_code(code: Option<i32>) -> Self {
+        match code {
+            Some(code) => Exit::Code(code),
+            None => Exit::Killed,
+        }
+    }
+
+    pub fn code(self) -> Option<i32> {
+        match self {
+            Exit::Code(code) => Some(code),
+            Exit::Killed => None,
+        }
+    }
+
+    pub fn succeeded(self) -> bool {
+        self == Exit::Code(0)
+    }
+}
+
 pub enum TerminalEvent {
-    Exited(Option<i32>),
+    Exited(Exit),
 }
 
 #[derive(Clone)]
@@ -69,7 +103,8 @@ pub struct TerminalView {
     term: Arc<FairMutex<Term<Listener>>>,
     notifier: Notifier,
     pid: Option<u32>,
-    exit: Option<Option<i32>>,
+    /// `None` while the process runs.
+    exit: Option<Exit>,
     focus: FocusHandle,
     size: Size,
     bounds: Rc<StdCell<Option<Bounds<Pixels>>>>,
@@ -168,17 +203,18 @@ impl TerminalView {
         self.exit.is_none()
     }
 
-    pub fn exit_code(&self) -> Option<Option<i32>> {
+    /// How the process ended; `None` while it runs.
+    pub fn exit(&self) -> Option<Exit> {
         self.exit
     }
 
     /// Kill the process and everything it started.
     pub fn kill(&mut self) {
         if let Some(pid) = self.pid.take() {
-            crate::runner::kill_tree(pid);
+            crate::process::kill_tree(pid);
         }
         if self.exit.is_none() {
-            self.exit = Some(None);
+            self.exit = Some(Exit::Killed);
         }
         let _ = self.notifier.0.send(Msg::Shutdown);
     }
@@ -212,18 +248,8 @@ impl TerminalView {
     fn on_term_event(&mut self, event: TermEvent, cx: &mut Context<Self>) {
         match event {
             TermEvent::PtyWrite(text) => self.write(text.into_bytes()),
-            TermEvent::ChildExit(status) => {
-                if self.exit.is_none() {
-                    self.exit = Some(status.code());
-                    cx.emit(TerminalEvent::Exited(status.code()));
-                }
-            }
-            TermEvent::Exit => {
-                if self.exit.is_none() {
-                    self.exit = Some(None);
-                    cx.emit(TerminalEvent::Exited(None));
-                }
-            }
+            TermEvent::ChildExit(status) => self.on_exit(Exit::from_code(status.code()), cx),
+            TermEvent::Exit => self.on_exit(Exit::Killed, cx),
             TermEvent::ClipboardStore(_, text) => cx.write_to_clipboard(ClipboardItem::new_string(text)),
             TermEvent::ClipboardLoad(_, format) => {
                 let text = cx.read_from_clipboard().and_then(|c| c.text()).unwrap_or_default();
@@ -240,6 +266,16 @@ impl TerminalView {
             _ => {}
         }
         cx.notify();
+    }
+
+    /// The process is gone. Its id may be given to another process from now on, so
+    /// forget it: a later [`Self::kill`] must not reach whatever runs under it then.
+    fn on_exit(&mut self, exit: Exit, cx: &mut Context<Self>) {
+        self.pid = None;
+        if self.exit.is_none() {
+            self.exit = Some(exit);
+            cx.emit(TerminalEvent::Exited(exit));
+        }
     }
 
     fn write(&self, bytes: impl Into<Cow<'static, [u8]>>) {
@@ -333,100 +369,6 @@ fn window_size(size: Size, cell_width: Pixels) -> WindowSize {
         cell_width: f32::from(cell_width) as u16,
         cell_height: LINE_HEIGHT as u16,
     }
-}
-
-fn key_to_bytes(keystroke: &Keystroke, app_cursor: bool) -> Option<Vec<u8>> {
-    let m = &keystroke.modifiers;
-    let key = keystroke.key.as_str();
-    let csi = |code: &str| -> Vec<u8> {
-        let ss3 = app_cursor && !m.shift && !m.control && !m.alt;
-        let modifier = 1 + (m.shift as u8) + 2 * (m.alt as u8) + 4 * (m.control as u8);
-        if modifier > 1 {
-            format!("\x1b[1;{modifier}{code}").into_bytes()
-        } else if ss3 {
-            format!("\x1bO{code}").into_bytes()
-        } else {
-            format!("\x1b[{code}").into_bytes()
-        }
-    };
-    let tilde = |n: u8| format!("\x1b[{n}~").into_bytes();
-    let bytes = match key {
-        "enter" => b"\r".to_vec(),
-        "backspace" if m.control => b"\x08".to_vec(),
-        "backspace" => b"\x7f".to_vec(),
-        "tab" if m.shift => b"\x1b[Z".to_vec(),
-        "tab" => b"\t".to_vec(),
-        "escape" => b"\x1b".to_vec(),
-        "up" => csi("A"),
-        "down" => csi("B"),
-        "right" => csi("C"),
-        "left" => csi("D"),
-        "home" => csi("H"),
-        "end" => csi("F"),
-        "insert" => tilde(2),
-        "delete" => tilde(3),
-        "pageup" => tilde(5),
-        "pagedown" => tilde(6),
-        "f1" => b"\x1bOP".to_vec(),
-        "f2" => b"\x1bOQ".to_vec(),
-        "f3" => b"\x1bOR".to_vec(),
-        "f4" => b"\x1bOS".to_vec(),
-        "f5" => tilde(15),
-        "f6" => tilde(17),
-        "f7" => tilde(18),
-        "f8" => tilde(19),
-        "f9" => tilde(20),
-        "f10" => tilde(21),
-        "f11" => tilde(23),
-        "f12" => tilde(24),
-        "space" if m.control => vec![0],
-        _ if m.control && !m.alt && key.len() == 1 => {
-            let c = key.as_bytes()[0].to_ascii_lowercase();
-            match c {
-                b'a'..=b'z' => vec![c - b'a' + 1],
-                b'[' => vec![0x1b],
-                b'\\' => vec![0x1c],
-                b']' => vec![0x1d],
-                _ => return None,
-            }
-        }
-        _ => {
-            let text = keystroke.key_char.clone().or_else(|| (key == "space").then(|| " ".to_string()))?;
-            let mut out = Vec::new();
-            if m.alt && !m.control {
-                out.push(0x1b);
-            }
-            out.extend_from_slice(text.as_bytes());
-            out
-        }
-    };
-    Some(bytes)
-}
-
-/// Visual Studio's "Campbell"-like palette.
-fn palette(index: usize) -> Rgb {
-    const BASE: [u32; 16] = [
-        0x0c0c0c, 0xc50f1f, 0x13a10e, 0xc19c00, 0x3b78ff, 0x881798, 0x3a96dd, 0xcccccc, 0x767676, 0xe74856, 0x16c60c, 0xf9f1a5,
-        0x3b78ff, 0xb4009e, 0x61d6d6, 0xf2f2f2,
-    ];
-    let rgb = |v: u32| Rgb { r: (v >> 16) as u8, g: (v >> 8) as u8, b: v as u8 };
-    match index {
-        0..16 => rgb(BASE[index]),
-        16..232 => {
-            let i = index - 16;
-            let level = |n: usize| if n == 0 { 0 } else { (55 + n * 40) as u8 };
-            Rgb { r: level(i / 36), g: level((i / 6) % 6), b: level(i % 6) }
-        }
-        232..256 => {
-            let v = (8 + (index - 232) * 10) as u8;
-            Rgb { r: v, g: v, b: v }
-        }
-        _ => rgb(0xcccccc),
-    }
-}
-
-fn to_hsla(rgb: Rgb) -> Hsla {
-    gpui_kit::rgb(((rgb.r as u32) << 16) | ((rgb.g as u32) << 8) | rgb.b as u32).into()
 }
 
 impl Render for TerminalView {

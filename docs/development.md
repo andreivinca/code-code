@@ -41,7 +41,10 @@ Roslyn project's `wwwroot/` are not committed.
 - Title-bar elements that take clicks must call `.occlude()` (see decision D-07).
 - Use the design system's components (buttons, menus, `resize_handle`, resizable panels) rather
   than hand-made look-alikes.
-- Workspaces reach the shell through `window.defer`, never synchronously from inside their own update.
+- Workspaces reach the shell by emitting a `WorkspaceEvent`, never by calling it.
+- A new concern gets its own file next to its siblings (`workspace/`, `panels/`, `ui/`), not more
+  lines in `mod.rs`.
+- Semantic colors come from `theme.rs`; anything two views draw alike belongs in `ui/`.
 - Long-running work goes to the background executor; UI state changes stay on the UI thread.
 - Commit messages: imperative subject of 50 characters or fewer, body only when it adds something.
 
@@ -56,7 +59,18 @@ Roslyn project's `wwwroot/` are not committed.
 
 ## Adding an MCP tool
 
-1. Describe it in `tools()` in `src/mcp.rs` (name, description, JSON schema).
-2. Handle it in `Shell::tool` in `src/shell.rs`, reusing workspace methods; return
-   `ToolResult::Done` or `ToolResult::Later` for work that finishes later.
+1. Add it to `Tool` in `src/mcp/tools.rs`: the variant, its entry in `Tool::ALL`, its name and
+   its definition (description, JSON schema).
+2. Handle it in `Shell::tool` in `src/shell/tools.rs` with a method of its own, reading the
+   arguments through `ToolArgs` and reusing workspace methods; return `ToolResult::Done`, or
+   `ToolResult::Later` for work that finishes later.
 3. Document it in [mcp.md](mcp.md).
+
+## Adding a palette or a status bar button
+
+- A Ctrl+P-style popup is a `PaletteDelegate` (`src/ui/palette.rs`): it supplies the rows for a
+  query and the type of a choice. Show it with `Workspace::show_palette`. `panels/quick_open.rs`
+  is the example.
+- A status bar button is `ui::status_bar::button`. One that opens a popup above itself is
+  `popup_button` with a `PopupAnchor` kept on the workspace, opened and closed with
+  `Workspace::open_status_popup` / `close_status_popup`. `workspace/branch.rs` is the example.

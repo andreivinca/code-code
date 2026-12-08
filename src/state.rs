@@ -2,7 +2,7 @@
 
 use std::cell::RefCell;
 use std::collections::HashMap;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::rc::Rc;
 
 use serde::{Deserialize, Serialize};
@@ -37,6 +37,22 @@ pub struct SolutionState {
     /// Chosen launchSettings profile per project path.
     #[serde(default)]
     pub run_profiles: HashMap<String, String>,
+}
+
+impl SolutionState {
+    /// The launchSettings profile chosen for a project, if one was.
+    pub fn run_profile(&self, project: &Path) -> Option<&String> {
+        self.run_profiles.get(&key(project))
+    }
+
+    pub fn set_run_profile(&mut self, project: &Path, profile: String) {
+        self.run_profiles.insert(key(project), profile);
+    }
+}
+
+/// How a path is spelled as a key of the state's maps (Windows paths differ in case only).
+fn key(path: &Path) -> String {
+    path.to_string_lossy().to_lowercase()
 }
 
 fn state_path() -> Option<PathBuf> {
@@ -74,11 +90,11 @@ impl AppState {
         self.recent.truncate(10);
     }
 
-    pub fn solution_mut(&mut self, path: &std::path::Path) -> &mut SolutionState {
-        self.solutions.entry(path.to_string_lossy().to_lowercase()).or_default()
+    pub fn solution_mut(&mut self, path: &Path) -> &mut SolutionState {
+        self.solutions.entry(key(path)).or_default()
     }
 
-    pub fn solution(&self, path: &std::path::Path) -> Option<&SolutionState> {
-        self.solutions.get(&path.to_string_lossy().to_lowercase())
+    pub fn solution(&self, path: &Path) -> Option<&SolutionState> {
+        self.solutions.get(&key(path))
     }
 }

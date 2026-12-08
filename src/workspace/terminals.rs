@@ -1,0 +1,203 @@
+//! The terminal panel of a workspace: its tabs (shells, the build, the running
+//! apps), their lifetime and how the panel is drawn.
+
+use std::path::PathBuf;
+
+use gpui_kit::component::button::Button;
+use gpui_kit::component::{ActiveTheme as _, Icon, IconName, Sizable as _, h_flex, v_flex};
+use gpui_kit::*;
+
+use super::Workspace;
+use crate::dotnet;
+use crate::terminal::{Exit, TerminalEvent, TerminalKind, TerminalView};
+use crate::theme;
+use crate::ui::buttons;
+use crate::ui::tabs::{self, TabColors};
+
+pub(super) struct TermTab {
+    pub(super) view: Entity<TerminalView>,
+    _subscription: Subscription,
+}
+
+impl Workspace {
+    /// Open a terminal tab running `command` (the default shell when `None`).
+    pub(super) fn add_terminal(
+        &mut self,
+        kind: TerminalKind,
+        title: &str,
+        command: Option<(String, Vec<String>)>,
+        cwd: PathBuf,
+        cx: &mut Context<Self>,
+    ) -> Option<Entity<TerminalView>> {
+        let parts = match TerminalView::spawn(kind, title, command, cwd) {
+            Ok(p) => p,
+            Err(e) => {
+                self.status = format!("Could not start terminal: {e:#}").into();
+                cx.notify();
+                return None;
+            }
+        };
+        let view = cx.new(|cx| TerminalView::from_parts(parts, cx));
+        let weak = cx.weak_entity();
+        view.update(cx, |v, _| {
+            v.on_double_click(move |line, window, cx| {
+                if let Some(d) = dotnet::parse_diagnostic(&line) {
+                    let _ = weak.update(cx, |this, cx| this.open_at(&d.file, d.line, d.column, window, cx));
+                }
+            })
+        });
+        let subscription = cx.subscribe(&view, |this, view, event: &TerminalEvent, cx| this.on_terminal_event(view, event, cx));
+        let ix = self.terminals.push(TermTab { view: view.clone(), _subscription: subscription });
+        self.terminals.activate(ix);
+        self.show_terminal = true;
+        cx.notify();
+        Some(view)
+    }
+
+    pub(super) fn new_shell(&mut self, cx: &mut Context<Self>) -> Option<Entity<TerminalView>> {
+        let cwd = self
+            .solution
+            .as_ref()
+            .map(|s| s.dir.clone())
+            .or_else(dirs::home_dir)
+            .unwrap_or_else(|| PathBuf::from("."));
+        let base = if cfg!(windows) { "PowerShell" } else { "Terminal" };
+        let count = self.terminals.iter().filter(|t| t.view.read(cx).kind == TerminalKind::Shell).count();
+        let title = if count == 0 { base.to_string() } else { format!("{base} {}", count + 1) };
+        self.add_terminal(TerminalKind::Shell, &title, None, cwd, cx)
+    }
+
+    fn close_terminal(&mut self, ix: usize, cx: &mut Context<Self>) {
+        let Some(tab) = self.terminals.remove(ix) else {
+            return;
+        };
+        tab.view.update(cx, |v, _| v.kill());
+        cx.notify();
+    }
+
+    /// Close the build and run tabs of the previous F5.
+    pub(super) fn remove_managed_terminals(&mut self, cx: &mut Context<Self>) {
+        for ix in (0..self.terminals.len()).rev() {
+            if self.terminals[ix].view.read(cx).kind != TerminalKind::Shell {
+                self.close_terminal(ix, cx);
+            }
+        }
+    }
+
+    pub(super) fn kill_all_terminals(&mut self, cx: &mut Context<Self>) {
+        for tab in self.terminals.iter() {
+            tab.view.update(cx, |v, _| v.kill());
+        }
+    }
+
+    /// The terminal of the last build, if its tab is still there.
+    pub(super) fn build_terminal<'a>(&self, cx: &'a App) -> Option<&'a TerminalView> {
+        self.terminals.iter().map(|t| t.view.read(cx)).find(|v| v.kind == TerminalKind::Build)
+    }
+
+    fn on_terminal_event(&mut self, view: Entity<TerminalView>, event: &TerminalEvent, cx: &mut Context<Self>) {
+        let TerminalEvent::Exited(exit) = event;
+        let kind = view.read(cx).kind.clone();
+        match kind {
+            TerminalKind::Build => self.on_build_exited(&view, *exit, cx),
+            TerminalKind::Run(name) => self.on_app_exited(&name, *exit, cx),
+            TerminalKind::Shell => {
+                // Closing the shell (`exit`) closes its tab.
+                if let Some(ix) = self.terminals.position(|t| t.view == view) {
+                    self.close_terminal(ix, cx);
+                }
+            }
+        }
+        cx.notify();
+    }
+
+    /// Show or hide the panel; showing it focuses a terminal, starting one if there is none.
+    pub(super) fn toggle_terminal_panel(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        self.show_terminal = !self.show_terminal;
+        if self.show_terminal {
+            if self.terminals.is_empty() {
+                self.new_shell(cx);
+            }
+            self.focus_terminal(window, cx);
+        }
+        cx.notify();
+    }
+
+    pub(super) fn new_terminal_tab(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if self.new_shell(cx).is_some() {
+            self.focus_terminal(window, cx);
+        }
+    }
+
+    fn focus_terminal(&self, window: &mut Window, cx: &mut Context<Self>) {
+        if let Some(tab) = self.terminals.active() {
+            let handle = tab.view.read(cx).focus_handle(cx);
+            handle.focus(window, cx);
+        }
+    }
+
+    pub(super) fn render_terminal_panel(&self, cx: &mut Context<Self>) -> impl IntoElement {
+        let theme = cx.theme();
+        let (muted, background) = (theme.muted_foreground, theme.background);
+        let colors = TabColors::new(cx);
+        let tabs: Vec<_> = self
+            .terminals
+            .iter()
+            .enumerate()
+            .map(|(ix, tab)| {
+                let view = tab.view.read(cx);
+                let is_active = Some(ix) == self.terminals.active_index();
+                let group: SharedString = format!("terminal-tab-{ix}").into();
+                let icon = match &view.kind {
+                    TerminalKind::Shell => IconName::SquareTerminal,
+                    TerminalKind::Build => IconName::Settings,
+                    TerminalKind::Run(_) => IconName::Play,
+                };
+                let color: Hsla = match view.exit() {
+                    None if view.kind != TerminalKind::Shell => rgb(theme::RUNNING).into(),
+                    Some(Exit::Code(code)) if code != 0 => rgb(theme::ERROR).into(),
+                    _ => muted,
+                };
+                let close = tabs::close_button(("close-terminal", ix), group.clone(), is_active, colors).on_click(cx.listener(
+                    move |this, _, _, cx| {
+                        cx.stop_propagation();
+                        this.close_terminal(ix, cx);
+                    },
+                ));
+                tabs::tab(("terminal-tab", ix), group, is_active, colors)
+                    .child(Icon::new(icon).xsmall().text_color(color))
+                    .child(div().max_w(px(220.)).truncate().child(view.title.clone()))
+                    .child(close)
+                    .on_click(cx.listener(move |this, _, window, cx| {
+                        this.terminals.activate(ix);
+                        this.focus_terminal(window, cx);
+                        cx.notify();
+                    }))
+                    .on_mouse_down(MouseButton::Middle, cx.listener(move |this, _, _, cx| this.close_terminal(ix, cx)))
+            })
+            .collect();
+        let active = self.terminals.active().map(|t| t.view.clone());
+        v_flex()
+            .size_full()
+            .bg(background)
+            .child(
+                h_flex()
+                    .h(tabs::TAB_HEIGHT + px(6.))
+                    .flex_none()
+                    .bg(colors.strip)
+                    .child(
+                        tabs::strip("terminal-tabs").flex_1().min_w_0().children(tabs).child(
+                            // Right after the last tab, centered on the tabs' height.
+                            h_flex().flex_none().h(tabs::TAB_HEIGHT).ml_1().items_center().child(
+                                buttons::ghost_button(Button::new("new-terminal"))
+                                    .icon(IconName::Plus)
+                                    .xsmall()
+                                    .tooltip("New Terminal (Ctrl+Shift+`)")
+                                    .on_click(cx.listener(|this, _, window, cx| this.new_terminal_tab(window, cx))),
+                            ),
+                        ),
+                    ),
+            )
+            .child(div().flex_1().min_h_0().children(active))
+    }
+}

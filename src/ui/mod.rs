@@ -1,0 +1,11 @@
+//! Widgets and visual helpers shared by the views. Nothing here knows about
+//! solutions, documents or projects.
+
+pub mod buttons;
+pub mod icons;
+pub mod palette;
+pub mod popup;
+pub mod prompts;
+pub mod status_bar;
+pub mod tabs;
+pub mod tree_row;

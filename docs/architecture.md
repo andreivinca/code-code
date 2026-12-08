@@ -24,18 +24,25 @@ graph TD
 
 ## Modules (`src/`)
 
+The folders run from the foundation up: a module only uses the ones listed above it. (One
+exception: `Workspace` places the shell's `ProjectsPanel` view in its layout.)
+
 | Module | Responsibility |
 | --- | --- |
-| `main.rs` | Entry point. Applies the Visual Studio dark theme, binds keys, opens the window with `Shell`. Handles `--dump <solution>` (parser diagnostic) and `--mcp-stdio` (MCP bridge). |
-| `shell.rs` | `Shell`: the project list, switching, lazy loading, closing (with unsaved-changes prompts), the window close guard, MCP tool dispatch. `ProjectsPanel`: the left panel, its resize handle and git branch detection. |
-| `workspace.rs` | `Workspace`: one project's UI and state: title bar (☰ menu, document tabs, run toolbar), Solution Explorer, editor area, terminal panel, status bar, file watching, build/run orchestration, and the data MCP reads. |
-| `solution.rs` | Parses `.sln`/`.slnx`/project files, `launchSettings.json`, `.csproj.user`, `.slnLaunch(.user)` into a `Solution`. |
-| `explorer.rs` | Scans the solution's folders on a background thread into `Node`s, applies VS-style nesting and hidden folders, converts to tree items. |
+| `main.rs` | Entry point. Applies the theme, binds keys, opens the window with `Shell`. Handles `--dump <solution>` (parser diagnostic) and `--mcp-stdio` (MCP bridge). |
+| `paths.rs`, `process.rs` | Helpers with no UI: path comparison and display, killing a process tree. |
+| `theme.rs` | The Visual Studio dark theme and the app's named colors (accent, running, busy, error). |
+| `git.rs` | Everything that runs `git`: branch, status, diff, worktrees, switching. |
 | `document.rs` | Loads and saves files, preserving BOM and line endings; maps file extensions to highlighting languages. |
-| `runner.rs` | Builds the `dotnet build` / `dotnet run` command lines, writes the startup solution filter, kills process trees, parses MSBuild diagnostics. |
-| `terminal.rs` | `TerminalView`: a pseudo-terminal running a shell or command, its rendering, keyboard input, scrollback, exit tracking and output text. |
+| `dotnet/` | The .NET side. `solution.rs` is the `Solution` model; `sln.rs`, `slnx.rs`, `project.rs` and `launch.rs` each parse one file format into it; `commands.rs` builds the `dotnet build` / `dotnet run` command lines; `diagnostics.rs` parses MSBuild output. |
+| `explorer.rs` | Scans the solution's folders on a background thread into `Node`s, applies VS-style nesting and hidden folders, converts to tree items. |
+| `terminal/` | `TerminalView`: a pseudo-terminal running a shell or command, its rendering, scrollback, exit tracking and output text (`keys.rs`: keyboard input, `colors.rs`: palette). |
+| `mcp/` | `server.rs`: Streamable HTTP on `127.0.0.1`; `protocol.rs`: JSON-RPC messages; `tools.rs`: the `Tool` list with its schemas and `ToolArgs`; `bridge.rs`: the stdio bridge. |
 | `state.rs` | `AppState`, persisted as JSON, shared by the shell and all workspaces. |
-| `mcp.rs` | MCP server (Streamable HTTP on `127.0.0.1`), tool definitions, and the stdio bridge. |
+| `ui/` | Building blocks that know nothing about projects: `palette.rs` (the Ctrl+P-style popup, filled by a `PaletteDelegate`), `status_bar.rs` (status bar buttons and the popup one opens above itself), `tabs.rs`, `buttons.rs`, `popup.rs`, `prompts.rs`, `tree_row.rs`, `icons.rs`. |
+| `panels/` | Self-contained panels and palette contents: `search.rs` (Find in Files), `changes.rs` (git changes), `quick_open.rs` (Go to File), `branch_picker.rs`. They report through events and never touch the workspace. |
+| `workspace/` | `Workspace`: one project's UI and state. `mod.rs` holds the struct and its layout; each concern has its file: `documents.rs`, `run.rs` (build/run state machine), `terminals.rs`, `watch.rs`, `branch.rs`, `report.rs` (what MCP reads), `actions.rs` (commands and key bindings), `overlays.rs` (palette and status popup hosts), and the window parts `title_bar.rs`, `editor_area.rs`, `side_panel.rs`, `explorer_view.rs`, `status_bar.rs`. `tab_list.rs` is the model behind both tab strips. |
+| `shell/` | `Shell` (`mod.rs`): the project list, switching, lazy loading, closing (with unsaved-changes prompts), the window close guard. `projects_panel.rs`: the left panel and its resize handle. `tools.rs`: one handler per MCP tool. |
 
 ## Threads and async work
 
@@ -81,8 +88,9 @@ terminal's process tree and returns to `Idle`, keeping the tabs so their output 
   and file watchers alive.
 - The `ProjectsPanel` entity is shared: every workspace places the same panel in its layout, so
   the list and its width are identical whichever project is shown.
-- Workspaces ask the shell to open or close projects through `window.defer`, so the shell never
-  updates a workspace that is currently borrowed.
+- Workspaces ask the shell to open or close projects by emitting a `WorkspaceEvent`. The shell
+  hears it once the workspace's own update is over, so it never updates a workspace that is
+  currently borrowed, and a workspace knows nothing about the shell.
 
 ## Title bar and input on Windows
 

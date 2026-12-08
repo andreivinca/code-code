@@ -4,6 +4,8 @@
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
 
+use crate::paths::canonical;
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum ChangeKind {
     Modified,
@@ -37,29 +39,27 @@ pub struct Change {
     pub kind: ChangeKind,
 }
 
-/// Run git in `dir`; stdout when it ran at all (some commands exit 1 on success).
-fn git(dir: &Path, args: &[&str]) -> Option<String> {
-    let mut command = Command::new("git");
-    command.arg("-C").arg(dir).args(args).stdin(Stdio::null()).stderr(Stdio::null());
-    #[cfg(windows)]
-    {
-        use std::os::windows::process::CommandExt;
-        command.creation_flags(0x0800_0000); // CREATE_NO_WINDOW
-    }
-    let output = command.output().ok()?;
-    (output.status.code().is_some_and(|c| c <= 1)).then(|| String::from_utf8_lossy(&output.stdout).into_owned())
-}
-
-/// Run git in `dir`; stdout on success, else git's error message.
-fn git_checked(dir: &Path, args: &[&str]) -> Result<String, String> {
+/// A git command to run in `dir`, without input and without a console window.
+fn command(dir: &Path, args: &[&str]) -> Command {
     let mut command = Command::new("git");
     command.arg("-C").arg(dir).args(args).stdin(Stdio::null());
     #[cfg(windows)]
     {
         use std::os::windows::process::CommandExt;
-        command.creation_flags(0x0800_0000); // CREATE_NO_WINDOW
+        command.creation_flags(crate::process::CREATE_NO_WINDOW);
     }
-    let output = command.output().map_err(|e| format!("Could not run git: {e}"))?;
+    command
+}
+
+/// Run git in `dir`; stdout when it ran at all (some commands exit 1 on success).
+fn git(dir: &Path, args: &[&str]) -> Option<String> {
+    let output = command(dir, args).stderr(Stdio::null()).output().ok()?;
+    (output.status.code().is_some_and(|c| c <= 1)).then(|| String::from_utf8_lossy(&output.stdout).into_owned())
+}
+
+/// Run git in `dir`; stdout on success, else git's error message.
+fn git_checked(dir: &Path, args: &[&str]) -> Result<String, String> {
+    let output = command(dir, args).output().map_err(|e| format!("Could not run git: {e}"))?;
     if output.status.success() {
         Ok(String::from_utf8_lossy(&output.stdout).into_owned())
     } else {
@@ -132,12 +132,28 @@ pub fn same_file_in_worktree(file: &Path, worktree: &Path) -> Option<PathBuf> {
     candidate.exists().then_some(candidate)
 }
 
-fn canonical(path: &Path) -> Option<PathBuf> {
-    let path = std::fs::canonicalize(path).ok()?;
-    // Windows canonical paths carry a `\\?\` prefix that the other side won't have.
-    Some(match path.to_string_lossy().strip_prefix(r"\\?\") {
-        Some(rest) => PathBuf::from(rest),
-        None => path,
+/// The checked-out branch (or short commit when detached) of the repository holding `dir`.
+/// Read from the files, without starting git: it is asked for often.
+pub fn current_branch(dir: &Path) -> Option<String> {
+    // A `.git` without a readable HEAD (e.g. a stray folder left by Visual Studio) is skipped.
+    dir.ancestors().find_map(|d| {
+        let git = d.join(".git");
+        let head = if git.is_dir() {
+            git.join("HEAD")
+        } else if git.is_file() {
+            // A worktree: `.git` is a file pointing at its own git dir.
+            let text = std::fs::read_to_string(&git).ok()?;
+            let gitdir = PathBuf::from(text.trim().strip_prefix("gitdir:")?.trim());
+            if gitdir.is_relative() { d.join(gitdir) } else { gitdir }.join("HEAD")
+        } else {
+            return None;
+        };
+        let head = std::fs::read_to_string(head).ok()?;
+        let head = head.trim();
+        Some(match head.strip_prefix("ref: refs/heads/") {
+            Some(branch) => branch.to_string(),
+            None => head.chars().take(7).collect(),
+        })
     })
 }
 
@@ -252,7 +268,7 @@ mod diff_tests {
 
 #[cfg(test)]
 mod repo_tests {
-    use super::{branches, repo_root, same_file_in_worktree, switch, worktrees};
+    use super::{branches, current_branch, repo_root, same_file_in_worktree, switch, worktrees};
     use std::path::Path;
     use std::process::Command;
 
@@ -291,5 +307,25 @@ mod repo_tests {
         let error = switch(&root, "feature").unwrap_err();
         assert!(error.contains("feature"), "{error}");
         let _ = std::fs::remove_dir_all(&base);
+    }
+
+    #[test]
+    fn finds_branch_past_stray_git_folders_and_in_worktrees() {
+        let root = std::env::temp_dir().join(format!("code-code-git-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&root);
+        let src = root.join("src");
+        std::fs::create_dir_all(root.join(".git")).unwrap();
+        std::fs::create_dir_all(src.join(".git")).unwrap();
+        std::fs::write(root.join(".git/HEAD"), "ref: refs/heads/feature/x\n").unwrap();
+        assert_eq!(current_branch(&src).as_deref(), Some("feature/x"));
+
+        let worktree = root.join("wt");
+        let gitdir = root.join(".git/worktrees/wt");
+        std::fs::create_dir_all(&worktree).unwrap();
+        std::fs::create_dir_all(&gitdir).unwrap();
+        std::fs::write(gitdir.join("HEAD"), "ref: refs/heads/other\n").unwrap();
+        std::fs::write(worktree.join(".git"), format!("gitdir: {}\n", gitdir.display())).unwrap();
+        assert_eq!(current_branch(&worktree).as_deref(), Some("other"));
+        let _ = std::fs::remove_dir_all(&root);
     }
 }

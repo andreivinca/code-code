@@ -1,0 +1,7 @@
+//! Self-contained views a workspace hosts. Each owns its state, does its work in
+//! the background and tells the workspace what the user chose through events.
+
+pub mod branch_picker;
+pub mod changes;
+pub mod quick_open;
+pub mod search;

@@ -6,14 +6,14 @@ use std::path::PathBuf;
 use std::time::Duration;
 
 use gpui_kit::component::button::{Button, ButtonVariants as _};
-use gpui_kit::component::list::ListItem;
 use gpui_kit::component::tree::{TreeItem, TreeState, tree};
 use gpui_kit::component::{ActiveTheme as _, Icon, IconName, Sizable as _, h_flex, v_flex};
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
 
 use crate::git::{self, Change, ChangeKind};
-use crate::icons;
+use crate::theme;
+use crate::ui::{icons, tree_row};
 
 pub enum ChangesEvent {
     OpenDiff(Change),
@@ -101,7 +101,7 @@ impl ChangesPanel {
     }
 
     fn on_click(&mut self, id: &str, cx: &mut Context<Self>) {
-        if let Some(change) = id.strip_prefix("cf:").and_then(|i| i.parse::<usize>().ok()).and_then(|i| self.changes.get(i)) {
+        if let Some(change) = change_index(id).and_then(|i| self.changes.get(i)) {
             cx.emit(ChangesEvent::OpenDiff(change.clone()));
         }
     }
@@ -145,7 +145,7 @@ impl Render for ChangesPanel {
                 el.child(div().flex_1().min_h_0().text_sm().child(tree(&self.tree, move |ix, entry, selected, _, _| {
                     let item = entry.item();
                     let id = item.id.to_string();
-                    let file = id.strip_prefix("cf:").and_then(|i| i.parse::<usize>().ok()).and_then(|i| kinds.get(i).copied());
+                    let file = change_index(&id).and_then(|i| kinds.get(i).copied());
                     let (icon, icon_color) = match file {
                         Some(_) => {
                             let (icon, color) = icons::file_icon(&item.label);
@@ -153,23 +153,13 @@ impl Render for ChangesPanel {
                         }
                         None => (
                             Icon::new(if entry.is_expanded() { IconName::FolderOpen } else { IconName::Folder }),
-                            rgb(0xdcb67a).into(),
+                            rgb(theme::FOLDER).into(),
                         ),
                     };
-                    let chevron = if entry.is_folder() {
-                        Icon::new(if entry.is_expanded() { IconName::ChevronDown } else { IconName::ChevronRight })
-                            .xsmall()
-                            .text_color(muted)
-                            .into_any_element()
-                    } else {
-                        div().w(px(12.)).into_any_element()
-                    };
+                    let chevron = tree_row::chevron(entry, muted);
                     let weak = weak.clone();
-                    ListItem::new(ix)
+                    tree_row::row(ix, entry)
                         .selected(selected)
-                        .h(px(22.))
-                        .py_0()
-                        .pl(px(4.) + px(14.) * entry.depth())
                         .child(
                             h_flex()
                                 .w_full()
@@ -199,13 +189,18 @@ impl Render for ChangesPanel {
 
 fn kind_color(kind: ChangeKind) -> Hsla {
     rgb(match kind {
-        ChangeKind::Modified => 0xe2c08d,
+        ChangeKind::Modified => theme::MODIFIED,
         ChangeKind::Added | ChangeKind::Untracked => 0x73c991,
         ChangeKind::Deleted => 0xc74e39,
         ChangeKind::Renamed => 0x6fa8dc,
-        ChangeKind::Conflicted => 0xe51400,
+        ChangeKind::Conflicted => theme::ERROR,
     })
     .into()
+}
+
+/// The index into the changes that a file row's id (`cf:<index>`) carries.
+fn change_index(id: &str) -> Option<usize> {
+    id.strip_prefix("cf:").and_then(|i| i.parse().ok())
 }
 
 /// Folders and files of the changes, every folder expanded; a chain of folders with

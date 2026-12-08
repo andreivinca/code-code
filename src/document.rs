@@ -44,7 +44,7 @@ pub fn save(path: &Path, text: &str, format: TextFormat) -> std::io::Result<()> 
 /// Tree-sitter grammar name for a file, as known by the editor component.
 pub fn language_for(path: &Path) -> &'static str {
     let name = path.file_name().and_then(|n| n.to_str()).unwrap_or_default().to_ascii_lowercase();
-    let ext = path.extension().and_then(|e| e.to_str()).unwrap_or_default().to_ascii_lowercase();
+    let ext = crate::paths::extension(path);
     match ext.as_str() {
         "cs" | "csx" => "csharp",
         "json" | "slnlaunch" | "jsonc" => "json",
