@@ -57,6 +57,7 @@ Status: **Done**, **Partial**, **Planned**.
 | BR-12 | Show startup projects in bold; offer project actions (set as startup, build, edit project file). | Done |
 | BR-13 | Reflect files created, deleted or renamed by other tools without a manual refresh. | Done |
 | BR-14 | Select the active document in the tree (Sync with Active Document). | Done |
+| BR-15 | Rename files and folders in place, add files and folders, copy a file and paste it into a folder, drag files and folders into other folders, delete them. | Done |
 
 ### Editor
 
@@ -78,7 +79,7 @@ Status: **Done**, **Partial**, **Planned**.
 | BR-33 | Stop (Shift+F5) ends the build and every started process tree; Restart (Ctrl+Shift+F5). | Done |
 | BR-34 | Show build errors and warnings, and jump to an error's file and line from the build output. | Done (double-click a line) |
 | BR-35 | An error list panel. | Planned |
-| BR-36 | Debugging (breakpoints, stepping). | Planned (F5 currently starts without debugging) |
+| BR-36 | Debugging (breakpoints, stepping). | Done (netcoredbg: line breakpoints, stepping, Break All, call stack, locals, unhandled exceptions; no conditions, watches or hover values yet) |
 
 ### Terminals
 
@@ -92,9 +93,10 @@ Status: **Done**, **Partial**, **Planned**.
 
 | Id | Requirement | Status |
 | --- | --- | --- |
-| BR-50 | Agents can list projects, read status, build and get structured errors, start/stop/restart, read terminal output, change the startup and configuration, and open files. | Done |
+| BR-50 | Agents can list projects, read status, build and get structured errors, start/stop/restart, read terminal output, change the startup and configuration, open files, and create, rename, move, copy and delete files and folders. | Done |
 | BR-51 | Agents can target any open project (by name, branch or path), not just the one shown. | Done |
 | BR-52 | Agents can use code intelligence (definitions, references) through MCP. | Planned (after BR-24) |
+| BR-53 | Agents can debug: set breakpoints, start under the debugger, wait for a stop, read the call stack and locals, step, continue, pause and evaluate expressions. | Done |
 
 ### Look and feel
 

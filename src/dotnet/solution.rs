@@ -51,6 +51,9 @@ pub struct RunProfile {
     pub launch_browser: bool,
     pub launch_url: Option<String>,
     pub application_url: Option<String>,
+    /// `environmentVariables`.
+    pub environment: Vec<(String, String)>,
+    pub command_line_args: Option<String>,
 }
 
 #[derive(Debug, Clone)]

@@ -2,15 +2,13 @@
 
 use std::rc::Rc;
 
-use gpui_kit::component::button::Button;
 use gpui_kit::component::tooltip::Tooltip;
 use gpui_kit::component::{ActiveTheme as _, Icon, IconName, Sizable as _, h_flex, v_flex};
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
 
 use super::Workspace;
-use super::actions::{FindInFiles, ShowChanges, ShowExplorer};
-use crate::ui::buttons;
+use super::actions::{FindInFiles, ShowChanges, ShowDebug, ShowExplorer};
 use crate::ui::tabs::{self, TabColors};
 
 /// The tabs of the right-hand panel.
@@ -19,6 +17,8 @@ pub(super) enum RightTab {
     Explorer,
     Search,
     Changes,
+    /// Call stack and locals, while apps run under the debugger.
+    Debug,
 }
 
 impl Workspace {
@@ -29,7 +29,12 @@ impl Workspace {
         let colors = TabColors { active: sidebar, ..TabColors::new(cx) };
         let changes = self.changes.as_ref().map(|(c, _)| c.clone()).filter(|c| c.read(cx).is_repo());
         let change_count = changes.as_ref().map(|c| c.read(cx).count()).unwrap_or(0);
-        let current = if changes.is_none() && self.right_tab == RightTab::Changes { RightTab::Explorer } else { self.right_tab };
+        let debugging = self.debug.is_active();
+        let current = match self.right_tab {
+            RightTab::Changes if changes.is_none() => RightTab::Explorer,
+            RightTab::Debug if !debugging => RightTab::Explorer,
+            tab => tab,
+        };
 
         let mut panels = vec![
             (RightTab::Explorer, "Solution Explorer", Icon::new(IconName::FolderOpen), None, Rc::new(ShowExplorer) as Rc<dyn Action>),
@@ -38,10 +43,13 @@ impl Workspace {
         if changes.is_some() {
             panels.push((RightTab::Changes, "Changes", Icon::new(gpui_kit::assets::IconName::GitBranch), (change_count > 0).then_some(change_count), Rc::new(ShowChanges)));
         }
+        if debugging {
+            panels.push((RightTab::Debug, "Debug", Icon::new(gpui_kit::assets::IconName::Bug), None, Rc::new(ShowDebug)));
+        }
         // Square, icon-only tabs; the name is in the tooltip, the shortcut too.
         let tab_row = panels.into_iter().map(|(which, label, icon, badge, action)| {
             let active = which == current;
-            tabs::tab(SharedString::from(format!("right-tab-{label}")), format!("right-tab-{label}").into(), active, colors)
+            tabs::square_tab(SharedString::from(format!("right-tab-{label}")), format!("right-tab-{label}").into(), active, colors)
                 .w(tabs::TAB_HEIGHT + px(6.))
                 .px_0()
                 .justify_center()
@@ -69,29 +77,10 @@ impl Workspace {
                 .on_click(cx.listener(move |this, _, window, cx| this.show_right_tab(which, window, cx)))
         });
         let tab_row: Vec<_> = tab_row.collect();
-        let explorer_buttons = (current == RightTab::Explorer).then(|| {
-            h_flex()
-                .flex_none()
-                .px_1()
-                .gap_0p5()
-                .child(
-                    buttons::ghost_button(Button::new("sync-explorer"))
-                        .icon(IconName::ArrowLeft)
-                        .xsmall()
-                        .tooltip("Sync with Active Document (Ctrl+[)")
-                        .on_click(cx.listener(|this, _, _, cx| this.reveal_active_doc(cx))),
-                )
-                .child(
-                    buttons::ghost_button(Button::new("refresh-explorer"))
-                        .icon(IconName::RefreshCw)
-                        .xsmall()
-                        .tooltip("Refresh")
-                        .on_click(cx.listener(|this, _, _, cx| this.rescan_tree(false, cx))),
-                )
-        });
         let body = match (current, changes) {
             (RightTab::Search, _) => self.search.clone().into_any_element(),
             (RightTab::Changes, Some(changes)) => changes.into_any_element(),
+            (RightTab::Debug, _) => self.debug_panel.clone().into_any_element(),
             _ => self.render_explorer(cx).into_any_element(),
         };
         v_flex()
@@ -106,8 +95,7 @@ impl Workspace {
                     .h(tabs::TAB_HEIGHT + px(6.))
                     .flex_none()
                     .bg(colors.strip)
-                    .child(tabs::strip("right-tabs").flex_1().min_w_0().children(tab_row))
-                    .children(explorer_buttons),
+                    .child(tabs::strip("right-tabs").flex_1().min_w_0().children(tab_row)),
             )
             .child(div().flex_1().min_h_0().child(body))
     }
@@ -121,7 +109,7 @@ impl Workspace {
                     changes.update(cx, |c, cx| c.refresh(cx));
                 }
             }
-            RightTab::Explorer => {}
+            RightTab::Explorer | RightTab::Debug => {}
         }
         cx.notify();
     }

@@ -38,6 +38,19 @@ impl Workspace {
             }
         };
         let view = cx.new(|cx| TerminalView::from_parts(parts, cx));
+        self.push_terminal(view.clone(), cx);
+        Some(view)
+    }
+
+    /// Open a tab showing a program's output as the debugger reports it.
+    pub(super) fn add_output_terminal(&mut self, kind: TerminalKind, title: &str, cx: &mut Context<Self>) -> Entity<TerminalView> {
+        let view = cx.new(|cx| TerminalView::output(kind, title.to_string(), cx));
+        self.push_terminal(view.clone(), cx);
+        view
+    }
+
+    /// Show `view` as the active tab and follow its events.
+    fn push_terminal(&mut self, view: Entity<TerminalView>, cx: &mut Context<Self>) {
         let weak = cx.weak_entity();
         view.update(cx, |v, _| {
             v.on_double_click(move |line, window, cx| {
@@ -47,11 +60,10 @@ impl Workspace {
             })
         });
         let subscription = cx.subscribe(&view, |this, view, event: &TerminalEvent, cx| this.on_terminal_event(view, event, cx));
-        let ix = self.terminals.push(TermTab { view: view.clone(), _subscription: subscription });
+        let ix = self.terminals.push(TermTab { view, _subscription: subscription });
         self.terminals.activate(ix);
         self.show_terminal = true;
         cx.notify();
-        Some(view)
     }
 
     pub(super) fn new_shell(&mut self, cx: &mut Context<Self>) -> Option<Entity<TerminalView>> {
@@ -72,6 +84,7 @@ impl Workspace {
             return;
         };
         tab.view.update(cx, |v, _| v.kill());
+        self.close_debug_output(&tab.view, cx);
         cx.notify();
     }
 

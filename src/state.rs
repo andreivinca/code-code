@@ -1,7 +1,7 @@
 //! Settings remembered between sessions (last solution, per-solution choices).
 
 use std::cell::RefCell;
-use std::collections::HashMap;
+use std::collections::{BTreeMap, HashMap};
 use std::path::{Path, PathBuf};
 use std::rc::Rc;
 
@@ -37,6 +37,9 @@ pub struct SolutionState {
     /// Chosen launchSettings profile per project path.
     #[serde(default)]
     pub run_profiles: HashMap<String, String>,
+    /// One-based lines with a breakpoint, per file.
+    #[serde(default)]
+    pub breakpoints: BTreeMap<PathBuf, Vec<usize>>,
 }
 
 impl SolutionState {

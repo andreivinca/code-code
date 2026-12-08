@@ -105,6 +105,14 @@ fn read_run_profiles(path: &Path) -> Vec<RunProfile> {
             launch_browser: p.get("launchBrowser").and_then(Value::as_bool).unwrap_or(false),
             launch_url: p.get("launchUrl").and_then(Value::as_str).map(str::to_string),
             application_url: p.get("applicationUrl").and_then(Value::as_str).map(str::to_string),
+            environment: p
+                .get("environmentVariables")
+                .and_then(Value::as_object)
+                .into_iter()
+                .flatten()
+                .filter_map(|(name, value)| Some((name.clone(), value.as_str()?.to_string())))
+                .collect(),
+            command_line_args: p.get("commandLineArgs").and_then(Value::as_str).map(str::to_string),
         })
         .collect()
 }

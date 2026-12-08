@@ -2,6 +2,7 @@
 //! command lines that build and run them, and the diagnostics MSBuild prints.
 
 mod commands;
+mod debug_launch;
 mod diagnostics;
 mod launch;
 mod parse;
@@ -11,5 +12,6 @@ mod slnx;
 mod solution;
 
 pub use commands::{RunTarget, build_command, run_command};
+pub use debug_launch::DebugLaunch;
 pub use diagnostics::{Diagnostic, parse_diagnostic};
-pub use solution::{SlnNode, Solution};
+pub use solution::{RunProfile, SlnNode, Solution};

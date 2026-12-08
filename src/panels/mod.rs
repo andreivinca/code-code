@@ -3,5 +3,6 @@
 
 pub mod branch_picker;
 pub mod changes;
+pub mod debug;
 pub mod quick_open;
 pub mod search;

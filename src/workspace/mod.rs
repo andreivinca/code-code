@@ -6,8 +6,11 @@
 
 mod actions;
 mod branch;
+mod breakpoints;
+mod debug;
 mod documents;
 mod editor_area;
+mod explorer_edit;
 mod explorer_view;
 mod overlays;
 mod report;
@@ -27,14 +30,19 @@ use gpui_kit::*;
 use smol::channel::Sender;
 
 pub use actions::bind_keys;
+pub use debug::Step;
 pub use run::{BuildScope, RunState};
 
+use crate::debugger::Breakpoints;
 use crate::dotnet::Solution;
 use crate::panels::changes::{ChangesEvent, ChangesPanel};
+use crate::panels::debug::{DebugPanel, DebugPanelEvent};
 use crate::panels::search::{SearchEvent, SearchPanel};
 use crate::shell::ProjectsPanel;
 use crate::state::SharedState;
 use crate::ui::status_bar::PopupAnchor;
+use breakpoints::SharedMarks;
+use debug::DebugSession;
 use documents::Doc;
 use explorer_view::ExplorerTree;
 use overlays::{OpenPalette, StatusPopup};
@@ -62,6 +70,12 @@ pub struct Workspace {
     configuration: String,
     startup: Option<Startup>,
     run: RunSession,
+    /// The apps F5 started under the debugger.
+    debug: DebugSession,
+    /// Breakpoints and the current statement, which the editors draw.
+    marks: SharedMarks,
+    /// Call stack and locals of the paused app.
+    debug_panel: Entity<DebugPanel>,
     status: SharedString,
     state: SharedState,
     projects_panel: Entity<ProjectsPanel>,
@@ -105,7 +119,13 @@ impl Workspace {
             }
         });
 
+        let debug_panel = cx.new(|_| DebugPanel::new());
+        let debug_events = cx.subscribe_in(&debug_panel, window, |this, _, event: &DebugPanelEvent, window, cx| {
+            this.on_debug_panel_event(event, window, cx);
+        });
+
         let quit = cx.on_app_quit(|this, cx| {
+            this.end_debugging(cx);
             this.kill_all_terminals(cx);
             this.persist();
             async {}
@@ -121,6 +141,9 @@ impl Workspace {
             configuration: "Debug".into(),
             startup: None,
             run: RunSession::default(),
+            debug: DebugSession::default(),
+            marks: SharedMarks::default(),
+            debug_panel,
             status: "Ready".into(),
             state,
             projects_panel,
@@ -134,7 +157,7 @@ impl Workspace {
             right_tab: RightTab::Explorer,
             search,
             changes: None,
-            _subscriptions: vec![quit, search_events],
+            _subscriptions: vec![quit, search_events, debug_events],
         };
         if let Some(solution) = solution {
             this.load_solution(solution, window, cx);
@@ -146,6 +169,7 @@ impl Workspace {
     /// Remember the session and end every process this project started.
     pub fn shutdown(&mut self, cx: &mut Context<Self>) {
         self.persist();
+        self.end_debugging(cx);
         self.kill_all_terminals(cx);
         self.watcher = None;
         self.branch_poll = None;
@@ -180,6 +204,7 @@ impl Workspace {
             .or_else(|| solution.configurations.first().cloned())
             .unwrap_or_else(|| "Debug".into());
         self.startup = Startup::restore(saved.startup, &solution);
+        self.marks.borrow_mut().breakpoints = Breakpoints::from_saved(&saved.breakpoints);
 
         self.solution = Some(solution.clone());
         self.status = "Ready".into();
@@ -217,12 +242,14 @@ impl Workspace {
         // Diff tabs are views of git state, not files; they are not restored.
         let open_files = self.docs.iter().filter(|d| !d.is_diff()).map(|d| d.path.clone()).collect();
         let active_file = self.docs.active().filter(|d| !d.is_diff()).map(|d| d.path.clone());
+        let breakpoints = self.marks.borrow().breakpoints.to_saved();
         let mut state = self.state.borrow_mut();
         let entry = state.solution_mut(&solution.path);
         entry.configuration = Some(self.configuration.clone());
         entry.startup = startup;
         entry.open_files = open_files;
         entry.active_file = active_file;
+        entry.breakpoints = breakpoints;
         state.save();
     }
 }

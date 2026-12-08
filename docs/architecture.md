@@ -34,14 +34,15 @@ exception: `Workspace` places the shell's `ProjectsPanel` view in its layout.)
 | `theme.rs` | The Visual Studio dark theme and the app's named colors (accent, running, busy, error). |
 | `git.rs` | Everything that runs `git`: branch, status, diff, worktrees, switching. |
 | `document.rs` | Loads and saves files, preserving BOM and line endings; maps file extensions to highlighting languages. |
-| `dotnet/` | The .NET side. `solution.rs` is the `Solution` model; `sln.rs`, `slnx.rs`, `project.rs` and `launch.rs` each parse one file format into it; `commands.rs` builds the `dotnet build` / `dotnet run` command lines; `diagnostics.rs` parses MSBuild output. |
+| `dotnet/` | The .NET side. `solution.rs` is the `Solution` model; `sln.rs`, `slnx.rs`, `project.rs` and `launch.rs` each parse one file format into it; `commands.rs` builds the `dotnet build` / `dotnet run` command lines; `debug_launch.rs` works out what the debugger starts (the built program, and what the launch profile sets); `diagnostics.rs` parses MSBuild output. |
+| `debugger/` | Talking to netcoredbg over the Debug Adapter Protocol: `protocol.rs` (the wire format), `client.rs` (`DapClient`: requests, their answers, events), `types.rs` (the message bodies read), `breakpoints.rs` (line breakpoints and how they follow edits), `adapter.rs` (finding netcoredbg), `install.rs` (downloading it on first use). No UI. |
 | `explorer.rs` | Scans the solution's folders on a background thread into `Node`s, applies VS-style nesting and hidden folders, converts to tree items. |
-| `terminal/` | `TerminalView`: a pseudo-terminal running a shell or command, its rendering, scrollback, exit tracking and output text (`keys.rs`: keyboard input, `colors.rs`: palette). |
+| `terminal/` | `TerminalView`: a pseudo-terminal running a shell or command (or, for an app under the debugger, the output it is handed), its rendering, scrollback, exit tracking and output text (`keys.rs`: keyboard input, `colors.rs`: palette). |
 | `mcp/` | `server.rs`: Streamable HTTP on `127.0.0.1`; `protocol.rs`: JSON-RPC messages; `tools.rs`: the `Tool` list with its schemas and `ToolArgs`; `bridge.rs`: the stdio bridge. |
 | `state.rs` | `AppState`, persisted as JSON, shared by the shell and all workspaces. |
 | `ui/` | Building blocks that know nothing about projects: `palette.rs` (the Ctrl+P-style popup, filled by a `PaletteDelegate`), `status_bar.rs` (status bar buttons and the popup one opens above itself), `tabs.rs`, `buttons.rs`, `popup.rs`, `prompts.rs`, `tree_row.rs`, `icons.rs`. |
-| `panels/` | Self-contained panels and palette contents: `search.rs` (Find in Files), `changes.rs` (git changes), `quick_open.rs` (Go to File), `branch_picker.rs`. They report through events and never touch the workspace. |
-| `workspace/` | `Workspace`: one project's UI and state. `mod.rs` holds the struct and its layout; each concern has its file: `documents.rs`, `run.rs` (build/run state machine), `terminals.rs`, `watch.rs`, `branch.rs`, `report.rs` (what MCP reads), `actions.rs` (commands and key bindings), `overlays.rs` (palette and status popup hosts), and the window parts `title_bar.rs`, `editor_area.rs`, `side_panel.rs`, `explorer_view.rs`, `status_bar.rs`. `tab_list.rs` is the model behind both tab strips. |
+| `panels/` | Self-contained panels and palette contents: `search.rs` (Find in Files), `changes.rs` (git changes), `quick_open.rs` (Go to File), `branch_picker.rs`, `debug.rs` (call stack and locals, which it asks the debugger for). They report through events and never touch the workspace. |
+| `workspace/` | `Workspace`: one project's UI and state. `mod.rs` holds the struct and its layout; each concern has its file: `documents.rs`, `run.rs` (build/run state machine), `debug.rs` (the apps under the debugger: events, stepping), `breakpoints.rs` (breakpoints and the current statement in the editors), `terminals.rs`, `watch.rs`, `branch.rs`, `explorer_edit.rs` (rename, new files and folders, copy and paste, drag and drop, delete in the Solution Explorer), `report.rs` (what MCP reads), `actions.rs` (commands and key bindings), `overlays.rs` (palette and status popup hosts), and the window parts `title_bar.rs`, `editor_area.rs`, `side_panel.rs`, `explorer_view.rs`, `status_bar.rs`. `tab_list.rs` is the model behind both tab strips. |
 | `shell/` | `Shell` (`mod.rs`): the project list, switching, lazy loading, closing (with unsaved-changes prompts), the window close guard. `projects_panel.rs`: the left panel and its resize handle. `tools.rs`: one handler per MCP tool. |
 
 ## Threads and async work
@@ -53,6 +54,8 @@ exception: `Workspace` places the shell's `ProjectsPanel` view in its layout.)
   terminal grid; the view redraws on wake-ups.
 - **File watcher thread (`notify`):** sends changes over a channel; the workspace debounces them
   (about 250 ms) and then reloads clean documents or rescans the tree.
+- **Debugger threads:** two per app under the debugger, one writing requests to netcoredbg and
+  one reading its answers and events; the UI thread awaits them.
 - **MCP threads:** one listener thread plus one thread per connection. Protocol messages
   (`initialize`, `tools/list`) are answered there; `tools/call` is sent to the UI thread over a
   channel and the connection thread blocks until the reply arrives.
@@ -79,6 +82,27 @@ sequenceDiagram
 
 Run state per workspace: `Idle` → `Building` → `Running` → `Idle`. Stop kills every non-shell
 terminal's process tree and returns to `Idle`, keeping the tabs so their output stays readable.
+
+## Debugging
+
+F5 builds as above, then starts each app under its own netcoredbg instead of `dotnet run`:
+
+1. In the background: netcoredbg is found (or downloaded, the first time), and
+   `dotnet msbuild -getProperty:TargetPath` says where the built program is;
+   the launch profile gives the environment (`environmentVariables`, `applicationUrl` as
+   `ASPNETCORE_URLS`), the arguments and the working folder, as `dotnet run` would apply them.
+2. `initialize` and `launch`; on the `initialized` event, every file's breakpoints,
+   `setExceptionBreakpoints` (`user-unhandled`) and `configurationDone`.
+3. The app's output arrives as `output` events and is fed to an output-only `TerminalView` (no
+   pseudo-terminal, so no input). Its `exited` and `terminated` events end the tab like a
+   process exit, so the run state follows the same path as without the debugger.
+4. On `stopped`, `stackTrace` fills the Debug panel; the panel asks for scopes and variables
+   itself and reports the frame to show, which the workspace opens and marks.
+
+Breakpoints and the current statement live in one `DebugMarks` shared by the workspace's
+editors, each of which draws its file's share through a line decoration provider. Frame and
+variable ids are valid only while the app stays paused, so the panel drops answers for an
+earlier stop. Stop kills each netcoredbg process tree, which takes the app with it.
 
 ## Projects and lifetimes
 

@@ -8,7 +8,7 @@ use std::time::Duration;
 use gpui_kit::*;
 
 use super::Workspace;
-use crate::dotnet::{self, Diagnostic, RunTarget, Solution};
+use crate::dotnet::{self, Diagnostic, RunProfile, RunTarget, Solution};
 use crate::terminal::{Exit, TerminalKind, TerminalView};
 
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -33,13 +33,15 @@ pub(super) struct RunSession {
     pub(super) state: RunState,
     /// The apps to start once the build under way succeeds.
     pub(super) pending: Option<Vec<RunTarget>>,
+    /// Whether the apps start under the debugger (F5) or without it (Ctrl+F5).
+    pub(super) debug: bool,
     pub(super) errors: usize,
     pub(super) warnings: usize,
 }
 
 impl Default for RunSession {
     fn default() -> Self {
-        Self { state: RunState::Idle, pending: None, errors: 0, warnings: 0 }
+        Self { state: RunState::Idle, pending: None, debug: false, errors: 0, warnings: 0 }
     }
 }
 
@@ -111,9 +113,10 @@ impl Workspace {
         self.ensure_started()
     }
 
-    pub fn mcp_start(&mut self, cx: &mut Context<Self>) -> anyhow::Result<()> {
+    /// Agents choose: under the debugger (F5) or without it (Ctrl+F5).
+    pub fn mcp_start(&mut self, debug: bool, cx: &mut Context<Self>) -> anyhow::Result<()> {
         self.ensure_idle()?;
-        self.start(cx);
+        self.start(debug, cx);
         self.ensure_started()
     }
 
@@ -205,7 +208,7 @@ impl Workspace {
             .or_else(|| project.profiles.first().map(|p| p.name.clone()))
     }
 
-    pub(super) fn start(&mut self, cx: &mut Context<Self>) {
+    pub(super) fn start(&mut self, debug: bool, cx: &mut Context<Self>) {
         if self.run.state != RunState::Idle {
             return;
         }
@@ -219,6 +222,7 @@ impl Workspace {
         self.save_all(cx);
         let targets: Vec<RunTarget> = projects.iter().map(|&ix| RunTarget::new(&solution.projects[ix], self.run_profile_for(ix))).collect();
         self.run.pending = Some(targets);
+        self.run.debug = debug;
         let paths: Vec<PathBuf> = projects.iter().map(|&ix| solution.projects[ix].path.clone()).collect();
         self.begin_build(&solution, &paths, false, cx);
     }
@@ -262,6 +266,7 @@ impl Workspace {
 
     pub fn stop(&mut self, cx: &mut Context<Self>) {
         self.run.pending = None;
+        self.end_debugging(cx);
         for tab in self.terminals.iter() {
             if tab.view.read(cx).kind != TerminalKind::Shell {
                 tab.view.update(cx, |v, _| v.kill());
@@ -274,7 +279,7 @@ impl Workspace {
 
     pub fn restart(&mut self, cx: &mut Context<Self>) {
         self.stop(cx);
-        self.start(cx);
+        self.start(self.run.debug, cx);
     }
 
     /// The build ended: count what it reported, then start the apps that waited for it.
@@ -290,10 +295,15 @@ impl Workspace {
                 self.run.state = RunState::Running;
                 self.status = "Running".into();
                 for target in &targets {
-                    let command = dotnet::run_command(target, &self.configuration);
-                    if self.add_terminal(TerminalKind::Run(target.name.clone()), &target.name, Some(command), target.dir.clone(), cx).is_some() {
-                        self.open_browser_when_ready(target, cx);
+                    if self.run.debug {
+                        self.start_debugging(target, cx);
+                    } else {
+                        let command = dotnet::run_command(target, &self.configuration);
+                        if self.add_terminal(TerminalKind::Run(target.name.clone()), &target.name, Some(command), target.dir.clone(), cx).is_none() {
+                            continue;
+                        }
                     }
+                    self.open_browser_when_ready(target, cx);
                 }
                 // Show the first app, like Visual Studio brings up its console.
                 if let Some(ix) = self.terminals.position(|t| matches!(t.view.read(cx).kind, TerminalKind::Run(_))) {
@@ -362,12 +372,17 @@ impl Workspace {
         .detach();
     }
 
-    /// The URL to open when a web project starts, if its launch profile asks for a browser.
-    fn browser_url(&self, target: &RunTarget) -> Option<String> {
+    /// The `launchSettings.json` profile `target` starts with.
+    pub(super) fn launch_settings(&self, target: &RunTarget) -> Option<&RunProfile> {
         let solution = self.solution.as_ref()?;
         let ix = solution.project_by_path(&target.project)?;
-        let profile_name = self.run_profile_for(ix)?;
-        let profile = solution.projects[ix].profiles.iter().find(|p| p.name == profile_name)?;
+        let name = target.profile.as_ref()?;
+        solution.projects[ix].profiles.iter().find(|p| &p.name == name)
+    }
+
+    /// The URL to open when a web project starts, if its launch profile asks for a browser.
+    fn browser_url(&self, target: &RunTarget) -> Option<String> {
+        let profile = self.launch_settings(target)?;
         if !profile.launch_browser {
             return None;
         }

@@ -4,6 +4,9 @@
 use std::collections::HashSet;
 use std::path::PathBuf;
 
+use gpui_kit::component::button::Button;
+use gpui_kit::component::input::Input;
+use gpui_kit::component::list::ListItem;
 use gpui_kit::component::menu::PopupMenuItem;
 use gpui_kit::component::tree::{TreeItem, TreeState, tree};
 use gpui_kit::component::{ActiveTheme as _, Icon, IconName, Sizable as _, h_flex, v_flex};
@@ -11,21 +14,26 @@ use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
 
 use super::Workspace;
+use super::explorer_edit::{DraggedEntry, Naming};
 use super::run::{BuildScope, Startup};
 use crate::explorer::{self, Node, NodeKind};
 use crate::theme;
-use crate::ui::{icons, tree_row};
+use crate::ui::{buttons, icons, tree_row};
 
 /// The Solution Explorer's tree: the last scan and the rows made from it.
 pub(super) struct ExplorerTree {
-    state: Entity<TreeState>,
+    pub(super) state: Entity<TreeState>,
     pub(super) root: Option<Node>,
     items: Vec<TreeItem>,
+    /// The row whose name is being typed: a rename, or a new file or folder.
+    pub(super) naming: Option<Naming>,
+    /// The file Copy took, for Paste.
+    pub(super) copied: Option<PathBuf>,
 }
 
 impl ExplorerTree {
     pub(super) fn new(cx: &mut App) -> Self {
-        Self { state: cx.new(|cx| TreeState::new(cx)), root: None, items: Vec::new() }
+        Self { state: cx.new(|cx| TreeState::new(cx)), root: None, items: Vec::new(), naming: None, copied: None }
     }
 
     /// Make the rows again from the last scan, with the items in `expanded` open.
@@ -33,9 +41,24 @@ impl ExplorerTree {
         let Some(root) = &self.root else {
             return;
         };
-        let items = vec![explorer::to_tree_items(root, expanded)];
+        let items = match self.naming.as_ref().and_then(Naming::placeholder) {
+            Some((parent, placeholder)) => {
+                let mut root = root.clone();
+                explorer::insert_first(&mut root, parent, placeholder);
+                vec![explorer::to_tree_items(&root, expanded)]
+            }
+            None => vec![explorer::to_tree_items(root, expanded)],
+        };
         self.items = items.clone();
         self.state.update(cx, |t, cx| t.set_items(items, cx));
+    }
+
+    /// Make the rows again, keeping open what is open, and opening `expand` too.
+    pub(super) fn refresh(&mut self, expand: Option<&str>, cx: &mut App) {
+        let mut expanded = HashSet::new();
+        explorer::expanded_ids(&self.items, &mut expanded);
+        expanded.extend(expand.map(str::to_string));
+        self.show(&expanded, cx);
     }
 }
 
@@ -88,13 +111,44 @@ impl Workspace {
 
     pub(super) fn render_explorer(&self, cx: &mut Context<Self>) -> impl IntoElement {
         let theme = cx.theme();
-        let muted = theme.muted_foreground;
+        let (muted, border, drop_target) = (theme.muted_foreground, theme.border, theme.drop_target);
         let weak = cx.weak_entity();
         let menu_weak = cx.weak_entity();
         let active_path = self.docs.active().map(|d| explorer::file_id(&d.path));
         let startup = self.startup_projects();
+        let naming = self.explorer.naming.as_ref().map(|n| (n.id.clone(), n.input.clone()));
+        let can_paste = self.can_paste();
         v_flex()
             .size_full()
+            .on_action(cx.listener(Self::on_rename_in_explorer))
+            .on_action(cx.listener(Self::on_copy_in_explorer))
+            .on_action(cx.listener(Self::on_paste_in_explorer))
+            .on_action(cx.listener(Self::on_delete_in_explorer))
+            .child(
+                h_flex()
+                    .h(px(30.))
+                    .flex_none()
+                    .px_2()
+                    .gap_0p5()
+                    .border_b_1()
+                    .border_color(border)
+                    .text_sm()
+                    .child(div().flex_1().text_color(muted).child("Solution Explorer"))
+                    .child(
+                        buttons::ghost_button(Button::new("sync-explorer"))
+                            .icon(IconName::ArrowLeft)
+                            .xsmall()
+                            .tooltip("Sync with Active Document (Ctrl+[)")
+                            .on_click(cx.listener(|this, _, _, cx| this.reveal_active_doc(cx))),
+                    )
+                    .child(
+                        buttons::ghost_button(Button::new("refresh-explorer"))
+                            .icon(IconName::RefreshCw)
+                            .xsmall()
+                            .tooltip("Refresh")
+                            .on_click(cx.listener(|this, _, _, cx| this.rescan_tree(false, cx))),
+                    ),
+            )
             .child(
                 div().flex_1().min_h_0().text_sm().child(
                     tree(&self.explorer.state, move |ix, entry, selected, _, _| {
@@ -120,23 +174,40 @@ impl Workspace {
                         let is_active = active_path.as_deref() == Some(id.as_str());
                         let chevron = tree_row::chevron(entry, muted);
                         let weak = weak.clone();
-                        tree_row::row(ix, entry)
+                        let name_input = naming.as_ref().filter(|(naming_id, _)| *naming_id == id).map(|(_, input)| input.clone());
+                        let name = match name_input {
+                            Some(input) => {
+                                let weak = weak.clone();
+                                div()
+                                    .flex_1()
+                                    .min_w_0()
+                                    .capture_key_down(move |event: &KeyDownEvent, _, cx| {
+                                        if event.keystroke.key == "escape" {
+                                            cx.stop_propagation();
+                                            let _ = weak.update(cx, |this, cx| this.cancel_naming(cx));
+                                        }
+                                    })
+                                    // The name keeps the size and place of the label it replaces.
+                                    .child(Input::new(&input).focus_bordered(false).h(px(20.)).px(px(2.)).py_0().rounded(px(2.)).text_sm())
+                                    .into_any_element()
+                            }
+                            None => div().when(bold, |d| d.font_weight(FontWeight::BOLD)).child(item.label.clone()).into_any_element(),
+                        };
+                        let row = tree_row::row(ix, entry)
                             .selected(selected || is_active)
-                            .child(
-                                h_flex()
-                                    .gap_1()
-                                    .child(chevron)
-                                    .child(icon.small())
-                                    .child(div().when(bold, |d| d.font_weight(FontWeight::BOLD)).child(item.label.clone())),
-                            )
-                            .on_click(move |event, window, cx| {
-                                let id = id.clone();
-                                let _ = weak.update(cx, |this, cx| this.on_tree_click(&id, event.click_count(), window, cx));
-                            })
+                            .child(h_flex().w_full().gap_1().child(chevron).child(icon.small()).child(name));
+                        // The row being named takes clicks into its text box.
+                        if naming.as_ref().is_some_and(|(naming_id, _)| *naming_id == id) {
+                            return row;
+                        }
+                        drag_and_drop(row, &id, weak.clone(), drop_target).on_click(move |event, window, cx| {
+                            let id = id.clone();
+                            let _ = weak.update(cx, |this, cx| this.on_tree_click(&id, event.click_count(), window, cx));
+                        })
                     })
                     .context_menu(move |_, entry, menu, _, _| {
                         let id = entry.item().id.to_string();
-                        tree_context_menu(menu, &id, menu_weak.clone())
+                        tree_context_menu(menu, &id, can_paste, menu_weak.clone())
                     }),
                 ),
             )
@@ -177,6 +248,7 @@ fn icon_color(kind: NodeKind) -> Hsla {
 fn tree_context_menu(
     menu: gpui_kit::component::menu::PopupMenu,
     id: &str,
+    can_paste: bool,
     weak: WeakEntity<Workspace>,
 ) -> gpui_kit::component::menu::PopupMenu {
     let kind = explorer::kind_of(id);
@@ -208,16 +280,44 @@ fn tree_context_menu(
                     if let Some(dir) = w4.read_with(cx, |this, _| this.solution.as_ref().map(|s| s.projects[ix].path.clone())).ok().flatten() {
                         cx.reveal_path(&dir);
                     }
-                }));
+                }))
+                .separator();
+            menu = folder_items(menu, id, can_paste, &weak);
         }
         NodeKind::File => {
-            let w = weak.clone();
-            let p = path.clone();
-            menu = menu.item(PopupMenuItem::new("Open").on_click(move |_, window, cx| {
-                if let Some(p) = &p {
-                    let _ = w.update(cx, |this, cx| this.open_file(p, true, window, cx));
-                }
-            }));
+            let (w1, w2, w3, w4) = (weak.clone(), weak.clone(), weak.clone(), weak.clone());
+            let (p1, p2) = (path.clone(), path.clone());
+            let (row, row2) = (id.to_string(), id.to_string());
+            menu = menu
+                .item(PopupMenuItem::new("Open").on_click(move |_, window, cx| {
+                    if let Some(p) = &p1 {
+                        let _ = w1.update(cx, |this, cx| this.open_file(p, true, window, cx));
+                    }
+                }))
+                .separator()
+                .item(PopupMenuItem::new("Copy").on_click(move |_, _, cx| {
+                    if let Some(p) = &p2 {
+                        let _ = w2.update(cx, |this, _| this.copy_file(p.clone()));
+                    }
+                }))
+                .item(PopupMenuItem::new("Rename").on_click(move |_, window, cx| {
+                    let _ = w3.update(cx, |this, cx| this.begin_rename(&row, window, cx));
+                }))
+                .item(PopupMenuItem::new("Delete").on_click(move |_, window, cx| {
+                    let _ = w4.update(cx, |this, cx| this.delete_row(&row2, window, cx));
+                }));
+        }
+        NodeKind::Folder if path.is_some() => {
+            menu = folder_items(menu, id, can_paste, &weak);
+            let (w1, w2) = (weak.clone(), weak.clone());
+            let (row1, row2) = (id.to_string(), id.to_string());
+            menu = menu
+                .item(PopupMenuItem::new("Rename").on_click(move |_, window, cx| {
+                    let _ = w1.update(cx, |this, cx| this.begin_rename(&row1, window, cx));
+                }))
+                .item(PopupMenuItem::new("Delete").on_click(move |_, window, cx| {
+                    let _ = w2.update(cx, |this, cx| this.delete_row(&row2, window, cx));
+                }));
         }
         NodeKind::Solution => {
             let w = weak.clone();
@@ -237,4 +337,56 @@ fn tree_context_menu(
             .item(PopupMenuItem::new("Open Containing Folder").on_click(move |_, _, cx| cx.reveal_path(&p2)));
     }
     menu
+}
+
+/// What a folder's or project's menu offers for its files: Add File, Add Folder and Paste.
+fn folder_items(
+    menu: gpui_kit::component::menu::PopupMenu,
+    id: &str,
+    can_paste: bool,
+    weak: &WeakEntity<Workspace>,
+) -> gpui_kit::component::menu::PopupMenu {
+    let (w1, w2, w3) = (weak.clone(), weak.clone(), weak.clone());
+    let (row1, row2, row3) = (id.to_string(), id.to_string(), id.to_string());
+    menu.item(PopupMenuItem::new("Add File").on_click(move |_, window, cx| {
+        let _ = w1.update(cx, |this, cx| this.begin_create(&row1, false, window, cx));
+    }))
+    .item(PopupMenuItem::new("Add Folder").on_click(move |_, window, cx| {
+        let _ = w2.update(cx, |this, cx| this.begin_create(&row2, true, window, cx));
+    }))
+    .when(can_paste, |menu| {
+        menu.item(PopupMenuItem::new("Paste").on_click(move |_, _, cx| {
+            let _ = w3.update(cx, |this, cx| {
+                if let Some(folder) = this.folder_of_row(&row3) {
+                    this.paste_into(&folder, cx);
+                }
+            });
+        }))
+    })
+}
+
+/// Let a file's or folder's row be dragged, and the rows of folders, projects and
+/// files take drops: into the folder, the project's folder or the file's folder.
+fn drag_and_drop(row: ListItem, id: &str, weak: WeakEntity<Workspace>, highlight: Hsla) -> ListItem {
+    let kind = explorer::kind_of(id);
+    let row = match (kind, explorer::path_of(id)) {
+        (NodeKind::File | NodeKind::Folder, Some(path)) => {
+            let dragged = DraggedEntry { path, folder: kind == NodeKind::Folder };
+            row.on_drag(dragged, |dragged, _, _, cx| cx.new(|_| dragged.clone()))
+        }
+        _ => row,
+    };
+    if !matches!(kind, NodeKind::File | NodeKind::Folder | NodeKind::Project) {
+        return row;
+    }
+    let (w1, w2) = (weak.clone(), weak);
+    let (id1, id2) = (id.to_string(), id.to_string());
+    row.can_drop(move |dragged, _, cx| {
+        let Some(dragged) = dragged.downcast_ref::<DraggedEntry>() else { return false };
+        w1.read_with(cx, |this, _| this.can_drop_on(dragged, &id1)).unwrap_or(false)
+    })
+    .drag_over::<DraggedEntry>(move |style, _, _, _| style.bg(highlight))
+    .on_drop(move |dragged: &DraggedEntry, _, cx| {
+        let _ = w2.update(cx, |this, cx| this.drop_on(dragged, &id2, cx));
+    })
 }

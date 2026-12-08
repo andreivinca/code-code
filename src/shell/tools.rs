@@ -10,8 +10,8 @@ use serde_json::{Value, json};
 use super::Shell;
 use crate::git;
 use crate::mcp::{self, Tool, ToolArgs, ToolCall};
-use crate::paths::same_path;
-use crate::workspace::{BuildScope, RunState, Workspace};
+use crate::paths::{self, same_path};
+use crate::workspace::{BuildScope, RunState, Step, Workspace};
 
 enum ToolResult {
     Done(Value),
@@ -67,6 +67,19 @@ impl Shell {
             Tool::OpenFile => self.open_file(args, window, cx),
             Tool::OpenProject => self.open_project_tool(args, window, cx),
             Tool::ListWorktrees => self.list_worktrees(args),
+            Tool::SetBreakpoints => self.set_breakpoints(args, window, cx),
+            Tool::ListBreakpoints => self.list_breakpoints(args, window, cx),
+            Tool::GetDebugState => self.get_debug_state(args, window, cx),
+            Tool::Continue => self.continue_debugging(None, args, window, cx),
+            Tool::Step => self.step(args, window, cx),
+            Tool::Pause => self.pause(args, window, cx),
+            Tool::Evaluate => self.evaluate(args, window, cx),
+            Tool::CreateFile => self.create(false, args, window, cx),
+            Tool::CreateFolder => self.create(true, args, window, cx),
+            Tool::Rename => self.rename(args, window, cx),
+            Tool::Move => self.move_path(args, window, cx),
+            Tool::CopyFile => self.copy_file(args, window, cx),
+            Tool::Delete => self.delete(args, window, cx),
         }
     }
 
@@ -97,7 +110,7 @@ impl Shell {
             if restart {
                 w.stop(cx);
             }
-            w.mcp_start(cx)
+            w.mcp_start(args.flag("debug", false), cx)
         })?;
         Ok(self.after_build(workspace, args, cx))
     }
@@ -133,19 +146,7 @@ impl Shell {
     fn open_file(&mut self, args: &ToolArgs, window: &mut Window, cx: &mut Context<Self>) -> anyhow::Result<ToolResult> {
         let path = PathBuf::from(args.required_text("path")?);
         anyhow::ensure!(path.is_file(), "No such file: {}", path.display());
-        let ix = match args.text("project") {
-            Some(query) => self.find_project(query)?,
-            // The project whose folder holds the file, the innermost one if several do.
-            None => self
-                .projects
-                .iter()
-                .enumerate()
-                .filter_map(|(ix, p)| p.path.parent().filter(|dir| path.starts_with(dir)).map(|dir| (ix, dir.as_os_str().len())))
-                .max_by_key(|(_, len)| *len)
-                .map(|(ix, _)| ix)
-                .or(self.active)
-                .ok_or_else(|| anyhow::anyhow!("No project is open"))?,
-        };
+        let ix = self.project_for_path(&path, args.text("project"))?;
         self.activate(ix, window, cx);
         let workspace = self.loaded_workspace(ix, window, cx)?;
         let line = args.number("line").unwrap_or(1) as usize;
@@ -184,6 +185,136 @@ impl Shell {
             })
             .collect();
         Ok(ToolResult::Done(json!({ "worktrees": worktrees })))
+    }
+
+    fn set_breakpoints(&mut self, args: &ToolArgs, window: &mut Window, cx: &mut Context<Self>) -> anyhow::Result<ToolResult> {
+        let workspace = self.resolve(args.text("project"), window, cx)?;
+        let path = PathBuf::from(args.required_text("path")?);
+        let lines = args
+            .value("lines")
+            .and_then(Value::as_array)
+            .ok_or_else(|| anyhow::anyhow!("`lines` is required: a list of 1-based line numbers"))?
+            .iter()
+            .map(|line| line.as_u64().map(|l| l as usize).ok_or_else(|| anyhow::anyhow!("Invalid line: {line}")))
+            .collect::<anyhow::Result<Vec<_>>>()?;
+        workspace.update(cx, |w, cx| w.set_breakpoints(&path, &lines, cx))?;
+        Ok(ToolResult::Done(workspace.read(cx).breakpoints_json()))
+    }
+
+    fn list_breakpoints(&mut self, args: &ToolArgs, window: &mut Window, cx: &mut Context<Self>) -> anyhow::Result<ToolResult> {
+        let workspace = self.resolve(args.text("project"), window, cx)?;
+        Ok(ToolResult::Done(workspace.read(cx).breakpoints_json()))
+    }
+
+    fn get_debug_state(&mut self, args: &ToolArgs, window: &mut Window, cx: &mut Context<Self>) -> anyhow::Result<ToolResult> {
+        let workspace = self.resolve(args.text("project"), window, cx)?;
+        Ok(self.debug_state_when_settled(workspace, args, false, cx))
+    }
+
+    /// Continue, or take one step when `step` is given.
+    fn continue_debugging(&mut self, step: Option<Step>, args: &ToolArgs, window: &mut Window, cx: &mut Context<Self>) -> anyhow::Result<ToolResult> {
+        let workspace = self.resolve(args.text("project"), window, cx)?;
+        workspace.update(cx, |w, cx| w.mcp_continue(step, cx))?;
+        Ok(self.debug_state_when_settled(workspace, args, true, cx))
+    }
+
+    fn step(&mut self, args: &ToolArgs, window: &mut Window, cx: &mut Context<Self>) -> anyhow::Result<ToolResult> {
+        let step = match args.text("kind").unwrap_or("over") {
+            "over" => Step::Over,
+            "into" => Step::Into,
+            "out" => Step::Out,
+            other => anyhow::bail!("Unknown kind '{other}': over, into or out"),
+        };
+        self.continue_debugging(Some(step), args, window, cx)
+    }
+
+    fn pause(&mut self, args: &ToolArgs, window: &mut Window, cx: &mut Context<Self>) -> anyhow::Result<ToolResult> {
+        let workspace = self.resolve(args.text("project"), window, cx)?;
+        workspace.update(cx, |w, cx| w.mcp_pause(cx))?;
+        Ok(self.debug_state_when_settled(workspace, args, true, cx))
+    }
+
+    fn evaluate(&mut self, args: &ToolArgs, window: &mut Window, cx: &mut Context<Self>) -> anyhow::Result<ToolResult> {
+        let workspace = self.resolve(args.text("project"), window, cx)?;
+        let (frame, depth) = (args.number("frame").unwrap_or(0) as usize, args.number("depth").unwrap_or(1) as usize);
+        let evaluation = workspace.read(cx).mcp_evaluate(args.required_text("expression")?, frame, depth)?;
+        Ok(ToolResult::Later(cx.spawn(async move |_, _| evaluation.await)))
+    }
+
+    /// The debug state once there is nothing to wait for (see `Workspace::debug_settled`)
+    /// or the timeout passed; at once when the call does not wait (`wait` by default).
+    fn debug_state_when_settled(&self, workspace: Entity<Workspace>, args: &ToolArgs, wait: bool, cx: &mut Context<Self>) -> ToolResult {
+        let wait = args.flag("wait", wait);
+        let (frame, depth) = (args.number("frame").unwrap_or(0) as usize, args.number("depth").unwrap_or(1) as usize);
+        let timeout = Duration::from_secs(args.number("timeout_seconds").unwrap_or(30));
+        ToolResult::Later(cx.spawn(async move |_, cx| {
+            let deadline = Instant::now() + timeout;
+            while wait && Instant::now() < deadline && !cx.update(|cx| workspace.read(cx).debug_settled()) {
+                cx.background_executor().timer(Duration::from_millis(300)).await;
+            }
+            cx.update(|cx| workspace.read(cx).debug_state(frame, depth))?.await
+        }))
+    }
+
+    /// Create an empty file, or a folder, at `path`.
+    fn create(&mut self, folder: bool, args: &ToolArgs, window: &mut Window, cx: &mut Context<Self>) -> anyhow::Result<ToolResult> {
+        let (path, workspace) = self.path_and_workspace(args, window, cx)?;
+        let dir = path.parent().ok_or_else(|| anyhow::anyhow!("{} has no folder", path.display()))?.to_path_buf();
+        let name = paths::file_name(&path);
+        let created = workspace.update(cx, |w, cx| w.create_path(&dir, &name, folder, window, cx))?;
+        Ok(ToolResult::Done(json!({ "path": created })))
+    }
+
+    fn rename(&mut self, args: &ToolArgs, window: &mut Window, cx: &mut Context<Self>) -> anyhow::Result<ToolResult> {
+        let (path, workspace) = self.path_and_workspace(args, window, cx)?;
+        let name = args.required_text("new_name")?;
+        let renamed = workspace.update(cx, |w, cx| w.rename_path(&path, name, cx))?;
+        Ok(ToolResult::Done(json!({ "path": renamed })))
+    }
+
+    fn move_path(&mut self, args: &ToolArgs, window: &mut Window, cx: &mut Context<Self>) -> anyhow::Result<ToolResult> {
+        let (path, workspace) = self.path_and_workspace(args, window, cx)?;
+        let folder = PathBuf::from(args.required_text("to_folder")?);
+        let moved = workspace.update(cx, |w, cx| w.move_path(&path, &folder, cx))?;
+        Ok(ToolResult::Done(json!({ "path": moved })))
+    }
+
+    fn copy_file(&mut self, args: &ToolArgs, window: &mut Window, cx: &mut Context<Self>) -> anyhow::Result<ToolResult> {
+        let (path, workspace) = self.path_and_workspace(args, window, cx)?;
+        let folder = PathBuf::from(args.required_text("to_folder")?);
+        let copy = workspace.update(cx, |w, cx| w.copy_path(&path, &folder, cx))?;
+        Ok(ToolResult::Done(json!({ "path": copy })))
+    }
+
+    fn delete(&mut self, args: &ToolArgs, window: &mut Window, cx: &mut Context<Self>) -> anyhow::Result<ToolResult> {
+        let (path, workspace) = self.path_and_workspace(args, window, cx)?;
+        workspace.update(cx, |w, cx| w.delete_path(&path, window, cx))?;
+        Ok(ToolResult::Done(json!({ "deleted": path })))
+    }
+
+    /// The `path` a file tool acts on, and the project it acts in: the one named, else
+    /// the one whose folder holds the path.
+    fn path_and_workspace(&mut self, args: &ToolArgs, window: &mut Window, cx: &mut Context<Self>) -> anyhow::Result<(PathBuf, Entity<Workspace>)> {
+        let path = PathBuf::from(args.required_text("path")?);
+        anyhow::ensure!(path.is_absolute(), "`path` must be absolute: {}", path.display());
+        let ix = self.project_for_path(&path, args.text("project"))?;
+        Ok((path, self.loaded_workspace(ix, window, cx)?))
+    }
+
+    /// The project named by `query`, else the one whose folder holds `path` (the innermost
+    /// one if several do), else the active one.
+    fn project_for_path(&self, path: &Path, query: Option<&str>) -> anyhow::Result<usize> {
+        if let Some(query) = query {
+            return self.find_project(query);
+        }
+        self.projects
+            .iter()
+            .enumerate()
+            .filter_map(|(ix, p)| p.path.parent().filter(|dir| path.starts_with(dir)).map(|dir| (ix, dir.as_os_str().len())))
+            .max_by_key(|(_, len)| *len)
+            .map(|(ix, _)| ix)
+            .or(self.active)
+            .ok_or_else(|| anyhow::anyhow!("No project is open"))
     }
 
     /// Report a build that was just started, after it ends unless the call says not to wait.

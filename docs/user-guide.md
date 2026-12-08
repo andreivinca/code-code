@@ -35,7 +35,18 @@ code-code path\to\folder       # opens the solution in a folder (.slnx preferred
 - Click a file to preview it, double-click to open it and focus the editor.
 - Startup projects are shown in bold.
 - Right-click a project: Set as Startup Project, Build, Edit Project File, Open Folder in File
-  Explorer. Right-click a file: Open, Copy Full Path, Open Containing Folder.
+  Explorer, Add File, Add Folder, Paste. Right-click a folder: Add File, Add Folder, Paste,
+  Rename, Delete. Right-click a file: Open, Copy, Rename, Delete, Copy Full Path, Open
+  Containing Folder.
+- Delete (the Delete key) asks first, then deletes the file or folder permanently (not to the
+  recycle bin) and closes its open editors.
+- Rename (F2) and Add File / Add Folder turn the row into a text box, as in Visual Studio: Enter
+  or clicking elsewhere takes the name, Escape cancels. Open files and breakpoints follow a
+  rename; a new file opens in the editor.
+- Copy (Ctrl+C) a file, then Paste (Ctrl+V) into a folder or project. A name already in use
+  becomes `Name - Copy.ext`.
+- Drag a file or folder onto a folder or project to move it there (onto a file: into that file's
+  folder). Open files and breakpoints go with it.
 - ← in the header (Ctrl+[) selects the active file in the tree; ↻ rescans.
 - The tree follows changes made by other tools automatically.
 
@@ -54,11 +65,28 @@ code-code path\to\folder       # opens the solution in a folder (.slnx preferred
 | Configuration | Debug, Release, … from the solution |
 | Startup | A `.slnLaunch` profile (several projects) or a single startable project |
 | Launch profile | For a single project: its `launchSettings.json` profile (http, https, …) |
-| ▶ Start | Build the startup projects, then run each in its own terminal tab |
+| ▶ Start | Build the startup projects, then run each under the debugger in its own terminal tab; **Continue** while paused |
 | ■ Stop | End the build and every started process (red while something runs) |
 | ↻ Restart | Stop, then Start |
+| ⏸ Break All, Step Over / Into / Out | While apps run under the debugger |
 
 After a failed build, double-click an error line in the Build tab to jump to it.
+
+## Debugging
+
+- F5 runs the apps under [netcoredbg](https://github.com/Samsung/netcoredbg); Ctrl+F5 runs them
+  without it. code-code looks for netcoredbg in a `netcoredbg` folder next to it (the release
+  packages ship it there), then on the `PATH`. When it finds none, the first F5 downloads it (a few
+  MB, with the `curl` and `tar` that Windows 10+ and Linux have) into
+  `%LOCALAPPDATA%\code-code` on Windows or `~/.local/share/code-code` on Linux.
+- Click the margin left of the line numbers, or press F9, to toggle a breakpoint. Breakpoints move
+  with their lines as you edit, and are remembered per solution.
+- When an app stops (a breakpoint, a step, Break All, or an exception its own code does not
+  handle), the editor opens at the statement, highlighted, and the **Debug** tab on the right shows
+  the call stack and the locals. Click a frame to see its statement and locals; click a variable
+  with an arrow to expand its members.
+- An app's tab shows its output as the debugger reports it, so it takes no keyboard input.
+  ASP.NET apps also log to the debugger, so each log line can appear twice.
 
 ## Terminals
 
@@ -72,9 +100,12 @@ After a failed build, double-click an error line in the Build tab to jump to it.
 
 | Keys | Action |
 | --- | --- |
-| F5 / Ctrl+F5 | Start (both start without debugging for now) |
+| F5 | Start under the debugger, or Continue when paused |
+| Ctrl+F5 | Start without debugging |
 | Shift+F5 | Stop |
 | Ctrl+Shift+F5 | Restart |
+| F9 | Toggle breakpoint |
+| F10 / F11 / Shift+F11 | Step over / into / out |
 | Ctrl+Shift+B | Build solution |
 | Ctrl+S / Ctrl+Shift+S | Save / Save all |
 | Ctrl+O / Ctrl+Shift+O | Open file / Open solution |
@@ -87,6 +118,7 @@ After a failed build, double-click an error line in the Build tab to jump to it.
 | Ctrl+Tab / Ctrl+Shift+Tab | Next / previous tab |
 | Ctrl+` / Ctrl+Shift+` | Toggle terminal panel / New terminal |
 | Ctrl+[ | Select the active file in Solution Explorer |
+| F2, Ctrl+C, Ctrl+V, Delete | In Solution Explorer: rename, copy a file, paste it, delete |
 
 On macOS, Cmd replaces Ctrl for the Ctrl-letter shortcuts.
 
@@ -95,4 +127,5 @@ On macOS, Cmd replaces Ctrl for the Ctrl-letter shortcuts.
 - **File:** Open Solution, Open File, Save, Save All, Close Solution, Copy MCP Server URL.
 - **View:** Terminal, New Terminal, Sync with Active Document.
 - **Build:** Build Solution, Rebuild Solution, Build Startup Projects.
-- **Debug:** Start, Start Without Debugging, Stop, Restart.
+- **Debug:** Start / Continue, Start Without Debugging, Stop, Restart, Break All, Step Over,
+  Step Into, Step Out, Toggle Breakpoint.

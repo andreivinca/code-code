@@ -9,6 +9,7 @@ use gpui_kit::*;
 
 use super::Workspace;
 use super::actions::*;
+use super::debug::Step;
 use super::run::{RunState, Startup};
 use crate::mcp;
 use crate::theme;
@@ -80,10 +81,17 @@ impl Workspace {
                                     .menu("Build Startup Projects", Box::new(BuildStartup))
                             })
                             .submenu("Debug", window, cx, |menu, _, _| {
-                                menu.menu("Start", Box::new(Start))
+                                menu.menu("Start / Continue", Box::new(Start))
                                     .menu("Start Without Debugging", Box::new(StartWithoutDebugging))
                                     .menu("Stop", Box::new(Stop))
                                     .menu("Restart", Box::new(Restart))
+                                    .separator()
+                                    .menu("Break All", Box::new(BreakAll))
+                                    .menu("Step Over", Box::new(StepOver))
+                                    .menu("Step Into", Box::new(StepInto))
+                                    .menu("Step Out", Box::new(StepOut))
+                                    .separator()
+                                    .menu("Toggle Breakpoint", Box::new(ToggleBreakpoint))
                             })
                         })),
                         )
@@ -179,6 +187,12 @@ impl Workspace {
         };
 
         let running = self.run.state != RunState::Idle;
+        let paused = self.debug.is_paused();
+        let start_tooltip = if paused {
+            "Continue (F5)"
+        } else {
+            "Start (F5)"
+        };
         // What runs on the left, how it runs on the right, split by a little space.
         // Occlude the title bar's drag area: on Windows a press over it otherwise becomes a
         // window move and the buttons never get the click.
@@ -188,12 +202,16 @@ impl Workspace {
             .child(
                 buttons::ghost_button(Button::new("start"))
                     // Color only when enabled; disabled, the button dims every icon alike.
-                    .icon(Icon::new(IconName::Play).when(has_solution && idle, |i| i.text_color(rgb(theme::RUNNING))))
-                    .label(if self.run.state == RunState::Building { "Building..." } else { "Start" })
+                    .icon(Icon::new(IconName::Play).when(has_solution && (idle || paused), |i| i.text_color(rgb(theme::RUNNING))))
+                    .label(match self.run.state {
+                        RunState::Building => "Building...",
+                        _ if paused => "Continue",
+                        _ => "Start",
+                    })
                     .small()
-                    .disabled(!has_solution || !idle)
-                    .tooltip("Start (F5)")
-                    .on_click(cx.listener(|this, _, _, cx| this.start(cx))),
+                    .disabled(!has_solution || !(idle || paused))
+                    .tooltip(start_tooltip)
+                    .on_click(cx.listener(|this, _, _, cx| this.start_or_continue(cx))),
             )
             .child(
                 buttons::ghost_button(Button::new("stop"))
@@ -210,7 +228,8 @@ impl Workspace {
                     .disabled(!running)
                     .tooltip("Restart (Ctrl+Shift+F5)")
                     .on_click(cx.listener(|this, _, _, cx| this.restart(cx))),
-            );
+            )
+            .when(self.debug.is_active(), |el| el.child(div().w_2()).child(self.render_debug_controls(paused, cx)));
         h_flex()
             .occlude()
             .flex_none()
@@ -224,5 +243,31 @@ impl Workspace {
             .children(profile_button)
             .child(div().w_2())
             .child(run_controls)
+    }
+
+    /// Break All and the steps, while apps run under the debugger.
+    fn render_debug_controls(&self, paused: bool, cx: &mut Context<Self>) -> impl IntoElement {
+        let step = |id: &'static str, icon: gpui_kit::assets::IconName, tooltip: &'static str, step: Step| {
+            buttons::ghost_button(Button::new(id))
+                .icon(Icon::new(icon))
+                .small()
+                .disabled(!paused)
+                .tooltip(tooltip)
+                .on_click(cx.listener(move |this, _, _, cx| this.step(step, cx)))
+        };
+        h_flex()
+            .gap_0p5()
+            .items_center()
+            .child(
+                buttons::ghost_button(Button::new("break-all"))
+                    .icon(IconName::Pause)
+                    .small()
+                    .disabled(paused)
+                    .tooltip("Break All")
+                    .on_click(cx.listener(|this, _, _, cx| this.pause_debugging(cx))),
+            )
+            .child(step("step-over", gpui_kit::assets::IconName::RedoDot, "Step Over (F10)", Step::Over))
+            .child(step("step-into", gpui_kit::assets::IconName::ArrowDownToDot, "Step Into (F11)", Step::Into))
+            .child(step("step-out", gpui_kit::assets::IconName::ArrowUpFromDot, "Step Out (Shift+F11)", Step::Out))
     }
 }

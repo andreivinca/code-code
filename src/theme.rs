@@ -16,6 +16,10 @@ pub const ERROR: u32 = 0xe51400;
 pub const FOLDER: u32 = 0xdcb67a;
 /// Modified files, and the tabs that show their changes.
 pub const MODIFIED: u32 = 0xe2c08d;
+/// Breakpoints in the editor's gutter.
+pub const BREAKPOINT: u32 = 0xe51400;
+/// The line where the debugger stopped: its arrow, and (faint) its background.
+pub const CURRENT_STATEMENT: u32 = 0xffcc00;
 
 /// Visual Studio dark palette and density.
 pub fn apply(cx: &mut App) {

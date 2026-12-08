@@ -27,7 +27,16 @@ impl Workspace {
             .size_full()
             .bg(theme.background)
             .map(|el| match &doc.view {
-                DocView::Editor(editor) => el.child(Editor::new(editor).bordered(false).h(relative(1.))),
+                DocView::Editor(editor) => {
+                    let clicked = editor.clone();
+                    // Before the editor sees the press: in the breakpoint column it must not move the caret.
+                    let gutter = cx.listener(move |this, event: &MouseDownEvent, _, cx| {
+                        if event.button == MouseButton::Left && this.click_gutter(&clicked, event.position, cx) {
+                            cx.stop_propagation();
+                        }
+                    });
+                    el.capture_any_mouse_down(gutter).child(Editor::new(editor).bordered(false).h(relative(1.)))
+                }
                 DocView::Diff { state, .. } => el.child(Diff::new(state).size_full()),
             })
             .into_any_element()

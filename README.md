@@ -14,7 +14,7 @@ will come from Roslyn (see `roslyn/`). Runs on Windows and Linux.
   Solution Explorer and run settings. Switching keeps everything alive in the
   background; a dot shows projects that are building (orange) or running
   (green). Projects load on first selection and are restored on start.
-- Right panel with three tabs:
+- Right panel with these tabs:
   - **Solution Explorer**: solution folders, projects, files with file-type
     icons (VS-style nesting, `bin`/`obj`/`node_modules` hidden), startup
     projects in bold, context menus.
@@ -23,6 +23,7 @@ will come from Roslyn (see `roslyn/`). Runs on Windows and Linux.
     Shift+F4 step through them.
   - **Changes** (git repositories only): the changed files as a folder tree
     with their status; click one to see its diff against HEAD.
+  - **Debug** (while debugging): the call stack and locals of the paused app.
 - **Go to File** (Ctrl+P): fuzzy file finder, like VS Code's.
 - Editor tabs with syntax highlighting (tree-sitter), find/replace (Ctrl+F),
   keeps each file's BOM and line endings, reloads files changed on disk by
@@ -36,19 +37,28 @@ will come from Roslyn (see `roslyn/`). Runs on Windows and Linux.
   `.vs/code-code/startup.slnf`) in a **Build** terminal tab, then starts each
   project with `dotnet run --no-build` and its launch profile in its own tab,
   and opens the browser once the app accepts connections (if the profile asks).
+- **Debugger** (through [netcoredbg](https://github.com/Samsung/netcoredbg),
+  shipped in the release packages, downloaded on first use otherwise): F5 starts the apps under it, Ctrl+F5
+  without. Breakpoints (click the left margin or F9, remembered per solution),
+  Continue, Break All, Step Over / Into / Out, the call stack and expandable
+  locals in a **Debug** tab, the current statement highlighted in the editor,
+  and stopping on exceptions the app's code leaves unhandled.
 - Terminal panel at the bottom with tabs: **+** opens a new shell (PowerShell
   on Windows, `$SHELL` elsewhere) in the solution folder; full colors,
   scrollback, paste. Double-click a build error line to jump to it.
 - Remembers the open projects and, per project, the configuration, startup
-  selection and open files.
+  selection, open files and breakpoints.
 
 ## Shortcuts
 
 | Key | Action |
 | --- | --- |
-| F5 / Ctrl+F5 | Start (no debugger yet: both start without debugging) |
+| F5 | Start under the debugger, or Continue when paused |
+| Ctrl+F5 | Start without debugging |
 | Shift+F5 | Stop |
 | Ctrl+Shift+F5 | Restart |
+| F9 | Toggle breakpoint |
+| F10 / F11 / Shift+F11 | Step over / into / out |
 | Ctrl+Shift+B | Build solution |
 | Ctrl+S / Ctrl+Shift+S | Save / Save all |
 | Ctrl+Shift+O / Ctrl+O | Open solution / file |
@@ -60,6 +70,7 @@ will come from Roslyn (see `roslyn/`). Runs on Windows and Linux.
 | Ctrl+F4, Ctrl+Tab | Close tab, next tab |
 | Ctrl+` / Ctrl+Shift+` | Toggle terminal panel / new terminal |
 | Ctrl+[ | Select the current file in Solution Explorer |
+| F2, Ctrl+C, Ctrl+V, Delete | In Solution Explorer: rename, copy a file, paste it, delete |
 
 ## MCP server (for coding agents)
 
@@ -73,12 +84,18 @@ MCP Server URL). The port is `mcp_port` in `%APPDATA%\code-code\state.json`.
 | `get_status` | Configuration, startup selection and options, open files, terminal tabs |
 | `build` | Build the solution or the startup projects; returns errors/warnings with file, line, column |
 | `get_build_errors` | Errors and warnings of the last build |
-| `start` / `restart` / `stop` | F5 / Ctrl+Shift+F5 / Shift+F5 |
+| `start` / `restart` / `stop` | Ctrl+F5 (F5 with `debug: true`) / Ctrl+Shift+F5 / Shift+F5 |
 | `get_terminal_output` | Text of a terminal tab (an app's console, the build, a shell) |
 | `set_startup` | Pick a launch profile or project, and/or the configuration |
 | `open_project` | Open a solution or a git worktree folder as a project and show it |
 | `list_worktrees` | The git worktrees of a project's repository |
 | `open_file` | Show a file at a line/column, switching to its project |
+| `set_breakpoints` / `list_breakpoints` | Breakpoints of a file / of the project |
+| `get_debug_state` | Running or paused; where, why, call stack and locals |
+| `continue` / `step` / `pause` | F5 / F10, F11, Shift+F11 / Break All |
+| `evaluate` | A C# expression in a frame of the paused app |
+| `create_file` / `create_folder` | Add File / Add Folder |
+| `rename` / `move` / `copy_file` / `delete` | Rename, drag into a folder, Copy and Paste, Delete |
 
 Tools take an optional `project` (name, git branch or solution path); the
 default is the project shown in the IDE. `build`, `start` and `restart` wait

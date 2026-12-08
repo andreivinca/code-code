@@ -19,7 +19,7 @@ use alacritty_terminal::sync::FairMutex;
 use alacritty_terminal::term::cell::Flags;
 use alacritty_terminal::term::{Config, Term, TermMode};
 use alacritty_terminal::tty;
-use alacritty_terminal::vte::ansi::{Color, CursorShape, NamedColor};
+use alacritty_terminal::vte::ansi::{Color, CursorShape, NamedColor, Processor};
 use gpui_kit::component::ActiveTheme as _;
 use gpui_kit::*;
 use smol::channel::Sender;
@@ -97,12 +97,24 @@ impl Dimensions for Size {
     }
 }
 
+/// Where a terminal's text comes from.
+enum Source {
+    /// A process in a pseudo-terminal, which gets the keys typed.
+    Pty {
+        notifier: Notifier,
+        /// The process id until it has exited.
+        pid: Option<u32>,
+    },
+    /// Text handed to [`TerminalView::feed`]: the output of a program under the
+    /// debugger, which has no input.
+    Output(Processor),
+}
+
 pub struct TerminalView {
     pub kind: TerminalKind,
     pub title: SharedString,
     term: Arc<FairMutex<Term<Listener>>>,
-    notifier: Notifier,
-    pid: Option<u32>,
+    source: Source,
     /// `None` while the process runs.
     exit: Option<Exit>,
     focus: FocusHandle,
@@ -183,8 +195,7 @@ impl TerminalView {
             kind: parts.kind,
             title: parts.title,
             term: parts.term,
-            notifier: parts.notifier,
-            pid: parts.pid,
+            source: Source::Pty { notifier: parts.notifier, pid: parts.pid },
             exit: None,
             focus: cx.focus_handle(),
             size: parts.size,
@@ -193,6 +204,42 @@ impl TerminalView {
             scroll_remainder: 0.,
             on_double_click: None,
         }
+    }
+
+    /// A terminal showing the text given to [`Self::feed`] until [`Self::finish`].
+    pub fn output(kind: TerminalKind, title: impl Into<SharedString>, cx: &mut Context<Self>) -> Self {
+        let size = Size { columns: 120, lines: 24 };
+        let config = Config { scrolling_history: 20_000, ..Config::default() };
+        // Nothing answers the terminal's requests (there is no process to answer).
+        let (tx, _) = smol::channel::unbounded::<TermEvent>();
+        Self {
+            kind,
+            title: title.into(),
+            term: Arc::new(FairMutex::new(Term::new(config, &size, Listener(tx)))),
+            source: Source::Output(Processor::new()),
+            exit: None,
+            focus: cx.focus_handle(),
+            size,
+            bounds: Rc::new(StdCell::new(None)),
+            cell_width: px(8.),
+            scroll_remainder: 0.,
+            on_double_click: None,
+        }
+    }
+
+    /// Show `text` as a program's output. Lines end in `\n` alone: no terminal
+    /// driver adds the carriage return a pseudo-terminal would.
+    pub fn feed(&mut self, text: &str, cx: &mut Context<Self>) {
+        let Source::Output(parser) = &mut self.source else { return };
+        let text = text.replace('\n', "\r\n");
+        parser.advance(&mut *self.term.lock(), text.as_bytes());
+        cx.notify();
+    }
+
+    /// The program whose output this shows has ended.
+    pub fn finish(&mut self, exit: Exit, cx: &mut Context<Self>) {
+        self.on_exit(exit, cx);
+        cx.notify();
     }
 
     pub fn on_double_click(&mut self, f: impl Fn(String, &mut Window, &mut App) + 'static) {
@@ -210,13 +257,15 @@ impl TerminalView {
 
     /// Kill the process and everything it started.
     pub fn kill(&mut self) {
-        if let Some(pid) = self.pid.take() {
-            crate::process::kill_tree(pid);
+        if let Source::Pty { notifier, pid } = &mut self.source {
+            if let Some(pid) = pid.take() {
+                crate::process::kill_tree(pid);
+            }
+            let _ = notifier.0.send(Msg::Shutdown);
         }
         if self.exit.is_none() {
             self.exit = Some(Exit::Killed);
         }
-        let _ = self.notifier.0.send(Msg::Shutdown);
     }
 
     /// Every line of output (scrollback included), joining soft-wrapped rows.
@@ -271,7 +320,9 @@ impl TerminalView {
     /// The process is gone. Its id may be given to another process from now on, so
     /// forget it: a later [`Self::kill`] must not reach whatever runs under it then.
     fn on_exit(&mut self, exit: Exit, cx: &mut Context<Self>) {
-        self.pid = None;
+        if let Source::Pty { pid, .. } = &mut self.source {
+            *pid = None;
+        }
         if self.exit.is_none() {
             self.exit = Some(exit);
             cx.emit(TerminalEvent::Exited(exit));
@@ -280,15 +331,19 @@ impl TerminalView {
 
     fn write(&self, bytes: impl Into<Cow<'static, [u8]>>) {
         let bytes = bytes.into();
-        if !bytes.is_empty() {
-            let _ = self.notifier.0.send(Msg::Input(bytes));
+        if let Source::Pty { notifier, .. } = &self.source {
+            if !bytes.is_empty() {
+                let _ = notifier.0.send(Msg::Input(bytes));
+            }
         }
     }
 
     fn resize(&mut self, size: Size) {
         self.size = size;
         self.term.lock().resize(size);
-        let _ = self.notifier.0.send(Msg::Resize(window_size(size, self.cell_width)));
+        if let Source::Pty { notifier, .. } = &self.source {
+            let _ = notifier.0.send(Msg::Resize(window_size(size, self.cell_width)));
+        }
     }
 
     fn paste(&self, cx: &mut Context<Self>) {

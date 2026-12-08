@@ -10,14 +10,28 @@ use gpui_kit::{AssetSource, Hsla, Result, SharedString, rgb};
 
 icon_assets!(FileIcons, [
     FileCode, FileBraces, FileCog, FileTerminal, FileImage, FileText, FileKey, FileLock, CodeXml, Hash, Database,
-    Container, GitBranch, Plug,
+    Container, GitBranch, Plug, Bug, Pause, RedoDot, ArrowDownToDot, ArrowUpFromDot,
 ]);
+
+/// The breakpoint dot in an editor's gutter.
+pub const BREAKPOINT: &str = "icons/code-code/breakpoint.svg";
+/// The arrow at the line where the debugger stopped.
+pub const CURRENT_STATEMENT: &str = "icons/code-code/current-statement.svg";
+
+/// Gutter marks drawn for code-code (filled shapes, which Lucide does not have).
+const DRAWN: [(&str, &str); 2] = [
+    (BREAKPOINT, r##"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><circle cx="12" cy="12" r="8" fill="#000"/></svg>"##),
+    (CURRENT_STATEMENT, r##"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M3 8h9V3l9 9-9 9v-5H3z" fill="#000"/></svg>"##),
+];
 
 /// The default component icons plus [`FileIcons`].
 pub struct AppAssets;
 
 impl AssetSource for AppAssets {
     fn load(&self, path: &str) -> Result<Option<Cow<'static, [u8]>>> {
+        if let Some((_, svg)) = DRAWN.iter().find(|(drawn, _)| *drawn == path) {
+            return Ok(Some(Cow::Borrowed(svg.as_bytes())));
+        }
         match FileIcons.load(path)? {
             Some(data) => Ok(Some(data)),
             None => Assets.load(path),
@@ -27,6 +41,7 @@ impl AssetSource for AppAssets {
     fn list(&self, path: &str) -> Result<Vec<SharedString>> {
         let mut all = Assets.list(path)?;
         all.extend(FileIcons.list(path)?);
+        all.extend(DRAWN.iter().map(|(drawn, _)| *drawn).filter(|drawn| drawn.starts_with(path)).map(SharedString::from));
         Ok(all)
     }
 }

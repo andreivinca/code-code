@@ -10,7 +10,10 @@
 - F5 loop: configuration, startup and launch profile selection; one parallel build; one terminal
   per app; browser when ready; Stop/Restart; jump to build errors.
 - Terminal panel with tabs, colors, scrollback, paste.
-- MCP server (HTTP + stdio bridge) with build, run, status, output, startup and open-file tools.
+- Debugger through netcoredbg (BR-36): breakpoints, stepping, Break All, call stack, locals,
+  unhandled exceptions.
+- MCP server (HTTP + stdio bridge) with build, run, status, output, startup, open-file and
+  debugging tools.
 
 ## Next
 
@@ -22,7 +25,8 @@
 4. **Error list** panel (BR-35).
 5. **MCP:** authentication token; code-intelligence tools once Roslyn is in (BR-52).
 6. **Go To All** / find in files.
-7. **Debugging** (BR-36).
+7. **Debugger, next steps** (BR-36): conditional breakpoints, Watch, values on hover, a Breakpoints
+   list, other threads' stacks.
 8. **macOS and Linux** builds (TR-02).
 
 ## Ideas

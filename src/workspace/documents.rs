@@ -6,7 +6,7 @@ use std::path::{Path, PathBuf};
 use std::rc::Rc;
 
 use gpui_kit::component::diff::{DiffFile, DiffState};
-use gpui_kit::component::input::{EditorState, InputEvent, TabSize};
+use gpui_kit::component::input::{EditorState, InputEditsEvent, InputEvent, LineDecorationCollection, TabSize};
 use gpui_kit::*;
 
 use super::Workspace;
@@ -21,9 +21,11 @@ pub(super) struct Doc {
     pub(super) view: DocView,
     pub(super) format: TextFormat,
     pub(super) dirty: bool,
+    /// The breakpoints and current statement its editor draws; none in a diff.
+    pub(super) debug_marks: Option<LineDecorationCollection>,
     /// Set while we change the text programmatically (reload), so it does not count as an edit.
     loading: Rc<std::cell::Cell<bool>>,
-    _subscription: Option<Subscription>,
+    _subscriptions: Vec<Subscription>,
 }
 
 /// What a document tab shows: a file to edit, or a file's git changes (read-only).
@@ -93,8 +95,9 @@ impl Workspace {
                 .searchable(true)
                 .default_value(text)
         });
+        let debug_marks = self.show_debug_marks(&editor, path, cx);
         let loading = Rc::new(std::cell::Cell::new(false));
-        let subscription = cx.subscribe(&editor, {
+        let changes = cx.subscribe(&editor, {
             let loading = loading.clone();
             move |this, editor, event: &InputEvent, cx| {
                 if matches!(event, InputEvent::Change) && !loading.get() {
@@ -107,14 +110,21 @@ impl Workspace {
                 }
             }
         });
+        // By the editor, not the path: the file may be renamed while it is open.
+        let edits = cx.subscribe(&editor, |this, editor, event: &InputEditsEvent, _| {
+            if let Some(path) = this.docs.iter().find(|d| d.id() == editor.entity_id()).map(|d| d.path.clone()) {
+                this.follow_edits(&path, event);
+            }
+        });
         let ix = self.docs.push(Doc {
             path: path.to_path_buf(),
             title: paths::file_name(path).into(),
             view: DocView::Editor(editor),
             format,
             dirty: false,
+            debug_marks: Some(debug_marks),
             loading,
-            _subscription: Some(subscription),
+            _subscriptions: vec![changes, edits],
         });
         self.activate(ix, focus, window, cx);
         self.persist();
@@ -208,7 +218,7 @@ impl Workspace {
         .detach();
     }
 
-    fn remove_doc(&mut self, ix: usize, window: &mut Window, cx: &mut Context<Self>) {
+    pub(super) fn remove_doc(&mut self, ix: usize, window: &mut Window, cx: &mut Context<Self>) {
         if self.docs.remove(ix).is_none() {
             return;
         }
@@ -253,8 +263,9 @@ impl Workspace {
                     view: DocView::Diff { state, change, root },
                     format: TextFormat::default(),
                     dirty: false,
+                    debug_marks: None,
                     loading: Rc::new(std::cell::Cell::new(false)),
-                    _subscription: None,
+                    _subscriptions: Vec::new(),
                 })
             }
         };

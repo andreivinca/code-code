@@ -19,11 +19,24 @@ pub enum Tool {
     OpenProject,
     ListWorktrees,
     OpenFile,
+    SetBreakpoints,
+    ListBreakpoints,
+    GetDebugState,
+    Continue,
+    Step,
+    Pause,
+    Evaluate,
+    CreateFile,
+    CreateFolder,
+    Rename,
+    Move,
+    CopyFile,
+    Delete,
 }
 
 impl Tool {
     /// Every tool, in the order `tools/list` reports them. A new tool goes here too.
-    const ALL: [Tool; 12] = [
+    const ALL: [Tool; 25] = [
         Tool::ListProjects,
         Tool::GetStatus,
         Tool::Build,
@@ -36,6 +49,19 @@ impl Tool {
         Tool::OpenProject,
         Tool::ListWorktrees,
         Tool::OpenFile,
+        Tool::SetBreakpoints,
+        Tool::ListBreakpoints,
+        Tool::GetDebugState,
+        Tool::Continue,
+        Tool::Step,
+        Tool::Pause,
+        Tool::Evaluate,
+        Tool::CreateFile,
+        Tool::CreateFolder,
+        Tool::Rename,
+        Tool::Move,
+        Tool::CopyFile,
+        Tool::Delete,
     ];
 
     pub fn name(self) -> &'static str {
@@ -52,6 +78,19 @@ impl Tool {
             Tool::OpenProject => "open_project",
             Tool::ListWorktrees => "list_worktrees",
             Tool::OpenFile => "open_file",
+            Tool::SetBreakpoints => "set_breakpoints",
+            Tool::ListBreakpoints => "list_breakpoints",
+            Tool::GetDebugState => "get_debug_state",
+            Tool::Continue => "continue",
+            Tool::Step => "step",
+            Tool::Pause => "pause",
+            Tool::Evaluate => "evaluate",
+            Tool::CreateFile => "create_file",
+            Tool::CreateFolder => "create_folder",
+            Tool::Rename => "rename",
+            Tool::Move => "move",
+            Tool::CopyFile => "copy_file",
+            Tool::Delete => "delete",
         }
     }
 
@@ -85,8 +124,8 @@ impl Tool {
                     "project": project(),
                     "target": { "type": "string", "enum": ["solution", "startup"], "description": "What to build (default solution).", "default": "solution" },
                     "rebuild": { "type": "boolean", "description": "Rebuild everything (--no-incremental).", "default": false },
-                    "wait": wait("the build finishes"),
-                    "timeout_seconds": timeout(),
+                    "wait": wait("the build finishes", true),
+                    "timeout_seconds": timeout(600),
                 }), &[]),
             }),
             Tool::GetBuildErrors => json!({
@@ -99,8 +138,8 @@ impl Tool {
             Tool::Start => json!({
                 "name": name,
                 "title": "Start (F5)",
-                "description": "Build the startup projects and run them, each in its own terminal tab, like F5 in Visual Studio. Returns the build result; when it succeeded the apps are running.",
-                "inputSchema": schema(json!({ "project": project(), "wait": wait("the build finishes and the apps start"), "timeout_seconds": timeout() }), &[]),
+                "description": "Build the startup projects and run them, each in its own terminal tab, like F5 in Visual Studio. Returns the build result; when it succeeded the apps are running. With `debug` they run under the debugger: set breakpoints first, then wait for a stop with get_debug_state.",
+                "inputSchema": schema(json!({ "project": project(), "debug": debug(), "wait": wait("the build finishes and the apps start", true), "timeout_seconds": timeout(600) }), &[]),
             }),
             Tool::Stop => json!({
                 "name": name,
@@ -112,7 +151,7 @@ impl Tool {
                 "name": name,
                 "title": "Restart",
                 "description": "Stop the running apps, rebuild and start them again (Ctrl+Shift+F5).",
-                "inputSchema": schema(json!({ "project": project(), "wait": wait("the build finishes and the apps start"), "timeout_seconds": timeout() }), &[]),
+                "inputSchema": schema(json!({ "project": project(), "debug": debug(), "wait": wait("the build finishes and the apps start", true), "timeout_seconds": timeout(600) }), &[]),
             }),
             Tool::GetTerminalOutput => json!({
                 "name": name,
@@ -161,6 +200,120 @@ impl Tool {
                     "project": project(),
                 }), &["path"]),
             }),
+            Tool::SetBreakpoints => json!({
+                "name": name,
+                "title": "Set breakpoints",
+                "description": "Replace the breakpoints of a file with breakpoints on the given lines (an empty list removes them). Apps under the debugger get them at once. Returns every breakpoint of the project.",
+                "inputSchema": schema(json!({
+                    "project": project(),
+                    "path": { "type": "string", "description": "Absolute file path." },
+                    "lines": { "type": "array", "items": { "type": "integer" }, "description": "1-based lines." },
+                }), &["path", "lines"]),
+            }),
+            Tool::ListBreakpoints => json!({
+                "name": name,
+                "title": "List breakpoints",
+                "description": "The breakpoints of a project: file and 1-based lines.",
+                "inputSchema": schema(json!({ "project": project() }), &[]),
+                "annotations": { "readOnlyHint": true },
+            }),
+            Tool::GetDebugState => json!({
+                "name": name,
+                "title": "Get debug state",
+                "description": "Whether the apps under the debugger run or are paused. When paused: the app, why (breakpoint, step, exception and its message), the call stack and the local variables of a frame.",
+                "inputSchema": schema(json!({
+                    "project": project(),
+                    "frame": frame(),
+                    "depth": depth(),
+                    "wait": wait("an app pauses or the debugging ends", false),
+                    "timeout_seconds": timeout(30),
+                }), &[]),
+                "annotations": { "readOnlyHint": true },
+            }),
+            Tool::Continue => json!({
+                "name": name,
+                "title": "Continue (F5)",
+                "description": "Let the paused app run on to the next breakpoint. Returns the debug state once it pauses again, ends, or the timeout passes (then it still runs).",
+                "inputSchema": schema(json!({ "project": project(), "depth": depth(), "wait": wait("the app pauses again or ends", true), "timeout_seconds": timeout(30) }), &[]),
+            }),
+            Tool::Step => json!({
+                "name": name,
+                "title": "Step",
+                "description": "Step the paused app: over the current statement (F10), into the call it makes (F11) or out of the current method (Shift+F11). Returns the debug state where it stops.",
+                "inputSchema": schema(json!({
+                    "project": project(),
+                    "kind": { "type": "string", "enum": ["over", "into", "out"], "description": "How to step (default over).", "default": "over" },
+                    "depth": depth(),
+                    "wait": wait("the step ends", true),
+                    "timeout_seconds": timeout(30),
+                }), &[]),
+            }),
+            Tool::Pause => json!({
+                "name": name,
+                "title": "Pause (Break All)",
+                "description": "Pause the apps that run under the debugger. Returns the debug state once one has paused.",
+                "inputSchema": schema(json!({ "project": project(), "depth": depth(), "wait": wait("an app has paused", true), "timeout_seconds": timeout(30) }), &[]),
+            }),
+            Tool::Evaluate => json!({
+                "name": name,
+                "title": "Evaluate",
+                "description": "Evaluate a C# expression in a frame of the paused app, like the Immediate window: a variable, a member path, a method call. Returns its value and type, and its members.",
+                "inputSchema": schema(json!({
+                    "project": project(),
+                    "expression": { "type": "string", "description": "The expression, e.g. `order.Lines.Count`." },
+                    "frame": frame(),
+                    "depth": depth(),
+                }), &["expression"]),
+            }),
+            Tool::CreateFile => json!({
+                "name": name,
+                "title": "Create file",
+                "description": "Create an empty file, as Add File in the Solution Explorer does, and open it in the editor. Returns its path.",
+                "inputSchema": schema(json!({ "path": { "type": "string", "description": "Absolute path of the new file; its folder must exist." }, "project": project() }), &["path"]),
+            }),
+            Tool::CreateFolder => json!({
+                "name": name,
+                "title": "Create folder",
+                "description": "Create a folder, as Add Folder in the Solution Explorer does. Returns its path.",
+                "inputSchema": schema(json!({ "path": { "type": "string", "description": "Absolute path of the new folder; its parent must exist." }, "project": project() }), &["path"]),
+            }),
+            Tool::Rename => json!({
+                "name": name,
+                "title": "Rename",
+                "description": "Rename a file or folder in its folder. Open editors and breakpoints follow it. Returns the new path.",
+                "inputSchema": schema(json!({
+                    "path": { "type": "string", "description": "Absolute path of the file or folder." },
+                    "new_name": { "type": "string", "description": "The new name, without a folder." },
+                    "project": project(),
+                }), &["path", "new_name"]),
+            }),
+            Tool::Move => json!({
+                "name": name,
+                "title": "Move",
+                "description": "Move a file or folder into another folder, as dragging it in the Solution Explorer does. Open editors and breakpoints follow it. Returns the new path.",
+                "inputSchema": schema(json!({
+                    "path": { "type": "string", "description": "Absolute path of the file or folder." },
+                    "to_folder": { "type": "string", "description": "Absolute path of the folder to move it into." },
+                    "project": project(),
+                }), &["path", "to_folder"]),
+            }),
+            Tool::CopyFile => json!({
+                "name": name,
+                "title": "Copy file",
+                "description": "Copy a file into a folder, as Copy and Paste in the Solution Explorer do: a name in use there becomes 'Name - Copy.ext'. Returns the new path.",
+                "inputSchema": schema(json!({
+                    "path": { "type": "string", "description": "Absolute path of the file." },
+                    "to_folder": { "type": "string", "description": "Absolute path of the folder to copy it into." },
+                    "project": project(),
+                }), &["path", "to_folder"]),
+            }),
+            Tool::Delete => json!({
+                "name": name,
+                "title": "Delete",
+                "description": "Delete a file or a folder with everything in it, permanently (not to the recycle bin). Its open editors close, unsaved changes included, and its breakpoints go.",
+                "inputSchema": schema(json!({ "path": { "type": "string", "description": "Absolute path of the file or folder." }, "project": project() }), &["path"]),
+                "annotations": { "destructiveHint": true },
+            }),
         }
     }
 }
@@ -178,12 +331,26 @@ fn project() -> Value {
     })
 }
 
-fn wait(what: &str) -> Value {
-    json!({ "type": "boolean", "description": format!("Wait until {what} (default true)."), "default": true })
+fn wait(what: &str, default: bool) -> Value {
+    json!({ "type": "boolean", "description": format!("Wait until {what} (default {default})."), "default": default })
 }
 
-fn timeout() -> Value {
-    json!({ "type": "integer", "description": "Seconds to wait at most (default 600).", "default": 600 })
+fn timeout(default: u64) -> Value {
+    json!({ "type": "integer", "description": format!("Seconds to wait at most (default {default})."), "default": default })
+}
+
+fn debug() -> Value {
+    json!({ "type": "boolean", "description": "Run under the debugger, so breakpoints stop the apps (default false).", "default": false })
+}
+
+/// The `frame` argument of the debugging tools.
+fn frame() -> Value {
+    json!({ "type": "integer", "description": "Call stack frame, 0 being where the app paused (default 0).", "default": 0 })
+}
+
+/// The `depth` argument of the debugging tools.
+fn depth() -> Value {
+    json!({ "type": "integer", "description": "Levels of object members to include (default 1).", "default": 1 })
 }
 
 fn schema(properties: Value, required: &[&str]) -> Value {

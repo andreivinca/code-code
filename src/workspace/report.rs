@@ -93,6 +93,16 @@ impl Workspace {
         })
     }
 
+    pub fn breakpoints_json(&self) -> serde_json::Value {
+        let marks = self.marks.borrow();
+        let files: Vec<_> = marks
+            .breakpoints
+            .files()
+            .map(|(path, rows)| json!({ "file": path, "lines": rows.iter().map(|row| row + 1).collect::<Vec<_>>() }))
+            .collect();
+        json!({ "breakpoints": files })
+    }
+
     pub fn terminal_output(&self, which: Option<&serde_json::Value>, tail: usize, cx: &App) -> anyhow::Result<serde_json::Value> {
         let ix = match which {
             None | Some(serde_json::Value::Null) => self.terminals.active_index().unwrap_or_default(),

@@ -69,3 +69,18 @@ Short records of choices that are not obvious from the code. Newest last.
 - **Context:** "VS" leans on Microsoft's Visual Studio brand.
 - **Decision:** the product, binary, settings folder and MCP server are named `code-code`.
   Settings from `%APPDATA%\vsmini` are still read on first start.
+
+## D-10 netcoredbg as the debugger
+
+- **Context:** Microsoft's .NET debugger (vsdbg) may only be used from Microsoft's own tools.
+- **Decision:** debug through Samsung's netcoredbg (MIT), over the Debug Adapter Protocol. The
+  release packages ship it in a `netcoredbg` folder next to the binary; else the `PATH`; else the
+  first F5 downloads it into the user's local app data, with the system's own `curl` and `tar`
+  (Windows 10+ has both, and its `tar` unpacks `.zip`), so no HTTP or archive crate is needed. The
+  IDE launches the built `.dll` itself (it cannot debug through `dotnet run`), with
+  what the launch profile sets.
+- **Consequences:** no Edit and Continue. In the protocol mode the app's output comes as events,
+  not through a terminal, so its tab takes no input. The download pins one netcoredbg version,
+  as the release workflow does; update both together. MCP `start` debugs only when asked
+  (`debug: true`), and the debugging tools wait with a short timeout, so a paused or running app
+  never stalls an agent.

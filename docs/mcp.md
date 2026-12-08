@@ -2,7 +2,7 @@
 
 While code-code runs it serves the [Model Context Protocol](https://modelcontextprotocol.io) so
 coding agents can drive the F5 loop: build and read errors, start and stop apps, read their
-output.
+output, and debug them: breakpoints, stepping, call stack, locals and expressions.
 
 ## Connecting
 
@@ -44,14 +44,27 @@ but not loaded yet are loaded on demand (without switching the UI).
 | `get_status` | `project` | State, status text, configuration and options, startup and its options (launch profiles, startable projects), last build counts, open files, terminal tabs (index, title, kind, running, exit code). |
 | `build` | `project`, `target` (`solution` or `startup`), `rebuild`, `wait` (default true), `timeout_seconds` (default 600) | Build report (below). |
 | `get_build_errors` | `project` | Build report of the last build. |
-| `start` | `project`, `wait`, `timeout_seconds` | F5. With `wait`, returns after the build: either the apps are running or the errors. |
-| `restart` | `project`, `wait`, `timeout_seconds` | Stop, then start. |
+| `start` | `project`, `debug` (default false), `wait`, `timeout_seconds` | Ctrl+F5, or F5 with `debug`: the apps run under the debugger. With `wait`, returns after the build: either the apps are running or the errors. |
+| `restart` | `project`, `debug`, `wait`, `timeout_seconds` | Stop, then start. |
 | `stop` | `project` | Ends the build and all started apps; returns the build report. |
 | `get_terminal_output` | `project`, `terminal` (tab title or index; default the selected tab), `tail_lines` (default 200, 0 = all) | Title, running, exit code, total line count, text. |
 | `set_startup` | `project`, `startup` (launch profile or project name), `configuration` | The new status. |
 | `open_project` | `path` (required) | Opens a solution, or a folder such as a git worktree, as a project and shows it. A worktree folder without a solution at its top opens the same solution as an open project of that repository. Returns the project's path to pass as `project`. |
 | `list_worktrees` | `project` | The git worktrees of the project's repository: path, branch, and the project open for it, if any. |
 | `open_file` | `path` (required), `line`, `column`, `project` | Shows the file in its project (the project whose folder contains it, unless given) and switches the UI to it. |
+| `set_breakpoints` | `project`, `path` (required), `lines` (required, 1-based; empty removes) | Replaces the file's breakpoints; running debuggers get them at once. Returns all breakpoints. |
+| `list_breakpoints` | `project` | Each file with breakpoints and its lines. |
+| `get_debug_state` | `project`, `frame` (default 0), `depth` (default 1), `wait` (default false), `timeout_seconds` (default 30) | Debug state (below). With `wait`, returns once an app pauses or debugging ends, or at the timeout. |
+| `continue` | `project`, `depth`, `wait` (default true), `timeout_seconds` (default 30) | F5 while paused; returns the debug state once it pauses again or ends (or still runs at the timeout). |
+| `step` | `project`, `kind` (`over`, `into`, `out`; default over), `depth`, `wait`, `timeout_seconds` | F10 / F11 / Shift+F11; returns the debug state where it stops. |
+| `pause` | `project`, `depth`, `wait`, `timeout_seconds` | Break All; returns the debug state once paused. |
+| `evaluate` | `project`, `expression` (required), `frame`, `depth` | Value, type and members of a C# expression in a frame of the paused app. |
+| `create_file` | `path` (required), `project` | Creates an empty file (its folder must exist) and opens it in the editor, like Add File. Returns its path. |
+| `create_folder` | `path` (required), `project` | Creates a folder, like Add Folder. Returns its path. |
+| `rename` | `path`, `new_name` (both required), `project` | Renames a file or folder in place; open editors and breakpoints follow. Returns the new path. |
+| `move` | `path`, `to_folder` (both required), `project` | Moves a file or folder into another folder, like dragging it in the Solution Explorer. Returns the new path. |
+| `copy_file` | `path`, `to_folder` (both required), `project` | Copies a file into a folder, like Copy and Paste; a name in use becomes `Name - Copy.ext`. Returns the new path. |
+| `delete` | `path` (required), `project` | Deletes a file or folder permanently, without asking; its editors close, unsaved changes included. |
 
 ### Build report
 
@@ -79,6 +92,30 @@ but not loaded yet are loaded on demand (without switching the UI).
 `build` is one of `none`, `in progress`, `succeeded`, `failed`, `stopped`. Diagnostics list
 errors first, de-duplicated, at most 200.
 
+### Debug state
+
+```json
+{
+  "state": "paused",
+  "apps": [{ "name": "ConsoleApp", "state": "paused" }],
+  "paused": {
+    "app": "ConsoleApp",
+    "reason": "Paused at a breakpoint",
+    "thread": 1,
+    "frames": [{ "index": 0, "name": "Program.<Main>$()", "file": "/repo/ConsoleApp/Program.cs", "line": 5, "column": 5 }],
+    "frame": 0,
+    "locals": [
+      { "name": "total", "value": "0", "type": "int" },
+      { "name": "items", "value": "{System.Collections.Generic.List<int>}", "type": "System.Collections.Generic.List<int>", "expandable": true, "members": [] }
+    ]
+  }
+}
+```
+
+`state` is one of `not debugging`, `starting`, `running`, `paused`. Members go `depth` levels
+down, at most 50 per object (`more_members` counts the rest). Frame and variable values are only
+valid while the app stays paused.
+
 Tool failures (for example "already building; stop it first") come back as tool results with
 `isError: true`, so the agent sees the reason.
 
@@ -91,6 +128,10 @@ Tool failures (for example "already building; stop it first") come back as tool 
 - An agent working in its own git worktree calls `open_project` with the worktree's path, then
   passes the returned path as `project` to `build`, `start` and the rest, so it builds and runs
   its worktree's code. People switch the same way from the branch button in the status bar.
+- To debug: `set_breakpoints`, `start` with `debug: true`, then `get_debug_state` with
+  `wait: true` until it pauses; `step`, `continue` and `evaluate` from there, `stop` to end.
+- The file tools take absolute paths. Without `project` they act in the project whose folder
+  holds the path.
 - Two worktrees of the same solution use the same ports from `launchSettings.json`, so they cannot
   run at the same time.
 

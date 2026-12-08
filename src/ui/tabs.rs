@@ -46,6 +46,18 @@ pub fn strip(id: impl Into<ElementId>) -> Stateful<Div> {
 /// One tab; add its icon, label and [`close_button`], then its handlers.
 /// `group` names the tab for hover styling of its children.
 pub fn tab(id: impl Into<ElementId>, group: SharedString, active: bool, colors: TabColors) -> Stateful<Div> {
+    tab_base(id, group, active, colors)
+        .rounded_t(RADIUS)
+        .when(active, |el| el.child(flare(true, colors)).child(flare(false, colors)))
+}
+
+/// A tab with square corners and no flares, as the right panel's icon tabs are.
+pub fn square_tab(id: impl Into<ElementId>, group: SharedString, active: bool, colors: TabColors) -> Stateful<Div> {
+    tab_base(id, group, active, colors)
+}
+
+/// What both kinds of tab share: size, padding, colors and hover.
+fn tab_base(id: impl Into<ElementId>, group: SharedString, active: bool, colors: TabColors) -> Stateful<Div> {
     h_flex()
         .id(id)
         .group(group)
@@ -55,11 +67,10 @@ pub fn tab(id: impl Into<ElementId>, group: SharedString, active: bool, colors: 
         .pl_3p5()
         .pr_2()
         .gap_2()
-        .rounded_t(RADIUS)
         .cursor_pointer()
         .text_sm()
         .text_color(if active { colors.fg } else { colors.muted })
-        .when(active, |el| el.bg(colors.active).child(flare(true, colors)).child(flare(false, colors)))
+        .when(active, |el| el.bg(colors.active))
         .when(!active, |el| el.hover(|s| s.bg(colors.hover).text_color(colors.fg)))
 }
 

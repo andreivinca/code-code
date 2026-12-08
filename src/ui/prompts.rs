@@ -22,3 +22,10 @@ pub fn ask_to_save(message: &str, save: &'static str, window: &mut Window, cx: &
         }
     }
 }
+
+/// Ask before deleting `name` for good; `true` to delete.
+pub fn confirm_delete(name: &str, window: &mut Window, cx: &mut App) -> impl Future<Output = bool> + use<> {
+    let message = format!("'{name}' will be deleted permanently.");
+    let answer = window.prompt(PromptLevel::Warning, &message, None, &["Delete", "Cancel"], cx);
+    async move { matches!(answer.await, Ok(0)) }
+}

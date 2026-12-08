@@ -5,6 +5,7 @@ use std::path::PathBuf;
 
 use gpui_kit::*;
 
+use super::debug::Step;
 use super::run::BuildScope;
 use super::side_panel::RightTab;
 use super::{Workspace, WorkspaceEvent};
@@ -21,6 +22,7 @@ gpui_kit::actions!(
         PreviousSearchResult,
         ShowExplorer,
         ShowChanges,
+        ShowDebug,
         CloseSolution,
         Save,
         SaveAll,
@@ -31,14 +33,26 @@ gpui_kit::actions!(
         StartWithoutDebugging,
         Stop,
         Restart,
+        BreakAll,
+        StepOver,
+        StepInto,
+        StepOut,
+        ToggleBreakpoint,
         BuildSolution,
         RebuildSolution,
         BuildStartup,
         ToggleTerminal,
         NewTerminal,
         RevealInExplorer,
+        RenameInExplorer,
+        CopyInExplorer,
+        PasteInExplorer,
+        DeleteInExplorer,
     ]
 );
+
+/// The key context of a focused tree (gpui-kit's `Tree`), for the Solution Explorer's keys.
+const TREE: &str = "Tree";
 
 /// `mod!("s")` is Cmd+S on macOS and Ctrl+S elsewhere (like Visual Studio).
 macro_rules! m {
@@ -66,10 +80,18 @@ pub fn bind_keys(cx: &mut App) {
         KeyBinding::new("ctrl-f5", StartWithoutDebugging, None),
         KeyBinding::new("shift-f5", Stop, None),
         KeyBinding::new("ctrl-shift-f5", Restart, None),
+        KeyBinding::new("f10", StepOver, None),
+        KeyBinding::new("f11", StepInto, None),
+        KeyBinding::new("shift-f11", StepOut, None),
+        KeyBinding::new("f9", ToggleBreakpoint, None),
         KeyBinding::new(m!("shift-b"), BuildSolution, None),
         KeyBinding::new("ctrl-`", ToggleTerminal, None),
         KeyBinding::new("ctrl-shift-`", NewTerminal, None),
         KeyBinding::new("ctrl-[", RevealInExplorer, None),
+        KeyBinding::new("f2", RenameInExplorer, Some(TREE)),
+        KeyBinding::new(m!("c"), CopyInExplorer, Some(TREE)),
+        KeyBinding::new(m!("v"), PasteInExplorer, Some(TREE)),
+        KeyBinding::new("delete", DeleteInExplorer, Some(TREE)),
     ]);
 }
 
@@ -84,6 +106,7 @@ impl Workspace {
             .on_action(cx.listener(Self::on_previous_search_result))
             .on_action(cx.listener(Self::on_show_explorer))
             .on_action(cx.listener(Self::on_show_changes))
+            .on_action(cx.listener(Self::on_show_debug))
             .on_action(cx.listener(Self::on_close_solution))
             .on_action(cx.listener(Self::on_save))
             .on_action(cx.listener(Self::on_save_all))
@@ -94,6 +117,11 @@ impl Workspace {
             .on_action(cx.listener(Self::on_start_without_debugging))
             .on_action(cx.listener(Self::on_stop))
             .on_action(cx.listener(Self::on_restart))
+            .on_action(cx.listener(Self::on_break_all))
+            .on_action(cx.listener(Self::on_step_over))
+            .on_action(cx.listener(Self::on_step_into))
+            .on_action(cx.listener(Self::on_step_out))
+            .on_action(cx.listener(Self::on_toggle_breakpoint))
             .on_action(cx.listener(Self::on_build_solution))
             .on_action(cx.listener(Self::on_rebuild_solution))
             .on_action(cx.listener(Self::on_build_startup))
@@ -180,11 +208,11 @@ impl Workspace {
     }
 
     fn on_start(&mut self, _: &Start, _: &mut Window, cx: &mut Context<Self>) {
-        self.start(cx);
+        self.start_or_continue(cx);
     }
 
     fn on_start_without_debugging(&mut self, _: &StartWithoutDebugging, _: &mut Window, cx: &mut Context<Self>) {
-        self.start(cx);
+        self.start(false, cx);
     }
 
     fn on_stop(&mut self, _: &Stop, _: &mut Window, cx: &mut Context<Self>) {
@@ -193,6 +221,26 @@ impl Workspace {
 
     fn on_restart(&mut self, _: &Restart, _: &mut Window, cx: &mut Context<Self>) {
         self.restart(cx);
+    }
+
+    fn on_break_all(&mut self, _: &BreakAll, _: &mut Window, cx: &mut Context<Self>) {
+        self.pause_debugging(cx);
+    }
+
+    fn on_step_over(&mut self, _: &StepOver, _: &mut Window, cx: &mut Context<Self>) {
+        self.step(Step::Over, cx);
+    }
+
+    fn on_step_into(&mut self, _: &StepInto, _: &mut Window, cx: &mut Context<Self>) {
+        self.step(Step::Into, cx);
+    }
+
+    fn on_step_out(&mut self, _: &StepOut, _: &mut Window, cx: &mut Context<Self>) {
+        self.step(Step::Out, cx);
+    }
+
+    fn on_toggle_breakpoint(&mut self, _: &ToggleBreakpoint, _: &mut Window, cx: &mut Context<Self>) {
+        self.toggle_breakpoint_at_caret(cx);
     }
 
     fn on_build_solution(&mut self, _: &BuildSolution, _: &mut Window, cx: &mut Context<Self>) {
@@ -219,6 +267,23 @@ impl Workspace {
         self.reveal_active_doc(cx);
     }
 
+    /// The Solution Explorer handles these itself, so the Changes tree leaves them alone.
+    pub(super) fn on_rename_in_explorer(&mut self, _: &RenameInExplorer, window: &mut Window, cx: &mut Context<Self>) {
+        self.rename_selected(window, cx);
+    }
+
+    pub(super) fn on_copy_in_explorer(&mut self, _: &CopyInExplorer, _: &mut Window, cx: &mut Context<Self>) {
+        self.copy_selected(cx);
+    }
+
+    pub(super) fn on_paste_in_explorer(&mut self, _: &PasteInExplorer, _: &mut Window, cx: &mut Context<Self>) {
+        self.paste_selected(cx);
+    }
+
+    pub(super) fn on_delete_in_explorer(&mut self, _: &DeleteInExplorer, window: &mut Window, cx: &mut Context<Self>) {
+        self.delete_selected(window, cx);
+    }
+
     fn on_find_in_files(&mut self, _: &FindInFiles, window: &mut Window, cx: &mut Context<Self>) {
         self.find_in_files(window, cx);
     }
@@ -237,5 +302,9 @@ impl Workspace {
 
     fn on_show_changes(&mut self, _: &ShowChanges, window: &mut Window, cx: &mut Context<Self>) {
         self.show_right_tab(RightTab::Changes, window, cx);
+    }
+
+    fn on_show_debug(&mut self, _: &ShowDebug, window: &mut Window, cx: &mut Context<Self>) {
+        self.show_right_tab(RightTab::Debug, window, cx);
     }
 }

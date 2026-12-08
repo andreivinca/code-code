@@ -31,8 +31,17 @@ pub struct Node {
     pub children: Vec<Node>,
 }
 
-/// Ids encode what a row is: `sln:`, `sf:<name>`, `p:<index>`, `d:<path>`, `f:<path>`.
+/// The row a new file's name is typed in, until the file exists.
+pub const NEW_FILE_ID: &str = "new:file";
+/// The row a new folder's name is typed in, until the folder exists.
+pub const NEW_FOLDER_ID: &str = "new:folder";
+
+/// Ids encode what a row is: `sln:`, `sf:<name>`, `p:<index>`, `d:<path>`, `f:<path>`,
+/// and [`NEW_FILE_ID`] or [`NEW_FOLDER_ID`] for a name being typed.
 pub fn kind_of(id: &str) -> NodeKind {
+    if id == NEW_FOLDER_ID {
+        return NodeKind::Folder;
+    }
     match id.split_once(':').map(|(k, _)| k) {
         Some("sln") => NodeKind::Solution,
         Some("sf") => NodeKind::SolutionFolder,
@@ -172,6 +181,43 @@ fn nest_files(files: Vec<Node>) -> Vec<Node> {
     top
 }
 
+/// Put `child` first among the children of the node with id `parent`, at or below `node`.
+pub fn insert_first(node: &mut Node, parent: &str, child: Node) -> bool {
+    match find_mut(node, parent) {
+        Some(parent) => {
+            parent.children.insert(0, child);
+            true
+        }
+        None => false,
+    }
+}
+
+fn find_mut<'a>(node: &'a mut Node, id: &str) -> Option<&'a mut Node> {
+    if node.id == id {
+        return Some(node);
+    }
+    node.children.iter_mut().find_map(|child| find_mut(child, id))
+}
+
+/// The name a pasted `name` gets where `taken` names are in use, as Visual Studio
+/// names it: `Program.cs`, else `Program - Copy.cs`, else `Program - Copy (2).cs`, ...
+pub fn paste_name(name: &str, taken: impl Fn(&str) -> bool) -> String {
+    if !taken(name) {
+        return name.to_string();
+    }
+    let (stem, extension) = match name.rsplit_once('.') {
+        Some((stem, extension)) if !stem.is_empty() => (stem, format!(".{extension}")),
+        _ => (name, String::new()),
+    };
+    (1..)
+        .map(|n| match n {
+            1 => format!("{stem} - Copy{extension}"),
+            n => format!("{stem} - Copy ({n}){extension}"),
+        })
+        .find(|candidate| !taken(candidate))
+        .unwrap_or_default()
+}
+
 /// The paths of every file at or below `node`.
 pub fn collect_files(node: &Node, out: &mut Vec<PathBuf>) {
     if let Some(path) = node.id.strip_prefix("f:") {
@@ -228,6 +274,24 @@ mod tests {
 
     fn file(label: &str) -> Node {
         Node { id: format!("f:{label}"), label: label.into(), children: Vec::new() }
+    }
+
+    #[test]
+    fn pasted_names_follow_visual_studio() {
+        let taken = |names: &'static [&'static str]| move |name: &str| names.contains(&name);
+        assert_eq!(paste_name("Program.cs", taken(&[])), "Program.cs");
+        assert_eq!(paste_name("Program.cs", taken(&["Program.cs"])), "Program - Copy.cs");
+        assert_eq!(paste_name("Program.cs", taken(&["Program.cs", "Program - Copy.cs"])), "Program - Copy (2).cs");
+        assert_eq!(paste_name("Dockerfile", taken(&["Dockerfile"])), "Dockerfile - Copy");
+        assert_eq!(paste_name(".gitignore", taken(&[".gitignore"])), ".gitignore - Copy");
+    }
+
+    #[test]
+    fn inserts_first_under_the_parent() {
+        let mut root = Node { id: "p:0".into(), label: "App".into(), children: vec![Node { id: "d:x".into(), label: "x".into(), children: vec![file("a")] }] };
+        assert!(insert_first(&mut root, "d:x", file("new")));
+        assert_eq!(root.children[0].children[0].label, "new");
+        assert!(!insert_first(&mut root, "d:nope", file("new")));
     }
 
     #[test]
