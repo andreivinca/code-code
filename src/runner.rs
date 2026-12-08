@@ -91,9 +91,44 @@ pub fn kill_tree(pid: u32) {
     }
     #[cfg(unix)]
     {
-        let _ = Command::new("pkill").args(["-TERM", "-P", &pid.to_string()]).stdout(Stdio::null()).stderr(Stdio::null()).status();
-        let _ = Command::new("kill").args(["-TERM", &pid.to_string()]).stdout(Stdio::null()).stderr(Stdio::null()).status();
+        // `dotnet run` starts the app as a grandchild, so walk the whole tree; ask
+        // politely first, then force whatever is still alive (like `taskkill /F`).
+        let pids = descendants(pid);
+        let signal = move |sig: &str| {
+            let _ = Command::new("kill").arg(sig).args(&pids).stdout(Stdio::null()).stderr(Stdio::null()).status();
+        };
+        signal("-TERM");
+        std::thread::spawn(move || {
+            std::thread::sleep(std::time::Duration::from_secs(2));
+            signal("-KILL");
+        });
     }
+}
+
+/// `pid` and every process below it, as strings ready for `kill`.
+#[cfg(unix)]
+fn descendants(pid: u32) -> Vec<String> {
+    let table = Command::new("ps")
+        .args(["-A", "-o", "pid=,ppid="])
+        .stderr(Stdio::null())
+        .output()
+        .map(|o| String::from_utf8_lossy(&o.stdout).into_owned())
+        .unwrap_or_default();
+    let pairs: Vec<(u32, u32)> = table
+        .lines()
+        .filter_map(|l| {
+            let mut it = l.split_whitespace().map(|n| n.parse().ok());
+            Some((it.next()??, it.next()??))
+        })
+        .collect();
+    let mut out = vec![pid];
+    let mut i = 0;
+    while i < out.len() {
+        let parent = out[i];
+        out.extend(pairs.iter().filter(|(_, pp)| *pp == parent).map(|(p, _)| *p));
+        i += 1;
+    }
+    out.iter().map(u32::to_string).collect()
 }
 
 /// Parse `path(line,col): error CODE: message [project]` from MSBuild output.
@@ -142,5 +177,20 @@ mod tests {
         assert_eq!(d.code, "CS1002");
         assert_eq!(d.message, "; expected");
         assert!(parse_diagnostic("Build succeeded.").is_none());
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn kill_tree_reaches_grandchildren() {
+        // A process two levels down, like an app started from a terminal's shell.
+        let mut parent = Command::new("sh").args(["-c", r#"sh -c 'sleep 60 & echo $!; wait'; :"#]).stdout(Stdio::piped()).spawn().unwrap();
+        let mut line = String::new();
+        std::io::BufRead::read_line(&mut std::io::BufReader::new(parent.stdout.take().unwrap()), &mut line).unwrap();
+        let grandchild = line.trim().to_string();
+        kill_tree(parent.id());
+        parent.wait().unwrap();
+        std::thread::sleep(std::time::Duration::from_millis(200));
+        let alive = Command::new("kill").args(["-0", &grandchild]).stderr(Stdio::null()).status().unwrap().success();
+        assert!(!alive, "grandchild {grandchild} survived");
     }
 }
