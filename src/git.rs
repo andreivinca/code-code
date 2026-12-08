@@ -50,6 +50,97 @@ fn git(dir: &Path, args: &[&str]) -> Option<String> {
     (output.status.code().is_some_and(|c| c <= 1)).then(|| String::from_utf8_lossy(&output.stdout).into_owned())
 }
 
+/// Run git in `dir`; stdout on success, else git's error message.
+fn git_checked(dir: &Path, args: &[&str]) -> Result<String, String> {
+    let mut command = Command::new("git");
+    command.arg("-C").arg(dir).args(args).stdin(Stdio::null());
+    #[cfg(windows)]
+    {
+        use std::os::windows::process::CommandExt;
+        command.creation_flags(0x0800_0000); // CREATE_NO_WINDOW
+    }
+    let output = command.output().map_err(|e| format!("Could not run git: {e}"))?;
+    if output.status.success() {
+        Ok(String::from_utf8_lossy(&output.stdout).into_owned())
+    } else {
+        let error = String::from_utf8_lossy(&output.stderr).trim().to_string();
+        Err(if error.is_empty() { format!("git {} failed", args.join(" ")) } else { error })
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Worktree {
+    pub path: PathBuf,
+    /// The checked-out branch; `None` when detached.
+    pub branch: Option<String>,
+    /// Short commit, for detached worktrees.
+    pub head: String,
+}
+
+/// The repository's worktrees (the main one first), skipping bare and pruned ones.
+pub fn worktrees(root: &Path) -> Vec<Worktree> {
+    git(root, &["worktree", "list", "--porcelain"]).map(|out| parse_worktrees(&out)).unwrap_or_default()
+}
+
+fn parse_worktrees(out: &str) -> Vec<Worktree> {
+    let mut list = Vec::new();
+    for block in out.split("\n\n") {
+        let mut tree: Option<Worktree> = None;
+        let mut skip = false;
+        for line in block.lines() {
+            if let Some(path) = line.strip_prefix("worktree ") {
+                tree = Some(Worktree { path: native(path), branch: None, head: String::new() });
+            } else if let (Some(t), Some(head)) = (tree.as_mut(), line.strip_prefix("HEAD ")) {
+                t.head = head.chars().take(7).collect();
+            } else if let (Some(t), Some(branch)) = (tree.as_mut(), line.strip_prefix("branch ")) {
+                t.branch = Some(branch.strip_prefix("refs/heads/").unwrap_or(branch).to_string());
+            } else if line == "bare" || line.starts_with("prunable") {
+                skip = true;
+            }
+        }
+        if let Some(tree) = tree.filter(|_| !skip) {
+            list.push(tree);
+        }
+    }
+    list
+}
+
+/// Local branches, most recently committed first.
+pub fn branches(root: &Path) -> Vec<String> {
+    git(root, &["for-each-ref", "--sort=-committerdate", "--format=%(refname:short)", "refs/heads"])
+        .map(|out| out.lines().map(str::trim).filter(|l| !l.is_empty()).map(String::from).collect())
+        .unwrap_or_default()
+}
+
+/// Check out `branch` in the worktree at `root`.
+pub fn switch(root: &Path, branch: &str) -> Result<(), String> {
+    git_checked(root, &["switch", branch]).map(|_| ())
+}
+
+/// Where `file` (inside some worktree of a repository) is in `worktree`, another
+/// worktree of it: the same path relative to the worktree's top folder.
+pub fn same_file_in_worktree(file: &Path, worktree: &Path) -> Option<PathBuf> {
+    let dir = if file.is_dir() { file } else { file.parent()? };
+    let root = repo_root(dir)?;
+    // Git reports long, canonical paths; ours may be spelled differently (8.3 names,
+    // symlinks), so compare canonical forms when the plain ones don't line up.
+    let rel = match file.strip_prefix(&root) {
+        Ok(rel) => rel.to_path_buf(),
+        Err(_) => canonical(file)?.strip_prefix(canonical(&root)?).ok()?.to_path_buf(),
+    };
+    let candidate = worktree.join(rel);
+    candidate.exists().then_some(candidate)
+}
+
+fn canonical(path: &Path) -> Option<PathBuf> {
+    let path = std::fs::canonicalize(path).ok()?;
+    // Windows canonical paths carry a `\\?\` prefix that the other side won't have.
+    Some(match path.to_string_lossy().strip_prefix(r"\\?\") {
+        Some(rest) => PathBuf::from(rest),
+        None => path,
+    })
+}
+
 /// The top folder of the repository holding `dir`, if any.
 pub fn repo_root(dir: &Path) -> Option<PathBuf> {
     let out = git(dir, &["rev-parse", "--show-toplevel"])?;
@@ -115,6 +206,17 @@ mod tests {
     use super::*;
 
     #[test]
+    fn parses_worktree_list() {
+        let out = "worktree /repo\nHEAD 1234567890abcdef\nbranch refs/heads/main\n\nworktree /wt/feature\nHEAD abcdef1234567890\nbranch refs/heads/feature/x\n\nworktree /wt/detached\nHEAD fedcba9876543210\ndetached\n\nworktree /wt/gone\nHEAD 1111111111111111\nbranch refs/heads/old\nprunable gitdir file points to non-existent location\n";
+        let list = parse_worktrees(out);
+        assert_eq!(list.len(), 3);
+        assert_eq!(list[0].branch.as_deref(), Some("main"));
+        assert_eq!(list[1].branch.as_deref(), Some("feature/x"));
+        assert_eq!(list[2].branch, None);
+        assert_eq!(list[2].head, "fedcba9");
+    }
+
+    #[test]
     fn parses_porcelain_status() {
         let root = Path::new("/repo");
         let out = " M src/a.cs\0?? new.txt\0R  b2.cs\0b.cs\0D  gone.cs\0A  added.cs\0UU both.cs\0";
@@ -145,5 +247,49 @@ mod diff_tests {
         let added = "diff --git a/n.txt b/n.txt\nnew file mode 100644\nindex 0000000..dfdfc8e\n--- /dev/null\n+++ b/n.txt\n@@ -0,0 +1 @@\n+hello\n";
         assert_eq!(DiffFile::parse(modified).unwrap().len(), 1);
         assert_eq!(DiffFile::parse(added).unwrap().len(), 1);
+    }
+}
+
+#[cfg(test)]
+mod repo_tests {
+    use super::{branches, repo_root, same_file_in_worktree, switch, worktrees};
+    use std::path::Path;
+    use std::process::Command;
+
+    fn run(dir: &Path, args: &[&str]) {
+        let ok = Command::new("git").arg("-C").arg(dir).args(args).output().map(|o| o.status.success()).unwrap_or(false);
+        assert!(ok, "git {args:?} failed");
+    }
+
+    #[test]
+    fn worktrees_branches_and_switching_on_a_real_repository() {
+        let base = std::env::temp_dir().join(format!("code-code-worktrees-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&base);
+        let (repo, other) = (base.join("repo"), base.join("feature-wt"));
+        std::fs::create_dir_all(repo.join("src")).unwrap();
+        std::fs::write(repo.join("src/App.slnx"), "<Solution />").unwrap();
+        run(&repo, &["init", "-q", "-b", "main"]);
+        run(&repo, &["-c", "user.name=t", "-c", "user.email=t@t", "add", "."]);
+        run(&repo, &["-c", "user.name=t", "-c", "user.email=t@t", "commit", "-q", "-m", "init"]);
+        run(&repo, &["branch", "spare"]);
+        run(&repo, &["worktree", "add", "-q", "-b", "feature", other.to_str().unwrap()]);
+
+        let root = repo_root(&repo.join("src")).unwrap();
+        let list = worktrees(&root);
+        assert_eq!(list.len(), 2);
+        assert_eq!(list[1].branch.as_deref(), Some("feature"));
+        let mut names = branches(&root);
+        names.sort();
+        assert_eq!(names, ["feature", "main", "spare"]);
+
+        // The solution at the same place in the other worktree.
+        let mapped = same_file_in_worktree(&repo.join("src").join("App.slnx"), &list[1].path).unwrap();
+        assert!(mapped.ends_with(Path::new("src").join("App.slnx")) && mapped.starts_with(&list[1].path));
+
+        assert!(switch(&root, "spare").is_ok());
+        // A branch checked out in another worktree cannot be switched to; git says why.
+        let error = switch(&root, "feature").unwrap_err();
+        assert!(error.contains("feature"), "{error}");
+        let _ = std::fs::remove_dir_all(&base);
     }
 }

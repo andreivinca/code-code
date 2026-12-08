@@ -205,6 +205,39 @@ impl Shell {
                 workspace.update(cx, |w, cx| w.open_at(&path, line.max(1), column.max(1), window, cx));
                 ToolResult::Done(json!({ "opened": path, "project": self.projects[ix].name.to_string() }))
             }
+            "open_project" => {
+                let path = PathBuf::from(text("path").ok_or_else(|| anyhow::anyhow!("`path` is required"))?);
+                anyhow::ensure!(path.exists(), "No such file or folder: {}", path.display());
+                let ix = self.try_open_project(path, window, cx)?;
+                let project = &self.projects[ix];
+                ToolResult::Done(json!({
+                    "project": project.name.to_string(),
+                    "path": project.path,
+                    "branch": project.detail.to_string(),
+                    "hint": "Pass this path as `project` to build, start and the other tools.",
+                }))
+            }
+            "list_worktrees" => {
+                let ix = match text("project") {
+                    Some(query) => self.find_project(query)?,
+                    None => self.active.ok_or_else(|| anyhow::anyhow!("No project is open in code-code"))?,
+                };
+                let dir = self.projects[ix].path.parent().map(Path::to_path_buf).unwrap_or_default();
+                let root = crate::git::repo_root(&dir).ok_or_else(|| anyhow::anyhow!("{} is not in a git repository", dir.display()))?;
+                let worktrees: Vec<_> = crate::git::worktrees(&root)
+                    .into_iter()
+                    .map(|w| {
+                        let open = self.projects.iter().find(|p| p.path.starts_with(&w.path)).map(|p| p.path.clone());
+                        json!({
+                            "path": w.path,
+                            "branch": w.branch,
+                            "head": w.head,
+                            "open_as_project": open,
+                        })
+                    })
+                    .collect();
+                ToolResult::Done(json!({ "worktrees": worktrees }))
+            }
             _ => anyhow::bail!("Unknown tool: {name}"),
         })
     }
@@ -344,30 +377,43 @@ impl Shell {
 
     /// Switch to `path` if it is already a project, otherwise add it.
     pub fn open_project(&mut self, path: PathBuf, window: &mut Window, cx: &mut Context<Self>) {
+        if let Err(e) = self.try_open_project(path.clone(), window, cx) {
+            let message = format!("Could not open {}", path.display());
+            let _ = window.prompt(PromptLevel::Critical, &message, Some(&format!("{e:#}")), &["OK"], cx);
+            if self.current().is_none() {
+                self.show_start(window, cx);
+            }
+        }
+    }
+
+    /// Open (or show, if open) the solution at `path`, or the one in that folder, and
+    /// return its index. A worktree folder without a solution at its top resolves to the
+    /// solution an open project has at the same place in its own worktree.
+    fn try_open_project(&mut self, path: PathBuf, window: &mut Window, cx: &mut Context<Self>) -> anyhow::Result<usize> {
         if let Some(ix) = self.projects.iter().position(|p| same_path(&p.path, &path)) {
             self.activate(ix, window, cx);
-            return;
+            return Ok(ix);
         }
         let solution = match Solution::open(&path) {
-            Ok(s) => Rc::new(s),
-            Err(e) => {
-                let message = format!("Could not open {}", path.display());
-                let _ = window.prompt(PromptLevel::Critical, &message, Some(&format!("{e:#}")), &["OK"], cx);
-                if self.current().is_none() {
-                    self.show_start(window, cx);
-                }
-                return;
-            }
+            Ok(s) => s,
+            Err(e) if path.is_dir() => self
+                .projects
+                .iter()
+                .find_map(|p| crate::git::same_file_in_worktree(&p.path, &path))
+                .and_then(|found| Solution::open(&found).ok())
+                .ok_or(e)?,
+            Err(e) => return Err(e),
         };
         // A folder resolves to the solution inside it, which may already be open.
         if let Some(ix) = self.projects.iter().position(|p| same_path(&p.path, &solution.path)) {
             self.activate(ix, window, cx);
-            return;
+            return Ok(ix);
         }
         self.projects.push(Project::new(solution.path.clone()));
         let ix = self.projects.len() - 1;
-        self.attach(ix, solution, window, cx);
+        self.attach(ix, Rc::new(solution), window, cx);
         self.activate(ix, window, cx);
+        Ok(ix)
     }
 
     /// Close a project, asking first if it has unsaved changes.
@@ -534,8 +580,8 @@ struct Row {
 impl Render for ProjectsPanel {
     fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let theme = cx.theme();
-        let (fg, muted, hover, active_bg, sidebar, border) =
-            (theme.foreground, theme.muted_foreground, theme.list_hover, theme.list_active, theme.sidebar, theme.border);
+        let (fg, muted, hover, active_bg, border) =
+            (theme.foreground, theme.muted_foreground, theme.list_hover, theme.list_active, theme.border);
         let rows: Vec<Row> = match self.shell.upgrade() {
             Some(shell) => {
                 let shell = shell.read(cx);
@@ -647,7 +693,7 @@ impl Render for ProjectsPanel {
             .w(self.width)
             .h_full()
             .flex_none()
-            .bg(sidebar)
+            .bg(crate::tabs::left_column_bg())
             .on_drag_move(cx.listener(|this, e: &DragMoveEvent<ResizePanel>, _, cx| {
                 this.width = (e.event.position.x - e.bounds.left()).clamp(MIN_PANEL_WIDTH, MAX_PANEL_WIDTH);
                 // Saved with the next state write (switching projects, opening files, closing).

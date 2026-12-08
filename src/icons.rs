@@ -10,7 +10,7 @@ use gpui_kit::{AssetSource, Hsla, Result, SharedString, rgb};
 
 icon_assets!(FileIcons, [
     FileCode, FileBraces, FileCog, FileTerminal, FileImage, FileText, FileKey, FileLock, CodeXml, Hash, Database,
-    Container, GitBranch,
+    Container, GitBranch, Plug,
 ]);
 
 /// The default component icons plus [`FileIcons`].

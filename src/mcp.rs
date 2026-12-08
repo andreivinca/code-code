@@ -275,6 +275,21 @@ fn tools() -> Vec<Value> {
             }), &[]),
         }),
         json!({
+            "name": "open_project",
+            "title": "Open project",
+            "description": "Open a solution, or a folder such as your git worktree, as a project in code-code and show it. A worktree folder without a solution at its top opens the same solution as an open project of that repository. Returns the project's path: pass it as `project` to build, start and the other tools so they act on your worktree.",
+            "inputSchema": schema(json!({
+                "path": { "type": "string", "description": "Absolute path of a .sln/.slnx/project file, or of a folder (e.g. a git worktree)." },
+            }), &["path"]),
+        }),
+        json!({
+            "name": "list_worktrees",
+            "title": "List git worktrees",
+            "description": "The git worktrees of a project's repository: path, branch, and the project already open for it, if any.",
+            "inputSchema": schema(json!({ "project": project }), &[]),
+            "annotations": { "readOnlyHint": true },
+        }),
+        json!({
             "name": "open_file",
             "title": "Open file",
             "description": "Show a file in the editor, optionally at a line and column, switching to its project.",

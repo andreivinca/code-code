@@ -1,6 +1,7 @@
 use gpui_kit::component::{Theme, ThemeMode, TitleBar};
 use gpui_kit::*;
 
+mod branch_picker;
 mod changes;
 mod document;
 mod explorer;

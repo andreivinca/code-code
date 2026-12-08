@@ -49,6 +49,8 @@ but not loaded yet are loaded on demand (without switching the UI).
 | `stop` | `project` | Ends the build and all started apps; returns the build report. |
 | `get_terminal_output` | `project`, `terminal` (tab title or index; default the selected tab), `tail_lines` (default 200, 0 = all) | Title, running, exit code, total line count, text. |
 | `set_startup` | `project`, `startup` (launch profile or project name), `configuration` | The new status. |
+| `open_project` | `path` (required) | Opens a solution, or a folder such as a git worktree, as a project and shows it. A worktree folder without a solution at its top opens the same solution as an open project of that repository. Returns the project's path to pass as `project`. |
+| `list_worktrees` | `project` | The git worktrees of the project's repository: path, branch, and the project open for it, if any. |
 | `open_file` | `path` (required), `line`, `column`, `project` | Shows the file in its project (the project whose folder contains it, unless given) and switches the UI to it. |
 
 ### Build report
@@ -86,6 +88,9 @@ Tool failures (for example "already building; stop it first") come back as tool 
   does (Build tab, app tabs, status bar).
 - `build`, `start` and `restart` keep the request open until the build ends. A large solution can
   exceed a client's tool timeout; pass `wait: false` and poll `get_build_errors` or `get_status`.
+- An agent working in its own git worktree calls `open_project` with the worktree's path, then
+  passes the returned path as `project` to `build`, `start` and the rest, so it builds and runs
+  its worktree's code. People switch the same way from the branch button in the status bar.
 - Two worktrees of the same solution use the same ports from `launchSettings.json`, so they cannot
   run at the same time.
 

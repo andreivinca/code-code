@@ -27,7 +27,8 @@ will come from Roslyn (see `roslyn/`). Runs on Windows and Linux.
 - Editor tabs with syntax highlighting (tree-sitter), find/replace (Ctrl+F),
   keeps each file's BOM and line endings, reloads files changed on disk by
   other tools (unless you have unsaved edits).
-- Status bar with the git branch.
+- Status bar with the git branch: click it to switch branches or to open
+  another git worktree of the repository as a project (searchable).
 - Run toolbar like Visual Studio: Debug/Release, startup selection from
   `.slnLaunch` / `.slnLaunch.user` profiles and startable projects, launch
   profile (http/https) per project, Start / Stop / Restart / Build.
@@ -75,6 +76,8 @@ MCP Server URL). The port is `mcp_port` in `%APPDATA%\code-code\state.json`.
 | `start` / `restart` / `stop` | F5 / Ctrl+Shift+F5 / Shift+F5 |
 | `get_terminal_output` | Text of a terminal tab (an app's console, the build, a shell) |
 | `set_startup` | Pick a launch profile or project, and/or the configuration |
+| `open_project` | Open a solution or a git worktree folder as a project and show it |
+| `list_worktrees` | The git worktrees of a project's repository |
 | `open_file` | Show a file at a line/column, switching to its project |
 
 Tools take an optional `project` (name, git branch or solution path); the

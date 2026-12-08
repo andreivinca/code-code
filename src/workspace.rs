@@ -24,6 +24,7 @@ use smol::channel::{Sender, unbounded};
 
 use crate::document::{self, TextFormat};
 use crate::explorer::{self, Node, NodeKind};
+use crate::branch_picker::{BranchPicker, BranchPickerEvent};
 use crate::changes::{ChangesEvent, ChangesPanel};
 use crate::icons;
 use crate::search::{SearchEvent, SearchPanel};
@@ -200,6 +201,8 @@ pub struct Workspace {
     branch_poll: Option<Task<()>>,
     /// The Go to File palette while it is open.
     quick_open: Option<(Entity<QuickOpen>, Subscription)>,
+    /// The branch / worktree picker while it is open.
+    branch_picker: Option<(Entity<BranchPicker>, Subscription)>,
     right_tab: RightTab,
     search: Entity<SearchPanel>,
     /// Git changes of the solution's repository (created with the solution).
@@ -276,6 +279,7 @@ impl Workspace {
             branch: None,
             branch_poll: None,
             quick_open: None,
+            branch_picker: None,
             right_tab: RightTab::Explorer,
             search,
             changes: None,
@@ -585,6 +589,72 @@ impl Workspace {
                 this.search.update(cx, |s, cx| s.set_files(files, cx));
                 this.tree_root = Some(root);
                 this.tree.update(cx, |t, cx| t.set_items(items, cx));
+                cx.notify();
+            });
+        })
+        .detach();
+    }
+
+    fn toggle_branch_picker(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if self.branch_picker.take().is_some() {
+            cx.notify();
+            return;
+        }
+        let Some(solution) = self.solution.clone() else { return };
+        let picker = cx.new(|cx| BranchPicker::new(solution.dir.clone(), self.branch.as_ref().map(|b| b.to_string()), window, cx));
+        let subscription = cx.subscribe_in(&picker, window, |this, _, event: &BranchPickerEvent, window, cx| {
+            this.branch_picker = None;
+            match event {
+                BranchPickerEvent::Switch(branch) => this.switch_branch(branch.clone(), window, cx),
+                BranchPickerEvent::OpenWorktree(path) => {
+                    if let Some(solution) = &this.solution {
+                        let target = crate::branch_picker::worktree_target(&solution.path, path);
+                        this.open_project(target, window, cx);
+                    }
+                }
+                BranchPickerEvent::Dismiss => this.focus_default(window, cx),
+            }
+            cx.notify();
+        });
+        picker.update(cx, |p, cx| p.focus(window, cx));
+        self.branch_picker = Some((picker, subscription));
+        cx.notify();
+    }
+
+    /// `git switch` in the background; the watcher then reloads the files that changed.
+    fn switch_branch(&mut self, branch: String, window: &mut Window, cx: &mut Context<Self>) {
+        let Some(solution) = self.solution.clone() else { return };
+        let dirty = self.dirty_count();
+        if dirty > 0 {
+            self.status = format!("Save or discard your changes ({dirty} unsaved file(s)) before switching branches").into();
+            cx.notify();
+            return;
+        }
+        self.status = format!("Switching to {branch}...").into();
+        cx.notify();
+        let dir = solution.dir.clone();
+        let target = branch.clone();
+        let task = cx.background_spawn(async move {
+            let root = crate::git::repo_root(&dir).ok_or_else(|| "Not a git repository".to_string())?;
+            crate::git::switch(&root, &target)
+        });
+        cx.spawn_in(window, async move |this, cx| {
+            let result = task.await;
+            let _ = this.update_in(cx, |this, window, cx| {
+                match result {
+                    Ok(()) => {
+                        this.branch = Some(branch.clone().into());
+                        this.status = format!("Switched to {branch}").into();
+                        this.rescan_tree(false, cx);
+                        if let Some((changes, _)) = &this.changes {
+                            changes.update(cx, |c, cx| c.refresh(cx));
+                        }
+                    }
+                    Err(error) => {
+                        this.status = "Could not switch branch".into();
+                        let _ = window.prompt(PromptLevel::Warning, &format!("Could not switch to {branch}"), Some(&error), &["OK"], cx);
+                    }
+                }
                 cx.notify();
             });
         })
@@ -1344,12 +1414,13 @@ impl Workspace {
 
     fn render_title_bar(&self, cx: &mut Context<Self>) -> impl IntoElement {
         let mcp_url = format!("http://127.0.0.1:{}/mcp", self.state.borrow().mcp_port());
-        // The left part lines up with the Projects panel below, so the tabs start at its splitter.
-        // macOS keeps the bar's padding for the traffic lights.
-        let mac_padding = if cfg!(target_os = "macos") { px(80.) } else { px(0.) };
-        let left_width = (self.projects_panel.read(cx).width() - mac_padding).max(px(0.));
-        let primary = cx.theme().primary;
-        TitleBar::new().when(!cfg!(target_os = "macos"), |bar| bar.pl_0()).child(
+        // The left part is the top of the left column: as wide as the Projects panel and
+        // in its color, so the column runs from the top of the window to the bottom.
+        // On macOS it leaves room for the traffic lights.
+        let left_width = self.projects_panel.read(cx).width();
+        let (primary, border) = (cx.theme().primary, cx.theme().border);
+        // No bottom border: the left part joins the panel below, the active tab the editor.
+        TitleBar::new().pl_0().border_b_0().child(
             h_flex()
                 .flex_1()
                 .min_w_0()
@@ -1361,7 +1432,11 @@ impl Workspace {
                         .h_full()
                         .flex_none()
                         .px_2()
+                        .when(cfg!(target_os = "macos"), |el| el.pl(px(80.)))
                         .gap_1()
+                        // Continues the Projects panel's divider up to the top edge.
+                        .border_r_1()
+                        .border_color(border)
                         .child(
                     div().occlude().child(tabs::ghost_button(Button::new("main-menu"))
                         .icon(IconName::Menu)
@@ -1829,6 +1904,8 @@ impl Workspace {
             .size_full()
             .bg(sidebar)
             .border_l_1()
+            // Its tab strip has the title bar's color; the line keeps the two apart.
+            .border_t_1()
             .border_color(border)
             .child(
                 h_flex()
@@ -2024,27 +2101,63 @@ impl Workspace {
             let encoding = if doc.format.bom { "UTF-8 with BOM" } else { "UTF-8" };
             format!("Ln: {}   Ch: {}   {eol}   {encoding}", pos.line + 1, pos.character + 1)
         });
-        h_flex()
-            .h(px(24.))
+        let port = self.state.borrow().mcp_port();
+        let mcp_url = format!("http://127.0.0.1:{port}/mcp");
+        // The left column's own status bar: the MCP server agents connect to.
+        let left = h_flex()
+            .id("left-status")
+            .w(self.projects_panel.read(cx).width())
+            .h_full()
+            .flex_none()
+            .px_3()
+            .gap_1()
+            // The same bar as the right part, divided from it where the column ends.
+            .bg(bg)
+            .border_r_1()
+            .border_color(fg.opacity(0.25))
+            .text_color(fg)
+            .cursor_pointer()
+            .child(Icon::new(gpui_kit::assets::IconName::Plug).xsmall())
+            .child(format!("MCP {port}"))
+            .tooltip(move |window, cx| Tooltip::new(format!("MCP server for coding agents: {mcp_url} (click to copy)")).build(window, cx))
+            .on_click({
+                let url = format!("http://127.0.0.1:{port}/mcp");
+                move |_, _, cx| cx.write_to_clipboard(ClipboardItem::new_string(url.clone()))
+            });
+        let right = h_flex()
+            .flex_1()
+            .min_w_0()
+            .h_full()
             .px_3()
             .gap_4()
             .bg(bg)
             .text_color(fg)
-            .text_xs()
             .when_some(self.branch.clone(), |this, branch| {
+                // A flat, full-height button: the branch / worktree picker opens above it.
+                let open = self.branch_picker.is_some();
                 this.child(
                     h_flex()
+                        .id("branch-button")
                         .flex_none()
+                        .h_full()
+                        .px_2()
+                        .ml(px(-8.))
                         .gap_1()
+                        .cursor_pointer()
+                        .when(open, |el| el.bg(fg.opacity(0.2)))
+                        .hover(|s| s.bg(fg.opacity(0.15)))
                         .child(Icon::new(gpui_kit::assets::IconName::GitBranch).xsmall().text_color(fg))
-                        .child(branch),
+                        .child(branch)
+                        .tooltip(|window, cx| Tooltip::new("Switch branch or worktree").build(window, cx))
+                        .on_click(cx.listener(|this, _, window, cx| this.toggle_branch_picker(window, cx))),
                 )
             })
             .child(div().flex_1().truncate().child(self.status.clone()))
             .when(self.build_errors + self.build_warnings > 0, |this| {
                 this.child(format!("{} errors, {} warnings", self.build_errors, self.build_warnings))
             })
-            .children(position)
+            .children(position);
+        h_flex().h(px(24.)).flex_none().text_xs().child(left).child(right)
     }
 }
 
@@ -2217,6 +2330,25 @@ impl Render for Workspace {
                     ),
             )
             .child(self.render_status_bar(cx))
+            .when_some(self.branch_picker.as_ref().map(|(p, _)| p.clone()), |el, picker| {
+                // Opens upwards from the branch button in the status bar.
+                let left = self.projects_panel.read(cx).width() + px(4.);
+                el.child(
+                    div()
+                        .id("branch-picker-backdrop")
+                        .absolute()
+                        .inset_0()
+                        .on_mouse_down(
+                            MouseButton::Left,
+                            cx.listener(|this, _, window, cx| {
+                                this.branch_picker = None;
+                                this.focus_default(window, cx);
+                                cx.notify();
+                            }),
+                        )
+                        .child(div().absolute().left(left).bottom(px(28.)).child(picker)),
+                )
+            })
             .when_some(self.quick_open.as_ref().map(|(p, _)| p.clone()), |el, palette| {
                 // Near the top like VS Code's; a click anywhere else closes it.
                 el.child(

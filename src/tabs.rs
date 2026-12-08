@@ -111,6 +111,12 @@ fn close_slot(id: impl Into<ElementId>, colors: TabColors) -> Stateful<Div> {
     div().id(id).size(px(16.)).flex().items_center().justify_center().rounded_sm().hover(|s| s.bg(colors.hover))
 }
 
+/// Background of the left column (the Projects panel with its header and status bar),
+/// a little darker than the rest so the column reads as one strip from top to bottom.
+pub fn left_column_bg() -> Hsla {
+    rgb(0x181818).into()
+}
+
 /// Corner radius of the title-bar buttons, rounder than the default to match the tabs.
 pub const BUTTON_RADIUS: Pixels = px(8.);
 
