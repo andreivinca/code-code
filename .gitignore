@@ -1,0 +1,6 @@
+/target
+/.tmp
+bin/
+obj/
+# Unused Monaco copy from the old Photino prototype (kept locally, not committed).
+/roslyn/VsMini.Roslyn/wwwroot/

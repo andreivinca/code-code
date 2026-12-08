@@ -1,0 +1,84 @@
+//! Settings remembered between sessions (last solution, per-solution choices).
+
+use std::cell::RefCell;
+use std::collections::HashMap;
+use std::path::PathBuf;
+use std::rc::Rc;
+
+use serde::{Deserialize, Serialize};
+
+#[derive(Debug, Default, Clone, Serialize, Deserialize)]
+pub struct AppState {
+    #[serde(default)]
+    pub recent: Vec<PathBuf>,
+    #[serde(default)]
+    pub solutions: HashMap<String, SolutionState>,
+    /// Solutions listed in the Projects panel, in display order.
+    #[serde(default)]
+    pub projects: Vec<PathBuf>,
+    pub active_project: Option<PathBuf>,
+    /// Width of the Projects panel, in pixels.
+    pub projects_width: Option<f32>,
+    /// Port of the MCP server (`http://127.0.0.1:<port>/mcp`).
+    pub mcp_port: Option<u16>,
+}
+
+/// One `AppState` shared by the shell and every project, so saves don't overwrite each other.
+pub type SharedState = Rc<RefCell<AppState>>;
+
+#[derive(Debug, Default, Clone, Serialize, Deserialize)]
+pub struct SolutionState {
+    pub configuration: Option<String>,
+    /// Name of a `.slnLaunch` profile, or `project:<path>` for one project.
+    pub startup: Option<String>,
+    #[serde(default)]
+    pub open_files: Vec<PathBuf>,
+    pub active_file: Option<PathBuf>,
+    /// Chosen launchSettings profile per project path.
+    #[serde(default)]
+    pub run_profiles: HashMap<String, String>,
+}
+
+fn state_path() -> Option<PathBuf> {
+    dirs::config_dir().map(|d| d.join("code-code").join("state.json"))
+}
+
+impl AppState {
+    pub fn mcp_port(&self) -> u16 {
+        self.mcp_port.unwrap_or(crate::mcp::DEFAULT_PORT)
+    }
+
+    pub fn load() -> Self {
+        // Settings from before the rename to code-code (`%APPDATA%\vsmini`).
+        let legacy = || dirs::config_dir().map(|d| d.join("vsmini").join("state.json"));
+        state_path()
+            .and_then(|p| std::fs::read_to_string(p).ok())
+            .or_else(|| legacy().and_then(|p| std::fs::read_to_string(p).ok()))
+            .and_then(|t| serde_json::from_str(&t).ok())
+            .unwrap_or_default()
+    }
+
+    pub fn save(&self) {
+        let Some(path) = state_path() else { return };
+        if let Some(dir) = path.parent() {
+            let _ = std::fs::create_dir_all(dir);
+        }
+        if let Ok(json) = serde_json::to_string_pretty(self) {
+            let _ = std::fs::write(path, json);
+        }
+    }
+
+    pub fn add_recent(&mut self, path: PathBuf) {
+        self.recent.retain(|p| p != &path);
+        self.recent.insert(0, path);
+        self.recent.truncate(10);
+    }
+
+    pub fn solution_mut(&mut self, path: &std::path::Path) -> &mut SolutionState {
+        self.solutions.entry(path.to_string_lossy().to_lowercase()).or_default()
+    }
+
+    pub fn solution(&self, path: &std::path::Path) -> Option<&SolutionState> {
+        self.solutions.get(&path.to_string_lossy().to_lowercase())
+    }
+}
