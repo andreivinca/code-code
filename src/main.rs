@@ -3,11 +3,13 @@ use gpui_kit::*;
 
 mod document;
 mod explorer;
+mod icons;
 mod mcp;
 mod runner;
 mod shell;
 mod solution;
 mod state;
+mod tabs;
 mod terminal;
 mod workspace;
 
@@ -44,11 +46,18 @@ fn apply_vs_theme(cx: &mut App) {
     if cfg!(windows) {
         theme.mono_font_family = "Cascadia Mono".into();
     }
+    // The editor paints its own background (by default a darker input color); match the
+    // app's, so the active document tab runs into the editor seamlessly.
+    let mut highlight = (*theme.highlight_theme).clone();
+    highlight.style.editor_background = Some(c(0x1e1e1e));
+    theme.highlight_theme = std::sync::Arc::new(highlight);
     let colors = &mut theme.colors;
     colors.background = c(0x1e1e1e);
     colors.foreground = c(0xdcdcdc);
-    colors.title_bar = c(0x1f1f1f);
-    colors.title_bar_border = c(0x2d2d30);
+    // A lighter strip with no bottom line, so the active tab joins the editor below.
+    colors.title_bar = c(0x2b2b2e);
+    // The bar's bottom border takes the content color, so no line runs under the active tab.
+    colors.title_bar_border = c(0x1e1e1e);
     colors.sidebar = c(0x1f1f1f);
     colors.sidebar_foreground = c(0xdcdcdc);
     colors.border = c(0x3f3f46);
@@ -92,7 +101,7 @@ fn main() {
     let open = args.get(1).filter(|a| !a.starts_with('-')).map(std::path::PathBuf::from);
 
     gpui_kit::application()
-        .with_assets(gpui_kit::assets::Assets)
+        .with_assets(icons::AppAssets)
         .run(move |cx| {
             gpui_kit::init(cx);
             Theme::change(ThemeMode::Dark, None, cx);

@@ -22,6 +22,8 @@ use smol::channel::{Sender, unbounded};
 
 use crate::document::{self, TextFormat};
 use crate::explorer::{self, Node, NodeKind};
+use crate::icons;
+use crate::tabs::{self, TabColors};
 use crate::runner::{self, RunTarget};
 use crate::shell::{ProjectsPanel, Shell};
 use crate::solution::Solution;
@@ -149,6 +151,9 @@ pub struct Workspace {
     projects_panel: Entity<ProjectsPanel>,
     fs_events: Sender<FsChange>,
     watcher: Option<notify::RecommendedWatcher>,
+    /// Git branch of the solution's folder, for the status bar; `None` outside a repository.
+    branch: Option<SharedString>,
+    branch_poll: Option<Task<()>>,
     _subscriptions: Vec<Subscription>,
 }
 
@@ -209,6 +214,8 @@ impl Workspace {
             projects_panel,
             fs_events,
             watcher: None,
+            branch: None,
+            branch_poll: None,
             _subscriptions: vec![quit],
         };
         if let Some(solution) = solution {
@@ -235,6 +242,7 @@ impl Workspace {
         self.persist();
         self.kill_all_terminals(cx);
         self.watcher = None;
+        self.branch_poll = None;
     }
 
     /// Focus the active document, or the workspace itself so its key bindings work.
@@ -464,6 +472,7 @@ impl Workspace {
         self.solution = Some(solution.clone());
         self.status = "Ready".into();
         self.watch(&solution);
+        self.watch_branch(solution.dir.clone(), cx);
         self.rescan_tree(true, cx);
 
         for file in saved.open_files.iter().filter(|f| f.exists()) {
@@ -501,6 +510,26 @@ impl Workspace {
             });
         })
         .detach();
+    }
+
+    /// Keep [`Self::branch`] current. `.git` is often outside the watched folders and
+    /// ignored by the watcher, so poll HEAD instead (two tiny reads every two seconds).
+    fn watch_branch(&mut self, dir: PathBuf, cx: &mut Context<Self>) {
+        self.branch_poll = Some(cx.spawn(async move |this, cx| {
+            loop {
+                let dir = dir.clone();
+                let branch = cx.background_spawn(async move { crate::shell::git_branch(&dir) }).await.map(SharedString::from);
+                let Ok(()) = this.update(cx, |this, cx| {
+                    if this.branch != branch {
+                        this.branch = branch;
+                        cx.notify();
+                    }
+                }) else {
+                    return;
+                };
+                cx.background_executor().timer(Duration::from_secs(2)).await;
+            }
+        }));
     }
 
     fn watch(&mut self, solution: &Solution) {
@@ -1179,13 +1208,12 @@ impl Workspace {
     // ------------------------------------------------------------ rendering
 
     fn render_title_bar(&self, cx: &mut Context<Self>) -> impl IntoElement {
-        let title = self.solution.as_ref().map(|s| s.name.clone()).unwrap_or_default();
         let mcp_url = format!("http://127.0.0.1:{}/mcp", self.state.borrow().mcp_port());
         // The left part lines up with the Projects panel below, so the tabs start at its splitter.
         // macOS keeps the bar's padding for the traffic lights.
         let mac_padding = if cfg!(target_os = "macos") { px(80.) } else { px(0.) };
         let left_width = (self.projects_panel.read(cx).width() - mac_padding).max(px(0.));
-        let (border, primary) = (cx.theme().border, cx.theme().primary);
+        let primary = cx.theme().primary;
         TitleBar::new().when(!cfg!(target_os = "macos"), |bar| bar.pl_0()).child(
             h_flex()
                 .flex_1()
@@ -1199,13 +1227,10 @@ impl Workspace {
                         .flex_none()
                         .px_2()
                         .gap_1()
-                        .border_r_1()
-                        .border_color(border)
-                        .child(div().px_1().font_weight(FontWeight::BOLD).text_color(primary).child("code-code"))
                         .child(
-                    div().occlude().child(Button::new("main-menu")
+                    div().occlude().child(tabs::ghost_button(Button::new("main-menu"))
                         .icon(IconName::Menu)
-                        .ghost()
+                        
                         .small()
                         .tooltip("Menu")
                         .dropdown_menu(move |menu, window, cx| {
@@ -1241,26 +1266,25 @@ impl Workspace {
                                     .menu("Restart", Box::new(Restart))
                             })
                         })),
-                        ),
+                        )
+                        .child(div().px_1().font_weight(FontWeight::BOLD).text_color(primary).child("code-code")),
                 )
                 .child(div().flex_1().min_w_0().h_full().overflow_hidden().children(self.render_doc_tabs(cx)))
-                .child(self.render_toolbar(cx))
-                .child(div().ml_2().mr_2().px_2().rounded_sm().bg(cx.theme().secondary).text_sm().child(title)),
+                .child(self.render_toolbar(cx)),
         )
     }
 
     fn render_toolbar(&self, cx: &mut Context<Self>) -> impl IntoElement {
-        let theme = cx.theme();
         let has_solution = self.solution.is_some();
         let idle = self.run_state == RunState::Idle;
 
         let weak = cx.weak_entity();
         let configs = self.solution.as_ref().map(|s| s.configurations.clone()).unwrap_or_default();
         let current_config = self.configuration.clone();
-        let config_button = Button::new("configuration")
+        let config_button = tabs::filled_button(Button::new("configuration"), cx)
             .label(self.configuration.clone())
             .small()
-            .outline()
+            
             .dropdown_caret(true)
             .disabled(!has_solution)
             .dropdown_menu(move |menu, _, _| {
@@ -1280,10 +1304,10 @@ impl Workspace {
         let weak = cx.weak_entity();
         let solution = self.solution.clone();
         let current = self.startup.clone();
-        let startup_button = Button::new("startup")
+        let startup_button = tabs::filled_button(Button::new("startup"), cx)
             .label(self.startup_label())
             .small()
-            .outline()
+            
             .dropdown_caret(true)
             .disabled(!has_solution)
             .dropdown_menu(move |menu, _, _| {
@@ -1321,10 +1345,10 @@ impl Workspace {
                 let current = self.run_profile_for(ix).unwrap_or_default();
                 let weak = cx.weak_entity();
                 Some(
-                    Button::new("run-profile")
+                    tabs::ghost_button(Button::new("run-profile"))
                         .label(current.clone())
                         .small()
-                        .ghost()
+                        
                         .dropdown_caret(true)
                         .tooltip("Launch profile")
                         .dropdown_menu(move |menu, _, _| {
@@ -1342,46 +1366,57 @@ impl Workspace {
         };
 
         let running = self.run_state != RunState::Idle;
+        // What runs on the left, how it runs on the right, split by a little space.
         // Occlude the title bar's drag area: on Windows a press over it otherwise becomes a
         // window move and the buttons never get the click.
-        h_flex()
-            .occlude()
-            .gap_1()
+        let run_controls = h_flex()
+            .gap_0p5()
             .items_center()
-            .child(config_button)
-            .child(startup_button)
-            .children(profile_button)
             .child(
-                Button::new("start")
-                    .icon(Icon::new(IconName::Play).text_color(if has_solution && idle { rgb(0x4ec94e).into() } else { theme.muted_foreground }))
+                tabs::ghost_button(Button::new("start"))
+                    // Color only when enabled; disabled, the button dims every icon alike.
+                    .icon(Icon::new(IconName::Play).when(has_solution && idle, |i| i.text_color(rgb(0x4ec94e))))
                     .label(if self.run_state == RunState::Building { "Building..." } else { "Start" })
                     .small()
-                    .ghost()
+                    
                     .disabled(!has_solution || !idle)
                     .tooltip("Start (F5)")
                     .on_click(cx.listener(|this, _, _, cx| this.start(cx))),
             )
             .child(
-                Button::new("stop")
-                    .icon(Icon::new(IconName::Square).text_color(if running { rgb(0xe51400).into() } else { theme.muted_foreground }))
+                tabs::ghost_button(Button::new("stop"))
+                    .icon(Icon::new(IconName::Square).when(running, |i| i.text_color(rgb(0xe51400))))
                     .small()
-                    .ghost()
+                    
                     .disabled(!running)
                     .tooltip("Stop (Shift+F5)")
                     .on_click(cx.listener(|this, _, _, cx| this.stop(cx))),
             )
             .child(
-                Button::new("restart")
+                tabs::ghost_button(Button::new("restart"))
                     .icon(IconName::RotateCw)
                     .small()
-                    .ghost()
+                    
                     .disabled(!running)
                     .tooltip("Restart (Ctrl+Shift+F5)")
                     .on_click(cx.listener(|this, _, _, cx| {
                         this.stop(cx);
                         this.start(cx);
                     })),
-            )
+            );
+        h_flex()
+            .occlude()
+            .flex_none()
+            .h_full()
+            .items_center()
+            .gap_1()
+            .pl_2()
+            .pr_2()
+            .child(config_button)
+            .child(startup_button)
+            .children(profile_button)
+            .child(div().w_2())
+            .child(run_controls)
     }
 
     fn set_startup(&mut self, startup: Startup, cx: &mut Context<Self>) {
@@ -1412,59 +1447,33 @@ impl Workspace {
             .into_any_element()
     }
 
-    /// Open documents, shown in the title bar as flat Visual Studio-style tabs.
+    /// Open documents, shown in the title bar as browser-style tabs (see `tabs`).
     fn render_doc_tabs(&self, cx: &mut Context<Self>) -> Option<AnyElement> {
         let active_ix = self.active?;
-        let theme = cx.theme();
-        let (fg, muted, hover, active_bg) = (theme.foreground, theme.muted_foreground, theme.list_hover, theme.secondary);
+        let colors = TabColors::new(cx);
         let tabs = self.docs.iter().enumerate().map(|(ix, doc)| {
             let is_active = ix == active_ix;
             let group: SharedString = format!("doc-tab-{ix}").into();
             let weak = cx.weak_entity();
-            let close = div()
-                .id(("close-tab", ix))
-                .size(px(16.))
-                .flex()
-                .items_center()
-                .justify_center()
-                .rounded_sm()
-                .hover(|s| s.bg(hover))
-                .on_click(cx.listener(move |this, _, window, cx| {
-                    cx.stop_propagation();
-                    this.close_doc(ix, window, cx);
-                }))
-                .map(|el| {
-                    if doc.dirty {
-                        // A dot for unsaved changes, the close cross while hovered.
-                        el.child(div().size(px(6.)).rounded_full().bg(if is_active { fg } else { muted }).group_hover(group.clone(), |s| s.invisible()))
-                    } else {
-                        el.child(
-                            div()
-                                .when(!is_active, |d| d.invisible().group_hover(group.clone(), |s| s.visible()))
-                                .child(Icon::new(IconName::Close).xsmall().text_color(muted)),
-                        )
-                    }
-                });
+            let close = if doc.dirty {
+                tabs::dirty_close_button(("close-tab", ix), group.clone(), is_active, colors)
+            } else {
+                tabs::close_button(("close-tab", ix), group.clone(), is_active, colors)
+            }
+            .on_click(cx.listener(move |this, _, window, cx| {
+                cx.stop_propagation();
+                this.close_doc(ix, window, cx);
+            }));
             let menu_weak = weak.clone();
-            h_flex()
-                .id(("doc-tab", ix))
-                .group(group.clone())
+            tabs::tab(("doc-tab", ix), group, is_active, colors)
                 .occlude()
-                .relative()
-                .h_full()
-                .pl_2p5()
-                .pr_1()
-                .gap_1p5()
-                .flex_none()
-                .cursor_pointer()
-                .text_sm()
-                .text_color(if is_active { fg } else { muted })
-                .when(is_active, |el| el.bg(active_bg))
-                .when(!is_active, |el| el.hover(|s| s.bg(hover).text_color(fg)))
-                .child(Icon::new(IconName::File).xsmall().text_color(icon_color(NodeKind::File, &doc.title)))
+                .child({
+                    let (icon, color) = icons::file_icon(&doc.title);
+                    Icon::new(icon).xsmall().text_color(color)
+                })
                 .child(div().max_w(px(220.)).truncate().child(doc.title.clone()))
                 .when_some(disambiguation(&self.docs, ix), |el, hint| {
-                    el.child(div().text_xs().text_color(muted).max_w(px(160.)).truncate().child(hint))
+                    el.child(div().text_xs().text_color(colors.muted).max_w(px(160.)).truncate().child(hint))
                 })
                 .child(close)
                 .on_click(cx.listener(move |this, _, window, cx| this.activate(ix, true, window, cx)))
@@ -1494,11 +1503,7 @@ impl Workspace {
                 })
         });
         Some(
-            h_flex()
-                .id("doc-tabs")
-                .h_full()
-                .items_center()
-                .overflow_x_scroll()
+            tabs::strip("doc-tabs")
                 .children(tabs)
                 .into_any_element(),
         )
@@ -1506,9 +1511,8 @@ impl Workspace {
 
     fn render_terminal_panel(&self, cx: &mut Context<Self>) -> impl IntoElement {
         let theme = cx.theme();
-        let (fg, muted, hover, active_bg, background, border) =
-            (theme.foreground, theme.muted_foreground, theme.list_hover, theme.secondary, theme.background, theme.border);
-        // Flat tabs, styled like the document tabs in the title bar.
+        let (muted, background) = (theme.muted_foreground, theme.background);
+        let colors = TabColors::new(cx);
         let tabs: Vec<_> = self
             .terminals
             .iter()
@@ -1527,36 +1531,13 @@ impl Workspace {
                     Some(Some(code)) if code != 0 => rgb(0xe51400).into(),
                     _ => muted,
                 };
-                let close = div()
-                    .id(("close-terminal", ix))
-                    .size(px(16.))
-                    .flex()
-                    .items_center()
-                    .justify_center()
-                    .rounded_sm()
-                    .hover(|s| s.bg(hover))
-                    .on_click(cx.listener(move |this, _, _, cx| {
+                let close = tabs::close_button(("close-terminal", ix), group.clone(), is_active, colors).on_click(cx.listener(
+                    move |this, _, _, cx| {
                         cx.stop_propagation();
                         this.close_terminal(ix, cx);
-                    }))
-                    .child(
-                        div()
-                            .when(!is_active, |d| d.invisible().group_hover(group.clone(), |s| s.visible()))
-                            .child(Icon::new(IconName::Close).xsmall().text_color(muted)),
-                    );
-                h_flex()
-                    .id(("terminal-tab", ix))
-                    .group(group.clone())
-                    .h_full()
-                    .pl_2p5()
-                    .pr_1()
-                    .gap_1p5()
-                    .flex_none()
-                    .cursor_pointer()
-                    .text_sm()
-                    .text_color(if is_active { fg } else { muted })
-                    .when(is_active, |el| el.bg(active_bg))
-                    .when(!is_active, |el| el.hover(|s| s.bg(hover).text_color(fg)))
+                    },
+                ));
+                tabs::tab(("terminal-tab", ix), group, is_active, colors)
                     .child(Icon::new(icon).xsmall().text_color(color))
                     .child(div().max_w(px(220.)).truncate().child(view.title.clone()))
                     .child(close)
@@ -1572,23 +1553,21 @@ impl Workspace {
         v_flex()
             .size_full()
             .bg(background)
-            .border_t_1()
-            .border_color(border)
             .child(
                 h_flex()
-                    .h(px(30.))
+                    .h(tabs::TAB_HEIGHT + px(6.))
                     .flex_none()
-                    .border_b_1()
-                    .border_color(border)
-                    .child(h_flex().id("terminal-tabs").flex_1().min_w_0().h_full().overflow_x_scroll().children(tabs))
+                    .bg(colors.strip)
                     .child(
-                        div().px_1().child(
-                            Button::new("new-terminal")
-                                .icon(IconName::Plus)
-                                .ghost()
-                                .xsmall()
-                                .tooltip("New Terminal (Ctrl+Shift+`)")
-                                .on_click(cx.listener(|this, _, window, cx| this.on_new_terminal(&NewTerminal, window, cx))),
+                        tabs::strip("terminal-tabs").flex_1().min_w_0().children(tabs).child(
+                            // Right after the last tab, centered on the tabs' height.
+                            h_flex().flex_none().h(tabs::TAB_HEIGHT).ml_1().items_center().child(
+                                tabs::ghost_button(Button::new("new-terminal"))
+                                    .icon(IconName::Plus)
+                                    .xsmall()
+                                    .tooltip("New Terminal (Ctrl+Shift+`)")
+                                    .on_click(cx.listener(|this, _, window, cx| this.on_new_terminal(&NewTerminal, window, cx))),
+                            ),
                         ),
                     ),
             )
@@ -1677,8 +1656,14 @@ impl Workspace {
                             NodeKind::SolutionFolder | NodeKind::Folder => {
                                 if entry.is_expanded() { IconName::FolderOpen } else { IconName::Folder }
                             }
-                            NodeKind::File if entry.is_folder() => IconName::FileText,
                             NodeKind::File => IconName::File,
+                        };
+                        // Files with nested files (appsettings.json) keep their own icon too.
+                        let icon = if kind == NodeKind::File {
+                            let (icon, color) = icons::file_icon(&item.label);
+                            Icon::new(icon).text_color(color)
+                        } else {
+                            Icon::new(icon).text_color(icon_color(kind))
                         };
                         let bold = kind == NodeKind::Project && explorer::project_of(&id).is_some_and(|p| startup.contains(&p));
                         let is_active = active_path.as_deref() == Some(id.as_str());
@@ -1700,7 +1685,7 @@ impl Workspace {
                                 h_flex()
                                     .gap_1()
                                     .child(chevron)
-                                    .child(Icon::new(icon).small().text_color(icon_color(kind, &item.label)))
+                                    .child(icon.small())
                                     .child(div().when(bold, |d| d.font_weight(FontWeight::BOLD)).child(item.label.clone())),
                             )
                             .on_click(move |event, window, cx| {
@@ -1757,6 +1742,15 @@ impl Workspace {
             .bg(bg)
             .text_color(fg)
             .text_xs()
+            .when_some(self.branch.clone(), |this, branch| {
+                this.child(
+                    h_flex()
+                        .flex_none()
+                        .gap_1()
+                        .child(Icon::new(gpui_kit::assets::IconName::GitBranch).xsmall().text_color(fg))
+                        .child(branch),
+                )
+            })
             .child(div().flex_1().truncate().child(self.status.clone()))
             .when(self.build_errors + self.build_warnings > 0, |this| {
                 this.child(format!("{} errors, {} warnings", self.build_errors, self.build_warnings))
@@ -1766,19 +1760,11 @@ impl Workspace {
 }
 
 /// Icon tint by item type, loosely following Visual Studio.
-fn icon_color(kind: NodeKind, label: &str) -> Hsla {
+fn icon_color(kind: NodeKind) -> Hsla {
     let hex = match kind {
         NodeKind::Solution | NodeKind::Project => 0x8f7fe5,
         NodeKind::SolutionFolder | NodeKind::Folder => 0xdcb67a,
-        NodeKind::File => match label.rsplit('.').next().unwrap_or_default().to_ascii_lowercase().as_str() {
-            "cs" => 0x68a0ff,
-            "json" => 0xcbcb41,
-            "razor" | "cshtml" | "html" => 0xe37933,
-            "ts" | "js" => 0x519aba,
-            "css" | "scss" => 0x42a5f5,
-            "md" => 0x9d9d9d,
-            _ => 0xc5c5c5,
-        },
+        NodeKind::File => 0xc5c5c5,
     };
     rgb(hex).into()
 }

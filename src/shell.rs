@@ -688,7 +688,8 @@ fn describe(path: &Path) -> SharedString {
         .into()
 }
 
-fn git_branch(dir: &Path) -> Option<String> {
+/// The checked-out branch (or short commit when detached) of the repository holding `dir`.
+pub fn git_branch(dir: &Path) -> Option<String> {
     // A `.git` without a readable HEAD (e.g. a stray folder left by Visual Studio) is skipped.
     dir.ancestors().find_map(|d| {
         let git = d.join(".git");

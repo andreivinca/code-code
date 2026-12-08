@@ -1,0 +1,90 @@
+//! File-type icons for the Solution Explorer and editor tabs.
+//!
+//! The default GPUI Kit bundle carries only the icons its components use, so the
+//! extra Lucide icons named here are embedded alongside it by [`AppAssets`].
+
+use std::borrow::Cow;
+
+use gpui_kit::assets::{Assets, IconName, icon_assets};
+use gpui_kit::{AssetSource, Hsla, Result, SharedString, rgb};
+
+icon_assets!(FileIcons, [
+    FileCode, FileBraces, FileCog, FileTerminal, FileImage, FileText, FileKey, FileLock, CodeXml, Hash, Database,
+    Container, GitBranch,
+]);
+
+/// The default component icons plus [`FileIcons`].
+pub struct AppAssets;
+
+impl AssetSource for AppAssets {
+    fn load(&self, path: &str) -> Result<Option<Cow<'static, [u8]>>> {
+        match FileIcons.load(path)? {
+            Some(data) => Ok(Some(data)),
+            None => Assets.load(path),
+        }
+    }
+
+    fn list(&self, path: &str) -> Result<Vec<SharedString>> {
+        let mut all = Assets.list(path)?;
+        all.extend(FileIcons.list(path)?);
+        Ok(all)
+    }
+}
+
+/// Icon and color for a file, by name and extension (Visual Studio-like colors).
+pub fn file_icon(name: &str) -> (IconName, Hsla) {
+    let lower = name.to_ascii_lowercase();
+    let (icon, hex) = match lower.as_str() {
+        "dockerfile" | ".dockerignore" => (IconName::Container, 0x2496ed),
+        ".gitignore" | ".gitattributes" | ".gitmodules" => (IconName::GitBranch, 0xe05d44),
+        ".editorconfig" => (IconName::FileCog, 0x9d9d9d),
+        _ => match lower.rsplit_once('.').map(|(_, ext)| ext).unwrap_or_default() {
+            "cs" | "csx" => (IconName::FileCode, 0x68a0ff),
+            "fs" | "fsi" | "fsx" => (IconName::FileCode, 0x378bba),
+            "vb" => (IconName::FileCode, 0x5c9ccf),
+            "razor" | "cshtml" | "vbhtml" => (IconName::CodeXml, 0xa074c4),
+            "html" | "htm" => (IconName::CodeXml, 0xe37933),
+            "xaml" | "axaml" | "xml" | "resx" | "config" | "manifest" | "nuspec" => (IconName::CodeXml, 0x4ec9b0),
+            "csproj" | "fsproj" | "vbproj" | "sqlproj" | "props" | "targets" | "sln" | "slnx" | "slnf" | "slnlaunch" => {
+                (IconName::FileCog, 0x8f7fe5)
+            }
+            "json" | "jsonc" => (IconName::FileBraces, 0xcbcb41),
+            "ts" | "tsx" | "mts" | "cts" => (IconName::FileCode, 0x519aba),
+            "js" | "jsx" | "mjs" | "cjs" => (IconName::FileCode, 0xe8d44d),
+            "css" | "scss" | "sass" | "less" => (IconName::Hash, 0x42a5f5),
+            "sql" => (IconName::Database, 0xe38c00),
+            "yaml" | "yml" | "toml" | "ini" => (IconName::FileCog, 0xa074c4),
+            "sh" | "bash" | "ps1" | "psm1" | "cmd" | "bat" => (IconName::FileTerminal, 0x89e051),
+            "png" | "jpg" | "jpeg" | "gif" | "svg" | "ico" | "webp" | "bmp" => (IconName::FileImage, 0xa074c4),
+            "pfx" | "pem" | "key" | "crt" | "cer" | "snk" => (IconName::FileKey, 0xe0c341),
+            "env" => (IconName::FileLock, 0xe0c341),
+            "md" | "txt" | "log" => (IconName::FileText, 0x9d9d9d),
+            _ => (IconName::File, 0xc5c5c5),
+        },
+    };
+    (icon, rgb(hex).into())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::file_icon;
+    use gpui_kit::assets::IconName;
+
+    #[test]
+    fn picks_icons_by_name_and_extension() {
+        assert!(matches!(file_icon("Program.cs").0, IconName::FileCode));
+        assert!(matches!(file_icon("appsettings.Development.json").0, IconName::FileBraces));
+        assert!(matches!(file_icon("Index.cshtml").0, IconName::CodeXml));
+        assert!(matches!(file_icon("Dockerfile").0, IconName::Container));
+        assert!(matches!(file_icon("README").0, IconName::File));
+    }
+
+    #[test]
+    fn every_file_icon_is_embedded() {
+        use gpui_kit::AssetSource as _;
+        for name in ["a.cs", "a.json", "a.cshtml", "a.csproj", "a.css", "a.sql", "a.sh", "a.png", "a.pem", ".env", "a.md", "x", "Dockerfile", ".gitignore"] {
+            let path = file_icon(name).0.path();
+            assert!(super::AppAssets.load(&path).unwrap().is_some(), "{name}: {path} not embedded");
+        }
+    }
+}
