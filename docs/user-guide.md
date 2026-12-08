@@ -1,0 +1,93 @@
+# User guide
+
+## Starting
+
+```sh
+code-code                      # reopens the projects from last time
+code-code path\to\App.slnx     # opens (or switches to) a solution
+code-code path\to\folder       # opens the solution in a folder (.slnx preferred)
+```
+
+## Layout
+
+- **Title bar:** `code-code` and the ☰ menu (same width as the Projects panel), the open
+  document tabs, the run toolbar, the solution name and the window buttons.
+- **Projects panel** (left): the open projects. Drag its right edge to resize.
+- **Editor** (center) with the **terminal panel** below it.
+- **Solution Explorer** (right).
+- **Status bar:** purple when idle, orange while building or running; shows the cursor
+  position, line endings and encoding of the active file.
+
+## Projects
+
+- **+** in the Projects panel opens a solution or a folder (a git worktree, for example).
+  Ctrl+Shift+O and ☰ > File > Open Solution do the same.
+- Click a project to switch to it. Everything is per project: open files, terminals, running
+  apps, Solution Explorer, configuration and startup selection. Switching never stops anything.
+- Under each name: the git branch (or the parent folder when there is no repository).
+- A dot before the name: **orange** while building, **green** while its apps run. A dot on the
+  right means unsaved changes; hover it for **✕** to close the project. Right-click for
+  Close Project, Copy Full Path, Open Containing Folder.
+- Closing a project asks about unsaved files, then stops its processes.
+
+## Solution Explorer
+
+- Click a file to preview it, double-click to open it and focus the editor.
+- Startup projects are shown in bold.
+- Right-click a project: Set as Startup Project, Build, Edit Project File, Open Folder in File
+  Explorer. Right-click a file: Open, Copy Full Path, Open Containing Folder.
+- ← in the header (Ctrl+[) selects the active file in the tree; ↻ rescans.
+- The tree follows changes made by other tools automatically.
+
+## Editor
+
+- Tabs show a folder hint when two files share a name (for example several `Program.cs`).
+- **●** on a tab means unsaved changes. Middle-click or **✕** closes a tab; right-click for
+  Close, Close All But This, Copy Full Path, Open Containing Folder.
+- Files changed on disk reload automatically unless you have unsaved edits in them.
+- Ctrl+F finds and replaces.
+
+## Run toolbar
+
+| Control | Purpose |
+| --- | --- |
+| Configuration | Debug, Release, … from the solution |
+| Startup | A `.slnLaunch` profile (several projects) or a single startable project |
+| Launch profile | For a single project: its `launchSettings.json` profile (http, https, …) |
+| ▶ Start | Build the startup projects, then run each in its own terminal tab |
+| ■ Stop | End the build and every started process (red while something runs) |
+| ↻ Restart | Stop, then Start |
+
+After a failed build, double-click an error line in the Build tab to jump to it.
+
+## Terminals
+
+- **+** opens a new shell in the solution folder (PowerShell 7 if installed, otherwise Windows
+  PowerShell; `$SHELL` elsewhere).
+- F5 adds a **Build** tab and one tab per started app. The icon is green while it runs and red
+  if it exited with an error.
+- Ctrl+V pastes. Scroll with the wheel. Typing `exit` closes a shell tab.
+
+## Keyboard shortcuts
+
+| Keys | Action |
+| --- | --- |
+| F5 / Ctrl+F5 | Start (both start without debugging for now) |
+| Shift+F5 | Stop |
+| Ctrl+Shift+F5 | Restart |
+| Ctrl+Shift+B | Build solution |
+| Ctrl+S / Ctrl+Shift+S | Save / Save all |
+| Ctrl+O / Ctrl+Shift+O | Open file / Open solution |
+| Ctrl+F4 | Close tab |
+| Ctrl+Tab / Ctrl+Shift+Tab | Next / previous tab |
+| Ctrl+` / Ctrl+Shift+` | Toggle terminal panel / New terminal |
+| Ctrl+[ | Select the active file in Solution Explorer |
+
+On macOS, Cmd replaces Ctrl for the Ctrl-letter shortcuts.
+
+## ☰ menu
+
+- **File:** Open Solution, Open File, Save, Save All, Close Solution, Copy MCP Server URL.
+- **View:** Terminal, New Terminal, Sync with Active Document.
+- **Build:** Build Solution, Rebuild Solution, Build Startup Projects.
+- **Debug:** Start, Start Without Debugging, Stop, Restart.

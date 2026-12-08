@@ -1,0 +1,71 @@
+# Decisions
+
+Short records of choices that are not obvious from the code. Newest last.
+
+## D-01 Rust with GPUI Kit for the UI
+
+- **Context:** the app must start fast, stay light with 100+ project solutions and render a
+  terminal smoothly. Visual Studio's weight is the reason the project exists.
+- **Decision:** Rust with GPUI Kit 0.13 (GPU-rendered, the framework behind Zed), which brings
+  an editor with tree-sitter highlighting, tree, menus, resizable panels and a title bar.
+- **Consequences:** docs on gpui-kit.com describe 0.12, so APIs must be checked against the 0.13
+  sources. Some platform behavior (title bar hit testing) needs care; see D-07.
+
+## D-02 Own terminal view on alacritty_terminal
+
+- **Context:** existing GPUI terminal crates target other GPUI versions.
+- **Decision:** use `alacritty_terminal` for the PTY (ConPTY on Windows) and terminal state, and
+  render the grid ourselves as styled text with the Campbell palette.
+- **Consequences:** selection/copy and mouse reporting are ours to build. Rendering heavy
+  output is a known performance issue to optimise.
+
+## D-03 Build with one solution filter, run with `dotnet run --no-build`
+
+- **Context:** a multi-project launch profile must build its projects once and start them all,
+  like Visual Studio.
+- **Decision:** write `<solution dir>/.vs/code-code/startup.slnf` listing the startup projects
+  and build it once (MSBuild builds them in parallel); then run each project with
+  `--no-build` and its launch profile.
+- **Consequences:** no duplicate builds and no file-lock races between parallel `dotnet run`s.
+
+## D-04 Projects are whole solutions, each with a live workspace
+
+- **Context:** with agents working in several git worktrees, switching solutions must not stop
+  running apps or lose open files.
+- **Decision:** the `Shell` keeps one `Workspace` per loaded project, alive in the background;
+  only the active one renders. Projects load on first use.
+- **Consequences:** memory grows with the number of loaded projects; closing a project frees it.
+
+## D-05 One shared settings object
+
+- **Context:** with several workspaces each holding their own copy, saves overwrote each other.
+- **Decision:** a single `Rc<RefCell<AppState>>` shared by the shell and all workspaces.
+
+## D-06 MCP server built in, dependency-free
+
+- **Context:** agents need to drive the IDE. Most MCP clients support HTTP; some only launch
+  commands.
+- **Decision:** a small Streamable HTTP server on `127.0.0.1` inside the app (JSON responses, no
+  SSE, no HTTP crate), plus `--mcp-stdio`, a bridge that relays stdio to it. Tool calls run on
+  the UI thread through the same methods as the toolbar.
+- **Consequences:** agents and the user see the same state. No authentication yet (localhost
+  plus Origin checks only).
+
+## D-07 Title bar elements occlude the drag area
+
+- **Context:** on Windows the title bar is reported as the window caption; buttons and tabs
+  inside it did not receive clicks (the press became a window move).
+- **Decision:** every clickable title-bar element calls `.occlude()`.
+
+## D-08 Design-system resize handles everywhere
+
+- **Context:** the Projects panel is shared by all workspaces, so it cannot be a panel inside each
+  workspace's resizable group; a hand-made handle looked different from the others.
+- **Decision:** use GPUI Kit's standalone `resize_handle` on the panel's trailing edge, which draws
+  the same divider as the resizable groups.
+
+## D-09 Renamed from VS Mini to code-code
+
+- **Context:** "VS" leans on Microsoft's Visual Studio brand.
+- **Decision:** the product, binary, settings folder and MCP server are named `code-code`.
+  Settings from `%APPDATA%\vsmini` are still read on first start.
