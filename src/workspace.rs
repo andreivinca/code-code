@@ -6,10 +6,12 @@ use std::rc::Rc;
 use std::time::Duration;
 
 use gpui_kit::component::button::{Button, ButtonVariants as _};
+use gpui_kit::component::diff::{Diff, DiffFile, DiffState};
 use gpui_kit::component::input::{Editor, EditorState, InputEvent, TabSize};
 use gpui_kit::component::list::ListItem;
 use gpui_kit::component::menu::{ContextMenuExt as _, DropdownMenu as _, PopupMenuItem};
 
+use gpui_kit::component::tooltip::Tooltip;
 use gpui_kit::component::tree::{TreeItem, TreeState, tree};
 use gpui_kit::component::{
     ActiveTheme as _, Disableable as _, Icon, IconName, Sizable as _, TitleBar, h_flex, h_resizable, resizable_panel, v_flex,
@@ -22,7 +24,10 @@ use smol::channel::{Sender, unbounded};
 
 use crate::document::{self, TextFormat};
 use crate::explorer::{self, Node, NodeKind};
+use crate::changes::{ChangesEvent, ChangesPanel};
 use crate::icons;
+use crate::search::{SearchEvent, SearchPanel};
+use crate::quick_open::{QuickOpen, QuickOpenEvent};
 use crate::tabs::{self, TabColors};
 use crate::runner::{self, RunTarget};
 use crate::shell::{ProjectsPanel, Shell};
@@ -35,6 +40,12 @@ gpui_kit::actions!(
     [
         OpenSolution,
         OpenFile,
+        GoToFile,
+        FindInFiles,
+        NextSearchResult,
+        PreviousSearchResult,
+        ShowExplorer,
+        ShowChanges,
         CloseSolution,
         Save,
         SaveAll,
@@ -65,6 +76,12 @@ pub fn bind_keys(cx: &mut App) {
     cx.bind_keys([
         KeyBinding::new(m!("shift-o"), OpenSolution, None),
         KeyBinding::new(m!("o"), OpenFile, None),
+        KeyBinding::new(m!("p"), GoToFile, None),
+        KeyBinding::new(m!("shift-f"), FindInFiles, None),
+        KeyBinding::new("f4", NextSearchResult, None),
+        KeyBinding::new("shift-f4", PreviousSearchResult, None),
+        KeyBinding::new(m!("shift-e"), ShowExplorer, None),
+        KeyBinding::new("ctrl-shift-g", ShowChanges, None),
         KeyBinding::new(m!("s"), Save, None),
         KeyBinding::new(m!("shift-s"), SaveAll, None),
         KeyBinding::new("ctrl-f4", CloseTab, None),
@@ -79,6 +96,14 @@ pub fn bind_keys(cx: &mut App) {
         KeyBinding::new("ctrl-shift-`", NewTerminal, None),
         KeyBinding::new("ctrl-[", RevealInExplorer, None),
     ]);
+}
+
+/// The tabs of the right-hand panel.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum RightTab {
+    Explorer,
+    Search,
+    Changes,
 }
 
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -108,12 +133,31 @@ enum Startup {
 struct Doc {
     path: PathBuf,
     title: SharedString,
-    editor: Entity<EditorState>,
+    view: DocView,
     format: TextFormat,
     dirty: bool,
     /// Set while we change the text programmatically (reload), so it does not count as an edit.
     loading: Rc<std::cell::Cell<bool>>,
-    _subscription: Subscription,
+    _subscription: Option<Subscription>,
+}
+
+/// What a document tab shows: a file to edit, or a file's git changes (read-only).
+enum DocView {
+    Editor(Entity<EditorState>),
+    Diff { state: Entity<DiffState>, change: crate::git::Change, root: PathBuf },
+}
+
+impl Doc {
+    fn editor(&self) -> Option<&Entity<EditorState>> {
+        match &self.view {
+            DocView::Editor(editor) => Some(editor),
+            DocView::Diff { .. } => None,
+        }
+    }
+
+    fn is_diff(&self) -> bool {
+        matches!(self.view, DocView::Diff { .. })
+    }
 }
 
 struct TermTab {
@@ -154,6 +198,12 @@ pub struct Workspace {
     /// Git branch of the solution's folder, for the status bar; `None` outside a repository.
     branch: Option<SharedString>,
     branch_poll: Option<Task<()>>,
+    /// The Go to File palette while it is open.
+    quick_open: Option<(Entity<QuickOpen>, Subscription)>,
+    right_tab: RightTab,
+    search: Entity<SearchPanel>,
+    /// Git changes of the solution's repository (created with the solution).
+    changes: Option<(Entity<ChangesPanel>, Subscription)>,
     _subscriptions: Vec<Subscription>,
 }
 
@@ -184,6 +234,15 @@ impl Workspace {
             }
         })
         .detach();
+
+        let base = solution.as_ref().map(|s| s.dir.clone()).unwrap_or_default();
+        let search = cx.new(|cx| SearchPanel::new(base, window, cx));
+        let search_events = cx.subscribe_in(&search, window, |this, _, event: &SearchEvent, window, cx| match event {
+            SearchEvent::OpenAt(path, line, column, len) => {
+                this.open_at(path, *line, *column, window, cx);
+                this.select_from_cursor(*len, cx);
+            }
+        });
 
         let quit = cx.on_app_quit(|this, cx| {
             this.kill_all_terminals(cx);
@@ -216,7 +275,11 @@ impl Workspace {
             watcher: None,
             branch: None,
             branch_poll: None,
-            _subscriptions: vec![quit],
+            quick_open: None,
+            right_tab: RightTab::Explorer,
+            search,
+            changes: None,
+            _subscriptions: vec![quit, search_events],
         };
         if let Some(solution) = solution {
             this.load_solution(solution, window, cx);
@@ -243,12 +306,13 @@ impl Workspace {
         self.kill_all_terminals(cx);
         self.watcher = None;
         self.branch_poll = None;
+        self.changes = None;
     }
 
     /// Focus the active document, or the workspace itself so its key bindings work.
     pub fn focus_default(&self, window: &mut Window, cx: &mut Context<Self>) {
-        match self.active.and_then(|i| self.docs.get(i)) {
-            Some(doc) => doc.editor.update(cx, |e, cx| e.focus(window, cx)),
+        match self.active.and_then(|i| self.docs.get(i)).and_then(Doc::editor) {
+            Some(editor) => editor.update(cx, |e, cx| e.focus(window, cx)),
             None => self.focus.focus(window, cx),
         }
     }
@@ -473,6 +537,18 @@ impl Workspace {
         self.status = "Ready".into();
         self.watch(&solution);
         self.watch_branch(solution.dir.clone(), cx);
+        let changes = cx.new(|cx| ChangesPanel::new(solution.dir.clone(), cx));
+        let changes_events = cx.subscribe_in(&changes, window, |this, panel, event: &ChangesEvent, window, cx| match event {
+            ChangesEvent::OpenDiff(change) => {
+                if let Some(root) = panel.read(cx).root() {
+                    this.open_diff(change.clone(), root, window, cx);
+                }
+            }
+        });
+        // Its badge and tab follow the panel's state.
+        let changes_observer = cx.observe(&changes, |_, _, cx| cx.notify());
+        self._subscriptions.push(changes_observer);
+        self.changes = Some((changes, changes_events));
         self.rescan_tree(true, cx);
 
         for file in saved.open_files.iter().filter(|f| f.exists()) {
@@ -504,6 +580,9 @@ impl Workspace {
                 }
                 let items = vec![explorer::to_tree_items(&root, &expanded)];
                 this.tree_items = items.clone();
+                let mut files = Vec::new();
+                crate::quick_open::collect_files(&root, &mut files);
+                this.search.update(cx, |s, cx| s.set_files(files, cx));
                 this.tree_root = Some(root);
                 this.tree.update(cx, |t, cx| t.set_items(items, cx));
                 cx.notify();
@@ -573,13 +652,26 @@ impl Workspace {
         if structure {
             self.rescan_tree(false, cx);
         }
+        if let Some((changes, _)) = &self.changes {
+            changes.update(cx, |c, cx| c.refresh(cx));
+        }
+        if !structure {
+            // A rescan hands the search new files and searches again by itself.
+            self.search.update(cx, |s, cx| s.refresh(cx));
+        }
+        for ix in 0..self.docs.len() {
+            let doc = &self.docs[ix];
+            if doc.is_diff() && (structure || modified.iter().any(|p| crate::solution::same_path(p, &doc.path))) {
+                self.reload_diff(ix, cx);
+            }
+        }
         for ix in 0..self.docs.len() {
             let doc = &self.docs[ix];
             if doc.dirty || !(structure || modified.iter().any(|p| crate::solution::same_path(p, &doc.path))) {
                 continue;
             }
+            let Some(editor) = doc.editor().cloned() else { continue };
             let Ok((text, format)) = document::load(&doc.path) else { continue };
-            let editor = doc.editor.clone();
             if editor.read(cx).value().as_ref() == text {
                 continue;
             }
@@ -605,8 +697,9 @@ impl Workspace {
             Some(Startup::Project(ix)) => Some(format!("project:{}", solution.projects[*ix].path.display())),
             None => None,
         };
-        let open_files = self.docs.iter().map(|d| d.path.clone()).collect();
-        let active_file = self.active.and_then(|i| self.docs.get(i)).map(|d| d.path.clone());
+        // Diff tabs are views of git state, not files; they are not restored.
+        let open_files = self.docs.iter().filter(|d| !d.is_diff()).map(|d| d.path.clone()).collect();
+        let active_file = self.active.and_then(|i| self.docs.get(i)).filter(|d| !d.is_diff()).map(|d| d.path.clone());
         let mut state = self.state.borrow_mut();
         let entry = state.solution_mut(&solution.path);
         entry.configuration = Some(self.configuration.clone());
@@ -619,7 +712,7 @@ impl Workspace {
     // ------------------------------------------------------------ documents
 
     fn open_file(&mut self, path: &Path, focus: bool, window: &mut Window, cx: &mut Context<Self>) {
-        if let Some(ix) = self.docs.iter().position(|d| crate::solution::same_path(&d.path, path)) {
+        if let Some(ix) = self.docs.iter().position(|d| !d.is_diff() && crate::solution::same_path(&d.path, path)) {
             self.activate(ix, focus, window, cx);
             return;
         }
@@ -637,6 +730,8 @@ impl Workspace {
                 .language(language)
                 .line_number(true)
                 .tab_size(TabSize { tab_size: 4, hard_tabs: false })
+                // Ctrl+F: the editor's own find and replace panel.
+                .searchable(true)
                 .default_value(text)
         });
         let loading = Rc::new(std::cell::Cell::new(false));
@@ -645,7 +740,7 @@ impl Workspace {
             let loading = loading.clone();
             move |this, _, event: &InputEvent, cx| {
                 if matches!(event, InputEvent::Change) && !loading.get() {
-                    if let Some(doc) = this.docs.iter_mut().find(|d| d.path == doc_path) {
+                    if let Some(doc) = this.docs.iter_mut().find(|d| !d.is_diff() && d.path == doc_path) {
                         if !doc.dirty {
                             doc.dirty = true;
                             cx.notify();
@@ -657,11 +752,11 @@ impl Workspace {
         self.docs.push(Doc {
             path: path.to_path_buf(),
             title: path.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default().into(),
-            editor,
+            view: DocView::Editor(editor),
             format,
             dirty: false,
             loading,
-            _subscription: subscription,
+            _subscription: Some(subscription),
         });
         self.activate(self.docs.len() - 1, focus, window, cx);
         self.persist();
@@ -669,10 +764,21 @@ impl Workspace {
 
     pub fn open_at(&mut self, path: &Path, line: usize, column: usize, window: &mut Window, cx: &mut Context<Self>) {
         self.open_file(path, true, window, cx);
-        if let Some(doc) = self.active.and_then(|i| self.docs.get(i)) {
-            doc.editor.update(cx, |state, cx| {
+        if let Some(editor) = self.active.and_then(|i| self.docs.get(i)).and_then(Doc::editor) {
+            editor.update(cx, |state, cx| {
                 let pos = gpui_kit::component::input::Position::new(line.saturating_sub(1) as u32, column.saturating_sub(1) as u32);
                 state.set_cursor_position(pos, window, cx);
+            });
+        }
+    }
+
+    /// Select `len` bytes from the active editor's caret (a search match it was put on).
+    fn select_from_cursor(&mut self, len: usize, cx: &mut Context<Self>) {
+        if let Some(editor) = self.active.and_then(|i| self.docs.get(i)).and_then(Doc::editor) {
+            editor.update(cx, |state, cx| {
+                let start = state.cursor();
+                let end = (start + len).min(state.value().len());
+                state.set_selected_range(start..end, cx);
             });
         }
     }
@@ -680,15 +786,17 @@ impl Workspace {
     fn activate(&mut self, ix: usize, focus: bool, window: &mut Window, cx: &mut Context<Self>) {
         self.active = Some(ix);
         if focus {
-            let editor = self.docs[ix].editor.clone();
-            editor.update(cx, |e, cx| e.focus(window, cx));
+            match &self.docs[ix].view {
+                DocView::Editor(editor) => editor.clone().update(cx, |e, cx| e.focus(window, cx)),
+                DocView::Diff { state, .. } => state.read(cx).focus_handle(cx).focus(window, cx),
+            }
         }
         cx.notify();
     }
 
     fn save_doc(&mut self, ix: usize, cx: &mut Context<Self>) -> bool {
         let Some(doc) = self.docs.get_mut(ix) else { return false };
-        let text = doc.editor.read(cx).value().to_string();
+        let Some(text) = doc.editor().map(|e| e.read(cx).value().to_string()) else { return false };
         match document::save(&doc.path, &text, doc.format) {
             Ok(()) => {
                 doc.dirty = false;
@@ -1080,6 +1188,33 @@ impl Workspace {
         .detach();
     }
 
+    fn on_go_to_file(&mut self, _: &GoToFile, window: &mut Window, cx: &mut Context<Self>) {
+        let Some(solution) = self.solution.clone() else { return };
+        if let Some((palette, _)) = &self.quick_open {
+            palette.update(cx, |palette, cx| palette.focus(window, cx));
+            return;
+        }
+        // Open documents first, the active one last (VS Code offers the previous file on top).
+        let mut recent: Vec<PathBuf> = self.docs.iter().map(|d| d.path.clone()).collect();
+        if let Some(active) = self.active {
+            let path = recent.remove(active);
+            recent.push(path);
+        }
+        let root = self.tree_root.as_ref();
+        let palette = cx.new(|cx| QuickOpen::new(root, &solution.dir, recent, window, cx));
+        let subscription = cx.subscribe_in(&palette, window, |this, _, event: &QuickOpenEvent, window, cx| {
+            this.quick_open = None;
+            match event {
+                QuickOpenEvent::Open(path) => this.open_file(path, true, window, cx),
+                QuickOpenEvent::Dismiss => this.focus_default(window, cx),
+            }
+            cx.notify();
+        });
+        palette.update(cx, |palette, cx| palette.focus(window, cx));
+        self.quick_open = Some((palette, subscription));
+        cx.notify();
+    }
+
     fn on_open_file(&mut self, _: &OpenFile, window: &mut Window, cx: &mut Context<Self>) {
         let rx = cx.prompt_for_paths(PathPromptOptions { files: true, directories: false, multiple: true, prompt: Some("Open File".into()) });
         cx.spawn_in(window, async move |this, cx| {
@@ -1239,6 +1374,10 @@ impl Workspace {
                                 let mcp_url = mcp_url.clone();
                                 menu.menu("Open Solution...", Box::new(OpenSolution))
                                     .menu("Open File...", Box::new(OpenFile))
+                                    .menu("Go to File...", Box::new(GoToFile))
+                                    .menu("Find in Files...", Box::new(FindInFiles))
+                                    .menu("Next Search Result", Box::new(NextSearchResult))
+                                    .menu("Previous Search Result", Box::new(PreviousSearchResult))
                                     .separator()
                                     .menu("Save", Box::new(Save))
                                     .menu("Save All", Box::new(SaveAll))
@@ -1253,6 +1392,10 @@ impl Workspace {
                                 menu.menu("Terminal", Box::new(ToggleTerminal))
                                     .menu("New Terminal", Box::new(NewTerminal))
                                     .menu("Sync with Active Document", Box::new(RevealInExplorer))
+                                    .separator()
+                                    .menu("Solution Explorer", Box::new(ShowExplorer))
+                                    .menu("Search", Box::new(FindInFiles))
+                                    .menu("Changes", Box::new(ShowChanges))
                             })
                             .submenu("Build", window, cx, |menu, _, _| {
                                 menu.menu("Build Solution", Box::new(BuildSolution))
@@ -1443,7 +1586,10 @@ impl Workspace {
         div()
             .size_full()
             .bg(theme.background)
-            .child(Editor::new(&doc.editor).bordered(false).h(relative(1.)))
+            .map(|el| match &doc.view {
+                DocView::Editor(editor) => el.child(Editor::new(editor).bordered(false).h(relative(1.))),
+                DocView::Diff { state, .. } => el.child(Diff::new(state).size_full()),
+            })
             .into_any_element()
     }
 
@@ -1475,6 +1621,7 @@ impl Workspace {
                 .when_some(disambiguation(&self.docs, ix), |el, hint| {
                     el.child(div().text_xs().text_color(colors.muted).max_w(px(160.)).truncate().child(hint))
                 })
+                .when(doc.is_diff(), |el| el.child(div().text_xs().text_color(rgb(0xe2c08d)).child("changes")))
                 .child(close)
                 .on_click(cx.listener(move |this, _, window, cx| this.activate(ix, true, window, cx)))
                 .on_mouse_down(
@@ -1606,6 +1753,177 @@ impl Workspace {
             )
     }
 
+    /// The right side: Solution Explorer, Search and (in a git repository) Changes, as tabs.
+    fn render_right_panel(&self, cx: &mut Context<Self>) -> impl IntoElement {
+        let theme = cx.theme();
+        let (sidebar, border, muted, primary, primary_fg) = (theme.sidebar, theme.border, theme.muted_foreground, theme.primary, theme.primary_foreground);
+        let colors = TabColors { active: sidebar, ..TabColors::new(cx) };
+        let changes = self.changes.as_ref().map(|(c, _)| c.clone()).filter(|c| c.read(cx).is_repo());
+        let change_count = changes.as_ref().map(|c| c.read(cx).count()).unwrap_or(0);
+        let current = if changes.is_none() && self.right_tab == RightTab::Changes { RightTab::Explorer } else { self.right_tab };
+
+        let mut panels = vec![
+            (RightTab::Explorer, "Solution Explorer", Icon::new(IconName::FolderOpen), None, Rc::new(ShowExplorer) as Rc<dyn Action>),
+            (RightTab::Search, "Search", Icon::new(IconName::Search), None, Rc::new(FindInFiles)),
+        ];
+        if changes.is_some() {
+            panels.push((RightTab::Changes, "Changes", Icon::new(gpui_kit::assets::IconName::GitBranch), (change_count > 0).then_some(change_count), Rc::new(ShowChanges)));
+        }
+        // Square, icon-only tabs; the name is in the tooltip, the shortcut too.
+        let tab_row = panels.into_iter().map(|(which, label, icon, badge, action)| {
+            let active = which == current;
+            tabs::tab(SharedString::from(format!("right-tab-{label}")), format!("right-tab-{label}").into(), active, colors)
+                .w(tabs::TAB_HEIGHT + px(6.))
+                .px_0()
+                .justify_center()
+                .child(icon.small().text_color(if active { colors.fg } else { muted }))
+                .when_some(badge, |el, n| {
+                    el.child(
+                        div()
+                            .absolute()
+                            .top(px(2.))
+                            .right(px(1.))
+                            .min_w(px(14.))
+                            .h(px(14.))
+                            .px(px(3.))
+                            .flex()
+                            .items_center()
+                            .justify_center()
+                            .rounded_full()
+                            .bg(primary)
+                            .text_color(primary_fg)
+                            .text_size(px(9.))
+                            .child(if n > 99 { "99+".to_string() } else { n.to_string() }),
+                    )
+                })
+                .tooltip(move |window, cx| Tooltip::new(label).action(action.as_ref(), None).build(window, cx))
+                .on_click(cx.listener(move |this, _, window, cx| this.show_right_tab(which, window, cx)))
+        });
+        let tab_row: Vec<_> = tab_row.collect();
+        let explorer_buttons = (current == RightTab::Explorer).then(|| {
+            h_flex()
+                .flex_none()
+                .px_1()
+                .gap_0p5()
+                .child(
+                    tabs::ghost_button(Button::new("sync-explorer"))
+                        .icon(IconName::ArrowLeft)
+                        .xsmall()
+                        .tooltip("Sync with Active Document (Ctrl+[)")
+                        .on_click(cx.listener(|this, _, window, cx| this.on_reveal(&RevealInExplorer, window, cx))),
+                )
+                .child(
+                    tabs::ghost_button(Button::new("refresh-explorer"))
+                        .icon(IconName::RefreshCw)
+                        .xsmall()
+                        .tooltip("Refresh")
+                        .on_click(cx.listener(|this, _, _, cx| this.rescan_tree(false, cx))),
+                )
+        });
+        let body = match (current, changes) {
+            (RightTab::Search, _) => self.search.clone().into_any_element(),
+            (RightTab::Changes, Some(changes)) => changes.into_any_element(),
+            _ => self.render_explorer(cx).into_any_element(),
+        };
+        v_flex()
+            .size_full()
+            .bg(sidebar)
+            .border_l_1()
+            .border_color(border)
+            .child(
+                h_flex()
+                    .h(tabs::TAB_HEIGHT + px(6.))
+                    .flex_none()
+                    .bg(colors.strip)
+                    .child(tabs::strip("right-tabs").flex_1().min_w_0().children(tab_row))
+                    .children(explorer_buttons),
+            )
+            .child(div().flex_1().min_h_0().child(body))
+    }
+
+    fn show_right_tab(&mut self, tab: RightTab, window: &mut Window, cx: &mut Context<Self>) {
+        self.right_tab = tab;
+        match tab {
+            RightTab::Search => self.search.update(cx, |s, cx| s.focus(None, window, cx)),
+            RightTab::Changes => {
+                if let Some((changes, _)) = &self.changes {
+                    changes.update(cx, |c, cx| c.refresh(cx));
+                }
+            }
+            RightTab::Explorer => {}
+        }
+        cx.notify();
+    }
+
+    fn on_find_in_files(&mut self, _: &FindInFiles, window: &mut Window, cx: &mut Context<Self>) {
+        // Start from the editor's selection when it is a single line, as VS Code does.
+        let selection = self.active.and_then(|i| self.docs.get(i)).and_then(Doc::editor).and_then(|e| {
+            let text = e.read(cx).selected_text().to_string();
+            (!text.is_empty() && !text.contains('\n')).then_some(text)
+        });
+        self.right_tab = RightTab::Search;
+        self.search.update(cx, |s, cx| s.focus(selection, window, cx));
+        cx.notify();
+    }
+
+    fn on_next_search_result(&mut self, _: &NextSearchResult, _: &mut Window, cx: &mut Context<Self>) {
+        self.search.update(cx, |s, cx| s.step(true, cx));
+    }
+
+    fn on_previous_search_result(&mut self, _: &PreviousSearchResult, _: &mut Window, cx: &mut Context<Self>) {
+        self.search.update(cx, |s, cx| s.step(false, cx));
+    }
+
+    fn on_show_explorer(&mut self, _: &ShowExplorer, window: &mut Window, cx: &mut Context<Self>) {
+        self.show_right_tab(RightTab::Explorer, window, cx);
+    }
+
+    fn on_show_changes(&mut self, _: &ShowChanges, window: &mut Window, cx: &mut Context<Self>) {
+        self.show_right_tab(RightTab::Changes, window, cx);
+    }
+
+    /// Show `change`'s diff in a read-only tab (reusing that file's diff tab if open).
+    fn open_diff(&mut self, change: crate::git::Change, root: PathBuf, window: &mut Window, cx: &mut Context<Self>) {
+        let existing = self.docs.iter().position(|d| d.is_diff() && d.path == change.path);
+        let ix = match existing {
+            Some(ix) => {
+                if let DocView::Diff { change: c, root: r, .. } = &mut self.docs[ix].view {
+                    *c = change;
+                    *r = root;
+                }
+                ix
+            }
+            None => {
+                let state = cx.new(|cx| DiffState::new(Vec::new(), cx));
+                self.docs.push(Doc {
+                    path: change.path.clone(),
+                    title: change.path.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default().into(),
+                    view: DocView::Diff { state, change, root },
+                    format: TextFormat::default(),
+                    dirty: false,
+                    loading: Rc::new(std::cell::Cell::new(false)),
+                    _subscription: None,
+                });
+                self.docs.len() - 1
+            }
+        };
+        self.reload_diff(ix, cx);
+        self.activate(ix, true, window, cx);
+    }
+
+    /// Read the diff of a diff tab again, in the background.
+    fn reload_diff(&mut self, ix: usize, cx: &mut Context<Self>) {
+        let Some(DocView::Diff { state, change, root }) = self.docs.get(ix).map(|d| &d.view) else { return };
+        let (state, change, root) = (state.clone(), change.clone(), root.clone());
+        let task = cx.background_spawn(async move { crate::git::diff(&root, &change) });
+        cx.spawn(async move |_, cx| {
+            let patch = task.await;
+            let files = DiffFile::parse(&patch).unwrap_or_default();
+            let _ = state.update(cx, |state, cx| state.set_files(files, cx));
+        })
+        .detach();
+    }
+
     fn render_explorer(&self, cx: &mut Context<Self>) -> impl IntoElement {
         let theme = cx.theme();
         let muted = theme.muted_foreground;
@@ -1615,35 +1933,6 @@ impl Workspace {
         let startup = self.startup_projects();
         v_flex()
             .size_full()
-            .bg(theme.sidebar)
-            .border_l_1()
-            .border_color(theme.border)
-            .child(
-                h_flex()
-                    .h(px(30.))
-                    .px_2()
-                    .gap_1()
-                    .border_b_1()
-                    .border_color(theme.border)
-                    .text_sm()
-                    .child(div().flex_1().font_weight(FontWeight::SEMIBOLD).child("Solution Explorer"))
-                    .child(
-                        Button::new("sync-explorer")
-                            .icon(IconName::ArrowLeft)
-                            .ghost()
-                            .xsmall()
-                            .tooltip("Sync with Active Document (Ctrl+[)")
-                            .on_click(cx.listener(|this, _, window, cx| this.on_reveal(&RevealInExplorer, window, cx))),
-                    )
-                    .child(
-                        Button::new("refresh-explorer")
-                            .icon(IconName::RefreshCw)
-                            .ghost()
-                            .xsmall()
-                            .tooltip("Refresh")
-                            .on_click(cx.listener(|this, _, _, cx| this.rescan_tree(false, cx))),
-                    ),
-            )
             .child(
                 div().flex_1().min_h_0().text_sm().child(
                     tree(&self.tree, move |ix, entry, selected, _, _| {
@@ -1728,8 +2017,8 @@ impl Workspace {
             RunState::Idle => (theme.primary, theme.primary_foreground),
             RunState::Building | RunState::Running => (rgb(0xca5100).into(), rgb(0xffffff).into()),
         };
-        let position = self.active.and_then(|i| self.docs.get(i)).map(|doc| {
-            let editor = doc.editor.read(cx);
+        let position = self.active.and_then(|i| self.docs.get(i)).and_then(|doc| Some((doc, doc.editor()?))).map(|(doc, editor)| {
+            let editor = editor.read(cx);
             let pos = editor.cursor_position();
             let eol = if doc.format.crlf { "CRLF" } else { "LF" };
             let encoding = if doc.format.bom { "UTF-8 with BOM" } else { "UTF-8" };
@@ -1772,7 +2061,7 @@ fn icon_color(kind: NodeKind) -> Hsla {
 /// For tabs sharing a file name (e.g. several `Program.cs`), the parent folder that tells them apart.
 fn disambiguation(docs: &[Doc], ix: usize) -> Option<String> {
     let doc = &docs[ix];
-    let duplicate = docs.iter().enumerate().any(|(i, d)| i != ix && d.title.eq_ignore_ascii_case(&doc.title));
+    let duplicate = docs.iter().enumerate().any(|(i, d)| i != ix && d.title.eq_ignore_ascii_case(&doc.title) && d.path != doc.path);
     if !duplicate {
         return None;
     }
@@ -1883,6 +2172,7 @@ impl Render for Workspace {
             .child(resizable_panel().child(self.render_editor_area(cx)))
             .child(resizable_panel().size(px(240.)).visible(self.show_terminal).child(self.render_terminal_panel(cx)));
         v_flex()
+            .relative()
             .size_full()
             .key_context("Workspace")
             .track_focus(&self.focus)
@@ -1890,6 +2180,12 @@ impl Render for Workspace {
             .text_color(foreground)
             .on_action(cx.listener(Self::on_open_solution))
             .on_action(cx.listener(Self::on_open_file))
+            .on_action(cx.listener(Self::on_go_to_file))
+            .on_action(cx.listener(Self::on_find_in_files))
+            .on_action(cx.listener(Self::on_next_search_result))
+            .on_action(cx.listener(Self::on_previous_search_result))
+            .on_action(cx.listener(Self::on_show_explorer))
+            .on_action(cx.listener(Self::on_show_changes))
             .on_action(cx.listener(Self::on_close_solution))
             .on_action(cx.listener(Self::on_save))
             .on_action(cx.listener(Self::on_save_all))
@@ -1916,10 +2212,32 @@ impl Render for Workspace {
                         div().flex_1().min_w_0().h_full().child(
                             h_resizable("main")
                                 .child(resizable_panel().child(center))
-                                .child(resizable_panel().size(px(340.)).size_range(px(180.)..px(900.)).child(self.render_explorer(cx))),
+                                .child(resizable_panel().size(px(340.)).size_range(px(180.)..px(900.)).child(self.render_right_panel(cx))),
                         ),
                     ),
             )
             .child(self.render_status_bar(cx))
+            .when_some(self.quick_open.as_ref().map(|(p, _)| p.clone()), |el, palette| {
+                // Near the top like VS Code's; a click anywhere else closes it.
+                el.child(
+                    div()
+                        .id("quick-open-backdrop")
+                        .absolute()
+                        .inset_0()
+                        .flex()
+                        .flex_col()
+                        .items_center()
+                        .pt(px(44.))
+                        .on_mouse_down(
+                            MouseButton::Left,
+                            cx.listener(|this, _, window, cx| {
+                                this.quick_open = None;
+                                this.focus_default(window, cx);
+                                cx.notify();
+                            }),
+                        )
+                        .child(palette),
+                )
+            })
     }
 }

@@ -78,6 +78,11 @@ After a failed build, double-click an error line in the Build tab to jump to it.
 | Ctrl+Shift+B | Build solution |
 | Ctrl+S / Ctrl+Shift+S | Save / Save all |
 | Ctrl+O / Ctrl+Shift+O | Open file / Open solution |
+| Ctrl+P | Go to File: fuzzy search the solution's files |
+| Ctrl+F | Find (and replace) in the current file |
+| Ctrl+Shift+F | Search in all the solution's files |
+| F4 / Shift+F4 | Next / previous search result |
+| Ctrl+Shift+E / Ctrl+Shift+G | Show Solution Explorer / Changes (git) |
 | Ctrl+F4 | Close tab |
 | Ctrl+Tab / Ctrl+Shift+Tab | Next / previous tab |
 | Ctrl+` / Ctrl+Shift+` | Toggle terminal panel / New terminal |

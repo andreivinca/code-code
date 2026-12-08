@@ -15,6 +15,7 @@ notify = "9"
 dirs = "6"
 smol = "2"
 alacritty_terminal = "0.26.0"
+regex = "1"
 
 [profile.dev]
 # gpui is heavy; optimise dependencies so the debug app stays responsive.

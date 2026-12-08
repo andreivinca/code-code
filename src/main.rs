@@ -1,11 +1,15 @@
 use gpui_kit::component::{Theme, ThemeMode, TitleBar};
 use gpui_kit::*;
 
+mod changes;
 mod document;
 mod explorer;
+mod git;
 mod icons;
 mod mcp;
+mod quick_open;
 mod runner;
+mod search;
 mod shell;
 mod solution;
 mod state;

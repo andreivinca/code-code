@@ -965,6 +965,7 @@ dependencies = [
  "gpui-kit",
  "notify",
  "quick-xml 0.38.4",
+ "regex",
  "serde",
  "serde_json",
  "smol",
