@@ -2,7 +2,9 @@
 
 A minimal, fast Visual Studio-style IDE for .NET solutions, written in Rust on
 [GPUI Kit](https://gpui-kit.com) (Zed's GPU UI framework). Code intelligence
-will come from Roslyn (see `roslyn/`).
+will come from Roslyn (see `roslyn/`). Runs on Windows and Linux.
+
+![code-code with a solution open: projects on the left, the editor and terminal tabs in the middle, Solution Explorer on the right](docs/screenshot.png)
 
 ## What works
 
@@ -12,11 +14,20 @@ will come from Roslyn (see `roslyn/`).
   Solution Explorer and run settings. Switching keeps everything alive in the
   background; a dot shows projects that are building (orange) or running
   (green). Projects load on first selection and are restored on start.
-- Solution Explorer: solution folders, projects, files (VS-style nesting,
-  `bin`/`obj`/`node_modules` hidden), startup projects in bold, context menus.
+- Right panel with three tabs:
+  - **Solution Explorer**: solution folders, projects, files with file-type
+    icons (VS-style nesting, `bin`/`obj`/`node_modules` hidden), startup
+    projects in bold, context menus.
+  - **Search** (Ctrl+Shift+F): search all the solution's files as you type,
+    with match case, whole word and regex; results grouped by file; F4 /
+    Shift+F4 step through them.
+  - **Changes** (git repositories only): the changed files as a folder tree
+    with their status; click one to see its diff against HEAD.
+- **Go to File** (Ctrl+P): fuzzy file finder, like VS Code's.
 - Editor tabs with syntax highlighting (tree-sitter), find/replace (Ctrl+F),
   keeps each file's BOM and line endings, reloads files changed on disk by
   other tools (unless you have unsaved edits).
+- Status bar with the git branch.
 - Run toolbar like Visual Studio: Debug/Release, startup selection from
   `.slnLaunch` / `.slnLaunch.user` profiles and startable projects, launch
   profile (http/https) per project, Start / Stop / Restart / Build.
@@ -40,6 +51,11 @@ will come from Roslyn (see `roslyn/`).
 | Ctrl+Shift+B | Build solution |
 | Ctrl+S / Ctrl+Shift+S | Save / Save all |
 | Ctrl+Shift+O / Ctrl+O | Open solution / file |
+| Ctrl+P | Go to File |
+| Ctrl+F | Find and replace in the current file |
+| Ctrl+Shift+F | Search in all files |
+| F4 / Shift+F4 | Next / previous search result |
+| Ctrl+Shift+E / Ctrl+Shift+G | Show Solution Explorer / Changes |
 | Ctrl+F4, Ctrl+Tab | Close tab, next tab |
 | Ctrl+` / Ctrl+Shift+` | Toggle terminal panel / new terminal |
 | Ctrl+[ | Select the current file in Solution Explorer |
@@ -84,8 +100,9 @@ relays to the running code-code:
 
 ## Build
 
-Requires Rust (stable) and, on Windows, the MSVC build tools + Windows SDK.
-Users of the built app only need the .NET SDK.
+Requires Rust (stable); on Windows also the MSVC build tools + Windows SDK, on
+Linux a Vulkan driver and a Wayland or X11 session. Users of the built app need
+the .NET SDK, and `git` for the Changes panel.
 
 ```sh
 cargo run --release -- path/to/YourSolution.slnx
