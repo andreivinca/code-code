@@ -12,7 +12,10 @@ const INSTRUCTIONS: &str = "code-code is a minimal Visual Studio-like IDE for .N
 project. Most tools take an optional `project` (its name, git branch or solution path); without it they act \
 on the project shown in the IDE. `build` compiles and returns the compiler errors and warnings. `start` is \
 Visual Studio's F5: it builds the startup projects and runs them, each in its own terminal tab; read their \
-output with `get_terminal_output` and end them with `stop`.";
+output with `get_terminal_output` and end them with `stop`. Use `list_terminals` for every bottom-panel \
+tab and its stable id, `open_terminal` for a new shell, and `execute_terminal_command` or \
+`send_terminal_input` for an existing live PTY. Submitted input runs asynchronously; read its output \
+separately. Debugger output-only tabs cannot accept terminal input.";
 
 /// A `tools/call` for the UI thread to run.
 pub struct ToolCall {
@@ -194,6 +197,54 @@ mod tests {
         let result: serde_json::Value = serde_json::from_str(response["result"]["content"][0]["text"].as_str().unwrap()).unwrap();
         assert_eq!(result["mode"], "replace");
         assert_eq!(result["path"], "E:/repo-feature/src/App.slnx");
+        worker.join().unwrap();
+    }
+
+    #[test]
+    fn terminal_tools_publish_their_contracts_and_preserve_project_ids_and_control_input() {
+        use crate::mcp::Tool;
+
+        let (tx, rx) = smol::channel::unbounded::<crate::mcp::ToolCall>();
+        let list = handle_payload(json!({ "jsonrpc": "2.0", "id": 1, "method": "tools/list" }), &tx).unwrap();
+        let tools = list["result"]["tools"].as_array().unwrap();
+        for (name, required) in [
+            ("list_terminals", json!([])), ("open_terminal", json!([])),
+            ("select_terminal", json!(["terminal"])), ("close_terminal", json!(["terminal"])),
+            ("execute_terminal_command", json!(["terminal", "command"])),
+            ("send_terminal_input", json!(["terminal"])), ("rename_terminal", json!(["terminal", "title"])),
+            ("set_bottom_panel_visibility", json!(["visible"])),
+        ] {
+            let definition = tools.iter().find(|tool| tool["name"] == name).unwrap();
+            assert_eq!(definition["inputSchema"]["required"], required, "{name}");
+        }
+        let requests = vec![
+            (Tool::ListTerminals, json!({ "project": "App" })),
+            (Tool::OpenTerminal, json!({ "project": "App", "title": "Agent shell", "select": false })),
+            (Tool::SelectTerminal, json!({ "project": "App", "terminal": "panel:debug", "section": "watch" })),
+            (Tool::ExecuteTerminalCommand, json!({ "project": "App", "terminal": "terminal:123", "command": "echo hello" })),
+            (Tool::SendTerminalInput, json!({ "project": "App", "terminal": "terminal:123", "text": "\u{3}", "press_enter": false })),
+            (Tool::RenameTerminal, json!({ "project": "App", "terminal": "terminal:123", "title": "Renamed" })),
+            (Tool::SetBottomPanelVisibility, json!({ "project": "App", "visible": false })),
+            (Tool::CloseTerminal, json!({ "project": "App", "terminal": "terminal:123" })),
+        ];
+        let expected = requests.clone();
+        let worker = std::thread::spawn(move || {
+            for (tool, arguments) in expected {
+                let call = rx.recv_blocking().unwrap();
+                assert_eq!(call.tool, tool);
+                assert_eq!(call.args.text("project"), Some("App"));
+                for (key, value) in arguments.as_object().unwrap() {
+                    assert_eq!(call.args.value(key), Some(value));
+                }
+                call.reply.send_blocking(Ok(json!({ "submitted": true }))).unwrap();
+            }
+        });
+        for (index, (tool, arguments)) in requests.into_iter().enumerate() {
+            let response = handle_payload(json!({ "jsonrpc": "2.0", "id": index + 2, "method": "tools/call", "params": {
+                "name": tool.name(), "arguments": arguments
+            } }), &tx).unwrap();
+            assert_eq!(response["result"]["isError"], false);
+        }
         worker.join().unwrap();
     }
 }

@@ -21,6 +21,7 @@ mod run;
 mod side_panel;
 mod status_bar;
 mod tab_list;
+mod terminal_control;
 mod terminals;
 mod title_bar;
 mod watch;

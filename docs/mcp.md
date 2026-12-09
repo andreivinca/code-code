@@ -43,13 +43,21 @@ but not loaded yet are loaded on demand (without switching the UI).
 | Tool | Arguments | Result |
 | --- | --- | --- |
 | `list_projects` | none | Each project's name, path, kind (`dotnet` or `folder`), branch, active/loaded flags and state (`idle`, `building`, `running`, `not loaded`). |
-| `get_status` | `project` | Project path and kind, status text, open files, terminal tabs (index, title, kind, running, exit code), and `navigation` (current location and available history directions); for a .NET project also its solution, state, configuration and options, startup and its options (launch profiles, startable projects) and last build counts. |
+| `get_status` | `project` | Project path and kind, status text, open files, terminal tabs (including stable IDs and input capabilities), `bottom_panel` (all tabs and Debug sections), and `navigation` (current location and available history directions); for a .NET project also its solution, state, configuration and options, startup and its options (launch profiles, startable projects) and last build counts. |
 | `build` | `project`, `target` (`solution` or `startup`), `rebuild`, `wait` (default true), `timeout_seconds` (default 600) | Build report (below). |
 | `get_build_errors` | `project` | Build report of the last build. |
 | `start` | `project`, `startup`, `configuration`, `debug` (default false), `wait`, `timeout_seconds` | Ctrl+F5, or F5 with `debug`: the apps run under the debugger. Optionally choose the startup profile or runnable project (name or file path) and an existing build configuration in the same call; choices are remembered. With `wait`, returns after the build: either the apps are running or the errors. |
 | `restart` | `project`, `startup`, `configuration`, `debug`, `wait`, `timeout_seconds` | Validate optional startup/configuration choices, then stop and start. |
 | `stop` | `project` | Ends the build and all started apps; returns the build report. |
-| `get_terminal_output` | `project`, `terminal` (tab title or index; default the selected tab), `tail_lines` (default 200, 0 = all) | Title, running, exit code, total line count, text. |
+| `get_terminal_output` | `project`, `terminal` (id, unique title or terminal index; default the selected tab), `tail_lines` (default 200, 0 = all) | Tab metadata, total line count and text, including scrollback. Reading `panel:debug` returns its selected section's text plus `debug`, a cached snapshot of call-stack, locals and watch rows. |
+| `list_terminals` | `project` | Every bottom-panel tab, including Debug and its sections. Returns `visible`, `active_tab` and `tabs`; each tab includes `id`, `title`, `kind`, `selected`, `running`, `exit_code`, `accepts_input` and `closable`. Terminal tabs also have `index` and `initial_cwd`; Debug has `sections` and `active_section`. |
+| `open_terminal` | `project`, `title`, `cwd`, `command`, `select` (default true) | Opens a default shell; `cwd` defaults to the project folder and relative paths resolve from it. Returns the new terminal's metadata and stable `id`. Optional `command` is submitted immediately. `select: false` keeps an existing selection. |
+| `select_terminal` | `project`, `terminal` (required), `section` (Debug only: `call_stack`, `locals`, `watch`) | Shows/selects the tab and switches to its project. Returns selected-tab metadata. |
+| `close_terminal` | `project`, `terminal` (required) | Closes the tab and terminates its process tree/debug target, like the UI close button. Returns `closed` metadata and `bottom_panel`. Debug itself is not closable; use `stop` to end debugging. |
+| `execute_terminal_command` | `project`, `terminal`, `command` (both required) | Sends the command followed by Enter to the existing live PTY. Returns metadata plus `submitted: true` and `bytes_written`. Execution is asynchronous; read output separately. |
+| `send_terminal_input` | `project`, `terminal` (required), `text`, `press_enter` (default false) | Sends raw UTF-8/control characters; no implicit newline unless requested. Give text or `press_enter: true`. Returns submission metadata. |
+| `rename_terminal` | `project`, `terminal`, `title` (both required) | Renames a terminal without changing its ID/process. Titles must be one line without control characters; duplicate titles require IDs for lookup. |
+| `set_bottom_panel_visibility` | `project`, `visible` (required boolean) | Shows/hides the project's bottom panel without stopping or closing anything. Returns the full listing. |
 | `set_startup` | `project`, `startup` (existing startup profile name or runnable project name/file path), `configuration` | Selects what runs, without starting it; returns the new status. Build configurations such as Debug/Release must already exist. |
 | `create_startup_configuration` | `project`, `name` (required), `startup_projects` (required array of runnable project names or file paths), `select` (default true) | Creates a named startup profile in `<solution>.slnLaunch` and adds it to the toolbar. Returns the new status plus `created` (profile name) and `launch_file` (saved path). Existing shared/user profiles are preserved; duplicate names, ambiguous names, duplicate/invalid projects, and malformed existing files are rejected. Does not start apps. |
 | `open_project` | `path` (required) | Adds a `.sln`/`.slnx`/project file as a .NET project, or a folder as a folder project, and shows it; activates an already-open entry. Returns `action` (`added` or `activated`) and its canonical `path` to pass as `project`. Keeps other project entries open. |
@@ -74,6 +82,40 @@ but not loaded yet are loaded on demand (without switching the UI).
 | `copy_file` | `path`, `to_folder` (both required), `project` | Copies a file into a folder, like Copy and Paste; a name in use becomes `Name - Copy.ext`. Returns the new path. |
 | `delete` | `path` (required), `project` | Deletes a file or folder permanently, without asking; its editors close, unsaved changes included. |
 | `go_to_definition` | `path`, `line`, `column` (all required, 1-based; the column in characters), `project`, `timeout_seconds` (default 120) | Where the C# symbol there is defined, from the Roslyn language server: each definition's path, line, column and line text. Framework symbols point to decompiled source in a temporary file. Unsaved editor changes count. The first call starts the server and waits for the solution to load. .NET projects only. |
+
+### Terminal examples
+
+All operations are scoped to one project. Use `list_terminals` to find every open bottom-panel tab, including debugger output. Prefer the returned string `id`: it stays unchanged when another tab closes or the title changes. IDs expire when their tab closes or the app restarts. Numeric indexes refer only to the terminal list, so Debug's position at the start of the UI strip does not shift them. Ambiguous titles are rejected.
+
+Open a shell without selecting it and keep the returned `id`:
+
+```json
+{"name":"open_terminal","arguments":{"project":"App","title":"Agent shell","cwd":"src","select":false}}
+```
+
+Submit a command, then read its output using that ID (replace `terminal:123` below with the actual returned value):
+
+```json
+{"name":"execute_terminal_command","arguments":{"project":"App","terminal":"terminal:123","command":"dotnet --info"}}
+```
+
+```json
+{"name":"get_terminal_output","arguments":{"project":"App","terminal":"terminal:123","tail_lines":200}}
+```
+
+Commands run in the existing process, preserving a shell's working directory and environment. If the terminal is running an interactive program, it receives the submitted line instead. `submitted` means input was queued; it does not report command completion or a command exit code. The tab's `running` and `exit_code` describe its process, not the last command. `initial_cwd` is the starting directory, not a tracked current directory after `cd`.
+
+Send Ctrl+C, or respond to an interactive prompt:
+
+```json
+{"name":"send_terminal_input","arguments":{"project":"App","terminal":"terminal:123","text":"\u0003"}}
+```
+
+```json
+{"name":"send_terminal_input","arguments":{"project":"App","terminal":"terminal:123","text":"yes","press_enter":true}}
+```
+
+Use `accepts_input` to distinguish live PTYs from exited processes and debugger-output-only tabs. Those read-only tabs can still be listed and read. The `panel:debug` tab exposes `call_stack`, `locals` and `watch`; choose a section with `select_terminal` and read it with `get_terminal_output`. Its snapshot contains rows already cached by the UI; use `get_debug_state`, `get_watches` and other debugger tools for fresh queries and deeper values.
 
 ### Worktree examples
 

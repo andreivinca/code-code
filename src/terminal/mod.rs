@@ -2,13 +2,14 @@
 //! (ConPTY on Windows), this view draws the grid with GPUI and sends keys back.
 
 mod colors;
+mod input;
 mod keys;
 mod mouse;
 
 use std::borrow::Cow;
 use std::cell::Cell as StdCell;
 use std::collections::HashMap;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::rc::Rc;
 use std::sync::Arc;
 
@@ -116,6 +117,7 @@ pub struct TerminalView {
     pub title: SharedString,
     term: Arc<FairMutex<Term<Listener>>>,
     source: Source,
+    initial_cwd: Option<PathBuf>,
     /// `None` while the process runs.
     exit: Option<Exit>,
     focus: FocusHandle,
@@ -137,6 +139,7 @@ pub struct TerminalParts {
     pid: Option<u32>,
     size: Size,
     events: smol::channel::Receiver<TermEvent>,
+    cwd: PathBuf,
 }
 
 impl TerminalView {
@@ -156,7 +159,7 @@ impl TerminalView {
         env.insert("DOTNET_CLI_TELEMETRY_OPTOUT".to_string(), "1".to_string());
         let options = tty::Options {
             shell: Some(tty::Shell::new(program, args)),
-            working_directory: Some(cwd),
+            working_directory: Some(cwd.clone()),
             drain_on_exit: true,
             env,
             #[cfg(windows)]
@@ -174,7 +177,7 @@ impl TerminalView {
         let event_loop = EventLoop::new(term.clone(), Listener(tx), pty, true, false)?;
         let notifier = Notifier(event_loop.channel());
         event_loop.spawn();
-        Ok(TerminalParts { kind, title: title.into(), term, notifier, pid, size, events })
+        Ok(TerminalParts { kind, title: title.into(), term, notifier, pid, size, events, cwd })
     }
 
     pub fn from_parts(parts: TerminalParts, cx: &mut Context<Self>) -> Self {
@@ -197,6 +200,7 @@ impl TerminalView {
             title: parts.title,
             term: parts.term,
             source: Source::Pty { notifier: parts.notifier, pid: parts.pid },
+            initial_cwd: Some(parts.cwd),
             exit: None,
             focus: cx.focus_handle(),
             size: parts.size,
@@ -218,6 +222,7 @@ impl TerminalView {
             title: title.into(),
             term: Arc::new(FairMutex::new(Term::new(config, &size, Listener(tx)))),
             source: Source::Output(Processor::new()),
+            initial_cwd: None,
             exit: None,
             focus: cx.focus_handle(),
             size,
@@ -249,6 +254,36 @@ impl TerminalView {
 
     pub fn is_running(&self) -> bool {
         self.exit.is_none()
+    }
+
+    pub fn accepts_input(&self) -> bool {
+        self.is_running() && matches!(self.source, Source::Pty { .. })
+    }
+
+    pub fn initial_cwd(&self) -> Option<&Path> {
+        self.initial_cwd.as_deref()
+    }
+
+    /// Queue bytes for the existing process; output-only debugger tabs cannot receive input.
+    fn send_bytes(&self, bytes: Vec<u8>) -> anyhow::Result<usize> {
+        let length = input::send(&self.source, self.exit, bytes)?;
+        self.term.lock().scroll_display(Scroll::Bottom);
+        Ok(length)
+    }
+
+    pub fn execute_command(&self, command: &str) -> anyhow::Result<usize> {
+        anyhow::ensure!(!command.trim().is_empty(), "The command cannot be empty");
+        self.send_bytes(input::command_bytes(command))
+    }
+
+    /// Raw text, including control characters, without paste processing or implicit line endings.
+    pub fn send_input(&self, text: &str, press_enter: bool) -> anyhow::Result<usize> {
+        let mut bytes = text.as_bytes().to_vec();
+        if press_enter {
+            bytes.push(b'\r');
+        }
+        anyhow::ensure!(!bytes.is_empty(), "Give input text or press_enter=true");
+        self.send_bytes(bytes)
     }
 
     /// How the process ended; `None` while it runs.

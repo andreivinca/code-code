@@ -12,6 +12,7 @@ use gpui_kit::component::tooltip::Tooltip;
 use gpui_kit::component::{ActiveTheme as _, Icon, IconName, Sizable as _, h_flex, v_flex};
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
+use serde_json::{Value, json};
 use crate::debugger::{DapClient, StackFrame, Variable, evaluate_variable, frame_variables, variables};
 use crate::paths;
 use crate::ui::tabs::{self, TabColors};
@@ -45,6 +46,14 @@ impl DebugSection {
             Self::CallStack => "Call Stack",
             Self::Locals => "Locals",
             Self::Watch => "Watch",
+        }
+    }
+
+    fn name(self) -> &'static str {
+        match self {
+            Self::CallStack => "call_stack",
+            Self::Locals => "locals",
+            Self::Watch => "watch",
         }
     }
 }
@@ -99,6 +108,58 @@ pub struct DebugPanel {
 impl EventEmitter<DebugPanelEvent> for DebugPanel {}
 
 impl DebugPanel {
+    pub fn section_name(&self) -> &'static str {
+        self.section.name()
+    }
+
+    pub fn select_section(&mut self, section: &str, cx: &mut Context<Self>) -> anyhow::Result<()> {
+        let section = match section {
+            "call_stack" => DebugSection::CallStack,
+            "locals" => DebugSection::Locals,
+            "watch" => DebugSection::Watch,
+            _ => anyhow::bail!("Unknown Debug section '{section}': call_stack, locals or watch"),
+        };
+        self.show_section(section, cx);
+        Ok(())
+    }
+
+    /// A snapshot of the currently displayed debugger rows, without issuing debugger requests.
+    pub fn snapshot(&self) -> Value {
+        let rows = |rows: &[VariableRow]| rows.iter().map(|row| json!({
+            "name": row.variable.name, "value": row.variable.value, "type": row.variable.type_name,
+            "depth": row.depth, "expanded": row.expanded, "has_children": row.variable.variables_reference != 0,
+        })).collect::<Vec<_>>();
+        json!({
+            "section": self.section.name(),
+            "sections": ["call_stack", "locals", "watch"],
+            "message": self.message.to_string(),
+            "selected_frame": self.selected,
+            "frames": self.frames.iter().enumerate().map(|(ix, frame)| json!({
+                "index": ix, "name": frame.name, "path": frame.path(), "line": frame.line, "column": frame.column,
+                "selected": self.selected == Some(ix),
+            })).collect::<Vec<_>>(),
+            "locals": rows(&self.variables),
+            "watches": rows(&self.watch_rows),
+        })
+    }
+
+    pub fn text_lines(&self) -> Vec<String> {
+        if self.frames.is_empty() && self.section != DebugSection::Watch {
+            return self.message.lines().map(str::to_string).collect();
+        }
+        if self.section == DebugSection::CallStack {
+            return self.frames.iter().enumerate().map(|(ix, frame)| {
+                let selected = if self.selected == Some(ix) { ">" } else { " " };
+                let path = frame.path().map(|path| format!(" {}:{}:{}", path.display(), frame.line, frame.column)).unwrap_or_default();
+                format!("{selected} {}{path}", frame.name)
+            }).collect();
+        }
+        let rows = if self.section == DebugSection::Locals { &self.variables } else { &self.watch_rows };
+        rows.iter().flat_map(|row| {
+            format!("{}{} = {}", "  ".repeat(row.depth), row.variable.name, row.variable.value).lines().map(str::to_string).collect::<Vec<_>>()
+        }).collect()
+    }
+
     pub fn new(window: &mut Window, cx: &mut Context<Self>) -> Self {
         let watch_input = cx.new(|cx| InputState::new(window, cx).placeholder("Add a watch expression"));
         let input_events = cx.subscribe_in(&watch_input, window, |_, input, event: &InputEvent, window, cx| {
@@ -134,6 +195,7 @@ impl DebugPanel {
     /// A program paused with this call stack: show its first frame that has source.
     pub fn show_stop(&mut self, client: Rc<DapClient>, frames: Vec<StackFrame>, cx: &mut Context<Self>) {
         self.client = Some(client);
+        self.message = "Paused".into();
         let first = frames.iter().position(|f| f.path().is_some()).unwrap_or(0);
         self.frames = frames;
         if self.frames.is_empty() {

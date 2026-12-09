@@ -21,6 +21,12 @@ pub(super) struct TermTab {
     _subscription: Subscription,
 }
 
+impl TermTab {
+    pub(super) fn id(&self) -> String {
+        format!("terminal:{}", self.view.entity_id().as_u64())
+    }
+}
+
 impl Workspace {
     /// Open a terminal tab running `command` (the default shell when `None`).
     pub(super) fn add_terminal(
@@ -85,18 +91,27 @@ impl Workspace {
             .map(|p| p.dir().to_path_buf())
             .or_else(dirs::home_dir)
             .unwrap_or_else(|| PathBuf::from("."));
-        let base = if cfg!(windows) { "PowerShell" } else { "Terminal" };
-        let count = self.terminals.iter().filter(|t| t.view.read(cx).kind == TerminalKind::Shell).count();
-        let title = if count == 0 { base.to_string() } else { format!("{base} {}", count + 1) };
+        let title = self.next_shell_title(cx);
         self.add_terminal(TerminalKind::Shell, &title, None, cwd, cx)
     }
 
-    fn close_terminal(&mut self, ix: usize, cx: &mut Context<Self>) {
+    pub(super) fn close_terminal(&mut self, ix: usize, cx: &mut Context<Self>) {
         let Some(tab) = self.terminals.remove(ix) else {
             return;
         };
+        let (kind, running) = {
+            let view = tab.view.read(cx);
+            (view.kind.clone(), view.is_running())
+        };
         tab.view.update(cx, |v, _| v.kill());
         self.close_debug_output(&tab.view, cx);
+        if running {
+            match kind {
+                TerminalKind::Build => self.on_build_exited(&tab.view, Exit::Killed, cx),
+                TerminalKind::Run(name) => self.on_app_exited(&name, Exit::Killed, cx),
+                TerminalKind::Shell => {}
+            }
+        }
         cx.notify();
     }
 
@@ -154,7 +169,7 @@ impl Workspace {
         }
     }
 
-    fn focus_terminal(&self, window: &mut Window, cx: &mut Context<Self>) {
+    pub(super) fn focus_terminal(&self, window: &mut Window, cx: &mut Context<Self>) {
         if let Some(tab) = self.terminals.active() {
             let handle = tab.view.read(cx).focus_handle(cx);
             handle.focus(window, cx);

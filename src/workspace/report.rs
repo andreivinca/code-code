@@ -10,27 +10,7 @@ use crate::terminal::{Exit, TerminalKind};
 impl Workspace {
     pub fn status_json(&self, cx: &App) -> serde_json::Value {
         let Some(project) = &self.project else { return json!({ "project": null }) };
-        let terminals: Vec<_> = self
-            .terminals
-            .iter()
-            .enumerate()
-            .map(|(ix, t)| {
-                let v = t.view.read(cx);
-                let kind = match &v.kind {
-                    TerminalKind::Shell => "shell",
-                    TerminalKind::Build => "build",
-                    TerminalKind::Run(_) => "app",
-                };
-                json!({
-                    "index": ix,
-                    "title": v.title.to_string(),
-                    "kind": kind,
-                    "selected": Some(ix) == self.terminals.active_index(),
-                    "running": v.is_running(),
-                    "exit_code": v.exit().and_then(Exit::code),
-                })
-            })
-            .collect();
+        let terminals = self.terminal_tabs_json(cx);
         let mut status = json!({
             "project": project.path(),
             "kind": project.kind().as_str(),
@@ -39,6 +19,7 @@ impl Workspace {
             "active_file": self.docs.active().map(|d| d.path.clone()),
             "navigation": self.navigation_status(cx),
             "terminals": terminals,
+            "bottom_panel": self.list_terminals(cx),
         });
         if let Some(solution) = project.solution() {
             let profiles: Vec<_> = solution.launch_profiles.iter().map(|l| l.name.clone()).collect();
@@ -109,33 +90,5 @@ impl Workspace {
             .map(|(path, rows)| json!({ "file": path, "lines": rows.iter().map(|row| row + 1).collect::<Vec<_>>() }))
             .collect();
         json!({ "breakpoints": files })
-    }
-
-    pub fn terminal_output(&self, which: Option<&serde_json::Value>, tail: usize, cx: &App) -> anyhow::Result<serde_json::Value> {
-        let ix = match which {
-            None | Some(serde_json::Value::Null) => self.terminals.active_index().unwrap_or_default(),
-            Some(serde_json::Value::Number(n)) => n.as_u64().unwrap_or(u64::MAX) as usize,
-            Some(serde_json::Value::String(title)) => self
-                .terminals
-                .position(|t| t.view.read(cx).title.eq_ignore_ascii_case(title))
-                .ok_or_else(|| anyhow::anyhow!("No terminal tab named '{title}'"))?,
-            Some(other) => anyhow::bail!("Invalid terminal: {other}"),
-        };
-        let view = self.terminals.get(ix).ok_or_else(|| anyhow::anyhow!("No terminal tab {ix}"))?.view.read(cx);
-        let mut lines = view.text_lines();
-        while lines.last().is_some_and(|l| l.trim().is_empty()) {
-            lines.pop();
-        }
-        let total = lines.len();
-        if tail > 0 && total > tail {
-            lines.drain(..total - tail);
-        }
-        Ok(json!({
-            "title": view.title.to_string(),
-            "running": view.is_running(),
-            "exit_code": view.exit().and_then(Exit::code),
-            "total_lines": total,
-            "text": lines.join("\n"),
-        }))
     }
 }

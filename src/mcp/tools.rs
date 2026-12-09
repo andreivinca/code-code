@@ -15,6 +15,14 @@ pub enum Tool {
     Stop,
     Restart,
     GetTerminalOutput,
+    ListTerminals,
+    OpenTerminal,
+    SelectTerminal,
+    CloseTerminal,
+    ExecuteTerminalCommand,
+    SendTerminalInput,
+    RenameTerminal,
+    SetBottomPanelVisibility,
     SetStartup,
     CreateStartupConfiguration,
     OpenProject,
@@ -44,7 +52,7 @@ pub enum Tool {
 
 impl Tool {
     /// Every tool, in the order `tools/list` reports them. A new tool goes here too.
-    const ALL: [Tool; 33] = [
+    const ALL: [Tool; 41] = [
         Tool::ListProjects,
         Tool::GetStatus,
         Tool::Build,
@@ -53,6 +61,14 @@ impl Tool {
         Tool::Stop,
         Tool::Restart,
         Tool::GetTerminalOutput,
+        Tool::ListTerminals,
+        Tool::OpenTerminal,
+        Tool::SelectTerminal,
+        Tool::CloseTerminal,
+        Tool::ExecuteTerminalCommand,
+        Tool::SendTerminalInput,
+        Tool::RenameTerminal,
+        Tool::SetBottomPanelVisibility,
         Tool::SetStartup,
         Tool::CreateStartupConfiguration,
         Tool::OpenProject,
@@ -90,6 +106,14 @@ impl Tool {
             Tool::Stop => "stop",
             Tool::Restart => "restart",
             Tool::GetTerminalOutput => "get_terminal_output",
+            Tool::ListTerminals => "list_terminals",
+            Tool::OpenTerminal => "open_terminal",
+            Tool::SelectTerminal => "select_terminal",
+            Tool::CloseTerminal => "close_terminal",
+            Tool::ExecuteTerminalCommand => "execute_terminal_command",
+            Tool::SendTerminalInput => "send_terminal_input",
+            Tool::RenameTerminal => "rename_terminal",
+            Tool::SetBottomPanelVisibility => "set_bottom_panel_visibility",
             Tool::SetStartup => "set_startup",
             Tool::CreateStartupConfiguration => "create_startup_configuration",
             Tool::OpenProject => "open_project",
@@ -136,7 +160,7 @@ impl Tool {
             Tool::GetStatus => json!({
                 "name": name,
                 "title": "Get project status",
-                "description": "A project's state: idle/building/running, configuration, startup selection and its options, open files, terminal tabs.",
+                "description": "A project's state: idle/building/running, configuration, startup selection and its options, open files, terminal metadata and bottom_panel (every tab, including Debug and its sections).",
                 "inputSchema": schema(json!({ "project": project() }), &[]),
                 "annotations": { "readOnlyHint": true },
             }),
@@ -180,13 +204,66 @@ impl Tool {
             Tool::GetTerminalOutput => json!({
                 "name": name,
                 "title": "Get terminal output",
-                "description": "The text of a terminal tab: an app's console log, the build output or a shell.",
+                "description": "Read a shell, build, app-output or Debug tab. Defaults to the actual selected bottom-panel tab. Returns tab metadata, total_lines and text (scrollback included). For Debug, text is the selected section and debug contains cached call-stack/locals/watch rows; use the debugger tools to request fresh or deeper values.",
                 "inputSchema": schema(json!({
                     "project": project(),
-                    "terminal": { "type": ["string", "integer"], "description": "Tab title (e.g. 'Build' or a project name) or index from get_status. Defaults to the selected tab." },
-                    "tail_lines": { "type": "integer", "description": "Only the last N lines (default 200, 0 for all).", "default": 200 },
+                    "terminal": terminal(),
+                    "tail_lines": { "type": "integer", "minimum": 0, "description": "Only the last N lines (default 200, 0 for all).", "default": 200 },
                 }), &[]),
                 "annotations": { "readOnlyHint": true },
+            }),
+            Tool::ListTerminals => json!({
+                "name": name, "title": "List terminals and bottom-panel tabs",
+                "description": "List every bottom-panel tab in one project: shells, builds, app output and Debug (including its sections). Returns visible, active_tab and tabs with lifetime-stable ids, legacy terminal indexes, titles, kinds, selected/running flags, exit codes and accepts_input/closable capabilities. Use an id when tabs have duplicate titles or indexes may change.",
+                "inputSchema": schema(json!({ "project": project() }), &[]),
+                "annotations": { "readOnlyHint": true },
+            }),
+            Tool::OpenTerminal => json!({
+                "name": name, "title": "Open terminal",
+                "description": "Open a new default shell in a project's bottom panel. Optionally set its title, initial cwd, and a command to submit immediately. Selects the new tab by default; select=false preserves the current selection when one exists. Returns metadata with its stable id. The process persists for later commands; an initial command is asynchronous and submitted does not mean it has completed.",
+                "inputSchema": schema(json!({
+                    "project": project(), "title": { "type": "string", "minLength": 1 },
+                    "cwd": { "type": "string", "description": "Initial working directory; relative paths are relative to the project. Defaults to the project folder." },
+                    "command": { "type": "string", "minLength": 1, "description": "Optional initial command, followed by Enter." },
+                    "select": { "type": "boolean", "default": true },
+                }), &[]),
+                "annotations": { "destructiveHint": true, "idempotentHint": false, "openWorldHint": true },
+            }),
+            Tool::SelectTerminal => json!({
+                "name": name, "title": "Select bottom-panel tab",
+                "description": "Select a terminal or Debug tab, show the bottom panel and switch to its project. Optionally choose a Debug section (call_stack, locals, watch). Returns selected tab metadata.",
+                "inputSchema": schema(json!({ "project": project(), "terminal": terminal(), "section": { "type": "string", "enum": ["call_stack", "locals", "watch"] } }), &["terminal"]),
+                "annotations": { "destructiveHint": false, "idempotentHint": true, "openWorldHint": false },
+            }),
+            Tool::CloseTerminal => json!({
+                "name": name, "title": "Close terminal",
+                "description": "Close a shell, build or app-output tab and terminate its process tree/debug target when running, exactly like its close button. Returns the closed tab and updated bottom panel. Debug itself is not closable; use stop to end debugging.",
+                "inputSchema": schema(json!({ "project": project(), "terminal": terminal() }), &["terminal"]),
+                "annotations": { "destructiveHint": true, "idempotentHint": false, "openWorldHint": false },
+            }),
+            Tool::ExecuteTerminalCommand => json!({
+                "name": name, "title": "Execute terminal command",
+                "description": "Submit a command plus Enter to an existing live interactive terminal process, preserving its shell environment and cwd. If another program is running there it receives the line as input. Returns submitted=true and byte count, not command completion or an exit code; read output with get_terminal_output. Rejects exited and debugger-output-only tabs.",
+                "inputSchema": schema(json!({ "project": project(), "terminal": terminal(), "command": { "type": "string", "minLength": 1 } }), &["terminal", "command"]),
+                "annotations": { "destructiveHint": true, "idempotentHint": false, "openWorldHint": true },
+            }),
+            Tool::SendTerminalInput => json!({
+                "name": name, "title": "Send terminal input",
+                "description": "Send raw UTF-8 text or control characters to an existing live PTY, optionally followed by Enter. Use a JSON \\u0003 character for Ctrl+C. No implicit newline or paste processing is added. Give text or press_enter=true. Rejects exited and debugger-output-only tabs. Returns submitted=true and byte count; read output separately.",
+                "inputSchema": schema(json!({ "project": project(), "terminal": terminal(), "text": { "type": "string" }, "press_enter": { "type": "boolean", "default": false } }), &["terminal"]),
+                "annotations": { "destructiveHint": true, "idempotentHint": false, "openWorldHint": true },
+            }),
+            Tool::RenameTerminal => json!({
+                "name": name, "title": "Rename terminal",
+                "description": "Rename a terminal tab without changing its stable id or running process. Debug has a fixed title. Duplicate titles remain addressable by id.",
+                "inputSchema": schema(json!({ "project": project(), "terminal": terminal(), "title": { "type": "string", "minLength": 1 } }), &["terminal", "title"]),
+                "annotations": { "destructiveHint": false, "idempotentHint": true, "openWorldHint": false },
+            }),
+            Tool::SetBottomPanelVisibility => json!({
+                "name": name, "title": "Show or hide bottom panel",
+                "description": "Show or hide a project's bottom panel without closing its tabs or stopping processes. Returns the complete bottom-panel listing.",
+                "inputSchema": schema(json!({ "project": project(), "visible": { "type": "boolean" } }), &["visible"]),
+                "annotations": { "destructiveHint": false, "idempotentHint": true, "openWorldHint": false },
             }),
             Tool::SetStartup => json!({
                 "name": name,
@@ -428,6 +505,10 @@ fn project() -> Value {
 
 fn startup() -> Value {
     json!({ "type": "string", "description": "Existing startup profile name or runnable project name/file path (absolute or relative to the solution). See get_status startup_options. Profile names take precedence over project names." })
+}
+
+fn terminal() -> Value {
+    json!({ "type": ["string", "integer"], "minimum": 0, "description": "A stable tab id from list_terminals/open_terminal, an unambiguous case-insensitive title, or a zero-based terminal index. Debug uses id panel:debug and has no numeric terminal index. IDs last until the tab closes or the app restarts. For reads only, omission uses the selected tab." })
 }
 
 fn configuration() -> Value {

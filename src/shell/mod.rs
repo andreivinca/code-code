@@ -6,6 +6,7 @@
 mod dependencies;
 mod project_paths;
 mod projects_panel;
+mod terminal_tools;
 mod tools;
 mod worktrees;
 

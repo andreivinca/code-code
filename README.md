@@ -92,6 +92,10 @@ MCP Server URL). The port is `mcp_port` in `%APPDATA%\code-code\state.json`.
 | `get_build_errors` | Errors and warnings of the last build |
 | `start` / `restart` / `stop` | Ctrl+F5 (F5 with `debug: true`) / Ctrl+Shift+F5 / Shift+F5 |
 | `get_terminal_output` | Text of a terminal tab (an app's console, the build, a shell) |
+| `list_terminals` | All bottom-panel tabs, stable IDs, input capabilities and Debug sections |
+| `open_terminal` / `close_terminal` | Open a shell or close a terminal and its process tree |
+| `execute_terminal_command` / `send_terminal_input` | Submit commands, interactive text, or control characters to a live terminal |
+| `select_terminal` / `rename_terminal` / `set_bottom_panel_visibility` | Select or rename a tab, or show/hide the bottom panel |
 | `set_startup` | Pick a launch profile or project, and/or the configuration |
 | `create_startup_configuration` | Save a named startup profile for one or more runnable projects |
 | `open_project` | Open a solution or a git worktree folder as a project and show it |

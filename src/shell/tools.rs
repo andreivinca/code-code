@@ -13,7 +13,7 @@ use crate::mcp::{self, Tool, ToolArgs, ToolCall};
 use crate::paths;
 use crate::workspace::{BuildScope, RunState, Step, Workspace};
 
-enum ToolResult {
+pub(super) enum ToolResult {
     Done(Value),
     /// Answered when the task ends (e.g. after a build).
     Later(Task<anyhow::Result<Value>>),
@@ -63,6 +63,10 @@ impl Shell {
             Tool::Restart => self.start(true, args, window, cx),
             Tool::Stop => self.stop(args, window, cx),
             Tool::GetTerminalOutput => self.get_terminal_output(args, window, cx),
+            Tool::ListTerminals | Tool::OpenTerminal | Tool::SelectTerminal | Tool::CloseTerminal
+            | Tool::ExecuteTerminalCommand | Tool::SendTerminalInput | Tool::RenameTerminal | Tool::SetBottomPanelVisibility => {
+                self.terminal_tool(tool, args, window, cx)
+            }
             Tool::SetStartup => self.set_startup(args, window, cx),
             Tool::CreateStartupConfiguration => self.create_startup_configuration(args, window, cx),
             Tool::OpenFile => self.open_file(args, window, cx),
@@ -145,7 +149,11 @@ impl Shell {
 
     fn get_terminal_output(&mut self, args: &ToolArgs, window: &mut Window, cx: &mut Context<Self>) -> anyhow::Result<ToolResult> {
         let workspace = self.resolve(args.text("project"), window, cx)?;
-        let tail = args.number("tail_lines").unwrap_or(200) as usize;
+        let tail = match args.value("tail_lines") {
+            None => 200,
+            Some(value) => value.as_u64().and_then(|tail| usize::try_from(tail).ok())
+                .ok_or_else(|| anyhow::anyhow!("tail_lines must be a non-negative integer"))?,
+        };
         Ok(ToolResult::Done(workspace.read(cx).terminal_output(args.value("terminal"), tail, cx)?))
     }
 
@@ -456,7 +464,7 @@ impl Shell {
     }
 
     /// The index of the project a tool call names, or of the active one when it names none.
-    fn project_index(&self, query: Option<&str>) -> anyhow::Result<usize> {
+    pub(super) fn project_index(&self, query: Option<&str>) -> anyhow::Result<usize> {
         match query {
             Some(query) => self.find_project(query),
             None => self.active.ok_or_else(|| anyhow::anyhow!("No project is open in code-code")),
