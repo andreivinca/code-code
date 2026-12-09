@@ -18,6 +18,11 @@ pub(super) fn key_to_bytes(keystroke: &Keystroke, app_cursor: bool) -> Option<Ve
     };
     let tilde = |n: u8| format!("\x1b[{n}~").into_bytes();
     let bytes = match key {
+        "enter" if m.shift || m.control => {
+            let modifier = 1 + (m.shift as u8) + 2 * (m.alt as u8) + 4 * (m.control as u8);
+            format!("\x1b[13;{modifier}u").into_bytes()
+        }
+        "enter" if m.alt => b"\x1b\r".to_vec(),
         "enter" => b"\r".to_vec(),
         "backspace" if m.control => b"\x08".to_vec(),
         "backspace" => b"\x7f".to_vec(),
@@ -68,4 +73,24 @@ pub(super) fn key_to_bytes(keystroke: &Keystroke, app_cursor: bool) -> Option<Ve
         }
     };
     Some(bytes)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn enter_preserves_modifiers() {
+        for (key, expected) in [
+            ("enter", &b"\r"[..]),
+            ("shift-enter", &b"\x1b[13;2u"[..]),
+            ("ctrl-enter", &b"\x1b[13;5u"[..]),
+            ("ctrl-shift-enter", &b"\x1b[13;6u"[..]),
+            ("alt-enter", &b"\x1b\r"[..]),
+            ("alt-shift-enter", &b"\x1b[13;4u"[..]),
+            ("ctrl-j", &b"\n"[..]),
+        ] {
+            assert_eq!(key_to_bytes(&Keystroke::parse(key).unwrap(), false).unwrap(), expected, "{key}");
+        }
+    }
 }

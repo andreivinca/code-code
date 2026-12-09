@@ -69,6 +69,7 @@ pub struct Workspace {
     project: Option<Project>,
     explorer: ExplorerTree,
     docs: TabList<Doc>,
+    doc_tabs_scroll: ScrollHandle,
     terminals: TabList<TermTab>,
     show_terminal: bool,
     /// The terminal panel shows its Debug tab, rather than a terminal, while debugging.
@@ -149,6 +150,7 @@ impl Workspace {
             project: None,
             explorer: ExplorerTree::new(cx),
             docs: TabList::default(),
+            doc_tabs_scroll: ScrollHandle::new(),
             terminals: TabList::default(),
             show_terminal: true,
             debug_tab_active: false,

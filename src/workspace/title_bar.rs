@@ -26,6 +26,7 @@ impl Workspace {
         // No bottom border: the left part joins the panel below, the active tab the editor.
         TitleBar::new().pl_0().border_b_0().child(
             h_flex()
+                .w_0()
                 .flex_1()
                 .min_w_0()
                 .h_full()
@@ -38,6 +39,7 @@ impl Workspace {
                         .px_2()
                         .when(cfg!(target_os = "macos"), |el| el.pl(px(80.)))
                         .gap_1()
+                        .bg(theme::left_column_bg(cx.theme().title_bar))
                         // Continues the Projects panel's divider up to the top edge.
                         .border_r_1()
                         .border_color(border)

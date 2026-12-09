@@ -59,6 +59,7 @@ impl Render for ProjectsPanel {
         let theme = cx.theme();
         let (fg, muted, hover, active_bg, border) =
             (theme.foreground, theme.muted_foreground, theme.list_hover, theme.list_active, theme.border);
+        let background = theme::left_column_bg(theme.sidebar);
         let rows: Vec<Row> = match self.shell.upgrade() {
             Some(shell) => {
                 let shell = shell.read(cx);
@@ -170,7 +171,7 @@ impl Render for ProjectsPanel {
             .w(self.width)
             .h_full()
             .flex_none()
-            .bg(theme::left_column_bg())
+            .bg(background)
             .on_drag_move(cx.listener(|this, e: &DragMoveEvent<ResizePanel>, _, cx| {
                 this.width = (e.event.position.x - e.bounds.left()).clamp(MIN_PANEL_WIDTH, MAX_PANEL_WIDTH);
                 // Saved with the next state write (switching projects, opening files, closing).

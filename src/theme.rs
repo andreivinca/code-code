@@ -39,7 +39,7 @@ pub fn apply(cx: &mut App) {
     colors.background = c(0x1e1e1e);
     colors.foreground = c(0xdcdcdc);
     // A lighter strip with no bottom line, so the active tab joins the editor below.
-    colors.title_bar = c(0x2b2b2e);
+    colors.title_bar = c(0x323235);
     // The bar's bottom border takes the content color, so no line runs under the active tab.
     colors.title_bar_border = c(0x1e1e1e);
     colors.sidebar = c(0x1f1f1f);
@@ -70,6 +70,7 @@ pub fn apply(cx: &mut App) {
 
 /// Background of the left column (the Projects panel with its header and status bar),
 /// a little darker than the rest so the column reads as one strip from top to bottom.
-pub fn left_column_bg() -> Hsla {
-    rgb(0x181818).into()
+pub fn left_column_bg(mut background: Hsla) -> Hsla {
+    background.l *= 0.9;
+    background
 }

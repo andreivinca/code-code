@@ -2,7 +2,7 @@
 //! tool, the one behind the C# extension for VS Code), and installing it with
 //! `dotnet tool install` into code-code's folder of the user's local app data.
 
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
 use std::sync::Mutex;
 
@@ -11,10 +11,10 @@ use anyhow::{Context as _, anyhow, bail, ensure};
 /// The release to install. It is a prerelease: the tool has no other kind yet.
 const VERSION: &str = "5.13.0-1.26514.10";
 
-const PROGRAM: &str = if cfg!(windows) {
-    "roslyn-language-server.exe"
+const PROGRAMS: &[&str] = if cfg!(windows) {
+    &["roslyn-language-server.exe", "roslyn-language-server.cmd"]
 } else {
-    "roslyn-language-server"
+    &["roslyn-language-server"]
 };
 
 const DOTNET: &str = if cfg!(windows) {
@@ -29,7 +29,7 @@ static INSTALLING: Mutex<()> = Mutex::new(());
 /// The language server installed as a global tool (on the `PATH`), else where
 /// code-code installed it.
 pub fn find_roslyn() -> Option<PathBuf> {
-    crate::paths::find_on_path(PROGRAM).or_else(|| installed_program().filter(|p| p.is_file()))
+    PROGRAMS.iter().find_map(|program| crate::paths::find_on_path(program)).or_else(installed_program)
 }
 
 /// The language server, installed first when it is nowhere to be found. Blocks
@@ -49,8 +49,7 @@ fn has_dotnet() -> bool {
 fn install() -> anyhow::Result<PathBuf> {
     let _installing = INSTALLING.lock().unwrap_or_else(|e| e.into_inner());
     let dir = install_dir().ok_or_else(|| anyhow!("There is no local app data folder to install the C# language server to"))?;
-    let program = dir.join(PROGRAM);
-    if program.is_file() {
+    if let Some(program) = program_in(&dir) {
         return Ok(program);
     }
     ensure!(has_dotnet(), "The C# language server needs the .NET SDK, and `dotnet` is not on the PATH");
@@ -81,16 +80,41 @@ fn install() -> anyhow::Result<PathBuf> {
         };
         bail!("Could not install the C# language server: {}", reason.trim());
     }
-    ensure!(program.is_file(), "The C# language server install has no {}", program.display());
-    Ok(program)
+    program_in(&dir).ok_or_else(|| anyhow!("The C# language server install has no launcher ({}) in {}", PROGRAMS.join(" or "), dir.display()))
 }
 
 /// Where code-code installs the language server, whether or not it is there yet.
 fn installed_program() -> Option<PathBuf> {
-    Some(install_dir()?.join(PROGRAM))
+    program_in(&install_dir()?)
+}
+
+/// .NET tool launchers can be native executables or Windows command scripts.
+fn program_in(dir: &Path) -> Option<PathBuf> {
+    PROGRAMS.iter().map(|program| dir.join(program)).find(|program| program.is_file())
 }
 
 /// A folder per version, so a newer code-code installs its own.
 fn install_dir() -> Option<PathBuf> {
     Some(dirs::data_local_dir()?.join("code-code").join(format!("roslyn-language-server-{VERSION}")))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn finds_installed_tool_launchers() {
+        let dir = std::env::temp_dir().join(format!("code-code-roslyn-launchers-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        assert_eq!(program_in(&dir), None);
+        for program in PROGRAMS.iter().rev() {
+            let path = dir.join(program);
+            std::fs::write(&path, "").unwrap();
+            assert_eq!(program_in(&dir), Some(path));
+        }
+        for program in PROGRAMS {
+            std::fs::remove_file(dir.join(program)).unwrap();
+        }
+        std::fs::remove_dir(&dir).unwrap();
+    }
 }

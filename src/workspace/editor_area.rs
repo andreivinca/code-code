@@ -5,7 +5,8 @@ use gpui_kit::component::button::{Button, ButtonVariants as _};
 use gpui_kit::component::diff::Diff;
 use gpui_kit::component::input::Editor;
 use gpui_kit::component::menu::{ContextMenuExt as _, PopupMenuItem};
-use gpui_kit::component::{ActiveTheme as _, Icon, Sizable as _, h_flex, v_flex};
+use gpui_kit::component::scroll::ScrollableMask;
+use gpui_kit::component::{ActiveTheme as _, Icon, InteractiveElementExt as _, Sizable as _, h_flex, v_flex};
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
 
@@ -99,8 +100,20 @@ impl Workspace {
                 })
         });
         Some(
-            tabs::strip("doc-tabs")
-                .children(tabs)
+            h_flex()
+                .relative()
+                .size_full()
+                .min_w_0()
+                .overflow_hidden()
+                .child(
+                    tabs::strip("doc-tabs")
+                        .flex_1()
+                        .min_w_0()
+                        .lock_scroll_axis()
+                        .track_scroll(&self.doc_tabs_scroll)
+                        .children(tabs),
+                )
+                .child(ScrollableMask::vertical_wheel(&self.doc_tabs_scroll))
                 .into_any_element(),
         )
     }

@@ -160,6 +160,7 @@ impl Workspace {
 
     pub(super) fn activate(&mut self, ix: usize, focus: bool, window: &mut Window, cx: &mut Context<Self>) {
         self.docs.activate(ix);
+        self.doc_tabs_scroll.scroll_to_item(ix);
         if focus {
             match &self.docs[ix].view {
                 DocView::Editor(editor) => editor.clone().update(cx, |e, cx| e.focus(window, cx)),

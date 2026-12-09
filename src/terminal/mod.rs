@@ -3,6 +3,7 @@
 
 mod colors;
 mod keys;
+mod mouse;
 
 use std::borrow::Cow;
 use std::cell::Cell as StdCell;
@@ -374,12 +375,24 @@ impl TerminalView {
     }
 
     fn on_scroll(&mut self, event: &ScrollEvent, _: &mut Window, cx: &mut Context<Self>) {
+        cx.stop_propagation();
         let delta = event.delta.pixel_delta(px(LINE_HEIGHT));
         self.scroll_remainder += f32::from(delta.y) / LINE_HEIGHT;
         let lines = self.scroll_remainder.trunc() as i32;
         if lines != 0 {
             self.scroll_remainder -= lines as f32;
-            self.term.lock().scroll_display(Scroll::Delta(lines));
+            let mode = *self.term.lock().mode();
+            let bounds = self.bounds.get();
+            let (column, row) = bounds.map_or((0, 0), |bounds| {
+                let column = (f32::from(event.position.x - bounds.origin.x) / f32::from(self.cell_width)).floor().max(0.) as usize;
+                let row = (f32::from(event.position.y - bounds.origin.y) / LINE_HEIGHT).floor().max(0.) as usize;
+                (column.min(self.size.columns - 1), row.min(self.size.lines - 1))
+            });
+            if let Some(bytes) = mouse::wheel_bytes(mode, event.modifiers, column, row, lines) {
+                self.write(bytes);
+            } else {
+                self.term.lock().scroll_display(Scroll::Delta(lines));
+            }
             cx.notify();
         }
     }
