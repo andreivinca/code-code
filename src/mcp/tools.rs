@@ -19,6 +19,7 @@ pub enum Tool {
     CreateStartupConfiguration,
     OpenProject,
     ListWorktrees,
+    SwitchWorktree,
     OpenFile,
     NavigateBack,
     NavigateForward,
@@ -43,7 +44,7 @@ pub enum Tool {
 
 impl Tool {
     /// Every tool, in the order `tools/list` reports them. A new tool goes here too.
-    const ALL: [Tool; 32] = [
+    const ALL: [Tool; 33] = [
         Tool::ListProjects,
         Tool::GetStatus,
         Tool::Build,
@@ -56,6 +57,7 @@ impl Tool {
         Tool::CreateStartupConfiguration,
         Tool::OpenProject,
         Tool::ListWorktrees,
+        Tool::SwitchWorktree,
         Tool::OpenFile,
         Tool::NavigateBack,
         Tool::NavigateForward,
@@ -92,6 +94,7 @@ impl Tool {
             Tool::CreateStartupConfiguration => "create_startup_configuration",
             Tool::OpenProject => "open_project",
             Tool::ListWorktrees => "list_worktrees",
+            Tool::SwitchWorktree => "switch_worktree",
             Tool::OpenFile => "open_file",
             Tool::NavigateBack => "navigate_back",
             Tool::NavigateForward => "navigate_forward",
@@ -210,7 +213,7 @@ impl Tool {
             Tool::OpenProject => json!({
                 "name": name,
                 "title": "Open project",
-                "description": "Open a solution, or a folder such as your git worktree, as a project in code-code and show it. A worktree folder without a solution at its top opens the same solution as an open project of that repository. Returns the project's path: pass it as `project` to build, start and the other tools so they act on your worktree.",
+                "description": "Open a solution/project file or folder as an additional project in code-code and show it, or activate it if already open. Does not replace another project. Returns action (added/activated) and the canonical path: pass path as project to other tools; Windows slash styles are interchangeable. Use switch_worktree to replace a project's checkout with its counterpart in another worktree.",
                 "inputSchema": schema(json!({
                     "path": { "type": "string", "description": "Absolute path of a .sln/.slnx/project file, or of a folder (e.g. a git worktree)." },
                 }), &["path"]),
@@ -221,6 +224,16 @@ impl Tool {
                 "description": "The git worktrees of a project's repository: path, branch, and the project already open for it, if any.",
                 "inputSchema": schema(json!({ "project": project() }), &[]),
                 "annotations": { "readOnlyHint": true },
+            }),
+            Tool::SwitchWorktree => json!({
+                "name": name,
+                "title": "Switch project worktree",
+                "description": "Replace the selected project's entry with the same solution/project file or folder in another existing, registered worktree of its Git repository. Keeps its relative location; does not create worktrees, change branches or modify Git files. Saves the old session and closes its terminals. Rejects unsaved editor changes and active builds/apps. If the target is already open, activates it and removes the source entry without duplicating it. Returns mode=replace, changed, reused_existing, previous_path, worktree and canonical target path (pass path as project in later calls).",
+                "inputSchema": schema(json!({
+                    "project": project(),
+                    "worktree": { "type": "string", "description": "Path of an existing worktree root from list_worktrees. Windows forward/backslashes are both accepted." },
+                }), &["worktree"]),
+                "annotations": { "destructiveHint": true, "idempotentHint": false, "openWorldHint": false },
             }),
             Tool::OpenFile => json!({
                 "name": name,
@@ -409,7 +422,7 @@ pub(super) fn catalog() -> Vec<Value> {
 fn project() -> Value {
     json!({
         "type": "string",
-        "description": "Project name, git branch or solution path. Defaults to the project shown in the IDE."
+        "description": "Project name, git branch or canonical project path returned by open_project/list_projects. Windows paths accept either slash style, case differences, trailing separators and dot segments. Defaults to the project shown in the IDE."
     })
 }
 

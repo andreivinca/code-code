@@ -4,8 +4,10 @@
 //! while another project is shown. Projects load the first time they are selected.
 
 mod dependencies;
+mod project_paths;
 mod projects_panel;
 mod tools;
+mod worktrees;
 
 use std::cell::RefCell;
 use std::path::{Path, PathBuf};
@@ -34,6 +36,7 @@ struct Project {
 
 impl Project {
     fn new(path: PathBuf, kind: ProjectKind) -> Self {
+        let path = crate::paths::canonical(&path).unwrap_or_else(|| crate::paths::normalize(&path));
         let name = match kind {
             ProjectKind::Folder => path.file_name(),
             ProjectKind::DotNet => path.file_stem(),
@@ -188,6 +191,7 @@ impl Shell {
     /// Open (or show, if open) the project at `path` and return its index: a folder
     /// opens as a folder, a `.sln`, `.slnx` or project file as a .NET solution.
     fn try_open_project(&mut self, path: PathBuf, window: &mut Window, cx: &mut Context<Self>) -> anyhow::Result<usize> {
+        let path = crate::paths::canonical(&path).unwrap_or_else(|| crate::paths::normalize(&path));
         if let Some(ix) = self.projects.iter().position(|p| same_path(&p.path, &path)) {
             self.activate(ix, window, cx);
             return Ok(ix);

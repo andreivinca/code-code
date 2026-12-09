@@ -96,6 +96,7 @@ MCP Server URL). The port is `mcp_port` in `%APPDATA%\code-code\state.json`.
 | `create_startup_configuration` | Save a named startup profile for one or more runnable projects |
 | `open_project` | Open a solution or a git worktree folder as a project and show it |
 | `list_worktrees` | The git worktrees of a project's repository |
+| `switch_worktree` | Replace a project with its counterpart in an existing Git worktree |
 | `open_file` | Show a file at a line/column, switching to its project |
 | `navigate_back` / `navigate_forward` | Navigate one project's editor history; return the location and available directions |
 | `set_breakpoints` / `list_breakpoints` | Breakpoints of a file / of the project |

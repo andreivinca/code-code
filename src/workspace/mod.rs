@@ -102,6 +102,7 @@ pub struct Workspace {
     branch_poll: Option<Task<()>>,
     /// Where the branch button is, for the picker that opens above it.
     branch_anchor: PopupAnchor,
+    status_details_anchor: PopupAnchor,
     /// The palette across the window while one is open (Go to File).
     palette: Option<OpenPalette>,
     /// The popup a status bar button opened, while it is open (the branch picker).
@@ -175,6 +176,7 @@ impl Workspace {
             branch: None,
             branch_poll: None,
             branch_anchor: PopupAnchor::default(),
+            status_details_anchor: PopupAnchor::default(),
             palette: None,
             status_popup: None,
             right_tab: RightTab::Explorer,

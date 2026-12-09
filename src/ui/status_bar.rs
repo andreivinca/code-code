@@ -13,6 +13,28 @@ use super::popup;
 /// Space between a button and the popup above it.
 const POPUP_GAP: Pixels = px(4.);
 
+/// Explicit newlines must not turn a fixed-height status bar into multiline text.
+pub fn message_summary(message: &str) -> &str {
+    message.split(['\r', '\n', '\u{0085}', '\u{2028}', '\u{2029}']).map(str::trim).find(|line| !line.is_empty()).unwrap_or_default()
+}
+
+/// One clipped line in the bar; clicking it can open the complete message above the bar.
+pub fn message_button(message: &str, fg: Hsla, anchor: &PopupAnchor, open: bool) -> Stateful<Div> {
+    let anchor = anchor.clone();
+    h_flex()
+        .id("status-message")
+        .relative()
+        .flex_1()
+        .min_w_0()
+        .h_full()
+        .overflow_hidden()
+        .cursor_pointer()
+        .hover(|style| style.bg(fg.opacity(0.15)))
+        .when(open, |element| element.bg(fg.opacity(0.2)))
+        .child(div().flex_1().min_w_0().truncate().child(message_summary(message).to_string()))
+        .child(canvas(move |bounds, _, _| anchor.0.set(Some(bounds)), |_, _, _, _| {}).absolute().size_full())
+}
+
 /// Where a button was last drawn, so that its popup opens right above it. Each
 /// button that opens a popup keeps one for as long as it exists.
 #[derive(Clone, Default)]
@@ -70,4 +92,25 @@ pub fn popup(
         None => above,
     };
     popup::backdrop("status-popup-backdrop", on_dismiss).child(above.child(content))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::message_summary;
+
+    #[test]
+    fn exception_details_stay_out_of_the_status_line() {
+        let message = "Exception: Azure.RequestFailedException: Authentication failed\r\nRequestId: abc\r\nStatus: 403\r\n<Error>details</Error>";
+        assert_eq!(message_summary(message), "Exception: Azure.RequestFailedException: Authentication failed");
+    }
+
+    #[test]
+    fn handles_empty_lines_and_other_line_separators() {
+        assert_eq!(message_summary("\r\n  \n Paused\nDetails"), "Paused");
+        assert_eq!(message_summary("Running"), "Running");
+        assert_eq!(message_summary("\r\n  "), "");
+        for separator in ['\r', '\n', '\u{0085}', '\u{2028}', '\u{2029}'] {
+            assert_eq!(message_summary(&format!("Error{separator}Details")), "Error");
+        }
+    }
 }

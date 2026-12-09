@@ -1,9 +1,41 @@
 //! Path helpers shared by the parsers, git and the views.
 
-use std::path::{Path, PathBuf};
+use std::path::{Component, Path, PathBuf};
+
+/// A native, lexical path: Windows separators and extended prefixes, dots and parent segments normalized.
+pub fn normalize(path: &Path) -> PathBuf {
+    let path = if cfg!(windows) {
+        strip_unc(PathBuf::from(path.to_string_lossy().replace('/', "\\")))
+    } else {
+        path.to_path_buf()
+    };
+    let mut normalized = PathBuf::new();
+    for component in path.components() {
+        match component {
+            Component::CurDir => {}
+            Component::ParentDir => {
+                match normalized.components().next_back() {
+                    Some(Component::Normal(_)) => {
+                        normalized.pop();
+                    }
+                    Some(Component::RootDir) => {}
+                    _ => {
+                        normalized.push("..");
+                    }
+                }
+            }
+            other => normalized.push(other.as_os_str()),
+        }
+    }
+    if normalized.as_os_str().is_empty() && !path.as_os_str().is_empty() {
+        normalized.push(".");
+    }
+    normalized
+}
 
 /// Whether two paths name the same file (Windows paths compare without case).
 pub fn same_path(a: &Path, b: &Path) -> bool {
+    let (a, b) = (normalize(a), normalize(b));
     if cfg!(windows) {
         a.to_string_lossy().eq_ignore_ascii_case(&b.to_string_lossy())
     } else {
@@ -13,15 +45,36 @@ pub fn same_path(a: &Path, b: &Path) -> bool {
 
 /// The canonical form of `path`, without the `\\?\` prefix Windows adds to it.
 pub fn canonical(path: &Path) -> Option<PathBuf> {
-    std::fs::canonicalize(path).ok().map(strip_unc)
+    std::fs::canonicalize(path).or_else(|_| std::fs::canonicalize(normalize(path))).ok().map(|path| normalize(&path))
 }
 
 pub fn strip_unc(path: PathBuf) -> PathBuf {
     let s = path.to_string_lossy();
+    if let Some(rest) = s.strip_prefix(r"\\?\UNC\") {
+        return PathBuf::from(format!(r"\\{rest}"));
+    }
     match s.strip_prefix(r"\\?\") {
         Some(rest) => PathBuf::from(rest),
         None => path,
     }
+}
+
+/// The relative path below `base`, using the platform's path identity rules.
+pub fn relative_to(path: &Path, base: &Path) -> Option<PathBuf> {
+    let (path, base) = (normalize(path), normalize(base));
+    let mut components = path.components();
+    for expected in base.components() {
+        let actual = components.next()?;
+        let equal = if cfg!(windows) {
+            actual.as_os_str().to_string_lossy().eq_ignore_ascii_case(&expected.as_os_str().to_string_lossy())
+        } else {
+            actual == expected
+        };
+        if !equal {
+            return None;
+        }
+    }
+    Some(components.collect())
 }
 
 /// The last component of `path` as text ("" when it has none).
@@ -66,7 +119,35 @@ pub fn find_on_path(program: &str) -> Option<PathBuf> {
 mod tests {
     use std::path::{Path, PathBuf};
 
-    use super::{can_move_into, moved};
+    use super::{can_move_into, canonical, moved, normalize, relative_to, same_path};
+
+    #[test]
+    fn normalizes_dot_segments_without_losing_relative_parents() {
+        assert_eq!(normalize(Path::new("a/./b/../c/")), PathBuf::from("a").join("c"));
+        assert_eq!(normalize(Path::new("a/../../b")), PathBuf::from("..").join("b"));
+        assert_eq!(normalize(Path::new("a/..")), PathBuf::from("."));
+        assert!(canonical(Path::new(".")).is_some());
+        assert!(same_path(Path::new("a/./b/../c"), Path::new("a/c")));
+        assert_eq!(relative_to(Path::new("a/b/c"), Path::new("a/b")), Some(PathBuf::from("c")));
+        assert_eq!(relative_to(Path::new("a/bb/c"), Path::new("a/b")), None);
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn windows_identity_accepts_slashes_case_unc_and_extended_paths() {
+        assert!(same_path(Path::new(r"E:\Repo\App.slnx"), Path::new("e:/repo/./src/../App.slnx")));
+        assert!(same_path(Path::new(r"\\?\E:\Repo\"), Path::new("e:/repo")));
+        assert!(same_path(Path::new(r"\\?\UNC\Server\Share\App.slnx"), Path::new("//server/share/App.slnx")));
+        assert_eq!(relative_to(Path::new("e:/REPO/src/App.cs"), Path::new(r"E:\Repo\")), Some(PathBuf::from("src").join("App.cs")));
+        assert_eq!(relative_to(Path::new("E:/RepoOther/App.cs"), Path::new(r"E:\Repo")), None);
+    }
+
+    #[cfg(not(windows))]
+    #[test]
+    fn unix_identity_preserves_case_and_literal_backslashes() {
+        assert!(!same_path(Path::new("/repo/App"), Path::new("/repo/app")));
+        assert!(!same_path(Path::new(r"/repo/a\b"), Path::new("/repo/a/b")));
+    }
 
     #[test]
     fn moving_a_file_or_its_folder_moves_its_path() {

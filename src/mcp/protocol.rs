@@ -167,4 +167,33 @@ mod tests {
         }
         worker.join().unwrap();
     }
+
+    #[test]
+    fn worktree_switch_is_a_separate_tool_with_explicit_replacement_semantics() {
+        let (tx, rx) = smol::channel::unbounded::<crate::mcp::ToolCall>();
+        let list = handle_payload(json!({ "jsonrpc": "2.0", "id": 1, "method": "tools/list" }), &tx).unwrap();
+        let tools = list["result"]["tools"].as_array().unwrap();
+        let switch = tools.iter().find(|tool| tool["name"] == "switch_worktree").unwrap();
+        assert_eq!(switch["inputSchema"]["required"], json!(["worktree"]));
+        assert_eq!(switch["inputSchema"]["properties"]["project"]["type"], "string");
+        assert_eq!(switch["inputSchema"]["properties"]["worktree"]["type"], "string");
+        let worker = std::thread::spawn(move || {
+            let call = rx.recv_blocking().unwrap();
+            assert_eq!(call.tool, crate::mcp::Tool::SwitchWorktree);
+            assert_eq!(call.args.text("project"), Some("E:/repo/src/App.slnx"));
+            assert_eq!(call.args.text("worktree"), Some("E:/repo-feature"));
+            call.reply.send_blocking(Ok(json!({
+                "mode": "replace", "changed": true, "reused_existing": false,
+                "previous_path": "E:/repo/src/App.slnx", "path": "E:/repo-feature/src/App.slnx"
+            }))).unwrap();
+        });
+        let response = handle_payload(json!({ "jsonrpc": "2.0", "id": 2, "method": "tools/call", "params": {
+            "name": "switch_worktree", "arguments": { "project": "E:/repo/src/App.slnx", "worktree": "E:/repo-feature" }
+        } }), &tx).unwrap();
+        assert_eq!(response["result"]["isError"], false);
+        let result: serde_json::Value = serde_json::from_str(response["result"]["content"][0]["text"].as_str().unwrap()).unwrap();
+        assert_eq!(result["mode"], "replace");
+        assert_eq!(result["path"], "E:/repo-feature/src/App.slnx");
+        worker.join().unwrap();
+    }
 }

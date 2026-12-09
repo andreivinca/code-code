@@ -36,6 +36,8 @@ Most tools take an optional `project`: a project's **name**, its **git branch** 
 several worktrees is rejected with the list of paths to use instead. Projects that are listed
 but not loaded yet are loaded on demand (without switching the UI).
 
+`open_project` and `list_projects` return a canonical `path` to use as `project` in later calls. On Windows, either slash style, case differences, trailing separators, and `.`/`..` segments are accepted consistently. For example, `E:/repo/App.slnx` and `E:\repo\App.slnx` identify the same open project. Unix paths remain case-sensitive.
+
 ## Tools
 
 | Tool | Arguments | Result |
@@ -50,8 +52,9 @@ but not loaded yet are loaded on demand (without switching the UI).
 | `get_terminal_output` | `project`, `terminal` (tab title or index; default the selected tab), `tail_lines` (default 200, 0 = all) | Title, running, exit code, total line count, text. |
 | `set_startup` | `project`, `startup` (existing startup profile name or runnable project name/file path), `configuration` | Selects what runs, without starting it; returns the new status. Build configurations such as Debug/Release must already exist. |
 | `create_startup_configuration` | `project`, `name` (required), `startup_projects` (required array of runnable project names or file paths), `select` (default true) | Creates a named startup profile in `<solution>.slnLaunch` and adds it to the toolbar. Returns the new status plus `created` (profile name) and `launch_file` (saved path). Existing shared/user profiles are preserved; duplicate names, ambiguous names, duplicate/invalid projects, and malformed existing files are rejected. Does not start apps. |
-| `open_project` | `path` (required) | Opens a `.sln`/`.slnx`/project file as a .NET project, or a folder as a folder project, and shows it. Returns the project's path to pass as `project`. |
+| `open_project` | `path` (required) | Adds a `.sln`/`.slnx`/project file as a .NET project, or a folder as a folder project, and shows it; activates an already-open entry. Returns `action` (`added` or `activated`) and its canonical `path` to pass as `project`. Keeps other project entries open. |
 | `list_worktrees` | `project` | The git worktrees of the project's repository: path, branch, and the project open for it, if any. |
+| `switch_worktree` | `project`, `worktree` (required root path from `list_worktrees`) | Replaces the chosen project entry with the same solution/project file or folder at the same relative location in an existing registered worktree. Reuses an already-open target and removes the source entry. Rejects unsaved files or active builds/apps; saves the old session and closes its terminals. Does not modify Git branches or create worktrees. Returns `mode: "replace"`, `changed`, `reused_existing`, `previous_path`, `worktree`, and the target's canonical `path` for subsequent calls. |
 | `open_file` | `path` (required), `line`, `column`, `project` | Shows the file in its project (the project whose folder contains it, unless given) and switches the UI to it. |
 | `navigate_back` / `navigate_forward` | `project` | Alt+Left / Alt+Right within that project's editor history. Defaults to the selected project; specifying a project selects it first. Returns `moved`, `location` (`path`, 1-based `line` and character `column`, or null), `can_go_back`, and `can_go_forward`. Empty history returns `moved: false`. Histories are separate for every project. |
 | `set_breakpoints` | `project`, `path` (required), `lines` (required, 1-based; empty removes) | Replaces the file's breakpoints; running debuggers get them at once. Returns all breakpoints. |
@@ -71,6 +74,16 @@ but not loaded yet are loaded on demand (without switching the UI).
 | `copy_file` | `path`, `to_folder` (both required), `project` | Copies a file into a folder, like Copy and Paste; a name in use becomes `Name - Copy.ext`. Returns the new path. |
 | `delete` | `path` (required), `project` | Deletes a file or folder permanently, without asking; its editors close, unsaved changes included. |
 | `go_to_definition` | `path`, `line`, `column` (all required, 1-based; the column in characters), `project`, `timeout_seconds` (default 120) | Where the C# symbol there is defined, from the Roslyn language server: each definition's path, line, column and line text. Framework symbols point to decompiled source in a temporary file. Unsaved editor changes count. The first call starts the server and waits for the solution to load. .NET projects only. |
+
+### Worktree examples
+
+To keep both checkouts open, use `open_project` with the second checkout's solution/project file (or open its directory as a folder project). To replace the current project with its counterpart, use:
+
+```json
+{"name":"switch_worktree","arguments":{"project":"E:/repo/src/App.slnx","worktree":"E:/repo-feature"}}
+```
+
+Then pass the returned `path` as `project` to `open_file`, `build`, `start`, or other tools. Use file paths from the target checkout for file operations. Switching to the current checkout returns `changed: false`. A missing counterpart or a directory not listed as a worktree of the same repository returns an error and keeps the source project open.
 
 ### Startup examples
 

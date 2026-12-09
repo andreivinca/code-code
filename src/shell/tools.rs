@@ -10,7 +10,7 @@ use serde_json::{Value, json};
 use super::Shell;
 use crate::git;
 use crate::mcp::{self, Tool, ToolArgs, ToolCall};
-use crate::paths::{self, same_path};
+use crate::paths;
 use crate::workspace::{BuildScope, RunState, Step, Workspace};
 
 enum ToolResult {
@@ -70,6 +70,7 @@ impl Shell {
             Tool::NavigateForward => self.navigate_history(false, args, window, cx),
             Tool::OpenProject => self.open_project_tool(args, window, cx),
             Tool::ListWorktrees => self.list_worktrees(args),
+            Tool::SwitchWorktree => self.switch_worktree(args, window, cx),
             Tool::SetBreakpoints => self.set_breakpoints(args, window, cx),
             Tool::ListBreakpoints => self.list_breakpoints(args, window, cx),
             Tool::GetDebugState => self.get_debug_state(args, window, cx),
@@ -173,7 +174,7 @@ impl Shell {
     }
 
     fn open_file(&mut self, args: &ToolArgs, window: &mut Window, cx: &mut Context<Self>) -> anyhow::Result<ToolResult> {
-        let path = PathBuf::from(args.required_text("path")?);
+        let path = paths::normalize(Path::new(args.required_text("path")?));
         anyhow::ensure!(path.is_file(), "No such file: {}", path.display());
         let ix = self.project_for_path(&path, args.text("project"))?;
         self.activate(ix, window, cx);
@@ -185,14 +186,16 @@ impl Shell {
     }
 
     fn open_project_tool(&mut self, args: &ToolArgs, window: &mut Window, cx: &mut Context<Self>) -> anyhow::Result<ToolResult> {
-        let path = PathBuf::from(args.required_text("path")?);
+        let path = paths::normalize(Path::new(args.required_text("path")?));
         anyhow::ensure!(path.exists(), "No such file or folder: {}", path.display());
+        let count = self.projects.len();
         let ix = self.try_open_project(path, window, cx)?;
         let project = &self.projects[ix];
         Ok(ToolResult::Done(json!({
             "project": project.name.to_string(),
             "path": project.path,
             "branch": project.detail.to_string(),
+            "action": if self.projects.len() > count { "added" } else { "activated" },
             "hint": "Pass this path as `project` to build, start and the other tools.",
         })))
     }
@@ -204,7 +207,7 @@ impl Shell {
         let worktrees: Vec<_> = git::worktrees(&root)
             .into_iter()
             .map(|w| {
-                let open = self.projects.iter().find(|p| p.path.starts_with(&w.path)).map(|p| p.path.clone());
+                let open = self.projects.iter().find(|p| paths::relative_to(&p.path, &w.path).is_some()).map(|p| p.path.clone());
                 json!({
                     "path": w.path,
                     "branch": w.branch,
@@ -216,9 +219,27 @@ impl Shell {
         Ok(ToolResult::Done(json!({ "worktrees": worktrees })))
     }
 
+    fn switch_worktree(&mut self, args: &ToolArgs, window: &mut Window, cx: &mut Context<Self>) -> anyhow::Result<ToolResult> {
+        let source = self.project_index(args.text("project"))?;
+        let worktree = paths::normalize(Path::new(args.required_text("worktree")?));
+        let switched = self.switch_project_worktree(source, &worktree, window, cx)?;
+        let project = &self.projects[switched.index];
+        Ok(ToolResult::Done(json!({
+            "mode": "replace",
+            "changed": switched.changed,
+            "reused_existing": switched.reused_existing,
+            "previous_path": switched.previous_path,
+            "worktree": switched.worktree,
+            "project": project.name.to_string(),
+            "path": project.path,
+            "branch": project.detail.to_string(),
+            "hint": "Pass path as project in subsequent MCP calls.",
+        })))
+    }
+
     fn set_breakpoints(&mut self, args: &ToolArgs, window: &mut Window, cx: &mut Context<Self>) -> anyhow::Result<ToolResult> {
         let workspace = self.resolve(args.text("project"), window, cx)?;
-        let path = PathBuf::from(args.required_text("path")?);
+        let path = paths::normalize(Path::new(args.required_text("path")?));
         let lines = args
             .value("lines")
             .and_then(Value::as_array)
@@ -324,14 +345,14 @@ impl Shell {
 
     fn move_path(&mut self, args: &ToolArgs, window: &mut Window, cx: &mut Context<Self>) -> anyhow::Result<ToolResult> {
         let (path, workspace) = self.path_and_workspace(args, window, cx)?;
-        let folder = PathBuf::from(args.required_text("to_folder")?);
+        let folder = paths::normalize(Path::new(args.required_text("to_folder")?));
         let moved = workspace.update(cx, |w, cx| w.move_path(&path, &folder, cx))?;
         Ok(ToolResult::Done(json!({ "path": moved })))
     }
 
     fn copy_file(&mut self, args: &ToolArgs, window: &mut Window, cx: &mut Context<Self>) -> anyhow::Result<ToolResult> {
         let (path, workspace) = self.path_and_workspace(args, window, cx)?;
-        let folder = PathBuf::from(args.required_text("to_folder")?);
+        let folder = paths::normalize(Path::new(args.required_text("to_folder")?));
         let copy = workspace.update(cx, |w, cx| w.copy_path(&path, &folder, cx))?;
         Ok(ToolResult::Done(json!({ "path": copy })))
     }
@@ -363,7 +384,7 @@ impl Shell {
     /// The `path` a file tool acts on, and the project it acts in: the one named, else
     /// the one whose folder holds the path.
     fn path_and_workspace(&mut self, args: &ToolArgs, window: &mut Window, cx: &mut Context<Self>) -> anyhow::Result<(PathBuf, Entity<Workspace>)> {
-        let path = PathBuf::from(args.required_text("path")?);
+        let path = paths::normalize(Path::new(args.required_text("path")?));
         anyhow::ensure!(path.is_absolute(), "`path` must be absolute: {}", path.display());
         let ix = self.project_for_path(&path, args.text("project"))?;
         Ok((path, self.loaded_workspace(ix, window, cx)?))
@@ -378,7 +399,7 @@ impl Shell {
         self.projects
             .iter()
             .enumerate()
-            .filter_map(|(ix, p)| Some(p.dir()).filter(|dir| path.starts_with(dir)).map(|dir| (ix, dir.as_os_str().len())))
+            .filter_map(|(ix, p)| Some(p.dir()).filter(|dir| paths::relative_to(path, dir).is_some()).map(|dir| (ix, dir.as_os_str().len())))
             .max_by_key(|(_, len)| *len)
             .map(|(ix, _)| ix)
             .or(self.active)
@@ -443,21 +464,6 @@ impl Shell {
     }
 
     fn find_project(&self, query: &str) -> anyhow::Result<usize> {
-        let by_path: Vec<usize> = (0..self.projects.len()).filter(|&ix| same_path(&self.projects[ix].path, Path::new(query))).collect();
-        let matches: Vec<usize> = if by_path.is_empty() {
-            (0..self.projects.len())
-                .filter(|&ix| self.projects[ix].name.eq_ignore_ascii_case(query) || self.projects[ix].detail.eq_ignore_ascii_case(query))
-                .collect()
-        } else {
-            by_path
-        };
-        match matches.as_slice() {
-            [ix] => Ok(*ix),
-            [] => anyhow::bail!("No project '{query}'; see list_projects"),
-            many => anyhow::bail!(
-                "'{query}' matches several projects; use the path: {}",
-                many.iter().map(|&ix| self.projects[ix].path.display().to_string()).collect::<Vec<_>>().join(", ")
-            ),
-        }
+        super::project_paths::find(&self.projects, query)
     }
 }

@@ -11,6 +11,7 @@ use super::run::RunState;
 use crate::mcp;
 use crate::theme;
 use crate::ui::status_bar;
+use crate::ui::status_details::StatusDetails;
 
 impl Workspace {
     pub(super) fn render_status_bar(&self, cx: &mut Context<Self>) -> impl IntoElement {
@@ -55,6 +56,7 @@ impl Workspace {
             .h_full()
             .px_3()
             .gap_4()
+            .overflow_hidden()
             .bg(bg)
             .text_color(fg)
             .when_some(self.branch.clone(), |this, branch| {
@@ -67,11 +69,31 @@ impl Workspace {
                         .on_click(cx.listener(|this, _, window, cx| this.toggle_branch_picker(window, cx))),
                 )
             })
-            .child(div().flex_1().truncate().child(self.status.clone()))
+            .child(
+                status_bar::message_button(&self.status, fg, &self.status_details_anchor, self.has_status_popup(&self.status_details_anchor))
+                    .tooltip(|window, cx| Tooltip::new("Click to view full status details").build(window, cx))
+                    .on_click(cx.listener(|this, _, window, cx| this.toggle_status_details(window, cx))),
+            )
             .when(self.run.errors + self.run.warnings > 0, |this| {
                 this.child(format!("{} errors, {} warnings", self.run.errors, self.run.warnings))
             })
             .children(position);
         h_flex().h(px(24.)).flex_none().text_xs().child(left).child(right)
+    }
+
+    fn toggle_status_details(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let anchor = self.status_details_anchor.clone();
+        if self.close_status_popup(&anchor, cx) {
+            self.focus_default(window, cx);
+            return;
+        }
+        let details = cx.new(|cx| StatusDetails::new(self.status.clone(), cx));
+        let subscription = cx.subscribe_in(&details, window, |this, _, _: &crate::ui::status_details::Dismissed, window, cx| {
+            this.status_popup = None;
+            this.focus_default(window, cx);
+            cx.notify();
+        });
+        details.update(cx, |details, cx| details.focus(window, cx));
+        self.open_status_popup(anchor, details.into(), subscription, cx);
     }
 }
