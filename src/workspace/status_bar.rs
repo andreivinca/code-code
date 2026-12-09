@@ -11,7 +11,7 @@ use super::run::RunState;
 use crate::mcp;
 use crate::theme;
 use crate::ui::status_bar;
-use crate::ui::status_details::StatusDetails;
+use crate::ui::status_details::{Dismissed, StatusDetails};
 
 impl Workspace {
     pub(super) fn render_status_bar(&self, cx: &mut Context<Self>) -> impl IntoElement {
@@ -88,7 +88,7 @@ impl Workspace {
             return;
         }
         let details = cx.new(|cx| StatusDetails::new(self.status.clone(), cx));
-        let subscription = cx.subscribe_in(&details, window, |this, _, _: &crate::ui::status_details::Dismissed, window, cx| {
+        let subscription = cx.subscribe_in(&details, window, |this, _, _: &Dismissed, window, cx| {
             this.status_popup = None;
             this.focus_default(window, cx);
             cx.notify();

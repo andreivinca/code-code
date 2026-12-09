@@ -163,16 +163,14 @@ impl Workspace {
 
     /// Create a persisted startup profile and optionally select it in the toolbar.
     pub fn create_startup_configuration(&mut self, name: &str, projects: &[String], select: bool, cx: &mut Context<Self>) -> anyhow::Result<PathBuf> {
-        if let Some(solution) = self.solution() {
-            let file = solution.path.with_extension("slnLaunch");
-            anyhow::ensure!(
-                !self.docs.iter().any(|doc| doc.dirty && crate::paths::same_path(&doc.path, &file)),
-                "Save the open {} before adding a startup configuration", file.display()
-            );
-        }
         let Some(Project::DotNet(solution)) = &mut self.project else {
             anyhow::bail!("Startup configurations need a .NET solution");
         };
+        let [shared, _] = dotnet::launch_files(&solution.path);
+        anyhow::ensure!(
+            !self.docs.iter().any(|doc| doc.dirty && crate::paths::same_path(&doc.path, &shared)),
+            "Save the open {} before adding a startup configuration", shared.display()
+        );
         let file = Rc::make_mut(solution).create_startup_configuration(name, projects)?;
         if select {
             self.set_startup(Startup::Profile(name.trim().to_string()), cx);

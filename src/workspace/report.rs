@@ -10,7 +10,6 @@ use crate::terminal::{Exit, TerminalKind};
 impl Workspace {
     pub fn status_json(&self, cx: &App) -> serde_json::Value {
         let Some(project) = &self.project else { return json!({ "project": null }) };
-        let terminals = self.terminal_tabs_json(cx);
         let mut status = json!({
             "project": project.path(),
             "kind": project.kind().as_str(),
@@ -18,7 +17,7 @@ impl Workspace {
             "open_files": self.docs.iter().map(|d| json!({ "path": d.path, "unsaved": d.dirty })).collect::<Vec<_>>(),
             "active_file": self.docs.active().map(|d| d.path.clone()),
             "navigation": self.navigation_status(cx),
-            "terminals": terminals,
+            "terminals": self.terminal_tabs_json(cx),
             "bottom_panel": self.list_terminals(cx),
         });
         if let Some(solution) = project.solution() {
@@ -30,9 +29,14 @@ impl Workspace {
             status["configurations"] = json!(solution.configurations);
             status["startup"] = json!(self.startup_label());
             status["startup_projects"] = json!(self.startup_projects().iter().map(|&ix| solution.projects[ix].name.clone()).collect::<Vec<_>>());
-            status["startup_options"] = json!({ "launch_profiles": profiles, "projects": projects });
-            status["startup_options"]["project_details"] = json!(solution.startable_projects().map(|(_, project)| json!({ "name": project.name, "path": project.path })).collect::<Vec<_>>());
-            status["startup_options"]["launch_profile_details"] = json!(solution.launch_profiles.iter().map(|profile| json!({ "name": profile.name, "projects": profile.projects })).collect::<Vec<_>>());
+            let project_details: Vec<_> = solution.startable_projects().map(|(_, project)| json!({ "name": project.name, "path": project.path })).collect();
+            let profile_details: Vec<_> = solution.launch_profiles.iter().map(|profile| json!({ "name": profile.name, "projects": profile.projects })).collect();
+            status["startup_options"] = json!({
+                "launch_profiles": profiles,
+                "projects": projects,
+                "project_details": project_details,
+                "launch_profile_details": profile_details,
+            });
             status["last_build"] = json!({ "errors": self.run.errors, "warnings": self.run.warnings });
         }
         status

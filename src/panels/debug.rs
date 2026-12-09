@@ -108,19 +108,24 @@ pub struct DebugPanel {
 impl EventEmitter<DebugPanelEvent> for DebugPanel {}
 
 impl DebugPanel {
+    /// The name of the section shown, as MCP tools take it.
     pub fn section_name(&self) -> &'static str {
         self.section.name()
     }
 
-    pub fn select_section(&mut self, section: &str, cx: &mut Context<Self>) -> anyhow::Result<()> {
-        let section = match section {
-            "call_stack" => DebugSection::CallStack,
-            "locals" => DebugSection::Locals,
-            "watch" => DebugSection::Watch,
-            _ => anyhow::bail!("Unknown Debug section '{section}': call_stack, locals or watch"),
-        };
+    /// Show the section named `name` (call_stack, locals or watch).
+    pub fn select_section(&mut self, name: &str, cx: &mut Context<Self>) -> anyhow::Result<()> {
+        let section = DebugSection::ALL
+            .into_iter()
+            .find(|section| section.name() == name)
+            .ok_or_else(|| anyhow::anyhow!("Unknown Debug section '{name}': call_stack, locals or watch"))?;
         self.show_section(section, cx);
         Ok(())
+    }
+
+    /// The names of the sections, as MCP tools take them.
+    pub fn section_names() -> Vec<&'static str> {
+        DebugSection::ALL.iter().map(|section| section.name()).collect()
     }
 
     /// A snapshot of the currently displayed debugger rows, without issuing debugger requests.
@@ -131,7 +136,7 @@ impl DebugPanel {
         })).collect::<Vec<_>>();
         json!({
             "section": self.section.name(),
-            "sections": ["call_stack", "locals", "watch"],
+            "sections": Self::section_names(),
             "message": self.message.to_string(),
             "selected_frame": self.selected,
             "frames": self.frames.iter().enumerate().map(|(ix, frame)| json!({
@@ -143,6 +148,7 @@ impl DebugPanel {
         })
     }
 
+    /// The shown section as plain text lines, for reading it like a terminal.
     pub fn text_lines(&self) -> Vec<String> {
         if self.frames.is_empty() && self.section != DebugSection::Watch {
             return self.message.lines().map(str::to_string).collect();

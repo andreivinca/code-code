@@ -1,5 +1,6 @@
 //! Path helpers shared by the parsers, git and the views.
 
+use std::ffi::OsStr;
 use std::path::{Component, Path, PathBuf};
 
 /// A native, lexical path: Windows separators and extended prefixes, dots and parent segments normalized.
@@ -35,7 +36,11 @@ pub fn normalize(path: &Path) -> PathBuf {
 
 /// Whether two paths name the same file (Windows paths compare without case).
 pub fn same_path(a: &Path, b: &Path) -> bool {
-    let (a, b) = (normalize(a), normalize(b));
+    same_text(normalize(a).as_os_str(), normalize(b).as_os_str())
+}
+
+/// Whether two path texts are equal under the platform's rules (without case on Windows).
+fn same_text(a: &OsStr, b: &OsStr) -> bool {
     if cfg!(windows) {
         a.to_string_lossy().eq_ignore_ascii_case(&b.to_string_lossy())
     } else {
@@ -46,6 +51,11 @@ pub fn same_path(a: &Path, b: &Path) -> bool {
 /// The canonical form of `path`, without the `\\?\` prefix Windows adds to it.
 pub fn canonical(path: &Path) -> Option<PathBuf> {
     std::fs::canonicalize(path).or_else(|_| std::fs::canonicalize(normalize(path))).ok().map(|path| normalize(&path))
+}
+
+/// The canonical form of `path` when it exists, else its normalized spelling.
+pub fn canonical_or_normalized(path: &Path) -> PathBuf {
+    canonical(path).unwrap_or_else(|| normalize(path))
 }
 
 pub fn strip_unc(path: PathBuf) -> PathBuf {
@@ -65,12 +75,7 @@ pub fn relative_to(path: &Path, base: &Path) -> Option<PathBuf> {
     let mut components = path.components();
     for expected in base.components() {
         let actual = components.next()?;
-        let equal = if cfg!(windows) {
-            actual.as_os_str().to_string_lossy().eq_ignore_ascii_case(&expected.as_os_str().to_string_lossy())
-        } else {
-            actual == expected
-        };
-        if !equal {
+        if !same_text(actual.as_os_str(), expected.as_os_str()) {
             return None;
         }
     }

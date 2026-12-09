@@ -182,7 +182,7 @@ impl Shell {
     }
 
     fn open_file(&mut self, args: &ToolArgs, window: &mut Window, cx: &mut Context<Self>) -> anyhow::Result<ToolResult> {
-        let path = paths::normalize(Path::new(args.required_text("path")?));
+        let path = args.required_path("path")?;
         anyhow::ensure!(path.is_file(), "No such file: {}", path.display());
         let ix = self.project_for_path(&path, args.text("project"))?;
         self.activate(ix, window, cx);
@@ -194,7 +194,7 @@ impl Shell {
     }
 
     fn open_project_tool(&mut self, args: &ToolArgs, window: &mut Window, cx: &mut Context<Self>) -> anyhow::Result<ToolResult> {
-        let path = paths::normalize(Path::new(args.required_text("path")?));
+        let path = args.required_path("path")?;
         anyhow::ensure!(path.exists(), "No such file or folder: {}", path.display());
         let count = self.projects.len();
         let ix = self.try_open_project(path, window, cx)?;
@@ -229,7 +229,7 @@ impl Shell {
 
     fn switch_worktree(&mut self, args: &ToolArgs, window: &mut Window, cx: &mut Context<Self>) -> anyhow::Result<ToolResult> {
         let source = self.project_index(args.text("project"))?;
-        let worktree = paths::normalize(Path::new(args.required_text("worktree")?));
+        let worktree = args.required_path("worktree")?;
         let switched = self.switch_project_worktree(source, &worktree, window, cx)?;
         let project = &self.projects[switched.index];
         Ok(ToolResult::Done(json!({
@@ -247,7 +247,7 @@ impl Shell {
 
     fn set_breakpoints(&mut self, args: &ToolArgs, window: &mut Window, cx: &mut Context<Self>) -> anyhow::Result<ToolResult> {
         let workspace = self.resolve(args.text("project"), window, cx)?;
-        let path = paths::normalize(Path::new(args.required_text("path")?));
+        let path = args.required_path("path")?;
         let lines = args
             .value("lines")
             .and_then(Value::as_array)
@@ -353,14 +353,14 @@ impl Shell {
 
     fn move_path(&mut self, args: &ToolArgs, window: &mut Window, cx: &mut Context<Self>) -> anyhow::Result<ToolResult> {
         let (path, workspace) = self.path_and_workspace(args, window, cx)?;
-        let folder = paths::normalize(Path::new(args.required_text("to_folder")?));
+        let folder = args.required_path("to_folder")?;
         let moved = workspace.update(cx, |w, cx| w.move_path(&path, &folder, cx))?;
         Ok(ToolResult::Done(json!({ "path": moved })))
     }
 
     fn copy_file(&mut self, args: &ToolArgs, window: &mut Window, cx: &mut Context<Self>) -> anyhow::Result<ToolResult> {
         let (path, workspace) = self.path_and_workspace(args, window, cx)?;
-        let folder = paths::normalize(Path::new(args.required_text("to_folder")?));
+        let folder = args.required_path("to_folder")?;
         let copy = workspace.update(cx, |w, cx| w.copy_path(&path, &folder, cx))?;
         Ok(ToolResult::Done(json!({ "path": copy })))
     }
@@ -392,7 +392,7 @@ impl Shell {
     /// The `path` a file tool acts on, and the project it acts in: the one named, else
     /// the one whose folder holds the path.
     fn path_and_workspace(&mut self, args: &ToolArgs, window: &mut Window, cx: &mut Context<Self>) -> anyhow::Result<(PathBuf, Entity<Workspace>)> {
-        let path = paths::normalize(Path::new(args.required_text("path")?));
+        let path = args.required_path("path")?;
         anyhow::ensure!(path.is_absolute(), "`path` must be absolute: {}", path.display());
         let ix = self.project_for_path(&path, args.text("project"))?;
         Ok((path, self.loaded_workspace(ix, window, cx)?))

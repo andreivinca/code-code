@@ -14,4 +14,5 @@ mod solution;
 pub use commands::{RunTarget, build_command, run_command};
 pub use debug_launch::DebugLaunch;
 pub use diagnostics::{Diagnostic, parse_diagnostic};
+pub use launch::launch_files;
 pub use solution::{RunProfile, SlnNode, Solution};

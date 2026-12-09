@@ -37,7 +37,7 @@ struct Project {
 
 impl Project {
     fn new(path: PathBuf, kind: ProjectKind) -> Self {
-        let path = crate::paths::canonical(&path).unwrap_or_else(|| crate::paths::normalize(&path));
+        let path = crate::paths::canonical_or_normalized(&path);
         let name = match kind {
             ProjectKind::Folder => path.file_name(),
             ProjectKind::DotNet => path.file_stem(),
@@ -51,6 +51,13 @@ impl Project {
         match self.kind {
             ProjectKind::Folder => &self.path,
             ProjectKind::DotNet => self.path.parent().unwrap_or(&self.path),
+        }
+    }
+
+    /// Save the project's session and end its processes, when it was loaded.
+    fn shutdown(self, cx: &mut App) {
+        if let Some(workspace) = self.workspace {
+            workspace.update(cx, |w, cx| w.shutdown(cx));
         }
     }
 }
@@ -192,7 +199,7 @@ impl Shell {
     /// Open (or show, if open) the project at `path` and return its index: a folder
     /// opens as a folder, a `.sln`, `.slnx` or project file as a .NET solution.
     fn try_open_project(&mut self, path: PathBuf, window: &mut Window, cx: &mut Context<Self>) -> anyhow::Result<usize> {
-        let path = crate::paths::canonical(&path).unwrap_or_else(|| crate::paths::normalize(&path));
+        let path = crate::paths::canonical_or_normalized(&path);
         if let Some(ix) = self.projects.iter().position(|p| same_path(&p.path, &path)) {
             self.activate(ix, window, cx);
             return Ok(ix);
@@ -246,24 +253,28 @@ impl Shell {
     }
 
     fn remove_project(&mut self, ix: usize, window: &mut Window, cx: &mut Context<Self>) {
-        let project = self.projects.remove(ix);
-        if let Some(workspace) = project.workspace {
-            workspace.update(cx, |w, cx| w.shutdown(cx));
-        }
-        match self.active {
-            Some(a) if a == ix => {
-                self.active = None;
-                if self.projects.is_empty() {
-                    self.show_start(window, cx);
-                } else {
-                    self.activate(ix.min(self.projects.len() - 1), window, cx);
-                }
+        let was_active = self.active == Some(ix);
+        self.detach_project(ix, cx);
+        if was_active {
+            if self.projects.is_empty() {
+                self.show_start(window, cx);
+            } else {
+                self.activate(ix.min(self.projects.len() - 1), window, cx);
             }
-            Some(a) if a > ix => self.active = Some(a - 1),
-            _ => {}
         }
         self.persist();
         cx.notify();
+    }
+
+    /// Take the project at `ix` out of the list and shut its workspace down. `active`
+    /// keeps naming the same project, or `None` when it was this one.
+    fn detach_project(&mut self, ix: usize, cx: &mut Context<Self>) {
+        self.projects.remove(ix).shutdown(cx);
+        self.active = match self.active {
+            Some(a) if a == ix => None,
+            Some(a) if a > ix => Some(a - 1),
+            other => other,
+        };
     }
 
     fn show_start(&mut self, window: &mut Window, cx: &mut Context<Self>) {

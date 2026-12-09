@@ -85,14 +85,17 @@ impl Workspace {
     }
 
     pub(super) fn new_shell(&mut self, cx: &mut Context<Self>) -> Option<Entity<TerminalView>> {
-        let cwd = self
-            .project
+        let title = self.next_shell_title(cx);
+        self.add_terminal(TerminalKind::Shell, &title, None, self.shell_dir(), cx)
+    }
+
+    /// Where a new shell starts: the project's folder, else the home folder.
+    pub(super) fn shell_dir(&self) -> PathBuf {
+        self.project
             .as_ref()
             .map(|p| p.dir().to_path_buf())
             .or_else(dirs::home_dir)
-            .unwrap_or_else(|| PathBuf::from("."));
-        let title = self.next_shell_title(cx);
-        self.add_terminal(TerminalKind::Shell, &title, None, cwd, cx)
+            .unwrap_or_else(|| PathBuf::from("."))
     }
 
     pub(super) fn close_terminal(&mut self, ix: usize, cx: &mut Context<Self>) {

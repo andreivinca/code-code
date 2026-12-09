@@ -1,11 +1,12 @@
 //! Bottom-panel discovery and terminal operations shared by MCP tools.
 
-use std::path::{Path, PathBuf};
+use std::path::Path;
 
 use gpui_kit::*;
 use serde_json::{Value, json};
 
 use super::Workspace;
+use crate::panels::debug::DebugPanel;
 use crate::paths;
 use crate::terminal::TerminalKind;
 
@@ -95,7 +96,7 @@ impl Workspace {
             PanelTab::Debug => json!({
                 "id": DEBUG_ID, "index": null, "title": "Debug", "kind": "debug", "selected": selected,
                 "running": self.debug.is_active(), "exit_code": null, "accepts_input": false, "closable": false,
-                "sections": ["call_stack", "locals", "watch"], "active_section": self.debug_panel.read(cx).section_name(),
+                "sections": DebugPanel::section_names(), "active_section": self.debug_panel.read(cx).section_name(),
             }),
             PanelTab::Terminal(index) => {
                 let tab = &self.terminals[index];
@@ -164,7 +165,7 @@ impl Workspace {
     }
 
     pub fn open_terminal(&mut self, title: Option<&str>, cwd: Option<&Path>, select: bool, cx: &mut Context<Self>) -> anyhow::Result<Value> {
-        let base = self.project.as_ref().map(|project| project.dir().to_path_buf()).or_else(dirs::home_dir).unwrap_or_else(|| PathBuf::from("."));
+        let base = self.shell_dir();
         let cwd = cwd.map(|cwd| base.join(cwd)).unwrap_or(base);
         let cwd = paths::canonical(&cwd).filter(|path| path.is_dir()).ok_or_else(|| anyhow::anyhow!("No terminal working directory: {}", cwd.display()))?;
         let title = if let Some(title) = title {

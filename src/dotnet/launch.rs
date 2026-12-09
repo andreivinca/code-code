@@ -39,10 +39,9 @@ impl Solution {
             ensure!(!selected.contains(&ix), "Startup project '{}' was listed more than once", self.projects[ix].name);
             selected.push(ix);
         }
-        let stem = self.path.file_stem().and_then(|stem| stem.to_str()).ok_or_else(|| anyhow!("The solution has no valid file name"))?;
-        let file = self.dir.join(format!("{stem}.slnLaunch"));
+        let [file, personal] = launch_files(&self.path);
         let mut shared = Vec::new();
-        for candidate in [&file, &self.dir.join(format!("{stem}.slnLaunch.user"))] {
+        for candidate in [&file, &personal] {
             if !candidate.exists() {
                 continue;
             }
@@ -72,13 +71,17 @@ impl Solution {
     }
 }
 
+/// The shared `<name>.slnLaunch` file of a solution and the user's `<name>.slnLaunch.user`.
+pub fn launch_files(solution_path: &Path) -> [PathBuf; 2] {
+    [solution_path.with_extension("slnLaunch"), solution_path.with_extension("slnLaunch.user")]
+}
+
 pub(super) fn read_launch_profiles(solution_path: &Path) -> Vec<LaunchProfile> {
     let dir = solution_path.parent().unwrap_or(Path::new("."));
-    let stem = solution_path.file_stem().and_then(|s| s.to_str()).unwrap_or_default();
     let mut out: Vec<LaunchProfile> = Vec::new();
     let mut seen = HashSet::new();
-    for file in [format!("{stem}.slnLaunch"), format!("{stem}.slnLaunch.user")] {
-        let Some(Value::Array(items)) = read_json_lenient(&dir.join(file)) else { continue };
+    for file in launch_files(solution_path) {
+        let Some(Value::Array(items)) = read_json_lenient(&file) else { continue };
         for item in items {
             let Some(name) = item.get("Name").and_then(Value::as_str) else { continue };
             let projects: Vec<PathBuf> = item

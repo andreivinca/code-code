@@ -6,7 +6,7 @@ use super::Project;
 use crate::paths;
 
 pub(super) fn find(projects: &[Project], query: &str) -> anyhow::Result<usize> {
-    let query_path = paths::canonical(Path::new(query)).unwrap_or_else(|| paths::normalize(Path::new(query)));
+    let query_path = paths::canonical_or_normalized(Path::new(query));
     let by_path: Vec<_> = projects.iter().enumerate().filter(|(_, project)| paths::same_path(&project.path, &query_path)).map(|(ix, _)| ix).collect();
     let matches: Vec<_> = if by_path.is_empty() {
         projects.iter().enumerate()
@@ -27,6 +27,7 @@ pub(super) fn find(projects: &[Project], query: &str) -> anyhow::Result<usize> {
 
 #[cfg(test)]
 mod tests {
+    #[cfg(windows)]
     use std::path::PathBuf;
 
     use super::{Project, find};

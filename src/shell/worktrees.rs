@@ -56,26 +56,13 @@ impl Shell {
         let existing = self.projects.iter().position(|project| paths::same_path(&project.path, &target.path));
         let index = if let Some(existing) = existing {
             self.loaded_workspace(existing, window, cx)?;
-            let old = self.projects.remove(source);
-            if let Some(workspace) = old.workspace {
-                workspace.update(cx, |workspace, cx| workspace.shutdown(cx));
-            }
-            self.active = self.active.and_then(|active| {
-                if active == source {
-                    None
-                } else {
-                    Some(active - usize::from(active > source))
-                }
-            });
+            self.detach_project(source, cx);
             existing - usize::from(existing > source)
         } else {
             let kind = self.projects[source].kind;
             let opened = project::Project::open(&target.path, kind)?;
             let replacement = Project::new(opened.path().to_path_buf(), kind);
-            let old = std::mem::replace(&mut self.projects[source], replacement);
-            if let Some(workspace) = old.workspace {
-                workspace.update(cx, |workspace, cx| workspace.shutdown(cx));
-            }
+            std::mem::replace(&mut self.projects[source], replacement).shutdown(cx);
             self.attach(source, opened, window, cx);
             source
         };

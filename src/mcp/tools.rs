@@ -1,6 +1,8 @@
 //! The tools agents can call: their names, their descriptions for `tools/list`
 //! and the arguments of a call. `Shell` runs them (see `shell/tools.rs`).
 
+use std::path::{Path, PathBuf};
+
 use serde_json::{Value, json};
 
 /// Every tool of the server. Adding a variant makes the compiler ask for its
@@ -558,8 +560,31 @@ impl ToolArgs {
         self.text(key).ok_or_else(|| anyhow::anyhow!("`{key}` is required"))
     }
 
+    /// A string argument exactly as sent, blank included; an error when it is not a string.
+    pub fn string(&self, key: &str) -> anyhow::Result<Option<&str>> {
+        self.0.get(key).map(|value| value.as_str().ok_or_else(|| anyhow::anyhow!("`{key}` must be a string"))).transpose()
+    }
+
+    /// A required path argument, with its separators and dot segments normalized.
+    pub fn required_path(&self, key: &str) -> anyhow::Result<PathBuf> {
+        Ok(crate::paths::normalize(Path::new(self.required_text(key)?)))
+    }
+
     pub fn flag(&self, key: &str, default: bool) -> bool {
         self.0.get(key).and_then(Value::as_bool).unwrap_or(default)
+    }
+
+    /// Like [`Self::flag`], but an error when the argument is not a boolean.
+    pub fn boolean(&self, key: &str, default: bool) -> anyhow::Result<bool> {
+        match self.0.get(key) {
+            None => Ok(default),
+            Some(value) => value.as_bool().ok_or_else(|| anyhow::anyhow!("`{key}` must be a boolean")),
+        }
+    }
+
+    pub fn required_boolean(&self, key: &str) -> anyhow::Result<bool> {
+        anyhow::ensure!(self.0.get(key).is_some(), "`{key}` is required");
+        self.boolean(key, false)
     }
 
     pub fn number(&self, key: &str) -> Option<u64> {

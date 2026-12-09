@@ -27,7 +27,8 @@ impl PartialEq for Location {
 pub(super) struct NavigationHistory {
     back: Vec<Location>,
     forward: Vec<Location>,
-    pub(super) suspended: bool,
+    /// Set while the editor moves to a location, so the move itself is not recorded.
+    suspended: bool,
 }
 
 impl NavigationHistory {
@@ -87,6 +88,16 @@ impl Workspace {
     /// Open a character or UTF-16 position as one jump, without recording an intermediate tab location.
     pub(super) fn open_position(&mut self, path: &Path, position: Position, utf16: bool, window: &mut Window, cx: &mut Context<Self>) {
         let previous = self.current_location(cx);
+        self.move_to(path, position, utf16, window, cx);
+        if self.current_location(cx) != previous {
+            if let Some(previous) = previous {
+                self.navigation.record(previous);
+            }
+        }
+    }
+
+    /// Put the caret at `position` in `path`, recording nothing in the history.
+    fn move_to(&mut self, path: &Path, position: Position, utf16: bool, window: &mut Window, cx: &mut Context<Self>) {
         let suspended = self.navigation.suspended;
         self.navigation.suspended = true;
         self.open_file(path, true, window, cx);
@@ -103,11 +114,6 @@ impl Workspace {
             });
         }
         self.navigation.suspended = suspended;
-        if self.current_location(cx) != previous {
-            if let Some(previous) = previous {
-                self.navigation.record(previous);
-            }
-        }
     }
 
     /// Restore a location, reopening a closed document when needed. Missing files are skipped.
@@ -118,9 +124,7 @@ impl Workspace {
             if !open && !location.path.is_file() {
                 continue;
             }
-            self.navigation.suspended = true;
-            self.open_position(&location.path, location.position, false, window, cx);
-            self.navigation.suspended = false;
+            self.move_to(&location.path, location.position, false, window, cx);
             if self.docs.active().is_some_and(|doc| paths::same_path(&doc.path, &location.path) && !doc.is_diff()) {
                 cx.notify();
                 return true;
