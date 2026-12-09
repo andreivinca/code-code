@@ -50,7 +50,7 @@ pub fn language_for(path: &Path) -> &'static str {
         "json" | "slnlaunch" | "jsonc" => "json",
         // There is no XML grammar; HTML highlights tags and attributes well enough.
         "csproj" | "fsproj" | "vbproj" | "esproj" | "props" | "targets" | "xml" | "config" | "resx" | "slnx" | "xaml" | "axaml" | "nuspec" | "html" | "htm" | "cshtml" | "razor" | "user" | "manifest" => "html",
-        "js" | "mjs" | "cjs" => "javascript",
+        "js" | "mjs" | "cjs" | "jsx" => "javascript",
         "ts" | "mts" | "cts" => "typescript",
         "tsx" => "tsx",
         "css" | "scss" | "less" => "css",

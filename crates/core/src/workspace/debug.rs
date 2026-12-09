@@ -9,24 +9,51 @@ use serde_json::{Value, json};
 
 use super::debug_watches::{WatchValue, evaluate_watches};
 use super::{RunState, Workspace};
-use crate::debugger::{self, DapClient, DapEvent, Inspected, StackFrame, Stopped, Thread};
-use crate::plugin::{DebugLaunch, DebugSetup};
+use crate::debugger::{self, AdapterServer, AdapterSession, DapClient, DapMessage, Inspected, StackFrame, Stopped, Thread};
+use crate::plugin::DebugSetup;
 use crate::events::TerminalId;
 use crate::runtime;
 use crate::terminal::{Exit, TerminalKind};
 
-/// One app under the debugger.
+/// One debug session: an app under the debugger, or one of the processes it
+/// started when its adapter debugs those in sessions of their own.
 struct DebugTarget {
     id: usize,
     name: String,
     client: Rc<DapClient>,
+    /// The app's first session, which the others belong to; its own id for that one.
+    root: usize,
     /// The tab that shows the app's output.
     output: TerminalId,
     /// Set while the app is paused.
     stopped: Option<Pause>,
     exit_code: Option<i32>,
+    /// What its plugin set the adapter up with, which the app's other sessions use too.
+    adapter: AdapterSetup,
+    /// The adapter serving the app's sessions over TCP, held by its first session.
+    server: Option<AdapterServer>,
+}
+
+/// What every session of an app tells the adapter.
+#[derive(Clone)]
+struct AdapterSetup {
+    /// The `adapterID` of the `initialize` request.
+    id: String,
     /// The exception breakpoint filters its plugin asked for.
     exception_filters: Vec<String>,
+}
+
+/// A session to begin: its adapter, and how it launches (or attaches to) its program.
+struct NewSession {
+    name: String,
+    output: TerminalId,
+    /// The app's first session; `None` for that one itself.
+    root: Option<usize>,
+    started: AdapterSession,
+    adapter: AdapterSetup,
+    /// `launch` or `attach`.
+    request: String,
+    arguments: Value,
 }
 
 /// Where and why an app is paused.
@@ -126,45 +153,63 @@ impl Workspace {
         if let Some(notice) = setup.notice {
             self.feed_terminal(output, &format!("\x1b[90m{notice}\x1b[0m\n"));
         }
-        let prepare = runtime::background(setup.prepare);
+        let prepare = setup.prepare;
+        let started = runtime::background(move || {
+            let launch = prepare()?;
+            let session = debugger::start_adapter(&launch.adapter)?;
+            Ok((launch, session))
+        });
         let this = self.this.clone();
         let name = name.to_string();
         runtime::spawn(async move {
-            let prepared = prepare.await;
-            let _ = this.update(|this| this.launch_under_debugger(name, output, prepared));
+            let started = started.await;
+            let _ = this.update(|this| {
+                this.debug.starting -= 1;
+                // Stopped, or its tab closed, while the debugger downloaded or MSBuild answered.
+                if !this.terminal(output).is_some_and(|t| t.is_running()) {
+                    return;
+                }
+                match started {
+                    Ok((launch, started)) => {
+                        let adapter = AdapterSetup { id: launch.adapter_id, exception_filters: launch.exception_filters };
+                        let request = "launch".to_string();
+                        this.begin_debug_session(NewSession { name, output, root: None, started, adapter, request, arguments: launch.launch });
+                    }
+                    Err(error) => {
+                        this.show_debug_error(output, &error);
+                        this.finish_terminal(output, Exit::Killed);
+                    }
+                }
+            });
         })
         .detach();
     }
 
-    fn launch_under_debugger(&mut self, name: String, output: TerminalId, prepared: anyhow::Result<DebugLaunch>) {
-        self.debug.starting -= 1;
-        // Stopped, or its tab closed, while the debugger downloaded or MSBuild answered.
-        if !self.terminal(output).is_some_and(|t| t.is_running()) {
-            return;
-        }
-        let started = prepared.and_then(|launch| {
-            let client = DapClient::start(&launch.adapter, &launch.adapter_args)?;
-            Ok((launch, client))
-        });
-        let (launch, (client, events)) = match started {
-            Ok(started) => started,
-            Err(error) => {
-                self.show_debug_error(output, &error);
-                self.finish_terminal(output, Exit::Killed);
-                return;
-            }
-        };
-        let client = Rc::new(client);
+    /// Hear what the session's adapter sends, then initialize it and launch its program.
+    fn begin_debug_session(&mut self, session: NewSession) {
+        let NewSession { name, output, root, started, adapter, request, arguments } = session;
+        let client = Rc::new(started.client);
         let id = self.debug.next_id;
         self.debug.next_id += 1;
-        let exception_filters = launch.exception_filters.clone();
-        self.debug.targets.push(DebugTarget { id, name, client: client.clone(), output, stopped: None, exit_code: None, exception_filters });
+        let adapter_id = adapter.id.clone();
+        let target = DebugTarget {
+            id,
+            name,
+            client: client.clone(),
+            root: root.unwrap_or(id),
+            output,
+            stopped: None,
+            exit_code: None,
+            adapter,
+            server: started.server,
+        };
+        self.debug.targets.push(target);
 
-        // The events stop when the debugger exits (or is killed); the app is over then.
-        let this = self.this.clone();
+        // The messages stop when the session ends (or is killed); the app is over then.
+        let (this, messages) = (self.this.clone(), started.messages);
         runtime::spawn(async move {
-            while let Ok(event) = events.recv().await {
-                if this.update(|this| this.on_debug_event(id, event)).is_err() {
+            while let Ok(message) = messages.recv().await {
+                if this.update(|this| this.on_debug_message(id, message)).is_err() {
                     return;
                 }
             }
@@ -177,14 +222,15 @@ impl Workspace {
             let initialize = json!({
                 "clientID": "code-code",
                 "clientName": "code-code",
-                "adapterID": launch.adapter_id,
+                "adapterID": adapter_id,
                 "linesStartAt1": true,
                 "columnsStartAt1": true,
                 "pathFormat": "path",
+                "supportsStartDebuggingRequest": true,
             });
             let launched = async {
                 client.request("initialize", initialize).await?;
-                client.request("launch", launch.launch).await
+                client.request(&request, arguments).await
             };
             if let Err(error) = launched.await {
                 let _ = this.update(|this| this.fail_debug_target(id, error));
@@ -194,12 +240,47 @@ impl Workspace {
         self.changed();
     }
 
-    fn on_debug_event(&mut self, id: usize, event: DapEvent) {
-        match event.name.as_str() {
+    fn on_debug_message(&mut self, id: usize, message: DapMessage) {
+        match message {
+            DapMessage::Event { name, body } => self.on_debug_event(id, &name, body),
+            DapMessage::Request { seq, command, arguments } => self.on_debug_request(id, seq, &command, &arguments),
+        }
+    }
+
+    /// The adapter asks something of code-code: a session of its own for a process
+    /// the app started, which shares the app's output.
+    fn on_debug_request(&mut self, id: usize, seq: i64, command: &str, arguments: &Value) {
+        let Some(parent) = self.debug.target(id) else { return };
+        let client = parent.client.clone();
+        if command != "startDebugging" {
+            client.respond(seq, command, Err(format!("code-code does not support '{command}'")));
+            return;
+        }
+        let (root, output, adapter) = (parent.root, parent.output, parent.adapter.clone());
+        let name = arguments["configuration"]["name"].as_str().map_or_else(|| parent.name.clone(), str::to_string);
+        let port = self.debug.target(root).and_then(|t| t.server.as_ref()).map(AdapterServer::port);
+        let connected = match port {
+            Some(port) => DapClient::connect(port, std::time::Duration::ZERO).map_err(|error| format!("{error:#}")),
+            None => Err("The debugger does not serve sessions of its own".to_string()),
+        };
+        match connected {
+            Ok((child, messages)) => {
+                client.respond(seq, command, Ok(json!({})));
+                let started = AdapterSession { client: child, messages, server: None };
+                let request = arguments["request"].as_str().unwrap_or("launch").to_string();
+                let arguments = arguments["configuration"].clone();
+                self.begin_debug_session(NewSession { name, output, root: Some(root), started, adapter, request, arguments });
+            }
+            Err(error) => client.respond(seq, command, Err(error)),
+        }
+    }
+
+    fn on_debug_event(&mut self, id: usize, name: &str, body: Value) {
+        match name {
             "initialized" => self.configure_debug_target(id),
-            "output" => self.on_debug_output(id, &event.body),
+            "output" => self.on_debug_output(id, &body),
             "stopped" => {
-                if let Ok(stopped) = serde_json::from_value::<Stopped>(event.body) {
+                if let Ok(stopped) = serde_json::from_value::<Stopped>(body) {
                     self.on_stopped(id, stopped);
                 }
             }
@@ -212,8 +293,9 @@ impl Workspace {
                 }
             }
             "exited" => {
-                if let Some(target) = self.debug.target_mut(id) {
-                    target.exit_code = event.body["exitCode"].as_i64().map(|code| code as i32);
+                let root = self.debug.target(id).map(|t| t.root);
+                if let Some(target) = root.and_then(|root| self.debug.target_mut(root)) {
+                    target.exit_code = body["exitCode"].as_i64().map(|code| code as i32);
                 }
             }
             "terminated" => self.end_debug_target(id),
@@ -223,7 +305,7 @@ impl Workspace {
 
     /// The debugger is ready for the breakpoints; the app starts once it has them.
     fn configure_debug_target(&mut self, id: usize) {
-        let Some((client, filters)) = self.debug.target(id).map(|t| (t.client.clone(), t.exception_filters.clone())) else { return };
+        let Some((client, filters)) = self.debug.target(id).map(|t| (t.client.clone(), t.adapter.exception_filters.clone())) else { return };
         let breakpoints: Vec<_> = self.marks.breakpoints.files().map(|(path, rows)| set_breakpoints(&client, path, rows.iter().copied())).collect();
         let exceptions = client.request("setExceptionBreakpoints", json!({ "filters": filters }));
         let this = self.this.clone();
@@ -367,24 +449,40 @@ impl Workspace {
         self.set_status(message);
     }
 
-    /// An app under the debugger is over: end its debugger and close its output.
+    /// A debug session is over. When it is the app's first one, the app is: end its
+    /// other sessions and its debugger, and close its output.
     fn end_debug_target(&mut self, id: usize) {
-        let Some(ix) = self.debug.targets.iter().position(|t| t.id == id) else { return };
+        let Some(target) = self.remove_debug_session(id) else { return };
+        if target.root == id {
+            let others: Vec<usize> = self.debug.targets.iter().filter(|t| t.root == id).map(|t| t.id).collect();
+            for other in others {
+                self.remove_debug_session(other);
+            }
+            let exit = target.exit_code.map(Exit::Code).unwrap_or(Exit::Killed);
+            let output = target.output;
+            // Ends the adapter's server, and the programs it debugs with it.
+            drop(target);
+            // Last, as the app's end may end the run and say so in the status bar.
+            self.finish_terminal(output, exit);
+        }
+        self.changed();
+    }
+
+    /// Forget session `id` and end it.
+    fn remove_debug_session(&mut self, id: usize) -> Option<DebugTarget> {
+        let ix = self.debug.targets.iter().position(|t| t.id == id)?;
         let target = self.debug.targets.remove(ix);
         target.client.kill();
-        let exit = target.exit_code.map(Exit::Code).unwrap_or(Exit::Killed);
         if self.debug.focus == Some(id) {
             self.debug.focus = None;
             self.clear_stop();
         }
-        // Last, as the app's end may end the run and say so in the status bar.
-        self.finish_terminal(target.output, exit);
-        self.changed();
+        Some(target)
     }
 
     /// The tab of an app under the debugger closed: end the app with it.
     pub(super) fn close_debug_output(&mut self, output: TerminalId) {
-        if let Some(id) = self.debug.targets.iter().find(|t| t.output == output).map(|t| t.id) {
+        if let Some(id) = self.debug.targets.iter().find(|t| t.output == output && t.root == t.id).map(|t| t.id) {
             self.end_debug_target(id);
         }
     }

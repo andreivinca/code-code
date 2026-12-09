@@ -1,12 +1,14 @@
-//! A running debug adapter: requests to it, their answers, and the events it
-//! reports on its own. Two threads move the messages; the UI thread only awaits.
+//! A session with a debug adapter: requests to it, their answers, and what it
+//! reports or asks on its own. Two threads move the messages; the UI thread only awaits.
 
 use std::collections::HashMap;
 use std::future::Future;
-use std::io::BufReader;
+use std::io::{BufReader, Read, Write};
+use std::net::{Shutdown, TcpStream};
 use std::path::Path;
 use std::process::{Command, Stdio};
 use std::sync::{Arc, Mutex};
+use std::time::{Duration, Instant};
 
 use anyhow::{anyhow, bail};
 use serde_json::{Value, json};
@@ -14,10 +16,12 @@ use smol::channel::{self, Receiver, Sender};
 
 use crate::framing::{read_message, write_message};
 
-/// Something the adapter reported without being asked (`stopped`, `output`, ...).
-pub struct DapEvent {
-    pub name: String,
-    pub body: Value,
+/// Something the adapter sent without being asked.
+pub enum DapMessage {
+    /// What it reports (`stopped`, `output`, ...).
+    Event { name: String, body: Value },
+    /// What it asks of code-code (`startDebugging`); [`DapClient::respond`] answers it.
+    Request { seq: i64, command: String, arguments: Value },
 }
 
 type Reply = Result<Value, String>;
@@ -30,18 +34,25 @@ struct Pending {
     waiting: HashMap<i64, Sender<Reply>>,
 }
 
+/// What ends the session.
+enum Link {
+    /// The adapter's process, by its id until it has exited.
+    Process(Arc<Mutex<Option<u32>>>),
+    /// The connection to an adapter that serves several sessions.
+    Connection(TcpStream),
+}
+
 pub struct DapClient {
     next_seq: std::cell::Cell<i64>,
     outgoing: Sender<Value>,
     pending: Arc<Mutex<Pending>>,
-    /// The adapter's process id until it has exited.
-    pid: Arc<Mutex<Option<u32>>>,
+    link: Link,
 }
 
 impl DapClient {
     /// Start the adapter `program` with `args`, speaking the protocol on its stdin and
-    /// stdout. The receiver yields its events and closes when the adapter exits.
-    pub fn start(program: &Path, args: &[String]) -> anyhow::Result<(Self, Receiver<DapEvent>)> {
+    /// stdout. The receiver yields what it sends unasked and closes when it exits.
+    pub fn start(program: &Path, args: &[String]) -> anyhow::Result<(Self, Receiver<DapMessage>)> {
         let mut command = Command::new(program);
         command.args(args).stdin(Stdio::piped()).stdout(Stdio::piped()).stderr(Stdio::null());
         #[cfg(windows)]
@@ -50,45 +61,72 @@ impl DapClient {
             command.creation_flags(crate::process::CREATE_NO_WINDOW);
         }
         let mut child = command.spawn().map_err(|e| anyhow!("Could not start {}: {e}", program.display()))?;
-        let (Some(mut stdin), Some(stdout)) = (child.stdin.take(), child.stdout.take()) else {
+        let (Some(stdin), Some(stdout)) = (child.stdin.take(), child.stdout.take()) else {
             bail!("The debugger's input and output are not available");
         };
         let pid = Arc::new(Mutex::new(Some(child.id())));
+        let exited = pid.clone();
+        let (client, messages) = Self::over(stdout, stdin, Link::Process(pid), move || {
+            let _ = child.wait();
+            *exited.lock().unwrap() = None;
+        });
+        Ok((client, messages))
+    }
 
+    /// A session with the adapter that listens on `port` of `127.0.0.1`, retrying for
+    /// `patience` while it starts. The receiver closes when the connection does.
+    pub fn connect(port: u16, patience: Duration) -> anyhow::Result<(Self, Receiver<DapMessage>)> {
+        let deadline = Instant::now() + patience;
+        let stream = loop {
+            match TcpStream::connect(("127.0.0.1", port)) {
+                Ok(stream) => break stream,
+                Err(error) if Instant::now() >= deadline => bail!("Could not connect to the debugger on port {port}: {error}"),
+                Err(_) => std::thread::sleep(Duration::from_millis(50)),
+            }
+        };
+        let (input, output) = (stream.try_clone()?, stream.try_clone()?);
+        Ok(Self::over(input, output, Link::Connection(stream), || {}))
+    }
+
+    /// Messages over `input` and `output`; `closed` runs once `input` has ended.
+    fn over(
+        input: impl Read + Send + 'static,
+        mut output: impl Write + Send + 'static,
+        link: Link,
+        closed: impl FnOnce() + Send + 'static,
+    ) -> (Self, Receiver<DapMessage>) {
         let (outgoing, to_write) = channel::unbounded::<Value>();
         std::thread::spawn(move || {
             while let Ok(message) = to_write.recv_blocking() {
-                if write_message(&mut stdin, &message).is_err() {
+                if write_message(&mut output, &message).is_err() {
                     break;
                 }
             }
         });
 
         let pending = Arc::new(Mutex::new(Pending::default()));
-        let (events_tx, events) = channel::unbounded();
-        let (reader_pending, reader_pid) = (pending.clone(), pid.clone());
+        let (messages_tx, messages) = channel::unbounded();
+        let reader_pending = pending.clone();
         std::thread::spawn(move || {
-            let mut input = BufReader::new(stdout);
+            let mut input = BufReader::new(input);
             while let Ok(Some(message)) = read_message(&mut input) {
-                dispatch(message, &reader_pending, &events_tx);
+                dispatch(message, &reader_pending, &messages_tx);
             }
             {
                 let mut pending = reader_pending.lock().unwrap();
                 pending.closed = true;
                 pending.waiting.clear();
             }
-            let _ = child.wait();
-            *reader_pid.lock().unwrap() = None;
+            closed();
         });
 
-        Ok((Self { next_seq: std::cell::Cell::new(1), outgoing, pending, pid }, events))
+        (Self { next_seq: std::cell::Cell::new(1), outgoing, pending, link }, messages)
     }
 
     /// Send a request; the future resolves to the response's body, or to the
     /// adapter's message when it failed.
     pub fn request(&self, command: &str, arguments: Value) -> impl Future<Output = anyhow::Result<Value>> + 'static {
-        let seq = self.next_seq.get();
-        self.next_seq.set(seq + 1);
+        let seq = self.next_seq();
         let (reply_tx, reply) = channel::bounded(1);
         let accepted = {
             let mut pending = self.pending.lock().unwrap();
@@ -114,10 +152,35 @@ impl DapClient {
         }
     }
 
-    /// End the adapter and the program it debugs.
+    /// Answer the adapter's request `request_seq`: with a body, or with why not.
+    pub fn respond(&self, request_seq: i64, command: &str, result: Result<Value, String>) {
+        let seq = self.next_seq();
+        let mut message = json!({ "seq": seq, "type": "response", "request_seq": request_seq, "command": command, "success": result.is_ok() });
+        match result {
+            Ok(body) => message["body"] = body,
+            Err(error) => message["message"] = Value::String(error),
+        }
+        let _ = self.outgoing.try_send(message);
+    }
+
+    fn next_seq(&self) -> i64 {
+        let seq = self.next_seq.get();
+        self.next_seq.set(seq + 1);
+        seq
+    }
+
+    /// End the session: the adapter and the program it debugs, or the connection to
+    /// an adapter that serves several sessions.
     pub fn kill(&self) {
-        if let Some(pid) = self.pid.lock().unwrap().take() {
-            crate::process::kill_tree(pid);
+        match &self.link {
+            Link::Process(pid) => {
+                if let Some(pid) = pid.lock().unwrap().take() {
+                    crate::process::kill_tree(pid);
+                }
+            }
+            Link::Connection(stream) => {
+                let _ = stream.shutdown(Shutdown::Both);
+            }
         }
     }
 }
@@ -128,8 +191,8 @@ impl Drop for DapClient {
     }
 }
 
-/// Hand a response to the request waiting for it, or an event to the receiver.
-fn dispatch(message: Value, pending: &Mutex<Pending>, events: &Sender<DapEvent>) {
+/// Hand a response to the request waiting for it, or an event or request to the receiver.
+fn dispatch(message: Value, pending: &Mutex<Pending>, messages: &Sender<DapMessage>) {
     match message["type"].as_str() {
         Some("response") => {
             let Some(seq) = message["request_seq"].as_i64() else { return };
@@ -145,7 +208,13 @@ fn dispatch(message: Value, pending: &Mutex<Pending>, events: &Sender<DapEvent>)
         Some("event") => {
             let name = message["event"].as_str().unwrap_or_default().to_string();
             let body = message.get("body").cloned().unwrap_or(Value::Null);
-            let _ = events.send_blocking(DapEvent { name, body });
+            let _ = messages.send_blocking(DapMessage::Event { name, body });
+        }
+        Some("request") => {
+            let seq = message["seq"].as_i64().unwrap_or_default();
+            let command = message["command"].as_str().unwrap_or_default().to_string();
+            let arguments = message.get("arguments").cloned().unwrap_or(Value::Null);
+            let _ = messages.send_blocking(DapMessage::Request { seq, command, arguments });
         }
         _ => {}
     }

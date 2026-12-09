@@ -11,7 +11,7 @@ use super::tools::{PluginTool, Tool, ToolArgs, catalog};
 const PROTOCOL_VERSIONS: &[&str] = &["2025-06-18", "2025-03-26", "2024-11-05"];
 
 const INSTRUCTIONS: &str = "code-code is a minimal Visual Studio-like IDE. Each open solution or folder is a \
-project; plugins add what a kind of project builds, runs and debugs (.NET solutions so far). Most tools take an \
+project; plugins add what a kind of project builds, runs and debugs (.NET solutions, Node.js packages). Most tools take an \
 optional `project` (its name, git branch or path); without it they act on the project shown in the IDE. \
 `build` compiles and returns the compiler errors and warnings. `start` is Visual Studio's F5: it builds what \
 the project starts (`get_status` run.options) and runs it, each app in its own terminal tab; read their \

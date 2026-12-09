@@ -103,7 +103,7 @@ impl Workspace {
             .as_ref()
             .map(|p| p.model())
             .filter(|m| m.run_menu().is_some())
-            .ok_or_else(|| anyhow::anyhow!("Build, run and debug need a project code-code can build (a .NET solution), and none is open"))?;
+            .ok_or_else(|| anyhow::anyhow!("Build, run and debug need a project code-code can build and run (a .NET solution, a Node.js package), and none is open"))?;
         anyhow::ensure!(self.run.state == RunState::Idle, "The project is already {}; stop it first", self.run.state.as_str());
         Ok(model)
     }
@@ -144,10 +144,19 @@ impl Workspace {
             }
         };
         self.save_all();
-        self.run.pending = Some(plan.apps);
         self.run.debug = debug;
-        self.begin_build(Ok(plan.build), false);
-        self.ensure_started()
+        match plan.build {
+            Some(build) => {
+                self.run.pending = Some(plan.apps);
+                self.begin_build(Ok(build), false);
+                self.ensure_started()
+            }
+            None => {
+                self.remove_managed_terminals();
+                self.start_apps(plan.apps);
+                Ok(())
+            }
+        }
     }
 
     pub fn build(&mut self, scope: BuildScope, rebuild: bool) -> anyhow::Result<()> {
@@ -226,24 +235,7 @@ impl Workspace {
             return;
         }
         match (exit.succeeded(), self.run.pending.take()) {
-            (true, Some(apps)) => {
-                self.run.state = RunState::Running;
-                self.status = "Running".into();
-                for app in apps {
-                    if self.run.debug {
-                        self.start_debugging(&app.name, app.debug);
-                    } else if self.add_terminal(TerminalKind::Run(app.name.clone()), &app.name, Some(app.run), app.dir).is_none() {
-                        continue;
-                    }
-                    if let Some(url) = app.browser_url {
-                        self.open_browser_when_ready(url);
-                    }
-                }
-                // Show the first app, like Visual Studio brings up its console.
-                if let Some(ix) = self.terminals.position(|t| matches!(t.kind, TerminalKind::Run(_))) {
-                    self.terminals.activate(ix);
-                }
-            }
+            (true, Some(apps)) => self.start_apps(apps),
             (true, None) => {
                 self.run.state = RunState::Idle;
                 self.status = "Build succeeded".into();
@@ -252,6 +244,28 @@ impl Workspace {
                 self.run.state = RunState::Idle;
                 self.status = format!("Build failed: {} error(s), {} warning(s)", self.run.errors, self.run.warnings);
             }
+        }
+        self.changed();
+    }
+
+    /// Start `apps`, under the debugger when F5 asked for it, each in a tab of its own.
+    fn start_apps(&mut self, apps: Vec<App>) {
+        self.run.state = RunState::Running;
+        self.status = "Running".into();
+        self.show_terminal = true;
+        for app in apps {
+            if self.run.debug {
+                self.start_debugging(&app.name, app.debug);
+            } else if self.add_terminal(TerminalKind::Run(app.name.clone()), &app.name, Some(app.run), app.dir).is_none() {
+                continue;
+            }
+            if let Some(url) = app.browser_url {
+                self.open_browser_when_ready(url);
+            }
+        }
+        // Show the first app, like Visual Studio brings up its console.
+        if let Some(ix) = self.terminals.position(|t| matches!(t.kind, TerminalKind::Run(_))) {
+            self.terminals.activate(ix);
         }
         self.changed();
     }
@@ -266,7 +280,8 @@ impl Workspace {
         let any_running = self.terminals.iter().any(|t| matches!(t.kind, TerminalKind::Run(_)) && t.is_running());
         if self.run.state == RunState::Running && !any_running {
             self.run.state = RunState::Idle;
-            if exit.succeeded() {
+            // A debugger may not say how the app ended (js-debug does not); only a failure stays in the status bar.
+            if exit.code().is_none_or(|code| code == 0) {
                 self.status = "Ready".into();
             }
         }

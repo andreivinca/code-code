@@ -22,11 +22,15 @@ code-code serve [path]         # no window: a service agents drive over MCP, unt
 ## Projects
 
 - **+** in the Projects panel adds a project: **Open Solution...** opens a `.sln`, `.slnx` or
-  project file as a .NET project; **Open Folder...** opens any folder as a folder project.
+  project file as a .NET project; **Open Folder...** opens a folder with a `package.json` as a
+  Node.js package, and any other folder as a folder project.
   Ctrl+Shift+O and ☰ > File > Open Solution open a solution too.
 - A folder project has its files (in the **Explorer**, without `.git` and what git ignores),
   git branches and changes, search and terminals; build, run, debug and go to definition are
-  for .NET projects.
+  for .NET projects and Node.js packages.
+- A Node.js package's **Explorer** also leaves out `node_modules`. While one is listed,
+  code-code installs, once, the JavaScript debugger (js-debug, downloaded) and the TypeScript
+  language server (TypeScript 7, with npm). They need Node.js and npm on the `PATH`.
 - While a .NET project is listed, code-code installs what it needs in the background, once:
   the debugger (netcoredbg) and Microsoft's C# language server. The language server needs the
   .NET SDK (`dotnet` on the `PATH`).
@@ -75,14 +79,19 @@ code-code serve [path]         # no window: a service agents drive over MCP, unt
 
 ## Run toolbar
 
-The toolbar is there for .NET projects. Its chip says what runs and how, for example
-`Api  https · Debug`; its menu chooses all of it:
+The toolbar is there for .NET projects and Node.js packages. Its chip says what runs and how,
+for example `Api  https · Debug`; its menu chooses all of it. For a .NET project:
 
 | In the chip's menu | Purpose |
 | --- | --- |
 | Startup | A `.slnLaunch` profile (several projects) or a single startable project |
 | Launch profile | For a single project with several: its `launchSettings.json` profile (http, https, …) |
 | Configuration | Debug, Release, … from the solution |
+
+For a Node.js package the chip shows the script and the package manager (`dev  npm`), and the
+menu lists the `package.json` scripts. Run starts the script with the package manager, after
+`install` when the package has dependencies and no `node_modules`; Build runs the `build`
+script. Without a choice, F5 runs `dev`, `start`, `serve` or `watch`, the first there is.
 
 The buttons next to it show what can be done now:
 
@@ -116,6 +125,11 @@ After a failed build, double-click an error line in the Build tab to jump to it.
   remembered per solution.
 - An app's tab shows its output as the debugger reports it, so it takes no keyboard input.
   ASP.NET apps also log to the debugger, so each log line can appear twice.
+- A Node.js package's script runs under js-debug instead, downloaded the first time (a few MB)
+  into the same folder; it runs on Node.js. Every Node.js process the script starts (npm
+  itself, then the app) is debugged, and pauses on exceptions nothing catches. Breakpoints in
+  TypeScript work through the source maps the build writes. In **Watch**, expressions are
+  JavaScript.
 
 ## Terminals
 

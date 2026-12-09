@@ -19,7 +19,7 @@ env:
   TAG: ${{ github.event.release.tag_name || inputs.tag }}
   CARGO_TERM_COLOR: always
   # The .NET debugger shipped in the packages (https://github.com/Samsung/netcoredbg);
-  # keep it the same as VERSION in src/debugger/install.rs.
+  # keep it the same as VERSION in crates/plugins/dotnet/src/netcoredbg/install.rs.
   NETCOREDBG: 3.2.0-1092
 
 jobs:

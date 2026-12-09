@@ -18,9 +18,9 @@ use super::positions::uri_from_path;
 pub struct LanguageServerSpec {
     /// The language it is for, as the status bar names it (`C#`).
     pub name: &'static str,
-    /// The documents it reads: those of this language, as [`crate::document::language_for`]
-    /// names it. Also the `languageId` it is told.
-    pub language: &'static str,
+    /// The `languageId` of a file it reads (`csharp`, `typescriptreact`); `None` for
+    /// the files it does not read.
+    pub language_id: fn(&Path) -> Option<&'static str>,
     /// The server, when it is installed.
     pub find: fn() -> Option<PathBuf>,
     /// The server, installed first when it is not. Blocks, so the engine calls it off the UI thread.
@@ -37,7 +37,7 @@ pub struct LanguageServerSpec {
 
 pub struct LanguageServer {
     client: LspClient,
-    language: &'static str,
+    language_id: fn(&Path) -> Option<&'static str>,
     /// The version of each open document's text; the server orders changes by it.
     versions: RefCell<HashMap<PathBuf, i32>>,
 }
@@ -47,7 +47,7 @@ impl LanguageServer {
     /// reports by itself and closes when it exits.
     pub fn start(program: &Path, spec: &LanguageServerSpec) -> anyhow::Result<(Self, Receiver<Notification>)> {
         let (client, notifications) = LspClient::start(program, spec.args)?;
-        Ok((Self { client, language: spec.language, versions: RefCell::new(HashMap::new()) }, notifications))
+        Ok((Self { client, language_id: spec.language_id, versions: RefCell::new(HashMap::new()) }, notifications))
     }
 
     /// The handshake in `root`, then the notifications that open the project.
@@ -90,8 +90,9 @@ impl LanguageServer {
                 self.client.notify("textDocument/didChange", json!({ "textDocument": document, "contentChanges": [{ "text": text }] }));
             }
             None => {
+                let Some(language_id) = (self.language_id)(path) else { return };
                 versions.insert(path.to_path_buf(), 1);
-                let document = json!({ "uri": uri.as_str(), "languageId": self.language, "version": 1, "text": text });
+                let document = json!({ "uri": uri.as_str(), "languageId": language_id, "version": 1, "text": text });
                 self.client.notify("textDocument/didOpen", json!({ "textDocument": document }));
             }
         }

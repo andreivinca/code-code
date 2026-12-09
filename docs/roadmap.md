@@ -25,22 +25,24 @@
 - Project plugins (D-14): everything .NET lives in the `code-code-dotnet` plugin (open entry,
   icon, tools, explorer, run menu, build/run/debug, Roslyn, its MCP tool); the engine, the
   window and the MCP server only know the plugin traits.
+- Node.js packages (D-15): a folder with a `package.json` opens as a package; its scripts in
+  the run toolbar with npm/pnpm/yarn/bun, dependencies installed before the first run, the
+  `build` script and its TypeScript errors, debugging every process through js-debug, Go to
+  Definition from TypeScript 7's language server.
 
 ## Next
 
-1. **Node.js plugin**: open a folder with a `package.json` as a Node.js project (scripts as the
-   run menu, npm/pnpm/yarn, the JavaScript debugger, a TypeScript language server).
-2. **Roslyn code intelligence, next** (BR-24): find references (Shift+F12), go to implementation
+1. **Roslyn code intelligence, next** (BR-24): find references (Shift+F12), go to implementation
    (Ctrl+F12), hover, completion and diagnostics, through the same language server as go to
    definition. Decide whether to delete the superseded `roslyn/VsMini.Roslyn` prototype.
-3. **Terminal performance** (TR-34): keep the UI responsive while a large build streams output.
-4. **Terminal mouse reporting** for programs that ask for clicks.
-5. **Error list** panel (BR-35).
-6. **MCP:** authentication token; more code-intelligence tools (references) (BR-52).
-7. **Go To All** / find in files.
-8. **Debugger, next steps** (BR-36): conditional breakpoints, Watch, values on hover, a Breakpoints
+2. **Terminal performance** (TR-34): keep the UI responsive while a large build streams output.
+3. **Terminal mouse reporting** for programs that ask for clicks.
+4. **Error list** panel (BR-35).
+5. **MCP:** authentication token; more code-intelligence tools (references) (BR-52).
+6. **Go To All** / find in files.
+7. **Debugger, next steps** (BR-36): conditional breakpoints, Watch, values on hover, a Breakpoints
    list, other threads' stacks.
-9. **macOS and Linux** builds (TR-02).
+8. **macOS and Linux** builds (TR-02).
 
 ## Ideas
 

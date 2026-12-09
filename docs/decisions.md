@@ -156,3 +156,24 @@ Short records of choices that are not obvious from the code. Newest last.
   added without rebuilding. Supersedes D-12's `ProjectKind` enum: kinds are strings, and a
   new kind no longer touches the engine. MCP's `set_startup` became `set_run_options`, and
   `start`/`restart` take `options` instead of `startup`/`configuration`.
+
+## D-15 Node.js packages
+
+- **Context:** the second plugin (D-14). A Node.js project is a folder, not a project file; it
+  usually has nothing to build before running; its scripts start several Node.js processes
+  (`npm run dev` is npm, then the app); TypeScript and JavaScript share one language server.
+- **Decision:** the `nodejs` plugin claims folders with a `package.json` (a plain folder saved
+  earlier opens with it at the next start). The run menu is the `package.json` scripts; the
+  package manager comes from `packageManager` or the lock file. F5 runs the script directly,
+  after `install` when dependencies are declared and `node_modules` is missing, so the build
+  step of a start plan became optional; Build runs the `build` script. Debugging uses js-debug,
+  VS Code's JavaScript adapter, downloaded from its GitHub release and run as a TCP server; the
+  engine supports server adapters and the `startDebugging` child sessions they ask for, each a
+  session of its own sharing the app's output. Code intelligence is TypeScript 7's native
+  compiler in `--lsp` mode, installed with npm, rather than `typescript-language-server` (which
+  needs the JavaScript `tsserver` TypeScript 7 no longer ships). A server names the
+  `languageId` of each file it reads, since one server reads four languages.
+- **Consequences:** the engine can host any adapter that serves sessions over TCP (Chrome,
+  Python's debugpy). Debugging and code intelligence need Node.js (and npm for the first
+  install) on the `PATH`. The language server is TypeScript 7 whatever the package depends
+  on, so a package on an older TypeScript may see small differences in definitions.

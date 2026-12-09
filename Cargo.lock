@@ -964,6 +964,7 @@ dependencies = [
  "code-code-dotnet",
  "code-code-gui",
  "code-code-mcp",
+ "code-code-nodejs",
  "ctrlc",
  "smol",
 ]
@@ -1018,6 +1019,16 @@ dependencies = [
  "lsp-types",
  "serde_json",
  "smol",
+]
+
+[[package]]
+name = "code-code-nodejs"
+version = "0.0.5"
+dependencies = [
+ "anyhow",
+ "code-code-core",
+ "serde",
+ "serde_json",
 ]
 
 [[package]]

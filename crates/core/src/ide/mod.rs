@@ -21,7 +21,7 @@ pub use worktrees::WorktreeSwitch;
 use crate::events::{Event, Events};
 use crate::git;
 use crate::paths::{self, same_path};
-use crate::plugin::Plugins;
+use crate::plugin::{FOLDER_KIND, Plugins};
 use crate::project;
 use crate::runtime::{Model, WeakModel};
 use crate::state::{AppState, SavedProject, SharedState};
@@ -118,7 +118,12 @@ impl Ide {
             saved
         };
         saved.retain(|p| p.path.exists());
-        let projects = saved.into_iter().map(|p| ProjectEntry::new(p.path, &p.kind)).collect();
+        // A plain folder opens with the plugin that claims it now, if one has come since.
+        let kind_now = |p: &SavedProject| match p.kind.as_str() {
+            FOLDER_KIND => plugins.kind_of(&p.path).to_string(),
+            kind => kind.to_string(),
+        };
+        let projects = saved.iter().map(|p| ProjectEntry::new(p.path.clone(), &kind_now(p))).collect();
         Model::new_cyclic(|this| Self { this, events: Events::default(), state, plugins, projects, active: None, start: None, tools_checked: Vec::new() })
     }
 

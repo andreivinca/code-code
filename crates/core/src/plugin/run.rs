@@ -58,7 +58,8 @@ pub struct BuildPlan {
 
 /// What F5 does: build, then start the apps.
 pub struct StartPlan {
-    pub build: BuildPlan,
+    /// What runs before the apps start; `None` when they start at once.
+    pub build: Option<BuildPlan>,
     pub apps: Vec<App>,
 }
 
@@ -85,14 +86,23 @@ pub struct DebugSetup {
 
 /// A debug adapter, and the app it launches.
 pub struct DebugLaunch {
-    pub adapter: PathBuf,
-    pub adapter_args: Vec<String>,
+    pub adapter: DebugAdapter,
     /// The `adapterID` of the `initialize` request.
     pub adapter_id: String,
     /// The arguments of the `launch` request.
     pub launch: Value,
     /// The exception breakpoint filters to set (`user-unhandled`).
     pub exception_filters: Vec<String>,
+}
+
+/// How the engine talks to a debug adapter.
+pub enum DebugAdapter {
+    /// A program that speaks the protocol on its stdin and stdout.
+    Stdio { program: PathBuf, args: Vec<String> },
+    /// A program that listens on `port` of `127.0.0.1` (its `args` say so). Every
+    /// debug session is a connection of its own: the app's, and those the adapter
+    /// asks for with `startDebugging` (the processes the app starts).
+    Server { program: PathBuf, args: Vec<String>, port: u16 },
 }
 
 /// An error or warning a build printed.

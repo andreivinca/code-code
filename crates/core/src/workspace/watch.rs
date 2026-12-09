@@ -85,6 +85,9 @@ impl Workspace {
                 FsChange::Modified(paths) => modified.extend(paths),
             }
         }
+        if let Some(project) = &mut self.project {
+            project.model_mut().files_changed();
+        }
         if structure {
             self.rescan_tree();
         }

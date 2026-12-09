@@ -33,6 +33,7 @@ crates/core/  the engine, with no UI (see architecture.md for each module)
 crates/mcp/   the MCP server and its tools
 crates/gui/   the desktop app
 crates/plugins/dotnet/  the .NET plugin (solutions, dotnet, netcoredbg, Roslyn)
+crates/plugins/nodejs/  the Node.js plugin (package.json scripts, js-debug, TypeScript)
 src/          the code-code binary: window, `serve`, `--dump`, `--mcp-stdio`
 roslyn/       an earlier Roslyn helper prototype (.NET), superseded by the Roslyn language server (D-11)
 docs/         this documentation

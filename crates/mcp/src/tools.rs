@@ -291,13 +291,13 @@ impl Tool {
             Tool::SetRunOptions => json!({
                 "name": name,
                 "title": "Set run options",
-                "description": "Choose what start runs and how, as the toolbar's run menu does: for a .NET solution the Startup (a startup profile or a runnable project), the Launch profile of a single startup project, and the Configuration (Debug, Release). The sections and their choices are in get_status run.options. Returns the new status.",
+                "description": "Choose what start runs and how, as the toolbar's run menu does: for a .NET solution the Startup (a startup profile or a runnable project), the Launch profile of a single startup project, and the Configuration (Debug, Release); for a Node.js package the Script of package.json. The sections and their choices are in get_status run.options. Returns the new status.",
                 "inputSchema": schema(json!({ "project": project(), "options": run_options() }), &["options"]),
             }),
             Tool::OpenProject => json!({
                 "name": name,
                 "title": "Open project",
-                "description": "Open a project file (.sln, .slnx, .csproj) or a folder as an additional project in code-code and show it, or activate it if already open. A file opens with the plugin that knows it; a folder opens as a folder. Does not replace another project. Returns action (added/activated) and the canonical path: pass path as project to other tools; Windows slash styles are interchangeable. Use switch_worktree to replace a project's checkout with its counterpart in another worktree.",
+                "description": "Open a project file (.sln, .slnx, .csproj) or a folder as an additional project in code-code and show it, or activate it if already open. A file or folder opens with the plugin that knows it (a folder with a package.json is a Node.js package); any other folder opens as a folder. Does not replace another project. Returns action (added/activated) and the canonical path: pass path as project to other tools; Windows slash styles are interchangeable. Use switch_worktree to replace a project's checkout with its counterpart in another worktree.",
                 "inputSchema": schema(json!({
                     "path": { "type": "string", "description": "Absolute path of a .sln/.slnx/project file, or of a folder (e.g. a git worktree)." },
                 }), &["path"]),
@@ -483,9 +483,9 @@ impl Tool {
             Tool::GoToDefinition => json!({
                 "name": name,
                 "title": "Go to definition (F12)",
-                "description": "Where the symbol at a line and column of a file is defined, from the project's language server (Roslyn for C# in a .NET solution): file, line, column and the text of that line. Framework symbols point to decompiled source. Unsaved editor changes count. The first call starts the language server and waits for it to load the project.",
+                "description": "Where the symbol at a line and column of a file is defined, from the project's language server (Roslyn for C# in a .NET solution, TypeScript for TypeScript and JavaScript in a Node.js package): file, line, column and the text of that line. Framework symbols point to decompiled source. Unsaved editor changes count. The first call starts the language server and waits for it to load the project.",
                 "inputSchema": schema(json!({
-                    "path": { "type": "string", "description": "Absolute path of a file the language server reads (a .cs file in a .NET solution)." },
+                    "path": { "type": "string", "description": "Absolute path of a file the language server reads (a .cs file in a .NET solution, a .ts/.tsx/.js/.jsx file in a Node.js package)." },
                     "line": { "type": "integer", "description": "1-based line." },
                     "column": { "type": "integer", "description": "1-based column of any character of the symbol." },
                     "project": project(),

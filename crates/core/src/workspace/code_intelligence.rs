@@ -196,7 +196,7 @@ impl Workspace {
     /// symbols of `path`.
     pub fn start_language_server_for(&mut self, path: &Path) -> anyhow::Result<()> {
         anyhow::ensure!(path.is_file(), "No such file: {}", path.display());
-        let spec = self.server_spec().ok_or_else(|| anyhow::anyhow!("Go to definition needs a project with a language server (a .NET solution); this one has none"))?;
+        let spec = self.server_spec().ok_or_else(|| anyhow::anyhow!("Go to definition needs a project with a language server (a .NET solution, a Node.js package); this one has none"))?;
         anyhow::ensure!(reads(&spec, path), "Go to definition works in {} files; {} is not one", spec.name, path.display());
         if matches!(self.code_intelligence, ServerState::Failed(_)) {
             self.code_intelligence = ServerState::Off;
@@ -252,5 +252,5 @@ impl Workspace {
 
 /// Whether the server of `spec` reads `path`.
 fn reads(spec: &LanguageServerSpec, path: &Path) -> bool {
-    document::language_for(path) == spec.language
+    (spec.language_id)(path).is_some()
 }

@@ -9,7 +9,7 @@ use code_code_core::explorer;
 use code_code_core::language_server::LanguageServerSpec;
 use code_code_core::paths::{extension, same_path};
 use code_code_core::plugin::{
-    App, BuildPlan, BuildScope, DebugLaunch as AdapterLaunch, DebugSetup, Diagnostic, ProjectModel, RowAction, RowCommand, RunChoice, RunMenu,
+    App, BuildPlan, BuildScope, DebugAdapter, DebugLaunch as AdapterLaunch, DebugSetup, Diagnostic, ProjectModel, RowAction, RowCommand, RunChoice, RunMenu,
     RunSection, Scan, Settings, StartPlan,
 };
 use code_code_core::state::path_key;
@@ -283,7 +283,7 @@ impl ProjectModel for DotNetProject {
         anyhow::ensure!(!projects.is_empty(), "Select a startup project first.");
         let paths: Vec<PathBuf> = projects.iter().map(|&ix| self.solution.projects[ix].path.clone()).collect();
         let command = solution::build_command(&self.solution, &paths, &self.configuration, false)?;
-        Ok(StartPlan { build: BuildPlan { command, dir: self.solution.dir.clone() }, apps: projects.into_iter().map(|ix| self.app(ix)).collect() })
+        Ok(StartPlan { build: Some(BuildPlan { command, dir: self.solution.dir.clone() }), apps: projects.into_iter().map(|ix| self.app(ix)).collect() })
     }
 
     fn build_plan(&self, scope: &BuildScope, rebuild: bool) -> anyhow::Result<BuildPlan> {
@@ -349,7 +349,7 @@ impl ProjectModel for DotNetProject {
         };
         Some(LanguageServerSpec {
             name: "C#",
-            language: "csharp",
+            language_id: csharp_id,
             find: roslyn::find_roslyn,
             install: roslyn::ensure_roslyn,
             args: &["--stdio", "--logLevel", "Warning", "--telemetryLevel", "off"],
@@ -377,12 +377,16 @@ impl ProjectModel for DotNetProject {
     }
 }
 
+/// The `languageId` of a C# file.
+fn csharp_id(path: &Path) -> Option<&'static str> {
+    (code_code_core::document::language_for(path) == "csharp").then_some("csharp")
+}
+
 /// How netcoredbg launches what MSBuild said: a `coreclr` launch that stops, like
 /// Visual Studio, where the app's own code leaves an exception unhandled.
 fn adapter_launch(adapter: PathBuf, launch: DebugLaunch) -> AdapterLaunch {
     AdapterLaunch {
-        adapter,
-        adapter_args: vec!["--interpreter=vscode".into()],
+        adapter: DebugAdapter::Stdio { program: adapter, args: vec!["--interpreter=vscode".into()] },
         adapter_id: "coreclr".into(),
         launch: json!({
             "program": launch.program,

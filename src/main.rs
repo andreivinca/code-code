@@ -10,10 +10,11 @@ use code_code_core::plugin::{Plugins, ProjectPlugin as _};
 use code_code_core::{Ide, explorer, runtime, state};
 use code_code_dotnet::DotNetPlugin;
 use code_code_dotnet::solution::Solution;
+use code_code_nodejs::NodePlugin;
 
 /// The kinds of project code-code knows, registered at start.
 fn plugins() -> Plugins {
-    Plugins::new(vec![Box::new(DotNetPlugin)])
+    Plugins::new(vec![Box::new(DotNetPlugin), Box::new(NodePlugin)])
 }
 
 /// `code-code --dump <solution>` prints what the .NET plugin's parser sees (a quick diagnostic).

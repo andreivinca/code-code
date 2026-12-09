@@ -1,16 +1,17 @@
 # code-code
 
-A minimal, fast Visual Studio-style IDE for .NET solutions, written in Rust on
-[GPUI Kit](https://gpui-kit.com) (Zed's GPU UI framework). C# code intelligence
-comes from Microsoft's Roslyn language server. Runs on Windows and Linux.
+A minimal, fast Visual Studio-style IDE for .NET solutions and Node.js packages, written in
+Rust on [GPUI Kit](https://gpui-kit.com) (Zed's GPU UI framework). Each kind of project is a
+plugin. C# code intelligence comes from Microsoft's Roslyn language server, TypeScript and
+JavaScript code intelligence from TypeScript's. Runs on Windows and Linux.
 
 ![code-code with a solution open: projects on the left, the editor and terminal tabs in the middle, Solution Explorer on the right](docs/screenshot.png)
 
 ## What works
 
 - Opens `.sln`, `.slnx` or a project file as a .NET project (`File > Open Solution`,
-  or pass the path), and any folder as a folder project (**+** > Open Folder): its
-  files, git, search and terminals.
+  or pass the path), a folder with a `package.json` as a Node.js package, and any other
+  folder as a folder project (**+** > Open Folder): its files, git, search and terminals.
 - **Projects** panel on the left: each opened solution or folder is a project with its own open files, terminals, running apps,
   Solution Explorer and run settings. Switching keeps everything alive in the
   background; a dot shows projects that are building (orange) or running
@@ -27,7 +28,14 @@ comes from Microsoft's Roslyn language server. Runs on Windows and Linux.
 - **Go to File** (Ctrl+P): fuzzy file finder, like VS Code's.
 - **Go to Definition** (F12, Ctrl+click) in C# files of a .NET project, across the
   solution and into decompiled framework source, from the Roslyn language server
-  (installed with `dotnet tool install` on first use).
+  (installed with `dotnet tool install` on first use); in TypeScript and JavaScript files
+  of a Node.js package from TypeScript 7's language server (installed with npm on first use).
+- **Node.js packages**: the run toolbar picks a `package.json` script; F5 runs it with the
+  package's manager (npm, pnpm, yarn or bun, from `packageManager` or the lock file), after
+  installing the dependencies when `node_modules` is missing, under
+  [js-debug](https://github.com/microsoft/vscode-js-debug) (VS Code's JavaScript debugger,
+  downloaded on first use), which follows every Node.js process the script starts. Build
+  runs the `build` script; TypeScript errors in its output are links.
 - Editor tabs with syntax highlighting (tree-sitter), find/replace (Ctrl+F),
   keeps each file's BOM and line endings, reloads files changed on disk by
   other tools (unless you have unsaved edits).
@@ -98,9 +106,9 @@ MCP Server URL). The port is `mcp_port` in `%APPDATA%\code-code\state.json`.
 | `execute_terminal_command` / `send_terminal_input` | Submit commands, interactive text, or control characters to a live terminal |
 | `select_terminal` / `rename_terminal` / `set_bottom_panel_visibility` | Select or rename a tab, or show/hide the bottom panel |
 | `select_terminal_text` / `get_terminal_selection` | Select lines of a terminal's output / read what the user selected |
-| `set_run_options` | Choose the run menu's options (for .NET: startup, launch profile, configuration) |
+| `set_run_options` | Choose the run menu's options (.NET: startup, launch profile, configuration; Node.js: script) |
 | `create_startup_configuration` | .NET plugin: save a named startup profile for one or more runnable projects |
-| `open_project` | Open a solution or a git worktree folder as a project and show it |
+| `open_project` | Open a solution, a Node.js package or a git worktree folder as a project and show it |
 | `list_worktrees` | The git worktrees of a project's repository |
 | `switch_worktree` | Replace a project with its counterpart in an existing Git worktree |
 | `open_file` | Show a file at a line/column, switching to its project |
@@ -142,7 +150,8 @@ relays to the running code-code:
 
 Requires Rust (stable); on Windows also the MSVC build tools + Windows SDK, on
 Linux a Vulkan driver and a Wayland or X11 session. Users of the built app need
-the .NET SDK, and `git` for the Changes panel.
+the .NET SDK for .NET solutions, Node.js and its package manager for Node.js packages, and
+`git` for the Changes panel.
 
 ```sh
 cargo run --release -- path/to/YourSolution.slnx

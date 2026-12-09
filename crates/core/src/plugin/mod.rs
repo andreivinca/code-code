@@ -16,7 +16,7 @@ use std::path::{Path, PathBuf};
 use serde_json::Value;
 
 pub use folder::FolderProject;
-pub use run::{App, BuildPlan, BuildScope, Command, DebugLaunch, DebugSetup, Diagnostic, RunChoice, RunMenu, RunSection, StartPlan};
+pub use run::{App, BuildPlan, BuildScope, Command, DebugAdapter, DebugLaunch, DebugSetup, Diagnostic, RunChoice, RunMenu, RunSection, StartPlan};
 
 use crate::explorer::Node;
 use crate::language_server::LanguageServerSpec;
@@ -114,6 +114,9 @@ pub trait ProjectModel {
     fn ignored_dir_names(&self) -> &'static [&'static str] {
         &[]
     }
+
+    /// Files of the project changed on disk: read again what the model keeps of them.
+    fn files_changed(&mut self) {}
 
     /// The choices saved with the project last time.
     fn restore(&mut self, _saved: &Settings) {}

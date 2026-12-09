@@ -15,6 +15,7 @@ pub mod framing;
 pub mod fuzzy;
 pub mod git;
 pub mod ide;
+pub mod install;
 pub mod language_server;
 pub mod paths;
 pub mod plugin;

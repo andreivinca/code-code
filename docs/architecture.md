@@ -22,7 +22,7 @@ graph TD
     Gui --> Mcp[code-code-mcp]
     Agent[Coding agent] -->|HTTP or stdio bridge| Mcp
     Mcp --> Core[code-code-core]
-    Main -->|registers at start| Plugins[Plugins: code-code-dotnet]
+    Main -->|registers at start| Plugins[Plugins: code-code-dotnet, code-code-nodejs]
     Plugins --> Core
     Core --> Ide[Ide: project list, active project]
     Ide --> WS1[Workspace: project A]
@@ -45,6 +45,7 @@ The workspace's crates run from the foundation up: a crate only uses the ones li
 | `crates/mcp` (`code-code-mcp`) | The MCP server and its tools, over the engine. |
 | `crates/gui` (`code-code-gui`) | The desktop app on GPUI Kit: views of the engine's state. |
 | `crates/plugins/dotnet` (`code-code-dotnet`) | The .NET plugin: solutions, `dotnet build` / `dotnet run`, netcoredbg, Roslyn. |
+| `crates/plugins/nodejs` (`code-code-nodejs`) | The Node.js plugin: `package.json` scripts, npm/pnpm/yarn/bun, js-debug, TypeScript's language server. |
 | `code-code` (`src/main.rs`) | The binary: opens the window, or serves headless (`serve`), plus `--dump <solution>` (parser diagnostic) and `--mcp-stdio` (MCP bridge). |
 
 ### The engine (`crates/core/src`)
@@ -54,12 +55,13 @@ The workspace's crates run from the foundation up: a crate only uses the ones li
 | `runtime.rs` | Where the engine runs: a single-threaded executor (`spawn`), a thread pool for blocking work (`background`), and `Model` / `WeakModel`, the shared state tasks update between their awaits. The desktop app drives it from its UI loop, the service with `block_on`. |
 | `events.rs` | `Event`s the engine queues for its frontends (`ProjectsChanged`, `WorkspaceChanged`, `TerminalChanged`, `DiskChanged`, `OpenUrl`, clipboard requests), and the ids of workspaces, documents and terminals. |
 | `paths.rs`, `process.rs` | Path comparison and display, finding a program on the `PATH`, killing a process tree. |
+| `install.rs` | What plugins install their tools with: downloading and unpacking a release, running an installer quietly, the folder in local app data. |
 | `framing.rs` | Messages framed by a `Content-Length` header, as the debugger and the language server send them. |
 | `git.rs` | Everything that runs `git`: branch, status, diff, worktrees, switching. |
 | `document.rs` | Loads and saves files, preserving BOM and line endings; maps file extensions to highlighting languages. |
 | `plugin/` | What a project plugin provides. `mod.rs`: `ProjectPlugin` (its kind, "Open" label, icon, which files it claims, the tools it needs, its MCP tools), `ProjectModel` (one open project: explorer scan, watched folders, saved settings, run menu, build and start plans, diagnostics, terminal environment, explorer row actions, language server, MCP status and tools) and `Plugins`, the registry. `run.rs`: the plans and menus a model answers with (`RunMenu`, `BuildPlan`, `StartPlan`, `App`, `DebugSetup`, `DebugLaunch`, `Diagnostic`). `folder.rs`: `FolderProject`, the built-in model of a plain folder. |
 | `project.rs` | `Project`: what a workspace has open, its kind and its `ProjectModel`. |
-| `debugger/` | A debug adapter over the Debug Adapter Protocol, started from the plugin's `DebugLaunch`: `client.rs` (`DapClient`), `types.rs`, `breakpoints.rs` (line breakpoints and how they follow edits), `inspect.rs` (variables and evaluation). |
+| `debugger/` | A debug adapter over the Debug Adapter Protocol, started from the plugin's `DebugLaunch`: `adapter.rs` (starting it over stdio, or as a TCP server with `AdapterServer`), `client.rs` (`DapClient`: one session, its requests, events and the adapter's own requests), `types.rs`, `breakpoints.rs` (line breakpoints and how they follow edits), `inspect.rs` (variables and evaluation). |
 | `language_server/` | A language server over the Language Server Protocol, described by the plugin's `LanguageServerSpec`: `client.rs` (`LspClient`), `server.rs` (`LanguageServer`), `positions.rs` (paths, URIs, UTF-16 columns). |
 | `explorer.rs` | `Node`s of the explorer tree and their ids, and the scan of a folder project's files; plugins scan their own projects. |
 | `search.rs`, `fuzzy.rs` | Find in Files over a project's files, and the fuzzy matching of Go to File. |
@@ -175,6 +177,21 @@ Breakpoints and the current statement live in the workspace's `DebugMarks`; each
 desktop app draws its file's share through a line decoration provider. Frame and variable ids
 are valid only while the app stays paused, so answers for an earlier stop are dropped. Stop kills each netcoredbg process tree, which takes the app with it.
 
+### Server adapters and child sessions
+
+An adapter can also be a server (`DebugAdapter::Server`), as js-debug is for Node.js: the
+plugin picks a free port, the engine starts the server and connects the app's first session.
+The adapter debugs every Node.js process the script starts (with `npm run`: npm, then the
+app) in a session of its own and asks for each with a `startDebugging` request; the workspace
+answers it, connects another session to the same port and sends it `initialize` and the
+`launch` the request carries. Each session is a `DebugTarget` with its own `DapClient`, so a
+stop, the call stack and stepping act on the process that stopped; they share the app's
+output tab and point to the app's first session (`root`), which holds the `AdapterServer`.
+When that session ends, its children end with it and dropping the server kills its process
+tree, the debugged processes included. The F5 build step is optional (`StartPlan::build`):
+for Node.js it is the dependency install when `node_modules` is missing, and otherwise the
+script starts at once.
+
 ## Projects and lifetimes
 
 - `Ide.projects` holds every listed project; its workspace is `None` until the project is first
@@ -223,7 +240,10 @@ build or run. Files, git, search and terminals work for every kind.
 
 The kind is saved with each project of the Projects panel; the workspace keeps a `Project`
 (kind plus `ProjectModel`) and asks the model whenever it needs something kind-specific. The
-.NET plugin claims `.sln`, `.slnx` and project files; folders stay folder projects.
+.NET plugin claims `.sln`, `.slnx` and project files; the Node.js plugin claims folders with a
+`package.json`. A project saved as a folder opens with the plugin that claims it at the next
+start. The watcher tells the model when files change (`files_changed`), so the Node.js model
+reads `package.json` again and its scripts stay current.
 
 ### Adding a plugin
 
