@@ -112,7 +112,11 @@ MCP Server URL). The port is `mcp_port` in `%APPDATA%\code-code\state.json`.
 | `rename` / `move` / `copy_file` / `delete` | Rename, drag into a folder, Copy and Paste, Delete |
 
 Tools take an optional `project` (name, git branch or solution path); the
-default is the project shown in the IDE. `build`, `start` and `restart` wait
+default is the project shown in the IDE.
+
+Without a window, `code-code serve [path/to/YourSolution.slnx]` runs code-code
+as a service piloted through MCP: the same projects, builds, apps, terminals
+and debugger, until Ctrl+C. `build`, `start` and `restart` wait
 for the build to finish (`wait: false` returns at once).
 
 Clients that connect over HTTP:

@@ -1,30 +1,16 @@
 #![cfg_attr(windows, windows_subsystem = "windows")]
 
-use gpui_kit::component::{Theme, ThemeMode, TitleBar};
-use gpui_kit::*;
+//! The `code-code` command: the desktop app by default, or the engine alone as a
+//! service agents drive over MCP (`code-code serve`).
 
-mod debugger;
-mod document;
-mod dotnet;
-mod explorer;
-mod framing;
-mod git;
-mod language_server;
-mod mcp;
-mod panels;
-mod paths;
-mod process;
-mod project;
-mod shell;
-mod state;
-mod terminal;
-mod theme;
-mod ui;
-mod workspace;
+use std::path::{Path, PathBuf};
+
+use code_code_core::events::Event;
+use code_code_core::{Ide, dotnet, explorer, runtime, state};
 
 /// `code-code --dump <solution>` prints what the parser sees (a quick diagnostic).
 fn dump(path: &str) -> anyhow::Result<()> {
-    let s = dotnet::Solution::open(std::path::Path::new(path))?;
+    let s = dotnet::Solution::open(Path::new(path))?;
     println!("Solution '{}' ({} projects) configs={:?}", s.name, s.projects.len(), s.configurations);
     for lp in &s.launch_profiles {
         let names: Vec<_> = lp
@@ -46,34 +32,52 @@ fn dump(path: &str) -> anyhow::Result<()> {
     Ok(())
 }
 
+/// `code-code serve [path]`: the engine with no window, driven over MCP until Ctrl+C.
+/// It opens the same projects the desktop app would, and saves them the same way.
+fn serve(open: Option<PathBuf>) -> anyhow::Result<()> {
+    runtime::block_on(async move {
+        let ide = Ide::new();
+        let port = ide.read().state().borrow().mcp_port();
+        code_code_mcp::serve(&ide, port).map_err(anyhow::Error::msg)?;
+        if let Err(error) = ide.update(|ide| ide.restore(open)) {
+            eprintln!("{error:#}");
+        }
+        eprintln!("code-code serves MCP on {}; Ctrl+C stops it", code_code_mcp::local_url(port));
+
+        let (stop, stopped) = smol::channel::bounded::<()>(1);
+        ctrlc::set_handler(move || {
+            let _ = stop.try_send(());
+        })?;
+        let events = ide.read().events().subscribe();
+        let report = async {
+            while let Ok(event) = events.recv().await {
+                if let Event::OpenUrl(url) = event {
+                    eprintln!("An app is ready at {url}");
+                }
+            }
+        };
+        smol::future::or(async {
+            let _ = stopped.recv().await;
+        }, report)
+        .await;
+        ide.update(Ide::shutdown);
+        Ok(())
+    })
+}
+
 fn main() {
     let args: Vec<String> = std::env::args().collect();
-    if args.get(1).map(String::as_str) == Some("--dump") {
-        if let Err(e) = dump(args.get(2).map(String::as_str).unwrap_or(".")) {
-            eprintln!("{e:#}");
+    let path_arg = |ix: usize| args.get(ix).filter(|a| !a.starts_with('-')).map(PathBuf::from);
+    let result = match args.get(1).map(String::as_str) {
+        Some("--dump") => dump(args.get(2).map(String::as_str).unwrap_or(".")),
+        Some("--mcp-stdio") => code_code_mcp::stdio_bridge(state::AppState::load().mcp_port()),
+        Some("serve") => serve(path_arg(2)),
+        _ => {
+            code_code_gui::run(path_arg(1));
+            Ok(())
         }
-        return;
+    };
+    if let Err(e) = result {
+        eprintln!("{e:#}");
     }
-    if args.get(1).map(String::as_str) == Some("--mcp-stdio") {
-        if let Err(e) = mcp::stdio_bridge(state::AppState::load().mcp_port()) {
-            eprintln!("{e:#}");
-        }
-        return;
-    }
-    let open = args.get(1).filter(|a| !a.starts_with('-')).map(std::path::PathBuf::from);
-
-    gpui_kit::application()
-        .with_assets(ui::icons::AppAssets)
-        .run(move |cx| {
-            gpui_kit::init(cx);
-            Theme::change(ThemeMode::Dark, None, cx);
-            theme::apply(cx);
-            workspace::bind_keys(cx);
-            let options = WindowOptions {
-                window_bounds: Some(WindowBounds::centered(None, size(px(1400.), px(900.)), cx)),
-                ..TitleBar::window_options()
-            };
-            gpui_kit::open_window(options, cx, move |window, cx| cx.new(|cx| shell::Shell::new(open, window, cx)))
-                .detach_and_log_err(cx);
-        });
 }

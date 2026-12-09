@@ -1,0 +1,277 @@
+//! A workspace: one project's documents, terminals, build and run, debugging
+//! and code intelligence, the same whichever frontend shows it or drives it.
+//!
+//! Each concern lives in its own file here: documents, build and run, the
+//! debugger, breakpoints, the language server, terminals and the bottom panel,
+//! changing files, watching the disk and the git branch. Frontends read a
+//! workspace and call its methods; it says when it changed through
+//! [`Event::WorkspaceChanged`] and keeps counters (revisions) of what they
+//! must apply to their own views: replaced document text, caret moves, focus.
+
+mod bottom_panel;
+mod branch;
+mod breakpoints;
+mod csharp;
+mod debug;
+mod debug_view;
+mod debug_watches;
+mod documents;
+mod files;
+mod navigation;
+mod run;
+mod tab_list;
+mod terminals;
+mod watch;
+
+use std::path::PathBuf;
+use std::rc::Rc;
+
+use smol::channel::Sender;
+
+pub use bottom_panel::{DEBUG_TAB_ID, PanelTab, PanelTabInfo, TabSelector, terminal_tab_id};
+pub use csharp::{Definition, is_csharp};
+pub use debug::{DebugApp, DebugStatus, FrameValues, PausedApp, Step};
+pub use debug_view::{DebugSection, DebugView, VariableRow, VariableTree};
+pub use debug_watches::{WatchValue, WatchesReport};
+pub use documents::{Content, Document};
+pub use navigation::NavigationStatus;
+pub use run::{BuildReport, BuildScope, BuildState, RunState, Startup};
+pub use tab_list::TabList;
+
+use crate::debugger::Breakpoints;
+use crate::dotnet::Solution;
+use crate::events::{Event, Events, WorkspaceId};
+use crate::explorer::Node;
+use crate::project::Project;
+use crate::runtime::{Task, WeakModel};
+use crate::state::SharedState;
+use crate::terminal::Terminal;
+use breakpoints::DebugMarks;
+use csharp::ServerState;
+use debug::DebugSession;
+use navigation::NavigationHistory;
+use run::RunSession;
+use watch::{FsChange, IgnoredDirs};
+
+/// What should have the keyboard, as the engine last asked for it.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Focus {
+    /// The active document, else the workspace itself.
+    Default,
+    Document(crate::events::DocumentId),
+    Terminal(crate::events::TerminalId),
+    /// The workspace itself, so its key bindings work.
+    Workspace,
+}
+
+pub struct Workspace {
+    id: WorkspaceId,
+    /// This workspace, for the tasks it starts.
+    this: WeakModel<Workspace>,
+    events: Events,
+    state: SharedState,
+    project: Option<Project>,
+    /// The last scan of the project's files, and how many scans there have been.
+    explorer: Option<Node>,
+    explorer_revision: u64,
+    docs: TabList<Document>,
+    navigation: NavigationHistory,
+    terminals: TabList<Terminal>,
+    show_terminal: bool,
+    /// The terminal panel shows its Debug tab, rather than a terminal, while debugging.
+    debug_tab_active: bool,
+    configuration: String,
+    startup: Option<Startup>,
+    run: RunSession,
+    /// The apps F5 started under the debugger.
+    debug: DebugSession,
+    /// Breakpoints and the current statement, which the editors draw.
+    marks: DebugMarks,
+    /// Call stack, locals and watch values of the paused app.
+    debug_view: DebugView,
+    /// The expressions the Debug tab's Watch section evaluates.
+    watches: Vec<String>,
+    /// The C# language server, once a C# document has been opened.
+    csharp: ServerState,
+    status: String,
+    fs_events: Sender<FsChange>,
+    watcher: Option<notify::RecommendedWatcher>,
+    /// What the watcher ignores besides build output.
+    ignored_dirs: IgnoredDirs,
+    /// Git branch of the solution's folder, for the status bar; `None` outside a repository.
+    branch: Option<String>,
+    branch_poll: Option<Task<()>>,
+    /// What should have the keyboard, and how many times focus was asked for.
+    focus: (Focus, u64),
+    _tasks: Vec<Task<()>>,
+}
+
+impl Workspace {
+    /// A project's workspace, with a shell in its terminal panel. `project` is
+    /// `None` only for the start page a frontend shows while no project is open.
+    pub(crate) fn new(this: WeakModel<Workspace>, project: Option<Project>, events: Events, state: SharedState) -> Self {
+        let (fs_events, fs_task) = Self::listen_for_fs_changes(this.clone());
+        let mut workspace = Self {
+            id: WorkspaceId::next(),
+            this,
+            events,
+            state,
+            project: None,
+            explorer: None,
+            explorer_revision: 0,
+            docs: TabList::default(),
+            navigation: NavigationHistory::default(),
+            terminals: TabList::default(),
+            show_terminal: true,
+            debug_tab_active: false,
+            configuration: "Debug".into(),
+            startup: None,
+            run: RunSession::default(),
+            debug: DebugSession::default(),
+            marks: DebugMarks::default(),
+            debug_view: DebugView::default(),
+            watches: Vec::new(),
+            csharp: ServerState::default(),
+            status: "Ready".into(),
+            fs_events,
+            watcher: None,
+            ignored_dirs: IgnoredDirs::default(),
+            branch: None,
+            branch_poll: None,
+            focus: (Focus::Default, 0),
+            _tasks: vec![fs_task],
+        };
+        if let Some(project) = project {
+            workspace.load_project(project);
+        }
+        workspace.new_shell();
+        workspace
+    }
+
+    pub fn id(&self) -> WorkspaceId {
+        self.id
+    }
+
+    /// Remember the session and end every process this project started.
+    pub(crate) fn shutdown(&mut self) {
+        self.persist();
+        self.end_debugging();
+        self.kill_all_terminals();
+        self.stop_csharp_server();
+        self.watcher = None;
+        self.branch_poll = None;
+    }
+
+    /// Tell the frontends to read this workspace again.
+    fn changed(&self) {
+        self.events.emit(Event::WorkspaceChanged(self.id));
+    }
+
+    /// Ask the frontends to give `target` the keyboard.
+    pub fn request_focus(&mut self, target: Focus) {
+        self.focus = (target, self.focus.1 + 1);
+        self.changed();
+    }
+
+    /// What should have the keyboard, with a count that grows each time it is asked for.
+    pub fn focus_request(&self) -> (Focus, u64) {
+        self.focus
+    }
+
+    pub fn status(&self) -> &str {
+        &self.status
+    }
+
+    pub fn set_status(&mut self, status: impl Into<String>) {
+        self.status = status.into();
+        self.changed();
+    }
+
+    pub fn project(&self) -> Option<&Project> {
+        self.project.as_ref()
+    }
+
+    /// The .NET solution, when the project is one.
+    pub fn solution(&self) -> Option<&Rc<Solution>> {
+        self.project.as_ref().and_then(Project::solution)
+    }
+
+    /// The git branch of the project's folder; `None` outside a repository.
+    pub fn branch(&self) -> Option<&str> {
+        self.branch.as_deref()
+    }
+
+    /// The last scan of the project's files, when there has been one.
+    pub fn explorer(&self) -> Option<&Node> {
+        self.explorer.as_ref()
+    }
+
+    /// How many scans of the project's files have arrived.
+    pub fn explorer_revision(&self) -> u64 {
+        self.explorer_revision
+    }
+
+    fn load_project(&mut self, project: Project) {
+        let (path, dir) = (project.path().to_path_buf(), project.dir().to_path_buf());
+        self.state.borrow_mut().add_recent(path.clone());
+        let saved = self.state.borrow().solution(&path).cloned().unwrap_or_default();
+        if let Some(solution) = project.solution() {
+            self.configuration = saved
+                .configuration
+                .clone()
+                .filter(|c| solution.configurations.contains(c))
+                .or_else(|| solution.configurations.first().cloned())
+                .unwrap_or_else(|| "Debug".into());
+            self.startup = Startup::restore(saved.startup.clone(), solution);
+            self.marks.breakpoints = Breakpoints::from_saved(&saved.breakpoints);
+            self.watches = saved.watches.clone();
+            self.refresh_watches();
+        }
+
+        self.watch(&project);
+        self.project = Some(project);
+        self.status = "Ready".into();
+        self.watch_branch(dir);
+        self.rescan_tree();
+
+        for file in saved.open_files.iter().filter(|f| f.exists()) {
+            self.open_file(file, false);
+        }
+        if let Some(active) = saved.active_file {
+            if let Some(ix) = self.docs.position(|d| d.path == active) {
+                self.docs.activate(ix);
+            }
+        }
+        self.navigation = NavigationHistory::default();
+        self.state.borrow().save();
+        self.changed();
+    }
+
+    pub(crate) fn persist(&mut self) {
+        let Some(project) = &self.project else { return };
+        let startup = self.startup.as_ref().zip(project.solution()).map(|(s, solution)| s.to_saved(solution));
+        // Diff tabs are views of git state, not files; they are not restored.
+        let open_files = self.docs.iter().filter(|d| !d.is_diff()).map(|d| d.path.clone()).collect();
+        let active_file = self.docs.active().filter(|d| !d.is_diff()).map(|d| d.path.clone());
+        let breakpoints = self.marks.breakpoints.to_saved();
+        let watches = self.watches.clone();
+        let mut state = self.state.borrow_mut();
+        let entry = state.solution_mut(project.path());
+        entry.configuration = Some(self.configuration.clone());
+        entry.startup = startup;
+        entry.open_files = open_files;
+        entry.active_file = active_file;
+        entry.breakpoints = breakpoints;
+        entry.watches = watches;
+        state.save();
+    }
+
+    /// The folder holding the project's files, else the home folder.
+    fn base_dir(&self) -> PathBuf {
+        self.project
+            .as_ref()
+            .map(|p| p.dir().to_path_buf())
+            .or_else(dirs::home_dir)
+            .unwrap_or_else(|| PathBuf::from("."))
+    }
+}

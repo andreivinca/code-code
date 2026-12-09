@@ -1,0 +1,16 @@
+[package]
+name = "code-code-gui"
+description = "The desktop user interface of code-code"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[dependencies]
+code-code-core.workspace = true
+code-code-mcp.workspace = true
+gpui-kit = { version = "0.13", features = ["tree-sitter-csharp", "tree-sitter-html", "tree-sitter-css", "tree-sitter-javascript", "tree-sitter-typescript", "tree-sitter-yaml", "tree-sitter-markdown", "tree-sitter-bash"] }
+anyhow.workspace = true
+smol.workspace = true
+lsp-types.workspace = true
+dirs = "6"
+alacritty_terminal = "0.26.0"

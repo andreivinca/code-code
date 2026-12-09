@@ -19,6 +19,8 @@
 - Go to definition (F12, Ctrl+click, MCP `go_to_definition`) from Microsoft's Roslyn language
   server, installed with `dotnet tool install`; the .NET tools install at start while a .NET
   project is listed.
+- Headless engine (D-13): everything above lives in `code-code-core`; the desktop app and the
+  MCP server are frontends of it, and `code-code serve` runs it as a service with no window.
 
 ## Next
 
@@ -36,6 +38,7 @@
 
 ## Ideas
 
+- A terminal UI (TUI) frontend over the same engine.
 - Shortcuts to switch projects (for example Ctrl+Alt+1…9) and drag to reorder them.
 - Hide/show the Projects panel.
 - An "all tabs" dropdown when many documents are open.

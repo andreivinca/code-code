@@ -1,0 +1,342 @@
+//! The documents of a workspace: files open in editors and read-only diff tabs.
+//! Opening, saving, closing and reloading them; frontends draw them.
+//!
+//! The engine holds each document's text. A frontend's editor reports its edits
+//! ([`Workspace::set_document_text`]) and caret ([`Workspace::set_cursor`]); when the
+//! engine replaces the text or moves the caret, the document's revisions grow and
+//! the editors take them.
+
+use std::collections::HashSet;
+use std::path::{Path, PathBuf};
+
+use lsp_types::Position;
+
+use super::Workspace;
+use super::tab_list::TabList;
+use super::{Focus, csharp::is_csharp};
+use crate::document::{self, TextFormat};
+use crate::events::DocumentId;
+use crate::git::Change;
+use crate::paths::{self, same_path};
+use crate::runtime;
+
+pub struct Document {
+    id: DocumentId,
+    pub path: PathBuf,
+    pub title: String,
+    content: Content,
+    dirty: bool,
+    /// Where the caret is: zero-based line and character column.
+    cursor: Position,
+    /// Grows when the engine replaces the text (or reads a diff again).
+    text_revision: u64,
+    /// Grows when the engine moves the caret.
+    cursor_revision: u64,
+}
+
+/// What a document tab shows: a file to edit, or a file's git changes (read-only).
+pub enum Content {
+    Text { text: String, format: TextFormat },
+    /// The change, the repository it is in, and its patch once `git diff` has answered.
+    Diff { change: Change, root: PathBuf, patch: Option<String> },
+}
+
+impl Document {
+    fn new(path: PathBuf, content: Content) -> Self {
+        let title = paths::file_name(&path);
+        Self { id: DocumentId::next(), path, title, content, dirty: false, cursor: Position::default(), text_revision: 0, cursor_revision: 0 }
+    }
+
+    /// Identifies the document for as long as it is open. Its tab may move and
+    /// other tabs may close meanwhile; the id stays.
+    pub fn id(&self) -> DocumentId {
+        self.id
+    }
+
+    pub fn content(&self) -> &Content {
+        &self.content
+    }
+
+    /// The text of a file document; `None` for a diff.
+    pub fn text(&self) -> Option<&str> {
+        match &self.content {
+            Content::Text { text, .. } => Some(text),
+            Content::Diff { .. } => None,
+        }
+    }
+
+    pub fn is_diff(&self) -> bool {
+        matches!(self.content, Content::Diff { .. })
+    }
+
+    /// Whether it has changes not saved yet.
+    pub fn is_dirty(&self) -> bool {
+        self.dirty
+    }
+
+    pub fn cursor(&self) -> Position {
+        self.cursor
+    }
+
+    pub fn text_revision(&self) -> u64 {
+        self.text_revision
+    }
+
+    pub fn cursor_revision(&self) -> u64 {
+        self.cursor_revision
+    }
+
+    /// Put the caret at `position`, as the engine moving it.
+    fn move_cursor(&mut self, position: Position) {
+        self.cursor = position;
+        self.cursor_revision += 1;
+    }
+}
+
+impl TabList<Document> {
+    pub(super) fn position_of(&self, id: DocumentId) -> Option<usize> {
+        self.position(|doc| doc.id() == id)
+    }
+}
+
+impl Workspace {
+    pub fn docs(&self) -> &TabList<Document> {
+        &self.docs
+    }
+
+    pub fn document(&self, id: DocumentId) -> Option<&Document> {
+        self.docs.iter().find(|d| d.id == id)
+    }
+
+    pub fn dirty_count(&self) -> usize {
+        self.docs.iter().filter(|d| d.dirty).count()
+    }
+
+    /// Open `path` in a tab, or show its tab when it is open already.
+    pub fn open_file(&mut self, path: &Path, focus: bool) {
+        if let Some(ix) = self.docs.position(|d| !d.is_diff() && same_path(&d.path, path)) {
+            self.activate_document(ix, focus);
+            return;
+        }
+        let (text, format) = match document::load(path) {
+            Ok(r) => r,
+            Err(e) => {
+                self.set_status(format!("Cannot open {}: {e}", path.display()));
+                return;
+            }
+        };
+        let ix = self.docs.push(Document::new(path.to_path_buf(), Content::Text { text, format }));
+        if is_csharp(path) {
+            self.csharp_doc_opened(path);
+        }
+        self.activate_document(ix, focus);
+        self.persist();
+    }
+
+    /// Open `path` with the caret on one-based `line` and `column` (in characters).
+    pub fn open_at(&mut self, path: &Path, line: usize, column: usize) {
+        let position = Position::new(line.saturating_sub(1) as u32, column.saturating_sub(1) as u32);
+        self.open_position(path, position, false);
+    }
+
+    /// Show the tab at `ix`, giving it the keyboard when `focus` is set.
+    pub fn activate_document(&mut self, ix: usize, focus: bool) {
+        if self.docs.active_index() != Some(ix) {
+            self.remember_location();
+        }
+        self.docs.activate(ix);
+        if focus {
+            if let Some(doc) = self.docs.get(ix) {
+                self.request_focus(Focus::Document(doc.id));
+            }
+        }
+        self.changed();
+    }
+
+    /// Save the document at `ix`; returns whether it was saved.
+    pub fn save_document(&mut self, ix: usize) -> bool {
+        let Some(doc) = self.docs.get_mut(ix) else { return false };
+        let Content::Text { text, format } = &doc.content else { return false };
+        match document::save(&doc.path, text, *format) {
+            Ok(()) => {
+                doc.dirty = false;
+                self.changed();
+                true
+            }
+            Err(e) => {
+                self.set_status(format!("Save failed: {e}"));
+                false
+            }
+        }
+    }
+
+    pub fn save_all(&mut self) {
+        for ix in 0..self.docs.len() {
+            if self.docs[ix].dirty {
+                self.save_document(ix);
+            }
+        }
+    }
+
+    /// Close the tab at `ix`, saved or not; frontends ask about unsaved changes first.
+    pub fn close_document(&mut self, ix: usize) {
+        if self.docs.active_index() == Some(ix) {
+            self.remember_location();
+        }
+        let Some(doc) = self.docs.remove(ix) else {
+            return;
+        };
+        self.csharp_doc_closed(&doc.path);
+        if let Some(a) = self.docs.active_index() {
+            self.activate_document(a, true);
+        }
+        self.persist();
+        self.changed();
+    }
+
+    /// Close every tab but the one at `keep`; tabs with unsaved changes stay too.
+    pub fn close_others(&mut self, keep: usize) {
+        let Some(keep) = self.docs.get(keep).map(Document::id) else {
+            return;
+        };
+        let clean: Vec<usize> = (0..self.docs.len()).rev().filter(|&i| self.docs[i].id != keep && !self.docs[i].dirty).collect();
+        for ix in clean {
+            if let Some(doc) = self.docs.remove(ix) {
+                self.csharp_doc_closed(&doc.path);
+            }
+        }
+        if let Some(ix) = self.docs.position_of(keep) {
+            self.activate_document(ix, true);
+        }
+        self.persist();
+    }
+
+    /// An editor's text changed: the document has unsaved changes, and the
+    /// language server hears about them.
+    pub fn set_document_text(&mut self, id: DocumentId, new_text: String) {
+        let Some(doc) = self.docs.iter_mut().find(|d| d.id == id) else { return };
+        let Content::Text { text, .. } = &mut doc.content else { return };
+        *text = new_text;
+        let newly_dirty = !doc.dirty;
+        doc.dirty = true;
+        let path = doc.path.clone();
+        self.csharp_text_changed(&path);
+        if newly_dirty {
+            self.changed();
+        }
+    }
+
+    /// An editor's caret moved.
+    pub fn set_cursor(&mut self, id: DocumentId, position: Position) {
+        if let Some(doc) = self.docs.iter_mut().find(|d| d.id == id) {
+            doc.cursor = position;
+        }
+    }
+
+    /// Show `change`'s diff in a read-only tab (reusing that file's diff tab if open).
+    pub fn open_diff(&mut self, change: Change, root: PathBuf) {
+        let existing = self.docs.position(|d| d.is_diff() && d.path == change.path);
+        let ix = match existing {
+            Some(ix) => {
+                if let Content::Diff { change: c, root: r, .. } = &mut self.docs[ix].content {
+                    *c = change;
+                    *r = root;
+                }
+                ix
+            }
+            None => self.docs.push(Document::new(change.path.clone(), Content::Diff { change, root, patch: None })),
+        };
+        self.reload_diff(ix);
+        self.activate_document(ix, true);
+    }
+
+    /// Read the diff of a diff tab again, in the background.
+    fn reload_diff(&mut self, ix: usize) {
+        let Some(doc) = self.docs.get(ix) else { return };
+        let Content::Diff { change, root, .. } = &doc.content else { return };
+        let (id, change, root) = (doc.id, change.clone(), root.clone());
+        let this = self.this.clone();
+        runtime::spawn(async move {
+            let patch = runtime::background(move || crate::git::diff(&root, &change)).await;
+            let _ = this.update(|this| {
+                let Some(doc) = this.docs.iter_mut().find(|d| d.id == id) else { return };
+                if let Content::Diff { patch: shown, .. } = &mut doc.content {
+                    *shown = Some(patch);
+                    doc.text_revision += 1;
+                    this.changed();
+                }
+            });
+        })
+        .detach();
+    }
+
+    /// Bring the tabs in line with the disk after other tools changed files: diffs are
+    /// read again, and so are the documents without unsaved changes. `structure` says
+    /// files were created, removed or renamed, which can concern any document.
+    pub(super) fn reload_changed_docs(&mut self, structure: bool, modified: &HashSet<PathBuf>) {
+        for ix in 0..self.docs.len() {
+            let doc = &self.docs[ix];
+            if doc.is_diff() && (structure || modified.iter().any(|p| same_path(p, &doc.path))) {
+                self.reload_diff(ix);
+            }
+        }
+        for ix in 0..self.docs.len() {
+            let doc = &self.docs[ix];
+            if doc.dirty || doc.is_diff() || !(structure || modified.iter().any(|p| same_path(p, &doc.path))) {
+                continue;
+            }
+            let Ok((loaded, loaded_format)) = document::load(&doc.path) else { continue };
+            let doc = &mut self.docs[ix];
+            let Content::Text { text, format } = &mut doc.content else { continue };
+            if *text == loaded {
+                continue;
+            }
+            *text = loaded;
+            *format = loaded_format;
+            doc.text_revision += 1;
+            // Keep the caret where it was, clamped to the new text.
+            doc.cursor = clamp(text, doc.cursor);
+            let path = doc.path.clone();
+            self.csharp_text_changed(&path);
+            self.changed();
+        }
+    }
+
+    /// Put the caret of the document at `ix` on `position` (characters, or UTF-16
+    /// code units when `utf16` is set, as language servers count).
+    pub(super) fn move_cursor(&mut self, ix: usize, position: Position, utf16: bool) {
+        let Some(doc) = self.docs.get_mut(ix) else { return };
+        let Some(text) = doc.text() else { return };
+        let position = if utf16 {
+            let line = text.split('\n').nth(position.line as usize).unwrap_or_default();
+            Position::new(position.line, crate::language_server::char_column(line, position.character))
+        } else {
+            position
+        };
+        let position = clamp(text, position);
+        doc.move_cursor(position);
+        self.changed();
+    }
+}
+
+/// `position` moved inside `text`: on its last line at most, and on the line's last character at most.
+fn clamp(text: &str, position: Position) -> Position {
+    let lines: Vec<&str> = text.split('\n').collect();
+    let line = (position.line as usize).min(lines.len().saturating_sub(1));
+    let characters = lines.get(line).map_or(0, |l| l.trim_end_matches('\r').chars().count());
+    Position::new(line as u32, position.character.min(characters as u32))
+}
+
+#[cfg(test)]
+mod tests {
+    use lsp_types::Position;
+
+    use super::clamp;
+
+    #[test]
+    fn positions_stay_inside_the_text() {
+        assert_eq!(clamp("ab\ncdé\r\n", Position::new(1, 9)), Position::new(1, 3));
+        assert_eq!(clamp("ab\ncd", Position::new(7, 1)), Position::new(1, 1));
+        assert_eq!(clamp("", Position::new(3, 3)), Position::new(0, 0));
+    }
+}

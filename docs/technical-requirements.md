@@ -18,6 +18,7 @@
 | TR-13 | No web views or embedded browsers in the app. |
 | TR-14 | Builds and runs go through the `dotnet` CLI, never MSBuild APIs inside the app process. |
 | TR-15 | C# code intelligence comes from Microsoft's Roslyn language server (the `roslyn-language-server` .NET tool), run per solution and spoken to over the Language Server Protocol on stdio. |
+| TR-16 | The engine (`code-code-core`) has no UI dependency and runs without a display; the desktop app and the MCP server are frontends of it (D-13). |
 
 ## Solution model compatibility
 

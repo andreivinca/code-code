@@ -114,3 +114,24 @@ Short records of choices that are not obvious from the code. Newest last.
 - **Consequences:** a new kind is a new `Project` variant, and the compiler lists what has to
   handle it. A worktree folder opens as a folder: agents open a worktree's solution file to build
   there, while the branch button still opens a .NET project's solution in the worktree chosen.
+
+## D-13 A headless engine with frontends
+
+- **Context:** code-code must run without a window, as a service agents pilot through MCP, and
+  later with other frontends (a terminal UI). The window and the MCP tools must keep doing
+  exactly the same things.
+- **Decision:** split the app into crates. `code-code-core` is the engine: projects, workspaces,
+  documents, terminals, build, run, debugging, code intelligence and the saved state, with no UI
+  dependency. It runs on one thread with its own small runtime (`runtime.rs`: a smol local
+  executor, `Model`/`WeakModel` for the state tasks update), which the desktop app drives from
+  its UI loop and the service drives with `block_on`. It tells frontends what changed through
+  queued `Event`s and keeps revisions of what only a view can apply (replaced text, caret moves,
+  focus). `code-code-mcp` runs every tool call as a task on the engine's thread over the same
+  methods; `code-code-gui` is one frontend whose views read the engine and call it.
+  `code-code serve [path]` runs the engine and the MCP server alone.
+- **Consequences:** a feature is written once in the engine, then shown by each frontend and
+  exposed as an MCP tool. The engine never asks the user anything: questions (save before
+  closing?) belong to the frontend, which then calls the engine. The desktop app owns only
+  view state (editors, scroll positions, the open palette, names being typed in the explorer).
+  Supersedes the parts of D-04 and D-05 that put the project list in the `Shell`: the `Ide`
+  holds it now, and the shell shows it.

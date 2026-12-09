@@ -1,0 +1,40 @@
+//! The desktop user interface of code-code: one implementation of a frontend for
+//! the engine (`code-code-core`). It draws what the engine holds and turns the
+//! user's clicks and keys into calls on it; the engine does the work.
+//!
+//! The engine runs on the UI thread: its tasks are driven from GPUI's foreground
+//! executor, and its events reach the views through the [`shell::Shell`].
+
+mod panels;
+mod shell;
+mod terminal;
+mod theme;
+mod ui;
+mod workspace;
+
+use std::future;
+use std::path::PathBuf;
+
+use code_code_core::runtime;
+use gpui_kit::component::{Theme, ThemeMode, TitleBar};
+use gpui_kit::*;
+
+/// Open the window and run until the app quits; `open` is a solution, project
+/// file or folder to show.
+pub fn run(open: Option<PathBuf>) {
+    gpui_kit::application()
+        .with_assets(ui::icons::AppAssets)
+        .run(move |cx| {
+            gpui_kit::init(cx);
+            Theme::change(ThemeMode::Dark, None, cx);
+            theme::apply(cx);
+            workspace::bind_keys(cx);
+            cx.foreground_executor().spawn(runtime::run(future::pending::<()>())).detach();
+            let options = WindowOptions {
+                window_bounds: Some(WindowBounds::centered(None, size(px(1400.), px(900.)), cx)),
+                ..TitleBar::window_options()
+            };
+            gpui_kit::open_window(options, cx, move |window, cx| cx.new(|cx| shell::Shell::new(open, window, cx)))
+                .detach_and_log_err(cx);
+        });
+}

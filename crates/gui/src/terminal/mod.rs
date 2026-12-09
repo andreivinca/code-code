@@ -1,0 +1,254 @@
+//! A terminal's view: draws the grid of one of the engine's terminals with GPUI
+//! and sends it the keys typed, the pastes and the wheel.
+
+mod colors;
+mod keys;
+mod mouse;
+
+use std::cell::Cell as StdCell;
+use std::rc::Rc;
+
+use alacritty_terminal::term::TermMode;
+use alacritty_terminal::term::cell::Flags;
+use alacritty_terminal::vte::ansi::{Color, CursorShape, NamedColor};
+use code_code_core::dotnet;
+use code_code_core::events::TerminalId;
+use code_code_core::runtime::WeakModel;
+use code_code_core::terminal::{Terminal, TerminalGrid, TerminalSize, palette};
+use code_code_core::workspace::Workspace;
+use gpui_kit::component::ActiveTheme as _;
+use gpui_kit::*;
+
+use colors::to_hsla;
+use keys::key_to_bytes;
+
+const FONT_SIZE: f32 = 13.;
+const LINE_HEIGHT: f32 = 18.;
+
+pub struct TerminalView {
+    /// The workspace that owns the terminal.
+    workspace: WeakModel<Workspace>,
+    id: TerminalId,
+    grid: TerminalGrid,
+    focus: FocusHandle,
+    /// The grid's size, as last given to the terminal.
+    size: TerminalSize,
+    bounds: Rc<StdCell<Option<Bounds<Pixels>>>>,
+    cell_width: Pixels,
+    scroll_remainder: f32,
+}
+
+impl TerminalView {
+    pub fn new(workspace: WeakModel<Workspace>, terminal: &Terminal, cx: &mut Context<Self>) -> Self {
+        Self {
+            workspace,
+            id: terminal.id(),
+            grid: terminal.grid(),
+            focus: cx.focus_handle(),
+            size: terminal.size(),
+            bounds: Rc::new(StdCell::new(None)),
+            cell_width: px(8.),
+            scroll_remainder: 0.,
+        }
+    }
+
+    /// Act on the terminal, while it is open.
+    fn with_terminal<R>(&self, act: impl FnOnce(&Terminal) -> R) -> Option<R> {
+        self.workspace.read_with(|workspace| workspace.terminal(self.id).map(act)).ok().flatten()
+    }
+
+    fn mode(&self) -> TermMode {
+        self.with_terminal(Terminal::mode).unwrap_or(TermMode::empty())
+    }
+
+    /// Fit the terminal to the space it was given.
+    fn resize(&mut self, size: TerminalSize) {
+        self.size = size;
+        let id = self.id;
+        let _ = self.workspace.update(|workspace| workspace.resize_terminal(id, size));
+    }
+
+    fn paste(&self, cx: &mut Context<Self>) {
+        let Some(text) = cx.read_from_clipboard().and_then(|c| c.text()) else { return };
+        self.with_terminal(|terminal| terminal.paste(&text));
+    }
+
+    fn on_key_down(&mut self, event: &KeyDownEvent, _: &mut Window, cx: &mut Context<Self>) {
+        let keystroke = &event.keystroke;
+        let m = &keystroke.modifiers;
+        if (m.control || m.platform) && keystroke.key == "v" {
+            self.paste(cx);
+            cx.stop_propagation();
+            return;
+        }
+        let app_cursor = self.mode().contains(TermMode::APP_CURSOR);
+        if let Some(bytes) = key_to_bytes(keystroke, app_cursor) {
+            self.with_terminal(|terminal| terminal.type_bytes(bytes));
+            cx.stop_propagation();
+            cx.notify();
+        }
+    }
+
+    fn on_scroll(&mut self, event: &ScrollEvent, _: &mut Window, cx: &mut Context<Self>) {
+        cx.stop_propagation();
+        let delta = event.delta.pixel_delta(px(LINE_HEIGHT));
+        self.scroll_remainder += f32::from(delta.y) / LINE_HEIGHT;
+        let lines = self.scroll_remainder.trunc() as i32;
+        if lines != 0 {
+            self.scroll_remainder -= lines as f32;
+            let mode = self.mode();
+            let bounds = self.bounds.get();
+            let (column, row) = bounds.map_or((0, 0), |bounds| {
+                let column = (f32::from(event.position.x - bounds.origin.x) / f32::from(self.cell_width)).floor().max(0.) as usize;
+                let row = (f32::from(event.position.y - bounds.origin.y) / LINE_HEIGHT).floor().max(0.) as usize;
+                (column.min(self.size.columns - 1), row.min(self.size.lines - 1))
+            });
+            match mouse::wheel_bytes(mode, event.modifiers, column, row, lines) {
+                Some(bytes) => self.with_terminal(|terminal| terminal.write(bytes)),
+                None => self.with_terminal(|terminal| terminal.scroll(lines)),
+            };
+            cx.notify();
+        }
+    }
+
+    /// A double click on a build error's line opens the file at the error.
+    fn on_mouse_down(&mut self, event: &MouseDownEvent, window: &mut Window, cx: &mut Context<Self>) {
+        self.focus.focus(window, cx);
+        if event.click_count < 2 {
+            return;
+        }
+        let Some(bounds) = self.bounds.get() else { return };
+        let row = (f32::from(event.position.y - bounds.origin.y) / LINE_HEIGHT).floor() as i32;
+        let Some(line) = self.with_terminal(|terminal| terminal.screen_line(row)).flatten() else { return };
+        if let Some(d) = dotnet::parse_diagnostic(&line) {
+            let _ = self.workspace.update(|workspace| workspace.open_at(&d.file, d.line, d.column));
+        }
+    }
+}
+
+impl Render for TerminalView {
+    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        let theme = cx.theme();
+        let (default_fg, default_bg) = (theme.foreground, theme.background);
+        let font = gpui_kit::font(theme.mono_font_family.clone());
+        let font_id = window.text_system().resolve_font(&font);
+        self.cell_width = window.text_system().advance(font_id, px(FONT_SIZE), 'm').map(|s| s.width).unwrap_or(px(8.));
+
+        // Fit the grid to the space measured on the previous frame.
+        if let Some(bounds) = self.bounds.get() {
+            let columns = (f32::from(bounds.size.width) / f32::from(self.cell_width)).floor().max(2.) as usize;
+            let lines = (f32::from(bounds.size.height) / LINE_HEIGHT).floor().max(1.) as usize;
+            if columns != self.size.columns || lines != self.size.lines {
+                self.resize(TerminalSize { columns, lines, cell_width: f32::from(self.cell_width) as u16, cell_height: LINE_HEIGHT as u16 });
+            }
+        }
+
+        let focused = self.focus.is_focused(window);
+        let mut rows: Vec<(String, Vec<TextRun>)> = vec![(String::new(), Vec::new()); self.size.lines];
+        {
+            let term = self.grid.lock();
+            let content = term.renderable_content();
+            let colors = content.colors;
+            let resolve = |color: Color, fg: bool| -> Hsla {
+                match color {
+                    Color::Spec(rgb) => to_hsla(rgb),
+                    Color::Indexed(i) => to_hsla(colors[i as usize].unwrap_or_else(|| palette(i as usize))),
+                    Color::Named(named) => {
+                        let ix = named as usize;
+                        if ix < 16 {
+                            to_hsla(colors[ix].unwrap_or_else(|| palette(ix)))
+                        } else if matches!(named, NamedColor::Background) {
+                            colors[ix].map(to_hsla).unwrap_or(default_bg)
+                        } else if fg || matches!(named, NamedColor::Foreground) {
+                            colors[ix].map(to_hsla).unwrap_or(default_fg)
+                        } else {
+                            default_bg
+                        }
+                    }
+                }
+            };
+            let cursor = content.cursor;
+            let show_cursor = cursor.shape != CursorShape::Hidden;
+            let offset = content.display_offset as i32;
+            for indexed in content.display_iter {
+                let row = (indexed.point.line.0 + offset) as usize;
+                let Some((text, runs)) = rows.get_mut(row) else { continue };
+                let cell = indexed.cell;
+                if cell.flags.contains(Flags::WIDE_CHAR_SPACER) {
+                    continue;
+                }
+                let mut fg = resolve(cell.fg, true);
+                let mut bg = resolve(cell.bg, false);
+                if cell.flags.contains(Flags::INVERSE) {
+                    std::mem::swap(&mut fg, &mut bg);
+                }
+                if cell.flags.contains(Flags::DIM) {
+                    fg = fg.opacity(0.7);
+                }
+                let at_cursor = show_cursor && indexed.point == cursor.point;
+                if at_cursor && focused {
+                    fg = default_bg;
+                    bg = default_fg;
+                }
+                let ch = if cell.flags.contains(Flags::HIDDEN) || cell.c == '\0' { ' ' } else { cell.c };
+                let mut run_font = font.clone();
+                if cell.flags.contains(Flags::BOLD) {
+                    run_font.weight = FontWeight::BOLD;
+                }
+                if cell.flags.contains(Flags::ITALIC) {
+                    run_font.style = FontStyle::Italic;
+                }
+                let background = (bg != default_bg).then_some(bg);
+                let underline = (cell.flags.intersects(Flags::ALL_UNDERLINES) || (at_cursor && !focused))
+                    .then(|| UnderlineStyle { thickness: px(1.), color: Some(fg), wavy: false });
+                let len = ch.len_utf8();
+                text.push(ch);
+                match runs.last_mut() {
+                    Some(last) if last.color == fg && last.background_color == background && last.font == run_font && last.underline == underline => {
+                        last.len += len
+                    }
+                    _ => runs.push(TextRun { len, font: run_font, color: fg, background_color: background, underline, strikethrough: None }),
+                }
+            }
+        }
+
+        let bounds = self.bounds.clone();
+        div()
+            .id("terminal")
+            .key_context("Terminal")
+            .track_focus(&self.focus)
+            .size_full()
+            .relative()
+            .overflow_hidden()
+            .bg(default_bg)
+            .px_1()
+            .on_key_down(cx.listener(Self::on_key_down))
+            .on_scroll(cx.listener(Self::on_scroll))
+            .on_mouse_down(MouseButton::Left, cx.listener(Self::on_mouse_down))
+            .child(
+                canvas(move |b, _, _| bounds.set(Some(b)), |_, _, _, _| {})
+                    .absolute()
+                    .size_full(),
+            )
+            .children(rows.into_iter().map(|(text, runs)| {
+                let element: AnyElement = if text.is_empty() {
+                    div().h(px(LINE_HEIGHT)).into_any_element()
+                } else {
+                    div()
+                        .h(px(LINE_HEIGHT))
+                        .text_size(px(FONT_SIZE))
+                        .line_height(px(LINE_HEIGHT))
+                        .whitespace_nowrap()
+                        .child(StyledText::new(text).with_runs(runs))
+                        .into_any_element()
+                };
+                element
+            }))
+    }
+}
+
+impl Focusable for TerminalView {
+    fn focus_handle(&self, _: &App) -> FocusHandle {
+        self.focus.clone()
+    }
+}

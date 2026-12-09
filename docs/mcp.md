@@ -4,12 +4,18 @@ While code-code runs it serves the [Model Context Protocol](https://modelcontext
 coding agents can drive the F5 loop: build and read errors, start and stop apps, read their
 output, and debug them: breakpoints, stepping, call stack, locals and expressions.
 
+It serves the same tools with or without a window. `code-code serve [path]` runs headless: the
+engine and the MCP server only, opening `path` (else the projects of the last session), until
+Ctrl+C. Everything the tools do works the same there; URLs an app asks to open in the browser
+are printed instead.
+
 ## Connecting
 
 - **Endpoint:** `http://127.0.0.1:47811/mcp` (Streamable HTTP, JSON responses).
   ☰ > File > Copy MCP Server URL copies it.
 - **Port:** `mcp_port` in `%APPDATA%\code-code\state.json`. If the port is taken (for example by
-  a second code-code window), the status bar says so and the IDE runs without MCP.
+  a second code-code window), the status bar says so and the IDE runs without MCP; `serve`
+  exits with the error.
 - **Stdio bridge:** `code-code --mcp-stdio` relays newline-delimited JSON-RPC from stdin to the
   running code-code, for clients that only launch servers as commands. When code-code is not
   running, requests get a clear error instead of hanging.
@@ -222,8 +228,8 @@ Tool failures (for example "already building; stop it first") come back as tool 
 
 ## Behavior notes
 
-- Calls run on the UI thread, exactly like clicking the toolbar, so the IDE shows what the agent
-  does (Build tab, app tabs, status bar).
+- Calls run on the engine's thread through the same methods the window uses, exactly like
+  clicking the toolbar, so the IDE shows what the agent does (Build tab, app tabs, status bar).
 - `build`, `start` and `restart` keep the request open until the build ends. A large solution can
   exceed a client's tool timeout; pass `wait: false` and poll `get_build_errors` or `get_status`.
 - An agent working in its own git worktree calls `open_project` with the solution file in its

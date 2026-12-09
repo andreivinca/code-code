@@ -1,0 +1,75 @@
+//! The projects open in code-code: listing, opening and switching worktrees.
+
+use code_code_core::runtime::Model;
+use code_code_core::{Ide, git, paths};
+use serde_json::{Value, json};
+
+use super::resolve;
+use crate::ToolArgs;
+use crate::reports;
+
+pub(super) fn list_projects(ide: &Model<Ide>) -> Value {
+    reports::projects_json(&ide.read())
+}
+
+pub(super) fn get_status(ide: &Model<Ide>, args: &ToolArgs) -> anyhow::Result<Value> {
+    let workspace = resolve(ide, args)?;
+    Ok(reports::status_json(&workspace.read()))
+}
+
+pub(super) fn open_project(ide: &Model<Ide>, args: &ToolArgs) -> anyhow::Result<Value> {
+    let path = args.required_path("path")?;
+    anyhow::ensure!(path.exists(), "No such file or folder: {}", path.display());
+    ide.update(|ide| {
+        let count = ide.projects().len();
+        let ix = ide.open_project(path)?;
+        let project = &ide.projects()[ix];
+        Ok(json!({
+            "project": project.name(),
+            "path": project.path(),
+            "branch": project.detail(),
+            "action": if ide.projects().len() > count { "added" } else { "activated" },
+            "hint": "Pass this path as `project` to build, start and the other tools.",
+        }))
+    })
+}
+
+pub(super) fn list_worktrees(ide: &Model<Ide>, args: &ToolArgs) -> anyhow::Result<Value> {
+    let ide = ide.read();
+    let ix = ide.project_index(args.text("project"))?;
+    let dir = ide.projects()[ix].dir().to_path_buf();
+    let root = git::repo_root(&dir).ok_or_else(|| anyhow::anyhow!("{} is not in a git repository", dir.display()))?;
+    let worktrees: Vec<_> = git::worktrees(&root)
+        .into_iter()
+        .map(|w| {
+            let open = ide.projects().iter().find(|p| paths::relative_to(p.path(), &w.path).is_some()).map(|p| p.path().to_path_buf());
+            json!({
+                "path": w.path,
+                "branch": w.branch,
+                "head": w.head,
+                "open_as_project": open,
+            })
+        })
+        .collect();
+    Ok(json!({ "worktrees": worktrees }))
+}
+
+pub(super) fn switch_worktree(ide: &Model<Ide>, args: &ToolArgs) -> anyhow::Result<Value> {
+    ide.update(|ide| {
+        let source = ide.project_index(args.text("project"))?;
+        let worktree = args.required_path("worktree")?;
+        let switched = ide.switch_project_worktree(source, &worktree)?;
+        let project = &ide.projects()[switched.index];
+        Ok(json!({
+            "mode": "replace",
+            "changed": switched.changed,
+            "reused_existing": switched.reused_existing,
+            "previous_path": switched.previous_path,
+            "worktree": switched.worktree,
+            "project": project.name(),
+            "path": project.path(),
+            "branch": project.detail(),
+            "hint": "Pass path as project in subsequent MCP calls.",
+        }))
+    })
+}

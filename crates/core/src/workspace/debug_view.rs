@@ -1,0 +1,300 @@
+//! What the Debug tab shows: the call stack of the paused program and the local
+//! variables of the frame chosen in it, expanded on demand, and the watch
+//! expressions evaluated in that frame. One section is shown at a time.
+
+use std::rc::Rc;
+
+use super::Workspace;
+use crate::debugger::{DapClient, StackFrame, Variable, evaluate_variable, frame_variables, variables};
+use crate::runtime;
+
+/// The sections of the Debug tab, one shown at a time.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum DebugSection {
+    #[default]
+    CallStack,
+    Locals,
+    Watch,
+}
+
+impl DebugSection {
+    pub const ALL: [Self; 3] = [Self::CallStack, Self::Locals, Self::Watch];
+
+    pub fn title(self) -> &'static str {
+        match self {
+            Self::CallStack => "Call Stack",
+            Self::Locals => "Locals",
+            Self::Watch => "Watch",
+        }
+    }
+
+    /// The section's name, as MCP tools take it.
+    pub fn name(self) -> &'static str {
+        match self {
+            Self::CallStack => "call_stack",
+            Self::Locals => "locals",
+            Self::Watch => "watch",
+        }
+    }
+
+    /// The section named `name` (call_stack, locals or watch).
+    pub fn named(name: &str) -> anyhow::Result<Self> {
+        Self::ALL
+            .into_iter()
+            .find(|section| section.name() == name)
+            .ok_or_else(|| anyhow::anyhow!("Unknown Debug section '{name}': call_stack, locals or watch"))
+    }
+}
+
+/// The variable trees of the Debug tab.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum VariableTree {
+    Locals,
+    /// A top row per watch expression, with the members opened under it.
+    Watch,
+}
+
+/// A variable as a row of the Locals or Watch tree.
+pub struct VariableRow {
+    pub variable: Variable,
+    pub depth: usize,
+    pub expanded: bool,
+}
+
+impl VariableRow {
+    fn top(variable: Variable) -> Self {
+        Self { variable, depth: 0, expanded: false }
+    }
+}
+
+pub struct DebugView {
+    /// The debugger of the paused program, while one is paused.
+    client: Option<Rc<DapClient>>,
+    frames: Vec<StackFrame>,
+    selected: Option<usize>,
+    variables: Vec<VariableRow>,
+    watch_rows: Vec<VariableRow>,
+    /// Shown when no program is paused.
+    message: String,
+    /// The section on show.
+    section: DebugSection,
+    /// Changes with every stop and every frame chosen, so answers that arrive
+    /// for an earlier one are dropped.
+    generation: usize,
+    /// As `generation`, for the Watch tree, which also changes with the expressions.
+    watch_generation: usize,
+}
+
+impl Default for DebugView {
+    fn default() -> Self {
+        Self {
+            client: None,
+            frames: Vec::new(),
+            selected: None,
+            variables: Vec::new(),
+            watch_rows: Vec::new(),
+            message: "Not debugging".into(),
+            section: DebugSection::CallStack,
+            generation: 0,
+            watch_generation: 0,
+        }
+    }
+}
+
+impl DebugView {
+    pub fn section(&self) -> DebugSection {
+        self.section
+    }
+
+    pub fn message(&self) -> &str {
+        &self.message
+    }
+
+    pub fn frames(&self) -> &[StackFrame] {
+        &self.frames
+    }
+
+    /// The frame chosen in the call stack.
+    pub fn selected_frame(&self) -> Option<usize> {
+        self.selected
+    }
+
+    pub fn rows(&self, tree: VariableTree) -> &[VariableRow] {
+        match tree {
+            VariableTree::Locals => &self.variables,
+            VariableTree::Watch => &self.watch_rows,
+        }
+    }
+
+    fn rows_mut(&mut self, tree: VariableTree) -> &mut Vec<VariableRow> {
+        match tree {
+            VariableTree::Locals => &mut self.variables,
+            VariableTree::Watch => &mut self.watch_rows,
+        }
+    }
+
+    fn tree_generation(&self, tree: VariableTree) -> usize {
+        match tree {
+            VariableTree::Locals => self.generation,
+            VariableTree::Watch => self.watch_generation,
+        }
+    }
+
+    /// The shown section as plain text lines, for reading it like a terminal.
+    pub fn text_lines(&self) -> Vec<String> {
+        if self.frames.is_empty() && self.section != DebugSection::Watch {
+            return self.message.lines().map(str::to_string).collect();
+        }
+        if self.section == DebugSection::CallStack {
+            return self.frames.iter().enumerate().map(|(ix, frame)| {
+                let selected = if self.selected == Some(ix) { ">" } else { " " };
+                let path = frame.path().map(|path| format!(" {}:{}:{}", path.display(), frame.line, frame.column)).unwrap_or_default();
+                format!("{selected} {}{path}", frame.name)
+            }).collect();
+        }
+        let rows = if self.section == DebugSection::Locals { &self.variables } else { &self.watch_rows };
+        rows.iter().flat_map(|row| {
+            format!("{}{} = {}", "  ".repeat(row.depth), row.variable.name, row.variable.value).lines().map(str::to_string).collect::<Vec<_>>()
+        }).collect()
+    }
+}
+
+impl Workspace {
+    pub fn debug_view(&self) -> &DebugView {
+        &self.debug_view
+    }
+
+    /// A program paused with this call stack: show its first frame that has source.
+    pub(super) fn show_stop(&mut self, client: Rc<DapClient>, frames: Vec<StackFrame>) {
+        let view = &mut self.debug_view;
+        view.client = Some(client);
+        view.message = "Paused".into();
+        let first = frames.iter().position(|f| f.path().is_some()).unwrap_or(0);
+        view.frames = frames;
+        if view.frames.is_empty() {
+            self.clear_debug_view("Paused, with no call stack");
+            return;
+        }
+        self.select_frame(first);
+    }
+
+    /// Nothing is paused (any more); say why instead.
+    pub(super) fn clear_debug_view(&mut self, message: &str) {
+        let view = &mut self.debug_view;
+        view.generation += 1;
+        view.client = None;
+        view.frames.clear();
+        view.selected = None;
+        view.variables.clear();
+        view.message = message.to_string();
+        self.refresh_watches();
+    }
+
+    /// Show the section `section` of the Debug tab.
+    pub fn select_debug_section(&mut self, section: DebugSection) {
+        self.debug_view.section = section;
+        self.changed();
+    }
+
+    /// Choose frame `ix` of the call stack: show its statement and read its variables.
+    pub fn select_frame(&mut self, ix: usize) {
+        let view = &mut self.debug_view;
+        let (Some(frame), Some(client)) = (view.frames.get(ix).cloned(), view.client.clone()) else { return };
+        view.generation += 1;
+        view.selected = Some(ix);
+        view.variables.clear();
+        let generation = view.generation;
+        self.show_frame(&frame);
+        self.refresh_watches();
+        let this = self.this.clone();
+        runtime::spawn(async move {
+            let Ok(variables) = frame_variables(&client, frame.id).await else { return };
+            let _ = this.update(|this| {
+                if this.debug_view.generation == generation {
+                    this.debug_view.variables = variables.into_iter().map(VariableRow::top).collect();
+                    this.changed();
+                }
+            });
+        })
+        .detach();
+    }
+
+    /// Evaluate the watch expressions in the chosen frame; without one, list them unevaluated.
+    pub(super) fn refresh_watches(&mut self) {
+        let view = &mut self.debug_view;
+        view.watch_generation += 1;
+        let frame = view.selected.and_then(|ix| view.frames.get(ix)).map(|f| f.id);
+        let (Some(client), Some(frame_id)) = (view.client.clone(), frame) else {
+            view.watch_rows = self.watches.iter().map(|expression| VariableRow::top(unevaluated(expression, String::new()))).collect();
+            self.changed();
+            return;
+        };
+        let (watches, generation) = (self.watches.clone(), view.watch_generation);
+        self.changed();
+        let this = self.this.clone();
+        runtime::spawn(async move {
+            let mut rows = Vec::with_capacity(watches.len());
+            for expression in &watches {
+                let variable = evaluate_variable(&client, frame_id, expression).await.unwrap_or_else(|e| unevaluated(expression, format!("{e:#}")));
+                rows.push(VariableRow::top(variable));
+            }
+            let _ = this.update(|this| {
+                if this.debug_view.watch_generation == generation {
+                    this.debug_view.watch_rows = rows;
+                    this.changed();
+                }
+            });
+        })
+        .detach();
+    }
+
+    /// Open or close the members of the variable at row `ix` of `tree`.
+    pub fn toggle_variable(&mut self, tree: VariableTree, ix: usize) {
+        let view = &mut self.debug_view;
+        let (client, generation) = (view.client.clone(), view.tree_generation(tree));
+        let rows = view.rows_mut(tree);
+        let Some(row) = rows.get_mut(ix) else { return };
+        if row.expanded {
+            row.expanded = false;
+            let depth = row.depth;
+            let end = rows[ix + 1..].iter().position(|r| r.depth <= depth).map_or(rows.len(), |n| ix + 1 + n);
+            rows.drain(ix + 1..end);
+            self.changed();
+            return;
+        }
+        let (Some(client), reference) = (client, row.variable.variables_reference) else { return };
+        if reference == 0 {
+            return;
+        }
+        row.expanded = true;
+        self.changed();
+        let this = self.this.clone();
+        runtime::spawn(async move {
+            let members = variables(&client, reference).await.unwrap_or_default();
+            let _ = this.update(|this| {
+                if this.debug_view.tree_generation(tree) != generation {
+                    return;
+                }
+                let rows = this.debug_view.rows_mut(tree);
+                // Rows above may have opened or closed meanwhile; find the variable again.
+                let Some(ix) = rows.iter().position(|r| r.variable.variables_reference == reference && r.expanded) else { return };
+                let depth = rows[ix].depth + 1;
+                let members = members.into_iter().map(|variable| VariableRow { variable, depth, expanded: false });
+                rows.splice(ix + 1..ix + 1, members);
+                this.changed();
+            });
+        })
+        .detach();
+    }
+
+    /// Stop watching the expression of the Watch tree's row `ix`.
+    pub fn remove_watch_row(&mut self, ix: usize) {
+        let watch = self.debug_view.watch_rows[..=ix].iter().filter(|r| r.depth == 0).count() - 1;
+        self.remove_watch_at(watch);
+    }
+}
+
+/// A watch row that has no value from the debugger: not paused, or it failed (`value` says why).
+fn unevaluated(expression: &str, value: String) -> Variable {
+    Variable { name: expression.to_string(), value, type_name: None, variables_reference: 0 }
+}

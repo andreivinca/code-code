@@ -2,68 +2,128 @@
 
 ## Overview
 
-code-code is a single Rust process. One window hosts a `Shell` (the root view), which owns the
-list of projects and one `Workspace` per loaded project. Builds, apps and shells run as child
-processes inside pseudo-terminals. An MCP server on localhost lets agents drive the same code
-paths the UI uses.
+code-code is a headless engine with frontends. The engine (`code-code-core`) holds every
+project, document, terminal, build, run and debug session, and knows nothing about how they are
+shown. Two frontends drive it today, both through the same methods:
+
+- the **desktop app** (`code-code-gui`): a window that shows the engine and passes what the
+  user does on to it;
+- the **MCP server** (`code-code-mcp`): tools coding agents call over HTTP or stdio.
+
+`code-code` opens the window with both running. `code-code serve` runs the engine and the MCP
+server with no window at all, as a service piloted by agents. A terminal UI would be a third
+frontend of the same engine.
 
 ```mermaid
 graph TD
-    Main[main.rs: theme, keys, window] --> Shell
-    Shell[Shell: project list, active project, close guard] --> Panel[ProjectsPanel]
-    Shell --> WS1[Workspace: project A]
-    Shell --> WS2[Workspace: project B]
-    WS1 --> Tree[Solution Explorer]
-    WS1 --> Docs[Editor tabs]
-    WS1 --> Terms[Terminal tabs]
+    Main[code-code: main.rs] -->|window| Gui[code-code-gui]
+    Main -->|serve| Mcp
+    Gui --> Core
+    Gui --> Mcp[code-code-mcp]
+    Agent[Coding agent] -->|HTTP or stdio bridge| Mcp
+    Mcp --> Core[code-code-core]
+    Core --> Ide[Ide: project list, active project]
+    Ide --> WS1[Workspace: project A]
+    Ide --> WS2[Workspace: project B]
+    WS1 --> Docs[Documents]
+    WS1 --> Terms[Terminals]
+    WS1 --> Debug[Debugger, language server]
     Terms --> PTY[alacritty_terminal + ConPTY]
     PTY --> Dotnet[dotnet build / dotnet run / shell]
-    MCP[MCP server thread] -->|tool calls| Shell
-    Agent[Coding agent] -->|HTTP or stdio bridge| MCP
 ```
 
-## Modules (`src/`)
+## Crates
 
-The folders run from the foundation up: a module only uses the ones listed above it. (One
-exception: `Workspace` places the shell's `ProjectsPanel` view in its layout.)
+The workspace's crates run from the foundation up: a crate only uses the ones listed above it.
+
+| Crate | Responsibility |
+| --- | --- |
+| `crates/core` (`code-code-core`) | The engine. No UI dependency: it compiles and runs without a display. |
+| `crates/mcp` (`code-code-mcp`) | The MCP server and its tools, over the engine. |
+| `crates/gui` (`code-code-gui`) | The desktop app on GPUI Kit: views of the engine's state. |
+| `code-code` (`src/main.rs`) | The binary: opens the window, or serves headless (`serve`), plus `--dump <solution>` (parser diagnostic) and `--mcp-stdio` (MCP bridge). |
+
+### The engine (`crates/core/src`)
 
 | Module | Responsibility |
 | --- | --- |
-| `main.rs` | Entry point. Applies the theme, binds keys, opens the window with `Shell`. Handles `--dump <solution>` (parser diagnostic) and `--mcp-stdio` (MCP bridge). |
-| `paths.rs`, `process.rs` | Helpers with no UI: path comparison and display, finding a program on the `PATH`, killing a process tree. |
+| `runtime.rs` | Where the engine runs: a single-threaded executor (`spawn`), a thread pool for blocking work (`background`), and `Model` / `WeakModel`, the shared state tasks update between their awaits. The desktop app drives it from its UI loop, the service with `block_on`. |
+| `events.rs` | `Event`s the engine queues for its frontends (`ProjectsChanged`, `WorkspaceChanged`, `TerminalChanged`, `DiskChanged`, `OpenUrl`, clipboard requests), and the ids of workspaces, documents and terminals. |
+| `paths.rs`, `process.rs` | Path comparison and display, finding a program on the `PATH`, killing a process tree. |
 | `framing.rs` | Messages framed by a `Content-Length` header, as the debugger and the language server send them. |
-| `theme.rs` | The Visual Studio dark theme and the app's named colors (accent, running, busy, error). |
 | `git.rs` | Everything that runs `git`: branch, status, diff, worktrees, switching. |
 | `document.rs` | Loads and saves files, preserving BOM and line endings; maps file extensions to highlighting languages. |
-| `dotnet/` | The .NET side. `solution.rs` is the `Solution` model; `sln.rs`, `slnx.rs`, `project.rs` and `launch.rs` each parse one file format into it; `commands.rs` builds the `dotnet build` / `dotnet run` command lines; `debug_launch.rs` works out what the debugger starts (the built program, and what the launch profile sets); `diagnostics.rs` parses MSBuild output. |
+| `dotnet/` | The .NET side. `solution.rs` is the `Solution` model; `sln.rs`, `slnx.rs`, `project.rs` and `launch.rs` each parse one file format into it; `commands.rs` builds the `dotnet build` / `dotnet run` command lines; `debug_launch.rs` works out what the debugger starts; `diagnostics.rs` parses MSBuild output. |
 | `project.rs` | `Project`: what a workspace has open, a .NET solution or a folder (`ProjectKind`). |
-| `debugger/` | Talking to netcoredbg over the Debug Adapter Protocol: `client.rs` (`DapClient`: requests, their answers, events), `types.rs` (the message bodies read), `breakpoints.rs` (line breakpoints and how they follow edits), `adapter.rs` (finding netcoredbg), `install.rs` (downloading it on first use). No UI. |
-| `language_server/` | Talking to Microsoft's Roslyn language server over the Language Server Protocol: `client.rs` (`LspClient`: requests, notifications, answers to the server's requests), `roslyn.rs` (`RoslynServer`: the handshake, opening the solution, document text, definitions), `positions.rs` (paths and `file:` URIs, UTF-16 columns), `install.rs` (finding it, or `dotnet tool install`). No UI. |
-| `explorer.rs` | Scans the solution's folders (or a folder project's files) on a background thread into `Node`s, applies VS-style nesting and hidden folders, converts to tree items. |
-| `terminal/` | `TerminalView`: a pseudo-terminal running a shell or command (or, for an app under the debugger, the output it is handed), its rendering, scrollback, exit tracking and output text (`keys.rs`: keyboard input, `colors.rs`: palette). |
-| `mcp/` | `server.rs`: Streamable HTTP on `127.0.0.1`; `protocol.rs`: JSON-RPC messages; `tools.rs`: the `Tool` list with its schemas and `ToolArgs`; `bridge.rs`: the stdio bridge. |
-| `state.rs` | `AppState`, persisted as JSON, shared by the shell and all workspaces. |
-| `ui/` | Building blocks that know nothing about projects: `palette.rs` (the Ctrl+P-style popup, filled by a `PaletteDelegate`), `status_bar.rs` (status bar buttons and the popup one opens above itself), `tabs.rs`, `buttons.rs`, `popup.rs`, `prompts.rs`, `tree_row.rs`, `icons.rs`. |
-| `panels/` | Self-contained panels and palette contents: `search.rs` (Find in Files), `changes.rs` (git changes), `quick_open.rs` (Go to File), `branch_picker.rs`, `debug.rs` (call stack, locals and watch values, which it asks the debugger for, as sections chosen by tabs at its bottom). They report through events and never touch the workspace. |
-| `workspace/` | `Workspace`: one project's UI and state. `mod.rs` holds the struct and its layout; each concern has its file: `documents.rs`, `run.rs` (build/run state machine), `debug.rs` (the apps under the debugger: events, stepping), `breakpoints.rs` (breakpoints and the current statement in the editors), `debug_watches.rs` (watch expressions, saved per solution), `csharp.rs` (the project's language server, the C# documents it is told about, Go to Definition), `terminals.rs` (including the Debug tab), `watch.rs`, `branch.rs`, `explorer_edit.rs` (rename, new files and folders, copy and paste, drag and drop, delete in the Solution Explorer), `report.rs` (what MCP reads), `actions.rs` (commands and key bindings), `overlays.rs` (palette and status popup hosts), and the window parts `title_bar.rs`, `editor_area.rs`, `side_panel.rs`, `explorer_view.rs`, `status_bar.rs`. `tab_list.rs` is the model behind both tab strips. |
-| `shell/` | `Shell` (`mod.rs`): the project list, switching, lazy loading, closing (with unsaved-changes prompts), the window close guard. `projects_panel.rs`: the left panel and its resize handle. `dependencies.rs`: installing the .NET tools while a .NET project is listed. `tools.rs`: one handler per MCP tool. |
+| `debugger/` | netcoredbg over the Debug Adapter Protocol: `client.rs` (`DapClient`), `types.rs`, `breakpoints.rs` (line breakpoints and how they follow edits), `inspect.rs` (variables and evaluation), `adapter.rs`, `install.rs`. |
+| `language_server/` | Roslyn over the Language Server Protocol: `client.rs` (`LspClient`), `roslyn.rs` (`RoslynServer`), `positions.rs` (paths, URIs, UTF-16 columns), `install.rs`. |
+| `explorer.rs` | Scans the solution's folders (or a folder project's files) into `Node`s, with VS-style nesting and hidden folders. |
+| `search.rs`, `fuzzy.rs` | Find in Files over a project's files, and the fuzzy matching of Go to File. |
+| `terminal/` | `Terminal`: a pseudo-terminal running a shell or command (or an output-only one for an app under the debugger), its grid, scrollback, exit and output text. `input.rs` turns keys and wheel turns into the bytes a program expects; `palette.rs` holds the terminal colors. |
+| `state.rs` | `AppState`, persisted as JSON, shared by the `Ide` and all workspaces. |
+| `ide/` | `Ide` (`mod.rs`): the project list, the active project, lazy loading, closing, the start page's workspace, shutdown. `project_paths.rs` finds a project by name or path; `worktrees.rs` switches a project to another git worktree; `dependencies.rs` installs the .NET tools while a .NET project is listed. |
+| `workspace/` | `Workspace`: one project's state. `mod.rs` holds the struct, focus requests and persistence; each concern has its file: `documents.rs` (open documents and their text, caret and dirty state), `navigation.rs` (back and forward), `run.rs` (build/run state machine), `debug.rs` (apps under the debugger: events, stepping), `debug_view.rs` (the Debug tab's call stack, locals and watch rows), `debug_watches.rs`, `breakpoints.rs`, `csharp.rs` (the language server, Go to Definition), `terminals.rs` and `bottom_panel.rs` (terminal tabs and the Debug tab), `files.rs` (rename, create, copy, move, delete), `watch.rs` (the file watcher, explorer scans), `branch.rs`. `tab_list.rs` is the model behind both tab lists. |
+
+### The MCP server (`crates/mcp/src`)
+
+| Module | Responsibility |
+| --- | --- |
+| `lib.rs` | `serve`: starts the server and runs each tool call as a task on the engine's thread. |
+| `server.rs`, `protocol.rs`, `bridge.rs` | Streamable HTTP on `127.0.0.1`, JSON-RPC messages, the stdio bridge. |
+| `tools.rs` | The `Tool` list with its schemas, and `ToolArgs`. |
+| `handlers/` | One handler per tool, grouped by what it acts on: `projects.rs`, `files.rs`, `run.rs`, `debugging.rs`, `terminals.rs`. A call that waits (a build, a pause) polls the engine with `wait_until`. |
+| `reports.rs` | The JSON the tools answer with, read from the engine's state. |
+
+### The desktop app (`crates/gui/src`)
+
+| Module | Responsibility |
+| --- | --- |
+| `lib.rs` | `run`: theme, key bindings, the window, and driving the engine's runtime from the UI loop. |
+| `theme.rs` | The Visual Studio dark theme and the app's named colors. |
+| `ui/` | Building blocks that know nothing about projects: `palette.rs` (the Ctrl+P-style popup), `status_bar.rs`, `tabs.rs`, `buttons.rs`, `popup.rs`, `prompts.rs`, `tree_row.rs`, `icons.rs`. |
+| `terminal/` | `TerminalView`: draws an engine terminal's grid and sends it keys (`keys.rs`), mouse reports (`mouse.rs`) and its size. |
+| `panels/` | Self-contained panels and palette contents: `search.rs` (Find in Files), `changes.rs` (git changes), `quick_open.rs` (Go to File), `branch_picker.rs`, `debug.rs` (draws the workspace's Debug tab state and passes clicks back). |
+| `workspace/` | `WorkspaceView`: shows one engine workspace. `mod.rs` holds the view and its reconciliation with the engine; `editors.rs` keeps an editor per open document in step with it; `actions.rs` (commands and key bindings), `overlays.rs`, `branch.rs`, `explorer_view.rs` and `explorer_edit.rs` (the Solution Explorer and editing in it), and the window parts `title_bar.rs`, `editor_area.rs`, `side_panel.rs`, `terminal_panel.rs`, `status_bar.rs`. |
+| `shell/` | `Shell` (`mod.rs`): the window root. It owns the `Ide`, starts the MCP server, keeps one `WorkspaceView` per loaded workspace, hands each the engine's events, and asks the questions only a window can (save before closing?). `projects_panel.rs`: the left panel. |
+
+## How a frontend works with the engine
+
+- **Reading:** a frontend reads the `Ide` and its workspaces directly (`model.read()`) and draws
+  what it finds. Nothing is copied into view state that the engine already holds.
+- **Changing:** it calls the engine's methods (`open_file`, `build`, `select_frame`,
+  `toggle_breakpoint`...), exactly as MCP tools do. Errors come back as `anyhow::Result`s.
+- **Hearing about changes:** the engine queues `Event`s. A frontend subscribes, and on
+  `WorkspaceChanged` reads that workspace again. Events are never delivered while the engine is
+  changing, so a frontend never sees half an update.
+- **Things only a frontend can apply:** the engine keeps counters (revisions) for what it changed
+  that a view holds itself: a document's text it replaced (`text_revision`), a caret it moved
+  (`cursor_revision`), breakpoints and the current statement (`marks_revision`), a new explorer
+  scan (`explorer_revision`), and what should have the keyboard (`focus_request`). The desktop
+  app's `WorkspaceView::reconcile` applies whatever grew since it last looked; doing it twice
+  changes nothing.
+- **Edits flow the other way:** the desktop editor sends typed text (`set_document_text`), line
+  edits for breakpoints to follow (`follow_edits`) and caret moves (`set_cursor`) to the engine.
+- **Platform requests** (open a browser, clipboard) are events too; the window carries them
+  out, the headless service logs the URL and ignores the clipboard.
 
 ## Threads and async work
 
-- **UI thread:** all views and state. Everything that touches a `Workspace` or `Shell` runs here.
-- **Background executor:** solution scans (`explorer::scan`), TCP readiness checks before opening
-  the browser.
+- **Engine thread:** all engine state. Its tasks (`runtime::spawn`) run while the host drives the
+  runtime: the desktop app polls it from the UI thread, so engine and UI share one thread; the
+  service blocks its main thread on it.
+- **Background pool (`runtime::background`):** solution scans, `git`, searches, TCP readiness
+  checks before opening the browser.
 - **Terminal I/O threads:** one per pseudo-terminal (from `alacritty_terminal`), feeding the
-  terminal grid; the view redraws on wake-ups.
+  terminal grid; the engine emits `TerminalChanged` on wake-ups.
 - **File watcher thread (`notify`):** sends changes over a channel; the workspace debounces them
   (about 250 ms) and then reloads clean documents or rescans the tree.
 - **Debugger threads:** two per app under the debugger, one writing requests to netcoredbg and
-  one reading its answers and events; the UI thread awaits them.
+  one reading its answers and events; engine tasks await them.
 - **Language server threads:** the same two per running Roslyn language server (one per .NET
   project with a C# document open). The reading thread also answers the server's own requests.
 - **MCP threads:** one listener thread plus one thread per connection. Protocol messages
-  (`initialize`, `tools/list`) are answered there; `tools/call` is sent to the UI thread over a
-  channel and the connection thread blocks until the reply arrives.
+  (`initialize`, `tools/list`) are answered there; `tools/call` is sent to the engine thread
+  over a channel, runs there as a task, and the connection thread blocks until the reply arrives.
 
 ## The F5 flow
 
@@ -98,28 +158,27 @@ F5 builds as above, then starts each app under its own netcoredbg instead of `do
    `ASPNETCORE_URLS`), the arguments and the working folder, as `dotnet run` would apply them.
 2. `initialize` and `launch`; on the `initialized` event, every file's breakpoints,
    `setExceptionBreakpoints` (`user-unhandled`) and `configurationDone`.
-3. The app's output arrives as `output` events and is fed to an output-only `TerminalView` (no
+3. The app's output arrives as `output` events and is fed to an output-only `Terminal` (no
    pseudo-terminal, so no input). Its `exited` and `terminated` events end the tab like a
    process exit, so the run state follows the same path as without the debugger.
-4. On `stopped`, `stackTrace` fills the Debug panel; the panel asks for scopes and variables
-   itself and reports the frame to show, which the workspace opens and marks.
+4. On `stopped`, `stackTrace` fills the workspace's `DebugView`; it asks for scopes and
+   variables, and opens and marks the frame to show. The Debug tab of a frontend draws it.
 
-Breakpoints and the current statement live in one `DebugMarks` shared by the workspace's
-editors, each of which draws its file's share through a line decoration provider. Frame and
-variable ids are valid only while the app stays paused, so the panel drops answers for an
-earlier stop. Stop kills each netcoredbg process tree, which takes the app with it.
+Breakpoints and the current statement live in the workspace's `DebugMarks`; each editor of the
+desktop app draws its file's share through a line decoration provider. Frame and variable ids
+are valid only while the app stays paused, so answers for an earlier stop are dropped. Stop kills each netcoredbg process tree, which takes the app with it.
 
 ## Projects and lifetimes
 
-- `Shell.projects` holds every listed project; `workspace` is `None` until the project is first
+- `Ide.projects` holds every listed project; its workspace is `None` until the project is first
   selected (or targeted by an MCP call), then the `Workspace` lives until the project is closed.
-- Only the active workspace is rendered. Background workspaces keep their terminals, processes
-  and file watchers alive.
-- The `ProjectsPanel` entity is shared: every workspace places the same panel in its layout, so
-  the list and its width are identical whichever project is shown.
-- Workspaces ask the shell to open or close projects by emitting a `WorkspaceEvent`. The shell
-  hears it once the workspace's own update is over, so it never updates a workspace that is
-  currently borrowed, and a workspace knows nothing about the shell.
+- While no project is open, the `Ide` keeps a start-page workspace (no project, one shell).
+- The desktop app keeps a `WorkspaceView` per loaded workspace and renders only the active one.
+  Background workspaces keep their terminals, processes and file watchers alive.
+- The `ProjectsPanel` entity is shared: every workspace view places the same panel in its
+  layout, so the list and its width are identical whichever project is shown.
+- Workspace views ask the shell to open or close projects by emitting a `WorkspaceEvent`; the
+  shell asks the user what only a window can (save first?) and then calls the `Ide`.
 
 ## Title bar and input on Windows
 
@@ -166,9 +225,10 @@ Each .NET workspace runs Microsoft's Roslyn language server (`roslyn-language-se
    document goes over with `didOpen`; edits send the whole text (`didChange`), closing sends
    `didClose`, and a rename closes the old path and opens the new one.
 3. The server reports `workspace/projectInitializationComplete` when the solution has loaded.
-4. Each C# editor has a `DefinitionProvider` that asks `textDocument/definition` (F12,
-   Ctrl+click, the context menu). The editor hands the target to the workspace's
-   `show_document` handler, which opens the file (a temporary one for decompiled framework
-   source) and puts the caret there. Columns are UTF-16 on the wire and converted both ways.
+4. Each C# editor of the desktop app has a `DefinitionProvider` that asks the workspace's
+   `definition_request` (`textDocument/definition`: F12, Ctrl+click, the context menu). The
+   editor hands the target back to the workspace (`open_position`), which opens the file (a
+   temporary one for decompiled framework source) and puts the caret there. Agents use the
+   same request through `go_to_definition`. Columns are UTF-16 on the wire and converted both ways.
 
 The server ends with its project, and when the app quits.

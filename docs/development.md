@@ -9,11 +9,15 @@
 ## Build, run, test
 
 ```sh
-cargo build                     # target/debug/code-code.exe
-cargo run -- path\to\App.slnx   # run, opening a solution
-cargo test                      # unit tests
-cargo build --release           # optimised build
+cargo build                           # target/debug/code-code.exe
+cargo run -- path\to\App.slnx         # run, opening a solution
+cargo run -- serve path\to\App.slnx   # run headless: the engine and the MCP server, no window
+cargo test                            # unit tests of every crate
+cargo build --release                 # optimised build
 ```
+
+The engine and the MCP server build and test without a display; only the desktop app needs one
+to run.
 
 The build must stay warning-free (TR-70).
 
@@ -25,7 +29,10 @@ Rebuilding on Windows fails with "Access is denied" while `code-code.exe` is run
 ## Repository layout
 
 ```
-src/          the app (see architecture.md for each module)
+crates/core/  the engine, with no UI (see architecture.md for each module)
+crates/mcp/   the MCP server and its tools
+crates/gui/   the desktop app
+src/          the code-code binary: window, `serve`, `--dump`, `--mcp-stdio`
 roslyn/       an earlier Roslyn helper prototype (.NET), superseded by the Roslyn language server (D-11)
 docs/         this documentation
 ```
@@ -41,11 +48,18 @@ Roslyn project's `wwwroot/` are not committed.
 - Title-bar elements that take clicks must call `.occlude()` (see decision D-07).
 - Use the design system's components (buttons, menus, `resize_handle`, resizable panels) rather
   than hand-made look-alikes.
-- Workspaces reach the shell by emitting a `WorkspaceEvent`, never by calling it.
+- Behavior belongs in the engine (`crates/core`); frontends show its state and call its methods.
+  If the window and an MCP tool would both need it, it is engine code. The engine never depends
+  on a UI crate and never asks the user anything.
+- A frontend that changes the engine reads it again when the engine says so (`Event`), rather
+  than keeping its own copy. The desktop app's `WorkspaceView::update_model` changes the
+  workspace and reconciles the view at once.
+- Workspace views reach the shell by emitting a `WorkspaceEvent`, never by calling it.
 - A new concern gets its own file next to its siblings (`workspace/`, `panels/`, `ui/`), not more
   lines in `mod.rs`.
 - Semantic colors come from `theme.rs`; anything two views draw alike belongs in `ui/`.
-- Long-running work goes to the background executor; UI state changes stay on the UI thread.
+- Blocking work goes to `runtime::background`; engine state changes stay on the engine's thread,
+  in tasks that hold a `WeakModel` across their awaits.
 - Commit messages: imperative subject of 50 characters or fewer, body only when it adds something.
 
 ## GPUI Kit notes
@@ -59,18 +73,19 @@ Roslyn project's `wwwroot/` are not committed.
 
 ## Adding an MCP tool
 
-1. Add it to `Tool` in `src/mcp/tools.rs`: the variant, its entry in `Tool::ALL`, its name and
-   its definition (description, JSON schema).
-2. Handle it in `Shell::tool` in `src/shell/tools.rs` with a method of its own, reading the
-   arguments through `ToolArgs` and reusing workspace methods; return `ToolResult::Done`, or
-   `ToolResult::Later` for work that finishes later.
-3. Document it in [mcp.md](mcp.md).
+1. Add it to `Tool` in `crates/mcp/src/tools.rs`: the variant, its entry in `Tool::ALL`, its
+   name and its definition (description, JSON schema).
+2. Handle it in `call_tool` in `crates/mcp/src/handlers/mod.rs`, with a function of its own in
+   the handler file for what it acts on, reading the arguments through `ToolArgs` and calling
+   engine methods. A call that waits for the engine awaits `wait_until`. Its JSON goes in
+   `reports.rs` when another tool answers the same way.
+3. Document it in [mcp.md](mcp.md) and the README's tool table.
 
 ## Adding a palette or a status bar button
 
-- A Ctrl+P-style popup is a `PaletteDelegate` (`src/ui/palette.rs`): it supplies the rows for a
-  query and the type of a choice. Show it with `Workspace::show_palette`. `panels/quick_open.rs`
-  is the example.
+- A Ctrl+P-style popup is a `PaletteDelegate` (`crates/gui/src/ui/palette.rs`): it supplies the
+  rows for a query and the type of a choice. Show it with `WorkspaceView::show_palette`.
+  `panels/quick_open.rs` is the example.
 - A status bar button is `ui::status_bar::button`. One that opens a popup above itself is
-  `popup_button` with a `PopupAnchor` kept on the workspace, opened and closed with
-  `Workspace::open_status_popup` / `close_status_popup`. `workspace/branch.rs` is the example.
+  `popup_button` with a `PopupAnchor` kept on the view, opened and closed with
+  `WorkspaceView::open_status_popup` / `close_status_popup`. `workspace/branch.rs` is the example.

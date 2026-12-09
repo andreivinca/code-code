@@ -1,0 +1,340 @@
+//! The workspace's actions: their names, their keys, and the handlers that
+//! pass each one on to the part of the workspace that does the work.
+
+use std::path::PathBuf;
+
+use code_code_core::workspace::{BuildScope, Step, Workspace};
+use gpui_kit::component::input::GoToDefinition;
+use gpui_kit::*;
+
+use super::side_panel::RightTab;
+use super::{WorkspaceEvent, WorkspaceView};
+use crate::panels::quick_open::QuickOpen;
+
+gpui_kit::actions!(
+    code_code,
+    [
+        OpenSolution,
+        OpenFile,
+        GoToFile,
+        FindInFiles,
+        NextSearchResult,
+        PreviousSearchResult,
+        ShowExplorer,
+        ShowChanges,
+        ShowDebug,
+        CloseSolution,
+        Save,
+        SaveAll,
+        CloseTab,
+        NextTab,
+        PreviousTab,
+        NavigateBack,
+        NavigateForward,
+        Start,
+        StartWithoutDebugging,
+        Stop,
+        Restart,
+        BreakAll,
+        StepOver,
+        StepInto,
+        StepOut,
+        ToggleBreakpoint,
+        BuildSolution,
+        RebuildSolution,
+        BuildStartup,
+        ToggleTerminal,
+        NewTerminal,
+        RevealInExplorer,
+        RenameInExplorer,
+        CopyInExplorer,
+        PasteInExplorer,
+        DeleteInExplorer,
+    ]
+);
+
+/// The key context of a focused tree (gpui-kit's `Tree`), for the Solution Explorer's keys.
+const TREE: &str = "Tree";
+
+/// The key context of a focused editor (gpui-kit's `Input`), for the actions it handles itself.
+const EDITOR: &str = "Input";
+
+/// `mod!("s")` is Cmd+S on macOS and Ctrl+S elsewhere (like Visual Studio).
+macro_rules! m {
+    ($keys:literal) => {
+        if cfg!(target_os = "macos") { concat!("cmd-", $keys) } else { concat!("ctrl-", $keys) }
+    };
+}
+
+pub fn bind_keys(cx: &mut App) {
+    cx.bind_keys([
+        KeyBinding::new(m!("shift-o"), OpenSolution, None),
+        KeyBinding::new(m!("o"), OpenFile, None),
+        KeyBinding::new(m!("p"), GoToFile, None),
+        KeyBinding::new(m!("shift-f"), FindInFiles, None),
+        KeyBinding::new("f4", NextSearchResult, None),
+        KeyBinding::new("shift-f4", PreviousSearchResult, None),
+        KeyBinding::new(m!("shift-e"), ShowExplorer, None),
+        KeyBinding::new("ctrl-shift-g", ShowChanges, None),
+        KeyBinding::new(m!("s"), Save, None),
+        KeyBinding::new(m!("shift-s"), SaveAll, None),
+        KeyBinding::new("ctrl-f4", CloseTab, None),
+        KeyBinding::new("ctrl-tab", NextTab, None),
+        KeyBinding::new("ctrl-shift-tab", PreviousTab, None),
+        KeyBinding::new("alt-left", NavigateBack, Some("Workspace")),
+        KeyBinding::new("alt-right", NavigateForward, Some("Workspace")),
+        KeyBinding::new("alt-left", NavigateBack, Some("DocumentEditor > Input")),
+        KeyBinding::new("alt-right", NavigateForward, Some("DocumentEditor > Input")),
+        KeyBinding::new("f5", Start, None),
+        KeyBinding::new("ctrl-f5", StartWithoutDebugging, None),
+        KeyBinding::new("shift-f5", Stop, None),
+        KeyBinding::new("ctrl-shift-f5", Restart, None),
+        KeyBinding::new("f10", StepOver, None),
+        KeyBinding::new("f11", StepInto, None),
+        KeyBinding::new("shift-f11", StepOut, None),
+        KeyBinding::new("f9", ToggleBreakpoint, None),
+        KeyBinding::new("f12", GoToDefinition, Some(EDITOR)),
+        KeyBinding::new(m!("shift-b"), BuildSolution, None),
+        KeyBinding::new("ctrl-`", ToggleTerminal, None),
+        KeyBinding::new("ctrl-shift-`", NewTerminal, None),
+        KeyBinding::new("ctrl-[", RevealInExplorer, None),
+        KeyBinding::new("f2", RenameInExplorer, Some(TREE)),
+        KeyBinding::new(m!("c"), CopyInExplorer, Some(TREE)),
+        KeyBinding::new(m!("v"), PasteInExplorer, Some(TREE)),
+        KeyBinding::new("delete", DeleteInExplorer, Some(TREE)),
+    ]);
+}
+
+impl WorkspaceView {
+    /// Route the workspace's actions to their handlers.
+    pub(super) fn handle_actions(root: Div, cx: &mut Context<Self>) -> Div {
+        root.on_action(cx.listener(Self::on_open_solution))
+            .on_action(cx.listener(Self::on_open_file))
+            .on_action(cx.listener(Self::on_go_to_file))
+            .on_action(cx.listener(Self::on_find_in_files))
+            .on_action(cx.listener(Self::on_next_search_result))
+            .on_action(cx.listener(Self::on_previous_search_result))
+            .on_action(cx.listener(Self::on_show_explorer))
+            .on_action(cx.listener(Self::on_show_changes))
+            .on_action(cx.listener(Self::on_show_debug))
+            .on_action(cx.listener(Self::on_close_solution))
+            .on_action(cx.listener(Self::on_save))
+            .on_action(cx.listener(Self::on_save_all))
+            .on_action(cx.listener(Self::on_close_tab))
+            .on_action(cx.listener(Self::on_next_tab))
+            .on_action(cx.listener(Self::on_previous_tab))
+            .on_action(cx.listener(Self::on_navigate_back))
+            .on_action(cx.listener(Self::on_navigate_forward))
+            .on_action(cx.listener(Self::on_start))
+            .on_action(cx.listener(Self::on_start_without_debugging))
+            .on_action(cx.listener(Self::on_stop))
+            .on_action(cx.listener(Self::on_restart))
+            .on_action(cx.listener(Self::on_break_all))
+            .on_action(cx.listener(Self::on_step_over))
+            .on_action(cx.listener(Self::on_step_into))
+            .on_action(cx.listener(Self::on_step_out))
+            .on_action(cx.listener(Self::on_toggle_breakpoint))
+            .on_action(cx.listener(Self::on_build_solution))
+            .on_action(cx.listener(Self::on_rebuild_solution))
+            .on_action(cx.listener(Self::on_build_startup))
+            .on_action(cx.listener(Self::on_toggle_terminal))
+            .on_action(cx.listener(Self::on_new_terminal))
+            .on_action(cx.listener(Self::on_reveal))
+    }
+
+    fn on_open_solution(&mut self, _: &OpenSolution, window: &mut Window, cx: &mut Context<Self>) {
+        let rx = cx.prompt_for_paths(PathPromptOptions { files: true, directories: false, multiple: false, prompt: Some("Open Solution".into()) });
+        cx.spawn_in(window, async move |this, cx| {
+            if let Ok(Ok(Some(paths))) = rx.await {
+                if let Some(path) = paths.into_iter().next() {
+                    let _ = this.update(cx, |this, cx| this.open_project(path, cx));
+                }
+            }
+        })
+        .detach();
+    }
+
+    fn on_go_to_file(&mut self, _: &GoToFile, window: &mut Window, cx: &mut Context<Self>) {
+        let Some(dir) = self.model.read().project().map(|p| p.dir().to_path_buf()) else { return };
+        if self.refocus_palette::<QuickOpen>(window, cx) {
+            return;
+        }
+        let files = {
+            let workspace = self.model.read();
+            // Open documents first, the active one last (VS Code offers the previous file on top).
+            let mut recent: Vec<PathBuf> = workspace.docs().iter().map(|d| d.path.clone()).collect();
+            if let Some(active) = workspace.docs().active_index() {
+                let path = recent.remove(active);
+                recent.push(path);
+            }
+            QuickOpen::new(workspace.explorer(), &dir, recent)
+        };
+        self.show_palette(files, |this, path, window, cx| this.update_model(|w| w.open_file(path, true), window, cx), window, cx);
+    }
+
+    fn on_open_file(&mut self, _: &OpenFile, window: &mut Window, cx: &mut Context<Self>) {
+        let rx = cx.prompt_for_paths(PathPromptOptions { files: true, directories: false, multiple: true, prompt: Some("Open File".into()) });
+        cx.spawn_in(window, async move |this, cx| {
+            if let Ok(Ok(Some(paths))) = rx.await {
+                let _ = this.update_in(cx, |this, window, cx| {
+                    for path in paths {
+                        this.update_model(|w| w.open_file(&path, true), window, cx);
+                    }
+                });
+            }
+        })
+        .detach();
+    }
+
+    fn on_close_solution(&mut self, _: &CloseSolution, _: &mut Window, cx: &mut Context<Self>) {
+        if self.model.read().project().is_some() {
+            cx.emit(WorkspaceEvent::CloseProject);
+        }
+    }
+
+    fn on_save(&mut self, _: &Save, window: &mut Window, cx: &mut Context<Self>) {
+        let active = self.model.read().docs().active_index();
+        if let Some(ix) = active {
+            self.update_model(|w| w.save_document(ix), window, cx);
+        }
+    }
+
+    fn on_save_all(&mut self, _: &SaveAll, window: &mut Window, cx: &mut Context<Self>) {
+        self.update_model(Workspace::save_all, window, cx);
+    }
+
+    fn on_close_tab(&mut self, _: &CloseTab, window: &mut Window, cx: &mut Context<Self>) {
+        let active = self.model.read().docs().active_index();
+        if let Some(ix) = active {
+            self.close_doc(ix, window, cx);
+        }
+    }
+
+    fn on_next_tab(&mut self, _: &NextTab, window: &mut Window, cx: &mut Context<Self>) {
+        let (active, n) = (self.model.read().docs().active_index(), self.model.read().docs().len());
+        if let Some(a) = active {
+            self.update_model(|w| w.activate_document((a + 1) % n, true), window, cx);
+        }
+    }
+
+    fn on_previous_tab(&mut self, _: &PreviousTab, window: &mut Window, cx: &mut Context<Self>) {
+        let (active, n) = (self.model.read().docs().active_index(), self.model.read().docs().len());
+        if let Some(a) = active {
+            self.update_model(|w| w.activate_document((a + n - 1) % n, true), window, cx);
+        }
+    }
+
+    fn on_start(&mut self, _: &Start, window: &mut Window, cx: &mut Context<Self>) {
+        self.update_model(Workspace::start_or_continue, window, cx);
+    }
+
+    fn on_navigate_back(&mut self, _: &NavigateBack, window: &mut Window, cx: &mut Context<Self>) {
+        self.update_model(|w| w.navigate_history(true), window, cx);
+    }
+
+    fn on_navigate_forward(&mut self, _: &NavigateForward, window: &mut Window, cx: &mut Context<Self>) {
+        self.update_model(|w| w.navigate_history(false), window, cx);
+    }
+
+    fn on_start_without_debugging(&mut self, _: &StartWithoutDebugging, window: &mut Window, cx: &mut Context<Self>) {
+        let _ = self.update_model(|w| w.start(false), window, cx);
+    }
+
+    fn on_stop(&mut self, _: &Stop, window: &mut Window, cx: &mut Context<Self>) {
+        self.update_model(Workspace::stop, window, cx);
+    }
+
+    fn on_restart(&mut self, _: &Restart, window: &mut Window, cx: &mut Context<Self>) {
+        self.update_model(Workspace::restart, window, cx);
+    }
+
+    fn on_break_all(&mut self, _: &BreakAll, window: &mut Window, cx: &mut Context<Self>) {
+        let _ = self.update_model(Workspace::pause_debugging, window, cx);
+    }
+
+    fn on_step_over(&mut self, _: &StepOver, window: &mut Window, cx: &mut Context<Self>) {
+        self.step(Step::Over, window, cx);
+    }
+
+    fn on_step_into(&mut self, _: &StepInto, window: &mut Window, cx: &mut Context<Self>) {
+        self.step(Step::Into, window, cx);
+    }
+
+    fn on_step_out(&mut self, _: &StepOut, window: &mut Window, cx: &mut Context<Self>) {
+        self.step(Step::Out, window, cx);
+    }
+
+    /// Take one step from where the app paused; nothing happens while it runs.
+    pub(super) fn step(&mut self, step: Step, window: &mut Window, cx: &mut Context<Self>) {
+        let _ = self.update_model(|w| w.continue_debugging(Some(step)), window, cx);
+    }
+
+    fn on_toggle_breakpoint(&mut self, _: &ToggleBreakpoint, window: &mut Window, cx: &mut Context<Self>) {
+        self.update_model(Workspace::toggle_breakpoint_at_caret, window, cx);
+    }
+
+    fn on_build_solution(&mut self, _: &BuildSolution, window: &mut Window, cx: &mut Context<Self>) {
+        let _ = self.update_model(|w| w.build(BuildScope::Solution, false), window, cx);
+    }
+
+    fn on_rebuild_solution(&mut self, _: &RebuildSolution, window: &mut Window, cx: &mut Context<Self>) {
+        let _ = self.update_model(|w| w.build(BuildScope::Solution, true), window, cx);
+    }
+
+    fn on_build_startup(&mut self, _: &BuildStartup, window: &mut Window, cx: &mut Context<Self>) {
+        let _ = self.update_model(|w| w.build(BuildScope::StartupProjects, false), window, cx);
+    }
+
+    fn on_toggle_terminal(&mut self, _: &ToggleTerminal, window: &mut Window, cx: &mut Context<Self>) {
+        self.update_model(Workspace::toggle_terminal_panel, window, cx);
+    }
+
+    fn on_new_terminal(&mut self, _: &NewTerminal, window: &mut Window, cx: &mut Context<Self>) {
+        self.update_model(Workspace::new_terminal_tab, window, cx);
+    }
+
+    fn on_reveal(&mut self, _: &RevealInExplorer, _: &mut Window, cx: &mut Context<Self>) {
+        self.reveal_active_doc(cx);
+    }
+
+    /// The Solution Explorer handles these itself, so the Changes tree leaves them alone.
+    pub(super) fn on_rename_in_explorer(&mut self, _: &RenameInExplorer, window: &mut Window, cx: &mut Context<Self>) {
+        self.rename_selected(window, cx);
+    }
+
+    pub(super) fn on_copy_in_explorer(&mut self, _: &CopyInExplorer, _: &mut Window, cx: &mut Context<Self>) {
+        self.copy_selected(cx);
+    }
+
+    pub(super) fn on_paste_in_explorer(&mut self, _: &PasteInExplorer, _: &mut Window, cx: &mut Context<Self>) {
+        self.paste_selected(cx);
+    }
+
+    pub(super) fn on_delete_in_explorer(&mut self, _: &DeleteInExplorer, window: &mut Window, cx: &mut Context<Self>) {
+        self.delete_selected(window, cx);
+    }
+
+    fn on_find_in_files(&mut self, _: &FindInFiles, window: &mut Window, cx: &mut Context<Self>) {
+        self.find_in_files(window, cx);
+    }
+
+    fn on_next_search_result(&mut self, _: &NextSearchResult, _: &mut Window, cx: &mut Context<Self>) {
+        self.step_search_result(true, cx);
+    }
+
+    fn on_previous_search_result(&mut self, _: &PreviousSearchResult, _: &mut Window, cx: &mut Context<Self>) {
+        self.step_search_result(false, cx);
+    }
+
+    fn on_show_explorer(&mut self, _: &ShowExplorer, window: &mut Window, cx: &mut Context<Self>) {
+        self.show_right_tab(RightTab::Explorer, window, cx);
+    }
+
+    fn on_show_changes(&mut self, _: &ShowChanges, window: &mut Window, cx: &mut Context<Self>) {
+        self.show_right_tab(RightTab::Changes, window, cx);
+    }
+
+    fn on_show_debug(&mut self, _: &ShowDebug, window: &mut Window, cx: &mut Context<Self>) {
+        self.update_model(Workspace::show_debug_tab, window, cx);
+    }
+}

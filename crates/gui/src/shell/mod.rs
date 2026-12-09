@@ -1,0 +1,278 @@
+//! The window root: the Projects panel on the left and the view of the workspace
+//! shown. The engine's [`Ide`] holds the projects; the shell keeps one view per
+//! loaded workspace, hands each the engine's events, and asks the questions only
+//! a window can (save before closing?).
+
+mod projects_panel;
+
+use std::collections::HashMap;
+use std::path::{Path, PathBuf};
+
+use code_code_core::Ide;
+use code_code_core::events::{Event, WorkspaceId};
+use code_code_core::runtime::Model;
+use gpui_kit::*;
+
+pub use projects_panel::ProjectsPanel;
+
+use crate::ui::prompts::{self, SaveChoice};
+use crate::workspace::{WorkspaceEvent, WorkspaceView};
+
+pub struct Shell {
+    ide: Model<Ide>,
+    panel: Entity<ProjectsPanel>,
+    /// The view of each loaded workspace.
+    views: HashMap<WorkspaceId, Entity<WorkspaceView>>,
+    /// Why agents cannot connect, when the MCP server did not start.
+    mcp_error: Option<String>,
+}
+
+impl Shell {
+    pub fn new(open: Option<PathBuf>, window: &mut Window, cx: &mut Context<Self>) -> Self {
+        let ide = Ide::new();
+        let port = ide.read().state().borrow().mcp_port();
+        let mcp_error = code_code_mcp::serve(&ide, port).err();
+        let weak = cx.weak_entity();
+        let panel = cx.new(|_| ProjectsPanel::new(weak, ide.read().state().clone()));
+        let mut this = Self { ide, panel, views: HashMap::new(), mcp_error };
+        this.listen(window, cx);
+        this.install_close_guard(window, cx);
+        let quit = this.ide.clone();
+        cx.on_app_quit(move |_, _| {
+            quit.update(Ide::shutdown);
+            async {}
+        })
+        .detach();
+        let restored = this.ide.update(|ide| ide.restore(open));
+        if let Err(error) = restored {
+            let title = error.to_string();
+            let detail = error.chain().skip(1).map(ToString::to_string).collect::<Vec<_>>().join(": ");
+            Self::prompt_error(&title, &detail, window, cx);
+        }
+        this.sync(window, cx);
+        if let (Some(error), Some(workspace)) = (this.mcp_error.take(), this.ide.read().current()) {
+            workspace.update(|w| w.set_status(error));
+        }
+        this
+    }
+
+    pub(crate) fn ide(&self) -> &Model<Ide> {
+        &self.ide
+    }
+
+    /// Hand the engine's events to the views they concern.
+    fn listen(&self, window: &mut Window, cx: &mut Context<Self>) {
+        let events = self.ide.read().events().subscribe();
+        cx.spawn_in(window, async move |this, cx| {
+            while let Ok(event) = events.recv().await {
+                if this.update_in(cx, |this, window, cx| this.on_event(event, window, cx)).is_err() {
+                    break;
+                }
+            }
+        })
+        .detach();
+    }
+
+    fn on_event(&mut self, event: Event, window: &mut Window, cx: &mut Context<Self>) {
+        match event {
+            Event::ProjectsChanged => self.sync(window, cx),
+            Event::WorkspaceChanged(id) => {
+                if let Some(view) = self.views.get(&id).cloned() {
+                    view.update(cx, |view, cx| view.reconcile(window, cx));
+                }
+                // The Projects panel shows whether a project runs or has unsaved files.
+                self.panel.update(cx, |_, cx| cx.notify());
+            }
+            Event::DiskChanged { workspace, structure } => {
+                if let Some(view) = self.views.get(&workspace).cloned() {
+                    view.update(cx, |view, cx| view.on_disk_changed(structure, cx));
+                }
+            }
+            Event::TerminalChanged { workspace, terminal } => {
+                if let Some(view) = self.views.get(&workspace).cloned() {
+                    view.update(cx, |view, cx| view.terminal_changed(terminal, cx));
+                }
+            }
+            Event::OpenUrl(url) => cx.open_url(&url),
+            Event::CopyToClipboard(text) => cx.write_to_clipboard(ClipboardItem::new_string(text)),
+            Event::PasteRequested { workspace, terminal, format } => {
+                let text = cx.read_from_clipboard().and_then(|c| c.text()).unwrap_or_default();
+                let workspace = self.views.get(&workspace).map(|view| view.read(cx).model().clone());
+                if let Some(workspace) = workspace {
+                    if let Some(terminal) = workspace.read().terminal(terminal) {
+                        terminal.write(format(&text).into_bytes());
+                    }
+                }
+            }
+        }
+    }
+
+    /// Bring the views in line with the engine: a view per loaded workspace, the
+    /// start page's when no project is shown, and the window's title.
+    fn sync(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let current = match self.ide.read().current() {
+            Some(current) => current,
+            None => self.ide.update(Ide::start_workspace),
+        };
+        let loaded = self.ide.read().loaded();
+        let mcp_port = self.ide.read().state().borrow().mcp_port();
+        self.views.retain(|id, _| loaded.iter().any(|w| w.read().id() == *id));
+        for workspace in loaded {
+            let id = workspace.read().id();
+            if !self.views.contains_key(&id) {
+                let panel = self.panel.clone();
+                let view = cx.new(|cx| WorkspaceView::new(workspace, panel, mcp_port, window, cx));
+                cx.subscribe_in(&view, window, Self::on_workspace_event).detach();
+                self.views.insert(id, view);
+            }
+        }
+        let current = current.read().id();
+        for (id, view) in &self.views {
+            let shown = *id == current;
+            view.update(cx, |view, cx| view.set_shown(shown, window, cx));
+        }
+        let title = {
+            let ide = self.ide.read();
+            ide.active().map(|ix| format!("{} - code-code", ide.projects()[ix].name()))
+        };
+        window.set_window_title(title.as_deref().unwrap_or("code-code"));
+        self.panel.update(cx, |_, cx| cx.notify());
+        cx.notify();
+    }
+
+    fn current_view(&self) -> Option<Entity<WorkspaceView>> {
+        let id = self.ide.read().current()?.read().id();
+        self.views.get(&id).cloned()
+    }
+
+    fn on_workspace_event(&mut self, view: &Entity<WorkspaceView>, event: &WorkspaceEvent, window: &mut Window, cx: &mut Context<Self>) {
+        match event {
+            WorkspaceEvent::OpenProject(path) => self.open_project(path.clone(), window, cx),
+            WorkspaceEvent::CloseProject => {
+                let workspace = view.read(cx).model().clone();
+                let ix = self.ide.read().projects().iter().position(|p| p.workspace() == Some(&workspace));
+                if let Some(ix) = ix {
+                    self.close_project_at(ix, window, cx);
+                }
+            }
+        }
+    }
+
+    /// Show the project at `ix`, loading it the first time.
+    pub fn activate(&mut self, ix: usize, window: &mut Window, cx: &mut Context<Self>) {
+        if let Err(error) = self.ide.update(|ide| ide.activate(ix)) {
+            let path = self.ide.read().projects().get(ix).map(|p| p.path().to_path_buf());
+            if let Some(path) = path {
+                Self::report_open_error(&path, &error, window, cx);
+            }
+        }
+        self.sync(window, cx);
+    }
+
+    /// Switch to `path` if it is already a project, otherwise add it.
+    pub fn open_project(&mut self, path: PathBuf, window: &mut Window, cx: &mut Context<Self>) {
+        if let Err(error) = self.ide.update(|ide| ide.open_project(path.clone())) {
+            Self::report_open_error(&path, &error, window, cx);
+        }
+        self.sync(window, cx);
+    }
+
+    /// Tell the user a project did not open.
+    fn report_open_error(path: &Path, error: &anyhow::Error, window: &mut Window, cx: &mut Context<Self>) {
+        Self::prompt_error(&format!("Could not open {}", path.display()), &format!("{error:#}"), window, cx);
+    }
+
+    fn prompt_error(message: &str, detail: &str, window: &mut Window, cx: &mut Context<Self>) {
+        let _ = window.prompt(PromptLevel::Critical, message, Some(detail), &["OK"], cx);
+    }
+
+    /// Close a project, asking first if it has unsaved changes.
+    pub fn close_project_at(&mut self, ix: usize, window: &mut Window, cx: &mut Context<Self>) {
+        let (dirty, name, path) = {
+            let ide = self.ide.read();
+            let Some(project) = ide.projects().get(ix) else { return };
+            let dirty = project.workspace().map_or(0, |w| w.read().dirty_count());
+            (dirty, project.name().to_string(), project.path().to_path_buf())
+        };
+        if dirty == 0 {
+            self.remove_project(ix, window, cx);
+            return;
+        }
+        let message = format!("Save changes to {dirty} file(s) in {name} before closing it?");
+        let answer = prompts::ask_to_save(&message, "Save All", window, cx);
+        cx.spawn_in(window, async move |this, cx| {
+            let choice = answer.await;
+            if choice == SaveChoice::Cancel {
+                return;
+            }
+            let _ = this.update_in(cx, |this, window, cx| {
+                let found = {
+                    let ide = this.ide.read();
+                    ide.projects().iter().position(|p| p.path() == path).map(|ix| (ix, ide.projects()[ix].workspace().cloned()))
+                };
+                let Some((ix, workspace)) = found else { return };
+                if let (SaveChoice::Save, Some(workspace)) = (choice, workspace) {
+                    workspace.update(|w| w.save_all());
+                }
+                this.remove_project(ix, window, cx);
+            });
+        })
+        .detach();
+    }
+
+    fn remove_project(&mut self, ix: usize, window: &mut Window, cx: &mut Context<Self>) {
+        let neighbour = {
+            let ide = self.ide.read();
+            let shown_next = match ide.active() == Some(ix) {
+                true if ix + 1 < ide.projects().len() => Some(ix + 1),
+                true => ix.checked_sub(1),
+                false => None,
+            };
+            shown_next.map(|next| ide.projects()[next].path().to_path_buf())
+        };
+        if let Err(error) = self.ide.update(|ide| ide.close_project(ix)) {
+            if let Some(path) = neighbour {
+                Self::report_open_error(&path, &error, window, cx);
+            }
+        }
+        self.sync(window, cx);
+    }
+
+    /// Ask before closing the window when any project has unsaved changes.
+    fn install_close_guard(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let ide = self.ide.clone();
+        window.on_window_should_close(cx, move |window, cx| {
+            ide.read().persist();
+            let workspaces = ide.read().loaded();
+            let dirty: usize = workspaces.iter().map(|w| w.read().dirty_count()).sum();
+            if dirty == 0 {
+                ide.update(Ide::shutdown);
+                return true;
+            }
+            let answer = prompts::ask_to_save(&format!("Save changes to {dirty} file(s) before closing?"), "Save All", window, cx);
+            let ide = ide.clone();
+            window
+                .spawn(cx, async move |cx| {
+                    let choice = answer.await;
+                    if choice == SaveChoice::Cancel {
+                        return;
+                    }
+                    if choice == SaveChoice::Save {
+                        for workspace in ide.read().loaded() {
+                            workspace.update(|w| w.save_all());
+                        }
+                    }
+                    ide.update(Ide::shutdown);
+                    let _ = cx.update(|window, _| window.remove_window());
+                })
+                .detach();
+            false
+        });
+    }
+}
+
+impl Render for Shell {
+    fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
+        div().size_full().children(self.current_view())
+    }
+}

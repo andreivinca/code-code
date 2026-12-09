@@ -1,0 +1,364 @@
+//! The editors of a workspace's documents: one per open document, made when the
+//! engine opens it and dropped when it closes. An editor reports its edits and
+//! caret to the engine, and takes the text and caret the engine changes. It
+//! draws the breakpoints and current statement, and C# editors go to definitions.
+
+use std::collections::HashMap;
+use std::ops::Range;
+use std::path::{Path, PathBuf};
+use std::rc::Rc;
+
+use code_code_core::debugger::LineEdit;
+use code_code_core::events::DocumentId;
+use code_code_core::language_server::{path_from_uri, utf16_column};
+use code_code_core::runtime::{Model, WeakModel};
+use code_code_core::workspace::{Content, Workspace, is_csharp};
+use code_code_core::{document, paths};
+use gpui_kit::component::diff::{DiffFile, DiffState};
+use gpui_kit::component::input::{
+    DefinitionProvider, EditorState, GutterColumn, InputEditsEvent, InputEvent, InputHit, InputHitArea, LineDecoration,
+    LineDecorationCollection, LineDecorationProvider, Position, Rope, RopeExt, ShowDocumentHandler, TabSize,
+};
+use gpui_kit::*;
+use lsp_types::LocationLink;
+
+use super::WorkspaceView;
+use crate::theme;
+use crate::ui::icons;
+
+/// What a document's tab shows: a file to edit, or a file's git changes (read-only).
+pub(super) enum DocView {
+    Editor(Entity<EditorState>),
+    Diff(Entity<DiffState>),
+}
+
+/// The view of one document.
+pub(super) struct DocEditor {
+    pub(super) view: DocView,
+    /// The engine's text this view shows.
+    text_revision: u64,
+    /// The engine's caret move this view applied last.
+    cursor_revision: u64,
+    /// Whether the editor goes to C# definitions (a C# file of a .NET solution).
+    csharp: bool,
+    /// The breakpoints and current statement its editor draws; none in a diff.
+    _marks: Option<LineDecorationCollection>,
+    _subscriptions: Vec<Subscription>,
+}
+
+impl DocEditor {
+    pub(super) fn editor(&self) -> Option<&Entity<EditorState>> {
+        match &self.view {
+            DocView::Editor(editor) => Some(editor),
+            DocView::Diff(_) => None,
+        }
+    }
+}
+
+#[derive(Default)]
+pub(super) struct Editors(HashMap<DocumentId, DocEditor>);
+
+impl Editors {
+    pub(super) fn get(&self, id: DocumentId) -> Option<&DocEditor> {
+        self.0.get(&id)
+    }
+
+    /// The editor of document `id`, unless it is a diff.
+    pub(super) fn editor(&self, id: DocumentId) -> Option<&Entity<EditorState>> {
+        self.0.get(&id).and_then(DocEditor::editor)
+    }
+
+    /// Give document `id` the keyboard.
+    pub(super) fn focus(&self, id: DocumentId, window: &mut Window, cx: &mut App) {
+        match self.0.get(&id).map(|doc| &doc.view) {
+            Some(DocView::Editor(editor)) => editor.update(cx, |e, cx| e.focus(window, cx)),
+            Some(DocView::Diff(state)) => state.read(cx).focus_handle(cx).focus(window, cx),
+            None => {}
+        }
+    }
+
+    /// Make the editors draw the marks again after they changed.
+    pub(super) fn redraw(&self, cx: &mut App) {
+        for editor in self.0.values().filter_map(DocEditor::editor) {
+            editor.update(cx, |_, cx| cx.notify());
+        }
+    }
+
+    /// Bring the editors in line with the workspace's documents.
+    pub(super) fn sync(&mut self, model: &Model<Workspace>, window: &mut Window, cx: &mut Context<WorkspaceView>) {
+        let documents: Vec<DocumentId> = model.read().docs().iter().map(|doc| doc.id()).collect();
+        self.0.retain(|id, _| documents.contains(id));
+        for id in documents {
+            if !self.0.contains_key(&id) {
+                let editor = open(model, id, window, cx);
+                self.0.insert(id, editor);
+            }
+            self.take_changes(model, id, window, cx);
+        }
+    }
+
+    /// Apply what the engine changed in document `id`: its text, its caret, and
+    /// whether it is a C# document (it may have been renamed).
+    fn take_changes(&mut self, model: &Model<Workspace>, id: DocumentId, window: &mut Window, cx: &mut Context<WorkspaceView>) {
+        let Some(view) = self.0.get_mut(&id) else { return };
+        let (text, cursor, csharp) = {
+            let workspace = model.read();
+            let Some(doc) = workspace.document(id) else { return };
+            let text = (doc.text_revision() != view.text_revision).then(|| (doc.text_revision(), Shown::of(doc.content())));
+            let cursor = (doc.cursor_revision() != view.cursor_revision).then(|| (doc.cursor_revision(), doc.cursor()));
+            (text, cursor, is_csharp(&doc.path) && workspace.solution().is_some())
+        };
+        if let Some((revision, shown)) = text {
+            view.text_revision = revision;
+            match (&view.view, shown) {
+                (DocView::Editor(editor), Shown::Text(text)) => replace_text(editor, text, window, cx),
+                (DocView::Diff(state), Shown::Diff(Some(patch))) => {
+                    let files = DiffFile::parse(&patch).unwrap_or_default();
+                    state.update(cx, |state, cx| state.set_files(files, cx));
+                }
+                _ => {}
+            }
+        }
+        if let (Some((revision, position)), Some(editor)) = (cursor, view.editor().cloned()) {
+            view.cursor_revision = revision;
+            editor.update(cx, |state, cx| state.set_cursor_position(position, window, cx));
+        }
+        if csharp != view.csharp {
+            view.csharp = csharp;
+            if let Some(editor) = view.editor() {
+                set_definitions(editor, csharp.then(|| (model.downgrade(), id)), cx);
+            }
+        }
+    }
+}
+
+/// What a document shows, copied out of the engine.
+enum Shown {
+    Text(String),
+    Diff(Option<String>),
+}
+
+impl Shown {
+    fn of(content: &Content) -> Self {
+        match content {
+            Content::Text { text, .. } => Shown::Text(text.clone()),
+            Content::Diff { patch, .. } => Shown::Diff(patch.clone()),
+        }
+    }
+}
+
+/// Replace an editor's text with what the engine read from the disk, keeping the
+/// caret where it was (clamped to the new text).
+fn replace_text(editor: &Entity<EditorState>, text: String, window: &mut Window, cx: &mut App) {
+    editor.update(cx, |state, cx| {
+        if state.value().as_ref() == text {
+            return;
+        }
+        let cursor = state.cursor().min(text.len());
+        state.set_value(text.clone(), window, cx);
+        let cursor = (0..=cursor).rev().find(|c| text.is_char_boundary(*c)).unwrap_or(0);
+        state.set_selected_range(cursor..cursor, cx);
+    });
+}
+
+/// The view of document `id`, just opened.
+fn open(model: &Model<Workspace>, id: DocumentId, window: &mut Window, cx: &mut Context<WorkspaceView>) -> DocEditor {
+    let (path, shown, text_revision) = {
+        let workspace = model.read();
+        let doc = workspace.document(id).expect("listed above");
+        (doc.path.clone(), Shown::of(doc.content()), doc.text_revision())
+    };
+    match shown {
+        Shown::Text(text) => open_editor(model, id, &path, text, text_revision, window, cx),
+        Shown::Diff(patch) => {
+            let files = patch.as_deref().and_then(|patch| DiffFile::parse(patch).ok()).unwrap_or_default();
+            let state = cx.new(|cx| DiffState::new(files, cx));
+            DocEditor { view: DocView::Diff(state), text_revision, cursor_revision: 0, csharp: false, _marks: None, _subscriptions: Vec::new() }
+        }
+    }
+}
+
+fn open_editor(
+    model: &Model<Workspace>,
+    id: DocumentId,
+    path: &Path,
+    text: String,
+    text_revision: u64,
+    window: &mut Window,
+    cx: &mut Context<WorkspaceView>,
+) -> DocEditor {
+    let language = document::language_for(path);
+    let editor = cx.new(|cx| {
+        EditorState::new(window, cx)
+            .language(language)
+            .line_number(true)
+            .tab_size(TabSize { tab_size: 4, hard_tabs: false })
+            // Ctrl+F: the editor's own find and replace panel.
+            .searchable(true)
+            .default_value(text)
+    });
+    let marks = editor.update(cx, |state, cx| state.create_line_decorations_collection(Rc::new(EditorMarks { workspace: model.downgrade(), id }), cx));
+    let changes = cx.subscribe(&editor, move |this, editor, event: &InputEvent, cx| {
+        if matches!(event, InputEvent::Change) {
+            let text = editor.read(cx).value().to_string();
+            this.model.update(|w| w.set_document_text(id, text));
+        }
+    });
+    let edits = cx.subscribe(&editor, move |this, _, event: &InputEditsEvent, _| {
+        let edits: Vec<LineEdit> = event
+            .edits()
+            .iter()
+            .map(|(edit, _)| LineEdit {
+                start_row: edit.start_position.row,
+                start_column: edit.start_position.column,
+                old_end_row: edit.old_end_position.row,
+                old_end_column: edit.old_end_position.column,
+                new_end_row: edit.new_end_position.row,
+            })
+            .collect();
+        this.model.update(|w| w.follow_edits(id, &edits));
+    });
+    let caret = cx.observe(&editor, move |this, editor, cx| {
+        let position = editor.read(cx).cursor_position();
+        this.model.update(|w| w.set_cursor(id, position));
+    });
+    let mut doc = DocEditor {
+        view: DocView::Editor(editor),
+        text_revision,
+        cursor_revision: 0,
+        csharp: false,
+        _marks: Some(marks),
+        _subscriptions: vec![changes, edits, caret],
+    };
+    let csharp = is_csharp(path) && model.read().solution().is_some();
+    if csharp {
+        doc.csharp = true;
+        if let Some(editor) = doc.editor() {
+            set_definitions(editor, Some((model.downgrade(), id)), cx);
+        }
+    }
+    doc
+}
+
+/// Give a C# editor Go to Definition, or take it away (`None`).
+fn set_definitions(editor: &Entity<EditorState>, definitions: Option<(WeakModel<Workspace>, DocumentId)>, cx: &mut Context<WorkspaceView>) {
+    let show_document = definitions.as_ref().map(|_| show_document_handler(cx));
+    editor.update(cx, |state, _| {
+        let lsp = state.lsp_mut();
+        lsp.definition_provider = definitions.map(|(workspace, id)| Rc::new(Definitions { workspace, id }) as Rc<dyn DefinitionProvider>);
+        lsp.show_document = show_document;
+    });
+}
+
+/// Follow a Go to Definition into the editor: the workspace opens the file, as
+/// the editor itself can only move within its own text. Deferred, as the
+/// editor asking is still being updated.
+fn show_document_handler(cx: &mut Context<WorkspaceView>) -> ShowDocumentHandler {
+    let view = cx.weak_entity();
+    Rc::new(move |params, window, cx| {
+        let Some(path) = path_from_uri(&params.uri) else {
+            return false;
+        };
+        let position = params.selection.map(|range| range.start).unwrap_or_default();
+        let view = view.clone();
+        window.defer(cx, move |window, cx| {
+            let _ = view.update(cx, |this, cx| this.show_definition(&path, position, window, cx));
+        });
+        true
+    })
+}
+
+impl WorkspaceView {
+    /// Open `path` with the caret at `position`, a protocol position (UTF-16 columns).
+    fn show_definition(&mut self, path: &Path, position: Position, window: &mut Window, cx: &mut Context<Self>) {
+        self.update_model(|w| w.open_position(path, position, true), window, cx);
+    }
+
+    /// Select `len` bytes from the active editor's caret (a search match it was put on).
+    pub(super) fn select_from_cursor(&mut self, len: usize, cx: &mut Context<Self>) {
+        let active = self.model.read().docs().active().map(|doc| doc.id());
+        if let Some(editor) = active.and_then(|id| self.editors.editor(id)) {
+            editor.update(cx, |state, cx| {
+                let start = state.cursor();
+                let end = (start + len).min(state.value().len());
+                state.set_selected_range(start..end, cx);
+            });
+        }
+    }
+
+    /// A press in an editor's breakpoint column toggles the breakpoint of its row.
+    /// Returns whether it did, so the press does not also move the caret.
+    pub(super) fn click_gutter(&mut self, id: DocumentId, position: Point<Pixels>, window: &mut Window, cx: &mut Context<Self>) -> bool {
+        let Some(editor) = self.editors.editor(id) else { return false };
+        let Some(InputHit { area: InputHitArea::Gutter { column: Some(GutterColumn::Icons), .. }, row: Some(row), .. }) = editor.read(cx).hit_test(position) else {
+            return false;
+        };
+        let Some(path) = self.model.read().document(id).map(|d| d.path.clone()) else { return false };
+        self.update_model(|w| w.toggle_breakpoint(&path, row), window, cx);
+        true
+    }
+}
+
+/// One editor's share of the marks: those of the file its document shows.
+struct EditorMarks {
+    workspace: WeakModel<Workspace>,
+    id: DocumentId,
+}
+
+impl LineDecorationProvider for EditorMarks {
+    fn line_decorations(&self, rows: Range<usize>, _: &App) -> Vec<LineDecoration> {
+        let breakpoint: Hsla = rgb(theme::BREAKPOINT).into();
+        let current: Hsla = rgb(theme::CURRENT_STATEMENT).into();
+        let decorations = self.workspace.read_with(|workspace| {
+            let Some(path) = workspace.document(self.id).map(|doc| doc.path.clone()) else {
+                return Vec::new();
+            };
+            let mut decorations: Vec<LineDecoration> = workspace
+                .breakpoints()
+                .rows(&path)
+                .into_iter()
+                .flat_map(|set| set.range(rows.clone()))
+                .map(|&row| LineDecoration::new(row).with_gutter_icon(icons::BREAKPOINT, breakpoint))
+                .collect();
+            if let Some((stopped, row)) = workspace.current_statement() {
+                if paths::same_path(stopped, &path) && rows.contains(&row) {
+                    decorations.push(LineDecoration::new(row).with_background(current.opacity(0.18)).with_gutter_icon(icons::CURRENT_STATEMENT, current));
+                }
+            }
+            decorations
+        });
+        decorations.unwrap_or_default()
+    }
+
+    /// The column is always there, as in Visual Studio, so there is room to click.
+    fn has_gutter_icons(&self) -> bool {
+        true
+    }
+}
+
+/// Go to Definition for one C# editor.
+struct Definitions {
+    workspace: WeakModel<Workspace>,
+    id: DocumentId,
+}
+
+impl DefinitionProvider for Definitions {
+    fn definitions(&self, text: &Rope, offset: usize, _: &mut Window, cx: &mut App) -> Task<anyhow::Result<Vec<LocationLink>>> {
+        let point = text.offset_to_point(offset);
+        let line = text.slice_line(point.row).to_string();
+        let position = Position::new(point.row as u32, utf16_column(&line, point.column));
+        let id = self.id;
+        let request = self
+            .workspace
+            .read_with(|workspace| {
+                let path: PathBuf = workspace.document(id)?.path.clone();
+                workspace.definition_request(&path, position)
+            })
+            .ok()
+            .flatten();
+        match request {
+            Some(request) => cx.spawn(async move |_| request.await),
+            None => Task::ready(Ok(Vec::new())),
+        }
+    }
+}
