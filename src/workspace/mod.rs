@@ -8,6 +8,7 @@ mod actions;
 mod branch;
 mod breakpoints;
 mod debug;
+mod debug_watches;
 mod documents;
 mod editor_area;
 mod explorer_edit;
@@ -67,6 +68,8 @@ pub struct Workspace {
     docs: TabList<Doc>,
     terminals: TabList<TermTab>,
     show_terminal: bool,
+    /// The terminal panel shows its Debug tab, rather than a terminal, while debugging.
+    debug_tab_active: bool,
     configuration: String,
     startup: Option<Startup>,
     run: RunSession,
@@ -76,6 +79,8 @@ pub struct Workspace {
     marks: SharedMarks,
     /// Call stack and locals of the paused app.
     debug_panel: Entity<DebugPanel>,
+    /// The expressions the Debug tab's Watch section evaluates.
+    watches: Vec<String>,
     status: SharedString,
     state: SharedState,
     projects_panel: Entity<ProjectsPanel>,
@@ -119,7 +124,7 @@ impl Workspace {
             }
         });
 
-        let debug_panel = cx.new(|_| DebugPanel::new());
+        let debug_panel = cx.new(|cx| DebugPanel::new(window, cx));
         let debug_events = cx.subscribe_in(&debug_panel, window, |this, _, event: &DebugPanelEvent, window, cx| {
             this.on_debug_panel_event(event, window, cx);
         });
@@ -138,12 +143,14 @@ impl Workspace {
             docs: TabList::default(),
             terminals: TabList::default(),
             show_terminal: true,
+            debug_tab_active: false,
             configuration: "Debug".into(),
             startup: None,
             run: RunSession::default(),
             debug: DebugSession::default(),
             marks: SharedMarks::default(),
             debug_panel,
+            watches: Vec::new(),
             status: "Ready".into(),
             state,
             projects_panel,
@@ -205,6 +212,8 @@ impl Workspace {
             .unwrap_or_else(|| "Debug".into());
         self.startup = Startup::restore(saved.startup, &solution);
         self.marks.borrow_mut().breakpoints = Breakpoints::from_saved(&saved.breakpoints);
+        self.watches = saved.watches.clone();
+        self.show_watches(cx);
 
         self.solution = Some(solution.clone());
         self.status = "Ready".into();
@@ -243,6 +252,7 @@ impl Workspace {
         let open_files = self.docs.iter().filter(|d| !d.is_diff()).map(|d| d.path.clone()).collect();
         let active_file = self.docs.active().filter(|d| !d.is_diff()).map(|d| d.path.clone());
         let breakpoints = self.marks.borrow().breakpoints.to_saved();
+        let watches = self.watches.clone();
         let mut state = self.state.borrow_mut();
         let entry = state.solution_mut(&solution.path);
         entry.configuration = Some(self.configuration.clone());
@@ -250,6 +260,7 @@ impl Workspace {
         entry.open_files = open_files;
         entry.active_file = active_file;
         entry.breakpoints = breakpoints;
+        entry.watches = watches;
         state.save();
     }
 }

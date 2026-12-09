@@ -8,7 +8,7 @@ use std::rc::Rc;
 use gpui_kit::*;
 use serde_json::{Value, json};
 
-use super::side_panel::RightTab;
+use super::debug_watches::evaluate_watches;
 use super::{RunState, Workspace};
 use crate::debugger::{self, DapClient, DapEvent, StackFrame, Stopped, Thread};
 use crate::dotnet::{DebugLaunch, RunTarget};
@@ -273,17 +273,25 @@ impl Workspace {
                 pause.reason = status.clone();
                 pause.frames = Some(frames.clone());
                 this.status = status.into();
-                this.right_tab = RightTab::Debug;
                 this.debug_panel.update(cx, |panel, cx| panel.show_stop(client, frames, cx));
-                cx.notify();
+                this.show_debug_tab(cx);
             });
         })
         .detach();
     }
 
-    /// The Debug panel chose a frame: show its statement.
     pub(super) fn on_debug_panel_event(&mut self, event: &DebugPanelEvent, window: &mut Window, cx: &mut Context<Self>) {
-        let DebugPanelEvent::ShowFrame(frame) = event;
+        match event {
+            DebugPanelEvent::ShowFrame(frame) => self.show_frame(frame, window, cx),
+            DebugPanelEvent::AddWatch(expression) => {
+                let _ = self.add_watch(expression, cx);
+            }
+            DebugPanelEvent::RemoveWatch(ix) => self.remove_watch_at(*ix, cx),
+        }
+    }
+
+    /// The Debug panel chose a frame: show its statement.
+    fn show_frame(&mut self, frame: &StackFrame, window: &mut Window, cx: &mut Context<Self>) {
         let location = frame.path().filter(|p| p.is_file()).map(|p| (p.clone(), frame.line.max(1)));
         self.marks.borrow_mut().current = location.as_ref().map(|(path, line)| (path.clone(), line - 1));
         if let Some((path, line)) = location {
@@ -426,14 +434,11 @@ impl Workspace {
         } else {
             "not debugging"
         };
-        let mut report = json!({ "state": state, "apps": apps });
-        let mut locals = None;
+        let mut report = json!({ "state": state, "apps": apps, "watches": self.watches });
+        let locals = self.paused_frame(frame)?;
+        let watches = self.watches.clone();
         if let Some((target, pause)) = self.debug.paused().and_then(|t| t.stopped.as_ref().map(|pause| (t, pause))) {
             let frames = pause.frames.as_deref().unwrap_or_default();
-            if !frames.is_empty() {
-                let chosen = frames.get(frame).ok_or_else(|| anyhow::anyhow!("No frame {frame}; the call stack has {}", frames.len()))?;
-                locals = Some((target.client.clone(), chosen.id));
-            }
             let stack: Vec<Value> = frames
                 .iter()
                 .enumerate()
@@ -445,9 +450,22 @@ impl Workspace {
             if let Some((client, frame_id)) = locals {
                 let variables = debugger::frame_variables(&client, frame_id).await?;
                 report["paused"]["locals"] = json!(debugger::variables_json(&client, variables, depth).await);
+                report["paused"]["watches"] = json!(evaluate_watches(&client, frame_id, &watches, depth).await);
             }
             Ok(report)
         })
+    }
+
+    /// The debugger of the paused app and the id of its frame `frame`; `None` when
+    /// nothing is paused or the call stack is empty (or still on its way).
+    pub(super) fn paused_frame(&self, frame: usize) -> anyhow::Result<Option<(Rc<DapClient>, i64)>> {
+        let Some(target) = self.debug.paused() else { return Ok(None) };
+        let frames = target.stopped.as_ref().and_then(|pause| pause.frames.as_deref()).unwrap_or_default();
+        if frames.is_empty() {
+            return Ok(None);
+        }
+        let chosen = frames.get(frame).ok_or_else(|| anyhow::anyhow!("No frame {frame}; the call stack has {}", frames.len()))?;
+        Ok(Some((target.client.clone(), chosen.id)))
     }
 
     /// Go on from where the app paused: to the next breakpoint, or one step.

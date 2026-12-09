@@ -8,7 +8,7 @@ use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
 
 use super::Workspace;
-use super::actions::{FindInFiles, ShowChanges, ShowDebug, ShowExplorer};
+use super::actions::{FindInFiles, ShowChanges, ShowExplorer};
 use crate::ui::tabs::{self, TabColors};
 
 /// The tabs of the right-hand panel.
@@ -17,8 +17,6 @@ pub(super) enum RightTab {
     Explorer,
     Search,
     Changes,
-    /// Call stack and locals, while apps run under the debugger.
-    Debug,
 }
 
 impl Workspace {
@@ -29,10 +27,8 @@ impl Workspace {
         let colors = TabColors { active: sidebar, ..TabColors::new(cx) };
         let changes = self.changes.as_ref().map(|(c, _)| c.clone()).filter(|c| c.read(cx).is_repo());
         let change_count = changes.as_ref().map(|c| c.read(cx).count()).unwrap_or(0);
-        let debugging = self.debug.is_active();
         let current = match self.right_tab {
             RightTab::Changes if changes.is_none() => RightTab::Explorer,
-            RightTab::Debug if !debugging => RightTab::Explorer,
             tab => tab,
         };
 
@@ -42,9 +38,6 @@ impl Workspace {
         ];
         if changes.is_some() {
             panels.push((RightTab::Changes, "Changes", Icon::new(gpui_kit::assets::IconName::GitBranch), (change_count > 0).then_some(change_count), Rc::new(ShowChanges)));
-        }
-        if debugging {
-            panels.push((RightTab::Debug, "Debug", Icon::new(gpui_kit::assets::IconName::Bug), None, Rc::new(ShowDebug)));
         }
         // Square, icon-only tabs; the name is in the tooltip, the shortcut too.
         let tab_row = panels.into_iter().map(|(which, label, icon, badge, action)| {
@@ -80,7 +73,6 @@ impl Workspace {
         let body = match (current, changes) {
             (RightTab::Search, _) => self.search.clone().into_any_element(),
             (RightTab::Changes, Some(changes)) => changes.into_any_element(),
-            (RightTab::Debug, _) => self.debug_panel.clone().into_any_element(),
             _ => self.render_explorer(cx).into_any_element(),
         };
         v_flex()
@@ -109,7 +101,7 @@ impl Workspace {
                     changes.update(cx, |c, cx| c.refresh(cx));
                 }
             }
-            RightTab::Explorer | RightTab::Debug => {}
+            RightTab::Explorer => {}
         }
         cx.notify();
     }

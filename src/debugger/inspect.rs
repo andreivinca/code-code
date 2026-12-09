@@ -54,12 +54,27 @@ pub fn variables_json<'a>(client: &'a DapClient, variables: Vec<Variable>, depth
 
 /// Evaluate `expression` in a frame, with the members of its result `depth` levels down.
 pub async fn evaluate(client: &DapClient, frame_id: i64, expression: &str, depth: usize) -> anyhow::Result<Value> {
-    let body = client.request("evaluate", json!({ "expression": expression, "frameId": frame_id, "context": "repl" })).await?;
-    let mut result = json!({ "value": body["result"], "type": body["type"] });
-    let reference = body["variablesReference"].as_i64().unwrap_or(0);
-    if reference != 0 && depth > 0 {
-        let members = variables(client, reference).await.unwrap_or_default().into_iter().take(MAX_MEMBERS).collect();
-        result["members"] = json!(variables_json(client, members, depth - 1).await);
+    let result = evaluate_in(client, frame_id, expression, "repl").await?;
+    let mut json = json!({ "value": result.value, "type": result.type_name });
+    if result.variables_reference != 0 && depth > 0 {
+        let members = variables(client, result.variables_reference).await.unwrap_or_default().into_iter().take(MAX_MEMBERS).collect();
+        json["members"] = json!(variables_json(client, members, depth - 1).await);
     }
-    Ok(result)
+    Ok(json)
+}
+
+/// Evaluate a watch expression in a frame, as a variable named after the expression.
+pub async fn evaluate_variable(client: &DapClient, frame_id: i64, expression: &str) -> anyhow::Result<Variable> {
+    evaluate_in(client, frame_id, expression, "watch").await
+}
+
+/// Evaluate `expression` in a frame for `context` (DAP's `repl`, `watch`, ...).
+async fn evaluate_in(client: &DapClient, frame_id: i64, expression: &str, context: &str) -> anyhow::Result<Variable> {
+    let body = client.request("evaluate", json!({ "expression": expression, "frameId": frame_id, "context": context })).await?;
+    Ok(Variable {
+        name: expression.to_string(),
+        value: body["result"].as_str().unwrap_or_default().to_string(),
+        type_name: body["type"].as_str().map(str::to_string),
+        variables_reference: body["variablesReference"].as_i64().unwrap_or(0),
+    })
 }

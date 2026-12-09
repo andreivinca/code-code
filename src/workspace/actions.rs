@@ -304,7 +304,7 @@ impl Workspace {
         self.show_right_tab(RightTab::Changes, window, cx);
     }
 
-    fn on_show_debug(&mut self, _: &ShowDebug, window: &mut Window, cx: &mut Context<Self>) {
-        self.show_right_tab(RightTab::Debug, window, cx);
+    fn on_show_debug(&mut self, _: &ShowDebug, _: &mut Window, cx: &mut Context<Self>) {
+        self.show_debug_tab(cx);
     }
 }

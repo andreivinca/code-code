@@ -59,6 +59,9 @@ but not loaded yet are loaded on demand (without switching the UI).
 | `step` | `project`, `kind` (`over`, `into`, `out`; default over), `depth`, `wait`, `timeout_seconds` | F10 / F11 / Shift+F11; returns the debug state where it stops. |
 | `pause` | `project`, `depth`, `wait`, `timeout_seconds` | Break All; returns the debug state once paused. |
 | `evaluate` | `project`, `expression` (required), `frame`, `depth` | Value, type and members of a C# expression in a frame of the paused app. |
+| `add_watch` | `project`, `expression` (required), `frame`, `depth` | Watch an expression, as the Debug tab's Watch section does; saved with the solution. Returns the watches (below). |
+| `remove_watch` | `project`, `expression` (required), `frame`, `depth` | Stop watching an expression. Returns the watches left. |
+| `get_watches` | `project`, `frame` (default 0), `depth` (default 1) | The watched expressions and, while an app is paused, their values in a frame (below). |
 | `create_file` | `path` (required), `project` | Creates an empty file (its folder must exist) and opens it in the editor, like Add File. Returns its path. |
 | `create_folder` | `path` (required), `project` | Creates a folder, like Add Folder. Returns its path. |
 | `rename` | `path`, `new_name` (both required), `project` | Renames a file or folder in place; open editors and breakpoints follow. Returns the new path. |
@@ -98,6 +101,7 @@ errors first, de-duplicated, at most 200.
 {
   "state": "paused",
   "apps": [{ "name": "ConsoleApp", "state": "paused" }],
+  "watches": ["items.Count"],
   "paused": {
     "app": "ConsoleApp",
     "reason": "Paused at a breakpoint",
@@ -107,7 +111,8 @@ errors first, de-duplicated, at most 200.
     "locals": [
       { "name": "total", "value": "0", "type": "int" },
       { "name": "items", "value": "{System.Collections.Generic.List<int>}", "type": "System.Collections.Generic.List<int>", "expandable": true, "members": [] }
-    ]
+    ],
+    "watches": [{ "expression": "items.Count", "value": "3", "type": "int" }]
   }
 }
 ```
@@ -115,6 +120,22 @@ errors first, de-duplicated, at most 200.
 `state` is one of `not debugging`, `starting`, `running`, `paused`. Members go `depth` levels
 down, at most 50 per object (`more_members` counts the rest). Frame and variable values are only
 valid while the app stays paused.
+
+### Watches
+
+```json
+{
+  "paused": true,
+  "frame": 0,
+  "watches": [
+    { "expression": "items.Count", "value": "3", "type": "int" },
+    { "expression": "missing", "error": "error CS0103: The name 'missing' does not exist in the current context" }
+  ]
+}
+```
+
+Each watch has the value, type and members `evaluate` gives, or the `error` evaluating it gave.
+When nothing is paused, `paused` is false and each watch has only its `expression`.
 
 Tool failures (for example "already building; stop it first") come back as tool results with
 `isError: true`, so the agent sees the reason.
@@ -130,6 +151,7 @@ Tool failures (for example "already building; stop it first") come back as tool 
   its worktree's code. People switch the same way from the branch button in the status bar.
 - To debug: `set_breakpoints`, `start` with `debug: true`, then `get_debug_state` with
   `wait: true` until it pauses; `step`, `continue` and `evaluate` from there, `stop` to end.
+  Watches (`add_watch`) come back evaluated in every later debug state, and from `get_watches`.
 - The file tools take absolute paths. Without `project` they act in the project whose folder
   holds the path.
 - Two worktrees of the same solution use the same ports from `launchSettings.json`, so they cannot

@@ -1,29 +1,73 @@
 //! The Debug panel: the call stack of the paused program and the local
 //! variables of the frame chosen in it, expanded on demand. It asks the
 //! debugger itself and tells the workspace which frame to show in the editor.
+//! It shows one section at a time, chosen with the small tabs at its bottom.
+//! The Watch section evaluates the workspace's watch expressions in the chosen
+//! frame; adding and removing them goes through the workspace, which keeps them.
 
 use std::rc::Rc;
 
+use gpui_kit::component::input::{Input, InputEvent, InputState};
 use gpui_kit::component::tooltip::Tooltip;
 use gpui_kit::component::{ActiveTheme as _, Icon, IconName, Sizable as _, h_flex, v_flex};
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
-use crate::debugger::{DapClient, StackFrame, Variable, frame_variables, variables};
+use crate::debugger::{DapClient, StackFrame, Variable, evaluate_variable, frame_variables, variables};
 use crate::paths;
+use crate::ui::tabs::{self, TabColors};
 
 const ROW_HEIGHT: f32 = 22.;
 const INDENT: f32 = 14.;
+const SECTION_TAB_HEIGHT: f32 = 24.;
 
 pub enum DebugPanelEvent {
     /// Show where this frame is in the editor.
     ShowFrame(StackFrame),
+    /// Watch this expression too.
+    AddWatch(String),
+    /// Stop watching the expression at this index.
+    RemoveWatch(usize),
 }
 
-/// A variable as a row of the Locals tree.
+/// The sections of the panel, one shown at a time.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum DebugSection {
+    CallStack,
+    Locals,
+    Watch,
+}
+
+impl DebugSection {
+    const ALL: [Self; 3] = [Self::CallStack, Self::Locals, Self::Watch];
+
+    fn title(self) -> &'static str {
+        match self {
+            Self::CallStack => "Call Stack",
+            Self::Locals => "Locals",
+            Self::Watch => "Watch",
+        }
+    }
+}
+
+/// The variable trees of the panel.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Tree {
+    Locals,
+    /// A top row per watch expression, with the members opened under it.
+    Watch,
+}
+
+/// A variable as a row of the Locals or Watch tree.
 struct VariableRow {
     variable: Variable,
     depth: usize,
     expanded: bool,
+}
+
+impl VariableRow {
+    fn top(variable: Variable) -> Self {
+        Self { variable, depth: 0, expanded: false }
+    }
 }
 
 pub struct DebugPanel {
@@ -32,28 +76,58 @@ pub struct DebugPanel {
     frames: Vec<StackFrame>,
     selected: Option<usize>,
     variables: Vec<VariableRow>,
+    /// The watch expressions, as the workspace keeps them.
+    watches: Vec<String>,
+    watch_rows: Vec<VariableRow>,
+    /// Where a new watch expression is typed.
+    watch_input: Entity<InputState>,
     /// Shown when no program is paused.
     message: SharedString,
+    /// The section on show.
+    section: DebugSection,
     /// Changes with every stop and every frame chosen, so answers that arrive
     /// for an earlier one are dropped.
     generation: usize,
+    /// As `generation`, for the Watch tree, which also changes with the expressions.
+    watch_generation: usize,
     frames_scroll: UniformListScrollHandle,
     variables_scroll: UniformListScrollHandle,
+    watch_scroll: UniformListScrollHandle,
+    _subscriptions: Vec<Subscription>,
 }
 
 impl EventEmitter<DebugPanelEvent> for DebugPanel {}
 
 impl DebugPanel {
-    pub fn new() -> Self {
+    pub fn new(window: &mut Window, cx: &mut Context<Self>) -> Self {
+        let watch_input = cx.new(|cx| InputState::new(window, cx).placeholder("Add a watch expression"));
+        let input_events = cx.subscribe_in(&watch_input, window, |_, input, event: &InputEvent, window, cx| {
+            if !matches!(event, InputEvent::PressEnter { .. }) {
+                return;
+            }
+            let expression = input.read(cx).value().trim().to_string();
+            if expression.is_empty() {
+                return;
+            }
+            input.update(cx, |input, cx| input.set_value("", window, cx));
+            cx.emit(DebugPanelEvent::AddWatch(expression));
+        });
         Self {
             client: None,
             frames: Vec::new(),
             selected: None,
             variables: Vec::new(),
+            watches: Vec::new(),
+            watch_rows: Vec::new(),
+            watch_input,
             message: "Not debugging".into(),
+            section: DebugSection::CallStack,
             generation: 0,
+            watch_generation: 0,
             frames_scroll: UniformListScrollHandle::new(),
             variables_scroll: UniformListScrollHandle::new(),
+            watch_scroll: UniformListScrollHandle::new(),
+            _subscriptions: vec![input_events],
         }
     }
 
@@ -77,7 +151,13 @@ impl DebugPanel {
         self.selected = None;
         self.variables.clear();
         self.message = message.into();
-        cx.notify();
+        self.refresh_watches(cx);
+    }
+
+    /// The workspace's watch expressions changed: show (and evaluate) these.
+    pub fn set_watches(&mut self, watches: Vec<String>, cx: &mut Context<Self>) {
+        self.watches = watches;
+        self.refresh_watches(cx);
     }
 
     fn select_frame(&mut self, ix: usize, cx: &mut Context<Self>) {
@@ -86,13 +166,13 @@ impl DebugPanel {
         self.selected = Some(ix);
         self.variables.clear();
         cx.emit(DebugPanelEvent::ShowFrame(frame.clone()));
-        cx.notify();
+        self.refresh_watches(cx);
         let generation = self.generation;
         cx.spawn(async move |this, cx| {
             let Ok(variables) = frame_variables(&client, frame.id).await else { return };
             let _ = this.update(cx, |this, cx| {
                 if this.generation == generation {
-                    this.variables = variables.into_iter().map(|variable| VariableRow { variable, depth: 0, expanded: false }).collect();
+                    this.variables = variables.into_iter().map(VariableRow::top).collect();
                     cx.notify();
                 }
             });
@@ -100,39 +180,94 @@ impl DebugPanel {
         .detach();
     }
 
+    /// Evaluate the watch expressions in the chosen frame; without one, list them unevaluated.
+    fn refresh_watches(&mut self, cx: &mut Context<Self>) {
+        self.watch_generation += 1;
+        cx.notify();
+        let frame = self.selected.and_then(|ix| self.frames.get(ix)).map(|f| f.id);
+        let (Some(client), Some(frame_id)) = (self.client.clone(), frame) else {
+            self.watch_rows = self.watches.iter().map(|expression| VariableRow::top(unevaluated(expression, String::new()))).collect();
+            return;
+        };
+        let (watches, generation) = (self.watches.clone(), self.watch_generation);
+        cx.spawn(async move |this, cx| {
+            let mut rows = Vec::with_capacity(watches.len());
+            for expression in &watches {
+                let variable = evaluate_variable(&client, frame_id, expression).await.unwrap_or_else(|e| unevaluated(expression, format!("{e:#}")));
+                rows.push(VariableRow::top(variable));
+            }
+            let _ = this.update(cx, |this, cx| {
+                if this.watch_generation == generation {
+                    this.watch_rows = rows;
+                    cx.notify();
+                }
+            });
+        })
+        .detach();
+    }
+
+    fn rows_mut(&mut self, tree: Tree) -> &mut Vec<VariableRow> {
+        match tree {
+            Tree::Locals => &mut self.variables,
+            Tree::Watch => &mut self.watch_rows,
+        }
+    }
+
+    fn rows(&self, tree: Tree) -> &[VariableRow] {
+        match tree {
+            Tree::Locals => &self.variables,
+            Tree::Watch => &self.watch_rows,
+        }
+    }
+
+    fn tree_generation(&self, tree: Tree) -> usize {
+        match tree {
+            Tree::Locals => self.generation,
+            Tree::Watch => self.watch_generation,
+        }
+    }
+
     /// Open or close a variable's members.
-    fn toggle_variable(&mut self, ix: usize, cx: &mut Context<Self>) {
-        let Some(row) = self.variables.get_mut(ix) else { return };
+    fn toggle_variable(&mut self, tree: Tree, ix: usize, cx: &mut Context<Self>) {
+        let (client, generation) = (self.client.clone(), self.tree_generation(tree));
+        let rows = self.rows_mut(tree);
+        let Some(row) = rows.get_mut(ix) else { return };
         if row.expanded {
             row.expanded = false;
             let depth = row.depth;
-            let end = self.variables[ix + 1..].iter().position(|r| r.depth <= depth).map_or(self.variables.len(), |n| ix + 1 + n);
-            self.variables.drain(ix + 1..end);
+            let end = rows[ix + 1..].iter().position(|r| r.depth <= depth).map_or(rows.len(), |n| ix + 1 + n);
+            rows.drain(ix + 1..end);
             cx.notify();
             return;
         }
-        let (Some(client), reference) = (self.client.clone(), row.variable.variables_reference) else { return };
+        let (Some(client), reference) = (client, row.variable.variables_reference) else { return };
         if reference == 0 {
             return;
         }
         row.expanded = true;
         cx.notify();
-        let generation = self.generation;
         cx.spawn(async move |this, cx| {
             let members = variables(&client, reference).await.unwrap_or_default();
             let _ = this.update(cx, |this, cx| {
-                if this.generation != generation {
+                if this.tree_generation(tree) != generation {
                     return;
                 }
+                let rows = this.rows_mut(tree);
                 // Rows above may have opened or closed meanwhile; find the variable again.
-                let Some(ix) = this.variables.iter().position(|r| r.variable.variables_reference == reference && r.expanded) else { return };
-                let depth = this.variables[ix].depth + 1;
-                let rows = members.into_iter().map(|variable| VariableRow { variable, depth, expanded: false });
-                this.variables.splice(ix + 1..ix + 1, rows);
+                let Some(ix) = rows.iter().position(|r| r.variable.variables_reference == reference && r.expanded) else { return };
+                let depth = rows[ix].depth + 1;
+                let members = members.into_iter().map(|variable| VariableRow { variable, depth, expanded: false });
+                rows.splice(ix + 1..ix + 1, members);
                 cx.notify();
             });
         })
         .detach();
+    }
+
+    /// Ask the workspace to stop watching the expression of the Watch tree's row `ix`.
+    fn remove_watch_row(&mut self, ix: usize, cx: &mut Context<Self>) {
+        let watch = self.watch_rows[..=ix].iter().filter(|r| r.depth == 0).count() - 1;
+        cx.emit(DebugPanelEvent::RemoveWatch(watch));
     }
 
     fn render_frame(&self, ix: usize, cx: &mut Context<Self>) -> AnyElement {
@@ -160,10 +295,10 @@ impl DebugPanel {
             .into_any_element()
     }
 
-    fn render_variable(&self, ix: usize, cx: &mut Context<Self>) -> AnyElement {
+    fn render_variable(&self, tree: Tree, ix: usize, cx: &mut Context<Self>) -> AnyElement {
         let theme = cx.theme();
         let (fg, muted, hover) = (theme.foreground, theme.muted_foreground, theme.list_hover);
-        let row = &self.variables[ix];
+        let row = &self.rows(tree)[ix];
         let variable = &row.variable;
         let chevron = if variable.variables_reference == 0 {
             div().w(px(12.)).into_any_element()
@@ -176,8 +311,16 @@ impl DebugPanel {
             Some(type_name) => format!("{}: {type_name}\n{}", variable.name, variable.value),
             None => format!("{}\n{}", variable.name, variable.value),
         };
+        let group = SharedString::from(format!("variable-{ix}"));
+        let remove = (tree == Tree::Watch && row.depth == 0).then(|| {
+            tabs::close_button(("remove-watch", ix), group.clone(), false, TabColors::new(cx)).on_click(cx.listener(move |this, _, _, cx| {
+                cx.stop_propagation();
+                this.remove_watch_row(ix, cx);
+            }))
+        });
         h_flex()
             .id(("variable", ix))
+            .group(group)
             .h(px(ROW_HEIGHT))
             .pl(px(4. + INDENT * row.depth as f32))
             .pr_2()
@@ -187,44 +330,79 @@ impl DebugPanel {
             .child(chevron)
             .child(div().flex_none().max_w(relative(0.45)).truncate().text_color(fg).child(variable.name.clone()))
             .child(div().flex_1().min_w_0().truncate().text_color(muted).child(variable.value.clone()))
+            .children(remove)
             .tooltip(move |window, cx| Tooltip::new(tip.clone()).build(window, cx))
-            .on_click(cx.listener(move |this, _, _, cx| this.toggle_variable(ix, cx)))
+            .on_click(cx.listener(move |this, _, _, cx| this.toggle_variable(tree, ix, cx)))
             .into_any_element()
+    }
+
+    fn show_section(&mut self, section: DebugSection, cx: &mut Context<Self>) {
+        self.section = section;
+        cx.notify();
+    }
+
+    fn variable_list(&self, id: &'static str, tree: Tree, scroll: &UniformListScrollHandle, cx: &mut Context<Self>) -> UniformList {
+        let entity = cx.entity();
+        uniform_list(id, self.rows(tree).len(), move |range, _, cx| {
+            entity.update(cx, |this, cx| range.map(|ix| this.render_variable(tree, ix, cx)).collect::<Vec<_>>())
+        })
+        .track_scroll(scroll)
+    }
+
+    fn render_section(&self, cx: &mut Context<Self>) -> AnyElement {
+        let muted = cx.theme().muted_foreground;
+        match self.section {
+            DebugSection::Watch => v_flex()
+                .size_full()
+                .child(self.variable_list("watches", Tree::Watch, &self.watch_scroll, cx).flex_1().min_h_0().text_sm())
+                .child(div().flex_none().p_1().child(Input::new(&self.watch_input).small()))
+                .into_any_element(),
+            _ if self.frames.is_empty() => v_flex().size_full().p_3().text_sm().text_color(muted).child(self.message.clone()).into_any_element(),
+            DebugSection::Locals => self.variable_list("variables", Tree::Locals, &self.variables_scroll, cx).size_full().text_sm().into_any_element(),
+            DebugSection::CallStack => {
+                let entity = cx.entity();
+                uniform_list("frames", self.frames.len(), move |range, _, cx| {
+                    entity.update(cx, |this, cx| range.map(|ix| this.render_frame(ix, cx)).collect::<Vec<_>>())
+                })
+                .track_scroll(&self.frames_scroll)
+                .size_full()
+                .text_sm()
+                .into_any_element()
+            }
+        }
+    }
+
+    /// The small square tabs at the bottom that choose the section.
+    fn render_section_tabs(&self, cx: &mut Context<Self>) -> impl IntoElement {
+        let theme = cx.theme();
+        let border = theme.border;
+        let colors = TabColors::new(cx);
+        let section_tabs: Vec<_> = DebugSection::ALL
+            .into_iter()
+            .map(|section| {
+                let id = SharedString::from(format!("debug-section-{}", section.title()));
+                tabs::square_tab(id.clone(), id, section == self.section, colors)
+                    .h(px(SECTION_TAB_HEIGHT))
+                    .px_2()
+                    .text_xs()
+                    .child(section.title())
+                    .on_click(cx.listener(move |this, _, _, cx| this.show_section(section, cx)))
+            })
+            .collect();
+        h_flex().flex_none().h(px(SECTION_TAB_HEIGHT)).bg(colors.strip).border_t_1().border_color(border).children(section_tabs)
     }
 }
 
 impl Render for DebugPanel {
     fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-        let theme = cx.theme();
-        let (muted, border) = (theme.muted_foreground, theme.border);
-        let header = |title: &'static str| {
-            div().flex_none().px_2().py_1().text_xs().font_weight(FontWeight::SEMIBOLD).text_color(muted).border_b_1().border_color(border).child(title)
-        };
-        if self.frames.is_empty() {
-            return v_flex().size_full().p_3().text_sm().text_color(muted).child(self.message.clone()).into_any_element();
-        }
-        let entity = cx.entity();
-        let frames = uniform_list("frames", self.frames.len(), {
-            let entity = entity.clone();
-            move |range, _, cx| entity.update(cx, |this, cx| range.map(|ix| this.render_frame(ix, cx)).collect::<Vec<_>>())
-        })
-        .track_scroll(&self.frames_scroll)
-        .flex_1()
-        .min_h_0()
-        .text_sm();
-        let variables = uniform_list("variables", self.variables.len(), move |range, _, cx| {
-            entity.update(cx, |this, cx| range.map(|ix| this.render_variable(ix, cx)).collect::<Vec<_>>())
-        })
-        .track_scroll(&self.variables_scroll)
-        .flex_1()
-        .min_h_0()
-        .text_sm();
         v_flex()
             .size_full()
-            .child(header("CALL STACK"))
-            .child(v_flex().flex_1().min_h_0().child(frames))
-            .child(div().border_t_1().border_color(border).child(header("LOCALS")))
-            .child(v_flex().flex_1().min_h_0().child(variables))
-            .into_any_element()
+            .child(div().flex_1().min_h_0().child(self.render_section(cx)))
+            .child(self.render_section_tabs(cx))
     }
+}
+
+/// A watch row that has no value from the debugger: not paused, or it failed (`value` says why).
+fn unevaluated(expression: &str, value: String) -> Variable {
+    Variable { name: expression.to_string(), value, type_name: None, variables_reference: 0 }
 }

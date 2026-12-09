@@ -13,5 +13,5 @@ mod types;
 pub use adapter::{ensure_netcoredbg, find_netcoredbg};
 pub use breakpoints::{Breakpoints, LineEdit};
 pub use client::{DapClient, DapEvent};
-pub use inspect::{evaluate, frame_variables, variables, variables_json};
+pub use inspect::{evaluate, evaluate_variable, frame_variables, variables, variables_json};
 pub use types::{StackFrame, Stopped, Thread, Variable};

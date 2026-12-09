@@ -82,9 +82,13 @@ After a failed build, double-click an error line in the Build tab to jump to it.
 - Click the margin left of the line numbers, or press F9, to toggle a breakpoint. Breakpoints move
   with their lines as you edit, and are remembered per solution.
 - When an app stops (a breakpoint, a step, Break All, or an exception its own code does not
-  handle), the editor opens at the statement, highlighted, and the **Debug** tab on the right shows
-  the call stack and the locals. Click a frame to see its statement and locals; click a variable
-  with an arrow to expand its members.
+  handle), the editor opens at the statement, highlighted, and the **Debug** tab of the terminal
+  panel shows the paused app. The small tabs at its bottom switch between the **Call Stack**, the
+  **Locals** and **Watch**. Click a frame to see its statement, locals and watch values; click a
+  variable with an arrow to expand its members.
+- In **Watch**, type a C# expression and press Enter to watch it; it is evaluated in the chosen
+  frame every time the app pauses. Hover a watch and click its cross to remove it. Watches are
+  remembered per solution.
 - An app's tab shows its output as the debugger reports it, so it takes no keyboard input.
   ASP.NET apps also log to the debugger, so each log line can appear twice.
 

@@ -40,6 +40,9 @@ pub struct SolutionState {
     /// One-based lines with a breakpoint, per file.
     #[serde(default)]
     pub breakpoints: BTreeMap<PathBuf, Vec<usize>>,
+    /// Expressions of the Debug tab's Watch section.
+    #[serde(default)]
+    pub watches: Vec<String>,
 }
 
 impl SolutionState {

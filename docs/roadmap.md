@@ -11,7 +11,7 @@
   per app; browser when ready; Stop/Restart; jump to build errors.
 - Terminal panel with tabs, colors, scrollback, paste.
 - Debugger through netcoredbg (BR-36): breakpoints, stepping, Break All, call stack, locals,
-  unhandled exceptions.
+  watches, unhandled exceptions.
 - MCP server (HTTP + stdio bridge) with build, run, status, output, startup, open-file and
   debugging tools.
 

@@ -26,6 +26,9 @@ pub enum Tool {
     Step,
     Pause,
     Evaluate,
+    AddWatch,
+    RemoveWatch,
+    GetWatches,
     CreateFile,
     CreateFolder,
     Rename,
@@ -36,7 +39,7 @@ pub enum Tool {
 
 impl Tool {
     /// Every tool, in the order `tools/list` reports them. A new tool goes here too.
-    const ALL: [Tool; 25] = [
+    const ALL: [Tool; 28] = [
         Tool::ListProjects,
         Tool::GetStatus,
         Tool::Build,
@@ -56,6 +59,9 @@ impl Tool {
         Tool::Step,
         Tool::Pause,
         Tool::Evaluate,
+        Tool::AddWatch,
+        Tool::RemoveWatch,
+        Tool::GetWatches,
         Tool::CreateFile,
         Tool::CreateFolder,
         Tool::Rename,
@@ -85,6 +91,9 @@ impl Tool {
             Tool::Step => "step",
             Tool::Pause => "pause",
             Tool::Evaluate => "evaluate",
+            Tool::AddWatch => "add_watch",
+            Tool::RemoveWatch => "remove_watch",
+            Tool::GetWatches => "get_watches",
             Tool::CreateFile => "create_file",
             Tool::CreateFolder => "create_folder",
             Tool::Rename => "rename",
@@ -220,7 +229,7 @@ impl Tool {
             Tool::GetDebugState => json!({
                 "name": name,
                 "title": "Get debug state",
-                "description": "Whether the apps under the debugger run or are paused. When paused: the app, why (breakpoint, step, exception and its message), the call stack and the local variables of a frame.",
+                "description": "Whether the apps under the debugger run or are paused, and the watched expressions. When paused: the app, why (breakpoint, step, exception and its message), the call stack, and the local variables and watch values of a frame.",
                 "inputSchema": schema(json!({
                     "project": project(),
                     "frame": frame(),
@@ -264,6 +273,35 @@ impl Tool {
                     "frame": frame(),
                     "depth": depth(),
                 }), &["expression"]),
+            }),
+            Tool::AddWatch => json!({
+                "name": name,
+                "title": "Add watch",
+                "description": "Watch a C# expression, as the Debug tab's Watch section does: it is evaluated wherever the app pauses, and saved with the solution. Returns the watches and their values.",
+                "inputSchema": schema(json!({
+                    "project": project(),
+                    "expression": { "type": "string", "description": "The expression, e.g. `order.Lines.Count`." },
+                    "frame": frame(),
+                    "depth": depth(),
+                }), &["expression"]),
+            }),
+            Tool::RemoveWatch => json!({
+                "name": name,
+                "title": "Remove watch",
+                "description": "Stop watching an expression. Returns the watches left and their values.",
+                "inputSchema": schema(json!({
+                    "project": project(),
+                    "expression": { "type": "string", "description": "The watched expression, as get_watches lists it." },
+                    "frame": frame(),
+                    "depth": depth(),
+                }), &["expression"]),
+            }),
+            Tool::GetWatches => json!({
+                "name": name,
+                "title": "Get watches",
+                "description": "The watched expressions and, while an app is paused, their values in a frame: value, type and members, or the error that evaluating gave.",
+                "inputSchema": schema(json!({ "project": project(), "frame": frame(), "depth": depth() }), &[]),
+                "annotations": { "readOnlyHint": true },
             }),
             Tool::CreateFile => json!({
                 "name": name,

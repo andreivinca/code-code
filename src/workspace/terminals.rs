@@ -1,13 +1,15 @@
 //! The terminal panel of a workspace: its tabs (shells, the build, the running
-//! apps), their lifetime and how the panel is drawn.
+//! apps, and the Debug tab while debugging), their lifetime and how the panel is drawn.
 
 use std::path::PathBuf;
 
 use gpui_kit::component::button::Button;
+use gpui_kit::component::tooltip::Tooltip;
 use gpui_kit::component::{ActiveTheme as _, Icon, IconName, Sizable as _, h_flex, v_flex};
 use gpui_kit::*;
 
 use super::Workspace;
+use super::actions::ShowDebug;
 use crate::dotnet;
 use crate::terminal::{Exit, TerminalEvent, TerminalKind, TerminalView};
 use crate::theme;
@@ -62,7 +64,17 @@ impl Workspace {
         let subscription = cx.subscribe(&view, |this, view, event: &TerminalEvent, cx| this.on_terminal_event(view, event, cx));
         let ix = self.terminals.push(TermTab { view, _subscription: subscription });
         self.terminals.activate(ix);
+        self.debug_tab_active = false;
         self.show_terminal = true;
+        cx.notify();
+    }
+
+    /// Show the Debug tab of the terminal panel; it is there only while debugging.
+    pub(super) fn show_debug_tab(&mut self, cx: &mut Context<Self>) {
+        if self.debug.is_active() {
+            self.debug_tab_active = true;
+            self.show_terminal = true;
+        }
         cx.notify();
     }
 
@@ -153,13 +165,22 @@ impl Workspace {
         let theme = cx.theme();
         let (muted, background) = (theme.muted_foreground, theme.background);
         let colors = TabColors::new(cx);
+        let debugging = self.debug.is_active();
+        let debug_shown = debugging && self.debug_tab_active;
+        let debug_tab = debugging.then(|| {
+            tabs::tab("debug-tab", "debug-tab".into(), debug_shown, colors)
+                .child(Icon::new(gpui_kit::assets::IconName::Bug).xsmall().text_color(muted))
+                .child("Debug")
+                .tooltip(|window, cx| Tooltip::new("Debug").action(&ShowDebug, None).build(window, cx))
+                .on_click(cx.listener(|this, _, _, cx| this.show_debug_tab(cx)))
+        });
         let tabs: Vec<_> = self
             .terminals
             .iter()
             .enumerate()
             .map(|(ix, tab)| {
                 let view = tab.view.read(cx);
-                let is_active = Some(ix) == self.terminals.active_index();
+                let is_active = !debug_shown && Some(ix) == self.terminals.active_index();
                 let group: SharedString = format!("terminal-tab-{ix}").into();
                 let icon = match &view.kind {
                     TerminalKind::Shell => IconName::SquareTerminal,
@@ -183,13 +204,18 @@ impl Workspace {
                     .child(close)
                     .on_click(cx.listener(move |this, _, window, cx| {
                         this.terminals.activate(ix);
+                        this.debug_tab_active = false;
                         this.focus_terminal(window, cx);
                         cx.notify();
                     }))
                     .on_mouse_down(MouseButton::Middle, cx.listener(move |this, _, _, cx| this.close_terminal(ix, cx)))
             })
             .collect();
-        let active = self.terminals.active().map(|t| t.view.clone());
+        let body = if debug_shown {
+            Some(self.debug_panel.clone().into_any_element())
+        } else {
+            self.terminals.active().map(|t| t.view.clone().into_any_element())
+        };
         v_flex()
             .size_full()
             .bg(background)
@@ -199,7 +225,7 @@ impl Workspace {
                     .flex_none()
                     .bg(colors.strip)
                     .child(
-                        tabs::strip("terminal-tabs").flex_1().min_w_0().children(tabs).child(
+                        tabs::strip("terminal-tabs").flex_1().min_w_0().children(debug_tab).children(tabs).child(
                             // Right after the last tab, centered on the tabs' height.
                             h_flex().flex_none().h(tabs::TAB_HEIGHT).ml_1().items_center().child(
                                 buttons::ghost_button(Button::new("new-terminal"))
@@ -211,6 +237,6 @@ impl Workspace {
                         ),
                     ),
             )
-            .child(div().flex_1().min_h_0().children(active))
+            .child(div().flex_1().min_h_0().children(body))
     }
 }

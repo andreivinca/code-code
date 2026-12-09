@@ -23,7 +23,6 @@ will come from Roslyn (see `roslyn/`). Runs on Windows and Linux.
     Shift+F4 step through them.
   - **Changes** (git repositories only): the changed files as a folder tree
     with their status; click one to see its diff against HEAD.
-  - **Debug** (while debugging): the call stack and locals of the paused app.
 - **Go to File** (Ctrl+P): fuzzy file finder, like VS Code's.
 - Editor tabs with syntax highlighting (tree-sitter), find/replace (Ctrl+F),
   keeps each file's BOM and line endings, reloads files changed on disk by
@@ -41,11 +40,13 @@ will come from Roslyn (see `roslyn/`). Runs on Windows and Linux.
   shipped in the release packages, downloaded on first use otherwise): F5 starts the apps under it, Ctrl+F5
   without. Breakpoints (click the left margin or F9, remembered per solution),
   Continue, Break All, Step Over / Into / Out, the call stack and expandable
-  locals in a **Debug** tab, the current statement highlighted in the editor,
+  locals and watch expressions in a **Debug** tab of the terminal panel (with
+  **Call Stack**, **Locals** and **Watch** tabs at its bottom), the current statement highlighted in the editor,
   and stopping on exceptions the app's code leaves unhandled.
 - Terminal panel at the bottom with tabs: **+** opens a new shell (PowerShell
   on Windows, `$SHELL` elsewhere) in the solution folder; full colors,
-  scrollback, paste. Double-click a build error line to jump to it.
+  scrollback, paste. Double-click a build error line to jump to it. While
+  debugging it also has a **Debug** tab.
 - Remembers the open projects and, per project, the configuration, startup
   selection, open files and breakpoints.
 
@@ -91,9 +92,10 @@ MCP Server URL). The port is `mcp_port` in `%APPDATA%\code-code\state.json`.
 | `list_worktrees` | The git worktrees of a project's repository |
 | `open_file` | Show a file at a line/column, switching to its project |
 | `set_breakpoints` / `list_breakpoints` | Breakpoints of a file / of the project |
-| `get_debug_state` | Running or paused; where, why, call stack and locals |
+| `get_debug_state` | Running or paused; where, why, call stack, locals and watches |
 | `continue` / `step` / `pause` | F5 / F10, F11, Shift+F11 / Break All |
 | `evaluate` | A C# expression in a frame of the paused app |
+| `add_watch` / `remove_watch` / `get_watches` | Watch expressions and their values in a frame of the paused app |
 | `create_file` / `create_folder` | Add File / Add Folder |
 | `rename` / `move` / `copy_file` / `delete` | Rename, drag into a folder, Copy and Paste, Delete |
 

@@ -79,7 +79,7 @@ Status: **Done**, **Partial**, **Planned**.
 | BR-33 | Stop (Shift+F5) ends the build and every started process tree; Restart (Ctrl+Shift+F5). | Done |
 | BR-34 | Show build errors and warnings, and jump to an error's file and line from the build output. | Done (double-click a line) |
 | BR-35 | An error list panel. | Planned |
-| BR-36 | Debugging (breakpoints, stepping). | Done (netcoredbg: line breakpoints, stepping, Break All, call stack, locals, unhandled exceptions; no conditions, watches or hover values yet) |
+| BR-36 | Debugging (breakpoints, stepping). | Done (netcoredbg: line breakpoints, stepping, Break All, call stack, locals, watches, unhandled exceptions; no conditions or hover values yet) |
 
 ### Terminals
 
@@ -96,7 +96,7 @@ Status: **Done**, **Partial**, **Planned**.
 | BR-50 | Agents can list projects, read status, build and get structured errors, start/stop/restart, read terminal output, change the startup and configuration, open files, and create, rename, move, copy and delete files and folders. | Done |
 | BR-51 | Agents can target any open project (by name, branch or path), not just the one shown. | Done |
 | BR-52 | Agents can use code intelligence (definitions, references) through MCP. | Planned (after BR-24) |
-| BR-53 | Agents can debug: set breakpoints, start under the debugger, wait for a stop, read the call stack and locals, step, continue, pause and evaluate expressions. | Done |
+| BR-53 | Agents can debug: set breakpoints, start under the debugger, wait for a stop, read the call stack and locals, step, continue, pause, evaluate expressions and watch them. | Done |
 
 ### Look and feel
 

@@ -74,6 +74,9 @@ impl Shell {
             Tool::Step => self.step(args, window, cx),
             Tool::Pause => self.pause(args, window, cx),
             Tool::Evaluate => self.evaluate(args, window, cx),
+            Tool::AddWatch => self.change_watches(true, args, window, cx),
+            Tool::RemoveWatch => self.change_watches(false, args, window, cx),
+            Tool::GetWatches => self.get_watches(args, window, cx),
             Tool::CreateFile => self.create(false, args, window, cx),
             Tool::CreateFolder => self.create(true, args, window, cx),
             Tool::Rename => self.rename(args, window, cx),
@@ -239,6 +242,27 @@ impl Shell {
         let (frame, depth) = (args.number("frame").unwrap_or(0) as usize, args.number("depth").unwrap_or(1) as usize);
         let evaluation = workspace.read(cx).mcp_evaluate(args.required_text("expression")?, frame, depth)?;
         Ok(ToolResult::Later(cx.spawn(async move |_, _| evaluation.await)))
+    }
+
+    /// Add (or remove) a watch expression; returns the watches as `get_watches` does.
+    fn change_watches(&mut self, add: bool, args: &ToolArgs, window: &mut Window, cx: &mut Context<Self>) -> anyhow::Result<ToolResult> {
+        let workspace = self.resolve(args.text("project"), window, cx)?;
+        let expression = args.required_text("expression")?;
+        workspace.update(cx, |w, cx| {
+            if add {
+                w.add_watch(expression, cx)
+            } else {
+                w.remove_watch(expression, cx)
+            }
+        })?;
+        self.get_watches(args, window, cx)
+    }
+
+    fn get_watches(&mut self, args: &ToolArgs, window: &mut Window, cx: &mut Context<Self>) -> anyhow::Result<ToolResult> {
+        let workspace = self.resolve(args.text("project"), window, cx)?;
+        let (frame, depth) = (args.number("frame").unwrap_or(0) as usize, args.number("depth").unwrap_or(1) as usize);
+        let report = workspace.read(cx).watches_report(frame, depth)?;
+        Ok(ToolResult::Later(cx.spawn(async move |_, _| Ok(report.await))))
     }
 
     /// The debug state once there is nothing to wait for (see `Workspace::debug_settled`)
