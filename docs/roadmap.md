@@ -9,7 +9,8 @@
 - Editor tabs with highlighting, BOM/line-ending preservation, external reload, close guards.
 - F5 loop: configuration, startup and launch profile selection; one parallel build; one terminal
   per app; browser when ready; Stop/Restart; jump to build errors.
-- Terminal panel with tabs, colors, scrollback, paste.
+- Terminal panel with tabs, colors, scrollback, paste, selecting and copying (BR-42); agents
+  select lines and read the user's selection over MCP.
 - Debugger through netcoredbg (BR-36): breakpoints, stepping, Break All, call stack, locals,
   watches, unhandled exceptions.
 - MCP server (HTTP + stdio bridge) with build, run, status, output, startup, open-file and
@@ -28,7 +29,7 @@
    (Ctrl+F12), hover, completion and diagnostics, through the same language server as go to
    definition. Decide whether to delete the superseded `roslyn/VsMini.Roslyn` prototype.
 2. **Terminal performance** (TR-34): keep the UI responsive while a large build streams output.
-3. **Terminal selection and copy** (BR-42), then mouse reporting.
+3. **Terminal mouse reporting** for programs that ask for clicks.
 4. **Error list** panel (BR-35).
 5. **MCP:** authentication token; more code-intelligence tools (references) (BR-52).
 6. **Go To All** / find in files.

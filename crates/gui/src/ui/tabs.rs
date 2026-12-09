@@ -51,7 +51,7 @@ pub fn tab(id: impl Into<ElementId>, group: SharedString, active: bool, colors: 
         .when(active, |el| el.child(flare(true, colors)).child(flare(false, colors)))
 }
 
-/// A tab with square corners and no flares, as the right panel's icon tabs are.
+/// A tab with square corners and no flares, as the debug panel's section tabs are.
 pub fn square_tab(id: impl Into<ElementId>, group: SharedString, active: bool, colors: TabColors) -> Stateful<Div> {
     tab_base(id, group, active, colors)
 }

@@ -25,6 +25,8 @@ pub enum Tool {
     ExecuteTerminalCommand,
     SendTerminalInput,
     RenameTerminal,
+    SelectTerminalText,
+    GetTerminalSelection,
     SetBottomPanelVisibility,
     SetStartup,
     CreateStartupConfiguration,
@@ -55,7 +57,7 @@ pub enum Tool {
 
 impl Tool {
     /// Every tool, in the order `tools/list` reports them. A new tool goes here too.
-    const ALL: [Tool; 41] = [
+    const ALL: [Tool; 43] = [
         Tool::ListProjects,
         Tool::GetStatus,
         Tool::Build,
@@ -71,6 +73,8 @@ impl Tool {
         Tool::ExecuteTerminalCommand,
         Tool::SendTerminalInput,
         Tool::RenameTerminal,
+        Tool::SelectTerminalText,
+        Tool::GetTerminalSelection,
         Tool::SetBottomPanelVisibility,
         Tool::SetStartup,
         Tool::CreateStartupConfiguration,
@@ -116,6 +120,8 @@ impl Tool {
             Tool::ExecuteTerminalCommand => "execute_terminal_command",
             Tool::SendTerminalInput => "send_terminal_input",
             Tool::RenameTerminal => "rename_terminal",
+            Tool::SelectTerminalText => "select_terminal_text",
+            Tool::GetTerminalSelection => "get_terminal_selection",
             Tool::SetBottomPanelVisibility => "set_bottom_panel_visibility",
             Tool::SetStartup => "set_startup",
             Tool::CreateStartupConfiguration => "create_startup_configuration",
@@ -261,6 +267,23 @@ impl Tool {
                 "description": "Rename a terminal tab without changing its stable id or running process. Debug has a fixed title. Duplicate titles remain addressable by id.",
                 "inputSchema": schema(json!({ "project": project(), "terminal": terminal(), "title": { "type": "string", "minLength": 1 } }), &["terminal", "title"]),
                 "annotations": { "destructiveHint": false, "idempotentHint": true, "openWorldHint": false },
+            }),
+            Tool::SelectTerminalText => json!({
+                "name": name, "title": "Select terminal text",
+                "description": "Select whole lines of a terminal's output, highlighted where the user sees them and scrolled into view, as dragging over them does. Lines are 1-based and counted from the first line of the full output, as get_terminal_output counts total_lines. Optionally copies them to the clipboard (only when a window runs). Returns the tab metadata and the selected text. The Debug tab has no text selection.",
+                "inputSchema": schema(json!({
+                    "project": project(), "terminal": terminal(),
+                    "first_line": { "type": "integer", "minimum": 1 },
+                    "last_line": { "type": "integer", "minimum": 1, "description": "Defaults to first_line." },
+                    "copy": { "type": "boolean", "default": false, "description": "Also put the text on the clipboard." },
+                }), &["terminal", "first_line"]),
+                "annotations": { "destructiveHint": false, "idempotentHint": true, "openWorldHint": false },
+            }),
+            Tool::GetTerminalSelection => json!({
+                "name": name, "title": "Get terminal selection",
+                "description": "The text selected in a terminal, for example what the user highlighted to point at. Defaults to the selected bottom-panel tab. Returns the tab metadata and selection (null when nothing is selected).",
+                "inputSchema": schema(json!({ "project": project(), "terminal": terminal() }), &[]),
+                "annotations": { "readOnlyHint": true },
             }),
             Tool::SetBottomPanelVisibility => json!({
                 "name": name, "title": "Show or hide bottom panel",

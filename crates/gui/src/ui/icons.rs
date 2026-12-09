@@ -10,7 +10,7 @@ use gpui_kit::{AssetSource, Hsla, Result, SharedString, rgb};
 
 icon_assets!(FileIcons, [
     FileCode, FileBraces, FileCog, FileTerminal, FileImage, FileText, FileKey, FileLock, CodeXml, Hash, Database,
-    Container, GitBranch, Plug, Bug, Pause, RedoDot, ArrowDownToDot, ArrowUpFromDot,
+    Container, GitBranch, Plug, Bug, Pause, RedoDot, ArrowDownToDot, ArrowUpFromDot, Locate,
 ]);
 
 /// The breakpoint dot in an editor's gutter.

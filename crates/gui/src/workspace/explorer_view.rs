@@ -8,7 +8,6 @@ use std::path::PathBuf;
 use code_code_core::explorer::{self, Node, NodeKind};
 use code_code_core::project::Project;
 use code_code_core::workspace::{BuildScope, Startup};
-use gpui_kit::component::button::Button;
 use gpui_kit::component::input::Input;
 use gpui_kit::component::list::ListItem;
 use gpui_kit::component::menu::PopupMenuItem;
@@ -143,26 +142,18 @@ impl WorkspaceView {
             .on_action(cx.listener(Self::on_delete_in_explorer))
             .child(
                 h_flex()
-                    .h(px(30.))
+                    .h(px(36.))
                     .flex_none()
-                    .px_2()
+                    .px_1()
                     .gap_0p5()
                     .border_b_1()
                     .border_color(border)
-                    .text_sm()
-                    .child(div().flex_1().text_color(muted).child(self.explorer_title()))
                     .child(
-                        buttons::ghost_button(Button::new("sync-explorer"))
-                            .icon(IconName::ArrowLeft)
-                            .xsmall()
-                            .tooltip("Sync with Active Document (Ctrl+[)")
+                        buttons::icon_button("sync-explorer", gpui_kit::assets::IconName::Locate, "Sync with Active Document (Ctrl+[)")
                             .on_click(cx.listener(|this, _, _, cx| this.reveal_active_doc(cx))),
                     )
                     .child(
-                        buttons::ghost_button(Button::new("refresh-explorer"))
-                            .icon(IconName::RefreshCw)
-                            .xsmall()
-                            .tooltip("Refresh")
+                        buttons::icon_button("refresh-explorer", IconName::RefreshCw, "Refresh")
                             .on_click(cx.listener(|this, _, _, _| this.model.update(|w| w.rescan_tree()))),
                     ),
             )

@@ -75,15 +75,24 @@ code-code serve [path]         # no window: a service agents drive over MCP, unt
 
 ## Run toolbar
 
-| Control | Purpose |
+The toolbar is there for .NET projects. Its chip says what runs and how, for example
+`Api  https · Debug`; its menu chooses all of it:
+
+| In the chip's menu | Purpose |
 | --- | --- |
-| Configuration | Debug, Release, … from the solution |
 | Startup | A `.slnLaunch` profile (several projects) or a single startable project |
-| Launch profile | For a single project: its `launchSettings.json` profile (http, https, …) |
-| ▶ Start | Build the startup projects, then run each under the debugger in its own terminal tab; **Continue** while paused |
-| ■ Stop | End the build and every started process (red while something runs) |
-| ↻ Restart | Stop, then Start |
-| ⏸ Break All, Step Over / Into / Out | While apps run under the debugger |
+| Launch profile | For a single project with several: its `launchSettings.json` profile (http, https, …) |
+| Configuration | Debug, Release, … from the solution |
+
+The buttons next to it show what can be done now:
+
+| Button | When | Purpose |
+| --- | --- | --- |
+| ▶ Run | Nothing runs | Build the startup projects, then run each in its own terminal tab (Ctrl+F5) |
+| 🐞 Debug | Nothing runs | The same, under the debugger (F5) |
+| ⏸ Break All / ▶ Continue, Step Over / Into / Out | Debugging | Pause the apps, or go on; step while paused |
+| ↻ Restart | Building or running | Stop, then start the same way again |
+| ■ Stop | Building or running | End the build and every started process |
 
 After a failed build, double-click an error line in the Build tab to jump to it.
 
@@ -114,6 +123,9 @@ After a failed build, double-click an error line in the Build tab to jump to it.
   PowerShell; `$SHELL` elsewhere).
 - F5 adds a **Build** tab and one tab per started app. The icon is green while it runs and red
   if it exited with an error.
+- Drag to select text; double-click selects a word, triple-click a line, Shift+click extends the
+  selection. Dragging past the top or bottom scrolls. Ctrl+C copies while text is selected
+  (otherwise it interrupts the program), Ctrl+Shift+C always copies.
 - Ctrl+V pastes. Scroll with the wheel. Typing `exit` closes a shell tab.
 
 ## Keyboard shortcuts

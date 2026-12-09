@@ -33,9 +33,10 @@ comes from Microsoft's Roslyn language server. Runs on Windows and Linux.
   other tools (unless you have unsaved edits).
 - Status bar with the git branch: click it to switch branches or to open
   another git worktree of the repository as a project (searchable).
-- Run toolbar like Visual Studio: Debug/Release, startup selection from
-  `.slnLaunch` / `.slnLaunch.user` profiles and startable projects, launch
-  profile (http/https) per project, Start / Stop / Restart / Build.
+- Run toolbar: one chip for what runs and how (startup from `.slnLaunch` /
+  `.slnLaunch.user` profiles and startable projects, launch profile
+  (http/https) per project, Debug/Release), Run and Debug buttons, and Stop /
+  Restart and stepping while something runs.
 - F5 builds the startup projects (one parallel build through a generated
   `.vs/code-code/startup.slnf`) in a **Build** terminal tab, then starts each
   project with `dotnet run --no-build` and its launch profile in its own tab,
@@ -49,7 +50,7 @@ comes from Microsoft's Roslyn language server. Runs on Windows and Linux.
   and stopping on exceptions the app's code leaves unhandled.
 - Terminal panel at the bottom with tabs: **+** opens a new shell (PowerShell
   on Windows, `$SHELL` elsewhere) in the solution folder; full colors,
-  scrollback, paste. Double-click a build error line to jump to it. While
+  scrollback, selecting and copying with the mouse, paste. Double-click a build error line to jump to it. While
   debugging it also has a **Debug** tab.
 - Remembers the open projects and, per project, the configuration, startup
   selection, open files and breakpoints.
@@ -96,6 +97,7 @@ MCP Server URL). The port is `mcp_port` in `%APPDATA%\code-code\state.json`.
 | `open_terminal` / `close_terminal` | Open a shell or close a terminal and its process tree |
 | `execute_terminal_command` / `send_terminal_input` | Submit commands, interactive text, or control characters to a live terminal |
 | `select_terminal` / `rename_terminal` / `set_bottom_panel_visibility` | Select or rename a tab, or show/hide the bottom panel |
+| `select_terminal_text` / `get_terminal_selection` | Select lines of a terminal's output / read what the user selected |
 | `set_startup` | Pick a launch profile or project, and/or the configuration |
 | `create_startup_configuration` | Save a named startup profile for one or more runnable projects |
 | `open_project` | Open a solution or a git worktree folder as a project and show it |

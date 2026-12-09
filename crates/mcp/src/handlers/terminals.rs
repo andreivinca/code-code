@@ -98,6 +98,23 @@ pub(super) fn terminal_tool(tool: Tool, ide: &Model<Ide>, args: &ToolArgs) -> an
             let tab = terminal(&workspace.read(), args)?;
             submit(&workspace, tab, text, false, press_enter)?
         }
+        Tool::SelectTerminalText => {
+            let first = line_number(args, "first_line")?.ok_or_else(|| anyhow::anyhow!("`first_line` is required"))?;
+            let last = line_number(args, "last_line")?.unwrap_or(first);
+            let copy = args.boolean("copy", false)?;
+            let tab = terminal(&workspace.read(), args)?;
+            let text = workspace.update(|w| w.select_terminal_lines(tab, first, last, copy))?;
+            let mut selected = reports::panel_tab_json(&workspace.read(), tab);
+            selected["selection"] = json!(text);
+            selected
+        }
+        Tool::GetTerminalSelection => {
+            let workspace = workspace.read();
+            let tab = workspace.resolve_panel_tab(selector(args.value("terminal"))?)?;
+            let mut selected = reports::panel_tab_json(&workspace, tab);
+            selected["selection"] = json!(workspace.terminal_selection(tab)?);
+            selected
+        }
         Tool::SetBottomPanelVisibility => {
             let visible = args.required_boolean("visible")?;
             workspace.update(|w| w.set_bottom_panel_visible(visible));
@@ -107,6 +124,19 @@ pub(super) fn terminal_tool(tool: Tool, ide: &Model<Ide>, args: &ToolArgs) -> an
     };
     result["project"] = json!(ide.read().projects()[index].path());
     Ok(result)
+}
+
+/// The 1-based line number argument `key`, when given.
+fn line_number(args: &ToolArgs, key: &str) -> anyhow::Result<Option<usize>> {
+    match args.value(key) {
+        None | Some(Value::Null) => Ok(None),
+        Some(value) => value
+            .as_u64()
+            .and_then(|line| usize::try_from(line).ok())
+            .filter(|line| *line >= 1)
+            .map(Some)
+            .ok_or_else(|| anyhow::anyhow!("`{key}` must be a line number from 1")),
+    }
 }
 
 /// Send `text` to the terminal `tab`, as a command or as raw input.

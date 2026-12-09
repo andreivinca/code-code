@@ -5,7 +5,6 @@ use std::collections::BTreeMap;
 use std::path::PathBuf;
 use std::time::Duration;
 
-use gpui_kit::component::button::{Button, ButtonVariants as _};
 use gpui_kit::component::tree::{TreeItem, TreeState, tree};
 use gpui_kit::component::{ActiveTheme as _, Icon, IconName, Sizable as _, h_flex, v_flex};
 use gpui_kit::prelude::FluentBuilder as _;
@@ -13,7 +12,7 @@ use gpui_kit::*;
 
 use code_code_core::git::{self, Change, ChangeKind};
 use crate::theme;
-use crate::ui::{icons, tree_row};
+use crate::ui::{buttons, icons, tree_row};
 
 pub enum ChangesEvent {
     OpenDiff(Change),
@@ -124,22 +123,18 @@ impl Render for ChangesPanel {
             .size_full()
             .child(
                 h_flex()
-                    .h(px(30.))
+                    .h(px(36.))
                     .flex_none()
-                    .px_2()
+                    .px_1()
                     .gap_1()
                     .border_b_1()
                     .border_color(border)
                     .text_sm()
-                    .child(div().flex_1().text_color(muted).child(summary))
                     .child(
-                        Button::new("refresh-changes")
-                            .icon(IconName::RefreshCw)
-                            .ghost()
-                            .xsmall()
-                            .tooltip("Refresh")
+                        buttons::icon_button("refresh-changes", IconName::RefreshCw, "Refresh")
                             .on_click(cx.listener(|this, _, _, cx| this.refresh(cx))),
-                    ),
+                    )
+                    .child(div().flex_1().min_w_0().truncate().text_color(muted).child(summary)),
             )
             .when(!self.changes.is_empty(), |el| {
                 el.child(div().flex_1().min_h_0().text_sm().child(tree(&self.tree, move |ix, entry, selected, _, _| {

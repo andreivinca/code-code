@@ -193,6 +193,30 @@ impl Workspace {
         Ok(length)
     }
 
+    /// Select lines `first` to `last` of a terminal's output (1-based, as
+    /// [`Workspace::panel_tab_lines`] numbers them), scrolled into view, and copy them
+    /// to the clipboard when `copy` is on. Returns the text selected.
+    pub fn select_terminal_lines(&mut self, tab: PanelTab, first: usize, last: usize, copy: bool) -> anyhow::Result<String> {
+        let PanelTab::Terminal(index) = tab else {
+            anyhow::bail!("The Debug tab has no text to select; read it with get_terminal_output");
+        };
+        let terminal = &self.terminals[index];
+        let text = terminal.select_lines(first, last)?;
+        self.events.emit(Event::TerminalChanged { workspace: self.id, terminal: terminal.id() });
+        if copy {
+            self.events.emit(Event::CopyToClipboard(text.clone()));
+        }
+        Ok(text)
+    }
+
+    /// The text selected in a terminal; `None` when nothing is.
+    pub fn terminal_selection(&self, tab: PanelTab) -> anyhow::Result<Option<String>> {
+        let PanelTab::Terminal(index) = tab else {
+            anyhow::bail!("The Debug tab has no text selection");
+        };
+        Ok(self.terminals[index].selected_text())
+    }
+
     pub fn set_bottom_panel_visible(&mut self, visible: bool) {
         self.show_terminal = visible;
         self.changed();

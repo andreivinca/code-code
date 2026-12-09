@@ -4,18 +4,20 @@
 
 mod input;
 mod palette;
+mod selection;
 
 use std::borrow::Cow;
 use std::collections::HashMap;
+use std::ops::RangeInclusive;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
 use alacritty_terminal::event::{Event as TermEvent, EventListener, WindowSize};
 use alacritty_terminal::event_loop::{EventLoop, Msg, Notifier};
-use alacritty_terminal::grid::{Dimensions, Scroll};
+use alacritty_terminal::grid::{Dimensions, Grid, Scroll};
 use alacritty_terminal::index::{Column, Line};
 use alacritty_terminal::sync::FairMutex;
-use alacritty_terminal::term::cell::Flags;
+use alacritty_terminal::term::cell::{Cell, Flags};
 use alacritty_terminal::term::{Config, Term, TermMode};
 use alacritty_terminal::tty;
 use alacritty_terminal::vte::ansi::Processor;
@@ -23,6 +25,7 @@ use smol::channel::{Receiver, Sender};
 
 use crate::events::{ClipboardFormat, TerminalId};
 pub use palette::palette;
+pub use selection::{ScreenCell, SelectionUnit};
 
 /// The emulated screen and scrollback that frontends draw.
 pub type TerminalGrid = Arc<FairMutex<Term<Listener>>>;
@@ -263,16 +266,24 @@ impl Terminal {
         self.send_bytes(bytes)
     }
 
-    /// Bytes for the process as typed: the view follows the input to the bottom.
+    /// Bytes for the process as typed: the view follows the input to the bottom,
+    /// and the selection goes.
     pub fn type_bytes(&self, bytes: Vec<u8>) {
-        self.term.lock().scroll_display(Scroll::Bottom);
+        let mut term = self.term.lock();
+        term.selection = None;
+        term.scroll_display(Scroll::Bottom);
+        drop(term);
         self.write(bytes);
     }
 
-    /// Paste `text`, bracketed when the program asked for that.
+    /// Paste `text`, bracketed when the program asked for that; the selection goes.
     pub fn paste(&self, text: &str) {
         let text = text.replace("\r\n", "\r").replace('\n', "\r");
-        if self.term.lock().mode().contains(TermMode::BRACKETED_PASTE) {
+        let mut term = self.term.lock();
+        term.selection = None;
+        let bracketed = term.mode().contains(TermMode::BRACKETED_PASTE);
+        drop(term);
+        if bracketed {
             self.write(format!("\x1b[200~{text}\x1b[201~").into_bytes());
         } else {
             self.write(text.into_bytes());
@@ -311,26 +322,22 @@ impl Terminal {
     pub fn text_lines(&self) -> Vec<String> {
         let term = self.term.lock();
         let grid = term.grid();
-        let mut lines = Vec::new();
-        let mut current = String::new();
-        for line in grid.topmost_line().0..=grid.bottommost_line().0 {
-            let row = &grid[Line(line)];
-            let columns = grid.columns();
-            for col in 0..columns {
-                let cell = &row[Column(col)];
-                if !cell.flags.contains(Flags::WIDE_CHAR_SPACER) {
-                    current.push(cell.c);
+        logical_lines(grid)
+            .into_iter()
+            .map(|rows| {
+                let mut text = String::new();
+                for line in rows.start().0..=rows.end().0 {
+                    let row = &grid[Line(line)];
+                    for col in 0..grid.columns() {
+                        let cell = &row[Column(col)];
+                        if !cell.flags.contains(Flags::WIDE_CHAR_SPACER) {
+                            text.push(cell.c);
+                        }
+                    }
                 }
-            }
-            if !row[Column(columns - 1)].flags.contains(Flags::WRAPLINE) {
-                lines.push(current.trim_end().to_string());
-                current.clear();
-            }
-        }
-        if !current.is_empty() {
-            lines.push(current.trim_end().to_string());
-        }
-        lines
+                text.trim_end().to_string()
+            })
+            .collect()
     }
 
     /// The text of the screen's row `row` (zero-based, as shown), trimmed.
@@ -404,6 +411,24 @@ impl Terminal {
             let _ = notifier.0.send(Msg::Resize(size.window_size()));
         }
     }
+}
+
+/// The rows of each line of output, scrollback included: a line wrapped onto
+/// several rows is one line.
+fn logical_lines(grid: &Grid<Cell>) -> Vec<RangeInclusive<Line>> {
+    let last_column = Column(grid.columns() - 1);
+    let mut lines = Vec::new();
+    let mut start = grid.topmost_line();
+    for line in grid.topmost_line().0..=grid.bottommost_line().0 {
+        if !grid[Line(line)][last_column].flags.contains(Flags::WRAPLINE) {
+            lines.push(start..=Line(line));
+            start = Line(line + 1);
+        }
+    }
+    if start <= grid.bottommost_line() {
+        lines.push(start..=grid.bottommost_line());
+    }
+    lines
 }
 
 fn default_shell() -> (String, Vec<String>) {

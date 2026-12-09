@@ -88,7 +88,7 @@ Status: **Done**, **Partial**, **Planned**.
 | --- | --- | --- |
 | BR-40 | A terminal panel with tabs: shells opened with **+** in the solution folder, plus Build and app tabs from F5. | Done |
 | BR-41 | Full colors, scrollback, paste. | Done |
-| BR-42 | Select and copy terminal text with the mouse. | Planned |
+| BR-42 | Select and copy terminal text with the mouse. | Done |
 
 ### Agents (MCP)
 

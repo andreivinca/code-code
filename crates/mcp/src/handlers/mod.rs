@@ -36,7 +36,8 @@ async fn call_tool(ide: &Model<Ide>, tool: Tool, args: &ToolArgs) -> anyhow::Res
         Tool::Stop => run::stop(ide, args),
         Tool::GetTerminalOutput => terminals::get_terminal_output(ide, args),
         Tool::ListTerminals | Tool::OpenTerminal | Tool::SelectTerminal | Tool::CloseTerminal
-        | Tool::ExecuteTerminalCommand | Tool::SendTerminalInput | Tool::RenameTerminal | Tool::SetBottomPanelVisibility => {
+        | Tool::ExecuteTerminalCommand | Tool::SendTerminalInput | Tool::RenameTerminal | Tool::SelectTerminalText
+        | Tool::GetTerminalSelection | Tool::SetBottomPanelVisibility => {
             terminals::terminal_tool(tool, ide, args)
         }
         Tool::SetStartup => run::set_startup(ide, args),

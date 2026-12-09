@@ -3,13 +3,16 @@
 use std::rc::Rc;
 
 use gpui_kit::component::tooltip::Tooltip;
-use gpui_kit::component::{ActiveTheme as _, Icon, IconName, Sizable as _, h_flex, v_flex};
+use gpui_kit::component::{ActiveTheme as _, h_flex, v_flex};
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
 
 use super::WorkspaceView;
 use super::actions::{FindInFiles, ShowChanges, ShowExplorer};
-use crate::ui::tabs::{self, TabColors};
+use crate::theme;
+
+/// Height of the row of tab labels.
+const TAB_ROW_HEIGHT: Pixels = px(38.);
 
 /// The tabs of the right-hand panel.
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -23,8 +26,7 @@ impl WorkspaceView {
     /// The right side: Solution Explorer, Search and (in a git repository) Changes, as tabs.
     pub(super) fn render_right_panel(&self, cx: &mut Context<Self>) -> impl IntoElement {
         let theme = cx.theme();
-        let (sidebar, border, muted, primary, primary_fg) = (theme.sidebar, theme.border, theme.muted_foreground, theme.primary, theme.primary_foreground);
-        let colors = TabColors { active: sidebar, ..TabColors::new(cx) };
+        let (sidebar, border, foreground, muted) = (theme.sidebar, theme.border, theme.foreground, theme.muted_foreground);
         let changes = self.changes.as_ref().map(|(c, _)| c.clone()).filter(|c| c.read(cx).is_repo());
         let change_count = changes.as_ref().map(|c| c.read(cx).count()).unwrap_or(0);
         let current = match self.right_tab {
@@ -33,43 +35,36 @@ impl WorkspaceView {
         };
 
         let mut panels = vec![
-            (RightTab::Explorer, self.explorer_title(), Icon::new(IconName::FolderOpen), None, Rc::new(ShowExplorer) as Rc<dyn Action>),
-            (RightTab::Search, "Search", Icon::new(IconName::Search), None, Rc::new(FindInFiles)),
+            (RightTab::Explorer, "Explorer", self.explorer_title(), None, Rc::new(ShowExplorer) as Rc<dyn Action>),
+            (RightTab::Search, "Search", "Search", None, Rc::new(FindInFiles)),
         ];
         if changes.is_some() {
-            panels.push((RightTab::Changes, "Changes", Icon::new(gpui_kit::assets::IconName::GitBranch), (change_count > 0).then_some(change_count), Rc::new(ShowChanges)));
+            panels.push((RightTab::Changes, "Changes", "Changes", (change_count > 0).then_some(change_count), Rc::new(ShowChanges)));
         }
-        // Square, icon-only tabs; the name is in the tooltip, the shortcut too.
-        let tab_row = panels.into_iter().map(|(which, label, icon, badge, action)| {
-            let active = which == current;
-            tabs::square_tab(SharedString::from(format!("right-tab-{label}")), format!("right-tab-{label}").into(), active, colors)
-                .w(tabs::TAB_HEIGHT + px(6.))
-                .px_0()
-                .justify_center()
-                .child(icon.small().text_color(if active { colors.fg } else { muted }))
-                .when_some(badge, |el, n| {
-                    el.child(
-                        div()
-                            .absolute()
-                            .top(px(2.))
-                            .right(px(1.))
-                            .min_w(px(14.))
-                            .h(px(14.))
-                            .px(px(3.))
-                            .flex()
-                            .items_center()
-                            .justify_center()
-                            .rounded_full()
-                            .bg(primary)
-                            .text_color(primary_fg)
-                            .text_size(px(9.))
-                            .child(if n > 99 { "99+".to_string() } else { n.to_string() }),
-                    )
-                })
-                .tooltip(move |window, cx| Tooltip::new(label).action(action.as_ref(), None).build(window, cx))
-                .on_click(cx.listener(move |this, _, window, cx| this.show_right_tab(which, window, cx)))
-        });
-        let tab_row: Vec<_> = tab_row.collect();
+        let tab_row: Vec<_> = panels
+            .into_iter()
+            .map(|(which, label, tooltip, count, action)| {
+                let active = which == current;
+                h_flex()
+                    .id(SharedString::from(format!("right-tab-{label}")))
+                    .relative()
+                    .flex_none()
+                    .h_full()
+                    .px(px(9.))
+                    .gap(px(6.))
+                    .cursor_pointer()
+                    .text_sm()
+                    .text_color(if active { foreground } else { muted })
+                    .when(!active, |el| el.hover(|s| s.text_color(foreground)))
+                    .child(label)
+                    .when_some(count, |el, n| el.child(count_pill(n)))
+                    .when(active, |el| {
+                        el.child(div().absolute().bottom_0().left(px(8.)).right(px(8.)).h(px(2.)).rounded_full().bg(rgb(theme::ACCENT)))
+                    })
+                    .tooltip(move |window, cx| Tooltip::new(tooltip).action(action.as_ref(), None).build(window, cx))
+                    .on_click(cx.listener(move |this, _, window, cx| this.show_right_tab(which, window, cx)))
+            })
+            .collect();
         let body = match (current, changes) {
             (RightTab::Search, _) => self.search.clone().into_any_element(),
             (RightTab::Changes, Some(changes)) => changes.into_any_element(),
@@ -79,15 +74,19 @@ impl WorkspaceView {
             .size_full()
             .bg(sidebar)
             .border_l_1()
-            // Its tab strip has the title bar's color; the line keeps the two apart.
+            // Its tab row sits right under the title bar; the line keeps the two apart.
             .border_t_1()
             .border_color(border)
             .child(
                 h_flex()
-                    .h(tabs::TAB_HEIGHT + px(6.))
+                    .id("right-tabs")
+                    .h(TAB_ROW_HEIGHT)
                     .flex_none()
-                    .bg(colors.strip)
-                    .child(tabs::strip("right-tabs").flex_1().min_w_0().children(tab_row)),
+                    .px_1()
+                    .border_b_1()
+                    .border_color(border)
+                    .overflow_x_scroll()
+                    .children(tab_row),
             )
             .child(div().flex_1().min_h_0().child(body))
     }
@@ -123,4 +122,20 @@ impl WorkspaceView {
     pub(super) fn step_search_result(&mut self, forward: bool, cx: &mut Context<Self>) {
         self.search.update(cx, |s, cx| s.step(forward, cx));
     }
+}
+
+/// The number of changed files beside the Changes tab's label.
+fn count_pill(count: usize) -> Div {
+    div()
+        .min_w(px(18.))
+        .h(px(16.))
+        .px(px(5.))
+        .flex()
+        .items_center()
+        .justify_center()
+        .rounded_full()
+        .bg(rgba(0x8f7fe538))
+        .text_color(rgb(0xc4b9ff))
+        .text_size(px(10.))
+        .child(if count > 99 { "99+".to_string() } else { count.to_string() })
 }
