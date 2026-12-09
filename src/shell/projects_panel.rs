@@ -10,8 +10,10 @@ use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
 
 use super::Shell;
+use crate::project::ProjectKind;
 use crate::state::SharedState;
 use crate::theme;
+use crate::ui::icons;
 use crate::workspace::RunState;
 
 /// The list of projects on the left. Shared by every workspace, which places it in its layout.
@@ -47,6 +49,7 @@ impl Render for ResizePanel {
 
 struct Row {
     name: SharedString,
+    kind: ProjectKind,
     detail: SharedString,
     path: PathBuf,
     active: bool,
@@ -71,6 +74,7 @@ impl Render for ProjectsPanel {
                         let workspace = p.workspace.as_ref().map(|w| w.read(cx));
                         Row {
                             name: p.name.clone(),
+                            kind: p.kind,
                             detail: p.detail.clone(),
                             path: p.path.clone(),
                             active: shell.active == Some(ix),
@@ -131,9 +135,14 @@ impl Render for ProjectsPanel {
                     }
                 });
             let path = row.path.clone();
+            let icon = match row.kind {
+                ProjectKind::DotNet => Icon::default().path(icons::DOTNET).text_color(rgb(theme::ACCENT)),
+                ProjectKind::Folder => Icon::new(IconName::Folder).text_color(rgb(theme::FOLDER)),
+            };
             h_flex()
                 .id(("project", ix))
                 .group(group.clone())
+                .min_h(px(44.))
                 .px_2()
                 .py_1()
                 .gap_2()
@@ -141,12 +150,15 @@ impl Render for ProjectsPanel {
                 .when(row.active, |el| el.bg(active_bg))
                 .when(!row.active, |el| el.hover(|s| s.bg(hover)))
                 .child(div().size(px(7.)).flex_none().rounded_full().when_some(dot, |d, c| d.bg(c)))
+                .child(icon.small())
                 .child(
                     v_flex()
                         .flex_1()
                         .min_w_0()
                         .child(div().text_sm().truncate().text_color(if row.active { fg } else { muted }).child(row.name.clone()))
-                        .child(div().text_xs().truncate().text_color(muted).child(row.detail.clone())),
+                        .when(!row.detail.is_empty(), |el| {
+                            el.child(div().text_xs().truncate().text_color(muted).child(row.detail.clone()))
+                        }),
                 )
                 .child(close)
                 .on_click(move |_, window, cx| {

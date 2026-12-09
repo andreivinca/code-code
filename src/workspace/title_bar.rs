@@ -22,7 +22,7 @@ impl Workspace {
         // in its color, so the column runs from the top of the window to the bottom.
         // On macOS it leaves room for the traffic lights.
         let left_width = self.projects_panel.read(cx).width();
-        let (primary, border) = (cx.theme().primary, cx.theme().border);
+        let border = cx.theme().border;
         // No bottom border: the left part joins the panel below, the active tab the editor.
         TitleBar::new().pl_0().border_b_0().child(
             h_flex()
@@ -39,7 +39,7 @@ impl Workspace {
                         .px_2()
                         .when(cfg!(target_os = "macos"), |el| el.pl(px(80.)))
                         .gap_1()
-                        .bg(theme::left_column_bg(cx.theme().title_bar))
+                        .bg(theme::left_column_overlay(cx.theme().sidebar, cx.theme().title_bar))
                         // Continues the Projects panel's divider up to the top edge.
                         .border_r_1()
                         .border_color(border)
@@ -97,7 +97,7 @@ impl Workspace {
                             })
                         })),
                         )
-                        .child(div().px_1().font_weight(FontWeight::BOLD).text_color(primary).child("code-code")),
+                        .child(div().px_1().font_weight(FontWeight::NORMAL).text_color(rgb(0xffffff)).child("code-code")),
                 )
                 .child(div().flex_1().min_w_0().h_full().overflow_hidden().children(self.render_doc_tabs(cx)))
                 .child(self.render_toolbar(cx)),

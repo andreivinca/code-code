@@ -329,7 +329,6 @@ impl Render for Shell {
 fn describe(path: &Path) -> SharedString {
     let dir = if path.is_dir() { path } else { path.parent().unwrap_or(path) };
     git::current_branch(dir)
-        .or_else(|| dir.parent().and_then(|p| p.file_name()).map(|n| n.to_string_lossy().into_owned()))
         .unwrap_or_default()
         .into()
 }

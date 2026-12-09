@@ -957,7 +957,7 @@ dependencies = [
 
 [[package]]
 name = "code-code"
-version = "0.0.4"
+version = "0.0.5"
 dependencies = [
  "alacritty_terminal",
  "anyhow",

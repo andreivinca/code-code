@@ -37,7 +37,7 @@ impl Workspace {
             .px_3()
             .gap_1()
             // The same bar as the right part, divided from it where the column ends.
-            .bg(theme::left_column_bg(bg))
+            .bg(theme::left_column_overlay(theme.sidebar, bg))
             .border_r_1()
             .border_color(fg.opacity(0.25))
             .text_color(fg)

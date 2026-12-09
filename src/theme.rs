@@ -71,6 +71,11 @@ pub fn apply(cx: &mut App) {
 /// Background of the left column (the Projects panel with its header and status bar),
 /// a little darker than the rest so the column reads as one strip from top to bottom.
 pub fn left_column_bg(mut background: Hsla) -> Hsla {
-    background.l *= 0.9;
+    background.l *= 0.7;
     background
+}
+
+/// A header or status-bar color at 30% opacity over the darker Projects background.
+pub fn left_column_overlay(panel: Hsla, overlay: Hsla) -> Hsla {
+    left_column_bg(panel).blend(overlay.opacity(0.3))
 }
