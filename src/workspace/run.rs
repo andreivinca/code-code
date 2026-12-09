@@ -3,12 +3,14 @@
 
 use std::collections::HashSet;
 use std::path::{Path, PathBuf};
+use std::rc::Rc;
 use std::time::Duration;
 
 use gpui_kit::*;
 
 use super::Workspace;
 use crate::dotnet::{self, Diagnostic, RunProfile, RunTarget, Solution};
+use crate::project::Project;
 use crate::terminal::{Exit, TerminalKind, TerminalView};
 
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -131,28 +133,52 @@ impl Workspace {
         Ok(())
     }
 
-    pub fn set_startup_named(&mut self, name: &str, cx: &mut Context<Self>) -> anyhow::Result<()> {
+    /// Validate both choices before changing the current selection.
+    pub fn configure_startup(&mut self, startup: Option<&str>, configuration: Option<&str>, cx: &mut Context<Self>) -> anyhow::Result<()> {
+        if startup.is_none() && configuration.is_none() {
+            return Ok(());
+        }
         let solution = self.solution().cloned().ok_or_else(|| anyhow::anyhow!("Build, run and debug need a .NET solution, and none is open"))?;
-        let startup = if let Some(profile) = solution.launch_profiles.iter().find(|l| l.name.eq_ignore_ascii_case(name)) {
-            Startup::Profile(profile.name.clone())
-        } else if let Some((ix, _)) = solution.startable_projects().find(|(_, p)| p.name.eq_ignore_ascii_case(name)) {
-            Startup::Project(ix)
-        } else {
-            anyhow::bail!("'{name}' is neither a launch profile nor a startable project (see get_status startup_options)");
-        };
-        self.set_startup(startup, cx);
+        let startup = startup.map(|name| {
+            if let Some(profile) = solution.launch_profiles.iter().find(|profile| profile.name.eq_ignore_ascii_case(name)) {
+                Ok(Startup::Profile(profile.name.clone()))
+            } else {
+                solution.startable_project_named(name).map(Startup::Project)
+            }
+        }).transpose()?;
+        let configuration = configuration.map(|name| {
+            solution.configurations.iter().find(|configuration| configuration.eq_ignore_ascii_case(name)).cloned()
+                .ok_or_else(|| anyhow::anyhow!("Unknown configuration '{name}' (have: {})", solution.configurations.join(", ")))
+        }).transpose()?;
+        if let Some(startup) = startup {
+            self.startup = Some(startup);
+        }
+        if let Some(configuration) = configuration {
+            self.configuration = configuration;
+        }
+        self.persist();
+        cx.notify();
         Ok(())
     }
 
-    pub fn set_configuration_named(&mut self, name: &str, cx: &mut Context<Self>) -> anyhow::Result<()> {
-        let solution = self.solution().cloned().ok_or_else(|| anyhow::anyhow!("Build, run and debug need a .NET solution, and none is open"))?;
-        let config = solution
-            .configurations
-            .iter()
-            .find(|c| c.eq_ignore_ascii_case(name))
-            .ok_or_else(|| anyhow::anyhow!("Unknown configuration '{name}' (have: {})", solution.configurations.join(", ")))?;
-        self.set_configuration(config.clone(), cx);
-        Ok(())
+    /// Create a persisted startup profile and optionally select it in the toolbar.
+    pub fn create_startup_configuration(&mut self, name: &str, projects: &[String], select: bool, cx: &mut Context<Self>) -> anyhow::Result<PathBuf> {
+        if let Some(solution) = self.solution() {
+            let file = solution.path.with_extension("slnLaunch");
+            anyhow::ensure!(
+                !self.docs.iter().any(|doc| doc.dirty && crate::paths::same_path(&doc.path, &file)),
+                "Save the open {} before adding a startup configuration", file.display()
+            );
+        }
+        let Some(Project::DotNet(solution)) = &mut self.project else {
+            anyhow::bail!("Startup configurations need a .NET solution");
+        };
+        let file = Rc::make_mut(solution).create_startup_configuration(name, projects)?;
+        if select {
+            self.set_startup(Startup::Profile(name.trim().to_string()), cx);
+        }
+        cx.notify();
+        Ok(file)
     }
 
     pub(super) fn set_configuration(&mut self, configuration: String, cx: &mut Context<Self>) {

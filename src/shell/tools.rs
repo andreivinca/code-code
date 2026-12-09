@@ -64,6 +64,7 @@ impl Shell {
             Tool::Stop => self.stop(args, window, cx),
             Tool::GetTerminalOutput => self.get_terminal_output(args, window, cx),
             Tool::SetStartup => self.set_startup(args, window, cx),
+            Tool::CreateStartupConfiguration => self.create_startup_configuration(args, window, cx),
             Tool::OpenFile => self.open_file(args, window, cx),
             Tool::NavigateBack => self.navigate_history(true, args, window, cx),
             Tool::NavigateForward => self.navigate_history(false, args, window, cx),
@@ -126,6 +127,7 @@ impl Shell {
     fn start(&mut self, restart: bool, args: &ToolArgs, window: &mut Window, cx: &mut Context<Self>) -> anyhow::Result<ToolResult> {
         let workspace = self.resolve(args.text("project"), window, cx)?;
         workspace.update(cx, |w, cx| {
+            w.configure_startup(args.text("startup"), args.text("configuration"), cx)?;
             if restart {
                 w.stop(cx);
             }
@@ -150,16 +152,24 @@ impl Shell {
         let workspace = self.resolve(args.text("project"), window, cx)?;
         let (startup, configuration) = (args.text("startup"), args.text("configuration"));
         anyhow::ensure!(startup.is_some() || configuration.is_some(), "Give a startup and/or a configuration");
-        workspace.update(cx, |w, cx| -> anyhow::Result<()> {
-            if let Some(configuration) = configuration {
-                w.set_configuration_named(configuration, cx)?;
-            }
-            if let Some(startup) = startup {
-                w.set_startup_named(startup, cx)?;
-            }
-            Ok(())
-        })?;
+        workspace.update(cx, |w, cx| w.configure_startup(startup, configuration, cx))?;
         Ok(ToolResult::Done(workspace.read(cx).status_json(cx)))
+    }
+
+    fn create_startup_configuration(&mut self, args: &ToolArgs, window: &mut Window, cx: &mut Context<Self>) -> anyhow::Result<ToolResult> {
+        let name = args.required_text("name")?;
+        let projects = args.value("startup_projects").and_then(Value::as_array)
+            .ok_or_else(|| anyhow::anyhow!("`startup_projects` must be an array of runnable project names or paths"))?;
+        let projects: Vec<String> = projects.iter().map(|value| {
+            value.as_str().filter(|name| !name.trim().is_empty()).map(str::to_string)
+                .ok_or_else(|| anyhow::anyhow!("Every startup project must be a non-empty name or path"))
+        }).collect::<anyhow::Result<_>>()?;
+        let workspace = self.resolve(args.text("project"), window, cx)?;
+        let file = workspace.update(cx, |w, cx| w.create_startup_configuration(name, &projects, args.flag("select", true), cx))?;
+        let mut result = workspace.read(cx).status_json(cx);
+        result["created"] = json!(name.trim());
+        result["launch_file"] = json!(file);
+        Ok(ToolResult::Done(result))
     }
 
     fn open_file(&mut self, args: &ToolArgs, window: &mut Window, cx: &mut Context<Self>) -> anyhow::Result<ToolResult> {

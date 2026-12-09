@@ -44,11 +44,12 @@ but not loaded yet are loaded on demand (without switching the UI).
 | `get_status` | `project` | Project path and kind, status text, open files, terminal tabs (index, title, kind, running, exit code), and `navigation` (current location and available history directions); for a .NET project also its solution, state, configuration and options, startup and its options (launch profiles, startable projects) and last build counts. |
 | `build` | `project`, `target` (`solution` or `startup`), `rebuild`, `wait` (default true), `timeout_seconds` (default 600) | Build report (below). |
 | `get_build_errors` | `project` | Build report of the last build. |
-| `start` | `project`, `debug` (default false), `wait`, `timeout_seconds` | Ctrl+F5, or F5 with `debug`: the apps run under the debugger. With `wait`, returns after the build: either the apps are running or the errors. |
-| `restart` | `project`, `debug`, `wait`, `timeout_seconds` | Stop, then start. |
+| `start` | `project`, `startup`, `configuration`, `debug` (default false), `wait`, `timeout_seconds` | Ctrl+F5, or F5 with `debug`: the apps run under the debugger. Optionally choose the startup profile or runnable project (name or file path) and an existing build configuration in the same call; choices are remembered. With `wait`, returns after the build: either the apps are running or the errors. |
+| `restart` | `project`, `startup`, `configuration`, `debug`, `wait`, `timeout_seconds` | Validate optional startup/configuration choices, then stop and start. |
 | `stop` | `project` | Ends the build and all started apps; returns the build report. |
 | `get_terminal_output` | `project`, `terminal` (tab title or index; default the selected tab), `tail_lines` (default 200, 0 = all) | Title, running, exit code, total line count, text. |
-| `set_startup` | `project`, `startup` (launch profile or project name), `configuration` | The new status. |
+| `set_startup` | `project`, `startup` (existing startup profile name or runnable project name/file path), `configuration` | Selects what runs, without starting it; returns the new status. Build configurations such as Debug/Release must already exist. |
+| `create_startup_configuration` | `project`, `name` (required), `startup_projects` (required array of runnable project names or file paths), `select` (default true) | Creates a named startup profile in `<solution>.slnLaunch` and adds it to the toolbar. Returns the new status plus `created` (profile name) and `launch_file` (saved path). Existing shared/user profiles are preserved; duplicate names, ambiguous names, duplicate/invalid projects, and malformed existing files are rejected. Does not start apps. |
 | `open_project` | `path` (required) | Opens a `.sln`/`.slnx`/project file as a .NET project, or a folder as a folder project, and shows it. Returns the project's path to pass as `project`. |
 | `list_worktrees` | `project` | The git worktrees of the project's repository: path, branch, and the project open for it, if any. |
 | `open_file` | `path` (required), `line`, `column`, `project` | Shows the file in its project (the project whose folder contains it, unless given) and switches the UI to it. |
@@ -70,6 +71,28 @@ but not loaded yet are loaded on demand (without switching the UI).
 | `copy_file` | `path`, `to_folder` (both required), `project` | Copies a file into a folder, like Copy and Paste; a name in use becomes `Name - Copy.ext`. Returns the new path. |
 | `delete` | `path` (required), `project` | Deletes a file or folder permanently, without asking; its editors close, unsaved changes included. |
 | `go_to_definition` | `path`, `line`, `column` (all required, 1-based; the column in characters), `project`, `timeout_seconds` (default 120) | Where the C# symbol there is defined, from the Roslyn language server: each definition's path, line, column and line text. Framework symbols point to decompiled source in a temporary file. Unsaved editor changes count. The first call starts the server and waits for the solution to load. .NET projects only. |
+
+### Startup examples
+
+`project` identifies the open solution in code-code. `startup` identifies a runnable project within that solution or a named startup profile. Use `get_status` for `configurations` and `startup_options`; `project_details` includes runnable project paths, and `launch_profile_details` lists each profile's projects. Project file paths may be absolute or relative to the solution. Use a path when project names are ambiguous; an existing profile name takes precedence over a project name.
+
+Start only the API in Release:
+
+```json
+{"name":"start","arguments":{"project":"App","startup":"Api","configuration":"Release"}}
+```
+
+Create and select a profile that starts two projects, then run it:
+
+```json
+{"name":"create_startup_configuration","arguments":{"project":"App","name":"Services","startup_projects":["Api","Worker"]}}
+```
+
+```json
+{"name":"start","arguments":{"project":"App","startup":"Services","debug":true}}
+```
+
+Pass `"select": false` when creating a profile to keep the current startup selection. Startup profiles group projects to run; they do not create new MSBuild configurations such as Debug or Release.
 
 ### Build report
 

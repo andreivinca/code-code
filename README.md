@@ -93,6 +93,7 @@ MCP Server URL). The port is `mcp_port` in `%APPDATA%\code-code\state.json`.
 | `start` / `restart` / `stop` | Ctrl+F5 (F5 with `debug: true`) / Ctrl+Shift+F5 / Shift+F5 |
 | `get_terminal_output` | Text of a terminal tab (an app's console, the build, a shell) |
 | `set_startup` | Pick a launch profile or project, and/or the configuration |
+| `create_startup_configuration` | Save a named startup profile for one or more runnable projects |
 | `open_project` | Open a solution or a git worktree folder as a project and show it |
 | `list_worktrees` | The git worktrees of a project's repository |
 | `open_file` | Show a file at a line/column, switching to its project |

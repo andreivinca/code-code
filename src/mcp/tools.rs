@@ -16,6 +16,7 @@ pub enum Tool {
     Restart,
     GetTerminalOutput,
     SetStartup,
+    CreateStartupConfiguration,
     OpenProject,
     ListWorktrees,
     OpenFile,
@@ -42,7 +43,7 @@ pub enum Tool {
 
 impl Tool {
     /// Every tool, in the order `tools/list` reports them. A new tool goes here too.
-    const ALL: [Tool; 31] = [
+    const ALL: [Tool; 32] = [
         Tool::ListProjects,
         Tool::GetStatus,
         Tool::Build,
@@ -52,6 +53,7 @@ impl Tool {
         Tool::Restart,
         Tool::GetTerminalOutput,
         Tool::SetStartup,
+        Tool::CreateStartupConfiguration,
         Tool::OpenProject,
         Tool::ListWorktrees,
         Tool::OpenFile,
@@ -87,6 +89,7 @@ impl Tool {
             Tool::Restart => "restart",
             Tool::GetTerminalOutput => "get_terminal_output",
             Tool::SetStartup => "set_startup",
+            Tool::CreateStartupConfiguration => "create_startup_configuration",
             Tool::OpenProject => "open_project",
             Tool::ListWorktrees => "list_worktrees",
             Tool::OpenFile => "open_file",
@@ -156,8 +159,8 @@ impl Tool {
             Tool::Start => json!({
                 "name": name,
                 "title": "Start (F5)",
-                "description": "Build the startup projects and run them, each in its own terminal tab, like F5 in Visual Studio. Returns the build result; when it succeeded the apps are running. With `debug` they run under the debugger: set breakpoints first, then wait for a stop with get_debug_state.",
-                "inputSchema": schema(json!({ "project": project(), "debug": debug(), "wait": wait("the build finishes and the apps start", true), "timeout_seconds": timeout(600) }), &[]),
+                "description": "Build the startup projects and run them, each in its own terminal tab, like F5 in Visual Studio. Optionally select a startup project/profile and an existing build configuration in this call; these choices are remembered. Returns the build result; when it succeeded the apps are running. With `debug` they run under the debugger: set breakpoints first, then wait for a stop with get_debug_state.",
+                "inputSchema": schema(json!({ "project": project(), "startup": startup(), "configuration": configuration(), "debug": debug(), "wait": wait("the build finishes and the apps start", true), "timeout_seconds": timeout(600) }), &[]),
             }),
             Tool::Stop => json!({
                 "name": name,
@@ -168,8 +171,8 @@ impl Tool {
             Tool::Restart => json!({
                 "name": name,
                 "title": "Restart",
-                "description": "Stop the running apps, rebuild and start them again (Ctrl+Shift+F5).",
-                "inputSchema": schema(json!({ "project": project(), "debug": debug(), "wait": wait("the build finishes and the apps start", true), "timeout_seconds": timeout(600) }), &[]),
+                "description": "Stop the running apps, rebuild and start them again (Ctrl+Shift+F5). Optionally select a startup project/profile and an existing build configuration; invalid choices are rejected before stopping the apps.",
+                "inputSchema": schema(json!({ "project": project(), "startup": startup(), "configuration": configuration(), "debug": debug(), "wait": wait("the build finishes and the apps start", true), "timeout_seconds": timeout(600) }), &[]),
             }),
             Tool::GetTerminalOutput => json!({
                 "name": name,
@@ -185,12 +188,24 @@ impl Tool {
             Tool::SetStartup => json!({
                 "name": name,
                 "title": "Set startup",
-                "description": "Choose what start runs: a launch profile from the .slnLaunch file or a single project (names from get_status). Optionally change the configuration.",
+                "description": "Choose what start runs: an existing startup profile or a single runnable project (name or project file path from get_status). Optionally select an existing build configuration. Returns the new status. To create a new startup profile use create_startup_configuration.",
                 "inputSchema": schema(json!({
                     "project": project(),
-                    "startup": { "type": "string", "description": "Launch profile or project name." },
-                    "configuration": { "type": "string", "description": "Debug, Release, ..." },
+                    "startup": startup(),
+                    "configuration": configuration(),
                 }), &[]),
+            }),
+            Tool::CreateStartupConfiguration => json!({
+                "name": name,
+                "title": "Create startup configuration",
+                "description": "Create a named startup profile for one or more runnable projects of a .NET solution. Saves it in the solution's .slnLaunch file and makes it available in the toolbar immediately. Selects it by default but does not start any apps. Existing profiles are preserved; duplicate names or projects, ambiguous project names and non-startable projects are rejected. Use start to run it; Debug/Release are existing build configurations selected separately.",
+                "inputSchema": schema(json!({
+                    "project": project(),
+                    "name": { "type": "string", "minLength": 1, "description": "New startup profile name." },
+                    "startup_projects": { "type": "array", "minItems": 1, "uniqueItems": true, "items": { "type": "string", "minLength": 1 }, "description": "Runnable project names or project file paths (absolute or relative to the solution), from get_status startup_options.project_details." },
+                    "select": { "type": "boolean", "default": true, "description": "Select this profile as the current startup without running it." },
+                }), &["name", "startup_projects"]),
+                "annotations": { "destructiveHint": false, "idempotentHint": false, "openWorldHint": false },
             }),
             Tool::OpenProject => json!({
                 "name": name,
@@ -396,6 +411,14 @@ fn project() -> Value {
         "type": "string",
         "description": "Project name, git branch or solution path. Defaults to the project shown in the IDE."
     })
+}
+
+fn startup() -> Value {
+    json!({ "type": "string", "description": "Existing startup profile name or runnable project name/file path (absolute or relative to the solution). See get_status startup_options. Profile names take precedence over project names." })
+}
+
+fn configuration() -> Value {
+    json!({ "type": "string", "description": "Existing solution build configuration, such as Debug or Release. This selects a configuration; it does not create one." })
 }
 
 fn wait(what: &str, default: bool) -> Value {

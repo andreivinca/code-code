@@ -123,4 +123,48 @@ mod tests {
         }
         worker.join().unwrap();
     }
+
+    #[test]
+    fn startup_creation_and_direct_start_publish_and_route_their_arguments() {
+        let (tx, rx) = smol::channel::unbounded::<crate::mcp::ToolCall>();
+        let list = handle_payload(json!({ "jsonrpc": "2.0", "id": 1, "method": "tools/list" }), &tx).unwrap();
+        let tools = list["result"]["tools"].as_array().unwrap();
+        let create = tools.iter().find(|tool| tool["name"] == "create_startup_configuration").unwrap();
+        assert_eq!(create["inputSchema"]["required"], json!(["name", "startup_projects"]));
+        assert_eq!(create["inputSchema"]["properties"]["startup_projects"]["minItems"], 1);
+        assert_eq!(create["inputSchema"]["properties"]["select"]["default"], true);
+        for name in ["start", "restart", "set_startup"] {
+            let definition = tools.iter().find(|tool| tool["name"] == name).unwrap();
+            for argument in ["startup", "configuration"] {
+                assert_eq!(definition["inputSchema"]["properties"][argument]["type"], "string");
+            }
+        }
+        let worker = std::thread::spawn(move || {
+            let create = rx.recv_blocking().unwrap();
+            assert_eq!(create.tool, crate::mcp::Tool::CreateStartupConfiguration);
+            assert_eq!(create.args.text("name"), Some("Services"));
+            assert_eq!(create.args.value("startup_projects"), Some(&json!(["Api", "Worker"])));
+            assert!(!create.args.flag("select", true));
+            create.reply.send_blocking(Ok(json!({ "created": "Services" }))).unwrap();
+            for expected in [crate::mcp::Tool::Start, crate::mcp::Tool::Restart] {
+                let start = rx.recv_blocking().unwrap();
+                assert_eq!(start.tool, expected);
+                assert_eq!(start.args.text("project"), Some("App"));
+                assert_eq!(start.args.text("startup"), Some("Services"));
+                assert_eq!(start.args.text("configuration"), Some("Release"));
+                start.reply.send_blocking(Ok(json!({ "state": "building" }))).unwrap();
+            }
+        });
+        let response = handle_payload(json!({ "jsonrpc": "2.0", "id": 2, "method": "tools/call", "params": {
+            "name": "create_startup_configuration", "arguments": { "name": "Services", "startup_projects": ["Api", "Worker"], "select": false }
+        } }), &tx).unwrap();
+        assert_eq!(response["result"]["isError"], false);
+        for (id, name) in [(3, "start"), (4, "restart")] {
+            let response = handle_payload(json!({ "jsonrpc": "2.0", "id": id, "method": "tools/call", "params": {
+                "name": name, "arguments": { "project": "App", "startup": "Services", "configuration": "Release" }
+            } }), &tx).unwrap();
+            assert_eq!(response["result"]["isError"], false);
+        }
+        worker.join().unwrap();
+    }
 }

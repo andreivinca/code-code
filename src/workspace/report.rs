@@ -50,6 +50,8 @@ impl Workspace {
             status["startup"] = json!(self.startup_label());
             status["startup_projects"] = json!(self.startup_projects().iter().map(|&ix| solution.projects[ix].name.clone()).collect::<Vec<_>>());
             status["startup_options"] = json!({ "launch_profiles": profiles, "projects": projects });
+            status["startup_options"]["project_details"] = json!(solution.startable_projects().map(|(_, project)| json!({ "name": project.name, "path": project.path })).collect::<Vec<_>>());
+            status["startup_options"]["launch_profile_details"] = json!(solution.launch_profiles.iter().map(|profile| json!({ "name": profile.name, "projects": profile.projects })).collect::<Vec<_>>());
             status["last_build"] = json!({ "errors": self.run.errors, "warnings": self.run.warnings });
         }
         status
