@@ -37,6 +37,7 @@ impl Workspace {
             "status": self.status.to_string(),
             "open_files": self.docs.iter().map(|d| json!({ "path": d.path, "unsaved": d.dirty })).collect::<Vec<_>>(),
             "active_file": self.docs.active().map(|d| d.path.clone()),
+            "navigation": self.navigation_status(cx),
             "terminals": terminals,
         });
         if let Some(solution) = project.solution() {

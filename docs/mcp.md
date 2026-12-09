@@ -41,7 +41,7 @@ but not loaded yet are loaded on demand (without switching the UI).
 | Tool | Arguments | Result |
 | --- | --- | --- |
 | `list_projects` | none | Each project's name, path, kind (`dotnet` or `folder`), branch, active/loaded flags and state (`idle`, `building`, `running`, `not loaded`). |
-| `get_status` | `project` | Project path and kind, status text, open files, terminal tabs (index, title, kind, running, exit code); for a .NET project also its solution, state, configuration and options, startup and its options (launch profiles, startable projects) and last build counts. |
+| `get_status` | `project` | Project path and kind, status text, open files, terminal tabs (index, title, kind, running, exit code), and `navigation` (current location and available history directions); for a .NET project also its solution, state, configuration and options, startup and its options (launch profiles, startable projects) and last build counts. |
 | `build` | `project`, `target` (`solution` or `startup`), `rebuild`, `wait` (default true), `timeout_seconds` (default 600) | Build report (below). |
 | `get_build_errors` | `project` | Build report of the last build. |
 | `start` | `project`, `debug` (default false), `wait`, `timeout_seconds` | Ctrl+F5, or F5 with `debug`: the apps run under the debugger. With `wait`, returns after the build: either the apps are running or the errors. |
@@ -52,6 +52,7 @@ but not loaded yet are loaded on demand (without switching the UI).
 | `open_project` | `path` (required) | Opens a `.sln`/`.slnx`/project file as a .NET project, or a folder as a folder project, and shows it. Returns the project's path to pass as `project`. |
 | `list_worktrees` | `project` | The git worktrees of the project's repository: path, branch, and the project open for it, if any. |
 | `open_file` | `path` (required), `line`, `column`, `project` | Shows the file in its project (the project whose folder contains it, unless given) and switches the UI to it. |
+| `navigate_back` / `navigate_forward` | `project` | Alt+Left / Alt+Right within that project's editor history. Defaults to the selected project; specifying a project selects it first. Returns `moved`, `location` (`path`, 1-based `line` and character `column`, or null), `can_go_back`, and `can_go_forward`. Empty history returns `moved: false`. Histories are separate for every project. |
 | `set_breakpoints` | `project`, `path` (required), `lines` (required, 1-based; empty removes) | Replaces the file's breakpoints; running debuggers get them at once. Returns all breakpoints. |
 | `list_breakpoints` | `project` | Each file with breakpoints and its lines. |
 | `get_debug_state` | `project`, `frame` (default 0), `depth` (default 1), `wait` (default false), `timeout_seconds` (default 30) | Debug state (below). With `wait`, returns once an app pauses or debugging ends, or at the timeout. |

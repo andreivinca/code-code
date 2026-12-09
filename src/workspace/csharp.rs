@@ -142,16 +142,7 @@ impl Workspace {
 
     /// Open `path` with the caret at `position`, a protocol position (UTF-16 columns).
     fn show_definition(&mut self, path: &Path, position: Position, window: &mut Window, cx: &mut Context<Self>) {
-        self.open_file(path, true, window, cx);
-        let Some(doc) = self.docs.active().filter(|d| !d.is_diff() && crate::paths::same_path(&d.path, path)) else {
-            return;
-        };
-        let Some(editor) = doc.editor().cloned() else { return };
-        editor.update(cx, |state, cx| {
-            let line = state.text().slice_line(position.line as usize).to_string();
-            let character = char_column(&line, position.character);
-            state.set_cursor_position(Position::new(position.line, character), window, cx);
-        });
+        self.open_position(path, position, true, window, cx);
     }
 
     /// Install (the first time) and start the language server on the solution, in the background.

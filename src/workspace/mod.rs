@@ -14,6 +14,7 @@ mod documents;
 mod editor_area;
 mod explorer_edit;
 mod explorer_view;
+mod navigation;
 mod overlays;
 mod report;
 mod run;
@@ -49,6 +50,7 @@ use csharp::SharedServer;
 use debug::DebugSession;
 use documents::Doc;
 use explorer_view::ExplorerTree;
+use navigation::NavigationHistory;
 use overlays::{OpenPalette, StatusPopup};
 use run::{RunSession, Startup};
 use side_panel::RightTab;
@@ -70,6 +72,7 @@ pub struct Workspace {
     explorer: ExplorerTree,
     docs: TabList<Doc>,
     doc_tabs_scroll: ScrollHandle,
+    navigation: NavigationHistory,
     terminals: TabList<TermTab>,
     show_terminal: bool,
     /// The terminal panel shows its Debug tab, rather than a terminal, while debugging.
@@ -151,6 +154,7 @@ impl Workspace {
             explorer: ExplorerTree::new(cx),
             docs: TabList::default(),
             doc_tabs_scroll: ScrollHandle::new(),
+            navigation: NavigationHistory::default(),
             terminals: TabList::default(),
             show_terminal: true,
             debug_tab_active: false,
@@ -258,6 +262,7 @@ impl Workspace {
                 self.docs.activate(ix);
             }
         }
+        self.navigation = NavigationHistory::default();
         self.state.borrow().save();
         cx.notify();
     }

@@ -30,6 +30,8 @@ gpui_kit::actions!(
         CloseTab,
         NextTab,
         PreviousTab,
+        NavigateBack,
+        NavigateForward,
         Start,
         StartWithoutDebugging,
         Stop,
@@ -80,6 +82,10 @@ pub fn bind_keys(cx: &mut App) {
         KeyBinding::new("ctrl-f4", CloseTab, None),
         KeyBinding::new("ctrl-tab", NextTab, None),
         KeyBinding::new("ctrl-shift-tab", PreviousTab, None),
+        KeyBinding::new("alt-left", NavigateBack, Some("Workspace")),
+        KeyBinding::new("alt-right", NavigateForward, Some("Workspace")),
+        KeyBinding::new("alt-left", NavigateBack, Some("DocumentEditor > Input")),
+        KeyBinding::new("alt-right", NavigateForward, Some("DocumentEditor > Input")),
         KeyBinding::new("f5", Start, None),
         KeyBinding::new("ctrl-f5", StartWithoutDebugging, None),
         KeyBinding::new("shift-f5", Stop, None),
@@ -118,6 +124,8 @@ impl Workspace {
             .on_action(cx.listener(Self::on_close_tab))
             .on_action(cx.listener(Self::on_next_tab))
             .on_action(cx.listener(Self::on_previous_tab))
+            .on_action(cx.listener(Self::on_navigate_back))
+            .on_action(cx.listener(Self::on_navigate_forward))
             .on_action(cx.listener(Self::on_start))
             .on_action(cx.listener(Self::on_start_without_debugging))
             .on_action(cx.listener(Self::on_stop))
@@ -214,6 +222,14 @@ impl Workspace {
 
     fn on_start(&mut self, _: &Start, _: &mut Window, cx: &mut Context<Self>) {
         self.start_or_continue(cx);
+    }
+
+    fn on_navigate_back(&mut self, _: &NavigateBack, window: &mut Window, cx: &mut Context<Self>) {
+        self.navigate_history(true, window, cx);
+    }
+
+    fn on_navigate_forward(&mut self, _: &NavigateForward, window: &mut Window, cx: &mut Context<Self>) {
+        self.navigate_history(false, window, cx);
     }
 
     fn on_start_without_debugging(&mut self, _: &StartWithoutDebugging, _: &mut Window, cx: &mut Context<Self>) {

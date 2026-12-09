@@ -264,6 +264,7 @@ impl Workspace {
 
     /// Open documents and breakpoints in what moved go with it.
     fn follow_move(&mut self, from: &Path, to: &Path, cx: &mut Context<Self>) {
+        self.navigation.rename(from, to);
         for ix in 0..self.docs.len() {
             let Some(path) = paths::moved(&self.docs[ix].path, from, to) else { continue };
             if let Some(marks) = &self.docs[ix].debug_marks {

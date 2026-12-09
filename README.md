@@ -73,6 +73,7 @@ comes from Microsoft's Roslyn language server. Runs on Windows and Linux.
 | F4 / Shift+F4 | Next / previous search result |
 | Ctrl+Shift+E / Ctrl+Shift+G | Show Solution Explorer / Changes |
 | Ctrl+F4, Ctrl+Tab | Close tab, next tab |
+| Alt+Left / Alt+Right | Navigate back / forward through editor locations in the current project |
 | Ctrl+` / Ctrl+Shift+` | Toggle terminal panel / new terminal |
 | Ctrl+[ | Select the current file in Solution Explorer |
 | F2, Ctrl+C, Ctrl+V, Delete | In Solution Explorer: rename, copy a file, paste it, delete |
@@ -95,6 +96,7 @@ MCP Server URL). The port is `mcp_port` in `%APPDATA%\code-code\state.json`.
 | `open_project` | Open a solution or a git worktree folder as a project and show it |
 | `list_worktrees` | The git worktrees of a project's repository |
 | `open_file` | Show a file at a line/column, switching to its project |
+| `navigate_back` / `navigate_forward` | Navigate one project's editor history; return the location and available directions |
 | `set_breakpoints` / `list_breakpoints` | Breakpoints of a file / of the project |
 | `get_debug_state` | Running or paused; where, why, call stack, locals and watches |
 | `continue` / `step` / `pause` | F5 / F10, F11, Shift+F11 / Break All |

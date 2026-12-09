@@ -36,7 +36,7 @@ impl Workspace {
                             cx.stop_propagation();
                         }
                     });
-                    el.capture_any_mouse_down(gutter).child(Editor::new(editor).bordered(false).h(relative(1.)))
+                    el.key_context("DocumentEditor").capture_any_mouse_down(gutter).child(Editor::new(editor).bordered(false).h(relative(1.)))
                 }
                 DocView::Diff { state, .. } => el.child(Diff::new(state).size_full()),
             })

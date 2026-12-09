@@ -138,13 +138,8 @@ impl Workspace {
     }
 
     pub fn open_at(&mut self, path: &Path, line: usize, column: usize, window: &mut Window, cx: &mut Context<Self>) {
-        self.open_file(path, true, window, cx);
-        if let Some(editor) = self.docs.active_editor() {
-            editor.update(cx, |state, cx| {
-                let pos = gpui_kit::component::input::Position::new(line.saturating_sub(1) as u32, column.saturating_sub(1) as u32);
-                state.set_cursor_position(pos, window, cx);
-            });
-        }
+        let position = gpui_kit::component::input::Position::new(line.saturating_sub(1) as u32, column.saturating_sub(1) as u32);
+        self.open_position(path, position, false, window, cx);
     }
 
     /// Select `len` bytes from the active editor's caret (a search match it was put on).
@@ -159,6 +154,9 @@ impl Workspace {
     }
 
     pub(super) fn activate(&mut self, ix: usize, focus: bool, window: &mut Window, cx: &mut Context<Self>) {
+        if self.docs.active_index() != Some(ix) {
+            self.remember_location(cx);
+        }
         self.docs.activate(ix);
         self.doc_tabs_scroll.scroll_to_item(ix);
         if focus {
@@ -227,6 +225,9 @@ impl Workspace {
     }
 
     pub(super) fn remove_doc(&mut self, ix: usize, window: &mut Window, cx: &mut Context<Self>) {
+        if self.docs.active_index() == Some(ix) {
+            self.remember_location(cx);
+        }
         let Some(doc) = self.docs.remove(ix) else {
             return;
         };

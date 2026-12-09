@@ -65,6 +65,8 @@ impl Shell {
             Tool::GetTerminalOutput => self.get_terminal_output(args, window, cx),
             Tool::SetStartup => self.set_startup(args, window, cx),
             Tool::OpenFile => self.open_file(args, window, cx),
+            Tool::NavigateBack => self.navigate_history(true, args, window, cx),
+            Tool::NavigateForward => self.navigate_history(false, args, window, cx),
             Tool::OpenProject => self.open_project_tool(args, window, cx),
             Tool::ListWorktrees => self.list_worktrees(args),
             Tool::SetBreakpoints => self.set_breakpoints(args, window, cx),
@@ -95,6 +97,19 @@ impl Shell {
     fn get_build_errors(&mut self, args: &ToolArgs, window: &mut Window, cx: &mut Context<Self>) -> anyhow::Result<ToolResult> {
         let workspace = self.resolve(args.text("project"), window, cx)?;
         Ok(ToolResult::Done(workspace.read(cx).build_report(cx)))
+    }
+
+    fn navigate_history(&mut self, backward: bool, args: &ToolArgs, window: &mut Window, cx: &mut Context<Self>) -> anyhow::Result<ToolResult> {
+        let ix = self.project_index(args.text("project"))?;
+        self.activate(ix, window, cx);
+        let workspace = self.loaded_workspace(ix, window, cx)?;
+        let result = workspace.update(cx, |workspace, cx| {
+            let moved = workspace.navigate_history(backward, window, cx);
+            let mut result = workspace.navigation_status(cx);
+            result["moved"] = json!(moved);
+            result
+        });
+        Ok(ToolResult::Done(result))
     }
 
     fn build(&mut self, args: &ToolArgs, window: &mut Window, cx: &mut Context<Self>) -> anyhow::Result<ToolResult> {

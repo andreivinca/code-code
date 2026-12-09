@@ -136,6 +136,7 @@ After a failed build, double-click an error line in the Build tab to jump to it.
 | Ctrl+Shift+E / Ctrl+Shift+G | Show Solution Explorer / Changes (git) |
 | Ctrl+F4 | Close tab |
 | Ctrl+Tab / Ctrl+Shift+Tab | Next / previous tab |
+| Alt+Left / Alt+Right | Back / forward through the current project's editor locations |
 | Ctrl+` / Ctrl+Shift+` | Toggle terminal panel / New terminal |
 | Ctrl+[ | Select the active file in Solution Explorer |
 | F2, Ctrl+C, Ctrl+V, Delete | In Solution Explorer: rename, copy a file, paste it, delete |

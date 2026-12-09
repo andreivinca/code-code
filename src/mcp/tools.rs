@@ -19,6 +19,8 @@ pub enum Tool {
     OpenProject,
     ListWorktrees,
     OpenFile,
+    NavigateBack,
+    NavigateForward,
     SetBreakpoints,
     ListBreakpoints,
     GetDebugState,
@@ -40,7 +42,7 @@ pub enum Tool {
 
 impl Tool {
     /// Every tool, in the order `tools/list` reports them. A new tool goes here too.
-    const ALL: [Tool; 29] = [
+    const ALL: [Tool; 31] = [
         Tool::ListProjects,
         Tool::GetStatus,
         Tool::Build,
@@ -53,6 +55,8 @@ impl Tool {
         Tool::OpenProject,
         Tool::ListWorktrees,
         Tool::OpenFile,
+        Tool::NavigateBack,
+        Tool::NavigateForward,
         Tool::SetBreakpoints,
         Tool::ListBreakpoints,
         Tool::GetDebugState,
@@ -86,6 +90,8 @@ impl Tool {
             Tool::OpenProject => "open_project",
             Tool::ListWorktrees => "list_worktrees",
             Tool::OpenFile => "open_file",
+            Tool::NavigateBack => "navigate_back",
+            Tool::NavigateForward => "navigate_forward",
             Tool::SetBreakpoints => "set_breakpoints",
             Tool::ListBreakpoints => "list_breakpoints",
             Tool::GetDebugState => "get_debug_state",
@@ -211,6 +217,13 @@ impl Tool {
                     "column": { "type": "integer", "description": "1-based column." },
                     "project": project(),
                 }), &["path"]),
+            }),
+            Tool::NavigateBack | Tool::NavigateForward => json!({
+                "name": name,
+                "title": if self == Tool::NavigateBack { "Navigate back" } else { "Navigate forward" },
+                "description": "Navigate backward or forward through one project's editor locations, like Alt+Left/Right. History is separate for every project and never crosses into another project's history. Defaults to the selected project; an explicit project selects that project first. Returns moved, location (path, 1-based line and character column), can_go_back and can_go_forward. An empty history returns moved=false without changing the editor.",
+                "inputSchema": schema(json!({ "project": project() }), &[]),
+                "annotations": { "destructiveHint": false, "idempotentHint": false, "openWorldHint": false },
             }),
             Tool::SetBreakpoints => json!({
                 "name": name,

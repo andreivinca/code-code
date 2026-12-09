@@ -99,4 +99,28 @@ mod tests {
         let unknown = handle_payload(json!({"jsonrpc":"2.0","id":3,"method":"nope"}), &tx).unwrap();
         assert_eq!(unknown["error"]["code"], -32601);
     }
+
+    #[test]
+    fn navigation_tools_are_listed_and_routed_with_project_scope() {
+        let (tx, rx) = smol::channel::unbounded::<crate::mcp::ToolCall>();
+        let worker = std::thread::spawn(move || {
+            for expected in [crate::mcp::Tool::NavigateBack, crate::mcp::Tool::NavigateForward] {
+                let call = rx.recv_blocking().unwrap();
+                assert_eq!(call.tool, expected);
+                assert_eq!(call.args.text("project"), Some("sample"));
+                call.reply.send_blocking(Ok(json!({ "moved": false, "location": null, "can_go_back": false, "can_go_forward": false }))).unwrap();
+            }
+        });
+        let list = handle_payload(json!({ "jsonrpc": "2.0", "id": 1, "method": "tools/list" }), &tx).unwrap();
+        for (id, name) in [(2, "navigate_back"), (3, "navigate_forward")] {
+            let definition = list["result"]["tools"].as_array().unwrap().iter().find(|tool| tool["name"] == name).unwrap();
+            assert_eq!(definition["inputSchema"]["properties"]["project"]["type"], "string");
+            let response = handle_payload(json!({ "jsonrpc": "2.0", "id": id, "method": "tools/call", "params": { "name": name, "arguments": { "project": "sample" } } }), &tx).unwrap();
+            assert_eq!(response["result"]["isError"], false);
+            let result: serde_json::Value = serde_json::from_str(response["result"]["content"][0]["text"].as_str().unwrap()).unwrap();
+            assert_eq!(result["moved"], false);
+            assert_eq!(result["location"], serde_json::Value::Null);
+        }
+        worker.join().unwrap();
+    }
 }
