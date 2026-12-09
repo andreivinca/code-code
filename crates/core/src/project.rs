@@ -1,99 +1,45 @@
-//! What a project in code-code is: a .NET solution, or a folder of files. The
-//! kind decides what the IDE offers for it; files, git, search and terminals
-//! work in every kind.
+//! An open project: its kind, and the model of it the kind's plugin made (or
+//! the plain folder's). The kind decides what the IDE offers for it; files,
+//! git, search and terminals work in every kind.
 
-use std::path::{Path, PathBuf};
-use std::rc::Rc;
+use std::path::Path;
 
-use serde::{Deserialize, Serialize};
+use crate::plugin::ProjectModel;
 
-use crate::dotnet::Solution;
-use crate::paths;
-
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(rename_all = "lowercase")]
-pub enum ProjectKind {
-    /// A `.sln`, `.slnx` or project file: build, run, debug and C# code intelligence.
-    DotNet,
-    /// A folder, with nothing but its files.
-    Folder,
-}
-
-impl ProjectKind {
-    /// The kind of project `path` opens as: a folder is a folder, a file a .NET solution.
-    pub fn of(path: &Path) -> Self {
-        if path.is_dir() {
-            ProjectKind::Folder
-        } else {
-            ProjectKind::DotNet
-        }
-    }
-
-    /// The name agents see.
-    pub fn as_str(self) -> &'static str {
-        match self {
-            ProjectKind::DotNet => "dotnet",
-            ProjectKind::Folder => "folder",
-        }
-    }
-}
-
-/// An open project.
-pub enum Project {
-    DotNet(Rc<Solution>),
-    Folder {
-        path: PathBuf,
-        name: String,
-    },
+pub struct Project {
+    kind: &'static str,
+    model: Box<dyn ProjectModel>,
 }
 
 impl Project {
-    pub fn open(path: &Path, kind: ProjectKind) -> anyhow::Result<Self> {
-        match kind {
-            ProjectKind::DotNet => Ok(Project::DotNet(Rc::new(Solution::open(path)?))),
-            ProjectKind::Folder => {
-                anyhow::ensure!(path.is_dir(), "No such folder: {}", path.display());
-                let path = paths::canonical(path).unwrap_or_else(|| path.to_path_buf());
-                Ok(Project::Folder { name: paths::file_name(&path), path })
-            }
-        }
+    pub fn new(kind: &'static str, model: Box<dyn ProjectModel>) -> Self {
+        Self { kind, model }
     }
 
-    pub fn kind(&self) -> ProjectKind {
-        match self {
-            Project::DotNet(_) => ProjectKind::DotNet,
-            Project::Folder { .. } => ProjectKind::Folder,
-        }
+    /// The kind of project, as agents see it: `dotnet`, `folder`.
+    pub fn kind(&self) -> &'static str {
+        self.kind
     }
 
-    /// What was opened: the solution file, or the folder.
+    /// What was opened: a project file, or the folder.
     pub fn path(&self) -> &Path {
-        match self {
-            Project::DotNet(solution) => &solution.path,
-            Project::Folder { path, .. } => path,
-        }
+        self.model.path()
     }
 
     /// The folder holding the project's files.
     pub fn dir(&self) -> &Path {
-        match self {
-            Project::DotNet(solution) => &solution.dir,
-            Project::Folder { path, .. } => path,
-        }
+        self.model.dir()
     }
 
     pub fn name(&self) -> &str {
-        match self {
-            Project::DotNet(solution) => &solution.name,
-            Project::Folder { name, .. } => name,
-        }
+        self.model.name()
     }
 
-    /// The .NET solution, for a .NET project.
-    pub fn solution(&self) -> Option<&Rc<Solution>> {
-        match self {
-            Project::DotNet(solution) => Some(solution),
-            Project::Folder { .. } => None,
-        }
+    pub fn model(&self) -> &dyn ProjectModel {
+        self.model.as_ref()
+    }
+
+    pub fn model_mut(&mut self) -> &mut dyn ProjectModel {
+        self.model.as_mut()
     }
 }

@@ -49,11 +49,11 @@ but not loaded yet are loaded on demand (without switching the UI).
 | Tool | Arguments | Result |
 | --- | --- | --- |
 | `list_projects` | none | Each project's name, path, kind (`dotnet` or `folder`), branch, active/loaded flags and state (`idle`, `building`, `running`, `not loaded`). |
-| `get_status` | `project` | Project path and kind, status text, open files, terminal tabs (including stable IDs and input capabilities), `bottom_panel` (all tabs and Debug sections), and `navigation` (current location and available history directions); for a .NET project also its solution, state, configuration and options, startup and its options (launch profiles, startable projects) and last build counts. |
-| `build` | `project`, `target` (`solution` or `startup`), `rebuild`, `wait` (default true), `timeout_seconds` (default 600) | Build report (below). |
+| `get_status` | `project` | Project path and kind, status text, open files, terminal tabs (including stable IDs and input capabilities), `bottom_panel` (all tabs and Debug sections), `navigation` (current location and available history directions), and `run`: its `state`, what it `starts`, `how`, the run menu's `options` (each section with its choices, `id`, `label`, `selected`), the plugin's `details` (for .NET: solution, startup projects, `project_details`, `launch_profile_details`) and the last build's counts. |
+| `build` | `project`, `target` (`all` or `startup`), `rebuild`, `wait` (default true), `timeout_seconds` (default 600) | Build report (below). |
 | `get_build_errors` | `project` | Build report of the last build. |
-| `start` | `project`, `startup`, `configuration`, `debug` (default false), `wait`, `timeout_seconds` | Ctrl+F5, or F5 with `debug`: the apps run under the debugger. Optionally choose the startup profile or runnable project (name or file path) and an existing build configuration in the same call; choices are remembered. With `wait`, returns after the build: either the apps are running or the errors. |
-| `restart` | `project`, `startup`, `configuration`, `debug`, `wait`, `timeout_seconds` | Validate optional startup/configuration choices, then stop and start. |
+| `start` | `project`, `options`, `debug` (default false), `wait`, `timeout_seconds` | Ctrl+F5, or F5 with `debug`: the apps run under the debugger. Optionally choose run options in the same call (as `set_run_options`); choices are remembered. With `wait`, returns after the build: either the apps are running or the errors. |
+| `restart` | `project`, `options`, `debug`, `wait`, `timeout_seconds` | Validate optional run options, then stop and start. |
 | `stop` | `project` | Ends the build and all started apps; returns the build report. |
 | `get_terminal_output` | `project`, `terminal` (id, unique title or terminal index; default the selected tab), `tail_lines` (default 200, 0 = all) | Tab metadata, total line count and text, including scrollback. Reading `panel:debug` returns its selected section's text plus `debug`, a cached snapshot of call-stack, locals and watch rows. |
 | `list_terminals` | `project` | Every bottom-panel tab, including Debug and its sections. Returns `visible`, `active_tab` and `tabs`; each tab includes `id`, `title`, `kind`, `selected`, `running`, `exit_code`, `accepts_input` and `closable`. Terminal tabs also have `index` and `initial_cwd`; Debug has `sections` and `active_section`. |
@@ -66,9 +66,9 @@ but not loaded yet are loaded on demand (without switching the UI).
 | `select_terminal_text` | `project`, `terminal`, `first_line` (both required), `last_line` (default `first_line`), `copy` (default false) | Selects whole lines of the output, highlighted and scrolled into view as if dragged over. Lines are 1-based from the first line of the full output, as `get_terminal_output` counts `total_lines`. `copy` also puts them on the clipboard when a window runs. Returns metadata plus `selection` (the text). Not for Debug. |
 | `get_terminal_selection` | `project`, `terminal` (default the selected tab) | Metadata plus `selection`: the text the user (or `select_terminal_text`) selected, `null` when none. |
 | `set_bottom_panel_visibility` | `project`, `visible` (required boolean) | Shows/hides the project's bottom panel without stopping or closing anything. Returns the full listing. |
-| `set_startup` | `project`, `startup` (existing startup profile name or runnable project name/file path), `configuration` | Selects what runs, without starting it; returns the new status. Build configurations such as Debug/Release must already exist. |
-| `create_startup_configuration` | `project`, `name` (required), `startup_projects` (required array of runnable project names or file paths), `select` (default true) | Creates a named startup profile in `<solution>.slnLaunch` and adds it to the toolbar. Returns the new status plus `created` (profile name) and `launch_file` (saved path). Existing shared/user profiles are preserved; duplicate names, ambiguous names, duplicate/invalid projects, and malformed existing files are rejected. Does not start apps. |
-| `open_project` | `path` (required) | Adds a `.sln`/`.slnx`/project file as a .NET project, or a folder as a folder project, and shows it; activates an already-open entry. Returns `action` (`added` or `activated`) and its canonical `path` to pass as `project`. Keeps other project entries open. |
+| `set_run_options` | `project`, `options` (required object: section title → choice id or label) | Sets the run menu's choices, as the toolbar does, without starting anything; all or nothing. The sections and choices are in `get_status` `run.options`. For .NET: `Startup` (a startup profile, or a runnable project by name or file path), `Launch profile`, `Configuration` (existing ones such as Debug/Release). Returns the new status. |
+| `create_startup_configuration` (.NET plugin) | `project`, `name` (required), `startup_projects` (required array of runnable project names or file paths), `select` (default true) | Creates a named startup profile in `<solution>.slnLaunch` and adds it to the toolbar. Returns the new status plus `created` (profile name) and `launch_file` (saved path). Existing shared/user profiles are preserved; duplicate names, ambiguous names, duplicate/invalid projects, and malformed existing files are rejected. Does not start apps. |
+| `open_project` | `path` (required) | Adds a file with the plugin that claims it (`.sln`/`.slnx`/project files: .NET), or a folder as a folder project, and shows it; activates an already-open entry. Returns `action` (`added` or `activated`) and its canonical `path` to pass as `project`. Keeps other project entries open. |
 | `list_worktrees` | `project` | The git worktrees of the project's repository: path, branch, and the project open for it, if any. |
 | `switch_worktree` | `project`, `worktree` (required root path from `list_worktrees`) | Replaces the chosen project entry with the same solution/project file or folder at the same relative location in an existing registered worktree. Reuses an already-open target and removes the source entry. Rejects unsaved files or active builds/apps; saves the old session and closes its terminals. Does not modify Git branches or create worktrees. Returns `mode: "replace"`, `changed`, `reused_existing`, `previous_path`, `worktree`, and the target's canonical `path` for subsequent calls. |
 | `open_file` | `path` (required), `line`, `column`, `project` | Shows the file in its project (the project whose folder contains it, unless given) and switches the UI to it. |
@@ -135,14 +135,20 @@ To keep both checkouts open, use `open_project` with the second checkout's solut
 
 Then pass the returned `path` as `project` to `open_file`, `build`, `start`, or other tools. Use file paths from the target checkout for file operations. Switching to the current checkout returns `changed: false`. A missing counterpart or a directory not listed as a worktree of the same repository returns an error and keeps the source project open.
 
+### Plugin tools
+
+Each project plugin can add its own tools. They are listed with the others, take a `project`
+argument like them, and are rejected for a project of another kind. The .NET plugin adds
+`create_startup_configuration`.
+
 ### Startup examples
 
-`project` identifies the open solution in code-code. `startup` identifies a runnable project within that solution or a named startup profile. Use `get_status` for `configurations` and `startup_options`; `project_details` includes runnable project paths, and `launch_profile_details` lists each profile's projects. Project file paths may be absolute or relative to the solution. Use a path when project names are ambiguous; an existing profile name takes precedence over a project name.
+`project` identifies the open solution in code-code. The `Startup` option identifies a runnable project within that solution or a named startup profile. Use `get_status` `run.options` for the choices; `run.details.project_details` includes runnable project paths, and `run.details.launch_profile_details` lists each profile's projects. Project file paths may be absolute or relative to the solution. Use a path when project names are ambiguous; an existing profile name takes precedence over a project name.
 
 Start only the API in Release:
 
 ```json
-{"name":"start","arguments":{"project":"App","startup":"Api","configuration":"Release"}}
+{"name":"start","arguments":{"project":"App","options":{"Startup":"Api","Configuration":"Release"}}}
 ```
 
 Create and select a profile that starts two projects, then run it:
@@ -152,7 +158,7 @@ Create and select a profile that starts two projects, then run it:
 ```
 
 ```json
-{"name":"start","arguments":{"project":"App","startup":"Services","debug":true}}
+{"name":"start","arguments":{"project":"App","options":{"Startup":"Services"},"debug":true}}
 ```
 
 Pass `"select": false` when creating a profile to keep the current startup selection. Startup profiles group projects to run; they do not create new MSBuild configurations such as Debug or Release.

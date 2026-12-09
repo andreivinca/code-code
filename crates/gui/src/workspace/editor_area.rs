@@ -13,7 +13,7 @@ use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
 
 use super::WorkspaceView;
-use super::actions::{OpenFile, OpenSolution};
+use super::actions::{OpenFile, OpenProjectFile};
 use super::editors::DocView;
 use crate::theme;
 use crate::ui::icons;
@@ -170,12 +170,14 @@ impl WorkspaceView {
             .child(
                 div()
                     .text_color(theme.muted_foreground)
-                    .child(if has_project { "Open a file from the Explorer." } else { "Open a solution, or add a solution or folder with + in the Projects panel." }),
+                    .child(if has_project { "Open a file from the Explorer." } else { "Open a project, or add a project or folder with + in the Projects panel." }),
             )
             .child(
                 h_flex()
                     .gap_2()
-                    .child(Button::new("open-solution").label("Open Solution...").primary().on_click(|_, window, cx| window.dispatch_action(Box::new(OpenSolution), cx)))
+                    .children(self.open_commands.first().map(|&label| {
+                        Button::new("open-project-file").label(label).primary().on_click(|_, window, cx| window.dispatch_action(Box::new(OpenProjectFile), cx))
+                    }))
                     .child(Button::new("open-file").label("Open File...").outline().on_click(|_, window, cx| window.dispatch_action(Box::new(OpenFile), cx))),
             )
     }

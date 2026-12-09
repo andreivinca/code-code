@@ -5,25 +5,23 @@ use std::io::{BufRead, BufReader, Read, Write};
 use std::net::{TcpListener, TcpStream};
 
 use serde_json::Value;
-use smol::channel::Sender;
-
-use super::protocol::{ToolCall, error_response, handle_payload};
+use super::protocol::{Router, error_response, handle_payload};
 
 /// Listen on localhost in the background. Fails when the port is taken (e.g. by another code-code).
-pub fn serve(port: u16, calls: Sender<ToolCall>) -> std::io::Result<()> {
+pub fn serve(port: u16, router: Router) -> std::io::Result<()> {
     let listener = TcpListener::bind(("127.0.0.1", port))?;
     std::thread::Builder::new().name("mcp-server".into()).spawn(move || {
         for stream in listener.incoming().flatten() {
-            let calls = calls.clone();
+            let router = router.clone();
             let _ = std::thread::Builder::new().name("mcp-connection".into()).spawn(move || {
-                let _ = handle_connection(stream, &calls);
+                let _ = handle_connection(stream, &router);
             });
         }
     })?;
     Ok(())
 }
 
-fn handle_connection(stream: TcpStream, calls: &Sender<ToolCall>) -> std::io::Result<()> {
+fn handle_connection(stream: TcpStream, router: &Router) -> std::io::Result<()> {
     let mut reader = BufReader::new(stream.try_clone()?);
     let mut out = stream;
     loop {
@@ -67,7 +65,7 @@ fn handle_connection(stream: TcpStream, calls: &Sender<ToolCall>) -> std::io::Re
             (405, None)
         } else {
             match serde_json::from_slice::<Value>(&body) {
-                Ok(message) => match handle_payload(message, calls) {
+                Ok(message) => match handle_payload(message, router) {
                     Some(response) => (200, Some(response)),
                     None => (202, None),
                 },

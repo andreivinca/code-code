@@ -32,6 +32,7 @@ Rebuilding on Windows fails with "Access is denied" while `code-code.exe` is run
 crates/core/  the engine, with no UI (see architecture.md for each module)
 crates/mcp/   the MCP server and its tools
 crates/gui/   the desktop app
+crates/plugins/dotnet/  the .NET plugin (solutions, dotnet, netcoredbg, Roslyn)
 src/          the code-code binary: window, `serve`, `--dump`, `--mcp-stdio`
 roslyn/       an earlier Roslyn helper prototype (.NET), superseded by the Roslyn language server (D-11)
 docs/         this documentation
@@ -80,6 +81,14 @@ Roslyn project's `wwwroot/` are not committed.
    engine methods. A call that waits for the engine awaits `wait_until`. Its JSON goes in
    `reports.rs` when another tool answers the same way.
 3. Document it in [mcp.md](mcp.md) and the README's tool table.
+
+## Adding a project plugin
+
+See "Adding a plugin" in [architecture.md](architecture.md#adding-a-plugin): a crate under
+`crates/plugins/` implementing `ProjectPlugin` and `ProjectModel`, added to the workspace
+members and registered in `plugins()` in `src/main.rs`. Its MCP tools come from
+`ProjectPlugin::agent_tools` and `ProjectModel::call_agent_tool`; document them in
+[mcp.md](mcp.md).
 
 ## Adding a palette or a status bar button
 

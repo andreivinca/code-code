@@ -6,8 +6,7 @@ use std::collections::HashSet;
 use std::path::PathBuf;
 
 use code_code_core::explorer::{self, Node, NodeKind};
-use code_code_core::project::Project;
-use code_code_core::workspace::{BuildScope, Startup};
+use code_code_core::plugin::RowAction;
 use gpui_kit::component::input::Input;
 use gpui_kit::component::list::ListItem;
 use gpui_kit::component::menu::PopupMenuItem;
@@ -63,10 +62,7 @@ impl ExplorerTree {
 impl WorkspaceView {
     /// The explorer's name: Visual Studio's for a solution, VS Code's for a folder.
     pub(super) fn explorer_title(&self) -> &'static str {
-        match self.model.read().project() {
-            Some(Project::Folder { .. }) => "Explorer",
-            _ => "Solution Explorer",
-        }
+        self.model.read().project().map_or("Explorer", |project| project.model().explorer_title())
     }
 
     /// Show the engine's new scan of the project's files when one arrived,
@@ -129,7 +125,7 @@ impl WorkspaceView {
         let menu_weak = cx.weak_entity();
         let workspace = self.model.read();
         let active_path = workspace.docs().active().map(|d| explorer::file_id(&d.path));
-        let startup = workspace.startup_projects();
+        let emphasized = workspace.emphasized_rows();
         let root_id = workspace.explorer().map(|root| root.id.clone());
         drop(workspace);
         let naming = self.explorer.naming.as_ref().map(|n| (n.id.clone(), n.input.clone()));
@@ -164,9 +160,9 @@ impl WorkspaceView {
                         let id = item.id.to_string();
                         let kind = explorer::kind_of(&id);
                         let icon = match kind {
-                            NodeKind::Solution => IconName::LayoutDashboard,
+                            NodeKind::Root => IconName::LayoutDashboard,
                             NodeKind::Project => IconName::Frame,
-                            NodeKind::SolutionFolder | NodeKind::Folder => {
+                            NodeKind::Group | NodeKind::Folder => {
                                 if entry.is_expanded() { IconName::FolderOpen } else { IconName::Folder }
                             }
                             NodeKind::File => IconName::File,
@@ -178,7 +174,7 @@ impl WorkspaceView {
                         } else {
                             Icon::new(icon).text_color(icon_color(kind))
                         };
-                        let bold = kind == NodeKind::Project && explorer::project_of(&id).is_some_and(|p| startup.contains(&p));
+                        let bold = emphasized.contains(&id);
                         let is_active = active_path.as_deref() == Some(id.as_str());
                         let chevron = tree_row::chevron(entry, muted);
                         let weak = weak.clone();
@@ -213,10 +209,18 @@ impl WorkspaceView {
                             let _ = weak.update(cx, |this, cx| this.on_tree_click(&id, event.click_count(), window, cx));
                         })
                     })
-                    .context_menu(move |_, entry, menu, _, _| {
+                    .context_menu(move |_, entry, menu, _, cx| {
                         let id = entry.item().id.to_string();
                         let is_root = root_id.as_deref() == Some(id.as_str());
-                        tree_context_menu(menu, &id, is_root, can_paste, menu_weak.clone())
+                        // What the project's plugin offers for the row, and the file it stands for.
+                        let (actions, file) = menu_weak
+                            .read_with(cx, |this, _| {
+                                let workspace = this.model.read();
+                                (workspace.row_actions(&id), workspace.file_of_row(&id))
+                            })
+                            .unwrap_or_default();
+                        let row = RowMenu { id: &id, is_root, can_paste, actions, file };
+                        tree_context_menu(menu, row, menu_weak.clone())
                     }),
                 ),
             )
@@ -225,18 +229,12 @@ impl WorkspaceView {
     fn on_tree_click(&mut self, id: &str, clicks: usize, window: &mut Window, cx: &mut Context<Self>) {
         let (path, focus) = match explorer::kind_of(id) {
             NodeKind::File => (explorer::path_of(id), clicks >= 2),
-            NodeKind::Project if clicks >= 2 => (explorer::project_of(id).and_then(|ix| self.project_file(ix)), true),
-            NodeKind::Solution if clicks >= 2 => (self.model.read().solution().map(|s| s.path.clone()), true),
+            NodeKind::Project | NodeKind::Root if clicks >= 2 => (self.model.read().file_of_row(id), true),
             _ => (None, false),
         };
         if let Some(path) = path {
             self.update_model(|w| w.open_file(&path, focus), window, cx);
         }
-    }
-
-    /// The project file of the solution's project `ix`.
-    fn project_file(&self, ix: usize) -> Option<PathBuf> {
-        self.model.read().solution().map(|s| s.projects[ix].path.clone())
     }
 }
 
@@ -261,49 +259,47 @@ fn expanded_ids(items: &[TreeItem], out: &mut HashSet<String>) {
 /// Icon tint by item type, loosely following Visual Studio.
 fn icon_color(kind: NodeKind) -> Hsla {
     let hex = match kind {
-        NodeKind::Solution | NodeKind::Project => theme::ACCENT,
-        NodeKind::SolutionFolder | NodeKind::Folder => theme::FOLDER,
+        NodeKind::Root | NodeKind::Project => theme::ACCENT,
+        NodeKind::Group | NodeKind::Folder => theme::FOLDER,
         NodeKind::File => 0xc5c5c5,
     };
     rgb(hex).into()
 }
 
-/// The menu of row `id`; `is_root` is the row of the whole project (the solution or the folder).
-fn tree_context_menu(
-    menu: gpui_kit::component::menu::PopupMenu,
-    id: &str,
+/// What an explorer row's context menu is built from.
+struct RowMenu<'a> {
+    id: &'a str,
+    /// Whether it is the row of the whole project (the solution or the folder).
     is_root: bool,
     can_paste: bool,
+    /// What the project's plugin offers for it.
+    actions: Vec<RowAction>,
+    /// The file the plugin says it stands for (a project's project file).
+    file: Option<PathBuf>,
+}
+
+/// The menu of an explorer row: the plugin's entries, then the file operations.
+fn tree_context_menu(
+    menu: gpui_kit::component::menu::PopupMenu,
+    row: RowMenu,
     weak: WeakEntity<WorkspaceView>,
 ) -> gpui_kit::component::menu::PopupMenu {
+    let RowMenu { id, is_root, can_paste, actions, file } = row;
+    let has_plugin_items = !actions.is_empty();
     let kind = explorer::kind_of(id);
     let path: Option<PathBuf> = match kind {
         NodeKind::File | NodeKind::Folder => explorer::path_of(id),
         _ => None,
     };
-    let mut menu = menu;
+    // Rows of files, folders and projects have more entries after the plugin's.
+    let more = matches!(kind, NodeKind::Project | NodeKind::File | NodeKind::Folder);
+    let mut menu = plugin_items(menu, actions, &weak).when(more && has_plugin_items, |menu| menu.separator());
     match kind {
         NodeKind::Project => {
-            let Some(ix) = explorer::project_of(id) else { return menu };
-            let (w1, w2, w3, w4) = (weak.clone(), weak.clone(), weak.clone(), weak.clone());
             menu = menu
-                .item(PopupMenuItem::new("Set as Startup Project").on_click(move |_, window, cx| {
-                    let _ = w1.update(cx, |this, cx| this.update_model(|w| w.set_startup(Startup::Project(ix)), window, cx));
-                }))
-                .item(PopupMenuItem::new("Build").on_click(move |_, window, cx| {
-                    let _ = w2.update(cx, |this, cx| this.update_model(|w| w.build(BuildScope::Project(ix), false), window, cx));
-                }))
-                .item(PopupMenuItem::new("Edit Project File").on_click(move |_, window, cx| {
-                    let _ = w3.update(cx, |this, cx| {
-                        if let Some(p) = this.project_file(ix) {
-                            this.update_model(|w| w.open_file(&p, true), window, cx);
-                        }
-                    });
-                }))
-                .separator()
                 .item(PopupMenuItem::new("Open Folder in File Explorer").on_click(move |_, _, cx| {
-                    if let Some(dir) = w4.read_with(cx, |this, _| this.project_file(ix)).ok().flatten() {
-                        cx.reveal_path(&dir);
+                    if let Some(file) = &file {
+                        cx.reveal_path(file);
                     }
                 }))
                 .separator();
@@ -347,12 +343,6 @@ fn tree_context_menu(
                     let _ = w2.update(cx, |this, cx| this.delete_row(&row2, window, cx));
                 }));
         }
-        NodeKind::Solution => {
-            let w = weak.clone();
-            menu = menu.item(PopupMenuItem::new("Build Solution").on_click(move |_, window, cx| {
-                let _ = w.update(cx, |this, cx| this.update_model(|w| w.build(BuildScope::Solution, false), window, cx));
-            }));
-        }
         _ => {}
     }
     if let Some(path) = path {
@@ -363,6 +353,23 @@ fn tree_context_menu(
                 cx.write_to_clipboard(ClipboardItem::new_string(p1.display().to_string()));
             }))
             .item(PopupMenuItem::new("Open Containing Folder").on_click(move |_, _, cx| cx.reveal_path(&p2)));
+    }
+    menu
+}
+
+/// The project plugin's entries for a row (Set as Startup Project, Build).
+fn plugin_items(
+    menu: gpui_kit::component::menu::PopupMenu,
+    actions: Vec<RowAction>,
+    weak: &WeakEntity<WorkspaceView>,
+) -> gpui_kit::component::menu::PopupMenu {
+    let mut menu = menu;
+    for action in actions {
+        let (weak, command) = (weak.clone(), action.command);
+        menu = menu.item(PopupMenuItem::new(action.label).on_click(move |_, window, cx| {
+            let command = command.clone();
+            let _ = weak.update(cx, |this, cx| this.update_model(|w| w.run_row_command(command), window, cx));
+        }));
     }
     menu
 }

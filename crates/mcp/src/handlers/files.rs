@@ -74,14 +74,14 @@ pub(super) fn delete(ide: &Model<Ide>, args: &ToolArgs) -> anyhow::Result<Value>
     Ok(json!({ "deleted": path }))
 }
 
-/// Where a symbol is defined, once the language server has loaded the solution
+/// Where a symbol is defined, once the language server has loaded the project
 /// (or the timeout passed: then it answers with what it knows).
 pub(super) async fn go_to_definition(ide: &Model<Ide>, args: &ToolArgs) -> anyhow::Result<Value> {
     let (path, workspace) = path_and_workspace(ide, args)?;
     let line = args.number("line").ok_or_else(|| anyhow::anyhow!("`line` is required"))? as usize;
     let column = args.number("column").ok_or_else(|| anyhow::anyhow!("`column` is required"))? as usize;
-    workspace.update(|w| w.start_csharp_for(&path))?;
-    wait_until(timeout(args, 120), || workspace.read().csharp_settled()).await;
+    workspace.update(|w| w.start_language_server_for(&path))?;
+    wait_until(timeout(args, 120), || workspace.read().language_server_settled()).await;
     let request = workspace.read().definitions_at(&path, line, column)?;
     let links = request.await?;
     Ok(reports::definitions_json(&workspace.read().describe_definitions(&links)))

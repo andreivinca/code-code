@@ -21,6 +21,7 @@ mod title_bar;
 
 use std::collections::HashMap;
 use std::path::PathBuf;
+use std::rc::Rc;
 
 use code_code_core::events::{DocumentId, TerminalId};
 use code_code_core::runtime::Model;
@@ -68,6 +69,8 @@ pub struct WorkspaceView {
     projects_panel: Entity<ProjectsPanel>,
     /// The port the MCP server listens on, which the status bar and the menu show.
     mcp_port: u16,
+    /// The plugins' menu entries that open a project file (`Open Solution...`).
+    open_commands: Rc<[&'static str]>,
     /// Where the branch button is, for the picker that opens above it.
     branch_anchor: PopupAnchor,
     status_details_anchor: PopupAnchor,
@@ -89,7 +92,14 @@ pub struct WorkspaceView {
 impl EventEmitter<WorkspaceEvent> for WorkspaceView {}
 
 impl WorkspaceView {
-    pub fn new(model: Model<Workspace>, projects_panel: Entity<ProjectsPanel>, mcp_port: u16, window: &mut Window, cx: &mut Context<Self>) -> Self {
+    pub fn new(
+        model: Model<Workspace>,
+        projects_panel: Entity<ProjectsPanel>,
+        mcp_port: u16,
+        open_commands: Rc<[&'static str]>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> Self {
         let dir = model.read().project().map(|p| p.dir().to_path_buf());
         let search = cx.new(|cx| SearchPanel::new(dir.clone().unwrap_or_default(), window, cx));
         let search_events = cx.subscribe_in(&search, window, |this, _, event: &SearchEvent, window, cx| match event {
@@ -125,6 +135,7 @@ impl WorkspaceView {
             debug_panel,
             projects_panel,
             mcp_port,
+            open_commands,
             branch_anchor: PopupAnchor::default(),
             status_details_anchor: PopupAnchor::default(),
             palette: None,

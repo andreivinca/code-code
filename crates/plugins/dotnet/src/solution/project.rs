@@ -7,10 +7,10 @@ use std::path::{Path, PathBuf};
 use quick_xml::Reader;
 use quick_xml::events::Event;
 use serde_json::Value;
+use code_code_core::paths::extension;
 
 use super::parse::{attribute, read_json_lenient};
 use super::solution::{Project, RunProfile};
-use crate::paths::extension;
 
 pub(super) fn read_project(path: &Path, display_name: Option<String>) -> Project {
     let dir = path.parent().unwrap_or(Path::new(".")).to_path_buf();

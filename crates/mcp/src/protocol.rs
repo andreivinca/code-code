@@ -1,41 +1,72 @@
 //! The JSON-RPC messages of MCP: the handshake and the tool list are answered here,
 //! tool calls are handed to the engine's thread.
 
+use std::sync::Arc;
+
 use serde_json::{Value, json};
 use smol::channel::{Sender, bounded};
 
-use super::tools::{Tool, ToolArgs, catalog};
+use super::tools::{PluginTool, Tool, ToolArgs, catalog};
 
 const PROTOCOL_VERSIONS: &[&str] = &["2025-06-18", "2025-03-26", "2024-11-05"];
 
-const INSTRUCTIONS: &str = "code-code is a minimal Visual Studio-like IDE for .NET. Each open solution is a \
-project. Most tools take an optional `project` (its name, git branch or solution path); without it they act \
-on the project shown in the IDE. `build` compiles and returns the compiler errors and warnings. `start` is \
-Visual Studio's F5: it builds the startup projects and runs them, each in its own terminal tab; read their \
+const INSTRUCTIONS: &str = "code-code is a minimal Visual Studio-like IDE. Each open solution or folder is a \
+project; plugins add what a kind of project builds, runs and debugs (.NET solutions so far). Most tools take an \
+optional `project` (its name, git branch or path); without it they act on the project shown in the IDE. \
+`build` compiles and returns the compiler errors and warnings. `start` is Visual Studio's F5: it builds what \
+the project starts (`get_status` run.options) and runs it, each app in its own terminal tab; read their \
 output with `get_terminal_output` and end them with `stop`. Use `list_terminals` for every bottom-panel \
 tab and its stable id, `open_terminal` for a new shell, and `execute_terminal_command` or \
 `send_terminal_input` for an existing live PTY. Submitted input runs asynchronously; read its output \
 separately. Debugger output-only tabs cannot accept terminal input.";
 
+/// Which tool a call is for.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum ToolId {
+    Server(Tool),
+    /// A plugin's tool, for the projects of its `kind`.
+    Plugin { kind: String, name: String },
+}
+
 /// A `tools/call` for the engine's thread to run.
 pub struct ToolCall {
-    pub tool: Tool,
+    pub tool: ToolId,
     pub args: ToolArgs,
     pub reply: Sender<Result<Value, String>>,
 }
 
-/// One message or a batch; `None` when nothing needs answering (notifications, responses).
-pub(super) fn handle_payload(payload: Value, calls: &Sender<ToolCall>) -> Option<Value> {
-    match payload {
-        Value::Array(messages) => {
-            let responses: Vec<Value> = messages.into_iter().filter_map(|m| handle_message(m, calls)).collect();
-            (!responses.is_empty()).then(|| Value::Array(responses))
-        }
-        message => handle_message(message, calls),
+/// Where the server thread sends tool calls, and the tools the app's plugins add.
+#[derive(Clone)]
+pub struct Router {
+    calls: Sender<ToolCall>,
+    plugin_tools: Arc<[PluginTool]>,
+}
+
+impl Router {
+    pub fn new(calls: Sender<ToolCall>, plugin_tools: Vec<PluginTool>) -> Self {
+        Self { calls, plugin_tools: plugin_tools.into() }
+    }
+
+    fn tool(&self, name: &str) -> Option<ToolId> {
+        Tool::from_name(name).map(ToolId::Server).or_else(|| {
+            let tool = self.plugin_tools.iter().find(|tool| tool.name == name)?;
+            Some(ToolId::Plugin { kind: tool.kind.clone(), name: tool.name.clone() })
+        })
     }
 }
 
-fn handle_message(message: Value, calls: &Sender<ToolCall>) -> Option<Value> {
+/// One message or a batch; `None` when nothing needs answering (notifications, responses).
+pub(super) fn handle_payload(payload: Value, router: &Router) -> Option<Value> {
+    match payload {
+        Value::Array(messages) => {
+            let responses: Vec<Value> = messages.into_iter().filter_map(|m| handle_message(m, router)).collect();
+            (!responses.is_empty()).then(|| Value::Array(responses))
+        }
+        message => handle_message(message, router),
+    }
+}
+
+fn handle_message(message: Value, router: &Router) -> Option<Value> {
     let method = message.get("method")?.as_str()?.to_string();
     let id = message.get("id")?.clone();
     let params = message.get("params").cloned().unwrap_or(Value::Null);
@@ -51,8 +82,8 @@ fn handle_message(message: Value, calls: &Sender<ToolCall>) -> Option<Value> {
             }))
         }
         "ping" => Ok(json!({})),
-        "tools/list" => Ok(json!({ "tools": catalog() })),
-        "tools/call" => call_tool(&params, calls),
+        "tools/list" => Ok(json!({ "tools": catalog(&router.plugin_tools) })),
+        "tools/call" => call_tool(&params, router),
         _ => Err((-32601, format!("Method not found: {method}"))),
     };
     Some(match result {
@@ -65,14 +96,15 @@ pub(super) fn error_response(id: Value, code: i64, message: &str) -> Value {
     json!({ "jsonrpc": "2.0", "id": id, "error": { "code": code, "message": message } })
 }
 
-fn call_tool(params: &Value, calls: &Sender<ToolCall>) -> Result<Value, (i64, String)> {
+fn call_tool(params: &Value, router: &Router) -> Result<Value, (i64, String)> {
     let name = params.get("name").and_then(Value::as_str).ok_or((-32602, "Missing tool name".to_string()))?;
-    let Some(tool) = Tool::from_name(name) else {
+    let Some(tool) = router.tool(name) else {
         return Err((-32602, format!("Unknown tool: {name}")));
     };
     let args = ToolArgs::new(params.get("arguments").cloned().unwrap_or_else(|| json!({})));
     let (reply, answer) = bounded(1);
-    calls
+    router
+        .calls
         .send_blocking(ToolCall { tool, args, reply })
         .map_err(|_| (-32603, "code-code is shutting down".to_string()))?;
     let outcome = answer.recv_blocking().map_err(|_| (-32603, "code-code dropped the request".to_string()))?;
@@ -88,37 +120,39 @@ fn call_tool(params: &Value, calls: &Sender<ToolCall>) -> Result<Value, (i64, St
 
 #[cfg(test)]
 mod tests {
-    use super::handle_payload;
+    use super::{PluginTool, Router, ToolId, handle_payload};
     use serde_json::json;
 
     #[test]
     fn answers_protocol_messages_without_the_engine() {
         let (tx, _rx) = smol::channel::unbounded();
-        let init = handle_payload(json!({"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocolVersion":"2025-03-26"}}), &tx).unwrap();
+        let router = Router::new(tx, Vec::new());
+        let init = handle_payload(json!({"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocolVersion":"2025-03-26"}}), &router).unwrap();
         assert_eq!(init["result"]["protocolVersion"], "2025-03-26");
-        assert!(handle_payload(json!({"jsonrpc":"2.0","method":"notifications/initialized"}), &tx).is_none());
-        let list = handle_payload(json!({"jsonrpc":"2.0","id":2,"method":"tools/list"}), &tx).unwrap();
+        assert!(handle_payload(json!({"jsonrpc":"2.0","method":"notifications/initialized"}), &router).is_none());
+        let list = handle_payload(json!({"jsonrpc":"2.0","id":2,"method":"tools/list"}), &router).unwrap();
         assert!(list["result"]["tools"].as_array().unwrap().iter().any(|t| t["name"] == "build"));
-        let unknown = handle_payload(json!({"jsonrpc":"2.0","id":3,"method":"nope"}), &tx).unwrap();
+        let unknown = handle_payload(json!({"jsonrpc":"2.0","id":3,"method":"nope"}), &router).unwrap();
         assert_eq!(unknown["error"]["code"], -32601);
     }
 
     #[test]
     fn navigation_tools_are_listed_and_routed_with_project_scope() {
         let (tx, rx) = smol::channel::unbounded::<crate::ToolCall>();
+        let router = Router::new(tx, Vec::new());
         let worker = std::thread::spawn(move || {
             for expected in [crate::Tool::NavigateBack, crate::Tool::NavigateForward] {
                 let call = rx.recv_blocking().unwrap();
-                assert_eq!(call.tool, expected);
+                assert_eq!(call.tool, ToolId::Server(expected));
                 assert_eq!(call.args.text("project"), Some("sample"));
                 call.reply.send_blocking(Ok(json!({ "moved": false, "location": null, "can_go_back": false, "can_go_forward": false }))).unwrap();
             }
         });
-        let list = handle_payload(json!({ "jsonrpc": "2.0", "id": 1, "method": "tools/list" }), &tx).unwrap();
+        let list = handle_payload(json!({ "jsonrpc": "2.0", "id": 1, "method": "tools/list" }), &router).unwrap();
         for (id, name) in [(2, "navigate_back"), (3, "navigate_forward")] {
             let definition = list["result"]["tools"].as_array().unwrap().iter().find(|tool| tool["name"] == name).unwrap();
             assert_eq!(definition["inputSchema"]["properties"]["project"]["type"], "string");
-            let response = handle_payload(json!({ "jsonrpc": "2.0", "id": id, "method": "tools/call", "params": { "name": name, "arguments": { "project": "sample" } } }), &tx).unwrap();
+            let response = handle_payload(json!({ "jsonrpc": "2.0", "id": id, "method": "tools/call", "params": { "name": name, "arguments": { "project": "sample" } } }), &router).unwrap();
             assert_eq!(response["result"]["isError"], false);
             let result: serde_json::Value = serde_json::from_str(response["result"]["content"][0]["text"].as_str().unwrap()).unwrap();
             assert_eq!(result["moved"], false);
@@ -128,44 +162,45 @@ mod tests {
     }
 
     #[test]
-    fn startup_creation_and_direct_start_publish_and_route_their_arguments() {
+    fn plugin_tools_and_run_options_publish_and_route_their_arguments() {
         let (tx, rx) = smol::channel::unbounded::<crate::ToolCall>();
-        let list = handle_payload(json!({ "jsonrpc": "2.0", "id": 1, "method": "tools/list" }), &tx).unwrap();
+        let definition = json!({
+            "name": "create_startup_configuration",
+            "inputSchema": { "type": "object", "properties": { "name": { "type": "string" } }, "required": ["name"] },
+        });
+        let router = Router::new(tx, vec![PluginTool::new("dotnet", definition)]);
+        let list = handle_payload(json!({ "jsonrpc": "2.0", "id": 1, "method": "tools/list" }), &router).unwrap();
         let tools = list["result"]["tools"].as_array().unwrap();
         let create = tools.iter().find(|tool| tool["name"] == "create_startup_configuration").unwrap();
-        assert_eq!(create["inputSchema"]["required"], json!(["name", "startup_projects"]));
-        assert_eq!(create["inputSchema"]["properties"]["startup_projects"]["minItems"], 1);
-        assert_eq!(create["inputSchema"]["properties"]["select"]["default"], true);
-        for name in ["start", "restart", "set_startup"] {
+        assert_eq!(create["inputSchema"]["required"], json!(["name"]));
+        assert_eq!(create["inputSchema"]["properties"]["project"]["type"], "string");
+        for name in ["start", "restart", "set_run_options"] {
             let definition = tools.iter().find(|tool| tool["name"] == name).unwrap();
-            for argument in ["startup", "configuration"] {
-                assert_eq!(definition["inputSchema"]["properties"][argument]["type"], "string");
-            }
+            assert_eq!(definition["inputSchema"]["properties"]["options"]["type"], "object");
         }
         let worker = std::thread::spawn(move || {
             let create = rx.recv_blocking().unwrap();
-            assert_eq!(create.tool, crate::Tool::CreateStartupConfiguration);
+            assert_eq!(create.tool, ToolId::Plugin { kind: "dotnet".into(), name: "create_startup_configuration".into() });
             assert_eq!(create.args.text("name"), Some("Services"));
-            assert_eq!(create.args.value("startup_projects"), Some(&json!(["Api", "Worker"])));
-            assert!(!create.args.flag("select", true));
             create.reply.send_blocking(Ok(json!({ "created": "Services" }))).unwrap();
             for expected in [crate::Tool::Start, crate::Tool::Restart] {
                 let start = rx.recv_blocking().unwrap();
-                assert_eq!(start.tool, expected);
+                assert_eq!(start.tool, ToolId::Server(expected));
                 assert_eq!(start.args.text("project"), Some("App"));
-                assert_eq!(start.args.text("startup"), Some("Services"));
-                assert_eq!(start.args.text("configuration"), Some("Release"));
+                let options = start.args.run_options().unwrap();
+                assert!(options.contains(&("Startup".to_string(), "Services".to_string())));
+                assert!(options.contains(&("Configuration".to_string(), "Release".to_string())));
                 start.reply.send_blocking(Ok(json!({ "state": "building" }))).unwrap();
             }
         });
         let response = handle_payload(json!({ "jsonrpc": "2.0", "id": 2, "method": "tools/call", "params": {
-            "name": "create_startup_configuration", "arguments": { "name": "Services", "startup_projects": ["Api", "Worker"], "select": false }
-        } }), &tx).unwrap();
+            "name": "create_startup_configuration", "arguments": { "name": "Services" }
+        } }), &router).unwrap();
         assert_eq!(response["result"]["isError"], false);
         for (id, name) in [(3, "start"), (4, "restart")] {
             let response = handle_payload(json!({ "jsonrpc": "2.0", "id": id, "method": "tools/call", "params": {
-                "name": name, "arguments": { "project": "App", "startup": "Services", "configuration": "Release" }
-            } }), &tx).unwrap();
+                "name": name, "arguments": { "project": "App", "options": { "Startup": "Services", "Configuration": "Release" } }
+            } }), &router).unwrap();
             assert_eq!(response["result"]["isError"], false);
         }
         worker.join().unwrap();
@@ -174,7 +209,8 @@ mod tests {
     #[test]
     fn worktree_switch_is_a_separate_tool_with_explicit_replacement_semantics() {
         let (tx, rx) = smol::channel::unbounded::<crate::ToolCall>();
-        let list = handle_payload(json!({ "jsonrpc": "2.0", "id": 1, "method": "tools/list" }), &tx).unwrap();
+        let router = Router::new(tx, Vec::new());
+        let list = handle_payload(json!({ "jsonrpc": "2.0", "id": 1, "method": "tools/list" }), &router).unwrap();
         let tools = list["result"]["tools"].as_array().unwrap();
         let switch = tools.iter().find(|tool| tool["name"] == "switch_worktree").unwrap();
         assert_eq!(switch["inputSchema"]["required"], json!(["worktree"]));
@@ -182,7 +218,7 @@ mod tests {
         assert_eq!(switch["inputSchema"]["properties"]["worktree"]["type"], "string");
         let worker = std::thread::spawn(move || {
             let call = rx.recv_blocking().unwrap();
-            assert_eq!(call.tool, crate::Tool::SwitchWorktree);
+            assert_eq!(call.tool, ToolId::Server(crate::Tool::SwitchWorktree));
             assert_eq!(call.args.text("project"), Some("E:/repo/src/App.slnx"));
             assert_eq!(call.args.text("worktree"), Some("E:/repo-feature"));
             call.reply.send_blocking(Ok(json!({
@@ -192,7 +228,7 @@ mod tests {
         });
         let response = handle_payload(json!({ "jsonrpc": "2.0", "id": 2, "method": "tools/call", "params": {
             "name": "switch_worktree", "arguments": { "project": "E:/repo/src/App.slnx", "worktree": "E:/repo-feature" }
-        } }), &tx).unwrap();
+        } }), &router).unwrap();
         assert_eq!(response["result"]["isError"], false);
         let result: serde_json::Value = serde_json::from_str(response["result"]["content"][0]["text"].as_str().unwrap()).unwrap();
         assert_eq!(result["mode"], "replace");
@@ -205,7 +241,8 @@ mod tests {
         use crate::Tool;
 
         let (tx, rx) = smol::channel::unbounded::<crate::ToolCall>();
-        let list = handle_payload(json!({ "jsonrpc": "2.0", "id": 1, "method": "tools/list" }), &tx).unwrap();
+        let router = Router::new(tx, Vec::new());
+        let list = handle_payload(json!({ "jsonrpc": "2.0", "id": 1, "method": "tools/list" }), &router).unwrap();
         let tools = list["result"]["tools"].as_array().unwrap();
         for (name, required) in [
             ("list_terminals", json!([])), ("open_terminal", json!([])),
@@ -231,7 +268,7 @@ mod tests {
         let worker = std::thread::spawn(move || {
             for (tool, arguments) in expected {
                 let call = rx.recv_blocking().unwrap();
-                assert_eq!(call.tool, tool);
+                assert_eq!(call.tool, ToolId::Server(tool));
                 assert_eq!(call.args.text("project"), Some("App"));
                 for (key, value) in arguments.as_object().unwrap() {
                     assert_eq!(call.args.value(key), Some(value));
@@ -242,7 +279,7 @@ mod tests {
         for (index, (tool, arguments)) in requests.into_iter().enumerate() {
             let response = handle_payload(json!({ "jsonrpc": "2.0", "id": index + 2, "method": "tools/call", "params": {
                 "name": tool.name(), "arguments": arguments
-            } }), &tx).unwrap();
+            } }), &router).unwrap();
             assert_eq!(response["result"]["isError"], false);
         }
         worker.join().unwrap();

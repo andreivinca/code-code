@@ -13,7 +13,7 @@ use lsp_types::Position;
 
 use super::Workspace;
 use super::tab_list::TabList;
-use super::{Focus, csharp::is_csharp};
+use super::Focus;
 use crate::document::{self, TextFormat};
 use crate::events::DocumentId;
 use crate::git::Change;
@@ -126,9 +126,7 @@ impl Workspace {
             }
         };
         let ix = self.docs.push(Document::new(path.to_path_buf(), Content::Text { text, format }));
-        if is_csharp(path) {
-            self.csharp_doc_opened(path);
-        }
+        self.server_doc_opened(path);
         self.activate_document(ix, focus);
         self.persist();
     }
@@ -186,7 +184,7 @@ impl Workspace {
         let Some(doc) = self.docs.remove(ix) else {
             return;
         };
-        self.csharp_doc_closed(&doc.path);
+        self.server_doc_closed(&doc.path);
         if let Some(a) = self.docs.active_index() {
             self.activate_document(a, true);
         }
@@ -202,7 +200,7 @@ impl Workspace {
         let clean: Vec<usize> = (0..self.docs.len()).rev().filter(|&i| self.docs[i].id != keep && !self.docs[i].dirty).collect();
         for ix in clean {
             if let Some(doc) = self.docs.remove(ix) {
-                self.csharp_doc_closed(&doc.path);
+                self.server_doc_closed(&doc.path);
             }
         }
         if let Some(ix) = self.docs.position_of(keep) {
@@ -220,7 +218,7 @@ impl Workspace {
         let newly_dirty = !doc.dirty;
         doc.dirty = true;
         let path = doc.path.clone();
-        self.csharp_text_changed(&path);
+        self.server_text_changed(&path);
         if newly_dirty {
             self.changed();
         }
@@ -297,7 +295,7 @@ impl Workspace {
             // Keep the caret where it was, clamped to the new text.
             doc.cursor = clamp(text, doc.cursor);
             let path = doc.path.clone();
-            self.csharp_text_changed(&path);
+            self.server_text_changed(&path);
             self.changed();
         }
     }

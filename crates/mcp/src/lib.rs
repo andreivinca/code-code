@@ -19,8 +19,11 @@ use code_code_core::runtime::{self, Model};
 use smol::channel::unbounded;
 
 pub use bridge::stdio_bridge;
-pub use protocol::ToolCall;
+pub use protocol::{ToolCall, ToolId};
 pub use tools::{Tool, ToolArgs};
+
+use protocol::Router;
+use tools::PluginTool;
 
 /// The address agents connect to.
 pub fn local_url(port: u16) -> String {
@@ -32,7 +35,8 @@ pub fn local_url(port: u16) -> String {
 /// Fails when the port is taken (e.g. by another code-code).
 pub fn serve(ide: &Model<Ide>, port: u16) -> Result<(), String> {
     let (calls, incoming) = unbounded::<ToolCall>();
-    server::serve(port, calls).map_err(|e| format!("MCP server not started: port {port} is unavailable ({e})"))?;
+    let plugin_tools = ide.read().plugins().agent_tools().into_iter().map(|(kind, definition)| PluginTool::new(kind, definition)).collect();
+    server::serve(port, Router::new(calls, plugin_tools)).map_err(|e| format!("MCP server not started: port {port} is unavailable ({e})"))?;
     let ide = ide.downgrade();
     runtime::spawn(async move {
         while let Ok(call) = incoming.recv().await {

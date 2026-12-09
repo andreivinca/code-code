@@ -9,13 +9,11 @@ use smol::channel::{Sender, unbounded};
 
 use super::Workspace;
 use crate::events::Event;
-use crate::explorer;
-use crate::git;
 use crate::project::Project;
 use crate::runtime::{self, Task, WeakModel};
 
 /// Folders whose changes the watcher ignores besides build output: those git
-/// ignores in a folder project. The explorer's scans keep it up to date.
+/// ignores, as the project's scans say. The explorer's scans keep it up to date.
 pub(super) type IgnoredDirs = Arc<Mutex<Vec<PathBuf>>>;
 
 pub(super) enum FsChange {
@@ -49,10 +47,12 @@ impl Workspace {
         use notify::{EventKind, RecursiveMode, Watcher as _};
         let tx = self.fs_events.clone();
         let ignored_dirs = self.ignored_dirs.clone();
+        let ignored_names = project.model().ignored_dir_names();
         let watcher = notify::recommended_watcher(move |res: notify::Result<notify::Event>| {
             let Ok(event) = res else { return };
             let ignored_dirs = ignored_dirs.lock().unwrap_or_else(|e| e.into_inner());
-            let paths: Vec<PathBuf> = event.paths.into_iter().filter(|p| !is_ignored(p) && !ignored_dirs.iter().any(|dir| p.starts_with(dir))).collect();
+            let paths: Vec<PathBuf> =
+                event.paths.into_iter().filter(|p| !is_ignored(p, ignored_names) && !ignored_dirs.iter().any(|dir| p.starts_with(dir))).collect();
             if paths.is_empty() {
                 return;
             }
@@ -65,9 +65,9 @@ impl Workspace {
         });
         let Ok(mut watcher) = watcher else { return };
         let mut roots: Vec<PathBuf> = vec![project.dir().to_path_buf()];
-        for p in project.solution().map(|s| s.projects.as_slice()).unwrap_or_default() {
-            if !roots.iter().any(|r| p.dir.starts_with(r)) {
-                roots.push(p.dir.clone());
+        for dir in project.model().watch_roots() {
+            if !roots.iter().any(|r| dir.starts_with(r)) {
+                roots.push(dir);
             }
         }
         for root in roots {
@@ -96,26 +96,14 @@ impl Workspace {
     /// Scan the project's files again in the background; the explorer shows the
     /// new scan once it arrives.
     pub fn rescan_tree(&mut self) {
-        let task = match &self.project {
-            Some(Project::DotNet(solution)) => {
-                let snapshot = (**solution).clone();
-                runtime::background(move || (explorer::scan(&snapshot), Vec::new()))
-            }
-            Some(Project::Folder { path, .. }) => {
-                let dir = path.clone();
-                runtime::background(move || {
-                    let ignored = git::ignored_dirs(&dir);
-                    (explorer::scan_folder(&dir, &ignored.iter().cloned().collect()), ignored)
-                })
-            }
-            None => return,
-        };
+        let Some(project) = &self.project else { return };
+        let task = runtime::background(project.model().scanner());
         let this = self.this.clone();
         runtime::spawn(async move {
-            let (root, ignored) = task.await;
+            let scan = task.await;
             let _ = this.update(|this| {
-                *this.ignored_dirs.lock().unwrap_or_else(|e| e.into_inner()) = ignored;
-                this.explorer = Some(root);
+                *this.ignored_dirs.lock().unwrap_or_else(|e| e.into_inner()) = scan.ignored;
+                this.explorer = Some(scan.root);
                 this.explorer_revision += 1;
                 this.changed();
             });
@@ -124,9 +112,10 @@ impl Workspace {
     }
 }
 
-fn is_ignored(path: &Path) -> bool {
+/// Whether `path` is in `.git` or in a folder named in `names` (build output).
+fn is_ignored(path: &Path, names: &[&str]) -> bool {
     path.components().any(|c| {
         let s = c.as_os_str().to_string_lossy();
-        s.eq_ignore_ascii_case("bin") || s.eq_ignore_ascii_case("obj") || s == ".git" || s == ".vs" || s == "node_modules"
+        s == ".git" || names.iter().any(|name| s.eq_ignore_ascii_case(name))
     })
 }

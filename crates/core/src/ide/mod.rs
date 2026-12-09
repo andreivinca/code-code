@@ -21,7 +21,8 @@ pub use worktrees::WorktreeSwitch;
 use crate::events::{Event, Events};
 use crate::git;
 use crate::paths::{self, same_path};
-use crate::project::{self, ProjectKind};
+use crate::plugin::Plugins;
+use crate::project;
 use crate::runtime::{Model, WeakModel};
 use crate::state::{AppState, SavedProject, SharedState};
 use crate::workspace::{Focus, Workspace};
@@ -29,7 +30,8 @@ use crate::workspace::{Focus, Workspace};
 /// A project of the list, and its workspace once loaded.
 pub struct ProjectEntry {
     path: PathBuf,
-    kind: ProjectKind,
+    /// The kind of project: a plugin's, or `folder`.
+    kind: String,
     name: String,
     /// Git branch, or the parent folder, to tell worktrees of one solution apart.
     detail: String,
@@ -37,23 +39,22 @@ pub struct ProjectEntry {
 }
 
 impl ProjectEntry {
-    fn new(path: PathBuf, kind: ProjectKind) -> Self {
+    fn new(path: PathBuf, kind: &str) -> Self {
         let path = paths::canonical_or_normalized(&path);
-        let name = match kind {
-            ProjectKind::Folder => path.file_name(),
-            ProjectKind::DotNet => path.file_stem(),
-        };
+        // A folder by its name, a project file by its name without the extension.
+        let name = if path.is_dir() { path.file_name() } else { path.file_stem() };
         let name = name.map(|n| n.to_string_lossy().into_owned()).unwrap_or_else(|| path.display().to_string());
-        Self { detail: describe(&path), name, path, kind, workspace: None }
+        Self { detail: describe(&path), name, path, kind: kind.to_string(), workspace: None }
     }
 
-    /// What was opened: the solution file, or the folder.
+    /// What was opened: a project file, or the folder.
     pub fn path(&self) -> &Path {
         &self.path
     }
 
-    pub fn kind(&self) -> ProjectKind {
-        self.kind
+    /// The kind of project: a plugin's, or `folder`.
+    pub fn kind(&self) -> &str {
+        &self.kind
     }
 
     pub fn name(&self) -> &str {
@@ -70,11 +71,12 @@ impl ProjectEntry {
         self.workspace.as_ref()
     }
 
-    /// The folder holding the project's files.
+    /// The folder holding the project's files: the folder opened, or the project file's.
     pub fn dir(&self) -> &Path {
-        match self.kind {
-            ProjectKind::Folder => &self.path,
-            ProjectKind::DotNet => self.path.parent().unwrap_or(&self.path),
+        if self.path.is_dir() {
+            &self.path
+        } else {
+            self.path.parent().unwrap_or(&self.path)
         }
     }
 
@@ -91,34 +93,37 @@ pub struct Ide {
     this: WeakModel<Ide>,
     events: Events,
     state: SharedState,
+    /// The kinds of project the app knows, registered when it started.
+    plugins: Plugins,
     projects: Vec<ProjectEntry>,
     active: Option<usize>,
     /// The start page's workspace, while a frontend shows it (no project is open).
     start: Option<Model<Workspace>>,
-    /// Whether the .NET tools have been checked for (and installed) this session.
-    dotnet_tools_checked: bool,
+    /// The kinds of project whose tools have been checked for (and installed) this session.
+    tools_checked: Vec<String>,
 }
 
 impl Ide {
-    /// The engine, with the projects of the last session listed (none loaded yet).
-    pub fn new() -> Model<Ide> {
+    /// The engine, knowing the kinds of project `plugins` open, with the projects of
+    /// the last session listed (none loaded yet).
+    pub fn new(plugins: Plugins) -> Model<Ide> {
         let state: SharedState = Rc::new(RefCell::new(AppState::load()));
         let mut saved = {
             let s = state.borrow();
             let mut saved = s.projects.clone();
             // First run with projects: start from the last solution.
             if saved.is_empty() {
-                saved.extend(s.recent.first().map(|path| SavedProject { path: path.clone(), kind: ProjectKind::of(path) }));
+                saved.extend(s.recent.first().map(|path| SavedProject { path: path.clone(), kind: plugins.kind_of(path).to_string() }));
             }
             saved
         };
         saved.retain(|p| p.path.exists());
-        let projects = saved.into_iter().map(|p| ProjectEntry::new(p.path, p.kind)).collect();
-        Model::new_cyclic(|this| Self { this, events: Events::default(), state, projects, active: None, start: None, dotnet_tools_checked: false })
+        let projects = saved.into_iter().map(|p| ProjectEntry::new(p.path, &p.kind)).collect();
+        Model::new_cyclic(|this| Self { this, events: Events::default(), state, plugins, projects, active: None, start: None, tools_checked: Vec::new() })
     }
 
-    /// Show `open` (a solution, project file or folder), else the project shown last,
-    /// else the first one; and install the .NET tools a listed .NET project needs.
+    /// Show `open` (a project file or folder), else the project shown last, else the
+    /// first one; and install the tools the listed projects' plugins need.
     pub fn restore(&mut self, open: Option<PathBuf>) -> anyhow::Result<()> {
         let restored = match open {
             Some(path) => self.open_project(path.clone()).map(|_| ()).with_context(|| format!("Could not open {}", path.display())),
@@ -138,6 +143,11 @@ impl Ide {
         };
         self.install_missing_tools();
         restored
+    }
+
+    /// The kinds of project the app knows.
+    pub fn plugins(&self) -> &Plugins {
+        &self.plugins
     }
 
     /// Where the engine says what changed.
@@ -193,7 +203,7 @@ impl Ide {
     pub fn loaded_workspace(&mut self, ix: usize) -> anyhow::Result<Model<Workspace>> {
         anyhow::ensure!(ix < self.projects.len(), "No project {ix}");
         if self.projects[ix].workspace.is_none() {
-            let opened = project::Project::open(&self.projects[ix].path, self.projects[ix].kind)?;
+            let opened = self.plugins.open(&self.projects[ix].path, &self.projects[ix].kind)?;
             self.attach(ix, opened);
             self.changed();
         }
@@ -224,22 +234,21 @@ impl Ide {
         Ok(())
     }
 
-    /// Open (or show, if open) the project at `path` and return its index: a folder
-    /// opens as a folder, a `.sln`, `.slnx` or project file as a .NET solution.
+    /// Open (or show, if open) the project at `path` and return its index: as the
+    /// project of the plugin that claims it, else as a folder.
     pub fn open_project(&mut self, path: PathBuf) -> anyhow::Result<usize> {
         let path = paths::canonical_or_normalized(&path);
         if let Some(ix) = self.projects.iter().position(|p| same_path(&p.path, &path)) {
             self.activate(ix)?;
             return Ok(ix);
         }
-        let kind = ProjectKind::of(&path);
-        let opened = project::Project::open(&path, kind)?;
+        let opened = self.plugins.open(&path, self.plugins.kind_of(&path))?;
         // Opening spells the path canonically, which may name a project open already.
         if let Some(ix) = self.projects.iter().position(|p| same_path(&p.path, opened.path())) {
             self.activate(ix)?;
             return Ok(ix);
         }
-        self.projects.push(ProjectEntry::new(opened.path().to_path_buf(), kind));
+        self.projects.push(ProjectEntry::new(opened.path().to_path_buf(), opened.kind()));
         let ix = self.projects.len() - 1;
         self.attach(ix, opened);
         self.activate(ix)?;
@@ -278,7 +287,7 @@ impl Ide {
     /// Save which projects are listed and which one is shown.
     pub fn persist(&self) {
         let mut state = self.state.borrow_mut();
-        state.projects = self.projects.iter().map(|p| SavedProject { path: p.path.clone(), kind: p.kind }).collect();
+        state.projects = self.projects.iter().map(|p| SavedProject { path: p.path.clone(), kind: p.kind.clone() }).collect();
         state.active_project = self.active.map(|ix| self.projects[ix].path.clone());
         state.save();
     }

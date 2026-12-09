@@ -1,49 +1,35 @@
-//! The tools code-code runs for .NET solutions besides the SDK: netcoredbg to
-//! debug, and the Roslyn language server for C# code intelligence. Once a .NET
-//! solution is in the Projects panel, the missing ones are installed in the
-//! background, so they are ready when first needed.
+//! The tools projects need besides what the user installs (a debugger, a
+//! language server). Once a project of a kind is in the Projects panel, its
+//! plugin's missing tools are installed in the background, so they are ready
+//! when first needed.
 
 use super::Ide;
-use crate::project::ProjectKind;
 use crate::runtime;
-use crate::{debugger, language_server};
 
 impl Ide {
-    /// Install the .NET tools that are missing, the first time a .NET solution is listed.
+    /// Install the tools that are missing, the first time a project of each kind is listed.
     pub(super) fn install_missing_tools(&mut self) {
-        if self.dotnet_tools_checked || !self.projects.iter().any(|p| p.kind == ProjectKind::DotNet) {
-            return;
-        }
-        self.dotnet_tools_checked = true;
-        let debugger_missing = debugger::find_netcoredbg().is_none();
-        let roslyn_missing = language_server::find_roslyn().is_none();
-        if !debugger_missing && !roslyn_missing {
-            return;
-        }
-        self.show_status("Installing the .NET tools (debugger, C# language server), only this once...");
-        let install = runtime::background(move || {
-            let mut errors = Vec::new();
-            if debugger_missing {
-                if let Err(error) = debugger::ensure_netcoredbg() {
-                    errors.push(format!("{error:#}"));
-                }
+        let mut kinds: Vec<String> = Vec::new();
+        for project in &self.projects {
+            if !self.tools_checked.contains(&project.kind) && !kinds.contains(&project.kind) {
+                kinds.push(project.kind.clone());
             }
-            if roslyn_missing {
-                if let Err(error) = language_server::ensure_roslyn() {
-                    errors.push(format!("{error:#}"));
-                }
-            }
-            errors
-        });
-        let this = self.this.clone();
-        runtime::spawn(async move {
-            let errors = install.await;
-            let status = match errors.is_empty() {
-                true => "The .NET tools are installed".to_string(),
-                false => errors.join("; "),
-            };
-            let _ = this.update(|this| this.show_status(status));
-        })
-        .detach();
+        }
+        for kind in kinds {
+            self.tools_checked.push(kind.clone());
+            let Some(tools) = self.plugins.by_kind(&kind).and_then(|plugin| plugin.missing_tools()) else { continue };
+            self.show_status(tools.status);
+            let install = runtime::background(tools.install);
+            let (this, done) = (self.this.clone(), tools.done);
+            runtime::spawn(async move {
+                let errors = install.await;
+                let status = match errors.is_empty() {
+                    true => done,
+                    false => errors.join("; "),
+                };
+                let _ = this.update(|this| this.show_status(status));
+            })
+            .detach();
+        }
     }
 }

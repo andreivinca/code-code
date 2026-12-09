@@ -105,12 +105,12 @@ impl LspClient {
         let method = method.to_string();
         async move {
             if !accepted {
-                bail!("The C# language server has exited");
+                bail!("The language server has exited");
             }
             match reply.recv().await {
                 Ok(Ok(result)) => Ok(result),
                 Ok(Err(message)) => Err(anyhow!("{message}")),
-                Err(_) => Err(anyhow!("The C# language server exited before answering '{method}'")),
+                Err(_) => Err(anyhow!("The language server exited before answering '{method}'")),
             }
         }
     }

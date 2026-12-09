@@ -15,7 +15,7 @@ pub fn status_json(workspace: &Workspace) -> Value {
     };
     let mut status = json!({
         "project": project.path(),
-        "kind": project.kind().as_str(),
+        "kind": project.kind(),
         "status": workspace.status(),
         "open_files": workspace.docs().iter().map(|d| json!({ "path": d.path, "unsaved": d.is_dirty() })).collect::<Vec<_>>(),
         "active_file": workspace.docs().active().map(|d| d.path.clone()),
@@ -23,25 +23,24 @@ pub fn status_json(workspace: &Workspace) -> Value {
         "terminals": terminal_tabs_json(workspace),
         "bottom_panel": list_terminals(workspace),
     });
-    if let Some(solution) = project.solution() {
-        let profiles: Vec<_> = solution.launch_profiles.iter().map(|l| l.name.clone()).collect();
-        let projects: Vec<_> = solution.startable_projects().map(|(_, p)| p.name.clone()).collect();
+    if let Some(menu) = workspace.run_menu() {
         let (errors, warnings) = workspace.last_build_counts();
-        status["solution"] = json!(solution.path);
-        status["state"] = json!(workspace.run_state().as_str());
-        status["configuration"] = json!(workspace.configuration());
-        status["configurations"] = json!(solution.configurations);
-        status["startup"] = json!(workspace.startup_label());
-        status["startup_projects"] = json!(workspace.startup_projects().iter().map(|&ix| solution.projects[ix].name.clone()).collect::<Vec<_>>());
-        let project_details: Vec<_> = solution.startable_projects().map(|(_, project)| json!({ "name": project.name, "path": project.path })).collect();
-        let profile_details: Vec<_> = solution.launch_profiles.iter().map(|profile| json!({ "name": profile.name, "projects": profile.projects })).collect();
-        status["startup_options"] = json!({
-            "launch_profiles": profiles,
-            "projects": projects,
-            "project_details": project_details,
-            "launch_profile_details": profile_details,
+        let options: Vec<Value> = menu
+            .sections
+            .iter()
+            .map(|section| {
+                let choices: Vec<Value> = section.choices().map(|c| json!({ "id": c.id, "label": c.label, "selected": c.checked })).collect();
+                json!({ "section": section.title, "choices": choices })
+            })
+            .collect();
+        status["run"] = json!({
+            "state": workspace.run_state().as_str(),
+            "starts": menu.label,
+            "how": menu.detail,
+            "options": options,
+            "details": project.model().agent_status(),
+            "last_build": { "errors": errors, "warnings": warnings },
         });
-        status["last_build"] = json!({ "errors": errors, "warnings": warnings });
     }
     status
 }
@@ -112,7 +111,7 @@ pub fn projects_json(ide: &Ide) -> Value {
             json!({
                 "name": p.name(),
                 "path": p.path(),
-                "kind": p.kind().as_str(),
+                "kind": p.kind(),
                 "branch": p.detail(),
                 "active": ide.active() == Some(ix),
                 "loaded": workspace.is_some(),

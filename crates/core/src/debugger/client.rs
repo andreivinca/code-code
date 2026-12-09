@@ -39,11 +39,11 @@ pub struct DapClient {
 }
 
 impl DapClient {
-    /// Start `program` (netcoredbg) speaking the protocol on its stdin and stdout.
-    /// The receiver yields its events and closes when the adapter exits.
-    pub fn start(program: &Path) -> anyhow::Result<(Self, Receiver<DapEvent>)> {
+    /// Start the adapter `program` with `args`, speaking the protocol on its stdin and
+    /// stdout. The receiver yields its events and closes when the adapter exits.
+    pub fn start(program: &Path, args: &[String]) -> anyhow::Result<(Self, Receiver<DapEvent>)> {
         let mut command = Command::new(program);
-        command.arg("--interpreter=vscode").stdin(Stdio::piped()).stdout(Stdio::piped()).stderr(Stdio::null());
+        command.args(args).stdin(Stdio::piped()).stdout(Stdio::piped()).stderr(Stdio::null());
         #[cfg(windows)]
         {
             use std::os::windows::process::CommandExt;

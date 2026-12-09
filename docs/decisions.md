@@ -135,3 +135,24 @@ Short records of choices that are not obvious from the code. Newest last.
   view state (editors, scroll positions, the open palette, names being typed in the explorer).
   Supersedes the parts of D-04 and D-05 that put the project list in the `Shell`: the `Ide`
   holds it now, and the shell shows it.
+
+## D-14 Project plugins
+
+- **Context:** code-code is an IDE for more than .NET (Node.js next). .NET code (solution
+  parsing, `dotnet build`/`run`, netcoredbg, Roslyn, the run toolbar's choices, the
+  `create_startup_configuration` tool) was spread through the engine, the window and the MCP
+  server.
+- **Decision:** a project kind is a plugin. Plugins are Rust crates under `crates/plugins/`,
+  compiled in and registered at start. A `ProjectPlugin` gives its kind, "Open" label, icon, the
+  files it claims, the tools it installs and its MCP tools; it opens a `ProjectModel`, which
+  answers everything kind-specific for one open project (explorer, watched folders, saved
+  settings, run menu, build and start plans, debug launch, diagnostics, terminal environment,
+  row actions, language server, status). Exactly one plugin handles a project; what no plugin
+  claims is a folder (`FolderProject`). The engine, the window and the MCP server only talk to
+  these traits. The run toolbar is a generic menu of sections and choices, set over MCP with
+  `set_run_options`; plugin MCP tools are listed and routed by the server with a `project`
+  argument. The saved state keeps its format: plugin settings sit beside the generic fields.
+- **Consequences:** adding Node.js is a new crate and one line in `main.rs`. Plugins cannot be
+  added without rebuilding. Supersedes D-12's `ProjectKind` enum: kinds are strings, and a
+  new kind no longer touches the engine. MCP's `set_startup` became `set_run_options`, and
+  `start`/`restart` take `options` instead of `startup`/`configuration`.

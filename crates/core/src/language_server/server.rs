@@ -1,6 +1,5 @@
-//! The Roslyn language server of one solution: starting it on the solution,
-//! keeping it told what the open documents hold, and asking it where symbols
-//! are defined.
+//! A project's language server: starting it on the project, keeping it told
+//! what the open documents hold, and asking it where symbols are defined.
 
 use std::cell::RefCell;
 use std::collections::HashMap;
@@ -14,39 +13,55 @@ use smol::channel::Receiver;
 
 use super::client::{LspClient, Notification};
 use super::positions::uri_from_path;
-use crate::paths::extension;
 
-/// What the server sends once the solution's projects have loaded.
-pub const PROJECTS_LOADED: &str = "workspace/projectInitializationComplete";
+/// Which language server a project has, and how it starts; its plugin says.
+pub struct LanguageServerSpec {
+    /// The language it is for, as the status bar names it (`C#`).
+    pub name: &'static str,
+    /// The documents it reads: those of this language, as [`crate::document::language_for`]
+    /// names it. Also the `languageId` it is told.
+    pub language: &'static str,
+    /// The server, when it is installed.
+    pub find: fn() -> Option<PathBuf>,
+    /// The server, installed first when it is not. Blocks, so the engine calls it off the UI thread.
+    pub install: fn() -> anyhow::Result<PathBuf>,
+    pub args: &'static [&'static str],
+    /// The folder it works in.
+    pub root: PathBuf,
+    /// Notifications to send after the handshake, such as Roslyn's `solution/open`.
+    pub open: Vec<(&'static str, Value)>,
+    /// The notification it sends once the project has loaded, if it sends one;
+    /// until then its answers may miss symbols.
+    pub loaded: Option<&'static str>,
+}
 
-pub struct RoslynServer {
+pub struct LanguageServer {
     client: LspClient,
+    language: &'static str,
     /// The version of each open document's text; the server orders changes by it.
     versions: RefCell<HashMap<PathBuf, i32>>,
 }
 
-impl RoslynServer {
-    /// Start the language server `program`. The receiver yields what it reports
-    /// by itself and closes when it exits.
-    pub fn start(program: &Path) -> anyhow::Result<(Self, Receiver<Notification>)> {
-        let args = ["--stdio", "--logLevel", "Warning", "--telemetryLevel", "off"];
-        let (client, notifications) = LspClient::start(program, &args)?;
-        Ok((Self { client, versions: RefCell::new(HashMap::new()) }, notifications))
+impl LanguageServer {
+    /// Start the language server `program` of `spec`. The receiver yields what it
+    /// reports by itself and closes when it exits.
+    pub fn start(program: &Path, spec: &LanguageServerSpec) -> anyhow::Result<(Self, Receiver<Notification>)> {
+        let (client, notifications) = LspClient::start(program, spec.args)?;
+        Ok((Self { client, language: spec.language, versions: RefCell::new(HashMap::new()) }, notifications))
     }
 
-    /// The handshake, then open `solution` (a `.sln`, `.slnx` or project file).
+    /// The handshake in `root`, then the notifications that open the project.
     /// Documents can be opened once this has finished.
-    pub fn initialize(self: &Rc<Self>, solution: &Path) -> impl Future<Output = anyhow::Result<()>> + use<> {
+    pub fn initialize(self: &Rc<Self>, root: &Path, open: Vec<(&'static str, Value)>) -> impl Future<Output = anyhow::Result<()>> + use<> {
         let server = self.clone();
-        let solution = solution.to_path_buf();
+        let root = root.to_path_buf();
         async move {
-            let root = uri_from_path(solution.parent().unwrap_or(&solution))?;
-            let solution_uri = uri_from_path(&solution)?;
+            let root_uri = uri_from_path(&root)?;
             let params = json!({
                 "processId": std::process::id(),
                 "clientInfo": { "name": "code-code", "version": env!("CARGO_PKG_VERSION") },
-                "rootUri": root.as_str(),
-                "workspaceFolders": [{ "uri": root.as_str(), "name": crate::paths::file_name(&solution) }],
+                "rootUri": root_uri.as_str(),
+                "workspaceFolders": [{ "uri": root_uri.as_str(), "name": crate::paths::file_name(&root) }],
                 "capabilities": {
                     "general": { "positionEncodings": ["utf-16"] },
                     "textDocument": {
@@ -57,9 +72,8 @@ impl RoslynServer {
             });
             server.client.request("initialize", params).await?;
             server.client.notify("initialized", json!({}));
-            match extension(&solution).as_str() {
-                "sln" | "slnx" => server.client.notify("solution/open", json!({ "solution": solution_uri.as_str() })),
-                _ => server.client.notify("project/open", json!({ "projects": [solution_uri.as_str()] })),
+            for (method, params) in open {
+                server.client.notify(method, params);
             }
             Ok(())
         }
@@ -77,7 +91,7 @@ impl RoslynServer {
             }
             None => {
                 versions.insert(path.to_path_buf(), 1);
-                let document = json!({ "uri": uri.as_str(), "languageId": "csharp", "version": 1, "text": text });
+                let document = json!({ "uri": uri.as_str(), "languageId": self.language, "version": 1, "text": text });
                 self.client.notify("textDocument/didOpen", json!({ "textDocument": document }));
             }
         }

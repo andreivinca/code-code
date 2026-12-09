@@ -1,13 +1,10 @@
-//! C# code intelligence from Microsoft's Roslyn language server, over the
-//! Language Server Protocol: the wire client, installing the server, and the
-//! server of one solution. No UI.
+//! Code intelligence over the Language Server Protocol: the wire client, and the
+//! language server of one project, which the project's plugin chooses. No UI.
 
 mod client;
-mod install;
 mod positions;
-mod roslyn;
+mod server;
 
 pub use client::Notification;
-pub use install::{ensure_roslyn, find_roslyn};
-pub use positions::{char_column, path_from_uri, utf16_column};
-pub use roslyn::{PROJECTS_LOADED, RoslynServer};
+pub use positions::{char_column, path_from_uri, uri_from_path, utf16_column};
+pub use server::{LanguageServer, LanguageServerSpec};

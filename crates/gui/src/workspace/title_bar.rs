@@ -1,6 +1,7 @@
 //! The title bar: the main menu, the document tabs and the run toolbar (one
-//! chip for the startup, launch profile and configuration; Run and Debug, and
-//! while something runs, stepping, Restart and Stop).
+//! chip for the project plugin's run menu, such as the startup, launch profile
+//! and configuration; Run and Debug, and while something runs, stepping,
+//! Restart and Stop).
 
 use gpui_kit::component::button::Button;
 use gpui_kit::component::menu::{DropdownMenu as _, PopupMenu, PopupMenuItem};
@@ -8,7 +9,8 @@ use gpui_kit::component::{ActiveTheme as _, Disableable as _, Icon, IconName, Si
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
 
-use code_code_core::workspace::{RunState, Startup, Step, Workspace};
+use code_code_core::plugin::{RunChoice, RunMenu};
+use code_code_core::workspace::{RunState, Step, Workspace};
 
 use super::WorkspaceView;
 use super::actions::*;
@@ -18,6 +20,13 @@ use crate::ui::buttons;
 impl WorkspaceView {
     pub(super) fn render_title_bar(&self, cx: &mut Context<Self>) -> impl IntoElement {
         let mcp_url = code_code_mcp::local_url(self.mcp_port);
+        let open_commands = self.open_commands.clone();
+        let weak = cx.weak_entity();
+        // What the project is called in the menus (Close Solution), and its explorer.
+        let (noun, explorer_title) = match self.model.read().project() {
+            Some(project) => (project.model().noun(), project.model().explorer_title()),
+            None => ("Project", "Explorer"),
+        };
         // The left part is the top of the left column: as wide as the Projects panel and
         // in its color, so the column runs from the top of the window to the bottom.
         // On macOS it leaves room for the traffic lights.
@@ -49,11 +58,22 @@ impl WorkspaceView {
                         .small()
                         .tooltip("Menu")
                         .dropdown_menu(move |menu, window, cx| {
-                            let mcp_url = mcp_url.clone();
-                            menu.submenu("File", window, cx, move |menu, _, _| {
+                            let (mcp_url, open_commands, weak) = (mcp_url.clone(), open_commands.clone(), weak.clone());
+                            menu.submenu("File", window, cx, move |mut menu, _, _| {
                                 let mcp_url = mcp_url.clone();
-                                menu.menu("Open Solution...", Box::new(OpenSolution))
-                                    .menu("Open File...", Box::new(OpenFile))
+                                for (ix, &label) in open_commands.iter().enumerate() {
+                                    // The first one has the key (Ctrl+Shift+O); the menu shows it.
+                                    menu = match ix {
+                                        0 => menu.menu(label, Box::new(OpenProjectFile)),
+                                        _ => {
+                                            let weak = weak.clone();
+                                            menu.item(PopupMenuItem::new(label).on_click(move |_, window, cx| {
+                                                let _ = weak.update(cx, |this, cx| this.prompt_open_project_file(label, window, cx));
+                                            }))
+                                        }
+                                    };
+                                }
+                                menu.menu("Open File...", Box::new(OpenFile))
                                     .menu("Go to File...", Box::new(GoToFile))
                                     .menu("Find in Files...", Box::new(FindInFiles))
                                     .menu("Next Search Result", Box::new(NextSearchResult))
@@ -62,24 +82,24 @@ impl WorkspaceView {
                                     .menu("Save", Box::new(Save))
                                     .menu("Save All", Box::new(SaveAll))
                                     .separator()
-                                    .menu("Close Solution", Box::new(CloseSolution))
+                                    .menu(format!("Close {noun}"), Box::new(CloseProject))
                                     .separator()
                                     .item(PopupMenuItem::new("Copy MCP Server URL").on_click(move |_, _, cx| {
                                         cx.write_to_clipboard(ClipboardItem::new_string(mcp_url.clone()));
                                     }))
                             })
-                            .submenu("View", window, cx, |menu, _, _| {
+                            .submenu("View", window, cx, move |menu, _, _| {
                                 menu.menu("Terminal", Box::new(ToggleTerminal))
                                     .menu("New Terminal", Box::new(NewTerminal))
                                     .menu("Sync with Active Document", Box::new(RevealInExplorer))
                                     .separator()
-                                    .menu("Solution Explorer", Box::new(ShowExplorer))
+                                    .menu(explorer_title, Box::new(ShowExplorer))
                                     .menu("Search", Box::new(FindInFiles))
                                     .menu("Changes", Box::new(ShowChanges))
                             })
-                            .submenu("Build", window, cx, |menu, _, _| {
-                                menu.menu("Build Solution", Box::new(BuildSolution))
-                                    .menu("Rebuild Solution", Box::new(RebuildSolution))
+                            .submenu("Build", window, cx, move |menu, _, _| {
+                                menu.menu(format!("Build {noun}"), Box::new(BuildAll))
+                                    .menu(format!("Rebuild {noun}"), Box::new(RebuildAll))
                                     .menu("Build Startup Projects", Box::new(BuildStartup))
                             })
                             .submenu("Debug", window, cx, |menu, _, _| {
@@ -104,16 +124,17 @@ impl WorkspaceView {
         )
     }
 
-    /// The run toolbar of a .NET project: what runs and how in one chip, then the
-    /// buttons for what can be done now. Folder projects have none.
+    /// The run toolbar of a project its plugin can run: what runs and how in one chip,
+    /// then the buttons for what can be done now. Folder projects have none.
     fn render_toolbar(&self, cx: &mut Context<Self>) -> impl IntoElement {
         // Occlude the title bar's drag area: on Windows a press over it otherwise becomes a
         // window move and the buttons never get the click.
         let toolbar = h_flex().occlude().flex_none().h_full().items_center().gap_1().px_2();
         let workspace = self.model.read();
-        let Some(target) = self.render_run_target(&workspace, cx) else {
+        let Some(menu) = workspace.run_menu() else {
             return toolbar;
         };
+        let target = self.render_run_target(menu, cx);
         let run_state = workspace.run_state();
         let (debugging, paused) = (workspace.is_debugging(), workspace.is_paused());
         drop(workspace);
@@ -125,63 +146,36 @@ impl WorkspaceView {
     }
 
     /// The chip saying what runs (the startup) and how (launch profile, configuration);
-    /// its menu chooses all three.
-    fn render_run_target(&self, workspace: &Workspace, cx: &mut Context<Self>) -> Option<AnyElement> {
-        let solution = workspace.solution()?.clone();
+    /// its menu, the plugin's run menu, chooses them.
+    fn render_run_target(&self, menu: RunMenu, cx: &mut Context<Self>) -> AnyElement {
         let (muted, border) = (cx.theme().muted_foreground, cx.theme().border);
-        let startup = workspace.startup().cloned();
-        let configuration = workspace.configuration().to_string();
-        // Launch profile (http/https) when a single project with several is selected.
-        let launch = match &startup {
-            Some(Startup::Project(ix)) if solution.projects[*ix].profiles.len() > 1 => {
-                let profiles: Vec<String> = solution.projects[*ix].profiles.iter().map(|p| p.name.clone()).collect();
-                Some((*ix, profiles, workspace.run_profile_for(*ix).unwrap_or_default()))
-            }
-            _ => None,
-        };
-        let how = match &launch {
-            Some((_, _, profile)) => format!("{profile} · {configuration}"),
-            None => configuration.clone(),
-        };
         let weak = cx.weak_entity();
-        let chip = buttons::filled_button(Button::new("run-target"), cx)
+        let RunMenu { label, detail, sections } = menu;
+        buttons::filled_button(Button::new("run-target"), cx)
             .icon(Icon::new(IconName::Frame).text_color(rgb(theme::ACCENT)))
-            .label(workspace.startup_label())
-            .child(div().pl_1p5().border_l_1().border_color(border).text_color(muted).child(how))
+            .label(label)
+            .child(div().pl_1p5().border_l_1().border_color(border).text_color(muted).child(detail))
             .small()
             .dropdown_caret(true)
             .dropdown_menu(move |menu, _, _| {
-                let mut menu = menu.max_h(px(560.)).scrollable(true).label("Startup");
-                for profile in &solution.launch_profiles {
-                    let value = Startup::Profile(profile.name.clone());
-                    let checked = startup.as_ref() == Some(&value);
-                    menu = choice(menu, &profile.name, checked, &weak, move |w| w.set_startup(value.clone()));
-                }
-                if !solution.launch_profiles.is_empty() {
-                    menu = menu.separator();
-                }
-                let mut projects: Vec<_> = solution.startable_projects().collect();
-                projects.sort_by_key(|(_, p)| p.name.to_lowercase());
-                for (ix, project) in projects {
-                    let value = Startup::Project(ix);
-                    let checked = startup.as_ref() == Some(&value);
-                    menu = choice(menu, &project.name, checked, &weak, move |w| w.set_startup(value.clone()));
-                }
-                if let Some((ix, profiles, current)) = &launch {
-                    menu = menu.separator().label("Launch profile");
-                    for profile in profiles {
-                        let (ix, value) = (*ix, profile.clone());
-                        menu = choice(menu, profile, profile == current, &weak, move |w| w.set_run_profile(ix, value.clone()));
+                let mut menu = menu.max_h(px(560.)).scrollable(true);
+                for (ix, section) in sections.iter().enumerate() {
+                    if ix > 0 {
+                        menu = menu.separator();
+                    }
+                    menu = menu.label(section.title.clone());
+                    for (group_ix, group) in section.groups.iter().enumerate() {
+                        if group_ix > 0 {
+                            menu = menu.separator();
+                        }
+                        for choice in group {
+                            menu = choice_item(menu, &section.title, choice, &weak);
+                        }
                     }
                 }
-                menu = menu.separator().label("Configuration");
-                for config in &solution.configurations {
-                    let value = config.clone();
-                    menu = choice(menu, config, *config == configuration, &weak, move |w| w.set_configuration(value.clone()));
-                }
                 menu
-            });
-        Some(chip.into_any_element())
+            })
+            .into_any_element()
     }
 
     /// Run (Ctrl+F5) and Debug (F5), while nothing runs.
@@ -245,10 +239,10 @@ impl WorkspaceView {
 }
 
 
-/// A checkable entry of the run target menu; choosing it changes the workspace with `choose`.
-fn choice(menu: PopupMenu, label: &str, checked: bool, weak: &WeakEntity<WorkspaceView>, choose: impl Fn(&mut Workspace) + 'static) -> PopupMenu {
-    let weak = weak.clone();
-    menu.item(PopupMenuItem::new(label.to_string()).checked(checked).on_click(move |_, window, cx| {
-        let _ = weak.update(cx, |this, cx| this.update_model(|w| choose(w), window, cx));
+/// A checkable entry of the run target menu; choosing it selects it in `section`.
+fn choice_item(menu: PopupMenu, section: &str, choice: &RunChoice, weak: &WeakEntity<WorkspaceView>) -> PopupMenu {
+    let (weak, section, id) = (weak.clone(), section.to_string(), choice.id.clone());
+    menu.item(PopupMenuItem::new(choice.label.clone()).checked(choice.checked).on_click(move |_, window, cx| {
+        let _ = weak.update(cx, |this, cx| this.update_model(|w| w.select_run_option(&section, &id), window, cx));
     }))
 }

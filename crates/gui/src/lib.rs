@@ -15,15 +15,17 @@ mod workspace;
 use std::future;
 use std::path::PathBuf;
 
+use code_code_core::plugin::Plugins;
 use code_code_core::runtime;
 use gpui_kit::component::{Theme, ThemeMode, TitleBar};
 use gpui_kit::*;
 
-/// Open the window and run until the app quits; `open` is a solution, project
-/// file or folder to show.
-pub fn run(open: Option<PathBuf>) {
+/// Open the window and run until the app quits; `open` is a project file or folder
+/// to show, `plugins` the kinds of project the app knows.
+pub fn run(open: Option<PathBuf>, plugins: Plugins) {
+    let assets = ui::icons::AppAssets::new(&plugins);
     gpui_kit::application()
-        .with_assets(ui::icons::AppAssets)
+        .with_assets(assets)
         .run(move |cx| {
             gpui_kit::init(cx);
             Theme::change(ThemeMode::Dark, None, cx);
@@ -34,7 +36,7 @@ pub fn run(open: Option<PathBuf>) {
                 window_bounds: Some(WindowBounds::centered(None, size(px(1400.), px(900.)), cx)),
                 ..TitleBar::window_options()
             };
-            gpui_kit::open_window(options, cx, move |window, cx| cx.new(|cx| shell::Shell::new(open, window, cx)))
+            gpui_kit::open_window(options, cx, move |window, cx| cx.new(|cx| shell::Shell::new(open, plugins, window, cx)))
                 .detach_and_log_err(cx);
         });
 }

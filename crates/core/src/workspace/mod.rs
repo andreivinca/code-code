@@ -11,35 +11,34 @@
 mod bottom_panel;
 mod branch;
 mod breakpoints;
-mod csharp;
+mod code_intelligence;
 mod debug;
 mod debug_view;
 mod debug_watches;
 mod documents;
 mod files;
 mod navigation;
+mod project_actions;
 mod run;
 mod tab_list;
 mod terminals;
 mod watch;
 
 use std::path::PathBuf;
-use std::rc::Rc;
 
 use smol::channel::Sender;
 
 pub use bottom_panel::{DEBUG_TAB_ID, PanelTab, PanelTabInfo, TabSelector, terminal_tab_id};
-pub use csharp::{Definition, is_csharp};
+pub use code_intelligence::Definition;
 pub use debug::{DebugApp, DebugStatus, FrameValues, PausedApp, Step};
 pub use debug_view::{DebugSection, DebugView, VariableRow, VariableTree};
 pub use debug_watches::{WatchValue, WatchesReport};
 pub use documents::{Content, Document};
 pub use navigation::NavigationStatus;
-pub use run::{BuildReport, BuildScope, BuildState, RunState, Startup};
+pub use run::{BuildReport, BuildState, RunState};
 pub use tab_list::TabList;
 
 use crate::debugger::Breakpoints;
-use crate::dotnet::Solution;
 use crate::events::{Event, Events, WorkspaceId};
 use crate::explorer::Node;
 use crate::project::Project;
@@ -47,7 +46,7 @@ use crate::runtime::{Task, WeakModel};
 use crate::state::SharedState;
 use crate::terminal::Terminal;
 use breakpoints::DebugMarks;
-use csharp::ServerState;
+use code_intelligence::ServerState;
 use debug::DebugSession;
 use navigation::NavigationHistory;
 use run::RunSession;
@@ -80,8 +79,6 @@ pub struct Workspace {
     show_terminal: bool,
     /// The terminal panel shows its Debug tab, rather than a terminal, while debugging.
     debug_tab_active: bool,
-    configuration: String,
-    startup: Option<Startup>,
     run: RunSession,
     /// The apps F5 started under the debugger.
     debug: DebugSession,
@@ -91,8 +88,8 @@ pub struct Workspace {
     debug_view: DebugView,
     /// The expressions the Debug tab's Watch section evaluates.
     watches: Vec<String>,
-    /// The C# language server, once a C# document has been opened.
-    csharp: ServerState,
+    /// The project's language server, once a document it reads has been opened.
+    code_intelligence: ServerState,
     status: String,
     fs_events: Sender<FsChange>,
     watcher: Option<notify::RecommendedWatcher>,
@@ -124,14 +121,12 @@ impl Workspace {
             terminals: TabList::default(),
             show_terminal: true,
             debug_tab_active: false,
-            configuration: "Debug".into(),
-            startup: None,
             run: RunSession::default(),
             debug: DebugSession::default(),
             marks: DebugMarks::default(),
             debug_view: DebugView::default(),
             watches: Vec::new(),
-            csharp: ServerState::default(),
+            code_intelligence: ServerState::default(),
             status: "Ready".into(),
             fs_events,
             watcher: None,
@@ -157,7 +152,7 @@ impl Workspace {
         self.persist();
         self.end_debugging();
         self.kill_all_terminals();
-        self.stop_csharp_server();
+        self.stop_language_server();
         self.watcher = None;
         self.branch_poll = None;
     }
@@ -191,11 +186,6 @@ impl Workspace {
         self.project.as_ref()
     }
 
-    /// The .NET solution, when the project is one.
-    pub fn solution(&self) -> Option<&Rc<Solution>> {
-        self.project.as_ref().and_then(Project::solution)
-    }
-
     /// The git branch of the project's folder; `None` outside a repository.
     pub fn branch(&self) -> Option<&str> {
         self.branch.as_deref()
@@ -211,22 +201,14 @@ impl Workspace {
         self.explorer_revision
     }
 
-    fn load_project(&mut self, project: Project) {
+    fn load_project(&mut self, mut project: Project) {
         let (path, dir) = (project.path().to_path_buf(), project.dir().to_path_buf());
         self.state.borrow_mut().add_recent(path.clone());
-        let saved = self.state.borrow().solution(&path).cloned().unwrap_or_default();
-        if let Some(solution) = project.solution() {
-            self.configuration = saved
-                .configuration
-                .clone()
-                .filter(|c| solution.configurations.contains(c))
-                .or_else(|| solution.configurations.first().cloned())
-                .unwrap_or_else(|| "Debug".into());
-            self.startup = Startup::restore(saved.startup.clone(), solution);
-            self.marks.breakpoints = Breakpoints::from_saved(&saved.breakpoints);
-            self.watches = saved.watches.clone();
-            self.refresh_watches();
-        }
+        let saved = self.state.borrow().project(&path).cloned().unwrap_or_default();
+        project.model_mut().restore(&saved.settings);
+        self.marks.breakpoints = Breakpoints::from_saved(&saved.breakpoints);
+        self.watches = saved.watches.clone();
+        self.refresh_watches();
 
         self.watch(&project);
         self.project = Some(project);
@@ -249,16 +231,14 @@ impl Workspace {
 
     pub(crate) fn persist(&mut self) {
         let Some(project) = &self.project else { return };
-        let startup = self.startup.as_ref().zip(project.solution()).map(|(s, solution)| s.to_saved(solution));
         // Diff tabs are views of git state, not files; they are not restored.
         let open_files = self.docs.iter().filter(|d| !d.is_diff()).map(|d| d.path.clone()).collect();
         let active_file = self.docs.active().filter(|d| !d.is_diff()).map(|d| d.path.clone());
         let breakpoints = self.marks.breakpoints.to_saved();
         let watches = self.watches.clone();
         let mut state = self.state.borrow_mut();
-        let entry = state.solution_mut(project.path());
-        entry.configuration = Some(self.configuration.clone());
-        entry.startup = startup;
+        let entry = state.project_mut(project.path());
+        project.model().save(&mut entry.settings);
         entry.open_files = open_files;
         entry.active_file = active_file;
         entry.breakpoints = breakpoints;

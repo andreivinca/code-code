@@ -8,6 +8,9 @@ use std::sync::Mutex;
 
 use anyhow::{Context as _, anyhow, bail, ensure};
 
+/// What the server sends once the solution's projects have loaded.
+pub const PROJECTS_LOADED: &str = "workspace/projectInitializationComplete";
+
 /// The release to install. It is a prerelease: the tool has no other kind yet.
 const VERSION: &str = "5.13.0-1.26514.10";
 
@@ -29,7 +32,7 @@ static INSTALLING: Mutex<()> = Mutex::new(());
 /// The language server installed as a global tool (on the `PATH`), else where
 /// code-code installed it.
 pub fn find_roslyn() -> Option<PathBuf> {
-    PROGRAMS.iter().find_map(|program| crate::paths::find_on_path(program)).or_else(installed_program)
+    PROGRAMS.iter().find_map(|program| code_code_core::paths::find_on_path(program)).or_else(installed_program)
 }
 
 /// The language server, installed first when it is nowhere to be found. Blocks
@@ -43,7 +46,7 @@ pub fn ensure_roslyn() -> anyhow::Result<PathBuf> {
 
 /// Whether the .NET SDK, which installs and runs the language server, is on the `PATH`.
 fn has_dotnet() -> bool {
-    crate::paths::find_on_path(DOTNET).is_some()
+    code_code_core::paths::find_on_path(DOTNET).is_some()
 }
 
 fn install() -> anyhow::Result<PathBuf> {
@@ -68,7 +71,7 @@ fn install() -> anyhow::Result<PathBuf> {
     #[cfg(windows)]
     {
         use std::os::windows::process::CommandExt;
-        command.creation_flags(crate::process::CREATE_NO_WINDOW);
+        command.creation_flags(code_code_core::process::CREATE_NO_WINDOW);
     }
     let output = command.output().context("Could not run dotnet to install the C# language server")?;
     if !output.status.success() {

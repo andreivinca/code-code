@@ -88,8 +88,8 @@ MCP Server URL). The port is `mcp_port` in `%APPDATA%\code-code\state.json`.
 | Tool | What it does |
 | --- | --- |
 | `list_projects` | Open projects with path, git branch and idle/building/running |
-| `get_status` | Configuration, startup selection and options, open files, terminal tabs |
-| `build` | Build the solution or the startup projects; returns errors/warnings with file, line, column |
+| `get_status` | Run options and what start runs, open files, terminal tabs |
+| `build` | Build the whole project or what start runs; returns errors/warnings with file, line, column |
 | `get_build_errors` | Errors and warnings of the last build |
 | `start` / `restart` / `stop` | Ctrl+F5 (F5 with `debug: true`) / Ctrl+Shift+F5 / Shift+F5 |
 | `get_terminal_output` | Text of a terminal tab (an app's console, the build, a shell) |
@@ -98,8 +98,8 @@ MCP Server URL). The port is `mcp_port` in `%APPDATA%\code-code\state.json`.
 | `execute_terminal_command` / `send_terminal_input` | Submit commands, interactive text, or control characters to a live terminal |
 | `select_terminal` / `rename_terminal` / `set_bottom_panel_visibility` | Select or rename a tab, or show/hide the bottom panel |
 | `select_terminal_text` / `get_terminal_selection` | Select lines of a terminal's output / read what the user selected |
-| `set_startup` | Pick a launch profile or project, and/or the configuration |
-| `create_startup_configuration` | Save a named startup profile for one or more runnable projects |
+| `set_run_options` | Choose the run menu's options (for .NET: startup, launch profile, configuration) |
+| `create_startup_configuration` | .NET plugin: save a named startup profile for one or more runnable projects |
 | `open_project` | Open a solution or a git worktree folder as a project and show it |
 | `list_worktrees` | The git worktrees of a project's repository |
 | `switch_worktree` | Replace a project with its counterpart in an existing Git worktree |

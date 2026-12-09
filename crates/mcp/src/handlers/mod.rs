@@ -14,7 +14,7 @@ use code_code_core::runtime::{self, Model};
 use code_code_core::workspace::Workspace;
 use serde_json::Value;
 
-use crate::{Tool, ToolArgs, ToolCall};
+use crate::{Tool, ToolArgs, ToolCall, ToolId};
 
 /// How often a call that waits for the engine looks again.
 const POLL: Duration = Duration::from_millis(300);
@@ -25,7 +25,14 @@ pub(crate) async fn run(ide: Model<Ide>, call: ToolCall) {
     let _ = call.reply.send(result).await;
 }
 
-async fn call_tool(ide: &Model<Ide>, tool: Tool, args: &ToolArgs) -> anyhow::Result<Value> {
+async fn call_tool(ide: &Model<Ide>, tool: ToolId, args: &ToolArgs) -> anyhow::Result<Value> {
+    match tool {
+        ToolId::Server(tool) => server_tool(ide, tool, args).await,
+        ToolId::Plugin { kind, name } => run::plugin_tool(&kind, &name, ide, args),
+    }
+}
+
+async fn server_tool(ide: &Model<Ide>, tool: Tool, args: &ToolArgs) -> anyhow::Result<Value> {
     match tool {
         Tool::ListProjects => Ok(projects::list_projects(ide)),
         Tool::GetStatus => projects::get_status(ide, args),
@@ -40,8 +47,7 @@ async fn call_tool(ide: &Model<Ide>, tool: Tool, args: &ToolArgs) -> anyhow::Res
         | Tool::GetTerminalSelection | Tool::SetBottomPanelVisibility => {
             terminals::terminal_tool(tool, ide, args)
         }
-        Tool::SetStartup => run::set_startup(ide, args),
-        Tool::CreateStartupConfiguration => run::create_startup_configuration(ide, args),
+        Tool::SetRunOptions => run::set_run_options(ide, args),
         Tool::OpenFile => files::open_file(ide, args),
         Tool::NavigateBack => files::navigate_history(true, ide, args),
         Tool::NavigateForward => files::navigate_history(false, ide, args),

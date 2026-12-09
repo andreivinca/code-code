@@ -5,7 +5,7 @@ use std::path::{Path, PathBuf};
 use super::{Ide, ProjectEntry};
 use crate::paths;
 use crate::workspace::RunState;
-use crate::{git, project};
+use crate::git;
 
 pub struct WorktreeSwitch {
     pub index: usize,
@@ -57,9 +57,9 @@ impl Ide {
             self.detach_project(source);
             existing - usize::from(existing > source)
         } else {
-            let kind = self.projects[source].kind;
-            let opened = project::Project::open(&target.path, kind)?;
-            let replacement = ProjectEntry::new(opened.path().to_path_buf(), kind);
+            let kind = self.projects[source].kind.clone();
+            let opened = self.plugins.open(&target.path, &kind)?;
+            let replacement = ProjectEntry::new(opened.path().to_path_buf(), &kind);
             std::mem::replace(&mut self.projects[source], replacement).shutdown();
             self.attach(source, opened);
             source

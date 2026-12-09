@@ -10,7 +10,7 @@ use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
 
 use super::Shell;
-use code_code_core::project::ProjectKind;
+use code_code_core::plugin::FOLDER_KIND;
 use code_code_core::state::SharedState;
 use code_code_core::workspace::RunState;
 
@@ -50,7 +50,8 @@ impl Render for ResizePanel {
 
 struct Row {
     name: SharedString,
-    kind: ProjectKind,
+    /// The kind of project: a plugin's, or a folder.
+    kind: String,
     detail: SharedString,
     path: PathBuf,
     active: bool,
@@ -74,7 +75,7 @@ impl Render for ProjectsPanel {
                         let workspace = p.workspace().map(|w| w.read());
                         Row {
                             name: p.name().to_string().into(),
-                            kind: p.kind(),
+                            kind: p.kind().to_string(),
                             detail: p.detail().to_string().into(),
                             path: p.path().to_path_buf(),
                             active: ide.active() == Some(ix),
@@ -99,10 +100,14 @@ impl Render for ProjectsPanel {
             .child(div().flex_1().font_weight(FontWeight::SEMIBOLD).child("Projects"))
             .child({
                 let shell = shell.clone();
-                Button::new("add-project").icon(IconName::Plus).ghost().xsmall().tooltip("Add Project").dropdown_menu(move |menu, _, _| {
-                    let (s1, s2) = (shell.clone(), shell.clone());
-                    menu.item(PopupMenuItem::new("Open Solution...").on_click(move |_, window, cx| prompt_open(s1.clone(), false, window, cx)))
-                        .item(PopupMenuItem::new("Open Folder...").on_click(move |_, window, cx| prompt_open(s2.clone(), true, window, cx)))
+                let open_commands = shell.upgrade().map(|s| s.read(cx).open_commands()).unwrap_or_default();
+                Button::new("add-project").icon(IconName::Plus).ghost().xsmall().tooltip("Add Project").dropdown_menu(move |mut menu, _, _| {
+                    for &label in open_commands.iter() {
+                        let shell = shell.clone();
+                        menu = menu.item(PopupMenuItem::new(label).on_click(move |_, window, cx| prompt_open(shell.clone(), label, false, window, cx)));
+                    }
+                    let shell = shell.clone();
+                    menu.item(PopupMenuItem::new("Open Folder...").on_click(move |_, window, cx| prompt_open(shell.clone(), "Open Folder...", true, window, cx)))
                 })
             });
 
@@ -135,9 +140,9 @@ impl Render for ProjectsPanel {
                     }
                 });
             let path = row.path.clone();
-            let icon = match row.kind {
-                ProjectKind::DotNet => Icon::default().path(icons::DOTNET).text_color(rgb(theme::ACCENT)),
-                ProjectKind::Folder => Icon::new(IconName::Folder).text_color(rgb(theme::FOLDER)),
+            let icon = match row.kind.as_str() {
+                FOLDER_KIND => Icon::new(IconName::Folder).text_color(rgb(theme::FOLDER)),
+                kind => Icon::default().path(icons::project_icon(kind)).text_color(rgb(theme::ACCENT)),
             };
             h_flex()
                 .id(("project", ix))
@@ -201,8 +206,9 @@ impl Render for ProjectsPanel {
     }
 }
 
-fn prompt_open(shell: WeakEntity<Shell>, directories: bool, window: &mut Window, cx: &mut App) {
-    let prompt = if directories { "Open Folder" } else { "Open Solution" };
+/// Ask for a project file, or a folder when `directories`, to open; `label` is the menu entry asking.
+fn prompt_open(shell: WeakEntity<Shell>, label: &str, directories: bool, window: &mut Window, cx: &mut App) {
+    let prompt = label.trim_end_matches("...").to_string();
     let rx = cx.prompt_for_paths(PathPromptOptions { files: !directories, directories, multiple: false, prompt: Some(prompt.into()) });
     window
         .spawn(cx, async move |cx| {

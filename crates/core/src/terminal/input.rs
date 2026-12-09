@@ -57,7 +57,7 @@ mod tests {
         } else {
             ("/bin/sh".to_string(), Vec::new())
         };
-        let (terminal, events) = Terminal::spawn(TerminalKind::Shell, "MCP terminal test", Some((program, args)), std::env::temp_dir()).unwrap();
+        let (terminal, events) = Terminal::spawn(TerminalKind::Shell, "MCP terminal test", Some((program, args)), std::env::temp_dir(), &[]).unwrap();
         let Source::Pty { notifier, .. } = &terminal.source else { unreachable!() };
         let source = Source::Pty { notifier: Notifier(notifier.0.clone()), pid: None };
         let (set, echo) = if cfg!(windows) {

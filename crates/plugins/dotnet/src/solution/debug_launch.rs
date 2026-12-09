@@ -59,7 +59,7 @@ fn msbuild_properties(project: &Path, configuration: &str, names: &[&str]) -> an
     #[cfg(windows)]
     {
         use std::os::windows::process::CommandExt;
-        command.creation_flags(crate::process::CREATE_NO_WINDOW);
+        command.creation_flags(code_code_core::process::CREATE_NO_WINDOW);
     }
     let output = command.output().context("Could not run dotnet msbuild")?;
     let text = String::from_utf8_lossy(&output.stdout);
@@ -113,7 +113,7 @@ mod tests {
     use std::path::PathBuf;
 
     use super::{DebugLaunch, split_command_line};
-    use crate::dotnet::solution::RunProfile;
+    use crate::solution::solution::RunProfile;
 
     #[test]
     fn command_lines_split_on_unquoted_spaces() {

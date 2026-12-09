@@ -15,7 +15,7 @@ impl Workspace {
     pub fn folder_of_row(&self, id: &str) -> Option<PathBuf> {
         match explorer::kind_of(id) {
             NodeKind::Folder => explorer::path_of(id),
-            NodeKind::Project => explorer::project_of(id).and_then(|ix| self.solution().map(|s| s.projects[ix].dir.clone())),
+            NodeKind::Project => self.project.as_ref()?.model().folder_of_row(id),
             _ => None,
         }
     }
@@ -39,7 +39,7 @@ impl Workspace {
             doc.title = paths::file_name(&path);
             doc.path = path.clone();
             if !doc.is_diff() {
-                self.csharp_doc_moved(&old, &path);
+                self.server_doc_moved(&old, &path);
             }
         }
         if self.marks.breakpoints.rename(from, to) {

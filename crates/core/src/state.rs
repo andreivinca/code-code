@@ -1,4 +1,4 @@
-//! Settings remembered between sessions (last solution, per-solution choices).
+//! Settings remembered between sessions (last project, per-project choices).
 
 use std::cell::RefCell;
 use std::collections::{BTreeMap, HashMap};
@@ -7,7 +7,7 @@ use std::rc::Rc;
 
 use serde::{Deserialize, Serialize};
 
-use crate::project::ProjectKind;
+use crate::plugin::Settings;
 
 /// The port the MCP server listens on when the state names none.
 pub const DEFAULT_MCP_PORT: u16 = 47811;
@@ -16,8 +16,10 @@ pub const DEFAULT_MCP_PORT: u16 = 47811;
 pub struct AppState {
     #[serde(default)]
     pub recent: Vec<PathBuf>,
-    #[serde(default)]
-    pub solutions: HashMap<String, SolutionState>,
+    /// The session of each project, by its path ([`path_key`]); called `solutions` in the
+    /// file since .NET solutions were the only projects.
+    #[serde(default, rename = "solutions")]
+    pub sessions: HashMap<String, ProjectState>,
     /// Solutions listed in the Projects panel, in display order.
     #[serde(default)]
     pub projects: Vec<SavedProject>,
@@ -33,7 +35,8 @@ pub struct AppState {
 #[serde(from = "SavedProjectForm")]
 pub struct SavedProject {
     pub path: PathBuf,
-    pub kind: ProjectKind,
+    /// The kind of project: a plugin's ([`crate::plugin::ProjectPlugin::kind`]), or `folder`.
+    pub kind: String,
 }
 
 /// The ways a project has been saved: with its kind, or, before there were
@@ -41,7 +44,7 @@ pub struct SavedProject {
 #[derive(Deserialize)]
 #[serde(untagged)]
 enum SavedProjectForm {
-    Typed { path: PathBuf, kind: ProjectKind },
+    Typed { path: PathBuf, kind: String },
     Solution(PathBuf),
 }
 
@@ -49,7 +52,7 @@ impl From<SavedProjectForm> for SavedProject {
     fn from(form: SavedProjectForm) -> Self {
         match form {
             SavedProjectForm::Typed { path, kind } => SavedProject { path, kind },
-            SavedProjectForm::Solution(path) => SavedProject { path, kind: ProjectKind::DotNet },
+            SavedProjectForm::Solution(path) => SavedProject { path, kind: "dotnet".into() },
         }
     }
 }
@@ -57,38 +60,25 @@ impl From<SavedProjectForm> for SavedProject {
 /// One `AppState` shared by the shell and every project, so saves don't overwrite each other.
 pub type SharedState = Rc<RefCell<AppState>>;
 
+/// What is remembered of one project.
 #[derive(Debug, Default, Clone, Serialize, Deserialize)]
-pub struct SolutionState {
-    pub configuration: Option<String>,
-    /// Name of a `.slnLaunch` profile, or `project:<path>` for one project.
-    pub startup: Option<String>,
+pub struct ProjectState {
     #[serde(default)]
     pub open_files: Vec<PathBuf>,
     pub active_file: Option<PathBuf>,
-    /// Chosen launchSettings profile per project path.
-    #[serde(default)]
-    pub run_profiles: HashMap<String, String>,
     /// One-based lines with a breakpoint, per file.
     #[serde(default)]
     pub breakpoints: BTreeMap<PathBuf, Vec<usize>>,
     /// Expressions of the Debug tab's Watch section.
     #[serde(default)]
     pub watches: Vec<String>,
-}
-
-impl SolutionState {
-    /// The launchSettings profile chosen for a project, if one was.
-    pub fn run_profile(&self, project: &Path) -> Option<&String> {
-        self.run_profiles.get(&key(project))
-    }
-
-    pub fn set_run_profile(&mut self, project: &Path, profile: String) {
-        self.run_profiles.insert(key(project), profile);
-    }
+    /// The choices the project's plugin remembers (startup, configuration), beside the fields above.
+    #[serde(flatten)]
+    pub settings: Settings,
 }
 
 /// How a path is spelled as a key of the state's maps (Windows paths differ in case only).
-fn key(path: &Path) -> String {
+pub fn path_key(path: &Path) -> String {
     path.to_string_lossy().to_lowercase()
 }
 
@@ -127,12 +117,12 @@ impl AppState {
         self.recent.truncate(10);
     }
 
-    pub fn solution_mut(&mut self, path: &Path) -> &mut SolutionState {
-        self.solutions.entry(key(path)).or_default()
+    pub fn project_mut(&mut self, path: &Path) -> &mut ProjectState {
+        self.sessions.entry(path_key(path)).or_default()
     }
 
-    pub fn solution(&self, path: &Path) -> Option<&SolutionState> {
-        self.solutions.get(&key(path))
+    pub fn project(&self, path: &Path) -> Option<&ProjectState> {
+        self.sessions.get(&path_key(path))
     }
 }
 
@@ -140,18 +130,30 @@ impl AppState {
 mod tests {
     use std::path::PathBuf;
 
+    use serde_json::json;
+
     use super::{AppState, SavedProject};
-    use crate::project::ProjectKind;
 
     #[test]
     fn projects_load_with_their_kind_or_as_solutions() {
         let json = r#"{ "projects": ["/src/App.slnx", { "path": "/src/docs", "kind": "folder" }] }"#;
         let state: AppState = serde_json::from_str(json).unwrap();
         assert_eq!(state.projects, vec![
-            SavedProject { path: PathBuf::from("/src/App.slnx"), kind: ProjectKind::DotNet },
-            SavedProject { path: PathBuf::from("/src/docs"), kind: ProjectKind::Folder },
+            SavedProject { path: PathBuf::from("/src/App.slnx"), kind: "dotnet".into() },
+            SavedProject { path: PathBuf::from("/src/docs"), kind: "folder".into() },
         ]);
         let saved: AppState = serde_json::from_str(&serde_json::to_string(&state).unwrap()).unwrap();
         assert_eq!(saved.projects, state.projects);
+    }
+
+    #[test]
+    fn plugin_choices_round_trip_beside_the_session() {
+        let json = r#"{ "solutions": { "/src/app.slnx": { "configuration": "Release", "startup": "Api", "open_files": ["/src/a.cs"] } } }"#;
+        let state: AppState = serde_json::from_str(json).unwrap();
+        let session = state.project(std::path::Path::new("/src/App.slnx")).unwrap();
+        assert_eq!(session.open_files, vec![PathBuf::from("/src/a.cs")]);
+        assert_eq!(session.settings["configuration"], json!("Release"));
+        let saved: serde_json::Value = serde_json::to_value(&state).unwrap();
+        assert_eq!(saved["solutions"]["/src/app.slnx"]["startup"], json!("Api"));
     }
 }

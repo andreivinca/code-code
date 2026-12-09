@@ -1,10 +1,10 @@
 //! Finding the debug adapter: netcoredbg, Samsung's open-source .NET debugger.
 
+mod install;
+
 use std::path::PathBuf;
 
-use super::install;
-
-pub(super) const PROGRAM: &str = if cfg!(windows) {
+const PROGRAM: &str = if cfg!(windows) {
     "netcoredbg.exe"
 } else {
     "netcoredbg"
@@ -14,7 +14,7 @@ pub(super) const PROGRAM: &str = if cfg!(windows) {
 /// packages put it), else on the `PATH`, else where code-code downloaded it.
 pub fn find_netcoredbg() -> Option<PathBuf> {
     let bundled = std::env::current_exe().ok().and_then(|exe| exe.parent().map(|dir| dir.join("netcoredbg").join(PROGRAM)));
-    let on_path = || crate::paths::find_on_path(PROGRAM);
+    let on_path = || code_code_core::paths::find_on_path(PROGRAM);
     let downloaded = || install::installed_program().filter(|p| p.is_file());
     bundled.filter(|p| p.is_file()).or_else(on_path).or_else(downloaded)
 }

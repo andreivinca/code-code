@@ -6,10 +6,10 @@ use std::path::{Path, PathBuf};
 
 use anyhow::{Context as _, anyhow, ensure};
 use serde_json::{Value, json};
+use code_code_core::paths::same_path;
 
 use super::parse::{read_json_lenient, resolve};
 use super::solution::{LaunchProfile, Solution};
-use crate::paths::same_path;
 
 impl Solution {
     /// Resolve a runnable project by name or by a path relative to the solution.

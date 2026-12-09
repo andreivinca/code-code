@@ -2,14 +2,11 @@
 //! follow it, and stopping them.
 
 use std::collections::HashSet;
-use std::path::{Path, PathBuf};
-use std::rc::Rc;
 use std::time::Duration;
 
 use super::Workspace;
-use crate::dotnet::{self, Diagnostic, RunProfile, RunTarget, Solution};
 use crate::events::Event;
-use crate::project::Project;
+use crate::plugin::{App, BuildPlan, BuildScope, Diagnostic, ProjectModel, RunMenu};
 use crate::runtime;
 use crate::terminal::{Exit, Terminal, TerminalKind};
 
@@ -34,7 +31,7 @@ impl RunState {
 pub(super) struct RunSession {
     pub(super) state: RunState,
     /// The apps to start once the build under way succeeds.
-    pub(super) pending: Option<Vec<RunTarget>>,
+    pub(super) pending: Option<Vec<App>>,
     /// Whether the apps start under the debugger (F5) or without it (Ctrl+F5).
     pub(super) debug: bool,
     pub(super) errors: usize,
@@ -45,53 +42,6 @@ impl Default for RunSession {
     fn default() -> Self {
         Self { state: RunState::Idle, pending: None, debug: false, errors: 0, warnings: 0 }
     }
-}
-
-/// What F5 starts: a `.slnLaunch` profile or a single project.
-#[derive(Clone, Debug, PartialEq)]
-pub enum Startup {
-    Profile(String),
-    Project(usize),
-}
-
-impl Startup {
-    /// Marks a saved startup that is a project's path rather than a profile's name.
-    const PROJECT_PREFIX: &'static str = "project:";
-
-    /// The startup as the state file keeps it.
-    pub(super) fn to_saved(&self, solution: &Solution) -> String {
-        match self {
-            Startup::Profile(name) => name.clone(),
-            Startup::Project(ix) => format!("{}{}", Self::PROJECT_PREFIX, solution.projects[*ix].path.display()),
-        }
-    }
-
-    /// The startup a state file names, if the solution still has it.
-    fn from_saved(saved: String, solution: &Solution) -> Option<Self> {
-        match saved.strip_prefix(Self::PROJECT_PREFIX) {
-            Some(p) => solution.project_by_path(Path::new(p)).map(Startup::Project),
-            None => solution.launch_profiles.iter().any(|l| l.name == saved).then_some(Startup::Profile(saved)),
-        }
-    }
-
-    /// The startup to begin with: the saved one, else the first launch profile,
-    /// else the first project that can start.
-    pub(super) fn restore(saved: Option<String>, solution: &Solution) -> Option<Self> {
-        saved
-            .and_then(|s| Self::from_saved(s, solution))
-            .or_else(|| solution.launch_profiles.first().map(|l| Startup::Profile(l.name.clone())))
-            .or_else(|| solution.startable_projects().next().map(|(i, _)| Startup::Project(i)))
-    }
-}
-
-/// What a build covers.
-#[derive(Clone, Copy)]
-pub enum BuildScope {
-    Solution,
-    /// The projects F5 would start (the whole solution when there are none).
-    StartupProjects,
-    /// One project, by its index in the solution.
-    Project(usize),
 }
 
 /// How the last build went.
@@ -114,28 +64,14 @@ pub struct BuildReport {
     pub running_apps: Vec<String>,
 }
 
-/// The errors and warnings in a build terminal's output, errors first. MSBuild
-/// prints them again in its summary, so equal lines count once.
-pub(super) fn build_diagnostics(build: &Terminal) -> Vec<Diagnostic> {
-    let mut seen = HashSet::new();
-    let mut found: Vec<Diagnostic> =
-        build.text_lines().into_iter().filter(|l| seen.insert(l.clone())).filter_map(|l| dotnet::parse_diagnostic(&l)).collect();
-    found.sort_by_key(|d| !d.is_error);
-    found
-}
-
 impl Workspace {
     pub fn run_state(&self) -> RunState {
         self.run.state
     }
 
-    pub fn configuration(&self) -> &str {
-        &self.configuration
-    }
-
-    /// What F5 starts, when anything is chosen.
-    pub fn startup(&self) -> Option<&Startup> {
-        self.startup.as_ref()
+    /// What F5 starts and how; `None` when the project cannot be built or run.
+    pub fn run_menu(&self) -> Option<RunMenu> {
+        self.project.as_ref()?.model().run_menu()
     }
 
     /// Errors and warnings of the last build.
@@ -143,11 +79,33 @@ impl Workspace {
         (self.run.errors, self.run.warnings)
     }
 
-    /// The solution to build, when nothing builds or runs yet.
-    fn ensure_idle(&self) -> anyhow::Result<Rc<Solution>> {
-        let solution = self.solution().cloned().ok_or_else(|| anyhow::anyhow!("Build, run and debug need a .NET solution, and none is open"))?;
+    /// The error or warning a build printed on `line`, as the project's build tool prints them.
+    pub fn diagnostic_in(&self, line: &str) -> Option<Diagnostic> {
+        self.project.as_ref()?.model().parse_diagnostic(line)
+    }
+
+    /// The errors and warnings in a build terminal's output, as the project's build tool
+    /// prints them, errors first. Builds may print them again in a summary, so equal
+    /// lines count once.
+    pub(super) fn build_diagnostics(&self, build: &Terminal) -> Vec<Diagnostic> {
+        let Some(project) = &self.project else { return Vec::new() };
+        let mut seen = HashSet::new();
+        let mut found: Vec<Diagnostic> =
+            build.text_lines().into_iter().filter(|l| seen.insert(l.clone())).filter_map(|l| project.model().parse_diagnostic(&l)).collect();
+        found.sort_by_key(|d| !d.is_error);
+        found
+    }
+
+    /// The project's model, when nothing builds or runs yet and it can be built.
+    fn ensure_idle(&self) -> anyhow::Result<&dyn ProjectModel> {
+        let model = self
+            .project
+            .as_ref()
+            .map(|p| p.model())
+            .filter(|m| m.run_menu().is_some())
+            .ok_or_else(|| anyhow::anyhow!("Build, run and debug need a project code-code can build (a .NET solution), and none is open"))?;
         anyhow::ensure!(self.run.state == RunState::Idle, "The project is already {}; stop it first", self.run.state.as_str());
-        Ok(solution)
+        Ok(model)
     }
 
     fn ensure_started(&self) -> anyhow::Result<()> {
@@ -155,143 +113,54 @@ impl Workspace {
         Ok(())
     }
 
-    /// Validate both choices before changing the current selection.
-    pub fn configure_startup(&mut self, startup: Option<&str>, configuration: Option<&str>) -> anyhow::Result<()> {
-        if startup.is_none() && configuration.is_none() {
+    /// Choose, for each run menu section named, the choice given (its id or label):
+    /// all of them, or none when one is wrong.
+    pub fn select_run_options(&mut self, options: &[(String, String)]) -> anyhow::Result<()> {
+        if options.is_empty() {
             return Ok(());
         }
-        let solution = self.solution().cloned().ok_or_else(|| anyhow::anyhow!("Build, run and debug need a .NET solution, and none is open"))?;
-        let startup = startup.map(|name| {
-            if let Some(profile) = solution.launch_profiles.iter().find(|profile| profile.name.eq_ignore_ascii_case(name)) {
-                Ok(Startup::Profile(profile.name.clone()))
-            } else {
-                solution.startable_project_named(name).map(Startup::Project)
-            }
-        }).transpose()?;
-        let configuration = configuration.map(|name| {
-            solution.configurations.iter().find(|configuration| configuration.eq_ignore_ascii_case(name)).cloned()
-                .ok_or_else(|| anyhow::anyhow!("Unknown configuration '{name}' (have: {})", solution.configurations.join(", ")))
-        }).transpose()?;
-        if let Some(startup) = startup {
-            self.startup = Some(startup);
-        }
-        if let Some(configuration) = configuration {
-            self.configuration = configuration;
-        }
+        let project = self.project.as_mut().ok_or_else(|| anyhow::anyhow!("No project is open"))?;
+        project.model_mut().select(options)?;
         self.persist();
         self.changed();
         Ok(())
     }
 
-    /// Create a persisted startup profile and optionally select it in the toolbar.
-    pub fn create_startup_configuration(&mut self, name: &str, projects: &[String], select: bool) -> anyhow::Result<PathBuf> {
-        let Some(Project::DotNet(solution)) = &mut self.project else {
-            anyhow::bail!("Startup configurations need a .NET solution");
-        };
-        let [shared, _] = dotnet::launch_files(&solution.path);
-        anyhow::ensure!(
-            !self.docs.iter().any(|doc| doc.is_dirty() && crate::paths::same_path(&doc.path, &shared)),
-            "Save the open {} before adding a startup configuration", shared.display()
-        );
-        let file = Rc::make_mut(solution).create_startup_configuration(name, projects)?;
-        if select {
-            self.set_startup(Startup::Profile(name.trim().to_string()));
-        }
-        self.changed();
-        Ok(file)
-    }
-
-    pub fn set_configuration(&mut self, configuration: String) {
-        self.configuration = configuration;
-        self.persist();
-        self.changed();
-    }
-
-    pub fn set_startup(&mut self, startup: Startup) {
-        self.startup = Some(startup);
-        self.persist();
-        self.changed();
-    }
-
-    /// Choose the launchSettings profile of the solution's project `ix`.
-    pub fn set_run_profile(&mut self, ix: usize, profile: String) {
-        let Some(solution) = self.solution() else { return };
-        {
-            let mut state = self.state.borrow_mut();
-            state.solution_mut(&solution.path).set_run_profile(&solution.projects[ix].path, profile);
-            state.save();
-        }
-        self.changed();
-    }
-
-    /// The solution's projects F5 starts.
-    pub fn startup_projects(&self) -> Vec<usize> {
-        let Some(solution) = self.solution() else { return Vec::new() };
-        match &self.startup {
-            Some(Startup::Project(ix)) => vec![*ix],
-            Some(Startup::Profile(name)) => solution
-                .launch_profiles
-                .iter()
-                .find(|l| &l.name == name)
-                .map(|l| l.projects.iter().filter_map(|p| solution.project_by_path(p)).collect())
-                .unwrap_or_default(),
-            None => Vec::new(),
+    /// Choose `choice` (its id) in the run menu's `section`, as the toolbar does.
+    pub fn select_run_option(&mut self, section: &str, choice: &str) {
+        if let Err(error) = self.select_run_options(&[(section.to_string(), choice.to_string())]) {
+            self.set_status(format!("{error:#}"));
         }
     }
 
-    pub fn startup_label(&self) -> String {
-        let Some(solution) = self.solution() else { return "Startup".into() };
-        match &self.startup {
-            Some(Startup::Profile(name)) => name.clone(),
-            Some(Startup::Project(ix)) => solution.projects[*ix].name.clone(),
-            None => "<No startup project>".into(),
-        }
-    }
-
-    /// The launchSettings profile the solution's project `ix` starts with.
-    pub fn run_profile_for(&self, ix: usize) -> Option<String> {
-        let solution = self.solution()?;
-        let project = &solution.projects[ix];
-        let chosen = self.state.borrow().solution(&solution.path).and_then(|s| s.run_profile(&project.path).cloned());
-        chosen
-            .or_else(|| project.active_profile.clone())
-            .filter(|p| project.profiles.iter().any(|r| &r.name == p))
-            .or_else(|| project.profiles.first().map(|p| p.name.clone()))
-    }
-
-    /// F5 (under the debugger) or Ctrl+F5: build the startup projects, then start them.
+    /// F5 (under the debugger) or Ctrl+F5: build what starts, then start it.
     pub fn start(&mut self, debug: bool) -> anyhow::Result<()> {
-        let solution = self.ensure_idle()?;
-        let projects = self.startup_projects();
-        if projects.is_empty() {
-            self.set_status("Select a startup project first.");
-            return self.ensure_started();
-        }
+        let plan = self.ensure_idle()?.start_plan();
+        let plan = match plan {
+            Ok(plan) => plan,
+            Err(error) => {
+                self.set_status(format!("{error:#}"));
+                return self.ensure_started();
+            }
+        };
         self.save_all();
-        let targets: Vec<RunTarget> = projects.iter().map(|&ix| RunTarget::new(&solution.projects[ix], self.run_profile_for(ix))).collect();
-        self.run.pending = Some(targets);
+        self.run.pending = Some(plan.apps);
         self.run.debug = debug;
-        let paths: Vec<PathBuf> = projects.iter().map(|&ix| solution.projects[ix].path.clone()).collect();
-        self.begin_build(&solution, &paths, false);
+        self.begin_build(Ok(plan.build), false);
         self.ensure_started()
     }
 
     pub fn build(&mut self, scope: BuildScope, rebuild: bool) -> anyhow::Result<()> {
-        let solution = self.ensure_idle()?;
+        let plan = self.ensure_idle()?.build_plan(&scope, rebuild);
         self.save_all();
         self.run.pending = None;
-        let paths: Vec<PathBuf> = match scope {
-            BuildScope::Solution => Vec::new(),
-            BuildScope::StartupProjects => self.startup_projects().iter().map(|&ix| solution.projects[ix].path.clone()).collect(),
-            BuildScope::Project(ix) => vec![solution.projects[ix].path.clone()],
-        };
-        self.begin_build(&solution, &paths, rebuild);
+        self.begin_build(plan, rebuild);
         self.ensure_started()
     }
 
-    fn begin_build(&mut self, solution: &Solution, paths: &[PathBuf], rebuild: bool) {
-        let command = match dotnet::build_command(solution, paths, &self.configuration, rebuild) {
-            Ok(c) => c,
+    fn begin_build(&mut self, plan: anyhow::Result<BuildPlan>, rebuild: bool) {
+        let plan = match plan {
+            Ok(plan) => plan,
             Err(e) => {
                 self.set_status(format!("Could not prepare build: {e:#}"));
                 return;
@@ -304,7 +173,7 @@ impl Workspace {
         self.status = "Build started...".into();
         self.show_terminal = true;
         let title = if rebuild { "Rebuild" } else { "Build" };
-        if self.add_terminal(TerminalKind::Build, title, Some(command), solution.dir.clone()).is_none() {
+        if self.add_terminal(TerminalKind::Build, title, Some(plan.command), plan.dir).is_none() {
             self.run.state = RunState::Idle;
         }
         self.changed();
@@ -331,7 +200,7 @@ impl Workspace {
     /// The outcome of the last build.
     pub fn build_report(&self) -> BuildReport {
         let build = self.build_terminal();
-        let diagnostics = build.map(build_diagnostics).unwrap_or_default();
+        let diagnostics = build.map(|build| self.build_diagnostics(build)).unwrap_or_default();
         let state = match build.map(Terminal::exit) {
             None => BuildState::None,
             Some(None) => BuildState::InProgress,
@@ -357,19 +226,18 @@ impl Workspace {
             return;
         }
         match (exit.succeeded(), self.run.pending.take()) {
-            (true, Some(targets)) => {
+            (true, Some(apps)) => {
                 self.run.state = RunState::Running;
                 self.status = "Running".into();
-                for target in &targets {
+                for app in apps {
                     if self.run.debug {
-                        self.start_debugging(target);
-                    } else {
-                        let command = dotnet::run_command(target, &self.configuration);
-                        if self.add_terminal(TerminalKind::Run(target.name.clone()), &target.name, Some(command), target.dir.clone()).is_none() {
-                            continue;
-                        }
+                        self.start_debugging(&app.name, app.debug);
+                    } else if self.add_terminal(TerminalKind::Run(app.name.clone()), &app.name, Some(app.run), app.dir).is_none() {
+                        continue;
                     }
-                    self.open_browser_when_ready(target);
+                    if let Some(url) = app.browser_url {
+                        self.open_browser_when_ready(url);
+                    }
                 }
                 // Show the first app, like Visual Studio brings up its console.
                 if let Some(ix) = self.terminals.position(|t| matches!(t.kind, TerminalKind::Run(_))) {
@@ -405,9 +273,8 @@ impl Workspace {
         self.changed();
     }
 
-    /// Ask for the browser once the app accepts connections, if its launch profile asks for it.
-    fn open_browser_when_ready(&self, target: &RunTarget) {
-        let Some(url) = self.browser_url(target) else { return };
+    /// Ask for the browser at `url` once the app accepts connections there.
+    fn open_browser_when_ready(&self, url: String) {
         let Some(address) = host_port(&url) else { return };
         let (this, events) = (self.this.clone(), self.events.clone());
         runtime::spawn(async move {
@@ -435,36 +302,6 @@ impl Workspace {
             }
         })
         .detach();
-    }
-
-    /// The `launchSettings.json` profile `target` starts with.
-    pub(super) fn launch_settings(&self, target: &RunTarget) -> Option<&RunProfile> {
-        let solution = self.solution()?;
-        let ix = solution.project_by_path(&target.project)?;
-        let name = target.profile.as_ref()?;
-        solution.projects[ix].profiles.iter().find(|p| &p.name == name)
-    }
-
-    /// The URL to open when a web project starts, if its launch profile asks for a browser.
-    fn browser_url(&self, target: &RunTarget) -> Option<String> {
-        let profile = self.launch_settings(target)?;
-        if !profile.launch_browser {
-            return None;
-        }
-        let base = profile
-            .application_url
-            .as_deref()
-            .and_then(|u| u.split(';').next())?
-            .trim_end_matches('/')
-            .replace("0.0.0.0", "localhost")
-            .replace("[::]", "localhost")
-            .replace("//*", "//localhost")
-            .replace("//+", "//localhost");
-        Some(match profile.launch_url.as_deref().filter(|u| !u.is_empty()) {
-            Some(path) if path.starts_with("http") => path.to_string(),
-            Some(path) => format!("{base}/{}", path.trim_start_matches('/')),
-            None => base,
-        })
     }
 }
 

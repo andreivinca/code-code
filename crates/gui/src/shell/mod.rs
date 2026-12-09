@@ -7,9 +7,11 @@ mod projects_panel;
 
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
+use std::rc::Rc;
 
 use code_code_core::Ide;
 use code_code_core::events::{Event, WorkspaceId};
+use code_code_core::plugin::Plugins;
 use code_code_core::runtime::Model;
 use gpui_kit::*;
 
@@ -25,16 +27,19 @@ pub struct Shell {
     views: HashMap<WorkspaceId, Entity<WorkspaceView>>,
     /// Why agents cannot connect, when the MCP server did not start.
     mcp_error: Option<String>,
+    /// The plugins' menu entries that open a project file (`Open Solution...`).
+    open_commands: Rc<[&'static str]>,
 }
 
 impl Shell {
-    pub fn new(open: Option<PathBuf>, window: &mut Window, cx: &mut Context<Self>) -> Self {
-        let ide = Ide::new();
+    pub fn new(open: Option<PathBuf>, plugins: Plugins, window: &mut Window, cx: &mut Context<Self>) -> Self {
+        let open_commands: Rc<[&'static str]> = plugins.iter().filter_map(|plugin| plugin.open_label()).collect();
+        let ide = Ide::new(plugins);
         let port = ide.read().state().borrow().mcp_port();
         let mcp_error = code_code_mcp::serve(&ide, port).err();
         let weak = cx.weak_entity();
         let panel = cx.new(|_| ProjectsPanel::new(weak, ide.read().state().clone()));
-        let mut this = Self { ide, panel, views: HashMap::new(), mcp_error };
+        let mut this = Self { ide, panel, views: HashMap::new(), mcp_error, open_commands };
         this.listen(window, cx);
         this.install_close_guard(window, cx);
         let quit = this.ide.clone();
@@ -58,6 +63,11 @@ impl Shell {
 
     pub(crate) fn ide(&self) -> &Model<Ide> {
         &self.ide
+    }
+
+    /// The plugins' menu entries that open a project file (`Open Solution...`).
+    pub(crate) fn open_commands(&self) -> Rc<[&'static str]> {
+        self.open_commands.clone()
     }
 
     /// Hand the engine's events to the views they concern.
@@ -120,8 +130,8 @@ impl Shell {
         for workspace in loaded {
             let id = workspace.read().id();
             if !self.views.contains_key(&id) {
-                let panel = self.panel.clone();
-                let view = cx.new(|cx| WorkspaceView::new(workspace, panel, mcp_port, window, cx));
+                let (panel, open_commands) = (self.panel.clone(), self.open_commands.clone());
+                let view = cx.new(|cx| WorkspaceView::new(workspace, panel, mcp_port, open_commands, window, cx));
                 cx.subscribe_in(&view, window, Self::on_workspace_event).detach();
                 self.views.insert(id, view);
             }

@@ -2,6 +2,8 @@
 
 use std::path::PathBuf;
 
+use code_code_core::plugin::Diagnostic;
+
 /// Parse `path(line,col): error CODE: message [project]` from MSBuild output.
 pub fn parse_diagnostic(text: &str) -> Option<Diagnostic> {
     let (location, rest) = text.trim().split_once("): ")?;
@@ -23,16 +25,6 @@ pub fn parse_diagnostic(text: &str) -> Option<Diagnostic> {
         code: code.to_string(),
         message: message.to_string(),
     })
-}
-
-#[derive(Debug, Clone, PartialEq)]
-pub struct Diagnostic {
-    pub file: PathBuf,
-    pub line: usize,
-    pub column: usize,
-    pub is_error: bool,
-    pub code: String,
-    pub message: String,
 }
 
 #[cfg(test)]

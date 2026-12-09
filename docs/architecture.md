@@ -22,14 +22,17 @@ graph TD
     Gui --> Mcp[code-code-mcp]
     Agent[Coding agent] -->|HTTP or stdio bridge| Mcp
     Mcp --> Core[code-code-core]
+    Main -->|registers at start| Plugins[Plugins: code-code-dotnet]
+    Plugins --> Core
     Core --> Ide[Ide: project list, active project]
     Ide --> WS1[Workspace: project A]
     Ide --> WS2[Workspace: project B]
     WS1 --> Docs[Documents]
     WS1 --> Terms[Terminals]
+    WS1 --> Model[ProjectModel from its plugin]
     WS1 --> Debug[Debugger, language server]
     Terms --> PTY[alacritty_terminal + ConPTY]
-    PTY --> Dotnet[dotnet build / dotnet run / shell]
+    PTY --> Dotnet[build / run commands of the plugin, shell]
 ```
 
 ## Crates
@@ -41,6 +44,7 @@ The workspace's crates run from the foundation up: a crate only uses the ones li
 | `crates/core` (`code-code-core`) | The engine. No UI dependency: it compiles and runs without a display. |
 | `crates/mcp` (`code-code-mcp`) | The MCP server and its tools, over the engine. |
 | `crates/gui` (`code-code-gui`) | The desktop app on GPUI Kit: views of the engine's state. |
+| `crates/plugins/dotnet` (`code-code-dotnet`) | The .NET plugin: solutions, `dotnet build` / `dotnet run`, netcoredbg, Roslyn. |
 | `code-code` (`src/main.rs`) | The binary: opens the window, or serves headless (`serve`), plus `--dump <solution>` (parser diagnostic) and `--mcp-stdio` (MCP bridge). |
 
 ### The engine (`crates/core/src`)
@@ -53,16 +57,16 @@ The workspace's crates run from the foundation up: a crate only uses the ones li
 | `framing.rs` | Messages framed by a `Content-Length` header, as the debugger and the language server send them. |
 | `git.rs` | Everything that runs `git`: branch, status, diff, worktrees, switching. |
 | `document.rs` | Loads and saves files, preserving BOM and line endings; maps file extensions to highlighting languages. |
-| `dotnet/` | The .NET side. `solution.rs` is the `Solution` model; `sln.rs`, `slnx.rs`, `project.rs` and `launch.rs` each parse one file format into it; `commands.rs` builds the `dotnet build` / `dotnet run` command lines; `debug_launch.rs` works out what the debugger starts; `diagnostics.rs` parses MSBuild output. |
-| `project.rs` | `Project`: what a workspace has open, a .NET solution or a folder (`ProjectKind`). |
-| `debugger/` | netcoredbg over the Debug Adapter Protocol: `client.rs` (`DapClient`), `types.rs`, `breakpoints.rs` (line breakpoints and how they follow edits), `inspect.rs` (variables and evaluation), `adapter.rs`, `install.rs`. |
-| `language_server/` | Roslyn over the Language Server Protocol: `client.rs` (`LspClient`), `roslyn.rs` (`RoslynServer`), `positions.rs` (paths, URIs, UTF-16 columns), `install.rs`. |
-| `explorer.rs` | Scans the solution's folders (or a folder project's files) into `Node`s, with VS-style nesting and hidden folders. |
+| `plugin/` | What a project plugin provides. `mod.rs`: `ProjectPlugin` (its kind, "Open" label, icon, which files it claims, the tools it needs, its MCP tools), `ProjectModel` (one open project: explorer scan, watched folders, saved settings, run menu, build and start plans, diagnostics, terminal environment, explorer row actions, language server, MCP status and tools) and `Plugins`, the registry. `run.rs`: the plans and menus a model answers with (`RunMenu`, `BuildPlan`, `StartPlan`, `App`, `DebugSetup`, `DebugLaunch`, `Diagnostic`). `folder.rs`: `FolderProject`, the built-in model of a plain folder. |
+| `project.rs` | `Project`: what a workspace has open, its kind and its `ProjectModel`. |
+| `debugger/` | A debug adapter over the Debug Adapter Protocol, started from the plugin's `DebugLaunch`: `client.rs` (`DapClient`), `types.rs`, `breakpoints.rs` (line breakpoints and how they follow edits), `inspect.rs` (variables and evaluation). |
+| `language_server/` | A language server over the Language Server Protocol, described by the plugin's `LanguageServerSpec`: `client.rs` (`LspClient`), `server.rs` (`LanguageServer`), `positions.rs` (paths, URIs, UTF-16 columns). |
+| `explorer.rs` | `Node`s of the explorer tree and their ids, and the scan of a folder project's files; plugins scan their own projects. |
 | `search.rs`, `fuzzy.rs` | Find in Files over a project's files, and the fuzzy matching of Go to File. |
 | `terminal/` | `Terminal`: a pseudo-terminal running a shell or command (or an output-only one for an app under the debugger), its grid, scrollback, exit and output text. `input.rs` turns keys and wheel turns into the bytes a program expects; `palette.rs` holds the terminal colors. |
 | `state.rs` | `AppState`, persisted as JSON, shared by the `Ide` and all workspaces. |
-| `ide/` | `Ide` (`mod.rs`): the project list, the active project, lazy loading, closing, the start page's workspace, shutdown. `project_paths.rs` finds a project by name or path; `worktrees.rs` switches a project to another git worktree; `dependencies.rs` installs the .NET tools while a .NET project is listed. |
-| `workspace/` | `Workspace`: one project's state. `mod.rs` holds the struct, focus requests and persistence; each concern has its file: `documents.rs` (open documents and their text, caret and dirty state), `navigation.rs` (back and forward), `run.rs` (build/run state machine), `debug.rs` (apps under the debugger: events, stepping), `debug_view.rs` (the Debug tab's call stack, locals and watch rows), `debug_watches.rs`, `breakpoints.rs`, `csharp.rs` (the language server, Go to Definition), `terminals.rs` and `bottom_panel.rs` (terminal tabs and the Debug tab), `files.rs` (rename, create, copy, move, delete), `watch.rs` (the file watcher, explorer scans), `branch.rs`. `tab_list.rs` is the model behind both tab lists. |
+| `ide/` | `Ide` (`mod.rs`): the project list, the active project, lazy loading, closing, the start page's workspace, shutdown. `project_paths.rs` finds a project by name or path; `worktrees.rs` switches a project to another git worktree; `dependencies.rs` installs each plugin's missing tools while one of its projects is listed. |
+| `workspace/` | `Workspace`: one project's state. `mod.rs` holds the struct, focus requests and persistence; each concern has its file: `documents.rs` (open documents and their text, caret and dirty state), `navigation.rs` (back and forward), `run.rs` (build/run state machine), `debug.rs` (apps under the debugger: events, stepping), `debug_view.rs` (the Debug tab's call stack, locals and watch rows), `debug_watches.rs`, `breakpoints.rs`, `code_intelligence.rs` (the project's language server, Go to Definition), `project_actions.rs` (explorer row actions and plugin MCP tools), `terminals.rs` and `bottom_panel.rs` (terminal tabs and the Debug tab), `files.rs` (rename, create, copy, move, delete), `watch.rs` (the file watcher, explorer scans), `branch.rs`. `tab_list.rs` is the model behind both tab lists. |
 
 ### The MCP server (`crates/mcp/src`)
 
@@ -119,8 +123,8 @@ The workspace's crates run from the foundation up: a crate only uses the ones li
   (about 250 ms) and then reloads clean documents or rescans the tree.
 - **Debugger threads:** two per app under the debugger, one writing requests to netcoredbg and
   one reading its answers and events; engine tasks await them.
-- **Language server threads:** the same two per running Roslyn language server (one per .NET
-  project with a C# document open). The reading thread also answers the server's own requests.
+- **Language server threads:** the same two per running language server (one per project
+  whose plugin has one, once a document of its language is open). The reading thread also answers the server's own requests.
 - **MCP threads:** one listener thread plus one thread per connection. Protocol messages
   (`initialize`, `tools/list`) are answered there; `tools/call` is sent to the engine thread
   over a channel, runs there as a task, and the connection thread blocks until the reply arrives.
@@ -150,7 +154,10 @@ terminal's process tree and returns to `Idle`, keeping the tabs so their output 
 
 ## Debugging
 
-F5 builds as above, then starts each app under its own netcoredbg instead of `dotnet run`:
+F5 builds as above, then starts each app under its own debug adapter instead of its run command.
+Each `App` of the plugin's `StartPlan` carries a `DebugSetup` whose `prepare` (run in the
+background) returns the `DebugLaunch`: the adapter program, its arguments and the `launch`
+request. For .NET, each app runs under its own netcoredbg:
 
 1. In the background: netcoredbg is found (or downloaded, the first time), and
    `dotnet msbuild -getProperty:TargetPath` says where the built program is;
@@ -198,23 +205,38 @@ the click turns into a window move and never reaches the element.
 | `active_project` | The project shown on start. |
 | `projects_width` | Width of the Projects panel. |
 | `mcp_port` | MCP server port (default 47811). |
-| `solutions[<path>]` | Per solution: `configuration`, `startup` (profile name or `project:<path>`), `open_files`, `active_file`, `run_profiles` (launch profile per project). |
+| `solutions[<path>]` | Per project: `open_files`, `active_file`, breakpoints and watches, plus the plugin's own settings beside them (for .NET: `configuration`, `startup` (profile name or `project:<path>`), `run_profiles` (launch profile per project)). |
 
 Generated per solution: `<solution dir>/.vs/code-code/startup.slnf` (the solution filter used to
 build several startup projects at once).
 
 ## Projects and their kinds
 
-A project is a .NET solution (a `.sln`, `.slnx` or project file) or a folder. The kind is saved
-with each project of the Projects panel. The workspace holds a `Project`; everything .NET (the
-run toolbar, build, run, debug, startup and configuration, C# code intelligence) asks it for its
-solution and is off without one. Files, git, search and terminals work for every kind. A
-folder's explorer lists its files except `.git` and the folders git ignores
-(`git ls-files --others --ignored --directory`), which the watcher ignores too.
+Plugins are compiled in and registered at start (`main.rs`). Each one owns one kind of project
+(`ProjectPlugin::kind`, e.g. `dotnet`) and everything about it: the "Open" entry of the "+"
+menu, the icon, the tools it installs, the explorer, the run toolbar's menu, build, run and debug
+commands, build error parsing, the language server and its own MCP tools. One plugin handles a
+project; there is no stacking. A path no plugin claims opens as a folder (`FolderProject`, kind
+`folder`): its explorer lists its files except `.git` and the folders git ignores
+(`git ls-files --others --ignored --directory`), which the watcher ignores too, and it has no
+build or run. Files, git, search and terminals work for every kind.
 
-## C# code intelligence
+The kind is saved with each project of the Projects panel; the workspace keeps a `Project`
+(kind plus `ProjectModel`) and asks the model whenever it needs something kind-specific. The
+.NET plugin claims `.sln`, `.slnx` and project files; folders stay folder projects.
 
-Each .NET workspace runs Microsoft's Roslyn language server (`roslyn-language-server`, the
+### Adding a plugin
+
+A new crate under `crates/plugins/`, depending on `code-code-core`, with a type implementing
+`ProjectPlugin` and a type implementing `ProjectModel`; register it in `plugins()` in
+`src/main.rs`. Its icon and "Open" label appear in the desktop app, its MCP tools in
+`tools/list` (with a `project` argument added), without changes to the frontends.
+
+## Code intelligence
+
+A plugin describes its language server with a `LanguageServerSpec` (how to find or install it,
+its arguments, the notifications that open the project and say it has loaded); the workspace
+runs it the same way for every kind. For .NET, each workspace runs Microsoft's Roslyn language server (`roslyn-language-server`, the
 .NET tool behind the C# extension for VS Code) once a C# document is open:
 
 1. In the background: the server is found on the `PATH` or in code-code's local app data, or

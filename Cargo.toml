@@ -1,7 +1,7 @@
 [workspace]
-members = ["crates/core", "crates/mcp", "crates/gui"]
+members = ["crates/core", "crates/mcp", "crates/gui", "crates/plugins/dotnet"]
 # Plain `cargo build` and `cargo test` cover the engine, the MCP server and the UI too.
-default-members = [".", "crates/core", "crates/mcp", "crates/gui"]
+default-members = [".", "crates/core", "crates/mcp", "crates/gui", "crates/plugins/dotnet"]
 resolver = "3"
 
 [workspace.package]
@@ -13,6 +13,7 @@ license = "Apache-2.0"
 code-code-core = { path = "crates/core" }
 code-code-mcp = { path = "crates/mcp" }
 code-code-gui = { path = "crates/gui" }
+code-code-dotnet = { path = "crates/plugins/dotnet" }
 anyhow = "1"
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
@@ -22,7 +23,7 @@ lsp-types = "0.97"
 
 [package]
 name = "code-code"
-description = "A minimal Visual Studio-like IDE for .NET solutions"
+description = "A minimal Visual Studio-like IDE, with .NET solutions supported by its first plugin"
 version.workspace = true
 edition.workspace = true
 license.workspace = true
@@ -31,6 +32,7 @@ license.workspace = true
 code-code-core.workspace = true
 code-code-mcp.workspace = true
 code-code-gui.workspace = true
+code-code-dotnet.workspace = true
 anyhow.workspace = true
 smol.workspace = true
 ctrlc = "3"

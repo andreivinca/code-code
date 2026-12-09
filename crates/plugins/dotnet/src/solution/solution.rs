@@ -5,12 +5,12 @@ use std::fs;
 use std::path::{Path, PathBuf};
 
 use anyhow::{Result, anyhow};
+use code_code_core::paths::{extension, same_path, strip_unc};
 
 use super::launch::read_launch_profiles;
 use super::project::read_project;
 use super::sln::parse_sln;
 use super::slnx::parse_slnx;
-use crate::paths::{extension, same_path, strip_unc};
 
 #[derive(Debug, Clone)]
 pub struct Solution {

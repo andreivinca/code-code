@@ -7,7 +7,7 @@ use alacritty_terminal::event::Event as TermEvent;
 use smol::channel::Receiver;
 
 use super::{Focus, Workspace};
-use crate::dotnet::Diagnostic;
+use crate::plugin::Diagnostic;
 use crate::events::{Event, TerminalId};
 use crate::runtime;
 use crate::terminal::{Exit, Notice, Terminal, TerminalKind, TerminalSize};
@@ -37,7 +37,8 @@ impl Workspace {
 
     /// Open a terminal tab running `command` (the default shell when `None`).
     pub(super) fn add_terminal(&mut self, kind: TerminalKind, title: &str, command: Option<(String, Vec<String>)>, cwd: PathBuf) -> Option<TerminalId> {
-        let (terminal, events) = match Terminal::spawn(kind, title, command, cwd) {
+        let env = self.project.as_ref().map_or(&[][..], |p| p.model().terminal_env());
+        let (terminal, events) = match Terminal::spawn(kind, title, command, cwd, env) {
             Ok(spawned) => spawned,
             Err(e) => {
                 self.set_status(format!("Could not start terminal: {e:#}"));
@@ -120,7 +121,7 @@ impl Workspace {
         let Some(terminal) = self.terminal(id) else { return };
         match terminal.kind.clone() {
             TerminalKind::Build => {
-                let diagnostics = super::run::build_diagnostics(terminal);
+                let diagnostics = self.build_diagnostics(terminal);
                 self.on_build_exited(diagnostics, exit);
             }
             TerminalKind::Run(name) => self.on_app_exited(&name, exit),
@@ -158,7 +159,7 @@ impl Workspace {
         if running {
             match terminal.kind.clone() {
                 TerminalKind::Build => {
-                    let diagnostics: Vec<Diagnostic> = super::run::build_diagnostics(&terminal);
+                    let diagnostics: Vec<Diagnostic> = self.build_diagnostics(&terminal);
                     self.on_build_exited(diagnostics, Exit::Killed);
                 }
                 TerminalKind::Run(name) => self.on_app_exited(&name, Exit::Killed),

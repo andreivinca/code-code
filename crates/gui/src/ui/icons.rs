@@ -1,10 +1,12 @@
-//! File-type icons for the Solution Explorer and editor tabs.
+//! File-type icons for the Solution Explorer and editor tabs, and the icons of
+//! the kinds of project the plugins know.
 //!
 //! The default GPUI Kit bundle carries only the icons its components use, so the
 //! extra Lucide icons named here are embedded alongside it by [`AppAssets`].
 
 use std::borrow::Cow;
 
+use code_code_core::plugin::Plugins;
 use gpui_kit::assets::{Assets, IconName, icon_assets};
 use gpui_kit::{AssetSource, Hsla, Result, SharedString, rgb};
 
@@ -17,22 +19,35 @@ icon_assets!(FileIcons, [
 pub const BREAKPOINT: &str = "icons/code-code/breakpoint.svg";
 /// The arrow at the line where the debugger stopped.
 pub const CURRENT_STATEMENT: &str = "icons/code-code/current-statement.svg";
-/// The .NET project logo from Simple Icons (CC0).
-pub const DOTNET: &str = "icons/code-code/dotnet.svg";
-
 /// Gutter marks drawn for code-code (filled shapes, which Lucide does not have).
-const DRAWN: [(&str, &str); 3] = [
+const DRAWN: [(&str, &str); 2] = [
     (BREAKPOINT, r##"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><circle cx="12" cy="12" r="8" fill="#000"/></svg>"##),
     (CURRENT_STATEMENT, r##"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M3 8h9V3l9 9-9 9v-5H3z" fill="#000"/></svg>"##),
-    (DOTNET, r##"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M24 8.77h-2.468v7.565h-1.425V8.77h-2.462V7.53H24zm-6.852 7.565h-4.821V7.53h4.63v1.24h-3.205v2.494h2.953v1.234h-2.953v2.604h3.396zm-6.708 0H8.882L4.78 9.863a2.896 2.896 0 0 1-.258-.51h-.036c.032.189.048.592.048 1.21v5.772H3.157V7.53h1.659l3.965 6.32c.167.261.275.442.323.54h.024c-.04-.233-.06-.629-.06-1.185V7.529h1.372zm-8.703-.693a.868.829 0 0 1-.869.829.868.829 0 0 1-.868-.83.868.829 0 0 1 .868-.828.868.829 0 0 1 .869.829Z"/></svg>"##),
 ];
 
-/// The default component icons plus [`FileIcons`].
-pub struct AppAssets;
+/// Where the icon of a plugin's projects is, by the plugin's kind.
+pub fn project_icon(kind: &str) -> String {
+    format!("icons/plugins/{kind}.svg")
+}
+
+/// The default component icons plus [`FileIcons`], the drawn marks and the plugins' icons.
+pub struct AppAssets {
+    /// Each plugin's icon, by its [`project_icon`] path.
+    project_icons: Vec<(String, &'static str)>,
+}
+
+impl AppAssets {
+    pub fn new(plugins: &Plugins) -> Self {
+        Self { project_icons: plugins.iter().map(|plugin| (project_icon(plugin.kind()), plugin.icon())).collect() }
+    }
+}
 
 impl AssetSource for AppAssets {
     fn load(&self, path: &str) -> Result<Option<Cow<'static, [u8]>>> {
         if let Some((_, svg)) = DRAWN.iter().find(|(drawn, _)| *drawn == path) {
+            return Ok(Some(Cow::Borrowed(svg.as_bytes())));
+        }
+        if let Some((_, svg)) = self.project_icons.iter().find(|(icon, _)| icon == path) {
             return Ok(Some(Cow::Borrowed(svg.as_bytes())));
         }
         match FileIcons.load(path)? {
@@ -45,6 +60,7 @@ impl AssetSource for AppAssets {
         let mut all = Assets.list(path)?;
         all.extend(FileIcons.list(path)?);
         all.extend(DRAWN.iter().map(|(drawn, _)| *drawn).filter(|drawn| drawn.starts_with(path)).map(SharedString::from));
+        all.extend(self.project_icons.iter().map(|(icon, _)| icon).filter(|icon| icon.starts_with(path)).map(|icon| SharedString::from(icon.clone())));
         Ok(all)
     }
 }
@@ -100,9 +116,10 @@ mod tests {
     #[test]
     fn every_file_icon_is_embedded() {
         use gpui_kit::AssetSource as _;
+        let assets = super::AppAssets { project_icons: Vec::new() };
         for name in ["a.cs", "a.json", "a.cshtml", "a.csproj", "a.css", "a.sql", "a.sh", "a.png", "a.pem", ".env", "a.md", "x", "Dockerfile", ".gitignore"] {
             let path = file_icon(name).0.path();
-            assert!(super::AppAssets.load(&path).unwrap().is_some(), "{name}: {path} not embedded");
+            assert!(assets.load(&path).unwrap().is_some(), "{name}: {path} not embedded");
         }
     }
 }

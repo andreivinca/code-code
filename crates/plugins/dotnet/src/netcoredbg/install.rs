@@ -8,7 +8,7 @@ use std::sync::Mutex;
 
 use anyhow::{Context as _, anyhow, bail, ensure};
 
-use super::adapter::PROGRAM;
+use super::PROGRAM;
 
 /// The netcoredbg release to download; the release packages ship the same one.
 const VERSION: &str = "3.2.0-1092";
@@ -79,7 +79,7 @@ fn run(program: PathBuf, args: &[&str]) -> anyhow::Result<()> {
     #[cfg(windows)]
     {
         use std::os::windows::process::CommandExt;
-        command.creation_flags(crate::process::CREATE_NO_WINDOW);
+        command.creation_flags(code_code_core::process::CREATE_NO_WINDOW);
     }
     let output = command.output().with_context(|| format!("Could not run {}", program.display()))?;
     if !output.status.success() {

@@ -1,11 +1,13 @@
-//! Building, starting and stopping the startup projects, and choosing them.
+//! Building, starting and stopping what the project starts, choosing it, and the
+//! tools its plugin adds.
 
 use std::time::Instant;
 
 use code_code_core::Ide;
 use code_code_core::runtime::{self, Model};
-use code_code_core::workspace::{BuildScope, RunState, Workspace};
-use serde_json::{Value, json};
+use code_code_core::plugin::BuildScope;
+use code_code_core::workspace::{RunState, Workspace};
+use serde_json::Value;
 
 use super::{POLL, resolve, timeout};
 use crate::ToolArgs;
@@ -19,18 +21,19 @@ pub(super) fn get_build_errors(ide: &Model<Ide>, args: &ToolArgs) -> anyhow::Res
 pub(super) async fn build(ide: &Model<Ide>, args: &ToolArgs) -> anyhow::Result<Value> {
     let workspace = resolve(ide, args)?;
     let scope = match args.text("target") {
-        Some(target) if target.eq_ignore_ascii_case("startup") => BuildScope::StartupProjects,
-        _ => BuildScope::Solution,
+        Some(target) if target.eq_ignore_ascii_case("startup") => BuildScope::Startup,
+        _ => BuildScope::All,
     };
     workspace.update(|w| w.build(scope, args.flag("rebuild", false)))?;
     after_build(workspace, args).await
 }
 
-/// Start the startup projects, stopping what runs first when `restart` is set.
+/// Start what the project starts, stopping what runs first when `restart` is set.
 pub(super) async fn start(restart: bool, ide: &Model<Ide>, args: &ToolArgs) -> anyhow::Result<Value> {
     let workspace = resolve(ide, args)?;
+    let options = args.run_options()?;
     workspace.update(|w| {
-        w.configure_startup(args.text("startup"), args.text("configuration"))?;
+        w.select_run_options(&options)?;
         if restart {
             w.stop();
         }
@@ -45,27 +48,24 @@ pub(super) fn stop(ide: &Model<Ide>, args: &ToolArgs) -> anyhow::Result<Value> {
     Ok(reports::build_report(&workspace.read()))
 }
 
-pub(super) fn set_startup(ide: &Model<Ide>, args: &ToolArgs) -> anyhow::Result<Value> {
+pub(super) fn set_run_options(ide: &Model<Ide>, args: &ToolArgs) -> anyhow::Result<Value> {
     let workspace = resolve(ide, args)?;
-    let (startup, configuration) = (args.text("startup"), args.text("configuration"));
-    anyhow::ensure!(startup.is_some() || configuration.is_some(), "Give a startup and/or a configuration");
-    workspace.update(|w| w.configure_startup(startup, configuration))?;
+    let options = args.run_options()?;
+    anyhow::ensure!(!options.is_empty(), "Give the run options to choose, by section");
+    workspace.update(|w| w.select_run_options(&options))?;
     Ok(reports::status_json(&workspace.read()))
 }
 
-pub(super) fn create_startup_configuration(ide: &Model<Ide>, args: &ToolArgs) -> anyhow::Result<Value> {
-    let name = args.required_text("name")?;
-    let projects = args.value("startup_projects").and_then(Value::as_array)
-        .ok_or_else(|| anyhow::anyhow!("`startup_projects` must be an array of runnable project names or paths"))?;
-    let projects: Vec<String> = projects.iter().map(|value| {
-        value.as_str().filter(|name| !name.trim().is_empty()).map(str::to_string)
-            .ok_or_else(|| anyhow::anyhow!("Every startup project must be a non-empty name or path"))
-    }).collect::<anyhow::Result<_>>()?;
+/// A tool of the plugin of `kind`, on a project of that kind; its result joins the project's status.
+pub(super) fn plugin_tool(kind: &str, name: &str, ide: &Model<Ide>, args: &ToolArgs) -> anyhow::Result<Value> {
     let workspace = resolve(ide, args)?;
-    let file = workspace.update(|w| w.create_startup_configuration(name, &projects, args.flag("select", true)))?;
+    let project_kind = workspace.read().project().map(|p| p.kind()).unwrap_or_default();
+    anyhow::ensure!(project_kind == kind, "{name} works on {kind} projects, and this one is a {project_kind} project");
+    let created = workspace.update(|w| w.call_agent_tool(name, args.all()))?;
     let mut result = reports::status_json(&workspace.read());
-    result["created"] = json!(name.trim());
-    result["launch_file"] = json!(file);
+    if let (Value::Object(result), Value::Object(created)) = (&mut result, created) {
+        result.extend(created);
+    }
     Ok(result)
 }
 

@@ -1,8 +1,8 @@
-//! Debugging: the apps F5 starts under netcoredbg, what the debugger reports
+//! Debugging: the apps F5 starts under their debugger, what the debugger reports
 //! about them, and pausing, stepping and continuing them.
 
 use std::future::Future;
-use std::path::{Path, PathBuf};
+use std::path::Path;
 use std::rc::Rc;
 
 use serde_json::{Value, json};
@@ -10,7 +10,7 @@ use serde_json::{Value, json};
 use super::debug_watches::{WatchValue, evaluate_watches};
 use super::{RunState, Workspace};
 use crate::debugger::{self, DapClient, DapEvent, Inspected, StackFrame, Stopped, Thread};
-use crate::dotnet::{DebugLaunch, RunTarget};
+use crate::plugin::{DebugLaunch, DebugSetup};
 use crate::events::TerminalId;
 use crate::runtime;
 use crate::terminal::{Exit, TerminalKind};
@@ -25,6 +25,8 @@ struct DebugTarget {
     /// Set while the app is paused.
     stopped: Option<Pause>,
     exit_code: Option<i32>,
+    /// The exception breakpoint filters its plugin asked for.
+    exception_filters: Vec<String>,
 }
 
 /// Where and why an app is paused.
@@ -116,23 +118,17 @@ pub struct DebugStatus {
 }
 
 impl Workspace {
-    /// Start `target` under the debugger once there is one (downloaded on first use)
-    /// and MSBuild has said where its program is. Its output goes to a tab of its own.
-    pub(super) fn start_debugging(&mut self, target: &RunTarget) {
-        let output = self.add_output_terminal(TerminalKind::Run(target.name.clone()), &target.name);
+    /// Start the app `name` under its debugger once `setup` has it ready (a download,
+    /// a question to the build tool). Its output goes to a tab of its own.
+    pub(super) fn start_debugging(&mut self, name: &str, setup: DebugSetup) {
+        let output = self.add_output_terminal(TerminalKind::Run(name.to_string()), name);
         self.debug.starting += 1;
-        if debugger::find_netcoredbg().is_none() {
-            self.feed_terminal(output, "\x1b[90mDownloading the debugger (netcoredbg), only this once...\x1b[0m\n");
+        if let Some(notice) = setup.notice {
+            self.feed_terminal(output, &format!("\x1b[90m{notice}\x1b[0m\n"));
         }
-        let profile = self.launch_settings(target).cloned();
-        let (name, configuration) = (target.name.clone(), self.configuration.clone());
-        let target = target.clone();
-        let prepare = runtime::background(move || {
-            let adapter = debugger::ensure_netcoredbg()?;
-            let launch = DebugLaunch::resolve(&target, profile.as_ref(), &configuration)?;
-            anyhow::Ok((adapter, launch))
-        });
+        let prepare = runtime::background(setup.prepare);
         let this = self.this.clone();
+        let name = name.to_string();
         runtime::spawn(async move {
             let prepared = prepare.await;
             let _ = this.update(|this| this.launch_under_debugger(name, output, prepared));
@@ -140,13 +136,16 @@ impl Workspace {
         .detach();
     }
 
-    fn launch_under_debugger(&mut self, name: String, output: TerminalId, prepared: anyhow::Result<(PathBuf, DebugLaunch)>) {
+    fn launch_under_debugger(&mut self, name: String, output: TerminalId, prepared: anyhow::Result<DebugLaunch>) {
         self.debug.starting -= 1;
         // Stopped, or its tab closed, while the debugger downloaded or MSBuild answered.
         if !self.terminal(output).is_some_and(|t| t.is_running()) {
             return;
         }
-        let started = prepared.and_then(|(adapter, launch)| Ok((launch, DapClient::start(&adapter)?)));
+        let started = prepared.and_then(|launch| {
+            let client = DapClient::start(&launch.adapter, &launch.adapter_args)?;
+            Ok((launch, client))
+        });
         let (launch, (client, events)) = match started {
             Ok(started) => started,
             Err(error) => {
@@ -158,7 +157,8 @@ impl Workspace {
         let client = Rc::new(client);
         let id = self.debug.next_id;
         self.debug.next_id += 1;
-        self.debug.targets.push(DebugTarget { id, name, client: client.clone(), output, stopped: None, exit_code: None });
+        let exception_filters = launch.exception_filters.clone();
+        self.debug.targets.push(DebugTarget { id, name, client: client.clone(), output, stopped: None, exit_code: None, exception_filters });
 
         // The events stop when the debugger exits (or is killed); the app is over then.
         let this = self.this.clone();
@@ -177,22 +177,14 @@ impl Workspace {
             let initialize = json!({
                 "clientID": "code-code",
                 "clientName": "code-code",
-                "adapterID": "coreclr",
+                "adapterID": launch.adapter_id,
                 "linesStartAt1": true,
                 "columnsStartAt1": true,
                 "pathFormat": "path",
             });
             let launched = async {
                 client.request("initialize", initialize).await?;
-                let arguments = json!({
-                    "program": launch.program,
-                    "args": launch.args,
-                    "cwd": launch.cwd,
-                    "env": launch.env,
-                    "stopAtEntry": false,
-                    "justMyCode": true,
-                });
-                client.request("launch", arguments).await
+                client.request("launch", launch.launch).await
             };
             if let Err(error) = launched.await {
                 let _ = this.update(|this| this.fail_debug_target(id, error));
@@ -231,10 +223,9 @@ impl Workspace {
 
     /// The debugger is ready for the breakpoints; the app starts once it has them.
     fn configure_debug_target(&mut self, id: usize) {
-        let Some(client) = self.debug.target(id).map(|t| t.client.clone()) else { return };
+        let Some((client, filters)) = self.debug.target(id).map(|t| (t.client.clone(), t.exception_filters.clone())) else { return };
         let breakpoints: Vec<_> = self.marks.breakpoints.files().map(|(path, rows)| set_breakpoints(&client, path, rows.iter().copied())).collect();
-        // Like Visual Studio: stop where the app's own code leaves an exception unhandled.
-        let exceptions = client.request("setExceptionBreakpoints", json!({ "filters": ["user-unhandled"] }));
+        let exceptions = client.request("setExceptionBreakpoints", json!({ "filters": filters }));
         let this = self.this.clone();
         runtime::spawn(async move {
             // A breakpoint in a file the app does not use is no reason to fail.

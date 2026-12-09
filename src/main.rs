@@ -6,11 +6,19 @@
 use std::path::{Path, PathBuf};
 
 use code_code_core::events::Event;
-use code_code_core::{Ide, dotnet, explorer, runtime, state};
+use code_code_core::plugin::{Plugins, ProjectPlugin as _};
+use code_code_core::{Ide, explorer, runtime, state};
+use code_code_dotnet::DotNetPlugin;
+use code_code_dotnet::solution::Solution;
 
-/// `code-code --dump <solution>` prints what the parser sees (a quick diagnostic).
+/// The kinds of project code-code knows, registered at start.
+fn plugins() -> Plugins {
+    Plugins::new(vec![Box::new(DotNetPlugin)])
+}
+
+/// `code-code --dump <solution>` prints what the .NET plugin's parser sees (a quick diagnostic).
 fn dump(path: &str) -> anyhow::Result<()> {
-    let s = dotnet::Solution::open(Path::new(path))?;
+    let s = Solution::open(Path::new(path))?;
     println!("Solution '{}' ({} projects) configs={:?}", s.name, s.projects.len(), s.configurations);
     for lp in &s.launch_profiles {
         let names: Vec<_> = lp
@@ -24,7 +32,7 @@ fn dump(path: &str) -> anyhow::Result<()> {
         let profiles: Vec<_> = p.profiles.iter().map(|r| r.name.as_str()).collect();
         println!("  startable {} [{}] active={:?} test={}", p.name, profiles.join(","), p.active_profile, p.is_test);
     }
-    let root = explorer::scan(&s);
+    let root = (DotNetPlugin.open(Path::new(path))?.scanner())().root;
     fn count(n: &explorer::Node) -> usize {
         1 + n.children.iter().map(count).sum::<usize>()
     }
@@ -36,7 +44,7 @@ fn dump(path: &str) -> anyhow::Result<()> {
 /// It opens the same projects the desktop app would, and saves them the same way.
 fn serve(open: Option<PathBuf>) -> anyhow::Result<()> {
     runtime::block_on(async move {
-        let ide = Ide::new();
+        let ide = Ide::new(plugins());
         let port = ide.read().state().borrow().mcp_port();
         code_code_mcp::serve(&ide, port).map_err(anyhow::Error::msg)?;
         if let Err(error) = ide.update(|ide| ide.restore(open)) {
@@ -73,7 +81,7 @@ fn main() {
         Some("--mcp-stdio") => code_code_mcp::stdio_bridge(state::AppState::load().mcp_port()),
         Some("serve") => serve(path_arg(2)),
         _ => {
-            code_code_gui::run(path_arg(1));
+            code_code_gui::run(path_arg(1), plugins());
             Ok(())
         }
     };

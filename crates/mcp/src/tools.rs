@@ -28,8 +28,7 @@ pub enum Tool {
     SelectTerminalText,
     GetTerminalSelection,
     SetBottomPanelVisibility,
-    SetStartup,
-    CreateStartupConfiguration,
+    SetRunOptions,
     OpenProject,
     ListWorktrees,
     SwitchWorktree,
@@ -57,7 +56,7 @@ pub enum Tool {
 
 impl Tool {
     /// Every tool, in the order `tools/list` reports them. A new tool goes here too.
-    const ALL: [Tool; 43] = [
+    const ALL: [Tool; 42] = [
         Tool::ListProjects,
         Tool::GetStatus,
         Tool::Build,
@@ -76,8 +75,7 @@ impl Tool {
         Tool::SelectTerminalText,
         Tool::GetTerminalSelection,
         Tool::SetBottomPanelVisibility,
-        Tool::SetStartup,
-        Tool::CreateStartupConfiguration,
+        Tool::SetRunOptions,
         Tool::OpenProject,
         Tool::ListWorktrees,
         Tool::SwitchWorktree,
@@ -123,8 +121,7 @@ impl Tool {
             Tool::SelectTerminalText => "select_terminal_text",
             Tool::GetTerminalSelection => "get_terminal_selection",
             Tool::SetBottomPanelVisibility => "set_bottom_panel_visibility",
-            Tool::SetStartup => "set_startup",
-            Tool::CreateStartupConfiguration => "create_startup_configuration",
+            Tool::SetRunOptions => "set_run_options",
             Tool::OpenProject => "open_project",
             Tool::ListWorktrees => "list_worktrees",
             Tool::SwitchWorktree => "switch_worktree",
@@ -162,24 +159,24 @@ impl Tool {
             Tool::ListProjects => json!({
                 "name": name,
                 "title": "List projects",
-                "description": "The projects (open solutions) in code-code, with their path, git branch and whether they are building or running.",
+                "description": "The projects open in code-code (solutions, folders), with their kind, path, git branch and whether they are building or running.",
                 "inputSchema": schema(json!({}), &[]),
                 "annotations": { "readOnlyHint": true },
             }),
             Tool::GetStatus => json!({
                 "name": name,
                 "title": "Get project status",
-                "description": "A project's state: idle/building/running, configuration, startup selection and its options, open files, terminal metadata and bottom_panel (every tab, including Debug and its sections).",
+                "description": "A project's state: its kind, open files, terminal metadata and bottom_panel (every tab, including Debug and its sections), and for a project that builds and runs, `run`: idle/building/running, what start runs, the run options (sections such as Startup and Configuration, each choice with its id and whether it is selected) and the last build's counts.",
                 "inputSchema": schema(json!({ "project": project() }), &[]),
                 "annotations": { "readOnlyHint": true },
             }),
             Tool::Build => json!({
                 "name": name,
                 "title": "Build",
-                "description": "Build the solution (or only the startup projects) in a Build terminal tab. Returns success and the compiler errors and warnings with file, line and column.",
+                "description": "Build the project (or only what start runs) in a Build terminal tab. Returns success and the compiler errors and warnings with file, line and column.",
                 "inputSchema": schema(json!({
                     "project": project(),
-                    "target": { "type": "string", "enum": ["solution", "startup"], "description": "What to build (default solution).", "default": "solution" },
+                    "target": { "type": "string", "enum": ["all", "startup"], "description": "What to build: the whole project, or what start runs (default all).", "default": "all" },
                     "rebuild": { "type": "boolean", "description": "Rebuild everything (--no-incremental).", "default": false },
                     "wait": wait("the build finishes", true),
                     "timeout_seconds": timeout(600),
@@ -195,8 +192,8 @@ impl Tool {
             Tool::Start => json!({
                 "name": name,
                 "title": "Start (F5)",
-                "description": "Build the startup projects and run them, each in its own terminal tab, like F5 in Visual Studio. Optionally select a startup project/profile and an existing build configuration in this call; these choices are remembered. Returns the build result; when it succeeded the apps are running. With `debug` they run under the debugger: set breakpoints first, then wait for a stop with get_debug_state.",
-                "inputSchema": schema(json!({ "project": project(), "startup": startup(), "configuration": configuration(), "debug": debug(), "wait": wait("the build finishes and the apps start", true), "timeout_seconds": timeout(600) }), &[]),
+                "description": "Build what the project starts (its startup projects) and run them, each in its own terminal tab, like F5 in Visual Studio. Optionally choose run options in this call; these choices are remembered. Returns the build result; when it succeeded the apps are running. With `debug` they run under the debugger: set breakpoints first, then wait for a stop with get_debug_state.",
+                "inputSchema": schema(json!({ "project": project(), "options": run_options(), "debug": debug(), "wait": wait("the build finishes and the apps start", true), "timeout_seconds": timeout(600) }), &[]),
             }),
             Tool::Stop => json!({
                 "name": name,
@@ -207,8 +204,8 @@ impl Tool {
             Tool::Restart => json!({
                 "name": name,
                 "title": "Restart",
-                "description": "Stop the running apps, rebuild and start them again (Ctrl+Shift+F5). Optionally select a startup project/profile and an existing build configuration; invalid choices are rejected before stopping the apps.",
-                "inputSchema": schema(json!({ "project": project(), "startup": startup(), "configuration": configuration(), "debug": debug(), "wait": wait("the build finishes and the apps start", true), "timeout_seconds": timeout(600) }), &[]),
+                "description": "Stop the running apps, rebuild and start them again (Ctrl+Shift+F5). Optionally choose run options; invalid choices are rejected before stopping the apps.",
+                "inputSchema": schema(json!({ "project": project(), "options": run_options(), "debug": debug(), "wait": wait("the build finishes and the apps start", true), "timeout_seconds": timeout(600) }), &[]),
             }),
             Tool::GetTerminalOutput => json!({
                 "name": name,
@@ -291,32 +288,16 @@ impl Tool {
                 "inputSchema": schema(json!({ "project": project(), "visible": { "type": "boolean" } }), &["visible"]),
                 "annotations": { "destructiveHint": false, "idempotentHint": true, "openWorldHint": false },
             }),
-            Tool::SetStartup => json!({
+            Tool::SetRunOptions => json!({
                 "name": name,
-                "title": "Set startup",
-                "description": "Choose what start runs: an existing startup profile or a single runnable project (name or project file path from get_status). Optionally select an existing build configuration. Returns the new status. To create a new startup profile use create_startup_configuration.",
-                "inputSchema": schema(json!({
-                    "project": project(),
-                    "startup": startup(),
-                    "configuration": configuration(),
-                }), &[]),
-            }),
-            Tool::CreateStartupConfiguration => json!({
-                "name": name,
-                "title": "Create startup configuration",
-                "description": "Create a named startup profile for one or more runnable projects of a .NET solution. Saves it in the solution's .slnLaunch file and makes it available in the toolbar immediately. Selects it by default but does not start any apps. Existing profiles are preserved; duplicate names or projects, ambiguous project names and non-startable projects are rejected. Use start to run it; Debug/Release are existing build configurations selected separately.",
-                "inputSchema": schema(json!({
-                    "project": project(),
-                    "name": { "type": "string", "minLength": 1, "description": "New startup profile name." },
-                    "startup_projects": { "type": "array", "minItems": 1, "uniqueItems": true, "items": { "type": "string", "minLength": 1 }, "description": "Runnable project names or project file paths (absolute or relative to the solution), from get_status startup_options.project_details." },
-                    "select": { "type": "boolean", "default": true, "description": "Select this profile as the current startup without running it." },
-                }), &["name", "startup_projects"]),
-                "annotations": { "destructiveHint": false, "idempotentHint": false, "openWorldHint": false },
+                "title": "Set run options",
+                "description": "Choose what start runs and how, as the toolbar's run menu does: for a .NET solution the Startup (a startup profile or a runnable project), the Launch profile of a single startup project, and the Configuration (Debug, Release). The sections and their choices are in get_status run.options. Returns the new status.",
+                "inputSchema": schema(json!({ "project": project(), "options": run_options() }), &["options"]),
             }),
             Tool::OpenProject => json!({
                 "name": name,
                 "title": "Open project",
-                "description": "Open a solution/project file or folder as an additional project in code-code and show it, or activate it if already open. Does not replace another project. Returns action (added/activated) and the canonical path: pass path as project to other tools; Windows slash styles are interchangeable. Use switch_worktree to replace a project's checkout with its counterpart in another worktree.",
+                "description": "Open a project file (.sln, .slnx, .csproj) or a folder as an additional project in code-code and show it, or activate it if already open. A file opens with the plugin that knows it; a folder opens as a folder. Does not replace another project. Returns action (added/activated) and the canonical path: pass path as project to other tools; Windows slash styles are interchangeable. Use switch_worktree to replace a project's checkout with its counterpart in another worktree.",
                 "inputSchema": schema(json!({
                     "path": { "type": "string", "description": "Absolute path of a .sln/.slnx/project file, or of a folder (e.g. a git worktree)." },
                 }), &["path"]),
@@ -413,7 +394,7 @@ impl Tool {
             Tool::Evaluate => json!({
                 "name": name,
                 "title": "Evaluate",
-                "description": "Evaluate a C# expression in a frame of the paused app, like the Immediate window: a variable, a member path, a method call. Returns its value and type, and its members.",
+                "description": "Evaluate an expression, in the paused app's language, in a frame of the paused app, like the Immediate window: a variable, a member path, a method call. Returns its value and type, and its members.",
                 "inputSchema": schema(json!({
                     "project": project(),
                     "expression": { "type": "string", "description": "The expression, e.g. `order.Lines.Count`." },
@@ -424,7 +405,7 @@ impl Tool {
             Tool::AddWatch => json!({
                 "name": name,
                 "title": "Add watch",
-                "description": "Watch a C# expression, as the Debug tab's Watch section does: it is evaluated wherever the app pauses, and saved with the solution. Returns the watches and their values.",
+                "description": "Watch an expression, as the Debug tab's Watch section does: it is evaluated wherever the app pauses, and saved with the project. Returns the watches and their values.",
                 "inputSchema": schema(json!({
                     "project": project(),
                     "expression": { "type": "string", "description": "The expression, e.g. `order.Lines.Count`." },
@@ -502,9 +483,9 @@ impl Tool {
             Tool::GoToDefinition => json!({
                 "name": name,
                 "title": "Go to definition (F12)",
-                "description": "Where the C# symbol at a line and column of a file is defined, from the Roslyn language server: file, line, column and the text of that line. Framework symbols point to decompiled source. Unsaved editor changes count. The first call starts the language server and waits for it to load the solution.",
+                "description": "Where the symbol at a line and column of a file is defined, from the project's language server (Roslyn for C# in a .NET solution): file, line, column and the text of that line. Framework symbols point to decompiled source. Unsaved editor changes count. The first call starts the language server and waits for it to load the project.",
                 "inputSchema": schema(json!({
-                    "path": { "type": "string", "description": "Absolute path of a .cs file." },
+                    "path": { "type": "string", "description": "Absolute path of a file the language server reads (a .cs file in a .NET solution)." },
                     "line": { "type": "integer", "description": "1-based line." },
                     "column": { "type": "integer", "description": "1-based column of any character of the symbol." },
                     "project": project(),
@@ -516,9 +497,29 @@ impl Tool {
     }
 }
 
-/// What `tools/list` answers.
-pub(super) fn catalog() -> Vec<Value> {
-    Tool::ALL.into_iter().map(Tool::definition).collect()
+/// What `tools/list` answers: the server's tools, then the plugins'.
+pub(super) fn catalog(plugin_tools: &[PluginTool]) -> Vec<Value> {
+    Tool::ALL.into_iter().map(Tool::definition).chain(plugin_tools.iter().map(|tool| tool.definition.clone())).collect()
+}
+
+/// A tool a plugin adds, for its kind of project.
+#[derive(Clone)]
+pub struct PluginTool {
+    /// The kind of project it works on.
+    pub kind: String,
+    pub name: String,
+    /// What `tools/list` says of it, with the `project` argument every tool takes.
+    pub definition: Value,
+}
+
+impl PluginTool {
+    pub fn new(kind: &str, mut definition: Value) -> Self {
+        if let Some(properties) = definition.pointer_mut("/inputSchema/properties").and_then(Value::as_object_mut) {
+            properties.insert("project".into(), project());
+        }
+        let name = definition["name"].as_str().unwrap_or_default().to_string();
+        Self { kind: kind.to_string(), name, definition }
+    }
 }
 
 /// The `project` argument most tools take.
@@ -529,16 +530,17 @@ fn project() -> Value {
     })
 }
 
-fn startup() -> Value {
-    json!({ "type": "string", "description": "Existing startup profile name or runnable project name/file path (absolute or relative to the solution). See get_status startup_options. Profile names take precedence over project names." })
+/// The `options` argument: run menu choices by section.
+fn run_options() -> Value {
+    json!({
+        "type": "object",
+        "additionalProperties": { "type": "string", "minLength": 1 },
+        "description": "Run menu choices by section title, as get_status run.options lists them, e.g. {\"Startup\": \"Api\", \"Configuration\": \"Release\"}. A choice is its id or label; a .NET Startup also takes a runnable project's file path (absolute or relative to the solution). Profile names take precedence over project names. Existing choices only: nothing is created."
+    })
 }
 
 fn terminal() -> Value {
     json!({ "type": ["string", "integer"], "minimum": 0, "description": "A stable tab id from list_terminals/open_terminal, an unambiguous case-insensitive title, or a zero-based terminal index. Debug uses id panel:debug and has no numeric terminal index. IDs last until the tab closes or the app restarts. For reads only, omission uses the selected tab." })
-}
-
-fn configuration() -> Value {
-    json!({ "type": "string", "description": "Existing solution build configuration, such as Debug or Release. This selects a configuration; it does not create one." })
 }
 
 fn wait(what: &str, default: bool) -> Value {
@@ -619,6 +621,24 @@ impl ToolArgs {
     pub fn value(&self, key: &str) -> Option<&Value> {
         self.0.get(key)
     }
+
+    /// Every argument, as sent.
+    pub fn all(&self) -> &Value {
+        &self.0
+    }
+
+    /// The `options` argument: run menu choices by section.
+    pub fn run_options(&self) -> anyhow::Result<Vec<(String, String)>> {
+        let Some(options) = self.0.get("options") else { return Ok(Vec::new()) };
+        let options = options.as_object().ok_or_else(|| anyhow::anyhow!("`options` must be an object of section: choice"))?;
+        options
+            .iter()
+            .map(|(section, choice)| {
+                let choice = choice.as_str().ok_or_else(|| anyhow::anyhow!("The choice for {section} must be a string"))?;
+                Ok((section.clone(), choice.to_string()))
+            })
+            .collect()
+    }
 }
 
 #[cfg(test)]
@@ -627,7 +647,7 @@ mod tests {
 
     #[test]
     fn every_tool_is_listed_under_its_own_name() {
-        let listed: Vec<String> = super::catalog().iter().map(|t| t["name"].as_str().unwrap_or_default().to_string()).collect();
+        let listed: Vec<String> = super::catalog(&[]).iter().map(|t| t["name"].as_str().unwrap_or_default().to_string()).collect();
         let names: Vec<&str> = Tool::ALL.iter().map(|t| t.name()).collect();
         assert_eq!(listed, names);
         for tool in Tool::ALL {

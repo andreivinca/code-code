@@ -961,6 +961,7 @@ version = "0.0.5"
 dependencies = [
  "anyhow",
  "code-code-core",
+ "code-code-dotnet",
  "code-code-gui",
  "code-code-mcp",
  "ctrlc",
@@ -976,12 +977,22 @@ dependencies = [
  "dirs 6.0.0",
  "lsp-types",
  "notify",
- "quick-xml 0.38.4",
  "regex",
  "serde",
  "serde_json",
  "smol",
  "url",
+]
+
+[[package]]
+name = "code-code-dotnet"
+version = "0.0.5"
+dependencies = [
+ "anyhow",
+ "code-code-core",
+ "dirs 6.0.0",
+ "quick-xml 0.38.4",
+ "serde_json",
 ]
 
 [[package]]

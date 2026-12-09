@@ -3,7 +3,8 @@
 
 use std::path::PathBuf;
 
-use code_code_core::workspace::{BuildScope, Step, Workspace};
+use code_code_core::plugin::BuildScope;
+use code_code_core::workspace::{Step, Workspace};
 use gpui_kit::component::input::GoToDefinition;
 use gpui_kit::*;
 
@@ -14,7 +15,7 @@ use crate::panels::quick_open::QuickOpen;
 gpui_kit::actions!(
     code_code,
     [
-        OpenSolution,
+        OpenProjectFile,
         OpenFile,
         GoToFile,
         FindInFiles,
@@ -23,7 +24,7 @@ gpui_kit::actions!(
         ShowExplorer,
         ShowChanges,
         ShowDebug,
-        CloseSolution,
+        CloseProject,
         Save,
         SaveAll,
         CloseTab,
@@ -40,8 +41,8 @@ gpui_kit::actions!(
         StepInto,
         StepOut,
         ToggleBreakpoint,
-        BuildSolution,
-        RebuildSolution,
+        BuildAll,
+        RebuildAll,
         BuildStartup,
         ToggleTerminal,
         NewTerminal,
@@ -68,7 +69,7 @@ macro_rules! m {
 
 pub fn bind_keys(cx: &mut App) {
     cx.bind_keys([
-        KeyBinding::new(m!("shift-o"), OpenSolution, None),
+        KeyBinding::new(m!("shift-o"), OpenProjectFile, None),
         KeyBinding::new(m!("o"), OpenFile, None),
         KeyBinding::new(m!("p"), GoToFile, None),
         KeyBinding::new(m!("shift-f"), FindInFiles, None),
@@ -94,7 +95,7 @@ pub fn bind_keys(cx: &mut App) {
         KeyBinding::new("shift-f11", StepOut, None),
         KeyBinding::new("f9", ToggleBreakpoint, None),
         KeyBinding::new("f12", GoToDefinition, Some(EDITOR)),
-        KeyBinding::new(m!("shift-b"), BuildSolution, None),
+        KeyBinding::new(m!("shift-b"), BuildAll, None),
         KeyBinding::new("ctrl-`", ToggleTerminal, None),
         KeyBinding::new("ctrl-shift-`", NewTerminal, None),
         KeyBinding::new("ctrl-[", RevealInExplorer, None),
@@ -108,7 +109,7 @@ pub fn bind_keys(cx: &mut App) {
 impl WorkspaceView {
     /// Route the workspace's actions to their handlers.
     pub(super) fn handle_actions(root: Div, cx: &mut Context<Self>) -> Div {
-        root.on_action(cx.listener(Self::on_open_solution))
+        root.on_action(cx.listener(Self::on_open_project_file))
             .on_action(cx.listener(Self::on_open_file))
             .on_action(cx.listener(Self::on_go_to_file))
             .on_action(cx.listener(Self::on_find_in_files))
@@ -117,7 +118,7 @@ impl WorkspaceView {
             .on_action(cx.listener(Self::on_show_explorer))
             .on_action(cx.listener(Self::on_show_changes))
             .on_action(cx.listener(Self::on_show_debug))
-            .on_action(cx.listener(Self::on_close_solution))
+            .on_action(cx.listener(Self::on_close_project))
             .on_action(cx.listener(Self::on_save))
             .on_action(cx.listener(Self::on_save_all))
             .on_action(cx.listener(Self::on_close_tab))
@@ -134,16 +135,25 @@ impl WorkspaceView {
             .on_action(cx.listener(Self::on_step_into))
             .on_action(cx.listener(Self::on_step_out))
             .on_action(cx.listener(Self::on_toggle_breakpoint))
-            .on_action(cx.listener(Self::on_build_solution))
-            .on_action(cx.listener(Self::on_rebuild_solution))
+            .on_action(cx.listener(Self::on_build_all))
+            .on_action(cx.listener(Self::on_rebuild_all))
             .on_action(cx.listener(Self::on_build_startup))
             .on_action(cx.listener(Self::on_toggle_terminal))
             .on_action(cx.listener(Self::on_new_terminal))
             .on_action(cx.listener(Self::on_reveal))
     }
 
-    fn on_open_solution(&mut self, _: &OpenSolution, window: &mut Window, cx: &mut Context<Self>) {
-        let rx = cx.prompt_for_paths(PathPromptOptions { files: true, directories: false, multiple: false, prompt: Some("Open Solution".into()) });
+    /// The first plugin's open command (`Open Solution...`), for its key.
+    fn on_open_project_file(&mut self, _: &OpenProjectFile, window: &mut Window, cx: &mut Context<Self>) {
+        if let Some(&label) = self.open_commands.first() {
+            self.prompt_open_project_file(label, window, cx);
+        }
+    }
+
+    /// Ask for a project file to open, for the open command `label` of a plugin.
+    pub(super) fn prompt_open_project_file(&mut self, label: &str, window: &mut Window, cx: &mut Context<Self>) {
+        let prompt = label.trim_end_matches("...").to_string();
+        let rx = cx.prompt_for_paths(PathPromptOptions { files: true, directories: false, multiple: false, prompt: Some(prompt.into()) });
         cx.spawn_in(window, async move |this, cx| {
             if let Ok(Ok(Some(paths))) = rx.await {
                 if let Some(path) = paths.into_iter().next() {
@@ -186,7 +196,7 @@ impl WorkspaceView {
         .detach();
     }
 
-    fn on_close_solution(&mut self, _: &CloseSolution, _: &mut Window, cx: &mut Context<Self>) {
+    fn on_close_project(&mut self, _: &CloseProject, _: &mut Window, cx: &mut Context<Self>) {
         if self.model.read().project().is_some() {
             cx.emit(WorkspaceEvent::CloseProject);
         }
@@ -273,16 +283,16 @@ impl WorkspaceView {
         self.update_model(Workspace::toggle_breakpoint_at_caret, window, cx);
     }
 
-    fn on_build_solution(&mut self, _: &BuildSolution, window: &mut Window, cx: &mut Context<Self>) {
-        let _ = self.update_model(|w| w.build(BuildScope::Solution, false), window, cx);
+    fn on_build_all(&mut self, _: &BuildAll, window: &mut Window, cx: &mut Context<Self>) {
+        let _ = self.update_model(|w| w.build(BuildScope::All, false), window, cx);
     }
 
-    fn on_rebuild_solution(&mut self, _: &RebuildSolution, window: &mut Window, cx: &mut Context<Self>) {
-        let _ = self.update_model(|w| w.build(BuildScope::Solution, true), window, cx);
+    fn on_rebuild_all(&mut self, _: &RebuildAll, window: &mut Window, cx: &mut Context<Self>) {
+        let _ = self.update_model(|w| w.build(BuildScope::All, true), window, cx);
     }
 
     fn on_build_startup(&mut self, _: &BuildStartup, window: &mut Window, cx: &mut Context<Self>) {
-        let _ = self.update_model(|w| w.build(BuildScope::StartupProjects, false), window, cx);
+        let _ = self.update_model(|w| w.build(BuildScope::Startup, false), window, cx);
     }
 
     fn on_toggle_terminal(&mut self, _: &ToggleTerminal, window: &mut Window, cx: &mut Context<Self>) {

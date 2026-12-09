@@ -147,14 +147,20 @@ pub struct Terminal {
 impl Terminal {
     /// Start `program args` (or the default shell when `None`) in `cwd`. The
     /// receiver yields the PTY's events, for [`Self::on_event`].
-    pub(crate) fn spawn(kind: TerminalKind, title: &str, command: Option<(String, Vec<String>)>, cwd: PathBuf) -> anyhow::Result<(Self, Receiver<TermEvent>)> {
+    /// `env` is added to the IDE's own environment.
+    pub(crate) fn spawn(
+        kind: TerminalKind,
+        title: &str,
+        command: Option<(String, Vec<String>)>,
+        cwd: PathBuf,
+        env: &[(&str, &str)],
+    ) -> anyhow::Result<(Self, Receiver<TermEvent>)> {
         static ENV: std::sync::Once = std::sync::Once::new();
         ENV.call_once(tty::setup_env);
 
         let size = TerminalSize::default();
         let (program, args) = command.unwrap_or_else(default_shell);
-        let mut env = HashMap::new();
-        env.insert("DOTNET_CLI_TELEMETRY_OPTOUT".to_string(), "1".to_string());
+        let env: HashMap<String, String> = env.iter().map(|(name, value)| (name.to_string(), value.to_string())).collect();
         let options = tty::Options {
             shell: Some(tty::Shell::new(program, args)),
             working_directory: Some(cwd.clone()),

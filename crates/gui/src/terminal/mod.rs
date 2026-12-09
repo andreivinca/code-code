@@ -13,7 +13,6 @@ use std::rc::Rc;
 use alacritty_terminal::term::TermMode;
 use alacritty_terminal::term::cell::Flags;
 use alacritty_terminal::vte::ansi::{Color, CursorShape, NamedColor};
-use code_code_core::dotnet;
 use code_code_core::events::TerminalId;
 use code_code_core::runtime::WeakModel;
 use code_code_core::terminal::{ScreenCell, SelectionUnit, Terminal, TerminalGrid, TerminalSize, palette};
@@ -170,9 +169,11 @@ impl TerminalView {
     /// Open the file at the build error on screen row `row`, if it shows one.
     fn open_diagnostic(&self, row: usize) {
         let Some(line) = self.with_terminal(|terminal| terminal.screen_line(row as i32)).flatten() else { return };
-        if let Some(d) = dotnet::parse_diagnostic(&line) {
-            let _ = self.workspace.update(|workspace| workspace.open_at(&d.file, d.line, d.column));
-        }
+        let _ = self.workspace.update(|workspace| {
+            if let Some(d) = workspace.diagnostic_in(&line) {
+                workspace.open_at(&d.file, d.line, d.column);
+            }
+        });
     }
 
     /// The pointer moved with the left button down: the selection follows it,

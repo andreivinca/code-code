@@ -1,7 +1,7 @@
 //! The editors of a workspace's documents: one per open document, made when the
 //! engine opens it and dropped when it closes. An editor reports its edits and
 //! caret to the engine, and takes the text and caret the engine changes. It
-//! draws the breakpoints and current statement, and C# editors go to definitions.
+//! draws the breakpoints and current statement, and editors with code intelligence go to definitions.
 
 use std::collections::HashMap;
 use std::ops::Range;
@@ -12,7 +12,7 @@ use code_code_core::debugger::LineEdit;
 use code_code_core::events::DocumentId;
 use code_code_core::language_server::{path_from_uri, utf16_column};
 use code_code_core::runtime::{Model, WeakModel};
-use code_code_core::workspace::{Content, Workspace, is_csharp};
+use code_code_core::workspace::{Content, Workspace};
 use code_code_core::{document, paths};
 use gpui_kit::component::diff::{DiffFile, DiffState};
 use gpui_kit::component::input::{
@@ -39,8 +39,8 @@ pub(super) struct DocEditor {
     text_revision: u64,
     /// The engine's caret move this view applied last.
     cursor_revision: u64,
-    /// Whether the editor goes to C# definitions (a C# file of a .NET solution).
-    csharp: bool,
+    /// Whether the editor goes to definitions (its file is one the project's language server reads).
+    goes_to_definitions: bool,
     /// The breakpoints and current statement its editor draws; none in a diff.
     _marks: Option<LineDecorationCollection>,
     _subscriptions: Vec<Subscription>,
@@ -98,15 +98,15 @@ impl Editors {
     }
 
     /// Apply what the engine changed in document `id`: its text, its caret, and
-    /// whether it is a C# document (it may have been renamed).
+    /// whether its language server goes to definitions (it may have been renamed).
     fn take_changes(&mut self, model: &Model<Workspace>, id: DocumentId, window: &mut Window, cx: &mut Context<WorkspaceView>) {
         let Some(view) = self.0.get_mut(&id) else { return };
-        let (text, cursor, csharp) = {
+        let (text, cursor, goes_to_definitions) = {
             let workspace = model.read();
             let Some(doc) = workspace.document(id) else { return };
             let text = (doc.text_revision() != view.text_revision).then(|| (doc.text_revision(), Shown::of(doc.content())));
             let cursor = (doc.cursor_revision() != view.cursor_revision).then(|| (doc.cursor_revision(), doc.cursor()));
-            (text, cursor, is_csharp(&doc.path) && workspace.solution().is_some())
+            (text, cursor, workspace.has_code_intelligence(&doc.path))
         };
         if let Some((revision, shown)) = text {
             view.text_revision = revision;
@@ -123,10 +123,10 @@ impl Editors {
             view.cursor_revision = revision;
             editor.update(cx, |state, cx| state.set_cursor_position(position, window, cx));
         }
-        if csharp != view.csharp {
-            view.csharp = csharp;
+        if goes_to_definitions != view.goes_to_definitions {
+            view.goes_to_definitions = goes_to_definitions;
             if let Some(editor) = view.editor() {
-                set_definitions(editor, csharp.then(|| (model.downgrade(), id)), cx);
+                set_definitions(editor, goes_to_definitions.then(|| (model.downgrade(), id)), cx);
             }
         }
     }
@@ -173,7 +173,7 @@ fn open(model: &Model<Workspace>, id: DocumentId, window: &mut Window, cx: &mut 
         Shown::Diff(patch) => {
             let files = patch.as_deref().and_then(|patch| DiffFile::parse(patch).ok()).unwrap_or_default();
             let state = cx.new(|cx| DiffState::new(files, cx));
-            DocEditor { view: DocView::Diff(state), text_revision, cursor_revision: 0, csharp: false, _marks: None, _subscriptions: Vec::new() }
+            DocEditor { view: DocView::Diff(state), text_revision, cursor_revision: 0, goes_to_definitions: false, _marks: None, _subscriptions: Vec::new() }
         }
     }
 }
@@ -226,13 +226,13 @@ fn open_editor(
         view: DocView::Editor(editor),
         text_revision,
         cursor_revision: 0,
-        csharp: false,
+        goes_to_definitions: false,
         _marks: Some(marks),
         _subscriptions: vec![changes, edits, caret],
     };
-    let csharp = is_csharp(path) && model.read().solution().is_some();
-    if csharp {
-        doc.csharp = true;
+    let goes_to_definitions = model.read().has_code_intelligence(path);
+    if goes_to_definitions {
+        doc.goes_to_definitions = true;
         if let Some(editor) = doc.editor() {
             set_definitions(editor, Some((model.downgrade(), id)), cx);
         }
@@ -240,7 +240,7 @@ fn open_editor(
     doc
 }
 
-/// Give a C# editor Go to Definition, or take it away (`None`).
+/// Give an editor with code intelligence Go to Definition, or take it away (`None`).
 fn set_definitions(editor: &Entity<EditorState>, definitions: Option<(WeakModel<Workspace>, DocumentId)>, cx: &mut Context<WorkspaceView>) {
     let show_document = definitions.as_ref().map(|_| show_document_handler(cx));
     editor.update(cx, |state, _| {
@@ -336,7 +336,7 @@ impl LineDecorationProvider for EditorMarks {
     }
 }
 
-/// Go to Definition for one C# editor.
+/// Go to Definition for one editor with code intelligence.
 struct Definitions {
     workspace: WeakModel<Workspace>,
     id: DocumentId,

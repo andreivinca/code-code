@@ -11,7 +11,6 @@ serde.workspace = true
 serde_json.workspace = true
 smol.workspace = true
 lsp-types.workspace = true
-quick-xml = "0.38"
 notify = "9"
 dirs = "6"
 alacritty_terminal = "0.26.0"
