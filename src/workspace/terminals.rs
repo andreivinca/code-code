@@ -80,9 +80,9 @@ impl Workspace {
 
     pub(super) fn new_shell(&mut self, cx: &mut Context<Self>) -> Option<Entity<TerminalView>> {
         let cwd = self
-            .solution
+            .project
             .as_ref()
-            .map(|s| s.dir.clone())
+            .map(|p| p.dir().to_path_buf())
             .or_else(dirs::home_dir)
             .unwrap_or_else(|| PathBuf::from("."));
         let base = if cfg!(windows) { "PowerShell" } else { "Terminal" };

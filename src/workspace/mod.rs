@@ -7,6 +7,7 @@
 mod actions;
 mod branch;
 mod breakpoints;
+mod csharp;
 mod debug;
 mod debug_watches;
 mod documents;
@@ -39,10 +40,12 @@ use crate::dotnet::Solution;
 use crate::panels::changes::{ChangesEvent, ChangesPanel};
 use crate::panels::debug::{DebugPanel, DebugPanelEvent};
 use crate::panels::search::{SearchEvent, SearchPanel};
+use crate::project::Project;
 use crate::shell::ProjectsPanel;
 use crate::state::SharedState;
 use crate::ui::status_bar::PopupAnchor;
 use breakpoints::SharedMarks;
+use csharp::SharedServer;
 use debug::DebugSession;
 use documents::Doc;
 use explorer_view::ExplorerTree;
@@ -51,11 +54,11 @@ use run::{RunSession, Startup};
 use side_panel::RightTab;
 use tab_list::TabList;
 use terminals::TermTab;
-use watch::FsChange;
+use watch::{FsChange, IgnoredDirs};
 
 /// What a workspace asks of the shell, which owns the list of projects.
 pub enum WorkspaceEvent {
-    /// Open the solution at this path (or in this folder) as a project.
+    /// Open the solution at this path, or this folder, as a project.
     OpenProject(PathBuf),
     /// Close this workspace's project.
     CloseProject,
@@ -63,7 +66,7 @@ pub enum WorkspaceEvent {
 
 pub struct Workspace {
     focus: FocusHandle,
-    solution: Option<Rc<Solution>>,
+    project: Option<Project>,
     explorer: ExplorerTree,
     docs: TabList<Doc>,
     terminals: TabList<TermTab>,
@@ -81,11 +84,15 @@ pub struct Workspace {
     debug_panel: Entity<DebugPanel>,
     /// The expressions the Debug tab's Watch section evaluates.
     watches: Vec<String>,
+    /// The C# language server, once a C# document has been opened.
+    csharp: SharedServer,
     status: SharedString,
     state: SharedState,
     projects_panel: Entity<ProjectsPanel>,
     fs_events: Sender<FsChange>,
     watcher: Option<notify::RecommendedWatcher>,
+    /// What the watcher ignores besides build output.
+    ignored_dirs: IgnoredDirs,
     /// Git branch of the solution's folder, for the status bar; `None` outside a repository.
     branch: Option<SharedString>,
     branch_poll: Option<Task<()>>,
@@ -105,9 +112,9 @@ pub struct Workspace {
 impl EventEmitter<WorkspaceEvent> for Workspace {}
 
 impl Workspace {
-    /// A project's workspace. `solution` is `None` only for the start page shown when no project is open.
+    /// A project's workspace. `project` is `None` only for the start page shown when no project is open.
     pub fn new(
-        solution: Option<Rc<Solution>>,
+        project: Option<Project>,
         projects_panel: Entity<ProjectsPanel>,
         state: SharedState,
         window: &mut Window,
@@ -115,7 +122,7 @@ impl Workspace {
     ) -> Self {
         let fs_events = Self::listen_for_fs_changes(window, cx);
 
-        let base = solution.as_ref().map(|s| s.dir.clone()).unwrap_or_default();
+        let base = project.as_ref().map(|p| p.dir().to_path_buf()).unwrap_or_default();
         let search = cx.new(|cx| SearchPanel::new(base, window, cx));
         let search_events = cx.subscribe_in(&search, window, |this, _, event: &SearchEvent, window, cx| match event {
             SearchEvent::OpenAt(path, line, column, len) => {
@@ -132,13 +139,14 @@ impl Workspace {
         let quit = cx.on_app_quit(|this, cx| {
             this.end_debugging(cx);
             this.kill_all_terminals(cx);
+            this.stop_csharp_server();
             this.persist();
             async {}
         });
 
         let mut this = Self {
             focus: cx.focus_handle(),
-            solution: None,
+            project: None,
             explorer: ExplorerTree::new(cx),
             docs: TabList::default(),
             terminals: TabList::default(),
@@ -151,11 +159,13 @@ impl Workspace {
             marks: SharedMarks::default(),
             debug_panel,
             watches: Vec::new(),
+            csharp: SharedServer::default(),
             status: "Ready".into(),
             state,
             projects_panel,
             fs_events,
             watcher: None,
+            ignored_dirs: IgnoredDirs::default(),
             branch: None,
             branch_poll: None,
             branch_anchor: PopupAnchor::default(),
@@ -166,8 +176,8 @@ impl Workspace {
             changes: None,
             _subscriptions: vec![quit, search_events, debug_events],
         };
-        if let Some(solution) = solution {
-            this.load_solution(solution, window, cx);
+        if let Some(project) = project {
+            this.load_project(project, window, cx);
         }
         this.new_shell(cx);
         this
@@ -178,6 +188,7 @@ impl Workspace {
         self.persist();
         self.end_debugging(cx);
         self.kill_all_terminals(cx);
+        self.stop_csharp_server();
         self.watcher = None;
         self.branch_poll = None;
         self.changes = None;
@@ -202,24 +213,28 @@ impl Workspace {
         cx.notify();
     }
 
-    fn load_solution(&mut self, solution: Rc<Solution>, window: &mut Window, cx: &mut Context<Self>) {
-        self.state.borrow_mut().add_recent(solution.path.clone());
-        let saved = self.state.borrow().solution(&solution.path).cloned().unwrap_or_default();
-        self.configuration = saved
-            .configuration
-            .filter(|c| solution.configurations.contains(c))
-            .or_else(|| solution.configurations.first().cloned())
-            .unwrap_or_else(|| "Debug".into());
-        self.startup = Startup::restore(saved.startup, &solution);
-        self.marks.borrow_mut().breakpoints = Breakpoints::from_saved(&saved.breakpoints);
-        self.watches = saved.watches.clone();
-        self.show_watches(cx);
+    fn load_project(&mut self, project: Project, window: &mut Window, cx: &mut Context<Self>) {
+        let (path, dir) = (project.path().to_path_buf(), project.dir().to_path_buf());
+        self.state.borrow_mut().add_recent(path.clone());
+        let saved = self.state.borrow().solution(&path).cloned().unwrap_or_default();
+        if let Some(solution) = project.solution() {
+            self.configuration = saved
+                .configuration
+                .clone()
+                .filter(|c| solution.configurations.contains(c))
+                .or_else(|| solution.configurations.first().cloned())
+                .unwrap_or_else(|| "Debug".into());
+            self.startup = Startup::restore(saved.startup.clone(), solution);
+            self.marks.borrow_mut().breakpoints = Breakpoints::from_saved(&saved.breakpoints);
+            self.watches = saved.watches.clone();
+            self.show_watches(cx);
+        }
 
-        self.solution = Some(solution.clone());
+        self.watch(&project);
+        self.project = Some(project);
         self.status = "Ready".into();
-        self.watch(&solution);
-        self.watch_branch(solution.dir.clone(), cx);
-        let changes = cx.new(|cx| ChangesPanel::new(solution.dir.clone(), cx));
+        self.watch_branch(dir.clone(), cx);
+        let changes = cx.new(|cx| ChangesPanel::new(dir, cx));
         let changes_events = cx.subscribe_in(&changes, window, |this, panel, event: &ChangesEvent, window, cx| match event {
             ChangesEvent::OpenDiff(change) => {
                 if let Some(root) = panel.read(cx).root() {
@@ -245,16 +260,21 @@ impl Workspace {
         cx.notify();
     }
 
+    /// The .NET solution, when the project is one.
+    pub(super) fn solution(&self) -> Option<&Rc<Solution>> {
+        self.project.as_ref().and_then(Project::solution)
+    }
+
     pub(super) fn persist(&mut self) {
-        let Some(solution) = &self.solution else { return };
-        let startup = self.startup.as_ref().map(|s| s.to_saved(solution));
+        let Some(project) = &self.project else { return };
+        let startup = self.startup.as_ref().zip(project.solution()).map(|(s, solution)| s.to_saved(solution));
         // Diff tabs are views of git state, not files; they are not restored.
         let open_files = self.docs.iter().filter(|d| !d.is_diff()).map(|d| d.path.clone()).collect();
         let active_file = self.docs.active().filter(|d| !d.is_diff()).map(|d| d.path.clone());
         let breakpoints = self.marks.borrow().breakpoints.to_saved();
         let watches = self.watches.clone();
         let mut state = self.state.borrow_mut();
-        let entry = state.solution_mut(&solution.path);
+        let entry = state.solution_mut(project.path());
         entry.configuration = Some(self.configuration.clone());
         entry.startup = startup;
         entry.open_files = open_files;

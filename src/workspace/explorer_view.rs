@@ -17,6 +17,8 @@ use super::Workspace;
 use super::explorer_edit::{DraggedEntry, Naming};
 use super::run::{BuildScope, Startup};
 use crate::explorer::{self, Node, NodeKind};
+use crate::git;
+use crate::project::Project;
 use crate::theme;
 use crate::ui::{buttons, icons, tree_row};
 
@@ -63,15 +65,35 @@ impl ExplorerTree {
 }
 
 impl Workspace {
+    /// The explorer's name: Visual Studio's for a solution, VS Code's for a folder.
+    pub(super) fn explorer_title(&self) -> &'static str {
+        match &self.project {
+            Some(Project::Folder { .. }) => "Explorer",
+            _ => "Solution Explorer",
+        }
+    }
+
     /// Rescan the solution's files in the background and refresh the tree,
     /// keeping expanded folders expanded.
     pub(super) fn rescan_tree(&mut self, first: bool, cx: &mut Context<Self>) {
-        let Some(solution) = self.solution.clone() else { return };
-        let snapshot = (*solution).clone();
-        let task = cx.background_spawn(async move { explorer::scan(&snapshot) });
+        let task = match &self.project {
+            Some(Project::DotNet(solution)) => {
+                let snapshot = (**solution).clone();
+                cx.background_spawn(async move { (explorer::scan(&snapshot), Vec::new()) })
+            }
+            Some(Project::Folder { path, .. }) => {
+                let dir = path.clone();
+                cx.background_spawn(async move {
+                    let ignored = git::ignored_dirs(&dir);
+                    (explorer::scan_folder(&dir, &ignored.iter().cloned().collect()), ignored)
+                })
+            }
+            None => return,
+        };
         cx.spawn(async move |this, cx| {
-            let root = task.await;
+            let (root, ignored) = task.await;
             let _ = this.update(cx, |this, cx| {
+                *this.ignored_dirs.lock().unwrap_or_else(|e| e.into_inner()) = ignored;
                 let mut expanded = HashSet::new();
                 if first {
                     explorer::default_expanded(&root, &mut expanded);
@@ -118,6 +140,7 @@ impl Workspace {
         let startup = self.startup_projects();
         let naming = self.explorer.naming.as_ref().map(|n| (n.id.clone(), n.input.clone()));
         let can_paste = self.can_paste();
+        let root_id = self.explorer.root.as_ref().map(|root| root.id.clone());
         v_flex()
             .size_full()
             .on_action(cx.listener(Self::on_rename_in_explorer))
@@ -133,7 +156,7 @@ impl Workspace {
                     .border_b_1()
                     .border_color(border)
                     .text_sm()
-                    .child(div().flex_1().text_color(muted).child("Solution Explorer"))
+                    .child(div().flex_1().text_color(muted).child(self.explorer_title()))
                     .child(
                         buttons::ghost_button(Button::new("sync-explorer"))
                             .icon(IconName::ArrowLeft)
@@ -207,7 +230,8 @@ impl Workspace {
                     })
                     .context_menu(move |_, entry, menu, _, _| {
                         let id = entry.item().id.to_string();
-                        tree_context_menu(menu, &id, can_paste, menu_weak.clone())
+                        let is_root = root_id.as_deref() == Some(id.as_str());
+                        tree_context_menu(menu, &id, is_root, can_paste, menu_weak.clone())
                     }),
                 ),
             )
@@ -221,12 +245,12 @@ impl Workspace {
                 }
             }
             NodeKind::Project if clicks >= 2 => {
-                if let Some(path) = explorer::project_of(id).and_then(|ix| self.solution.as_ref().map(|s| s.projects[ix].path.clone())) {
+                if let Some(path) = explorer::project_of(id).and_then(|ix| self.solution().map(|s| s.projects[ix].path.clone())) {
                     self.open_file(&path, true, window, cx);
                 }
             }
             NodeKind::Solution if clicks >= 2 => {
-                if let Some(path) = self.solution.as_ref().map(|s| s.path.clone()) {
+                if let Some(path) = self.solution().map(|s| s.path.clone()) {
                     self.open_file(&path, true, window, cx);
                 }
             }
@@ -245,9 +269,11 @@ fn icon_color(kind: NodeKind) -> Hsla {
     rgb(hex).into()
 }
 
+/// The menu of row `id`; `is_root` is the row of the whole project (the solution or the folder).
 fn tree_context_menu(
     menu: gpui_kit::component::menu::PopupMenu,
     id: &str,
+    is_root: bool,
     can_paste: bool,
     weak: WeakEntity<Workspace>,
 ) -> gpui_kit::component::menu::PopupMenu {
@@ -270,14 +296,14 @@ fn tree_context_menu(
                 }))
                 .item(PopupMenuItem::new("Edit Project File").on_click(move |_, window, cx| {
                     let _ = w3.update(cx, |this, cx| {
-                        if let Some(p) = this.solution.as_ref().map(|s| s.projects[ix].path.clone()) {
+                        if let Some(p) = this.solution().map(|s| s.projects[ix].path.clone()) {
                             this.open_file(&p, true, window, cx);
                         }
                     });
                 }))
                 .separator()
                 .item(PopupMenuItem::new("Open Folder in File Explorer").on_click(move |_, _, cx| {
-                    if let Some(dir) = w4.read_with(cx, |this, _| this.solution.as_ref().map(|s| s.projects[ix].path.clone())).ok().flatten() {
+                    if let Some(dir) = w4.read_with(cx, |this, _| this.solution().map(|s| s.projects[ix].path.clone())).ok().flatten() {
                         cx.reveal_path(&dir);
                     }
                 }))
@@ -306,6 +332,9 @@ fn tree_context_menu(
                 .item(PopupMenuItem::new("Delete").on_click(move |_, window, cx| {
                     let _ = w4.update(cx, |this, cx| this.delete_row(&row2, window, cx));
                 }));
+        }
+        NodeKind::Folder if is_root => {
+            menu = folder_items(menu, id, can_paste, &weak);
         }
         NodeKind::Folder if path.is_some() => {
             menu = folder_items(menu, id, can_paste, &weak);

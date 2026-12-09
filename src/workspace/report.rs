@@ -9,7 +9,7 @@ use crate::terminal::{Exit, TerminalKind};
 
 impl Workspace {
     pub fn status_json(&self, cx: &App) -> serde_json::Value {
-        let Some(solution) = &self.solution else { return json!({ "solution": null }) };
+        let Some(project) = &self.project else { return json!({ "project": null }) };
         let terminals: Vec<_> = self
             .terminals
             .iter()
@@ -31,22 +31,27 @@ impl Workspace {
                 })
             })
             .collect();
-        let profiles: Vec<_> = solution.launch_profiles.iter().map(|l| l.name.clone()).collect();
-        let projects: Vec<_> = solution.startable_projects().map(|(_, p)| p.name.clone()).collect();
-        json!({
-            "solution": solution.path,
-            "state": self.run.state.as_str(),
+        let mut status = json!({
+            "project": project.path(),
+            "kind": project.kind().as_str(),
             "status": self.status.to_string(),
-            "configuration": self.configuration,
-            "configurations": solution.configurations,
-            "startup": self.startup_label(),
-            "startup_projects": self.startup_projects().iter().map(|&ix| solution.projects[ix].name.clone()).collect::<Vec<_>>(),
-            "startup_options": { "launch_profiles": profiles, "projects": projects },
-            "last_build": { "errors": self.run.errors, "warnings": self.run.warnings },
             "open_files": self.docs.iter().map(|d| json!({ "path": d.path, "unsaved": d.dirty })).collect::<Vec<_>>(),
             "active_file": self.docs.active().map(|d| d.path.clone()),
             "terminals": terminals,
-        })
+        });
+        if let Some(solution) = project.solution() {
+            let profiles: Vec<_> = solution.launch_profiles.iter().map(|l| l.name.clone()).collect();
+            let projects: Vec<_> = solution.startable_projects().map(|(_, p)| p.name.clone()).collect();
+            status["solution"] = json!(solution.path);
+            status["state"] = json!(self.run.state.as_str());
+            status["configuration"] = json!(self.configuration);
+            status["configurations"] = json!(solution.configurations);
+            status["startup"] = json!(self.startup_label());
+            status["startup_projects"] = json!(self.startup_projects().iter().map(|&ix| solution.projects[ix].name.clone()).collect::<Vec<_>>());
+            status["startup_options"] = json!({ "launch_profiles": profiles, "projects": projects });
+            status["last_build"] = json!({ "errors": self.run.errors, "warnings": self.run.warnings });
+        }
+        status
     }
 
     /// The outcome of the last build, for MCP clients.

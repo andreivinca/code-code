@@ -1,14 +1,19 @@
-//! Watching the solution's folders, so edits made by other tools show up.
+//! Watching the project's folders, so edits made by other tools show up.
 
 use std::collections::HashSet;
 use std::path::{Path, PathBuf};
+use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
 use gpui_kit::*;
 use smol::channel::{Sender, unbounded};
 
 use super::Workspace;
-use crate::dotnet::Solution;
+use crate::project::Project;
+
+/// Folders whose changes the watcher ignores besides build output: those git
+/// ignores in a folder project. The explorer's scans keep it up to date.
+pub(super) type IgnoredDirs = Arc<Mutex<Vec<PathBuf>>>;
 
 pub(super) enum FsChange {
     /// Files whose contents may have changed.
@@ -38,12 +43,14 @@ impl Workspace {
         fs_events
     }
 
-    pub(super) fn watch(&mut self, solution: &Solution) {
+    pub(super) fn watch(&mut self, project: &Project) {
         use notify::{EventKind, RecursiveMode, Watcher as _};
         let tx = self.fs_events.clone();
+        let ignored_dirs = self.ignored_dirs.clone();
         let watcher = notify::recommended_watcher(move |res: notify::Result<notify::Event>| {
             let Ok(event) = res else { return };
-            let paths: Vec<PathBuf> = event.paths.into_iter().filter(|p| !is_ignored(p)).collect();
+            let ignored_dirs = ignored_dirs.lock().unwrap_or_else(|e| e.into_inner());
+            let paths: Vec<PathBuf> = event.paths.into_iter().filter(|p| !is_ignored(p) && !ignored_dirs.iter().any(|dir| p.starts_with(dir))).collect();
             if paths.is_empty() {
                 return;
             }
@@ -55,8 +62,8 @@ impl Workspace {
             let _ = tx.send_blocking(change);
         });
         let Ok(mut watcher) = watcher else { return };
-        let mut roots: Vec<PathBuf> = vec![solution.dir.clone()];
-        for p in &solution.projects {
+        let mut roots: Vec<PathBuf> = vec![project.dir().to_path_buf()];
+        for p in project.solution().map(|s| s.projects.as_slice()).unwrap_or_default() {
             if !roots.iter().any(|r| p.dir.starts_with(r)) {
                 roots.push(p.dir.clone());
             }

@@ -31,7 +31,6 @@ code-code covers that loop and leaves everything else to the agents and their to
 
 - A full Visual Studio replacement (designers, profilers, NuGet UI, refactoring tools).
 - Writing code with AI inside the IDE; agents run outside and connect over MCP.
-- Non-.NET project systems.
 - A plugin or extension system.
 
 ## Requirements
@@ -42,7 +41,9 @@ Status: **Done**, **Partial**, **Planned**.
 
 | Id | Requirement | Status |
 | --- | --- | --- |
-| BR-01 | Open `.sln`, `.slnx` and single project files, or a folder containing a solution. | Done |
+| BR-01 | Open `.sln`, `.slnx` and single project files as .NET projects. | Done |
+| BR-06 | Open any folder as a project of its own kind: its files, git (branches, changes, diffs), search and terminals, without .NET build, run or code intelligence. More project kinds will follow. | Done |
+| BR-07 | Install the tools .NET projects need (debugger, C# language server) in the background once a .NET solution is listed, so they are ready when first used. | Done |
 | BR-02 | Keep several solutions open as *projects* in a left-side panel; each has its own open files, terminals, running apps, explorer state and run settings, and keeps running while another is shown. | Done |
 | BR-03 | Tell projects apart by name and git branch (git worktrees of one solution included). | Done |
 | BR-04 | Restore the open projects, the active project and, per project, the open files, configuration and startup selection on the next start. | Done |
@@ -67,7 +68,7 @@ Status: **Done**, **Partial**, **Planned**.
 | BR-21 | Preserve each file's encoding marker (BOM) and line endings when saving. | Done |
 | BR-22 | Reload open files changed on disk by agents, unless they have unsaved edits. | Done |
 | BR-23 | Never lose unsaved edits silently: ask on closing a tab, a project or the window. | Done |
-| BR-24 | Code intelligence from Roslyn: go to definition (F12), find references (Shift+F12), go to implementation (Ctrl+F12), hover, completion, live diagnostics. | Planned |
+| BR-24 | Code intelligence from Roslyn: go to definition (F12, Ctrl+click), find references (Shift+F12), go to implementation (Ctrl+F12), hover, completion, live diagnostics. | Partial (go to definition) |
 
 ### Build and run (the F5 loop)
 
@@ -95,7 +96,7 @@ Status: **Done**, **Partial**, **Planned**.
 | --- | --- | --- |
 | BR-50 | Agents can list projects, read status, build and get structured errors, start/stop/restart, read terminal output, change the startup and configuration, open files, and create, rename, move, copy and delete files and folders. | Done |
 | BR-51 | Agents can target any open project (by name, branch or path), not just the one shown. | Done |
-| BR-52 | Agents can use code intelligence (definitions, references) through MCP. | Planned (after BR-24) |
+| BR-52 | Agents can use code intelligence (definitions, references) through MCP. | Partial (definitions) |
 | BR-53 | Agents can debug: set breakpoints, start under the debugger, wait for a stop, read the call stack and locals, step, continue, pause, evaluate expressions and watch them. | Done |
 
 ### Look and feel

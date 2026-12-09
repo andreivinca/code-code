@@ -84,3 +84,33 @@ Short records of choices that are not obvious from the code. Newest last.
   as the release workflow does; update both together. MCP `start` debugs only when asked
   (`debug: true`), and the debugging tools wait with a short timeout, so a paused or running app
   never stalls an agent.
+
+## D-11 Microsoft's Roslyn language server for C#
+
+- **Context:** go to definition (and later references, hover, completion) needs a compiler's view
+  of the solution. The plan was our own Roslyn helper in `roslyn/`.
+- **Decision:** use the official `roslyn-language-server` .NET tool (MIT, the server behind the C#
+  extension for VS Code) over the Language Server Protocol: one server per .NET project, started
+  with its first C# document, opening the solution with `solution/open` (or `project/open`).
+  It is found on the `PATH`, else installed with `dotnet tool install --tool-path` into the
+  user's local app data, pinned to one version. Editors get it through GPUI Kit's
+  `DefinitionProvider`; the workspace opens the target file itself (`show_document`), and
+  `lsp-types` is the same version GPUI Kit uses.
+- **Consequences:** no C# helper of our own to maintain, and new features (references, hover,
+  completion) are requests to the same server. It needs the .NET 10 SDK. Positions cross the
+  wire as UTF-16 columns and are converted both ways. Telemetry is off. The tool only ships
+  prereleases; update the pinned version deliberately. `roslyn/VsMini.Roslyn` is no longer the plan.
+
+## D-12 Project kinds
+
+- **Context:** code-code opens more than .NET solutions: a folder should open as itself, not as
+  the solution inside it, and other kinds of project will follow.
+- **Decision:** a `Project` is a .NET solution or a folder (`ProjectKind`), saved with its kind
+  in the state (older states listed solution paths only, which load as .NET projects). The
+  workspace holds the project; build, run, debug and C# code intelligence ask it for its
+  solution and are off without one. A folder's explorer shows its files except `.git` and what
+  git ignores, and its watcher ignores the same folders. The .NET tools are installed at start,
+  or when a solution is added, only while a .NET project is listed.
+- **Consequences:** a new kind is a new `Project` variant, and the compiler lists what has to
+  handle it. A worktree folder opens as a folder: agents open a worktree's solution file to build
+  there, while the branch button still opens a .NET project's solution in the worktree chosen.

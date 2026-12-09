@@ -17,13 +17,13 @@
 | TR-12 | Terminal emulation: `alacritty_terminal` 0.26 (ConPTY on Windows), rendered by our own view. |
 | TR-13 | No web views or embedded browsers in the app. |
 | TR-14 | Builds and runs go through the `dotnet` CLI, never MSBuild APIs inside the app process. |
-| TR-15 | Code intelligence runs out of process in a .NET helper using Roslyn (`roslyn/`), talking to the app over stdio. |
+| TR-15 | C# code intelligence comes from Microsoft's Roslyn language server (the `roslyn-language-server` .NET tool), run per solution and spoken to over the Language Server Protocol on stdio. |
 
 ## Solution model compatibility
 
 | Id | Requirement |
 | --- | --- |
-| TR-20 | Parse `.sln` (text) and `.slnx` (XML, nested solution folders). A folder resolves to its solution, preferring `.slnx`. |
+| TR-20 | Parse `.sln` (text) and `.slnx` (XML, nested solution folders). A folder opens as a folder project, not as the solution inside it. |
 | TR-21 | Read SDK, `OutputType` and test-project detection from project files. |
 | TR-22 | Read `Properties/launchSettings.json` profiles with `commandName: "Project"`, and the active profile from `<project>.csproj.user`. |
 | TR-23 | Read multi-project startup profiles from `<solution>.slnLaunch` and `<solution>.slnLaunch.user`. |

@@ -33,7 +33,7 @@ impl Workspace {
         };
 
         let mut panels = vec![
-            (RightTab::Explorer, "Solution Explorer", Icon::new(IconName::FolderOpen), None, Rc::new(ShowExplorer) as Rc<dyn Action>),
+            (RightTab::Explorer, self.explorer_title(), Icon::new(IconName::FolderOpen), None, Rc::new(ShowExplorer) as Rc<dyn Action>),
             (RightTab::Search, "Search", Icon::new(IconName::Search), None, Rc::new(FindInFiles)),
         ];
         if changes.is_some() {

@@ -35,11 +35,12 @@ pub enum Tool {
     Move,
     CopyFile,
     Delete,
+    GoToDefinition,
 }
 
 impl Tool {
     /// Every tool, in the order `tools/list` reports them. A new tool goes here too.
-    const ALL: [Tool; 28] = [
+    const ALL: [Tool; 29] = [
         Tool::ListProjects,
         Tool::GetStatus,
         Tool::Build,
@@ -68,6 +69,7 @@ impl Tool {
         Tool::Move,
         Tool::CopyFile,
         Tool::Delete,
+        Tool::GoToDefinition,
     ];
 
     pub fn name(self) -> &'static str {
@@ -100,6 +102,7 @@ impl Tool {
             Tool::Move => "move",
             Tool::CopyFile => "copy_file",
             Tool::Delete => "delete",
+            Tool::GoToDefinition => "go_to_definition",
         }
     }
 
@@ -351,6 +354,19 @@ impl Tool {
                 "description": "Delete a file or a folder with everything in it, permanently (not to the recycle bin). Its open editors close, unsaved changes included, and its breakpoints go.",
                 "inputSchema": schema(json!({ "path": { "type": "string", "description": "Absolute path of the file or folder." }, "project": project() }), &["path"]),
                 "annotations": { "destructiveHint": true },
+            }),
+            Tool::GoToDefinition => json!({
+                "name": name,
+                "title": "Go to definition (F12)",
+                "description": "Where the C# symbol at a line and column of a file is defined, from the Roslyn language server: file, line, column and the text of that line. Framework symbols point to decompiled source. Unsaved editor changes count. The first call starts the language server and waits for it to load the solution.",
+                "inputSchema": schema(json!({
+                    "path": { "type": "string", "description": "Absolute path of a .cs file." },
+                    "line": { "type": "integer", "description": "1-based line." },
+                    "column": { "type": "integer", "description": "1-based column of any character of the symbol." },
+                    "project": project(),
+                    "timeout_seconds": timeout(120),
+                }), &["path", "line", "column"]),
+                "annotations": { "readOnlyHint": true },
             }),
         }
     }

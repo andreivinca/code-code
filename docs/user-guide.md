@@ -5,7 +5,7 @@
 ```sh
 code-code                      # reopens the projects from last time
 code-code path\to\App.slnx     # opens (or switches to) a solution
-code-code path\to\folder       # opens the solution in a folder (.slnx preferred)
+code-code path\to\folder       # opens (or switches to) a folder
 ```
 
 ## Layout
@@ -20,8 +20,15 @@ code-code path\to\folder       # opens the solution in a folder (.slnx preferred
 
 ## Projects
 
-- **+** in the Projects panel opens a solution or a folder (a git worktree, for example).
-  Ctrl+Shift+O and ☰ > File > Open Solution do the same.
+- **+** in the Projects panel adds a project: **Open Solution...** opens a `.sln`, `.slnx` or
+  project file as a .NET project; **Open Folder...** opens any folder as a folder project.
+  Ctrl+Shift+O and ☰ > File > Open Solution open a solution too.
+- A folder project has its files (in the **Explorer**, without `.git` and what git ignores),
+  git branches and changes, search and terminals; build, run, debug and go to definition are
+  for .NET projects.
+- While a .NET project is listed, code-code installs what it needs in the background, once:
+  the debugger (netcoredbg) and Microsoft's C# language server. The language server needs the
+  .NET SDK (`dotnet` on the `PATH`).
 - Click a project to switch to it. Everything is per project: open files, terminals, running
   apps, Solution Explorer, configuration and startup selection. Switching never stops anything.
 - Under each name: the git branch (or the parent folder when there is no repository).
@@ -57,6 +64,13 @@ code-code path\to\folder       # opens the solution in a folder (.slnx preferred
   Close, Close All But This, Copy Full Path, Open Containing Folder.
 - Files changed on disk reload automatically unless you have unsaved edits in them.
 - Ctrl+F finds and replaces.
+- In C# files of a .NET project: F12, Ctrl+click or right-click > Go to Definition jumps to
+  where a symbol is defined, in any file of the solution; framework types open as decompiled
+  source. This comes from Microsoft's Roslyn language server (the `roslyn-language-server` .NET
+  tool), which starts with the first C# file you open and loads the solution in the background
+  (the status bar says when it is ready). code-code uses the one on the `PATH` if you installed
+  it as a global tool, else installs it with `dotnet tool install` into
+  `%LOCALAPPDATA%\code-code` on Windows or `~/.local/share/code-code` on Linux.
 
 ## Run toolbar
 
@@ -76,7 +90,8 @@ After a failed build, double-click an error line in the Build tab to jump to it.
 
 - F5 runs the apps under [netcoredbg](https://github.com/Samsung/netcoredbg); Ctrl+F5 runs them
   without it. code-code looks for netcoredbg in a `netcoredbg` folder next to it (the release
-  packages ship it there), then on the `PATH`. When it finds none, the first F5 downloads it (a few
+  packages ship it there), then on the `PATH`. When it finds none, it is downloaded once a .NET
+  project is listed (or by the first F5) (a few
   MB, with the `curl` and `tar` that Windows 10+ and Linux have) into
   `%LOCALAPPDATA%\code-code` on Windows or `~/.local/share/code-code` on Linux.
 - Click the margin left of the line numbers, or press F9, to toggle a breakpoint. Breakpoints move
@@ -109,6 +124,7 @@ After a failed build, double-click an error line in the Build tab to jump to it.
 | Shift+F5 | Stop |
 | Ctrl+Shift+F5 | Restart |
 | F9 | Toggle breakpoint |
+| F12 / Ctrl+click | Go to definition (C#) |
 | F10 / F11 / Shift+F11 | Step over / into / out |
 | Ctrl+Shift+B | Build solution |
 | Ctrl+S / Ctrl+Shift+S | Save / Save all |

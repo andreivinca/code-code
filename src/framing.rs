@@ -1,5 +1,6 @@
-//! Debug Adapter Protocol messages on the wire: a `Content-Length` header, a
-//! blank line, then that many bytes of JSON.
+//! Messages on the wire as the Debug Adapter Protocol and the Language Server
+//! Protocol send them: a `Content-Length` header, a blank line, then that many
+//! bytes of JSON.
 
 use std::io::{self, BufRead, Write};
 

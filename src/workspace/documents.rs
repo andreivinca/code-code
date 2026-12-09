@@ -10,6 +10,7 @@ use gpui_kit::component::input::{EditorState, InputEditsEvent, InputEvent, LineD
 use gpui_kit::*;
 
 use super::Workspace;
+use super::csharp::is_csharp;
 use super::tab_list::TabList;
 use crate::document::{self, TextFormat};
 use crate::paths::{self, same_path};
@@ -100,6 +101,9 @@ impl Workspace {
         let changes = cx.subscribe(&editor, {
             let loading = loading.clone();
             move |this, editor, event: &InputEvent, cx| {
+                if matches!(event, InputEvent::Change) {
+                    this.csharp_text_changed(&editor, cx);
+                }
                 if matches!(event, InputEvent::Change) && !loading.get() {
                     if let Some(doc) = this.docs.iter_mut().find(|d| d.id() == editor.entity_id()) {
                         if !doc.dirty {
@@ -116,6 +120,9 @@ impl Workspace {
                 this.follow_edits(&path, event);
             }
         });
+        if is_csharp(path) {
+            self.attach_csharp(&editor, path, cx);
+        }
         let ix = self.docs.push(Doc {
             path: path.to_path_buf(),
             title: paths::file_name(path).into(),
@@ -219,9 +226,10 @@ impl Workspace {
     }
 
     pub(super) fn remove_doc(&mut self, ix: usize, window: &mut Window, cx: &mut Context<Self>) {
-        if self.docs.remove(ix).is_none() {
+        let Some(doc) = self.docs.remove(ix) else {
             return;
-        }
+        };
+        self.csharp_doc_closed(&doc.path);
         if let Some(a) = self.docs.active_index() {
             self.activate(a, true, window, cx);
         }
@@ -236,7 +244,9 @@ impl Workspace {
         };
         let clean: Vec<usize> = (0..self.docs.len()).rev().filter(|&i| self.docs[i].id() != keep && !self.docs[i].dirty).collect();
         for ix in clean {
-            self.docs.remove(ix);
+            if let Some(doc) = self.docs.remove(ix) {
+                self.csharp_doc_closed(&doc.path);
+            }
         }
         if let Some(ix) = self.docs.position_of(keep) {
             self.activate(ix, true, window, cx);

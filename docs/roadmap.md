@@ -14,16 +14,21 @@
   watches, unhandled exceptions.
 - MCP server (HTTP + stdio bridge) with build, run, status, output, startup, open-file and
   debugging tools.
+- Folder projects: any folder opens as a project of its own kind (files, git, search,
+  terminals); the project kind is saved with it.
+- Go to definition (F12, Ctrl+click, MCP `go_to_definition`) from Microsoft's Roslyn language
+  server, installed with `dotnet tool install`; the .NET tools install at start while a .NET
+  project is listed.
 
 ## Next
 
-1. **Roslyn code intelligence** (BR-24): turn `roslyn/VsMini.Roslyn` into a stdio sidecar using
-   `MSBuildWorkspace`; wire F12, Shift+F12, Ctrl+F12, hover, completion and diagnostics into the
-   editor. Remove Photino and the unused Monaco copy from that project (decide first).
+1. **Roslyn code intelligence, next** (BR-24): find references (Shift+F12), go to implementation
+   (Ctrl+F12), hover, completion and diagnostics, through the same language server as go to
+   definition. Decide whether to delete the superseded `roslyn/VsMini.Roslyn` prototype.
 2. **Terminal performance** (TR-34): keep the UI responsive while a large build streams output.
 3. **Terminal selection and copy** (BR-42), then mouse reporting.
 4. **Error list** panel (BR-35).
-5. **MCP:** authentication token; code-intelligence tools once Roslyn is in (BR-52).
+5. **MCP:** authentication token; more code-intelligence tools (references) (BR-52).
 6. **Go To All** / find in files.
 7. **Debugger, next steps** (BR-36): conditional breakpoints, Watch, values on hover, a Breakpoints
    list, other threads' stacks.

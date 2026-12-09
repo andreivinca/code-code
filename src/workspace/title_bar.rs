@@ -103,11 +103,11 @@ impl Workspace {
     }
 
     fn render_toolbar(&self, cx: &mut Context<Self>) -> impl IntoElement {
-        let has_solution = self.solution.is_some();
+        let has_solution = self.solution().is_some();
         let idle = self.run.state == RunState::Idle;
 
         let weak = cx.weak_entity();
-        let configs = self.solution.as_ref().map(|s| s.configurations.clone()).unwrap_or_default();
+        let configs = self.solution().map(|s| s.configurations.clone()).unwrap_or_default();
         let current_config = self.configuration.clone();
         let config_button = buttons::filled_button(Button::new("configuration"), cx)
             .label(self.configuration.clone())
@@ -125,7 +125,7 @@ impl Workspace {
             });
 
         let weak = cx.weak_entity();
-        let solution = self.solution.clone();
+        let solution = self.solution().cloned();
         let current = self.startup.clone();
         let startup_button = buttons::filled_button(Button::new("startup"), cx)
             .label(self.startup_label())
@@ -160,7 +160,7 @@ impl Workspace {
             });
 
         // Launch profile (http/https) when a single project is selected.
-        let profile_button = match (&self.solution, &self.startup) {
+        let profile_button = match (self.solution(), &self.startup) {
             (Some(solution), Some(Startup::Project(ix))) if solution.projects[*ix].profiles.len() > 1 => {
                 let ix = *ix;
                 let profiles: Vec<String> = solution.projects[ix].profiles.iter().map(|p| p.name.clone()).collect();

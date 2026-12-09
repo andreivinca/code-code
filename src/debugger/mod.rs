@@ -7,7 +7,6 @@ mod breakpoints;
 mod client;
 mod inspect;
 mod install;
-mod protocol;
 mod types;
 
 pub use adapter::{ensure_netcoredbg, find_netcoredbg};

@@ -1,4 +1,5 @@
-//! Solution Explorer model: solution folders, projects and their files.
+//! Explorer model: a solution's folders, projects and their files, or the files
+//! of a folder.
 //!
 //! Scanning happens on a background thread into plain [`Node`]s (which are
 //! `Send`); [`to_tree_items`] converts them to tree items on the UI thread.
@@ -72,6 +73,34 @@ pub fn scan(solution: &Solution) -> Node {
         label: format!("Solution '{}' ({count} of {count} projects)", solution.name),
         children,
     }
+}
+
+/// The files of a folder project: everything but `.git` and the folders in `skip`.
+pub fn scan_folder(dir: &Path, skip: &HashSet<PathBuf>) -> Node {
+    Node { id: format!("d:{}", dir.display()), label: paths::file_name(dir), children: folder_nodes(dir, skip) }
+}
+
+fn folder_nodes(dir: &Path, skip: &HashSet<PathBuf>) -> Vec<Node> {
+    let Ok(entries) = fs::read_dir(dir) else { return Vec::new() };
+    let mut dirs = Vec::new();
+    let mut files = Vec::new();
+    for entry in entries.flatten() {
+        let path = entry.path();
+        let name = entry.file_name().to_string_lossy().into_owned();
+        let Ok(ft) = entry.file_type() else { continue };
+        if ft.is_dir() {
+            if name == ".git" || skip.contains(&path) {
+                continue;
+            }
+            dirs.push(Node { id: format!("d:{}", path.display()), label: name, children: folder_nodes(&path, skip) });
+        } else {
+            files.push(Node { id: file_id(&path), label: name, children: Vec::new() });
+        }
+    }
+    dirs.sort_by_key(|d| d.label.to_lowercase());
+    files.sort_by_key(|f| f.label.to_lowercase());
+    dirs.extend(files);
+    dirs
 }
 
 fn sln_nodes(nodes: &[SlnNode], solution: &Solution, project_dirs: &HashSet<PathBuf>, parent: &str) -> Vec<Node> {
@@ -246,11 +275,9 @@ pub fn expanded_ids(items: &[TreeItem], out: &mut HashSet<String>) {
     }
 }
 
-/// Initial expansion: the solution and its solution folders, like VS.
-pub fn default_expanded(node: &Node, out: &mut HashSet<String>) {
-    if matches!(kind_of(&node.id), NodeKind::Solution) {
-        out.insert(node.id.clone());
-    }
+/// Initial expansion: the solution, like VS, or the folder of a folder project.
+pub fn default_expanded(root: &Node, out: &mut HashSet<String>) {
+    out.insert(root.id.clone());
 }
 
 /// Ids from the root to the item for `path`, to reveal it in the tree.

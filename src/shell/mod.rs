@@ -3,6 +3,7 @@
 //! A project keeps its documents, terminals (and the processes in them) and explorer state
 //! while another project is shown. Projects load the first time they are selected.
 
+mod dependencies;
 mod projects_panel;
 mod tools;
 
@@ -14,15 +15,16 @@ use gpui_kit::*;
 
 pub use projects_panel::ProjectsPanel;
 
-use crate::dotnet::Solution;
 use crate::git;
 use crate::paths::same_path;
-use crate::state::{AppState, SharedState};
+use crate::project::{self, ProjectKind};
+use crate::state::{AppState, SavedProject, SharedState};
 use crate::ui::prompts::{self, SaveChoice};
 use crate::workspace::{Workspace, WorkspaceEvent};
 
 struct Project {
     path: PathBuf,
+    kind: ProjectKind,
     name: SharedString,
     /// Git branch, or the parent folder, to tell worktrees of one solution apart.
     detail: SharedString,
@@ -31,10 +33,21 @@ struct Project {
 }
 
 impl Project {
-    fn new(path: PathBuf) -> Self {
-        let name = if path.is_dir() { path.file_name() } else { path.file_stem() };
+    fn new(path: PathBuf, kind: ProjectKind) -> Self {
+        let name = match kind {
+            ProjectKind::Folder => path.file_name(),
+            ProjectKind::DotNet => path.file_stem(),
+        };
         let name = name.map(|n| n.to_string_lossy().into_owned()).unwrap_or_else(|| path.display().to_string());
-        Self { detail: describe(&path), name: name.into(), path, workspace: None, _observe: None }
+        Self { detail: describe(&path), name: name.into(), path, kind, workspace: None, _observe: None }
+    }
+
+    /// The folder holding the project's files.
+    fn dir(&self) -> &Path {
+        match self.kind {
+            ProjectKind::Folder => &self.path,
+            ProjectKind::DotNet => self.path.parent().unwrap_or(&self.path),
+        }
     }
 }
 
@@ -45,6 +58,8 @@ pub struct Shell {
     active: Option<usize>,
     /// The start page, shown while no project is open.
     start: Option<Entity<Workspace>>,
+    /// Whether the .NET tools have been checked for (and installed) this session.
+    dotnet_tools_checked: bool,
 }
 
 impl Shell {
@@ -53,18 +68,19 @@ impl Shell {
         let weak = cx.weak_entity();
         let panel = cx.new(|_| ProjectsPanel::new(weak, state.clone()));
 
-        let (mut paths, last_active) = {
+        let (mut saved, last_active) = {
             let s = state.borrow();
-            let mut paths = s.projects.clone();
+            let mut saved = s.projects.clone();
             // First run with projects: start from the last solution.
-            if paths.is_empty() {
-                paths.extend(s.recent.first().cloned());
+            if saved.is_empty() {
+                saved.extend(s.recent.first().map(|path| SavedProject { path: path.clone(), kind: ProjectKind::of(path) }));
             }
-            (paths, s.active_project.clone())
+            (saved, s.active_project.clone())
         };
-        paths.retain(|p| p.exists());
+        saved.retain(|p| p.path.exists());
 
-        let mut this = Self { state, panel, projects: paths.into_iter().map(Project::new).collect(), active: None, start: None };
+        let projects = saved.into_iter().map(|p| Project::new(p.path, p.kind)).collect();
+        let mut this = Self { state, panel, projects, active: None, start: None, dotnet_tools_checked: false };
         this.install_close_guard(window, cx);
         let mcp_error = this.start_mcp(window, cx).err();
         match open {
@@ -82,13 +98,14 @@ impl Shell {
         if let (Some(error), Some(workspace)) = (mcp_error, this.current()) {
             workspace.update(cx, |w, cx| w.set_status(error, cx));
         }
+        this.install_missing_tools(cx);
         this
     }
 
     fn loaded_workspace(&mut self, ix: usize, window: &mut Window, cx: &mut Context<Self>) -> anyhow::Result<Entity<Workspace>> {
         if self.projects[ix].workspace.is_none() {
-            let solution = Solution::open(&self.projects[ix].path)?;
-            self.attach(ix, Rc::new(solution), window, cx);
+            let opened = project::Project::open(&self.projects[ix].path, self.projects[ix].kind)?;
+            self.attach(ix, opened, window, cx);
             cx.notify();
         }
         Ok(self.projects[ix].workspace.clone().expect("attached above"))
@@ -106,9 +123,9 @@ impl Shell {
     }
 
     /// A workspace whose requests to open and close projects come back to the shell.
-    fn new_workspace(&self, solution: Option<Rc<Solution>>, window: &mut Window, cx: &mut Context<Self>) -> Entity<Workspace> {
+    fn new_workspace(&self, project: Option<project::Project>, window: &mut Window, cx: &mut Context<Self>) -> Entity<Workspace> {
         let (panel, state) = (self.panel.clone(), self.state.clone());
-        let workspace = cx.new(|cx| Workspace::new(solution, panel, state, window, cx));
+        let workspace = cx.new(|cx| Workspace::new(project, panel, state, window, cx));
         cx.subscribe_in(&workspace, window, Self::on_workspace_event).detach();
         workspace
     }
@@ -141,11 +158,12 @@ impl Shell {
         cx.notify();
     }
 
-    fn attach(&mut self, ix: usize, solution: Rc<Solution>, window: &mut Window, cx: &mut Context<Self>) {
-        let workspace = self.new_workspace(Some(solution.clone()), window, cx);
+    fn attach(&mut self, ix: usize, opened: project::Project, window: &mut Window, cx: &mut Context<Self>) {
+        let (path, name) = (opened.path().to_path_buf(), opened.name().to_string());
+        let workspace = self.new_workspace(Some(opened), window, cx);
         let project = &mut self.projects[ix];
-        project.path = solution.path.clone();
-        project.name = solution.name.clone().into();
+        project.path = path;
+        project.name = name.into();
         // Redraw the Projects panel when a background project starts or stops running.
         project._observe = Some(cx.observe(&workspace, |_, _, cx| cx.notify()));
         project.workspace = Some(workspace);
@@ -167,33 +185,25 @@ impl Shell {
         }
     }
 
-    /// Open (or show, if open) the solution at `path`, or the one in that folder, and
-    /// return its index. A worktree folder without a solution at its top resolves to the
-    /// solution an open project has at the same place in its own worktree.
+    /// Open (or show, if open) the project at `path` and return its index: a folder
+    /// opens as a folder, a `.sln`, `.slnx` or project file as a .NET solution.
     fn try_open_project(&mut self, path: PathBuf, window: &mut Window, cx: &mut Context<Self>) -> anyhow::Result<usize> {
         if let Some(ix) = self.projects.iter().position(|p| same_path(&p.path, &path)) {
             self.activate(ix, window, cx);
             return Ok(ix);
         }
-        let solution = match Solution::open(&path) {
-            Ok(s) => s,
-            Err(e) if path.is_dir() => self
-                .projects
-                .iter()
-                .find_map(|p| git::same_file_in_worktree(&p.path, &path))
-                .and_then(|found| Solution::open(&found).ok())
-                .ok_or(e)?,
-            Err(e) => return Err(e),
-        };
-        // A folder resolves to the solution inside it, which may already be open.
-        if let Some(ix) = self.projects.iter().position(|p| same_path(&p.path, &solution.path)) {
+        let kind = ProjectKind::of(&path);
+        let opened = project::Project::open(&path, kind)?;
+        // Opening spells the path canonically, which may name a project open already.
+        if let Some(ix) = self.projects.iter().position(|p| same_path(&p.path, opened.path())) {
             self.activate(ix, window, cx);
             return Ok(ix);
         }
-        self.projects.push(Project::new(solution.path.clone()));
+        self.projects.push(Project::new(opened.path().to_path_buf(), kind));
         let ix = self.projects.len() - 1;
-        self.attach(ix, Rc::new(solution), window, cx);
+        self.attach(ix, opened, window, cx);
         self.activate(ix, window, cx);
+        self.install_missing_tools(cx);
         Ok(ix)
     }
 
@@ -265,7 +275,7 @@ impl Shell {
 
     fn persist(&self) {
         let mut state = self.state.borrow_mut();
-        state.projects = self.projects.iter().map(|p| p.path.clone()).collect();
+        state.projects = self.projects.iter().map(|p| SavedProject { path: p.path.clone(), kind: p.kind }).collect();
         state.active_project = self.active.map(|ix| self.projects[ix].path.clone());
         state.save();
     }

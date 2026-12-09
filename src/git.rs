@@ -164,6 +164,15 @@ pub fn repo_root(dir: &Path) -> Option<PathBuf> {
     (!root.is_empty()).then(|| native(root))
 }
 
+/// The folders below `dir` that git ignores (`target`, `node_modules`, ...), as
+/// absolute paths; none outside a repository.
+pub fn ignored_dirs(dir: &Path) -> Vec<PathBuf> {
+    let Some(out) = git(dir, &["ls-files", "--others", "--ignored", "--exclude-standard", "--directory", "-z"]) else {
+        return Vec::new();
+    };
+    out.split('\0').filter_map(|p| p.strip_suffix('/')).map(|p| dir.join(native(p))).collect()
+}
+
 /// Git prints `/` even on Windows; use the platform's separator so paths compare
 /// equal to the ones the explorer and the editor tabs hold.
 fn native(path: &str) -> PathBuf {

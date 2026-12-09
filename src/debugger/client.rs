@@ -12,7 +12,7 @@ use anyhow::{anyhow, bail};
 use serde_json::{Value, json};
 use smol::channel::{self, Receiver, Sender};
 
-use super::protocol::{read_message, write_message};
+use crate::framing::{read_message, write_message};
 
 /// Something the adapter reported without being asked (`stopped`, `output`, ...).
 pub struct DapEvent {

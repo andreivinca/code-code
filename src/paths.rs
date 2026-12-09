@@ -56,6 +56,12 @@ pub fn relative_dir(path: &Path, base: &Path) -> String {
     path.parent().map(|p| p.strip_prefix(base).unwrap_or(p).to_string_lossy().replace('\\', "/")).unwrap_or_default()
 }
 
+/// The file `program` names in a folder of the `PATH`, if one has it.
+pub fn find_on_path(program: &str) -> Option<PathBuf> {
+    let paths = std::env::var_os("PATH")?;
+    std::env::split_paths(&paths).map(|dir| dir.join(program)).find(|p| p.is_file())
+}
+
 #[cfg(test)]
 mod tests {
     use std::path::{Path, PathBuf};

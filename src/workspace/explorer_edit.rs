@@ -81,7 +81,7 @@ impl Workspace {
     pub(super) fn folder_of_row(&self, id: &str) -> Option<PathBuf> {
         match explorer::kind_of(id) {
             NodeKind::Folder => explorer::path_of(id),
-            NodeKind::Project => explorer::project_of(id).and_then(|ix| self.solution.as_ref().map(|s| s.projects[ix].dir.clone())),
+            NodeKind::Project => explorer::project_of(id).and_then(|ix| self.solution().map(|s| s.projects[ix].dir.clone())),
             _ => None,
         }
     }
@@ -117,6 +117,10 @@ impl Workspace {
             return;
         }
         let Some(path) = explorer::path_of(id) else { return };
+        if let Err(error) = self.check_not_project_folder(&path) {
+            self.set_status(format!("{error:#}"), cx);
+            return;
+        }
         let answer = prompts::confirm_delete(&paths::file_name(&path), window, cx);
         cx.spawn_in(window, async move |this, cx| {
             if answer.await {
@@ -178,6 +182,10 @@ impl Workspace {
             return;
         }
         let Some(path) = explorer::path_of(id) else { return };
+        if let Err(error) = self.check_not_project_folder(&path) {
+            self.set_status(format!("{error:#}"), cx);
+            return;
+        }
         let name = paths::file_name(&path);
         // A file's name is selected without its extension, so typing keeps it.
         let selected = match name.rsplit_once('.') {
@@ -261,6 +269,10 @@ impl Workspace {
             if let Some(marks) = &self.docs[ix].debug_marks {
                 self.move_debug_marks(marks, &path, cx);
             }
+            if let Some(editor) = self.docs[ix].editor().cloned() {
+                let old = self.docs[ix].path.clone();
+                self.csharp_doc_moved(&editor, &old, &path, cx);
+            }
             let doc = &mut self.docs[ix];
             doc.title = paths::file_name(&path).into();
             doc.path = path;
@@ -296,6 +308,7 @@ impl Workspace {
     /// Rename the file or folder `from` to `name` (in the same folder).
     pub fn rename_path(&mut self, from: &Path, name: &str, cx: &mut Context<Self>) -> anyhow::Result<PathBuf> {
         anyhow::ensure!(from.exists(), "No such file or folder: {}", from.display());
+        self.check_not_project_folder(from)?;
         if name == paths::file_name(from) {
             return Ok(from.to_path_buf());
         }
@@ -329,6 +342,7 @@ impl Workspace {
     pub fn move_path(&mut self, from: &Path, folder: &Path, cx: &mut Context<Self>) -> anyhow::Result<PathBuf> {
         anyhow::ensure!(from.exists(), "No such file or folder: {}", from.display());
         anyhow::ensure!(folder.is_dir(), "No such folder: {}", folder.display());
+        self.check_not_project_folder(from)?;
         let name = paths::file_name(from);
         anyhow::ensure!(paths::can_move_into(from, folder), "'{name}' cannot move into {}", folder.display());
         let to = folder.join(&name);
@@ -352,6 +366,7 @@ impl Workspace {
 
     /// Delete `path` and what is in it for good; its open editors close, unsaved or not.
     pub fn delete_path(&mut self, path: &Path, window: &mut Window, cx: &mut Context<Self>) -> anyhow::Result<()> {
+        self.check_not_project_folder(path)?;
         let deleted = match path.is_dir() {
             true => fs::remove_dir_all(path),
             false => fs::remove_file(path),
@@ -366,6 +381,15 @@ impl Workspace {
         self.marks.borrow_mut().breakpoints.remove(path);
         self.persist();
         self.rescan_tree(false, cx);
+        Ok(())
+    }
+}
+
+impl Workspace {
+    /// The project's own folder (or one holding it) is not renamed, moved or deleted from inside it.
+    pub(super) fn check_not_project_folder(&self, path: &Path) -> anyhow::Result<()> {
+        let inside = self.project.as_ref().is_some_and(|p| p.dir().starts_with(path));
+        anyhow::ensure!(!inside, "{} holds the project; close the project to change it", path.display());
         Ok(())
     }
 }

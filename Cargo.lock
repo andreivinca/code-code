@@ -963,12 +963,14 @@ dependencies = [
  "anyhow",
  "dirs 6.0.0",
  "gpui-kit",
+ "lsp-types",
  "notify",
  "quick-xml 0.38.4",
  "regex",
  "serde",
  "serde_json",
  "smol",
+ "url",
 ]
 
 [[package]]

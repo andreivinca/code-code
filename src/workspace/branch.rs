@@ -17,11 +17,11 @@ impl Workspace {
         if self.close_status_popup(&anchor, cx) {
             return;
         }
-        let Some(solution) = self.solution.clone() else {
+        let Some(dir) = self.project.as_ref().map(|p| p.dir().to_path_buf()) else {
             return;
         };
         let current = self.branch.as_ref().map(|b| b.to_string());
-        let picker = cx.new(|cx| Palette::new(BranchPicker::new(solution.dir.clone(), current), window, cx));
+        let picker = cx.new(|cx| Palette::new(BranchPicker::new(dir, current), window, cx));
         let subscription = cx.subscribe_in(&picker, window, |this, _, event: &PaletteEvent<BranchChoice>, window, cx| {
             this.status_popup = None;
             match event {
@@ -30,8 +30,8 @@ impl Workspace {
                 }
                 PaletteEvent::Chosen(BranchChoice::Switch(branch)) => this.switch_branch(branch.clone(), window, cx),
                 PaletteEvent::Chosen(BranchChoice::OpenWorktree(path)) => {
-                    if let Some(solution) = &this.solution {
-                        let target = branch_picker::worktree_target(&solution.path, path);
+                    if let Some(project) = &this.project {
+                        let target = branch_picker::worktree_target(project.path(), path);
                         this.open_project(target, cx);
                     }
                 }
@@ -45,7 +45,7 @@ impl Workspace {
 
     /// `git switch` in the background; the watcher then reloads the files that changed.
     fn switch_branch(&mut self, branch: String, window: &mut Window, cx: &mut Context<Self>) {
-        let Some(solution) = self.solution.clone() else { return };
+        let Some(dir) = self.project.as_ref().map(|p| p.dir().to_path_buf()) else { return };
         let dirty = self.dirty_count();
         if dirty > 0 {
             self.status = format!("Save or discard your changes ({dirty} unsaved file(s)) before switching branches").into();
@@ -54,7 +54,6 @@ impl Workspace {
         }
         self.status = format!("Switching to {branch}...").into();
         cx.notify();
-        let dir = solution.dir.clone();
         let target = branch.clone();
         let task = cx.background_spawn(async move {
             let root = crate::git::repo_root(&dir).ok_or_else(|| "Not a git repository".to_string())?;

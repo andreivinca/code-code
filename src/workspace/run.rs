@@ -121,7 +121,7 @@ impl Workspace {
     }
 
     fn ensure_idle(&self) -> anyhow::Result<()> {
-        anyhow::ensure!(self.solution.is_some(), "No solution is open");
+        anyhow::ensure!(self.solution().is_some(), "Build, run and debug need a .NET solution, and none is open");
         anyhow::ensure!(self.run.state == RunState::Idle, "The project is already {}; stop it first", self.run.state.as_str());
         Ok(())
     }
@@ -132,7 +132,7 @@ impl Workspace {
     }
 
     pub fn set_startup_named(&mut self, name: &str, cx: &mut Context<Self>) -> anyhow::Result<()> {
-        let solution = self.solution.clone().ok_or_else(|| anyhow::anyhow!("No solution is open"))?;
+        let solution = self.solution().cloned().ok_or_else(|| anyhow::anyhow!("Build, run and debug need a .NET solution, and none is open"))?;
         let startup = if let Some(profile) = solution.launch_profiles.iter().find(|l| l.name.eq_ignore_ascii_case(name)) {
             Startup::Profile(profile.name.clone())
         } else if let Some((ix, _)) = solution.startable_projects().find(|(_, p)| p.name.eq_ignore_ascii_case(name)) {
@@ -145,7 +145,7 @@ impl Workspace {
     }
 
     pub fn set_configuration_named(&mut self, name: &str, cx: &mut Context<Self>) -> anyhow::Result<()> {
-        let solution = self.solution.clone().ok_or_else(|| anyhow::anyhow!("No solution is open"))?;
+        let solution = self.solution().cloned().ok_or_else(|| anyhow::anyhow!("Build, run and debug need a .NET solution, and none is open"))?;
         let config = solution
             .configurations
             .iter()
@@ -168,7 +168,7 @@ impl Workspace {
     }
 
     pub(super) fn set_run_profile(&mut self, ix: usize, profile: String, cx: &mut Context<Self>) {
-        let Some(solution) = &self.solution else { return };
+        let Some(solution) = self.solution() else { return };
         let mut state = self.state.borrow_mut();
         state.solution_mut(&solution.path).set_run_profile(&solution.projects[ix].path, profile);
         state.save();
@@ -176,7 +176,7 @@ impl Workspace {
     }
 
     pub(super) fn startup_projects(&self) -> Vec<usize> {
-        let Some(solution) = &self.solution else { return Vec::new() };
+        let Some(solution) = self.solution() else { return Vec::new() };
         match &self.startup {
             Some(Startup::Project(ix)) => vec![*ix],
             Some(Startup::Profile(name)) => solution
@@ -190,7 +190,7 @@ impl Workspace {
     }
 
     pub(super) fn startup_label(&self) -> String {
-        let Some(solution) = &self.solution else { return "Startup".into() };
+        let Some(solution) = self.solution() else { return "Startup".into() };
         match &self.startup {
             Some(Startup::Profile(name)) => name.clone(),
             Some(Startup::Project(ix)) => solution.projects[*ix].name.clone(),
@@ -199,7 +199,7 @@ impl Workspace {
     }
 
     pub(super) fn run_profile_for(&self, ix: usize) -> Option<String> {
-        let solution = self.solution.as_ref()?;
+        let solution = self.solution()?;
         let project = &solution.projects[ix];
         let chosen = self.state.borrow().solution(&solution.path).and_then(|s| s.run_profile(&project.path).cloned());
         chosen
@@ -212,7 +212,7 @@ impl Workspace {
         if self.run.state != RunState::Idle {
             return;
         }
-        let Some(solution) = self.solution.clone() else { return };
+        let Some(solution) = self.solution().cloned() else { return };
         let projects = self.startup_projects();
         if projects.is_empty() {
             self.status = "Select a startup project first.".into();
@@ -231,7 +231,7 @@ impl Workspace {
         if self.run.state != RunState::Idle {
             return;
         }
-        let Some(solution) = self.solution.clone() else { return };
+        let Some(solution) = self.solution().cloned() else { return };
         self.save_all(cx);
         self.run.pending = None;
         let paths: Vec<PathBuf> = match scope {
@@ -374,7 +374,7 @@ impl Workspace {
 
     /// The `launchSettings.json` profile `target` starts with.
     pub(super) fn launch_settings(&self, target: &RunTarget) -> Option<&RunProfile> {
-        let solution = self.solution.as_ref()?;
+        let solution = self.solution()?;
         let ix = solution.project_by_path(&target.project)?;
         let name = target.profile.as_ref()?;
         solution.projects[ix].profiles.iter().find(|p| &p.name == name)

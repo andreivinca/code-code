@@ -83,6 +83,7 @@ impl Shell {
             Tool::Move => self.move_path(args, window, cx),
             Tool::CopyFile => self.copy_file(args, window, cx),
             Tool::Delete => self.delete(args, window, cx),
+            Tool::GoToDefinition => self.go_to_definition(args, window, cx),
         }
     }
 
@@ -173,7 +174,7 @@ impl Shell {
 
     fn list_worktrees(&self, args: &ToolArgs) -> anyhow::Result<ToolResult> {
         let ix = self.project_index(args.text("project"))?;
-        let dir = self.projects[ix].path.parent().map(Path::to_path_buf).unwrap_or_default();
+        let dir = self.projects[ix].dir().to_path_buf();
         let root = git::repo_root(&dir).ok_or_else(|| anyhow::anyhow!("{} is not in a git repository", dir.display()))?;
         let worktrees: Vec<_> = git::worktrees(&root)
             .into_iter()
@@ -316,6 +317,24 @@ impl Shell {
         Ok(ToolResult::Done(json!({ "deleted": path })))
     }
 
+    /// Where a symbol is defined, once the language server has loaded the solution
+    /// (or the timeout passed: then it answers with what it knows).
+    fn go_to_definition(&mut self, args: &ToolArgs, window: &mut Window, cx: &mut Context<Self>) -> anyhow::Result<ToolResult> {
+        let (path, workspace) = self.path_and_workspace(args, window, cx)?;
+        let line = args.number("line").ok_or_else(|| anyhow::anyhow!("`line` is required"))? as usize;
+        let column = args.number("column").ok_or_else(|| anyhow::anyhow!("`column` is required"))? as usize;
+        let timeout = Duration::from_secs(args.number("timeout_seconds").unwrap_or(120));
+        workspace.update(cx, |w, cx| w.start_csharp_for(&path, cx))?;
+        Ok(ToolResult::Later(cx.spawn(async move |_, cx| {
+            let deadline = Instant::now() + timeout;
+            while Instant::now() < deadline && !cx.update(|cx| workspace.read(cx).csharp_settled()) {
+                cx.background_executor().timer(Duration::from_millis(300)).await;
+            }
+            let links = cx.update(|cx| workspace.read(cx).definitions_at(&path, line, column, cx))?.await?;
+            Ok(cx.update(|cx| workspace.read(cx).definitions_json(&links, cx)))
+        })))
+    }
+
     /// The `path` a file tool acts on, and the project it acts in: the one named, else
     /// the one whose folder holds the path.
     fn path_and_workspace(&mut self, args: &ToolArgs, window: &mut Window, cx: &mut Context<Self>) -> anyhow::Result<(PathBuf, Entity<Workspace>)> {
@@ -334,7 +353,7 @@ impl Shell {
         self.projects
             .iter()
             .enumerate()
-            .filter_map(|(ix, p)| p.path.parent().filter(|dir| path.starts_with(dir)).map(|dir| (ix, dir.as_os_str().len())))
+            .filter_map(|(ix, p)| Some(p.dir()).filter(|dir| path.starts_with(dir)).map(|dir| (ix, dir.as_os_str().len())))
             .max_by_key(|(_, len)| *len)
             .map(|(ix, _)| ix)
             .or(self.active)
@@ -373,6 +392,7 @@ impl Shell {
                 json!({
                     "name": p.name.to_string(),
                     "path": p.path,
+                    "kind": p.kind.as_str(),
                     "branch": p.detail.to_string(),
                     "active": self.active == Some(ix),
                     "loaded": workspace.is_some(),

@@ -4,7 +4,7 @@
 
 - Rust stable (edition 2024).
 - Windows: Visual Studio Build Tools with the MSVC toolset and a Windows SDK.
-- .NET SDK, to build and run the solutions you open (and the Roslyn helper later).
+- .NET SDK (10 or later), to build and run the solutions you open and to run the C# language server.
 
 ## Build, run, test
 
@@ -26,7 +26,7 @@ Rebuilding on Windows fails with "Access is denied" while `code-code.exe` is run
 
 ```
 src/          the app (see architecture.md for each module)
-roslyn/       the planned Roslyn helper (.NET)
+roslyn/       an earlier Roslyn helper prototype (.NET), superseded by the Roslyn language server (D-11)
 docs/         this documentation
 ```
 

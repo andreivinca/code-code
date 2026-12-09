@@ -1,16 +1,17 @@
 # code-code
 
 A minimal, fast Visual Studio-style IDE for .NET solutions, written in Rust on
-[GPUI Kit](https://gpui-kit.com) (Zed's GPU UI framework). Code intelligence
-will come from Roslyn (see `roslyn/`). Runs on Windows and Linux.
+[GPUI Kit](https://gpui-kit.com) (Zed's GPU UI framework). C# code intelligence
+comes from Microsoft's Roslyn language server. Runs on Windows and Linux.
 
 ![code-code with a solution open: projects on the left, the editor and terminal tabs in the middle, Solution Explorer on the right](docs/screenshot.png)
 
 ## What works
 
-- Opens `.sln`, `.slnx` or a project file (`File > Open Solution`, or pass the path).
-- **Projects** panel on the left: each opened solution or folder (e.g. a git
-  worktree) is a project with its own open files, terminals, running apps,
+- Opens `.sln`, `.slnx` or a project file as a .NET project (`File > Open Solution`,
+  or pass the path), and any folder as a folder project (**+** > Open Folder): its
+  files, git, search and terminals.
+- **Projects** panel on the left: each opened solution or folder is a project with its own open files, terminals, running apps,
   Solution Explorer and run settings. Switching keeps everything alive in the
   background; a dot shows projects that are building (orange) or running
   (green). Projects load on first selection and are restored on start.
@@ -24,6 +25,9 @@ will come from Roslyn (see `roslyn/`). Runs on Windows and Linux.
   - **Changes** (git repositories only): the changed files as a folder tree
     with their status; click one to see its diff against HEAD.
 - **Go to File** (Ctrl+P): fuzzy file finder, like VS Code's.
+- **Go to Definition** (F12, Ctrl+click) in C# files of a .NET project, across the
+  solution and into decompiled framework source, from the Roslyn language server
+  (installed with `dotnet tool install` on first use).
 - Editor tabs with syntax highlighting (tree-sitter), find/replace (Ctrl+F),
   keeps each file's BOM and line endings, reloads files changed on disk by
   other tools (unless you have unsaved edits).

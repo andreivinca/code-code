@@ -3,6 +3,7 @@
 
 use std::path::PathBuf;
 
+use gpui_kit::component::input::GoToDefinition;
 use gpui_kit::*;
 
 use super::debug::Step;
@@ -54,6 +55,9 @@ gpui_kit::actions!(
 /// The key context of a focused tree (gpui-kit's `Tree`), for the Solution Explorer's keys.
 const TREE: &str = "Tree";
 
+/// The key context of a focused editor (gpui-kit's `Input`), for the actions it handles itself.
+const EDITOR: &str = "Input";
+
 /// `mod!("s")` is Cmd+S on macOS and Ctrl+S elsewhere (like Visual Studio).
 macro_rules! m {
     ($keys:literal) => {
@@ -84,6 +88,7 @@ pub fn bind_keys(cx: &mut App) {
         KeyBinding::new("f11", StepInto, None),
         KeyBinding::new("shift-f11", StepOut, None),
         KeyBinding::new("f9", ToggleBreakpoint, None),
+        KeyBinding::new("f12", GoToDefinition, Some(EDITOR)),
         KeyBinding::new(m!("shift-b"), BuildSolution, None),
         KeyBinding::new("ctrl-`", ToggleTerminal, None),
         KeyBinding::new("ctrl-shift-`", NewTerminal, None),
@@ -143,7 +148,7 @@ impl Workspace {
     }
 
     fn on_go_to_file(&mut self, _: &GoToFile, window: &mut Window, cx: &mut Context<Self>) {
-        let Some(solution) = self.solution.clone() else { return };
+        let Some(dir) = self.project.as_ref().map(|p| p.dir().to_path_buf()) else { return };
         if self.refocus_palette::<QuickOpen>(window, cx) {
             return;
         }
@@ -153,7 +158,7 @@ impl Workspace {
             let path = recent.remove(active);
             recent.push(path);
         }
-        let files = QuickOpen::new(self.explorer.root.as_ref(), &solution.dir, recent);
+        let files = QuickOpen::new(self.explorer.root.as_ref(), &dir, recent);
         self.show_palette(files, |this, path, window, cx| this.open_file(path, true, window, cx), window, cx);
     }
 
@@ -172,7 +177,7 @@ impl Workspace {
     }
 
     fn on_close_solution(&mut self, _: &CloseSolution, _: &mut Window, cx: &mut Context<Self>) {
-        if self.solution.is_some() {
+        if self.project.is_some() {
             cx.emit(WorkspaceEvent::CloseProject);
         }
     }

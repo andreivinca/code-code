@@ -112,11 +112,11 @@ impl Workspace {
             .p_8()
             .gap_4()
             .bg(theme.background)
-            .child(div().text_2xl().font_weight(FontWeight::SEMIBOLD).child(if self.solution.is_some() { "No document open" } else { "code-code" }))
+            .child(div().text_2xl().font_weight(FontWeight::SEMIBOLD).child(if self.project.is_some() { "No document open" } else { "code-code" }))
             .child(
                 div()
                     .text_color(theme.muted_foreground)
-                    .child(if self.solution.is_some() { "Open a file from the Solution Explorer." } else { "Open a .sln, .slnx or project file to get started." }),
+                    .child(if self.project.is_some() { "Open a file from the Explorer." } else { "Open a solution, or add a solution or folder with + in the Projects panel." }),
             )
             .child(
                 h_flex()

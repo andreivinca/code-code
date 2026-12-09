@@ -7,6 +7,8 @@ use std::rc::Rc;
 
 use serde::{Deserialize, Serialize};
 
+use crate::project::ProjectKind;
+
 #[derive(Debug, Default, Clone, Serialize, Deserialize)]
 pub struct AppState {
     #[serde(default)]
@@ -15,12 +17,38 @@ pub struct AppState {
     pub solutions: HashMap<String, SolutionState>,
     /// Solutions listed in the Projects panel, in display order.
     #[serde(default)]
-    pub projects: Vec<PathBuf>,
+    pub projects: Vec<SavedProject>,
     pub active_project: Option<PathBuf>,
     /// Width of the Projects panel, in pixels.
     pub projects_width: Option<f32>,
     /// Port of the MCP server (`http://127.0.0.1:<port>/mcp`).
     pub mcp_port: Option<u16>,
+}
+
+/// A project of the Projects panel.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(from = "SavedProjectForm")]
+pub struct SavedProject {
+    pub path: PathBuf,
+    pub kind: ProjectKind,
+}
+
+/// The ways a project has been saved: with its kind, or, before there were
+/// other kinds, as the path of a .NET solution.
+#[derive(Deserialize)]
+#[serde(untagged)]
+enum SavedProjectForm {
+    Typed { path: PathBuf, kind: ProjectKind },
+    Solution(PathBuf),
+}
+
+impl From<SavedProjectForm> for SavedProject {
+    fn from(form: SavedProjectForm) -> Self {
+        match form {
+            SavedProjectForm::Typed { path, kind } => SavedProject { path, kind },
+            SavedProjectForm::Solution(path) => SavedProject { path, kind: ProjectKind::DotNet },
+        }
+    }
 }
 
 /// One `AppState` shared by the shell and every project, so saves don't overwrite each other.
@@ -102,5 +130,25 @@ impl AppState {
 
     pub fn solution(&self, path: &Path) -> Option<&SolutionState> {
         self.solutions.get(&key(path))
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use std::path::PathBuf;
+
+    use super::{AppState, SavedProject};
+    use crate::project::ProjectKind;
+
+    #[test]
+    fn projects_load_with_their_kind_or_as_solutions() {
+        let json = r#"{ "projects": ["/src/App.slnx", { "path": "/src/docs", "kind": "folder" }] }"#;
+        let state: AppState = serde_json::from_str(json).unwrap();
+        assert_eq!(state.projects, vec![
+            SavedProject { path: PathBuf::from("/src/App.slnx"), kind: ProjectKind::DotNet },
+            SavedProject { path: PathBuf::from("/src/docs"), kind: ProjectKind::Folder },
+        ]);
+        let saved: AppState = serde_json::from_str(&serde_json::to_string(&state).unwrap()).unwrap();
+        assert_eq!(saved.projects, state.projects);
     }
 }

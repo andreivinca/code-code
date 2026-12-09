@@ -32,7 +32,7 @@ Supported protocol versions: `2025-06-18`, `2025-03-26`, `2024-11-05`.
 ## Choosing the project
 
 Most tools take an optional `project`: a project's **name**, its **git branch** or its
-**solution path**. Without it, the tool acts on the project shown in the IDE. A name shared by
+**path** (solution file or folder). Without it, the tool acts on the project shown in the IDE. A name shared by
 several worktrees is rejected with the list of paths to use instead. Projects that are listed
 but not loaded yet are loaded on demand (without switching the UI).
 
@@ -40,8 +40,8 @@ but not loaded yet are loaded on demand (without switching the UI).
 
 | Tool | Arguments | Result |
 | --- | --- | --- |
-| `list_projects` | none | Each project's name, path, branch, active/loaded flags and state (`idle`, `building`, `running`, `not loaded`). |
-| `get_status` | `project` | State, status text, configuration and options, startup and its options (launch profiles, startable projects), last build counts, open files, terminal tabs (index, title, kind, running, exit code). |
+| `list_projects` | none | Each project's name, path, kind (`dotnet` or `folder`), branch, active/loaded flags and state (`idle`, `building`, `running`, `not loaded`). |
+| `get_status` | `project` | Project path and kind, status text, open files, terminal tabs (index, title, kind, running, exit code); for a .NET project also its solution, state, configuration and options, startup and its options (launch profiles, startable projects) and last build counts. |
 | `build` | `project`, `target` (`solution` or `startup`), `rebuild`, `wait` (default true), `timeout_seconds` (default 600) | Build report (below). |
 | `get_build_errors` | `project` | Build report of the last build. |
 | `start` | `project`, `debug` (default false), `wait`, `timeout_seconds` | Ctrl+F5, or F5 with `debug`: the apps run under the debugger. With `wait`, returns after the build: either the apps are running or the errors. |
@@ -49,7 +49,7 @@ but not loaded yet are loaded on demand (without switching the UI).
 | `stop` | `project` | Ends the build and all started apps; returns the build report. |
 | `get_terminal_output` | `project`, `terminal` (tab title or index; default the selected tab), `tail_lines` (default 200, 0 = all) | Title, running, exit code, total line count, text. |
 | `set_startup` | `project`, `startup` (launch profile or project name), `configuration` | The new status. |
-| `open_project` | `path` (required) | Opens a solution, or a folder such as a git worktree, as a project and shows it. A worktree folder without a solution at its top opens the same solution as an open project of that repository. Returns the project's path to pass as `project`. |
+| `open_project` | `path` (required) | Opens a `.sln`/`.slnx`/project file as a .NET project, or a folder as a folder project, and shows it. Returns the project's path to pass as `project`. |
 | `list_worktrees` | `project` | The git worktrees of the project's repository: path, branch, and the project open for it, if any. |
 | `open_file` | `path` (required), `line`, `column`, `project` | Shows the file in its project (the project whose folder contains it, unless given) and switches the UI to it. |
 | `set_breakpoints` | `project`, `path` (required), `lines` (required, 1-based; empty removes) | Replaces the file's breakpoints; running debuggers get them at once. Returns all breakpoints. |
@@ -68,6 +68,7 @@ but not loaded yet are loaded on demand (without switching the UI).
 | `move` | `path`, `to_folder` (both required), `project` | Moves a file or folder into another folder, like dragging it in the Solution Explorer. Returns the new path. |
 | `copy_file` | `path`, `to_folder` (both required), `project` | Copies a file into a folder, like Copy and Paste; a name in use becomes `Name - Copy.ext`. Returns the new path. |
 | `delete` | `path` (required), `project` | Deletes a file or folder permanently, without asking; its editors close, unsaved changes included. |
+| `go_to_definition` | `path`, `line`, `column` (all required, 1-based; the column in characters), `project`, `timeout_seconds` (default 120) | Where the C# symbol there is defined, from the Roslyn language server: each definition's path, line, column and line text. Framework symbols point to decompiled source in a temporary file. Unsaved editor changes count. The first call starts the server and waits for the solution to load. .NET projects only. |
 
 ### Build report
 
@@ -146,9 +147,10 @@ Tool failures (for example "already building; stop it first") come back as tool 
   does (Build tab, app tabs, status bar).
 - `build`, `start` and `restart` keep the request open until the build ends. A large solution can
   exceed a client's tool timeout; pass `wait: false` and poll `get_build_errors` or `get_status`.
-- An agent working in its own git worktree calls `open_project` with the worktree's path, then
-  passes the returned path as `project` to `build`, `start` and the rest, so it builds and runs
-  its worktree's code. People switch the same way from the branch button in the status bar.
+- An agent working in its own git worktree calls `open_project` with the solution file in its
+  worktree, then passes the returned path as `project` to `build`, `start` and the rest, so it
+  builds and runs its worktree's code. (A worktree's folder opens as a folder project, which
+  has no build or run.) People switch from the branch button in the status bar.
 - To debug: `set_breakpoints`, `start` with `debug: true`, then `get_debug_state` with
   `wait: true` until it pauses; `step`, `continue` and `evaluate` from there, `stop` to end.
   Watches (`add_watch`) come back evaluated in every later debug state, and from `get_watches`.
