@@ -114,3 +114,19 @@ mod tests {
         }
     }
 }
+
+/// Size of an [`icon_button`]'s icon: bigger than the bar's text, so it is easy to see and to hit.
+const ICON_SIZE: Pixels = px(16.);
+
+/// A flat, full-height button showing only an icon, in `color`. Add its tooltip and its click handler.
+pub fn icon_button(id: impl Into<ElementId>, icon: Icon, color: Hsla) -> Stateful<Div> {
+    h_flex()
+        .id(id)
+        .flex_none()
+        .h_full()
+        .px_2()
+        .items_center()
+        .cursor_pointer()
+        .hover(|s| s.bg(color.opacity(0.15)))
+        .child(icon.size(ICON_SIZE).text_color(color))
+}

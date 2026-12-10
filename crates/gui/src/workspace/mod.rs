@@ -27,8 +27,11 @@ use std::rc::Rc;
 use code_code_core::events::{DocumentId, TerminalId};
 use code_code_core::handle::WorkspaceHandle;
 use code_code_core::plugin::remote::RemoteProject;
+use code_code_core::state::{AppState, SharedState};
 use code_code_core::workspace::{Command, Focus, Pending, Reply};
+use gpui_kit::component::resizable::ResizableState;
 use gpui_kit::component::{ActiveTheme as _, h_flex, h_resizable, resizable_panel, v_flex, v_resizable};
+use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
 
 pub use actions::bind_keys;
@@ -36,7 +39,7 @@ pub use actions::bind_keys;
 use crate::panels::changes::{ChangesEvent, ChangesPanel};
 use crate::panels::debug::DebugPanel;
 use crate::panels::search::{SearchEvent, SearchPanel};
-use crate::shell::ProjectsPanel;
+use crate::shell::{LocalTerminals, ProjectsPanel};
 use crate::terminal::TerminalView;
 use crate::ui::status_bar::PopupAnchor;
 use editors::Editors;
@@ -46,6 +49,22 @@ use side_panel::RightTab;
 
 pub use remote::RemoteCommand;
 use remote::WaitingFlow;
+
+/// The panels of the left column, which every workspace view shows: this machine's
+/// own terminals, then the Projects panel. Either can be hidden.
+#[derive(Clone)]
+pub struct Panels {
+    pub projects: Entity<ProjectsPanel>,
+    pub local_terminals: Entity<LocalTerminals>,
+}
+
+impl Panels {
+    /// The widths of the visible ones: the local terminals', then the Projects panel's.
+    fn widths(&self, cx: &App) -> (Option<Pixels>, Option<Pixels>) {
+        let (local, projects) = (self.local_terminals.read(cx), self.projects.read(cx));
+        (local.is_visible().then(|| local.width()), projects.is_visible().then(|| projects.width()))
+    }
+}
 
 /// What a workspace asks of the shell, which owns the list of projects.
 pub enum WorkspaceEvent {
@@ -75,7 +94,10 @@ pub struct WorkspaceView {
     active_document: Option<DocumentId>,
     /// Call stack, locals and watches of the paused app.
     debug_panel: Entity<DebugPanel>,
-    projects_panel: Entity<ProjectsPanel>,
+    /// The panels of the left column.
+    panels: Panels,
+    /// What the window remembers between sessions: the panels' sizes, the right panel's tab.
+    state: SharedState,
     /// The port the MCP server listens on, which the status bar and the menu show.
     mcp_port: u16,
     /// The plugins' menu entries that open a project file (`Open Solution...`).
@@ -107,7 +129,8 @@ impl EventEmitter<WorkspaceEvent> for WorkspaceView {}
 impl WorkspaceView {
     pub fn new(
         model: WorkspaceHandle,
-        projects_panel: Entity<ProjectsPanel>,
+        panels: Panels,
+        state: SharedState,
         mcp_port: u16,
         open_commands: Rc<[&'static str]>,
         remote_commands: Rc<[RemoteCommand]>,
@@ -115,6 +138,7 @@ impl WorkspaceView {
         cx: &mut Context<Self>,
     ) -> Self {
         let has_project = model.read().project_info().is_some();
+        let right_tab = state.borrow().right_panel_tab.as_deref().and_then(RightTab::named).unwrap_or(RightTab::Explorer);
         let search = cx.new(|cx| SearchPanel::new(model.downgrade(), window, cx));
         let search_events = cx.subscribe_in(&search, window, |this, _, event: &SearchEvent, window, cx| match event {
             SearchEvent::OpenAt(path, line, column, len) => {
@@ -147,7 +171,8 @@ impl WorkspaceView {
             doc_tabs_scroll: ScrollHandle::new(),
             active_document: None,
             debug_panel,
-            projects_panel,
+            panels,
+            state,
             mcp_port,
             open_commands,
             remote_commands,
@@ -156,7 +181,7 @@ impl WorkspaceView {
             palette: None,
             waiting_flow: None,
             status_popup: None,
-            right_tab: RightTab::Explorer,
+            right_tab,
             search,
             changes,
             focus_serial: 0,
@@ -307,6 +332,17 @@ impl WorkspaceView {
         }
     }
 
+    /// What a resizable group calls after a drag: `remember` keeps the size of its second
+    /// panel (the bottom panel's height, the right panel's width), saved with the next state write.
+    fn remember_size(&self, remember: impl Fn(&mut AppState, f32) + 'static) -> impl Fn(&Entity<ResizableState>, &mut Window, &mut App) + 'static {
+        let state = self.state.clone();
+        move |group, _, cx| {
+            if let Some(size) = group.read(cx).sizes().get(1).filter(|size| **size > px(0.)) {
+                remember(&mut state.borrow_mut(), f32::from(*size));
+            }
+        }
+    }
+
     /// Opening and closing projects is the shell's job; it hears about this once
     /// the workspace's own update is over.
     fn open_project(&self, path: PathBuf, cx: &mut Context<Self>) {
@@ -324,9 +360,16 @@ impl Render for WorkspaceView {
     fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let (background, foreground) = (cx.theme().background, cx.theme().foreground);
         let show_terminal = self.model.read().bottom_panel_visible();
+        let (local_width, projects_width) = self.panels.widths(cx);
+        let (local_visible, projects_visible) = (local_width.is_some(), projects_width.is_some());
+        let (bottom_height, right_width) = {
+            let state = self.state.borrow();
+            (state.bottom_panel_height.map_or(px(240.), px), state.right_panel_width.map_or(px(340.), px))
+        };
         let center = v_resizable("center")
+            .on_resize(self.remember_size(|state, height| state.bottom_panel_height = Some(height)))
             .child(resizable_panel().child(self.render_editor_area(cx)))
-            .child(resizable_panel().size(px(240.)).visible(show_terminal).child(self.render_terminal_panel(cx)));
+            .child(resizable_panel().size(bottom_height).visible(show_terminal).child(self.render_terminal_panel(cx)));
         let root = v_flex().relative().size_full().key_context("Workspace").track_focus(&self.focus).bg(background).text_color(foreground);
         Self::handle_actions(root, cx)
             .child(self.render_title_bar(cx))
@@ -334,12 +377,14 @@ impl Render for WorkspaceView {
                 h_flex()
                     .flex_1()
                     .min_h_0()
-                    .child(self.projects_panel.clone())
+                    .when(local_visible, |el| el.child(self.panels.local_terminals.clone()))
+                    .when(projects_visible, |el| el.child(self.panels.projects.clone()))
                     .child(
                         div().flex_1().min_w_0().h_full().child(
                             h_resizable("main")
+                                .on_resize(self.remember_size(|state, width| state.right_panel_width = Some(width)))
                                 .child(resizable_panel().child(center))
-                                .child(resizable_panel().size(px(340.)).size_range(px(180.)..px(900.)).child(self.render_right_panel(cx))),
+                                .child(resizable_panel().size(right_width).size_range(px(180.)..px(900.)).child(self.render_right_panel(cx))),
                         ),
                     ),
             )

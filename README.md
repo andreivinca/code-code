@@ -138,7 +138,8 @@ MCP Server URL). The port is `mcp_port` in `%APPDATA%\code-code\state.json`.
 | `add_remote_project` | Add a project of another machine; tools given its path then run there |
 
 Tools take an optional `project` (name, git branch or solution path); the
-default is the project shown in the IDE.
+default is the project shown in the IDE. `project: "@local"` is this machine's
+own terminals, the panel left of the Projects panel.
 
 Without a window, `code-code serve [path/to/YourSolution.slnx]` runs code-code
 as a service piloted through MCP: the same projects, builds, apps, terminals

@@ -149,6 +149,8 @@ pub struct Ide {
     active: Option<usize>,
     /// The start page's workspace, while a frontend shows it (no project is open).
     start: Option<Model<Workspace>>,
+    /// This machine's own terminals, in no project: made the first time one asks for them.
+    local: Option<Model<Workspace>>,
     /// The kinds of project whose tools have been checked for (and installed) this session.
     tools_checked: Vec<String>,
     /// Who the frontend of this process (the window) is to its workspaces.
@@ -194,6 +196,7 @@ impl Ide {
             projects,
             active: None,
             start: None,
+            local: None,
             tools_checked: Vec::new(),
             frontend: FrontendId::next(),
             activity: activity.clone(),
@@ -275,9 +278,20 @@ impl Ide {
         self.projects.iter().filter_map(|p| p.handle(self.frontend)).chain(start).collect()
     }
 
-    /// The workspaces loaded in this process, the start page's included.
+    /// The workspaces loaded in this process, the start page's and the local one included.
     pub fn loaded_here(&self) -> Vec<Model<Workspace>> {
-        self.projects.iter().filter_map(|p| p.workspace.clone()).chain(self.start.clone()).collect()
+        self.projects.iter().filter_map(|p| p.workspace.clone()).chain(self.start.clone()).chain(self.local.clone()).collect()
+    }
+
+    /// The workspace of this machine's own terminals, in no project and running here
+    /// whichever project is shown; made, with a shell, the first time.
+    pub fn local_workspace(&mut self) -> Model<Workspace> {
+        if let Some(local) = &self.local {
+            return local.clone();
+        }
+        let local = self.new_workspace(None);
+        self.local = Some(local.clone());
+        local
     }
 
     /// The start page's workspace (a shell, no project), made the first time a frontend

@@ -735,7 +735,7 @@ impl PluginTool {
 fn project() -> Value {
     json!({
         "type": "string",
-        "description": "Project name, git branch or canonical project path returned by open_project/list_projects. Windows paths accept either slash style, case differences, trailing separators and dot segments. Defaults to the project shown in the IDE."
+        "description": "Project name, git branch or canonical project path returned by open_project/list_projects. Windows paths accept either slash style, case differences, trailing separators and dot segments. Defaults to the project shown in the IDE. \"@local\" is this machine's own terminals (the left terminal panel, in no project) for the terminal tools, get_status and wait_for_events; it is never a remote project's."
     })
 }
 

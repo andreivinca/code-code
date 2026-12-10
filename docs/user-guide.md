@@ -12,11 +12,21 @@ code-code context [project]    # what you have in front of you, as JSON, for age
 
 ## Layout
 
-- **Title bar:** `code-code` and the ☰ menu (same width as the Projects panel), the open
-  document tabs, the run toolbar, the solution name and the window buttons.
-- **Projects panel** (left): the open projects. Drag its right edge to resize.
-- **Editor** (center) with the **terminal panel** below it.
+- **Title bar:** `code-code` and the ☰ menu, above the first panel on the left (before the
+  document tabs when both are hidden), the open document tabs, the run toolbar, the solution
+  name and the window buttons.
+- **Local terminals** (far left): this machine's own terminals. They run here, in your home
+  folder, whichever project is shown (a remote one included), and stay when projects close:
+  a place to pilot the projects from (start agents, open more terminals). **+** adds one; the
+  panel icon in the Projects panel's part of the status bar (beside MCP), ☰ > View > Local
+  Terminals or Ctrl+Alt+` shows or hides the panel. Drag its right edge to resize.
+- **Projects panel** (left): the open projects. Drag its right edge to resize; the panel icon
+  at the start of the project's status bar (or ☰ > View > Projects) shows or hides it.
+- **Editor** (center) with the **terminal panel** below it: the project's terminals, which run
+  where the project runs.
 - **Solution Explorer** (right).
+- The layout is remembered: which panels are shown or hidden, their widths and heights, and
+  the right panel's tab. Each project remembers whether its bottom panel was shown.
 - **Status bar:** purple when idle, orange while building or running; shows the cursor
   position, line endings and encoding of the active file.
 

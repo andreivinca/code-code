@@ -19,6 +19,50 @@ use crate::ui::buttons;
 
 impl WorkspaceView {
     pub(super) fn render_title_bar(&self, cx: &mut Context<Self>) -> impl IntoElement {
+        // Each panel of the left column has its part at the top, in its color and as wide
+        // as it is, so the column runs from the top of the window to the bottom. The main
+        // menu is in the first one; with both panels hidden, before the document tabs.
+        let (local_width, projects_width) = self.panels.widths(cx);
+        let mut menu = Some(self.render_main_menu(cx));
+        let local = local_width.map(|width| self.render_left_part(width, menu.take(), cx));
+        let projects = projects_width.map(|width| self.render_left_part(width, menu.take(), cx));
+        // No bottom border: the left parts join the panels below, the active tab the editor.
+        TitleBar::new().pl_0().border_b_0().child(
+            h_flex()
+                .w_0()
+                .flex_1()
+                .min_w_0()
+                .h_full()
+                .items_center()
+                .children(local)
+                .children(projects)
+                .children(menu.map(|menu| {
+                    h_flex().h_full().flex_none().px_2().when(cfg!(target_os = "macos"), |el| el.pl(px(80.))).child(menu)
+                }))
+                .child(div().flex_1().min_w_0().h_full().overflow_hidden().children(self.render_doc_tabs(cx)))
+                .child(self.render_toolbar(cx)),
+        )
+    }
+
+    /// The part of the title bar above a panel of the left column, `width` wide; the
+    /// first one holds the main menu and leaves room for the traffic lights on macOS.
+    fn render_left_part(&self, width: Pixels, menu: Option<AnyElement>, cx: &App) -> Div {
+        let first = menu.is_some();
+        h_flex()
+            .w(width)
+            .h_full()
+            .flex_none()
+            .px_2()
+            .when(first && cfg!(target_os = "macos"), |el| el.pl(px(80.)))
+            .bg(theme::left_column_overlay(cx.theme().sidebar, cx.theme().title_bar))
+            // Continues the panel's divider up to the top edge.
+            .border_r_1()
+            .border_color(cx.theme().border)
+            .children(menu)
+    }
+
+    /// The main menu's button and the app's name.
+    fn render_main_menu(&self, cx: &mut Context<Self>) -> AnyElement {
         let mcp_url = code_code_mcp::local_url(self.mcp_port);
         let open_commands = self.open_commands.clone();
         let remote_commands = self.remote_commands.clone();
@@ -28,33 +72,11 @@ impl WorkspaceView {
             Some(project) => (SharedString::from(project.noun.clone()), SharedString::from(project.explorer_title.clone())),
             None => (SharedString::from("Project"), SharedString::from("Explorer")),
         };
-        // The left part is the top of the left column: as wide as the Projects panel and
-        // in its color, so the column runs from the top of the window to the bottom.
-        // On macOS it leaves room for the traffic lights.
-        let left_width = self.projects_panel.read(cx).width();
-        let border = cx.theme().border;
-        // No bottom border: the left part joins the panel below, the active tab the editor.
-        TitleBar::new().pl_0().border_b_0().child(
-            h_flex()
-                .w_0()
-                .flex_1()
-                .min_w_0()
-                .h_full()
-                .items_center()
-                .child(
-                    h_flex()
-                        .w(left_width)
-                        .h_full()
-                        .flex_none()
-                        .px_2()
-                        .when(cfg!(target_os = "macos"), |el| el.pl(px(80.)))
-                        .gap_1()
-                        .bg(theme::left_column_overlay(cx.theme().sidebar, cx.theme().title_bar))
-                        // Continues the Projects panel's divider up to the top edge.
-                        .border_r_1()
-                        .border_color(border)
-                        .child(
-                    div().occlude().child(buttons::ghost_button(Button::new("main-menu"))
+        h_flex()
+            .h_full()
+            .items_center()
+            .gap_1()
+            .child(div().occlude().child(buttons::ghost_button(Button::new("main-menu"))
                         .icon(IconName::Menu)
                         .small()
                         .tooltip("Menu")
@@ -101,6 +123,8 @@ impl WorkspaceView {
                             .submenu("View", window, cx, move |menu, _, _| {
                                 menu.menu("Terminal", Box::new(ToggleTerminal))
                                     .menu("New Terminal", Box::new(NewTerminal))
+                                    .menu("Local Terminals", Box::new(ToggleLocalTerminals))
+                                    .menu("Projects", Box::new(ToggleProjects))
                                     .menu("Sync with Active Document", Box::new(RevealInExplorer))
                                     .separator()
                                     .menu(explorer_title.clone(), Box::new(ShowExplorer))
@@ -125,13 +149,9 @@ impl WorkspaceView {
                                     .separator()
                                     .menu("Toggle Breakpoint", Box::new(ToggleBreakpoint))
                             })
-                        })),
-                        )
-                        .child(div().px_1().font_weight(FontWeight::NORMAL).text_color(rgb(0xffffff)).child("code-code")),
-                )
-                .child(div().flex_1().min_w_0().h_full().overflow_hidden().children(self.render_doc_tabs(cx)))
-                .child(self.render_toolbar(cx)),
-        )
+                        })))
+            .child(div().px_1().font_weight(FontWeight::NORMAL).text_color(rgb(0xffffff)).child("code-code"))
+            .into_any_element()
     }
 
     /// The run toolbar of a project its plugin can run: what runs and how in one chip,

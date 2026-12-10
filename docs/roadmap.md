@@ -39,6 +39,8 @@
 - Agents wait for events (builds, apps, the debugger, saves, branch switches) instead of
   polling, and read the user's editor context (file, caret, selection), also as
   `code-code context` for hooks.
+- Local terminals: a panel left of the Projects panel with this machine's own terminals,
+  to pilot the projects from (also `project: "@local"` over MCP); the panels can be hidden.
 
 ## Next
 

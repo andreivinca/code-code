@@ -42,6 +42,10 @@ Most tools take an optional `project`: a project's **name**, its **git branch** 
 several worktrees is rejected with the list of paths to use instead. Projects that are listed
 but not loaded yet are loaded on demand (without switching the UI).
 
+`project: "@local"` is this machine's own terminals, the left panel's, which are in no project:
+the terminal tools (`open_terminal`, `execute_terminal_command`, `get_terminal_output`, ...),
+`get_status` and `wait_for_events` take it. It always means this machine, never a remote project.
+
 `open_project` and `list_projects` return a canonical `path` to use as `project` in later calls. On Windows, either slash style, case differences, trailing separators, and `.`/`..` segments are accepted consistently. For example, `E:/repo/App.slnx` and `E:\repo\App.slnx` identify the same open project. Unix paths remain case-sensitive.
 
 ## Tools

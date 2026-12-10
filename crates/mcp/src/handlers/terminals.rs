@@ -7,7 +7,7 @@ use code_code_core::workspace::{PanelTab, TabSelector, Workspace};
 use code_code_core::{Ide, paths};
 use serde_json::{Value, json};
 
-use super::resolve;
+use super::{LOCAL, resolve};
 use crate::reports;
 use crate::{Tool, ToolArgs};
 
@@ -44,10 +44,14 @@ pub(super) fn get_terminal_output(ide: &Model<Ide>, args: &ToolArgs) -> anyhow::
 }
 
 pub(super) fn terminal_tool(tool: Tool, ide: &Model<Ide>, args: &ToolArgs) -> anyhow::Result<Value> {
-    let (index, workspace) = ide.update(|ide| {
-        let index = ide.project_index(args.text("project"))?;
-        anyhow::Ok((index, ide.loaded_workspace(index)?))
+    let (index, workspace) = ide.update(|ide| match args.text("project") {
+        Some(LOCAL) => anyhow::Ok((None, ide.local_workspace())),
+        project => {
+            let index = ide.project_index(project)?;
+            anyhow::Ok((Some(index), ide.loaded_workspace(index)?))
+        }
     })?;
+    let show_project = |ide: &mut Ide| index.map_or(Ok(()), |index| ide.activate(index));
     let mut result = match tool {
         Tool::ListTerminals => reports::list_terminals(&workspace.read()),
         Tool::OpenTerminal => {
@@ -62,7 +66,7 @@ pub(super) fn terminal_tool(tool: Tool, ide: &Model<Ide>, args: &ToolArgs) -> an
                 opened = submit(&workspace, tab, command, true, true)?;
             }
             if select {
-                ide.update(|ide| ide.activate(index))?;
+                ide.update(show_project)?;
                 workspace.update(|w| w.select_panel_tab(tab, None))?;
             }
             opened
@@ -71,7 +75,7 @@ pub(super) fn terminal_tool(tool: Tool, ide: &Model<Ide>, args: &ToolArgs) -> an
             let tab = terminal(&workspace.read(), args)?;
             let section = args.string("section")?;
             workspace.update(|w| w.select_panel_tab(tab, section))?;
-            ide.update(|ide| ide.activate(index))?;
+            ide.update(show_project)?;
             workspace.update(|w| w.select_panel_tab(tab, None))?;
             reports::panel_tab_json(&workspace.read(), tab)
         }
@@ -122,7 +126,10 @@ pub(super) fn terminal_tool(tool: Tool, ide: &Model<Ide>, args: &ToolArgs) -> an
         }
         _ => anyhow::bail!("Not a terminal tool: {}", tool.name()),
     };
-    result["project"] = json!(ide.read().projects()[index].path());
+    result["project"] = match index {
+        Some(index) => json!(ide.read().projects()[index].path()),
+        None => json!(LOCAL),
+    };
     Ok(result)
 }
 

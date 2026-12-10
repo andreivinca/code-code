@@ -22,6 +22,22 @@ pub(super) enum RightTab {
     Changes,
 }
 
+impl RightTab {
+    /// How the state file names the tab.
+    pub(super) fn name(self) -> &'static str {
+        match self {
+            RightTab::Explorer => "explorer",
+            RightTab::Search => "search",
+            RightTab::Changes => "changes",
+        }
+    }
+
+    /// The tab the state file names `name`.
+    pub(super) fn named(name: &str) -> Option<Self> {
+        [RightTab::Explorer, RightTab::Search, RightTab::Changes].into_iter().find(|tab| tab.name() == name)
+    }
+}
+
 impl WorkspaceView {
     /// The right side: Solution Explorer, Search and (in a git repository) Changes, as tabs.
     pub(super) fn render_right_panel(&self, cx: &mut Context<Self>) -> impl IntoElement {
@@ -92,7 +108,7 @@ impl WorkspaceView {
     }
 
     pub(super) fn show_right_tab(&mut self, tab: RightTab, window: &mut Window, cx: &mut Context<Self>) {
-        self.right_tab = tab;
+        self.set_right_tab(tab);
         match tab {
             RightTab::Search => self.search.update(cx, |s, cx| s.focus(None, window, cx)),
             RightTab::Changes => {
@@ -105,6 +121,13 @@ impl WorkspaceView {
         cx.notify();
     }
 
+    /// Make `tab` the one shown, and remember it: saved with the next state write, and
+    /// projects opened later start on it too.
+    fn set_right_tab(&mut self, tab: RightTab) {
+        self.right_tab = tab;
+        self.state.borrow_mut().right_panel_tab = Some(tab.name().to_string());
+    }
+
     /// Show the Search tab with the query focused.
     pub(super) fn find_in_files(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         // Start from the editor's selection when it is a single line, as VS Code does.
@@ -113,7 +136,7 @@ impl WorkspaceView {
             let text = e.read(cx).selected_text().to_string();
             (!text.is_empty() && !text.contains('\n')).then_some(text)
         });
-        self.right_tab = RightTab::Search;
+        self.set_right_tab(RightTab::Search);
         self.search.update(cx, |s, cx| s.focus(selection, window, cx));
         cx.notify();
     }

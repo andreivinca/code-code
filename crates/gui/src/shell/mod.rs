@@ -1,8 +1,9 @@
-//! The window root: the Projects panel on the left and the view of the workspace
-//! shown. The engine's [`Ide`] holds the projects; the shell keeps one view per
+//! The window root: the panel of this machine's own terminals and the Projects
+//! panel on the left, and the view of the workspace shown. The engine's [`Ide`] holds the projects; the shell keeps one view per
 //! loaded workspace, hands each the engine's events, and asks the questions only
 //! a window can (save before closing?).
 
+mod local_terminals;
 mod projects_panel;
 
 use std::collections::HashMap;
@@ -17,14 +18,17 @@ use code_code_core::runtime::Model;
 use code_code_core::workspace::{Command, TerminalAction};
 use gpui_kit::*;
 
+pub use local_terminals::LocalTerminals;
 pub use projects_panel::ProjectsPanel;
 
 use crate::ui::prompts::{self, SaveChoice};
-use crate::workspace::{RemoteCommand, WorkspaceEvent, WorkspaceView};
+use crate::workspace::{Panels, RemoteCommand, WorkspaceEvent, WorkspaceView};
 
 pub struct Shell {
     ide: Model<Ide>,
     panel: Entity<ProjectsPanel>,
+    /// The panel of this machine's own terminals.
+    local_terminals: Entity<LocalTerminals>,
     /// The view of each loaded workspace.
     views: HashMap<WorkspaceId, Entity<WorkspaceView>>,
     /// The workspace whose view the window shows.
@@ -49,7 +53,9 @@ impl Shell {
         let startup_error = mcp_error.into_iter().chain(remote_error).reduce(|first, second| format!("{first}; {second}"));
         let weak = cx.weak_entity();
         let panel = cx.new(|_| ProjectsPanel::new(weak, ide.read().state().clone()));
-        let mut this = Self { ide, panel, views: HashMap::new(), shown: None, startup_error, open_commands, remote_commands };
+        let local = WorkspaceHandle::Local { workspace: ide.update(Ide::local_workspace), frontend: ide.read().frontend() };
+        let local_terminals = cx.new(|cx| LocalTerminals::new(local, ide.read().state().clone(), cx));
+        let mut this = Self { ide, panel, local_terminals, views: HashMap::new(), shown: None, startup_error, open_commands, remote_commands };
         this.listen(window, cx);
         this.install_close_guard(window, cx);
         let quit = this.ide.clone();
@@ -101,6 +107,13 @@ impl Shell {
     fn on_event(&mut self, event: Event, window: &mut Window, cx: &mut Context<Self>) {
         match event {
             Event::ProjectsChanged => self.sync(window, cx),
+            Event::WorkspaceChanged(id) if id == self.local_id(cx) => {
+                self.local_terminals.update(cx, |panel, cx| panel.reconcile(window, cx));
+                // Showing or hiding the panel moves the rest of the window.
+                if let Some(view) = self.current_view() {
+                    view.update(cx, |_, cx| cx.notify());
+                }
+            }
             Event::WorkspaceChanged(id) => {
                 if let Some(view) = self.views.get(&id).cloned() {
                     view.update(cx, |view, cx| view.reconcile(window, cx));
@@ -112,6 +125,9 @@ impl Shell {
                 if let Some(view) = self.views.get(&workspace).cloned() {
                     view.update(cx, |view, cx| view.on_disk_changed(structure, cx));
                 }
+            }
+            Event::TerminalChanged { workspace, terminal } if workspace == self.local_id(cx) => {
+                self.local_terminals.update(cx, |panel, cx| panel.terminal_changed(terminal, cx));
             }
             Event::TerminalChanged { workspace, terminal } => {
                 if let Some(view) = self.views.get(&workspace).cloned() {
@@ -126,13 +142,25 @@ impl Shell {
             },
             Event::PasteRequested { workspace, terminal, format } => {
                 let text = cx.read_from_clipboard().and_then(|c| c.text()).unwrap_or_default();
-                let workspace = self.views.get(&workspace).map(|view| view.read(cx).model().clone());
-                if let Some(workspace) = workspace {
+                if let Some(workspace) = self.model_of(workspace, cx) {
                     let action = TerminalAction::Write(format(&text).into_bytes());
                     drop(workspace.send(Command::Terminal { id: terminal, action }));
                 }
             }
         }
+    }
+
+    /// The workspace of the local terminals.
+    fn local_id(&self, cx: &App) -> WorkspaceId {
+        self.local_terminals.read(cx).model().id()
+    }
+
+    /// The workspace `id`, as this window holds it: a view's, or the local terminals'.
+    fn model_of(&self, id: WorkspaceId, cx: &App) -> Option<WorkspaceHandle> {
+        if id == self.local_id(cx) {
+            return Some(self.local_terminals.read(cx).model().clone());
+        }
+        self.views.get(&id).map(|view| view.read(cx).model().clone())
     }
 
     /// Bring the views in line with the engine: a view per loaded workspace, the
@@ -145,8 +173,10 @@ impl Shell {
         for workspace in loaded {
             let id = workspace.id();
             if !self.views.contains_key(&id) {
-                let (panel, open_commands, remote_commands) = (self.panel.clone(), self.open_commands.clone(), self.remote_commands.clone());
-                let view = cx.new(|cx| WorkspaceView::new(workspace, panel, mcp_port, open_commands, remote_commands, window, cx));
+                let panels = Panels { projects: self.panel.clone(), local_terminals: self.local_terminals.clone() };
+                let (open_commands, remote_commands) = (self.open_commands.clone(), self.remote_commands.clone());
+                let state = self.ide.read().state().clone();
+                let view = cx.new(|cx| WorkspaceView::new(workspace, panels, state, mcp_port, open_commands, remote_commands, window, cx));
                 cx.subscribe_in(&view, window, Self::on_workspace_event).detach();
                 self.views.insert(id, view);
             }

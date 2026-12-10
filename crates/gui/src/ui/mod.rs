@@ -10,4 +10,5 @@ pub mod question;
 pub mod status_bar;
 pub mod status_details;
 pub mod tabs;
+pub mod terminal_tabs;
 pub mod tree_row;

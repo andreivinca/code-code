@@ -1,18 +1,15 @@
 //! The terminal panel of a workspace: its tabs (shells, the build, the running
 //! apps, and the Debug tab while debugging) and the view of the one shown.
 
-use code_code_core::terminal::{Exit, TerminalKind};
 use code_code_core::workspace::Command;
-use gpui_kit::component::button::Button;
 use gpui_kit::component::tooltip::Tooltip;
-use gpui_kit::component::{ActiveTheme as _, Icon, IconName, Sizable as _, h_flex, v_flex};
+use gpui_kit::component::{ActiveTheme as _, Icon, Sizable as _, h_flex, v_flex};
 use gpui_kit::*;
 
 use super::WorkspaceView;
 use super::actions::ShowDebug;
-use crate::theme;
-use crate::ui::buttons;
 use crate::ui::tabs::{self, TabColors};
+use crate::ui::terminal_tabs;
 
 impl WorkspaceView {
     pub(super) fn render_terminal_panel(&self, cx: &mut Context<Self>) -> impl IntoElement {
@@ -35,32 +32,12 @@ impl WorkspaceView {
             .enumerate()
             .map(|(ix, terminal)| {
                 let is_active = !debug_shown && Some(ix) == terminals.active_index();
-                let group: SharedString = format!("terminal-tab-{ix}").into();
-                let icon = match &terminal.kind {
-                    TerminalKind::Shell => IconName::SquareTerminal,
-                    TerminalKind::Build => IconName::Settings,
-                    TerminalKind::Run(_) => IconName::Play,
+                let select = cx.listener(move |this, _, window, cx| this.send(Command::SelectTerminalTab { ix }, window, cx));
+                let weak = cx.weak_entity();
+                let close = move |window: &mut Window, cx: &mut App| {
+                    let _ = weak.update(cx, |this, cx| this.send(Command::CloseTerminal { ix }, window, cx));
                 };
-                let color: Hsla = match terminal.exit {
-                    None if terminal.kind != TerminalKind::Shell => rgb(theme::RUNNING).into(),
-                    Some(Exit::Code(code)) if code != 0 => rgb(theme::ERROR).into(),
-                    _ => muted,
-                };
-                let close = tabs::close_button(("close-terminal", ix), group.clone(), is_active, colors).on_click(cx.listener(
-                    move |this, _, window, cx| {
-                        cx.stop_propagation();
-                        this.send(Command::CloseTerminal { ix }, window, cx);
-                    },
-                ));
-                tabs::tab(("terminal-tab", ix), group, is_active, colors)
-                    .child(Icon::new(icon).xsmall().text_color(color))
-                    .child(div().max_w(px(220.)).truncate().child(terminal.title.clone()))
-                    .child(close)
-                    .on_click(cx.listener(move |this, _, window, cx| this.send(Command::SelectTerminalTab { ix }, window, cx)))
-                    .on_mouse_down(
-                        MouseButton::Middle,
-                        cx.listener(move |this, _, window, cx| this.send(Command::CloseTerminal { ix }, window, cx)),
-                    )
+                terminal_tabs::terminal_tab(ix, terminal, is_active, colors, select, close)
             })
             .collect();
         let body = if debug_shown {
@@ -78,13 +55,10 @@ impl WorkspaceView {
                     .bg(colors.strip)
                     .child(
                         tabs::strip("terminal-tabs").flex_1().min_w_0().children(debug_tab).children(tabs).child(
-                            // Right after the last tab, centered on the tabs' height.
-                            h_flex().flex_none().h(tabs::TAB_HEIGHT).ml_1().items_center().child(
-                                buttons::ghost_button(Button::new("new-terminal"))
-                                    .icon(IconName::Plus)
-                                    .xsmall()
-                                    .tooltip("New Terminal (Ctrl+Shift+`)")
-                                    .on_click(cx.listener(|this, _, window, cx| this.send(Command::NewTerminalTab, window, cx))),
+                            terminal_tabs::new_terminal_button(
+                                "new-terminal",
+                                "New Terminal (Ctrl+Shift+`)",
+                                cx.listener(|this, _, window, cx| this.send(Command::NewTerminalTab, window, cx)),
                             ),
                         ),
                     ),

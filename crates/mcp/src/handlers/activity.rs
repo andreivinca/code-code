@@ -6,16 +6,20 @@ use code_code_core::paths::same_path;
 use code_code_core::runtime::Model;
 use serde_json::{Value, json};
 
-use super::{resolve, timeout, wait_until};
+use super::{LOCAL, resolve, timeout, wait_until};
 use crate::ToolArgs;
 use crate::reports;
 
-/// Wait until something happens in a project (or has, since `since`), and report it.
+/// Wait until something happens in a project (or has, since `since`), and report it;
+/// for [`LOCAL`], what happens in no project (this machine's own terminals, apps ready).
 pub(super) async fn wait_for_events(ide: &Model<Ide>, args: &ToolArgs) -> anyhow::Result<Value> {
     let (project, activity) = {
         let ide = ide.read();
-        let ix = ide.project_index(args.text("project"))?;
-        (ide.projects()[ix].path().to_path_buf(), ide.activity().clone())
+        let project = match args.text("project") {
+            Some(LOCAL) => None,
+            project => Some(ide.projects()[ide.project_index(project)?].path().to_path_buf()),
+        };
+        (project, ide.activity().clone())
     };
     let wanted = match args.value("events") {
         None => Vec::new(),
@@ -27,7 +31,11 @@ pub(super) async fn wait_for_events(ide: &Model<Ide>, args: &ToolArgs) -> anyhow
         activity
             .read()
             .since(since)
-            .filter(|happening| happening.project.as_ref().is_none_or(|path| same_path(path, &project)))
+            .filter(|happening| match (&happening.project, &project) {
+                (None, _) => true,
+                (Some(path), Some(project)) => same_path(path, project),
+                (Some(_), None) => false,
+            })
             .filter(|happening| wanted.is_empty() || wanted.iter().any(|name| name == reports::happening_name(&happening.what)))
             .map(reports::happening_json)
             .collect()

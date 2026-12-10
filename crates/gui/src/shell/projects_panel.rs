@@ -38,6 +38,18 @@ impl ProjectsPanel {
     pub fn width(&self) -> Pixels {
         self.width
     }
+
+    /// Whether the panel is shown.
+    pub fn is_visible(&self) -> bool {
+        !self.state.borrow().projects_hidden
+    }
+
+    /// Show the panel, or hide it; saved with the next state write.
+    pub fn toggle(&mut self, cx: &mut Context<Self>) {
+        let mut state = self.state.borrow_mut();
+        state.projects_hidden = !state.projects_hidden;
+        cx.notify();
+    }
 }
 
 /// Dragged while resizing the Projects panel.

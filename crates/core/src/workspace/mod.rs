@@ -148,7 +148,10 @@ impl Workspace {
         if let Some(project) = project {
             workspace.load_project(project);
         }
+        // The first shell is there to use; the bottom panel stays as the session left it.
+        let shown = workspace.show_terminal;
         workspace.new_shell();
+        workspace.show_terminal = shown;
         workspace
     }
 
@@ -191,6 +194,7 @@ impl Workspace {
         self.state.borrow_mut().add_recent(path.clone());
         let saved = self.state.borrow().project(&path).cloned().unwrap_or_default();
         project.model_mut().restore(&saved.settings);
+        self.show_terminal = !saved.bottom_panel_hidden;
         self.marks.breakpoints = Breakpoints::from_saved(&saved.breakpoints);
         self.watches = saved.watches.clone();
         self.refresh_watches();
@@ -229,6 +233,7 @@ impl Workspace {
         entry.active_file = active_file;
         entry.breakpoints = breakpoints;
         entry.watches = watches;
+        entry.bottom_panel_hidden = !self.show_terminal;
         state.save();
     }
 

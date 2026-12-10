@@ -27,6 +27,20 @@ pub struct AppState {
     pub active_project: Option<PathBuf>,
     /// Width of the Projects panel, in pixels.
     pub projects_width: Option<f32>,
+    /// Whether the Projects panel is hidden.
+    #[serde(default)]
+    pub projects_hidden: bool,
+    /// Width of the panel of this machine's own terminals, left of the Projects panel, in pixels.
+    pub local_terminals_width: Option<f32>,
+    /// Whether the panel of this machine's own terminals is hidden.
+    #[serde(default)]
+    pub local_terminals_hidden: bool,
+    /// Height of the bottom panel (a project's terminals), in pixels.
+    pub bottom_panel_height: Option<f32>,
+    /// Width of the right panel (Explorer, Search, Changes), in pixels.
+    pub right_panel_width: Option<f32>,
+    /// The right panel's tab shown: `explorer`, `search` or `changes`.
+    pub right_panel_tab: Option<String>,
     /// Port of the MCP server (`http://127.0.0.1:<port>/mcp`).
     pub mcp_port: Option<u16>,
 }
@@ -91,6 +105,9 @@ pub struct ProjectState {
     /// Expressions of the Debug tab's Watch section.
     #[serde(default)]
     pub watches: Vec<String>,
+    /// Whether the bottom panel (the project's terminals) was hidden.
+    #[serde(default)]
+    pub bottom_panel_hidden: bool,
     /// The choices the project's plugin remembers (startup, configuration), beside the fields above.
     #[serde(flatten)]
     pub settings: Settings,

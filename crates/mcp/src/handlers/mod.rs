@@ -146,10 +146,15 @@ fn remote_call(ide: &Model<Ide>, tool: &ToolId, args: &ToolArgs) -> Option<(Rc<d
     Some((remote, Value::Object(args)))
 }
 
+/// What `project` is for this machine's own terminals, the left panel's, which are in no project.
+pub(crate) const LOCAL: &str = "@local";
+
 /// The project a call acts on: the one `project` names; else, for a call with a
-/// `path`, the project holding it, a remote one by its machine's spelling; else the active one.
+/// `path`, the project holding it, a remote one by its machine's spelling; else the
+/// active one. `None` for [`LOCAL`].
 fn project_of_call(ide: &Ide, args: &ToolArgs) -> Option<usize> {
     match (args.text("project"), args.text("path")) {
+        (Some(LOCAL), _) => None,
         (None, Some(path)) => {
             ide.remote_project_for_path(path).or_else(|| ide.project_for_path(&paths::normalize(Path::new(path)), None).ok())
         }
@@ -157,9 +162,13 @@ fn project_of_call(ide: &Ide, args: &ToolArgs) -> Option<usize> {
     }
 }
 
-/// The workspace of the project a call names (the active one when it names none), loaded if needed.
+/// The workspace of the project a call names (the active one when it names none), loaded
+/// if needed; for [`LOCAL`], that of this machine's own terminals.
 fn resolve(ide: &Model<Ide>, args: &ToolArgs) -> anyhow::Result<Model<Workspace>> {
-    ide.update(|ide| ide.resolve(args.text("project")))
+    ide.update(|ide| match args.text("project") {
+        Some(LOCAL) => Ok(ide.local_workspace()),
+        project => ide.resolve(project),
+    })
 }
 
 /// Wait until `done` says so or `timeout` passes, looking every [`POLL`]; whether it is done.

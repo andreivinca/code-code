@@ -1,4 +1,5 @@
-//! The status bar: the MCP server on the left, then the branch, the last status
+//! The status bar: a part under each panel of the left column (the Projects panel's holds
+//! the local terminals' toggle and the MCP server), then the Projects panel's toggle, the branch, the last status
 //! message, the build's counts and the caret position.
 
 use gpui_kit::component::tooltip::Tooltip;
@@ -9,6 +10,7 @@ use gpui_kit::*;
 use code_code_core::workspace::{Content, RunState};
 
 use super::WorkspaceView;
+use super::actions::{ToggleLocalTerminals, ToggleProjects};
 use crate::theme;
 use crate::ui::status_bar;
 use crate::ui::status_details::{Dismissed, StatusDetails};
@@ -33,27 +35,54 @@ impl WorkspaceView {
         let port = self.mcp_port;
         let mcp_url = code_code_mcp::local_url(port);
         let (errors, warnings) = workspace.last_build_counts();
-        // The left column's own status bar: the MCP server agents connect to.
-        let left = h_flex()
-            .id("left-status")
-            .w(self.projects_panel.read(cx).width())
-            .h_full()
-            .flex_none()
-            .px_3()
-            .gap_1()
-            // The same bar as the right part, divided from it where the column ends.
-            .bg(theme::left_column_overlay(theme.sidebar, bg))
-            .border_r_1()
-            .border_color(fg.opacity(0.25))
-            .text_color(fg)
-            .cursor_pointer()
-            .child(Icon::new(gpui_kit::assets::IconName::Plug).xsmall())
-            .child(format!("MCP {port}"))
-            .on_click({
-                let url = mcp_url.clone();
-                move |_, _, cx| cx.write_to_clipboard(ClipboardItem::new_string(url.clone()))
+        // Each panel of the left column has its own part of the bar, as wide as it is. The
+        // Projects panel's holds the button that shows or hides the local terminals, and the
+        // MCP server agents connect to.
+        let (local_width, projects_width) = self.panels.widths(cx);
+        let column_part = |width: Pixels| {
+            h_flex()
+                .w(width)
+                .h_full()
+                .flex_none()
+                .px_1()
+                .gap_2()
+                // The same bar as the right part, divided from it where the panel ends.
+                .bg(theme::left_column_overlay(theme.sidebar, bg))
+                .border_r_1()
+                .border_color(fg.opacity(0.25))
+                .text_color(fg)
+        };
+        let local = local_width.map(column_part);
+        let local_visible = local_width.is_some();
+        let projects = projects_width.map(|width| {
+            let local_toggle = status_bar::icon_button("toggle-local-terminals", panel_toggle_icon(local_visible), fg)
+            .tooltip(move |window, cx| {
+                Tooltip::new(if local_visible { "Hide Local Terminals" } else { "Show Local Terminals" })
+                    .action(&ToggleLocalTerminals, None)
+                    .build(window, cx)
             })
-            .tooltip(move |window, cx| Tooltip::new(format!("MCP server for coding agents: {mcp_url} (click to copy)")).build(window, cx));
+            .on_click(cx.listener(|this, _, window, cx| this.toggle_local_terminals(window, cx)));
+            let mcp = h_flex()
+                .id("mcp-status")
+                .h_full()
+                .gap_1()
+                .cursor_pointer()
+                .child(Icon::new(gpui_kit::assets::IconName::Plug).xsmall())
+                .child(format!("MCP {port}"))
+                .on_click({
+                    let url = mcp_url.clone();
+                    move |_, _, cx| cx.write_to_clipboard(ClipboardItem::new_string(url.clone()))
+                })
+                .tooltip(move |window, cx| Tooltip::new(format!("MCP server for coding agents: {mcp_url} (click to copy)")).build(window, cx));
+            column_part(width).child(local_toggle).child(mcp)
+        });
+        let projects_visible = projects_width.is_some();
+        let projects_toggle = status_bar::icon_button("toggle-projects", panel_toggle_icon(projects_visible), fg)
+        .ml(px(-8.))
+        .tooltip(move |window, cx| {
+            Tooltip::new(if projects_visible { "Hide Projects" } else { "Show Projects" }).action(&ToggleProjects, None).build(window, cx)
+        })
+        .on_click(cx.listener(|this, _, window, cx| this.toggle_projects(window, cx)));
         let right = h_flex()
             .flex_1()
             .min_w_0()
@@ -63,6 +92,7 @@ impl WorkspaceView {
             .overflow_hidden()
             .bg(bg)
             .text_color(fg)
+            .child(projects_toggle)
             .when_some(workspace.branch().map(str::to_string), |this, branch| {
                 // The branch / worktree picker opens above it.
                 let (anchor, icon) = (&self.branch_anchor, Icon::new(gpui_kit::assets::IconName::GitBranch));
@@ -80,7 +110,7 @@ impl WorkspaceView {
             )
             .when(errors + warnings > 0, |this| this.child(format!("{errors} errors, {warnings} warnings")))
             .children(position);
-        h_flex().h(px(24.)).flex_none().text_xs().child(left).child(right)
+        h_flex().h(px(24.)).flex_none().text_xs().children(local).children(projects).child(right)
     }
 
     fn toggle_status_details(&mut self, window: &mut Window, cx: &mut Context<Self>) {
@@ -99,4 +129,9 @@ impl WorkspaceView {
         details.update(cx, |details, cx| details.focus(window, cx));
         self.open_status_popup(anchor, details.into(), subscription, cx);
     }
+}
+
+/// The icon of a button that hides a panel on the left while it is `visible`, else shows it.
+fn panel_toggle_icon(visible: bool) -> Icon {
+    Icon::new(if visible { gpui_kit::assets::IconName::PanelLeftClose } else { gpui_kit::assets::IconName::PanelLeftOpen })
 }
