@@ -65,11 +65,13 @@ pub enum Tool {
     ListBranches,
     SwitchBranch,
     CloseProject,
+    WaitForEvents,
+    GetEditorContext,
 }
 
 impl Tool {
     /// Every tool, in the order `tools/list` reports them. A new tool goes here too.
-    const ALL: [Tool; 55] = [
+    const ALL: [Tool; 57] = [
         Tool::ListProjects,
         Tool::GetStatus,
         Tool::Build,
@@ -125,6 +127,8 @@ impl Tool {
         Tool::ListBranches,
         Tool::SwitchBranch,
         Tool::CloseProject,
+        Tool::WaitForEvents,
+        Tool::GetEditorContext,
     ];
 
     pub fn name(self) -> &'static str {
@@ -184,6 +188,8 @@ impl Tool {
             Tool::ListBranches => "list_branches",
             Tool::SwitchBranch => "switch_branch",
             Tool::CloseProject => "close_project",
+            Tool::WaitForEvents => "wait_for_events",
+            Tool::GetEditorContext => "get_editor_context",
         }
     }
 
@@ -664,6 +670,25 @@ impl Tool {
                 "description": "Take a project out of code-code's list, as its close button does: its terminals and apps end. A project with unsaved changes closes only with discard=true. A remote project goes on running on its machine; only this code-code stops showing it. Returns the projects left.",
                 "inputSchema": schema(json!({ "project": project(), "discard": discard() }), &[]),
                 "annotations": { "destructiveHint": true },
+            }),
+            Tool::WaitForEvents => json!({
+                "name": name,
+                "title": "Wait for events",
+                "description": "Wait until something happens in a project, instead of polling, and report it: build_started, build_finished (result, errors, warnings), app_started, app_exited (exit_code), app_ready (url), debugger_paused (app, reason, file, line), debugger_resumed, terminal_closed (a shell's tab closed), file_edited (got unsaved changes, in a window or by an agent), file_saved, branch_switched. Returns as soon as there are events, or at the timeout with none. Each event has a seq; pass the returned next as since in the following call so nothing is missed in between (without since, only what happens after the call counts). missed_some says events older than since were dropped.",
+                "inputSchema": schema(json!({
+                    "project": project(),
+                    "events": { "type": "array", "items": { "type": "string", "enum": ["build_started", "build_finished", "app_started", "app_exited", "app_ready", "debugger_paused", "debugger_resumed", "terminal_closed", "file_edited", "file_saved", "branch_switched"] }, "description": "Only these events (default all)." },
+                    "since": { "type": "integer", "minimum": 0, "description": "Report events from this seq on: next of the previous call, or next_event of get_editor_context." },
+                    "timeout_seconds": timeout(60),
+                }), &[]),
+                "annotations": { "readOnlyHint": true },
+            }),
+            Tool::GetEditorContext => json!({
+                "name": name,
+                "title": "Get editor context",
+                "description": "What the user has in front of them in a project, to understand 'this' and 'here': the active file with the caret (1-based line and column) and the selected text with its range, the files with unsaved changes, the branch, the run state and the last build's counts, and the debugger's state with where it paused. next_event is the seq to pass as since to wait_for_events.",
+                "inputSchema": schema(json!({ "project": project() }), &[]),
+                "annotations": { "readOnlyHint": true },
             }),
         }
     }

@@ -21,7 +21,7 @@ use code_code_core::plugin::remote::AgentTools;
 use code_code_core::runtime::{self, Model};
 use smol::channel::unbounded;
 
-pub use bridge::stdio_bridge;
+pub use bridge::{print_context, stdio_bridge};
 pub use protocol::{ToolCall, ToolId};
 pub use tools::{Tool, ToolArgs};
 

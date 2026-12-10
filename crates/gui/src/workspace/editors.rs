@@ -224,9 +224,13 @@ fn open_editor(
     });
     let sent_caret = Cell::new(None);
     let caret = cx.observe(&editor, move |this, editor, cx| {
-        let position = editor.read(cx).cursor_position();
-        if sent_caret.replace(Some(position)) != Some(position) {
-            drop(this.model.send(Command::SetCursor { id, position }));
+        let state = editor.read(cx);
+        let position = state.cursor_position();
+        let selected = state.selected_range();
+        let selection = (!selected.is_empty())
+            .then(|| lsp_types::Range::new(state.text().offset_to_position(selected.start), state.text().offset_to_position(selected.end)));
+        if sent_caret.replace(Some((position, selection))) != Some((position, selection)) {
+            drop(this.model.send(Command::SetCursor { id, position, selection }));
         }
     });
     let mut doc = DocEditor {

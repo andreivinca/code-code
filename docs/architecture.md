@@ -52,7 +52,7 @@ The workspace's crates run from the foundation up: a crate only uses the ones li
 | `crates/plugins/dotnet` (`code-code-dotnet`) | The .NET plugin: solutions, `dotnet build` / `dotnet run`, netcoredbg, Roslyn. |
 | `crates/plugins/nodejs` (`code-code-nodejs`) | The Node.js plugin: `package.json` scripts, npm/pnpm/yarn/bun, js-debug, TypeScript's language server. |
 | `crates/plugins/remote` (`code-code-remote`) | The remote plugin for another machine's code-code, over ssh: the Add Project flow, the replica of a remote workspace, serving this engine's projects to other machines, its MCP tools. |
-| `code-code` (`src/main.rs`) | The binary: opens the window, or serves headless (`serve`), plus `--dump <solution>` (parser diagnostic), `--mcp-stdio` (MCP bridge) and the hidden `--remote-stdio` (the remote plugin's relay, run by ssh). |
+| `code-code` (`src/main.rs`) | The binary: opens the window, or serves headless (`serve`), plus `--dump <solution>` (parser diagnostic), `--mcp-stdio` (MCP bridge), `context` (the user's editor context as JSON, for agents' hooks) and the hidden `--remote-stdio` (the remote plugin's relay, run by ssh). |
 
 ### The engine (`crates/core/src`)
 
@@ -74,7 +74,7 @@ The workspace's crates run from the foundation up: a crate only uses the ones li
 | `search.rs`, `fuzzy.rs` | Find in Files over a project's files, and the fuzzy matching of Go to File. |
 | `terminal/` | `Terminal`: a pseudo-terminal running a shell or command (or an output-only one for an app under the debugger), its grid, scrollback, exit and output text. `input.rs` turns keys and wheel turns into the bytes a program expects; `palette.rs` holds the terminal colors; `screen.rs` is `TerminalScreen`, what a terminal shows as lines of colored runs, which frontends draw. |
 | `state.rs` | `AppState`, persisted as JSON, shared by the `Ide` and all workspaces. |
-| `ide/` | `Ide` (`mod.rs`): the project list, the active project, lazy loading, closing, the start page's workspace, shutdown. `project_paths.rs` finds a project by name or path; `worktrees.rs` switches a project to another git worktree; `dependencies.rs` installs each plugin's missing tools while one of its projects is listed. |
+| `ide/` | `Ide` (`mod.rs`): the project list, the active project, lazy loading, closing, the start page's workspace, shutdown. `project_paths.rs` finds a project by name or path; `worktrees.rs` switches a project to another git worktree; `dependencies.rs` installs each plugin's missing tools while one of its projects is listed; `activity.rs` logs what happens in the projects (builds, apps, the debugger, saves, branches) by comparing each workspace before and after it changes, for agents that wait for it. |
 | `workspace/` | `Workspace`: one project's state. `mod.rs` holds the struct, focus requests and persistence; each concern has its file: `documents.rs` (open documents and their text, caret and dirty state), `navigation.rs` (back and forward), `run.rs` (build/run state machine), `debug.rs` (apps under the debugger: events, stepping), `debug_view.rs` (the Debug tab's call stack, locals and watch rows), `debug_watches.rs`, `breakpoints.rs`, `code_intelligence.rs` (the project's language server, Go to Definition), `project_actions.rs` (explorer row actions and plugin MCP tools), `terminals.rs` and `bottom_panel.rs` (terminal tabs and the Debug tab), `files.rs` (rename, create, copy, move, delete), `watch.rs` (the file watcher, explorer scans), `branch.rs`. `tab_list.rs` is the model behind both tab lists. `state.rs`: `WorkspaceState`, the read API frontends use, which a remote replica implements too; `command.rs`: `Command`, `Reply` and `Workspace::apply`, every change a frontend asks for. |
 
 ### The MCP server (`crates/mcp/src`)
@@ -82,9 +82,9 @@ The workspace's crates run from the foundation up: a crate only uses the ones li
 | Module | Responsibility |
 | --- | --- |
 | `lib.rs` | `serve`: starts the server and runs each tool call as a task on the engine's thread. |
-| `server.rs`, `protocol.rs`, `bridge.rs` | Streamable HTTP on `127.0.0.1`, JSON-RPC messages, the stdio bridge. |
+| `server.rs`, `protocol.rs`, `bridge.rs` | Streamable HTTP on `127.0.0.1`, JSON-RPC messages, the stdio bridge and the `context` command. |
 | `tools.rs` | The `Tool` list with its schemas, and `ToolArgs`. |
-| `handlers/` | One handler per tool, grouped by what it acts on: `projects.rs`, `files.rs`, `editing.rs` (a file's text, through its editor tab), `explorer.rs` (the tree, row actions, search), `git.rs`, `run.rs`, `debugging.rs`, `terminals.rs`. A call for a remote project (named, or holding the call's `path`) is forwarded to where it runs. A call that waits (a build, a pause) polls the engine with `wait_until`. |
+| `handlers/` | One handler per tool, grouped by what it acts on: `projects.rs`, `files.rs`, `editing.rs` (a file's text, through its editor tab), `explorer.rs` (the tree, row actions, search), `git.rs`, `activity.rs` (waiting for events, the user's editor context), `run.rs`, `debugging.rs`, `terminals.rs`. A call for a remote project (named, or holding the call's `path`) is forwarded to where it runs. A call that waits (a build, a pause) polls the engine with `wait_until`. |
 | `reports.rs` | The JSON the tools answer with, read from the engine's state. |
 
 ### The desktop app (`crates/gui/src`)

@@ -6,7 +6,7 @@ use std::future::{Future, ready};
 use std::path::PathBuf;
 use std::pin::Pin;
 
-use lsp_types::{LocationLink, Position};
+use lsp_types::{LocationLink, Position, Range};
 use serde::{Deserialize, Serialize};
 
 use super::{DebugSection, Step, VariableTree, Workspace, WorkspaceState as _};
@@ -35,7 +35,7 @@ pub enum Command {
     CloseOthers { ix: usize },
     /// The frontend's editor changed the text to `text`.
     SetDocumentText { id: DocumentId, text: String },
-    SetCursor { id: DocumentId, position: Position },
+    SetCursor { id: DocumentId, position: Position, selection: Option<Range> },
     /// Line edits of an editor, which breakpoints follow.
     FollowEdits { id: DocumentId, edits: Vec<LineEdit> },
     OpenDiff { change: Change, root: PathBuf },
@@ -168,7 +168,7 @@ impl Workspace {
             Command::CloseDocument { ix } => self.close_document(ix),
             Command::CloseOthers { ix } => self.close_others(ix),
             Command::SetDocumentText { id, text } => self.set_document_text(id, text, origin),
-            Command::SetCursor { id, position } => self.set_cursor(id, position),
+            Command::SetCursor { id, position, selection } => self.set_cursor(id, position, selection),
             Command::FollowEdits { id, edits } => self.follow_edits(id, &edits),
             Command::OpenDiff { change, root } => self.open_diff(change, root),
             Command::NavigateHistory { backward } => {

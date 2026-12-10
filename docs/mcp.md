@@ -103,6 +103,8 @@ but not loaded yet are loaded on demand (without switching the UI).
 | `list_branches` | `project` | The `current` branch, the local `branches` and the `worktrees` of the project's repository. |
 | `switch_branch` | `branch` (required), `project` | `git switch`, as the branch menu does; open files reload. Rejected while files have unsaved changes, or with git's message. Returns the `branch` now checked out. |
 | `close_project` | `project`, `discard` (default false) | Takes the project out of the list, as its close button does: its terminals and apps end. With unsaved changes only when `discard`. A remote project goes on running on its machine. Returns the projects left. |
+| `wait_for_events` | `project`, `events` (names to wait for; default all), `since` (a seq), `timeout_seconds` (default 60) | Waits until something happens in the project, instead of polling, and returns `events` (each with `seq`, `event`, `project` and its details), `next` (pass it as `since` next time) and `missed_some`. See [Events](#events). |
+| `get_editor_context` | `project` | What the user has in front of them: `active_file` with the caret (`line`, `column`) and `selection` (`start`, `end`, `text`), `unsaved_files`, `branch`, `status`, `run` (state and last build counts), `debugger` (state, and where it `paused`), and `next_event`, the seq to wait from. |
 
 ### Terminal examples
 
@@ -176,6 +178,34 @@ is shown) runs on that machine: `build`, `start`, terminals, debugging and files
 are that machine's: a file tool given only a `path` runs on the remote project whose folder holds
 it (`C:\Users\me\Repo\src\App.cs` and `c:/users/me/repo/src/App.cs` alike for a Windows
 machine). Only `list_projects`, `open_project` and `close_project` act on this code-code's own list.
+
+### Events
+
+code-code keeps a log of what happens in its projects, numbered by `seq`, so an agent can wait
+for it instead of polling: start the app, then `wait_for_events` with `events: ["app_ready",
+"app_exited"]`; set a breakpoint, ask the user to use the app, then wait for `debugger_paused`.
+
+| Event | Details |
+| --- | --- |
+| `build_started` / `build_finished` | `terminal`; when finished, `result` (`succeeded`, `failed`, `stopped`), `errors`, `warnings` |
+| `app_started` / `app_exited` | `terminal`, `app`; when exited, `exit_code` (`null` when killed) |
+| `app_ready` | `url`: an app asks for its page to be opened |
+| `debugger_paused` / `debugger_resumed` | `app`, `reason`, `file`, `line` |
+| `terminal_closed` | `terminal`, `title`: a shell's tab closed (its program ended, or someone closed it) |
+| `file_edited` / `file_saved` | `path`: a file got unsaved changes (in a window or by an agent) / was saved |
+| `branch_switched` | `branch` |
+
+Without `since`, only what happens after the call counts. Passing each answer's `next` as the
+following call's `since` misses nothing in between; the log keeps the last 1000 events
+(`missed_some` says older ones were dropped). The log compares a project's state each time it
+changes (after 150 ms of quiet), so a terminal that opens and ends within that is not seen.
+A remote project's events come from its machine.
+
+### Context for hooks
+
+`code-code context [project]` prints `get_editor_context` of the running code-code as JSON.
+Agents whose hooks run a command before each prompt can hand it to the model, so "this" and
+"here" mean what the user has selected.
 
 ### Startup examples
 

@@ -1,6 +1,7 @@
 //! The MCP tools, run on the engine's thread through the same methods every frontend uses.
 //! `Tool` lists them; each has its handler here, grouped by what it acts on.
 
+mod activity;
 mod debugging;
 mod editing;
 mod explorer;
@@ -125,6 +126,8 @@ async fn server_tool(ide: &Model<Ide>, tool: Tool, args: &ToolArgs) -> anyhow::R
         Tool::ListBranches => git::list_branches(ide, args).await,
         Tool::SwitchBranch => git::switch_branch(ide, args).await,
         Tool::CloseProject => projects::close_project(ide, args),
+        Tool::WaitForEvents => activity::wait_for_events(ide, args).await,
+        Tool::GetEditorContext => activity::get_editor_context(ide, args),
     }
 }
 

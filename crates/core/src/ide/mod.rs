@@ -8,6 +8,7 @@
 //! remote plugin connects to it the first time it is shown (see
 //! [`crate::plugin::remote`]).
 
+mod activity;
 mod dependencies;
 mod project_paths;
 mod worktrees;
@@ -18,6 +19,7 @@ use std::rc::Rc;
 
 use anyhow::Context as _;
 
+pub use activity::{Activity, Happening, What};
 pub use worktrees::WorktreeSwitch;
 
 use crate::events::{Event, Events, FrontendId};
@@ -151,6 +153,8 @@ pub struct Ide {
     tools_checked: Vec<String>,
     /// Who the frontend of this process (the window) is to its workspaces.
     frontend: FrontendId,
+    /// What happened in the projects, for agents that wait for it.
+    activity: Model<Activity>,
 }
 
 impl Ide {
@@ -181,7 +185,8 @@ impl Ide {
                 None => Some(ProjectEntry::new(p.path.clone(), &kind_now(p))),
             })
             .collect();
-        Model::new_cyclic(|this| Self {
+        let activity = Model::new(Activity::default());
+        let ide = Model::new_cyclic(|this| Self {
             this,
             events,
             state,
@@ -191,7 +196,10 @@ impl Ide {
             start: None,
             tools_checked: Vec::new(),
             frontend: FrontendId::next(),
-        })
+            activity: activity.clone(),
+        });
+        activity::watch(&ide, &activity);
+        ide
     }
 
     /// Show `open` (a project file or folder), else the project shown last, else the
@@ -240,6 +248,11 @@ impl Ide {
     /// The index of the project shown; `None` shows the start page.
     pub fn active(&self) -> Option<usize> {
         self.active
+    }
+
+    /// What happened in this engine's projects.
+    pub fn activity(&self) -> &Model<Activity> {
+        &self.activity
     }
 
     /// Who the frontend of this process (the window) is to its workspaces.

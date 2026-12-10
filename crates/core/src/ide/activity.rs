@@ -1,0 +1,239 @@
+//! What happened in this engine's projects, kept for agents that wait for it:
+//! builds that started and finished, apps that started and ended, the debugger
+//! pausing, shells closing, files getting unsaved changes or saved, branches
+//! switched, apps ready in the browser.
+//!
+//! The engine only says that a workspace changed. The activity log reads the
+//! workspace then, compares it with what it read before and logs the difference.
+
+use std::collections::{HashMap, VecDeque};
+use std::path::PathBuf;
+use std::time::Duration;
+
+use super::Ide;
+use crate::events::{Event, TerminalId, WorkspaceId};
+use crate::runtime::{self, Model};
+use crate::terminal::{Exit, TerminalKind};
+use crate::workspace::{Workspace, WorkspaceState as _};
+
+/// Happenings kept; older ones are dropped.
+const KEPT: usize = 1000;
+/// How long the log lets a burst of changes (typing, a build's output) settle before reading.
+const SETTLE: Duration = Duration::from_millis(150);
+
+/// Something that happened, numbered in the order it happened.
+#[derive(Clone, Debug)]
+pub struct Happening {
+    /// Grows by one with every happening.
+    pub seq: u64,
+    /// The project it happened in: its path; `None` when no project says.
+    pub project: Option<PathBuf>,
+    pub what: What,
+}
+
+/// What happened.
+#[derive(Clone, Debug, PartialEq)]
+pub enum What {
+    BuildStarted { terminal: TerminalId },
+    /// A build ended: how its process exited and what it printed.
+    BuildFinished { terminal: TerminalId, exit: Exit, errors: usize, warnings: usize },
+    AppStarted { terminal: TerminalId, app: String },
+    AppExited { terminal: TerminalId, app: String, exit: Exit },
+    /// An app asks for this page to be opened: it is ready.
+    AppReady { url: String },
+    /// The debugger paused an app; `file` and `line` say where, once known.
+    DebuggerPaused { app: String, reason: String, file: Option<PathBuf>, line: usize },
+    DebuggerResumed,
+    /// A shell's tab closed: its program ended, or someone closed it.
+    TerminalClosed { terminal: TerminalId, title: String },
+    /// A file got changes not saved yet, typed in a window or made by an agent.
+    FileEdited { path: PathBuf },
+    FileSaved { path: PathBuf },
+    BranchSwitched { branch: Option<String> },
+}
+
+/// The log of what happened, the newest last.
+#[derive(Default)]
+pub struct Activity {
+    kept: VecDeque<Happening>,
+    next: u64,
+}
+
+impl Activity {
+    /// The number the next happening gets: what has happened so far is below it.
+    pub fn next_seq(&self) -> u64 {
+        self.next
+    }
+
+    /// The happenings from `seq` on that are still kept.
+    pub fn since(&self, seq: u64) -> impl Iterator<Item = &Happening> {
+        self.kept.iter().filter(move |happening| happening.seq >= seq)
+    }
+
+    /// The number of the oldest happening still kept.
+    pub fn oldest_seq(&self) -> u64 {
+        self.kept.front().map_or(self.next, |happening| happening.seq)
+    }
+
+    fn log(&mut self, project: Option<PathBuf>, what: What) {
+        if self.kept.len() == KEPT {
+            self.kept.pop_front();
+        }
+        self.kept.push_back(Happening { seq: self.next, project, what });
+        self.next += 1;
+    }
+}
+
+/// Keep `activity` for the projects of `ide`, for as long as both are there.
+pub(super) fn watch(ide: &Model<Ide>, activity: &Model<Activity>) {
+    let events = ide.read().events().subscribe();
+    let (ide, activity) = (ide.downgrade(), activity.downgrade());
+    runtime::spawn(async move {
+        let mut seen: HashMap<WorkspaceId, Snapshot> = HashMap::new();
+        while let Ok(first) = events.recv().await {
+            runtime::sleep(SETTLE).await;
+            let mut changed = Vec::new();
+            let mut urls = Vec::new();
+            for event in std::iter::once(first).chain(std::iter::from_fn(|| events.try_recv().ok())) {
+                match event {
+                    Event::WorkspaceChanged(id) | Event::TerminalChanged { workspace: id, .. } => {
+                        if !changed.contains(&id) {
+                            changed.push(id);
+                        }
+                    }
+                    Event::OpenUrl(url) => urls.push(url),
+                    _ => {}
+                }
+            }
+            let (Some(ide), Some(activity)) = (ide.upgrade(), activity.upgrade()) else {
+                return;
+            };
+            let workspaces = ide.read().loaded_here();
+            seen.retain(|id, _| workspaces.iter().any(|w| w.read().id() == *id));
+            for workspace in &workspaces {
+                let workspace = workspace.read();
+                if !changed.contains(&workspace.id()) {
+                    seen.entry(workspace.id()).or_insert_with(|| Snapshot::of(&workspace));
+                }
+            }
+            activity.update(|activity| {
+                for url in urls {
+                    activity.log(None, What::AppReady { url });
+                }
+                for workspace in workspaces.iter().filter(|w| changed.contains(&w.read().id())) {
+                    let workspace = workspace.read();
+                    let now = Snapshot::of(&workspace);
+                    if let Some(before) = seen.get(&workspace.id()) {
+                        for what in now.since(before) {
+                            activity.log(now.project.clone(), what);
+                        }
+                    }
+                    seen.insert(workspace.id(), now);
+                }
+            });
+        }
+    })
+    .detach();
+}
+
+/// What the log compares of a workspace.
+struct Snapshot {
+    project: Option<PathBuf>,
+    terminals: Vec<TerminalState>,
+    /// The paused app, why, and where: file and line.
+    paused: Option<(String, String, Option<PathBuf>, usize)>,
+    /// The files with unsaved changes.
+    unsaved: Vec<PathBuf>,
+    branch: Option<String>,
+    build_counts: (usize, usize),
+}
+
+/// A terminal tab as the log compares it.
+struct TerminalState {
+    id: TerminalId,
+    kind: TerminalKind,
+    title: String,
+    exit: Option<Exit>,
+}
+
+impl Snapshot {
+    fn of(workspace: &Workspace) -> Self {
+        let terminals = workspace
+            .terminal_tabs()
+            .iter()
+            .map(|tab| TerminalState { id: tab.id, kind: tab.kind.clone(), title: tab.title.clone(), exit: tab.exit })
+            .collect();
+        let paused = workspace.debug_status().paused.map(|paused| {
+            let top = paused.frames.first();
+            let file = top.and_then(|frame| frame.path().cloned());
+            (paused.app, paused.reason, file, top.map_or(0, |frame| frame.line))
+        });
+        Self {
+            project: workspace.project_info().map(|project| project.path.clone()),
+            terminals,
+            paused,
+            unsaved: workspace.docs().iter().filter(|doc| doc.is_dirty()).map(|doc| doc.path.clone()).collect(),
+            branch: workspace.branch().map(str::to_string),
+            build_counts: workspace.last_build_counts(),
+        }
+    }
+
+    /// What happened between `before` and this snapshot.
+    fn since(&self, before: &Snapshot) -> Vec<What> {
+        let mut happened = Vec::new();
+        for terminal in &self.terminals {
+            let earlier = before.terminals.iter().find(|t| t.id == terminal.id);
+            if earlier.is_none() {
+                happened.extend(terminal.started());
+            }
+            if let Some(exit) = terminal.exit.filter(|_| earlier.is_none_or(|t| t.exit.is_none())) {
+                happened.push(terminal.ended(exit, self.build_counts));
+            }
+        }
+        for gone in before.terminals.iter().filter(|t| !self.terminals.iter().any(|now| now.id == t.id)) {
+            match (&gone.kind, gone.exit) {
+                (TerminalKind::Shell, _) => happened.push(What::TerminalClosed { terminal: gone.id, title: gone.title.clone() }),
+                (_, None) => happened.push(gone.ended(Exit::Killed, self.build_counts)),
+                (_, Some(_)) => {}
+            }
+        }
+        if self.paused != before.paused {
+            happened.push(match self.paused.clone() {
+                Some((app, reason, file, line)) => What::DebuggerPaused { app, reason, file, line },
+                None => What::DebuggerResumed,
+            });
+        }
+        for path in self.unsaved.iter().filter(|path| !before.unsaved.contains(path)) {
+            happened.push(What::FileEdited { path: path.clone() });
+        }
+        for path in before.unsaved.iter().filter(|path| !self.unsaved.contains(path)) {
+            happened.push(What::FileSaved { path: path.clone() });
+        }
+        if self.branch != before.branch {
+            happened.push(What::BranchSwitched { branch: self.branch.clone() });
+        }
+        happened
+    }
+}
+
+impl TerminalState {
+    /// What a terminal starting means; nothing for a shell.
+    fn started(&self) -> Option<What> {
+        match &self.kind {
+            TerminalKind::Build => Some(What::BuildStarted { terminal: self.id }),
+            TerminalKind::Run(app) => Some(What::AppStarted { terminal: self.id, app: app.clone() }),
+            TerminalKind::Shell => None,
+        }
+    }
+
+    /// What a terminal ending with `exit` means; a build's counts are `build_counts`.
+    /// A shell's ending shows as its tab closing.
+    fn ended(&self, exit: Exit, build_counts: (usize, usize)) -> What {
+        let terminal = self.id;
+        match &self.kind {
+            TerminalKind::Build => What::BuildFinished { terminal, exit, errors: build_counts.0, warnings: build_counts.1 },
+            TerminalKind::Run(app) => What::AppExited { terminal, app: app.clone(), exit },
+            TerminalKind::Shell => What::TerminalClosed { terminal, title: self.title.clone() },
+        }
+    }
+}

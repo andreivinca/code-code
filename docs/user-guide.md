@@ -7,6 +7,7 @@ code-code                      # reopens the projects from last time
 code-code path\to\App.slnx     # opens (or switches to) a solution
 code-code path\to\folder       # opens (or switches to) a folder
 code-code serve [path]         # no window: a service agents drive over MCP, until Ctrl+C
+code-code context [project]    # what you have in front of you, as JSON, for agents' hooks
 ```
 
 ## Layout

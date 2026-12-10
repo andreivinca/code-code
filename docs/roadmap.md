@@ -36,6 +36,9 @@
 - MCP parity with the window: agents read and edit files through the editor (live in every
   window), save and close them, search, list the explorer and run its row actions, read the git
   changes, switch branches and close projects, on this machine's projects and remote ones alike.
+- Agents wait for events (builds, apps, the debugger, saves, branch switches) instead of
+  polling, and read the user's editor context (file, caret, selection), also as
+  `code-code context` for hooks.
 
 ## Next
 

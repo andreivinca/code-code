@@ -2,6 +2,7 @@
 //! engine's state.
 
 use code_code_core::Ide;
+use code_code_core::ide::{Happening, What};
 use code_code_core::terminal::{Exit, TerminalKind};
 use code_code_core::workspace::{
     BuildReport, BuildState, DEBUG_TAB_ID, DebugSection, DebugStatus, Definition, FrameValues, NavigationStatus, PanelTab,
@@ -255,4 +256,86 @@ mod tests {
         assert_eq!(output_tail(lines.clone(), 2), (3, "second\nthird".into()));
         assert_eq!(output_tail(lines, 0), (3, "first\nsecond\nthird".into()));
     }
+}
+
+/// What the user has in front of them in a project: the file, the caret and the
+/// selection, the unsaved files, the last build and the debugger.
+pub fn editor_context_json(workspace: &Workspace) -> Value {
+    let active = workspace.docs().active().filter(|doc| !doc.is_diff()).map(|doc| {
+        let cursor = doc.cursor();
+        let selection = doc.selection().map(|range| {
+            json!({
+                "start": { "line": range.start.line + 1, "column": range.start.character + 1 },
+                "end": { "line": range.end.line + 1, "column": range.end.character + 1 },
+                "text": doc.selected_text(),
+            })
+        });
+        json!({
+            "path": doc.path,
+            "line": cursor.line + 1,
+            "column": cursor.character + 1,
+            "selection": selection,
+            "unsaved": doc.is_dirty(),
+        })
+    });
+    let status = workspace.debug_status();
+    let paused = status.paused.as_ref().map(|paused| {
+        let top = paused.frames.first();
+        json!({ "app": paused.app, "reason": paused.reason, "file": top.and_then(|f| f.path()), "line": top.map(|f| f.line) })
+    });
+    let (errors, warnings) = workspace.last_build_counts();
+    json!({
+        "project": workspace.project_info().map(|project| project.path.clone()),
+        "branch": workspace.branch(),
+        "status": workspace.status(),
+        "active_file": active,
+        "unsaved_files": workspace.docs().iter().filter(|doc| doc.is_dirty()).map(|doc| doc.path.clone()).collect::<Vec<_>>(),
+        "run": { "state": workspace.run_state().as_str(), "last_build": { "errors": errors, "warnings": warnings } },
+        "debugger": { "state": status.state, "paused": paused },
+    })
+}
+
+/// The name agents filter happenings by, as `happening_json` reports it.
+pub fn happening_name(what: &What) -> &'static str {
+    match what {
+        What::BuildStarted { .. } => "build_started",
+        What::BuildFinished { .. } => "build_finished",
+        What::AppStarted { .. } => "app_started",
+        What::AppExited { .. } => "app_exited",
+        What::AppReady { .. } => "app_ready",
+        What::DebuggerPaused { .. } => "debugger_paused",
+        What::DebuggerResumed => "debugger_resumed",
+        What::TerminalClosed { .. } => "terminal_closed",
+        What::FileEdited { .. } => "file_edited",
+        What::FileSaved { .. } => "file_saved",
+        What::BranchSwitched { .. } => "branch_switched",
+    }
+}
+
+pub fn happening_json(happening: &Happening) -> Value {
+    let mut report = match &happening.what {
+        What::BuildStarted { terminal } => json!({ "terminal": terminal_tab_id(*terminal) }),
+        What::BuildFinished { terminal, exit, errors, warnings } => json!({
+            "terminal": terminal_tab_id(*terminal),
+            "result": match exit {
+                Exit::Code(0) => "succeeded",
+                Exit::Code(_) => "failed",
+                Exit::Killed => "stopped",
+            },
+            "errors": errors,
+            "warnings": warnings,
+        }),
+        What::AppStarted { terminal, app } => json!({ "terminal": terminal_tab_id(*terminal), "app": app }),
+        What::AppExited { terminal, app, exit } => json!({ "terminal": terminal_tab_id(*terminal), "app": app, "exit_code": exit.code() }),
+        What::AppReady { url } => json!({ "url": url }),
+        What::DebuggerPaused { app, reason, file, line } => json!({ "app": app, "reason": reason, "file": file, "line": line }),
+        What::DebuggerResumed => json!({}),
+        What::TerminalClosed { terminal, title } => json!({ "terminal": terminal_tab_id(*terminal), "title": title }),
+        What::FileEdited { path } | What::FileSaved { path } => json!({ "path": path }),
+        What::BranchSwitched { branch } => json!({ "branch": branch }),
+    };
+    report["seq"] = json!(happening.seq);
+    report["event"] = json!(happening_name(&happening.what));
+    report["project"] = json!(happening.project);
+    report
 }

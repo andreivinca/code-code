@@ -132,6 +132,8 @@ MCP Server URL). The port is `mcp_port` in `%APPDATA%\code-code\state.json`.
 | `get_git_changes` | The Source Control panel's changes, optionally with diffs |
 | `list_branches` / `switch_branch` | The branch menu |
 | `close_project` | Close a project, as its close button does |
+| `wait_for_events` | Wait for builds, apps, the debugger, saves and branch switches instead of polling |
+| `get_editor_context` | The user's file, caret and selection, unsaved files, build and debugger state |
 | `list_remote_projects` / `list_remote_directory` | Projects open in another machine's code-code / its folders, over ssh |
 | `add_remote_project` | Add a project of another machine; tools given its path then run there |
 
@@ -152,6 +154,9 @@ claude mcp add --transport http code-code http://127.0.0.1:47811/mcp
 ```json
 { "mcpServers": { "code-code": { "url": "http://127.0.0.1:47811/mcp" } } }
 ```
+
+`code-code context [project]` prints `get_editor_context` as JSON, for agents'
+hooks that run a command before each prompt.
 
 Clients that only launch servers as commands use the stdio bridge, which
 relays to the running code-code:

@@ -95,6 +95,7 @@ fn main() {
     let result = match args.get(1).map(String::as_str) {
         Some("--dump") => dump(args.get(2).map(String::as_str).unwrap_or(".")),
         Some("--mcp-stdio") => code_code_mcp::stdio_bridge(state::AppState::load().mcp_port()),
+        Some("context") => code_code_mcp::print_context(state::AppState::load().mcp_port(), args.get(2).map(String::as_str)),
         Some(code_code_remote::RELAY_ARG) => code_code_remote::attach_stdio(),
         Some("serve") => serve(path_arg(2)),
         _ => {

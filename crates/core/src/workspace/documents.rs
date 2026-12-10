@@ -10,7 +10,7 @@
 use std::collections::HashSet;
 use std::path::{Path, PathBuf};
 
-use lsp_types::Position;
+use lsp_types::{Position, Range};
 use serde::{Deserialize, Serialize};
 
 use super::Workspace;
@@ -33,6 +33,8 @@ pub struct Document {
     dirty: bool,
     /// Where the caret is: zero-based line and character column.
     cursor: Position,
+    /// The text selected in a window's editor, in lines and character columns; `None` when none is.
+    selection: Option<Range>,
     /// Who changed the text, and how many times.
     changes: TextChanges,
     /// Grows when the engine moves the caret.
@@ -102,7 +104,7 @@ impl TextChanges {
 impl Document {
     fn new(path: PathBuf, content: Content) -> Self {
         let title = paths::file_name(&path);
-        Self { id: DocumentId::next(), path, title, content, dirty: false, cursor: Position::default(), changes: TextChanges::default(), cursor_revision: 0 }
+        Self { id: DocumentId::next(), path, title, content, dirty: false, cursor: Position::default(), selection: None, changes: TextChanges::default(), cursor_revision: 0 }
     }
 
     /// Identifies the document for as long as it is open. Its tab may move and
@@ -142,6 +144,18 @@ impl Document {
 
     pub fn cursor(&self) -> Position {
         self.cursor
+    }
+
+    /// The text selected in a window's editor, in lines and character columns.
+    pub fn selection(&self) -> Option<Range> {
+        self.selection
+    }
+
+    /// The text of [`Self::selection`].
+    pub fn selected_text(&self) -> Option<String> {
+        let (range, text) = (self.selection?, self.text()?);
+        let (start, end) = (byte_offset(text, range.start), byte_offset(text, range.end));
+        text.get(start.min(end)..start.max(end)).map(str::to_string)
     }
 
     /// Who changed the text, and how many times.
@@ -282,10 +296,11 @@ impl Workspace {
         self.changed();
     }
 
-    /// An editor's caret moved.
-    pub fn set_cursor(&mut self, id: DocumentId, position: Position) {
+    /// An editor's caret moved, or what it selects changed (`None`: nothing is selected).
+    pub fn set_cursor(&mut self, id: DocumentId, position: Position, selection: Option<Range>) {
         if let Some(doc) = self.docs.iter_mut().find(|d| d.id == id) {
             doc.cursor = position;
+            doc.selection = selection;
         }
     }
 
@@ -412,6 +427,20 @@ impl Workspace {
     }
 }
 
+/// Where `position` (a line and a character column) is in `text`, in bytes; the end
+/// of its line, or of the text, when it is past them.
+fn byte_offset(text: &str, position: Position) -> usize {
+    let mut line_start = 0;
+    for _ in 0..position.line {
+        match text[line_start..].find('\n') {
+            Some(end) => line_start += end + 1,
+            None => return text.len(),
+        }
+    }
+    let line = text[line_start..].split('\n').next().unwrap_or_default();
+    line_start + line.char_indices().nth(position.character as usize).map_or(line.len(), |(ix, _)| ix)
+}
+
 /// `position` moved inside `text`: on its last line at most, and on the line's last character at most.
 fn clamp(text: &str, position: Position) -> Position {
     let lines: Vec<&str> = text.split('\n').collect();
@@ -424,12 +453,26 @@ fn clamp(text: &str, position: Position) -> Position {
 mod tests {
     use lsp_types::Position;
 
-    use super::clamp;
+    use lsp_types::Range;
+
+    use super::{Content, Document, clamp};
+    use crate::document::TextFormat;
 
     #[test]
     fn positions_stay_inside_the_text() {
         assert_eq!(clamp("ab\ncdé\r\n", Position::new(1, 9)), Position::new(1, 3));
         assert_eq!(clamp("ab\ncd", Position::new(7, 1)), Position::new(1, 1));
         assert_eq!(clamp("", Position::new(3, 3)), Position::new(0, 0));
+    }
+
+    #[test]
+    fn the_selected_text_is_read_by_lines_and_characters() {
+        let content = Content::Text { text: "héllo\nwörld\n".into(), format: TextFormat::default() };
+        let mut doc = Document::new("a.txt".into(), content);
+        assert_eq!(doc.selected_text(), None);
+        doc.selection = Some(Range::new(Position::new(0, 1), Position::new(1, 2)));
+        assert_eq!(doc.selected_text().as_deref(), Some("éllo\nwö"));
+        doc.selection = Some(Range::new(Position::new(1, 3), Position::new(9, 0)));
+        assert_eq!(doc.selected_text().as_deref(), Some("ld\n"));
     }
 }

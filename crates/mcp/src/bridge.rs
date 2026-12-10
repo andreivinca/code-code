@@ -1,11 +1,13 @@
-//! The stdio bridge, for MCP clients that launch servers as commands.
+//! The stdio bridge, for MCP clients that launch servers as commands, and the
+//! `context` command, for agents' hooks that run commands.
 
 use std::io::{BufRead, Read, Write};
 use std::net::TcpStream;
 
-use serde_json::Value;
+use serde_json::{Value, json};
 
 use super::protocol::error_response;
+use crate::Tool;
 
 /// `code-code --mcp-stdio`: relay newline-delimited JSON-RPC between stdin/stdout and the running code-code.
 pub fn stdio_bridge(port: u16) -> anyhow::Result<()> {
@@ -29,6 +31,24 @@ pub fn stdio_bridge(port: u16) -> anyhow::Result<()> {
         writeln!(stdout, "{reply}")?;
         stdout.flush()?;
     }
+    Ok(())
+}
+
+/// `code-code context [project]`: print what the user has in front of them in the running
+/// code-code (`get_editor_context`) as JSON, for an agent's hook to hand to the agent.
+pub fn print_context(port: u16, project: Option<&str>) -> anyhow::Result<()> {
+    let arguments = project.map_or_else(|| json!({}), |project| json!({ "project": project }));
+    let request = json!({
+        "jsonrpc": "2.0",
+        "id": 1,
+        "method": "tools/call",
+        "params": { "name": Tool::GetEditorContext.name(), "arguments": arguments },
+    });
+    let body = post(port, &request.to_string()).map_err(|e| anyhow::anyhow!("code-code is not running (nothing on 127.0.0.1:{port}): {e}"))?;
+    let reply: Value = serde_json::from_str(&body)?;
+    let text = reply.pointer("/result/content/0/text").and_then(Value::as_str).ok_or_else(|| anyhow::anyhow!("Unexpected answer: {body}"))?;
+    anyhow::ensure!(reply.pointer("/result/isError") != Some(&Value::Bool(true)), "{text}");
+    println!("{text}");
     Ok(())
 }
 
