@@ -5,8 +5,8 @@
 //! draws it and passes clicks and new watch expressions on.
 
 use code_code_core::paths;
-use code_code_core::runtime::WeakModel;
-use code_code_core::workspace::{DebugSection, DebugView, VariableTree, Workspace};
+use code_code_core::handle::WeakWorkspaceHandle;
+use code_code_core::workspace::{Command, DebugSection, DebugView, VariableTree};
 use gpui_kit::component::input::{Input, InputEvent, InputState};
 use gpui_kit::component::tooltip::Tooltip;
 use gpui_kit::component::{ActiveTheme as _, Icon, IconName, Sizable as _, h_flex, v_flex};
@@ -21,7 +21,7 @@ const SECTION_TAB_HEIGHT: f32 = 24.;
 
 pub struct DebugPanel {
     /// The workspace whose debugger the panel shows.
-    workspace: WeakModel<Workspace>,
+    workspace: WeakWorkspaceHandle,
     /// Where a new watch expression is typed.
     watch_input: Entity<InputState>,
     frames_scroll: UniformListScrollHandle,
@@ -31,7 +31,7 @@ pub struct DebugPanel {
 }
 
 impl DebugPanel {
-    pub fn new(workspace: WeakModel<Workspace>, window: &mut Window, cx: &mut Context<Self>) -> Self {
+    pub fn new(workspace: WeakWorkspaceHandle, window: &mut Window, cx: &mut Context<Self>) -> Self {
         let watch_input = cx.new(|cx| InputState::new(window, cx).placeholder("Add a watch expression"));
         let input_events = cx.subscribe_in(&watch_input, window, |this, input, event: &InputEvent, window, cx| {
             if !matches!(event, InputEvent::PressEnter { .. }) {
@@ -42,9 +42,7 @@ impl DebugPanel {
                 return;
             }
             input.update(cx, |input, cx| input.set_value("", window, cx));
-            this.update_workspace(|w| {
-                let _ = w.add_watch(&expression);
-            });
+            this.send(Command::AddWatch { expression });
         });
         Self {
             workspace,
@@ -57,13 +55,15 @@ impl DebugPanel {
     }
 
     /// Pass what the user did on to the workspace; it says when it changed, and the panel is drawn again.
-    fn update_workspace(&self, update: impl FnOnce(&mut Workspace)) {
-        let _ = self.workspace.update(update);
+    fn send(&self, command: Command) {
+        if let Some(workspace) = self.workspace.upgrade() {
+            drop(workspace.send(command));
+        }
     }
 
     /// Read the workspace's Debug tab state, while the workspace is there.
     fn read_view<R: Default>(&self, read: impl FnOnce(&DebugView) -> R) -> R {
-        self.workspace.read_with(|w| read(w.debug_view())).unwrap_or_default()
+        self.workspace.upgrade().map(|w| read(w.read().debug_view())).unwrap_or_default()
     }
 
     fn render_frame(&self, view: &DebugView, ix: usize, cx: &mut Context<Self>) -> AnyElement {
@@ -87,7 +87,7 @@ impl DebugPanel {
             .hover(|s| s.bg(hover))
             .child(div().flex_1().min_w_0().truncate().text_color(name_color).child(frame.name.clone()))
             .children(location.map(|l| div().flex_none().text_xs().text_color(muted).child(l)))
-            .on_click(cx.listener(move |this, _, _, _| this.update_workspace(|w| w.select_frame(ix))))
+            .on_click(cx.listener(move |this, _, _, _| this.send(Command::SelectFrame { ix })))
             .into_any_element()
     }
 
@@ -111,7 +111,7 @@ impl DebugPanel {
         let remove = (tree == VariableTree::Watch && row.depth == 0).then(|| {
             tabs::close_button(("remove-watch", ix), group.clone(), false, TabColors::new(cx)).on_click(cx.listener(move |this, _, _, cx| {
                 cx.stop_propagation();
-                this.update_workspace(|w| w.remove_watch_row(ix));
+                this.send(Command::RemoveWatchRow { ix });
             }))
         });
         h_flex()
@@ -128,7 +128,7 @@ impl DebugPanel {
             .child(div().flex_1().min_w_0().truncate().text_color(muted).child(variable.value.clone()))
             .children(remove)
             .tooltip(move |window, cx| Tooltip::new(tip.clone()).build(window, cx))
-            .on_click(cx.listener(move |this, _, _, _| this.update_workspace(|w| w.toggle_variable(tree, ix))))
+            .on_click(cx.listener(move |this, _, _, _| this.send(Command::ToggleVariable { tree, ix })))
             .into_any_element()
     }
 
@@ -194,7 +194,7 @@ impl DebugPanel {
                     .px_2()
                     .text_xs()
                     .child(section.title())
-                    .on_click(cx.listener(move |this, _, _, _| this.update_workspace(|w| w.select_debug_section(section))))
+                    .on_click(cx.listener(move |this, _, _, _| this.send(Command::SelectDebugSection { section })))
             })
             .collect();
         h_flex().flex_none().h(px(SECTION_TAB_HEIGHT)).bg(colors.strip).border_t_1().border_color(border).children(section_tabs)

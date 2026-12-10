@@ -6,6 +6,7 @@ use std::path::{Path, PathBuf};
 use std::rc::Rc;
 
 use serde::{Deserialize, Serialize};
+use serde_json::Value;
 
 use crate::plugin::Settings;
 
@@ -34,9 +35,22 @@ pub struct AppState {
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(from = "SavedProjectForm")]
 pub struct SavedProject {
+    /// Its path; where it runs, for a remote project.
     pub path: PathBuf,
     /// The kind of project: a plugin's ([`crate::plugin::ProjectPlugin::kind`]), or `folder`.
     pub kind: String,
+    /// What brings a remote project back.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub remote: Option<SavedRemote>,
+}
+
+/// A remote project as its plugin saved it.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct SavedRemote {
+    /// The remote plugin's kind ([`crate::plugin::remote::RemotePlugin::kind`]).
+    pub plugin: String,
+    /// What the plugin's `restore` takes.
+    pub data: Value,
 }
 
 /// The ways a project has been saved: with its kind, or, before there were
@@ -44,15 +58,20 @@ pub struct SavedProject {
 #[derive(Deserialize)]
 #[serde(untagged)]
 enum SavedProjectForm {
-    Typed { path: PathBuf, kind: String },
+    Typed {
+        path: PathBuf,
+        kind: String,
+        #[serde(default)]
+        remote: Option<SavedRemote>,
+    },
     Solution(PathBuf),
 }
 
 impl From<SavedProjectForm> for SavedProject {
     fn from(form: SavedProjectForm) -> Self {
         match form {
-            SavedProjectForm::Typed { path, kind } => SavedProject { path, kind },
-            SavedProjectForm::Solution(path) => SavedProject { path, kind: "dotnet".into() },
+            SavedProjectForm::Typed { path, kind, remote } => SavedProject { path, kind, remote },
+            SavedProjectForm::Solution(path) => SavedProject { path, kind: "dotnet".into(), remote: None },
         }
     }
 }
@@ -139,8 +158,8 @@ mod tests {
         let json = r#"{ "projects": ["/src/App.slnx", { "path": "/src/docs", "kind": "folder" }] }"#;
         let state: AppState = serde_json::from_str(json).unwrap();
         assert_eq!(state.projects, vec![
-            SavedProject { path: PathBuf::from("/src/App.slnx"), kind: "dotnet".into() },
-            SavedProject { path: PathBuf::from("/src/docs"), kind: "folder".into() },
+            SavedProject { path: PathBuf::from("/src/App.slnx"), kind: "dotnet".into(), remote: None },
+            SavedProject { path: PathBuf::from("/src/docs"), kind: "folder".into(), remote: None },
         ]);
         let saved: AppState = serde_json::from_str(&serde_json::to_string(&state).unwrap()).unwrap();
         assert_eq!(saved.projects, state.projects);

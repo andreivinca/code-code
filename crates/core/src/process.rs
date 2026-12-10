@@ -6,6 +6,10 @@ use std::process::{Command, Stdio};
 #[cfg(windows)]
 pub const CREATE_NO_WINDOW: u32 = 0x0800_0000;
 
+/// Windows process creation flag for a process that outlives the console of the one starting it.
+#[cfg(windows)]
+pub const DETACHED_PROCESS: u32 = 0x0000_0008;
+
 /// Kill a process and all of its children (`dotnet run` starts the app as a child).
 pub fn kill_tree(pid: u32) {
     #[cfg(windows)]

@@ -141,6 +141,23 @@ Each project plugin can add its own tools. They are listed with the others, take
 argument like them, and are rejected for a project of another kind. The .NET plugin adds
 `create_startup_configuration`.
 
+### Remote projects
+
+The remote plugin (D-16) adds tools that reach another machine's code-code over ssh (key
+authentication, `code-code` on that machine's `PATH`; one is started without a window when
+none runs). `host` is the machine as ssh names it: a host name, `user@host` or a `Host` of
+`~/.ssh/config`.
+
+| Tool | Arguments | Result |
+| --- | --- | --- |
+| `list_remote_projects` | `host` | The projects open there: name, path there, kind and branch. |
+| `list_remote_directory` | `host`, `path` (default: the home folder) | The folders, and the files that open as projects, in a folder there. |
+| `add_remote_project` | `host`, `path` (absolute, there) | Adds the project to this code-code's list and shows it (or activates it). Returns its `path`. |
+
+Once added, every tool given that `path` as `project` (or acting on the remote project while it
+is shown) runs on that machine: `build`, `start`, terminals, debugging and files. File paths
+are that machine's.
+
 ### Startup examples
 
 `project` identifies the open solution in code-code. The `Startup` option identifies a runnable project within that solution or a named startup profile. Use `get_status` `run.options` for the choices; `run.details.project_details` includes runnable project paths, and `run.details.launch_profile_details` lists each profile's projects. Project file paths may be absolute or relative to the solution. Use a path when project names are ambiguous; an existing profile name takes precedence over a project name.

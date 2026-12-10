@@ -12,6 +12,7 @@ mod bottom_panel;
 mod branch;
 mod breakpoints;
 mod code_intelligence;
+mod command;
 mod debug;
 mod debug_view;
 mod debug_watches;
@@ -20,22 +21,26 @@ mod files;
 mod navigation;
 mod project_actions;
 mod run;
+mod state;
 mod tab_list;
 mod terminals;
 mod watch;
 
 use std::path::PathBuf;
 
+use serde::{Deserialize, Serialize};
 use smol::channel::Sender;
 
 pub use bottom_panel::{DEBUG_TAB_ID, PanelTab, PanelTabInfo, TabSelector, terminal_tab_id};
 pub use code_intelligence::Definition;
+pub use command::{Command, Pending, RepoBranches, RepoChanges, Reply, SearchResults, TerminalAction};
 pub use debug::{DebugApp, DebugStatus, FrameValues, PausedApp, Step};
 pub use debug_view::{DebugSection, DebugView, VariableRow, VariableTree};
 pub use debug_watches::{WatchValue, WatchesReport};
-pub use documents::{Content, Document};
+pub use documents::{Content, Document, TextChanges, TextSource};
 pub use navigation::NavigationStatus;
 pub use run::{BuildReport, BuildState, RunState};
+pub use state::{ProjectInfo, RowInfo, TerminalTab, WorkspaceState};
 pub use tab_list::TabList;
 
 use crate::debugger::Breakpoints;
@@ -53,9 +58,10 @@ use run::RunSession;
 use watch::{FsChange, IgnoredDirs};
 
 /// What should have the keyboard, as the engine last asked for it.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub enum Focus {
     /// The active document, else the workspace itself.
+    #[default]
     Default,
     Document(crate::events::DocumentId),
     Terminal(crate::events::TerminalId),
@@ -70,6 +76,8 @@ pub struct Workspace {
     events: Events,
     state: SharedState,
     project: Option<Project>,
+    /// What frontends show of the project.
+    project_info: Option<ProjectInfo>,
     /// The last scan of the project's files, and how many scans there have been.
     explorer: Option<Node>,
     explorer_revision: u64,
@@ -114,6 +122,7 @@ impl Workspace {
             events,
             state,
             project: None,
+            project_info: None,
             explorer: None,
             explorer_revision: 0,
             docs: TabList::default(),
@@ -168,15 +177,6 @@ impl Workspace {
         self.changed();
     }
 
-    /// What should have the keyboard, with a count that grows each time it is asked for.
-    pub fn focus_request(&self) -> (Focus, u64) {
-        self.focus
-    }
-
-    pub fn status(&self) -> &str {
-        &self.status
-    }
-
     pub fn set_status(&mut self, status: impl Into<String>) {
         self.status = status.into();
         self.changed();
@@ -184,21 +184,6 @@ impl Workspace {
 
     pub fn project(&self) -> Option<&Project> {
         self.project.as_ref()
-    }
-
-    /// The git branch of the project's folder; `None` outside a repository.
-    pub fn branch(&self) -> Option<&str> {
-        self.branch.as_deref()
-    }
-
-    /// The last scan of the project's files, when there has been one.
-    pub fn explorer(&self) -> Option<&Node> {
-        self.explorer.as_ref()
-    }
-
-    /// How many scans of the project's files have arrived.
-    pub fn explorer_revision(&self) -> u64 {
-        self.explorer_revision
     }
 
     fn load_project(&mut self, mut project: Project) {
@@ -211,6 +196,7 @@ impl Workspace {
         self.refresh_watches();
 
         self.watch(&project);
+        self.project_info = Some(ProjectInfo::of(&project));
         self.project = Some(project);
         self.status = "Ready".into();
         self.watch_branch(dir);

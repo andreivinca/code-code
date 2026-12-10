@@ -1,10 +1,11 @@
 //! The branch picker that opens from the status bar's branch button, and what
 //! choosing in it does: switch branch, or open another worktree as a project.
 
+use code_code_core::workspace::{Command, Reply};
 use gpui_kit::*;
 
 use super::WorkspaceView;
-use crate::panels::branch_picker::{self, BranchChoice, BranchPicker};
+use crate::panels::branch_picker::{BranchChoice, BranchPicker};
 use crate::ui::palette::{Palette, PaletteEvent};
 
 impl WorkspaceView {
@@ -14,14 +15,14 @@ impl WorkspaceView {
         if self.close_status_popup(&anchor, cx) {
             return;
         }
-        let (dir, current) = {
+        let (has_project, current) = {
             let workspace = self.model.read();
-            (workspace.project().map(|p| p.dir().to_path_buf()), workspace.branch().map(str::to_string))
+            (workspace.project_info().is_some(), workspace.branch().map(str::to_string))
         };
-        let Some(dir) = dir else {
+        if !has_project {
             return;
-        };
-        let picker = cx.new(|cx| Palette::new(BranchPicker::new(dir, current), window, cx));
+        }
+        let picker = cx.new(|cx| Palette::new(BranchPicker::new(self.model.downgrade(), current), window, cx));
         let subscription = cx.subscribe_in(&picker, window, |this, _, event: &PaletteEvent<BranchChoice>, window, cx| {
             this.status_popup = None;
             match event {
@@ -30,10 +31,11 @@ impl WorkspaceView {
                 }
                 PaletteEvent::Chosen(BranchChoice::Switch(branch)) => this.switch_branch(branch.clone(), window, cx),
                 PaletteEvent::Chosen(BranchChoice::OpenWorktree(path)) => {
-                    let target = this.model.read().project().map(|project| branch_picker::worktree_target(project.path(), path));
-                    if let Some(target) = target {
-                        this.open_project(target, cx);
-                    }
+                    this.send_then(Command::WorktreeProject { worktree: path.clone() }, window, cx, |this, reply, _, cx| {
+                        if let Reply::Path(target) = reply {
+                            this.open_project(target, cx);
+                        }
+                    });
                 }
                 PaletteEvent::Dismissed => this.focus_default(window, cx),
             }
@@ -45,11 +47,12 @@ impl WorkspaceView {
 
     /// Switch branch; when git refuses, say why.
     fn switch_branch(&mut self, branch: String, window: &mut Window, cx: &mut Context<Self>) {
-        let task = self.update_model(|w| w.switch_branch(branch.clone()), window, cx);
+        let task = self.model.send(Command::SwitchBranch { branch: branch.clone() });
+        self.reconcile(window, cx);
         cx.spawn_in(window, async move |_, cx| {
             if let Err(error) = task.await {
                 let _ = cx.update(|window, cx| {
-                    let _ = window.prompt(PromptLevel::Warning, &format!("Could not switch to {branch}"), Some(&error), &["OK"], cx);
+                    let _ = window.prompt(PromptLevel::Warning, &format!("Could not switch to {branch}"), Some(&format!("{error:#}")), &["OK"], cx);
                 });
             }
         })

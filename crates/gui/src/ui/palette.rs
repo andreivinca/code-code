@@ -23,8 +23,6 @@ pub trait PaletteDelegate: Sized + 'static {
 
     /// The element id of the palette.
     const ID: &'static str;
-    /// Shown in the empty query box.
-    const PLACEHOLDER: &'static str;
     const WIDTH: Pixels;
     /// The list scrolls past this height.
     const MAX_HEIGHT: Pixels;
@@ -39,6 +37,9 @@ pub trait PaletteDelegate: Sized + 'static {
 
     /// Called once when the palette opens; start loading in the background here.
     fn opened(&mut self, _cx: &mut Context<Palette<Self>>) {}
+
+    /// Shown in the empty query box.
+    fn placeholder(&self) -> SharedString;
 
     /// The rows to show, best first. `query` matters only with [`Self::MATCHES_QUERY`].
     fn rows(&self, query: &str, cx: &App) -> Vec<PaletteRow<Self::Choice>>;
@@ -89,7 +90,7 @@ impl<D: PaletteDelegate> Render for Palette<D> {
             .filterable(!D::MATCHES_QUERY)
             .bordered(false)
             .max_h(D::MAX_HEIGHT)
-            .placeholder(D::PLACEHOLDER)
+            .placeholder(self.delegate.placeholder())
             .items(items)
             .empty(move |_, _, _| div().p_3().text_sm().child(empty_text))
             .on_confirm(move |index, _, cx| {

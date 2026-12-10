@@ -1,0 +1,119 @@
+//! What two code-codes say to each other: the machine whose window shows a project
+//! (the client) and the machine the project runs on (the server). Messages are JSON
+//! framed by a `Content-Length` header, as the debugger and the language server send them.
+
+use std::io::{self, BufRead, Write};
+use std::path::PathBuf;
+
+use code_code_core::events::{DocumentId, FrontendId, WorkspaceId};
+use code_code_core::framing;
+use code_code_core::plugin::remote::RemoteProjectInfo;
+use code_code_core::workspace::{Command, Reply};
+use serde::de::DeserializeOwned;
+use serde::{Deserialize, Serialize};
+use serde_json::Value;
+
+use crate::replica::WorkspaceUpdate;
+use crate::text::TextDelta;
+
+/// What a client says.
+#[derive(Serialize, Deserialize)]
+pub(crate) enum ClientMessage {
+    /// The first message: which code-code is asking.
+    Hello { version: String },
+    Request { id: u64, request: Request },
+}
+
+/// What a client asks; each is answered by a [`ServerMessage::Response`] with its id.
+#[derive(Serialize, Deserialize)]
+pub(crate) enum Request {
+    /// Answers [`Response::Projects`]: the projects of the server's list.
+    ListProjects,
+    /// Answers [`Response::Project`]: the project at `path`, added to the server's list if need be.
+    OpenProject { path: PathBuf },
+    /// Answers [`Response::Directory`]: what is in the folder at `path`, else in the home folder.
+    ListDirectory { path: Option<PathBuf> },
+    /// Answers [`Response::Attached`]: show the workspace of the project at `path` from
+    /// now on (loading it if need be); [`ServerMessage::Update`]s follow its changes.
+    Attach { path: PathBuf },
+    Detach { workspace: WorkspaceId },
+    /// Answers [`Response::Reply`].
+    Command { workspace: WorkspaceId, command: Command },
+    /// The client's editor changed a document's text, which was at `base`; answers
+    /// [`Response::Reply`], or fails when someone else changed the text since.
+    EditDocument { workspace: WorkspaceId, id: DocumentId, base: u64, delta: TextDelta },
+    /// Answers [`Response::Tool`]: an MCP tool of the server, run on its projects.
+    Tool { name: String, args: Value },
+}
+
+/// What a server says.
+#[derive(Serialize, Deserialize)]
+pub(crate) enum ServerMessage {
+    /// The answer to [`ClientMessage::Hello`]: who the client is to the server.
+    Welcome { version: String, frontend: FrontendId },
+    Response { id: u64, result: Result<Response, String> },
+    /// What changed in an attached workspace.
+    Update { workspace: WorkspaceId, update: WorkspaceUpdate },
+    /// Files of an attached workspace's project changed on disk.
+    DiskChanged { workspace: WorkspaceId, structure: bool },
+    /// The project of an attached workspace was closed there.
+    Closed { workspace: WorkspaceId },
+    /// An app started there asks for this page to be opened.
+    OpenUrl(String),
+    /// A program in a terminal there put this text on the clipboard.
+    CopyToClipboard(String),
+}
+
+#[derive(Serialize, Deserialize)]
+pub(crate) enum Response {
+    Projects(Vec<RemoteProjectInfo>),
+    Project(RemoteProjectInfo),
+    Directory(Listing),
+    Attached { workspace: WorkspaceId },
+    Reply(Reply),
+    Tool(Value),
+}
+
+/// What is in a folder of the server's machine.
+#[derive(Clone, Debug, Serialize, Deserialize)]
+pub(crate) struct Listing {
+    pub path: PathBuf,
+    /// The folder holding it; `None` at the root.
+    pub parent: Option<PathBuf>,
+    /// Its folders, then the files that open as projects, each by name.
+    pub entries: Vec<Entry>,
+}
+
+/// A folder, or a file that opens as a project.
+#[derive(Clone, Debug, Serialize, Deserialize)]
+pub(crate) struct Entry {
+    pub name: String,
+    pub path: PathBuf,
+    pub folder: bool,
+    /// The kind of project it opens as, when a project plugin claims it.
+    pub kind: Option<String>,
+}
+
+/// `message` as it goes on the wire; framing and writing it can happen on another thread.
+pub(crate) fn encode(message: &impl Serialize) -> Value {
+    serde_json::to_value(message).unwrap_or(Value::Null)
+}
+
+/// A message read off the wire, on the engine's thread.
+pub(crate) fn decode<T: DeserializeOwned>(message: Value) -> io::Result<T> {
+    Ok(serde_json::from_value(message)?)
+}
+
+pub(crate) fn write(out: &mut impl Write, message: &Value) -> io::Result<()> {
+    framing::write_message(out, message)
+}
+
+/// The next message, or `None` once the stream has ended.
+pub(crate) fn read(input: &mut impl BufRead) -> io::Result<Option<Value>> {
+    framing::read_message(input)
+}
+
+/// The version both sides must have: they share these messages.
+pub(crate) fn version() -> String {
+    env!("CARGO_PKG_VERSION").to_string()
+}

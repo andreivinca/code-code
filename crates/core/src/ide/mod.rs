@@ -4,7 +4,9 @@
 //!
 //! A project keeps its documents, terminals (and the processes in them) and
 //! explorer state while another project is shown. Projects load the first time
-//! they are shown or a caller names them.
+//! they are shown or a caller names them. A remote project runs elsewhere: its
+//! remote plugin connects to it the first time it is shown (see
+//! [`crate::plugin::remote`]).
 
 mod dependencies;
 mod project_paths;
@@ -18,33 +20,49 @@ use anyhow::Context as _;
 
 pub use worktrees::WorktreeSwitch;
 
-use crate::events::{Event, Events};
+use crate::events::{Event, Events, FrontendId};
 use crate::git;
+use crate::handle::WorkspaceHandle;
 use crate::paths::{self, same_path};
+use crate::plugin::remote::{AgentTools, RemoteProject, RemoteWorkspace};
 use crate::plugin::{FOLDER_KIND, Plugins};
 use crate::project;
 use crate::runtime::{Model, WeakModel};
-use crate::state::{AppState, SavedProject, SharedState};
+use crate::state::{AppState, SavedProject, SavedRemote, SharedState};
 use crate::workspace::{Focus, Workspace};
 
 /// A project of the list, and its workspace once loaded.
 pub struct ProjectEntry {
+    /// What was opened: a project file, or the folder (where it runs, for a remote project).
     path: PathBuf,
+    /// The folder holding the project's files.
+    dir: PathBuf,
     /// The kind of project: a plugin's, or `folder`.
     kind: String,
     name: String,
     /// Git branch, or the parent folder, to tell worktrees of one solution apart.
     detail: String,
     workspace: Option<Model<Workspace>>,
+    /// The workspace of a remote project, and the kind of its remote plugin.
+    remote: Option<(String, Rc<dyn RemoteWorkspace>)>,
 }
 
 impl ProjectEntry {
     fn new(path: PathBuf, kind: &str) -> Self {
         let path = paths::canonical_or_normalized(&path);
         // A folder by its name, a project file by its name without the extension.
-        let name = if path.is_dir() { path.file_name() } else { path.file_stem() };
+        let is_dir = path.is_dir();
+        let name = if is_dir { path.file_name() } else { path.file_stem() };
         let name = name.map(|n| n.to_string_lossy().into_owned()).unwrap_or_else(|| path.display().to_string());
-        Self { detail: describe(&path), name, path, kind: kind.to_string(), workspace: None }
+        let dir = if is_dir { path.clone() } else { path.parent().map_or_else(|| path.clone(), Path::to_path_buf) };
+        Self { detail: describe(&path), name, dir, path, kind: kind.to_string(), workspace: None, remote: None }
+    }
+
+    /// A project that remote plugin `plugin` found or restored.
+    fn from_remote(plugin: &str, project: RemoteProject) -> Self {
+        let RemoteProject { info, workspace } = project;
+        let remote = Some((plugin.to_string(), workspace));
+        Self { path: info.path, dir: info.dir, kind: info.kind, name: info.name, detail: info.detail, workspace: None, remote }
     }
 
     /// What was opened: a project file, or the folder.
@@ -66,24 +84,54 @@ impl ProjectEntry {
         &self.detail
     }
 
-    /// The project's workspace, once loaded.
+    /// The project's workspace, once loaded; `None` for a remote project.
     pub fn workspace(&self) -> Option<&Model<Workspace>> {
         self.workspace.as_ref()
     }
 
+    /// The workspace of a remote project.
+    pub fn remote(&self) -> Option<&Rc<dyn RemoteWorkspace>> {
+        self.remote.as_ref().map(|(_, workspace)| workspace)
+    }
+
+    /// The kind of the plugin a remote project comes from.
+    pub fn remote_plugin(&self) -> Option<&str> {
+        self.remote.as_ref().map(|(plugin, _)| plugin.as_str())
+    }
+
+    pub fn is_remote(&self) -> bool {
+        self.remote.is_some()
+    }
+
     /// The folder holding the project's files: the folder opened, or the project file's.
     pub fn dir(&self) -> &Path {
-        if self.path.is_dir() {
-            &self.path
-        } else {
-            self.path.parent().unwrap_or(&self.path)
+        &self.dir
+    }
+
+    /// The workspace as frontends hold it: once loaded, or always for a remote
+    /// project; `frontend` is the frontend that will hold it.
+    pub fn handle(&self, frontend: FrontendId) -> Option<WorkspaceHandle> {
+        match (&self.workspace, self.remote()) {
+            (Some(workspace), _) => Some(WorkspaceHandle::Local { workspace: workspace.clone(), frontend }),
+            (None, Some(remote)) => Some(WorkspaceHandle::Remote(remote.clone())),
+            (None, None) => None,
         }
     }
 
-    /// Save the project's session and end its processes, when it was loaded.
+    /// What the state file keeps of the project.
+    fn saved(&self) -> SavedProject {
+        let remote = self.remote.as_ref().map(|(plugin, workspace)| SavedRemote { plugin: plugin.clone(), data: workspace.saved() });
+        SavedProject { path: self.path.clone(), kind: self.kind.clone(), remote }
+    }
+
+    /// Save the project's session and end its processes, when it was loaded. A remote
+    /// project goes on where it runs; this engine only stops showing it.
     fn shutdown(self) {
         if let Some(workspace) = self.workspace {
             workspace.update(Workspace::shutdown);
+        }
+        if let Some((_, remote)) = self.remote {
+            remote.disconnect();
         }
     }
 }
@@ -101,6 +149,8 @@ pub struct Ide {
     start: Option<Model<Workspace>>,
     /// The kinds of project whose tools have been checked for (and installed) this session.
     tools_checked: Vec<String>,
+    /// Who the frontend of this process (the window) is to its workspaces.
+    frontend: FrontendId,
 }
 
 impl Ide {
@@ -113,18 +163,35 @@ impl Ide {
             let mut saved = s.projects.clone();
             // First run with projects: start from the last solution.
             if saved.is_empty() {
-                saved.extend(s.recent.first().map(|path| SavedProject { path: path.clone(), kind: plugins.kind_of(path).to_string() }));
+                saved.extend(s.recent.first().map(|path| SavedProject { path: path.clone(), kind: plugins.kind_of(path).to_string(), remote: None }));
             }
             saved
         };
-        saved.retain(|p| p.path.exists());
+        saved.retain(|p| p.remote.is_some() || p.path.exists());
         // A plain folder opens with the plugin that claims it now, if one has come since.
         let kind_now = |p: &SavedProject| match p.kind.as_str() {
             FOLDER_KIND => plugins.kind_of(&p.path).to_string(),
             kind => kind.to_string(),
         };
-        let projects = saved.iter().map(|p| ProjectEntry::new(p.path.clone(), &kind_now(p))).collect();
-        Model::new_cyclic(|this| Self { this, events: Events::default(), state, plugins, projects, active: None, start: None, tools_checked: Vec::new() })
+        let events = Events::default();
+        let projects = saved
+            .iter()
+            .filter_map(|p| match &p.remote {
+                Some(remote) => restore_remote(&plugins, remote, &events),
+                None => Some(ProjectEntry::new(p.path.clone(), &kind_now(p))),
+            })
+            .collect();
+        Model::new_cyclic(|this| Self {
+            this,
+            events,
+            state,
+            plugins,
+            projects,
+            active: None,
+            start: None,
+            tools_checked: Vec::new(),
+            frontend: FrontendId::next(),
+        })
     }
 
     /// Show `open` (a project file or folder), else the project shown last, else the
@@ -174,16 +241,28 @@ impl Ide {
         self.active
     }
 
+    /// Who the frontend of this process (the window) is to its workspaces.
+    pub fn frontend(&self) -> FrontendId {
+        self.frontend
+    }
+
     /// The workspace shown: the active project's, else the start page's while it exists.
-    pub fn current(&self) -> Option<Model<Workspace>> {
+    pub fn current(&self) -> Option<WorkspaceHandle> {
         match self.active {
-            Some(ix) => self.projects[ix].workspace.clone(),
-            None => self.start.clone(),
+            Some(ix) => self.projects[ix].handle(self.frontend),
+            None => self.start.clone().map(|workspace| WorkspaceHandle::Local { workspace, frontend: self.frontend }),
         }
     }
 
-    /// Every loaded workspace, the start page's included.
-    pub fn loaded(&self) -> Vec<Model<Workspace>> {
+    /// Every workspace frontends can show: those loaded here (the start page's
+    /// included), and those of the remote projects.
+    pub fn loaded(&self) -> Vec<WorkspaceHandle> {
+        let start = self.start.clone().map(|workspace| WorkspaceHandle::Local { workspace, frontend: self.frontend });
+        self.projects.iter().filter_map(|p| p.handle(self.frontend)).chain(start).collect()
+    }
+
+    /// The workspaces loaded in this process, the start page's included.
+    pub fn loaded_here(&self) -> Vec<Model<Workspace>> {
         self.projects.iter().filter_map(|p| p.workspace.clone()).chain(self.start.clone()).collect()
     }
 
@@ -204,9 +283,13 @@ impl Ide {
         Model::new_cyclic(|this| Workspace::new(this, project, events, state))
     }
 
-    /// The workspace of the project at `ix`, loading it the first time.
+    /// The workspace of the project at `ix`, loading it the first time. A remote
+    /// project has its workspace where it runs.
     pub fn loaded_workspace(&mut self, ix: usize) -> anyhow::Result<Model<Workspace>> {
         anyhow::ensure!(ix < self.projects.len(), "No project {ix}");
+        if let Some(remote) = self.projects[ix].remote() {
+            anyhow::bail!("{} runs on {}", self.projects[ix].name, remote.location());
+        }
         if self.projects[ix].workspace.is_none() {
             let opened = self.plugins.open(&self.projects[ix].path, &self.projects[ix].kind)?;
             self.attach(ix, opened);
@@ -224,16 +307,26 @@ impl Ide {
         project.workspace = Some(workspace);
     }
 
-    /// Show the project at `ix`, loading it the first time.
+    /// Show the project at `ix`, loading it the first time; a remote project
+    /// connects the first time.
     pub fn activate(&mut self, ix: usize) -> anyhow::Result<()> {
-        let workspace = self.loaded_workspace(ix)?;
+        anyhow::ensure!(ix < self.projects.len(), "No project {ix}");
+        let local = match self.projects[ix].remote() {
+            Some(remote) => {
+                remote.connect();
+                None
+            }
+            None => Some(self.loaded_workspace(ix)?),
+        };
         if let Some(start) = self.start.take() {
             start.update(Workspace::shutdown);
         }
         self.active = Some(ix);
-        let project = &mut self.projects[ix];
-        project.detail = describe(&project.path);
-        workspace.update(|w| w.request_focus(Focus::Default));
+        if let Some(workspace) = local {
+            let project = &mut self.projects[ix];
+            project.detail = describe(&project.path);
+            workspace.update(|w| w.request_focus(Focus::Default));
+        }
         self.persist();
         self.changed();
         Ok(())
@@ -242,22 +335,53 @@ impl Ide {
     /// Open (or show, if open) the project at `path` and return its index: as the
     /// project of the plugin that claims it, else as a folder.
     pub fn open_project(&mut self, path: PathBuf) -> anyhow::Result<usize> {
+        let ix = self.add_project(path)?;
+        self.activate(ix)?;
+        Ok(ix)
+    }
+
+    /// The index of the project at `path`, added to the list (and loaded) when it is
+    /// not there yet; the project shown stays.
+    pub fn add_project(&mut self, path: PathBuf) -> anyhow::Result<usize> {
         let path = paths::canonical_or_normalized(&path);
-        if let Some(ix) = self.projects.iter().position(|p| same_path(&p.path, &path)) {
-            self.activate(ix)?;
+        let here = |p: &ProjectEntry, path: &Path| !p.is_remote() && same_path(&p.path, path);
+        if let Some(ix) = self.projects.iter().position(|p| here(p, &path)) {
             return Ok(ix);
         }
         let opened = self.plugins.open(&path, self.plugins.kind_of(&path))?;
         // Opening spells the path canonically, which may name a project open already.
-        if let Some(ix) = self.projects.iter().position(|p| same_path(&p.path, opened.path())) {
-            self.activate(ix)?;
+        if let Some(ix) = self.projects.iter().position(|p| here(p, opened.path())) {
             return Ok(ix);
         }
         self.projects.push(ProjectEntry::new(opened.path().to_path_buf(), opened.kind()));
         let ix = self.projects.len() - 1;
         self.attach(ix, opened);
-        self.activate(ix)?;
+        self.persist();
+        self.changed();
         self.install_missing_tools();
+        Ok(ix)
+    }
+
+    /// Let the remote plugins serve this engine's projects to others; `tools` runs the
+    /// MCP tools they call. Fails at the first plugin that cannot.
+    pub fn serve_remotes(ide: &Model<Ide>, tools: Rc<dyn AgentTools>) -> anyhow::Result<()> {
+        let this = ide.read();
+        this.plugins.remotes().iter().try_for_each(|plugin| plugin.serve(ide, tools.clone()))
+    }
+
+    /// Add `project`, which remote plugin `plugin` found, to the list (unless it is
+    /// there) and show it.
+    pub fn add_remote_project(&mut self, plugin: &str, project: RemoteProject) -> anyhow::Result<usize> {
+        let location = project.workspace.location();
+        let listed = |p: &ProjectEntry| p.remote().is_some_and(|r| r.location() == location) && same_path(&p.path, &project.info.path);
+        let ix = match self.projects.iter().position(listed) {
+            Some(ix) => ix,
+            None => {
+                self.projects.push(ProjectEntry::from_remote(plugin, project));
+                self.projects.len() - 1
+            }
+        };
+        self.activate(ix)?;
         Ok(ix)
     }
 
@@ -292,15 +416,16 @@ impl Ide {
     /// Save which projects are listed and which one is shown.
     pub fn persist(&self) {
         let mut state = self.state.borrow_mut();
-        state.projects = self.projects.iter().map(|p| SavedProject { path: p.path.clone(), kind: p.kind.clone() }).collect();
+        state.projects = self.projects.iter().map(ProjectEntry::saved).collect();
         state.active_project = self.active.map(|ix| self.projects[ix].path.clone());
         state.save();
     }
 
     /// Remember the session and end every process of every project: the app is quitting.
+    /// Remote projects go on where they run.
     pub fn shutdown(&mut self) {
         self.persist();
-        for workspace in self.loaded() {
+        for workspace in self.loaded_here() {
             workspace.update(Workspace::shutdown);
         }
     }
@@ -308,7 +433,7 @@ impl Ide {
     /// Show `status` in the status bar of the workspace shown.
     pub fn show_status(&self, status: impl Into<String>) {
         if let Some(workspace) = self.current() {
-            workspace.update(|w| w.set_status(status));
+            drop(workspace.send(crate::workspace::Command::SetStatus { status: status.into() }));
         }
     }
 
@@ -346,12 +471,21 @@ impl Ide {
         self.projects
             .iter()
             .enumerate()
+            .filter(|(_, p)| !p.is_remote())
             .filter_map(|(ix, p)| Some(p.dir()).filter(|dir| paths::relative_to(path, dir).is_some()).map(|dir| (ix, dir.as_os_str().len())))
             .max_by_key(|(_, len)| *len)
             .map(|(ix, _)| ix)
             .or(self.active)
             .ok_or_else(|| anyhow::anyhow!("No project is open"))
     }
+}
+
+/// The entry of a remote project as `saved`, unless its plugin is gone or cannot
+/// read what it saved.
+fn restore_remote(plugins: &Plugins, saved: &SavedRemote, events: &Events) -> Option<ProjectEntry> {
+    let plugin = plugins.remotes().by_kind(&saved.plugin)?;
+    let project = plugin.restore(&saved.data, events).ok()?;
+    Some(ProjectEntry::from_remote(&saved.plugin, project))
 }
 
 /// The git branch of the folder holding `path` (worktrees included), else that folder's parent name.

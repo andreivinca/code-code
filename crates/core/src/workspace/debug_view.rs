@@ -4,12 +4,14 @@
 
 use std::rc::Rc;
 
+use serde::{Deserialize, Serialize};
+
 use super::Workspace;
 use crate::debugger::{DapClient, StackFrame, Variable, evaluate_variable, frame_variables, variables};
 use crate::runtime;
 
 /// The sections of the Debug tab, one shown at a time.
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub enum DebugSection {
     #[default]
     CallStack,
@@ -47,7 +49,7 @@ impl DebugSection {
 }
 
 /// The variable trees of the Debug tab.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub enum VariableTree {
     Locals,
     /// A top row per watch expression, with the members opened under it.
@@ -55,6 +57,7 @@ pub enum VariableTree {
 }
 
 /// A variable as a row of the Locals or Watch tree.
+#[derive(Clone, PartialEq, Serialize, Deserialize)]
 pub struct VariableRow {
     pub variable: Variable,
     pub depth: usize,
@@ -67,8 +70,12 @@ impl VariableRow {
     }
 }
 
+/// What the Debug tab shows. Frontends of another process get a copy, without the
+/// debugger itself: only the engine that runs the program asks it things.
+#[derive(Clone, Serialize, Deserialize)]
 pub struct DebugView {
     /// The debugger of the paused program, while one is paused.
+    #[serde(skip)]
     client: Option<Rc<DapClient>>,
     frames: Vec<StackFrame>,
     selected: Option<usize>,
@@ -80,9 +87,23 @@ pub struct DebugView {
     section: DebugSection,
     /// Changes with every stop and every frame chosen, so answers that arrive
     /// for an earlier one are dropped.
+    #[serde(skip)]
     generation: usize,
     /// As `generation`, for the Watch tree, which also changes with the expressions.
+    #[serde(skip)]
     watch_generation: usize,
+}
+
+/// Equal when they show the same: the debugger behind them does not count.
+impl PartialEq for DebugView {
+    fn eq(&self, other: &Self) -> bool {
+        self.frames == other.frames
+            && self.selected == other.selected
+            && self.variables == other.variables
+            && self.watch_rows == other.watch_rows
+            && self.message == other.message
+            && self.section == other.section
+    }
 }
 
 impl Default for DebugView {
@@ -160,10 +181,6 @@ impl DebugView {
 }
 
 impl Workspace {
-    pub fn debug_view(&self) -> &DebugView {
-        &self.debug_view
-    }
-
     /// A program paused with this call stack: show its first frame that has source.
     pub(super) fn show_stop(&mut self, client: Rc<DapClient>, frames: Vec<StackFrame>) {
         let view = &mut self.debug_view;

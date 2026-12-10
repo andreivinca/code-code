@@ -10,7 +10,7 @@ use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
 
 use code_code_core::plugin::{RunChoice, RunMenu};
-use code_code_core::workspace::{RunState, Step, Workspace};
+use code_code_core::workspace::{Command, RunState, Step};
 
 use super::WorkspaceView;
 use super::actions::*;
@@ -21,11 +21,12 @@ impl WorkspaceView {
     pub(super) fn render_title_bar(&self, cx: &mut Context<Self>) -> impl IntoElement {
         let mcp_url = code_code_mcp::local_url(self.mcp_port);
         let open_commands = self.open_commands.clone();
+        let remote_commands = self.remote_commands.clone();
         let weak = cx.weak_entity();
         // What the project is called in the menus (Close Solution), and its explorer.
-        let (noun, explorer_title) = match self.model.read().project() {
-            Some(project) => (project.model().noun(), project.model().explorer_title()),
-            None => ("Project", "Explorer"),
+        let (noun, explorer_title) = match self.model.read().project_info() {
+            Some(project) => (SharedString::from(project.noun.clone()), SharedString::from(project.explorer_title.clone())),
+            None => (SharedString::from("Project"), SharedString::from("Explorer")),
         };
         // The left part is the top of the left column: as wide as the Projects panel and
         // in its color, so the column runs from the top of the window to the bottom.
@@ -59,6 +60,8 @@ impl WorkspaceView {
                         .tooltip("Menu")
                         .dropdown_menu(move |menu, window, cx| {
                             let (mcp_url, open_commands, weak) = (mcp_url.clone(), open_commands.clone(), weak.clone());
+                            let remote_commands = remote_commands.clone();
+                            let (file_noun, build_noun, explorer_title) = (noun.clone(), noun.clone(), explorer_title.clone());
                             menu.submenu("File", window, cx, move |mut menu, _, _| {
                                 let mcp_url = mcp_url.clone();
                                 for (ix, &label) in open_commands.iter().enumerate() {
@@ -73,6 +76,13 @@ impl WorkspaceView {
                                         }
                                     };
                                 }
+                                for remote in remote_commands.iter() {
+                                    let weak = weak.clone();
+                                    let kind = remote.kind;
+                                    menu = menu.item(PopupMenuItem::new(remote.label).on_click(move |_, _, cx| {
+                                        let _ = weak.update(cx, |this, cx| this.start_remote_flow(kind, cx));
+                                    }));
+                                }
                                 menu.menu("Open File...", Box::new(OpenFile))
                                     .menu("Go to File...", Box::new(GoToFile))
                                     .menu("Find in Files...", Box::new(FindInFiles))
@@ -82,7 +92,7 @@ impl WorkspaceView {
                                     .menu("Save", Box::new(Save))
                                     .menu("Save All", Box::new(SaveAll))
                                     .separator()
-                                    .menu(format!("Close {noun}"), Box::new(CloseProject))
+                                    .menu(format!("Close {file_noun}"), Box::new(CloseProject))
                                     .separator()
                                     .item(PopupMenuItem::new("Copy MCP Server URL").on_click(move |_, _, cx| {
                                         cx.write_to_clipboard(ClipboardItem::new_string(mcp_url.clone()));
@@ -93,13 +103,13 @@ impl WorkspaceView {
                                     .menu("New Terminal", Box::new(NewTerminal))
                                     .menu("Sync with Active Document", Box::new(RevealInExplorer))
                                     .separator()
-                                    .menu(explorer_title, Box::new(ShowExplorer))
+                                    .menu(explorer_title.clone(), Box::new(ShowExplorer))
                                     .menu("Search", Box::new(FindInFiles))
                                     .menu("Changes", Box::new(ShowChanges))
                             })
                             .submenu("Build", window, cx, move |menu, _, _| {
-                                menu.menu(format!("Build {noun}"), Box::new(BuildAll))
-                                    .menu(format!("Rebuild {noun}"), Box::new(RebuildAll))
+                                menu.menu(format!("Build {build_noun}"), Box::new(BuildAll))
+                                    .menu(format!("Rebuild {build_noun}"), Box::new(RebuildAll))
                                     .menu("Build Startup Projects", Box::new(BuildStartup))
                             })
                             .submenu("Debug", window, cx, |menu, _, _| {
@@ -184,14 +194,12 @@ impl WorkspaceView {
             .gap_0p5()
             .child(
                 buttons::icon_button("run", Icon::new(IconName::Play).text_color(rgb(theme::RUNNING)), "Start Without Debugging (Ctrl+F5)").on_click(
-                    cx.listener(|this, _, window, cx| {
-                        let _ = this.update_model(|w| w.start(false), window, cx);
-                    }),
+                    cx.listener(|this, _, window, cx| this.send(Command::Start { debug: false }, window, cx)),
                 ),
             )
             .child(
                 buttons::icon_button("debug", Icon::new(gpui_kit::assets::IconName::Bug).text_color(rgb(theme::RUNNING)), "Start Debugging (F5)")
-                    .on_click(cx.listener(|this, _, window, cx| this.update_model(Workspace::start_or_continue, window, cx))),
+                    .on_click(cx.listener(|this, _, window, cx| this.send(Command::StartOrContinue, window, cx))),
             )
     }
 
@@ -205,11 +213,11 @@ impl WorkspaceView {
             .when(run_state == RunState::Building, |el| el.child(div().px_1().text_sm().text_color(rgb(theme::BUSY)).child("Building…")))
             .child(
                 buttons::icon_button("restart", IconName::RotateCw, "Restart (Ctrl+Shift+F5)")
-                    .on_click(cx.listener(|this, _, window, cx| this.update_model(Workspace::restart, window, cx))),
+                    .on_click(cx.listener(|this, _, window, cx| this.send(Command::Restart, window, cx))),
             )
             .child(
                 buttons::icon_button("stop", Icon::new(IconName::Square).text_color(rgb(theme::ERROR)), "Stop (Shift+F5)")
-                    .on_click(cx.listener(|this, _, window, cx| this.update_model(Workspace::stop, window, cx))),
+                    .on_click(cx.listener(|this, _, window, cx| this.send(Command::Stop, window, cx))),
             )
     }
 
@@ -222,11 +230,10 @@ impl WorkspaceView {
         };
         let pause_or_continue = if paused {
             buttons::icon_button("continue", Icon::new(IconName::Play).text_color(rgb(theme::RUNNING)), "Continue (F5)")
-                .on_click(cx.listener(|this, _, window, cx| this.update_model(Workspace::start_or_continue, window, cx)))
+                .on_click(cx.listener(|this, _, window, cx| this.send(Command::StartOrContinue, window, cx)))
         } else {
-            buttons::icon_button("break-all", IconName::Pause, "Break All").on_click(cx.listener(|this, _, window, cx| {
-                let _ = this.update_model(Workspace::pause_debugging, window, cx);
-            }))
+            buttons::icon_button("break-all", IconName::Pause, "Break All")
+                .on_click(cx.listener(|this, _, window, cx| this.send(Command::PauseDebugging, window, cx)))
         };
         h_flex()
             .gap_0p5()
@@ -243,6 +250,6 @@ impl WorkspaceView {
 fn choice_item(menu: PopupMenu, section: &str, choice: &RunChoice, weak: &WeakEntity<WorkspaceView>) -> PopupMenu {
     let (weak, section, id) = (weak.clone(), section.to_string(), choice.id.clone());
     menu.item(PopupMenuItem::new(choice.label.clone()).checked(choice.checked).on_click(move |_, window, cx| {
-        let _ = weak.update(cx, |this, cx| this.update_model(|w| w.select_run_option(&section, &id), window, cx));
+        let _ = weak.update(cx, |this, cx| this.send(Command::SelectRunOption { section: section.clone(), choice: id.clone() }, window, cx));
     }))
 }

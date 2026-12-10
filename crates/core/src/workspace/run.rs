@@ -4,14 +4,17 @@
 use std::collections::HashSet;
 use std::time::Duration;
 
+use serde::{Deserialize, Serialize};
+
 use super::Workspace;
 use crate::events::Event;
-use crate::plugin::{App, BuildPlan, BuildScope, Diagnostic, ProjectModel, RunMenu};
+use crate::plugin::{App, BuildPlan, BuildScope, Diagnostic, ProjectModel};
 use crate::runtime;
 use crate::terminal::{Exit, Terminal, TerminalKind};
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub enum RunState {
+    #[default]
     Idle,
     Building,
     Running,
@@ -65,20 +68,6 @@ pub struct BuildReport {
 }
 
 impl Workspace {
-    pub fn run_state(&self) -> RunState {
-        self.run.state
-    }
-
-    /// What F5 starts and how; `None` when the project cannot be built or run.
-    pub fn run_menu(&self) -> Option<RunMenu> {
-        self.project.as_ref()?.model().run_menu()
-    }
-
-    /// Errors and warnings of the last build.
-    pub fn last_build_counts(&self) -> (usize, usize) {
-        (self.run.errors, self.run.warnings)
-    }
-
     /// The error or warning a build printed on `line`, as the project's build tool prints them.
     pub fn diagnostic_in(&self, line: &str) -> Option<Diagnostic> {
         self.project.as_ref()?.model().parse_diagnostic(line)

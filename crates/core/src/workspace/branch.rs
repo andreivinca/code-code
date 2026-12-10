@@ -3,7 +3,7 @@
 use std::path::PathBuf;
 use std::time::Duration;
 
-use super::Workspace;
+use super::{Workspace, WorkspaceState as _};
 use crate::events::Event;
 use crate::runtime::{self, Task};
 

@@ -7,12 +7,16 @@
 //! and debugs, the language server, and the choices remembered with it. The
 //! engine does the rest (terminals, the debugger, documents) the same way for
 //! every kind.
+//!
+//! Remote plugins ([`remote`]) give projects that run somewhere else.
 
 mod folder;
+pub mod remote;
 mod run;
 
 use std::path::{Path, PathBuf};
 
+use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
 pub use folder::FolderProject;
@@ -20,6 +24,7 @@ pub use run::{App, BuildPlan, BuildScope, Command, DebugAdapter, DebugLaunch, De
 
 use crate::explorer::Node;
 use crate::language_server::LanguageServerSpec;
+use remote::{RemotePlugin, RemotePlugins};
 use crate::project::Project;
 
 /// The kind of a project no plugin claims: a folder with nothing but its files.
@@ -74,12 +79,13 @@ pub struct Scan {
 }
 
 /// An entry of an explorer row's context menu.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub struct RowAction {
     pub label: String,
     pub command: RowCommand,
 }
 
-#[derive(Clone)]
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub enum RowCommand {
     /// Choose `choice` in the run menu's `section` ("Set as Startup Project").
     Select { section: String, choice: String },
@@ -196,15 +202,23 @@ pub trait ProjectModel {
 }
 
 /// The plugins the app registered when it started.
-pub struct Plugins(Vec<Box<dyn ProjectPlugin>>);
+pub struct Plugins {
+    projects: Vec<Box<dyn ProjectPlugin>>,
+    remotes: RemotePlugins,
+}
 
 impl Plugins {
-    pub fn new(plugins: Vec<Box<dyn ProjectPlugin>>) -> Self {
-        Self(plugins)
+    pub fn new(projects: Vec<Box<dyn ProjectPlugin>>, remotes: Vec<Box<dyn RemotePlugin>>) -> Self {
+        Self { projects, remotes: RemotePlugins::new(remotes) }
     }
 
+    /// The project plugins.
     pub fn iter(&self) -> impl Iterator<Item = &dyn ProjectPlugin> {
-        self.0.iter().map(|p| p.as_ref())
+        self.projects.iter().map(|p| p.as_ref())
+    }
+
+    pub fn remotes(&self) -> &RemotePlugins {
+        &self.remotes
     }
 
     /// The kind of project `path` opens as: the kind of the plugin that claims it, else a folder.

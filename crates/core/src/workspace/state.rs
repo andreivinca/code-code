@@ -1,0 +1,277 @@
+//! What frontends read of a workspace. [`WorkspaceState`] is the same whether the
+//! workspace runs in this process ([`Workspace`]) or on another machine, where a
+//! copy of it is kept up to date (`crate::remote`): a frontend draws either one
+//! without knowing which it is.
+
+use std::path::{Path, PathBuf};
+
+use serde::{Deserialize, Serialize};
+
+use super::{Document, DebugView, Focus, RunState, TabList, Workspace};
+use crate::debugger::Breakpoints;
+use crate::events::{DocumentId, TerminalId};
+use crate::explorer::{self, Node, NodeKind};
+use crate::plugin::{RowAction, RunMenu};
+use crate::project::Project;
+use crate::terminal::{Exit, TerminalKind, TerminalScreen};
+
+/// What a frontend shows of the project a workspace has open.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct ProjectInfo {
+    pub name: String,
+    /// What was opened: a project file, or the folder.
+    pub path: PathBuf,
+    /// The folder holding the project's files.
+    pub dir: PathBuf,
+    /// The kind of project: a plugin's, or `folder`.
+    pub kind: String,
+    /// What the project is called in menus ("Solution").
+    pub noun: String,
+    /// The explorer's name ("Solution Explorer").
+    pub explorer_title: String,
+}
+
+impl ProjectInfo {
+    pub(super) fn of(project: &Project) -> Self {
+        Self {
+            name: project.name().to_string(),
+            path: project.path().to_path_buf(),
+            dir: project.dir().to_path_buf(),
+            kind: project.kind().to_string(),
+            noun: project.model().noun().to_string(),
+            explorer_title: project.model().explorer_title().to_string(),
+        }
+    }
+}
+
+/// What the project's plugin says about an explorer row.
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+pub struct RowInfo {
+    /// The entries of its context menu.
+    pub actions: Vec<RowAction>,
+    /// The file it stands for (a project's project file).
+    pub file: Option<PathBuf>,
+    /// The folder it stands for, where new and pasted files go (a project's folder).
+    pub folder: Option<PathBuf>,
+}
+
+impl RowInfo {
+    pub fn is_empty(&self) -> bool {
+        self.actions.is_empty() && self.file.is_none() && self.folder.is_none()
+    }
+}
+
+/// A tab of the terminal panel.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct TerminalTab {
+    pub id: TerminalId,
+    pub kind: TerminalKind,
+    pub title: String,
+    /// How its process ended; `None` while it runs.
+    pub exit: Option<Exit>,
+}
+
+/// A workspace as frontends read it.
+pub trait WorkspaceState {
+    /// The project open; `None` for the start page.
+    fn project_info(&self) -> Option<&ProjectInfo>;
+
+    /// The last status message.
+    fn status(&self) -> &str;
+
+    /// The git branch of the project's folder; `None` outside a repository.
+    fn branch(&self) -> Option<&str>;
+
+    /// The last scan of the project's files, when there has been one.
+    fn explorer(&self) -> Option<&Node>;
+
+    /// How many scans of the project's files have arrived.
+    fn explorer_revision(&self) -> u64;
+
+    /// The open documents, as tabs.
+    fn docs(&self) -> &TabList<Document>;
+
+    /// Whether the project's language server reads document `id`: Go to Definition works there.
+    fn goes_to_definitions(&self, id: DocumentId) -> bool;
+
+    /// The terminal panel's terminals, as tabs.
+    fn terminal_tabs(&self) -> TabList<TerminalTab>;
+
+    /// What terminal `id` shows now.
+    fn terminal_screen(&self, id: TerminalId) -> Option<TerminalScreen>;
+
+    /// Whether the terminal panel is shown.
+    fn bottom_panel_visible(&self) -> bool;
+
+    /// Whether the terminal panel shows its Debug tab rather than a terminal.
+    fn debug_tab_shown(&self) -> bool;
+
+    /// What F5 starts and how; `None` when the project cannot be built or run.
+    fn run_menu(&self) -> Option<RunMenu>;
+
+    fn run_state(&self) -> RunState;
+
+    /// Errors and warnings of the last build.
+    fn last_build_counts(&self) -> (usize, usize);
+
+    /// Whether apps run (or are about to) under the debugger.
+    fn is_debugging(&self) -> bool;
+
+    /// Whether the debugger has paused the app it acts on.
+    fn is_paused(&self) -> bool;
+
+    /// The Debug tab: call stack, locals and watches of the paused app.
+    fn debug_view(&self) -> &DebugView;
+
+    fn breakpoints(&self) -> &Breakpoints;
+
+    /// The file and zero-based row of the statement the debugger stopped at.
+    fn current_statement(&self) -> Option<(&Path, usize)>;
+
+    /// Grows whenever the breakpoints or the current statement change.
+    fn marks_revision(&self) -> u64;
+
+    /// What should have the keyboard, with a count that grows each time it is asked for.
+    fn focus_request(&self) -> (Focus, u64);
+
+    /// The explorer rows drawn in bold: what F5 starts.
+    fn emphasized_rows(&self) -> Vec<String>;
+
+    /// What the project's plugin says about explorer row `row`.
+    fn row_info(&self, row: &str) -> RowInfo;
+
+    fn document(&self, id: DocumentId) -> Option<&Document> {
+        self.docs().iter().find(|doc| doc.id() == id)
+    }
+
+    /// How many documents have unsaved changes.
+    fn dirty_count(&self) -> usize {
+        self.docs().iter().filter(|doc| doc.is_dirty()).count()
+    }
+
+    /// The folder an explorer row stands for, where new and pasted files go: a folder, or a project's.
+    fn folder_of_row(&self, id: &str) -> Option<PathBuf> {
+        match explorer::kind_of(id) {
+            NodeKind::Folder => explorer::path_of(id),
+            NodeKind::Project => self.row_info(id).folder,
+            _ => None,
+        }
+    }
+
+    /// Where pasting or dropping on a row puts things: into the folder or project
+    /// the row is, or into the folder of the file it is.
+    fn folder_at_row(&self, id: &str) -> Option<PathBuf> {
+        match explorer::kind_of(id) {
+            NodeKind::File => explorer::path_of(id).and_then(|p| p.parent().map(Path::to_path_buf)),
+            _ => self.folder_of_row(id),
+        }
+    }
+
+    /// The project's own folder (or one holding it) is not renamed, moved or deleted from inside it.
+    fn check_not_project_folder(&self, path: &Path) -> anyhow::Result<()> {
+        let inside = self.project_info().is_some_and(|p| p.dir.starts_with(path));
+        anyhow::ensure!(!inside, "{} holds the project; close the project to change it", path.display());
+        Ok(())
+    }
+}
+
+impl WorkspaceState for Workspace {
+    fn project_info(&self) -> Option<&ProjectInfo> {
+        self.project_info.as_ref()
+    }
+
+    fn status(&self) -> &str {
+        &self.status
+    }
+
+    fn branch(&self) -> Option<&str> {
+        self.branch.as_deref()
+    }
+
+    fn explorer(&self) -> Option<&Node> {
+        self.explorer.as_ref()
+    }
+
+    fn explorer_revision(&self) -> u64 {
+        self.explorer_revision
+    }
+
+    fn docs(&self) -> &TabList<Document> {
+        &self.docs
+    }
+
+    fn goes_to_definitions(&self, id: DocumentId) -> bool {
+        self.document(id).is_some_and(|doc| !doc.is_diff() && self.has_code_intelligence(&doc.path))
+    }
+
+    fn terminal_tabs(&self) -> TabList<TerminalTab> {
+        self.terminals.map(|t| TerminalTab { id: t.id(), kind: t.kind.clone(), title: t.title.clone(), exit: t.exit() })
+    }
+
+    fn terminal_screen(&self, id: TerminalId) -> Option<TerminalScreen> {
+        self.terminal(id).map(|terminal| terminal.screen())
+    }
+
+    fn bottom_panel_visible(&self) -> bool {
+        self.show_terminal
+    }
+
+    fn debug_tab_shown(&self) -> bool {
+        self.debug.is_active() && self.debug_tab_active
+    }
+
+    fn run_menu(&self) -> Option<RunMenu> {
+        self.project.as_ref()?.model().run_menu()
+    }
+
+    fn run_state(&self) -> RunState {
+        self.run.state
+    }
+
+    fn last_build_counts(&self) -> (usize, usize) {
+        (self.run.errors, self.run.warnings)
+    }
+
+    fn is_debugging(&self) -> bool {
+        self.debug.is_active()
+    }
+
+    fn is_paused(&self) -> bool {
+        self.debug.is_paused()
+    }
+
+    fn debug_view(&self) -> &DebugView {
+        &self.debug_view
+    }
+
+    fn breakpoints(&self) -> &Breakpoints {
+        &self.marks.breakpoints
+    }
+
+    fn current_statement(&self) -> Option<(&Path, usize)> {
+        self.marks.current.as_ref().map(|(path, row)| (path.as_path(), *row))
+    }
+
+    fn marks_revision(&self) -> u64 {
+        self.marks.revision
+    }
+
+    fn focus_request(&self) -> (Focus, u64) {
+        self.focus
+    }
+
+    fn emphasized_rows(&self) -> Vec<String> {
+        self.project.as_ref().map(|p| p.model().emphasized_rows()).unwrap_or_default()
+    }
+
+    fn row_info(&self, row: &str) -> RowInfo {
+        let Some(model) = self.project.as_ref().map(Project::model) else {
+            return RowInfo::default();
+        };
+        let folder = match explorer::kind_of(row) {
+            NodeKind::Project => model.folder_of_row(row),
+            _ => None,
+        };
+        RowInfo { actions: model.row_actions(row), file: model.file_of_row(row), folder }
+    }
+}

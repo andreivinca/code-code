@@ -4,6 +4,7 @@
 
 mod input;
 mod palette;
+mod screen;
 mod selection;
 
 use std::borrow::Cow;
@@ -21,17 +22,19 @@ use alacritty_terminal::term::cell::{Cell, Flags};
 use alacritty_terminal::term::{Config, Term, TermMode};
 use alacritty_terminal::tty;
 use alacritty_terminal::vte::ansi::Processor;
+use serde::{Deserialize, Serialize};
 use smol::channel::{Receiver, Sender};
 
 use crate::events::{ClipboardFormat, TerminalId};
 pub use palette::palette;
+pub use screen::{CellStyle, ScreenColor, ScreenLine, ScreenRun, TerminalScreen};
 pub use selection::{ScreenCell, SelectionUnit};
 
 /// The emulated screen and scrollback that frontends draw.
 pub type TerminalGrid = Arc<FairMutex<Term<Listener>>>;
 
 /// What a terminal is running; build and run terminals are managed by F5.
-#[derive(Clone, Debug, PartialEq)]
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub enum TerminalKind {
     Shell,
     Build,
@@ -39,7 +42,7 @@ pub enum TerminalKind {
 }
 
 /// How a terminal's process ended.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub enum Exit {
     Code(i32),
     /// Killed by us, or gone without reporting a code.
@@ -87,7 +90,7 @@ impl EventListener for Listener {
 }
 
 /// The size of a terminal's grid, and of one of its cells in pixels (programs may ask).
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct TerminalSize {
     pub columns: usize,
     pub lines: usize,

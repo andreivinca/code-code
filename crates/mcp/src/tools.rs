@@ -152,6 +152,13 @@ impl Tool {
         Tool::ALL.into_iter().find(|tool| tool.name() == name)
     }
 
+    /// Whether the tool acts on one project (the one `project` names, else the active
+    /// one) rather than on the list of projects. Such a call for a remote project runs
+    /// where that project runs.
+    pub fn acts_on_project(self) -> bool {
+        !matches!(self, Tool::ListProjects | Tool::OpenProject)
+    }
+
     /// The tool as `tools/list` describes it: name, title, description and input schema.
     fn definition(self) -> Value {
         let name = self.name();
@@ -502,23 +509,35 @@ pub(super) fn catalog(plugin_tools: &[PluginTool]) -> Vec<Value> {
     Tool::ALL.into_iter().map(Tool::definition).chain(plugin_tools.iter().map(|tool| tool.definition.clone())).collect()
 }
 
-/// A tool a plugin adds, for its kind of project.
+/// A tool a plugin adds: a project plugin, for its kind of project, or a remote plugin.
 #[derive(Clone)]
 pub struct PluginTool {
-    /// The kind of project it works on.
+    /// The kind of project it works on, or the remote plugin's kind.
     pub kind: String,
     pub name: String,
-    /// What `tools/list` says of it, with the `project` argument every tool takes.
+    /// Whether a remote plugin adds it.
+    pub remote: bool,
+    /// What `tools/list` says of it; a project plugin's tool takes the `project` argument every tool takes.
     pub definition: Value,
 }
 
 impl PluginTool {
+    /// A tool of the project plugin for projects of `kind`.
     pub fn new(kind: &str, mut definition: Value) -> Self {
         if let Some(properties) = definition.pointer_mut("/inputSchema/properties").and_then(Value::as_object_mut) {
             properties.insert("project".into(), project());
         }
+        Self::with(kind, false, definition)
+    }
+
+    /// A tool of the remote plugin of `kind`.
+    pub fn remote(kind: &str, definition: Value) -> Self {
+        Self::with(kind, true, definition)
+    }
+
+    fn with(kind: &str, remote: bool, definition: Value) -> Self {
         let name = definition["name"].as_str().unwrap_or_default().to_string();
-        Self { kind: kind.to_string(), name, definition }
+        Self { kind: kind.to_string(), name, remote, definition }
     }
 }
 

@@ -3,16 +3,17 @@
 //! caret to the engine, and takes the text and caret the engine changes. It
 //! draws the breakpoints and current statement, and editors with code intelligence go to definitions.
 
+use std::cell::Cell;
 use std::collections::HashMap;
 use std::ops::Range;
-use std::path::{Path, PathBuf};
+use std::path::Path;
 use std::rc::Rc;
 
 use code_code_core::debugger::LineEdit;
 use code_code_core::events::DocumentId;
 use code_code_core::language_server::{path_from_uri, utf16_column};
-use code_code_core::runtime::{Model, WeakModel};
-use code_code_core::workspace::{Content, Workspace};
+use code_code_core::handle::{WeakWorkspaceHandle, WorkspaceHandle};
+use code_code_core::workspace::{Command, Content, Reply, TextSource};
 use code_code_core::{document, paths};
 use gpui_kit::component::diff::{DiffFile, DiffState};
 use gpui_kit::component::input::{
@@ -85,7 +86,7 @@ impl Editors {
     }
 
     /// Bring the editors in line with the workspace's documents.
-    pub(super) fn sync(&mut self, model: &Model<Workspace>, window: &mut Window, cx: &mut Context<WorkspaceView>) {
+    pub(super) fn sync(&mut self, model: &WorkspaceHandle, window: &mut Window, cx: &mut Context<WorkspaceView>) {
         let documents: Vec<DocumentId> = model.read().docs().iter().map(|doc| doc.id()).collect();
         self.0.retain(|id, _| documents.contains(id));
         for id in documents {
@@ -97,21 +98,24 @@ impl Editors {
         }
     }
 
-    /// Apply what the engine changed in document `id`: its text, its caret, and
-    /// whether its language server goes to definitions (it may have been renamed).
-    fn take_changes(&mut self, model: &Model<Workspace>, id: DocumentId, window: &mut Window, cx: &mut Context<WorkspaceView>) {
+    /// Apply what others changed in document `id`: its text (the engine, or another
+    /// window), its caret, and whether its language server goes to definitions (it
+    /// may have been renamed).
+    fn take_changes(&mut self, model: &WorkspaceHandle, id: DocumentId, window: &mut Window, cx: &mut Context<WorkspaceView>) {
         let Some(view) = self.0.get_mut(&id) else { return };
+        let own = model.frontend().map(TextSource::Frontend);
         let (text, cursor, goes_to_definitions) = {
             let workspace = model.read();
             let Some(doc) = workspace.document(id) else { return };
-            let text = (doc.text_revision() != view.text_revision).then(|| (doc.text_revision(), Shown::of(doc.content())));
+            let version = doc.changes().version();
+            let text = (version != view.text_revision).then(|| (version, Some(doc.changes().source()) != own, Shown::of(doc.content())));
             let cursor = (doc.cursor_revision() != view.cursor_revision).then(|| (doc.cursor_revision(), doc.cursor()));
-            (text, cursor, workspace.has_code_intelligence(&doc.path))
+            (text, cursor, workspace.goes_to_definitions(id))
         };
-        if let Some((revision, shown)) = text {
+        if let Some((revision, theirs, shown)) = text {
             view.text_revision = revision;
             match (&view.view, shown) {
-                (DocView::Editor(editor), Shown::Text(text)) => replace_text(editor, text, window, cx),
+                (DocView::Editor(editor), Shown::Text(text)) if theirs => replace_text(editor, text, window, cx),
                 (DocView::Diff(state), Shown::Diff(Some(patch))) => {
                     let files = DiffFile::parse(&patch).unwrap_or_default();
                     state.update(cx, |state, cx| state.set_files(files, cx));
@@ -147,8 +151,8 @@ impl Shown {
     }
 }
 
-/// Replace an editor's text with what the engine read from the disk, keeping the
-/// caret where it was (clamped to the new text).
+/// Replace an editor's text with what others made it (the engine read it from the
+/// disk, another window typed), keeping the caret where it was (clamped to the new text).
 fn replace_text(editor: &Entity<EditorState>, text: String, window: &mut Window, cx: &mut App) {
     editor.update(cx, |state, cx| {
         if state.value().as_ref() == text {
@@ -162,11 +166,11 @@ fn replace_text(editor: &Entity<EditorState>, text: String, window: &mut Window,
 }
 
 /// The view of document `id`, just opened.
-fn open(model: &Model<Workspace>, id: DocumentId, window: &mut Window, cx: &mut Context<WorkspaceView>) -> DocEditor {
+fn open(model: &WorkspaceHandle, id: DocumentId, window: &mut Window, cx: &mut Context<WorkspaceView>) -> DocEditor {
     let (path, shown, text_revision) = {
         let workspace = model.read();
         let doc = workspace.document(id).expect("listed above");
-        (doc.path.clone(), Shown::of(doc.content()), doc.text_revision())
+        (doc.path.clone(), Shown::of(doc.content()), doc.changes().version())
     };
     match shown {
         Shown::Text(text) => open_editor(model, id, &path, text, text_revision, window, cx),
@@ -179,7 +183,7 @@ fn open(model: &Model<Workspace>, id: DocumentId, window: &mut Window, cx: &mut 
 }
 
 fn open_editor(
-    model: &Model<Workspace>,
+    model: &WorkspaceHandle,
     id: DocumentId,
     path: &Path,
     text: String,
@@ -201,7 +205,7 @@ fn open_editor(
     let changes = cx.subscribe(&editor, move |this, editor, event: &InputEvent, cx| {
         if matches!(event, InputEvent::Change) {
             let text = editor.read(cx).value().to_string();
-            this.model.update(|w| w.set_document_text(id, text));
+            drop(this.model.send(Command::SetDocumentText { id, text }));
         }
     });
     let edits = cx.subscribe(&editor, move |this, _, event: &InputEditsEvent, _| {
@@ -216,11 +220,14 @@ fn open_editor(
                 new_end_row: edit.new_end_position.row,
             })
             .collect();
-        this.model.update(|w| w.follow_edits(id, &edits));
+        drop(this.model.send(Command::FollowEdits { id, edits }));
     });
+    let sent_caret = Cell::new(None);
     let caret = cx.observe(&editor, move |this, editor, cx| {
         let position = editor.read(cx).cursor_position();
-        this.model.update(|w| w.set_cursor(id, position));
+        if sent_caret.replace(Some(position)) != Some(position) {
+            drop(this.model.send(Command::SetCursor { id, position }));
+        }
     });
     let mut doc = DocEditor {
         view: DocView::Editor(editor),
@@ -230,7 +237,7 @@ fn open_editor(
         _marks: Some(marks),
         _subscriptions: vec![changes, edits, caret],
     };
-    let goes_to_definitions = model.read().has_code_intelligence(path);
+    let goes_to_definitions = model.read().goes_to_definitions(id);
     if goes_to_definitions {
         doc.goes_to_definitions = true;
         if let Some(editor) = doc.editor() {
@@ -241,7 +248,7 @@ fn open_editor(
 }
 
 /// Give an editor with code intelligence Go to Definition, or take it away (`None`).
-fn set_definitions(editor: &Entity<EditorState>, definitions: Option<(WeakModel<Workspace>, DocumentId)>, cx: &mut Context<WorkspaceView>) {
+fn set_definitions(editor: &Entity<EditorState>, definitions: Option<(WeakWorkspaceHandle, DocumentId)>, cx: &mut Context<WorkspaceView>) {
     let show_document = definitions.as_ref().map(|_| show_document_handler(cx));
     editor.update(cx, |state, _| {
         let lsp = state.lsp_mut();
@@ -271,7 +278,7 @@ fn show_document_handler(cx: &mut Context<WorkspaceView>) -> ShowDocumentHandler
 impl WorkspaceView {
     /// Open `path` with the caret at `position`, a protocol position (UTF-16 columns).
     fn show_definition(&mut self, path: &Path, position: Position, window: &mut Window, cx: &mut Context<Self>) {
-        self.update_model(|w| w.open_position(path, position, true), window, cx);
+        self.send(Command::OpenPosition { path: path.to_path_buf(), position, utf16: true }, window, cx);
     }
 
     /// Select `len` bytes from the active editor's caret (a search match it was put on).
@@ -294,14 +301,14 @@ impl WorkspaceView {
             return false;
         };
         let Some(path) = self.model.read().document(id).map(|d| d.path.clone()) else { return false };
-        self.update_model(|w| w.toggle_breakpoint(&path, row), window, cx);
+        self.send(Command::ToggleBreakpoint { path, row }, window, cx);
         true
     }
 }
 
 /// One editor's share of the marks: those of the file its document shows.
 struct EditorMarks {
-    workspace: WeakModel<Workspace>,
+    workspace: WeakWorkspaceHandle,
     id: DocumentId,
 }
 
@@ -309,7 +316,8 @@ impl LineDecorationProvider for EditorMarks {
     fn line_decorations(&self, rows: Range<usize>, _: &App) -> Vec<LineDecoration> {
         let breakpoint: Hsla = rgb(theme::BREAKPOINT).into();
         let current: Hsla = rgb(theme::CURRENT_STATEMENT).into();
-        let decorations = self.workspace.read_with(|workspace| {
+        let decorations = self.workspace.upgrade().map(|handle| {
+            let workspace = handle.read();
             let Some(path) = workspace.document(self.id).map(|doc| doc.path.clone()) else {
                 return Vec::new();
             };
@@ -338,7 +346,7 @@ impl LineDecorationProvider for EditorMarks {
 
 /// Go to Definition for one editor with code intelligence.
 struct Definitions {
-    workspace: WeakModel<Workspace>,
+    workspace: WeakWorkspaceHandle,
     id: DocumentId,
 }
 
@@ -347,18 +355,16 @@ impl DefinitionProvider for Definitions {
         let point = text.offset_to_point(offset);
         let line = text.slice_line(point.row).to_string();
         let position = Position::new(point.row as u32, utf16_column(&line, point.column));
-        let id = self.id;
-        let request = self
-            .workspace
-            .read_with(|workspace| {
-                let path: PathBuf = workspace.document(id)?.path.clone();
-                workspace.definition_request(&path, position)
-            })
-            .ok()
-            .flatten();
-        match request {
-            Some(request) => cx.spawn(async move |_| request.await),
-            None => Task::ready(Ok(Vec::new())),
-        }
+        let Some(handle) = self.workspace.upgrade() else {
+            return Task::ready(Ok(Vec::new()));
+        };
+        let Some(path) = handle.read().document(self.id).map(|doc| doc.path.clone()) else {
+            return Task::ready(Ok(Vec::new()));
+        };
+        let request = handle.send(Command::Definitions { path, position });
+        cx.spawn(async move |_| match request.await? {
+            Reply::Definitions(links) => Ok(links),
+            _ => Ok(Vec::new()),
+        })
     }
 }

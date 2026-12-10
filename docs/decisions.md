@@ -177,3 +177,29 @@ Short records of choices that are not obvious from the code. Newest last.
   Python's debugpy). Debugging and code intelligence need Node.js (and npm for the first
   install) on the `PATH`. The language server is TypeScript 7 whatever the package depends
   on, so a package on an older TypeScript may see small differences in definitions.
+
+## D-16 Remote projects through remote plugins
+
+- **Context:** a project can live on another machine (a build server, a VM, a laptop on the
+  desk) and should be worked on from here as if it were local, while the other machine's own
+  code-code window, or a headless one, keeps showing the same workspace. Other ways of
+  reaching a remote (a "t3 code" remote, say) should plug in the same way.
+- **Decision:** a remote is a plugin. `RemotePlugin` (`code-code-core`'s `plugin/remote.rs`)
+  sits beside `ProjectPlugin`: it gives the Add Project entry, a `Flow` of palette steps that
+  ends with a `RemoteProject`, how to restore one from the state file, its MCP tools, and how
+  this engine serves other machines. A `RemoteProject`'s `RemoteWorkspace` is read through the
+  same `WorkspaceState` trait as a local workspace and changed with the same `Command`s, so the
+  window and the MCP server hold either behind a `WorkspaceHandle` and never ask which. The
+  first plugin, `code-code-remote` (`crates/plugins/remote`), runs `ssh host -- code-code
+  --remote-stdio` like VS Code's Remote-SSH: that hidden mode relays stdio to the code-code
+  running there (a local TCP endpoint with a token in a private `remote.json`), starting
+  `code-code serve` when none runs. It is not in the help and not meant for people. The local
+  engine keeps a replica of the remote workspace, updated by batched diffs; typed text travels
+  as deltas checked against the document's version. MCP calls naming a remote project are
+  forwarded to the remote's own tools.
+- **Consequences:** commands stay code-code commands (the palette, menus, MCP tools); there is
+  no user-facing CLI for remotes. ssh runs with `BatchMode`, so only key authentication works,
+  and `code-code` must be on the remote's `PATH`. A remote project's files are never on this
+  machine: Open Containing Folder is hidden for them. Two frontends typing in one document at
+  the same moment resolve by resending the whole text. Supersedes D-13's statement that
+  frontends call the engine's methods directly: they send `Command`s through a handle.

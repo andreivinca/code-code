@@ -2,7 +2,7 @@
 //! apps, and the Debug tab while debugging) and the view of the one shown.
 
 use code_code_core::terminal::{Exit, TerminalKind};
-use code_code_core::workspace::Workspace;
+use code_code_core::workspace::Command;
 use gpui_kit::component::button::Button;
 use gpui_kit::component::tooltip::Tooltip;
 use gpui_kit::component::{ActiveTheme as _, Icon, IconName, Sizable as _, h_flex, v_flex};
@@ -27,9 +27,9 @@ impl WorkspaceView {
                 .child(Icon::new(gpui_kit::assets::IconName::Bug).xsmall().text_color(muted))
                 .child("Debug")
                 .tooltip(|window, cx| Tooltip::new("Debug").action(&ShowDebug, None).build(window, cx))
-                .on_click(cx.listener(|this, _, window, cx| this.update_model(Workspace::show_debug_tab, window, cx)))
+                .on_click(cx.listener(|this, _, window, cx| this.send(Command::ShowDebugTab, window, cx)))
         });
-        let terminals = workspace.terminals();
+        let terminals = workspace.terminal_tabs();
         let tabs: Vec<_> = terminals
             .iter()
             .enumerate()
@@ -41,7 +41,7 @@ impl WorkspaceView {
                     TerminalKind::Build => IconName::Settings,
                     TerminalKind::Run(_) => IconName::Play,
                 };
-                let color: Hsla = match terminal.exit() {
+                let color: Hsla = match terminal.exit {
                     None if terminal.kind != TerminalKind::Shell => rgb(theme::RUNNING).into(),
                     Some(Exit::Code(code)) if code != 0 => rgb(theme::ERROR).into(),
                     _ => muted,
@@ -49,24 +49,24 @@ impl WorkspaceView {
                 let close = tabs::close_button(("close-terminal", ix), group.clone(), is_active, colors).on_click(cx.listener(
                     move |this, _, window, cx| {
                         cx.stop_propagation();
-                        this.update_model(|w| w.close_terminal(ix), window, cx);
+                        this.send(Command::CloseTerminal { ix }, window, cx);
                     },
                 ));
                 tabs::tab(("terminal-tab", ix), group, is_active, colors)
                     .child(Icon::new(icon).xsmall().text_color(color))
                     .child(div().max_w(px(220.)).truncate().child(terminal.title.clone()))
                     .child(close)
-                    .on_click(cx.listener(move |this, _, window, cx| this.update_model(|w| w.select_terminal_tab(ix), window, cx)))
+                    .on_click(cx.listener(move |this, _, window, cx| this.send(Command::SelectTerminalTab { ix }, window, cx)))
                     .on_mouse_down(
                         MouseButton::Middle,
-                        cx.listener(move |this, _, window, cx| this.update_model(|w| w.close_terminal(ix), window, cx)),
+                        cx.listener(move |this, _, window, cx| this.send(Command::CloseTerminal { ix }, window, cx)),
                     )
             })
             .collect();
         let body = if debug_shown {
             Some(self.debug_panel.clone().into_any_element())
         } else {
-            terminals.active().and_then(|t| self.terminals.get(&t.id())).map(|view| view.clone().into_any_element())
+            terminals.active().and_then(|t| self.terminals.get(&t.id)).map(|view| view.clone().into_any_element())
         };
         v_flex()
             .size_full()
@@ -84,7 +84,7 @@ impl WorkspaceView {
                                     .icon(IconName::Plus)
                                     .xsmall()
                                     .tooltip("New Terminal (Ctrl+Shift+`)")
-                                    .on_click(cx.listener(|this, _, window, cx| this.update_model(Workspace::new_terminal_tab, window, cx))),
+                                    .on_click(cx.listener(|this, _, window, cx| this.send(Command::NewTerminalTab, window, cx))),
                             ),
                         ),
                     ),

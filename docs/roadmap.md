@@ -29,6 +29,10 @@
   the run toolbar with npm/pnpm/yarn/bun, dependencies installed before the first run, the
   `build` script and its TypeScript errors, debugging every process through js-debug, Go to
   Definition from TypeScript 7's language server.
+- Command palette (Ctrl+Shift+P) over the app's commands.
+- Remote projects (D-16): `RemotePlugin`s add projects of other machines; the
+  `code-code-remote` plugin reaches another code-code over ssh, with a shared live workspace,
+  an Add Project palette flow and MCP tools that are forwarded there.
 
 ## Next
 
@@ -52,6 +56,10 @@
 - An "all tabs" dropdown when many documents are open.
 
 ## Known issues
+
+- Remote projects: two frontends typing in the same document at the same moment resolve by
+  resending the whole text; ssh needs key authentication; a program in a terminal there asking
+  to read the clipboard (OSC 52) gets nothing.
 
 - The UI gets sluggish while a terminal receives very heavy output (for example a full build of a
   100-project solution).

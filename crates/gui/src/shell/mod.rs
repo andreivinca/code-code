@@ -11,35 +11,45 @@ use std::rc::Rc;
 
 use code_code_core::Ide;
 use code_code_core::events::{Event, WorkspaceId};
+use code_code_core::handle::WorkspaceHandle;
 use code_code_core::plugin::Plugins;
 use code_code_core::runtime::Model;
+use code_code_core::workspace::{Command, TerminalAction};
 use gpui_kit::*;
 
 pub use projects_panel::ProjectsPanel;
 
 use crate::ui::prompts::{self, SaveChoice};
-use crate::workspace::{WorkspaceEvent, WorkspaceView};
+use crate::workspace::{RemoteCommand, WorkspaceEvent, WorkspaceView};
 
 pub struct Shell {
     ide: Model<Ide>,
     panel: Entity<ProjectsPanel>,
     /// The view of each loaded workspace.
     views: HashMap<WorkspaceId, Entity<WorkspaceView>>,
-    /// Why agents cannot connect, when the MCP server did not start.
-    mcp_error: Option<String>,
+    /// The workspace whose view the window shows.
+    shown: Option<WorkspaceId>,
+    /// Why agents or other machines cannot connect, when serving them did not start.
+    startup_error: Option<String>,
     /// The plugins' menu entries that open a project file (`Open Solution...`).
     open_commands: Rc<[&'static str]>,
+    /// The remote plugins' entries that add a project of another machine.
+    remote_commands: Rc<[RemoteCommand]>,
 }
 
 impl Shell {
     pub fn new(open: Option<PathBuf>, plugins: Plugins, window: &mut Window, cx: &mut Context<Self>) -> Self {
         let open_commands: Rc<[&'static str]> = plugins.iter().filter_map(|plugin| plugin.open_label()).collect();
+        let remote_commands: Rc<[RemoteCommand]> =
+            plugins.remotes().iter().map(|plugin| RemoteCommand { kind: plugin.kind(), label: plugin.add_label() }).collect();
         let ide = Ide::new(plugins);
         let port = ide.read().state().borrow().mcp_port();
         let mcp_error = code_code_mcp::serve(&ide, port).err();
+        let remote_error = Ide::serve_remotes(&ide, code_code_mcp::agent_tools(&ide)).err().map(|error| format!("{error:#}"));
+        let startup_error = mcp_error.into_iter().chain(remote_error).reduce(|first, second| format!("{first}; {second}"));
         let weak = cx.weak_entity();
         let panel = cx.new(|_| ProjectsPanel::new(weak, ide.read().state().clone()));
-        let mut this = Self { ide, panel, views: HashMap::new(), mcp_error, open_commands };
+        let mut this = Self { ide, panel, views: HashMap::new(), shown: None, startup_error, open_commands, remote_commands };
         this.listen(window, cx);
         this.install_close_guard(window, cx);
         let quit = this.ide.clone();
@@ -55,8 +65,8 @@ impl Shell {
             Self::prompt_error(&title, &detail, window, cx);
         }
         this.sync(window, cx);
-        if let (Some(error), Some(workspace)) = (this.mcp_error.take(), this.ide.read().current()) {
-            workspace.update(|w| w.set_status(error));
+        if let Some(error) = this.startup_error.take() {
+            this.ide.read().show_status(error);
         }
         this
     }
@@ -68,6 +78,11 @@ impl Shell {
     /// The plugins' menu entries that open a project file (`Open Solution...`).
     pub(crate) fn open_commands(&self) -> Rc<[&'static str]> {
         self.open_commands.clone()
+    }
+
+    /// The remote plugins' entries that add a project of another machine.
+    pub(crate) fn remote_commands(&self) -> Rc<[RemoteCommand]> {
+        self.remote_commands.clone()
     }
 
     /// Hand the engine's events to the views they concern.
@@ -109,9 +124,8 @@ impl Shell {
                 let text = cx.read_from_clipboard().and_then(|c| c.text()).unwrap_or_default();
                 let workspace = self.views.get(&workspace).map(|view| view.read(cx).model().clone());
                 if let Some(workspace) = workspace {
-                    if let Some(terminal) = workspace.read().terminal(terminal) {
-                        terminal.write(format(&text).into_bytes());
-                    }
+                    let action = TerminalAction::Write(format(&text).into_bytes());
+                    drop(workspace.send(Command::Terminal { id: terminal, action }));
                 }
             }
         }
@@ -120,23 +134,21 @@ impl Shell {
     /// Bring the views in line with the engine: a view per loaded workspace, the
     /// start page's when no project is shown, and the window's title.
     fn sync(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        let current = match self.ide.read().current() {
-            Some(current) => current,
-            None => self.ide.update(Ide::start_workspace),
-        };
+        let current = self.shown_workspace();
         let loaded = self.ide.read().loaded();
         let mcp_port = self.ide.read().state().borrow().mcp_port();
-        self.views.retain(|id, _| loaded.iter().any(|w| w.read().id() == *id));
+        self.views.retain(|id, _| loaded.iter().any(|w| w.id() == *id));
         for workspace in loaded {
-            let id = workspace.read().id();
+            let id = workspace.id();
             if !self.views.contains_key(&id) {
-                let (panel, open_commands) = (self.panel.clone(), self.open_commands.clone());
-                let view = cx.new(|cx| WorkspaceView::new(workspace, panel, mcp_port, open_commands, window, cx));
+                let (panel, open_commands, remote_commands) = (self.panel.clone(), self.open_commands.clone(), self.remote_commands.clone());
+                let view = cx.new(|cx| WorkspaceView::new(workspace, panel, mcp_port, open_commands, remote_commands, window, cx));
                 cx.subscribe_in(&view, window, Self::on_workspace_event).detach();
                 self.views.insert(id, view);
             }
         }
-        let current = current.read().id();
+        let current = current.id();
+        self.shown = Some(current);
         for (id, view) in &self.views {
             let shown = *id == current;
             view.update(cx, |view, cx| view.set_shown(shown, window, cx));
@@ -150,22 +162,78 @@ impl Shell {
         cx.notify();
     }
 
+    /// The workspace to show: the active project's, else the start page's.
+    fn shown_workspace(&mut self) -> WorkspaceHandle {
+        if let Some(current) = self.ide.read().current() {
+            return current;
+        }
+        let workspace = self.ide.update(Ide::start_workspace);
+        WorkspaceHandle::Local { workspace, frontend: self.ide.read().frontend() }
+    }
+
     fn current_view(&self) -> Option<Entity<WorkspaceView>> {
-        let id = self.ide.read().current()?.read().id();
-        self.views.get(&id).cloned()
+        self.views.get(&self.shown?).cloned()
     }
 
     fn on_workspace_event(&mut self, view: &Entity<WorkspaceView>, event: &WorkspaceEvent, window: &mut Window, cx: &mut Context<Self>) {
         match event {
-            WorkspaceEvent::OpenProject(path) => self.open_project(path.clone(), window, cx),
+            WorkspaceEvent::OpenProject(path) => match self.project_of(view, cx) {
+                Some(ix) if self.ide.read().projects()[ix].is_remote() => self.open_beside(ix, path.clone(), window, cx),
+                _ => self.open_project(path.clone(), window, cx),
+            },
             WorkspaceEvent::CloseProject => {
-                let workspace = view.read(cx).model().clone();
-                let ix = self.ide.read().projects().iter().position(|p| p.workspace() == Some(&workspace));
-                if let Some(ix) = ix {
+                if let Some(ix) = self.project_of(view, cx) {
                     self.close_project_at(ix, window, cx);
                 }
             }
+            WorkspaceEvent::StartRemoteFlow(kind) => self.start_remote_flow(kind, window, cx),
+            WorkspaceEvent::AddRemoteProject { plugin, project } => {
+                let path = project.info.path.clone();
+                if let Err(error) = self.ide.update(|ide| ide.add_remote_project(plugin, project.clone())) {
+                    Self::report_open_error(&path, &error, window, cx);
+                }
+                self.sync(window, cx);
+            }
         }
+    }
+
+    /// Start the flow that adds a project of remote plugin `kind`, in the palette
+    /// of the workspace shown.
+    pub fn start_remote_flow(&mut self, kind: &'static str, window: &mut Window, cx: &mut Context<Self>) {
+        let flow = {
+            let ide = self.ide.read();
+            ide.plugins().remotes().by_kind(kind).map(|plugin| plugin.add_flow(ide.events()))
+        };
+        if let (Some(flow), Some(view)) = (flow, self.current_view()) {
+            view.update(cx, |view, cx| view.run_flow(kind, flow, window, cx));
+        }
+    }
+
+    /// The project `view` shows; `None` for the start page.
+    fn project_of(&self, view: &Entity<WorkspaceView>, cx: &App) -> Option<usize> {
+        let ide = self.ide.read();
+        let workspace = view.read(cx).model();
+        ide.projects().iter().position(|p| p.handle(ide.frontend()).as_ref() == Some(workspace))
+    }
+
+    /// Open the project at `path` of the machine remote project `ix` runs on.
+    fn open_beside(&mut self, ix: usize, path: PathBuf, window: &mut Window, cx: &mut Context<Self>) {
+        let (plugin, opened) = {
+            let ide = self.ide.read();
+            let project = &ide.projects()[ix];
+            let (Some(plugin), Some(remote)) = (project.remote_plugin(), project.remote()) else { return };
+            (plugin.to_string(), remote.open_project(path.clone()))
+        };
+        cx.spawn_in(window, async move |this, cx| {
+            let opened = opened.await;
+            let _ = this.update_in(cx, |this, window, cx| {
+                if let Err(error) = opened.and_then(|project| this.ide.update(|ide| ide.add_remote_project(&plugin, project))) {
+                    Self::report_open_error(&path, &error, window, cx);
+                }
+                this.sync(window, cx);
+            });
+        })
+        .detach();
     }
 
     /// Show the project at `ix`, loading it the first time.
@@ -201,7 +269,7 @@ impl Shell {
         let (dirty, name, path) = {
             let ide = self.ide.read();
             let Some(project) = ide.projects().get(ix) else { return };
-            let dirty = project.workspace().map_or(0, |w| w.read().dirty_count());
+            let dirty = project.handle(ide.frontend()).map_or(0, |w| w.read().dirty_count());
             (dirty, project.name().to_string(), project.path().to_path_buf())
         };
         if dirty == 0 {
@@ -215,19 +283,26 @@ impl Shell {
             if choice == SaveChoice::Cancel {
                 return;
             }
-            let _ = this.update_in(cx, |this, window, cx| {
-                let found = {
-                    let ide = this.ide.read();
-                    ide.projects().iter().position(|p| p.path() == path).map(|ix| (ix, ide.projects()[ix].workspace().cloned()))
-                };
-                let Some((ix, workspace)) = found else { return };
-                if let (SaveChoice::Save, Some(workspace)) = (choice, workspace) {
-                    workspace.update(|w| w.save_all());
+            if choice == SaveChoice::Save {
+                let workspace = this.update(cx, |this, _| this.handle_of(&path)).ok().flatten();
+                if let Some(workspace) = workspace {
+                    let _ = workspace.send(Command::SaveAll).await;
                 }
-                this.remove_project(ix, window, cx);
+            }
+            let _ = this.update_in(cx, |this, window, cx| {
+                let ix = this.ide.read().projects().iter().position(|p| p.path() == path);
+                if let Some(ix) = ix {
+                    this.remove_project(ix, window, cx);
+                }
             });
         })
         .detach();
+    }
+
+    /// The workspace of the project at `path`, as this window holds it.
+    fn handle_of(&self, path: &Path) -> Option<WorkspaceHandle> {
+        let ide = self.ide.read();
+        ide.projects().iter().find(|p| p.path() == path).and_then(|p| p.handle(ide.frontend()))
     }
 
     fn remove_project(&mut self, ix: usize, window: &mut Window, cx: &mut Context<Self>) {
@@ -268,8 +343,9 @@ impl Shell {
                         return;
                     }
                     if choice == SaveChoice::Save {
-                        for workspace in ide.read().loaded() {
-                            workspace.update(|w| w.save_all());
+                        let saves: Vec<_> = ide.read().loaded().iter().map(|w| w.send(Command::SaveAll)).collect();
+                        for saved in saves {
+                            let _ = saved.await;
                         }
                     }
                     ide.update(Ide::shutdown);

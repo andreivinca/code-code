@@ -26,6 +26,10 @@ JavaScript code intelligence from TypeScript's. Runs on Windows and Linux.
   - **Changes** (git repositories only): the changed files as a folder tree
     with their status; click one to see its diff against HEAD.
 - **Go to File** (Ctrl+P): fuzzy file finder, like VS Code's.
+- **Command palette** (Ctrl+Shift+P): every command by name, with its key.
+- **Remote projects** (**+** > Add Remote code-code Project...): a project in another
+  machine's code-code, reached over ssh like VS Code's Remote-SSH. It runs there, and both
+  machines share its live workspace: files, terminals, builds and debugging.
 - **Go to Definition** (F12, Ctrl+click) in C# files of a .NET project, across the
   solution and into decompiled framework source, from the Roslyn language server
   (installed with `dotnet tool install` on first use); in TypeScript and JavaScript files
@@ -77,6 +81,7 @@ JavaScript code intelligence from TypeScript's. Runs on Windows and Linux.
 | Ctrl+S / Ctrl+Shift+S | Save / Save all |
 | Ctrl+Shift+O / Ctrl+O | Open solution / file |
 | Ctrl+P | Go to File |
+| Ctrl+Shift+P | Command palette |
 | Ctrl+F | Find and replace in the current file |
 | Ctrl+Shift+F | Search in all files |
 | F4 / Shift+F4 | Next / previous search result |
@@ -120,6 +125,8 @@ MCP Server URL). The port is `mcp_port` in `%APPDATA%\code-code\state.json`.
 | `add_watch` / `remove_watch` / `get_watches` | Watch expressions and their values in a frame of the paused app |
 | `create_file` / `create_folder` | Add File / Add Folder |
 | `rename` / `move` / `copy_file` / `delete` | Rename, drag into a folder, Copy and Paste, Delete |
+| `list_remote_projects` / `list_remote_directory` | Projects open in another machine's code-code / its folders, over ssh |
+| `add_remote_project` | Add a project of another machine; tools given its path then run there |
 
 Tools take an optional `project` (name, git branch or solution path); the
 default is the project shown in the IDE.

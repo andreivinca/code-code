@@ -7,24 +7,9 @@ use std::path::PathBuf;
 use serde_json::Value;
 
 use super::Workspace;
-use crate::plugin::{RowAction, RowCommand};
+use crate::plugin::RowCommand;
 
 impl Workspace {
-    /// The explorer rows drawn in bold: what F5 starts.
-    pub fn emphasized_rows(&self) -> Vec<String> {
-        self.project.as_ref().map(|p| p.model().emphasized_rows()).unwrap_or_default()
-    }
-
-    /// The plugin's entries of the context menu of explorer row `row`.
-    pub fn row_actions(&self, row: &str) -> Vec<RowAction> {
-        self.project.as_ref().map(|p| p.model().row_actions(row)).unwrap_or_default()
-    }
-
-    /// The file a plugin's explorer row stands for (a project's project file).
-    pub fn file_of_row(&self, row: &str) -> Option<PathBuf> {
-        self.project.as_ref()?.model().file_of_row(row)
-    }
-
     /// Do what a row's menu entry says.
     pub fn run_row_command(&mut self, command: RowCommand) -> anyhow::Result<()> {
         match command {

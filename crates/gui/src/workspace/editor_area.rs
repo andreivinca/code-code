@@ -2,7 +2,7 @@
 //! under them, and the start page when none is open. Closing a tab with unsaved
 //! changes asks first.
 
-use code_code_core::workspace::{Document, TabList};
+use code_code_core::workspace::{Command, Document, Reply, TabList};
 use gpui_kit::component::button::{Button, ButtonVariants as _};
 use gpui_kit::component::diff::Diff;
 use gpui_kit::component::input::Editor;
@@ -51,6 +51,7 @@ impl WorkspaceView {
         let docs = workspace.docs();
         let active_ix = docs.active_index()?;
         let colors = TabColors::new(cx);
+        let here = self.model.location().is_none();
         let tabs: Vec<_> = docs.iter().enumerate().map(|(ix, doc)| {
             let is_active = ix == active_ix;
             let group: SharedString = format!("doc-tab-{ix}").into();
@@ -77,30 +78,35 @@ impl WorkspaceView {
                 })
                 .when(doc.is_diff(), |el| el.child(div().text_xs().text_color(rgb(theme::MODIFIED)).child("changes")))
                 .child(close)
-                .on_click(cx.listener(move |this, _, window, cx| this.update_model(|w| w.activate_document(ix, true), window, cx)))
+                .on_click(cx.listener(move |this, _, window, cx| this.send(Command::ActivateDocument { ix, focus: true }, window, cx)))
                 .on_mouse_down(
                     MouseButton::Middle,
                     cx.listener(move |this, _, window, cx| this.close_doc(ix, window, cx)),
                 )
                 .context_menu(move |menu, _, _| {
                     let (w1, w2, w3, w4) = (menu_weak.clone(), menu_weak.clone(), menu_weak.clone(), menu_weak.clone());
-                    menu.item(PopupMenuItem::new("Close").on_click(move |_, window, cx| {
-                        let _ = w1.update(cx, |this, cx| this.close_doc(ix, window, cx));
-                    }))
-                    .item(PopupMenuItem::new("Close All But This").on_click(move |_, window, cx| {
-                        let _ = w2.update(cx, |this, cx| this.update_model(|w| w.close_others(ix), window, cx));
-                    }))
-                    .separator()
-                    .item(PopupMenuItem::new("Copy Full Path").on_click(move |_, _, cx| {
-                        if let Some(path) = w3.read_with(cx, |this, _| this.document_path(ix)).ok().flatten() {
-                            cx.write_to_clipboard(ClipboardItem::new_string(path.display().to_string()));
-                        }
-                    }))
-                    .item(PopupMenuItem::new("Open Containing Folder").on_click(move |_, _, cx| {
-                        if let Some(path) = w4.read_with(cx, |this, _| this.document_path(ix)).ok().flatten() {
-                            cx.reveal_path(&path);
-                        }
-                    }))
+                    let menu = menu
+                        .item(PopupMenuItem::new("Close").on_click(move |_, window, cx| {
+                            let _ = w1.update(cx, |this, cx| this.close_doc(ix, window, cx));
+                        }))
+                        .item(PopupMenuItem::new("Close All But This").on_click(move |_, window, cx| {
+                            let _ = w2.update(cx, |this, cx| this.send(Command::CloseOthers { ix }, window, cx));
+                        }))
+                        .separator()
+                        .item(PopupMenuItem::new("Copy Full Path").on_click(move |_, _, cx| {
+                            if let Some(path) = w3.read_with(cx, |this, _| this.document_path(ix)).ok().flatten() {
+                                cx.write_to_clipboard(ClipboardItem::new_string(path.display().to_string()));
+                            }
+                        }));
+                    // The folder of a remote project's file is on another machine.
+                    match here {
+                        true => menu.item(PopupMenuItem::new("Open Containing Folder").on_click(move |_, _, cx| {
+                            if let Some(path) = w4.read_with(cx, |this, _| this.document_path(ix)).ok().flatten() {
+                                cx.reveal_path(&path);
+                            }
+                        })),
+                        false => menu,
+                    }
                 })
         }).collect();
         Some(
@@ -133,7 +139,7 @@ impl WorkspaceView {
             return;
         };
         if !dirty {
-            self.update_model(|w| w.close_document(ix), window, cx);
+            self.send(Command::CloseDocument { ix }, window, cx);
             return;
         }
         let answer = prompts::ask_to_save(&format!("Save changes to {title}?"), "Save", window, cx);
@@ -145,12 +151,14 @@ impl WorkspaceView {
                     return;
                 };
                 match choice {
-                    SaveChoice::Save => {
-                        if this.update_model(|w| w.save_document(ix), window, cx) {
-                            this.update_model(|w| w.close_document(ix), window, cx);
+                    SaveChoice::Save => this.send_then(Command::SaveDocument { ix }, window, cx, move |this, reply, window, cx| {
+                        let saved = matches!(reply, Reply::Saved(true));
+                        let ix = this.model.read().docs().position(|doc| doc.id() == id);
+                        if let (true, Some(ix)) = (saved, ix) {
+                            this.send(Command::CloseDocument { ix }, window, cx);
                         }
-                    }
-                    SaveChoice::Discard => this.update_model(|w| w.close_document(ix), window, cx),
+                    }),
+                    SaveChoice::Discard => this.send(Command::CloseDocument { ix }, window, cx),
                     SaveChoice::Cancel => {}
                 }
             });
@@ -160,7 +168,7 @@ impl WorkspaceView {
 
     fn render_start_page(&self, cx: &mut Context<Self>) -> impl IntoElement {
         let theme = cx.theme();
-        let has_project = self.model.read().project().is_some();
+        let has_project = self.model.read().project_info().is_some();
         v_flex()
             .size_full()
             .p_8()

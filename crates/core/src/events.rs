@@ -7,6 +7,7 @@ use std::rc::Rc;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicU64, Ordering};
 
+use serde::{Deserialize, Serialize};
 use smol::channel::{Receiver, Sender, unbounded};
 
 /// Turns clipboard text into the bytes a terminal program asked for.
@@ -19,19 +20,30 @@ fn next_id() -> u64 {
 }
 
 /// Identifies a workspace for as long as it is loaded.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Serialize, Deserialize)]
 pub struct WorkspaceId(u64);
 
 /// Identifies an open document for as long as it is open, whatever tabs move or close.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Serialize, Deserialize)]
 pub struct DocumentId(u64);
 
 /// Identifies a terminal for as long as it is open.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Serialize, Deserialize)]
 pub struct TerminalId(u64);
 
+/// Identifies a frontend of the engine: a window, or a window of another machine
+/// connected to it. Changes it makes say it was the one.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Serialize, Deserialize)]
+pub struct FrontendId(u64);
+
+impl FrontendId {
+    pub fn next() -> Self {
+        Self(next_id())
+    }
+}
+
 impl WorkspaceId {
-    pub(crate) fn next() -> Self {
+    pub fn next() -> Self {
         Self(next_id())
     }
 }

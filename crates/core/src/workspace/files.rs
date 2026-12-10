@@ -7,28 +7,11 @@ use std::fs;
 use std::path::{Path, PathBuf};
 
 use super::Workspace;
-use crate::explorer::{self, NodeKind};
+use super::WorkspaceState as _;
+use crate::explorer;
 use crate::paths::{self, same_path};
 
 impl Workspace {
-    /// The folder an explorer row stands for, where new and pasted files go: a folder, or a project's.
-    pub fn folder_of_row(&self, id: &str) -> Option<PathBuf> {
-        match explorer::kind_of(id) {
-            NodeKind::Folder => explorer::path_of(id),
-            NodeKind::Project => self.project.as_ref()?.model().folder_of_row(id),
-            _ => None,
-        }
-    }
-
-    /// Where pasting or dropping on a row puts things: into the folder or project
-    /// the row is, or into the folder of the file it is.
-    pub fn folder_at_row(&self, id: &str) -> Option<PathBuf> {
-        match explorer::kind_of(id) {
-            NodeKind::File => explorer::path_of(id).and_then(|p| p.parent().map(Path::to_path_buf)),
-            _ => self.folder_of_row(id),
-        }
-    }
-
     /// Open documents and breakpoints in what moved go with it.
     fn follow_move(&mut self, from: &Path, to: &Path) {
         self.navigation.rename(from, to);
@@ -124,13 +107,6 @@ impl Workspace {
         }
         self.persist();
         self.rescan_tree();
-        Ok(())
-    }
-
-    /// The project's own folder (or one holding it) is not renamed, moved or deleted from inside it.
-    pub fn check_not_project_folder(&self, path: &Path) -> anyhow::Result<()> {
-        let inside = self.project.as_ref().is_some_and(|p| p.dir().starts_with(path));
-        anyhow::ensure!(!inside, "{} holds the project; close the project to change it", path.display());
         Ok(())
     }
 }

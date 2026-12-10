@@ -73,3 +73,17 @@ pub(super) fn switch_worktree(ide: &Model<Ide>, args: &ToolArgs) -> anyhow::Resu
         }))
     })
 }
+
+/// A remote plugin's tool; a project it finds joins the list and is shown.
+pub(super) async fn remote_plugin_tool(kind: &str, name: &str, ide: &Model<Ide>, args: &ToolArgs) -> anyhow::Result<Value> {
+    let call = {
+        let ide = ide.read();
+        let plugin = ide.plugins().remotes().by_kind(kind).ok_or_else(|| anyhow::anyhow!("No remote plugin {kind}"))?;
+        plugin.call_agent_tool(name, args.all().clone(), ide.events())
+    };
+    let reply = call.await?;
+    if let Some(project) = reply.add {
+        ide.update(|ide| ide.add_remote_project(kind, project))?;
+    }
+    Ok(reply.value)
+}

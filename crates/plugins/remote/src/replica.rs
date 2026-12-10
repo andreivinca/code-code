@@ -1,0 +1,414 @@
+//! A workspace of another machine as this one keeps it: a copy of everything
+//! frontends read ([`WorkspaceData`]), brought up to date by the changes the other
+//! machine sends ([`WorkspaceUpdate`]), and read like a workspace of this process.
+
+use std::collections::{HashMap, HashSet};
+use std::path::{Path, PathBuf};
+use std::rc::Rc;
+
+use code_code_core::debugger::Breakpoints;
+use code_code_core::events::{DocumentId, FrontendId, TerminalId, WorkspaceId};
+use code_code_core::explorer::{Node, NodeKind, kind_of};
+use code_code_core::plugin::RunMenu;
+use code_code_core::plugin::remote::Connection;
+use code_code_core::terminal::TerminalScreen;
+use code_code_core::workspace::{DebugView, Document, Focus, ProjectInfo, RowInfo, RunState, TabList, TerminalTab, Workspace, WorkspaceState};
+use serde::{Deserialize, Serialize};
+
+use crate::host::Host;
+use crate::text::TextDelta;
+
+/// Defines [`WorkspaceData`], what frontends read of a workspace, and
+/// [`WorkspaceUpdate`], the fields of it that changed.
+macro_rules! workspace_data {
+    ($($(#[$doc:meta])* $field:ident: $ty:ty,)*) => {
+        /// Everything frontends read of a workspace, copied out of it.
+        #[derive(Clone, Default)]
+        pub(crate) struct WorkspaceData {
+            $($(#[$doc])* pub(crate) $field: $ty,)*
+        }
+
+        /// The fields of a workspace's [`WorkspaceData`] that changed, and how its
+        /// documents' texts changed (they travel apart from the documents).
+        #[derive(Default, Serialize, Deserialize)]
+        pub struct WorkspaceUpdate {
+            $(#[serde(default, skip_serializing_if = "Option::is_none")]
+            $field: Option<$ty>,)*
+            #[serde(default, skip_serializing_if = "Vec::is_empty")]
+            texts: Vec<TextUpdate>,
+        }
+
+        impl WorkspaceData {
+            /// The fields of `self` that differ from `old`.
+            fn fields_changed_from(&self, old: &WorkspaceData) -> WorkspaceUpdate {
+                WorkspaceUpdate { $($field: (self.$field != old.$field).then(|| self.$field.clone()),)* texts: Vec::new() }
+            }
+
+            /// Take the fields an update brings.
+            fn take_fields(&mut self, update: &mut WorkspaceUpdate) {
+                $(if let Some(value) = update.$field.take() {
+                    self.$field = value;
+                })*
+            }
+        }
+
+        impl WorkspaceUpdate {
+            pub(crate) fn is_empty(&self) -> bool {
+                $(self.$field.is_none() &&)* self.texts.is_empty()
+            }
+        }
+    };
+}
+
+workspace_data! {
+    project_info: Option<ProjectInfo>,
+    status: String,
+    branch: Option<String>,
+    explorer: Option<Node>,
+    explorer_revision: u64,
+    docs: TabList<Document>,
+    /// The documents the project's language server reads.
+    definitions: Vec<DocumentId>,
+    terminals: TabList<TerminalTab>,
+    /// What the terminal shown in the panel shows.
+    screen: Option<(TerminalId, TerminalScreen)>,
+    bottom_panel_visible: bool,
+    debug_tab_shown: bool,
+    run_menu: Option<RunMenu>,
+    run_state: RunState,
+    build_counts: (usize, usize),
+    debugging: bool,
+    paused: bool,
+    debug_view: DebugView,
+    breakpoints: Breakpoints,
+    current_statement: Option<(PathBuf, usize)>,
+    marks_revision: u64,
+    focus: (Focus, u64),
+    emphasized_rows: Vec<String>,
+    /// What the plugin says about the explorer's rows, for those it says something about.
+    rows: HashMap<String, RowInfo>,
+}
+
+/// How a document's text changed since it was last sent.
+#[derive(Debug, Serialize, Deserialize)]
+pub(crate) struct TextUpdate {
+    id: DocumentId,
+    change: TextChange,
+}
+
+#[derive(Debug, Serialize, Deserialize)]
+enum TextChange {
+    /// The whole text: the document is new to the other side, or its copy cannot be trusted.
+    Full(String),
+    Delta(TextDelta),
+}
+
+impl WorkspaceData {
+    /// What `workspace` shows now.
+    pub(crate) fn capture(workspace: &Workspace) -> Self {
+        let terminals = workspace.terminal_tabs();
+        let screen = terminals.active().and_then(|tab| Some((tab.id, workspace.terminal_screen(tab.id)?)));
+        Self {
+            project_info: workspace.project_info().cloned(),
+            status: workspace.status().to_string(),
+            branch: workspace.branch().map(str::to_string),
+            explorer: workspace.explorer().cloned(),
+            explorer_revision: workspace.explorer_revision(),
+            docs: workspace.docs().clone(),
+            definitions: workspace.docs().iter().map(Document::id).filter(|id| workspace.goes_to_definitions(*id)).collect(),
+            terminals,
+            screen,
+            bottom_panel_visible: workspace.bottom_panel_visible(),
+            debug_tab_shown: workspace.debug_tab_shown(),
+            run_menu: workspace.run_menu(),
+            run_state: workspace.run_state(),
+            build_counts: workspace.last_build_counts(),
+            debugging: workspace.is_debugging(),
+            paused: workspace.is_paused(),
+            debug_view: workspace.debug_view().clone(),
+            breakpoints: workspace.breakpoints().clone(),
+            current_statement: workspace.current_statement().map(|(path, row)| (path.to_path_buf(), row)),
+            marks_revision: workspace.marks_revision(),
+            focus: workspace.focus_request(),
+            emphasized_rows: workspace.emphasized_rows(),
+            rows: row_infos(workspace),
+        }
+    }
+
+    /// What changed from `old` to `self`: the fields, and the documents' texts; whole
+    /// texts for documents `old` did not have, and for those in `resend`.
+    pub(crate) fn update_from(&self, old: &WorkspaceData, resend: &HashSet<DocumentId>) -> WorkspaceUpdate {
+        let mut update = self.fields_changed_from(old);
+        for doc in self.docs.iter() {
+            let Some(text) = doc.text() else { continue };
+            let known = old.docs.iter().find(|d| d.id() == doc.id()).and_then(Document::text).filter(|_| !resend.contains(&doc.id()));
+            let change = match known {
+                Some(known) if known == text => continue,
+                Some(known) => TextChange::Delta(TextDelta::between(known, text)),
+                None => TextChange::Full(text.to_string()),
+            };
+            update.texts.push(TextUpdate { id: doc.id(), change });
+        }
+        update
+    }
+
+    /// Take what changed. Fails when a text change does not fit the text here.
+    pub(crate) fn apply(&mut self, mut update: WorkspaceUpdate) -> anyhow::Result<()> {
+        let texts: HashMap<DocumentId, String> =
+            self.docs.iter().filter_map(|doc| Some((doc.id(), doc.text()?.to_string()))).collect();
+        self.take_fields(&mut update);
+        for doc in self.docs.iter_mut() {
+            let known = texts.get(&doc.id());
+            if let (Some(text), Some(known)) = (doc.text_mut(), known) {
+                *text = known.clone();
+            }
+        }
+        for TextUpdate { id, change } in update.texts {
+            let Some(text) = self.docs.iter_mut().find(|doc| doc.id() == id).and_then(Document::text_mut) else { continue };
+            match change {
+                TextChange::Full(full) => *text = full,
+                TextChange::Delta(delta) => delta.apply(text)?,
+            }
+        }
+        Ok(())
+    }
+
+    /// The text of document `id` became `new` here (an editor of this side changed it).
+    pub(crate) fn set_text(&mut self, id: DocumentId, new: String) {
+        if let Some(text) = self.docs.iter_mut().find(|doc| doc.id() == id).and_then(Document::text_mut) {
+            *text = new;
+        }
+    }
+
+    pub(crate) fn text(&self, id: DocumentId) -> Option<&str> {
+        self.docs.iter().find(|doc| doc.id() == id)?.text()
+    }
+}
+
+/// What the plugin says about each explorer row that is not a file.
+fn row_infos(workspace: &Workspace) -> HashMap<String, RowInfo> {
+    fn walk(node: &Node, workspace: &Workspace, rows: &mut HashMap<String, RowInfo>) {
+        if kind_of(&node.id) == NodeKind::File {
+            return;
+        }
+        let info = workspace.row_info(&node.id);
+        if !info.is_empty() {
+            rows.insert(node.id.clone(), info);
+        }
+        for child in &node.children {
+            walk(child, workspace, rows);
+        }
+    }
+    let mut rows = HashMap::new();
+    if let Some(root) = workspace.explorer() {
+        walk(root, workspace, &mut rows);
+    }
+    rows
+}
+
+/// A workspace of another machine, as this machine keeps it.
+pub struct Replica {
+    /// Its id among this engine's workspaces (the other machine has its own).
+    id: WorkspaceId,
+    /// The machine, as `ssh` names it.
+    host: String,
+    /// The project's path on that machine.
+    path: PathBuf,
+    /// The connection to the other machine, once there is one.
+    pub(crate) link: Option<Rc<Host>>,
+    /// The id the other machine gave the workspace, once attached.
+    pub(crate) remote_id: Option<WorkspaceId>,
+    /// Who this machine is to the other one, for the changes it makes there.
+    pub(crate) frontend: Option<FrontendId>,
+    pub(crate) connection: Connection,
+    pub(crate) data: WorkspaceData,
+    /// What the terminals showed last, so a tab shows its text again at once.
+    screens: HashMap<TerminalId, TerminalScreen>,
+}
+
+impl Replica {
+    pub(crate) fn new(host: &str, path: &Path) -> Self {
+        let data = WorkspaceData { status: format!("Connecting to {host}..."), ..WorkspaceData::default() };
+        Self {
+            id: WorkspaceId::next(),
+            host: host.to_string(),
+            path: path.to_path_buf(),
+            link: None,
+            remote_id: None,
+            frontend: None,
+            connection: Connection::Connecting,
+            data,
+            screens: HashMap::new(),
+        }
+    }
+
+    pub fn id(&self) -> WorkspaceId {
+        self.id
+    }
+
+    /// The project's path on the other machine.
+    pub fn path(&self) -> &Path {
+        &self.path
+    }
+
+    pub fn connection(&self) -> &Connection {
+        &self.connection
+    }
+
+    /// The connection to the other machine, while it lasts.
+    pub fn link(&self) -> Option<&Rc<Host>> {
+        self.link.as_ref().filter(|host| !host.has_ended())
+    }
+
+    /// Who this machine's frontends are to the other machine, once connected.
+    pub fn frontend(&self) -> Option<FrontendId> {
+        self.frontend
+    }
+
+    /// Take what changed there; fails when the copy can no longer be trusted.
+    pub(crate) fn apply(&mut self, update: WorkspaceUpdate) -> anyhow::Result<()> {
+        self.data.apply(update)?;
+        if let Some((id, screen)) = &self.data.screen {
+            self.screens.insert(*id, screen.clone());
+        }
+        let open: Vec<TerminalId> = self.data.terminals.iter().map(|tab| tab.id).collect();
+        self.screens.retain(|id, _| open.contains(id));
+        Ok(())
+    }
+
+    /// Whether it has to connect (again) to be shown: it never did, or the connection ended.
+    pub(crate) fn needs_connection(&self) -> bool {
+        self.link().is_none() || matches!(self.connection, Connection::Offline(_))
+    }
+
+    /// Connecting again: say so where the status shows.
+    pub(crate) fn reconnect(&mut self) {
+        self.data.status = format!("Connecting to {}...", self.host);
+        self.connection = Connection::Connecting;
+    }
+
+    /// The connection is gone: say so where the status shows.
+    pub(crate) fn go_offline(&mut self, reason: String) {
+        self.data.status = format!("Disconnected from {}: {reason}", self.host);
+        self.connection = Connection::Offline(reason);
+    }
+}
+
+impl WorkspaceState for Replica {
+    fn project_info(&self) -> Option<&ProjectInfo> {
+        self.data.project_info.as_ref()
+    }
+
+    fn status(&self) -> &str {
+        &self.data.status
+    }
+
+    fn branch(&self) -> Option<&str> {
+        self.data.branch.as_deref()
+    }
+
+    fn explorer(&self) -> Option<&Node> {
+        self.data.explorer.as_ref()
+    }
+
+    fn explorer_revision(&self) -> u64 {
+        self.data.explorer_revision
+    }
+
+    fn docs(&self) -> &TabList<Document> {
+        &self.data.docs
+    }
+
+    fn goes_to_definitions(&self, id: DocumentId) -> bool {
+        self.data.definitions.contains(&id)
+    }
+
+    fn terminal_tabs(&self) -> TabList<TerminalTab> {
+        self.data.terminals.clone()
+    }
+
+    fn terminal_screen(&self, id: TerminalId) -> Option<TerminalScreen> {
+        self.screens.get(&id).cloned()
+    }
+
+    fn bottom_panel_visible(&self) -> bool {
+        self.data.bottom_panel_visible
+    }
+
+    fn debug_tab_shown(&self) -> bool {
+        self.data.debug_tab_shown
+    }
+
+    fn run_menu(&self) -> Option<RunMenu> {
+        self.data.run_menu.clone()
+    }
+
+    fn run_state(&self) -> RunState {
+        self.data.run_state
+    }
+
+    fn last_build_counts(&self) -> (usize, usize) {
+        self.data.build_counts
+    }
+
+    fn is_debugging(&self) -> bool {
+        self.data.debugging
+    }
+
+    fn is_paused(&self) -> bool {
+        self.data.paused
+    }
+
+    fn debug_view(&self) -> &DebugView {
+        &self.data.debug_view
+    }
+
+    fn breakpoints(&self) -> &Breakpoints {
+        &self.data.breakpoints
+    }
+
+    fn current_statement(&self) -> Option<(&Path, usize)> {
+        self.data.current_statement.as_ref().map(|(path, row)| (path.as_path(), *row))
+    }
+
+    fn marks_revision(&self) -> u64 {
+        self.data.marks_revision
+    }
+
+    fn focus_request(&self) -> (Focus, u64) {
+        self.data.focus
+    }
+
+    fn emphasized_rows(&self) -> Vec<String> {
+        self.data.emphasized_rows.clone()
+    }
+
+    fn row_info(&self, row: &str) -> RowInfo {
+        self.data.rows.get(row).cloned().unwrap_or_default()
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use std::collections::HashSet;
+
+    use super::WorkspaceData;
+
+    #[test]
+    fn an_update_from_equal_data_is_empty() {
+        let data = WorkspaceData::default();
+        assert!(data.update_from(&data, &HashSet::new()).is_empty());
+    }
+
+    #[test]
+    fn only_changed_fields_travel() {
+        let old = WorkspaceData::default();
+        let new = WorkspaceData { status: "Building...".into(), ..WorkspaceData::default() };
+        let update = new.update_from(&old, &HashSet::new());
+        let json = serde_json::to_value(&update).unwrap();
+        assert_eq!(json, serde_json::json!({ "status": "Building..." }));
+        let mut copy = WorkspaceData::default();
+        copy.apply(update).unwrap();
+        assert_eq!(copy.status, "Building...");
+    }
+}

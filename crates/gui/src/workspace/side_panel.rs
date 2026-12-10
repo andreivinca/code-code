@@ -35,11 +35,11 @@ impl WorkspaceView {
         };
 
         let mut panels = vec![
-            (RightTab::Explorer, "Explorer", self.explorer_title(), None, Rc::new(ShowExplorer) as Rc<dyn Action>),
-            (RightTab::Search, "Search", "Search", None, Rc::new(FindInFiles)),
+            (RightTab::Explorer, "Explorer", SharedString::from(self.explorer_title()), None, Rc::new(ShowExplorer) as Rc<dyn Action>),
+            (RightTab::Search, "Search", SharedString::from("Search"), None, Rc::new(FindInFiles)),
         ];
         if changes.is_some() {
-            panels.push((RightTab::Changes, "Changes", "Changes", (change_count > 0).then_some(change_count), Rc::new(ShowChanges)));
+            panels.push((RightTab::Changes, "Changes", SharedString::from("Changes"), (change_count > 0).then_some(change_count), Rc::new(ShowChanges)));
         }
         let tab_row: Vec<_> = panels
             .into_iter()
@@ -61,7 +61,7 @@ impl WorkspaceView {
                     .when(active, |el| {
                         el.child(div().absolute().bottom_0().left(px(8.)).right(px(8.)).h(px(2.)).rounded_full().bg(rgb(theme::ACCENT)))
                     })
-                    .tooltip(move |window, cx| Tooltip::new(tooltip).action(action.as_ref(), None).build(window, cx))
+                    .tooltip(move |window, cx| Tooltip::new(tooltip.clone()).action(action.as_ref(), None).build(window, cx))
                     .on_click(cx.listener(move |this, _, window, cx| this.show_right_tab(which, window, cx)))
             })
             .collect();

@@ -14,7 +14,10 @@ mod reports;
 mod server;
 mod tools;
 
+use std::rc::Rc;
+
 use code_code_core::Ide;
+use code_code_core::plugin::remote::AgentTools;
 use code_code_core::runtime::{self, Model};
 use smol::channel::unbounded;
 
@@ -35,8 +38,7 @@ pub fn local_url(port: u16) -> String {
 /// Fails when the port is taken (e.g. by another code-code).
 pub fn serve(ide: &Model<Ide>, port: u16) -> Result<(), String> {
     let (calls, incoming) = unbounded::<ToolCall>();
-    let plugin_tools = ide.read().plugins().agent_tools().into_iter().map(|(kind, definition)| PluginTool::new(kind, definition)).collect();
-    server::serve(port, Router::new(calls, plugin_tools)).map_err(|e| format!("MCP server not started: port {port} is unavailable ({e})"))?;
+    server::serve(port, Router::new(calls, plugin_tools(ide))).map_err(|e| format!("MCP server not started: port {port} is unavailable ({e})"))?;
     let ide = ide.downgrade();
     runtime::spawn(async move {
         while let Ok(call) = incoming.recv().await {
@@ -48,4 +50,18 @@ pub fn serve(ide: &Model<Ide>, port: u16) -> Result<(), String> {
     })
     .detach();
     Ok(())
+}
+
+/// The tools as others call them on this machine's projects, for the remote
+/// plugins that serve them ([`code_code_core::plugin::remote::RemotePlugin::serve`]).
+pub fn agent_tools(ide: &Model<Ide>) -> Rc<dyn AgentTools> {
+    Rc::new(handlers::RemoteCalls::new(ide, plugin_tools(ide)))
+}
+
+/// The tools the app's plugins add: the project plugins', then the remote plugins'.
+fn plugin_tools(ide: &Model<Ide>) -> Vec<PluginTool> {
+    let ide = ide.read();
+    let projects = ide.plugins().agent_tools().into_iter().map(|(kind, definition)| PluginTool::new(kind, definition));
+    let remotes = ide.plugins().remotes().iter().flat_map(|plugin| plugin.agent_tools().into_iter().map(|definition| PluginTool::remote(plugin.kind(), definition)));
+    projects.chain(remotes).collect()
 }

@@ -1,7 +1,9 @@
 #![cfg_attr(windows, windows_subsystem = "windows")]
 
 //! The `code-code` command: the desktop app by default, or the engine alone as a
-//! service agents drive over MCP (`code-code serve`).
+//! service agents drive over MCP (`code-code serve`). Either one serves its
+//! projects to the code-codes of other machines, which reach it through `ssh` and
+//! the remote plugin's relay (`--remote-stdio`, run by `ssh`, never by a person).
 
 use std::path::{Path, PathBuf};
 
@@ -11,10 +13,11 @@ use code_code_core::{Ide, explorer, runtime, state};
 use code_code_dotnet::DotNetPlugin;
 use code_code_dotnet::solution::Solution;
 use code_code_nodejs::NodePlugin;
+use code_code_remote::RemoteCodeCodePlugin;
 
-/// The kinds of project code-code knows, registered at start.
+/// The kinds of project code-code knows, and of remote project, registered at start.
 fn plugins() -> Plugins {
-    Plugins::new(vec![Box::new(DotNetPlugin), Box::new(NodePlugin)])
+    Plugins::new(vec![Box::new(DotNetPlugin), Box::new(NodePlugin)], vec![Box::new(RemoteCodeCodePlugin::default())])
 }
 
 /// `code-code --dump <solution>` prints what the .NET plugin's parser sees (a quick diagnostic).
@@ -48,6 +51,9 @@ fn serve(open: Option<PathBuf>) -> anyhow::Result<()> {
         let ide = Ide::new(plugins());
         let port = ide.read().state().borrow().mcp_port();
         code_code_mcp::serve(&ide, port).map_err(anyhow::Error::msg)?;
+        if let Err(error) = Ide::serve_remotes(&ide, code_code_mcp::agent_tools(&ide)) {
+            eprintln!("Other machines cannot reach this code-code's projects: {error:#}");
+        }
         if let Err(error) = ide.update(|ide| ide.restore(open)) {
             eprintln!("{error:#}");
         }
@@ -80,6 +86,7 @@ fn main() {
     let result = match args.get(1).map(String::as_str) {
         Some("--dump") => dump(args.get(2).map(String::as_str).unwrap_or(".")),
         Some("--mcp-stdio") => code_code_mcp::stdio_bridge(state::AppState::load().mcp_port()),
+        Some(code_code_remote::RELAY_ARG) => code_code_remote::attach_stdio(),
         Some("serve") => serve(path_arg(2)),
         _ => {
             code_code_gui::run(path_arg(1), plugins());

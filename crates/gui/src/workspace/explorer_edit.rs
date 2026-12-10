@@ -3,10 +3,11 @@
 //! files and folders into other folders, and deleting them. The engine does the
 //! changes; this file is the typing, dragging and asking around them.
 
-use std::path::{Path, PathBuf};
+use std::path::PathBuf;
 
 use code_code_core::explorer::{self, NEW_FILE_ID, NEW_FOLDER_ID, Node, NodeKind};
 use code_code_core::paths;
+use code_code_core::workspace::Command;
 use gpui_kit::component::input::{InputEvent, InputState};
 use gpui_kit::component::{ActiveTheme as _, Icon, IconName, Sizable as _, h_flex};
 use gpui_kit::*;
@@ -82,11 +83,6 @@ impl WorkspaceView {
         self.explorer.state.read(cx).selected_item().map(|item| item.id.to_string())
     }
 
-    /// Show what went wrong in the status bar.
-    fn report_error(&self, error: anyhow::Error) {
-        self.model.update(|w| w.set_status(format!("{error:#}")));
-    }
-
     /// F2: rename the selected file or folder (unless a name is being typed already).
     pub(super) fn rename_selected(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         if self.explorer.naming.is_some() {
@@ -113,22 +109,20 @@ impl WorkspaceView {
             return;
         }
         let Some(path) = explorer::path_of(id) else { return };
-        if let Err(error) = self.model.read().check_not_project_folder(&path) {
-            self.report_error(error);
+        let checked = self.model.read().check_not_project_folder(&path);
+        if let Err(error) = checked {
+            self.report(&error);
             return;
         }
         let answer = prompts::confirm_delete(&paths::file_name(&path), window, cx);
         cx.spawn_in(window, async move |this, cx| {
             if answer.await {
                 let _ = this.update_in(cx, |this, window, cx| {
-                    match this.update_model(|w| w.delete_path(&path), window, cx) {
-                        Ok(()) => {
-                            if this.explorer.copied.as_ref().is_some_and(|copied| copied.starts_with(&path)) {
-                                this.explorer.copied = None;
-                            }
+                    this.send_then(Command::DeletePath { path: path.clone() }, window, cx, move |this, _, _, _| {
+                        if this.explorer.copied.as_ref().is_some_and(|copied| copied.starts_with(&path)) {
+                            this.explorer.copied = None;
                         }
-                        Err(error) => this.report_error(error),
-                    }
+                    });
                 });
             }
         })
@@ -143,11 +137,11 @@ impl WorkspaceView {
     }
 
     /// Ctrl+V: paste into the selected folder, or into the folder of the selected file.
-    pub(super) fn paste_selected(&mut self, cx: &mut Context<Self>) {
+    pub(super) fn paste_selected(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let Some(id) = self.selected_row(cx) else { return };
         let folder = self.model.read().folder_at_row(&id);
         if let Some(folder) = folder {
-            self.paste_into(&folder);
+            self.paste_into(folder, window, cx);
         }
     }
 
@@ -157,15 +151,15 @@ impl WorkspaceView {
     }
 
     /// Drop: move the dragged file or folder into the folder at row `id`, and open that folder.
-    pub(super) fn drop_on(&mut self, dragged: &DraggedEntry, id: &str, cx: &mut Context<Self>) {
-        let Some(folder) = self.model.read().folder_at_row(id) else { return };
-        if let Err(error) = self.model.update(|w| w.move_path(&dragged.path, &folder)) {
-            self.report_error(error);
-            return;
-        }
-        if explorer::kind_of(id) != NodeKind::File {
-            self.refresh_explorer(Some(id), cx);
-        }
+    pub(super) fn drop_on(&mut self, dragged: &DraggedEntry, id: &str, window: &mut Window, cx: &mut Context<Self>) {
+        let folder = self.model.read().folder_at_row(id);
+        let Some(folder) = folder else { return };
+        let id = id.to_string();
+        self.send_then(Command::MovePath { from: dragged.path.clone(), folder }, window, cx, move |this, _, _, cx| {
+            if explorer::kind_of(&id) != NodeKind::File {
+                this.refresh_explorer(Some(&id), cx);
+            }
+        });
     }
 
     /// Turn a file's or folder's row into a text box with its name, as Visual Studio does.
@@ -175,8 +169,9 @@ impl WorkspaceView {
             return;
         }
         let Some(path) = explorer::path_of(id) else { return };
-        if let Err(error) = self.model.read().check_not_project_folder(&path) {
-            self.report_error(error);
+        let checked = self.model.read().check_not_project_folder(&path);
+        if let Err(error) = checked {
+            self.report(&error);
             return;
         }
         let name = paths::file_name(&path);
@@ -245,13 +240,11 @@ impl WorkspaceView {
         if name.is_empty() {
             return;
         }
-        let done = match naming.goal {
-            NamingGoal::Rename(from) => self.update_model(|w| w.rename_path(&from, &name), window, cx),
-            NamingGoal::Create { dir, folder, .. } => self.update_model(|w| w.create_path(&dir, &name, folder), window, cx),
+        let command = match naming.goal {
+            NamingGoal::Rename(from) => Command::RenamePath { from, name },
+            NamingGoal::Create { dir, folder, .. } => Command::CreatePath { dir, name, folder },
         };
-        if let Err(error) = done {
-            self.report_error(error);
-        }
+        self.send(command, window, cx);
         cx.notify();
     }
 
@@ -260,16 +253,14 @@ impl WorkspaceView {
         self.explorer.copied = Some(path);
     }
 
-    /// Whether Paste has a file to paste.
+    /// Whether Paste has a file to paste (only files are copied, and deleting one forgets it).
     pub(super) fn can_paste(&self) -> bool {
-        self.explorer.copied.as_ref().is_some_and(|p| p.is_file())
+        self.explorer.copied.is_some()
     }
 
     /// Paste the copied file into `folder`.
-    pub(super) fn paste_into(&mut self, folder: &Path) {
+    pub(super) fn paste_into(&mut self, folder: PathBuf, window: &mut Window, cx: &mut Context<Self>) {
         let Some(from) = self.explorer.copied.clone() else { return };
-        if let Err(error) = self.model.update(|w| w.copy_path(&from, folder)) {
-            self.report_error(error);
-        }
+        self.send(Command::CopyPath { from, folder }, window, cx);
     }
 }

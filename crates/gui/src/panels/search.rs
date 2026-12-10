@@ -1,20 +1,22 @@
 //! The Search panel (Ctrl+Shift+F): find text across the solution's files.
 //!
-//! The files are the Solution Explorer's (so build output stays out). Searching
-//! runs on a background thread as you type; results are grouped by file, and
+//! The files are the Solution Explorer's (so build output stays out). The workspace
+//! searches as you type, where the project is; results are grouped by file, and
 //! clicking a match opens the file at it.
 
 use std::collections::HashSet;
 use std::path::PathBuf;
 use std::time::Duration;
 
+use code_code_core::handle::WeakWorkspaceHandle;
+use code_code_core::search::{FileMatches, SearchOptions};
+use code_code_core::workspace::{Command, Reply, SearchResults};
 use gpui_kit::component::button::{Button, ButtonVariants as _};
 use gpui_kit::component::input::{Input, InputEvent, InputState};
 use gpui_kit::component::{ActiveTheme as _, Icon, IconName, Selectable as _, Sizable as _, h_flex, v_flex};
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
 
-use code_code_core::search::{FileMatches, SearchOptions, build_regex, search};
 use crate::ui::buttons::BUTTON_RADIUS;
 use crate::ui::icons;
 
@@ -35,8 +37,8 @@ enum Row {
 pub struct SearchPanel {
     input: Entity<InputState>,
     options: SearchOptions,
-    files: Vec<PathBuf>,
-    base: PathBuf,
+    /// The workspace whose project is searched.
+    workspace: WeakWorkspaceHandle,
     results: Vec<FileMatches>,
     collapsed: HashSet<usize>,
     /// The match last opened (file, match), which F4 / Shift+F4 step from.
@@ -55,7 +57,7 @@ pub struct SearchPanel {
 impl EventEmitter<SearchEvent> for SearchPanel {}
 
 impl SearchPanel {
-    pub fn new(base: PathBuf, window: &mut Window, cx: &mut Context<Self>) -> Self {
+    pub fn new(workspace: WeakWorkspaceHandle, window: &mut Window, cx: &mut Context<Self>) -> Self {
         let input = cx.new(|cx| InputState::new(window, cx).placeholder("Search"));
         let subscription = cx.subscribe(&input, |this, _, event: &InputEvent, cx| {
             if matches!(event, InputEvent::Change) {
@@ -65,8 +67,7 @@ impl SearchPanel {
         Self {
             input,
             options: SearchOptions::default(),
-            files: Vec::new(),
-            base,
+            workspace,
             results: Vec::new(),
             collapsed: HashSet::new(),
             current: None,
@@ -78,16 +79,6 @@ impl SearchPanel {
             generation: 0,
             scroll: UniformListScrollHandle::new(),
             _subscription: subscription,
-        }
-    }
-
-    /// The files to search; a running query is repeated over the new list.
-    pub fn set_files(&mut self, files: Vec<PathBuf>, cx: &mut Context<Self>) {
-        if files != self.files {
-            self.files = files;
-            if !self.query(cx).is_empty() {
-                self.schedule(cx);
-            }
         }
     }
 
@@ -130,27 +121,26 @@ impl SearchPanel {
             cx.notify();
             return;
         }
-        let pattern = match build_regex(&query, self.options) {
-            Ok(p) => p,
-            Err(e) => {
-                self.set_results(Vec::new(), false, Some(e.into()));
-                cx.notify();
-                return;
-            }
-        };
         self.searching = true;
         cx.notify();
-        let (files, base) = (self.files.clone(), self.base.clone());
+        let (workspace, options) = (self.workspace.clone(), self.options);
         cx.spawn(async move |this, cx| {
             cx.background_executor().timer(Duration::from_millis(150)).await;
             if this.read_with(cx, |this, _| this.generation != generation).unwrap_or(true) {
                 return;
             }
-            let (results, truncated) = cx.background_spawn(async move { search(&files, &base, &pattern) }).await;
+            let Some(request) = workspace.upgrade().map(|workspace| workspace.send(Command::Search { query, options })) else {
+                return;
+            };
+            let found = request.await;
             let _ = this.update(cx, |this, cx| {
                 if this.generation == generation {
                     this.searching = false;
-                    this.set_results(results, truncated, None);
+                    match found {
+                        Ok(Reply::Search(SearchResults { files, truncated })) => this.set_results(files, truncated, None),
+                        Ok(_) => this.set_results(Vec::new(), false, None),
+                        Err(error) => this.set_results(Vec::new(), false, Some(format!("{error:#}").into())),
+                    }
                     cx.notify();
                 }
             });

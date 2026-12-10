@@ -3,7 +3,10 @@
 
 use std::ops::{Index, IndexMut};
 
+use serde::{Deserialize, Serialize};
+
 /// Items shown as tabs, in order, with at most one of them active.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub struct TabList<T> {
     items: Vec<T>,
     active: Option<usize>,
@@ -28,7 +31,7 @@ impl<T> TabList<T> {
         self.items.iter()
     }
 
-    pub(crate) fn iter_mut(&mut self) -> std::slice::IterMut<'_, T> {
+    pub fn iter_mut(&mut self) -> std::slice::IterMut<'_, T> {
         self.items.iter_mut()
     }
 
@@ -50,6 +53,11 @@ impl<T> TabList<T> {
 
     pub fn active(&self) -> Option<&T> {
         self.active.and_then(|ix| self.items.get(ix))
+    }
+
+    /// The same tabs, each made into what `f` makes of it, the same one active.
+    pub fn map<U>(&self, f: impl FnMut(&T) -> U) -> TabList<U> {
+        TabList { items: self.items.iter().map(f).collect(), active: self.active }
     }
 
     /// Show the tab at `ix`; an index past the end is ignored.

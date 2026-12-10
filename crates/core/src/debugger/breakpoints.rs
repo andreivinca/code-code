@@ -4,17 +4,19 @@
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::{Path, PathBuf};
 
+use serde::{Deserialize, Serialize};
+
 use crate::paths::{self, same_path};
 
 /// Line breakpoints by file, as zero-based rows (the editor's numbering).
-#[derive(Debug, Default, Clone, PartialEq)]
+#[derive(Debug, Default, Clone, PartialEq, Serialize, Deserialize)]
 pub struct Breakpoints {
     files: Vec<(PathBuf, BTreeSet<usize>)>,
 }
 
 /// One change to a file's text: the rows and columns of the replaced range, and
 /// the row the new text ends on.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 pub struct LineEdit {
     pub start_row: usize,
     pub start_column: usize,

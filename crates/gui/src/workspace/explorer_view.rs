@@ -7,6 +7,7 @@ use std::path::PathBuf;
 
 use code_code_core::explorer::{self, Node, NodeKind};
 use code_code_core::plugin::RowAction;
+use code_code_core::workspace::Command;
 use gpui_kit::component::input::Input;
 use gpui_kit::component::list::ListItem;
 use gpui_kit::component::menu::PopupMenuItem;
@@ -61,12 +62,12 @@ impl ExplorerTree {
 
 impl WorkspaceView {
     /// The explorer's name: Visual Studio's for a solution, VS Code's for a folder.
-    pub(super) fn explorer_title(&self) -> &'static str {
-        self.model.read().project().map_or("Explorer", |project| project.model().explorer_title())
+    pub(super) fn explorer_title(&self) -> String {
+        self.model.read().project_info().map_or_else(|| "Explorer".to_string(), |project| project.explorer_title.clone())
     }
 
     /// Show the engine's new scan of the project's files when one arrived,
-    /// keeping open folders open, and hand its files to the search.
+    /// keeping open folders open, and search its files again.
     pub(super) fn sync_explorer(&mut self, cx: &mut Context<Self>) {
         let workspace = self.model.read();
         let revision = workspace.explorer_revision();
@@ -81,9 +82,7 @@ impl WorkspaceView {
             self.explorer.expanded()
         };
         self.explorer.revision = revision;
-        let mut files = Vec::new();
-        explorer::collect_files(root, &mut files);
-        self.search.update(cx, |s, cx| s.set_files(files, cx));
+        self.search.update(cx, |s, cx| s.refresh(cx));
         self.explorer.show(root, &expanded, cx);
     }
 
@@ -130,6 +129,7 @@ impl WorkspaceView {
         drop(workspace);
         let naming = self.explorer.naming.as_ref().map(|n| (n.id.clone(), n.input.clone()));
         let can_paste = self.can_paste();
+        let here = self.model.location().is_none();
         v_flex()
             .size_full()
             .on_action(cx.listener(Self::on_rename_in_explorer))
@@ -150,7 +150,7 @@ impl WorkspaceView {
                     )
                     .child(
                         buttons::icon_button("refresh-explorer", IconName::RefreshCw, "Refresh")
-                            .on_click(cx.listener(|this, _, _, _| this.model.update(|w| w.rescan_tree()))),
+                            .on_click(cx.listener(|this, _, window, cx| this.send(Command::RescanTree, window, cx))),
                     ),
             )
             .child(
@@ -215,11 +215,11 @@ impl WorkspaceView {
                         // What the project's plugin offers for the row, and the file it stands for.
                         let (actions, file) = menu_weak
                             .read_with(cx, |this, _| {
-                                let workspace = this.model.read();
-                                (workspace.row_actions(&id), workspace.file_of_row(&id))
+                                let info = this.model.read().row_info(&id);
+                                (info.actions, info.file)
                             })
                             .unwrap_or_default();
-                        let row = RowMenu { id: &id, is_root, can_paste, actions, file };
+                        let row = RowMenu { id: &id, is_root, can_paste, here, actions, file };
                         tree_context_menu(menu, row, menu_weak.clone())
                     }),
                 ),
@@ -229,11 +229,11 @@ impl WorkspaceView {
     fn on_tree_click(&mut self, id: &str, clicks: usize, window: &mut Window, cx: &mut Context<Self>) {
         let (path, focus) = match explorer::kind_of(id) {
             NodeKind::File => (explorer::path_of(id), clicks >= 2),
-            NodeKind::Project | NodeKind::Root if clicks >= 2 => (self.model.read().file_of_row(id), true),
+            NodeKind::Project | NodeKind::Root if clicks >= 2 => (self.model.read().row_info(id).file, true),
             _ => (None, false),
         };
         if let Some(path) = path {
-            self.update_model(|w| w.open_file(&path, focus), window, cx);
+            self.send(Command::OpenFile { path, focus }, window, cx);
         }
     }
 }
@@ -272,6 +272,8 @@ struct RowMenu<'a> {
     /// Whether it is the row of the whole project (the solution or the folder).
     is_root: bool,
     can_paste: bool,
+    /// Whether the project is on this machine, so its folders can be shown in the system's file manager.
+    here: bool,
     /// What the project's plugin offers for it.
     actions: Vec<RowAction>,
     /// The file the plugin says it stands for (a project's project file).
@@ -284,7 +286,7 @@ fn tree_context_menu(
     row: RowMenu,
     weak: WeakEntity<WorkspaceView>,
 ) -> gpui_kit::component::menu::PopupMenu {
-    let RowMenu { id, is_root, can_paste, actions, file } = row;
+    let RowMenu { id, is_root, can_paste, here, actions, file } = row;
     let has_plugin_items = !actions.is_empty();
     let kind = explorer::kind_of(id);
     let path: Option<PathBuf> = match kind {
@@ -296,13 +298,15 @@ fn tree_context_menu(
     let mut menu = plugin_items(menu, actions, &weak).when(more && has_plugin_items, |menu| menu.separator());
     match kind {
         NodeKind::Project => {
-            menu = menu
-                .item(PopupMenuItem::new("Open Folder in File Explorer").on_click(move |_, _, cx| {
-                    if let Some(file) = &file {
-                        cx.reveal_path(file);
-                    }
-                }))
-                .separator();
+            if here {
+                menu = menu
+                    .item(PopupMenuItem::new("Open Folder in File Explorer").on_click(move |_, _, cx| {
+                        if let Some(file) = &file {
+                            cx.reveal_path(file);
+                        }
+                    }))
+                    .separator();
+            }
             menu = folder_items(menu, id, can_paste, &weak);
         }
         NodeKind::File => {
@@ -312,7 +316,7 @@ fn tree_context_menu(
             menu = menu
                 .item(PopupMenuItem::new("Open").on_click(move |_, window, cx| {
                     if let Some(p) = &p1 {
-                        let _ = w1.update(cx, |this, cx| this.update_model(|w| w.open_file(p, true), window, cx));
+                        let _ = w1.update(cx, |this, cx| this.send(Command::OpenFile { path: p.clone(), focus: true }, window, cx));
                     }
                 }))
                 .separator()
@@ -351,8 +355,10 @@ fn tree_context_menu(
             .separator()
             .item(PopupMenuItem::new("Copy Full Path").on_click(move |_, _, cx| {
                 cx.write_to_clipboard(ClipboardItem::new_string(p1.display().to_string()));
-            }))
-            .item(PopupMenuItem::new("Open Containing Folder").on_click(move |_, _, cx| cx.reveal_path(&p2)));
+            }));
+        if here {
+            menu = menu.item(PopupMenuItem::new("Open Containing Folder").on_click(move |_, _, cx| cx.reveal_path(&p2)));
+        }
     }
     menu
 }
@@ -368,7 +374,7 @@ fn plugin_items(
         let (weak, command) = (weak.clone(), action.command);
         menu = menu.item(PopupMenuItem::new(action.label).on_click(move |_, window, cx| {
             let command = command.clone();
-            let _ = weak.update(cx, |this, cx| this.update_model(|w| w.run_row_command(command), window, cx));
+            let _ = weak.update(cx, |this, cx| this.send(Command::RunRowCommand { command }, window, cx));
         }));
     }
     menu
@@ -390,11 +396,11 @@ fn folder_items(
         let _ = w2.update(cx, |this, cx| this.begin_create(&row2, true, window, cx));
     }))
     .when(can_paste, |menu| {
-        menu.item(PopupMenuItem::new("Paste").on_click(move |_, _, cx| {
-            let _ = w3.update(cx, |this, _| {
+        menu.item(PopupMenuItem::new("Paste").on_click(move |_, window, cx| {
+            let _ = w3.update(cx, |this, cx| {
                 let folder = this.model.read().folder_of_row(&row3);
                 if let Some(folder) = folder {
-                    this.paste_into(&folder);
+                    this.paste_into(folder, window, cx);
                 }
             });
         }))
@@ -422,7 +428,7 @@ fn drag_and_drop(row: ListItem, id: &str, weak: WeakEntity<WorkspaceView>, highl
         w1.read_with(cx, |this, _| this.can_drop_on(dragged, &id1)).unwrap_or(false)
     })
     .drag_over::<DraggedEntry>(move |style, _, _, _| style.bg(highlight))
-    .on_drop(move |dragged: &DraggedEntry, _, cx| {
-        let _ = w2.update(cx, |this, cx| this.drop_on(dragged, &id2, cx));
+    .on_drop(move |dragged: &DraggedEntry, window, cx| {
+        let _ = w2.update(cx, |this, cx| this.drop_on(dragged, &id2, window, cx));
     })
 }

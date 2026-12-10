@@ -1,0 +1,15 @@
+[package]
+name = "code-code-remote"
+description = "The remote code-code plugin: projects of another machine's code-code, reached over ssh and shown here as this machine's own"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[dependencies]
+code-code-core.workspace = true
+anyhow.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+smol.workspace = true
+dirs = "6"
+url = "2"

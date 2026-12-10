@@ -11,6 +11,7 @@ use gpui_kit::*;
 
 use super::Shell;
 use code_code_core::plugin::FOLDER_KIND;
+use code_code_core::plugin::remote::Connection;
 use code_code_core::state::SharedState;
 use code_code_core::workspace::RunState;
 
@@ -57,6 +58,8 @@ struct Row {
     active: bool,
     run_state: Option<RunState>,
     dirty: bool,
+    /// Whether the project runs on another machine.
+    remote: bool,
 }
 
 impl Render for ProjectsPanel {
@@ -72,15 +75,17 @@ impl Render for ProjectsPanel {
                     .iter()
                     .enumerate()
                     .map(|(ix, p)| {
-                        let workspace = p.workspace().map(|w| w.read());
+                        let handle = p.handle(ide.frontend());
+                        let workspace = handle.as_ref().map(|w| w.read());
                         Row {
                             name: p.name().to_string().into(),
                             kind: p.kind().to_string(),
-                            detail: p.detail().to_string().into(),
+                            detail: detail(p.detail(), p.remote().map(|remote| (remote.location(), remote.connection()))).into(),
                             path: p.path().to_path_buf(),
                             active: ide.active() == Some(ix),
                             run_state: workspace.as_ref().map(|w| w.run_state()),
                             dirty: workspace.is_some_and(|w| w.dirty_count() > 0),
+                            remote: p.is_remote(),
                         }
                     })
                     .collect()
@@ -101,13 +106,24 @@ impl Render for ProjectsPanel {
             .child({
                 let shell = shell.clone();
                 let open_commands = shell.upgrade().map(|s| s.read(cx).open_commands()).unwrap_or_default();
+                let remote_commands = shell.upgrade().map(|s| s.read(cx).remote_commands()).unwrap_or_default();
                 Button::new("add-project").icon(IconName::Plus).ghost().xsmall().tooltip("Add Project").dropdown_menu(move |mut menu, _, _| {
                     for &label in open_commands.iter() {
                         let shell = shell.clone();
                         menu = menu.item(PopupMenuItem::new(label).on_click(move |_, window, cx| prompt_open(shell.clone(), label, false, window, cx)));
                     }
-                    let shell = shell.clone();
-                    menu.item(PopupMenuItem::new("Open Folder...").on_click(move |_, window, cx| prompt_open(shell.clone(), "Open Folder...", true, window, cx)))
+                    let opener = shell.clone();
+                    menu = menu.item(PopupMenuItem::new("Open Folder...").on_click(move |_, window, cx| prompt_open(opener.clone(), "Open Folder...", true, window, cx)));
+                    if !remote_commands.is_empty() {
+                        menu = menu.separator();
+                    }
+                    for remote in remote_commands.iter() {
+                        let (shell, kind) = (shell.clone(), remote.kind);
+                        menu = menu.item(PopupMenuItem::new(remote.label).on_click(move |_, window, cx| {
+                            let _ = shell.update(cx, |s, cx| s.start_remote_flow(kind, window, cx));
+                        }));
+                    }
+                    menu
                 })
             });
 
@@ -139,7 +155,7 @@ impl Render for ProjectsPanel {
                         el.child(div().invisible().group_hover(group.clone(), |s| s.visible()).child(Icon::new(IconName::Close).xsmall().text_color(muted)))
                     }
                 });
-            let path = row.path.clone();
+            let (path, remote) = (row.path.clone(), row.remote);
             let icon = match row.kind.as_str() {
                 FOLDER_KIND => Icon::new(IconName::Folder).text_color(rgb(theme::FOLDER)),
                 kind => Icon::default().path(icons::project_icon(kind)).text_color(rgb(theme::ACCENT)),
@@ -178,7 +194,7 @@ impl Render for ProjectsPanel {
                     .item(PopupMenuItem::new("Copy Full Path").on_click(move |_, _, cx| {
                         cx.write_to_clipboard(ClipboardItem::new_string(p1.display().to_string()));
                     }))
-                    .item(PopupMenuItem::new("Open Containing Folder").on_click(move |_, _, cx| cx.reveal_path(&p2)))
+                    .when(!remote, |menu| menu.item(PopupMenuItem::new("Open Containing Folder").on_click(move |_, _, cx| cx.reveal_path(&p2))))
                 })
         });
 
@@ -203,6 +219,23 @@ impl Render for ProjectsPanel {
                     .inside(HandleEdge::Trailing)
                     .on_drag(ResizePanel, |_, _, _, cx| cx.new(|_| ResizePanel)),
             )
+    }
+}
+
+/// The line under a project's name: the plugin's detail and, for a project of
+/// another machine, that machine and whether this engine reaches it.
+fn detail(detail: &str, remote: Option<(String, Connection)>) -> String {
+    let Some((location, connection)) = remote else {
+        return detail.to_string();
+    };
+    let reach = match connection {
+        Connection::Online => location,
+        Connection::Connecting => format!("{location} (connecting)"),
+        Connection::Offline(_) => format!("{location} (offline)"),
+    };
+    match detail.is_empty() {
+        true => reach,
+        false => format!("{reach} · {detail}"),
     }
 }
 

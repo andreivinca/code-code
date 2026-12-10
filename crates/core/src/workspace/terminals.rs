@@ -25,16 +25,6 @@ impl Workspace {
         self.terminals.iter_mut().find(|t| t.id() == id)
     }
 
-    /// Whether the terminal panel is shown.
-    pub fn bottom_panel_visible(&self) -> bool {
-        self.show_terminal
-    }
-
-    /// Whether the terminal panel shows its Debug tab rather than a terminal.
-    pub fn debug_tab_shown(&self) -> bool {
-        self.debug.is_active() && self.debug_tab_active
-    }
-
     /// Open a terminal tab running `command` (the default shell when `None`).
     pub(super) fn add_terminal(&mut self, kind: TerminalKind, title: &str, command: Option<(String, Vec<String>)>, cwd: PathBuf) -> Option<TerminalId> {
         let env = self.project.as_ref().map_or(&[][..], |p| p.model().terminal_env());

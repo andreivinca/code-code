@@ -42,6 +42,22 @@ code-code serve [path]         # no window: a service agents drive over MCP, unt
   Close Project, Copy Full Path, Open Containing Folder.
 - Closing a project asks about unsaved files, then stops its processes.
 
+### Projects on another machine
+
+- **+** > **Add Remote code-code Project...** (also in ☰ > File and the command palette) adds a
+  project that runs in the code-code of another machine. The palette asks, step by step:
+  1. the machine: one used before, a `Host` of `~/.ssh/config`, or type `user@host`;
+  2. a project open there, or **Open a project on ...** to browse that machine's folders (or
+     type a path) and pick a solution, a project file or a folder.
+- code-code reaches the machine with `ssh`, like VS Code's Remote-SSH. It needs key
+  authentication (no password prompts) and `code-code` on that machine's `PATH`. When no
+  code-code runs there, one starts without a window and keeps running.
+- The project runs there: files, terminals, builds, apps and the debugger. Both machines show
+  the same live workspace; edits, terminals and runs show on both.
+- Under its name the panel shows the machine, with **(connecting)** or **(offline)** while it
+  is not reached. Closing it here leaves it running there.
+- Open Containing Folder is not offered for its files, which are not on this machine.
+
 ## Solution Explorer
 
 - Click a file to preview it, double-click to open it and focus the editor.
@@ -157,6 +173,7 @@ After a failed build, double-click an error line in the Build tab to jump to it.
 | Ctrl+S / Ctrl+Shift+S | Save / Save all |
 | Ctrl+O / Ctrl+Shift+O | Open file / Open solution |
 | Ctrl+P | Go to File: fuzzy search the solution's files |
+| Ctrl+Shift+P | Command palette: run any command by name; each shows its key |
 | Ctrl+F | Find (and replace) in the current file |
 | Ctrl+Shift+F | Search in all the solution's files |
 | F4 / Shift+F4 | Next / previous search result |
@@ -172,7 +189,8 @@ On macOS, Cmd replaces Ctrl for the Ctrl-letter shortcuts.
 
 ## ☰ menu
 
-- **File:** Open Solution, Open File, Save, Save All, Close Solution, Copy MCP Server URL.
+- **File:** Open Solution, Add Remote code-code Project, Open File, Save, Save All, Close
+  Solution, Copy MCP Server URL.
 - **View:** Terminal, New Terminal, Sync with Active Document.
 - **Build:** Build Solution, Rebuild Solution, Build Startup Projects.
 - **Debug:** Start / Continue, Start Without Debugging, Stop, Restart, Break All, Step Over,

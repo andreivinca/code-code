@@ -1,15 +1,17 @@
 //! The branch picker, opened from the branch in the status bar: switch the
 //! project's branch, or open another git worktree of the repository as a project.
 
-use std::path::{Path, PathBuf};
+use std::path::PathBuf;
 
 use gpui_kit::component::command::CommandItem;
 use gpui_kit::component::{ActiveTheme as _, Icon, IconName, Sizable as _, h_flex};
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
 
-use code_code_core::git::{self, Worktree};
+use code_code_core::git::Worktree;
+use code_code_core::handle::WeakWorkspaceHandle;
 use code_code_core::paths::same_path;
+use code_code_core::workspace::{Command, RepoBranches, Reply};
 use crate::ui::palette::{Palette, PaletteDelegate, PaletteRow};
 
 /// What the user picked.
@@ -29,8 +31,8 @@ enum Entry {
 
 /// The contents of the branch picker palette.
 pub struct BranchPicker {
-    /// The folder whose repository is listed (the solution's).
-    dir: PathBuf,
+    /// The workspace whose project's repository is listed.
+    workspace: WeakWorkspaceHandle,
     /// The top folder of the project's worktree.
     root: PathBuf,
     current: Option<String>,
@@ -40,8 +42,8 @@ pub struct BranchPicker {
 }
 
 impl BranchPicker {
-    pub fn new(dir: PathBuf, current: Option<String>) -> Self {
-        Self { dir, root: PathBuf::new(), current, worktrees: Vec::new(), branches: Vec::new(), loaded: false }
+    pub fn new(workspace: WeakWorkspaceHandle, current: Option<String>) -> Self {
+        Self { workspace, root: PathBuf::new(), current, worktrees: Vec::new(), branches: Vec::new(), loaded: false }
     }
 
     /// Other worktrees first (switching to them is the point when agents work in them),
@@ -62,21 +64,18 @@ impl PaletteDelegate for BranchPicker {
     type Choice = BranchChoice;
 
     const ID: &'static str = "branch-picker";
-    const PLACEHOLDER: &'static str = "Switch branch or open a worktree";
     const WIDTH: Pixels = px(460.);
     const MAX_HEIGHT: Pixels = px(360.);
 
     fn opened(&mut self, cx: &mut Context<Palette<Self>>) {
-        let dir = self.dir.clone();
-        let task = cx.background_spawn(async move {
-            let root = git::repo_root(&dir)?;
-            Some((git::worktrees(&root), git::branches(&root), root))
-        });
+        let Some(request) = self.workspace.upgrade().map(|workspace| workspace.send(Command::GitBranches)) else {
+            return;
+        };
         cx.spawn(async move |palette, cx| {
-            let found = task.await;
+            let found = request.await;
             let _ = palette.update(cx, |palette, cx| {
                 let this = palette.delegate_mut();
-                if let Some((worktrees, branches, root)) = found {
+                if let Ok(Reply::Branches(Some(RepoBranches { root, worktrees, branches }))) = found {
                     (this.worktrees, this.branches, this.root) = (worktrees, branches, root);
                 }
                 this.loaded = true;
@@ -84,6 +83,10 @@ impl PaletteDelegate for BranchPicker {
             });
         })
         .detach();
+    }
+
+    fn placeholder(&self) -> SharedString {
+        "Switch branch or open a worktree".into()
     }
 
     fn rows(&self, _query: &str, cx: &App) -> Vec<PaletteRow<BranchChoice>> {
@@ -129,9 +132,4 @@ impl PaletteDelegate for BranchPicker {
             "Reading branches..."
         }
     }
-}
-
-/// The file to open for `solution` in another worktree: the same solution there, or the folder.
-pub fn worktree_target(solution: &Path, worktree: &Path) -> PathBuf {
-    git::same_file_in_worktree(solution, worktree).unwrap_or_else(|| worktree.to_path_buf())
 }

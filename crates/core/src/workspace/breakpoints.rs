@@ -3,7 +3,7 @@
 
 use std::path::{Path, PathBuf};
 
-use super::Workspace;
+use super::{Workspace, WorkspaceState as _};
 use crate::debugger::{Breakpoints, LineEdit};
 use crate::events::DocumentId;
 
@@ -14,24 +14,10 @@ pub(super) struct DebugMarks {
     /// The file and zero-based row of the statement the debugger stopped at.
     pub(super) current: Option<(PathBuf, usize)>,
     /// Grows whenever the marks change, so editors draw them again.
-    revision: u64,
+    pub(super) revision: u64,
 }
 
 impl Workspace {
-    pub fn breakpoints(&self) -> &Breakpoints {
-        &self.marks.breakpoints
-    }
-
-    /// The file and zero-based row of the statement the debugger stopped at.
-    pub fn current_statement(&self) -> Option<(&Path, usize)> {
-        self.marks.current.as_ref().map(|(path, row)| (path.as_path(), *row))
-    }
-
-    /// Grows whenever the breakpoints or the current statement change.
-    pub fn marks_revision(&self) -> u64 {
-        self.marks.revision
-    }
-
     /// F9: toggle the breakpoint on the caret's line.
     pub fn toggle_breakpoint_at_caret(&mut self) {
         let Some(doc) = self.docs.active().filter(|doc| !doc.is_diff()) else { return };

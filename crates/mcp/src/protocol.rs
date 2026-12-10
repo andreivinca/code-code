@@ -26,6 +26,38 @@ pub enum ToolId {
     Server(Tool),
     /// A plugin's tool, for the projects of its `kind`.
     Plugin { kind: String, name: String },
+    /// A tool of the remote plugin of `kind`.
+    Remote { kind: String, name: String },
+}
+
+impl ToolId {
+    /// The server's tool called `name`, else the plugin tool of `plugin_tools` called so.
+    pub(crate) fn find(name: &str, plugin_tools: &[PluginTool]) -> Option<ToolId> {
+        Tool::from_name(name).map(ToolId::Server).or_else(|| {
+            let tool = plugin_tools.iter().find(|tool| tool.name == name)?;
+            let (kind, name) = (tool.kind.clone(), tool.name.clone());
+            Some(match tool.remote {
+                true => ToolId::Remote { kind, name },
+                false => ToolId::Plugin { kind, name },
+            })
+        })
+    }
+
+    pub fn name(&self) -> &str {
+        match self {
+            ToolId::Server(tool) => tool.name(),
+            ToolId::Plugin { name, .. } | ToolId::Remote { name, .. } => name,
+        }
+    }
+
+    /// Whether the call acts on one project; see [`Tool::acts_on_project`].
+    pub(crate) fn acts_on_project(&self) -> bool {
+        match self {
+            ToolId::Server(tool) => tool.acts_on_project(),
+            ToolId::Plugin { .. } => true,
+            ToolId::Remote { .. } => false,
+        }
+    }
 }
 
 /// A `tools/call` for the engine's thread to run.
@@ -48,10 +80,7 @@ impl Router {
     }
 
     fn tool(&self, name: &str) -> Option<ToolId> {
-        Tool::from_name(name).map(ToolId::Server).or_else(|| {
-            let tool = self.plugin_tools.iter().find(|tool| tool.name == name)?;
-            Some(ToolId::Plugin { kind: tool.kind.clone(), name: tool.name.clone() })
-        })
+        ToolId::find(name, &self.plugin_tools)
     }
 }
 

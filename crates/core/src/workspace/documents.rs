@@ -2,24 +2,29 @@
 //! Opening, saving, closing and reloading them; frontends draw them.
 //!
 //! The engine holds each document's text. A frontend's editor reports its edits
-//! ([`Workspace::set_document_text`]) and caret ([`Workspace::set_cursor`]); when the
-//! engine replaces the text or moves the caret, the document's revisions grow and
-//! the editors take them.
+//! ([`Workspace::set_document_text`]) and caret ([`Workspace::set_cursor`]). Every
+//! change of the text grows its version and says who made it, so each frontend
+//! takes the changes others made (the engine reading the disk again, another
+//! window); when the engine moves the caret, the cursor revision grows.
 
 use std::collections::HashSet;
 use std::path::{Path, PathBuf};
 
 use lsp_types::Position;
+use serde::{Deserialize, Serialize};
 
 use super::Workspace;
 use super::tab_list::TabList;
 use super::Focus;
 use crate::document::{self, TextFormat};
-use crate::events::DocumentId;
+use crate::events::{DocumentId, FrontendId};
 use crate::git::Change;
 use crate::paths::{self, same_path};
 use crate::runtime;
 
+/// An open document. Frontends of another process get it without the text of a
+/// file document, which travels on its own as the changes made to it.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub struct Document {
     id: DocumentId,
     pub path: PathBuf,
@@ -28,23 +33,76 @@ pub struct Document {
     dirty: bool,
     /// Where the caret is: zero-based line and character column.
     cursor: Position,
-    /// Grows when the engine replaces the text (or reads a diff again).
-    text_revision: u64,
+    /// Who changed the text, and how many times.
+    changes: TextChanges,
     /// Grows when the engine moves the caret.
     cursor_revision: u64,
 }
 
 /// What a document tab shows: a file to edit, or a file's git changes (read-only).
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub enum Content {
-    Text { text: String, format: TextFormat },
+    Text {
+        #[serde(skip)]
+        text: String,
+        format: TextFormat,
+    },
     /// The change, the repository it is in, and its patch once `git diff` has answered.
     Diff { change: Change, root: PathBuf, patch: Option<String> },
+}
+
+/// Who changed a document's text.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub enum TextSource {
+    /// The engine: it read the file again, or a diff's patch arrived.
+    Engine,
+    /// A frontend's editor.
+    Frontend(FrontendId),
+}
+
+/// The versions of a document's text: how many changes it had, who made the last
+/// one, and the last one someone else made before that.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct TextChanges {
+    last: (u64, TextSource),
+    previous_other: Option<(u64, TextSource)>,
+}
+
+impl Default for TextChanges {
+    fn default() -> Self {
+        Self { last: (0, TextSource::Engine), previous_other: None }
+    }
+}
+
+impl TextChanges {
+    /// The version of the text: it grows with every change.
+    pub fn version(&self) -> u64 {
+        self.last.0
+    }
+
+    /// Who made the last change.
+    pub fn source(&self) -> TextSource {
+        self.last.1
+    }
+
+    /// Whether anyone but `source` changed the text after `version`.
+    pub fn changed_by_others_since(&self, version: u64, source: TextSource) -> bool {
+        let others = if self.last.1 != source { Some(self.last) } else { self.previous_other };
+        others.is_some_and(|(changed, _)| changed > version)
+    }
+
+    fn record(&mut self, source: TextSource) {
+        if source != self.last.1 {
+            self.previous_other = Some(self.last);
+        }
+        self.last = (self.last.0 + 1, source);
+    }
 }
 
 impl Document {
     fn new(path: PathBuf, content: Content) -> Self {
         let title = paths::file_name(&path);
-        Self { id: DocumentId::next(), path, title, content, dirty: false, cursor: Position::default(), text_revision: 0, cursor_revision: 0 }
+        Self { id: DocumentId::next(), path, title, content, dirty: false, cursor: Position::default(), changes: TextChanges::default(), cursor_revision: 0 }
     }
 
     /// Identifies the document for as long as it is open. Its tab may move and
@@ -65,6 +123,14 @@ impl Document {
         }
     }
 
+    /// The text of a file document, to change it in a copy of a workspace.
+    pub fn text_mut(&mut self) -> Option<&mut String> {
+        match &mut self.content {
+            Content::Text { text, .. } => Some(text),
+            Content::Diff { .. } => None,
+        }
+    }
+
     pub fn is_diff(&self) -> bool {
         matches!(self.content, Content::Diff { .. })
     }
@@ -78,8 +144,9 @@ impl Document {
         self.cursor
     }
 
-    pub fn text_revision(&self) -> u64 {
-        self.text_revision
+    /// Who changed the text, and how many times.
+    pub fn changes(&self) -> TextChanges {
+        self.changes
     }
 
     pub fn cursor_revision(&self) -> u64 {
@@ -100,18 +167,6 @@ impl TabList<Document> {
 }
 
 impl Workspace {
-    pub fn docs(&self) -> &TabList<Document> {
-        &self.docs
-    }
-
-    pub fn document(&self, id: DocumentId) -> Option<&Document> {
-        self.docs.iter().find(|d| d.id == id)
-    }
-
-    pub fn dirty_count(&self) -> usize {
-        self.docs.iter().filter(|d| d.dirty).count()
-    }
-
     /// Open `path` in a tab, or show its tab when it is open already.
     pub fn open_file(&mut self, path: &Path, focus: bool) {
         if let Some(ix) = self.docs.position(|d| !d.is_diff() && same_path(&d.path, path)) {
@@ -209,19 +264,17 @@ impl Workspace {
         self.persist();
     }
 
-    /// An editor's text changed: the document has unsaved changes, and the
-    /// language server hears about them.
-    pub fn set_document_text(&mut self, id: DocumentId, new_text: String) {
+    /// The editor of frontend `editor` changed the text: the document has unsaved
+    /// changes, the language server hears about them, and so do the other frontends.
+    pub fn set_document_text(&mut self, id: DocumentId, new_text: String, editor: FrontendId) {
         let Some(doc) = self.docs.iter_mut().find(|d| d.id == id) else { return };
         let Content::Text { text, .. } = &mut doc.content else { return };
         *text = new_text;
-        let newly_dirty = !doc.dirty;
+        doc.changes.record(TextSource::Frontend(editor));
         doc.dirty = true;
         let path = doc.path.clone();
         self.server_text_changed(&path);
-        if newly_dirty {
-            self.changed();
-        }
+        self.changed();
     }
 
     /// An editor's caret moved.
@@ -260,7 +313,7 @@ impl Workspace {
                 let Some(doc) = this.docs.iter_mut().find(|d| d.id == id) else { return };
                 if let Content::Diff { patch: shown, .. } = &mut doc.content {
                     *shown = Some(patch);
-                    doc.text_revision += 1;
+                    doc.changes.record(TextSource::Engine);
                     this.changed();
                 }
             });
@@ -291,7 +344,7 @@ impl Workspace {
             }
             *text = loaded;
             *format = loaded_format;
-            doc.text_revision += 1;
+            doc.changes.record(TextSource::Engine);
             // Keep the caret where it was, clamped to the new text.
             doc.cursor = clamp(text, doc.cursor);
             let path = doc.path.clone();

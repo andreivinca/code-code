@@ -82,12 +82,15 @@ impl PaletteDelegate for QuickOpen {
     type Choice = PathBuf;
 
     const ID: &'static str = "quick-open";
-    const PLACEHOLDER: &'static str = "Search files by name";
     const WIDTH: Pixels = px(640.);
     const MAX_HEIGHT: Pixels = px(420.);
     const LARGE: bool = true;
     const SHRINKS_WITH_WINDOW: bool = true;
     const MATCHES_QUERY: bool = true;
+
+    fn placeholder(&self) -> SharedString {
+        "Search files by name".into()
+    }
 
     fn rows(&self, query: &str, cx: &App) -> Vec<PaletteRow<PathBuf>> {
         let theme = cx.theme();

@@ -4,7 +4,7 @@ use std::path::{Path, PathBuf};
 
 use super::{Ide, ProjectEntry};
 use crate::paths;
-use crate::workspace::RunState;
+use crate::workspace::{RunState, WorkspaceState as _};
 use crate::git;
 
 pub struct WorktreeSwitch {

@@ -965,6 +965,7 @@ dependencies = [
  "code-code-gui",
  "code-code-mcp",
  "code-code-nodejs",
+ "code-code-remote",
  "ctrlc",
  "smol",
 ]
@@ -1029,6 +1030,19 @@ dependencies = [
  "code-code-core",
  "serde",
  "serde_json",
+]
+
+[[package]]
+name = "code-code-remote"
+version = "0.0.6"
+dependencies = [
+ "anyhow",
+ "code-code-core",
+ "dirs 6.0.0",
+ "serde",
+ "serde_json",
+ "smol",
+ "url",
 ]
 
 [[package]]

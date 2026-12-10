@@ -7,11 +7,12 @@ use alacritty_terminal::grid::Dimensions;
 use alacritty_terminal::index::{Column, Line, Point, Side};
 use alacritty_terminal::selection::{Selection, SelectionType};
 use alacritty_terminal::term::Term;
+use serde::{Deserialize, Serialize};
 
 use super::{Listener, Terminal, logical_lines};
 
 /// What a selection grows by as it is dragged.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub enum SelectionUnit {
     Character,
     Word,
@@ -20,7 +21,7 @@ pub enum SelectionUnit {
 
 /// A cell of the screen as shown: its row from the top of the view, its column, and
 /// whether the pointer is on its right half (which decides whether the cell is in).
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct ScreenCell {
     pub row: usize,
     pub column: usize,

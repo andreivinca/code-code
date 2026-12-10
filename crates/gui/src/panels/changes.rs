@@ -10,7 +10,9 @@ use gpui_kit::component::{ActiveTheme as _, Icon, IconName, Sizable as _, h_flex
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
 
-use code_code_core::git::{self, Change, ChangeKind};
+use code_code_core::git::{Change, ChangeKind};
+use code_code_core::handle::WeakWorkspaceHandle;
+use code_code_core::workspace::{Command, RepoChanges, Reply};
 use crate::theme;
 use crate::ui::{buttons, icons, tree_row};
 
@@ -19,8 +21,8 @@ pub enum ChangesEvent {
 }
 
 pub struct ChangesPanel {
-    /// The folder whose repository is shown (the solution's).
-    dir: PathBuf,
+    /// The workspace whose project's repository is shown.
+    workspace: WeakWorkspaceHandle,
     root: Option<PathBuf>,
     changes: Vec<Change>,
     tree: Entity<TreeState>,
@@ -34,7 +36,7 @@ pub struct ChangesPanel {
 impl EventEmitter<ChangesEvent> for ChangesPanel {}
 
 impl ChangesPanel {
-    pub fn new(dir: PathBuf, cx: &mut Context<Self>) -> Self {
+    pub fn new(workspace: WeakWorkspaceHandle, cx: &mut Context<Self>) -> Self {
         let tree = cx.new(|cx| TreeState::new(cx));
         // Commits, checkouts and stashes change the status without touching the
         // watched files, so look again now and then.
@@ -46,7 +48,7 @@ impl ChangesPanel {
                 }
             }
         });
-        let mut this = Self { dir, root: None, changes: Vec::new(), tree, loaded: false, refreshing: false, stale: false, _poll: poll };
+        let mut this = Self { workspace, root: None, changes: Vec::new(), tree, loaded: false, refreshing: false, stale: false, _poll: poll };
         this.refresh(cx);
         this
     }
@@ -65,21 +67,21 @@ impl ChangesPanel {
         self.root.is_some()
     }
 
-    /// Read the status again in the background.
+    /// Ask the workspace for the status again.
     pub fn refresh(&mut self, cx: &mut Context<Self>) {
         if self.refreshing {
             self.stale = true;
             return;
         }
+        let Some(request) = self.workspace.upgrade().map(|workspace| workspace.send(Command::GitChanges)) else {
+            return;
+        };
         self.refreshing = true;
-        let dir = self.dir.clone();
-        let task = cx.background_spawn(async move {
-            let root = git::repo_root(&dir)?;
-            let changes = git::status(&root)?;
-            Some((root, changes))
-        });
         cx.spawn(async move |this, cx| {
-            let result = task.await;
+            let result = match request.await {
+                Ok(Reply::Changes(Some(RepoChanges { root, changes }))) => Some((root, changes)),
+                _ => None,
+            };
             let _ = this.update(cx, |this, cx| {
                 this.refreshing = false;
                 this.loaded = true;

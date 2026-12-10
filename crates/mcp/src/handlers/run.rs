@@ -6,7 +6,7 @@ use std::time::Instant;
 use code_code_core::Ide;
 use code_code_core::runtime::{self, Model};
 use code_code_core::plugin::BuildScope;
-use code_code_core::workspace::{RunState, Workspace};
+use code_code_core::workspace::{RunState, Workspace, WorkspaceState as _};
 use serde_json::Value;
 
 use super::{POLL, resolve, timeout};

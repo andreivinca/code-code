@@ -7,13 +7,16 @@ mod projects;
 mod run;
 mod terminals;
 
+use std::rc::Rc;
 use std::time::{Duration, Instant};
 
 use code_code_core::Ide;
-use code_code_core::runtime::{self, Model};
+use code_code_core::plugin::remote::{AgentTools, LocalFuture, RemoteWorkspace};
+use code_code_core::runtime::{self, Model, WeakModel};
 use code_code_core::workspace::Workspace;
 use serde_json::Value;
 
+use crate::tools::PluginTool;
 use crate::{Tool, ToolArgs, ToolCall, ToolId};
 
 /// How often a call that waits for the engine looks again.
@@ -25,10 +28,38 @@ pub(crate) async fn run(ide: Model<Ide>, call: ToolCall) {
     let _ = call.reply.send(result).await;
 }
 
+/// Runs the tools that code-codes of other machines call on this machine's projects.
+pub(crate) struct RemoteCalls {
+    ide: WeakModel<Ide>,
+    plugin_tools: Vec<PluginTool>,
+}
+
+impl RemoteCalls {
+    pub(crate) fn new(ide: &Model<Ide>, plugin_tools: Vec<PluginTool>) -> Self {
+        Self { ide: ide.downgrade(), plugin_tools }
+    }
+}
+
+impl AgentTools for RemoteCalls {
+    fn call(&self, name: String, args: Value) -> LocalFuture<Result<Value, String>> {
+        let tool = ToolId::find(&name, &self.plugin_tools);
+        let ide = self.ide.upgrade();
+        Box::pin(async move {
+            let tool = tool.ok_or_else(|| format!("Unknown tool: {name}"))?;
+            let ide = ide.ok_or_else(|| "code-code is closing".to_string())?;
+            call_tool(&ide, tool, &ToolArgs::new(args)).await.map_err(|e| format!("{e:#}"))
+        })
+    }
+}
+
 async fn call_tool(ide: &Model<Ide>, tool: ToolId, args: &ToolArgs) -> anyhow::Result<Value> {
+    if let Some((remote, args)) = remote_call(ide, &tool, args) {
+        return remote.call_tool(tool.name().to_string(), args).await;
+    }
     match tool {
         ToolId::Server(tool) => server_tool(ide, tool, args).await,
         ToolId::Plugin { kind, name } => run::plugin_tool(&kind, &name, ide, args),
+        ToolId::Remote { kind, name } => projects::remote_plugin_tool(&kind, &name, ide, args).await,
     }
 }
 
@@ -72,6 +103,21 @@ async fn server_tool(ide: &Model<Ide>, tool: Tool, args: &ToolArgs) -> anyhow::R
         Tool::Delete => files::delete(ide, args),
         Tool::GoToDefinition => files::go_to_definition(ide, args).await,
     }
+}
+
+/// The workspace that runs a call for a remote project, and the call's arguments
+/// with `project` as it names the project; `None` for this machine's projects.
+fn remote_call(ide: &Model<Ide>, tool: &ToolId, args: &ToolArgs) -> Option<(Rc<dyn RemoteWorkspace>, Value)> {
+    if !tool.acts_on_project() {
+        return None;
+    }
+    let ide = ide.read();
+    let ix = ide.project_index(args.text("project")).ok()?;
+    let project = &ide.projects()[ix];
+    let remote = project.remote()?.clone();
+    let mut args = args.all().as_object().cloned().unwrap_or_default();
+    args.insert("project".into(), project.path().to_string_lossy().into());
+    Some((remote, Value::Object(args)))
 }
 
 /// The workspace of the project a call names (the active one when it names none), loaded if needed.

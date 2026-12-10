@@ -5,7 +5,7 @@ use code_code_core::Ide;
 use code_code_core::terminal::{Exit, TerminalKind};
 use code_code_core::workspace::{
     BuildReport, BuildState, DEBUG_TAB_ID, DebugSection, DebugStatus, Definition, FrameValues, NavigationStatus, PanelTab,
-    VariableTree, WatchesReport, Workspace, terminal_tab_id,
+    VariableTree, WatchesReport, Workspace, WorkspaceState as _, terminal_tab_id,
 };
 use serde_json::{Value, json};
 
@@ -107,12 +107,14 @@ pub fn projects_json(ide: &Ide) -> Value {
         .iter()
         .enumerate()
         .map(|(ix, p)| {
-            let workspace = p.workspace().map(|w| w.read());
+            let handle = p.handle(ide.frontend());
+            let workspace = handle.as_ref().map(|w| w.read());
             json!({
                 "name": p.name(),
                 "path": p.path(),
                 "kind": p.kind(),
                 "branch": p.detail(),
+                "host": p.remote().map(|remote| remote.location()),
                 "active": ide.active() == Some(ix),
                 "loaded": workspace.is_some(),
                 "state": workspace.map_or("not loaded", |w| w.run_state().as_str()),

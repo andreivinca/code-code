@@ -47,6 +47,18 @@ impl WorkspaceView {
         cx.notify();
     }
 
+    /// The palette open now, to tell later whether it still is.
+    pub(super) fn open_palette(&self) -> Option<EntityId> {
+        self.palette.as_ref().map(|open| open.view.entity_id())
+    }
+
+    /// Close the open palette; the focus goes back to the document.
+    pub(super) fn close_palette(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        self.palette = None;
+        self.focus_default(window, cx);
+        cx.notify();
+    }
+
     /// Focus the open palette if it is the one `D` fills, and say whether it was.
     pub(super) fn refocus_palette<D: PaletteDelegate>(&self, window: &mut Window, cx: &mut Context<Self>) -> bool {
         let open = self.palette.as_ref().and_then(|open| open.view.clone().downcast::<Palette<D>>().ok());

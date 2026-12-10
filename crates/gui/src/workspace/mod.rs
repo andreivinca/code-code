@@ -14,6 +14,7 @@ mod editors;
 mod explorer_edit;
 mod explorer_view;
 mod overlays;
+mod remote;
 mod side_panel;
 mod status_bar;
 mod terminal_panel;
@@ -24,8 +25,9 @@ use std::path::PathBuf;
 use std::rc::Rc;
 
 use code_code_core::events::{DocumentId, TerminalId};
-use code_code_core::runtime::Model;
-use code_code_core::workspace::{Focus, Workspace};
+use code_code_core::handle::WorkspaceHandle;
+use code_code_core::plugin::remote::RemoteProject;
+use code_code_core::workspace::{Command, Focus, Pending, Reply};
 use gpui_kit::component::{ActiveTheme as _, h_flex, h_resizable, resizable_panel, v_flex, v_resizable};
 use gpui_kit::*;
 
@@ -42,17 +44,23 @@ use explorer_view::ExplorerTree;
 use overlays::{OpenPalette, StatusPopup};
 use side_panel::RightTab;
 
+pub use remote::RemoteCommand;
+
 /// What a workspace asks of the shell, which owns the list of projects.
 pub enum WorkspaceEvent {
     /// Open the solution at this path, or this folder, as a project.
     OpenProject(PathBuf),
     /// Close this workspace's project.
     CloseProject,
+    /// Start the flow that adds a project of remote plugin `kind`.
+    StartRemoteFlow(&'static str),
+    /// Add the project a remote plugin's flow ended with.
+    AddRemoteProject { plugin: &'static str, project: RemoteProject },
 }
 
 pub struct WorkspaceView {
-    /// The engine's workspace this view shows.
-    model: Model<Workspace>,
+    /// The workspace this view shows: this engine's, or a remote project's.
+    model: WorkspaceHandle,
     focus: FocusHandle,
     /// Whether the window shows this workspace; only then does it take the keyboard.
     shown: bool,
@@ -71,6 +79,8 @@ pub struct WorkspaceView {
     mcp_port: u16,
     /// The plugins' menu entries that open a project file (`Open Solution...`).
     open_commands: Rc<[&'static str]>,
+    /// The remote plugins' entries that add a project of another machine.
+    remote_commands: Rc<[RemoteCommand]>,
     /// Where the branch button is, for the picker that opens above it.
     branch_anchor: PopupAnchor,
     status_details_anchor: PopupAnchor,
@@ -93,29 +103,30 @@ impl EventEmitter<WorkspaceEvent> for WorkspaceView {}
 
 impl WorkspaceView {
     pub fn new(
-        model: Model<Workspace>,
+        model: WorkspaceHandle,
         projects_panel: Entity<ProjectsPanel>,
         mcp_port: u16,
         open_commands: Rc<[&'static str]>,
+        remote_commands: Rc<[RemoteCommand]>,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> Self {
-        let dir = model.read().project().map(|p| p.dir().to_path_buf());
-        let search = cx.new(|cx| SearchPanel::new(dir.clone().unwrap_or_default(), window, cx));
+        let has_project = model.read().project_info().is_some();
+        let search = cx.new(|cx| SearchPanel::new(model.downgrade(), window, cx));
         let search_events = cx.subscribe_in(&search, window, |this, _, event: &SearchEvent, window, cx| match event {
             SearchEvent::OpenAt(path, line, column, len) => {
-                this.update_model(|w| w.open_at(path, *line, *column), window, cx);
-                this.select_from_cursor(*len, cx);
+                let (path, line, column, len) = (path.clone(), *line, *column, *len);
+                this.send_then(Command::OpenAt { path, line, column }, window, cx, move |this, _, _, cx| this.select_from_cursor(len, cx));
             }
         });
         let debug_panel = cx.new(|cx| DebugPanel::new(model.downgrade(), window, cx));
         let mut subscriptions = vec![search_events];
-        let changes = dir.map(|dir| {
-            let changes = cx.new(|cx| ChangesPanel::new(dir, cx));
+        let changes = has_project.then(|| {
+            let changes = cx.new(|cx| ChangesPanel::new(model.downgrade(), cx));
             let changes_events = cx.subscribe_in(&changes, window, |this, panel, event: &ChangesEvent, window, cx| match event {
                 ChangesEvent::OpenDiff(change) => {
                     if let Some(root) = panel.read(cx).root() {
-                        this.update_model(|w| w.open_diff(change.clone(), root), window, cx);
+                        this.send(Command::OpenDiff { change: change.clone(), root }, window, cx);
                     }
                 }
             });
@@ -136,6 +147,7 @@ impl WorkspaceView {
             projects_panel,
             mcp_port,
             open_commands,
+            remote_commands,
             branch_anchor: PopupAnchor::default(),
             status_details_anchor: PopupAnchor::default(),
             palette: None,
@@ -151,16 +163,51 @@ impl WorkspaceView {
         this
     }
 
-    /// The engine's workspace this view shows.
-    pub fn model(&self) -> &Model<Workspace> {
+    /// The workspace this view shows.
+    pub fn model(&self) -> &WorkspaceHandle {
         &self.model
     }
 
-    /// Change the workspace, then show what changed at once.
-    fn update_model<R>(&mut self, update: impl FnOnce(&mut Workspace) -> R, window: &mut Window, cx: &mut Context<Self>) -> R {
-        let result = self.model.update(update);
+    /// Pass `command` on to the workspace, then show at once what it changed (a remote
+    /// workspace shows it when its changes arrive). A failure shows in the status bar.
+    fn send(&mut self, command: Command, window: &mut Window, cx: &mut Context<Self>) {
+        self.send_then(command, window, cx, |_, _, _, _| {});
+    }
+
+    /// Like [`Self::send`], then run `then` with the answer once it comes.
+    fn send_then(
+        &mut self,
+        command: Command,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+        then: impl FnOnce(&mut Self, Reply, &mut Window, &mut Context<Self>) + 'static,
+    ) {
+        let pending = self.model.send(command);
         self.reconcile(window, cx);
-        result
+        self.answer_then(pending, window, cx, then);
+    }
+
+    /// Run `then` with the answer `pending` brings once it comes; a failure shows in the status bar.
+    fn answer_then(
+        &mut self,
+        pending: Pending,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+        then: impl FnOnce(&mut Self, Reply, &mut Window, &mut Context<Self>) + 'static,
+    ) {
+        cx.spawn_in(window, async move |this, cx| {
+            let reply = pending.await;
+            let _ = this.update_in(cx, |this, window, cx| match reply {
+                Ok(reply) => then(this, reply, window, cx),
+                Err(error) => this.report(&error),
+            });
+        })
+        .detach();
+    }
+
+    /// Say in the status bar why something failed.
+    fn report(&self, error: &anyhow::Error) {
+        drop(self.model.send(Command::SetStatus { status: format!("{error:#}") }));
     }
 
     /// The window shows this workspace (or another one); shown, it takes the keyboard
@@ -202,13 +249,13 @@ impl WorkspaceView {
 
     /// A view for each new terminal; the views of closed ones go.
     fn sync_terminals(&mut self, cx: &mut Context<Self>) {
-        let workspace = self.model.read();
-        self.terminals.retain(|id, _| workspace.terminal(*id).is_some());
-        for terminal in workspace.terminals().iter() {
-            if !self.terminals.contains_key(&terminal.id()) {
+        let tabs = self.model.read().terminal_tabs();
+        self.terminals.retain(|id, _| tabs.iter().any(|tab| tab.id == *id));
+        for tab in tabs.iter() {
+            if !self.terminals.contains_key(&tab.id) {
                 let weak = self.model.downgrade();
-                let view = cx.new(|cx| TerminalView::new(weak, terminal, cx));
-                self.terminals.insert(terminal.id(), view);
+                let view = cx.new(|cx| TerminalView::new(weak, tab, cx));
+                self.terminals.insert(tab.id, view);
             }
         }
     }

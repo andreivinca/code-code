@@ -4,12 +4,14 @@
 
 use std::path::PathBuf;
 
+use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
 /// A program and its arguments, run in a terminal.
 pub type Command = (String, Vec<String>);
 
 /// The toolbar's run menu: what F5 starts, and the choices of how.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub struct RunMenu {
     /// What F5 starts (`Api`, a startup profile's name).
     pub label: String,
@@ -19,13 +21,14 @@ pub struct RunMenu {
 }
 
 /// A titled part of the run menu ("Startup", "Configuration").
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub struct RunSection {
     pub title: String,
     /// Groups of choices, with a separator between groups.
     pub groups: Vec<Vec<RunChoice>>,
 }
 
-#[derive(Clone)]
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub struct RunChoice {
     /// What [`super::ProjectModel::select`] takes.
     pub id: String,
@@ -40,7 +43,7 @@ impl RunSection {
 }
 
 /// What a build covers.
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub enum BuildScope {
     /// The whole project.
     All,

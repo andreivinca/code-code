@@ -5,6 +5,7 @@ use std::future::Future;
 use std::path::Path;
 use std::rc::Rc;
 
+use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 
 use super::debug_watches::{WatchValue, evaluate_watches};
@@ -99,7 +100,7 @@ impl DebugSession {
 }
 
 /// How to step from the statement the program is paused at.
-#[derive(Clone, Copy, Debug)]
+#[derive(Clone, Copy, Debug, Serialize, Deserialize)]
 pub enum Step {
     Over,
     Into,
@@ -499,16 +500,6 @@ impl Workspace {
 
 /// Debugging as callers drive it: the toolbar, the keys and agents.
 impl Workspace {
-    /// Whether apps run (or are about to) under the debugger.
-    pub fn is_debugging(&self) -> bool {
-        self.debug.is_active()
-    }
-
-    /// Whether the debugger has paused the app it acts on.
-    pub fn is_paused(&self) -> bool {
-        self.debug.is_paused()
-    }
-
     /// Whether there is nothing to wait for: the app paused and its call stack has
     /// arrived, or nothing runs (or is about to) under the debugger.
     pub fn debug_settled(&self) -> bool {

@@ -4,17 +4,19 @@
 use std::path::PathBuf;
 
 use code_code_core::plugin::BuildScope;
-use code_code_core::workspace::{Step, Workspace};
+use code_code_core::workspace::{Command, Step};
 use gpui_kit::component::input::GoToDefinition;
 use gpui_kit::*;
 
 use super::side_panel::RightTab;
 use super::{WorkspaceEvent, WorkspaceView};
+use crate::panels::command_palette::{CommandChoice, CommandPalette};
 use crate::panels::quick_open::QuickOpen;
 
 gpui_kit::actions!(
     code_code,
     [
+        ShowCommands,
         OpenProjectFile,
         OpenFile,
         GoToFile,
@@ -69,6 +71,7 @@ macro_rules! m {
 
 pub fn bind_keys(cx: &mut App) {
     cx.bind_keys([
+        KeyBinding::new(m!("shift-p"), ShowCommands, None),
         KeyBinding::new(m!("shift-o"), OpenProjectFile, None),
         KeyBinding::new(m!("o"), OpenFile, None),
         KeyBinding::new(m!("p"), GoToFile, None),
@@ -106,10 +109,50 @@ pub fn bind_keys(cx: &mut App) {
     ]);
 }
 
+/// The commands the command palette lists: a title for each action that does not
+/// need a particular row or editor to act on.
+fn palette_commands() -> Vec<(&'static str, Box<dyn Action>)> {
+    vec![
+        ("File: Open Project File...", Box::new(OpenProjectFile)),
+        ("File: Open File...", Box::new(OpenFile)),
+        ("File: Save", Box::new(Save)),
+        ("File: Save All", Box::new(SaveAll)),
+        ("File: Close Project", Box::new(CloseProject)),
+        ("Go to File...", Box::new(GoToFile)),
+        ("Go: Back", Box::new(NavigateBack)),
+        ("Go: Forward", Box::new(NavigateForward)),
+        ("Search: Find in Files", Box::new(FindInFiles)),
+        ("Search: Next Result", Box::new(NextSearchResult)),
+        ("Search: Previous Result", Box::new(PreviousSearchResult)),
+        ("View: Show Explorer", Box::new(ShowExplorer)),
+        ("View: Show Changes", Box::new(ShowChanges)),
+        ("View: Show Debug", Box::new(ShowDebug)),
+        ("View: Reveal Active File in Explorer", Box::new(RevealInExplorer)),
+        ("View: Close Tab", Box::new(CloseTab)),
+        ("View: Next Tab", Box::new(NextTab)),
+        ("View: Previous Tab", Box::new(PreviousTab)),
+        ("Build: Build All", Box::new(BuildAll)),
+        ("Build: Rebuild All", Box::new(RebuildAll)),
+        ("Build: Build Startup Projects", Box::new(BuildStartup)),
+        ("Debug: Start Debugging", Box::new(Start)),
+        ("Debug: Start Without Debugging", Box::new(StartWithoutDebugging)),
+        ("Debug: Stop", Box::new(Stop)),
+        ("Debug: Restart", Box::new(Restart)),
+        ("Debug: Break All", Box::new(BreakAll)),
+        ("Debug: Step Over", Box::new(StepOver)),
+        ("Debug: Step Into", Box::new(StepInto)),
+        ("Debug: Step Out", Box::new(StepOut)),
+        ("Debug: Toggle Breakpoint", Box::new(ToggleBreakpoint)),
+        ("Terminal: Toggle Panel", Box::new(ToggleTerminal)),
+        ("Terminal: New Terminal", Box::new(NewTerminal)),
+    ]
+}
+
 impl WorkspaceView {
     /// Route the workspace's actions to their handlers.
     pub(super) fn handle_actions(root: Div, cx: &mut Context<Self>) -> Div {
-        root.on_action(cx.listener(Self::on_open_project_file))
+        root.on_action(cx.listener(Self::on_show_commands))
+            .on_action(cx.listener(Self::on_open_project_file))
             .on_action(cx.listener(Self::on_open_file))
             .on_action(cx.listener(Self::on_go_to_file))
             .on_action(cx.listener(Self::on_find_in_files))
@@ -143,6 +186,29 @@ impl WorkspaceView {
             .on_action(cx.listener(Self::on_reveal))
     }
 
+    /// Open the command palette. A command chosen there runs as its key would in the
+    /// active document.
+    fn on_show_commands(&mut self, _: &ShowCommands, window: &mut Window, cx: &mut Context<Self>) {
+        if self.refocus_palette::<CommandPalette>(window, cx) {
+            return;
+        }
+        let remotes = self.remote_commands.clone();
+        let others = remotes.iter().map(|remote| format!("Projects: {}", remote.label).into()).collect();
+        let commands = CommandPalette::new(palette_commands(), others, window);
+        self.show_palette(
+            commands,
+            move |this, choice, window, cx| {
+                this.focus_default(window, cx);
+                match choice {
+                    CommandChoice::Action(action) => window.dispatch_action(action.boxed_clone(), cx),
+                    CommandChoice::Other(ix) => this.start_remote_flow(remotes[*ix].kind, cx),
+                }
+            },
+            window,
+            cx,
+        );
+    }
+
     /// The first plugin's open command (`Open Solution...`), for its key.
     fn on_open_project_file(&mut self, _: &OpenProjectFile, window: &mut Window, cx: &mut Context<Self>) {
         if let Some(&label) = self.open_commands.first() {
@@ -165,7 +231,7 @@ impl WorkspaceView {
     }
 
     fn on_go_to_file(&mut self, _: &GoToFile, window: &mut Window, cx: &mut Context<Self>) {
-        let Some(dir) = self.model.read().project().map(|p| p.dir().to_path_buf()) else { return };
+        let Some(dir) = self.model.read().project_info().map(|p| p.dir.clone()) else { return };
         if self.refocus_palette::<QuickOpen>(window, cx) {
             return;
         }
@@ -179,7 +245,7 @@ impl WorkspaceView {
             }
             QuickOpen::new(workspace.explorer(), &dir, recent)
         };
-        self.show_palette(files, |this, path, window, cx| this.update_model(|w| w.open_file(path, true), window, cx), window, cx);
+        self.show_palette(files, |this, path, window, cx| this.send(Command::OpenFile { path: path.clone(), focus: true }, window, cx), window, cx);
     }
 
     fn on_open_file(&mut self, _: &OpenFile, window: &mut Window, cx: &mut Context<Self>) {
@@ -188,7 +254,7 @@ impl WorkspaceView {
             if let Ok(Ok(Some(paths))) = rx.await {
                 let _ = this.update_in(cx, |this, window, cx| {
                     for path in paths {
-                        this.update_model(|w| w.open_file(&path, true), window, cx);
+                        this.send(Command::OpenFile { path, focus: true }, window, cx);
                     }
                 });
             }
@@ -197,7 +263,7 @@ impl WorkspaceView {
     }
 
     fn on_close_project(&mut self, _: &CloseProject, _: &mut Window, cx: &mut Context<Self>) {
-        if self.model.read().project().is_some() {
+        if self.model.read().project_info().is_some() {
             cx.emit(WorkspaceEvent::CloseProject);
         }
     }
@@ -205,12 +271,12 @@ impl WorkspaceView {
     fn on_save(&mut self, _: &Save, window: &mut Window, cx: &mut Context<Self>) {
         let active = self.model.read().docs().active_index();
         if let Some(ix) = active {
-            self.update_model(|w| w.save_document(ix), window, cx);
+            self.send(Command::SaveDocument { ix }, window, cx);
         }
     }
 
     fn on_save_all(&mut self, _: &SaveAll, window: &mut Window, cx: &mut Context<Self>) {
-        self.update_model(Workspace::save_all, window, cx);
+        self.send(Command::SaveAll, window, cx);
     }
 
     fn on_close_tab(&mut self, _: &CloseTab, window: &mut Window, cx: &mut Context<Self>) {
@@ -223,43 +289,43 @@ impl WorkspaceView {
     fn on_next_tab(&mut self, _: &NextTab, window: &mut Window, cx: &mut Context<Self>) {
         let (active, n) = (self.model.read().docs().active_index(), self.model.read().docs().len());
         if let Some(a) = active {
-            self.update_model(|w| w.activate_document((a + 1) % n, true), window, cx);
+            self.send(Command::ActivateDocument { ix: (a + 1) % n, focus: true }, window, cx);
         }
     }
 
     fn on_previous_tab(&mut self, _: &PreviousTab, window: &mut Window, cx: &mut Context<Self>) {
         let (active, n) = (self.model.read().docs().active_index(), self.model.read().docs().len());
         if let Some(a) = active {
-            self.update_model(|w| w.activate_document((a + n - 1) % n, true), window, cx);
+            self.send(Command::ActivateDocument { ix: (a + n - 1) % n, focus: true }, window, cx);
         }
     }
 
     fn on_start(&mut self, _: &Start, window: &mut Window, cx: &mut Context<Self>) {
-        self.update_model(Workspace::start_or_continue, window, cx);
+        self.send(Command::StartOrContinue, window, cx);
     }
 
     fn on_navigate_back(&mut self, _: &NavigateBack, window: &mut Window, cx: &mut Context<Self>) {
-        self.update_model(|w| w.navigate_history(true), window, cx);
+        self.send(Command::NavigateHistory { backward: true }, window, cx);
     }
 
     fn on_navigate_forward(&mut self, _: &NavigateForward, window: &mut Window, cx: &mut Context<Self>) {
-        self.update_model(|w| w.navigate_history(false), window, cx);
+        self.send(Command::NavigateHistory { backward: false }, window, cx);
     }
 
     fn on_start_without_debugging(&mut self, _: &StartWithoutDebugging, window: &mut Window, cx: &mut Context<Self>) {
-        let _ = self.update_model(|w| w.start(false), window, cx);
+        self.send(Command::Start { debug: false }, window, cx);
     }
 
     fn on_stop(&mut self, _: &Stop, window: &mut Window, cx: &mut Context<Self>) {
-        self.update_model(Workspace::stop, window, cx);
+        self.send(Command::Stop, window, cx);
     }
 
     fn on_restart(&mut self, _: &Restart, window: &mut Window, cx: &mut Context<Self>) {
-        self.update_model(Workspace::restart, window, cx);
+        self.send(Command::Restart, window, cx);
     }
 
     fn on_break_all(&mut self, _: &BreakAll, window: &mut Window, cx: &mut Context<Self>) {
-        let _ = self.update_model(Workspace::pause_debugging, window, cx);
+        self.send(Command::PauseDebugging, window, cx);
     }
 
     fn on_step_over(&mut self, _: &StepOver, window: &mut Window, cx: &mut Context<Self>) {
@@ -276,31 +342,31 @@ impl WorkspaceView {
 
     /// Take one step from where the app paused; nothing happens while it runs.
     pub(super) fn step(&mut self, step: Step, window: &mut Window, cx: &mut Context<Self>) {
-        let _ = self.update_model(|w| w.continue_debugging(Some(step)), window, cx);
+        self.send(Command::ContinueDebugging { step: Some(step) }, window, cx);
     }
 
     fn on_toggle_breakpoint(&mut self, _: &ToggleBreakpoint, window: &mut Window, cx: &mut Context<Self>) {
-        self.update_model(Workspace::toggle_breakpoint_at_caret, window, cx);
+        self.send(Command::ToggleBreakpointAtCaret, window, cx);
     }
 
     fn on_build_all(&mut self, _: &BuildAll, window: &mut Window, cx: &mut Context<Self>) {
-        let _ = self.update_model(|w| w.build(BuildScope::All, false), window, cx);
+        self.send(Command::Build { scope: BuildScope::All, rebuild: false }, window, cx);
     }
 
     fn on_rebuild_all(&mut self, _: &RebuildAll, window: &mut Window, cx: &mut Context<Self>) {
-        let _ = self.update_model(|w| w.build(BuildScope::All, true), window, cx);
+        self.send(Command::Build { scope: BuildScope::All, rebuild: true }, window, cx);
     }
 
     fn on_build_startup(&mut self, _: &BuildStartup, window: &mut Window, cx: &mut Context<Self>) {
-        let _ = self.update_model(|w| w.build(BuildScope::Startup, false), window, cx);
+        self.send(Command::Build { scope: BuildScope::Startup, rebuild: false }, window, cx);
     }
 
     fn on_toggle_terminal(&mut self, _: &ToggleTerminal, window: &mut Window, cx: &mut Context<Self>) {
-        self.update_model(Workspace::toggle_terminal_panel, window, cx);
+        self.send(Command::ToggleTerminalPanel, window, cx);
     }
 
     fn on_new_terminal(&mut self, _: &NewTerminal, window: &mut Window, cx: &mut Context<Self>) {
-        self.update_model(Workspace::new_terminal_tab, window, cx);
+        self.send(Command::NewTerminalTab, window, cx);
     }
 
     fn on_reveal(&mut self, _: &RevealInExplorer, _: &mut Window, cx: &mut Context<Self>) {
@@ -316,8 +382,8 @@ impl WorkspaceView {
         self.copy_selected(cx);
     }
 
-    pub(super) fn on_paste_in_explorer(&mut self, _: &PasteInExplorer, _: &mut Window, cx: &mut Context<Self>) {
-        self.paste_selected(cx);
+    pub(super) fn on_paste_in_explorer(&mut self, _: &PasteInExplorer, window: &mut Window, cx: &mut Context<Self>) {
+        self.paste_selected(window, cx);
     }
 
     pub(super) fn on_delete_in_explorer(&mut self, _: &DeleteInExplorer, window: &mut Window, cx: &mut Context<Self>) {
@@ -345,6 +411,6 @@ impl WorkspaceView {
     }
 
     fn on_show_debug(&mut self, _: &ShowDebug, window: &mut Window, cx: &mut Context<Self>) {
-        self.update_model(Workspace::show_debug_tab, window, cx);
+        self.send(Command::ShowDebugTab, window, cx);
     }
 }

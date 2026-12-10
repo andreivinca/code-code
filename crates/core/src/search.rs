@@ -5,6 +5,7 @@ use std::ops::Range;
 use std::path::{Path, PathBuf};
 
 use regex::{Regex, RegexBuilder};
+use serde::{Deserialize, Serialize};
 
 use crate::paths;
 
@@ -15,14 +16,14 @@ const MAX_FILE_BYTES: u64 = 4 * 1024 * 1024;
 /// Characters of context kept before a match in its preview line.
 const PREVIEW_LEAD: usize = 40;
 
-#[derive(Clone, Copy, PartialEq, Eq, Default)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Default, Serialize, Deserialize)]
 pub struct SearchOptions {
     pub match_case: bool,
     pub whole_word: bool,
     pub regex: bool,
 }
 
-#[derive(Clone)]
+#[derive(Clone, Debug, Serialize, Deserialize)]
 pub struct LineMatch {
     pub line: usize,
     pub column: usize,
@@ -31,6 +32,7 @@ pub struct LineMatch {
     pub range: Range<usize>,
 }
 
+#[derive(Debug, Serialize, Deserialize)]
 pub struct FileMatches {
     pub path: PathBuf,
     pub name: String,

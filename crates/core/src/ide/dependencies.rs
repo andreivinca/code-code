@@ -10,7 +10,7 @@ impl Ide {
     /// Install the tools that are missing, the first time a project of each kind is listed.
     pub(super) fn install_missing_tools(&mut self) {
         let mut kinds: Vec<String> = Vec::new();
-        for project in &self.projects {
+        for project in self.projects.iter().filter(|p| !p.is_remote()) {
             if !self.tools_checked.contains(&project.kind) && !kinds.contains(&project.kind) {
                 kinds.push(project.kind.clone());
             }

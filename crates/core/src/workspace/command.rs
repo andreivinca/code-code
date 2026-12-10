@@ -1,0 +1,325 @@
+//! What frontends ask of a workspace, as data: a [`Command`] each, answered with a
+//! [`Reply`]. A window sends the same commands to a workspace of this process and
+//! to one on another machine, which receives them over the connection.
+
+use std::future::{Future, ready};
+use std::path::PathBuf;
+use std::pin::Pin;
+
+use lsp_types::{LocationLink, Position};
+use serde::{Deserialize, Serialize};
+
+use super::{DebugSection, Step, VariableTree, Workspace, WorkspaceState as _};
+use crate::debugger::LineEdit;
+use crate::events::{DocumentId, Event, FrontendId, TerminalId};
+use crate::explorer;
+use crate::git::{self, Change, Worktree};
+use crate::plugin::{BuildScope, RowCommand};
+use crate::runtime;
+use crate::search::{self, FileMatches, SearchOptions};
+use crate::terminal::{ScreenCell, SelectionUnit, TerminalSize};
+
+/// Something a frontend asks a workspace to do, or to look up.
+#[derive(Clone, Debug, Serialize, Deserialize)]
+pub enum Command {
+    OpenFile { path: PathBuf, focus: bool },
+    /// Open `path` with the caret on one-based `line` and `column` (in characters).
+    OpenAt { path: PathBuf, line: usize, column: usize },
+    /// Open `path` with the caret at `position`, a protocol position when `utf16` is set.
+    OpenPosition { path: PathBuf, position: Position, utf16: bool },
+    ActivateDocument { ix: usize, focus: bool },
+    /// Answers [`Reply::Saved`].
+    SaveDocument { ix: usize },
+    SaveAll,
+    CloseDocument { ix: usize },
+    CloseOthers { ix: usize },
+    /// The frontend's editor changed the text to `text`.
+    SetDocumentText { id: DocumentId, text: String },
+    SetCursor { id: DocumentId, position: Position },
+    /// Line edits of an editor, which breakpoints follow.
+    FollowEdits { id: DocumentId, edits: Vec<LineEdit> },
+    OpenDiff { change: Change, root: PathBuf },
+    NavigateHistory { backward: bool },
+    Start { debug: bool },
+    StartOrContinue,
+    Stop,
+    Restart,
+    PauseDebugging,
+    ContinueDebugging { step: Option<Step> },
+    ToggleBreakpointAtCaret,
+    ToggleBreakpoint { path: PathBuf, row: usize },
+    Build { scope: BuildScope, rebuild: bool },
+    SelectRunOption { section: String, choice: String },
+    RunRowCommand { command: RowCommand },
+    ToggleTerminalPanel,
+    NewTerminalTab,
+    ShowDebugTab,
+    CloseTerminal { ix: usize },
+    SelectTerminalTab { ix: usize },
+    Terminal { id: TerminalId, action: TerminalAction },
+    RescanTree,
+    /// Answers [`Reply::Path`]: where it is now.
+    RenamePath { from: PathBuf, name: String },
+    /// Answers [`Reply::Path`].
+    CreatePath { dir: PathBuf, name: String, folder: bool },
+    /// Answers [`Reply::Path`].
+    MovePath { from: PathBuf, folder: PathBuf },
+    /// Answers [`Reply::Path`].
+    CopyPath { from: PathBuf, folder: PathBuf },
+    DeletePath { path: PathBuf },
+    SetStatus { status: String },
+    SwitchBranch { branch: String },
+    SelectFrame { ix: usize },
+    ToggleVariable { tree: VariableTree, ix: usize },
+    AddWatch { expression: String },
+    RemoveWatchRow { ix: usize },
+    SelectDebugSection { section: DebugSection },
+    /// Answers [`Reply::Definitions`]: where the symbol at a protocol `position` is defined.
+    Definitions { path: PathBuf, position: Position },
+    /// Answers [`Reply::Search`]: `query` in the project's files.
+    Search { query: String, options: SearchOptions },
+    /// Answers [`Reply::Changes`]: the working tree's changes.
+    GitChanges,
+    /// Answers [`Reply::Branches`]: the repository's worktrees and branches.
+    GitBranches,
+    /// Answers [`Reply::Path`]: what to open as the project of another worktree.
+    WorktreeProject { worktree: PathBuf },
+}
+
+/// What a frontend does to one terminal.
+#[derive(Clone, Debug, Serialize, Deserialize)]
+pub enum TerminalAction {
+    Resize(TerminalSize),
+    /// Keys typed: the view follows them to the bottom, and the selection goes.
+    Type(Vec<u8>),
+    /// Bytes for the program as they are (mouse reports).
+    Write(Vec<u8>),
+    Paste(String),
+    /// Move the view up (positive) or down through the scrollback.
+    Scroll(i32),
+    StartSelection { at: ScreenCell, unit: SelectionUnit },
+    ExtendSelection(ScreenCell),
+    ClearSelection,
+    /// Answers [`Reply::Text`] with the selected text.
+    SelectedText,
+    /// Open the file at the build error on screen row `row`, if it shows one.
+    OpenDiagnostic { row: usize },
+}
+
+/// A workspace's answer to a [`Command`].
+#[derive(Debug, Serialize, Deserialize)]
+pub enum Reply {
+    Done,
+    Saved(bool),
+    Path(PathBuf),
+    Text(Option<String>),
+    Definitions(Vec<LocationLink>),
+    Search(SearchResults),
+    /// `None` outside a git repository.
+    Changes(Option<RepoChanges>),
+    /// `None` outside a git repository.
+    Branches(Option<RepoBranches>),
+}
+
+/// The matches of a search, and whether it stopped at the most matches it collects.
+#[derive(Debug, Default, Serialize, Deserialize)]
+pub struct SearchResults {
+    pub files: Vec<FileMatches>,
+    pub truncated: bool,
+}
+
+/// The changes of a repository's working tree.
+#[derive(Debug, Serialize, Deserialize)]
+pub struct RepoChanges {
+    pub root: PathBuf,
+    pub changes: Vec<Change>,
+}
+
+/// A repository's worktrees and local branches.
+#[derive(Debug, Serialize, Deserialize)]
+pub struct RepoBranches {
+    pub root: PathBuf,
+    pub worktrees: Vec<Worktree>,
+    pub branches: Vec<String>,
+}
+
+/// The answer to a command, once there is one.
+pub type Pending = Pin<Box<dyn Future<Output = anyhow::Result<Reply>>>>;
+
+fn done(result: anyhow::Result<Reply>) -> Pending {
+    Box::pin(ready(result))
+}
+
+fn path(result: anyhow::Result<PathBuf>) -> Pending {
+    done(result.map(Reply::Path))
+}
+
+impl Workspace {
+    /// Do what frontend `origin` asks. Commands that change the workspace do so
+    /// before this returns; the answer may come later (a search, a definition).
+    pub fn apply(&mut self, origin: FrontendId, command: Command) -> Pending {
+        match command {
+            Command::OpenFile { path, focus } => self.open_file(&path, focus),
+            Command::OpenAt { path, line, column } => self.open_at(&path, line, column),
+            Command::OpenPosition { path, position, utf16 } => self.open_position(&path, position, utf16),
+            Command::ActivateDocument { ix, focus } => self.activate_document(ix, focus),
+            Command::SaveDocument { ix } => return done(Ok(Reply::Saved(self.save_document(ix)))),
+            Command::SaveAll => self.save_all(),
+            Command::CloseDocument { ix } => self.close_document(ix),
+            Command::CloseOthers { ix } => self.close_others(ix),
+            Command::SetDocumentText { id, text } => self.set_document_text(id, text, origin),
+            Command::SetCursor { id, position } => self.set_cursor(id, position),
+            Command::FollowEdits { id, edits } => self.follow_edits(id, &edits),
+            Command::OpenDiff { change, root } => self.open_diff(change, root),
+            Command::NavigateHistory { backward } => {
+                self.navigate_history(backward);
+            }
+            Command::Start { debug } => return done(self.start(debug).map(|()| Reply::Done)),
+            Command::StartOrContinue => self.start_or_continue(),
+            Command::Stop => self.stop(),
+            Command::Restart => self.restart(),
+            Command::PauseDebugging => return done(self.pause_debugging().map(|()| Reply::Done)),
+            Command::ContinueDebugging { step } => return done(self.continue_debugging(step).map(|()| Reply::Done)),
+            Command::ToggleBreakpointAtCaret => self.toggle_breakpoint_at_caret(),
+            Command::ToggleBreakpoint { path, row } => self.toggle_breakpoint(&path, row),
+            Command::Build { scope, rebuild } => return done(self.build(scope, rebuild).map(|()| Reply::Done)),
+            Command::SelectRunOption { section, choice } => self.select_run_option(&section, &choice),
+            Command::RunRowCommand { command } => return done(self.run_row_command(command).map(|()| Reply::Done)),
+            Command::ToggleTerminalPanel => self.toggle_terminal_panel(),
+            Command::NewTerminalTab => self.new_terminal_tab(),
+            Command::ShowDebugTab => self.show_debug_tab(),
+            Command::CloseTerminal { ix } => self.close_terminal(ix),
+            Command::SelectTerminalTab { ix } => self.select_terminal_tab(ix),
+            Command::Terminal { id, action } => return self.act_on_terminal(id, action),
+            Command::RescanTree => self.rescan_tree(),
+            Command::RenamePath { from, name } => return path(self.rename_path(&from, &name)),
+            Command::CreatePath { dir, name, folder } => return path(self.create_path(&dir, &name, folder)),
+            Command::MovePath { from, folder } => return path(self.move_path(&from, &folder)),
+            Command::CopyPath { from, folder } => return path(self.copy_path(&from, &folder)),
+            Command::DeletePath { path } => return done(self.delete_path(&path).map(|()| Reply::Done)),
+            Command::SetStatus { status } => self.set_status(status),
+            Command::SwitchBranch { branch } => {
+                let switched = self.switch_branch(branch);
+                return Box::pin(async move { switched.await.map(|()| Reply::Done).map_err(anyhow::Error::msg) });
+            }
+            Command::SelectFrame { ix } => self.select_frame(ix),
+            Command::ToggleVariable { tree, ix } => self.toggle_variable(tree, ix),
+            Command::AddWatch { expression } => return done(self.add_watch(&expression).map(|()| Reply::Done)),
+            Command::RemoveWatchRow { ix } => self.remove_watch_row(ix),
+            Command::SelectDebugSection { section } => self.select_debug_section(section),
+            Command::Definitions { path, position } => {
+                let Some(request) = self.definition_request(&path, position) else {
+                    return done(Ok(Reply::Definitions(Vec::new())));
+                };
+                return Box::pin(async move { request.await.map(Reply::Definitions) });
+            }
+            Command::Search { query, options } => return self.search(query, options),
+            Command::GitChanges => return self.git_changes(),
+            Command::GitBranches => return self.git_branches(),
+            Command::WorktreeProject { worktree } => return path(self.worktree_project(worktree)),
+        }
+        done(Ok(Reply::Done))
+    }
+
+    fn act_on_terminal(&mut self, id: TerminalId, action: TerminalAction) -> Pending {
+        if let TerminalAction::Resize(size) = action {
+            self.resize_terminal(id, size);
+            return done(Ok(Reply::Done));
+        }
+        if let TerminalAction::OpenDiagnostic { row } = action {
+            let line = self.terminal(id).and_then(|terminal| terminal.screen_line(row as i32));
+            if let Some(diagnostic) = line.and_then(|line| self.diagnostic_in(&line)) {
+                self.open_at(&diagnostic.file, diagnostic.line, diagnostic.column);
+            }
+            return done(Ok(Reply::Done));
+        }
+        let Some(terminal) = self.terminal(id) else {
+            return done(Err(anyhow::anyhow!("The terminal was closed")));
+        };
+        let reply = match action {
+            TerminalAction::Type(bytes) => {
+                terminal.type_bytes(bytes);
+                Reply::Done
+            }
+            TerminalAction::Write(bytes) => {
+                terminal.write(bytes);
+                Reply::Done
+            }
+            TerminalAction::Paste(text) => {
+                terminal.paste(&text);
+                Reply::Done
+            }
+            TerminalAction::Scroll(lines) => {
+                terminal.scroll(lines);
+                Reply::Done
+            }
+            TerminalAction::StartSelection { at, unit } => {
+                terminal.start_selection(at, unit);
+                Reply::Done
+            }
+            TerminalAction::ExtendSelection(to) => {
+                terminal.extend_selection(to);
+                Reply::Done
+            }
+            TerminalAction::ClearSelection => {
+                terminal.clear_selection();
+                Reply::Done
+            }
+            TerminalAction::SelectedText => Reply::Text(terminal.selected_text()),
+            TerminalAction::Resize(_) | TerminalAction::OpenDiagnostic { .. } => unreachable!("handled above"),
+        };
+        self.events.emit(Event::TerminalChanged { workspace: self.id, terminal: id });
+        done(Ok(reply))
+    }
+
+    /// `query` in the project's files (those of the explorer, so build output stays out).
+    fn search(&self, query: String, options: SearchOptions) -> Pending {
+        let pattern = match search::build_regex(&query, options) {
+            Ok(pattern) => pattern,
+            Err(error) => return done(Err(anyhow::Error::msg(error))),
+        };
+        let mut files = Vec::new();
+        if let Some(root) = &self.explorer {
+            explorer::collect_files(root, &mut files);
+        }
+        let base = self.base_dir();
+        Box::pin(async move {
+            let (files, truncated) = runtime::background(move || search::search(&files, &base, &pattern)).await;
+            Ok(Reply::Search(SearchResults { files, truncated }))
+        })
+    }
+
+    fn git_changes(&self) -> Pending {
+        let Some(dir) = self.project_info().map(|p| p.dir.clone()) else {
+            return done(Ok(Reply::Changes(None)));
+        };
+        Box::pin(async move {
+            let changes = runtime::background(move || {
+                let root = git::repo_root(&dir)?;
+                let changes = git::status(&root)?;
+                Some(RepoChanges { root, changes })
+            });
+            Ok(Reply::Changes(changes.await))
+        })
+    }
+
+    fn git_branches(&self) -> Pending {
+        let Some(dir) = self.project_info().map(|p| p.dir.clone()) else {
+            return done(Ok(Reply::Branches(None)));
+        };
+        Box::pin(async move {
+            let branches = runtime::background(move || {
+                let root = git::repo_root(&dir)?;
+                Some(RepoBranches { worktrees: git::worktrees(&root), branches: git::branches(&root), root })
+            });
+            Ok(Reply::Branches(branches.await))
+        })
+    }
+
+    /// The project's file (or folder) in `worktree`, another worktree of its repository,
+    /// else that worktree's folder.
+    fn worktree_project(&self, worktree: PathBuf) -> anyhow::Result<PathBuf> {
+        let project = self.project_info().ok_or_else(|| anyhow::anyhow!("No project is open"))?;
+        Ok(git::same_file_in_worktree(&project.path, &worktree).unwrap_or(worktree))
+    }
+}
