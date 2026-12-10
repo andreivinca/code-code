@@ -82,6 +82,20 @@ pub fn relative_to(path: &Path, base: &Path) -> Option<PathBuf> {
     Some(components.collect())
 }
 
+/// Whether `path` is `dir` or inside it, by their spelling on any platform: either
+/// slash, and without case for a Windows path. For the paths of another machine,
+/// which this one cannot normalize.
+pub fn spelled_within(path: &str, dir: &str) -> bool {
+    let (path, dir) = (path.replace('\\', "/"), dir.replace('\\', "/"));
+    let dir = dir.trim_end_matches('/');
+    let windows = dir.as_bytes().get(1) == Some(&b':') || dir.starts_with("//");
+    let (path, dir) = match windows {
+        true => (path.to_ascii_lowercase(), dir.to_ascii_lowercase()),
+        false => (path, dir.to_string()),
+    };
+    path.strip_prefix(&dir).is_some_and(|rest| rest.is_empty() || rest.starts_with('/'))
+}
+
 /// The last component of `path` as text ("" when it has none).
 pub fn file_name(path: &Path) -> String {
     path.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default()
@@ -124,7 +138,7 @@ pub fn find_on_path(program: &str) -> Option<PathBuf> {
 mod tests {
     use std::path::{Path, PathBuf};
 
-    use super::{can_move_into, canonical, moved, normalize, relative_to, same_path};
+    use super::{can_move_into, canonical, moved, normalize, relative_to, same_path, spelled_within};
 
     #[test]
     fn normalizes_dot_segments_without_losing_relative_parents() {
@@ -152,6 +166,16 @@ mod tests {
     fn unix_identity_preserves_case_and_literal_backslashes() {
         assert!(!same_path(Path::new("/repo/App"), Path::new("/repo/app")));
         assert!(!same_path(Path::new(r"/repo/a\b"), Path::new("/repo/a/b")));
+    }
+
+    #[test]
+    fn paths_of_any_platform_are_within_their_folders_by_spelling() {
+        assert!(spelled_within("C:/Users/Me/Repo/src/App.cs", r"c:\users\me\repo\"));
+        assert!(spelled_within(r"C:\Users\Me\Repo", r"C:\Users\Me\Repo"));
+        assert!(!spelled_within(r"C:\Users\Me\RepoOther\App.cs", r"C:\Users\Me\Repo"));
+        assert!(spelled_within("/home/me/repo/src/app.ts", "/home/me/repo"));
+        assert!(!spelled_within("/home/me/Repo/src/app.ts", "/home/me/repo"));
+        assert!(!spelled_within("/home/me/repo2", "/home/me/repo"));
     }
 
     #[test]

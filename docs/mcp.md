@@ -90,6 +90,19 @@ but not loaded yet are loaded on demand (without switching the UI).
 | `copy_file` | `path`, `to_folder` (both required), `project` | Copies a file into a folder, like Copy and Paste; a name in use becomes `Name - Copy.ext`. Returns the new path. |
 | `delete` | `path` (required), `project` | Deletes a file or folder permanently, without asking; its editors close, unsaved changes included. |
 | `go_to_definition` | `path`, `line`, `column` (all required, 1-based; the column in characters), `project`, `timeout_seconds` (default 120) | Where the C# symbol there is defined, from the Roslyn language server: each definition's path, line, column and line text. Framework symbols point to decompiled source in a temporary file. Unsaved editor changes count. The first call starts the server and waits for the solution to load. .NET projects only. |
+| `read_file` | `path` (required), `start_line` (default 1), `line_count` (default 2000), `project` | The file's text as the editor has it (an open file's unsaved changes included): `total_lines`, the lines asked for, and `unsaved`. |
+| `edit_file` | `path`, `old_text`, `new_text` (all required), `replace_all` (default false), `save` (default true), `project` | Replaces exact text, as typing it in the editor does; `old_text` must occur once unless `replace_all`. An open file changes in its tab, live in every window; one not open changes on disk, or with `save: false` in a tab opened to hold the unsaved change. Line endings and encoding are kept. Returns `replacements`. |
+| `write_file` | `path`, `text` (both required), `save` (default true), `project` | Gives a file all of its text, like `edit_file`; a file that does not exist is created as Add File does (its folder must exist). Returns `created`. |
+| `save_file` | `path` (required), `project` | Ctrl+S on an open file. |
+| `save_all` | `project` | Saves every open file with unsaved changes. Returns `saved` and `unsaved_left`. |
+| `close_file` | `path` (required), `discard` (default false), `project` | Closes the file's tab; with unsaved changes only when `discard` (they are lost). |
+| `search_files` | `query` (required), `match_case`, `whole_word`, `regex` (all default false), `max_matches` (default 200), `project` | The Search panel: the matching lines of the project's files (those the explorer lists), each with 1-based `line`, `column` and `text`. Reads the saved files. Returns `total_matches` and `truncated`. |
+| `list_files` | `path` (a row to start from), `depth` (default 3), `project` | The explorer's tree: each row's `row` id, `label`, `kind` (`root`, `group`, `project`, `folder`, `file`), `path` and the `actions` of its context menu; rows below `depth` give `children_count`. |
+| `run_explorer_action` | `row`, `action` (both required: an id and an action label from `list_files`), `project` | Does what that context menu entry does: build one project of a solution, Set as Startup Project, open its file. A build runs on; follow it with `get_status` and `get_build_errors`. |
+| `get_git_changes` | `diff` (default false), `project` | The Source Control panel: `repository` and each change's `path`, `relative_path`, `kind` (`modified`, `added`, `deleted`, `renamed`, `untracked`, `conflicted`) and, with `diff`, its diff against HEAD. `repository: null` outside git. |
+| `list_branches` | `project` | The `current` branch, the local `branches` and the `worktrees` of the project's repository. |
+| `switch_branch` | `branch` (required), `project` | `git switch`, as the branch menu does; open files reload. Rejected while files have unsaved changes, or with git's message. Returns the `branch` now checked out. |
+| `close_project` | `project`, `discard` (default false) | Takes the project out of the list, as its close button does: its terminals and apps end. With unsaved changes only when `discard`. A remote project goes on running on its machine. Returns the projects left. |
 
 ### Terminal examples
 
@@ -160,7 +173,9 @@ machine. Without it, a machine where none runs and none is on its `PATH` fails w
 
 Once added, every tool given that `path` as `project` (or acting on the remote project while it
 is shown) runs on that machine: `build`, `start`, terminals, debugging and files. File paths
-are that machine's.
+are that machine's: a file tool given only a `path` runs on the remote project whose folder holds
+it (`C:\Users\me\Repo\src\App.cs` and `c:/users/me/repo/src/App.cs` alike for a Windows
+machine). Only `list_projects`, `open_project` and `close_project` act on this code-code's own list.
 
 ### Startup examples
 

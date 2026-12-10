@@ -1,6 +1,7 @@
-//! The projects open in code-code: listing, opening and switching worktrees.
+//! The projects open in code-code: listing, opening, closing and switching worktrees.
 
 use code_code_core::runtime::Model;
+use code_code_core::workspace::WorkspaceState as _;
 use code_code_core::{Ide, git, paths};
 use serde_json::{Value, json};
 
@@ -71,6 +72,21 @@ pub(super) fn switch_worktree(ide: &Model<Ide>, args: &ToolArgs) -> anyhow::Resu
             "branch": project.detail(),
             "hint": "Pass path as project in subsequent MCP calls.",
         }))
+    })
+}
+
+/// Take a project out of the list, as its close button does; one with unsaved changes
+/// only when the call says to discard them. A remote project goes on where it runs.
+pub(super) fn close_project(ide: &Model<Ide>, args: &ToolArgs) -> anyhow::Result<Value> {
+    let discard = args.boolean("discard", false)?;
+    ide.update(|ide| {
+        let ix = ide.project_index(args.text("project"))?;
+        let project = &ide.projects()[ix];
+        let path = project.path().to_path_buf();
+        let unsaved = project.workspace().map_or(0, |w| w.read().dirty_count());
+        anyhow::ensure!(discard || unsaved == 0, "{unsaved} file(s) have unsaved changes: save them first, or set discard");
+        ide.close_project(ix)?;
+        Ok(json!({ "closed": path, "projects": reports::projects_json(ide) }))
     })
 }
 

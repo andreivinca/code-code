@@ -2,15 +2,21 @@
 //! `Tool` lists them; each has its handler here, grouped by what it acts on.
 
 mod debugging;
+mod editing;
+mod explorer;
 mod files;
+mod git;
 mod projects;
 mod run;
 mod terminals;
 
+use std::path::Path;
 use std::rc::Rc;
+use std::sync::LazyLock;
 use std::time::{Duration, Instant};
 
-use code_code_core::Ide;
+use code_code_core::events::FrontendId;
+use code_code_core::{Ide, paths};
 use code_code_core::plugin::remote::{AgentTools, LocalFuture, RemoteWorkspace};
 use code_code_core::runtime::{self, Model, WeakModel};
 use code_code_core::workspace::Workspace;
@@ -21,6 +27,10 @@ use crate::{Tool, ToolArgs, ToolCall, ToolId};
 
 /// How often a call that waits for the engine looks again.
 const POLL: Duration = Duration::from_millis(300);
+
+/// Who agents are to the workspaces: the editor their changes come from, so that
+/// every window takes them as another's.
+static AGENTS: LazyLock<FrontendId> = LazyLock::new(FrontendId::next);
 
 /// Run `call` and answer it; failures are answers too, for the model to read.
 pub(crate) async fn run(ide: Model<Ide>, call: ToolCall) {
@@ -102,6 +112,19 @@ async fn server_tool(ide: &Model<Ide>, tool: Tool, args: &ToolArgs) -> anyhow::R
         Tool::CopyFile => files::copy_file(ide, args),
         Tool::Delete => files::delete(ide, args),
         Tool::GoToDefinition => files::go_to_definition(ide, args).await,
+        Tool::ReadFile => editing::read_file(ide, args),
+        Tool::EditFile => editing::edit_file(ide, args),
+        Tool::WriteFile => editing::write_file(ide, args),
+        Tool::SaveFile => editing::save_file(ide, args),
+        Tool::SaveAll => editing::save_all(ide, args),
+        Tool::CloseFile => editing::close_file(ide, args),
+        Tool::SearchFiles => explorer::search_files(ide, args).await,
+        Tool::ListFiles => explorer::list_files(ide, args),
+        Tool::RunExplorerAction => explorer::run_explorer_action(ide, args),
+        Tool::GetGitChanges => git::get_git_changes(ide, args).await,
+        Tool::ListBranches => git::list_branches(ide, args).await,
+        Tool::SwitchBranch => git::switch_branch(ide, args).await,
+        Tool::CloseProject => projects::close_project(ide, args),
     }
 }
 
@@ -112,12 +135,23 @@ fn remote_call(ide: &Model<Ide>, tool: &ToolId, args: &ToolArgs) -> Option<(Rc<d
         return None;
     }
     let ide = ide.read();
-    let ix = ide.project_index(args.text("project")).ok()?;
+    let ix = project_of_call(&ide, args)?;
     let project = &ide.projects()[ix];
     let remote = project.remote()?.clone();
     let mut args = args.all().as_object().cloned().unwrap_or_default();
     args.insert("project".into(), project.path().to_string_lossy().into());
     Some((remote, Value::Object(args)))
+}
+
+/// The project a call acts on: the one `project` names; else, for a call with a
+/// `path`, the project holding it, a remote one by its machine's spelling; else the active one.
+fn project_of_call(ide: &Ide, args: &ToolArgs) -> Option<usize> {
+    match (args.text("project"), args.text("path")) {
+        (None, Some(path)) => {
+            ide.remote_project_for_path(path).or_else(|| ide.project_for_path(&paths::normalize(Path::new(path)), None).ok())
+        }
+        (project, _) => ide.project_index(project).ok(),
+    }
 }
 
 /// The workspace of the project a call names (the active one when it names none), loaded if needed.

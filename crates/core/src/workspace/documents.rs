@@ -167,9 +167,14 @@ impl TabList<Document> {
 }
 
 impl Workspace {
+    /// The tab of the file `path`, when it is open (diff tabs aside).
+    pub fn file_document(&self, path: &Path) -> Option<usize> {
+        self.docs.position(|d| !d.is_diff() && same_path(&d.path, path))
+    }
+
     /// Open `path` in a tab, or show its tab when it is open already.
     pub fn open_file(&mut self, path: &Path, focus: bool) {
-        if let Some(ix) = self.docs.position(|d| !d.is_diff() && same_path(&d.path, path)) {
+        if let Some(ix) = self.file_document(path) {
             self.activate_document(ix, focus);
             return;
         }
@@ -282,6 +287,43 @@ impl Workspace {
         if let Some(doc) = self.docs.iter_mut().find(|d| d.id == id) {
             doc.cursor = position;
         }
+    }
+
+    /// The text of the file `path` and whether it has unsaved changes: its tab's
+    /// text when it is open, unsaved changes included, else the file's on disk.
+    pub fn file_text(&self, path: &Path) -> anyhow::Result<(String, bool)> {
+        if let Some(doc) = self.file_document(path).map(|ix| &self.docs[ix]) {
+            return Ok((doc.text().unwrap_or_default().to_string(), doc.dirty));
+        }
+        let (text, _) = document::load(path).map_err(|e| anyhow::anyhow!("Cannot read {}: {e}", path.display()))?;
+        Ok((text, false))
+    }
+
+    /// Give the file `path` the text `text`, as the editor of frontend `editor` typing
+    /// it, and save it when `save` is set. An open file changes in its tab, where every
+    /// window sees the change; a file not open changes on disk, or, unsaved, in a tab
+    /// opened for it. A file that does not exist is created first, as Add File does.
+    pub fn write_file(&mut self, path: &Path, text: String, save: bool, editor: FrontendId) -> anyhow::Result<()> {
+        if !path.exists() {
+            let dir = path.parent().ok_or_else(|| anyhow::anyhow!("{} has no folder", path.display()))?;
+            self.create_path(dir, &paths::file_name(path), false)?;
+        }
+        let ix = match self.file_document(path) {
+            Some(ix) => ix,
+            None if save => {
+                let (_, format) = document::load(path).map_err(|e| anyhow::anyhow!("Cannot read {}: {e}", path.display()))?;
+                document::save(path, &text, format).map_err(|e| anyhow::anyhow!("Cannot write {}: {e}", path.display()))?;
+                return Ok(());
+            }
+            None => {
+                self.open_file(path, false);
+                self.file_document(path).ok_or_else(|| anyhow::anyhow!("Cannot open {}", path.display()))?
+            }
+        };
+        let id = self.docs[ix].id;
+        self.set_document_text(id, text, editor);
+        anyhow::ensure!(!save || self.save_document(ix), "Could not save {}", path.display());
+        Ok(())
     }
 
     /// Show `change`'s diff in a read-only tab (reusing that file's diff tab if open).

@@ -479,6 +479,17 @@ impl Ide {
             .or(self.active)
             .ok_or_else(|| anyhow::anyhow!("No project is open"))
     }
+
+    /// The remote project whose folder holds `path` (the innermost one if several do).
+    /// `path` is spelled the way that project's machine spells its paths.
+    pub fn remote_project_for_path(&self, path: &str) -> Option<usize> {
+        self.projects
+            .iter()
+            .enumerate()
+            .filter(|(_, p)| p.is_remote() && paths::spelled_within(path, &p.dir().to_string_lossy()))
+            .max_by_key(|(_, p)| p.dir().as_os_str().len())
+            .map(|(ix, _)| ix)
+    }
 }
 
 /// The entry of a remote project as `saved`, unless its plugin is gone or cannot

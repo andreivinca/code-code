@@ -125,6 +125,13 @@ MCP Server URL). The port is `mcp_port` in `%APPDATA%\code-code\state.json`.
 | `add_watch` / `remove_watch` / `get_watches` | Watch expressions and their values in a frame of the paused app |
 | `create_file` / `create_folder` | Add File / Add Folder |
 | `rename` / `move` / `copy_file` / `delete` | Rename, drag into a folder, Copy and Paste, Delete |
+| `read_file` / `edit_file` / `write_file` | Read a file as the editor has it; change it as typing does, live in every window |
+| `save_file` / `save_all` / `close_file` | Ctrl+S, Save All, close a tab |
+| `search_files` | The Search panel: text, whole word or regex in the project's files |
+| `list_files` / `run_explorer_action` | The explorer tree with each row's menu / run a menu entry (build one project, Set as Startup) |
+| `get_git_changes` | The Source Control panel's changes, optionally with diffs |
+| `list_branches` / `switch_branch` | The branch menu |
+| `close_project` | Close a project, as its close button does |
 | `list_remote_projects` / `list_remote_directory` | Projects open in another machine's code-code / its folders, over ssh |
 | `add_remote_project` | Add a project of another machine; tools given its path then run there |
 

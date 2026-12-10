@@ -89,7 +89,7 @@ pub(super) async fn go_to_definition(ide: &Model<Ide>, args: &ToolArgs) -> anyho
 
 /// The `path` a file tool acts on, and the project it acts in: the one named, else
 /// the one whose folder holds the path.
-fn path_and_workspace(ide: &Model<Ide>, args: &ToolArgs) -> anyhow::Result<(PathBuf, Model<Workspace>)> {
+pub(super) fn path_and_workspace(ide: &Model<Ide>, args: &ToolArgs) -> anyhow::Result<(PathBuf, Model<Workspace>)> {
     let path = args.required_path("path")?;
     anyhow::ensure!(path.is_absolute(), "`path` must be absolute: {}", path.display());
     let workspace = ide.update(|ide| {

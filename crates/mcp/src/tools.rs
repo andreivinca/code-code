@@ -52,11 +52,24 @@ pub enum Tool {
     CopyFile,
     Delete,
     GoToDefinition,
+    ReadFile,
+    EditFile,
+    WriteFile,
+    SaveFile,
+    SaveAll,
+    CloseFile,
+    SearchFiles,
+    ListFiles,
+    RunExplorerAction,
+    GetGitChanges,
+    ListBranches,
+    SwitchBranch,
+    CloseProject,
 }
 
 impl Tool {
     /// Every tool, in the order `tools/list` reports them. A new tool goes here too.
-    const ALL: [Tool; 42] = [
+    const ALL: [Tool; 55] = [
         Tool::ListProjects,
         Tool::GetStatus,
         Tool::Build,
@@ -99,6 +112,19 @@ impl Tool {
         Tool::CopyFile,
         Tool::Delete,
         Tool::GoToDefinition,
+        Tool::ReadFile,
+        Tool::EditFile,
+        Tool::WriteFile,
+        Tool::SaveFile,
+        Tool::SaveAll,
+        Tool::CloseFile,
+        Tool::SearchFiles,
+        Tool::ListFiles,
+        Tool::RunExplorerAction,
+        Tool::GetGitChanges,
+        Tool::ListBranches,
+        Tool::SwitchBranch,
+        Tool::CloseProject,
     ];
 
     pub fn name(self) -> &'static str {
@@ -145,6 +171,19 @@ impl Tool {
             Tool::CopyFile => "copy_file",
             Tool::Delete => "delete",
             Tool::GoToDefinition => "go_to_definition",
+            Tool::ReadFile => "read_file",
+            Tool::EditFile => "edit_file",
+            Tool::WriteFile => "write_file",
+            Tool::SaveFile => "save_file",
+            Tool::SaveAll => "save_all",
+            Tool::CloseFile => "close_file",
+            Tool::SearchFiles => "search_files",
+            Tool::ListFiles => "list_files",
+            Tool::RunExplorerAction => "run_explorer_action",
+            Tool::GetGitChanges => "get_git_changes",
+            Tool::ListBranches => "list_branches",
+            Tool::SwitchBranch => "switch_branch",
+            Tool::CloseProject => "close_project",
         }
     }
 
@@ -156,7 +195,7 @@ impl Tool {
     /// one) rather than on the list of projects. Such a call for a remote project runs
     /// where that project runs.
     pub fn acts_on_project(self) -> bool {
-        !matches!(self, Tool::ListProjects | Tool::OpenProject)
+        !matches!(self, Tool::ListProjects | Tool::OpenProject | Tool::CloseProject)
     }
 
     /// The tool as `tools/list` describes it: name, title, description and input schema.
@@ -500,6 +539,132 @@ impl Tool {
                 }), &["path", "line", "column"]),
                 "annotations": { "readOnlyHint": true },
             }),
+            Tool::ReadFile => json!({
+                "name": name,
+                "title": "Read file",
+                "description": "The text of a file, as the editor has it: an open file's unsaved changes included. Returns total_lines, the lines asked for (1-based start_line, line_count) and whether it has unsaved changes.",
+                "inputSchema": schema(json!({
+                    "path": { "type": "string", "description": "Absolute file path." },
+                    "start_line": { "type": "integer", "minimum": 1, "description": "1-based first line (default 1).", "default": 1 },
+                    "line_count": { "type": "integer", "minimum": 0, "description": "Lines to return at most (default 2000).", "default": 2000 },
+                    "project": project(),
+                }), &["path"]),
+                "annotations": { "readOnlyHint": true },
+            }),
+            Tool::EditFile => json!({
+                "name": name,
+                "title": "Edit file",
+                "description": "Replace exact text in a file, as typing it in the editor does: old_text must occur once (give enough of the text around it), or set replace_all. An open file changes in its tab, live in every window; one not open changes on disk. Saved unless save=false (the change then waits unsaved in a tab). Line endings and encoding are kept. Returns the number of replacements.",
+                "inputSchema": schema(json!({
+                    "path": { "type": "string", "description": "Absolute file path." },
+                    "old_text": { "type": "string", "minLength": 1, "description": "The exact text to replace." },
+                    "new_text": { "type": "string", "description": "The text to put in its place." },
+                    "replace_all": { "type": "boolean", "description": "Replace every occurrence (default false).", "default": false },
+                    "save": save(),
+                    "project": project(),
+                }), &["path", "old_text", "new_text"]),
+                "annotations": { "destructiveHint": true },
+            }),
+            Tool::WriteFile => json!({
+                "name": name,
+                "title": "Write file",
+                "description": "Give a file all of its text, creating it (as Add File does, opened in the editor) when it does not exist; its folder must exist. An open file changes in its tab, live in every window. Saved unless save=false. Returns whether it was created.",
+                "inputSchema": schema(json!({
+                    "path": { "type": "string", "description": "Absolute file path." },
+                    "text": { "type": "string", "description": "The whole text of the file." },
+                    "save": save(),
+                    "project": project(),
+                }), &["path", "text"]),
+                "annotations": { "destructiveHint": true },
+            }),
+            Tool::SaveFile => json!({
+                "name": name,
+                "title": "Save file (Ctrl+S)",
+                "description": "Save the unsaved changes of a file open in the editor.",
+                "inputSchema": schema(json!({ "path": { "type": "string", "description": "Absolute path of an open file." }, "project": project() }), &["path"]),
+            }),
+            Tool::SaveAll => json!({
+                "name": name,
+                "title": "Save all",
+                "description": "Save every open file of a project that has unsaved changes. Returns how many were saved and how many could not be.",
+                "inputSchema": schema(json!({ "project": project() }), &[]),
+            }),
+            Tool::CloseFile => json!({
+                "name": name,
+                "title": "Close file",
+                "description": "Close a file's editor tab. A file with unsaved changes closes only with discard=true, which loses them.",
+                "inputSchema": schema(json!({
+                    "path": { "type": "string", "description": "Absolute path of an open file." },
+                    "discard": discard(),
+                    "project": project(),
+                }), &["path"]),
+            }),
+            Tool::SearchFiles => json!({
+                "name": name,
+                "title": "Search in files",
+                "description": "Search the project's files (those the explorer lists, so build output stays out) for text, a whole word or a regular expression, as the Search panel does. Reads the saved files. Returns the matching lines by file: 1-based line and column, and the line's text around the match.",
+                "inputSchema": schema(json!({
+                    "query": { "type": "string", "minLength": 1 },
+                    "match_case": { "type": "boolean", "default": false },
+                    "whole_word": { "type": "boolean", "default": false },
+                    "regex": { "type": "boolean", "description": "query is a regular expression (Rust syntax).", "default": false },
+                    "max_matches": { "type": "integer", "minimum": 1, "description": "Matches to return at most (default 200).", "default": 200 },
+                    "project": project(),
+                }), &["query"]),
+                "annotations": { "readOnlyHint": true },
+            }),
+            Tool::ListFiles => json!({
+                "name": name,
+                "title": "List files (explorer)",
+                "description": "The project's tree as the explorer shows it: for a .NET solution its folders, projects and their files; for a folder its files. Each row has its id, label, kind, path and the actions of its context menu (run them with run_explorer_action). Rows deeper than depth give only children_count.",
+                "inputSchema": schema(json!({
+                    "path": { "type": "string", "description": "Absolute path of a folder or file row to start from (default the whole tree)." },
+                    "depth": { "type": "integer", "minimum": 0, "description": "Levels below the first row to include (default 3).", "default": 3 },
+                    "project": project(),
+                }), &[]),
+                "annotations": { "readOnlyHint": true },
+            }),
+            Tool::RunExplorerAction => json!({
+                "name": name,
+                "title": "Run explorer action",
+                "description": "Do what an entry of an explorer row's context menu does, e.g. build one project of a solution or Set as Startup Project. Rows and their actions are in list_files. A build runs on: follow it with get_status and get_build_errors.",
+                "inputSchema": schema(json!({
+                    "row": { "type": "string", "description": "The row id from list_files." },
+                    "action": { "type": "string", "description": "The action's label, as list_files gives it (case does not matter)." },
+                    "project": project(),
+                }), &["row", "action"]),
+            }),
+            Tool::GetGitChanges => json!({
+                "name": name,
+                "title": "Get git changes",
+                "description": "The changes of the project's git working tree, as the Source Control panel lists them: path, relative path and kind (modified, added, deleted, renamed, untracked, conflicted), and with diff=true each file's diff against HEAD.",
+                "inputSchema": schema(json!({
+                    "diff": { "type": "boolean", "description": "Include each file's unified diff (default false).", "default": false },
+                    "project": project(),
+                }), &[]),
+                "annotations": { "readOnlyHint": true },
+            }),
+            Tool::ListBranches => json!({
+                "name": name,
+                "title": "List git branches",
+                "description": "The current branch of the project's checkout, the repository's local branches and its worktrees, as the branch menu lists them.",
+                "inputSchema": schema(json!({ "project": project() }), &[]),
+                "annotations": { "readOnlyHint": true },
+            }),
+            Tool::SwitchBranch => json!({
+                "name": name,
+                "title": "Switch git branch",
+                "description": "git switch the project's checkout to another branch, as the branch menu does; open files reload. Rejected while files have unsaved changes, or with git's message when git refuses. Use switch_worktree for a branch checked out in another worktree.",
+                "inputSchema": schema(json!({ "branch": { "type": "string", "minLength": 1 }, "project": project() }), &["branch"]),
+                "annotations": { "destructiveHint": true },
+            }),
+            Tool::CloseProject => json!({
+                "name": name,
+                "title": "Close project",
+                "description": "Take a project out of code-code's list, as its close button does: its terminals and apps end. A project with unsaved changes closes only with discard=true. A remote project goes on running on its machine; only this code-code stops showing it. Returns the projects left.",
+                "inputSchema": schema(json!({ "project": project(), "discard": discard() }), &[]),
+                "annotations": { "destructiveHint": true },
+            }),
         }
     }
 }
@@ -572,6 +737,16 @@ fn timeout(default: u64) -> Value {
 
 fn debug() -> Value {
     json!({ "type": "boolean", "description": "Run under the debugger, so breakpoints stop the apps (default false).", "default": false })
+}
+
+/// The `save` argument of the tools that change a file's text.
+fn save() -> Value {
+    json!({ "type": "boolean", "description": "Save the file (default true); false leaves the change unsaved in its editor tab.", "default": true })
+}
+
+/// The `discard` argument of the tools that close what may have unsaved changes.
+fn discard() -> Value {
+    json!({ "type": "boolean", "description": "Close even with unsaved changes, losing them (default false).", "default": false })
 }
 
 /// The `frame` argument of the debugging tools.

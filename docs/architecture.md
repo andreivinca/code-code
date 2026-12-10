@@ -84,7 +84,7 @@ The workspace's crates run from the foundation up: a crate only uses the ones li
 | `lib.rs` | `serve`: starts the server and runs each tool call as a task on the engine's thread. |
 | `server.rs`, `protocol.rs`, `bridge.rs` | Streamable HTTP on `127.0.0.1`, JSON-RPC messages, the stdio bridge. |
 | `tools.rs` | The `Tool` list with its schemas, and `ToolArgs`. |
-| `handlers/` | One handler per tool, grouped by what it acts on: `projects.rs`, `files.rs`, `run.rs`, `debugging.rs`, `terminals.rs`. A call that waits (a build, a pause) polls the engine with `wait_until`. |
+| `handlers/` | One handler per tool, grouped by what it acts on: `projects.rs`, `files.rs`, `editing.rs` (a file's text, through its editor tab), `explorer.rs` (the tree, row actions, search), `git.rs`, `run.rs`, `debugging.rs`, `terminals.rs`. A call for a remote project (named, or holding the call's `path`) is forwarded to where it runs. A call that waits (a build, a pause) polls the engine with `wait_until`. |
 | `reports.rs` | The JSON the tools answer with, read from the engine's state. |
 
 ### The desktop app (`crates/gui/src`)

@@ -33,6 +33,9 @@
 - Remote projects (D-16): `RemotePlugin`s add projects of other machines; the
   `code-code-remote` plugin reaches another code-code over ssh, with a shared live workspace,
   an Add Project palette flow and MCP tools that are forwarded there.
+- MCP parity with the window: agents read and edit files through the editor (live in every
+  window), save and close them, search, list the explorer and run its row actions, read the git
+  changes, switch branches and close projects, on this machine's projects and remote ones alike.
 
 ## Next
 
