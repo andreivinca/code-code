@@ -45,6 +45,7 @@ use overlays::{OpenPalette, StatusPopup};
 use side_panel::RightTab;
 
 pub use remote::RemoteCommand;
+use remote::WaitingFlow;
 
 /// What a workspace asks of the shell, which owns the list of projects.
 pub enum WorkspaceEvent {
@@ -86,6 +87,8 @@ pub struct WorkspaceView {
     status_details_anchor: PopupAnchor,
     /// The palette across the window while one is open (Go to File).
     palette: Option<OpenPalette>,
+    /// The remote plugin's flow waiting for its next step in the palette, while one is.
+    waiting_flow: Option<WaitingFlow>,
     /// The popup a status bar button opened, while it is open (the branch picker).
     status_popup: Option<StatusPopup>,
     right_tab: RightTab,
@@ -151,6 +154,7 @@ impl WorkspaceView {
             branch_anchor: PopupAnchor::default(),
             status_details_anchor: PopupAnchor::default(),
             palette: None,
+            waiting_flow: None,
             status_popup: None,
             right_tab: RightTab::Explorer,
             search,

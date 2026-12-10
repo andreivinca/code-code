@@ -195,15 +195,16 @@ impl Ide {
     }
 
     /// Show `open` (a project file or folder), else the project shown last, else the
-    /// first one; and install the tools the listed projects' plugins need.
+    /// first one; and install the tools the listed projects' plugins need. Projects of
+    /// other machines are passed over: each connects when the user first shows it.
     pub fn restore(&mut self, open: Option<PathBuf>) -> anyhow::Result<()> {
         let restored = match open {
             Some(path) => self.open_project(path.clone()).map(|_| ()).with_context(|| format!("Could not open {}", path.display())),
             None => {
                 let last_active = self.state.borrow().active_project.clone();
                 let ix = last_active
-                    .and_then(|a| self.projects.iter().position(|p| same_path(&p.path, &a)))
-                    .or((!self.projects.is_empty()).then_some(0));
+                    .and_then(|a| self.projects.iter().position(|p| same_path(&p.path, &a) && !p.is_remote()))
+                    .or_else(|| self.projects.iter().position(|p| !p.is_remote()));
                 match ix {
                     Some(ix) => {
                         let path = self.projects[ix].path.clone();

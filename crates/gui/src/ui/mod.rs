@@ -6,6 +6,7 @@ pub mod icons;
 pub mod palette;
 pub mod popup;
 pub mod prompts;
+pub mod question;
 pub mod status_bar;
 pub mod status_details;
 pub mod tabs;

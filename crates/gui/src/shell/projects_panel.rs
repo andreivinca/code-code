@@ -176,7 +176,13 @@ impl Render for ProjectsPanel {
                     v_flex()
                         .flex_1()
                         .min_w_0()
-                        .child(div().text_sm().truncate().text_color(if row.active { fg } else { muted }).child(row.name.clone()))
+                        .child(
+                            h_flex()
+                                .gap_1()
+                                .min_w_0()
+                                .when(remote, |el| el.child(Icon::default().path(icons::REMOTE).xsmall().flex_none().text_color(rgb(theme::ACCENT))))
+                                .child(div().text_sm().truncate().text_color(if row.active { fg } else { muted }).child(row.name.clone())),
+                        )
                         .when(!row.detail.is_empty(), |el| {
                             el.child(div().text_xs().truncate().text_color(muted).child(row.detail.clone()))
                         }),
@@ -229,7 +235,7 @@ fn detail(detail: &str, remote: Option<(String, Connection)>) -> String {
         return detail.to_string();
     };
     let reach = match connection {
-        Connection::Online => location,
+        Connection::Idle | Connection::Online => location,
         Connection::Connecting => format!("{location} (connecting)"),
         Connection::Offline(_) => format!("{location} (offline)"),
     };

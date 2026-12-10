@@ -190,16 +190,23 @@ Short records of choices that are not obvious from the code. Newest last.
   this engine serves other machines. A `RemoteProject`'s `RemoteWorkspace` is read through the
   same `WorkspaceState` trait as a local workspace and changed with the same `Command`s, so the
   window and the MCP server hold either behind a `WorkspaceHandle` and never ask which. The
-  first plugin, `code-code-remote` (`crates/plugins/remote`), runs `ssh host -- code-code
-  --remote-stdio` like VS Code's Remote-SSH: that hidden mode relays stdio to the code-code
-  running there (a local TCP endpoint with a token in a private `remote.json`), starting
-  `code-code serve` when none runs. It is not in the help and not meant for people. The local
+  first plugin, `code-code-remote` (`crates/plugins/remote`), reaches it over ssh like VS
+  Code's Remote-SSH, needing nothing on the remote's `PATH` while a code-code runs there:
+  every code-code listens on a local TCP port, with the port and a token in a private
+  `remote.json`. ssh asks the remote's shell which it is (PowerShell, cmd or POSIX), reads that
+  file in its syntax, and carries the connection to the port with `ssh -W`. When none runs,
+  ssh runs `code-code --remote-stdio`, a hidden mode that starts `code-code serve` and relays
+  stdio to it; it is not in the help and not meant for people. The local
   engine keeps a replica of the remote workspace, updated by batched diffs; typed text travels
   as deltas checked against the document's version. MCP calls naming a remote project are
   forwarded to the remote's own tools.
 - **Consequences:** commands stay code-code commands (the palette, menus, MCP tools); there is
-  no user-facing CLI for remotes. ssh runs with `BatchMode`, so only key authentication works,
-  and `code-code` must be on the remote's `PATH`. A remote project's files are never on this
+  no user-facing CLI for remotes. Passwords (and the first "trust this key?") are asked the way
+  Remote-SSH does: ssh runs code-code itself as its `SSH_ASKPASS` helper, which hands the prompt
+  to the code-code that started ssh (a local port and token); the engine raises an
+  `Event::Ask` and the window asks in the palette's place, while `serve` declines. A password that let
+  the connection in is kept in memory for that machine's port forwards. When `code-code` is not
+  on the remote's `PATH`, the flow (or the MCP tools' `program` argument) says where it is. A remote project's files are never on this
   machine: Open Containing Folder is hidden for them. Two frontends typing in one document at
   the same moment resolve by resending the whole text. Supersedes D-13's statement that
   frontends call the engine's methods directly: they send `Command`s through a handle.

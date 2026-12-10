@@ -1,15 +1,16 @@
-//! A connection to code-code on another machine: `ssh <host> code-code --remote-stdio`,
+//! A connection to code-code on another machine, over ssh ([`connect`](crate::connect)),
 //! with the protocol's messages on its stdin and stdout. It attaches the remote
 //! workspaces this engine shows, keeps their copies up to date, and passes on the
 //! commands its frontends send them.
 
 use std::cell::{Cell, RefCell};
 use std::collections::HashMap;
-use std::io::{BufReader, BufWriter, Read};
+use std::io::{BufWriter, Read};
 use std::net::TcpStream;
 use std::path::PathBuf;
-use std::process::{Child, Command, Stdio};
+use std::process::{Child, Stdio};
 use std::rc::Rc;
+use std::sync::{Arc, Mutex, PoisonError};
 use std::time::Duration;
 
 use code_code_core::events::{Event, Events, FrontendId, WorkspaceId};
@@ -19,19 +20,23 @@ use code_code_core::workspace::{Command as WorkspaceCommand, Pending, Reply, Wor
 use serde_json::Value;
 use smol::channel::{Receiver, Sender, bounded, unbounded};
 
+use crate::askpass::{Askpass, Passwords};
+use crate::connect::{self, Ending, Link, Ssh, last_line};
 use crate::protocol::{self, ClientMessage, Listing, Request, Response, ServerMessage};
-use crate::relay::RELAY_ARG;
 use crate::replica::Replica;
 use crate::text::TextDelta;
 
 /// How long a forwarded port gets to open before the page opens anyway.
 const FORWARD_TIMEOUT: Duration = Duration::from_secs(10);
 
+/// The program ssh runs on the other machine, unless told where code-code is there.
+const DEFAULT_PROGRAM: &str = "code-code";
+
 /// What the reader of the connection hands the engine's thread.
 enum Incoming {
     Message(Value),
     /// The connection ended; why.
-    Ended(String),
+    Ended(Ending),
 }
 
 /// A connection to code-code on another machine.
@@ -49,19 +54,33 @@ pub struct Host {
     frontend: Cell<Option<FrontendId>>,
     /// Why the connection ended, once it has.
     ended: RefCell<Option<String>>,
+    /// Whether it ended because the other machine has no code-code where ssh looked.
+    program_missing: Cell<bool>,
     /// Where this engine tells its frontends what changed.
     events: Events,
-    ssh: RefCell<Option<Child>>,
+    /// How to run `ssh` to the machine.
+    ssh_to: Ssh,
+    /// The `ssh` process carrying the connection, once it is made.
+    ssh: Arc<Mutex<Option<Child>>>,
+    /// Where the `ssh` processes to the machine ask for passwords, for as long as the
+    /// host lives; without it they cannot.
+    _askpass: Option<Askpass>,
     /// The `ssh` processes that bring ports of the other machine here, by port.
     forwards: RefCell<HashMap<u16, Child>>,
 }
 
 impl Host {
-    /// Connect to code-code on `name`. The connection may still fail: requests then
-    /// fail, and attached workspaces go offline.
-    pub(crate) fn connect(name: &str, events: Events) -> Rc<Self> {
+    /// Connect to code-code on `name`, running `program` there. The connection may
+    /// still fail: requests then fail, and attached workspaces go offline.
+    pub(crate) fn connect(name: &str, program: &str, events: Events) -> Rc<Self> {
         let (out, outgoing) = unbounded::<Value>();
         let (to_engine, incoming) = unbounded::<Incoming>();
+        let askpass = Askpass::start(name, &events).inspect_err(|error| eprintln!("ssh to {name} cannot ask for passwords: {error}")).ok();
+        let ssh_to = Ssh::new(name, askpass.as_ref().map(Askpass::env).unwrap_or_default());
+        let passwords = askpass.as_ref().map(Askpass::passwords);
+        let hello = protocol::encode(&ClientMessage::Hello { version: protocol::version() });
+        let ssh = Arc::new(Mutex::new(None));
+        spawn_connection(ssh_to.clone(), program.to_string(), hello, passwords, ssh.clone(), outgoing, to_engine);
         let host = Rc::new(Self {
             name: name.to_string(),
             out,
@@ -71,17 +90,13 @@ impl Host {
             workspaces: RefCell::new(HashMap::new()),
             frontend: Cell::new(None),
             ended: RefCell::new(None),
+            program_missing: Cell::new(false),
             events,
-            ssh: RefCell::new(None),
+            ssh_to,
+            ssh,
+            _askpass: askpass,
             forwards: RefCell::new(HashMap::new()),
         });
-        match spawn_ssh(name, outgoing, to_engine.clone()) {
-            Ok(child) => *host.ssh.borrow_mut() = Some(child),
-            Err(error) => {
-                let _ = to_engine.try_send(Incoming::Ended(format!("Could not run ssh: {error}")));
-            }
-        }
-        host.post(&ClientMessage::Hello { version: protocol::version() });
         let weak = Rc::downgrade(&host);
         runtime::spawn(async move {
             while let Ok(incoming) = incoming.recv().await {
@@ -94,7 +109,8 @@ impl Host {
                             break;
                         }
                     },
-                    Incoming::Ended(reason) => {
+                    Incoming::Ended(Ending { reason, program_missing }) => {
+                        host.program_missing.set(program_missing);
                         host.end(reason);
                         break;
                     }
@@ -116,6 +132,12 @@ impl Host {
     /// Whether the connection ended (or never started).
     pub fn has_ended(&self) -> bool {
         self.ended.borrow().is_some()
+    }
+
+    /// Whether the connection ended because the other machine has no code-code where
+    /// ssh looked for it.
+    pub(crate) fn program_missing(&self) -> bool {
+        self.program_missing.get()
     }
 
     /// Send `request` now; the answer comes later. Returns the request's id too.
@@ -311,7 +333,7 @@ impl Host {
             return;
         };
         if !self.forwards.borrow().contains_key(&port) {
-            match forward_port(&self.name, port) {
+            match forward_port(&self.ssh_to, port) {
                 Ok(child) => {
                     self.forwards.borrow_mut().insert(port, child);
                 }
@@ -333,7 +355,8 @@ impl Host {
 
 impl Drop for Host {
     fn drop(&mut self) {
-        for child in self.ssh.get_mut().iter_mut().chain(self.forwards.get_mut().values_mut()) {
+        let mut ssh = self.ssh.lock().unwrap_or_else(PoisonError::into_inner);
+        for child in ssh.iter_mut().chain(self.forwards.get_mut().values_mut()) {
             let _ = child.kill();
             let _ = child.wait();
         }
@@ -342,54 +365,84 @@ impl Drop for Host {
 
 /// The connections to other machines, by name, shared by the plugin's projects.
 #[derive(Clone, Default)]
-pub(crate) struct Hosts(Rc<RefCell<HashMap<String, Rc<Host>>>>);
+pub(crate) struct Hosts {
+    connections: Rc<RefCell<HashMap<String, Rc<Host>>>>,
+    /// Where code-code is on the machines where it is not on the `PATH`.
+    programs: Rc<RefCell<HashMap<String, String>>>,
+}
 
 impl Hosts {
     /// The machines connected to, live or not.
     pub(crate) fn names(&self) -> Vec<String> {
-        let mut names: Vec<String> = self.0.borrow().keys().cloned().collect();
+        let mut names: Vec<String> = self.connections.borrow().keys().cloned().collect();
         names.sort();
         names
     }
 
     /// The connection to `name`, made when there is none (or it ended).
     pub(crate) fn get(&self, name: &str, events: &Events) -> Rc<Host> {
-        let mut hosts = self.0.borrow_mut();
-        match hosts.get(name) {
+        let mut connections = self.connections.borrow_mut();
+        match connections.get(name) {
             Some(host) if !host.has_ended() => host.clone(),
             _ => {
-                let host = Host::connect(name, events.clone());
-                hosts.insert(name.to_string(), host.clone());
+                let program = self.program(name).unwrap_or_else(|| DEFAULT_PROGRAM.to_string());
+                let host = Host::connect(name, &program, events.clone());
+                connections.insert(name.to_string(), host.clone());
                 host
             }
         }
     }
+
+    /// Where code-code is on `name`, when it was given; `None` for the `PATH`.
+    pub(crate) fn program(&self, name: &str) -> Option<String> {
+        self.programs.borrow().get(name).cloned()
+    }
+
+    /// Run `program` on `name` from the next connection on.
+    pub(crate) fn set_program(&self, name: &str, program: &str) {
+        self.programs.borrow_mut().insert(name.to_string(), program.to_string());
+    }
 }
 
-/// Start `ssh` with code-code's relay at the other end, and the threads that pass
-/// messages through its stdin and stdout.
-fn spawn_ssh(name: &str, outgoing: Receiver<Value>, to_engine: Sender<Incoming>) -> std::io::Result<Child> {
-    let mut child = ssh_command()
-        .args(["-T", "-o", "BatchMode=yes", name, "--", "code-code", RELAY_ARG])
-        .stdin(Stdio::piped())
-        .stdout(Stdio::piped())
-        .stderr(Stdio::piped())
-        .spawn()?;
-    let (stdin, stdout, mut stderr) = (child.stdin.take(), child.stdout.take(), child.stderr.take());
+/// Connect to the machine on a thread of its own ([`connect::connect`]), then pass
+/// messages through the connection's stdin and stdout. The `ssh` process goes in
+/// `child` for the host to end.
+fn spawn_connection(
+    ssh: Ssh,
+    program: String,
+    hello: Value,
+    passwords: Option<Passwords>,
+    child: Arc<Mutex<Option<Child>>>,
+    outgoing: Receiver<Value>,
+    to_engine: Sender<Incoming>,
+) {
     std::thread::spawn(move || {
-        let Some(stdin) = stdin else { return };
-        let mut writer = BufWriter::new(stdin);
-        while let Ok(message) = outgoing.recv_blocking() {
-            if protocol::write(&mut writer, &message).is_err() {
-                break;
+        let authenticated = || {
+            if let Some(passwords) = &passwords {
+                passwords.accepted();
             }
+        };
+        let Link { child: process, stdin, mut stdout, mut stderr, welcome } = match connect::connect(&ssh, &program, &hello, authenticated) {
+            Ok(link) => link,
+            Err(ending) => {
+                let _ = to_engine.send_blocking(Incoming::Ended(ending));
+                return;
+            }
+        };
+        *child.lock().unwrap_or_else(PoisonError::into_inner) = Some(process);
+        if to_engine.send_blocking(Incoming::Message(welcome)).is_err() {
+            return;
         }
-    });
-    std::thread::spawn(move || {
-        let Some(stdout) = stdout else { return };
-        let mut reader = BufReader::new(stdout);
+        std::thread::spawn(move || {
+            let mut writer = BufWriter::new(stdin);
+            while let Ok(message) = outgoing.recv_blocking() {
+                if protocol::write(&mut writer, &message).is_err() {
+                    break;
+                }
+            }
+        });
         let reason = loop {
-            match protocol::read(&mut reader) {
+            match protocol::read(&mut stdout) {
                 Ok(Some(message)) => {
                     if to_engine.send_blocking(Incoming::Message(message)).is_err() {
                         return;
@@ -403,23 +456,8 @@ fn spawn_ssh(name: &str, outgoing: Receiver<Value>, to_engine: Sender<Incoming>)
         if let Some(stderr) = stderr.as_mut() {
             let _ = stderr.read_to_string(&mut said);
         }
-        let said = said.trim();
-        let reason = if said.is_empty() { reason } else { said.lines().last().unwrap_or(said).to_string() };
-        let _ = to_engine.send_blocking(Incoming::Ended(reason));
+        let _ = to_engine.send_blocking(Incoming::Ended(Ending::because(last_line(&said).unwrap_or(reason))));
     });
-    Ok(child)
-}
-
-/// `ssh`, without a console window on Windows.
-fn ssh_command() -> Command {
-    #[allow(unused_mut)]
-    let mut command = Command::new("ssh");
-    #[cfg(windows)]
-    {
-        use std::os::windows::process::CommandExt;
-        command.creation_flags(code_code_core::process::CREATE_NO_WINDOW);
-    }
-    command
 }
 
 /// The port of a page the other machine serves to itself (`http://localhost:5000`).
@@ -430,10 +468,10 @@ fn local_port(url: &str) -> Option<u16> {
 }
 
 /// `ssh -L`: the other machine's `port` on this one's.
-fn forward_port(host: &str, port: u16) -> std::io::Result<Child> {
+fn forward_port(ssh: &Ssh, port: u16) -> std::io::Result<Child> {
     let forward = format!("{port}:localhost:{port}");
-    ssh_command()
-        .args(["-N", "-o", "BatchMode=yes", "-o", "ExitOnForwardFailure=yes", "-L", &forward, host])
+    ssh.command()
+        .args(["-N", "-o", "ExitOnForwardFailure=yes", "-L", &forward, ssh.name()])
         .stdin(Stdio::null())
         .stdout(Stdio::null())
         .stderr(Stdio::null())

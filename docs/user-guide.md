@@ -49,11 +49,21 @@ code-code serve [path]         # no window: a service agents drive over MCP, unt
   1. the machine: one used before, a `Host` of `~/.ssh/config`, or type `user@host`;
   2. a project open there, or **Open a project on ...** to browse that machine's folders (or
      type a path) and pick a solution, a project file or a folder.
-- code-code reaches the machine with `ssh`, like VS Code's Remote-SSH. It needs key
-  authentication (no password prompts) and `code-code` on that machine's `PATH`. When no
-  code-code runs there, one starts without a window and keeps running.
+- code-code reaches the machine with `ssh`, like VS Code's Remote-SSH. When code-code runs
+  there (its window, or `code-code serve`), it connects to that one; nothing needs to be on
+  the machine's `PATH`. When none runs, it starts one without a window, which keeps running:
+  that needs `code-code` on the machine's `PATH`, or the palette asks where it is
+  (`C:\Tools\code-code\code-code.exe`) and the machine's projects remember it.
+- Keys of `~/.ssh` work without a question. When the machine asks for a password (a Windows
+  machine with Microsoft Entra accounts, say), or whether to trust its key the first time, the
+  palette asks in its own box; the password is typed hidden, and Escape cancels. It is kept in memory while connected, for the
+  pages of apps there that open here, and never saved. An Entra account is typed as ssh
+  takes it, for example `AzureAD\first.last@machine`.
 - The project runs there: files, terminals, builds, apps and the debugger. Both machines show
   the same live workspace; edits, terminals and runs show on both.
+- Starting code-code does not connect to other machines: each remote project connects the
+  first time you click it. When the project shown last was a remote one, code-code starts on
+  a local project (or the start page) instead.
 - Under its name the panel shows the machine, with **(connecting)** or **(offline)** while it
   is not reached. Closing it here leaves it running there.
 - Open Containing Folder is not offered for its files, which are not on this machine.

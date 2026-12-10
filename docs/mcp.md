@@ -143,16 +143,20 @@ argument like them, and are rejected for a project of another kind. The .NET plu
 
 ### Remote projects
 
-The remote plugin (D-16) adds tools that reach another machine's code-code over ssh (key
-authentication, `code-code` on that machine's `PATH`; one is started without a window when
-none runs). `host` is the machine as ssh names it: a host name, `user@host` or a `Host` of
+The remote plugin (D-16) adds tools that reach another machine's code-code over ssh, to the
+code-code running there (when none runs, one is started without a window: that needs
+`code-code` on the machine's `PATH`, or `program`). When the machine
+asks for a password, the code-code window asks the user; a headless `code-code serve` cannot
+answer, so the call fails. Each tool also takes `program`: where code-code is on that machine
+when it is not on its `PATH` (`C:\Tools\code-code\code-code.exe`), remembered for the
+machine. Without it, a machine where none runs and none is on its `PATH` fails with that hint. `host` is the machine as ssh names it: a host name, `user@host` or a `Host` of
 `~/.ssh/config`.
 
 | Tool | Arguments | Result |
 | --- | --- | --- |
-| `list_remote_projects` | `host` | The projects open there: name, path there, kind and branch. |
-| `list_remote_directory` | `host`, `path` (default: the home folder) | The folders, and the files that open as projects, in a folder there. |
-| `add_remote_project` | `host`, `path` (absolute, there) | Adds the project to this code-code's list and shows it (or activates it). Returns its `path`. |
+| `list_remote_projects` | `host`, `program` | The projects open there: name, path there, kind and branch. |
+| `list_remote_directory` | `host`, `program`, `path` (default: the home folder) | The folders, and the files that open as projects, in a folder there. |
+| `add_remote_project` | `host`, `program`, `path` (absolute, there) | Adds the project to this code-code's list and shows it (or activates it). Returns its `path`. |
 
 Once added, every tool given that `path` as `project` (or acting on the remote project while it
 is shown) runs on that machine: `build`, `start`, terminals, debugging and files. File paths

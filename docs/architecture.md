@@ -28,7 +28,7 @@ graph TD
     Mcp --> Core[code-code-core]
     Main -->|registers at start| Plugins[Plugins: code-code-dotnet, code-code-nodejs, code-code-remote]
     Plugins --> Core
-    Plugins -->|ssh, code-code --remote-stdio| Other[code-code on another machine]
+    Plugins -->|ssh -W to its port, or code-code --remote-stdio| Other[code-code on another machine]
     Core --> Ide[Ide: project list, active project]
     Ide --> WS1[Workspace: project A]
     Ide --> WS2[Workspace: project B]
@@ -59,7 +59,7 @@ The workspace's crates run from the foundation up: a crate only uses the ones li
 | Module | Responsibility |
 | --- | --- |
 | `runtime.rs` | Where the engine runs: a single-threaded executor (`spawn`), a thread pool for blocking work (`background`), and `Model` / `WeakModel`, the shared state tasks update between their awaits. The desktop app drives it from its UI loop, the service with `block_on`. |
-| `events.rs` | `Event`s the engine queues for its frontends (`ProjectsChanged`, `WorkspaceChanged`, `TerminalChanged`, `DiskChanged`, `OpenUrl`, clipboard requests), and the ids of workspaces, documents and terminals. |
+| `events.rs` | `Event`s the engine queues for its frontends (`ProjectsChanged`, `WorkspaceChanged`, `TerminalChanged`, `DiskChanged`, `OpenUrl`, clipboard requests, `Ask` with a `Question` only the user can answer), and the ids of workspaces, documents and terminals. |
 | `paths.rs`, `process.rs` | Path comparison and display, finding a program on the `PATH`, killing a process tree. |
 | `install.rs` | What plugins install their tools with: downloading and unpacking a release, running an installer quietly, the folder in local app data. |
 | `framing.rs` | Messages framed by a `Content-Length` header, as the debugger and the language server send them. |
@@ -93,7 +93,7 @@ The workspace's crates run from the foundation up: a crate only uses the ones li
 | --- | --- |
 | `lib.rs` | `run`: theme, key bindings, the window, and driving the engine's runtime from the UI loop. |
 | `theme.rs` | The Visual Studio dark theme and the app's named colors. |
-| `ui/` | Building blocks that know nothing about projects: `palette.rs` (the Ctrl+P-style popup, also the command palette and remote flows), `status_bar.rs`, `tabs.rs`, `buttons.rs`, `popup.rs`, `prompts.rs`, `tree_row.rs`, `icons.rs`. |
+| `ui/` | Building blocks that know nothing about projects: `palette.rs` (the Ctrl+P-style popup, also the command palette and remote flows), `status_bar.rs`, `tabs.rs`, `buttons.rs`, `popup.rs`, `prompts.rs`, `question.rs` (a plugin's question, such as ssh's password, in the palette's place, typed hidden for a secret), `tree_row.rs`, `icons.rs`. |
 | `terminal/` | `TerminalView`: draws a terminal's `TerminalScreen` and sends it keys (`keys.rs`), mouse reports (`mouse.rs`) and its size as `Command`s. |
 | `panels/` | Self-contained panels and palette contents: `search.rs` (Find in Files), `changes.rs` (git changes), `quick_open.rs` (Go to File), `command_palette.rs` (Ctrl+Shift+P), `flow_palette.rs` (a remote plugin's Add Project steps), `branch_picker.rs`, `debug.rs` (draws the workspace's Debug tab state and passes clicks back). |
 | `workspace/` | `WorkspaceView`: shows one engine workspace. `mod.rs` holds the view and its reconciliation with the engine; `editors.rs` keeps an editor per open document in step with it; `actions.rs` (commands and key bindings), `overlays.rs`, `remote.rs` (running a remote plugin's flow in the palette), `branch.rs`, `explorer_view.rs` and `explorer_edit.rs` (the Solution Explorer and editing in it), and the window parts `title_bar.rs`, `editor_area.rs`, `side_panel.rs`, `terminal_panel.rs`, `status_bar.rs`. |
@@ -293,8 +293,10 @@ sequenceDiagram
     participant S as ssh
     participant X as code-code there
     W->>R: Add Remote code-code Project... (palette flow)
-    R->>S: ssh host -- code-code --remote-stdio
-    S->>X: relay to the running code-code (or start code-code serve)
+    R->>S: ssh host -- echo %COMSPEC% $PSHOME (which shell?)
+    R->>S: ssh host -- read remote.json (in that shell's words)
+    R->>S: ssh -W 127.0.0.1:port host, token, Hello
+    S->>X: the running code-code (when none runs: ssh host -- code-code --remote-stdio starts one)
     R->>X: ListProjects / ListDirectory / OpenProject
     R->>X: Attach project
     X-->>R: the workspace, then batched updates
@@ -309,8 +311,19 @@ sequenceDiagram
   `WorkspaceView` draws it like any workspace; the other machine's window draws the real one.
 - **Text:** an editor's change is sent as a delta against the document's version. When
   another frontend changed it first, the whole text is resent.
+- **Passwords:** ssh runs without `BatchMode`, with `SSH_ASKPASS` set to code-code itself. That
+  helper (`askpass.rs`) sends ssh's prompt to the code-code that started ssh over a local port
+  with a token; the engine emits `Event::Ask` with a `Question`, the window asks it in the
+  palette's place (hidden typing for a secret; a flow waiting there goes on after it) and the
+  answer goes back to ssh. `serve` declines.
+- **Connecting** (`connect.rs`): a code-code running there is found through its `remote.json`,
+  read with the command of the shell the probe found, and reached with `ssh -W` to its port.
+  When none runs, ssh runs `code-code --remote-stdio` (quoted for that shell), which starts
+  one. When that shell says there is no such program, the flow asks where code-code is there;
+  `Hosts` keeps it per machine and the machine's projects save it. A password typed for the
+  first ssh is reused by the next ones once ssh got in with it.
 - **Serving:** `RemotePlugin::serve` runs in every code-code (window or `serve`). It listens on
-  `127.0.0.1` and writes the port and a token to `remote.json` (private to the user), where the
-  relay finds them.
+  `127.0.0.1` and writes the port and a token to `remote.json` (private to the user), where
+  other machines (through ssh) and the relay find them.
 - **MCP:** a tool naming a remote project is forwarded to the other machine's tools, with
   `project` as that machine names it.

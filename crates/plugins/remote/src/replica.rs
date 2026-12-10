@@ -236,7 +236,7 @@ impl Replica {
             link: None,
             remote_id: None,
             frontend: None,
-            connection: Connection::Connecting,
+            connection: Connection::Idle,
             data,
             screens: HashMap::new(),
         }

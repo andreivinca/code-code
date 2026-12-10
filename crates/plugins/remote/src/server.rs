@@ -329,7 +329,7 @@ impl Session {
                     session.send(ServerMessage::CopyToClipboard(text));
                 }
             }
-            Event::PasteRequested { .. } => {}
+            Event::PasteRequested { .. } | Event::Ask(_) => {}
         }
     }
 

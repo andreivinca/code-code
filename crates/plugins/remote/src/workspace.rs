@@ -32,6 +32,9 @@ pub(crate) struct CodeCodeWorkspace {
 pub(crate) struct Saved {
     pub host: String,
     pub project: RemoteProjectInfo,
+    /// Where code-code is on the machine, when it is not on the `PATH` there.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub program: Option<String>,
 }
 
 impl CodeCodeWorkspace {
@@ -101,7 +104,7 @@ impl RemoteWorkspace for CodeCodeWorkspace {
     }
 
     fn saved(&self) -> Value {
-        let saved = Saved { host: self.host.clone(), project: self.project.clone() };
+        let saved = Saved { host: self.host.clone(), project: self.project.clone(), program: self.hosts.program(&self.host) };
         serde_json::to_value(saved).unwrap_or_default()
     }
 

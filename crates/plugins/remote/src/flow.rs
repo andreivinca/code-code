@@ -1,6 +1,8 @@
 //! Add Remote code-code Project: the palette steps, as in VS Code's Remote-SSH.
 //! Pick the machine (one connected before, one of `~/.ssh/config`, or one typed),
-//! then a project of its code-code's list, or browse its folders for one.
+//! then a project of its code-code's list, or browse its folders for one. When no
+//! code-code runs there and none is on the machine's `PATH`, the flow asks where
+//! it is there.
 
 use std::cell::RefCell;
 use std::path::PathBuf;
@@ -18,6 +20,8 @@ use crate::workspace::CodeCodeWorkspace;
 enum Stage {
     /// Picking the machine.
     Machine,
+    /// Typing where code-code is on the machine `name`, where none runs and none is on its `PATH`.
+    Program { name: String },
     /// Picking a project of the machine's list, or to browse its folders.
     Project { host: Rc<Host>, projects: Vec<RemoteProjectInfo> },
     /// Browsing the machine's folders.
@@ -70,10 +74,13 @@ impl AddProject {
                     FlowAnswer::Item(ix) => machines(&self.hosts).into_iter().nth(ix).ok_or_else(|| anyhow::anyhow!("No such machine"))?,
                     FlowAnswer::Typed(name) => name.trim().to_string(),
                 };
-                let host = self.hosts.get(&name, &self.events);
-                let projects = host.list_projects().await?;
-                Ok(Next::Stage(Stage::Project { host, projects }))
+                self.connect(name).await
             }
+            (Stage::Program { name }, FlowAnswer::Typed(program)) => {
+                self.hosts.set_program(name, program.trim());
+                self.connect(name.clone()).await
+            }
+            (Stage::Program { .. }, FlowAnswer::Item(_)) => anyhow::bail!("Type where code-code is"),
             (Stage::Project { host, .. }, FlowAnswer::Item(0)) => {
                 let listing = host.list_directory(None).await?;
                 Ok(Next::Stage(Stage::Folder { host: host.clone(), listing }))
@@ -100,6 +107,17 @@ impl AddProject {
         }
     }
 
+    /// Connect to the machine `name` and list its projects; when code-code is not
+    /// where ssh looked, ask where it is.
+    async fn connect(&self, name: String) -> anyhow::Result<Next> {
+        let host = self.hosts.get(&name, &self.events);
+        match host.list_projects().await {
+            Ok(projects) => Ok(Next::Stage(Stage::Project { host, projects })),
+            Err(_) if host.program_missing() => Ok(Next::Stage(Stage::Program { name })),
+            Err(error) => Err(error),
+        }
+    }
+
     /// What `stage` shows, with `problem` in the query box when the last step failed.
     fn pick(&self, stage: &Stage, problem: Option<String>) -> Pick {
         let (placeholder, items, typed, working) = match stage {
@@ -109,6 +127,15 @@ impl AddProject {
                 Some("Connect to {}".to_string()),
                 "Connecting...".to_string(),
             ),
+            Stage::Program { name } => {
+                let tried = self.hosts.program(name).map_or_else(|| "on its PATH".to_string(), |program| format!("at {program}"));
+                (
+                    format!("No code-code runs on {name}, and none is {tried}. Start code-code there, or type where it is, like C:\\Tools\\code-code\\code-code.exe"),
+                    Vec::new(),
+                    Some("Run {}".to_string()),
+                    "Connecting...".to_string(),
+                )
+            }
             Stage::Project { host, projects } => {
                 let browse = PickItem::new(format!("Open a project on {}...", host.name()), "browse its folders");
                 let listed = projects.iter().map(|p| PickItem::new(&p.name, p.path.display().to_string()));

@@ -19,11 +19,15 @@ icon_assets!(FileIcons, [
 pub const BREAKPOINT: &str = "icons/code-code/breakpoint.svg";
 /// The arrow at the line where the debugger stopped.
 pub const CURRENT_STATEMENT: &str = "icons/code-code/current-statement.svg";
+/// Before the name of a project of another machine: two chevrons facing each other.
+pub const REMOTE: &str = "icons/code-code/remote.svg";
 /// Gutter marks drawn for code-code (filled shapes, which Lucide does not have).
 const DRAWN: [(&str, &str); 2] = [
     (BREAKPOINT, r##"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><circle cx="12" cy="12" r="8" fill="#000"/></svg>"##),
     (CURRENT_STATEMENT, r##"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M3 8h9V3l9 9-9 9v-5H3z" fill="#000"/></svg>"##),
 ];
+/// The [`REMOTE`] icon, which Lucide does not have (VS Code's remote mark).
+const REMOTE_SVG: &str = r##"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none" stroke="#000" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M5 11l4.5 4-4.5 4M19 5l-4.5 4 4.5 4"/></svg>"##;
 
 /// Where the icon of a plugin's projects is, by the plugin's kind.
 pub fn project_icon(kind: &str) -> String {
@@ -47,6 +51,9 @@ impl AssetSource for AppAssets {
         if let Some((_, svg)) = DRAWN.iter().find(|(drawn, _)| *drawn == path) {
             return Ok(Some(Cow::Borrowed(svg.as_bytes())));
         }
+        if path == REMOTE {
+            return Ok(Some(Cow::Borrowed(REMOTE_SVG.as_bytes())));
+        }
         if let Some((_, svg)) = self.project_icons.iter().find(|(icon, _)| icon == path) {
             return Ok(Some(Cow::Borrowed(svg.as_bytes())));
         }
@@ -60,6 +67,7 @@ impl AssetSource for AppAssets {
         let mut all = Assets.list(path)?;
         all.extend(FileIcons.list(path)?);
         all.extend(DRAWN.iter().map(|(drawn, _)| *drawn).filter(|drawn| drawn.starts_with(path)).map(SharedString::from));
+        all.extend([REMOTE].into_iter().filter(|remote| remote.starts_with(path)).map(SharedString::from));
         all.extend(self.project_icons.iter().map(|(icon, _)| icon).filter(|icon| icon.starts_with(path)).map(|icon| SharedString::from(icon.clone())));
         Ok(all)
     }

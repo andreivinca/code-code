@@ -58,7 +58,8 @@
 ## Known issues
 
 - Remote projects: two frontends typing in the same document at the same moment resolve by
-  resending the whole text; ssh needs key authentication; a program in a terminal there asking
+  resending the whole text; a headless `code-code serve` cannot reach a machine that asks for
+  a password (it has no window to ask in); a program in a terminal there asking
   to read the clipboard (OSC 52) gets nothing.
 
 - The UI gets sluggish while a terminal receives very heavy output (for example a full build of a

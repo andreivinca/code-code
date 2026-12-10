@@ -120,6 +120,10 @@ impl Shell {
             }
             Event::OpenUrl(url) => cx.open_url(&url),
             Event::CopyToClipboard(text) => cx.write_to_clipboard(ClipboardItem::new_string(text)),
+            Event::Ask(question) => match self.current_view() {
+                Some(view) => view.update(cx, |view, cx| view.ask(question, window, cx)),
+                None => question.answer(None),
+            },
             Event::PasteRequested { workspace, terminal, format } => {
                 let text = cx.read_from_clipboard().and_then(|c| c.text()).unwrap_or_default();
                 let workspace = self.views.get(&workspace).map(|view| view.read(cx).model().clone());

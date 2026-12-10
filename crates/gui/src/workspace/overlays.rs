@@ -47,6 +47,13 @@ impl WorkspaceView {
         cx.notify();
     }
 
+    /// Show `view` where the palette goes, as the open palette, until it is closed;
+    /// `subscription` keeps its events coming meanwhile.
+    pub(super) fn show_in_palette_place(&mut self, view: AnyView, subscription: Subscription, cx: &mut Context<Self>) {
+        self.palette = Some(OpenPalette { view, _subscription: subscription });
+        cx.notify();
+    }
+
     /// The palette open now, to tell later whether it still is.
     pub(super) fn open_palette(&self) -> Option<EntityId> {
         self.palette.as_ref().map(|open| open.view.entity_id())

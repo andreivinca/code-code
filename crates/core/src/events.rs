@@ -8,7 +8,7 @@ use std::sync::Arc;
 use std::sync::atomic::{AtomicU64, Ordering};
 
 use serde::{Deserialize, Serialize};
-use smol::channel::{Receiver, Sender, unbounded};
+use smol::channel::{Receiver, Sender, bounded, unbounded};
 
 /// Turns clipboard text into the bytes a terminal program asked for.
 pub type ClipboardFormat = Arc<dyn Fn(&str) -> String + Send + Sync>;
@@ -81,6 +81,36 @@ pub enum Event {
     CopyToClipboard(String),
     /// A program in a terminal asks for the clipboard's text, in `format`.
     PasteRequested { workspace: WorkspaceId, terminal: TerminalId, format: ClipboardFormat },
+    /// A plugin asks the user something only they can answer (a password).
+    Ask(Question),
+}
+
+/// A question only the user can answer, asked by a plugin. A frontend that can
+/// ask shows it and answers; one that cannot answers `None`. Only the first
+/// answer counts.
+#[derive(Clone)]
+pub struct Question {
+    /// Who asks ("ssh me@machine").
+    pub title: String,
+    /// What it asks, as the asker put it ("me@machine's password:").
+    pub prompt: String,
+    /// Whether the answer is a secret: typed hidden, never shown or kept.
+    pub secret: bool,
+    answer: Sender<Option<String>>,
+}
+
+impl Question {
+    /// The question, and where its answer arrives.
+    pub fn new(title: impl Into<String>, prompt: impl Into<String>, secret: bool) -> (Self, Receiver<Option<String>>) {
+        let (answer, answered) = bounded(1);
+        (Self { title: title.into(), prompt: prompt.into(), secret, answer }, answered)
+    }
+
+    /// Answer the question; `None` declines it.
+    pub fn answer(&self, answer: Option<String>) {
+        let _ = self.answer.try_send(answer);
+        self.answer.close();
+    }
 }
 
 /// Where the engine sends its events: every frontend subscribed.

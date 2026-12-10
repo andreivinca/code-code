@@ -80,7 +80,8 @@ impl PaletteDelegate for FlowPalette {
     }
 
     fn empty_text(&self) -> &'static str {
-        match self.shown {
+        match &self.shown {
+            Shown::Pick(pick) if pick.items.is_empty() => "Type it, then press Enter",
             Shown::Pick(_) => "Nothing matches",
             Shown::Working(_) => "Working...",
         }

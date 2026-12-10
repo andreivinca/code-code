@@ -8,8 +8,10 @@
 //! to the code-code running there, started without a window if none is ([`relay`]).
 //! That code-code serves its projects ([`server`]); this one keeps a copy of each
 //! workspace it shows ([`replica`]) and sends it the commands of its frontends
-//! ([`host`]).
+//! ([`host`]). A machine that wants a password asks for it in the window ([`askpass`]).
 
+mod askpass;
+mod connect;
 mod endpoint;
 mod flow;
 mod host;
@@ -29,6 +31,7 @@ use code_code_core::plugin::remote::{AgentToolReply, AgentTools, Flow, LocalFutu
 use code_code_core::runtime::Model;
 use serde_json::Value;
 
+pub use askpass::{askpass, askpass_requested};
 pub use relay::{RELAY_ARG, attach_stdio};
 
 use flow::AddProject;
@@ -55,7 +58,10 @@ impl RemotePlugin for RemoteCodeCodePlugin {
     }
 
     fn restore(&self, saved: &Value, events: &Events) -> anyhow::Result<RemoteProject> {
-        let Saved { host, project } = serde_json::from_value(saved.clone())?;
+        let Saved { host, project, program } = serde_json::from_value(saved.clone())?;
+        if let Some(program) = program {
+            self.hosts.set_program(&host, &program);
+        }
         Ok(CodeCodeWorkspace::project(&host, project, &self.hosts, events))
     }
 

@@ -2,12 +2,13 @@
 //! for agents.
 
 use std::path::PathBuf;
+use std::rc::Rc;
 
 use code_code_core::events::Events;
 use code_code_core::plugin::remote::{AgentToolReply, LocalFuture};
 use serde_json::{Value, json};
 
-use crate::host::Hosts;
+use crate::host::{Host, Hosts};
 use crate::workspace::CodeCodeWorkspace;
 
 const LIST_PROJECTS: &str = "list_remote_projects";
@@ -17,12 +18,13 @@ const ADD_PROJECT: &str = "add_remote_project";
 /// What `tools/list` says of the tools.
 pub(crate) fn definitions() -> Vec<Value> {
     let host = json!({ "type": "string", "description": "The machine, as ssh names it: a host name, user@host or a Host of ~/.ssh/config." });
+    let program = json!({ "type": "string", "description": "Where code-code is on that machine (C:\\Tools\\code-code\\code-code.exe), when it is not on its PATH. Remembered for the machine." });
     vec![
         json!({
             "name": LIST_PROJECTS,
             "title": "List remote projects",
-            "description": "The projects open in the code-code of another machine, reached with ssh (key authentication; `code-code` on that machine's PATH). Starts a code-code without a window there when none runs. Each project's name, path there, kind and branch.",
-            "inputSchema": { "type": "object", "properties": { "host": host }, "required": ["host"] },
+            "description": "The projects open in the code-code of another machine, reached with ssh (`code-code` on that machine's PATH; a password, when the machine wants one, is asked in the code-code window). Starts a code-code without a window there when none runs. Each project's name, path there, kind and branch.",
+            "inputSchema": { "type": "object", "properties": { "host": host, "program": program }, "required": ["host"] },
             "annotations": { "readOnlyHint": true },
         }),
         json!({
@@ -33,6 +35,7 @@ pub(crate) fn definitions() -> Vec<Value> {
                 "type": "object",
                 "properties": {
                     "host": host,
+                    "program": program,
                     "path": { "type": "string", "description": "Absolute path of the folder on that machine (default: the home folder)." },
                 },
                 "required": ["host"],
@@ -47,6 +50,7 @@ pub(crate) fn definitions() -> Vec<Value> {
                 "type": "object",
                 "properties": {
                     "host": host,
+                    "program": program,
                     "path": { "type": "string", "description": "Absolute path on that machine of a .sln/.slnx/project file or of a folder." },
                 },
                 "required": ["host", "path"],
@@ -60,31 +64,45 @@ pub(crate) fn call(name: &str, args: Value, hosts: &Hosts, events: &Events) -> L
     let (name, hosts, events) = (name.to_string(), hosts.clone(), events.clone());
     Box::pin(async move {
         let machine = text(&args, "host").ok_or_else(|| anyhow::anyhow!("`host` is required"))?;
+        if let Some(program) = text(&args, "program") {
+            hosts.set_program(&machine, &program);
+        }
         let host = hosts.get(&machine, &events);
-        match name.as_str() {
-            LIST_PROJECTS => {
-                let projects = host.list_projects().await?;
-                Ok(reply(json!({ "host": machine, "projects": projects })))
+        let replied = run(&name, &args, &machine, &host, &hosts, &events).await;
+        match replied {
+            Err(_) if host.program_missing() => {
+                anyhow::bail!("No code-code runs on {machine}, and none is on its PATH; start one there, or pass `program`: where code-code is there")
             }
-            LIST_DIRECTORY => {
-                let listing = host.list_directory(text(&args, "path").map(PathBuf::from)).await?;
-                Ok(reply(json!({ "host": machine, "path": listing.path, "parent": listing.parent, "entries": listing.entries })))
-            }
-            ADD_PROJECT => {
-                let path = text(&args, "path").ok_or_else(|| anyhow::anyhow!("`path` is required"))?;
-                let project = host.open_project(PathBuf::from(path)).await?;
-                let value = json!({
-                    "project": project.name,
-                    "host": machine,
-                    "path": project.path,
-                    "branch": project.detail,
-                    "hint": "Pass this path as `project` to build, start and the other tools; they run on that machine.",
-                });
-                Ok(AgentToolReply { value, add: Some(CodeCodeWorkspace::project(&machine, project, &hosts, &events)) })
-            }
-            _ => anyhow::bail!("Unknown tool: {name}"),
+            replied => replied,
         }
     })
+}
+
+/// Run tool `name` on `host`, the connection to `machine`.
+async fn run(name: &str, args: &Value, machine: &str, host: &Rc<Host>, hosts: &Hosts, events: &Events) -> anyhow::Result<AgentToolReply> {
+    match name {
+        LIST_PROJECTS => {
+            let projects = host.list_projects().await?;
+            Ok(reply(json!({ "host": machine, "projects": projects })))
+        }
+        LIST_DIRECTORY => {
+            let listing = host.list_directory(text(args, "path").map(PathBuf::from)).await?;
+            Ok(reply(json!({ "host": machine, "path": listing.path, "parent": listing.parent, "entries": listing.entries })))
+        }
+        ADD_PROJECT => {
+            let path = text(args, "path").ok_or_else(|| anyhow::anyhow!("`path` is required"))?;
+            let project = host.open_project(PathBuf::from(path)).await?;
+            let value = json!({
+                "project": project.name,
+                "host": machine,
+                "path": project.path,
+                "branch": project.detail,
+                "hint": "Pass this path as `project` to build, start and the other tools; they run on that machine.",
+            });
+            Ok(AgentToolReply { value, add: Some(CodeCodeWorkspace::project(machine, project, hosts, events)) })
+        }
+        _ => anyhow::bail!("Unknown tool: {name}"),
+    }
 }
 
 fn reply(value: Value) -> AgentToolReply {

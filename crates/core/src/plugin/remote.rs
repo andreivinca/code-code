@@ -92,6 +92,8 @@ pub struct RemoteProjectInfo {
 /// Whether a remote workspace can be reached.
 #[derive(Clone, Debug, PartialEq)]
 pub enum Connection {
+    /// Not connected yet: it connects when first shown.
+    Idle,
     Connecting,
     Online,
     /// Not connected, and why.

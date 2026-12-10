@@ -18,8 +18,7 @@ pub(crate) struct Endpoint {
 impl Endpoint {
     /// An endpoint on `port` with a new token nobody can guess.
     pub(crate) fn new(port: u16) -> Self {
-        let random = || RandomState::new().build_hasher().finish();
-        Self { port, token: format!("{:016x}{:016x}", random(), random()) }
+        Self { port, token: new_token() }
     }
 
     /// The endpoint of the code-code running here, if one wrote it.
@@ -54,6 +53,12 @@ impl Endpoint {
             }
         }
     }
+}
+
+/// A token nobody can guess, that a connection to this machine's code-code starts with.
+pub(crate) fn new_token() -> String {
+    let random = || RandomState::new().build_hasher().finish();
+    format!("{:016x}{:016x}", random(), random())
 }
 
 fn path() -> Option<PathBuf> {

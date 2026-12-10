@@ -1,13 +1,17 @@
 //! Remote plugins' flows ("Add Remote code-code Project..."): each step of a flow
-//! shows in the palette, and the project it ends with goes to the shell.
+//! shows in the palette, and the project it ends with goes to the shell. A question
+//! the user must answer meanwhile (ssh's password) takes the palette's place, and
+//! the flow goes on there once it is answered.
 
 use std::rc::Rc;
 
+use code_code_core::events::Question;
 use code_code_core::plugin::remote::{Flow, FlowStep, LocalFuture};
 use gpui_kit::*;
 
 use super::{WorkspaceEvent, WorkspaceView};
 use crate::panels::flow_palette::FlowPalette;
+use crate::ui::question::{QuestionBox, QuestionEvent};
 
 /// A remote plugin's entry in the menus and the command palette.
 #[derive(Clone, Copy)]
@@ -16,6 +20,16 @@ pub struct RemoteCommand {
     pub kind: &'static str,
     /// "Add Remote code-code Project..."
     pub label: &'static str,
+}
+
+/// A flow waiting for its next step, with the palette saying what it does.
+pub(super) struct WaitingFlow {
+    /// Tells this wait from the ones before.
+    serial: u64,
+    /// What the palette says meanwhile ("Connecting...").
+    working: String,
+    /// The palette that shows the wait; closing it ends the flow.
+    palette: Option<EntityId>,
 }
 
 impl WorkspaceView {
@@ -42,17 +56,52 @@ impl WorkspaceView {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        self.show_palette(FlowPalette::working(working), |_, _, _, _| {}, window, cx);
-        let waiting = self.open_palette();
+        let serial = self.waiting_flow.as_ref().map_or(0, |waiting| waiting.serial + 1);
+        self.waiting_flow = Some(WaitingFlow { serial, working, palette: None });
+        self.show_waiting(window, cx);
         cx.spawn_in(window, async move |this, cx| {
             let step = step.await;
             let _ = this.update_in(cx, |this, window, cx| {
-                if this.open_palette() == waiting {
+                if this.waits_in_palette(Some(serial)) {
+                    this.waiting_flow = None;
                     this.show_step(kind, flow, step, window, cx);
                 }
             });
         })
         .detach();
+    }
+
+    /// Show what the waiting flow does in the palette.
+    fn show_waiting(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let Some(working) = self.waiting_flow.as_ref().map(|waiting| waiting.working.clone()) else { return };
+        self.show_palette(FlowPalette::working(working), |_, _, _, _| {}, window, cx);
+        let palette = self.open_palette();
+        if let Some(waiting) = &mut self.waiting_flow {
+            waiting.palette = palette;
+        }
+    }
+
+    /// Whether a flow (the one of wait `serial`, when given) waits in the open palette.
+    fn waits_in_palette(&self, serial: Option<u64>) -> bool {
+        let open = self.open_palette();
+        self.waiting_flow.as_ref().is_some_and(|waiting| waiting.palette == open && serial.is_none_or(|serial| serial == waiting.serial))
+    }
+
+    /// Ask `question` in the palette's place. A flow waiting there goes on once it is
+    /// answered; closing the question ends it.
+    pub fn ask(&mut self, question: Question, window: &mut Window, cx: &mut Context<Self>) {
+        let resumes = self.waits_in_palette(None);
+        let asking = cx.new(|cx| QuestionBox::new(question, window, cx));
+        let subscription = cx.subscribe_in(&asking, window, move |this, _, event: &QuestionEvent, window, cx| match event {
+            QuestionEvent::Answered if resumes => this.show_waiting(window, cx),
+            QuestionEvent::Answered | QuestionEvent::Dismissed => this.close_palette(window, cx),
+        });
+        asking.update(cx, |asking, cx| asking.focus(window, cx));
+        self.show_in_palette_place(asking.into(), subscription, cx);
+        let palette = self.open_palette();
+        if let (true, Some(waiting)) = (resumes, &mut self.waiting_flow) {
+            waiting.palette = palette;
+        }
     }
 
     fn show_step(&mut self, kind: &'static str, flow: Rc<dyn Flow>, step: FlowStep, window: &mut Window, cx: &mut Context<Self>) {

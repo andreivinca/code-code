@@ -4,6 +4,7 @@
 //! service agents drive over MCP (`code-code serve`). Either one serves its
 //! projects to the code-codes of other machines, which reach it through `ssh` and
 //! the remote plugin's relay (`--remote-stdio`, run by `ssh`, never by a person).
+//! `ssh` also runs it as its askpass helper, to ask for a password in the window.
 
 use std::path::{Path, PathBuf};
 
@@ -66,8 +67,13 @@ fn serve(open: Option<PathBuf>) -> anyhow::Result<()> {
         let events = ide.read().events().subscribe();
         let report = async {
             while let Ok(event) = events.recv().await {
-                if let Event::OpenUrl(url) = event {
-                    eprintln!("An app is ready at {url}");
+                match event {
+                    Event::OpenUrl(url) => eprintln!("An app is ready at {url}"),
+                    Event::Ask(question) => {
+                        eprintln!("{} asks \"{}\", which needs a window to answer", question.title, question.prompt.trim());
+                        question.answer(None);
+                    }
+                    _ => {}
                 }
             }
         };
@@ -82,6 +88,9 @@ fn serve(open: Option<PathBuf>) -> anyhow::Result<()> {
 
 fn main() {
     let args: Vec<String> = std::env::args().collect();
+    if code_code_remote::askpass_requested() {
+        std::process::exit(code_code_remote::askpass(args.get(1).map_or("", String::as_str)));
+    }
     let path_arg = |ix: usize| args.get(ix).filter(|a| !a.starts_with('-')).map(PathBuf::from);
     let result = match args.get(1).map(String::as_str) {
         Some("--dump") => dump(args.get(2).map(String::as_str).unwrap_or(".")),
