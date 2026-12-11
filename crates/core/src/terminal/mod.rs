@@ -159,7 +159,7 @@ impl Terminal {
         env: &[(&str, &str)],
     ) -> anyhow::Result<(Self, Receiver<TermEvent>)> {
         static ENV: std::sync::Once = std::sync::Once::new();
-        ENV.call_once(tty::setup_env);
+        ENV.call_once(setup_env);
 
         let size = TerminalSize::default();
         let (program, args) = command.unwrap_or_else(default_shell);
@@ -452,6 +452,15 @@ fn logical_lines(grid: &Grid<Cell>) -> Vec<RangeInclusive<Line>> {
         lines.push(start..=grid.bottommost_line());
     }
     lines
+}
+
+/// Set up the environment the terminals' processes inherit: the terminal they run
+/// in shows colors, so a `NO_COLOR` the IDE inherited (from an agent's shell that
+/// started it, say) must not turn them off.
+fn setup_env() {
+    tty::setup_env();
+    // SAFETY: done once, like `tty::setup_env`'s own changes, before any terminal starts.
+    unsafe { std::env::remove_var("NO_COLOR") };
 }
 
 fn default_shell() -> (String, Vec<String>) {

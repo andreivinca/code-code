@@ -3,6 +3,7 @@
 //! wheel. Pressing and dragging selects text (double-click: words, triple-click:
 //! lines); Ctrl+C copies it while there is a selection, Ctrl+Shift+C always.
 
+mod blocks;
 mod colors;
 mod keys;
 mod mouse;
@@ -239,11 +240,11 @@ impl Render for TerminalView {
         self.mode = TermMode::from_bits_truncate(screen.mode);
         self.has_selection = screen.lines.iter().flat_map(|line| &line.runs).any(|run| run.style.selected);
         self.scroll.update(screen.lines.len(), screen.history, screen.scrolled_back);
-        let rows: Vec<(String, Vec<TextRun>)> = screen
+        let (rows, blocks): (Vec<_>, Vec<_>) = screen
             .lines
             .into_iter()
             .map(|line| {
-                let runs = line
+                let mut runs: Vec<TextRun> = line
                     .runs
                     .iter()
                     .map(|run| {
@@ -272,10 +273,13 @@ impl Render for TerminalView {
                         TextRun { len: run.len, font: run_font, color: fg, background_color: background, underline, strikethrough: None }
                     })
                     .collect();
-                (line.text, runs)
+                let (text, blocks) = blocks::take_blocks(line.text, &mut runs);
+                ((text, runs), blocks)
             })
-            .collect();
+            .unzip();
 
+        let grid_bounds = self.bounds.clone();
+        let cell_width = f32::from(self.cell_width);
         let bounds = self.bounds.clone();
         let view = cx.entity().downgrade();
         div()
@@ -309,6 +313,15 @@ impl Render for TerminalView {
                 };
                 element
             }))
+            .child(
+                canvas(|_, _, _| {}, move |_, _, window, _| {
+                    if let Some(bounds) = grid_bounds.get() {
+                        blocks::paint(&blocks, bounds, cell_width, LINE_HEIGHT, window);
+                    }
+                })
+                .absolute()
+                .size_full(),
+            )
             .child(Scrollbar::vertical(&self.scroll))
     }
 }
