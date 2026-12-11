@@ -17,6 +17,7 @@ use code_code_core::state::{ProjectsFilter, ProjectsView, SharedState};
 use code_code_core::workspace::RunState;
 
 use crate::theme;
+use crate::ui::tabs::{self, TabColors};
 use crate::ui::{buttons, icons};
 
 /// The list of projects on the left. Shared by every workspace, which places it in its layout.
@@ -116,9 +117,10 @@ impl ProjectsPanel {
             Some(ProjectsFilter::Machine(machine)) => format!("Show: {machine}"),
         };
         h_flex()
-            .h(px(30.))
+            .h(tabs::STRIP_HEIGHT)
             .flex_none()
             .px_2()
+            .bg(TabColors::new(cx).strip)
             .gap_1()
             .border_b_1()
             .border_color(cx.theme().border)

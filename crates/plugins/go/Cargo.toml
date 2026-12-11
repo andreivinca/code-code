@@ -1,0 +1,11 @@
+[package]
+name = "code-code-go"
+description = "The Go plugin of code-code: modules, their main packages, go build, the Delve debugger and the gopls language server"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[dependencies]
+code-code-core.workspace = true
+anyhow.workspace = true
+serde_json.workspace = true

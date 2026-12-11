@@ -77,6 +77,9 @@ pub struct DebugView {
     /// The debugger of the paused program, while one is paused.
     #[serde(skip)]
     client: Option<Rc<DapClient>>,
+    /// The scopes whose variables the paused program's plugin leaves out.
+    #[serde(skip)]
+    skipped_scopes: Vec<String>,
     frames: Vec<StackFrame>,
     selected: Option<usize>,
     variables: Vec<VariableRow>,
@@ -110,6 +113,7 @@ impl Default for DebugView {
     fn default() -> Self {
         Self {
             client: None,
+            skipped_scopes: Vec::new(),
             frames: Vec::new(),
             selected: None,
             variables: Vec::new(),
@@ -182,9 +186,10 @@ impl DebugView {
 
 impl Workspace {
     /// A program paused with this call stack: show its first frame that has source.
-    pub(super) fn show_stop(&mut self, client: Rc<DapClient>, frames: Vec<StackFrame>) {
+    pub(super) fn show_stop(&mut self, client: Rc<DapClient>, skipped_scopes: Vec<String>, frames: Vec<StackFrame>) {
         let view = &mut self.debug_view;
         view.client = Some(client);
+        view.skipped_scopes = skipped_scopes;
         view.message = "Paused".into();
         let first = frames.iter().position(|f| f.path().is_some()).unwrap_or(0);
         view.frames = frames;
@@ -221,11 +226,12 @@ impl Workspace {
         view.selected = Some(ix);
         view.variables.clear();
         let generation = view.generation;
+        let skipped_scopes = view.skipped_scopes.clone();
         self.show_frame(&frame);
         self.refresh_watches();
         let this = self.this.clone();
         runtime::spawn(async move {
-            let Ok(variables) = frame_variables(&client, frame.id).await else { return };
+            let Ok(variables) = frame_variables(&client, frame.id, &skipped_scopes).await else { return };
             let _ = this.update(|this| {
                 if this.debug_view.generation == generation {
                     this.debug_view.variables = variables.into_iter().map(VariableRow::top).collect();

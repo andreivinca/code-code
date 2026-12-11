@@ -210,3 +210,27 @@ Short records of choices that are not obvious from the code. Newest last.
   machine: Open Containing Folder is hidden for them. Two frontends typing in one document at
   the same moment resolve by resending the whole text. Supersedes D-13's statement that
   frontends call the engine's methods directly: they send `Command`s through a handle.
+
+## D-17 Go modules and Cargo packages
+
+- **Context:** the next two plugins (D-14). Both languages build before they run, with one
+  command each, and both have a debug adapter and a language server that VS Code uses.
+- **Decision:** the `go` plugin claims folders with a `go.mod` or `go.work`. The run menu is
+  the module's `main` packages, found by reading each folder's package clause (cached by
+  modification time), and Debug/Release (Debug adds `-gcflags=all=-N -l`). F5 runs
+  `go build -o` into a temporary folder, then the program; Build is `go build ./...`. Delve
+  and gopls are installed with `go install`, pinned, into the tools folder; Delve runs as a
+  DAP server (`dlv dap`) that launches the built program (`mode: exec`).
+  The `rust` plugin claims folders with a `Cargo.toml` and reads the package or workspace
+  with `cargo metadata --no-deps`, again only when a manifest or a folder Cargo finds programs
+  in changes. The run menu is its binaries and examples, and Debug/Release. F5 runs
+  `cargo build --message-format=short` for the one program, then runs it from the target
+  folder; Build has no rebuild, since Cargo has none. Debugging uses CodeLLDB, VS Code's LLDB
+  adapter, downloaded from its GitHub release (the `.vsix` is a zip) and run as a TCP server,
+  in evaluation console mode, breaking on panics. rust-analyzer comes from the rustup
+  toolchain. A plugin's `DebugLaunch` can name scopes to leave out of a frame's variables, as
+  CodeLLDB lists every static, global and register beside the locals.
+- **Consequences:** debugging and code intelligence need Go, or Cargo (and rustup for
+  rust-analyzer), on the `PATH`. The first Go module listed takes a minute or two to install
+  its tools, since `go install` compiles them. CodeLLDB brings its own LLDB, so no system
+  debugger is needed.

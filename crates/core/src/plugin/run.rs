@@ -96,6 +96,9 @@ pub struct DebugLaunch {
     pub launch: Value,
     /// The exception breakpoint filters to set (`user-unhandled`).
     pub exception_filters: Vec<String>,
+    /// The scopes of a frame whose variables are not shown, by name (CodeLLDB's
+    /// registers and the program's globals).
+    pub skipped_scopes: Vec<String>,
 }
 
 /// How the engine talks to a debug adapter.

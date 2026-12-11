@@ -140,7 +140,7 @@ impl Render for LocalTerminals {
                 let move_tab = move |from: usize, to: usize, window: &mut Window, cx: &mut App| {
                     let _ = weak.update(cx, |this, cx| this.send(Command::MoveTerminal { from, to }, window, cx));
                 };
-                terminal_tabs::terminal_tab(ix, strip, terminal, active, colors, select, close, move_tab)
+                terminal_tabs::terminal_tab(ix, strip, terminal, active, colors, select, close, move_tab, cx)
             })
             .collect();
         let body = terminals.active().and_then(|terminal| self.views.get(&terminal.id)).cloned();
@@ -159,8 +159,8 @@ impl Render for LocalTerminals {
                 cx.notify();
             }))
             .child(
-                h_flex().h(tabs::TAB_HEIGHT + px(6.)).flex_none().bg(colors.strip).child(
-                    tabs::strip("local-terminal-tabs").flex_1().min_w_0().children(tabs).child(terminal_tabs::new_terminal_button(
+                h_flex().h(tabs::STRIP_HEIGHT).flex_none().bg(colors.strip).child(
+                    tabs::strip("local-terminal-tabs", strip).flex_1().min_w_0().children(tabs).child(terminal_tabs::new_terminal_button(
                         "new-local-terminal",
                         "New Local Terminal",
                         cx.listener(|this, _, window, cx| this.send(Command::NewTerminalTab, window, cx)),

@@ -42,6 +42,8 @@ struct AdapterSetup {
     id: String,
     /// The exception breakpoint filters its plugin asked for.
     exception_filters: Vec<String>,
+    /// The scopes whose variables are not shown, which its plugin named.
+    skipped_scopes: Vec<String>,
 }
 
 /// A session to begin: its adapter, and how it launches (or attaches to) its program.
@@ -172,7 +174,7 @@ impl Workspace {
                 }
                 match started {
                     Ok((launch, started)) => {
-                        let adapter = AdapterSetup { id: launch.adapter_id, exception_filters: launch.exception_filters };
+                        let adapter = AdapterSetup { id: launch.adapter_id, exception_filters: launch.exception_filters, skipped_scopes: launch.skipped_scopes };
                         let request = "launch".to_string();
                         this.begin_debug_session(NewSession { name, output, root: None, started, adapter, request, arguments: launch.launch });
                     }
@@ -379,11 +381,13 @@ impl Workspace {
                 if this.debug.focus != Some(id) {
                     return;
                 }
-                let Some(pause) = this.debug.target_mut(id).and_then(|t| t.stopped.as_mut()) else { return };
+                let Some(target) = this.debug.target_mut(id) else { return };
+                let skipped_scopes = target.adapter.skipped_scopes.clone();
+                let Some(pause) = target.stopped.as_mut() else { return };
                 pause.reason = status.clone();
                 pause.frames = Some(frames.clone());
                 this.status = status;
-                this.show_stop(client, frames);
+                this.show_stop(client, skipped_scopes, frames);
                 this.show_debug_tab();
             });
         })
@@ -549,12 +553,13 @@ impl Workspace {
     /// (`depth` levels of members); `None` when nothing is paused or the call stack is empty.
     pub fn frame_values(&self, frame: usize, depth: usize) -> anyhow::Result<impl Future<Output = anyhow::Result<Option<FrameValues>>> + use<>> {
         let at = self.paused_frame(frame)?;
+        let skipped_scopes = self.debug.paused().map(|target| target.adapter.skipped_scopes.clone()).unwrap_or_default();
         let watches = self.watches.clone();
         Ok(async move {
             let Some((client, frame_id)) = at else {
                 return Ok(None);
             };
-            let variables = debugger::frame_variables(&client, frame_id).await?;
+            let variables = debugger::frame_variables(&client, frame_id, &skipped_scopes).await?;
             let locals = debugger::inspect_variables(&client, variables, depth).await;
             let watches = evaluate_watches(&client, frame_id, &watches, depth).await;
             Ok(Some(FrameValues { locals, watches }))

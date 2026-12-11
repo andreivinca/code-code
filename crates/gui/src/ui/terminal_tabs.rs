@@ -12,8 +12,7 @@ use crate::ui::tabs::{self, DraggedTab, TabColors, TabStrip};
 
 /// The tab of `terminal`, at `ix` of its panel's `strip`: an icon for its kind, colored
 /// by how it runs, its title and its close button. A click selects it; the close button
-/// and the middle button close it; dropping another tab of the strip on it moves that
-/// one here (`on_move(from, to)`).
+/// and the middle button close it; dragging it along the strip moves it (`on_move(from, to)`).
 pub fn terminal_tab(
     ix: usize,
     strip: TabStrip,
@@ -23,7 +22,8 @@ pub fn terminal_tab(
     on_select: impl Fn(&ClickEvent, &mut Window, &mut App) + 'static,
     on_close: impl Fn(&mut Window, &mut App) + Clone + 'static,
     on_move: impl Fn(usize, usize, &mut Window, &mut App) + 'static,
-) -> Stateful<Div> {
+    cx: &App,
+) -> AnyElement {
     let group: SharedString = format!("terminal-tab-{ix}").into();
     let icon = match &terminal.kind {
         TerminalKind::Shell => IconName::SquareTerminal,
@@ -46,8 +46,8 @@ pub fn terminal_tab(
         .child(close)
         .on_click(on_select)
         .on_mouse_down(MouseButton::Middle, move |_, window, cx| on_close(window, cx));
-    let dragged = DraggedTab { strip, ix, title: terminal.title.clone().into() };
-    tabs::reorderable(tab, dragged, colors, on_move)
+    let tab = tabs::reorderable(tab, DraggedTab { strip, ix }, active, colors, on_move, cx);
+    tabs::lifted(tab, strip, ix, cx)
 }
 
 /// The button after the last tab that opens a new shell.

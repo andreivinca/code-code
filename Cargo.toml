@@ -1,7 +1,7 @@
 [workspace]
-members = ["crates/core", "crates/mcp", "crates/gui", "crates/plugins/dotnet", "crates/plugins/nodejs", "crates/plugins/remote"]
+members = ["crates/core", "crates/mcp", "crates/gui", "crates/plugins/dotnet", "crates/plugins/nodejs", "crates/plugins/go", "crates/plugins/rust", "crates/plugins/remote"]
 # Plain `cargo build` and `cargo test` cover the engine, the MCP server and the UI too.
-default-members = [".", "crates/core", "crates/mcp", "crates/gui", "crates/plugins/dotnet", "crates/plugins/nodejs", "crates/plugins/remote"]
+default-members = [".", "crates/core", "crates/mcp", "crates/gui", "crates/plugins/dotnet", "crates/plugins/nodejs", "crates/plugins/go", "crates/plugins/rust", "crates/plugins/remote"]
 resolver = "3"
 
 [workspace.package]
@@ -15,6 +15,8 @@ code-code-mcp = { path = "crates/mcp" }
 code-code-gui = { path = "crates/gui" }
 code-code-dotnet = { path = "crates/plugins/dotnet" }
 code-code-nodejs = { path = "crates/plugins/nodejs" }
+code-code-go = { path = "crates/plugins/go" }
+code-code-rust = { path = "crates/plugins/rust" }
 code-code-remote = { path = "crates/plugins/remote" }
 anyhow = "1"
 serde = { version = "1", features = ["derive"] }
@@ -36,6 +38,8 @@ code-code-mcp.workspace = true
 code-code-gui.workspace = true
 code-code-dotnet.workspace = true
 code-code-nodejs.workspace = true
+code-code-go.workspace = true
+code-code-rust.workspace = true
 code-code-remote.workspace = true
 anyhow.workspace = true
 smol.workspace = true

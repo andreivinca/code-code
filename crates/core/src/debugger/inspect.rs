@@ -33,11 +33,11 @@ pub struct Inspected {
 }
 
 /// The variables of every scope of a frame (netcoredbg has one: Locals).
-pub async fn frame_variables(client: &DapClient, frame_id: i64) -> anyhow::Result<Vec<Variable>> {
+pub async fn frame_variables(client: &DapClient, frame_id: i64, skipped: &[String]) -> anyhow::Result<Vec<Variable>> {
     let body = client.request("scopes", json!({ "frameId": frame_id })).await?;
     let scopes: Vec<Scope> = serde_json::from_value(body["scopes"].clone())?;
     let mut all = Vec::new();
-    for scope in scopes.iter().filter(|s| s.variables_reference != 0) {
+    for scope in scopes.iter().filter(|s| s.variables_reference != 0 && !skipped.contains(&s.name)) {
         all.extend(variables(client, scope.variables_reference).await?);
     }
     Ok(all)

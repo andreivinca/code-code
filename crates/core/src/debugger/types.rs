@@ -33,6 +33,7 @@ pub struct Source {
 #[derive(Debug, Clone, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct Scope {
+    pub name: String,
     pub variables_reference: i64,
 }
 

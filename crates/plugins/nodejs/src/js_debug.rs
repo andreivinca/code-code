@@ -74,6 +74,7 @@ pub fn launch(dir: &Path, manager: PackageManager, script: &str) -> anyhow::Resu
             "resolveSourceMapLocations": ["**", "!**/node_modules/**"],
         }),
         exception_filters: vec!["uncaught".into()],
+        skipped_scopes: Vec::new(),
     })
 }
 

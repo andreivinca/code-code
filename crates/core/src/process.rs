@@ -1,6 +1,10 @@
-//! Process helpers: ending a process together with everything it started.
+//! Process helpers: running a tool quietly, and ending a process together with
+//! everything it started.
 
+use std::ffi::OsStr;
 use std::process::{Command, Stdio};
+
+use anyhow::{Context as _, bail};
 
 /// Windows process creation flag that keeps a console window from flashing up.
 #[cfg(windows)]
@@ -9,6 +13,28 @@ pub const CREATE_NO_WINDOW: u32 = 0x0800_0000;
 /// Windows process creation flag for a process that outlives the console of the one starting it.
 #[cfg(windows)]
 pub const DETACHED_PROCESS: u32 = 0x0000_0008;
+
+/// `program`, to run without input and without a console window.
+pub fn command(program: impl AsRef<OsStr>) -> Command {
+    let mut command = Command::new(program);
+    command.stdin(Stdio::null());
+    #[cfg(windows)]
+    {
+        use std::os::windows::process::CommandExt;
+        command.creation_flags(CREATE_NO_WINDOW);
+    }
+    command
+}
+
+/// What `command` printed to stdout; when it fails, what it printed to stderr is the error.
+pub fn output_of(mut command: Command) -> anyhow::Result<String> {
+    let program = command.get_program().to_string_lossy().into_owned();
+    let output = command.stdout(Stdio::piped()).stderr(Stdio::piped()).output().with_context(|| format!("Could not run {program}"))?;
+    if !output.status.success() {
+        bail!("{program} failed: {}", String::from_utf8_lossy(&output.stderr).trim());
+    }
+    Ok(String::from_utf8_lossy(&output.stdout).into_owned())
+}
 
 /// Kill a process and all of its children (`dotnet run` starts the app as a child).
 pub fn kill_tree(pid: u32) {

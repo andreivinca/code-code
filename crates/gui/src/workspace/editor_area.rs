@@ -68,7 +68,7 @@ impl WorkspaceView {
             let move_tab = move |from: usize, to: usize, window: &mut Window, cx: &mut App| {
                 let _ = move_weak.update(cx, |this, cx| this.send(Command::MoveDocument { from, to }, window, cx));
             };
-            let dragged = DraggedTab { strip, ix, title: doc.title.clone().into() };
+            let dragged = DraggedTab { strip, ix };
             let tab = tabs::tab(("doc-tab", ix), group, is_active, colors)
                 .occlude()
                 .child({
@@ -86,7 +86,7 @@ impl WorkspaceView {
                     MouseButton::Middle,
                     cx.listener(move |this, _, window, cx| this.close_doc(ix, window, cx)),
                 );
-            tabs::reorderable(tab, dragged, colors, move_tab)
+            let tab = tabs::reorderable(tab, dragged, is_active, colors, move_tab, cx)
                 .context_menu(move |menu, _, _| {
                     let (w1, w2, w3, w4) = (menu_weak.clone(), menu_weak.clone(), menu_weak.clone(), menu_weak.clone());
                     let menu = menu
@@ -111,7 +111,8 @@ impl WorkspaceView {
                         })),
                         false => menu,
                     }
-                })
+                });
+            tabs::lifted(tab, strip, ix, cx)
         }).collect();
         Some(
             h_flex()
@@ -120,7 +121,7 @@ impl WorkspaceView {
                 .min_w_0()
                 .overflow_hidden()
                 .child(
-                    tabs::strip("doc-tabs")
+                    tabs::strip("doc-tabs", strip)
                         .flex_1()
                         .min_w_0()
                         .lock_scroll_axis()

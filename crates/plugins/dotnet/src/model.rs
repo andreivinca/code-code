@@ -397,6 +397,7 @@ fn adapter_launch(adapter: PathBuf, launch: DebugLaunch) -> AdapterLaunch {
             "justMyCode": true,
         }),
         exception_filters: vec!["user-unhandled".into()],
+        skipped_scopes: Vec::new(),
     }
 }
 

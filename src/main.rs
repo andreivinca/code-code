@@ -13,12 +13,14 @@ use code_code_core::plugin::{Plugins, ProjectPlugin as _};
 use code_code_core::{Ide, explorer, runtime, state};
 use code_code_dotnet::DotNetPlugin;
 use code_code_dotnet::solution::Solution;
+use code_code_go::GoPlugin;
 use code_code_nodejs::NodePlugin;
 use code_code_remote::RemoteCodeCodePlugin;
+use code_code_rust::RustPlugin;
 
 /// The kinds of project code-code knows, and of remote project, registered at start.
 fn plugins() -> Plugins {
-    Plugins::new(vec![Box::new(DotNetPlugin), Box::new(NodePlugin)], vec![Box::new(RemoteCodeCodePlugin::default())])
+    Plugins::new(vec![Box::new(DotNetPlugin), Box::new(NodePlugin), Box::new(GoPlugin), Box::new(RustPlugin)], vec![Box::new(RemoteCodeCodePlugin::default())])
 }
 
 /// `code-code --dump <solution>` prints what the .NET plugin's parser sees (a quick diagnostic).

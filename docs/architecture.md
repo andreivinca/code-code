@@ -51,6 +51,8 @@ The workspace's crates run from the foundation up: a crate only uses the ones li
 | `crates/gui` (`code-code-gui`) | The desktop app on GPUI Kit: views of the engine's state. |
 | `crates/plugins/dotnet` (`code-code-dotnet`) | The .NET plugin: solutions, `dotnet build` / `dotnet run`, netcoredbg, Roslyn. |
 | `crates/plugins/nodejs` (`code-code-nodejs`) | The Node.js plugin: `package.json` scripts, npm/pnpm/yarn/bun, js-debug, TypeScript's language server. |
+| `crates/plugins/go` (`code-code-go`) | The Go plugin: modules and their `main` packages, `go build`, Delve, gopls. |
+| `crates/plugins/rust` (`code-code-rust`) | The Rust plugin: Cargo packages and workspaces (`cargo metadata`), their binaries and examples, `cargo build`, CodeLLDB, rust-analyzer. |
 | `crates/plugins/remote` (`code-code-remote`) | The remote plugin for another machine's code-code, over ssh: the Add Project flow, the replica of a remote workspace, serving this engine's projects to other machines, its MCP tools. |
 | `code-code` (`src/main.rs`) | The binary: opens the window, or serves headless (`serve`), plus `--dump <solution>` (parser diagnostic), `--mcp-stdio` (MCP bridge), `context` (the user's editor context as JSON, for agents' hooks) and the hidden `--remote-stdio` (the remote plugin's relay, run by ssh). |
 
@@ -252,8 +254,9 @@ build or run. Files, git, search and terminals work for every kind.
 The kind is saved with each project of the Projects panel; the workspace keeps a `Project`
 (kind plus `ProjectModel`) and asks the model whenever it needs something kind-specific. The
 .NET plugin claims `.sln`, `.slnx` and project files; the Node.js plugin claims folders with a
-`package.json`. A project saved as a folder opens with the plugin that claims it at the next
-start. The watcher tells the model when files change (`files_changed`), so the Node.js model
+`package.json`; the Go plugin folders with a `go.mod` or `go.work`; the Rust plugin folders
+with a `Cargo.toml`. A project saved as a folder opens with the plugin that claims it at the
+next start. The watcher tells the model when files change (`files_changed`), so the Node.js model
 reads `package.json` again and its scripts stay current.
 
 ### Adding a plugin

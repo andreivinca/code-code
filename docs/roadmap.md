@@ -29,6 +29,9 @@
   the run toolbar with npm/pnpm/yarn/bun, dependencies installed before the first run, the
   `build` script and its TypeScript errors, debugging every process through js-debug, Go to
   Definition from TypeScript 7's language server.
+- Go modules and Cargo packages (D-17): their `main` packages / binaries and examples in the
+  run toolbar with Debug/Release, `go build` / `cargo build` and their errors, debugging
+  through Delve / CodeLLDB, Go to Definition from gopls / rust-analyzer.
 - Command palette (Ctrl+Shift+P) over the app's commands.
 - Remote projects (D-16): `RemotePlugin`s add projects of other machines; the
   `code-code-remote` plugin reaches another code-code over ssh, with a shared live workspace,

@@ -44,14 +44,20 @@ code-code context [project]    # what you have in front of you, as JSON, for age
 
 - **+** in the Projects panel adds a project: **Open Solution...** opens a `.sln`, `.slnx` or
   project file as a .NET project; **Open Folder...** opens a folder with a `package.json` as a
-  Node.js package, and any other folder as a folder project.
+  Node.js package, one with a `go.mod` or `go.work` as a Go module, one with a `Cargo.toml` as a
+  Cargo package or workspace, and any other folder as a folder project.
   Ctrl+Shift+O and ☰ > File > Open Solution open a solution too.
 - A folder project has its files (in the **Explorer**, without `.git` and what git ignores),
   git branches and changes, search and terminals; build, run, debug and go to definition are
-  for .NET projects and Node.js packages.
+  for .NET projects, Node.js packages, Go modules and Cargo packages.
 - A Node.js package's **Explorer** also leaves out `node_modules`. While one is listed,
   code-code installs, once, the JavaScript debugger (js-debug, downloaded) and the TypeScript
   language server (TypeScript 7, with npm). They need Node.js and npm on the `PATH`.
+- While a Go module is listed, code-code installs, once, the Go debugger (Delve) and the Go
+  language server (gopls), both with `go install`; they need Go on the `PATH` (or in its usual
+  install folder). The **Explorer** leaves out `vendor` and what git ignores.
+- While a Cargo package is listed, code-code installs, once, the Rust debugger (CodeLLDB,
+  downloaded) and, with rustup, rust-analyzer. The **Explorer** leaves out `target`.
 - While a .NET project is listed, code-code installs what it needs in the background, once:
   the debugger (netcoredbg) and Microsoft's C# language server. The language server needs the
   .NET SDK (`dotnet` on the `PATH`).
@@ -129,8 +135,8 @@ code-code context [project]    # what you have in front of you, as JSON, for age
 
 ## Run toolbar
 
-The toolbar is there for .NET projects and Node.js packages. Its chip says what runs and how,
-for example `Api  https · Debug`; its menu chooses all of it. For a .NET project:
+The toolbar is there for .NET projects, Node.js packages, Go modules and Cargo packages. Its
+chip says what runs and how, for example `Api  https · Debug`; its menu chooses all of it. For a .NET project:
 
 | In the chip's menu | Purpose |
 | --- | --- |
@@ -142,6 +148,22 @@ For a Node.js package the chip shows the script and the package manager (`dev  n
 menu lists the `package.json` scripts. Run starts the script with the package manager, after
 `install` when the package has dependencies and no `node_modules`; Build runs the `build`
 script. Without a choice, F5 runs `dev`, `start`, `serve` or `watch`, the first there is.
+
+For a Go module the menu lists its `main` packages (**Startup**) and **Configuration**: Debug
+builds without optimizations, so the debugger sees every variable; Release is a plain
+`go build`. Run builds the package with `go build`, then runs it in the module folder; Build
+builds every package of the module (`go build ./...`), and a folder's context menu builds the
+packages under it. Without a choice, F5 runs the module's own `main` package, else the first.
+Right-click a folder with a `main` package and choose **Set as Startup Package** to choose it;
+the startup package is in bold.
+
+For a Cargo package or workspace the menu lists its binaries and examples (**Startup**) and
+**Configuration** (Debug, Release: `cargo build --release`). Run builds the program with
+`cargo build`, then runs it in the project folder; Build builds the whole workspace, and a
+package folder's context menu builds that package. Without a choice, F5 runs the binary of the
+package in the opened folder, else the first binary. Right-click a program's `main.rs` (or an
+example's file) and choose **Set as Startup Program** to choose it. Cargo has no Rebuild: run
+`cargo clean` in a terminal, then Build.
 
 The buttons next to it show what can be done now:
 
@@ -180,6 +202,13 @@ After a failed build, double-click an error line in the Build tab to jump to it.
   itself, then the app) is debugged, and pauses on exceptions nothing catches. Breakpoints in
   TypeScript work through the source maps the build writes. In **Watch**, expressions are
   JavaScript.
+- A Go program runs under Delve, installed the first time with `go install` into the same
+  folder. In **Watch**, expressions are Go.
+- A Rust program runs under CodeLLDB, downloaded the first time (about 40 MB) into the same
+  folder. It pauses on panics. **Locals** shows the frame's variables (not statics, globals or
+  registers), with Rust's own formatting of `Vec`, `String` and the like; in **Watch**,
+  expressions are LLDB's (`total * 2`, `v[0]`). A breakpoint on a line that a macro such as
+  `println!` spreads over several places can stop on that line more than once.
 
 ## Terminals
 

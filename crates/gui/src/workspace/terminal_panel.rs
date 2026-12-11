@@ -42,7 +42,7 @@ impl WorkspaceView {
                 let move_tab = move |from: usize, to: usize, window: &mut Window, cx: &mut App| {
                     let _ = weak.update(cx, |this, cx| this.send(Command::MoveTerminal { from, to }, window, cx));
                 };
-                terminal_tabs::terminal_tab(ix, strip, terminal, is_active, colors, select, close, move_tab)
+                terminal_tabs::terminal_tab(ix, strip, terminal, is_active, colors, select, close, move_tab, cx)
             })
             .collect();
         let body = if debug_shown {
@@ -55,11 +55,11 @@ impl WorkspaceView {
             .bg(background)
             .child(
                 h_flex()
-                    .h(tabs::TAB_HEIGHT + px(6.))
+                    .h(tabs::STRIP_HEIGHT)
                     .flex_none()
                     .bg(colors.strip)
                     .child(
-                        tabs::strip("terminal-tabs").flex_1().min_w_0().children(debug_tab).children(tabs).child(
+                        tabs::strip("terminal-tabs", strip).flex_1().min_w_0().children(debug_tab).children(tabs).child(
                             terminal_tabs::new_terminal_button(
                                 "new-terminal",
                                 "New Terminal (Ctrl+Shift+`)",
