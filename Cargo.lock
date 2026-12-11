@@ -957,7 +957,7 @@ dependencies = [
 
 [[package]]
 name = "code-code"
-version = "0.0.10"
+version = "0.0.11"
 dependencies = [
  "anyhow",
  "code-code-core",
@@ -974,7 +974,7 @@ dependencies = [
 
 [[package]]
 name = "code-code-core"
-version = "0.0.10"
+version = "0.0.11"
 dependencies = [
  "alacritty_terminal",
  "anyhow",
@@ -991,7 +991,7 @@ dependencies = [
 
 [[package]]
 name = "code-code-dotnet"
-version = "0.0.10"
+version = "0.0.11"
 dependencies = [
  "anyhow",
  "code-code-core",
@@ -1002,7 +1002,7 @@ dependencies = [
 
 [[package]]
 name = "code-code-go"
-version = "0.0.10"
+version = "0.0.11"
 dependencies = [
  "anyhow",
  "code-code-core",
@@ -1011,7 +1011,7 @@ dependencies = [
 
 [[package]]
 name = "code-code-gui"
-version = "0.0.10"
+version = "0.0.11"
 dependencies = [
  "alacritty_terminal",
  "anyhow",
@@ -1027,7 +1027,7 @@ dependencies = [
 
 [[package]]
 name = "code-code-mcp"
-version = "0.0.10"
+version = "0.0.11"
 dependencies = [
  "anyhow",
  "base64 0.22.1",
@@ -1039,7 +1039,7 @@ dependencies = [
 
 [[package]]
 name = "code-code-nodejs"
-version = "0.0.10"
+version = "0.0.11"
 dependencies = [
  "anyhow",
  "code-code-core",
@@ -1049,7 +1049,7 @@ dependencies = [
 
 [[package]]
 name = "code-code-remote"
-version = "0.0.10"
+version = "0.0.11"
 dependencies = [
  "anyhow",
  "code-code-core",
@@ -1062,7 +1062,7 @@ dependencies = [
 
 [[package]]
 name = "code-code-rust"
-version = "0.0.10"
+version = "0.0.11"
 dependencies = [
  "anyhow",
  "code-code-core",
