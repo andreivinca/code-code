@@ -24,6 +24,7 @@ use gpui_kit::*;
 use lsp_types::LocationLink;
 
 use super::WorkspaceView;
+use crate::panels::find_bar::FindBar;
 use crate::theme;
 use crate::ui::icons;
 
@@ -36,6 +37,8 @@ pub(super) enum DocView {
 /// The view of one document.
 pub(super) struct DocEditor {
     pub(super) view: DocView,
+    /// Ctrl+F's find bar over the editor; a diff has none.
+    pub(super) find_bar: Option<Entity<FindBar>>,
     /// The engine's text this view shows.
     text_revision: u64,
     /// The engine's caret move this view applied last.
@@ -177,7 +180,7 @@ fn open(model: &WorkspaceHandle, id: DocumentId, window: &mut Window, cx: &mut C
         Shown::Diff(patch) => {
             let files = patch.as_deref().and_then(|patch| DiffFile::parse(patch).ok()).unwrap_or_default();
             let state = cx.new(|cx| DiffState::new(files, cx));
-            DocEditor { view: DocView::Diff(state), text_revision, cursor_revision: 0, goes_to_definitions: false, _marks: None, _subscriptions: Vec::new() }
+            DocEditor { view: DocView::Diff(state), find_bar: None, text_revision, cursor_revision: 0, goes_to_definitions: false, _marks: None, _subscriptions: Vec::new() }
         }
     }
 }
@@ -197,8 +200,6 @@ fn open_editor(
             .language(language)
             .line_number(true)
             .tab_size(TabSize { tab_size: 4, hard_tabs: false })
-            // Ctrl+F: the editor's own find and replace panel.
-            .searchable(true)
             .default_value(text)
     });
     let marks = editor.update(cx, |state, cx| state.create_line_decorations_collection(Rc::new(EditorMarks { workspace: model.downgrade(), id }), cx));
@@ -233,8 +234,10 @@ fn open_editor(
             drop(this.model.send(Command::SetCursor { id, position, selection }));
         }
     });
+    let find_bar = cx.new(|cx| FindBar::new(editor.clone(), window, cx));
     let mut doc = DocEditor {
         view: DocView::Editor(editor),
+        find_bar: Some(find_bar),
         text_revision,
         cursor_revision: 0,
         goes_to_definitions: false,

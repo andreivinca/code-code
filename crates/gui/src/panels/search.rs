@@ -11,14 +11,12 @@ use std::time::Duration;
 use code_code_core::handle::WeakWorkspaceHandle;
 use code_code_core::search::{FileMatches, SearchOptions};
 use code_code_core::workspace::{Command, Reply, SearchResults};
-use gpui_kit::component::button::{Button, ButtonVariants as _};
 use gpui_kit::component::input::{Input, InputEvent, InputState};
 use gpui_kit::component::{ActiveTheme as _, Icon, IconName, Selectable as _, Sizable as _, h_flex, v_flex};
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
 
-use crate::ui::buttons::BUTTON_RADIUS;
-use crate::ui::icons;
+use crate::ui::{buttons, icons, tabs};
 
 const ROW_HEIGHT: f32 = 22.;
 
@@ -280,7 +278,7 @@ impl Render for SearchPanel {
         let (muted, border, danger) = (theme.muted_foreground, theme.border, theme.danger);
         let options = self.options;
         let toggle = |id: &'static str, label: &'static str, tip: &'static str, on: bool| {
-            Button::new(id).label(label).small().ghost().selected(on).tooltip(tip).h(px(24.)).min_w(px(28.)).rounded(px(6.))
+            buttons::label_button(id, label, tip).selected(on)
         };
         let summary: Option<SharedString> = if let Some(error) = &self.error {
             Some(error.clone())
@@ -299,14 +297,13 @@ impl Render for SearchPanel {
         v_flex()
             .size_full()
             .child(
-                v_flex()
+                h_flex()
                     .flex_none()
-                    .p_2()
-                    .gap_1p5()
+                    .h(tabs::STRIP_HEIGHT)
                     .border_b_1()
                     .border_color(border)
                     .child(
-                        Input::new(&self.input).h(px(32.)).rounded(BUTTON_RADIUS).cleanable(true).suffix(
+                        Input::new(&self.input).appearance(false).flex_1().px_3().cleanable(true).suffix(
                             h_flex()
                                 .gap_0p5()
                                 .child(toggle("match-case", "Aa", "Match Case", options.match_case).on_click(
@@ -319,16 +316,19 @@ impl Render for SearchPanel {
                                     cx.listener(|this, _, _, cx| this.toggle(|o| o.regex = !o.regex, cx)),
                                 )),
                         ),
-                    )
-                    .when_some(summary, |el, summary| {
-                        el.child(
-                            div()
-                                .text_xs()
-                                .text_color(if self.error.is_some() { danger } else { muted })
-                                .child(summary),
-                        )
-                    }),
+                    ),
             )
+            .when_some(summary, |el, summary| {
+                el.child(
+                    div()
+                        .flex_none()
+                        .px_3()
+                        .py_1p5()
+                        .text_xs()
+                        .text_color(if self.error.is_some() { danger } else { muted })
+                        .child(summary),
+                )
+            })
             .child(
                 uniform_list("search-results", self.rows.len(), move |range, _, cx| {
                     entity.update(cx, |this, cx| range.map(|ix| this.render_row(ix, cx)).collect::<Vec<_>>())

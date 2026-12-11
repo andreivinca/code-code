@@ -23,6 +23,7 @@ impl WorkspaceView {
             RunState::Idle => (theme.primary, theme.primary_foreground),
             RunState::Building | RunState::Running => (rgb(theme::BUSY).into(), rgb(0xffffff).into()),
         };
+        let bg = theme::bar_color(theme.sidebar, bg);
         let position = workspace.docs().active().and_then(|doc| match doc.content() {
             Content::Text { format, .. } => {
                 let pos = doc.cursor();
@@ -47,7 +48,7 @@ impl WorkspaceView {
                 .px_1()
                 .gap_2()
                 // The same bar as the right part, divided from it where the panel ends.
-                .bg(theme::left_column_overlay(theme.sidebar, bg))
+                .bg(bg)
                 .border_r_1()
                 .border_color(fg.opacity(0.25))
                 .text_color(fg)

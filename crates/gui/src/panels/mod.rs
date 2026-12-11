@@ -5,6 +5,7 @@ pub mod branch_picker;
 pub mod changes;
 pub mod command_palette;
 pub mod debug;
+pub mod find_bar;
 pub mod flow_palette;
 pub mod quick_open;
 pub mod search;

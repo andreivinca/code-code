@@ -19,7 +19,7 @@ use gpui_kit::*;
 use super::WorkspaceView;
 use super::explorer_edit::{DraggedEntry, Naming};
 use crate::theme;
-use crate::ui::{buttons, icons, tree_row};
+use crate::ui::{buttons, icons, tabs, tree_row};
 
 /// The Solution Explorer's tree: the rows made from the engine's last scan.
 pub(super) struct ExplorerTree {
@@ -138,7 +138,7 @@ impl WorkspaceView {
             .on_action(cx.listener(Self::on_delete_in_explorer))
             .child(
                 h_flex()
-                    .h(px(36.))
+                    .h(tabs::STRIP_HEIGHT)
                     .flex_none()
                     .px_1()
                     .gap_0p5()

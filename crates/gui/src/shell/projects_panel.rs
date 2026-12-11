@@ -107,15 +107,32 @@ impl ProjectsPanel {
             .collect()
     }
 
-    fn render_header(&self, view: &ProjectsView, machines: Vec<String>, cx: &mut Context<Self>) -> Div {
-        let (filter, grouped) = (view.filter.clone(), view.grouped);
-        let shell = self.shell.clone();
+    /// The button that chooses which machine's projects the list shows, among `machines`.
+    fn render_filter_button(&self, view: &ProjectsView, machines: Vec<String>, cx: &mut Context<Self>) -> impl IntoElement + use<> {
+        let filter = view.filter.clone();
         let panel = cx.entity().downgrade();
-        let filter_tooltip = match &filter {
+        let tooltip = match &filter {
             None => "Show: All Projects".to_string(),
             Some(ProjectsFilter::ThisMachine) => "Show: This Machine".to_string(),
             Some(ProjectsFilter::Machine(machine)) => format!("Show: {machine}"),
         };
+        buttons::icon_button("filter-projects", AssetIcon::ListFilter, tooltip).selected(filter.is_some()).dropdown_menu(move |menu, _, _| {
+            let choices = std::iter::once((None, "All Projects".to_string()))
+                .chain(std::iter::once((Some(ProjectsFilter::ThisMachine), "This Machine".to_string())))
+                .chain(machines.iter().map(|machine| (Some(ProjectsFilter::Machine(machine.clone())), machine.clone())));
+            choices.fold(menu, |menu, (choice, label)| {
+                let (panel, checked) = (panel.clone(), choice == filter);
+                menu.item(PopupMenuItem::new(label).checked(checked).on_click(move |_, _, cx| {
+                    let choice = choice.clone();
+                    let _ = panel.read_with(cx, |panel, cx| panel.change_view(|view| view.filter = choice, cx));
+                }))
+            })
+        })
+    }
+
+    fn render_header(&self, view: &ProjectsView, cx: &mut Context<Self>) -> Div {
+        let grouped = view.grouped;
+        let shell = self.shell.clone();
         h_flex()
             .h(tabs::STRIP_HEIGHT)
             .flex_none()
@@ -126,22 +143,6 @@ impl ProjectsPanel {
             .border_color(cx.theme().border)
             .text_sm()
             .child(div().flex_1().font_weight(FontWeight::SEMIBOLD).child("Projects"))
-            .child(
-                buttons::icon_button("filter-projects", AssetIcon::ListFilter, filter_tooltip)
-                    .selected(filter.is_some())
-                    .dropdown_menu(move |menu, _, _| {
-                        let choices = std::iter::once((None, "All Projects".to_string()))
-                            .chain(std::iter::once((Some(ProjectsFilter::ThisMachine), "This Machine".to_string())))
-                            .chain(machines.iter().map(|machine| (Some(ProjectsFilter::Machine(machine.clone())), machine.clone())));
-                        choices.fold(menu, |menu, (choice, label)| {
-                            let (panel, checked) = (panel.clone(), choice == filter);
-                            menu.item(PopupMenuItem::new(label).checked(checked).on_click(move |_, _, cx| {
-                                let choice = choice.clone();
-                                let _ = panel.read_with(cx, |panel, cx| panel.change_view(|view| view.filter = choice, cx));
-                            }))
-                        })
-                    }),
-            )
             .child(
                 buttons::icon_button("group-projects", AssetIcon::ListTree, "Group by Machine")
                     .selected(grouped)
@@ -200,7 +201,7 @@ struct Row {
 
 impl Render for ProjectsPanel {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-        let background = theme::left_column_bg(cx.theme().sidebar);
+        let background = cx.theme().sidebar;
         let view = self.view();
         // An agent may have changed the search.
         if self.search.read(cx).value() != view.search {
@@ -210,7 +211,8 @@ impl Render for ProjectsPanel {
         let mut machines: Vec<String> = rows.iter().filter_map(|row| row.machine.clone()).collect();
         machines.sort();
         machines.dedup();
-        let header = self.render_header(&view, machines, cx);
+        let header = self.render_header(&view, cx);
+        let filter_button = self.render_filter_button(&view, machines, cx);
         let grouped = view.grouped;
         let mut shown: Vec<Row> = rows.into_iter().filter(|row| view.shows(&row.name, &row.path, &row.branch, row.machine.as_deref())).collect();
         if grouped {
@@ -243,10 +245,14 @@ impl Render for ProjectsPanel {
             }))
             .child(header)
             .child(
-                div()
+                h_flex()
                     .flex_none()
-                    .p_1()
-                    .child(Input::new(&self.search).h(px(32.)).rounded(buttons::BUTTON_RADIUS).cleanable(true).prefix(Icon::new(AssetIcon::Search).xsmall().text_color(muted))),
+                    .h(tabs::STRIP_HEIGHT)
+                    .pr_2()
+                    .border_b_1()
+                    .border_color(cx.theme().border)
+                    .child(Input::new(&self.search).appearance(false).flex_1().px_3().cleanable(true).prefix(Icon::new(AssetIcon::Search).xsmall().text_color(muted)))
+                    .child(filter_button),
             )
             .child(v_flex().id("projects-list").flex_1().min_h_0().overflow_y_scroll().children(items).children(nothing))
             .child(

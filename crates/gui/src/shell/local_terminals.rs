@@ -122,7 +122,7 @@ impl LocalTerminals {
 
 impl Render for LocalTerminals {
     fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-        let (background, border) = (cx.theme().background, cx.theme().border);
+        let background = cx.theme().background;
         let colors = TabColors::new(cx);
         let strip = TabStrip { workspace: self.model.id(), kind: TabKind::Terminals };
         let terminals = self.model.read().terminal_tabs();
@@ -151,8 +151,6 @@ impl Render for LocalTerminals {
             .h_full()
             .flex_none()
             .bg(background)
-            .border_r_1()
-            .border_color(border)
             .on_drag_move(cx.listener(|this, e: &DragMoveEvent<ResizePanel>, _, cx| {
                 this.width = (e.event.position.x - e.bounds.left()).clamp(MIN_PANEL_WIDTH, MAX_PANEL_WIDTH);
                 this.state.borrow_mut().local_terminals_width = Some(f32::from(this.width));

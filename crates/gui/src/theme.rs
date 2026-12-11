@@ -39,7 +39,7 @@ pub fn apply(cx: &mut App) {
     colors.background = c(0x1e1e1e);
     colors.foreground = c(0xdcdcdc);
     // A lighter strip with no bottom line, so the active tab joins the editor below.
-    colors.title_bar = c(0x323235);
+    colors.title_bar = bar_color(c(0x1f1f1f), c(0x323235));
     // The bar's bottom border takes the content color, so no line runs under the active tab.
     colors.title_bar_border = c(0x1e1e1e);
     colors.sidebar = c(0x1f1f1f);
@@ -63,19 +63,15 @@ pub fn apply(cx: &mut App) {
     colors.primary_hover = c(0xa193ec);
     colors.primary_active = c(0x7a6ad6);
     colors.primary_foreground = c(0xffffff);
+    // The chosen row of a palette or menu.
+    colors.accent = c(ACCENT).opacity(0.3);
+    colors.accent_foreground = c(0xffffff);
     colors.status_bar = c(0x1f1f1f);
     colors.selection = c(0x264f78);
     colors.caret = c(0xdcdcdc);
 }
 
-/// Background of the left column (the Projects panel with its header and status bar),
-/// a little darker than the rest so the column reads as one strip from top to bottom.
-pub fn left_column_bg(mut background: Hsla) -> Hsla {
-    background.l *= 0.7;
-    background
-}
-
-/// A header or status-bar color at 30% opacity over the darker Projects background.
-pub fn left_column_overlay(panel: Hsla, overlay: Hsla) -> Hsla {
-    left_column_bg(panel).blend(overlay.opacity(0.3))
+/// The color of the header or the status bar: `color`, 30% transparent over the panels' `panel` color.
+pub fn bar_color(panel: Hsla, color: Hsla) -> Hsla {
+    panel.blend(color.opacity(0.7))
 }

@@ -124,7 +124,10 @@ code-code context [project]    # what you have in front of you, as JSON, for age
   Close, Close All But This, Copy Full Path, Open Containing Folder.
 - Drag a tab onto another tab to move it there; the project remembers the order.
 - Files changed on disk reload automatically unless you have unsaved edits in them.
-- Ctrl+F finds and replaces.
+- Ctrl+F opens the find bar above the file, with the selection as the query: Enter and
+  Shift+Enter go to the next and previous match, **Aa** matches case, Escape closes it.
+  Ctrl+H (or its replace button) adds the replace row: Enter or **Replace** replaces the
+  current match, **Replace All** every one.
 - In C# files of a .NET project: F12, Ctrl+click or right-click > Go to Definition jumps to
   where a symbol is defined, in any file of the solution; framework types open as decompiled
   source. This comes from Microsoft's Roslyn language server (the `roslyn-language-server` .NET

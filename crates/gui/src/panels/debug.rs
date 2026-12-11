@@ -149,13 +149,20 @@ impl DebugPanel {
     }
 
     fn render_section(&self, cx: &mut Context<Self>) -> AnyElement {
-        let muted = cx.theme().muted_foreground;
+        let (muted, border) = (cx.theme().muted_foreground, cx.theme().border);
         let (section, message, frame_count) = self.read_view(|view| (view.section(), view.message().to_string(), view.frames().len()));
         match section {
             DebugSection::Watch => v_flex()
                 .size_full()
                 .child(self.variable_list("watches", VariableTree::Watch, &self.watch_scroll, cx).flex_1().min_h_0().text_sm())
-                .child(div().flex_none().p_1().child(Input::new(&self.watch_input).small()))
+                .child(
+                    h_flex()
+                        .flex_none()
+                        .h(tabs::STRIP_HEIGHT)
+                        .border_t_1()
+                        .border_color(border)
+                        .child(Input::new(&self.watch_input).appearance(false).flex_1().px_3()),
+                )
                 .into_any_element(),
             _ if frame_count == 0 => v_flex().size_full().p_3().text_sm().text_color(muted).child(message).into_any_element(),
             DebugSection::Locals => self.variable_list("variables", VariableTree::Locals, &self.variables_scroll, cx).size_full().text_sm().into_any_element(),

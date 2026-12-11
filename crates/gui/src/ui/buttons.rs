@@ -10,9 +10,9 @@ pub const BUTTON_RADIUS: Pixels = px(8.);
 /// A title-bar button with a soft fill instead of an outline (the run target chip).
 pub fn filled_button(button: Button, cx: &App) -> Button {
     let style = ButtonCustomVariant::new(cx)
-        .color(rgb(0x3a3a3e).into())
-        .hover(rgb(0x45454a).into())
-        .active(rgb(0x4f4f55).into());
+        .color(rgb(0x45454a).into())
+        .hover(rgb(0x505056).into())
+        .active(rgb(0x5a5a61).into());
     button.custom(style).rounded(BUTTON_RADIUS).h(px(28.)).px_2()
 }
 
@@ -24,4 +24,9 @@ pub fn ghost_button(button: Button) -> Button {
 /// A square, icon-only [`ghost_button`] big enough to hit easily, as the toolbar and the panel headers use.
 pub fn icon_button(id: &'static str, icon: impl Into<Icon>, tooltip: impl Into<SharedString>) -> Button {
     ghost_button(Button::new(id)).icon(icon).small().w(px(28.)).h(px(28.)).tooltip(tooltip)
+}
+
+/// An [`icon_button`] with a short text instead of an icon (the search options: `Aa`, `ab`, `.*`).
+pub fn label_button(id: &'static str, label: &'static str, tooltip: impl Into<SharedString>) -> Button {
+    ghost_button(Button::new(id)).label(label).small().w(px(28.)).h(px(28.)).tooltip(tooltip)
 }

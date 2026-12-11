@@ -54,7 +54,6 @@ impl WorkspaceView {
             .flex_none()
             .px_2()
             .when(first && cfg!(target_os = "macos"), |el| el.pl(px(80.)))
-            .bg(theme::left_column_overlay(cx.theme().sidebar, cx.theme().title_bar))
             // Continues the panel's divider up to the top edge.
             .border_r_1()
             .border_color(cx.theme().border)

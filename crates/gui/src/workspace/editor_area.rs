@@ -4,10 +4,10 @@
 
 use code_code_core::workspace::{Command, Document, Reply, TabList};
 use gpui_kit::component::diff::Diff;
-use gpui_kit::component::input::Editor;
+use gpui_kit::component::input::{Editor, Escape, Replace, Search};
 use gpui_kit::component::menu::{ContextMenuExt as _, PopupMenuItem};
 use gpui_kit::component::scroll::ScrollableMask;
-use gpui_kit::component::{ActiveTheme as _, Icon, InteractiveElementExt as _, Sizable as _, h_flex};
+use gpui_kit::component::{ActiveTheme as _, Icon, InteractiveElementExt as _, Sizable as _, h_flex, v_flex};
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
 
@@ -36,7 +36,25 @@ impl WorkspaceView {
                             cx.stop_propagation();
                         }
                     });
-                    el.key_context("DocumentEditor").capture_any_mouse_down(gutter).child(Editor::new(editor).bordered(false).h(relative(1.)))
+                    let find_bar = doc.find_bar.clone();
+                    let (open_find, open_replace, close_find) = (find_bar.clone(), find_bar.clone(), find_bar.clone());
+                    el.key_context("DocumentEditor")
+                        .capture_any_mouse_down(gutter)
+                        .on_action(move |_: &Search, window, cx| {
+                            if let Some(bar) = &open_find {
+                                bar.update(cx, |bar, cx| bar.open(false, window, cx));
+                            }
+                        })
+                        .on_action(move |_: &Replace, window, cx| {
+                            if let Some(bar) = &open_replace {
+                                bar.update(cx, |bar, cx| bar.open(true, window, cx));
+                            }
+                        })
+                        .on_action(move |_: &Escape, window, cx| match close_find.as_ref().filter(|bar| bar.read(cx).is_open()) {
+                            Some(bar) => bar.update(cx, |bar, cx| bar.close(window, cx)),
+                            None => cx.propagate(),
+                        })
+                        .child(v_flex().size_full().children(find_bar).child(Editor::new(editor).bordered(false).flex_1().min_h_0()))
                 }
                 DocView::Diff(state) => el.child(Diff::new(state).size_full()),
             })
