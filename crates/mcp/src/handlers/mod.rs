@@ -85,7 +85,7 @@ async fn server_tool(ide: &Model<Ide>, tool: Tool, args: &ToolArgs) -> anyhow::R
         Tool::Stop => run::stop(ide, args),
         Tool::GetTerminalOutput => terminals::get_terminal_output(ide, args),
         Tool::ListTerminals | Tool::OpenTerminal | Tool::SelectTerminal | Tool::CloseTerminal
-        | Tool::ExecuteTerminalCommand | Tool::SendTerminalInput | Tool::RenameTerminal | Tool::SelectTerminalText
+        | Tool::ExecuteTerminalCommand | Tool::SendTerminalInput | Tool::PasteTerminalImage | Tool::RenameTerminal | Tool::SelectTerminalText
         | Tool::GetTerminalSelection | Tool::SetBottomPanelVisibility | Tool::MoveTerminal => {
             terminals::terminal_tool(tool, ide, args)
         }
@@ -128,6 +128,7 @@ async fn server_tool(ide: &Model<Ide>, tool: Tool, args: &ToolArgs) -> anyhow::R
         Tool::SwitchBranch => git::switch_branch(ide, args).await,
         Tool::CloseProject => projects::close_project(ide, args),
         Tool::SetProjectsView => projects::set_projects_view(ide, args),
+        Tool::SetRightPanelVisibility => projects::set_right_panel_visibility(ide, args),
         Tool::WaitForEvents => activity::wait_for_events(ide, args).await,
         Tool::GetEditorContext => activity::get_editor_context(ide, args),
     }

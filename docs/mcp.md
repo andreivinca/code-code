@@ -66,6 +66,7 @@ the terminal tools (`open_terminal`, `execute_terminal_command`, `get_terminal_o
 | `close_terminal` | `project`, `terminal` (required) | Closes the tab and terminates its process tree/debug target, like the UI close button. Returns `closed` metadata and `bottom_panel`. Debug itself is not closable; use `stop` to end debugging. |
 | `execute_terminal_command` | `project`, `terminal`, `command` (both required) | Sends the command followed by Enter to the existing live PTY. Returns metadata plus `submitted: true` and `bytes_written`. Execution is asynchronous; read output separately. |
 | `send_terminal_input` | `project`, `terminal` (required), `text`, `press_enter` (default false) | Sends raw UTF-8/control characters; no implicit newline unless requested. Give text or `press_enter: true`. Returns submission metadata. |
+| `paste_terminal_image` | `project`, `terminal`, `image_base64` (required), `extension` (default `png`) | Pastes an image as Ctrl+V does: saves it as a file on the machine the terminal runs on and pastes its path, which Codex and Claude Code take as the image. Returns the tab and `path`. |
 | `move_terminal` | `project`, `terminal`, `to` (both required: a zero-based terminal index) | Moves the terminal's tab there, as dragging it does; the same tab stays selected. `project: "@local"` moves a local terminal. The Debug tab has a fixed place. Returns the full listing. |
 | `rename_terminal` | `project`, `terminal`, `title` (both required) | Renames a terminal without changing its ID/process. Titles must be one line without control characters; duplicate titles require IDs for lookup. |
 | `select_terminal_text` | `project`, `terminal`, `first_line` (both required), `last_line` (default `first_line`), `copy` (default false) | Selects whole lines of the output, highlighted and scrolled into view as if dragged over. Lines are 1-based from the first line of the full output, as `get_terminal_output` counts `total_lines`. `copy` also puts them on the clipboard when a window runs. Returns metadata plus `selection` (the text). Not for Debug. |
@@ -110,6 +111,7 @@ the terminal tools (`open_terminal`, `execute_terminal_command`, `get_terminal_o
 | `switch_branch` | `branch` (required), `project` | `git switch`, as the branch menu does; open files reload. Rejected while files have unsaved changes, or with git's message. Returns the `branch` now checked out. |
 | `close_project` | `project`, `discard` (default false) | Takes the project out of the list, as its close button does: its terminals and apps end. With unsaved changes only when `discard`. A remote project goes on running on its machine. Returns the projects left. |
 | `set_projects_view` | `filter` (`all`, `this_machine` or a machine's host), `grouped`, `search` | What the window's Projects panel shows, as its filter menu, Group by Machine button and search box do; what is not given stays. The filter and the grouping are remembered, the search is not. Returns the view and the projects it `shown`. |
+| `set_right_panel_visibility` | `visible` (required) | Shows or hides the window's right panel (Solution Explorer, Search, Changes), as the toggle at the end of the status bar does. Remembered. Returns `visible`. |
 | `wait_for_events` | `project`, `events` (names to wait for; default all), `since` (a seq), `timeout_seconds` (default 60) | Waits until something happens in the project, instead of polling, and returns `events` (each with `seq`, `event`, `project` and its details), `next` (pass it as `since` next time) and `missed_some`. See [Events](#events). |
 | `get_editor_context` | `project` | What the user has in front of them: `active_file` with the caret (`line`, `column`) and `selection` (`start`, `end`, `text`), `unsaved_files`, `branch`, `status`, `run` (state and last build counts), `debugger` (state, and where it `paused`), and `next_event`, the seq to wait from. |
 
@@ -185,7 +187,8 @@ Once added, every tool given that `path` as `project` (or acting on the remote p
 is shown) runs on that machine: `build`, `start`, terminals, debugging and files. File paths
 are that machine's: a file tool given only a `path` runs on the remote project whose folder holds
 it (`C:\Users\me\Repo\src\App.cs` and `c:/users/me/repo/src/App.cs` alike for a Windows
-machine). Only `list_projects`, `open_project`, `close_project` and `set_projects_view` act on this code-code's own list.
+machine). Only `list_projects`, `open_project`, `close_project`, `set_projects_view` and
+`set_right_panel_visibility` act on this code-code's own list.
 
 ### Events
 

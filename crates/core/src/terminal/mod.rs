@@ -285,6 +285,20 @@ impl Terminal {
         self.write(bytes);
     }
 
+    /// Save `bytes`, an image whose file extension is `extension`, where the program can
+    /// read it, and paste the file's path: Codex and Claude Code take a pasted image path
+    /// as the image. Returns where the image was saved.
+    pub fn paste_image(&self, bytes: &[u8], extension: &str) -> anyhow::Result<PathBuf> {
+        anyhow::ensure!(!extension.is_empty() && extension.chars().all(|c| c.is_ascii_alphanumeric()), "`{extension}` is not an image file extension");
+        let dir = std::env::temp_dir().join("code-code-pasted-images");
+        std::fs::create_dir_all(&dir)?;
+        let stamp = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH)?.as_nanos();
+        let path = dir.join(format!("image-{stamp}.{extension}"));
+        std::fs::write(&path, bytes)?;
+        self.paste(&path.to_string_lossy());
+        Ok(path)
+    }
+
     /// Paste `text`, bracketed when the program asked for that; the selection goes.
     pub fn paste(&self, text: &str) {
         let text = text.replace("\r\n", "\r").replace('\n', "\r");

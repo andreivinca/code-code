@@ -2,6 +2,8 @@
 
 use std::path::Path;
 
+use base64::Engine as _;
+use base64::engine::general_purpose::STANDARD as BASE64;
 use code_code_core::runtime::Model;
 use code_code_core::workspace::{PanelTab, TabSelector, Workspace};
 use code_code_core::{Ide, paths};
@@ -101,6 +103,15 @@ pub(super) fn terminal_tool(tool: Tool, ide: &Model<Ide>, args: &ToolArgs) -> an
             let press_enter = args.boolean("press_enter", false)?;
             let tab = terminal(&workspace.read(), args)?;
             submit(&workspace, tab, text, false, press_enter)?
+        }
+        Tool::PasteTerminalImage => {
+            let bytes = BASE64.decode(args.required_text("image_base64")?).map_err(|error| anyhow::anyhow!("`image_base64` is not base64: {error}"))?;
+            let extension = args.string("extension")?.unwrap_or("png");
+            let tab = terminal(&workspace.read(), args)?;
+            let path = workspace.update(|w| w.paste_terminal_image(tab, &bytes, extension))?;
+            let mut pasted = reports::panel_tab_json(&workspace.read(), tab);
+            pasted["path"] = json!(path);
+            pasted
         }
         Tool::SelectTerminalText => {
             let first = line_number(args, "first_line")?.ok_or_else(|| anyhow::anyhow!("`first_line` is required"))?;

@@ -11,3 +11,4 @@ anyhow.workspace = true
 serde_json.workspace = true
 smol.workspace = true
 lsp-types.workspace = true
+base64 = "0.22"

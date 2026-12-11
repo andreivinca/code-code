@@ -50,6 +50,7 @@ gpui_kit::actions!(
         NewTerminal,
         ToggleLocalTerminals,
         ToggleProjects,
+        ToggleRightPanel,
         RevealInExplorer,
         RenameInExplorer,
         CopyInExplorer,
@@ -104,6 +105,7 @@ pub fn bind_keys(cx: &mut App) {
         KeyBinding::new("ctrl-`", ToggleTerminal, None),
         KeyBinding::new("ctrl-shift-`", NewTerminal, None),
         KeyBinding::new("ctrl-alt-`", ToggleLocalTerminals, None),
+        KeyBinding::new("ctrl-alt-b", ToggleRightPanel, None),
         KeyBinding::new("ctrl-[", RevealInExplorer, None),
         KeyBinding::new("f2", RenameInExplorer, Some(TREE)),
         KeyBinding::new(m!("c"), CopyInExplorer, Some(TREE)),
@@ -150,6 +152,7 @@ fn palette_commands() -> Vec<(&'static str, Box<dyn Action>)> {
         ("Terminal: New Terminal", Box::new(NewTerminal)),
         ("View: Toggle Local Terminals", Box::new(ToggleLocalTerminals)),
         ("View: Toggle Projects", Box::new(ToggleProjects)),
+        ("View: Toggle Right Panel", Box::new(ToggleRightPanel)),
     ]
 }
 
@@ -190,6 +193,7 @@ impl WorkspaceView {
             .on_action(cx.listener(Self::on_new_terminal))
             .on_action(cx.listener(Self::on_toggle_local_terminals))
             .on_action(cx.listener(Self::on_toggle_projects))
+            .on_action(cx.listener(Self::on_toggle_right_panel))
             .on_action(cx.listener(Self::on_reveal))
     }
 
@@ -382,6 +386,10 @@ impl WorkspaceView {
 
     fn on_toggle_projects(&mut self, _: &ToggleProjects, window: &mut Window, cx: &mut Context<Self>) {
         self.toggle_projects(window, cx);
+    }
+
+    fn on_toggle_right_panel(&mut self, _: &ToggleRightPanel, _: &mut Window, cx: &mut Context<Self>) {
+        self.toggle_right_panel(cx);
     }
 
     /// Show the panel of this machine's own terminals, or hide it.

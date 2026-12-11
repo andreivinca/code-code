@@ -204,6 +204,18 @@ impl Workspace {
         Ok(length)
     }
 
+    /// Paste an image into a terminal as [`crate::terminal::Terminal::paste_image`] does;
+    /// returns where the image was saved.
+    pub fn paste_terminal_image(&mut self, tab: PanelTab, bytes: &[u8], extension: &str) -> anyhow::Result<std::path::PathBuf> {
+        let PanelTab::Terminal(index) = tab else {
+            anyhow::bail!("The Debug tab cannot receive an image; paste it into a terminal");
+        };
+        let terminal = &self.terminals[index];
+        let path = terminal.paste_image(bytes, extension)?;
+        self.events.emit(Event::TerminalChanged { workspace: self.id, terminal: terminal.id() });
+        Ok(path)
+    }
+
     /// Select lines `first` to `last` of a terminal's output (1-based, as
     /// [`Workspace::panel_tab_lines`] numbers them), scrolled into view, and copy them
     /// to the clipboard when `copy` is on. Returns the text selected.

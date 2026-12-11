@@ -125,6 +125,7 @@ impl WorkspaceView {
                                     .menu("New Terminal", Box::new(NewTerminal))
                                     .menu("Local Terminals", Box::new(ToggleLocalTerminals))
                                     .menu("Projects", Box::new(ToggleProjects))
+                                    .menu("Right Panel", Box::new(ToggleRightPanel))
                                     .menu("Sync with Active Document", Box::new(RevealInExplorer))
                                     .separator()
                                     .menu(explorer_title.clone(), Box::new(ShowExplorer))

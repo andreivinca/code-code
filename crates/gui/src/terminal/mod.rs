@@ -6,6 +6,7 @@
 mod colors;
 mod keys;
 mod mouse;
+mod scrollbar;
 
 use std::cell::Cell as StdCell;
 use std::rc::Rc;
@@ -16,10 +17,12 @@ use code_code_core::handle::WeakWorkspaceHandle;
 use code_code_core::terminal::{ScreenCell, SelectionUnit, TerminalScreen, TerminalSize};
 use code_code_core::workspace::{Command, Reply, TerminalAction, TerminalTab};
 use gpui_kit::component::ActiveTheme as _;
+use gpui_kit::component::scroll::{Scrollbar, ScrollbarMode};
 use gpui_kit::*;
 
 use colors::to_hsla;
 use keys::key_to_bytes;
+use scrollbar::TerminalScroll;
 
 const FONT_SIZE: f32 = 13.;
 const LINE_HEIGHT: f32 = 18.;
@@ -40,10 +43,14 @@ pub struct TerminalView {
     scroll_remainder: f32,
     /// Whether the left button pressed in the terminal is still down, dragging a selection.
     selecting: bool,
+    /// What the scrollbar shows and scrolls.
+    scroll: TerminalScroll,
 }
 
 impl TerminalView {
     pub fn new(workspace: WeakWorkspaceHandle, tab: &TerminalTab, cx: &mut Context<Self>) -> Self {
+        let bounds = Rc::new(StdCell::new(None));
+        let scroll = TerminalScroll::new(workspace.clone(), tab.id, bounds.clone(), px(LINE_HEIGHT));
         Self {
             workspace,
             id: tab.id,
@@ -51,10 +58,11 @@ impl TerminalView {
             mode: TermMode::empty(),
             has_selection: false,
             size: TerminalSize::default(),
-            bounds: Rc::new(StdCell::new(None)),
+            bounds,
             cell_width: px(8.),
             scroll_remainder: 0.,
             selecting: false,
+            scroll,
         }
     }
 
@@ -83,9 +91,21 @@ impl TerminalView {
         self.tell(TerminalAction::Resize(size), cx);
     }
 
+    /// Paste the clipboard's text; without text, its image, as a file the program can read.
     fn paste(&self, cx: &mut Context<Self>) {
-        let Some(text) = cx.read_from_clipboard().and_then(|c| c.text()) else { return };
-        self.tell(TerminalAction::Paste(text), cx);
+        let Some(clipboard) = cx.read_from_clipboard() else { return };
+        if let Some(text) = clipboard.text() {
+            self.tell(TerminalAction::Paste(text), cx);
+            return;
+        }
+        let image = clipboard.entries().iter().find_map(|entry| match entry {
+            ClipboardEntry::Image(image) => Some(image),
+            _ => None,
+        });
+        if let Some(image) = image {
+            let action = TerminalAction::PasteImage { bytes: image.bytes.clone(), extension: image.format.extension().to_string() };
+            self.tell(action, cx);
+        }
     }
 
     /// Put the selected text on the clipboard; the selection goes.
@@ -218,6 +238,7 @@ impl Render for TerminalView {
         let screen = self.screen();
         self.mode = TermMode::from_bits_truncate(screen.mode);
         self.has_selection = screen.lines.iter().flat_map(|line| &line.runs).any(|run| run.style.selected);
+        self.scroll.update(screen.lines.len(), screen.history, screen.scrolled_back);
         let rows: Vec<(String, Vec<TextRun>)> = screen
             .lines
             .into_iter()
@@ -288,6 +309,7 @@ impl Render for TerminalView {
                 };
                 element
             }))
+            .child(Scrollbar::vertical(&self.scroll).mode(ScrollbarMode::Always))
     }
 }
 

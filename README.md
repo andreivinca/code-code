@@ -109,6 +109,7 @@ MCP Server URL). The port is `mcp_port` in `%APPDATA%\code-code\state.json`.
 | `list_terminals` | All bottom-panel tabs, stable IDs, input capabilities and Debug sections |
 | `open_terminal` / `close_terminal` | Open a shell or close a terminal and its process tree |
 | `execute_terminal_command` / `send_terminal_input` | Submit commands, interactive text, or control characters to a live terminal |
+| `paste_terminal_image` | Paste an image into a terminal (saved as a file there, its path pasted), as Ctrl+V does |
 | `select_terminal` / `rename_terminal` / `move_terminal` / `set_bottom_panel_visibility` | Select, rename or move a tab, or show/hide the bottom panel |
 | `select_terminal_text` / `get_terminal_selection` | Select lines of a terminal's output / read what the user selected |
 | `set_run_options` | Choose the run menu's options (.NET: startup, launch profile, configuration; Node.js: script) |
@@ -133,6 +134,7 @@ MCP Server URL). The port is `mcp_port` in `%APPDATA%\code-code\state.json`.
 | `list_branches` / `switch_branch` | The branch menu |
 | `close_project` | Close a project, as its close button does |
 | `set_projects_view` | Filter, group and search the Projects panel |
+| `set_right_panel_visibility` | Show or hide the right panel (Solution Explorer, Search, Changes) |
 | `wait_for_events` | Wait for builds, apps, the debugger, saves and branch switches instead of polling |
 | `get_editor_context` | The user's file, caret and selection, unsaved files, build and debugger state |
 | `list_remote_projects` / `list_remote_directory` | Projects open in another machine's code-code / its folders, over ssh |

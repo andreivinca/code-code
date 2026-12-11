@@ -2,6 +2,7 @@
 //! styles, the selection and the caret marked on them. Frontends draw it, here or
 //! on another machine, without reaching into the emulator.
 
+use alacritty_terminal::grid::Dimensions as _;
 use alacritty_terminal::term::cell::Flags;
 use alacritty_terminal::vte::ansi::{Color, CursorShape, NamedColor};
 use serde::{Deserialize, Serialize};
@@ -15,6 +16,10 @@ pub struct TerminalScreen {
     pub lines: Vec<ScreenLine>,
     /// The modes the program set ([`alacritty_terminal::term::TermMode`] bits).
     pub mode: u32,
+    /// How many lines of output are kept above the screen (none on the alternate screen).
+    pub history: usize,
+    /// How many lines the view is scrolled back from the bottom.
+    pub scrolled_back: usize,
 }
 
 /// A row of the screen: its text and the runs of cells drawn alike.
@@ -111,6 +116,6 @@ impl Terminal {
                 _ => line.runs.push(ScreenRun { len, fg, bg, style }),
             }
         }
-        TerminalScreen { lines, mode: term.mode().bits() }
+        TerminalScreen { lines, mode: term.mode().bits(), history: term.grid().history_size(), scrolled_back: offset as usize }
     }
 }

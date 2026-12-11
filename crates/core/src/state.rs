@@ -50,6 +50,9 @@ pub struct AppState {
     pub right_panel_width: Option<f32>,
     /// The right panel's tab shown: `explorer`, `search` or `changes`.
     pub right_panel_tab: Option<String>,
+    /// Whether the right panel (Explorer, Search, Changes) is hidden.
+    #[serde(default)]
+    pub right_panel_hidden: bool,
     /// Port of the MCP server (`http://127.0.0.1:<port>/mcp`).
     pub mcp_port: Option<u16>,
     /// What each remote plugin keeps beyond its projects (the machines whose whole

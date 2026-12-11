@@ -280,6 +280,24 @@ impl Ide {
         self.changed();
     }
 
+    /// Whether the window shows its right panel (Explorer, Search, Changes).
+    pub fn right_panel_visible(&self) -> bool {
+        !self.state.borrow().right_panel_hidden
+    }
+
+    /// Show the window's right panel, or hide it; remembered.
+    pub fn set_right_panel_visible(&mut self, visible: bool) {
+        {
+            let mut state = self.state.borrow_mut();
+            if state.right_panel_hidden != visible {
+                return;
+            }
+            state.right_panel_hidden = !visible;
+            state.save();
+        }
+        self.changed();
+    }
+
     /// What happened in this engine's projects.
     pub fn activity(&self) -> &Model<Activity> {
         &self.activity

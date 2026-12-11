@@ -22,6 +22,6 @@ pub fn ghost_button(button: Button) -> Button {
 }
 
 /// A square, icon-only [`ghost_button`] big enough to hit easily, as the toolbar and the panel headers use.
-pub fn icon_button(id: &'static str, icon: impl Into<Icon>, tooltip: &'static str) -> Button {
+pub fn icon_button(id: &'static str, icon: impl Into<Icon>, tooltip: impl Into<SharedString>) -> Button {
     ghost_button(Button::new(id)).icon(icon).small().w(px(28.)).h(px(28.)).tooltip(tooltip)
 }

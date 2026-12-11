@@ -384,7 +384,13 @@ impl Render for WorkspaceView {
                             h_resizable("main")
                                 .on_resize(self.remember_size(|state, width| state.right_panel_width = Some(width)))
                                 .child(resizable_panel().child(center))
-                                .child(resizable_panel().size(right_width).size_range(px(180.)..px(900.)).child(self.render_right_panel(cx))),
+                                .child(
+                                    resizable_panel()
+                                        .size(right_width)
+                                        .size_range(px(180.)..px(900.))
+                                        .visible(self.right_panel_visible())
+                                        .child(self.render_right_panel(cx)),
+                                ),
                         ),
                     ),
             )

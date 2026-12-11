@@ -119,11 +119,25 @@ impl WorkspaceView {
         cx.notify();
     }
 
-    /// Make `tab` the one shown, and remember it: saved with the next state write, and
-    /// projects opened later start on it too.
+    /// Make `tab` the one shown, with the panel, and remember it: saved with the next
+    /// state write, and projects opened later start on it too.
     fn set_right_tab(&mut self, tab: RightTab) {
         self.right_tab = tab;
-        self.state.borrow_mut().right_panel_tab = Some(tab.name().to_string());
+        let mut state = self.state.borrow_mut();
+        state.right_panel_tab = Some(tab.name().to_string());
+        state.right_panel_hidden = false;
+    }
+
+    /// Whether the right panel is shown.
+    pub(super) fn right_panel_visible(&self) -> bool {
+        !self.state.borrow().right_panel_hidden
+    }
+
+    /// Show the right panel, or hide it; saved with the next state write.
+    pub(super) fn toggle_right_panel(&mut self, cx: &mut Context<Self>) {
+        let mut state = self.state.borrow_mut();
+        state.right_panel_hidden = !state.right_panel_hidden;
+        cx.notify();
     }
 
     /// Show the Search tab with the query focused.

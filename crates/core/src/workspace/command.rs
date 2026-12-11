@@ -100,6 +100,9 @@ pub enum TerminalAction {
     /// Bytes for the program as they are (mouse reports).
     Write(Vec<u8>),
     Paste(String),
+    /// Paste an image as [`crate::terminal::Terminal::paste_image`] does: `bytes` of a file whose
+    /// extension is `extension`. Answers [`Reply::Path`] with where it was saved.
+    PasteImage { bytes: Vec<u8>, extension: String },
     /// Move the view up (positive) or down through the scrollback.
     Scroll(i32),
     StartSelection { at: ScreenCell, unit: SelectionUnit },
@@ -257,6 +260,13 @@ impl Workspace {
                 terminal.paste(&text);
                 Reply::Done
             }
+            TerminalAction::PasteImage { bytes, extension } => match terminal.paste_image(&bytes, &extension) {
+                Ok(path) => Reply::Path(path),
+                Err(error) => {
+                    self.report_error(format!("Could not paste the image: {error:#}"));
+                    return done(Err(error));
+                }
+            },
             TerminalAction::Scroll(lines) => {
                 terminal.scroll(lines);
                 Reply::Done

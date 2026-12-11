@@ -24,6 +24,7 @@ pub enum Tool {
     CloseTerminal,
     ExecuteTerminalCommand,
     SendTerminalInput,
+    PasteTerminalImage,
     RenameTerminal,
     MoveTerminal,
     SelectTerminalText,
@@ -68,13 +69,14 @@ pub enum Tool {
     SwitchBranch,
     CloseProject,
     SetProjectsView,
+    SetRightPanelVisibility,
     WaitForEvents,
     GetEditorContext,
 }
 
 impl Tool {
     /// Every tool, in the order `tools/list` reports them. A new tool goes here too.
-    const ALL: [Tool; 60] = [
+    const ALL: [Tool; 62] = [
         Tool::ListProjects,
         Tool::GetStatus,
         Tool::Build,
@@ -89,6 +91,7 @@ impl Tool {
         Tool::CloseTerminal,
         Tool::ExecuteTerminalCommand,
         Tool::SendTerminalInput,
+        Tool::PasteTerminalImage,
         Tool::RenameTerminal,
         Tool::MoveTerminal,
         Tool::SelectTerminalText,
@@ -133,6 +136,7 @@ impl Tool {
         Tool::SwitchBranch,
         Tool::CloseProject,
         Tool::SetProjectsView,
+        Tool::SetRightPanelVisibility,
         Tool::WaitForEvents,
         Tool::GetEditorContext,
     ];
@@ -153,6 +157,7 @@ impl Tool {
             Tool::CloseTerminal => "close_terminal",
             Tool::ExecuteTerminalCommand => "execute_terminal_command",
             Tool::SendTerminalInput => "send_terminal_input",
+            Tool::PasteTerminalImage => "paste_terminal_image",
             Tool::RenameTerminal => "rename_terminal",
             Tool::MoveTerminal => "move_terminal",
             Tool::SelectTerminalText => "select_terminal_text",
@@ -197,6 +202,7 @@ impl Tool {
             Tool::SwitchBranch => "switch_branch",
             Tool::CloseProject => "close_project",
             Tool::SetProjectsView => "set_projects_view",
+            Tool::SetRightPanelVisibility => "set_right_panel_visibility",
             Tool::WaitForEvents => "wait_for_events",
             Tool::GetEditorContext => "get_editor_context",
         }
@@ -210,7 +216,7 @@ impl Tool {
     /// one) rather than on the list of projects. Such a call for a remote project runs
     /// where that project runs.
     pub fn acts_on_project(self) -> bool {
-        !matches!(self, Tool::ListProjects | Tool::OpenProject | Tool::CloseProject | Tool::SetProjectsView)
+        !matches!(self, Tool::ListProjects | Tool::OpenProject | Tool::CloseProject | Tool::SetProjectsView | Tool::SetRightPanelVisibility)
     }
 
     /// The tool as `tools/list` describes it: name, title, description and input schema.
@@ -318,6 +324,12 @@ impl Tool {
                 "name": name, "title": "Send terminal input",
                 "description": "Send raw UTF-8 text or control characters to an existing live PTY, optionally followed by Enter. Use a JSON \\u0003 character for Ctrl+C. No implicit newline or paste processing is added. Give text or press_enter=true. Rejects exited and debugger-output-only tabs. Returns submitted=true and byte count; read output separately.",
                 "inputSchema": schema(json!({ "project": project(), "terminal": terminal(), "text": { "type": "string" }, "press_enter": { "type": "boolean", "default": false } }), &["terminal"]),
+                "annotations": { "destructiveHint": true, "idempotentHint": false, "openWorldHint": true },
+            }),
+            Tool::PasteTerminalImage => json!({
+                "name": name, "title": "Paste image into terminal",
+                "description": "Paste an image into a terminal as pasting one from the clipboard does: the image is saved as a file on the machine the terminal runs on and its path is pasted, which Codex and Claude Code take as the image. Returns the tab and `path`, where the image was saved.",
+                "inputSchema": schema(json!({ "project": project(), "terminal": terminal(), "image_base64": { "type": "string", "minLength": 1, "description": "The image file's bytes, base64-encoded." }, "extension": { "type": "string", "default": "png", "description": "The image's file extension: png, jpg, gif, webp..." } }), &["terminal", "image_base64"]),
                 "annotations": { "destructiveHint": true, "idempotentHint": false, "openWorldHint": true },
             }),
             Tool::RenameTerminal => json!({
@@ -706,6 +718,13 @@ impl Tool {
                     "grouped": { "type": "boolean", "description": "Group the projects by the machine they run on." },
                     "search": { "type": "string", "description": "Text the shown projects have; empty for all." },
                 }), &[]),
+                "annotations": { "destructiveHint": false, "idempotentHint": true },
+            }),
+            Tool::SetRightPanelVisibility => json!({
+                "name": name,
+                "title": "Show or hide the right panel",
+                "description": "Show or hide the window's right panel (Solution Explorer, Search, Changes), as the toggle at the right end of the status bar does. Remembered. Returns whether it is shown.",
+                "inputSchema": schema(json!({ "visible": { "type": "boolean" } }), &["visible"]),
                 "annotations": { "destructiveHint": false, "idempotentHint": true },
             }),
             Tool::WaitForEvents => json!({

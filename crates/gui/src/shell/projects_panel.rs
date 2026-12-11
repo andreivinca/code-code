@@ -3,7 +3,6 @@
 use std::path::PathBuf;
 
 use gpui_kit::assets::IconName as AssetIcon;
-use gpui_kit::component::button::{Button, ButtonVariants as _};
 use gpui_kit::component::input::{Input, InputEvent, InputState};
 use gpui_kit::component::menu::{ContextMenuExt as _, DropdownMenu as _, PopupMenuItem};
 use gpui_kit::component::resizable::{HandleEdge, resize_handle};
@@ -18,7 +17,7 @@ use code_code_core::state::{ProjectsFilter, ProjectsView, SharedState};
 use code_code_core::workspace::RunState;
 
 use crate::theme;
-use crate::ui::icons;
+use crate::ui::{buttons, icons};
 
 /// The list of projects on the left. Shared by every workspace, which places it in its layout.
 pub struct ProjectsPanel {
@@ -126,12 +125,8 @@ impl ProjectsPanel {
             .text_sm()
             .child(div().flex_1().font_weight(FontWeight::SEMIBOLD).child("Projects"))
             .child(
-                Button::new("filter-projects")
-                    .icon(Icon::new(AssetIcon::ListFilter))
-                    .ghost()
-                    .xsmall()
+                buttons::icon_button("filter-projects", AssetIcon::ListFilter, filter_tooltip)
                     .selected(filter.is_some())
-                    .tooltip(filter_tooltip)
                     .dropdown_menu(move |menu, _, _| {
                         let choices = std::iter::once((None, "All Projects".to_string()))
                             .chain(std::iter::once((Some(ProjectsFilter::ThisMachine), "This Machine".to_string())))
@@ -146,18 +141,14 @@ impl ProjectsPanel {
                     }),
             )
             .child(
-                Button::new("group-projects")
-                    .icon(Icon::new(AssetIcon::ListTree))
-                    .ghost()
-                    .xsmall()
+                buttons::icon_button("group-projects", AssetIcon::ListTree, "Group by Machine")
                     .selected(grouped)
-                    .tooltip("Group by Machine")
                     .on_click(cx.listener(|this, _, _, cx| this.change_view(|view| view.grouped = !view.grouped, cx))),
             )
             .child({
                 let open_commands = shell.upgrade().map(|s| s.read(cx).open_commands()).unwrap_or_default();
                 let remote_commands = shell.upgrade().map(|s| s.read(cx).remote_commands()).unwrap_or_default();
-                Button::new("add-project").icon(IconName::Plus).ghost().xsmall().tooltip("Add Project").dropdown_menu(move |mut menu, _, _| {
+                buttons::icon_button("add-project", IconName::Plus, "Add Project").dropdown_menu(move |mut menu, _, _| {
                     for &label in open_commands.iter() {
                         let shell = shell.clone();
                         menu = menu.item(PopupMenuItem::new(label).on_click(move |_, window, cx| prompt_open(shell.clone(), label, false, window, cx)));
@@ -253,7 +244,7 @@ impl Render for ProjectsPanel {
                 div()
                     .flex_none()
                     .p_1()
-                    .child(Input::new(&self.search).small().cleanable(true).prefix(Icon::new(AssetIcon::Search).xsmall().text_color(muted))),
+                    .child(Input::new(&self.search).h(px(32.)).rounded(buttons::BUTTON_RADIUS).cleanable(true).prefix(Icon::new(AssetIcon::Search).xsmall().text_color(muted))),
             )
             .child(v_flex().id("projects-list").flex_1().min_h_0().overflow_y_scroll().children(items).children(nothing))
             .child(

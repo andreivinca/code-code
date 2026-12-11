@@ -10,7 +10,7 @@ use gpui_kit::*;
 use code_code_core::workspace::{Content, RunState};
 
 use super::WorkspaceView;
-use super::actions::{ToggleLocalTerminals, ToggleProjects};
+use super::actions::{ToggleLocalTerminals, ToggleProjects, ToggleRightPanel};
 use crate::theme;
 use crate::ui::status_bar;
 use crate::ui::status_details::{Dismissed, StatusDetails};
@@ -83,6 +83,13 @@ impl WorkspaceView {
             Tooltip::new(if projects_visible { "Hide Projects" } else { "Show Projects" }).action(&ToggleProjects, None).build(window, cx)
         })
         .on_click(cx.listener(|this, _, window, cx| this.toggle_projects(window, cx)));
+        let right_visible = self.right_panel_visible();
+        let right_panel_toggle = status_bar::icon_button("toggle-right-panel", right_panel_toggle_icon(right_visible), fg)
+            .mr(px(-8.))
+            .tooltip(move |window, cx| {
+                Tooltip::new(if right_visible { "Hide Right Panel" } else { "Show Right Panel" }).action(&ToggleRightPanel, None).build(window, cx)
+            })
+            .on_click(cx.listener(|this, _, _, cx| this.toggle_right_panel(cx)));
         let right = h_flex()
             .flex_1()
             .min_w_0()
@@ -109,7 +116,9 @@ impl WorkspaceView {
                     .on_click(cx.listener(|this, _, window, cx| this.toggle_status_details(window, cx))),
             )
             .when(errors + warnings > 0, |this| this.child(format!("{errors} errors, {warnings} warnings")))
-            .children(position);
+            .children(position)
+            .child(div().flex_1())
+            .child(right_panel_toggle);
         h_flex().h(px(24.)).flex_none().text_xs().children(local).children(projects).child(right)
     }
 
@@ -134,4 +143,9 @@ impl WorkspaceView {
 /// The icon of a button that hides a panel on the left while it is `visible`, else shows it.
 fn panel_toggle_icon(visible: bool) -> Icon {
     Icon::new(if visible { gpui_kit::assets::IconName::PanelLeftClose } else { gpui_kit::assets::IconName::PanelLeftOpen })
+}
+
+/// The icon of a button that hides the right panel while it is `visible`, else shows it.
+fn right_panel_toggle_icon(visible: bool) -> Icon {
+    Icon::new(if visible { gpui_kit::assets::IconName::PanelRightClose } else { gpui_kit::assets::IconName::PanelRightOpen })
 }

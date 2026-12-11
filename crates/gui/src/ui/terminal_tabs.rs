@@ -3,7 +3,6 @@
 
 use code_code_core::terminal::{Exit, TerminalKind};
 use code_code_core::workspace::TerminalTab;
-use gpui_kit::component::button::Button;
 use gpui_kit::component::{Icon, IconName, Sizable as _, h_flex};
 use gpui_kit::*;
 
@@ -59,5 +58,5 @@ pub fn new_terminal_button(id: &'static str, tooltip: &'static str, on_click: im
         .h(tabs::TAB_HEIGHT)
         .ml_1()
         .items_center()
-        .child(buttons::ghost_button(Button::new(id)).icon(IconName::Plus).xsmall().tooltip(tooltip).on_click(on_click))
+        .child(buttons::icon_button(id, IconName::Plus, tooltip).on_click(on_click))
 }

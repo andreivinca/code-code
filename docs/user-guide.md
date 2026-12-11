@@ -28,7 +28,9 @@ code-code context [project]    # what you have in front of you, as JSON, for age
   the grouping are remembered.
 - **Editor** (center) with the **terminal panel** below it: the project's terminals, which run
   where the project runs.
-- **Solution Explorer** (right).
+- **Solution Explorer** (right), with Search and Changes. The panel icon at the end of the
+  status bar, ☰ > View > Right Panel or Ctrl+Alt+B shows or hides it; showing one of its tabs
+  (Ctrl+Shift+E, Ctrl+Shift+F, Ctrl+Shift+G) shows it too.
 - The layout is remembered: which panels are shown or hidden, their widths and heights, and
   the right panel's tab. Each project remembers whether its bottom panel was shown.
 - **Status bar:** purple when idle, orange while building or running; shows the cursor
@@ -190,7 +192,10 @@ After a failed build, double-click an error line in the Build tab to jump to it.
 - Drag to select text; double-click selects a word, triple-click a line, Shift+click extends the
   selection. Dragging past the top or bottom scrolls. Ctrl+C copies while text is selected
   (otherwise it interrupts the program), Ctrl+Shift+C always copies.
-- Ctrl+V pastes. Scroll with the wheel. Typing `exit` closes a shell tab.
+- Ctrl+V pastes. When the clipboard holds an image and no text (a screenshot), the image is
+  saved as a file where the terminal runs (on the remote machine for a remote project) and its
+  path is pasted, which Codex and Claude Code take as the image. Scroll with the wheel or the
+  scrollbar on the right. Typing `exit` closes a shell tab.
 
 ## Keyboard shortcuts
 
@@ -216,6 +221,7 @@ After a failed build, double-click an error line in the Build tab to jump to it.
 | Ctrl+Tab / Ctrl+Shift+Tab | Next / previous tab |
 | Alt+Left / Alt+Right | Back / forward through the current project's editor locations |
 | Ctrl+` / Ctrl+Shift+` | Toggle terminal panel / New terminal |
+| Ctrl+Alt+B | Show or hide the right panel (Solution Explorer, Search, Changes) |
 | Ctrl+[ | Select the active file in Solution Explorer |
 | F2, Ctrl+C, Ctrl+V, Delete | In Solution Explorer: rename, copy a file, paste it, delete |
 
@@ -225,7 +231,8 @@ On macOS, Cmd replaces Ctrl for the Ctrl-letter shortcuts.
 
 - **File:** Open Solution, Add Remote code-code Project, Open File, Save, Save All, Close
   Solution, Copy MCP Server URL.
-- **View:** Terminal, New Terminal, Sync with Active Document.
+- **View:** Terminal, New Terminal, Local Terminals, Projects, Right Panel, Sync with Active
+  Document.
 - **Build:** Build Solution, Rebuild Solution, Build Startup Projects.
 - **Debug:** Start / Continue, Start Without Debugging, Stop, Restart, Break All, Step Over,
   Step Into, Step Out, Toggle Breakpoint.

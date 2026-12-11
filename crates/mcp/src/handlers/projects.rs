@@ -91,6 +91,13 @@ pub(super) fn close_project(ide: &Model<Ide>, args: &ToolArgs) -> anyhow::Result
     })
 }
 
+/// Show or hide the window's right panel.
+pub(super) fn set_right_panel_visibility(ide: &Model<Ide>, args: &ToolArgs) -> anyhow::Result<Value> {
+    let visible = args.required_boolean("visible")?;
+    ide.update(|ide| ide.set_right_panel_visible(visible));
+    Ok(json!({ "visible": ide.read().right_panel_visible() }))
+}
+
 pub(super) fn set_projects_view(ide: &Model<Ide>, args: &ToolArgs) -> anyhow::Result<Value> {
     ide.update(|ide| {
         let mut view = ide.projects_view();
