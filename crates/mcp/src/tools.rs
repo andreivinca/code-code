@@ -74,11 +74,13 @@ pub enum Tool {
     SetChangesLayout,
     WaitForEvents,
     GetEditorContext,
+    GetAgentInstructions,
+    OpenAgentInstructions,
 }
 
 impl Tool {
     /// Every tool, in the order `tools/list` reports them. A new tool goes here too.
-    const ALL: [Tool; 64] = [
+    const ALL: [Tool; 66] = [
         Tool::ListProjects,
         Tool::GetStatus,
         Tool::Build,
@@ -143,6 +145,8 @@ impl Tool {
         Tool::SetChangesLayout,
         Tool::WaitForEvents,
         Tool::GetEditorContext,
+        Tool::GetAgentInstructions,
+        Tool::OpenAgentInstructions,
     ];
 
     pub fn name(self) -> &'static str {
@@ -211,6 +215,8 @@ impl Tool {
             Tool::SetChangesLayout => "set_changes_layout",
             Tool::WaitForEvents => "wait_for_events",
             Tool::GetEditorContext => "get_editor_context",
+            Tool::GetAgentInstructions => "get_agent_instructions",
+            Tool::OpenAgentInstructions => "open_agent_instructions",
         }
     }
 
@@ -222,7 +228,7 @@ impl Tool {
     /// one) rather than on the list of projects. Such a call for a remote project runs
     /// where that project runs.
     pub fn acts_on_project(self) -> bool {
-        !matches!(self, Tool::ListProjects | Tool::OpenProject | Tool::CloseProject | Tool::MoveProject | Tool::SetProjectsView | Tool::SetRightPanelVisibility | Tool::SetChangesLayout)
+        !matches!(self, Tool::ListProjects | Tool::OpenProject | Tool::CloseProject | Tool::MoveProject | Tool::SetProjectsView | Tool::SetRightPanelVisibility | Tool::SetChangesLayout | Tool::GetAgentInstructions | Tool::OpenAgentInstructions)
     }
 
     /// The tool as `tools/list` describes it: name, title, description and input schema.
@@ -768,6 +774,20 @@ impl Tool {
                 "description": "What the user has in front of them in a project, to understand 'this' and 'here': the active file with the caret (1-based line and column) and the selected text with its range, the files with unsaved changes, the branch, the run state and the last build's counts, and the debugger's state with where it paused. next_event is the seq to pass as since to wait_for_events.",
                 "inputSchema": schema(json!({ "project": project() }), &[]),
                 "annotations": { "readOnlyHint": true },
+            }),
+            Tool::GetAgentInstructions => json!({
+                "name": name,
+                "title": "Get agent instructions",
+                "description": "The user's suggestions on how to work with code-code, the same text the server's instructions end with. Read them first when your client does not show server instructions. Returns path (the file the user edits) and text.",
+                "inputSchema": schema(json!({}), &[]),
+                "annotations": { "readOnlyHint": true },
+            }),
+            Tool::OpenAgentInstructions => json!({
+                "name": name,
+                "title": "Open agent instructions",
+                "description": "Show the file of suggestions for agents in an editor tab of the project shown, as the command palette's 'MCP: Open Agent Instructions' does, writing code-code's default suggestions there first when there is no file yet. Returns its path.",
+                "inputSchema": schema(json!({}), &[]),
+                "annotations": { "destructiveHint": false, "idempotentHint": true, "openWorldHint": false },
             }),
         }
     }

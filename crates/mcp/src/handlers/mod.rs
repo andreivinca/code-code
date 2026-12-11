@@ -7,6 +7,7 @@ mod editing;
 mod explorer;
 mod files;
 mod git;
+mod instructions;
 mod projects;
 mod run;
 mod terminals;
@@ -133,6 +134,8 @@ async fn server_tool(ide: &Model<Ide>, tool: Tool, args: &ToolArgs) -> anyhow::R
         Tool::SetChangesLayout => projects::set_changes_layout(ide, args),
         Tool::WaitForEvents => activity::wait_for_events(ide, args).await,
         Tool::GetEditorContext => activity::get_editor_context(ide, args),
+        Tool::GetAgentInstructions => instructions::get_agent_instructions(),
+        Tool::OpenAgentInstructions => instructions::open_agent_instructions(ide),
     }
 }
 

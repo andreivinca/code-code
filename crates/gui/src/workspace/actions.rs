@@ -3,6 +3,7 @@
 
 use std::path::PathBuf;
 
+use code_code_core::agent_instructions;
 use code_code_core::plugin::BuildScope;
 use code_code_core::workspace::{Command, Step};
 use gpui_kit::component::input::GoToDefinition;
@@ -56,6 +57,7 @@ gpui_kit::actions!(
         CopyInExplorer,
         PasteInExplorer,
         DeleteInExplorer,
+        OpenAgentInstructions,
     ]
 );
 
@@ -153,6 +155,7 @@ fn palette_commands() -> Vec<(&'static str, Box<dyn Action>)> {
         ("View: Toggle Local Terminals", Box::new(ToggleLocalTerminals)),
         ("View: Toggle Projects", Box::new(ToggleProjects)),
         ("View: Toggle Right Panel", Box::new(ToggleRightPanel)),
+        ("MCP: Open Agent Instructions", Box::new(OpenAgentInstructions)),
     ]
 }
 
@@ -195,6 +198,7 @@ impl WorkspaceView {
             .on_action(cx.listener(Self::on_toggle_projects))
             .on_action(cx.listener(Self::on_toggle_right_panel))
             .on_action(cx.listener(Self::on_reveal))
+            .on_action(cx.listener(Self::on_open_agent_instructions))
     }
 
     /// Open the command palette. A command chosen there runs as its key would in the
@@ -271,6 +275,14 @@ impl WorkspaceView {
             }
         })
         .detach();
+    }
+
+    /// Open the suggestions the MCP server gives agents, a file of the code-code app.
+    fn on_open_agent_instructions(&mut self, _: &OpenAgentInstructions, window: &mut Window, cx: &mut Context<Self>) {
+        match agent_instructions::ensure() {
+            Ok(path) => self.send(Command::OpenFile { path, focus: true }, window, cx),
+            Err(error) => self.report(&error),
+        }
     }
 
     fn on_close_project(&mut self, _: &CloseProject, _: &mut Window, cx: &mut Context<Self>) {

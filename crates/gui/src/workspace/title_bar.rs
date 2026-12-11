@@ -118,6 +118,7 @@ impl WorkspaceView {
                                     .item(PopupMenuItem::new("Copy MCP Server URL").on_click(move |_, _, cx| {
                                         cx.write_to_clipboard(ClipboardItem::new_string(mcp_url.clone()));
                                     }))
+                                    .menu("Open Agent Instructions", Box::new(OpenAgentInstructions))
                             })
                             .submenu("View", window, cx, move |menu, _, _| {
                                 menu.menu("Terminal", Box::new(ToggleTerminal))

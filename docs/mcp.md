@@ -35,6 +35,20 @@ claude mcp add --transport http code-code http://127.0.0.1:47811/mcp
 
 Supported protocol versions: `2025-06-18`, `2025-03-26`, `2024-11-05`.
 
+## Agent instructions
+
+The handshake's `instructions` say how the tools fit together, then add the user's suggestions for
+agents: `agent-instructions.md` in code-code's config folder (`%APPDATA%\code-code` on Windows,
+`~/.config/code-code` on Linux). The file belongs to the code-code app, not to a project. It is
+read again for each session, so edits count from the next connection. Until the file exists,
+agents get code-code's default suggestions; ☰ > File > Open Agent Instructions (or the command
+palette's **MCP: Open Agent Instructions**) writes them to the file and opens it in a tab.
+
+The default suggestions enforce nothing; every tool stays available. They recommend that an agent
+not change a project's code itself, but open a terminal in that project's terminal panel, start a
+CLI agent there (`claude`, `codex`), and hand that project agent the task: investigate, check,
+change the code. It then follows the work with `get_terminal_output` and `wait_for_events`.
+
 ## Choosing the project
 
 Most tools take an optional `project`: a project's **name**, its **git branch** or its
@@ -116,6 +130,8 @@ the terminal tools (`open_terminal`, `execute_terminal_command`, `get_terminal_o
 | `set_changes_layout` | `layout` (required: `tree` or `list`) | Lays out the changed files in the window's Changes panel as a tree of their folders or as a list, as the panel's List / Tree switcher does. Remembered. Returns `layout`. |
 | `wait_for_events` | `project`, `events` (names to wait for; default all), `since` (a seq), `timeout_seconds` (default 60) | Waits until something happens in the project, instead of polling, and returns `events` (each with `seq`, `event`, `project` and its details), `next` (pass it as `since` next time) and `missed_some`. See [Events](#events). |
 | `get_editor_context` | `project` | What the user has in front of them: `active_file` with the caret (`line`, `column`) and `selection` (`start`, `end`, `text`), `unsaved_files`, `branch`, `status`, `run` (state and last build counts), `debugger` (state, and where it `paused`), and `next_event`, the seq to wait from. |
+| `get_agent_instructions` | none | The user's suggestions for agents, as the handshake's instructions end with them: `path` (the file) and `text`. For clients that do not show server instructions. |
+| `open_agent_instructions` | none | Shows the suggestions file in an editor tab of the project shown, as **MCP: Open Agent Instructions** does, writing the default suggestions first when there is no file. Returns `opened`, its path. |
 
 ### Terminal examples
 

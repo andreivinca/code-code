@@ -150,6 +150,7 @@ MCP Server URL). The port is `mcp_port` in `%APPDATA%\code-code\state.json`.
 | `set_right_panel_visibility` | Show or hide the right panel (Solution Explorer, Search, Changes) |
 | `wait_for_events` | Wait for builds, apps, the debugger, saves and branch switches instead of polling |
 | `get_editor_context` | The user's file, caret and selection, unsaved files, build and debugger state |
+| `get_agent_instructions` / `open_agent_instructions` | The user's suggestions for agents / show their file in a tab |
 | `list_remote_projects` / `list_remote_directory` | Projects open in another machine's code-code / its folders, over ssh |
 | `add_remote_project` | Add a project of another machine; tools given its path then run there |
 | `add_all_remote_projects` | Add every project of another machine, and those it gets later |
@@ -157,6 +158,11 @@ MCP Server URL). The port is `mcp_port` in `%APPDATA%\code-code\state.json`.
 Tools take an optional `project` (name, git branch or solution path); the
 default is the project shown in the IDE. `project: "@local"` is this machine's
 own terminals, the panel left of the Projects panel.
+
+The server tells agents how to use it, then adds the user's own suggestions from
+`agent-instructions.md` in code-code's config folder: ☰ > File > Open Agent
+Instructions (or **MCP: Open Agent Instructions** in the command palette) opens it
+in a tab, starting it with code-code's default suggestions.
 
 Without a window, `code-code serve [path/to/YourSolution.slnx]` runs code-code
 as a service piloted through MCP: the same projects, builds, apps, terminals

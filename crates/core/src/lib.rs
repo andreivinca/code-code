@@ -7,6 +7,7 @@
 //! The engine runs on one thread: [`runtime`] holds its tasks, which the host
 //! drives, and [`events`] tells frontends what changed.
 
+pub mod agent_instructions;
 pub mod debugger;
 pub mod document;
 pub mod events;

@@ -3,6 +3,7 @@
 
 use std::sync::Arc;
 
+use code_code_core::agent_instructions;
 use serde_json::{Value, json};
 use smol::channel::{Sender, bounded};
 
@@ -18,7 +19,8 @@ the project starts (`get_status` run.options) and runs it, each app in its own t
 output with `get_terminal_output` and end them with `stop`. Use `list_terminals` for every bottom-panel \
 tab and its stable id, `open_terminal` for a new shell, and `execute_terminal_command` or \
 `send_terminal_input` for an existing live PTY. Submitted input runs asynchronously; read its output \
-separately. Debugger output-only tabs cannot accept terminal input.";
+separately. Debugger output-only tabs cannot accept terminal input. The user's suggestions for agents follow; \
+`get_agent_instructions` reads them again.";
 
 /// Which tool a call is for.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -107,7 +109,7 @@ fn handle_message(message: Value, router: &Router) -> Option<Value> {
                 "protocolVersion": version,
                 "capabilities": { "tools": { "listChanged": false } },
                 "serverInfo": { "name": "code-code", "title": "code-code", "version": env!("CARGO_PKG_VERSION") },
-                "instructions": INSTRUCTIONS,
+                "instructions": instructions(),
             }))
         }
         "ping" => Ok(json!({})),
@@ -119,6 +121,12 @@ fn handle_message(message: Value, router: &Router) -> Option<Value> {
         Ok(result) => json!({ "jsonrpc": "2.0", "id": id, "result": result }),
         Err((code, message)) => error_response(id, code, &message),
     })
+}
+
+/// What the server tells agents at the handshake: how its tools fit together, then the
+/// user's suggestions, read again for each session so changes to the file count at once.
+fn instructions() -> String {
+    format!("{INSTRUCTIONS}\n\n{}", agent_instructions::read())
 }
 
 pub(super) fn error_response(id: Value, code: i64, message: &str) -> Value {
@@ -163,6 +171,18 @@ mod tests {
         assert!(list["result"]["tools"].as_array().unwrap().iter().any(|t| t["name"] == "build"));
         let unknown = handle_payload(json!({"jsonrpc":"2.0","id":3,"method":"nope"}), &router).unwrap();
         assert_eq!(unknown["error"]["code"], -32601);
+    }
+
+    #[test]
+    fn the_handshake_ends_with_the_users_suggestions() {
+        let (tx, _rx) = smol::channel::unbounded();
+        let router = Router::new(tx, Vec::new());
+        let init = handle_payload(json!({"jsonrpc":"2.0","id":1,"method":"initialize","params":{}}), &router).unwrap();
+        let instructions = init["result"]["instructions"].as_str().unwrap();
+        assert!(instructions.starts_with(super::INSTRUCTIONS));
+        assert!(instructions.ends_with(&code_code_core::agent_instructions::read()));
+        assert!(!crate::Tool::GetAgentInstructions.acts_on_project());
+        assert!(!crate::Tool::OpenAgentInstructions.acts_on_project());
     }
 
     #[test]
