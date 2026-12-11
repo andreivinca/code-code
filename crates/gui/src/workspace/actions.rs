@@ -67,6 +67,10 @@ const TREE: &str = "Tree";
 /// The key context of a focused editor (gpui-kit's `Input`), for the actions it handles itself.
 const EDITOR: &str = "Input";
 
+/// The key context of a focused terminal, which takes Tab and Shift+Tab as input
+/// instead of moving focus.
+const TERMINAL: &str = "Terminal";
+
 /// `mod!("s")` is Cmd+S on macOS and Ctrl+S elsewhere (like Visual Studio).
 macro_rules! m {
     ($keys:literal) => {
@@ -113,6 +117,8 @@ pub fn bind_keys(cx: &mut App) {
         KeyBinding::new(m!("c"), CopyInExplorer, Some(TREE)),
         KeyBinding::new(m!("v"), PasteInExplorer, Some(TREE)),
         KeyBinding::new("delete", DeleteInExplorer, Some(TREE)),
+        KeyBinding::new("tab", NoAction, Some(TERMINAL)),
+        KeyBinding::new("shift-tab", NoAction, Some(TERMINAL)),
     ]);
 }
 
