@@ -30,6 +30,10 @@ pub fn apply(cx: &mut App) {
     if cfg!(windows) {
         theme.mono_font_family = "Cascadia Mono".into();
     }
+    #[cfg(target_os = "linux")]
+    if let Some(family) = desktop_monospace_family() {
+        theme.mono_font_family = family.into();
+    }
     // The editor paints its own background (by default a darker input color); match the
     // app's, so the active document tab runs into the editor seamlessly.
     let mut highlight = (*theme.highlight_theme).clone();
@@ -69,6 +73,18 @@ pub fn apply(cx: &mut App) {
     colors.status_bar = c(0x1f1f1f);
     colors.selection = c(0x264f78);
     colors.caret = c(0xdcdcdc);
+}
+
+/// The family fontconfig picks for `monospace`: the desktop's terminal font, the one
+/// foot and the other Linux terminals fall back to.
+#[cfg(target_os = "linux")]
+fn desktop_monospace_family() -> Option<String> {
+    use fontconfig::{FC_FAMILY, Fontconfig, Pattern};
+
+    let fontconfig = Fontconfig::new()?;
+    let mut pattern = Pattern::new(&fontconfig);
+    pattern.add_string(FC_FAMILY, c"monospace");
+    pattern.font_match().get_string(FC_FAMILY).map(str::to_owned)
 }
 
 /// The color of the header or the status bar: `color`, 30% transparent over the panels' `panel` color.

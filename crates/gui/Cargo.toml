@@ -14,3 +14,6 @@ smol.workspace = true
 lsp-types.workspace = true
 dirs = "6"
 alacritty_terminal = "0.26.0"
+
+[target.'cfg(target_os = "linux")'.dependencies]
+fontconfig = "0.10"
