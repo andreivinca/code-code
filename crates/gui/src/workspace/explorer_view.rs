@@ -140,6 +140,7 @@ impl WorkspaceView {
                 h_flex()
                     .h(tabs::STRIP_HEIGHT)
                     .flex_none()
+                    .justify_end()
                     .px_1()
                     .gap_0p5()
                     .border_b_1()

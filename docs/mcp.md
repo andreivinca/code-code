@@ -110,8 +110,10 @@ the terminal tools (`open_terminal`, `execute_terminal_command`, `get_terminal_o
 | `list_branches` | `project` | The `current` branch, the local `branches` and the `worktrees` of the project's repository. |
 | `switch_branch` | `branch` (required), `project` | `git switch`, as the branch menu does; open files reload. Rejected while files have unsaved changes, or with git's message. Returns the `branch` now checked out. |
 | `close_project` | `project`, `discard` (default false) | Takes the project out of the list, as its close button does: its terminals and apps end. With unsaved changes only when `discard`. A remote project goes on running on its machine. Returns the projects left. |
+| `move_project` | `to` (required: a zero-based index in the list), `project` | Moves the project to that place in code-code's list, as dragging its row in the Projects panel does; the shown project stays shown. Remembered. Returns the projects in their new order. |
 | `set_projects_view` | `filter` (`all`, `this_machine` or a machine's host), `grouped`, `search` | What the window's Projects panel shows, as its filter menu, Group by Machine button and search box do; what is not given stays. The filter and the grouping are remembered, the search is not. Returns the view and the projects it `shown`. |
 | `set_right_panel_visibility` | `visible` (required) | Shows or hides the window's right panel (Solution Explorer, Search, Changes), as the toggle at the end of the status bar does. Remembered. Returns `visible`. |
+| `set_changes_layout` | `layout` (required: `tree` or `list`) | Lays out the changed files in the window's Changes panel as a tree of their folders or as a list, as the panel's List / Tree switcher does. Remembered. Returns `layout`. |
 | `wait_for_events` | `project`, `events` (names to wait for; default all), `since` (a seq), `timeout_seconds` (default 60) | Waits until something happens in the project, instead of polling, and returns `events` (each with `seq`, `event`, `project` and its details), `next` (pass it as `since` next time) and `missed_some`. See [Events](#events). |
 | `get_editor_context` | `project` | What the user has in front of them: `active_file` with the caret (`line`, `column`) and `selection` (`start`, `end`, `text`), `unsaved_files`, `branch`, `status`, `run` (state and last build counts), `debugger` (state, and where it `paused`), and `next_event`, the seq to wait from. |
 
@@ -187,8 +189,8 @@ Once added, every tool given that `path` as `project` (or acting on the remote p
 is shown) runs on that machine: `build`, `start`, terminals, debugging and files. File paths
 are that machine's: a file tool given only a `path` runs on the remote project whose folder holds
 it (`C:\Users\me\Repo\src\App.cs` and `c:/users/me/repo/src/App.cs` alike for a Windows
-machine). Only `list_projects`, `open_project`, `close_project`, `set_projects_view` and
-`set_right_panel_visibility` act on this code-code's own list.
+machine). Only `list_projects`, `open_project`, `close_project`, `move_project`, `set_projects_view`,
+`set_right_panel_visibility` and `set_changes_layout` act on this code-code's own list.
 
 ### Events
 

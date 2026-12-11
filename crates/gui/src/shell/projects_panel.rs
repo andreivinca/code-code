@@ -1,6 +1,7 @@
 //! The Projects panel: the list of open projects on the left of the window.
 
 use std::path::PathBuf;
+use std::rc::Rc;
 
 use gpui_kit::assets::IconName as AssetIcon;
 use gpui_kit::component::input::{Input, InputEvent, InputState};
@@ -17,8 +18,7 @@ use code_code_core::state::{ProjectsFilter, ProjectsView, SharedState};
 use code_code_core::workspace::RunState;
 
 use crate::theme;
-use crate::ui::tabs::{self, TabColors};
-use crate::ui::{buttons, icons};
+use crate::ui::{buttons, icons, sliding, tabs};
 
 /// The list of projects on the left. Shared by every workspace, which places it in its layout.
 pub struct ProjectsPanel {
@@ -136,8 +136,8 @@ impl ProjectsPanel {
         h_flex()
             .h(tabs::STRIP_HEIGHT)
             .flex_none()
-            .px_2()
-            .bg(TabColors::new(cx).strip)
+            .pl_4()
+            .pr_2()
             .gap_1()
             .border_b_1()
             .border_color(cx.theme().border)
@@ -182,6 +182,11 @@ impl Render for ResizePanel {
     }
 }
 
+/// A list of projects whose rows are reordered by dragging: all of them, or when grouped
+/// by machine, the projects of one machine (`None` for this one).
+#[derive(Clone, PartialEq)]
+struct ProjectList(Option<String>);
+
 struct Row {
     /// Its index in the engine's list.
     ix: usize,
@@ -218,17 +223,33 @@ impl Render for ProjectsPanel {
         if grouped {
             shown.sort_by(|a, b| (&a.machine, a.ix).cmp(&(&b.machine, b.ix)));
         }
-        let mut items: Vec<AnyElement> = Vec::new();
-        let mut machine_shown = None;
+        let nothing = shown.is_empty();
+        let mut groups: Vec<(Option<String>, Vec<Row>)> = Vec::new();
         for row in shown {
-            if grouped && machine_shown.as_ref() != Some(&row.machine) {
-                items.push(group_header(row.machine.as_deref(), cx).into_any_element());
-                machine_shown = Some(row.machine.clone());
+            match groups.last_mut() {
+                Some((machine, rows)) if !grouped || *machine == row.machine => rows.push(row),
+                _ => groups.push((row.machine.clone(), vec![row])),
             }
-            items.push(project_row(row, &self.shell, cx).into_any_element());
         }
+        let items: Vec<AnyElement> = groups
+            .into_iter()
+            .enumerate()
+            .map(|(group, (machine, rows))| {
+                let list = ProjectList(if grouped { machine.clone() } else { None });
+                let order: Rc<[usize]> = rows.iter().map(|row| row.ix).collect();
+                let rows: Vec<AnyElement> = rows
+                    .into_iter()
+                    .enumerate()
+                    .map(|(position, row)| project_row(row, position, &list, &order, &self.shell, cx))
+                    .collect();
+                v_flex()
+                    .children(grouped.then(|| group_header(machine.as_deref(), cx)))
+                    .child(sliding::confine(v_flex().id(("project-list", group)), list, px(0.)).children(rows))
+                    .into_any_element()
+            })
+            .collect();
         let muted = cx.theme().muted_foreground;
-        let nothing = items.is_empty().then(|| div().px_3().py_2().text_xs().text_color(muted).child("No projects match"));
+        let nothing = nothing.then(|| div().px_3().py_2().text_xs().text_color(muted).child("No projects match"));
 
         v_flex()
             .id("projects-panel")
@@ -279,8 +300,17 @@ fn group_header(machine: Option<&str>, cx: &App) -> Div {
         .child(div().truncate().child(machine.unwrap_or("This Machine").to_string()))
 }
 
-/// The row of a project: its run state, icon, name and detail, and a button that closes it.
-fn project_row(row: Row, shell: &WeakEntity<Shell>, cx: &App) -> impl IntoElement + use<> {
+/// The row of a project, at `position` of `list`, whose rows show the projects at `order`
+/// of the engine's list: its icon as an avatar with its run state as a status dot, its name
+/// and detail, and a button that closes it. Dragged, it slides up and down its list.
+fn project_row(
+    row: Row,
+    position: usize,
+    list: &ProjectList,
+    order: &Rc<[usize]>,
+    shell: &WeakEntity<Shell>,
+    cx: &App,
+) -> AnyElement {
     let theme = cx.theme();
     let (fg, muted, hover, active_bg) = (theme.foreground, theme.muted_foreground, theme.list_hover, theme.list_active);
     let ix = row.ix;
@@ -290,7 +320,13 @@ fn project_row(row: Row, shell: &WeakEntity<Shell>, cx: &App) -> impl IntoElemen
         Some(RunState::Running) => Some(rgb(theme::RUNNING).into()),
         _ => None,
     };
-    let (s_click, s_close, s_menu) = (shell.clone(), shell.clone(), shell.clone());
+    let (s_click, s_close, s_menu, s_move) = (shell.clone(), shell.clone(), shell.clone(), shell.clone());
+    let order = order.clone();
+    let move_row = move |from: usize, to: usize, _: &mut Window, cx: &mut App| {
+        if let Some(shell) = s_move.upgrade() {
+            shell.read(cx).ide().update(|ide| ide.move_project(order[from], order[to]));
+        }
+    };
     let close = div()
         .id(("close-project", ix))
         .size(px(16.))
@@ -312,11 +348,38 @@ fn project_row(row: Row, shell: &WeakEntity<Shell>, cx: &App) -> impl IntoElemen
             }
         });
     let (path, remote) = (row.path.clone(), row.machine.is_some());
-    let icon = match row.kind.as_str() {
-        FOLDER_KIND => Icon::new(IconName::Folder).text_color(rgb(theme::FOLDER)),
-        kind => Icon::default().path(icons::project_icon(kind)).text_color(rgb(theme::ACCENT)),
+    let (icon, color): (Icon, Hsla) = match row.kind.as_str() {
+        FOLDER_KIND => (Icon::new(IconName::Folder), rgb(theme::FOLDER).into()),
+        kind => (Icon::default().path(icons::project_icon(kind)), rgb(theme::ACCENT).into()),
     };
-    h_flex()
+    let row_bg = if row.active { theme.sidebar.blend(active_bg) } else { theme.sidebar };
+    let avatar = div()
+        .relative()
+        .size(px(32.))
+        .flex_none()
+        .flex()
+        .items_center()
+        .justify_center()
+        .rounded_full()
+        .bg(color.opacity(0.15))
+        .child(icon.small().text_color(color))
+        .when_some(dot, |el, dot| {
+            // The ring takes the row's color, so the dot stands apart from the avatar.
+            el.child(
+                div()
+                    .absolute()
+                    .right(px(-1.))
+                    .bottom(px(-1.))
+                    .size(px(11.))
+                    .rounded_full()
+                    .border_2()
+                    .border_color(row_bg)
+                    .bg(dot)
+                    .when(!row.active, |el| el.group_hover(group.clone(), |s| s.border_color(theme.sidebar.blend(hover)))),
+            )
+        });
+    let held = sliding::is_dragged(list, position, cx);
+    let row_element = h_flex()
         .id(("project", ix))
         .group(group.clone())
         .min_h(px(44.))
@@ -326,8 +389,8 @@ fn project_row(row: Row, shell: &WeakEntity<Shell>, cx: &App) -> impl IntoElemen
         .cursor_pointer()
         .when(row.active, |el| el.bg(active_bg))
         .when(!row.active, |el| el.hover(|s| s.bg(hover)))
-        .child(div().size(px(7.)).flex_none().rounded_full().when_some(dot, |d, c| d.bg(c)))
-        .child(icon.small())
+        .when(held, |el| el.bg(if row.active { row_bg } else { theme.sidebar.blend(hover) }))
+        .child(avatar)
         .child(
             v_flex()
                 .flex_1()
@@ -344,7 +407,8 @@ fn project_row(row: Row, shell: &WeakEntity<Shell>, cx: &App) -> impl IntoElemen
         .child(close)
         .on_click(move |_, window, cx| {
             let _ = s_click.update(cx, |s, cx| s.activate(ix, window, cx));
-        })
+        });
+    let row_element = sliding::reorderable(row_element, list.clone(), position, Axis::Vertical, move_row, cx)
         .context_menu(move |menu, _, _| {
             let (s1, p1, p2) = (s_menu.clone(), path.clone(), path.clone());
             menu.item(PopupMenuItem::new("Close Project").on_click(move |_, window, cx| {
@@ -355,7 +419,8 @@ fn project_row(row: Row, shell: &WeakEntity<Shell>, cx: &App) -> impl IntoElemen
                 cx.write_to_clipboard(ClipboardItem::new_string(p1.display().to_string()));
             }))
             .when(!remote, |menu| menu.item(PopupMenuItem::new("Open Containing Folder").on_click(move |_, _, cx| cx.reveal_path(&p2))))
-        })
+        });
+    sliding::lifted(row_element, list, position, cx)
 }
 
 /// The line under a project's name: the plugin's detail and, for a project of

@@ -17,7 +17,7 @@ use code_code_core::handle::WeakWorkspaceHandle;
 use code_code_core::terminal::{ScreenCell, SelectionUnit, TerminalScreen, TerminalSize};
 use code_code_core::workspace::{Command, Reply, TerminalAction, TerminalTab};
 use gpui_kit::component::ActiveTheme as _;
-use gpui_kit::component::scroll::{Scrollbar, ScrollbarMode};
+use gpui_kit::component::scroll::Scrollbar;
 use gpui_kit::*;
 
 use colors::to_hsla;
@@ -309,7 +309,7 @@ impl Render for TerminalView {
                 };
                 element
             }))
-            .child(Scrollbar::vertical(&self.scroll).mode(ScrollbarMode::Always))
+            .child(Scrollbar::vertical(&self.scroll))
     }
 }
 

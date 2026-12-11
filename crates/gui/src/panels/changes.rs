@@ -1,10 +1,12 @@
-//! The Changes panel: the git working tree's changed files as a folder tree.
+//! The Changes panel: the git working tree's changed files as a folder tree or a list.
 //! Clicking a file asks the workspace to show its diff.
 
 use std::collections::BTreeMap;
 use std::path::PathBuf;
 use std::time::Duration;
 
+use gpui_kit::assets::IconName as AssetIcon;
+use gpui_kit::component::button::ButtonGroup;
 use gpui_kit::component::tree::{TreeItem, TreeState, tree};
 use gpui_kit::component::{ActiveTheme as _, Icon, IconName, Sizable as _, h_flex, v_flex};
 use gpui_kit::prelude::FluentBuilder as _;
@@ -12,6 +14,7 @@ use gpui_kit::*;
 
 use code_code_core::git::{Change, ChangeKind};
 use code_code_core::handle::WeakWorkspaceHandle;
+use code_code_core::state::{ChangesLayout, SharedState};
 use code_code_core::workspace::{Command, RepoChanges, Reply};
 use crate::theme;
 use crate::ui::{buttons, icons, tree_row};
@@ -26,6 +29,10 @@ pub struct ChangesPanel {
     root: Option<PathBuf>,
     changes: Vec<Change>,
     tree: Entity<TreeState>,
+    /// Where the layout is remembered; an agent may change it too.
+    state: SharedState,
+    /// The layout the rows of `tree` were made for.
+    layout: ChangesLayout,
     loaded: bool,
     refreshing: bool,
     /// Refresh again once the running one finishes.
@@ -36,7 +43,7 @@ pub struct ChangesPanel {
 impl EventEmitter<ChangesEvent> for ChangesPanel {}
 
 impl ChangesPanel {
-    pub fn new(workspace: WeakWorkspaceHandle, cx: &mut Context<Self>) -> Self {
+    pub fn new(workspace: WeakWorkspaceHandle, state: SharedState, cx: &mut Context<Self>) -> Self {
         let tree = cx.new(|cx| TreeState::new(cx));
         // Commits, checkouts and stashes change the status without touching the
         // watched files, so look again now and then.
@@ -48,7 +55,19 @@ impl ChangesPanel {
                 }
             }
         });
-        let mut this = Self { workspace, root: None, changes: Vec::new(), tree, loaded: false, refreshing: false, stale: false, _poll: poll };
+        let layout = state.borrow().changes_layout;
+        let mut this = Self {
+            workspace,
+            root: None,
+            changes: Vec::new(),
+            tree,
+            state,
+            layout,
+            loaded: false,
+            refreshing: false,
+            stale: false,
+            _poll: poll,
+        };
         this.refresh(cx);
         this
     }
@@ -89,8 +108,7 @@ impl ChangesPanel {
                 if root != this.root || changes != this.changes {
                     this.root = root;
                     this.changes = changes;
-                    let items = build_tree(&this.changes);
-                    this.tree.update(cx, |t, cx| t.set_items(items, cx));
+                    this.fill_rows(cx);
                     cx.notify();
                 }
                 if std::mem::take(&mut this.stale) {
@@ -99,6 +117,50 @@ impl ChangesPanel {
             });
         })
         .detach();
+    }
+
+    /// Remember `layout` and show the changes in it.
+    fn set_layout(&mut self, layout: ChangesLayout, cx: &mut Context<Self>) {
+        let mut state = self.state.borrow_mut();
+        state.changes_layout = layout;
+        state.save();
+        drop(state);
+        self.follow_layout(cx);
+    }
+
+    /// Lay the rows out again if the remembered layout is not the one they have.
+    fn follow_layout(&mut self, cx: &mut Context<Self>) {
+        let layout = self.state.borrow().changes_layout;
+        if layout != self.layout {
+            self.layout = layout;
+            self.fill_rows(cx);
+            cx.notify();
+        }
+    }
+
+    /// Make the rows of the changes, in the panel's layout.
+    fn fill_rows(&mut self, cx: &mut Context<Self>) {
+        let items = match self.layout {
+            ChangesLayout::Tree => build_tree(&self.changes),
+            ChangesLayout::List => build_list(&self.changes),
+        };
+        self.tree.update(cx, |t, cx| t.set_items(items, cx));
+    }
+
+    /// The switcher between the list and the tree of the changes.
+    fn render_layout_switch(&self, cx: &mut Context<Self>) -> ButtonGroup {
+        let list = self.layout == ChangesLayout::List;
+        ButtonGroup::new("changes-layout")
+            .child(buttons::switch_button("changes-as-list", AssetIcon::List, "View as List", list, cx))
+            .child(buttons::switch_button("changes-as-tree", AssetIcon::ListTree, "View as Tree", !list, cx))
+            .on_click(cx.listener(|this, clicked: &Vec<usize>, _, cx| {
+                let layout = if clicked.contains(&0) {
+                    ChangesLayout::List
+                } else {
+                    ChangesLayout::Tree
+                };
+                this.set_layout(layout, cx);
+            }))
     }
 
     fn on_click(&mut self, id: &str, cx: &mut Context<Self>) {
@@ -110,16 +172,21 @@ impl ChangesPanel {
 
 impl Render for ChangesPanel {
     fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        self.follow_layout(cx);
+        let layout_switch = self.render_layout_switch(cx);
         let theme = cx.theme();
         let (muted, border) = (theme.muted_foreground, theme.border);
-        let summary = match (&self.root, self.changes.len()) {
-            (None, _) if !self.loaded => "Reading changes...".to_string(),
-            (None, _) => "Not a git repository".to_string(),
-            (Some(_), 0) => "No changes".to_string(),
-            (Some(_), 1) => "1 changed file".to_string(),
-            (Some(_), n) => format!("{n} changed files"),
+        // How many files changed shows on the Changes tab, so only the other states are told here.
+        let status = match (&self.root, self.changes.len()) {
+            (None, _) if !self.loaded => Some("Reading changes..."),
+            (None, _) => Some("Not a git repository"),
+            (Some(_), 0) => Some("No changes"),
+            (Some(_), _) => None,
         };
         let kinds: Vec<ChangeKind> = self.changes.iter().map(|c| c.kind).collect();
+        // In the list, each file's folder shows beside its name.
+        let folders: Option<Vec<SharedString>> = (self.layout == ChangesLayout::List)
+            .then(|| self.changes.iter().map(|c| c.rel.rsplit_once('/').map_or("", |(folder, _)| folder).to_string().into()).collect());
         let weak = cx.weak_entity();
         v_flex()
             .size_full()
@@ -132,11 +199,12 @@ impl Render for ChangesPanel {
                     .border_b_1()
                     .border_color(border)
                     .text_sm()
+                    .child(layout_switch)
+                    .child(div().flex_1().min_w_0().truncate().text_color(muted).children(status))
                     .child(
                         buttons::icon_button("refresh-changes", IconName::RefreshCw, "Refresh")
                             .on_click(cx.listener(|this, _, _, cx| this.refresh(cx))),
-                    )
-                    .child(div().flex_1().min_w_0().truncate().text_color(muted).child(summary)),
+                    ),
             )
             .when(!self.changes.is_empty(), |el| {
                 el.child(div().flex_1().min_h_0().text_sm().child(tree(&self.tree, move |ix, entry, selected, _, _| {
@@ -153,7 +221,8 @@ impl Render for ChangesPanel {
                             rgb(theme::FOLDER).into(),
                         ),
                     };
-                    let chevron = tree_row::chevron(entry, muted);
+                    let folder = file.and_then(|_| change_index(&id)).and_then(|i| folders.as_ref().map(|folders| folders[i].clone()));
+                    let chevron = folders.is_none().then(|| tree_row::chevron(entry, muted));
                     let weak = weak.clone();
                     tree_row::row(ix, entry)
                         .selected(selected)
@@ -161,16 +230,19 @@ impl Render for ChangesPanel {
                             h_flex()
                                 .w_full()
                                 .gap_1()
-                                .child(chevron)
+                                .children(chevron)
                                 .child(icon.small().text_color(icon_color))
                                 .child(
                                     div()
-                                        .flex_1()
+                                        .when(folder.is_none(), |d| d.flex_1())
                                         .min_w_0()
                                         .truncate()
                                         .when(file == Some(ChangeKind::Deleted), |d| d.line_through().text_color(muted))
                                         .child(item.label.clone()),
                                 )
+                                .when_some(folder, |el, folder| {
+                                    el.child(div().flex_1().min_w_0().truncate().text_xs().text_color(muted).child(folder))
+                                })
                                 .when_some(file, |el, kind| {
                                     el.child(div().flex_none().pr_2().text_xs().text_color(kind_color(kind)).child(kind.letter()))
                                 }),
@@ -198,6 +270,18 @@ fn kind_color(kind: ChangeKind) -> Hsla {
 /// The index into the changes that a file row's id (`cf:<index>`) carries.
 fn change_index(id: &str) -> Option<usize> {
     id.strip_prefix("cf:").and_then(|i| i.parse().ok())
+}
+
+/// The changed files one after the other, as git lists them.
+fn build_list(changes: &[Change]) -> Vec<TreeItem> {
+    changes
+        .iter()
+        .enumerate()
+        .map(|(ix, change)| {
+            let name = change.rel.rsplit_once('/').map_or(change.rel.as_str(), |(_, name)| name);
+            TreeItem::new(format!("cf:{ix}"), name.to_string())
+        })
+        .collect()
 }
 
 /// Folders and files of the changes, every folder expanded; a chain of folders with
@@ -241,7 +325,7 @@ fn build_tree(changes: &[Change]) -> Vec<TreeItem> {
 
 #[cfg(test)]
 mod tests {
-    use super::build_tree;
+    use super::{build_list, build_tree};
     use code_code_core::git::{Change, ChangeKind};
 
     #[test]
@@ -252,5 +336,14 @@ mod tests {
         assert_eq!(items[0].label.as_ref(), "src/Api/Controllers");
         assert_eq!(items[0].children.len(), 2);
         assert_eq!(items[1].label.as_ref(), "README.md");
+    }
+
+    #[test]
+    fn lists_files_by_name_in_git_order() {
+        let change = |rel: &str| Change { path: rel.into(), rel: rel.into(), kind: ChangeKind::Modified };
+        let items = build_list(&[change("src/Api/A.cs"), change("README.md")]);
+        let labels: Vec<&str> = items.iter().map(|item| item.label.as_ref()).collect();
+        assert_eq!(labels, ["A.cs", "README.md"]);
+        assert!(items.iter().all(|item| item.children.is_empty()));
     }
 }

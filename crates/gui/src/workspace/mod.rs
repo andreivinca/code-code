@@ -42,6 +42,7 @@ use crate::panels::search::{SearchEvent, SearchPanel};
 use crate::shell::{LocalTerminals, ProjectsPanel};
 use crate::terminal::TerminalView;
 use crate::ui::status_bar::PopupAnchor;
+use crate::ui::tabs::StripScroll;
 use editors::Editors;
 use explorer_view::ExplorerTree;
 use overlays::{OpenPalette, StatusPopup};
@@ -89,9 +90,8 @@ pub struct WorkspaceView {
     /// The views of the terminals.
     terminals: HashMap<TerminalId, Entity<TerminalView>>,
     explorer: ExplorerTree,
-    doc_tabs_scroll: ScrollHandle,
-    /// The document whose tab the tab strip scrolled to last.
-    active_document: Option<DocumentId>,
+    doc_tabs_scroll: StripScroll<DocumentId>,
+    terminal_tabs_scroll: StripScroll<TerminalId>,
     /// Call stack, locals and watches of the paused app.
     debug_panel: Entity<DebugPanel>,
     /// The panels of the left column.
@@ -149,7 +149,7 @@ impl WorkspaceView {
         let debug_panel = cx.new(|cx| DebugPanel::new(model.downgrade(), window, cx));
         let mut subscriptions = vec![search_events];
         let changes = has_project.then(|| {
-            let changes = cx.new(|cx| ChangesPanel::new(model.downgrade(), cx));
+            let changes = cx.new(|cx| ChangesPanel::new(model.downgrade(), state.clone(), cx));
             let changes_events = cx.subscribe_in(&changes, window, |this, panel, event: &ChangesEvent, window, cx| match event {
                 ChangesEvent::OpenDiff(change) => {
                     if let Some(root) = panel.read(cx).root() {
@@ -168,8 +168,8 @@ impl WorkspaceView {
             editors: Editors::default(),
             terminals: HashMap::new(),
             explorer: ExplorerTree::new(cx),
-            doc_tabs_scroll: ScrollHandle::new(),
-            active_document: None,
+            doc_tabs_scroll: StripScroll::new(),
+            terminal_tabs_scroll: StripScroll::new(),
             debug_panel,
             panels,
             state,
@@ -258,13 +258,7 @@ impl WorkspaceView {
             self.marks_revision = marks_revision;
             self.editors.redraw(cx);
         }
-        let active = self.model.read().docs().active().map(|doc| doc.id());
-        if active != self.active_document {
-            self.active_document = active;
-            if let Some(ix) = self.model.read().docs().active_index() {
-                self.doc_tabs_scroll.scroll_to_item(ix);
-            }
-        }
+        self.follow_active_tabs();
         let (focus, serial) = self.model.read().focus_request();
         if serial != self.focus_serial {
             self.focus_serial = serial;
@@ -274,6 +268,18 @@ impl WorkspaceView {
         }
         self.debug_panel.update(cx, |_, cx| cx.notify());
         cx.notify();
+    }
+
+    /// Bring the active document's tab and the active terminal's tab into view when they change.
+    fn follow_active_tabs(&mut self) {
+        let workspace = self.model.read();
+        let docs = workspace.docs();
+        self.doc_tabs_scroll.follow(docs.active().map(|doc| doc.id()).zip(docs.active_index()));
+        // The Debug tab, while debugging, comes before the terminals' tabs.
+        let before = usize::from(workspace.is_debugging());
+        let terminals = workspace.terminal_tabs();
+        let active = terminals.active().filter(|_| !workspace.debug_tab_shown());
+        self.terminal_tabs_scroll.follow(active.map(|tab| tab.id).zip(terminals.active_index().map(|ix| before + ix)));
     }
 
     /// A view for each new terminal; the views of closed ones go.

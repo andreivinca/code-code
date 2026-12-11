@@ -296,7 +296,8 @@ impl Shell {
         toasts::show_error(&format!("Could not open {}", path.display()), &format!("{error:#}"), window, cx);
     }
 
-    /// Close a project, asking first if it has unsaved changes.
+    /// Close a project, asking first: whether to save its unsaved changes, or else
+    /// whether to close it at all.
     pub fn close_project_at(&mut self, ix: usize, window: &mut Window, cx: &mut Context<Self>) {
         let (dirty, name, path) = {
             let ide = self.ide.read();
@@ -305,7 +306,13 @@ impl Shell {
             (dirty, project.name().to_string(), project.path().to_path_buf())
         };
         if dirty == 0 {
-            self.remove_project(ix, window, cx);
+            let confirmed = prompts::confirm_close_project(&name, window, cx);
+            cx.spawn_in(window, async move |this, cx| {
+                if confirmed.await {
+                    let _ = this.update_in(cx, |this, window, cx| this.remove_project_at(&path, window, cx));
+                }
+            })
+            .detach();
             return;
         }
         let message = format!("Save changes to {dirty} file(s) in {name} before closing it?");
@@ -321,14 +328,18 @@ impl Shell {
                     let _ = workspace.send(Command::SaveAll).await;
                 }
             }
-            let _ = this.update_in(cx, |this, window, cx| {
-                let ix = this.ide.read().projects().iter().position(|p| p.path() == path);
-                if let Some(ix) = ix {
-                    this.remove_project(ix, window, cx);
-                }
-            });
+            let _ = this.update_in(cx, |this, window, cx| this.remove_project_at(&path, window, cx));
         })
         .detach();
+    }
+
+    /// Remove the project at `path`, if it is still open: the list may have changed
+    /// while the user was asked.
+    fn remove_project_at(&mut self, path: &Path, window: &mut Window, cx: &mut Context<Self>) {
+        let ix = self.ide.read().projects().iter().position(|p| p.path() == path);
+        if let Some(ix) = ix {
+            self.remove_project(ix, window, cx);
+        }
     }
 
     /// The workspace of the project at `path`, as this window holds it.

@@ -1,8 +1,10 @@
 //! The buttons of the title bar and the panel headers.
 
 use gpui_kit::component::button::{Button, ButtonCustomVariant, ButtonVariants as _};
-use gpui_kit::component::{Icon, Sizable as _};
+use gpui_kit::component::{ActiveTheme as _, Icon, Selectable as _, Sizable as _};
 use gpui_kit::*;
+
+use crate::theme;
 
 /// Corner radius of the title-bar buttons, rounder than the default to match the tabs.
 pub const BUTTON_RADIUS: Pixels = px(8.);
@@ -29,4 +31,19 @@ pub fn icon_button(id: &'static str, icon: impl Into<Icon>, tooltip: impl Into<S
 /// An [`icon_button`] with a short text instead of an icon (the search options: `Aa`, `ab`, `.*`).
 pub fn label_button(id: &'static str, label: &'static str, tooltip: impl Into<SharedString>) -> Button {
     ghost_button(Button::new(id)).label(label).small().w(px(28.)).h(px(28.)).tooltip(tooltip)
+}
+
+/// An [`icon_button`] of a switcher (List / Tree): the one switched `on` shows an accent fill.
+pub fn switch_button(id: &'static str, icon: impl Into<Icon>, tooltip: impl Into<SharedString>, on: bool, cx: &App) -> Button {
+    let button = icon_button(id, icon, tooltip).selected(on);
+    if !on {
+        return button;
+    }
+    let accent: Hsla = rgb(theme::ACCENT).into();
+    let style = ButtonCustomVariant::new(cx)
+        .color(accent.opacity(0.35))
+        .foreground(cx.theme().foreground)
+        .hover(accent.opacity(0.45))
+        .active(accent.opacity(0.35));
+    button.custom(style)
 }

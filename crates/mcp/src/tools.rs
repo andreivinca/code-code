@@ -68,15 +68,17 @@ pub enum Tool {
     ListBranches,
     SwitchBranch,
     CloseProject,
+    MoveProject,
     SetProjectsView,
     SetRightPanelVisibility,
+    SetChangesLayout,
     WaitForEvents,
     GetEditorContext,
 }
 
 impl Tool {
     /// Every tool, in the order `tools/list` reports them. A new tool goes here too.
-    const ALL: [Tool; 62] = [
+    const ALL: [Tool; 64] = [
         Tool::ListProjects,
         Tool::GetStatus,
         Tool::Build,
@@ -135,8 +137,10 @@ impl Tool {
         Tool::ListBranches,
         Tool::SwitchBranch,
         Tool::CloseProject,
+        Tool::MoveProject,
         Tool::SetProjectsView,
         Tool::SetRightPanelVisibility,
+        Tool::SetChangesLayout,
         Tool::WaitForEvents,
         Tool::GetEditorContext,
     ];
@@ -201,8 +205,10 @@ impl Tool {
             Tool::ListBranches => "list_branches",
             Tool::SwitchBranch => "switch_branch",
             Tool::CloseProject => "close_project",
+            Tool::MoveProject => "move_project",
             Tool::SetProjectsView => "set_projects_view",
             Tool::SetRightPanelVisibility => "set_right_panel_visibility",
+            Tool::SetChangesLayout => "set_changes_layout",
             Tool::WaitForEvents => "wait_for_events",
             Tool::GetEditorContext => "get_editor_context",
         }
@@ -216,7 +222,7 @@ impl Tool {
     /// one) rather than on the list of projects. Such a call for a remote project runs
     /// where that project runs.
     pub fn acts_on_project(self) -> bool {
-        !matches!(self, Tool::ListProjects | Tool::OpenProject | Tool::CloseProject | Tool::SetProjectsView | Tool::SetRightPanelVisibility)
+        !matches!(self, Tool::ListProjects | Tool::OpenProject | Tool::CloseProject | Tool::MoveProject | Tool::SetProjectsView | Tool::SetRightPanelVisibility | Tool::SetChangesLayout)
     }
 
     /// The tool as `tools/list` describes it: name, title, description and input schema.
@@ -709,6 +715,16 @@ impl Tool {
                 "inputSchema": schema(json!({ "project": project(), "discard": discard() }), &[]),
                 "annotations": { "destructiveHint": true },
             }),
+            Tool::MoveProject => json!({
+                "name": name,
+                "title": "Move project",
+                "description": "Move a project to another place in code-code's list, as dragging its row in the Projects panel does; the projects between shift over and the shown project stays shown. The order is remembered. Returns the projects in their new order.",
+                "inputSchema": schema(json!({
+                    "project": project(),
+                    "to": { "type": "integer", "minimum": 0, "description": "The zero-based index in the list of projects (as list_projects returns them) it moves to." },
+                }), &["to"]),
+                "annotations": { "destructiveHint": false, "idempotentHint": true },
+            }),
             Tool::SetProjectsView => json!({
                 "name": name,
                 "title": "Set the Projects panel's view",
@@ -725,6 +741,13 @@ impl Tool {
                 "title": "Show or hide the right panel",
                 "description": "Show or hide the window's right panel (Solution Explorer, Search, Changes), as the toggle at the right end of the status bar does. Remembered. Returns whether it is shown.",
                 "inputSchema": schema(json!({ "visible": { "type": "boolean" } }), &["visible"]),
+                "annotations": { "destructiveHint": false, "idempotentHint": true },
+            }),
+            Tool::SetChangesLayout => json!({
+                "name": name,
+                "title": "Lay out the Changes panel",
+                "description": "Show the changed files in the window's Changes panel as a tree of their folders, or as a list with each file's folder beside its name, as the List / Tree switcher in the panel does. Remembered. Returns the layout.",
+                "inputSchema": schema(json!({ "layout": { "type": "string", "enum": ["tree", "list"] } }), &["layout"]),
                 "annotations": { "destructiveHint": false, "idempotentHint": true },
             }),
             Tool::WaitForEvents => json!({

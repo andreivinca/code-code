@@ -199,6 +199,7 @@ fn open_editor(
         EditorState::new(window, cx)
             .language(language)
             .line_number(true)
+            .soft_wrap(false)
             .tab_size(TabSize { tab_size: 4, hard_tabs: false })
             .default_value(text)
     });

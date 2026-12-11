@@ -56,7 +56,7 @@ impl WorkspaceView {
                         })
                         .child(v_flex().size_full().children(find_bar).child(Editor::new(editor).bordered(false).flex_1().min_h_0()))
                 }
-                DocView::Diff(state) => el.child(Diff::new(state).size_full()),
+                DocView::Diff(state) => el.child(Diff::new(state).size_full().border_0()),
             })
             .into_any_element()
     }
@@ -143,10 +143,10 @@ impl WorkspaceView {
                         .flex_1()
                         .min_w_0()
                         .lock_scroll_axis()
-                        .track_scroll(&self.doc_tabs_scroll)
+                        .track_scroll(self.doc_tabs_scroll.handle())
                         .children(tabs),
                 )
-                .child(ScrollableMask::vertical_wheel(&self.doc_tabs_scroll))
+                .child(ScrollableMask::vertical_wheel(self.doc_tabs_scroll.handle()))
                 .into_any_element(),
         )
     }

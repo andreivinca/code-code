@@ -30,7 +30,7 @@ use crate::plugin::remote::{AgentTools, RemoteProject, RemoteWorkspace};
 use crate::plugin::{FOLDER_KIND, Plugins};
 use crate::project;
 use crate::runtime::{self, Model, WeakModel};
-use crate::state::{AppState, ProjectsView, SavedProject, SavedRemote, SharedState};
+use crate::state::{AppState, ChangesLayout, ProjectsView, SavedProject, SavedRemote, SharedState};
 use crate::workspace::{Focus, Workspace};
 
 /// A project of the list, and its workspace once loaded.
@@ -298,6 +298,24 @@ impl Ide {
         self.changed();
     }
 
+    /// How the window's Changes panel lays out the changed files.
+    pub fn changes_layout(&self) -> ChangesLayout {
+        self.state.borrow().changes_layout
+    }
+
+    /// Lay out the changed files in the window's Changes panel as `layout` says; remembered.
+    pub fn set_changes_layout(&mut self, layout: ChangesLayout) {
+        {
+            let mut state = self.state.borrow_mut();
+            if state.changes_layout == layout {
+                return;
+            }
+            state.changes_layout = layout;
+            state.save();
+        }
+        self.changed();
+    }
+
     /// What happened in this engine's projects.
     pub fn activity(&self) -> &Model<Activity> {
         &self.activity
@@ -499,6 +517,16 @@ impl Ide {
         shown
     }
 
+    /// Move the project at `from` to `to`, where the projects in between shift by one;
+    /// the project shown stays shown. Remembered. Out-of-range indexes change nothing.
+    pub fn move_project(&mut self, from: usize, to: usize) {
+        if !move_item(&mut self.projects, &mut self.active, from, to) {
+            return;
+        }
+        self.persist();
+        self.changed();
+    }
+
     /// Take the project at `ix` out of the list and shut its workspace down. `active`
     /// keeps naming the same project, or `None` when it was this one.
     fn detach_project(&mut self, ix: usize) {
@@ -617,4 +645,65 @@ fn restore_remote(plugins: &Plugins, saved: &SavedRemote, events: &Events) -> Op
 fn describe(path: &Path) -> String {
     let dir = if path.is_dir() { path } else { path.parent().unwrap_or(path) };
     git::current_branch(dir).unwrap_or_default()
+}
+
+/// Move the item at `from` of `list` to `to`, and let `active` go on naming the same item.
+/// Returns whether the list changed: not for equal or out-of-range indexes.
+fn move_item<T>(list: &mut Vec<T>, active: &mut Option<usize>, from: usize, to: usize) -> bool {
+    if from == to || from >= list.len() || to >= list.len() {
+        return false;
+    }
+    let item = list.remove(from);
+    list.insert(to, item);
+    *active = active.map(|a| match a {
+        a if a == from => to,
+        a if from < to && (from..=to).contains(&a) => a - 1,
+        a if to < from && (to..=from).contains(&a) => a + 1,
+        a => a,
+    });
+    true
+}
+
+#[cfg(test)]
+mod tests {
+    use super::move_item;
+
+    fn moved(from: usize, to: usize, active: Option<usize>) -> (Vec<char>, Option<usize>, bool) {
+        let mut list = vec!['a', 'b', 'c', 'd'];
+        let mut active = active;
+        let changed = move_item(&mut list, &mut active, from, to);
+        (list, active, changed)
+    }
+
+    #[test]
+    fn moves_down_and_up() {
+        assert_eq!(moved(0, 2, None).0, ['b', 'c', 'a', 'd']);
+        assert_eq!(moved(3, 1, None).0, ['a', 'd', 'b', 'c']);
+    }
+
+    #[test]
+    fn ignores_nothing_to_move() {
+        assert_eq!(moved(1, 1, Some(1)), (vec!['a', 'b', 'c', 'd'], Some(1), false));
+        assert!(!moved(0, 4, None).2);
+        assert!(!moved(4, 0, None).2);
+    }
+
+    #[test]
+    fn the_shown_project_stays_shown() {
+        // Each case: where the shown project starts and ends, after moving 'b' (1) to 'd' (3) and back.
+        for (start, down, up) in [(0, 0, 0), (1, 3, 1), (2, 1, 2), (3, 2, 3)] {
+            let (list, active, _) = moved(1, 3, Some(start));
+            assert_eq!(active, Some(down), "moving down, shown at {start}");
+            let mut list = list;
+            let mut active = active;
+            assert!(move_item(&mut list, &mut active, 3, 1));
+            assert_eq!(active, Some(up), "moving back, shown at {start}");
+            assert_eq!(list, ['a', 'b', 'c', 'd']);
+        }
+    }
+
+    #[test]
+    fn no_shown_project_stays_none() {
+        assert_eq!(moved(0, 3, None).1, None);
+    }
 }

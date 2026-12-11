@@ -31,6 +31,9 @@ code-code context [project]    # what you have in front of you, as JSON, for age
 - **Solution Explorer** (right), with Search and Changes. The panel icon at the end of the
   status bar, ☰ > View > Right Panel or Ctrl+Alt+B shows or hides it; showing one of its tabs
   (Ctrl+Shift+E, Ctrl+Shift+F, Ctrl+Shift+G) shows it too.
+- **Changes** lists the files git sees changed; its tab shows how many. The List / Tree
+  switcher beside Refresh shows them in their folders or one after the other, each with its
+  folder beside its name; the choice is remembered. Click a file for its diff.
 - The layout is remembered: which panels are shown or hidden, their widths and heights, and
   the right panel's tab. Each project remembers whether its bottom panel was shown.
 - **Status bar:** purple when idle, orange while building or running; shows the cursor
@@ -67,7 +70,8 @@ code-code context [project]    # what you have in front of you, as JSON, for age
 - A dot before the name: **orange** while building, **green** while its apps run. A dot on the
   right means unsaved changes; hover it for **✕** to close the project. Right-click for
   Close Project, Copy Full Path, Open Containing Folder.
-- Closing a project asks about unsaved files, then stops its processes.
+- Closing a project asks first: about its unsaved files when it has any, otherwise
+  whether to close it. Then its processes stop.
 
 ### Projects on another machine
 

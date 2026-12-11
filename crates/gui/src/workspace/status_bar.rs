@@ -117,8 +117,8 @@ impl WorkspaceView {
                     .on_click(cx.listener(|this, _, window, cx| this.toggle_status_details(window, cx))),
             )
             .when(errors + warnings > 0, |this| this.child(format!("{errors} errors, {warnings} warnings")))
-            .children(position)
             .child(div().flex_1())
+            .children(position)
             .child(right_panel_toggle);
         h_flex().h(px(24.)).flex_none().text_xs().children(local).children(projects).child(right)
     }

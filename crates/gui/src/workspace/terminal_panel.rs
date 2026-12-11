@@ -59,7 +59,7 @@ impl WorkspaceView {
                     .flex_none()
                     .bg(colors.strip)
                     .child(
-                        tabs::strip("terminal-tabs", strip).flex_1().min_w_0().children(debug_tab).children(tabs).child(
+                        tabs::strip("terminal-tabs", strip).flex_1().min_w_0().track_scroll(self.terminal_tabs_scroll.handle()).children(debug_tab).children(tabs).child(
                             terminal_tabs::new_terminal_button(
                                 "new-terminal",
                                 "New Terminal (Ctrl+Shift+`)",

@@ -53,6 +53,9 @@ pub struct AppState {
     /// Whether the right panel (Explorer, Search, Changes) is hidden.
     #[serde(default)]
     pub right_panel_hidden: bool,
+    /// How the Changes panel lays out the changed files.
+    #[serde(default)]
+    pub changes_layout: ChangesLayout,
     /// Port of the MCP server (`http://127.0.0.1:<port>/mcp`).
     pub mcp_port: Option<u16>,
     /// What each remote plugin keeps beyond its projects (the machines whose whole
@@ -69,6 +72,17 @@ pub enum ProjectsFilter {
     ThisMachine,
     /// Those of the machine with this name, as its remote plugin names it.
     Machine(String),
+}
+
+/// How the Changes panel lays out the changed files.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum ChangesLayout {
+    /// In their folders, as a tree.
+    #[default]
+    Tree,
+    /// One after the other, each with its folder beside its name.
+    List,
 }
 
 /// How the Projects panel shows the list: which projects, and grouped by machine or not.

@@ -1,7 +1,7 @@
 //! The projects open in code-code: listing, opening, closing and switching worktrees.
 
 use code_code_core::runtime::Model;
-use code_code_core::state::ProjectsFilter;
+use code_code_core::state::{ChangesLayout, ProjectsFilter};
 use code_code_core::workspace::WorkspaceState as _;
 use code_code_core::{Ide, git, paths};
 use serde_json::{Value, json};
@@ -91,11 +91,34 @@ pub(super) fn close_project(ide: &Model<Ide>, args: &ToolArgs) -> anyhow::Result
     })
 }
 
+/// Move a project to another place in the list, as dragging its row does.
+pub(super) fn move_project(ide: &Model<Ide>, args: &ToolArgs) -> anyhow::Result<Value> {
+    let to = args.number("to").and_then(|to| usize::try_from(to).ok()).ok_or_else(|| anyhow::anyhow!("`to` is required: a zero-based index in the list"))?;
+    ide.update(|ide| {
+        let ix = ide.project_index(args.text("project"))?;
+        let count = ide.projects().len();
+        anyhow::ensure!(to < count, "No index {to}; there are {count} projects");
+        ide.move_project(ix, to);
+        Ok(json!({ "moved": ide.projects()[to].path(), "to": to, "projects": reports::projects_json(ide) }))
+    })
+}
+
 /// Show or hide the window's right panel.
 pub(super) fn set_right_panel_visibility(ide: &Model<Ide>, args: &ToolArgs) -> anyhow::Result<Value> {
     let visible = args.required_boolean("visible")?;
     ide.update(|ide| ide.set_right_panel_visible(visible));
     Ok(json!({ "visible": ide.read().right_panel_visible() }))
+}
+
+/// Lay out the window's Changes panel as a tree or a list.
+pub(super) fn set_changes_layout(ide: &Model<Ide>, args: &ToolArgs) -> anyhow::Result<Value> {
+    let layout = match args.required_text("layout")?.trim() {
+        "tree" => ChangesLayout::Tree,
+        "list" => ChangesLayout::List,
+        other => anyhow::bail!("Unknown layout {other}; use tree or list"),
+    };
+    ide.update(|ide| ide.set_changes_layout(layout));
+    Ok(json!({ "layout": ide.read().changes_layout() }))
 }
 
 pub(super) fn set_projects_view(ide: &Model<Ide>, args: &ToolArgs) -> anyhow::Result<Value> {

@@ -13,7 +13,7 @@ use gpui_kit::component::{ActiveTheme as _, h_flex, v_flex};
 use gpui_kit::*;
 
 use crate::terminal::TerminalView;
-use crate::ui::tabs::{self, TabColors, TabKind, TabStrip};
+use crate::ui::tabs::{self, StripScroll, TabColors, TabKind, TabStrip};
 use crate::ui::terminal_tabs;
 
 const MIN_PANEL_WIDTH: Pixels = px(200.);
@@ -30,6 +30,7 @@ pub struct LocalTerminals {
     width: Pixels,
     /// The engine's focus request this panel acted on last.
     focus_serial: u64,
+    tabs_scroll: StripScroll<TerminalId>,
 }
 
 /// Dragged while resizing the panel.
@@ -51,7 +52,7 @@ impl LocalTerminals {
         drop(model.send(Command::SetBottomPanelVisible { visible: !hidden }));
         // The keyboard stays where the window puts it at start; later requests move it here.
         let (_, focus_serial) = model.read().focus_request();
-        let mut this = Self { model, views: HashMap::new(), state, width, focus_serial };
+        let mut this = Self { model, views: HashMap::new(), state, width, focus_serial, tabs_scroll: StripScroll::new() };
         this.sync_views(cx);
         this
     }
@@ -80,6 +81,8 @@ impl LocalTerminals {
     /// terminal, the keyboard where the engine asked, and its visibility remembered.
     pub fn reconcile(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         self.sync_views(cx);
+        let terminals = self.model.read().terminal_tabs();
+        self.tabs_scroll.follow(terminals.active().map(|tab| tab.id).zip(terminals.active_index()));
         let (focus, serial) = self.model.read().focus_request();
         if serial != self.focus_serial {
             self.focus_serial = serial;
@@ -158,7 +161,7 @@ impl Render for LocalTerminals {
             }))
             .child(
                 h_flex().h(tabs::STRIP_HEIGHT).flex_none().bg(colors.strip).child(
-                    tabs::strip("local-terminal-tabs", strip).flex_1().min_w_0().children(tabs).child(terminal_tabs::new_terminal_button(
+                    tabs::strip("local-terminal-tabs", strip).flex_1().min_w_0().track_scroll(self.tabs_scroll.handle()).children(tabs).child(terminal_tabs::new_terminal_button(
                         "new-local-terminal",
                         "New Local Terminal",
                         cx.listener(|this, _, window, cx| this.send(Command::NewTerminalTab, window, cx)),

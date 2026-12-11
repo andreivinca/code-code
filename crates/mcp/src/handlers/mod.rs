@@ -127,8 +127,10 @@ async fn server_tool(ide: &Model<Ide>, tool: Tool, args: &ToolArgs) -> anyhow::R
         Tool::ListBranches => git::list_branches(ide, args).await,
         Tool::SwitchBranch => git::switch_branch(ide, args).await,
         Tool::CloseProject => projects::close_project(ide, args),
+        Tool::MoveProject => projects::move_project(ide, args),
         Tool::SetProjectsView => projects::set_projects_view(ide, args),
         Tool::SetRightPanelVisibility => projects::set_right_panel_visibility(ide, args),
+        Tool::SetChangesLayout => projects::set_changes_layout(ide, args),
         Tool::WaitForEvents => activity::wait_for_events(ide, args).await,
         Tool::GetEditorContext => activity::get_editor_context(ide, args),
     }
