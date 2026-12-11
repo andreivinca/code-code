@@ -266,6 +266,13 @@ impl Workspace {
         self.changed();
     }
 
+    /// Move the document tab at `from` to `to`; the open files are remembered in that order.
+    pub fn move_document(&mut self, from: usize, to: usize) {
+        self.docs.move_item(from, to);
+        self.persist();
+        self.changed();
+    }
+
     /// Close every tab but the one at `keep`; tabs with unsaved changes stay too.
     pub fn close_others(&mut self, keep: usize) {
         let Some(keep) = self.docs.get(keep).map(Document::id) else {

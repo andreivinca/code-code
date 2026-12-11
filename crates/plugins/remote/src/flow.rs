@@ -1,6 +1,7 @@
 //! Add Remote code-code Project: the palette steps, as in VS Code's Remote-SSH.
 //! Pick the machine (one connected before, one of `~/.ssh/config`, or one typed),
-//! then a project of its code-code's list, or browse its folders for one. When no
+//! then a project of its code-code's list, all of them (and those it gets later),
+//! or browse its folders for one. When no
 //! code-code runs there and none is on the machine's `PATH`, the flow asks where
 //! it is there.
 
@@ -36,10 +37,11 @@ pub(crate) struct AddProject {
     stage: Rc<RefCell<Stage>>,
 }
 
-/// What a step leads to: the next stage, or the project found.
+/// What a step leads to: the next stage, the project found, or all of the machine's.
 enum Next {
     Stage(Stage),
     Open { host: Rc<Host>, path: PathBuf },
+    All { host: Rc<Host>, projects: Vec<RemoteProjectInfo> },
 }
 
 impl AddProject {
@@ -61,9 +63,14 @@ impl AddProject {
                 FlowStep::Pick(pick)
             }
             Next::Open { host, path } => match host.open_project(path).await {
-                Ok(project) => FlowStep::Done(CodeCodeWorkspace::project(host.name(), project, &self.hosts, &self.events)),
+                Ok(project) => FlowStep::Done(vec![CodeCodeWorkspace::project(host.name(), project, &self.hosts, &self.events)]),
                 Err(error) => FlowStep::Pick(self.pick(&stage, Some(format!("{error:#}")))),
             },
+            Next::All { host, projects } => {
+                self.hosts.import_all(host.name(), &projects);
+                let projects = projects.into_iter().map(|project| CodeCodeWorkspace::project(host.name(), project, &self.hosts, &self.events));
+                FlowStep::Done(projects.collect())
+            }
         }
     }
 
@@ -81,13 +88,16 @@ impl AddProject {
                 self.connect(name.clone()).await
             }
             (Stage::Program { .. }, FlowAnswer::Item(_)) => anyhow::bail!("Type where code-code is"),
-            (Stage::Project { host, .. }, FlowAnswer::Item(0)) => {
-                let listing = host.list_directory(None).await?;
-                Ok(Next::Stage(Stage::Folder { host: host.clone(), listing }))
-            }
             (Stage::Project { host, projects }, FlowAnswer::Item(ix)) => {
-                let project = projects.get(ix - 1).ok_or_else(|| anyhow::anyhow!("No such project"))?;
-                Ok(Next::Open { host: host.clone(), path: project.path.clone() })
+                let row = project_rows(projects).into_iter().nth(ix).ok_or_else(|| anyhow::anyhow!("No such project"))?;
+                match row {
+                    ProjectRow::Browse => {
+                        let listing = host.list_directory(None).await?;
+                        Ok(Next::Stage(Stage::Folder { host: host.clone(), listing }))
+                    }
+                    ProjectRow::All => Ok(Next::All { host: host.clone(), projects: projects.clone() }),
+                    ProjectRow::Open(project) => Ok(Next::Open { host: host.clone(), path: project.path }),
+                }
             }
             (Stage::Project { host, .. } | Stage::Folder { host, .. }, FlowAnswer::Typed(path)) => {
                 Ok(Next::Open { host: host.clone(), path: PathBuf::from(path.trim()) })
@@ -136,16 +146,12 @@ impl AddProject {
                     "Connecting...".to_string(),
                 )
             }
-            Stage::Project { host, projects } => {
-                let browse = PickItem::new(format!("Open a project on {}...", host.name()), "browse its folders");
-                let listed = projects.iter().map(|p| PickItem::new(&p.name, p.path.display().to_string()));
-                (
-                    format!("Pick a project of {}, or type its path there", host.name()),
-                    std::iter::once(browse).chain(listed).collect(),
-                    Some("Open {}".to_string()),
-                    "Opening...".to_string(),
-                )
-            }
+            Stage::Project { host, projects } => (
+                format!("Pick a project of {}, or type its path there", host.name()),
+                project_rows(projects).iter().map(|row| row.item(host.name(), projects.len())).collect(),
+                Some("Open {}".to_string()),
+                "Opening...".to_string(),
+            ),
             Stage::Folder { host, listing } => (
                 format!("{} on {}: pick a folder or a project file, or type a path", listing.path.display(), host.name()),
                 folder_rows(listing).iter().map(|row| row.item(listing)).collect(),
@@ -172,6 +178,32 @@ impl Flow for AddProject {
         let this = self.clone();
         Box::pin(async move { this.step(answer).await })
     }
+}
+
+/// A row of a machine's projects: browse its folders, add all of them, or add one.
+enum ProjectRow {
+    Browse,
+    All,
+    Open(RemoteProjectInfo),
+}
+
+impl ProjectRow {
+    /// The row on machine `host`, which has `count` projects.
+    fn item(&self, host: &str, count: usize) -> PickItem {
+        match self {
+            ProjectRow::Browse => PickItem::new(format!("Open a project on {host}..."), "browse its folders"),
+            ProjectRow::All => PickItem::new(format!("Add All Projects of {host}"), format!("the {count} it has, and those it gets later")),
+            ProjectRow::Open(project) => PickItem::new(&project.name, project.path.display().to_string()),
+        }
+    }
+}
+
+/// The rows of a machine with `projects`, in the order shown; adding them all is
+/// offered when it has any.
+fn project_rows(projects: &[RemoteProjectInfo]) -> Vec<ProjectRow> {
+    let all = (!projects.is_empty()).then_some(ProjectRow::All);
+    let listed = projects.iter().cloned().map(ProjectRow::Open);
+    std::iter::once(ProjectRow::Browse).chain(all).chain(listed).collect()
 }
 
 /// A row of a folder: open the folder itself, go into a folder (or up), or open a project file.
@@ -242,7 +274,17 @@ fn parse_ssh_hosts(config: &str) -> Vec<String> {
 
 #[cfg(test)]
 mod tests {
-    use super::parse_ssh_hosts;
+    use code_code_core::plugin::remote::RemoteProjectInfo;
+
+    use super::{ProjectRow, parse_ssh_hosts, project_rows};
+
+    #[test]
+    fn adding_all_projects_is_offered_when_the_machine_has_any() {
+        let project = |name: &str| RemoteProjectInfo { name: name.into(), path: name.into(), dir: name.into(), kind: "folder".into(), detail: String::new() };
+        let rows = project_rows(&[project("api"), project("web")]);
+        assert!(matches!(rows.as_slice(), [ProjectRow::Browse, ProjectRow::All, ProjectRow::Open(a), ProjectRow::Open(b)] if a.name == "api" && b.name == "web"));
+        assert!(matches!(project_rows(&[]).as_slice(), [ProjectRow::Browse]));
+    }
 
     #[test]
     fn ssh_config_hosts_leave_patterns_out() {

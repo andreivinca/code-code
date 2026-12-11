@@ -8,7 +8,7 @@ use gpui_kit::*;
 
 use super::WorkspaceView;
 use super::actions::ShowDebug;
-use crate::ui::tabs::{self, TabColors};
+use crate::ui::tabs::{self, TabColors, TabKind, TabStrip};
 use crate::ui::terminal_tabs;
 
 impl WorkspaceView {
@@ -16,6 +16,7 @@ impl WorkspaceView {
         let theme = cx.theme();
         let (muted, background) = (theme.muted_foreground, theme.background);
         let colors = TabColors::new(cx);
+        let strip = TabStrip { workspace: self.model.id(), kind: TabKind::Terminals };
         let workspace = self.model.read();
         let debugging = workspace.is_debugging();
         let debug_shown = workspace.debug_tab_shown();
@@ -37,7 +38,11 @@ impl WorkspaceView {
                 let close = move |window: &mut Window, cx: &mut App| {
                     let _ = weak.update(cx, |this, cx| this.send(Command::CloseTerminal { ix }, window, cx));
                 };
-                terminal_tabs::terminal_tab(ix, terminal, is_active, colors, select, close)
+                let weak = cx.weak_entity();
+                let move_tab = move |from: usize, to: usize, window: &mut Window, cx: &mut App| {
+                    let _ = weak.update(cx, |this, cx| this.send(Command::MoveTerminal { from, to }, window, cx));
+                };
+                terminal_tabs::terminal_tab(ix, strip, terminal, is_active, colors, select, close, move_tab)
             })
             .collect();
         let body = if debug_shown {

@@ -99,6 +99,20 @@ pub(super) fn close_file(ide: &Model<Ide>, args: &ToolArgs) -> anyhow::Result<Va
     Ok(json!({ "closed": path }))
 }
 
+pub(super) fn move_file_tab(ide: &Model<Ide>, args: &ToolArgs) -> anyhow::Result<Value> {
+    let (path, workspace) = path_and_workspace(ide, args)?;
+    let to = args.number("to").and_then(|to| usize::try_from(to).ok()).ok_or_else(|| anyhow::anyhow!("`to` is required: a zero-based tab index"))?;
+    workspace.update(|w| {
+        let ix = w.file_document(&path).ok_or_else(|| anyhow::anyhow!("{} is not open in the editor", path.display()))?;
+        let count = w.docs().len();
+        anyhow::ensure!(to < count, "No tab index {to}; there are {count} tabs");
+        w.move_document(ix, to);
+        anyhow::Ok(())
+    })?;
+    let open: Vec<_> = workspace.read().docs().iter().map(|doc| doc.path.clone()).collect();
+    Ok(json!({ "moved": path, "to": to, "open_files": open }))
+}
+
 /// `text` with `\n` line ends, as the engine holds every document's text.
 fn line_feeds(text: &str) -> String {
     text.replace("\r\n", "\n")

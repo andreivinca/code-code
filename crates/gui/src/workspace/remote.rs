@@ -114,9 +114,9 @@ impl WorkspaceView {
                 };
                 self.show_palette(FlowPalette::pick(pick), on_choice, window, cx);
             }
-            FlowStep::Done(project) => {
+            FlowStep::Done(projects) => {
                 self.close_palette(window, cx);
-                cx.emit(WorkspaceEvent::AddRemoteProject { plugin: kind, project });
+                cx.emit(WorkspaceEvent::AddRemoteProjects { plugin: kind, projects });
             }
         }
     }

@@ -23,13 +23,17 @@ mod text;
 mod tools;
 mod workspace;
 
+use std::collections::{BTreeMap, BTreeSet};
+use std::path::PathBuf;
 use std::rc::Rc;
 
 use code_code_core::Ide;
 use code_code_core::events::Events;
 use code_code_core::plugin::remote::{AgentToolReply, AgentTools, Flow, LocalFuture, RemotePlugin, RemoteProject};
 use code_code_core::runtime::Model;
+use serde::{Deserialize, Serialize};
 use serde_json::Value;
+use smol::channel::Receiver;
 
 pub use askpass::{askpass, askpass_requested};
 pub use relay::{RELAY_ARG, attach_stdio};
@@ -42,6 +46,14 @@ use workspace::{CodeCodeWorkspace, Saved};
 #[derive(Default)]
 pub struct RemoteCodeCodePlugin {
     hosts: Hosts,
+}
+
+/// What the plugin keeps beyond its projects.
+#[derive(Serialize, Deserialize)]
+struct State {
+    /// The machines whose whole project list is listed here, with the projects seen there.
+    #[serde(default)]
+    imported: BTreeMap<String, BTreeSet<PathBuf>>,
 }
 
 impl RemotePlugin for RemoteCodeCodePlugin {
@@ -63,6 +75,24 @@ impl RemotePlugin for RemoteCodeCodePlugin {
             self.hosts.set_program(&host, &program);
         }
         Ok(CodeCodeWorkspace::project(&host, project, &self.hosts, events))
+    }
+
+    fn state(&self) -> Value {
+        let imported = self.hosts.imported();
+        match imported.is_empty() {
+            true => Value::Null,
+            false => serde_json::to_value(State { imported }).unwrap_or_default(),
+        }
+    }
+
+    fn restore_state(&self, state: &Value) {
+        if let Ok(State { imported }) = serde_json::from_value(state.clone()) {
+            self.hosts.restore_imported(imported);
+        }
+    }
+
+    fn found(&self) -> Option<Receiver<RemoteProject>> {
+        Some(self.hosts.found())
     }
 
     fn agent_tools(&self) -> Vec<Value> {

@@ -13,7 +13,7 @@ use gpui_kit::component::{ActiveTheme as _, h_flex, v_flex};
 use gpui_kit::*;
 
 use crate::terminal::TerminalView;
-use crate::ui::tabs::{self, TabColors};
+use crate::ui::tabs::{self, TabColors, TabKind, TabStrip};
 use crate::ui::terminal_tabs;
 
 const MIN_PANEL_WIDTH: Pixels = px(200.);
@@ -124,6 +124,7 @@ impl Render for LocalTerminals {
     fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let (background, border) = (cx.theme().background, cx.theme().border);
         let colors = TabColors::new(cx);
+        let strip = TabStrip { workspace: self.model.id(), kind: TabKind::Terminals };
         let terminals = self.model.read().terminal_tabs();
         let tabs: Vec<_> = terminals
             .iter()
@@ -135,7 +136,11 @@ impl Render for LocalTerminals {
                 let close = move |window: &mut Window, cx: &mut App| {
                     let _ = weak.update(cx, |this, cx| this.send(Command::CloseTerminal { ix }, window, cx));
                 };
-                terminal_tabs::terminal_tab(ix, terminal, active, colors, select, close)
+                let weak = cx.weak_entity();
+                let move_tab = move |from: usize, to: usize, window: &mut Window, cx: &mut App| {
+                    let _ = weak.update(cx, |this, cx| this.send(Command::MoveTerminal { from, to }, window, cx));
+                };
+                terminal_tabs::terminal_tab(ix, strip, terminal, active, colors, select, close, move_tab)
             })
             .collect();
         let body = terminals.active().and_then(|terminal| self.views.get(&terminal.id)).cloned();

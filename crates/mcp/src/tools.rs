@@ -25,6 +25,7 @@ pub enum Tool {
     ExecuteTerminalCommand,
     SendTerminalInput,
     RenameTerminal,
+    MoveTerminal,
     SelectTerminalText,
     GetTerminalSelection,
     SetBottomPanelVisibility,
@@ -58,6 +59,7 @@ pub enum Tool {
     SaveFile,
     SaveAll,
     CloseFile,
+    MoveFileTab,
     SearchFiles,
     ListFiles,
     RunExplorerAction,
@@ -65,13 +67,14 @@ pub enum Tool {
     ListBranches,
     SwitchBranch,
     CloseProject,
+    SetProjectsView,
     WaitForEvents,
     GetEditorContext,
 }
 
 impl Tool {
     /// Every tool, in the order `tools/list` reports them. A new tool goes here too.
-    const ALL: [Tool; 57] = [
+    const ALL: [Tool; 60] = [
         Tool::ListProjects,
         Tool::GetStatus,
         Tool::Build,
@@ -87,6 +90,7 @@ impl Tool {
         Tool::ExecuteTerminalCommand,
         Tool::SendTerminalInput,
         Tool::RenameTerminal,
+        Tool::MoveTerminal,
         Tool::SelectTerminalText,
         Tool::GetTerminalSelection,
         Tool::SetBottomPanelVisibility,
@@ -120,6 +124,7 @@ impl Tool {
         Tool::SaveFile,
         Tool::SaveAll,
         Tool::CloseFile,
+        Tool::MoveFileTab,
         Tool::SearchFiles,
         Tool::ListFiles,
         Tool::RunExplorerAction,
@@ -127,6 +132,7 @@ impl Tool {
         Tool::ListBranches,
         Tool::SwitchBranch,
         Tool::CloseProject,
+        Tool::SetProjectsView,
         Tool::WaitForEvents,
         Tool::GetEditorContext,
     ];
@@ -148,6 +154,7 @@ impl Tool {
             Tool::ExecuteTerminalCommand => "execute_terminal_command",
             Tool::SendTerminalInput => "send_terminal_input",
             Tool::RenameTerminal => "rename_terminal",
+            Tool::MoveTerminal => "move_terminal",
             Tool::SelectTerminalText => "select_terminal_text",
             Tool::GetTerminalSelection => "get_terminal_selection",
             Tool::SetBottomPanelVisibility => "set_bottom_panel_visibility",
@@ -181,6 +188,7 @@ impl Tool {
             Tool::SaveFile => "save_file",
             Tool::SaveAll => "save_all",
             Tool::CloseFile => "close_file",
+            Tool::MoveFileTab => "move_file_tab",
             Tool::SearchFiles => "search_files",
             Tool::ListFiles => "list_files",
             Tool::RunExplorerAction => "run_explorer_action",
@@ -188,6 +196,7 @@ impl Tool {
             Tool::ListBranches => "list_branches",
             Tool::SwitchBranch => "switch_branch",
             Tool::CloseProject => "close_project",
+            Tool::SetProjectsView => "set_projects_view",
             Tool::WaitForEvents => "wait_for_events",
             Tool::GetEditorContext => "get_editor_context",
         }
@@ -201,7 +210,7 @@ impl Tool {
     /// one) rather than on the list of projects. Such a call for a remote project runs
     /// where that project runs.
     pub fn acts_on_project(self) -> bool {
-        !matches!(self, Tool::ListProjects | Tool::OpenProject | Tool::CloseProject)
+        !matches!(self, Tool::ListProjects | Tool::OpenProject | Tool::CloseProject | Tool::SetProjectsView)
     }
 
     /// The tool as `tools/list` describes it: name, title, description and input schema.
@@ -315,6 +324,12 @@ impl Tool {
                 "name": name, "title": "Rename terminal",
                 "description": "Rename a terminal tab without changing its stable id or running process. Debug has a fixed title. Duplicate titles remain addressable by id.",
                 "inputSchema": schema(json!({ "project": project(), "terminal": terminal(), "title": { "type": "string", "minLength": 1 } }), &["terminal", "title"]),
+                "annotations": { "destructiveHint": false, "idempotentHint": true, "openWorldHint": false },
+            }),
+            Tool::MoveTerminal => json!({
+                "name": name, "title": "Move terminal tab",
+                "description": "Move a terminal tab to another place among its panel's terminals, as dragging it does; the tabs between shift over and the same tab stays selected. Works for the local terminals too (project \"@local\"). The Debug tab has a fixed place. Returns the panel's tabs in their new order.",
+                "inputSchema": schema(json!({ "project": project(), "terminal": terminal(), "to": { "type": "integer", "minimum": 0, "description": "The zero-based terminal index it moves to." } }), &["terminal", "to"]),
                 "annotations": { "destructiveHint": false, "idempotentHint": true, "openWorldHint": false },
             }),
             Tool::SelectTerminalText => json!({
@@ -605,6 +620,17 @@ impl Tool {
                     "project": project(),
                 }), &["path"]),
             }),
+            Tool::MoveFileTab => json!({
+                "name": name,
+                "title": "Move file tab",
+                "description": "Move an open file's editor tab to another place among the tabs, as dragging it does; the tabs between shift over and the same tab stays active. The order is remembered with the project. Returns the open files in their new order.",
+                "inputSchema": schema(json!({
+                    "path": { "type": "string", "description": "Absolute path of an open file." },
+                    "to": { "type": "integer", "minimum": 0, "description": "The zero-based tab index it moves to." },
+                    "project": project(),
+                }), &["path", "to"]),
+                "annotations": { "destructiveHint": false, "idempotentHint": true },
+            }),
             Tool::SearchFiles => json!({
                 "name": name,
                 "title": "Search in files",
@@ -670,6 +696,17 @@ impl Tool {
                 "description": "Take a project out of code-code's list, as its close button does: its terminals and apps end. A project with unsaved changes closes only with discard=true. A remote project goes on running on its machine; only this code-code stops showing it. Returns the projects left.",
                 "inputSchema": schema(json!({ "project": project(), "discard": discard() }), &[]),
                 "annotations": { "destructiveHint": true },
+            }),
+            Tool::SetProjectsView => json!({
+                "name": name,
+                "title": "Set the Projects panel's view",
+                "description": "Choose what the window's Projects panel shows, as its search box, filter menu and Group by Machine button do: the projects of one machine or all of them, grouped by machine or not, narrowed to those with some text in their name, path, branch or machine. What is not given stays as it is. The filter and the grouping are remembered; the search is not. Returns the view and the projects it shows.",
+                "inputSchema": schema(json!({
+                    "filter": { "type": "string", "description": "all, this_machine, or the name of a remote machine of the list (its host)." },
+                    "grouped": { "type": "boolean", "description": "Group the projects by the machine they run on." },
+                    "search": { "type": "string", "description": "Text the shown projects have; empty for all." },
+                }), &[]),
+                "annotations": { "destructiveHint": false, "idempotentHint": true },
             }),
             Tool::WaitForEvents => json!({
                 "name": name,

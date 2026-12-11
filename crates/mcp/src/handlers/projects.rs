@@ -1,6 +1,7 @@
 //! The projects open in code-code: listing, opening, closing and switching worktrees.
 
 use code_code_core::runtime::Model;
+use code_code_core::state::ProjectsFilter;
 use code_code_core::workspace::WorkspaceState as _;
 use code_code_core::{Ide, git, paths};
 use serde_json::{Value, json};
@@ -90,7 +91,43 @@ pub(super) fn close_project(ide: &Model<Ide>, args: &ToolArgs) -> anyhow::Result
     })
 }
 
-/// A remote plugin's tool; a project it finds joins the list and is shown.
+pub(super) fn set_projects_view(ide: &Model<Ide>, args: &ToolArgs) -> anyhow::Result<Value> {
+    ide.update(|ide| {
+        let mut view = ide.projects_view();
+        if let Some(filter) = args.string("filter")? {
+            view.filter = match filter.trim() {
+                "all" => None,
+                "this_machine" => Some(ProjectsFilter::ThisMachine),
+                machine => {
+                    let listed = ide.projects().iter().any(|p| p.remote().is_some_and(|remote| remote.location() == machine));
+                    anyhow::ensure!(listed, "No project of {machine} is listed; use all, this_machine or a host of list_projects");
+                    Some(ProjectsFilter::Machine(machine.to_string()))
+                }
+            };
+        }
+        if args.value("grouped").is_some() {
+            view.grouped = args.boolean("grouped", view.grouped)?;
+        }
+        if let Some(search) = args.string("search")? {
+            view.search = search.to_string();
+        }
+        ide.set_projects_view(view.clone());
+        let shown: Vec<_> = ide
+            .projects()
+            .iter()
+            .filter(|p| view.shows(p.name(), p.path(), p.detail(), p.remote().map(|remote| remote.location()).as_deref()))
+            .map(|p| json!({ "name": p.name(), "path": p.path(), "host": p.remote().map(|remote| remote.location()) }))
+            .collect();
+        let filter = match &view.filter {
+            None => "all".to_string(),
+            Some(ProjectsFilter::ThisMachine) => "this_machine".to_string(),
+            Some(ProjectsFilter::Machine(machine)) => machine.clone(),
+        };
+        Ok(json!({ "filter": filter, "grouped": view.grouped, "search": view.search, "shown": shown }))
+    })
+}
+
+/// A remote plugin's tool; the projects it finds join the list, and the first is shown.
 pub(super) async fn remote_plugin_tool(kind: &str, name: &str, ide: &Model<Ide>, args: &ToolArgs) -> anyhow::Result<Value> {
     let call = {
         let ide = ide.read();
@@ -98,8 +135,6 @@ pub(super) async fn remote_plugin_tool(kind: &str, name: &str, ide: &Model<Ide>,
         plugin.call_agent_tool(name, args.all().clone(), ide.events())
     };
     let reply = call.await?;
-    if let Some(project) = reply.add {
-        ide.update(|ide| ide.add_remote_project(kind, project))?;
-    }
+    ide.update(|ide| ide.add_remote_projects(kind, reply.add))?;
     Ok(reply.value)
 }

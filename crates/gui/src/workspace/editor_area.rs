@@ -3,29 +3,27 @@
 //! changes asks first.
 
 use code_code_core::workspace::{Command, Document, Reply, TabList};
-use gpui_kit::component::button::{Button, ButtonVariants as _};
 use gpui_kit::component::diff::Diff;
 use gpui_kit::component::input::Editor;
 use gpui_kit::component::menu::{ContextMenuExt as _, PopupMenuItem};
 use gpui_kit::component::scroll::ScrollableMask;
-use gpui_kit::component::{ActiveTheme as _, Icon, InteractiveElementExt as _, Sizable as _, h_flex, v_flex};
+use gpui_kit::component::{ActiveTheme as _, Icon, InteractiveElementExt as _, Sizable as _, h_flex};
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
 
 use super::WorkspaceView;
-use super::actions::{OpenFile, OpenProjectFile};
 use super::editors::DocView;
 use crate::theme;
 use crate::ui::icons;
 use crate::ui::prompts::{self, SaveChoice};
-use crate::ui::tabs::{self, TabColors};
+use crate::ui::tabs::{self, DraggedTab, TabColors, TabKind, TabStrip};
 
 impl WorkspaceView {
     pub(super) fn render_editor_area(&self, cx: &mut Context<Self>) -> AnyElement {
         let theme = cx.theme();
         let active = self.model.read().docs().active().map(Document::id);
         let Some((id, doc)) = active.and_then(|id| Some((id, self.editors.get(id)?))) else {
-            return self.render_start_page(cx).into_any_element();
+            return self.render_empty(cx).into_any_element();
         };
         div()
             .size_full()
@@ -51,6 +49,7 @@ impl WorkspaceView {
         let docs = workspace.docs();
         let active_ix = docs.active_index()?;
         let colors = TabColors::new(cx);
+        let strip = TabStrip { workspace: self.model.id(), kind: TabKind::Documents };
         let here = self.model.location().is_none();
         let tabs: Vec<_> = docs.iter().enumerate().map(|(ix, doc)| {
             let is_active = ix == active_ix;
@@ -65,8 +64,12 @@ impl WorkspaceView {
                 cx.stop_propagation();
                 this.close_doc(ix, window, cx);
             }));
-            let menu_weak = weak.clone();
-            tabs::tab(("doc-tab", ix), group, is_active, colors)
+            let (menu_weak, move_weak) = (weak.clone(), weak.clone());
+            let move_tab = move |from: usize, to: usize, window: &mut Window, cx: &mut App| {
+                let _ = move_weak.update(cx, |this, cx| this.send(Command::MoveDocument { from, to }, window, cx));
+            };
+            let dragged = DraggedTab { strip, ix, title: doc.title.clone().into() };
+            let tab = tabs::tab(("doc-tab", ix), group, is_active, colors)
                 .occlude()
                 .child({
                     let (icon, color) = icons::file_icon(&doc.title);
@@ -82,7 +85,8 @@ impl WorkspaceView {
                 .on_mouse_down(
                     MouseButton::Middle,
                     cx.listener(move |this, _, window, cx| this.close_doc(ix, window, cx)),
-                )
+                );
+            tabs::reorderable(tab, dragged, colors, move_tab)
                 .context_menu(move |menu, _, _| {
                     let (w1, w2, w3, w4) = (menu_weak.clone(), menu_weak.clone(), menu_weak.clone(), menu_weak.clone());
                     let menu = menu
@@ -166,28 +170,9 @@ impl WorkspaceView {
         .detach();
     }
 
-    fn render_start_page(&self, cx: &mut Context<Self>) -> impl IntoElement {
-        let theme = cx.theme();
-        let has_project = self.model.read().project_info().is_some();
-        v_flex()
-            .size_full()
-            .p_8()
-            .gap_4()
-            .bg(theme.background)
-            .child(div().text_2xl().font_weight(FontWeight::SEMIBOLD).child(if has_project { "No document open" } else { "code-code" }))
-            .child(
-                div()
-                    .text_color(theme.muted_foreground)
-                    .child(if has_project { "Open a file from the Explorer." } else { "Open a project, or add a project or folder with + in the Projects panel." }),
-            )
-            .child(
-                h_flex()
-                    .gap_2()
-                    .children(self.open_commands.first().map(|&label| {
-                        Button::new("open-project-file").label(label).primary().on_click(|_, window, cx| window.dispatch_action(Box::new(OpenProjectFile), cx))
-                    }))
-                    .child(Button::new("open-file").label("Open File...").outline().on_click(|_, window, cx| window.dispatch_action(Box::new(OpenFile), cx))),
-            )
+    /// The editor area with no document open: empty.
+    fn render_empty(&self, cx: &mut Context<Self>) -> impl IntoElement {
+        div().size_full().bg(cx.theme().background)
     }
 }
 

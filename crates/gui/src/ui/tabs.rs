@@ -3,7 +3,10 @@
 //! Tabs sit on the bottom edge of a lighter strip. The active tab takes the
 //! content's background, with rounded top corners and inverted ("flared")
 //! bottom corners, so it reads as one shape with the content below it.
+//!
+//! A tab dragged onto another tab of its strip takes that tab's place ([`reorderable`]).
 
+use code_code_core::events::WorkspaceId;
 use gpui_kit::component::{ActiveTheme as _, Icon, IconName, Sizable as _, h_flex};
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
@@ -36,6 +39,65 @@ impl TabColors {
             muted: theme.muted_foreground,
         }
     }
+}
+
+/// The row of tabs a tab belongs to; a dragged tab moves only within its own.
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub struct TabStrip {
+    pub workspace: WorkspaceId,
+    pub kind: TabKind,
+}
+
+/// What the tabs of a strip show.
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub enum TabKind {
+    Documents,
+    Terminals,
+}
+
+/// A tab being dragged to another place of its strip; it also draws what follows the pointer.
+#[derive(Clone)]
+pub struct DraggedTab {
+    pub strip: TabStrip,
+    /// Where the tab is in its strip.
+    pub ix: usize,
+    pub title: SharedString,
+}
+
+impl Render for DraggedTab {
+    fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        let theme = cx.theme();
+        div()
+            .px_3()
+            .py_1()
+            .rounded(RADIUS)
+            .border_1()
+            .border_color(theme.border)
+            .bg(theme.background)
+            .text_sm()
+            .text_color(theme.foreground)
+            .child(self.title.clone())
+    }
+}
+
+/// Let `tab`, which `dragged` describes, be dragged onto the other tabs of its strip,
+/// and take the drops of its strip's tabs: `on_move(from, to)` moves the dropped tab
+/// from its place to this one's.
+pub fn reorderable(
+    tab: Stateful<Div>,
+    dragged: DraggedTab,
+    colors: TabColors,
+    on_move: impl Fn(usize, usize, &mut Window, &mut App) + 'static,
+) -> Stateful<Div> {
+    let (strip, here) = (dragged.strip, dragged.ix);
+    tab.on_drag(dragged, |dragged, _, _, cx| cx.new(|_| dragged.clone()))
+        .can_drop(move |value, _, _| value.downcast_ref::<DraggedTab>().is_some_and(|dragged| dragged.strip == strip))
+        .drag_over::<DraggedTab>(move |style, _, _, _| style.bg(colors.hover))
+        .on_drop(move |dragged: &DraggedTab, window, cx| {
+            if dragged.ix != here {
+                on_move(dragged.ix, here, window, cx);
+            }
+        })
 }
 
 /// The scrollable row the tabs go in. Its padding leaves room for the first tab's flare.

@@ -9,18 +9,21 @@ use gpui_kit::*;
 
 use crate::theme;
 use crate::ui::buttons;
-use crate::ui::tabs::{self, TabColors};
+use crate::ui::tabs::{self, DraggedTab, TabColors, TabStrip};
 
-/// The tab of `terminal`, at `ix` of its panel: an icon for its kind, colored by how
-/// it runs, its title and its close button. A click selects it; the close button and
-/// the middle button close it.
+/// The tab of `terminal`, at `ix` of its panel's `strip`: an icon for its kind, colored
+/// by how it runs, its title and its close button. A click selects it; the close button
+/// and the middle button close it; dropping another tab of the strip on it moves that
+/// one here (`on_move(from, to)`).
 pub fn terminal_tab(
     ix: usize,
+    strip: TabStrip,
     terminal: &TerminalTab,
     active: bool,
     colors: TabColors,
     on_select: impl Fn(&ClickEvent, &mut Window, &mut App) + 'static,
     on_close: impl Fn(&mut Window, &mut App) + Clone + 'static,
+    on_move: impl Fn(usize, usize, &mut Window, &mut App) + 'static,
 ) -> Stateful<Div> {
     let group: SharedString = format!("terminal-tab-{ix}").into();
     let icon = match &terminal.kind {
@@ -38,12 +41,14 @@ pub fn terminal_tab(
         cx.stop_propagation();
         close_click(window, cx);
     });
-    tabs::tab(("terminal-tab", ix), group, active, colors)
+    let tab = tabs::tab(("terminal-tab", ix), group, active, colors)
         .child(Icon::new(icon).xsmall().text_color(color))
         .child(div().max_w(px(220.)).truncate().child(terminal.title.clone()))
         .child(close)
         .on_click(on_select)
-        .on_mouse_down(MouseButton::Middle, move |_, window, cx| on_close(window, cx))
+        .on_mouse_down(MouseButton::Middle, move |_, window, cx| on_close(window, cx));
+    let dragged = DraggedTab { strip, ix, title: terminal.title.clone().into() };
+    tabs::reorderable(tab, dragged, colors, on_move)
 }
 
 /// The button after the last tab that opens a new shell.

@@ -14,6 +14,7 @@ use crate::workspace::CodeCodeWorkspace;
 const LIST_PROJECTS: &str = "list_remote_projects";
 const LIST_DIRECTORY: &str = "list_remote_directory";
 const ADD_PROJECT: &str = "add_remote_project";
+const ADD_ALL_PROJECTS: &str = "add_all_remote_projects";
 
 /// What `tools/list` says of the tools.
 pub(crate) fn definitions() -> Vec<Value> {
@@ -55,6 +56,12 @@ pub(crate) fn definitions() -> Vec<Value> {
                 },
                 "required": ["host", "path"],
             },
+        }),
+        json!({
+            "name": ADD_ALL_PROJECTS,
+            "title": "Add all remote projects",
+            "description": "Add every project of another machine's code-code to this code-code's list and show the first, as add_remote_project does for one. The machine stays imported: a project it gets later joins the list the next time this code-code connects to it; one closed here does not come back.",
+            "inputSchema": { "type": "object", "properties": { "host": host, "program": program }, "required": ["host"] },
         }),
     ]
 }
@@ -99,14 +106,25 @@ async fn run(name: &str, args: &Value, machine: &str, host: &Rc<Host>, hosts: &H
                 "branch": project.detail,
                 "hint": "Pass this path as `project` to build, start and the other tools; they run on that machine.",
             });
-            Ok(AgentToolReply { value, add: Some(CodeCodeWorkspace::project(machine, project, hosts, events)) })
+            Ok(AgentToolReply { value, add: vec![CodeCodeWorkspace::project(machine, project, hosts, events)] })
+        }
+        ADD_ALL_PROJECTS => {
+            let projects = host.list_projects().await?;
+            hosts.import_all(machine, &projects);
+            let value = json!({
+                "host": machine,
+                "projects": projects,
+                "hint": "Pass a project's path as `project` to build, start and the other tools; they run on that machine.",
+            });
+            let add = projects.into_iter().map(|project| CodeCodeWorkspace::project(machine, project, hosts, events)).collect();
+            Ok(AgentToolReply { value, add })
         }
         _ => anyhow::bail!("Unknown tool: {name}"),
     }
 }
 
 fn reply(value: Value) -> AgentToolReply {
-    AgentToolReply { value, add: None }
+    AgentToolReply { value, add: Vec::new() }
 }
 
 /// A string argument; a blank one counts as not given.

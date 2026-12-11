@@ -171,6 +171,17 @@ impl Workspace {
         Ok(())
     }
 
+    /// Move a terminal tab to index `to` among the terminals; the Debug tab has its own place.
+    pub fn move_panel_tab(&mut self, tab: PanelTab, to: usize) -> anyhow::Result<()> {
+        let PanelTab::Terminal(index) = tab else {
+            anyhow::bail!("The Debug tab has a fixed place; only terminals move");
+        };
+        let count = self.terminals.len();
+        anyhow::ensure!(to < count, "No terminal index {to}; there are {count} terminals");
+        self.move_terminal(index, to);
+        Ok(())
+    }
+
     pub fn rename_panel_tab(&mut self, tab: PanelTab, title: &str) -> anyhow::Result<()> {
         validate_title(title)?;
         let PanelTab::Terminal(index) = tab else {

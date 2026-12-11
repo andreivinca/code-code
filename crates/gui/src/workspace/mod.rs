@@ -74,8 +74,8 @@ pub enum WorkspaceEvent {
     CloseProject,
     /// Start the flow that adds a project of remote plugin `kind`.
     StartRemoteFlow(&'static str),
-    /// Add the project a remote plugin's flow ended with.
-    AddRemoteProject { plugin: &'static str, project: RemoteProject },
+    /// Add the projects a remote plugin's flow ended with, showing the first.
+    AddRemoteProjects { plugin: &'static str, projects: Vec<RemoteProject> },
 }
 
 pub struct WorkspaceView {

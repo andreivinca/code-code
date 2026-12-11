@@ -2,17 +2,19 @@
 
 use std::path::PathBuf;
 
+use gpui_kit::assets::IconName as AssetIcon;
 use gpui_kit::component::button::{Button, ButtonVariants as _};
+use gpui_kit::component::input::{Input, InputEvent, InputState};
 use gpui_kit::component::menu::{ContextMenuExt as _, DropdownMenu as _, PopupMenuItem};
 use gpui_kit::component::resizable::{HandleEdge, resize_handle};
-use gpui_kit::component::{ActiveTheme as _, Icon, IconName, Sizable as _, h_flex, v_flex};
+use gpui_kit::component::{ActiveTheme as _, Icon, IconName, Selectable as _, Sizable as _, h_flex, v_flex};
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
 
 use super::Shell;
 use code_code_core::plugin::FOLDER_KIND;
 use code_code_core::plugin::remote::Connection;
-use code_code_core::state::SharedState;
+use code_code_core::state::{ProjectsFilter, ProjectsView, SharedState};
 use code_code_core::workspace::RunState;
 
 use crate::theme;
@@ -23,6 +25,9 @@ pub struct ProjectsPanel {
     shell: WeakEntity<Shell>,
     state: SharedState,
     width: Pixels,
+    /// What the list is narrowed to: text in a project's name, path, branch or machine.
+    search: Entity<InputState>,
+    _search_changed: Subscription,
 }
 
 const MIN_PANEL_WIDTH: Pixels = px(140.);
@@ -30,9 +35,16 @@ const MAX_PANEL_WIDTH: Pixels = px(600.);
 
 impl ProjectsPanel {
     /// The panel at the width it had last time.
-    pub(super) fn new(shell: WeakEntity<Shell>, state: SharedState) -> Self {
+    pub(super) fn new(shell: WeakEntity<Shell>, state: SharedState, window: &mut Window, cx: &mut Context<Self>) -> Self {
         let width = state.borrow().projects_width.map(px).unwrap_or(px(220.)).clamp(MIN_PANEL_WIDTH, MAX_PANEL_WIDTH);
-        Self { shell, state, width }
+        let search = cx.new(|cx| InputState::new(window, cx).placeholder("Search projects"));
+        let search_changed = cx.subscribe(&search, |this, input, event: &InputEvent, cx| {
+            if matches!(event, InputEvent::Change) {
+                let text = input.read(cx).value().to_string();
+                this.change_view(|view| view.search = text, cx);
+            }
+        });
+        Self { shell, state, width, search, _search_changed: search_changed }
     }
 
     pub fn width(&self) -> Pixels {
@@ -50,73 +62,99 @@ impl ProjectsPanel {
         state.projects_hidden = !state.projects_hidden;
         cx.notify();
     }
-}
 
-/// Dragged while resizing the Projects panel.
-struct ResizePanel;
-
-impl Render for ResizePanel {
-    fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
-        Empty
+    /// How the list is shown now.
+    fn view(&self) -> ProjectsView {
+        let state = self.state.borrow();
+        ProjectsView { filter: state.projects_filter.clone(), grouped: state.projects_grouped, search: state.projects_search.clone() }
     }
-}
 
-struct Row {
-    name: SharedString,
-    /// The kind of project: a plugin's, or a folder.
-    kind: String,
-    detail: SharedString,
-    path: PathBuf,
-    active: bool,
-    run_state: Option<RunState>,
-    dirty: bool,
-    /// Whether the project runs on another machine.
-    remote: bool,
-}
-
-impl Render for ProjectsPanel {
-    fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-        let theme = cx.theme();
-        let (fg, muted, hover, active_bg, border) =
-            (theme.foreground, theme.muted_foreground, theme.list_hover, theme.list_active, theme.border);
-        let background = theme::left_column_bg(theme.sidebar);
-        let rows: Vec<Row> = match self.shell.upgrade() {
-            Some(shell) => {
-                let ide = shell.read(cx).ide().read();
-                ide.projects()
-                    .iter()
-                    .enumerate()
-                    .map(|(ix, p)| {
-                        let handle = p.handle(ide.frontend());
-                        let workspace = handle.as_ref().map(|w| w.read());
-                        Row {
-                            name: p.name().to_string().into(),
-                            kind: p.kind().to_string(),
-                            detail: detail(p.detail(), p.remote().map(|remote| (remote.location(), remote.connection()))).into(),
-                            path: p.path().to_path_buf(),
-                            active: ide.active() == Some(ix),
-                            run_state: workspace.as_ref().map(|w| w.run_state()),
-                            dirty: workspace.is_some_and(|w| w.dirty_count() > 0),
-                            remote: p.is_remote(),
-                        }
-                    })
-                    .collect()
-            }
-            None => Vec::new(),
+    /// Show the list as `change` makes of how it is shown now; the engine says when it changed.
+    fn change_view(&self, change: impl FnOnce(&mut ProjectsView), cx: &App) {
+        let Some(shell) = self.shell.upgrade() else {
+            return;
         };
-        let shell = self.shell.clone();
+        let mut view = self.view();
+        change(&mut view);
+        shell.read(cx).ide().update(|ide| ide.set_projects_view(view));
+    }
 
-        let header = h_flex()
+    /// Every project of the list, in its order.
+    fn rows(&self, cx: &App) -> Vec<Row> {
+        let Some(shell) = self.shell.upgrade() else {
+            return Vec::new();
+        };
+        let ide = shell.read(cx).ide().read();
+        ide.projects()
+            .iter()
+            .enumerate()
+            .map(|(ix, p)| {
+                let handle = p.handle(ide.frontend());
+                let workspace = handle.as_ref().map(|w| w.read());
+                Row {
+                    ix,
+                    name: p.name().to_string().into(),
+                    kind: p.kind().to_string(),
+                    detail: detail(p.detail(), p.remote().map(|remote| (remote.location(), remote.connection()))).into(),
+                    branch: p.detail().to_string(),
+                    path: p.path().to_path_buf(),
+                    active: ide.active() == Some(ix),
+                    run_state: workspace.as_ref().map(|w| w.run_state()),
+                    dirty: workspace.is_some_and(|w| w.dirty_count() > 0),
+                    machine: p.remote().map(|remote| remote.location()),
+                }
+            })
+            .collect()
+    }
+
+    fn render_header(&self, view: &ProjectsView, machines: Vec<String>, cx: &mut Context<Self>) -> Div {
+        let (filter, grouped) = (view.filter.clone(), view.grouped);
+        let shell = self.shell.clone();
+        let panel = cx.entity().downgrade();
+        let filter_tooltip = match &filter {
+            None => "Show: All Projects".to_string(),
+            Some(ProjectsFilter::ThisMachine) => "Show: This Machine".to_string(),
+            Some(ProjectsFilter::Machine(machine)) => format!("Show: {machine}"),
+        };
+        h_flex()
             .h(px(30.))
             .flex_none()
             .px_2()
             .gap_1()
             .border_b_1()
-            .border_color(border)
+            .border_color(cx.theme().border)
             .text_sm()
             .child(div().flex_1().font_weight(FontWeight::SEMIBOLD).child("Projects"))
+            .child(
+                Button::new("filter-projects")
+                    .icon(Icon::new(AssetIcon::ListFilter))
+                    .ghost()
+                    .xsmall()
+                    .selected(filter.is_some())
+                    .tooltip(filter_tooltip)
+                    .dropdown_menu(move |menu, _, _| {
+                        let choices = std::iter::once((None, "All Projects".to_string()))
+                            .chain(std::iter::once((Some(ProjectsFilter::ThisMachine), "This Machine".to_string())))
+                            .chain(machines.iter().map(|machine| (Some(ProjectsFilter::Machine(machine.clone())), machine.clone())));
+                        choices.fold(menu, |menu, (choice, label)| {
+                            let (panel, checked) = (panel.clone(), choice == filter);
+                            menu.item(PopupMenuItem::new(label).checked(checked).on_click(move |_, _, cx| {
+                                let choice = choice.clone();
+                                let _ = panel.read_with(cx, |panel, cx| panel.change_view(|view| view.filter = choice, cx));
+                            }))
+                        })
+                    }),
+            )
+            .child(
+                Button::new("group-projects")
+                    .icon(Icon::new(AssetIcon::ListTree))
+                    .ghost()
+                    .xsmall()
+                    .selected(grouped)
+                    .tooltip("Group by Machine")
+                    .on_click(cx.listener(|this, _, _, cx| this.change_view(|view| view.grouped = !view.grouped, cx))),
+            )
             .child({
-                let shell = shell.clone();
                 let open_commands = shell.upgrade().map(|s| s.read(cx).open_commands()).unwrap_or_default();
                 let remote_commands = shell.upgrade().map(|s| s.read(cx).remote_commands()).unwrap_or_default();
                 Button::new("add-project").icon(IconName::Plus).ghost().xsmall().tooltip("Add Project").dropdown_menu(move |mut menu, _, _| {
@@ -137,84 +175,65 @@ impl Render for ProjectsPanel {
                     }
                     menu
                 })
-            });
+            })
+    }
+}
 
-        let items = rows.into_iter().enumerate().map(|(ix, row)| {
-            let group: SharedString = format!("project-{ix}").into();
-            let dot: Option<Hsla> = match row.run_state {
-                Some(RunState::Building) => Some(rgb(theme::BUSY).into()),
-                Some(RunState::Running) => Some(rgb(theme::RUNNING).into()),
-                _ => None,
-            };
-            let (s_click, s_close, s_menu) = (shell.clone(), shell.clone(), shell.clone());
-            let close = div()
-                .id(("close-project", ix))
-                .size(px(16.))
-                .flex_none()
-                .flex()
-                .items_center()
-                .justify_center()
-                .rounded_sm()
-                .hover(|s| s.bg(hover))
-                .on_click(move |_, window, cx| {
-                    cx.stop_propagation();
-                    let _ = s_close.update(cx, |s, cx| s.close_project_at(ix, window, cx));
-                })
-                .map(|el| {
-                    if row.dirty {
-                        el.child(div().size(px(6.)).rounded_full().bg(muted).group_hover(group.clone(), |s| s.invisible()))
-                    } else {
-                        el.child(div().invisible().group_hover(group.clone(), |s| s.visible()).child(Icon::new(IconName::Close).xsmall().text_color(muted)))
-                    }
-                });
-            let (path, remote) = (row.path.clone(), row.remote);
-            let icon = match row.kind.as_str() {
-                FOLDER_KIND => Icon::new(IconName::Folder).text_color(rgb(theme::FOLDER)),
-                kind => Icon::default().path(icons::project_icon(kind)).text_color(rgb(theme::ACCENT)),
-            };
-            h_flex()
-                .id(("project", ix))
-                .group(group.clone())
-                .min_h(px(44.))
-                .px_2()
-                .py_1()
-                .gap_2()
-                .cursor_pointer()
-                .when(row.active, |el| el.bg(active_bg))
-                .when(!row.active, |el| el.hover(|s| s.bg(hover)))
-                .child(div().size(px(7.)).flex_none().rounded_full().when_some(dot, |d, c| d.bg(c)))
-                .child(icon.small())
-                .child(
-                    v_flex()
-                        .flex_1()
-                        .min_w_0()
-                        .child(
-                            h_flex()
-                                .gap_1()
-                                .min_w_0()
-                                .when(remote, |el| el.child(Icon::default().path(icons::REMOTE).xsmall().flex_none().text_color(rgb(theme::ACCENT))))
-                                .child(div().text_sm().truncate().text_color(if row.active { fg } else { muted }).child(row.name.clone())),
-                        )
-                        .when(!row.detail.is_empty(), |el| {
-                            el.child(div().text_xs().truncate().text_color(muted).child(row.detail.clone()))
-                        }),
-                )
-                .child(close)
-                .on_click(move |_, window, cx| {
-                    let _ = s_click.update(cx, |s, cx| s.activate(ix, window, cx));
-                })
-                .context_menu(move |menu, _, _| {
-                    let (s1, p1, p2) = (s_menu.clone(), path.clone(), path.clone());
-                    menu.item(PopupMenuItem::new("Close Project").on_click(move |_, window, cx| {
-                        let _ = s1.update(cx, |s, cx| s.close_project_at(ix, window, cx));
-                    }))
-                    .separator()
-                    .item(PopupMenuItem::new("Copy Full Path").on_click(move |_, _, cx| {
-                        cx.write_to_clipboard(ClipboardItem::new_string(p1.display().to_string()));
-                    }))
-                    .when(!remote, |menu| menu.item(PopupMenuItem::new("Open Containing Folder").on_click(move |_, _, cx| cx.reveal_path(&p2))))
-                })
-        });
+/// Dragged while resizing the Projects panel.
+struct ResizePanel;
+
+impl Render for ResizePanel {
+    fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
+        Empty
+    }
+}
+
+struct Row {
+    /// Its index in the engine's list.
+    ix: usize,
+    name: SharedString,
+    /// The kind of project: a plugin's, or a folder.
+    kind: String,
+    detail: SharedString,
+    /// The git branch, or the plugin's detail.
+    branch: String,
+    path: PathBuf,
+    active: bool,
+    run_state: Option<RunState>,
+    dirty: bool,
+    /// The machine the project runs on; `None` for this one.
+    machine: Option<String>,
+}
+
+impl Render for ProjectsPanel {
+    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        let background = theme::left_column_bg(cx.theme().sidebar);
+        let view = self.view();
+        // An agent may have changed the search.
+        if self.search.read(cx).value() != view.search {
+            self.search.update(cx, |search, cx| search.set_value(view.search.clone(), window, cx));
+        }
+        let rows = self.rows(cx);
+        let mut machines: Vec<String> = rows.iter().filter_map(|row| row.machine.clone()).collect();
+        machines.sort();
+        machines.dedup();
+        let header = self.render_header(&view, machines, cx);
+        let grouped = view.grouped;
+        let mut shown: Vec<Row> = rows.into_iter().filter(|row| view.shows(&row.name, &row.path, &row.branch, row.machine.as_deref())).collect();
+        if grouped {
+            shown.sort_by(|a, b| (&a.machine, a.ix).cmp(&(&b.machine, b.ix)));
+        }
+        let mut items: Vec<AnyElement> = Vec::new();
+        let mut machine_shown = None;
+        for row in shown {
+            if grouped && machine_shown.as_ref() != Some(&row.machine) {
+                items.push(group_header(row.machine.as_deref(), cx).into_any_element());
+                machine_shown = Some(row.machine.clone());
+            }
+            items.push(project_row(row, &self.shell, cx).into_any_element());
+        }
+        let muted = cx.theme().muted_foreground;
+        let nothing = items.is_empty().then(|| div().px_3().py_2().text_xs().text_color(muted).child("No projects match"));
 
         v_flex()
             .id("projects-panel")
@@ -230,7 +249,13 @@ impl Render for ProjectsPanel {
                 cx.notify();
             }))
             .child(header)
-            .child(v_flex().id("projects-list").flex_1().min_h_0().overflow_y_scroll().children(items))
+            .child(
+                div()
+                    .flex_none()
+                    .p_1()
+                    .child(Input::new(&self.search).small().cleanable(true).prefix(Icon::new(AssetIcon::Search).xsmall().text_color(muted))),
+            )
+            .child(v_flex().id("projects-list").flex_1().min_h_0().overflow_y_scroll().children(items).children(nothing))
             .child(
                 // The design system's divider, the same one the resizable panels use.
                 resize_handle::<ResizePanel, ResizePanel>("projects-resize", Axis::Horizontal)
@@ -238,6 +263,100 @@ impl Render for ProjectsPanel {
                     .on_drag(ResizePanel, |_, _, _, cx| cx.new(|_| ResizePanel)),
             )
     }
+}
+
+/// The heading of the projects of `machine` (`None` for this one), when grouped by machine.
+fn group_header(machine: Option<&str>, cx: &App) -> Div {
+    let muted = cx.theme().muted_foreground;
+    h_flex()
+        .px_2()
+        .pt_2()
+        .pb_1()
+        .gap_1()
+        .text_xs()
+        .font_weight(FontWeight::SEMIBOLD)
+        .text_color(muted)
+        .child(Icon::new(AssetIcon::Monitor).xsmall().text_color(muted))
+        .child(div().truncate().child(machine.unwrap_or("This Machine").to_string()))
+}
+
+/// The row of a project: its run state, icon, name and detail, and a button that closes it.
+fn project_row(row: Row, shell: &WeakEntity<Shell>, cx: &App) -> impl IntoElement + use<> {
+    let theme = cx.theme();
+    let (fg, muted, hover, active_bg) = (theme.foreground, theme.muted_foreground, theme.list_hover, theme.list_active);
+    let ix = row.ix;
+    let group: SharedString = format!("project-{ix}").into();
+    let dot: Option<Hsla> = match row.run_state {
+        Some(RunState::Building) => Some(rgb(theme::BUSY).into()),
+        Some(RunState::Running) => Some(rgb(theme::RUNNING).into()),
+        _ => None,
+    };
+    let (s_click, s_close, s_menu) = (shell.clone(), shell.clone(), shell.clone());
+    let close = div()
+        .id(("close-project", ix))
+        .size(px(16.))
+        .flex_none()
+        .flex()
+        .items_center()
+        .justify_center()
+        .rounded_sm()
+        .hover(|s| s.bg(hover))
+        .on_click(move |_, window, cx| {
+            cx.stop_propagation();
+            let _ = s_close.update(cx, |s, cx| s.close_project_at(ix, window, cx));
+        })
+        .map(|el| {
+            if row.dirty {
+                el.child(div().size(px(6.)).rounded_full().bg(muted).group_hover(group.clone(), |s| s.invisible()))
+            } else {
+                el.child(div().invisible().group_hover(group.clone(), |s| s.visible()).child(Icon::new(IconName::Close).xsmall().text_color(muted)))
+            }
+        });
+    let (path, remote) = (row.path.clone(), row.machine.is_some());
+    let icon = match row.kind.as_str() {
+        FOLDER_KIND => Icon::new(IconName::Folder).text_color(rgb(theme::FOLDER)),
+        kind => Icon::default().path(icons::project_icon(kind)).text_color(rgb(theme::ACCENT)),
+    };
+    h_flex()
+        .id(("project", ix))
+        .group(group.clone())
+        .min_h(px(44.))
+        .px_2()
+        .py_1()
+        .gap_2()
+        .cursor_pointer()
+        .when(row.active, |el| el.bg(active_bg))
+        .when(!row.active, |el| el.hover(|s| s.bg(hover)))
+        .child(div().size(px(7.)).flex_none().rounded_full().when_some(dot, |d, c| d.bg(c)))
+        .child(icon.small())
+        .child(
+            v_flex()
+                .flex_1()
+                .min_w_0()
+                .child(
+                    h_flex()
+                        .gap_1()
+                        .min_w_0()
+                        .when(remote, |el| el.child(Icon::default().path(icons::REMOTE).xsmall().flex_none().text_color(rgb(theme::ACCENT))))
+                        .child(div().text_sm().truncate().text_color(if row.active { fg } else { muted }).child(row.name.clone())),
+                )
+                .when(!row.detail.is_empty(), |el| el.child(div().text_xs().truncate().text_color(muted).child(row.detail.clone()))),
+        )
+        .child(close)
+        .on_click(move |_, window, cx| {
+            let _ = s_click.update(cx, |s, cx| s.activate(ix, window, cx));
+        })
+        .context_menu(move |menu, _, _| {
+            let (s1, p1, p2) = (s_menu.clone(), path.clone(), path.clone());
+            menu.item(PopupMenuItem::new("Close Project").on_click(move |_, window, cx| {
+                let _ = s1.update(cx, |s, cx| s.close_project_at(ix, window, cx));
+            }))
+            .separator()
+            .item(PopupMenuItem::new("Copy Full Path").on_click(move |_, _, cx| {
+                cx.write_to_clipboard(ClipboardItem::new_string(p1.display().to_string()));
+            }))
+            .when(!remote, |menu| menu.item(PopupMenuItem::new("Open Containing Folder").on_click(move |_, _, cx| cx.reveal_path(&p2))))
+        })
 }
 
 /// The line under a project's name: the plugin's detail and, for a project of

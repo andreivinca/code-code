@@ -90,6 +90,24 @@ impl<T> TabList<T> {
     }
 }
 
+impl<T> TabList<T> {
+    /// Move the tab at `from` to `to`, the tabs between shifting over; the same tab
+    /// stays active. An index past the end is ignored.
+    pub(crate) fn move_item(&mut self, from: usize, to: usize) {
+        if from >= self.items.len() || to >= self.items.len() {
+            return;
+        }
+        let item = self.items.remove(from);
+        self.items.insert(to, item);
+        self.active = self.active.map(|active| match active {
+            _ if active == from => to,
+            _ if from < active && active <= to => active - 1,
+            _ if to <= active && active < from => active + 1,
+            _ => active,
+        });
+    }
+}
+
 impl<T> Index<usize> for TabList<T> {
     type Output = T;
 
@@ -146,6 +164,21 @@ mod tests {
         tabs.remove(0);
         assert_eq!(tabs.active(), Some(&2));
         assert_eq!(tabs.active_index(), Some(1));
+    }
+
+    #[test]
+    fn a_moved_tab_takes_its_new_place_and_the_active_tab_stays_active() {
+        let mut tabs = tabs(4, 2);
+        tabs.move_item(0, 3);
+        assert_eq!(tabs.iter().copied().collect::<Vec<_>>(), vec![1, 2, 3, 0]);
+        assert_eq!(tabs.active(), Some(&2));
+        tabs.move_item(3, 0);
+        assert_eq!(tabs.iter().copied().collect::<Vec<_>>(), vec![0, 1, 2, 3]);
+        assert_eq!(tabs.active(), Some(&2));
+        tabs.move_item(2, 0);
+        assert_eq!(tabs.active_index(), Some(0));
+        tabs.move_item(1, 9);
+        assert_eq!(tabs.iter().copied().collect::<Vec<_>>(), vec![2, 0, 1, 3]);
     }
 
     #[test]

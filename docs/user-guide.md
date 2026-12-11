@@ -21,7 +21,11 @@ code-code context [project]    # what you have in front of you, as JSON, for age
   panel icon in the Projects panel's part of the status bar (beside MCP), ☰ > View > Local
   Terminals or Ctrl+Alt+` shows or hides the panel. Drag its right edge to resize.
 - **Projects panel** (left): the open projects. Drag its right edge to resize; the panel icon
-  at the start of the project's status bar (or ☰ > View > Projects) shows or hides it.
+  at the start of the project's status bar (or ☰ > View > Projects) shows or hides it. The box
+  at its top narrows the list to the projects with the typed text in their name, path or
+  branch. The filter button shows all projects, those of this machine or those of one other
+  machine; the button beside it groups the projects by the machine they run on. The filter and
+  the grouping are remembered.
 - **Editor** (center) with the **terminal panel** below it: the project's terminals, which run
   where the project runs.
 - **Solution Explorer** (right).
@@ -59,7 +63,9 @@ code-code context [project]    # what you have in front of you, as JSON, for age
   project that runs in the code-code of another machine. The palette asks, step by step:
   1. the machine: one used before, a `Host` of `~/.ssh/config`, or type `user@host`;
   2. a project open there, or **Open a project on ...** to browse that machine's folders (or
-     type a path) and pick a solution, a project file or a folder.
+     type a path) and pick a solution, a project file or a folder, or **Add All Projects of
+     ...**: every project open there now and, from then on, each project it gets later, added
+     the next time code-code connects to that machine (a project closed here stays closed).
 - code-code reaches the machine with `ssh`, like VS Code's Remote-SSH. When code-code runs
   there (its window, or `code-code serve`), it connects to that one; nothing needs to be on
   the machine's `PATH`. When none runs, it starts one without a window, which keeps running:
@@ -104,6 +110,7 @@ code-code context [project]    # what you have in front of you, as JSON, for age
 - Tabs show a folder hint when two files share a name (for example several `Program.cs`).
 - **●** on a tab means unsaved changes. Middle-click or **✕** closes a tab; right-click for
   Close, Close All But This, Copy Full Path, Open Containing Folder.
+- Drag a tab onto another tab to move it there; the project remembers the order.
 - Files changed on disk reload automatically unless you have unsaved edits in them.
 - Ctrl+F finds and replaces.
 - In C# files of a .NET project: F12, Ctrl+click or right-click > Go to Definition jumps to
@@ -174,6 +181,8 @@ After a failed build, double-click an error line in the Build tab to jump to it.
   PowerShell; `$SHELL` elsewhere).
 - F5 adds a **Build** tab and one tab per started app. The icon is green while it runs and red
   if it exited with an error.
+- Drag a terminal's tab onto another tab of the same panel to move it there, in the bottom
+  panel and in the local terminals panel alike.
 - Drag to select text; double-click selects a word, triple-click a line, Shift+click extends the
   selection. Dragging past the top or bottom scrolls. Ctrl+C copies while text is selected
   (otherwise it interrupts the program), Ctrl+Shift+C always copies.

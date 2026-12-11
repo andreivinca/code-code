@@ -41,6 +41,9 @@
   `code-code context` for hooks.
 - Local terminals: a panel left of the Projects panel with this machine's own terminals,
   to pilot the projects from (also `project: "@local"` over MCP); the panels can be hidden.
+- Add all the projects of a remote machine, and those it gets later; search, filter by machine
+  and group by machine in the Projects panel.
+- Drag tabs to reorder them: documents, the bottom panel's terminals and the local terminals.
 
 ## Next
 

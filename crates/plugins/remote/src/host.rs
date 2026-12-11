@@ -4,7 +4,7 @@
 //! commands its frontends send them.
 
 use std::cell::{Cell, RefCell};
-use std::collections::HashMap;
+use std::collections::{BTreeMap, BTreeSet, HashMap};
 use std::io::{BufWriter, Read};
 use std::net::TcpStream;
 use std::path::PathBuf;
@@ -14,7 +14,7 @@ use std::sync::{Arc, Mutex, PoisonError};
 use std::time::Duration;
 
 use code_code_core::events::{Event, Events, FrontendId, WorkspaceId};
-use code_code_core::plugin::remote::{Connection, RemoteProjectInfo};
+use code_code_core::plugin::remote::{Connection, RemoteProject, RemoteProjectInfo};
 use code_code_core::runtime::{self, Model, WeakModel};
 use code_code_core::workspace::{Command as WorkspaceCommand, Pending, Reply, WorkspaceState as _};
 use serde_json::Value;
@@ -25,6 +25,7 @@ use crate::connect::{self, Ending, Link, Ssh, last_line};
 use crate::protocol::{self, ClientMessage, Listing, Request, Response, ServerMessage};
 use crate::replica::Replica;
 use crate::text::TextDelta;
+use crate::workspace::CodeCodeWorkspace;
 
 /// How long a forwarded port gets to open before the page opens anyway.
 const FORWARD_TIMEOUT: Duration = Duration::from_secs(10);
@@ -364,11 +365,32 @@ impl Drop for Host {
 }
 
 /// The connections to other machines, by name, shared by the plugin's projects.
-#[derive(Clone, Default)]
+#[derive(Clone)]
 pub(crate) struct Hosts {
     connections: Rc<RefCell<HashMap<String, Rc<Host>>>>,
     /// Where code-code is on the machines where it is not on the `PATH`.
     programs: Rc<RefCell<HashMap<String, String>>>,
+    /// The machines whose whole project list is listed here, with the paths of the
+    /// projects seen there so far. A project seen there for the first time joins
+    /// the list when the machine connects.
+    imported: Rc<RefCell<BTreeMap<String, BTreeSet<PathBuf>>>>,
+    /// Where the projects that join the list that way go, for the engine to list.
+    found: Sender<RemoteProject>,
+    /// The other end of `found`, which the engine takes.
+    listed: Receiver<RemoteProject>,
+}
+
+impl Default for Hosts {
+    fn default() -> Self {
+        let (found, listed) = unbounded();
+        Self {
+            connections: Rc::default(),
+            programs: Rc::default(),
+            imported: Rc::default(),
+            found,
+            listed,
+        }
+    }
 }
 
 impl Hosts {
@@ -388,6 +410,9 @@ impl Hosts {
                 let program = self.program(name).unwrap_or_else(|| DEFAULT_PROGRAM.to_string());
                 let host = Host::connect(name, &program, events.clone());
                 connections.insert(name.to_string(), host.clone());
+                if self.imported.borrow().contains_key(name) {
+                    self.list_new_projects(&host, events);
+                }
                 host
             }
         }
@@ -401,6 +426,45 @@ impl Hosts {
     /// Run `program` on `name` from the next connection on.
     pub(crate) fn set_program(&self, name: &str, program: &str) {
         self.programs.borrow_mut().insert(name.to_string(), program.to_string());
+    }
+
+    /// List every project of `name` here, `projects` now and those it gets later.
+    pub(crate) fn import_all(&self, name: &str, projects: &[RemoteProjectInfo]) {
+        let mut imported = self.imported.borrow_mut();
+        imported.entry(name.to_string()).or_default().extend(projects.iter().map(|project| project.path.clone()));
+    }
+
+    /// The machines whose whole project list is listed here, with the projects seen there.
+    pub(crate) fn imported(&self) -> BTreeMap<String, BTreeSet<PathBuf>> {
+        self.imported.borrow().clone()
+    }
+
+    /// Take back [`Self::imported`] as it was when the app last ran.
+    pub(crate) fn restore_imported(&self, imported: BTreeMap<String, BTreeSet<PathBuf>>) {
+        *self.imported.borrow_mut() = imported;
+    }
+
+    /// The projects that joined the list because their machine's whole list is listed here.
+    pub(crate) fn found(&self) -> Receiver<RemoteProject> {
+        self.listed.clone()
+    }
+
+    /// Ask `host`, a machine whose whole list is listed here, for its projects, and
+    /// pass on those not seen there before.
+    fn list_new_projects(&self, host: &Rc<Host>, events: &Events) {
+        let (hosts, host, events) = (self.clone(), host.clone(), events.clone());
+        runtime::spawn(async move {
+            let Ok(projects) = host.list_projects().await else { return };
+            let new: Vec<RemoteProjectInfo> = {
+                let mut imported = hosts.imported.borrow_mut();
+                let seen = imported.entry(host.name().to_string()).or_default();
+                projects.into_iter().filter(|project| seen.insert(project.path.clone())).collect()
+            };
+            for project in new {
+                let _ = hosts.found.try_send(CodeCodeWorkspace::project(host.name(), project, &hosts, &events));
+            }
+        })
+        .detach();
     }
 }
 

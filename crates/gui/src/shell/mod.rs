@@ -52,7 +52,7 @@ impl Shell {
         let remote_error = Ide::serve_remotes(&ide, code_code_mcp::agent_tools(&ide)).err().map(|error| format!("{error:#}"));
         let startup_error = mcp_error.into_iter().chain(remote_error).reduce(|first, second| format!("{first}; {second}"));
         let weak = cx.weak_entity();
-        let panel = cx.new(|_| ProjectsPanel::new(weak, ide.read().state().clone()));
+        let panel = cx.new(|cx| ProjectsPanel::new(weak, ide.read().state().clone(), window, cx));
         let local = WorkspaceHandle::Local { workspace: ide.update(Ide::local_workspace), frontend: ide.read().frontend() };
         let local_terminals = cx.new(|cx| LocalTerminals::new(local, ide.read().state().clone(), cx));
         let mut this = Self { ide, panel, local_terminals, views: HashMap::new(), shown: None, startup_error, open_commands, remote_commands };
@@ -221,9 +221,9 @@ impl Shell {
                 }
             }
             WorkspaceEvent::StartRemoteFlow(kind) => self.start_remote_flow(kind, window, cx),
-            WorkspaceEvent::AddRemoteProject { plugin, project } => {
-                let path = project.info.path.clone();
-                if let Err(error) = self.ide.update(|ide| ide.add_remote_project(plugin, project.clone())) {
+            WorkspaceEvent::AddRemoteProjects { plugin, projects } => {
+                let path = projects.first().map(|project| project.info.path.clone()).unwrap_or_default();
+                if let Err(error) = self.ide.update(|ide| ide.add_remote_projects(plugin, projects.clone())) {
                     Self::report_open_error(&path, &error, window, cx);
                 }
                 self.sync(window, cx);

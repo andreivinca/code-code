@@ -66,6 +66,7 @@ the terminal tools (`open_terminal`, `execute_terminal_command`, `get_terminal_o
 | `close_terminal` | `project`, `terminal` (required) | Closes the tab and terminates its process tree/debug target, like the UI close button. Returns `closed` metadata and `bottom_panel`. Debug itself is not closable; use `stop` to end debugging. |
 | `execute_terminal_command` | `project`, `terminal`, `command` (both required) | Sends the command followed by Enter to the existing live PTY. Returns metadata plus `submitted: true` and `bytes_written`. Execution is asynchronous; read output separately. |
 | `send_terminal_input` | `project`, `terminal` (required), `text`, `press_enter` (default false) | Sends raw UTF-8/control characters; no implicit newline unless requested. Give text or `press_enter: true`. Returns submission metadata. |
+| `move_terminal` | `project`, `terminal`, `to` (both required: a zero-based terminal index) | Moves the terminal's tab there, as dragging it does; the same tab stays selected. `project: "@local"` moves a local terminal. The Debug tab has a fixed place. Returns the full listing. |
 | `rename_terminal` | `project`, `terminal`, `title` (both required) | Renames a terminal without changing its ID/process. Titles must be one line without control characters; duplicate titles require IDs for lookup. |
 | `select_terminal_text` | `project`, `terminal`, `first_line` (both required), `last_line` (default `first_line`), `copy` (default false) | Selects whole lines of the output, highlighted and scrolled into view as if dragged over. Lines are 1-based from the first line of the full output, as `get_terminal_output` counts `total_lines`. `copy` also puts them on the clipboard when a window runs. Returns metadata plus `selection` (the text). Not for Debug. |
 | `get_terminal_selection` | `project`, `terminal` (default the selected tab) | Metadata plus `selection`: the text the user (or `select_terminal_text`) selected, `null` when none. |
@@ -100,6 +101,7 @@ the terminal tools (`open_terminal`, `execute_terminal_command`, `get_terminal_o
 | `save_file` | `path` (required), `project` | Ctrl+S on an open file. |
 | `save_all` | `project` | Saves every open file with unsaved changes. Returns `saved` and `unsaved_left`. |
 | `close_file` | `path` (required), `discard` (default false), `project` | Closes the file's tab; with unsaved changes only when `discard` (they are lost). |
+| `move_file_tab` | `path`, `to` (both required: a zero-based tab index), `project` | Moves the open file's tab there, as dragging it does; the same tab stays active and the project remembers the order. Returns `open_files` in their new order. |
 | `search_files` | `query` (required), `match_case`, `whole_word`, `regex` (all default false), `max_matches` (default 200), `project` | The Search panel: the matching lines of the project's files (those the explorer lists), each with 1-based `line`, `column` and `text`. Reads the saved files. Returns `total_matches` and `truncated`. |
 | `list_files` | `path` (a row to start from), `depth` (default 3), `project` | The explorer's tree: each row's `row` id, `label`, `kind` (`root`, `group`, `project`, `folder`, `file`), `path` and the `actions` of its context menu; rows below `depth` give `children_count`. |
 | `run_explorer_action` | `row`, `action` (both required: an id and an action label from `list_files`), `project` | Does what that context menu entry does: build one project of a solution, Set as Startup Project, open its file. A build runs on; follow it with `get_status` and `get_build_errors`. |
@@ -107,6 +109,7 @@ the terminal tools (`open_terminal`, `execute_terminal_command`, `get_terminal_o
 | `list_branches` | `project` | The `current` branch, the local `branches` and the `worktrees` of the project's repository. |
 | `switch_branch` | `branch` (required), `project` | `git switch`, as the branch menu does; open files reload. Rejected while files have unsaved changes, or with git's message. Returns the `branch` now checked out. |
 | `close_project` | `project`, `discard` (default false) | Takes the project out of the list, as its close button does: its terminals and apps end. With unsaved changes only when `discard`. A remote project goes on running on its machine. Returns the projects left. |
+| `set_projects_view` | `filter` (`all`, `this_machine` or a machine's host), `grouped`, `search` | What the window's Projects panel shows, as its filter menu, Group by Machine button and search box do; what is not given stays. The filter and the grouping are remembered, the search is not. Returns the view and the projects it `shown`. |
 | `wait_for_events` | `project`, `events` (names to wait for; default all), `since` (a seq), `timeout_seconds` (default 60) | Waits until something happens in the project, instead of polling, and returns `events` (each with `seq`, `event`, `project` and its details), `next` (pass it as `since` next time) and `missed_some`. See [Events](#events). |
 | `get_editor_context` | `project` | What the user has in front of them: `active_file` with the caret (`line`, `column`) and `selection` (`start`, `end`, `text`), `unsaved_files`, `branch`, `status`, `run` (state and last build counts), `debugger` (state, and where it `paused`), and `next_event`, the seq to wait from. |
 
@@ -176,12 +179,13 @@ machine. Without it, a machine where none runs and none is on its `PATH` fails w
 | `list_remote_projects` | `host`, `program` | The projects open there: name, path there, kind and branch. |
 | `list_remote_directory` | `host`, `program`, `path` (default: the home folder) | The folders, and the files that open as projects, in a folder there. |
 | `add_remote_project` | `host`, `program`, `path` (absolute, there) | Adds the project to this code-code's list and shows it (or activates it). Returns its `path`. |
+| `add_all_remote_projects` | `host`, `program` | Adds every project open there and shows the first; the machine stays imported, so a project it gets later joins the list the next time code-code connects to it (one closed here does not come back). Returns the projects. |
 
 Once added, every tool given that `path` as `project` (or acting on the remote project while it
 is shown) runs on that machine: `build`, `start`, terminals, debugging and files. File paths
 are that machine's: a file tool given only a `path` runs on the remote project whose folder holds
 it (`C:\Users\me\Repo\src\App.cs` and `c:/users/me/repo/src/App.cs` alike for a Windows
-machine). Only `list_projects`, `open_project` and `close_project` act on this code-code's own list.
+machine). Only `list_projects`, `open_project`, `close_project` and `set_projects_view` act on this code-code's own list.
 
 ### Events
 

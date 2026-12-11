@@ -180,6 +180,12 @@ impl Workspace {
     }
 
     /// Show the terminal tab at `ix` and give it the keyboard.
+    /// Move the terminal tab at `from` to `to`.
+    pub fn move_terminal(&mut self, from: usize, to: usize) {
+        self.terminals.move_item(from, to);
+        self.changed();
+    }
+
     pub fn select_terminal_tab(&mut self, ix: usize) {
         self.terminals.activate(ix);
         self.debug_tab_active = false;

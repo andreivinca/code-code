@@ -29,8 +29,8 @@ use crate::paths::{self, same_path};
 use crate::plugin::remote::{AgentTools, RemoteProject, RemoteWorkspace};
 use crate::plugin::{FOLDER_KIND, Plugins};
 use crate::project;
-use crate::runtime::{Model, WeakModel};
-use crate::state::{AppState, SavedProject, SavedRemote, SharedState};
+use crate::runtime::{self, Model, WeakModel};
+use crate::state::{AppState, ProjectsView, SavedProject, SavedRemote, SharedState};
 use crate::workspace::{Focus, Workspace};
 
 /// A project of the list, and its workspace once loaded.
@@ -180,6 +180,11 @@ impl Ide {
             kind => kind.to_string(),
         };
         let events = Events::default();
+        for plugin in plugins.remotes().iter() {
+            if let Some(kept) = state.borrow().remote_plugins.get(plugin.kind()) {
+                plugin.restore_state(kept);
+            }
+        }
         let projects = saved
             .iter()
             .filter_map(|p| match &p.remote {
@@ -202,6 +207,7 @@ impl Ide {
             activity: activity.clone(),
         });
         activity::watch(&ide, &activity);
+        list_found(&ide);
         ide
     }
 
@@ -251,6 +257,27 @@ impl Ide {
     /// The index of the project shown; `None` shows the start page.
     pub fn active(&self) -> Option<usize> {
         self.active
+    }
+
+    /// How the Projects panel shows the list.
+    pub fn projects_view(&self) -> ProjectsView {
+        let state = self.state.borrow();
+        ProjectsView { filter: state.projects_filter.clone(), grouped: state.projects_grouped, search: state.projects_search.clone() }
+    }
+
+    /// Show the list in the Projects panel as `view` says; remembered, but for the search.
+    pub fn set_projects_view(&mut self, view: ProjectsView) {
+        {
+            let mut state = self.state.borrow_mut();
+            let remembered = state.projects_filter != view.filter || state.projects_grouped != view.grouped;
+            state.projects_filter = view.filter;
+            state.projects_grouped = view.grouped;
+            state.projects_search = view.search;
+            if remembered {
+                state.save();
+            }
+        }
+        self.changed();
     }
 
     /// What happened in this engine's projects.
@@ -400,17 +427,41 @@ impl Ide {
     /// Add `project`, which remote plugin `plugin` found, to the list (unless it is
     /// there) and show it.
     pub fn add_remote_project(&mut self, plugin: &str, project: RemoteProject) -> anyhow::Result<usize> {
+        let ix = self.list_remote(plugin, project);
+        self.activate(ix)?;
+        Ok(ix)
+    }
+
+    /// Add `projects`, which remote plugin `plugin` found, to the list (those not
+    /// there yet) and show the first.
+    pub fn add_remote_projects(&mut self, plugin: &str, projects: Vec<RemoteProject>) -> anyhow::Result<()> {
+        let listed: Vec<usize> = projects.into_iter().map(|project| self.list_remote(plugin, project)).collect();
+        match listed.first() {
+            Some(&ix) => self.activate(ix),
+            None => Ok(()),
+        }
+    }
+
+    /// Add `project`, which remote plugin `plugin` found on its own, to the list
+    /// (unless it is there), without showing it.
+    fn add_found(&mut self, plugin: &str, project: RemoteProject) {
+        self.list_remote(plugin, project);
+        self.persist();
+        self.changed();
+    }
+
+    /// The index of `project` of remote plugin `plugin` in the list, added at the end
+    /// when it is not there.
+    fn list_remote(&mut self, plugin: &str, project: RemoteProject) -> usize {
         let location = project.workspace.location();
         let listed = |p: &ProjectEntry| p.remote().is_some_and(|r| r.location() == location) && same_path(&p.path, &project.info.path);
-        let ix = match self.projects.iter().position(listed) {
+        match self.projects.iter().position(listed) {
             Some(ix) => ix,
             None => {
                 self.projects.push(ProjectEntry::from_remote(plugin, project));
                 self.projects.len() - 1
             }
-        };
-        self.activate(ix)?;
-        Ok(ix)
+        }
     }
 
     /// Close the project at `ix`, unsaved changes or not (frontends ask first), and
@@ -446,6 +497,7 @@ impl Ide {
         let mut state = self.state.borrow_mut();
         state.projects = self.projects.iter().map(ProjectEntry::saved).collect();
         state.active_project = self.active.map(|ix| self.projects[ix].path.clone());
+        state.remote_plugins = self.plugins.remotes().iter().map(|plugin| (plugin.kind().to_string(), plugin.state())).filter(|(_, kept)| !kept.is_null()).collect();
         state.save();
     }
 
@@ -516,6 +568,22 @@ impl Ide {
             .filter(|(_, p)| p.is_remote() && paths::spelled_within(path, &p.dir().to_string_lossy()))
             .max_by_key(|(_, p)| p.dir().as_os_str().len())
             .map(|(ix, _)| ix)
+    }
+}
+
+/// List the projects the remote plugins of `ide` find on their own, for as long as
+/// the engine is there.
+fn list_found(ide: &Model<Ide>) {
+    let found: Vec<_> = ide.read().plugins.remotes().iter().filter_map(|plugin| Some((plugin.kind(), plugin.found()?))).collect();
+    for (kind, found) in found {
+        let ide = ide.downgrade();
+        runtime::spawn(async move {
+            while let Ok(project) = found.recv().await {
+                let Some(ide) = ide.upgrade() else { break };
+                ide.update(|ide| ide.add_found(kind, project));
+            }
+        })
+        .detach();
     }
 }
 

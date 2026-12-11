@@ -119,6 +119,12 @@ pub(super) fn terminal_tool(tool: Tool, ide: &Model<Ide>, args: &ToolArgs) -> an
             selected["selection"] = json!(workspace.terminal_selection(tab)?);
             selected
         }
+        Tool::MoveTerminal => {
+            let tab = terminal(&workspace.read(), args)?;
+            let to = args.number("to").and_then(|to| usize::try_from(to).ok()).ok_or_else(|| anyhow::anyhow!("`to` is required: a zero-based terminal index"))?;
+            workspace.update(|w| w.move_panel_tab(tab, to))?;
+            reports::list_terminals(&workspace.read())
+        }
         Tool::SetBottomPanelVisibility => {
             let visible = args.required_boolean("visible")?;
             workspace.update(|w| w.set_bottom_panel_visible(visible));

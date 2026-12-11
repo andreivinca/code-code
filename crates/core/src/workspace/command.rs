@@ -33,6 +33,8 @@ pub enum Command {
     SaveAll,
     CloseDocument { ix: usize },
     CloseOthers { ix: usize },
+    /// Move the document tab at `from` to `to`.
+    MoveDocument { from: usize, to: usize },
     /// The frontend's editor changed the text to `text`.
     SetDocumentText { id: DocumentId, text: String },
     SetCursor { id: DocumentId, position: Position, selection: Option<Range> },
@@ -57,6 +59,8 @@ pub enum Command {
     ShowDebugTab,
     CloseTerminal { ix: usize },
     SelectTerminalTab { ix: usize },
+    /// Move the terminal tab at `from` to `to`.
+    MoveTerminal { from: usize, to: usize },
     Terminal { id: TerminalId, action: TerminalAction },
     RescanTree,
     /// Answers [`Reply::Path`]: where it is now.
@@ -168,6 +172,7 @@ impl Workspace {
             Command::SaveAll => self.save_all(),
             Command::CloseDocument { ix } => self.close_document(ix),
             Command::CloseOthers { ix } => self.close_others(ix),
+            Command::MoveDocument { from, to } => self.move_document(from, to),
             Command::SetDocumentText { id, text } => self.set_document_text(id, text, origin),
             Command::SetCursor { id, position, selection } => self.set_cursor(id, position, selection),
             Command::FollowEdits { id, edits } => self.follow_edits(id, &edits),
@@ -192,6 +197,7 @@ impl Workspace {
             Command::ShowDebugTab => self.show_debug_tab(),
             Command::CloseTerminal { ix } => self.close_terminal(ix),
             Command::SelectTerminalTab { ix } => self.select_terminal_tab(ix),
+            Command::MoveTerminal { from, to } => self.move_terminal(from, to),
             Command::Terminal { id, action } => return self.act_on_terminal(id, action),
             Command::RescanTree => self.rescan_tree(),
             Command::RenamePath { from, name } => return path(self.rename_path(&from, &name)),

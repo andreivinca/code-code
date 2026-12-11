@@ -15,6 +15,7 @@ use std::rc::Rc;
 
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
+use smol::channel::Receiver;
 
 use crate::Ide;
 use crate::events::{Events, FrontendId, WorkspaceId};
@@ -37,6 +38,22 @@ pub trait RemotePlugin {
 
     /// A project as [`RemoteWorkspace::saved`] described it, not connected yet.
     fn restore(&self, saved: &Value, events: &Events) -> anyhow::Result<RemoteProject>;
+
+    /// What the plugin keeps beyond its projects, saved with the app's state;
+    /// `Null` for nothing.
+    fn state(&self) -> Value {
+        Value::Null
+    }
+
+    /// Take back what [`Self::state`] gave when the app last ran.
+    fn restore_state(&self, _state: &Value) {}
+
+    /// The projects the plugin finds on its own, for the engine to list without
+    /// showing them: the new projects of a machine whose whole list is listed here,
+    /// say. Asked once, when the engine starts.
+    fn found(&self) -> Option<Receiver<RemoteProject>> {
+        None
+    }
 
     /// What `tools/list` says of the plugin's MCP tools.
     fn agent_tools(&self) -> Vec<Value> {
@@ -64,8 +81,8 @@ pub trait AgentTools {
 /// A plugin's answer to an MCP tool call.
 pub struct AgentToolReply {
     pub value: Value,
-    /// A project the call found, for the engine to add to its list and show.
-    pub add: Option<RemoteProject>,
+    /// The projects the call found, for the engine to add to its list; the first is shown.
+    pub add: Vec<RemoteProject>,
 }
 
 /// A project a remote plugin found or restored, for the project list.
@@ -150,8 +167,8 @@ pub trait Flow {
 pub enum FlowStep {
     /// Pick a row, or type an entry when `typed` says what typing does.
     Pick(Pick),
-    /// The flow found a project.
-    Done(RemoteProject),
+    /// The flow found projects, to add to the list; the first is shown.
+    Done(Vec<RemoteProject>),
 }
 
 /// A list to pick from.

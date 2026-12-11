@@ -90,8 +90,6 @@ impl WorkspaceView {
             .size_full()
             .bg(sidebar)
             .border_l_1()
-            // Its tab row sits right under the title bar; the line keeps the two apart.
-            .border_t_1()
             .border_color(border)
             .child(
                 h_flex()

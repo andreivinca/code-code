@@ -109,7 +109,7 @@ MCP Server URL). The port is `mcp_port` in `%APPDATA%\code-code\state.json`.
 | `list_terminals` | All bottom-panel tabs, stable IDs, input capabilities and Debug sections |
 | `open_terminal` / `close_terminal` | Open a shell or close a terminal and its process tree |
 | `execute_terminal_command` / `send_terminal_input` | Submit commands, interactive text, or control characters to a live terminal |
-| `select_terminal` / `rename_terminal` / `set_bottom_panel_visibility` | Select or rename a tab, or show/hide the bottom panel |
+| `select_terminal` / `rename_terminal` / `move_terminal` / `set_bottom_panel_visibility` | Select, rename or move a tab, or show/hide the bottom panel |
 | `select_terminal_text` / `get_terminal_selection` | Select lines of a terminal's output / read what the user selected |
 | `set_run_options` | Choose the run menu's options (.NET: startup, launch profile, configuration; Node.js: script) |
 | `create_startup_configuration` | .NET plugin: save a named startup profile for one or more runnable projects |
@@ -126,16 +126,18 @@ MCP Server URL). The port is `mcp_port` in `%APPDATA%\code-code\state.json`.
 | `create_file` / `create_folder` | Add File / Add Folder |
 | `rename` / `move` / `copy_file` / `delete` | Rename, drag into a folder, Copy and Paste, Delete |
 | `read_file` / `edit_file` / `write_file` | Read a file as the editor has it; change it as typing does, live in every window |
-| `save_file` / `save_all` / `close_file` | Ctrl+S, Save All, close a tab |
+| `save_file` / `save_all` / `close_file` / `move_file_tab` | Ctrl+S, Save All, close a tab, move a tab |
 | `search_files` | The Search panel: text, whole word or regex in the project's files |
 | `list_files` / `run_explorer_action` | The explorer tree with each row's menu / run a menu entry (build one project, Set as Startup) |
 | `get_git_changes` | The Source Control panel's changes, optionally with diffs |
 | `list_branches` / `switch_branch` | The branch menu |
 | `close_project` | Close a project, as its close button does |
+| `set_projects_view` | Filter, group and search the Projects panel |
 | `wait_for_events` | Wait for builds, apps, the debugger, saves and branch switches instead of polling |
 | `get_editor_context` | The user's file, caret and selection, unsaved files, build and debugger state |
 | `list_remote_projects` / `list_remote_directory` | Projects open in another machine's code-code / its folders, over ssh |
 | `add_remote_project` | Add a project of another machine; tools given its path then run there |
+| `add_all_remote_projects` | Add every project of another machine, and those it gets later |
 
 Tools take an optional `project` (name, git branch or solution path); the
 default is the project shown in the IDE. `project: "@local"` is this machine's

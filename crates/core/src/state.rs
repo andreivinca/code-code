@@ -30,6 +30,15 @@ pub struct AppState {
     /// Whether the Projects panel is hidden.
     #[serde(default)]
     pub projects_hidden: bool,
+    /// The projects the Projects panel shows; `None` for all of them.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub projects_filter: Option<ProjectsFilter>,
+    /// Whether the Projects panel groups the projects by the machine they run on.
+    #[serde(default)]
+    pub projects_grouped: bool,
+    /// What the Projects panel's search box narrows the list to; not kept between sessions.
+    #[serde(skip)]
+    pub projects_search: String,
     /// Width of the panel of this machine's own terminals, left of the Projects panel, in pixels.
     pub local_terminals_width: Option<f32>,
     /// Whether the panel of this machine's own terminals is hidden.
@@ -43,6 +52,45 @@ pub struct AppState {
     pub right_panel_tab: Option<String>,
     /// Port of the MCP server (`http://127.0.0.1:<port>/mcp`).
     pub mcp_port: Option<u16>,
+    /// What each remote plugin keeps beyond its projects (the machines whose whole
+    /// project list is listed here, say), by the plugin's kind.
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub remote_plugins: BTreeMap<String, Value>,
+}
+
+/// Which projects the Projects panel shows, when not all of them.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum ProjectsFilter {
+    /// Those that run on this machine.
+    ThisMachine,
+    /// Those of the machine with this name, as its remote plugin names it.
+    Machine(String),
+}
+
+/// How the Projects panel shows the list: which projects, and grouped by machine or not.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct ProjectsView {
+    /// `None` for all projects.
+    pub filter: Option<ProjectsFilter>,
+    pub grouped: bool,
+    /// Text a shown project has in its name, path, branch or machine; empty for any.
+    pub search: String,
+}
+
+impl ProjectsView {
+    /// Whether the panel shows the project `name` at `path`, on git branch `branch`
+    /// (or its plugin's detail), that runs on `machine` (`None` for this one).
+    pub fn shows(&self, name: &str, path: &Path, branch: &str, machine: Option<&str>) -> bool {
+        let picked = match &self.filter {
+            None => true,
+            Some(ProjectsFilter::ThisMachine) => machine.is_none(),
+            Some(ProjectsFilter::Machine(wanted)) => machine == Some(wanted.as_str()),
+        };
+        let query = self.search.trim().to_lowercase();
+        let texts = [name.to_string(), path.to_string_lossy().into_owned(), branch.to_string(), machine.unwrap_or_default().to_string()];
+        picked && (query.is_empty() || texts.iter().any(|text| text.to_lowercase().contains(&query)))
+    }
 }
 
 /// A project of the Projects panel.
@@ -168,7 +216,24 @@ mod tests {
 
     use serde_json::json;
 
-    use super::{AppState, SavedProject};
+    use super::{AppState, ProjectsFilter, ProjectsView, SavedProject};
+
+    #[test]
+    fn the_projects_view_picks_by_machine_and_search() {
+        let path = PathBuf::from("/src/Api.slnx");
+        let all = ProjectsView::default();
+        assert!(all.shows("Api", &path, "main", None));
+        let workpc = ProjectsView { filter: Some(ProjectsFilter::Machine("workpc".into())), ..ProjectsView::default() };
+        assert!(workpc.shows("Api", &path, "main", Some("workpc")));
+        assert!(!workpc.shows("Api", &path, "main", None));
+        let here = ProjectsView { filter: Some(ProjectsFilter::ThisMachine), ..ProjectsView::default() };
+        assert!(here.shows("Api", &path, "main", None) && !here.shows("Api", &path, "main", Some("workpc")));
+        let search = |text: &str| ProjectsView { search: text.into(), ..ProjectsView::default() };
+        assert!(search(" API ").shows("Api", &path, "main", None));
+        assert!(search("feature/x").shows("Web", &PathBuf::from("/w"), "feature/x", None));
+        assert!(search("workpc").shows("Web", &PathBuf::from("/w"), "", Some("workpc")));
+        assert!(!search("nope").shows("Api", &path, "main", Some("workpc")));
+    }
 
     #[test]
     fn projects_load_with_their_kind_or_as_solutions() {

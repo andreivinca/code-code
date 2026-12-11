@@ -86,7 +86,7 @@ async fn server_tool(ide: &Model<Ide>, tool: Tool, args: &ToolArgs) -> anyhow::R
         Tool::GetTerminalOutput => terminals::get_terminal_output(ide, args),
         Tool::ListTerminals | Tool::OpenTerminal | Tool::SelectTerminal | Tool::CloseTerminal
         | Tool::ExecuteTerminalCommand | Tool::SendTerminalInput | Tool::RenameTerminal | Tool::SelectTerminalText
-        | Tool::GetTerminalSelection | Tool::SetBottomPanelVisibility => {
+        | Tool::GetTerminalSelection | Tool::SetBottomPanelVisibility | Tool::MoveTerminal => {
             terminals::terminal_tool(tool, ide, args)
         }
         Tool::SetRunOptions => run::set_run_options(ide, args),
@@ -119,6 +119,7 @@ async fn server_tool(ide: &Model<Ide>, tool: Tool, args: &ToolArgs) -> anyhow::R
         Tool::SaveFile => editing::save_file(ide, args),
         Tool::SaveAll => editing::save_all(ide, args),
         Tool::CloseFile => editing::close_file(ide, args),
+        Tool::MoveFileTab => editing::move_file_tab(ide, args),
         Tool::SearchFiles => explorer::search_files(ide, args).await,
         Tool::ListFiles => explorer::list_files(ide, args),
         Tool::RunExplorerAction => explorer::run_explorer_action(ide, args),
@@ -126,6 +127,7 @@ async fn server_tool(ide: &Model<Ide>, tool: Tool, args: &ToolArgs) -> anyhow::R
         Tool::ListBranches => git::list_branches(ide, args).await,
         Tool::SwitchBranch => git::switch_branch(ide, args).await,
         Tool::CloseProject => projects::close_project(ide, args),
+        Tool::SetProjectsView => projects::set_projects_view(ide, args),
         Tool::WaitForEvents => activity::wait_for_events(ide, args).await,
         Tool::GetEditorContext => activity::get_editor_context(ide, args),
     }
