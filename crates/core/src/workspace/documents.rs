@@ -195,7 +195,7 @@ impl Workspace {
         let (text, format) = match document::load(path) {
             Ok(r) => r,
             Err(e) => {
-                self.set_status(format!("Cannot open {}: {e}", path.display()));
+                self.report_error(format!("Cannot open {}: {e}", path.display()));
                 return;
             }
         };
@@ -236,7 +236,7 @@ impl Workspace {
                 true
             }
             Err(e) => {
-                self.set_status(format!("Save failed: {e}"));
+                self.report_error(format!("Save failed: {e}"));
                 false
             }
         }

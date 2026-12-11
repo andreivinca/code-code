@@ -14,7 +14,7 @@ are printed instead.
 - **Endpoint:** `http://127.0.0.1:47811/mcp` (Streamable HTTP, JSON responses).
   ☰ > File > Copy MCP Server URL copies it.
 - **Port:** `mcp_port` in `%APPDATA%\code-code\state.json`. If the port is taken (for example by
-  a second code-code window), the status bar says so and the IDE runs without MCP; `serve`
+  a second code-code window), the window shows the error and the IDE runs without MCP; `serve`
   exits with the error.
 - **Stdio bridge:** `code-code --mcp-stdio` relays newline-delimited JSON-RPC from stdin to the
   running code-code, for clients that only launch servers as commands. When code-code is not
@@ -202,6 +202,7 @@ for it instead of polling: start the app, then `wait_for_events` with `events: [
 | `terminal_closed` | `terminal`, `title`: a shell's tab closed (its program ended, or someone closed it) |
 | `file_edited` / `file_saved` | `path`: a file got unsaved changes (in a window or by an agent) / was saved |
 | `branch_switched` | `branch` |
+| `error` | `title`, `message`: something failed that the window shows the user (a file that cannot be saved, a branch git refuses, a remote project that cannot open) |
 
 Without `since`, only what happens after the call counts. Passing each answer's `next` as the
 following call's `since` misses nothing in between; the log keeps the last 1000 events

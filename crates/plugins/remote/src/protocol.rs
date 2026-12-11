@@ -62,6 +62,8 @@ pub(crate) enum ServerMessage {
     OpenUrl(String),
     /// A program in a terminal there put this text on the clipboard.
     CopyToClipboard(String),
+    /// Something failed in an attached workspace, for the user to see.
+    Error { workspace: WorkspaceId, title: String, message: String },
 }
 
 #[derive(Serialize, Deserialize)]

@@ -329,7 +329,12 @@ impl Session {
                     session.send(ServerMessage::CopyToClipboard(text));
                 }
             }
-            Event::PasteRequested { .. } | Event::Ask(_) => {}
+            Event::Error { workspace: Some(workspace), title, message } => {
+                if session.attached.contains_key(&workspace) {
+                    session.send(ServerMessage::Error { workspace, title, message });
+                }
+            }
+            Event::PasteRequested { .. } | Event::Ask(_) | Event::Error { workspace: None, .. } => {}
         }
     }
 

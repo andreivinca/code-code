@@ -16,7 +16,7 @@ impl Workspace {
         };
         let dirty = self.dirty_count();
         if dirty > 0 {
-            self.set_status(format!("Save or discard your changes ({dirty} unsaved file(s)) before switching branches"));
+            self.report_error(format!("Save or discard your changes ({dirty} unsaved file(s)) before switching branches"));
             return runtime::spawn(async { Ok(()) });
         }
         self.set_status(format!("Switching to {branch}..."));
@@ -36,7 +36,7 @@ impl Workspace {
                         this.rescan_tree();
                         this.events.emit(Event::DiskChanged { workspace: this.id, structure: true });
                     }
-                    Err(_) => this.status = "Could not switch branch".into(),
+                    Err(error) => this.report_error(format!("Could not switch to {branch}: {error}")),
                 }
                 this.changed();
             });

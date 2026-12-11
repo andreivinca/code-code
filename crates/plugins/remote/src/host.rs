@@ -277,6 +277,11 @@ impl Host {
             }
             ServerMessage::OpenUrl(url) => self.open_url(url),
             ServerMessage::CopyToClipboard(text) => self.events.emit(Event::CopyToClipboard(text)),
+            ServerMessage::Error { workspace, title, message } => {
+                if let Some(copy) = self.copy(workspace) {
+                    self.events.emit(Event::Error { workspace: Some(copy.read().id()), title, message });
+                }
+            }
         }
     }
 
@@ -292,7 +297,11 @@ impl Host {
                 });
             }
             Ok(_) => copy.update(|copy| copy.go_offline("unexpected answer".into())),
-            Err(error) => copy.update(|copy| copy.go_offline(error.clone())),
+            Err(error) => {
+                copy.update(|copy| copy.go_offline(error.clone()));
+                let title = format!("Could not open {} on {}", copy.read().path().display(), self.name);
+                self.events.emit(Event::Error { workspace: Some(copy.read().id()), title, message: error.clone() });
+            }
         }
         self.events.emit(Event::WorkspaceChanged(copy.read().id()));
     }
@@ -319,9 +328,13 @@ impl Host {
         }
         let copies: Vec<_> = self.workspaces.borrow_mut().drain().filter_map(|(_, weak)| weak.upgrade()).collect();
         let attaching: Vec<_> = self.attaching.borrow_mut().drain().filter_map(|(_, weak)| weak.upgrade()).collect();
+        let shown = !copies.is_empty() || !attaching.is_empty();
         for copy in copies.into_iter().chain(attaching) {
             copy.update(|copy| copy.go_offline(reason.clone()));
             self.events.emit(Event::WorkspaceChanged(copy.read().id()));
+        }
+        if shown {
+            self.events.emit(Event::Error { workspace: None, title: format!("Connection to {} ended", self.name), message: reason });
         }
         self.events.emit(Event::ProjectsChanged);
     }

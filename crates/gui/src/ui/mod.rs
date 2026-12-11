@@ -11,4 +11,5 @@ pub mod status_bar;
 pub mod status_details;
 pub mod tabs;
 pub mod terminal_tabs;
+pub mod toasts;
 pub mod tree_row;

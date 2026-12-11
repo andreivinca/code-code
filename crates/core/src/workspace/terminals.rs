@@ -31,7 +31,7 @@ impl Workspace {
         let (terminal, events) = match Terminal::spawn(kind, title, command, cwd, env) {
             Ok(spawned) => spawned,
             Err(e) => {
-                self.set_status(format!("Could not start terminal: {e:#}"));
+                self.report_error(format!("Could not start terminal: {e:#}"));
                 return None;
             }
         };

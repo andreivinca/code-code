@@ -118,7 +118,7 @@ impl Workspace {
     /// Choose `choice` (its id) in the run menu's `section`, as the toolbar does.
     pub fn select_run_option(&mut self, section: &str, choice: &str) {
         if let Err(error) = self.select_run_options(&[(section.to_string(), choice.to_string())]) {
-            self.set_status(format!("{error:#}"));
+            self.report_error(format!("{error:#}"));
         }
     }
 
@@ -128,7 +128,7 @@ impl Workspace {
         let plan = match plan {
             Ok(plan) => plan,
             Err(error) => {
-                self.set_status(format!("{error:#}"));
+                self.report_error(format!("{error:#}"));
                 return self.ensure_started();
             }
         };
@@ -160,7 +160,7 @@ impl Workspace {
         let plan = match plan {
             Ok(plan) => plan,
             Err(e) => {
-                self.set_status(format!("Could not prepare build: {e:#}"));
+                self.report_error(format!("Could not prepare build: {e:#}"));
                 return;
             }
         };

@@ -185,6 +185,15 @@ impl Workspace {
         self.changed();
     }
 
+    /// Tell the user something failed: in the status bar, and as an error the
+    /// frontends show until it is dismissed, titled with the project's name.
+    pub fn report_error(&mut self, message: impl Into<String>) {
+        let message = message.into();
+        let title = self.project_info().map_or_else(|| "code-code".to_string(), |project| project.name.clone());
+        self.events.emit(Event::Error { workspace: Some(self.id), title, message: message.clone() });
+        self.set_status(message);
+    }
+
     pub fn project(&self) -> Option<&Project> {
         self.project.as_ref()
     }

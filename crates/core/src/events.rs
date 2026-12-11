@@ -83,6 +83,9 @@ pub enum Event {
     PasteRequested { workspace: WorkspaceId, terminal: TerminalId, format: ClipboardFormat },
     /// A plugin asks the user something only they can answer (a password).
     Ask(Question),
+    /// Something failed that the user should know of; a window shows it until it is
+    /// dismissed. `workspace` is the one it failed in, if any.
+    Error { workspace: Option<WorkspaceId>, title: String, message: String },
 }
 
 /// A question only the user can answer, asked by a plugin. A frontend that can

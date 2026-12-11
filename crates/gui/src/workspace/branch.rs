@@ -45,17 +45,9 @@ impl WorkspaceView {
         self.open_status_popup(anchor, picker.into(), subscription, cx);
     }
 
-    /// Switch branch; when git refuses, say why.
+    /// Switch branch; when git refuses, the engine reports why.
     fn switch_branch(&mut self, branch: String, window: &mut Window, cx: &mut Context<Self>) {
-        let task = self.model.send(Command::SwitchBranch { branch: branch.clone() });
+        drop(self.model.send(Command::SwitchBranch { branch }));
         self.reconcile(window, cx);
-        cx.spawn_in(window, async move |_, cx| {
-            if let Err(error) = task.await {
-                let _ = cx.update(|window, cx| {
-                    let _ = window.prompt(PromptLevel::Warning, &format!("Could not switch to {branch}"), Some(&format!("{error:#}")), &["OK"], cx);
-                });
-            }
-        })
-        .detach();
     }
 }

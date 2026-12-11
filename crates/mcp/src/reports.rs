@@ -309,6 +309,7 @@ pub fn happening_name(what: &What) -> &'static str {
         What::FileEdited { .. } => "file_edited",
         What::FileSaved { .. } => "file_saved",
         What::BranchSwitched { .. } => "branch_switched",
+        What::Error { .. } => "error",
     }
 }
 
@@ -333,6 +334,7 @@ pub fn happening_json(happening: &Happening) -> Value {
         What::TerminalClosed { terminal, title } => json!({ "terminal": terminal_tab_id(*terminal), "title": title }),
         What::FileEdited { path } | What::FileSaved { path } => json!({ "path": path }),
         What::BranchSwitched { branch } => json!({ "branch": branch }),
+        What::Error { title, message } => json!({ "title": title, "message": message }),
     };
     report["seq"] = json!(happening.seq);
     report["event"] = json!(happening_name(&happening.what));

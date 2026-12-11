@@ -22,6 +22,7 @@ pub use local_terminals::LocalTerminals;
 pub use projects_panel::ProjectsPanel;
 
 use crate::ui::prompts::{self, SaveChoice};
+use crate::ui::toasts;
 use crate::workspace::{Panels, RemoteCommand, WorkspaceEvent, WorkspaceView};
 
 pub struct Shell {
@@ -68,11 +69,11 @@ impl Shell {
         if let Err(error) = restored {
             let title = error.to_string();
             let detail = error.chain().skip(1).map(ToString::to_string).collect::<Vec<_>>().join(": ");
-            Self::prompt_error(&title, &detail, window, cx);
+            toasts::show_error(&title, &detail, window, cx);
         }
         this.sync(window, cx);
         if let Some(error) = this.startup_error.take() {
-            this.ide.read().show_status(error);
+            toasts::show_error("Agents and other machines cannot connect", &error, window, cx);
         }
         this
     }
@@ -134,6 +135,7 @@ impl Shell {
                     view.update(cx, |view, cx| view.terminal_changed(terminal, cx));
                 }
             }
+            Event::Error { title, message, .. } => toasts::show_error(&title, &message, window, cx),
             Event::OpenUrl(url) => cx.open_url(&url),
             Event::CopyToClipboard(text) => cx.write_to_clipboard(ClipboardItem::new_string(text)),
             Event::Ask(question) => match self.current_view() {
@@ -291,11 +293,7 @@ impl Shell {
 
     /// Tell the user a project did not open.
     fn report_open_error(path: &Path, error: &anyhow::Error, window: &mut Window, cx: &mut Context<Self>) {
-        Self::prompt_error(&format!("Could not open {}", path.display()), &format!("{error:#}"), window, cx);
-    }
-
-    fn prompt_error(message: &str, detail: &str, window: &mut Window, cx: &mut Context<Self>) {
-        let _ = window.prompt(PromptLevel::Critical, message, Some(detail), &["OK"], cx);
+        toasts::show_error(&format!("Could not open {}", path.display()), &format!("{error:#}"), window, cx);
     }
 
     /// Close a project, asking first if it has unsaved changes.

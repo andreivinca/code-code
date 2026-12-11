@@ -418,7 +418,7 @@ impl Workspace {
         let this = self.this.clone();
         runtime::spawn(async move {
             if let Err(error) = request.await {
-                let _ = this.update(|this| this.set_status(format!("Could not {command}: {error:#}")));
+                let _ = this.update(|this| this.report_error(format!("Could not {command}: {error:#}")));
             }
         })
         .detach();
@@ -447,7 +447,7 @@ impl Workspace {
     fn show_debug_error(&mut self, output: TerminalId, error: &anyhow::Error) {
         let message = format!("Could not debug: {error:#}");
         self.feed_terminal(output, &format!("\x1b[31m{message}\x1b[0m\n"));
-        self.set_status(message);
+        self.report_error(message);
     }
 
     /// A debug session is over. When it is the app's first one, the app is: end its

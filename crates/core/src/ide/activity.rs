@@ -1,7 +1,7 @@
 //! What happened in this engine's projects, kept for agents that wait for it:
 //! builds that started and finished, apps that started and ended, the debugger
 //! pausing, shells closing, files getting unsaved changes or saved, branches
-//! switched, apps ready in the browser.
+//! switched, apps ready in the browser, errors shown to the user.
 //!
 //! The engine only says that a workspace changed. The activity log reads the
 //! workspace then, compares it with what it read before and logs the difference.
@@ -50,6 +50,8 @@ pub enum What {
     FileEdited { path: PathBuf },
     FileSaved { path: PathBuf },
     BranchSwitched { branch: Option<String> },
+    /// Something failed, and the user was shown it.
+    Error { title: String, message: String },
 }
 
 /// The log of what happened, the newest last.
@@ -94,6 +96,7 @@ pub(super) fn watch(ide: &Model<Ide>, activity: &Model<Activity>) {
             runtime::sleep(SETTLE).await;
             let mut changed = Vec::new();
             let mut urls = Vec::new();
+            let mut errors = Vec::new();
             for event in std::iter::once(first).chain(std::iter::from_fn(|| events.try_recv().ok())) {
                 match event {
                     Event::WorkspaceChanged(id) | Event::TerminalChanged { workspace: id, .. } => {
@@ -102,6 +105,7 @@ pub(super) fn watch(ide: &Model<Ide>, activity: &Model<Activity>) {
                         }
                     }
                     Event::OpenUrl(url) => urls.push(url),
+                    Event::Error { workspace, title, message } => errors.push((workspace, What::Error { title, message })),
                     _ => {}
                 }
             }
@@ -119,6 +123,11 @@ pub(super) fn watch(ide: &Model<Ide>, activity: &Model<Activity>) {
             activity.update(|activity| {
                 for url in urls {
                     activity.log(None, What::AppReady { url });
+                }
+                for (workspace, error) in errors {
+                    let failed_in = workspaces.iter().find(|w| Some(w.read().id()) == workspace);
+                    let project = failed_in.and_then(|w| w.read().project_info().map(|project| project.path.clone()));
+                    activity.log(project, error);
                 }
                 for workspace in workspaces.iter().filter(|w| changed.contains(&w.read().id())) {
                     let workspace = workspace.read();

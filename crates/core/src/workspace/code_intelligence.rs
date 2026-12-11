@@ -165,7 +165,7 @@ impl Workspace {
     fn language_server_failed(&mut self, name: &str, error: anyhow::Error) {
         let message = format!("{name} code intelligence is off: {error:#}");
         self.code_intelligence = ServerState::Failed(message.clone());
-        self.set_status(message);
+        self.report_error(message);
     }
 
     fn on_server_notification(&mut self, loaded: Option<&'static str>, notification: Notification) {

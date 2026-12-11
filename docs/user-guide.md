@@ -33,6 +33,10 @@ code-code context [project]    # what you have in front of you, as JSON, for age
   the right panel's tab. Each project remembers whether its bottom panel was shown.
 - **Status bar:** purple when idle, orange while building or running; shows the cursor
   position, line endings and encoding of the active file.
+- **Errors** show in the bottom right corner until you dismiss them with their **×**: a file
+  that cannot be opened or saved, a build or debugger that cannot start, a branch git refuses,
+  a remote machine whose code-code version differs or whose connection ended. The same error
+  shown again replaces the one already there.
 
 ## Projects
 
