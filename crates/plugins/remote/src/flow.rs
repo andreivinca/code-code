@@ -331,7 +331,7 @@ mod tests {
 
     #[test]
     fn a_folder_is_opened_from_its_rows_and_a_project_file_from_its_plugins_files() {
-        let entry = |name: &str, kind: Option<&str>| Entry { name: name.into(), path: PathBuf::from("/src").join(name), folder: kind.is_none(), kind: kind.map(str::to_string) };
+        let entry = |name: &str, kind: Option<&str>| Entry { name: name.into(), path: PathBuf::from(format!("/src/{name}")), folder: kind.is_none(), kind: kind.map(str::to_string) };
         let entries = vec![entry("Api", None), entry("Api.slnx", Some("dotnet")), entry("main.go", Some("go"))];
         let listing = Listing { path: "/src".into(), parent: Some("/".into()), entries };
         let shown = |opening: &Opening| {
