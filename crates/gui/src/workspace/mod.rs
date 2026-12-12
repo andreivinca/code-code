@@ -328,7 +328,6 @@ impl WorkspaceView {
         if let Some(view) = self.terminals.get(&id) {
             view.update(cx, |_, cx| cx.notify());
         }
-        cx.notify();
     }
 
     /// Files changed on disk: the Changes panel looks again, and so does the search.

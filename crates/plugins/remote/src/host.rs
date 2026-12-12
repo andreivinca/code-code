@@ -456,12 +456,15 @@ impl Host {
                     return;
                 };
                 let screen_before = copy.read().shown_terminal();
+                let workspace_changed = update.changes_more_than_the_screen();
                 let applied = copy.update(|copy| copy.apply(*update));
                 let local = copy.read().id();
                 if applied.is_err() {
                     self.resync(&copy);
                 }
-                self.events.emit(Event::WorkspaceChanged(local));
+                if workspace_changed || applied.is_err() {
+                    self.events.emit(Event::WorkspaceChanged(local));
+                }
                 let screen = copy.read().shown_terminal().or(screen_before);
                 if let Some(terminal) = screen {
                     self.events.emit(Event::TerminalChanged { workspace: local, terminal });

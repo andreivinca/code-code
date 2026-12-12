@@ -57,6 +57,11 @@ macro_rules! workspace_data {
             pub(crate) fn is_empty(&self) -> bool {
                 $(self.$field.is_none() &&)* self.texts.is_empty()
             }
+
+            /// How many fields it changes, the texts aside.
+            fn fields_changed(&self) -> usize {
+                0 $(+ usize::from(self.$field.is_some()))*
+            }
         }
     };
 }
@@ -89,6 +94,14 @@ workspace_data! {
     emphasized_rows: Vec<String>,
     /// What the plugin says about the explorer's rows, for those it says something about.
     rows: HashMap<String, RowInfo>,
+}
+
+impl WorkspaceUpdate {
+    /// Whether it changes more than what the panel's terminal shows: a change of that
+    /// alone needs only the terminal drawn again.
+    pub(crate) fn changes_more_than_the_screen(&self) -> bool {
+        self.fields_changed() > usize::from(self.screen.is_some()) || !self.texts.is_empty()
+    }
 }
 
 /// How a document's text changed since it was last sent.
@@ -448,6 +461,9 @@ impl WorkspaceState for Replica {
 mod tests {
     use std::collections::HashSet;
 
+    use code_code_core::events::TerminalId;
+    use code_code_core::terminal::TerminalScreen;
+
     use super::WorkspaceData;
 
     #[test]
@@ -466,5 +482,15 @@ mod tests {
         let mut copy = WorkspaceData::default();
         copy.apply(update).unwrap();
         assert_eq!(copy.status, "Building...");
+    }
+
+    #[test]
+    fn a_new_screen_alone_changes_no_more_than_the_screen() {
+        let old = WorkspaceData::default();
+        let terminal: TerminalId = serde_json::from_value(serde_json::json!(1)).unwrap();
+        let screen = WorkspaceData { screen: Some((terminal, TerminalScreen::default())), ..WorkspaceData::default() };
+        assert!(!screen.update_from(&old, &HashSet::new()).changes_more_than_the_screen());
+        let status = WorkspaceData { status: "Building...".into(), ..screen.clone() };
+        assert!(status.update_from(&old, &HashSet::new()).changes_more_than_the_screen());
     }
 }
