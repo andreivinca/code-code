@@ -212,7 +212,12 @@ impl Session {
         match message {
             ClientMessage::Hello { .. } => {
                 let session = this.borrow();
-                session.send(ServerMessage::Welcome { version: protocol::version(), frontend: session.frontend, computer: this_computer() });
+                session.send(ServerMessage::Welcome {
+                    version: protocol::version(),
+                    frontend: session.frontend,
+                    computer: this_computer(),
+                    protocol: Some(protocol::PROTOCOL),
+                });
             }
             ClientMessage::Request { id, request } => Self::on_request(this, id, request),
             ClientMessage::Tunnel { tunnel, message } => {

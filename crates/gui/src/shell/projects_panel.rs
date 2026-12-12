@@ -172,17 +172,9 @@ impl ProjectsPanel {
         })
     }
 
-    /// The panel's title, the machine whose projects it shows when it shows one other
-    /// machine's (`lead`'s when it follows the Lead), and the button that opens a project.
-    fn render_header(&self, view: &ProjectsView, machines: &[Machine], lead: Option<&str>, cx: &mut Context<Self>) -> Div {
-        let shell = self.shell.clone();
-        let shown = match &view.filter {
-            Some(ProjectsFilter::Machine(name)) => Some(name.as_str()),
-            Some(ProjectsFilter::Lead) => lead,
-            _ => None,
-        };
-        let machine_shown = shown.and_then(|name| machines.iter().find(|machine| machine.name == name)).map(|machine| (machine.name.clone(), machine.label.clone()));
-        let muted = cx.theme().muted_foreground;
+    /// The panel's title and the button that opens a project here, while no other
+    /// machine is added; then each machine's bar has its own.
+    fn render_header(&self, cx: &mut Context<Self>) -> Div {
         h_flex()
             .h(tabs::STRIP_HEIGHT)
             .flex_none()
@@ -192,33 +184,8 @@ impl ProjectsPanel {
             .border_b_1()
             .border_color(cx.theme().border)
             .text_sm()
-            .child(
-                h_flex()
-                    .flex_1()
-                    .min_w_0()
-                    .gap_2()
-                    .child(div().font_weight(FontWeight::SEMIBOLD).child("Projects"))
-                    .children(machine_shown.clone().map(|(_, label)| div().min_w_0().truncate().text_xs().text_color(muted).child(label))),
-            )
-            .child({
-                let open_commands = shell.upgrade().map(|s| s.read(cx).open_commands()).unwrap_or_default();
-                buttons::icon_button("add-project", IconName::Plus, "Add Project").dropdown_menu(move |mut menu, _, _| {
-                    if let Some((name, label)) = machine_shown.clone() {
-                        let shell = shell.clone();
-                        menu = menu.item(PopupMenuItem::new(format!("Open Project on {label}...")).on_click(move |_, window, cx| {
-                            let _ = shell.update(cx, |s, cx| s.start_open_flow(&name, window, cx));
-                        }));
-                    } else {
-                        for &label in open_commands.iter() {
-                            let shell = shell.clone();
-                            menu = menu.item(PopupMenuItem::new(label).on_click(move |_, window, cx| prompt_open(shell.clone(), label, false, window, cx)));
-                        }
-                        let opener = shell.clone();
-                        menu = menu.item(PopupMenuItem::new("Open Folder...").on_click(move |_, window, cx| prompt_open(opener.clone(), "Open Folder...", true, window, cx)));
-                    }
-                    menu
-                })
-            })
+            .child(div().flex_1().min_w_0().font_weight(FontWeight::SEMIBOLD).child("Projects"))
+            .child(open_here_button("add-project", &self.shell, cx))
     }
 }
 
@@ -278,7 +245,8 @@ impl Render for ProjectsPanel {
         let rows = self.rows(cx);
         let machines = self.machines(cx);
         let lead = self.lead_machine(cx);
-        let header = self.render_header(&view, &machines, lead.as_deref(), cx);
+        let alone = machines.is_empty();
+        let header = alone.then(|| self.render_header(cx));
         let filter_button = self.render_filter_button(&view, &machines, lead.as_deref(), cx);
         let searching = !view.search.trim().is_empty();
         let mut shown: Vec<Row> = rows.into_iter().filter(|row| view.shows(&row.name, &row.path, &row.branch, row.machine.as_deref(), lead.as_deref())).collect();
@@ -314,7 +282,7 @@ impl Render for ProjectsPanel {
                     .map(|(position, row)| project_row(row, position, &list, &order, &self.shell, cx))
                     .collect();
                 v_flex()
-                    .child(group_header(group, machine, lead == name, &self.shell, cx))
+                    .children((!alone).then(|| group_header(group, machine, lead == name, &self.shell, cx)))
                     .child(sliding::confine(v_flex().id(("project-list", group)), list, px(0.)).children(rows))
                     .children(empty)
                     .into_any_element()
@@ -334,7 +302,7 @@ impl Render for ProjectsPanel {
                 this.state.borrow_mut().projects_width = Some(f32::from(this.width));
                 cx.notify();
             }))
-            .child(header)
+            .children(header)
             .child(
                 h_flex()
                     .flex_none()
@@ -356,9 +324,10 @@ impl Render for ProjectsPanel {
 }
 
 /// The bar over the projects of `machine` (`None` for this one), the `group`th of the
-/// list: the computer it is, how it is reached, and a button that shows its Lead, lit
-/// when the Lead panel shows it (`lead_shown`). Following the Lead of another machine,
-/// the first bar is that machine's.
+/// list: the computer it is, how it is reached, a button that opens a project on it,
+/// and a button that shows its Lead, lit when the Lead panel shows
+/// it (`lead_shown`). Following the Lead of another machine,
+/// the first bar is that machine's. With no other machine added, the list has no bars.
 fn group_header(group: usize, machine: Option<&Machine>, lead_shown: bool, shell: &WeakEntity<Shell>, cx: &App) -> Div {
     let muted = cx.theme().muted_foreground;
     let (label, state) = match machine {
@@ -373,6 +342,17 @@ fn group_header(group: usize, machine: Option<&Machine>, lead_shown: bool, shell
         }
     };
     let name = machine.map(|machine| machine.name.clone());
+    let open = match name.clone() {
+        Some(machine) => {
+            let shell = shell.clone();
+            buttons::icon_button(("open-on-machine", group), IconName::Plus, "Open Project...")
+                .on_click(move |_, window, cx| {
+                    let _ = shell.update(cx, |s, cx| s.start_open_flow(&machine, window, cx));
+                })
+                .into_any_element()
+        }
+        None => open_here_button(("open-here", group), shell, cx),
+    };
     let shell = shell.clone();
     h_flex()
         .pl_2()
@@ -385,6 +365,7 @@ fn group_header(group: usize, machine: Option<&Machine>, lead_shown: bool, shell
         .child(div().min_w_0().truncate().font_weight(FontWeight::SEMIBOLD).child(label))
         .children(state.map(|state| div().flex_none().child(format!("· {state}"))))
         .child(div().flex_1())
+        .child(open)
         .child(
             buttons::icon_button(("show-lead", group), IconName::SquareTerminal, "Show Lead")
                 .selected(lead_shown)
@@ -532,6 +513,21 @@ fn detail(detail: &str, remote: Option<(String, Connection)>) -> String {
         true => reach,
         false => format!("{reach} · {detail}"),
     }
+}
+
+/// The button whose menu opens a project file or a folder of this machine.
+fn open_here_button(id: impl Into<ElementId>, shell: &WeakEntity<Shell>, cx: &App) -> AnyElement {
+    let shell = shell.clone();
+    let open_commands = shell.upgrade().map(|s| s.read(cx).open_commands()).unwrap_or_default();
+    buttons::icon_button(id, IconName::Plus, "Add Project").dropdown_menu(move |mut menu, _, _| {
+        for &label in open_commands.iter() {
+            let shell = shell.clone();
+            menu = menu.item(PopupMenuItem::new(label).on_click(move |_, window, cx| prompt_open(shell.clone(), label, false, window, cx)));
+        }
+        let opener = shell.clone();
+        menu.item(PopupMenuItem::new("Open Folder...").on_click(move |_, window, cx| prompt_open(opener.clone(), "Open Folder...", true, window, cx)))
+    })
+    .into_any_element()
 }
 
 /// Ask for a project file, or a folder when `directories`, to open; `label` is the menu entry asking.

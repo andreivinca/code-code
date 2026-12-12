@@ -28,13 +28,14 @@ code-code context [project]    # what you have in front of you, as JSON, for age
 - **Projects panel** (left): the open projects. Drag its right edge to resize; the panel icon
   at the start of the project's status bar (or ☰ > View > Projects) shows or hides it. The box
   at its top narrows the list to the projects with the typed text in their name, path or
-  branch. The projects are grouped by the machine they run on, each under a bar with the
+  branch. Once a machine is added, the projects are grouped by the machine they run on, each under a bar with the
   computer's name (`user@host`) and a terminal button that shows that machine's Lead in the
   Lead panel. The filter menu (the filter button) shows all the projects, those of this
   machine or of one other machine added, or, once a machine is added, **Follow the Lead**
   (the default): what the panel of the machine whose Lead shows would show, its projects and
   those of the machines it added, keeping up as you pick another Lead. It also removes the
-  machine shown. The choice is remembered. **+** opens a project.
+  machine shown. The choice is remembered. **+** opens a project: at the top of the panel
+  while no machine is added, then on each machine's bar, which replaces the panel's title.
 - **Editor** (center) with the **terminal panel** below it: the project's terminals, which run
   where the project runs.
 - **Solution Explorer** (right), with Search and Changes. The panel icon at the end of the
@@ -49,7 +50,8 @@ code-code context [project]    # what you have in front of you, as JSON, for age
   position, line endings and encoding of the active file.
 - **Errors** show in the bottom right corner until you dismiss them with their **×**: a file
   that cannot be opened or saved, a build or debugger that cannot start, a branch git refuses,
-  a remote machine whose code-code version differs or whose connection ended. The same error
+  a remote machine whose code-code speaks another protocol (an update changed what the two
+  say to each other) or whose connection ended. The same error
   shown again replaces the one already there.
 
 ## Projects
@@ -94,8 +96,8 @@ code-code context [project]    # what you have in front of you, as JSON, for age
 - Under **Follow the Lead**, the machines another machine added show too, with their own Lead
   buttons: go on to their Leads and projects as far as they go. That machine's code-code
   connects to them for you, so it needs to reach them (with its own keys), not this one.
-- While a machine is shown, **+** > **Open Project on ...** browses that machine's folders (or
-  takes a typed path) to open a solution, a project file or a folder there.
+- **+** on a machine's bar browses that machine's folders (or takes a typed path) to open a
+  solution, a project file or a folder there.
 - code-code reaches the machine with `ssh`, like VS Code's Remote-SSH. When code-code runs
   there (its window, or `code-code serve`), it connects to that one; nothing needs to be on
   the machine's `PATH`. When none runs, it starts one without a window, which keeps running:

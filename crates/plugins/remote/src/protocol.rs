@@ -19,8 +19,13 @@ use crate::text::TextDelta;
 /// What a client says.
 #[derive(Serialize, Deserialize)]
 pub(crate) enum ClientMessage {
-    /// The first message: which code-code is asking.
-    Hello { version: String },
+    /// The first message: which code-code is asking, and the [`PROTOCOL`] it speaks
+    /// (`None` from code-codes older than the number).
+    Hello {
+        version: String,
+        #[serde(default)]
+        protocol: Option<u32>,
+    },
     Request { id: u64, request: Request },
     /// A message for the code-code at the other end of tunnel `tunnel`.
     Tunnel { tunnel: u64, message: Value },
@@ -92,6 +97,9 @@ pub(crate) enum ServerMessage {
         /// The computer the server runs on (`me@workpc`).
         #[serde(default)]
         computer: String,
+        /// The [`PROTOCOL`] it speaks; `None` from code-codes older than the number.
+        #[serde(default)]
+        protocol: Option<u32>,
     },
     Response { id: u64, result: Result<Response, String> },
     /// What changed in an attached workspace.
@@ -168,7 +176,13 @@ pub(crate) fn read(input: &mut impl BufRead) -> io::Result<Option<Value>> {
     framing::read_message(input)
 }
 
-/// The version both sides must have: they share these messages.
+/// The version of this code-code, for people.
 pub(crate) fn version() -> String {
     env!("CARGO_PKG_VERSION").to_string()
 }
+
+/// The version of these messages, and of what they carry ([`WorkspaceUpdate`], the
+/// workspace's `Command` and `Reply`). Raise it whenever any of them changes shape:
+/// two code-codes that speak different ones refuse to connect, rather than misread
+/// each other. Versions of code-code that speak the same one connect.
+pub(crate) const PROTOCOL: u32 = 2;

@@ -187,8 +187,8 @@ impl LeadPanel {
         (lead, label, places)
     }
 
-    /// The title, the way back to the machine that added the Lead's machine, where the
-    /// Lead shown is (a menu of the machines beside it) and the buttons that add machines.
+    /// The way back to the machine that added the Lead's machine, where the Lead shown
+    /// is (a menu of the machines beside it, across the header) and the buttons that add machines.
     fn render_header(&self, cx: &App) -> Div {
         let theme = cx.theme();
         let (lead, label, places) = self.places(cx);
@@ -198,12 +198,12 @@ impl LeadPanel {
         };
         let back = lead.as_deref().map(|name| {
             let (shell, up) = (self.shell.clone(), reached_through(name).map(str::to_string));
-            buttons::icon_button("lead-back", IconName::ChevronLeft, "Back").on_click(move |_, window, cx| {
+            buttons::icon_button("lead-back", IconName::ChevronLeft, "Back").rounded(px(14.)).on_click(move |_, window, cx| {
                 let _ = shell.update(cx, |s, cx| s.show_lead(up.as_deref(), window, cx));
             })
         });
         let shell = self.shell.clone();
-        let switch = buttons::ghost_button(Button::new("lead-machine")).label(path).small().dropdown_caret(true).dropdown_menu(move |mut menu, _, _| {
+        let switch = buttons::filled_button(Button::new("lead-machine"), cx).label(path).small().w_full().dropdown_caret(true).dropdown_menu(move |mut menu, _, _| {
             for (machine, label) in places.iter().cloned() {
                 let (shell, checked) = (shell.clone(), machine == lead);
                 menu = menu.item(PopupMenuItem::new(label).checked(checked).on_click(move |_, window, cx| {
@@ -215,16 +215,14 @@ impl LeadPanel {
         h_flex()
             .h(tabs::STRIP_HEIGHT)
             .flex_none()
-            .pl_4()
+            .pl_2()
             .pr_2()
             .gap_2()
             .border_b_1()
             .border_color(theme.border)
             .text_sm()
-            .child(div().font_weight(FontWeight::SEMIBOLD).child("Lead"))
             .children(back)
-            .child(div().min_w_0().text_xs().text_color(theme.muted_foreground).child(switch))
-            .child(div().flex_1())
+            .child(div().flex_1().min_w_0().child(switch))
             .children(self.remote_commands.iter().enumerate().map(|(ix, remote)| {
                 let (shell, kind) = (self.shell.clone(), remote.kind);
                 buttons::icon_button(("add-machine", ix), IconName::Plus, remote.label).on_click(move |_, window, cx| {

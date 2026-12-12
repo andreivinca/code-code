@@ -137,7 +137,7 @@ impl Host {
         let askpass = Askpass::start(name, &events).inspect_err(|error| eprintln!("ssh to {name} cannot ask for passwords: {error}")).ok();
         let ssh_to = Ssh::new(name, askpass.as_ref().map(Askpass::env).unwrap_or_default());
         let passwords = askpass.as_ref().map(Askpass::passwords);
-        let hello = protocol::encode(&ClientMessage::Hello { version: protocol::version() });
+        let hello = protocol::encode(&ClientMessage::Hello { version: protocol::version(), protocol: Some(protocol::PROTOCOL) });
         let ssh = Arc::new(Mutex::new(None));
         spawn_connection(ssh_to.clone(), program.to_string(), hello, passwords, ssh.clone(), outgoing, to_engine);
         let transport = Transport::Ssh(SshLink { ssh_to, ssh, _askpass: askpass, forwards: RefCell::new(HashMap::new()) });
@@ -313,7 +313,7 @@ impl Host {
             let _ = to.try_send(Incoming::Ended(Ending::because(reason)));
             return;
         }
-        let hello = protocol::encode(&ClientMessage::Hello { version: protocol::version() });
+        let hello = protocol::encode(&ClientMessage::Hello { version: protocol::version(), protocol: Some(protocol::PROTOCOL) });
         let (id, answer) = self.start(Request::OpenTunnel { machine: machine.to_string(), hello });
         self.opening.borrow_mut().insert(id, to);
         let through = Rc::downgrade(self);
@@ -397,9 +397,14 @@ impl Host {
 
     fn on_message(&self, message: ServerMessage) {
         match message {
-            ServerMessage::Welcome { version, frontend, computer } => {
-                if version != protocol::version() {
-                    self.end(format!("{} has code-code {version}, this machine {}; update both to the same version", self.name, protocol::version()));
+            ServerMessage::Welcome { version, frontend, computer, protocol } => {
+                if let Some(theirs) = protocol.filter(|&theirs| theirs != protocol::PROTOCOL) {
+                    self.end(format!(
+                        "{} has code-code {version}, which speaks protocol {theirs}; this machine has code-code {}, which speaks {}: update the older one",
+                        self.name,
+                        protocol::version(),
+                        protocol::PROTOCOL
+                    ));
                     return;
                 }
                 self.frontend.set(Some(frontend));
