@@ -17,6 +17,7 @@ use serde::{Deserialize, Serialize};
 
 use crate::host::Host;
 use crate::protocol::Target;
+use crate::screen::ScreenDelta;
 use crate::text::TextDelta;
 
 /// Defines [`WorkspaceData`], what frontends read of a workspace, and
@@ -27,22 +28,26 @@ macro_rules! workspace_data {
         #[derive(Clone, Default)]
         pub(crate) struct WorkspaceData {
             $($(#[$doc])* pub(crate) $field: $ty,)*
+            /// What the terminal shown in the panel shows.
+            pub(crate) screen: Option<(TerminalId, TerminalScreen)>,
         }
 
         /// The fields of a workspace's [`WorkspaceData`] that changed, and how its
-        /// documents' texts changed (they travel apart from the documents).
+        /// documents' texts and its terminal's screen changed (they travel apart).
         #[derive(Default, Serialize, Deserialize)]
         pub struct WorkspaceUpdate {
             $(#[serde(default, skip_serializing_if = "Option::is_none")]
             $field: Option<$ty>,)*
             #[serde(default, skip_serializing_if = "Vec::is_empty")]
             texts: Vec<TextUpdate>,
+            #[serde(default, skip_serializing_if = "Option::is_none")]
+            screen: Option<ScreenChange>,
         }
 
         impl WorkspaceData {
             /// The fields of `self` that differ from `old`.
             fn fields_changed_from(&self, old: &WorkspaceData) -> WorkspaceUpdate {
-                WorkspaceUpdate { $($field: (self.$field != old.$field).then(|| self.$field.clone()),)* texts: Vec::new() }
+                WorkspaceUpdate { $($field: (self.$field != old.$field).then(|| self.$field.clone()),)* texts: Vec::new(), screen: None }
             }
 
             /// Take the fields an update brings.
@@ -54,13 +59,9 @@ macro_rules! workspace_data {
         }
 
         impl WorkspaceUpdate {
-            pub(crate) fn is_empty(&self) -> bool {
-                $(self.$field.is_none() &&)* self.texts.is_empty()
-            }
-
-            /// How many fields it changes, the texts aside.
-            fn fields_changed(&self) -> usize {
-                0 $(+ usize::from(self.$field.is_some()))*
+            /// Whether it changes any field, the texts and the screen aside.
+            fn changes_fields(&self) -> bool {
+                $(self.$field.is_some() ||)* false
             }
         }
     };
@@ -76,8 +77,6 @@ workspace_data! {
     /// The documents the project's language server reads.
     definitions: Vec<DocumentId>,
     terminals: TabList<TerminalTab>,
-    /// What the terminal shown in the panel shows.
-    screen: Option<(TerminalId, TerminalScreen)>,
     bottom_panel_visible: bool,
     debug_tab_shown: bool,
     run_menu: Option<RunMenu>,
@@ -97,10 +96,19 @@ workspace_data! {
 }
 
 impl WorkspaceUpdate {
+    pub(crate) fn is_empty(&self) -> bool {
+        !self.changes_fields() && self.texts.is_empty() && self.screen.is_none()
+    }
+
     /// Whether it changes more than what the panel's terminal shows: a change of that
     /// alone needs only the terminal drawn again.
     pub(crate) fn changes_more_than_the_screen(&self) -> bool {
-        self.fields_changed() > usize::from(self.screen.is_some()) || !self.texts.is_empty()
+        self.changes_fields() || !self.texts.is_empty()
+    }
+
+    /// Only the screen changed: it went from `old` to `new`.
+    pub(crate) fn of_screen(old: Option<&(TerminalId, TerminalScreen)>, new: Option<&(TerminalId, TerminalScreen)>) -> Self {
+        Self { screen: ScreenChange::between(old, new), ..Self::default() }
     }
 }
 
@@ -118,11 +126,45 @@ enum TextChange {
     Delta(TextDelta),
 }
 
+/// How the screen of the terminal shown in the panel changed since it was last sent.
+#[derive(Debug, Serialize, Deserialize)]
+enum ScreenChange {
+    /// No terminal shows any more.
+    Gone,
+    /// The whole screen of the terminal shown: another terminal than before shows.
+    Full(TerminalId, TerminalScreen),
+    /// Rows of the same terminal's screen changed.
+    Delta(ScreenDelta),
+}
+
+impl ScreenChange {
+    /// What makes screen `old` into `new`; `None` when they are the same.
+    fn between(old: Option<&(TerminalId, TerminalScreen)>, new: Option<&(TerminalId, TerminalScreen)>) -> Option<Self> {
+        match (old, new) {
+            (None, None) => None,
+            (Some(_), None) => Some(ScreenChange::Gone),
+            (Some((old_id, old)), Some((id, new))) if old_id == id => (old != new).then(|| ScreenChange::Delta(ScreenDelta::between(old, new))),
+            (_, Some((id, new))) => Some(ScreenChange::Full(*id, new.clone())),
+        }
+    }
+
+    /// Make the change to `screen`; fails when it does not fit it.
+    fn apply(self, screen: &mut Option<(TerminalId, TerminalScreen)>) -> anyhow::Result<()> {
+        match self {
+            ScreenChange::Gone => *screen = None,
+            ScreenChange::Full(id, full) => *screen = Some((id, full)),
+            ScreenChange::Delta(delta) => {
+                let (_, screen) = screen.as_mut().ok_or_else(|| anyhow::anyhow!("No screen to change"))?;
+                delta.apply(screen)?;
+            }
+        }
+        Ok(())
+    }
+}
+
 impl WorkspaceData {
     /// What `workspace` shows now.
     pub(crate) fn capture(workspace: &Workspace) -> Self {
-        let terminals = workspace.terminal_tabs();
-        let screen = terminals.active().and_then(|tab| Some((tab.id, workspace.terminal_screen(tab.id)?)));
         Self {
             project_info: workspace.project_info().cloned(),
             status: workspace.status().to_string(),
@@ -131,8 +173,8 @@ impl WorkspaceData {
             explorer_revision: workspace.explorer_revision(),
             docs: workspace.docs().clone(),
             definitions: workspace.docs().iter().map(Document::id).filter(|id| workspace.goes_to_definitions(*id)).collect(),
-            terminals,
-            screen,
+            terminals: workspace.terminal_tabs(),
+            screen: shown_screen(workspace),
             bottom_panel_visible: workspace.bottom_panel_visible(),
             debug_tab_shown: workspace.debug_tab_shown(),
             run_menu: workspace.run_menu(),
@@ -155,6 +197,7 @@ impl WorkspaceData {
     /// texts for documents `old` did not have, and for those in `resend`.
     pub(crate) fn update_from(&self, old: &WorkspaceData, resend: &HashSet<DocumentId>) -> WorkspaceUpdate {
         let mut update = self.fields_changed_from(old);
+        update.screen = ScreenChange::between(old.screen.as_ref(), self.screen.as_ref());
         for doc in self.docs.iter() {
             let Some(text) = doc.text() else {
                 continue;
@@ -170,7 +213,7 @@ impl WorkspaceData {
         update
     }
 
-    /// Take what changed. Fails when a text change does not fit the text here.
+    /// Take what changed. Fails when a text or screen change does not fit what is here.
     pub(crate) fn apply(&mut self, mut update: WorkspaceUpdate) -> anyhow::Result<()> {
         let texts: HashMap<DocumentId, String> =
             self.docs.iter().filter_map(|doc| Some((doc.id(), doc.text()?.to_string()))).collect();
@@ -190,6 +233,9 @@ impl WorkspaceData {
                 TextChange::Delta(delta) => delta.apply(text)?,
             }
         }
+        if let Some(change) = update.screen {
+            change.apply(&mut self.screen)?;
+        }
         Ok(())
     }
 
@@ -203,6 +249,12 @@ impl WorkspaceData {
     pub(crate) fn text(&self, id: DocumentId) -> Option<&str> {
         self.docs.iter().find(|doc| doc.id() == id)?.text()
     }
+}
+
+/// The terminal shown in `workspace`'s panel, and what it shows.
+pub(crate) fn shown_screen(workspace: &Workspace) -> Option<(TerminalId, TerminalScreen)> {
+    let terminal = workspace.terminals().active()?;
+    Some((terminal.id(), terminal.screen()))
 }
 
 /// The file `workspace` asked its frontends to show in the explorer, and how many times it asked.
@@ -462,9 +514,9 @@ mod tests {
     use std::collections::HashSet;
 
     use code_code_core::events::TerminalId;
-    use code_code_core::terminal::TerminalScreen;
+    use code_code_core::terminal::{ScreenLine, TerminalScreen};
 
-    use super::WorkspaceData;
+    use super::{WorkspaceData, WorkspaceUpdate};
 
     #[test]
     fn an_update_from_equal_data_is_empty() {
@@ -492,5 +544,23 @@ mod tests {
         assert!(!screen.update_from(&old, &HashSet::new()).changes_more_than_the_screen());
         let status = WorkspaceData { status: "Building...".into(), ..screen.clone() };
         assert!(status.update_from(&old, &HashSet::new()).changes_more_than_the_screen());
+    }
+
+    #[test]
+    fn a_screen_travels_whole_then_as_its_changed_rows() {
+        let terminal: TerminalId = serde_json::from_value(serde_json::json!(1)).unwrap();
+        let rows = |texts: &[&str]| TerminalScreen { lines: texts.iter().map(|text| ScreenLine { text: text.to_string(), runs: Vec::new() }).collect(), ..TerminalScreen::default() };
+        let mut copy = WorkspaceData::default();
+        let mut sent = WorkspaceData::default();
+        for screen in [Some(rows(&["$ ", ""])), Some(rows(&["$ l", ""])), None] {
+            let now = WorkspaceData { screen: screen.map(|screen| (terminal, screen)), ..WorkspaceData::default() };
+            let update = WorkspaceUpdate::of_screen(sent.screen.as_ref(), now.screen.as_ref());
+            copy.apply(update).unwrap();
+            assert_eq!(copy.screen, now.screen);
+            sent = now;
+        }
+        let edited = WorkspaceData { screen: Some((terminal, rows(&["$ ls", ""]))), ..WorkspaceData::default() };
+        let json = serde_json::to_value(WorkspaceUpdate::of_screen(Some(&(terminal, rows(&["$ l", ""]))), edited.screen.as_ref())).unwrap();
+        assert_eq!(json["screen"]["Delta"]["rows"].as_array().map(Vec::len), Some(1));
     }
 }

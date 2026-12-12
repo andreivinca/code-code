@@ -23,6 +23,7 @@ mod machine;
 mod protocol;
 mod relay;
 mod replica;
+mod screen;
 mod server;
 mod text;
 mod tools;

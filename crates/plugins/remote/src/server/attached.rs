@@ -3,11 +3,12 @@
 
 use std::collections::HashSet;
 
-use code_code_core::events::{DocumentId, FrontendId};
+use code_code_core::events::{DocumentId, FrontendId, TerminalId};
 use code_code_core::runtime::{Model, WeakModel};
+use code_code_core::terminal::TerminalScreen;
 use code_code_core::workspace::{Reply, TextSource, Workspace, WorkspaceState as _};
 
-use crate::replica::{WorkspaceData, WorkspaceUpdate};
+use crate::replica::{WorkspaceData, WorkspaceUpdate, shown_screen};
 use crate::text::TextDelta;
 
 /// A workspace a client shows, and what it was sent of it.
@@ -17,7 +18,10 @@ pub(super) struct Attached {
     sent: WorkspaceData,
     /// Documents whose whole text goes with the next update.
     resend: HashSet<DocumentId>,
+    /// Whether anything changed since the last update.
     changed: bool,
+    /// Whether a terminal's screen changed since the last update.
+    screen_changed: bool,
     /// Whether the last update could not be sent, so the client shows the workspace
     /// as it was before.
     behind: bool,
@@ -26,8 +30,16 @@ pub(super) struct Attached {
 /// What changed in a workspace since its client was last sent it, not sent yet.
 pub(super) struct Unsent {
     pub update: WorkspaceUpdate,
-    /// The workspace as the client has it once the update is sent.
-    pub now: WorkspaceData,
+    /// What the client has once the update is sent.
+    pub now: Captured,
+}
+
+/// What was copied out of a workspace for an update.
+pub(super) enum Captured {
+    /// All of it.
+    Workspace(Box<WorkspaceData>),
+    /// Only the screen of the terminal shown in its panel: nothing else changed.
+    Screen(Option<(TerminalId, TerminalScreen)>),
 }
 
 /// Why a request fails when its workspace is not attached, or its project was closed.
@@ -38,7 +50,7 @@ pub(super) fn project_closed() -> anyhow::Error {
 impl Attached {
     /// `workspace`, of which the client has nothing yet.
     pub(super) fn new(workspace: &Model<Workspace>) -> Self {
-        Self { workspace: workspace.downgrade(), sent: WorkspaceData::default(), resend: HashSet::new(), changed: true, behind: false }
+        Self { workspace: workspace.downgrade(), sent: WorkspaceData::default(), resend: HashSet::new(), changed: true, screen_changed: false, behind: false }
     }
 
     /// The workspace, while its project is open.
@@ -51,16 +63,27 @@ impl Attached {
         self.changed = true;
     }
 
+    /// Only a terminal's screen changed: the next update copies no more than that.
+    pub(super) fn mark_screen_changed(&mut self) {
+        self.screen_changed = true;
+    }
+
     /// What changed in the workspace since the client was last sent it, if anything
     /// did. The client has it once it is sent: [`Self::sent`] says so.
     pub(super) fn take_update(&mut self) -> Option<Unsent> {
-        if !self.changed {
+        if !self.changed && !self.screen_changed {
             return None;
         }
         let workspace = self.workspace.upgrade()?;
-        self.changed = false;
-        let now = WorkspaceData::capture(&workspace.read());
-        let update = now.update_from(&self.sent, &self.resend);
+        let whole = std::mem::take(&mut self.changed);
+        self.screen_changed = false;
+        let (update, now) = if whole {
+            let now = WorkspaceData::capture(&workspace.read());
+            (now.update_from(&self.sent, &self.resend), Captured::Workspace(Box::new(now)))
+        } else {
+            let screen = shown_screen(&workspace.read());
+            (WorkspaceUpdate::of_screen(self.sent.screen.as_ref(), screen.as_ref()), Captured::Screen(screen))
+        };
         if update.is_empty() {
             self.sent(now);
             return None;
@@ -69,9 +92,14 @@ impl Attached {
     }
 
     /// The client was sent the update that brings it to `now`.
-    pub(super) fn sent(&mut self, now: WorkspaceData) {
-        self.resend.clear();
-        self.sent = now;
+    pub(super) fn sent(&mut self, now: Captured) {
+        match now {
+            Captured::Workspace(data) => {
+                self.resend.clear();
+                self.sent = *data;
+            }
+            Captured::Screen(screen) => self.sent.screen = screen,
+        }
         self.behind = false;
     }
 

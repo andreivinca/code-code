@@ -5,7 +5,7 @@ use std::cell::RefCell;
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 use std::rc::Rc;
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use code_code_core::Ide;
 use code_code_core::events::{DocumentId, Event, FrontendId, WorkspaceId};
@@ -23,7 +23,8 @@ use crate::hosts::Hosts;
 use crate::protocol::{self, ClientMessage, Request, Response, ServerMessage, Target};
 use crate::text::TextDelta;
 
-/// How long changes gather before they are sent, so a burst of output travels once.
+/// The least time between two sends: changes that come sooner after a send gather
+/// until then, so a burst of output travels once.
 const BATCH: Duration = Duration::from_millis(25);
 
 /// A list the client may watch: what the client last had of it, while it watches.
@@ -67,6 +68,8 @@ pub(super) struct Session {
     next_tunnel: u64,
     /// Whether changes are waiting to be sent.
     batching: bool,
+    /// When changes were last sent.
+    last_flush: Option<Instant>,
 }
 
 /// What a session acts on next.
@@ -92,6 +95,7 @@ impl Session {
             tunnels: HashMap::new(),
             next_tunnel: 1,
             batching: false,
+            last_flush: None,
         }
     }
 
@@ -326,11 +330,19 @@ impl Session {
     fn on_event(this: &Rc<RefCell<Self>>, event: Event) {
         let mut session = this.borrow_mut();
         match event {
-            Event::WorkspaceChanged(workspace) | Event::TerminalChanged { workspace, .. } => {
+            Event::WorkspaceChanged(workspace) => {
                 let Some(attached) = session.attached.get_mut(&workspace) else {
                     return;
                 };
                 attached.mark_changed();
+                drop(session);
+                Self::batch(this);
+            }
+            Event::TerminalChanged { workspace, .. } => {
+                let Some(attached) = session.attached.get_mut(&workspace) else {
+                    return;
+                };
+                attached.mark_screen_changed();
                 drop(session);
                 Self::batch(this);
             }
@@ -363,14 +375,23 @@ impl Session {
         }
     }
 
-    /// Send what changed shortly, with whatever else changes meanwhile.
+    /// Send what changed: at once after a quiet moment, so the echo of a key does not
+    /// wait; within a burst, [`BATCH`] after the last send, with whatever else changes meanwhile.
     fn batch(this: &Rc<RefCell<Self>>) {
-        if std::mem::replace(&mut this.borrow_mut().batching, true) {
+        let mut session = this.borrow_mut();
+        if session.batching {
             return;
         }
+        let wait = session.last_flush.map_or(Duration::ZERO, |at| BATCH.saturating_sub(at.elapsed()));
+        if wait.is_zero() {
+            session.flush();
+            return;
+        }
+        session.batching = true;
+        drop(session);
         let this = this.clone();
         runtime::spawn(async move {
-            runtime::sleep(BATCH).await;
+            runtime::sleep(wait).await;
             this.borrow_mut().flush();
         })
         .detach();
@@ -379,6 +400,7 @@ impl Session {
     /// Send what changed in every attached workspace.
     fn flush(&mut self) {
         self.batching = false;
+        self.last_flush = Some(Instant::now());
         let ids: Vec<WorkspaceId> = self.attached.keys().copied().collect();
         for id in ids {
             self.flush_one(id);

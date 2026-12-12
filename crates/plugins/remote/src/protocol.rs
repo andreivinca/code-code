@@ -238,7 +238,7 @@ pub(crate) fn version() -> String {
 /// workspace's `Command` and `Reply`). Raise it whenever any of them changes shape:
 /// two code-codes that speak different ones refuse to connect, rather than misread
 /// each other. Versions of code-code that speak the same one connect.
-pub(crate) const PROTOCOL: u32 = 2;
+pub(crate) const PROTOCOL: u32 = 3;
 
 #[cfg(test)]
 mod tests {
