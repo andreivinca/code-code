@@ -14,15 +14,25 @@ pub const CREATE_NO_WINDOW: u32 = 0x0800_0000;
 #[cfg(windows)]
 pub const DETACHED_PROCESS: u32 = 0x0000_0008;
 
-/// `program`, to run without input and without a console window.
-pub fn command(program: impl AsRef<OsStr>) -> Command {
-    let mut command = Command::new(program);
-    command.stdin(Stdio::null());
+/// `program`, to run without a console window; its input and output are left to the caller.
+pub fn windowless(program: impl AsRef<OsStr>) -> Command {
     #[cfg(windows)]
     {
         use std::os::windows::process::CommandExt;
+        let mut command = Command::new(program);
         command.creation_flags(CREATE_NO_WINDOW);
+        command
     }
+    #[cfg(not(windows))]
+    {
+        Command::new(program)
+    }
+}
+
+/// `program`, to run without input and without a console window.
+pub fn command(program: impl AsRef<OsStr>) -> Command {
+    let mut command = windowless(program);
+    command.stdin(Stdio::null());
     command
 }
 
@@ -40,10 +50,8 @@ pub fn output_of(mut command: Command) -> anyhow::Result<String> {
 pub fn kill_tree(pid: u32) {
     #[cfg(windows)]
     {
-        use std::os::windows::process::CommandExt;
-        let _ = Command::new("taskkill")
+        let _ = windowless("taskkill")
             .args(["/PID", &pid.to_string(), "/T", "/F"])
-            .creation_flags(CREATE_NO_WINDOW)
             .stdout(Stdio::null())
             .stderr(Stdio::null())
             .status();
@@ -88,6 +96,33 @@ fn descendants(pid: u32) -> Vec<String> {
         i += 1;
     }
     out.iter().map(u32::to_string).collect()
+}
+
+/// A process this one started, by its id until it has exited. Killing it takes
+/// everything it started with it.
+#[derive(Clone)]
+pub struct ProcessTree {
+    pid: std::sync::Arc<std::sync::Mutex<Option<u32>>>,
+}
+
+impl ProcessTree {
+    /// The tree of `child`, which has just started.
+    pub fn of(child: &std::process::Child) -> Self {
+        Self { pid: std::sync::Arc::new(std::sync::Mutex::new(Some(child.id()))) }
+    }
+
+    /// The process has exited. Its id may be given to another process from now on,
+    /// so a later [`Self::kill`] does nothing.
+    pub fn exited(&self) {
+        *self.pid.lock().unwrap() = None;
+    }
+
+    /// Kill the process and all of its children, unless it has exited or was killed already.
+    pub fn kill(&self) {
+        if let Some(pid) = self.pid.lock().unwrap().take() {
+            kill_tree(pid);
+        }
+    }
 }
 
 #[cfg(test)]

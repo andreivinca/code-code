@@ -72,14 +72,8 @@ impl VariableRow {
 
 /// What the Debug tab shows. Frontends of another process get a copy, without the
 /// debugger itself: only the engine that runs the program asks it things.
-#[derive(Clone, Serialize, Deserialize)]
+#[derive(Clone, PartialEq, Serialize, Deserialize)]
 pub struct DebugView {
-    /// The debugger of the paused program, while one is paused.
-    #[serde(skip)]
-    client: Option<Rc<DapClient>>,
-    /// The scopes whose variables the paused program's plugin leaves out.
-    #[serde(skip)]
-    skipped_scopes: Vec<String>,
     frames: Vec<StackFrame>,
     selected: Option<usize>,
     variables: Vec<VariableRow>,
@@ -88,40 +82,41 @@ pub struct DebugView {
     message: String,
     /// The section on show.
     section: DebugSection,
+}
+
+/// Where the engine that runs the program reads the Debug tab's rows from, and
+/// which answers are still for what the tab shows.
+#[derive(Default)]
+pub(super) struct DebugViewSource {
+    /// The debugger of the paused program, while one is paused.
+    client: Option<Rc<DapClient>>,
+    /// The scopes whose variables the paused program's plugin leaves out.
+    skipped_scopes: Vec<String>,
     /// Changes with every stop and every frame chosen, so answers that arrive
     /// for an earlier one are dropped.
-    #[serde(skip)]
     generation: usize,
     /// As `generation`, for the Watch tree, which also changes with the expressions.
-    #[serde(skip)]
     watch_generation: usize,
 }
 
-/// Equal when they show the same: the debugger behind them does not count.
-impl PartialEq for DebugView {
-    fn eq(&self, other: &Self) -> bool {
-        self.frames == other.frames
-            && self.selected == other.selected
-            && self.variables == other.variables
-            && self.watch_rows == other.watch_rows
-            && self.message == other.message
-            && self.section == other.section
+impl DebugViewSource {
+    fn tree_generation(&self, tree: VariableTree) -> usize {
+        match tree {
+            VariableTree::Locals => self.generation,
+            VariableTree::Watch => self.watch_generation,
+        }
     }
 }
 
 impl Default for DebugView {
     fn default() -> Self {
         Self {
-            client: None,
-            skipped_scopes: Vec::new(),
             frames: Vec::new(),
             selected: None,
             variables: Vec::new(),
             watch_rows: Vec::new(),
             message: "Not debugging".into(),
             section: DebugSection::CallStack,
-            generation: 0,
-            watch_generation: 0,
         }
     }
 }
@@ -158,13 +153,6 @@ impl DebugView {
         }
     }
 
-    fn tree_generation(&self, tree: VariableTree) -> usize {
-        match tree {
-            VariableTree::Locals => self.generation,
-            VariableTree::Watch => self.watch_generation,
-        }
-    }
-
     /// The shown section as plain text lines, for reading it like a terminal.
     pub fn text_lines(&self) -> Vec<String> {
         if self.frames.is_empty() && self.section != DebugSection::Watch {
@@ -172,12 +160,20 @@ impl DebugView {
         }
         if self.section == DebugSection::CallStack {
             return self.frames.iter().enumerate().map(|(ix, frame)| {
-                let selected = if self.selected == Some(ix) { ">" } else { " " };
+                let selected = if self.selected == Some(ix) {
+                    ">"
+                } else {
+                    " "
+                };
                 let path = frame.path().map(|path| format!(" {}:{}:{}", path.display(), frame.line, frame.column)).unwrap_or_default();
                 format!("{selected} {}{path}", frame.name)
             }).collect();
         }
-        let rows = if self.section == DebugSection::Locals { &self.variables } else { &self.watch_rows };
+        let rows = if self.section == DebugSection::Locals {
+            &self.variables
+        } else {
+            &self.watch_rows
+        };
         rows.iter().flat_map(|row| {
             format!("{}{} = {}", "  ".repeat(row.depth), row.variable.name, row.variable.value).lines().map(str::to_string).collect::<Vec<_>>()
         }).collect()
@@ -187,9 +183,9 @@ impl DebugView {
 impl Workspace {
     /// A program paused with this call stack: show its first frame that has source.
     pub(super) fn show_stop(&mut self, client: Rc<DapClient>, skipped_scopes: Vec<String>, frames: Vec<StackFrame>) {
+        self.debug_source.client = Some(client);
+        self.debug_source.skipped_scopes = skipped_scopes;
         let view = &mut self.debug_view;
-        view.client = Some(client);
-        view.skipped_scopes = skipped_scopes;
         view.message = "Paused".into();
         let first = frames.iter().position(|f| f.path().is_some()).unwrap_or(0);
         view.frames = frames;
@@ -202,9 +198,9 @@ impl Workspace {
 
     /// Nothing is paused (any more); say why instead.
     pub(super) fn clear_debug_view(&mut self, message: &str) {
+        self.debug_source.generation += 1;
+        self.debug_source.client = None;
         let view = &mut self.debug_view;
-        view.generation += 1;
-        view.client = None;
         view.frames.clear();
         view.selected = None;
         view.variables.clear();
@@ -220,20 +216,24 @@ impl Workspace {
 
     /// Choose frame `ix` of the call stack: show its statement and read its variables.
     pub fn select_frame(&mut self, ix: usize) {
-        let view = &mut self.debug_view;
-        let (Some(frame), Some(client)) = (view.frames.get(ix).cloned(), view.client.clone()) else { return };
-        view.generation += 1;
+        let (view, source) = (&mut self.debug_view, &mut self.debug_source);
+        let (Some(frame), Some(client)) = (view.frames.get(ix).cloned(), source.client.clone()) else {
+            return;
+        };
+        source.generation += 1;
         view.selected = Some(ix);
         view.variables.clear();
-        let generation = view.generation;
-        let skipped_scopes = view.skipped_scopes.clone();
+        let generation = source.generation;
+        let skipped_scopes = source.skipped_scopes.clone();
         self.show_frame(&frame);
         self.refresh_watches();
         let this = self.this.clone();
         runtime::spawn(async move {
-            let Ok(variables) = frame_variables(&client, frame.id, &skipped_scopes).await else { return };
+            let Ok(variables) = frame_variables(&client, frame.id, &skipped_scopes).await else {
+                return;
+            };
             let _ = this.update(|this| {
-                if this.debug_view.generation == generation {
+                if this.debug_source.generation == generation {
                     this.debug_view.variables = variables.into_iter().map(VariableRow::top).collect();
                     this.changed();
                 }
@@ -244,15 +244,15 @@ impl Workspace {
 
     /// Evaluate the watch expressions in the chosen frame; without one, list them unevaluated.
     pub(super) fn refresh_watches(&mut self) {
-        let view = &mut self.debug_view;
-        view.watch_generation += 1;
+        let (view, source) = (&mut self.debug_view, &mut self.debug_source);
+        source.watch_generation += 1;
         let frame = view.selected.and_then(|ix| view.frames.get(ix)).map(|f| f.id);
-        let (Some(client), Some(frame_id)) = (view.client.clone(), frame) else {
+        let (Some(client), Some(frame_id)) = (source.client.clone(), frame) else {
             view.watch_rows = self.watches.iter().map(|expression| VariableRow::top(unevaluated(expression, String::new()))).collect();
             self.changed();
             return;
         };
-        let (watches, generation) = (self.watches.clone(), view.watch_generation);
+        let (watches, generation) = (self.watches.clone(), source.watch_generation);
         self.changed();
         let this = self.this.clone();
         runtime::spawn(async move {
@@ -262,7 +262,7 @@ impl Workspace {
                 rows.push(VariableRow::top(variable));
             }
             let _ = this.update(|this| {
-                if this.debug_view.watch_generation == generation {
+                if this.debug_source.watch_generation == generation {
                     this.debug_view.watch_rows = rows;
                     this.changed();
                 }
@@ -273,10 +273,11 @@ impl Workspace {
 
     /// Open or close the members of the variable at row `ix` of `tree`.
     pub fn toggle_variable(&mut self, tree: VariableTree, ix: usize) {
-        let view = &mut self.debug_view;
-        let (client, generation) = (view.client.clone(), view.tree_generation(tree));
-        let rows = view.rows_mut(tree);
-        let Some(row) = rows.get_mut(ix) else { return };
+        let (client, generation) = (self.debug_source.client.clone(), self.debug_source.tree_generation(tree));
+        let rows = self.debug_view.rows_mut(tree);
+        let Some(row) = rows.get_mut(ix) else {
+            return;
+        };
         if row.expanded {
             row.expanded = false;
             let depth = row.depth;
@@ -285,7 +286,9 @@ impl Workspace {
             self.changed();
             return;
         }
-        let (Some(client), reference) = (client, row.variable.variables_reference) else { return };
+        let (Some(client), reference) = (client, row.variable.variables_reference) else {
+            return;
+        };
         if reference == 0 {
             return;
         }
@@ -295,12 +298,14 @@ impl Workspace {
         runtime::spawn(async move {
             let members = variables(&client, reference).await.unwrap_or_default();
             let _ = this.update(|this| {
-                if this.debug_view.tree_generation(tree) != generation {
+                if this.debug_source.tree_generation(tree) != generation {
                     return;
                 }
                 let rows = this.debug_view.rows_mut(tree);
                 // Rows above may have opened or closed meanwhile; find the variable again.
-                let Some(ix) = rows.iter().position(|r| r.variable.variables_reference == reference && r.expanded) else { return };
+                let Some(ix) = rows.iter().position(|r| r.variable.variables_reference == reference && r.expanded) else {
+                    return;
+                };
                 let depth = rows[ix].depth + 1;
                 let members = members.into_iter().map(|variable| VariableRow { variable, depth, expanded: false });
                 rows.splice(ix + 1..ix + 1, members);
@@ -312,7 +317,10 @@ impl Workspace {
 
     /// Stop watching the expression of the Watch tree's row `ix`.
     pub fn remove_watch_row(&mut self, ix: usize) {
-        let watch = self.debug_view.watch_rows[..=ix].iter().filter(|r| r.depth == 0).count() - 1;
+        let Some(rows) = self.debug_view.watch_rows.get(..=ix) else {
+            return;
+        };
+        let watch = rows.iter().filter(|r| r.depth == 0).count() - 1;
         self.remove_watch_at(watch);
     }
 }

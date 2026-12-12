@@ -21,60 +21,85 @@ pub fn serve(port: u16, router: Router) -> std::io::Result<()> {
     Ok(())
 }
 
+/// One HTTP request, as much of it as the server reads.
+struct Request {
+    /// `POST`, or what the client sent instead.
+    method: String,
+    /// The path asked for, without its query.
+    path: String,
+    /// The `Origin` header, when the client sent one.
+    origin: Option<String>,
+    /// Whether the client asked to close the connection after the answer.
+    close: bool,
+    /// As many bytes as `Content-Length` says.
+    body: Vec<u8>,
+}
+
 fn handle_connection(stream: TcpStream, router: &Router) -> std::io::Result<()> {
     let mut reader = BufReader::new(stream.try_clone()?);
     let mut out = stream;
-    loop {
-        let mut request_line = String::new();
-        if reader.read_line(&mut request_line)? == 0 {
-            return Ok(());
-        }
-        let mut parts = request_line.split_whitespace();
-        let method = parts.next().unwrap_or_default().to_string();
-        let path = parts.next().unwrap_or_default().split('?').next().unwrap_or_default().to_string();
-
-        let (mut length, mut origin, mut close) = (0usize, None::<String>, false);
-        loop {
-            let mut line = String::new();
-            if reader.read_line(&mut line)? == 0 {
-                return Ok(());
-            }
-            let line = line.trim_end();
-            if line.is_empty() {
-                break;
-            }
-            if let Some((name, value)) = line.split_once(':') {
-                let value = value.trim();
-                match name.trim().to_ascii_lowercase().as_str() {
-                    "content-length" => length = value.parse().unwrap_or(0),
-                    "origin" => origin = Some(value.to_string()),
-                    "connection" => close = value.eq_ignore_ascii_case("close"),
-                    _ => {}
-                }
-            }
-        }
-        let mut body = vec![0; length];
-        reader.read_exact(&mut body)?;
-
-        // Browsers send an Origin; only local pages may talk to us (DNS rebinding protection).
-        let (status, payload) = if origin.as_deref().is_some_and(|o| !is_local_origin(o)) {
-            (403, None)
-        } else if path != "/mcp" && path != "/" {
-            (404, None)
-        } else if method != "POST" {
-            (405, None)
-        } else {
-            match serde_json::from_slice::<Value>(&body) {
-                Ok(message) => match handle_payload(message, router) {
-                    Some(response) => (200, Some(response)),
-                    None => (202, None),
-                },
-                Err(_) => (200, Some(error_response(Value::Null, -32700, "Parse error"))),
-            }
-        };
+    while let Some(request) = read_request(&mut reader)? {
+        let (status, payload) = answer(&request, router);
         write_response(&mut out, status, payload.as_ref())?;
-        if close {
+        if request.close {
             return Ok(());
+        }
+    }
+    Ok(())
+}
+
+/// The next request of the connection; `None` when the client ended it.
+fn read_request(reader: &mut BufReader<TcpStream>) -> std::io::Result<Option<Request>> {
+    let mut request_line = String::new();
+    if reader.read_line(&mut request_line)? == 0 {
+        return Ok(None);
+    }
+    let mut parts = request_line.split_whitespace();
+    let method = parts.next().unwrap_or_default().to_string();
+    let path = parts.next().unwrap_or_default().split('?').next().unwrap_or_default().to_string();
+
+    let mut request = Request { method, path, origin: None, close: false, body: Vec::new() };
+    let mut length = 0usize;
+    loop {
+        let mut line = String::new();
+        if reader.read_line(&mut line)? == 0 {
+            return Ok(None);
+        }
+        let line = line.trim_end();
+        if line.is_empty() {
+            break;
+        }
+        if let Some((name, value)) = line.split_once(':') {
+            let value = value.trim();
+            match name.trim().to_ascii_lowercase().as_str() {
+                "content-length" => length = value.parse().unwrap_or(0),
+                "origin" => request.origin = Some(value.to_string()),
+                "connection" => request.close = value.eq_ignore_ascii_case("close"),
+                _ => {}
+            }
+        }
+    }
+    request.body = vec![0; length];
+    reader.read_exact(&mut request.body)?;
+    Ok(Some(request))
+}
+
+/// The status and the JSON that answer `request`.
+fn answer(request: &Request, router: &Router) -> (u16, Option<Value>) {
+    // Browsers send an Origin; only local pages may talk to us (DNS rebinding protection).
+    if request.origin.as_deref().is_some_and(|o| !is_local_origin(o)) {
+        (403, None)
+    } else if request.path != "/mcp" && request.path != "/" {
+        (404, None)
+    } else if request.method != "POST" {
+        (405, None)
+    } else {
+        match serde_json::from_slice::<Value>(&request.body) {
+            Ok(message) => match handle_payload(message, router) {
+                Some(response) => (200, Some(response)),
+                None => (202, None),
+            },
+            Err(_) => (200, Some(error_response(Value::Null, -32700, "Parse error"))),
         }
     }
 }
@@ -82,7 +107,7 @@ fn handle_connection(stream: TcpStream, router: &Router) -> std::io::Result<()> 
 fn is_local_origin(origin: &str) -> bool {
     let host = origin.split("://").nth(1).unwrap_or(origin);
     let host = host.split('/').next().unwrap_or_default();
-    let host = host.rsplit_once(':').map_or(host, |(h, port)| if port.chars().all(|c| c.is_ascii_digit()) { h } else { host });
+    let host = host.rsplit_once(':').filter(|(_, port)| port.chars().all(|c| c.is_ascii_digit())).map_or(host, |(name, _)| name);
     matches!(host, "localhost" | "127.0.0.1" | "[::1]")
 }
 

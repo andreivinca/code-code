@@ -89,7 +89,11 @@ impl TextChanges {
 
     /// Whether anyone but `source` changed the text after `version`.
     pub fn changed_by_others_since(&self, version: u64, source: TextSource) -> bool {
-        let others = if self.last.1 != source { Some(self.last) } else { self.previous_other };
+        let others = if self.last.1 != source {
+            Some(self.last)
+        } else {
+            self.previous_other
+        };
         others.is_some_and(|(changed, _)| changed > version)
     }
 
@@ -135,6 +139,11 @@ impl Document {
 
     pub fn is_diff(&self) -> bool {
         matches!(self.content, Content::Diff { .. })
+    }
+
+    /// Whether this is the tab of the file `path`; a diff tab of that file is not.
+    pub fn is_file(&self, path: &Path) -> bool {
+        !self.is_diff() && same_path(&self.path, path)
     }
 
     /// Whether it has changes not saved yet.
@@ -183,7 +192,11 @@ impl TabList<Document> {
 impl Workspace {
     /// The tab of the file `path`, when it is open (diff tabs aside).
     pub fn file_document(&self, path: &Path) -> Option<usize> {
-        self.docs.position(|d| !d.is_diff() && same_path(&d.path, path))
+        self.docs.position(|d| d.is_file(path))
+    }
+
+    fn document_mut(&mut self, id: DocumentId) -> Option<&mut Document> {
+        self.docs.iter_mut().find(|d| d.id == id)
     }
 
     /// Open `path` in a tab, or show its tab when it is open already.
@@ -217,27 +230,30 @@ impl Workspace {
             self.remember_location();
         }
         self.docs.activate(ix);
-        if focus {
-            if let Some(doc) = self.docs.get(ix) {
-                self.request_focus(Focus::Document(doc.id));
-            }
+        if focus && let Some(doc) = self.docs.get(ix) {
+            self.request_focus(Focus::Document(doc.id));
         }
         self.changed();
     }
 
-    /// Save the document at `ix`; returns whether it was saved.
-    pub fn save_document(&mut self, ix: usize) -> bool {
-        let Some(doc) = self.docs.get_mut(ix) else { return false };
-        let Content::Text { text, format } = &doc.content else { return false };
+    /// Save the document at `ix`; the error says why it was not saved, as the user is told.
+    pub fn save_document(&mut self, ix: usize) -> Result<(), String> {
+        let Some(doc) = self.docs.get_mut(ix) else {
+            return Err(format!("No document tab {ix}"));
+        };
+        let Content::Text { text, format } = &doc.content else {
+            return Err(format!("{} is a diff, which is not saved", doc.title));
+        };
         match document::save(&doc.path, text, *format) {
             Ok(()) => {
                 doc.dirty = false;
                 self.changed();
-                true
+                Ok(())
             }
             Err(e) => {
-                self.report_error(format!("Save failed: {e}"));
-                false
+                let message = format!("Save failed: {e}");
+                self.report_error(message.clone());
+                Err(message)
             }
         }
     }
@@ -245,7 +261,7 @@ impl Workspace {
     pub fn save_all(&mut self) {
         for ix in 0..self.docs.len() {
             if self.docs[ix].dirty {
-                self.save_document(ix);
+                let _ = self.save_document(ix);
             }
         }
     }
@@ -293,8 +309,12 @@ impl Workspace {
     /// The editor of frontend `editor` changed the text: the document has unsaved
     /// changes, the language server hears about them, and so do the other frontends.
     pub fn set_document_text(&mut self, id: DocumentId, new_text: String, editor: FrontendId) {
-        let Some(doc) = self.docs.iter_mut().find(|d| d.id == id) else { return };
-        let Content::Text { text, .. } = &mut doc.content else { return };
+        let Some(doc) = self.document_mut(id) else {
+            return;
+        };
+        let Content::Text { text, .. } = &mut doc.content else {
+            return;
+        };
         *text = new_text;
         doc.changes.record(TextSource::Frontend(editor));
         doc.dirty = true;
@@ -305,7 +325,7 @@ impl Workspace {
 
     /// An editor's caret moved, or what it selects changed (`None`: nothing is selected).
     pub fn set_cursor(&mut self, id: DocumentId, position: Position, selection: Option<Range>) {
-        if let Some(doc) = self.docs.iter_mut().find(|d| d.id == id) {
+        if let Some(doc) = self.document_mut(id) {
             doc.cursor = position;
             doc.selection = selection;
         }
@@ -325,8 +345,10 @@ impl Workspace {
     /// it, and save it when `save` is set. An open file changes in its tab, where every
     /// window sees the change; a file not open changes on disk, or, unsaved, in a tab
     /// opened for it. A file that does not exist is created first, as Add File does.
-    pub fn write_file(&mut self, path: &Path, text: String, save: bool, editor: FrontendId) -> anyhow::Result<()> {
-        if !path.exists() {
+    /// Returns whether it was created.
+    pub fn write_file(&mut self, path: &Path, text: String, save: bool, editor: FrontendId) -> anyhow::Result<bool> {
+        let created = !path.exists();
+        if created {
             let dir = path.parent().ok_or_else(|| anyhow::anyhow!("{} has no folder", path.display()))?;
             self.create_path(dir, &paths::file_name(path), false)?;
         }
@@ -335,7 +357,7 @@ impl Workspace {
             None if save => {
                 let (_, format) = document::load(path).map_err(|e| anyhow::anyhow!("Cannot read {}: {e}", path.display()))?;
                 document::save(path, &text, format).map_err(|e| anyhow::anyhow!("Cannot write {}: {e}", path.display()))?;
-                return Ok(());
+                return Ok(created);
             }
             None => {
                 self.open_file(path, false);
@@ -344,8 +366,8 @@ impl Workspace {
         };
         let id = self.docs[ix].id;
         self.set_document_text(id, text, editor);
-        anyhow::ensure!(!save || self.save_document(ix), "Could not save {}", path.display());
-        Ok(())
+        anyhow::ensure!(!save || self.save_document(ix).is_ok(), "Could not save {}", path.display());
+        Ok(created)
     }
 
     /// Show `change`'s diff in a read-only tab (reusing that file's diff tab if open).
@@ -367,14 +389,20 @@ impl Workspace {
 
     /// Read the diff of a diff tab again, in the background.
     fn reload_diff(&mut self, ix: usize) {
-        let Some(doc) = self.docs.get(ix) else { return };
-        let Content::Diff { change, root, .. } = &doc.content else { return };
+        let Some(doc) = self.docs.get(ix) else {
+            return;
+        };
+        let Content::Diff { change, root, .. } = &doc.content else {
+            return;
+        };
         let (id, change, root) = (doc.id, change.clone(), root.clone());
         let this = self.this.clone();
         runtime::spawn(async move {
             let patch = runtime::background(move || crate::git::diff(&root, &change)).await;
             let _ = this.update(|this| {
-                let Some(doc) = this.docs.iter_mut().find(|d| d.id == id) else { return };
+                let Some(doc) = this.document_mut(id) else {
+                    return;
+                };
                 if let Content::Diff { patch: shown, .. } = &mut doc.content {
                     *shown = Some(patch);
                     doc.changes.record(TextSource::Engine);
@@ -389,20 +417,25 @@ impl Workspace {
     /// read again, and so are the documents without unsaved changes. `structure` says
     /// files were created, removed or renamed, which can concern any document.
     pub(super) fn reload_changed_docs(&mut self, structure: bool, modified: &HashSet<PathBuf>) {
+        let concerns = |doc: &Document| structure || modified.iter().any(|p| same_path(p, &doc.path));
         for ix in 0..self.docs.len() {
             let doc = &self.docs[ix];
-            if doc.is_diff() && (structure || modified.iter().any(|p| same_path(p, &doc.path))) {
+            if doc.is_diff() && concerns(doc) {
                 self.reload_diff(ix);
             }
         }
         for ix in 0..self.docs.len() {
             let doc = &self.docs[ix];
-            if doc.dirty || doc.is_diff() || !(structure || modified.iter().any(|p| same_path(p, &doc.path))) {
+            if doc.dirty || doc.is_diff() || !concerns(doc) {
                 continue;
             }
-            let Ok((loaded, loaded_format)) = document::load(&doc.path) else { continue };
+            let Ok((loaded, loaded_format)) = document::load(&doc.path) else {
+                continue;
+            };
             let doc = &mut self.docs[ix];
-            let Content::Text { text, format } = &mut doc.content else { continue };
+            let Content::Text { text, format } = &mut doc.content else {
+                continue;
+            };
             if *text == loaded {
                 continue;
             }
@@ -420,8 +453,12 @@ impl Workspace {
     /// Put the caret of the document at `ix` on `position` (characters, or UTF-16
     /// code units when `utf16` is set, as language servers count).
     pub(super) fn move_cursor(&mut self, ix: usize, position: Position, utf16: bool) {
-        let Some(doc) = self.docs.get_mut(ix) else { return };
-        let Some(text) = doc.text() else { return };
+        let Some(doc) = self.docs.get_mut(ix) else {
+            return;
+        };
+        let Some(text) = doc.text() else {
+            return;
+        };
         let position = if utf16 {
             let line = text.split('\n').nth(position.line as usize).unwrap_or_default();
             Position::new(position.line, crate::language_server::char_column(line, position.character))

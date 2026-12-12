@@ -83,7 +83,8 @@ code-code context [project]    # what you have in front of you, as JSON, for age
   right means unsaved changes; hover it for **✕** to close the project. Right-click for
   Remove Project, Copy Full Path, Open Containing Folder.
 - Closing a project asks first: about its unsaved files when it has any, otherwise
-  whether to close it. Then its processes stop.
+  whether to close it. Then its processes stop. When a file you chose to save cannot be
+  saved, nothing closes, and the same holds for closing the window.
 
 ### Other machines
 

@@ -43,10 +43,6 @@ impl PaletteDelegate for FlowPalette {
     type Choice = FlowAnswer;
 
     const ID: &'static str = "flow-palette";
-    const WIDTH: Pixels = px(640.);
-    const MAX_HEIGHT: Pixels = px(420.);
-    const LARGE: bool = true;
-    const SHRINKS_WITH_WINDOW: bool = true;
     const MATCHES_QUERY: bool = true;
 
     fn placeholder(&self) -> SharedString {

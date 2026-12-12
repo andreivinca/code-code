@@ -23,7 +23,7 @@ use gpui_kit::*;
 /// Open the window and run until the app quits; `open` is a project file or folder
 /// to show, `plugins` the kinds of project the app knows.
 pub fn run(open: Option<PathBuf>, plugins: Plugins) {
-    let assets = ui::icons::AppAssets::new(&plugins);
+    let assets = ui::icons::AppAssets::new(plugins.iter().map(|plugin| (plugin.kind(), plugin.icon())));
     gpui_kit::application()
         .with_assets(assets)
         .run(move |cx| {

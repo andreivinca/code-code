@@ -74,8 +74,15 @@ impl WorkspaceView {
 
     /// Show what the waiting flow does in the palette.
     fn show_waiting(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        let Some(working) = self.waiting_flow.as_ref().map(|waiting| waiting.working.clone()) else { return };
+        let Some(working) = self.waiting_flow.as_ref().map(|waiting| waiting.working.clone()) else {
+            return;
+        };
         self.show_palette(FlowPalette::working(working), |_, _, _, _| {}, window, cx);
+        self.wait_in_open_palette();
+    }
+
+    /// Make the palette open now the one the waiting flow waits in.
+    fn wait_in_open_palette(&mut self) {
         let palette = self.open_palette();
         if let Some(waiting) = &mut self.waiting_flow {
             waiting.palette = palette;
@@ -102,9 +109,8 @@ impl WorkspaceView {
             }
         };
         self.show_palette(asking, on_answer, window, cx);
-        let palette = self.open_palette();
-        if let (true, Some(waiting)) = (resumes, &mut self.waiting_flow) {
-            waiting.palette = palette;
+        if resumes {
+            self.wait_in_open_palette();
         }
     }
 

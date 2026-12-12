@@ -24,10 +24,6 @@ impl PaletteDelegate for QuestionPalette {
     type Choice = String;
 
     const ID: &'static str = "question-palette";
-    const WIDTH: Pixels = px(640.);
-    const MAX_HEIGHT: Pixels = px(420.);
-    const LARGE: bool = true;
-    const SHRINKS_WITH_WINDOW: bool = true;
 
     fn placeholder(&self) -> SharedString {
         self.prompt.clone()

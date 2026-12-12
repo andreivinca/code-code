@@ -18,16 +18,17 @@ mod remote;
 mod side_panel;
 mod status_bar;
 mod terminal_panel;
+mod terminal_tabs;
 mod title_bar;
 
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 use std::rc::Rc;
 
-use code_code_core::events::{DocumentId, TerminalId};
+use code_code_core::events::{DocumentId, TerminalId, WorkspaceId};
 use code_code_core::handle::WorkspaceHandle;
-use code_code_core::plugin::remote::Found;
-use code_code_core::state::{AppState, SharedState};
+use code_code_core::plugin::remote::{Found, Opening};
+use code_code_core::state::{AppState, ChangesLayout, SharedState};
 use code_code_core::workspace::{Command, Focus, Pending, Reply};
 use gpui_kit::component::resizable::ResizableState;
 use gpui_kit::component::{ActiveTheme as _, h_flex, h_resizable, resizable_panel, v_flex, v_resizable};
@@ -66,6 +67,23 @@ impl Panels {
     }
 }
 
+/// The key context of a workspace's view, for the keys that act on the workspace.
+const KEY_CONTEXT: &str = "Workspace";
+
+/// The row of tabs a tab belongs to; a dragged tab moves only within its own.
+#[derive(Clone, Copy, PartialEq, Eq)]
+struct TabStrip {
+    workspace: WorkspaceId,
+    kind: TabKind,
+}
+
+/// What the tabs of a strip show.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum TabKind {
+    Documents,
+    Terminals,
+}
+
 /// What a workspace asks of the shell, which owns the list of projects.
 pub enum WorkspaceEvent {
     /// Open the solution at this path, or this folder, as a project.
@@ -76,6 +94,8 @@ pub enum WorkspaceEvent {
     StartRemoteFlow(&'static str),
     /// Add what a remote plugin's flow found: a machine, or projects of one.
     AddFound { plugin: &'static str, found: Found },
+    /// Lay out the changed files in the window's Changes panels this way.
+    SetChangesLayout(ChangesLayout),
 }
 
 pub struct WorkspaceView {
@@ -97,10 +117,8 @@ pub struct WorkspaceView {
     panels: Panels,
     /// What the window remembers between sessions: the panels' sizes, the right panel's tab.
     state: SharedState,
-    /// The port the MCP server listens on, which the status bar and the menu show.
-    mcp_port: u16,
     /// The plugins' menu entries that open a project file (`Open Solution...`).
-    open_commands: Rc<[&'static str]>,
+    open_commands: Rc<[Opening]>,
     /// The remote plugins' entries that add a project of another machine.
     remote_commands: Rc<[RemoteCommand]>,
     /// Where the branch button is, for the picker that opens above it.
@@ -131,8 +149,7 @@ impl WorkspaceView {
         model: WorkspaceHandle,
         panels: Panels,
         state: SharedState,
-        mcp_port: u16,
-        open_commands: Rc<[&'static str]>,
+        open_commands: Rc<[Opening]>,
         remote_commands: Rc<[RemoteCommand]>,
         window: &mut Window,
         cx: &mut Context<Self>,
@@ -140,7 +157,7 @@ impl WorkspaceView {
         let (_, reveal_serial) = model.read().reveal_request();
         let search = cx.new(|cx| SearchPanel::new(model.downgrade(), window, cx));
         let search_events = cx.subscribe_in(&search, window, |this, _, event: &SearchEvent, window, cx| match event {
-            SearchEvent::OpenAt(path, line, column, len) => {
+            SearchEvent::OpenAt { path, line, column, len } => {
                 let (path, line, column, len) = (path.clone(), *line, *column, *len);
                 this.send_then(Command::OpenAt { path, line, column }, window, cx, move |this, _, _, cx| this.select_from_cursor(len, cx));
             }
@@ -153,6 +170,7 @@ impl WorkspaceView {
                     this.send(Command::OpenDiff { change: change.clone(), root }, window, cx);
                 }
             }
+            ChangesEvent::LayoutChosen(layout) => cx.emit(WorkspaceEvent::SetChangesLayout(*layout)),
         });
         // Its badge and tab follow the panel's state.
         let subscriptions = vec![search_events, changes_events, cx.observe(&changes, |_, _, cx| cx.notify())];
@@ -168,7 +186,6 @@ impl WorkspaceView {
             debug_panel,
             panels,
             state,
-            mcp_port,
             open_commands,
             remote_commands,
             branch_anchor: PopupAnchor::default(),
@@ -190,6 +207,11 @@ impl WorkspaceView {
     /// The workspace this view shows.
     pub fn model(&self) -> &WorkspaceHandle {
         &self.model
+    }
+
+    /// The port the MCP server listens on, which the status bar and the menu show.
+    fn mcp_port(&self) -> u16 {
+        self.state.borrow().mcp_port()
     }
 
     /// Pass `command` on to the workspace, then show at once what it changed (a remote
@@ -380,7 +402,7 @@ impl Render for WorkspaceView {
             .on_resize(self.remember_size(|state, height| state.bottom_panel_height = Some(height)))
             .child(resizable_panel().child(self.render_editor_area(cx)))
             .child(resizable_panel().size(bottom_height).visible(show_terminal).child(self.render_terminal_panel(cx)));
-        let root = v_flex().relative().size_full().key_context("Workspace").track_focus(&self.focus).bg(background).text_color(foreground);
+        let root = v_flex().relative().size_full().key_context(KEY_CONTEXT).track_focus(&self.focus).bg(background).text_color(foreground);
         Self::handle_actions(root, cx)
             .child(self.render_title_bar(cx))
             .child(

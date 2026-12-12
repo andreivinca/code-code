@@ -1,0 +1,68 @@
+//! The arguments several tools share, as their input schemas describe them.
+
+use serde_json::{Value, json};
+
+/// The `project` argument most tools take.
+pub(super) fn project() -> Value {
+    json!({
+        "type": "string",
+        "description": "Project name, git branch or canonical project path returned by open_project/list_projects. Windows paths accept either slash style, case differences, trailing separators and dot segments. Defaults to the project shown in the IDE. \"@lead\" is this machine's Lead, the one terminal of the left panel (in no project), where the agent leading the work here runs, for the terminal tools, get_status and wait_for_events; it has no other terminal to open, move or hide."
+    })
+}
+
+/// The `machine` argument of the tools that act on a project.
+pub(super) fn machine() -> Value {
+    json!({
+        "type": "string",
+        "description": "Run the call on this machine added to code-code (a host of list_machines), as if called there: `project` then names one of its projects, or \"@lead\" for its Lead. Default: this machine, or the machine of the project `project` names."
+    })
+}
+
+/// The `options` argument: run menu choices by section.
+pub(super) fn run_options() -> Value {
+    json!({
+        "type": "object",
+        "additionalProperties": { "type": "string", "minLength": 1 },
+        "description": "Run menu choices by section title, as get_status run.options lists them, e.g. {\"Startup\": \"Api\", \"Configuration\": \"Release\"}. A choice is its id or label; a .NET Startup also takes a runnable project's file path (absolute or relative to the solution). Profile names take precedence over project names. Existing choices only: nothing is created."
+    })
+}
+
+pub(super) fn terminal() -> Value {
+    json!({ "type": ["string", "integer"], "minimum": 0, "description": "A stable tab id from list_terminals/open_terminal, an unambiguous case-insensitive title, or a zero-based terminal index. Debug uses id panel:debug and has no numeric terminal index. IDs last until the tab closes or the app restarts. For reads only, omission uses the selected tab." })
+}
+
+pub(super) fn wait(what: &str, default: bool) -> Value {
+    json!({ "type": "boolean", "description": format!("Wait until {what} (default {default})."), "default": default })
+}
+
+pub(super) fn timeout(default: u64) -> Value {
+    json!({ "type": "integer", "description": format!("Seconds to wait at most (default {default})."), "default": default })
+}
+
+pub(super) fn debug() -> Value {
+    json!({ "type": "boolean", "description": "Run under the debugger, so breakpoints stop the apps (default false).", "default": false })
+}
+
+/// The `save` argument of the tools that change a file's text.
+pub(super) fn save() -> Value {
+    json!({ "type": "boolean", "description": "Save the file (default true); false leaves the change unsaved in its editor tab.", "default": true })
+}
+
+/// The `discard` argument of the tools that close what may have unsaved changes.
+pub(super) fn discard() -> Value {
+    json!({ "type": "boolean", "description": "Close even with unsaved changes, losing them (default false).", "default": false })
+}
+
+/// The `frame` argument of the debugging tools.
+pub(super) fn frame() -> Value {
+    json!({ "type": "integer", "description": "Call stack frame, 0 being where the app paused (default 0).", "default": 0 })
+}
+
+/// The `depth` argument of the debugging tools.
+pub(super) fn depth() -> Value {
+    json!({ "type": "integer", "description": "Levels of object members to include (default 1).", "default": 1 })
+}
+
+pub(super) fn schema(properties: Value, required: &[&str]) -> Value {
+    json!({ "type": "object", "properties": properties, "required": required })
+}

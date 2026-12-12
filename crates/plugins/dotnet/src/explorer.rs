@@ -58,13 +58,17 @@ fn sln_nodes(nodes: &[SlnNode], solution: &Solution, project_dirs: &HashSet<Path
 
 /// Files of a project directory, skipping build output and nested projects.
 fn dir_nodes(dir: &Path, project_dir: &Path, project_dirs: &HashSet<PathBuf>) -> Vec<Node> {
-    let Ok(entries) = fs::read_dir(dir) else { return Vec::new() };
+    let Ok(entries) = fs::read_dir(dir) else {
+        return Vec::new();
+    };
     let mut dirs = Vec::new();
     let mut files = Vec::new();
     for entry in entries.flatten() {
         let path = entry.path();
         let name = entry.file_name().to_string_lossy().into_owned();
-        let Ok(ft) = entry.file_type() else { continue };
+        let Ok(ft) = entry.file_type() else {
+            continue;
+        };
         if ft.is_dir() {
             if HIDDEN_DIRS.iter().any(|h| h.eq_ignore_ascii_case(&name)) || (path != project_dir && project_dirs.contains(&path)) {
                 continue;
@@ -84,7 +88,7 @@ fn dir_nodes(dir: &Path, project_dir: &Path, project_dirs: &HashSet<PathBuf>) ->
         "wwwroot" => 1,
         _ => 2,
     };
-    dirs.sort_by(|a, b| (rank(&a.label), a.label.to_lowercase()).cmp(&(rank(&b.label), b.label.to_lowercase())));
+    dirs.sort_by_key(|dir| (rank(&dir.label), dir.label.to_lowercase()));
     files.sort_by_key(|f| f.label.to_lowercase());
     dirs.extend(nest_files(files));
     dirs

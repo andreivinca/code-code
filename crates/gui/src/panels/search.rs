@@ -12,17 +12,15 @@ use code_code_core::handle::WeakWorkspaceHandle;
 use code_code_core::search::{FileMatches, SearchOptions};
 use code_code_core::workspace::{Command, Reply, SearchResults};
 use gpui_kit::component::input::{Input, InputEvent, InputState};
-use gpui_kit::component::{ActiveTheme as _, Icon, IconName, Selectable as _, Sizable as _, h_flex, v_flex};
+use gpui_kit::component::{ActiveTheme as _, Icon, Selectable as _, Sizable as _, h_flex, v_flex};
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
 
-use crate::ui::{buttons, icons, tabs};
-
-const ROW_HEIGHT: f32 = 22.;
+use crate::ui::{buttons, icons, panel_header, tree_row};
 
 pub enum SearchEvent {
     /// Open `path` at 1-based `line` and `column`, selecting `len` bytes (the match).
-    OpenAt(PathBuf, usize, usize, usize),
+    OpenAt { path: PathBuf, line: usize, column: usize, len: usize },
 }
 
 /// One row of the flattened result list.
@@ -207,7 +205,7 @@ impl SearchPanel {
             self.scroll.scroll_to_item(row, ScrollStrategy::Center);
         }
         let (file, hit) = (&self.results[f], &self.results[f].matches[m]);
-        cx.emit(SearchEvent::OpenAt(file.path.clone(), hit.line, hit.column, hit.range.len()));
+        cx.emit(SearchEvent::OpenAt { path: file.path.clone(), line: hit.line, column: hit.column, len: hit.range.len() });
         cx.notify();
     }
 
@@ -218,7 +216,7 @@ impl SearchPanel {
         let is_current = matches!(row, Row::Match(f, m) if self.current == Some((f, m)));
         let base = h_flex()
             .id(("search-row", ix))
-            .h(px(ROW_HEIGHT))
+            .h(tree_row::ROW_HEIGHT)
             .w_full()
             .gap_1p5()
             .cursor_pointer()
@@ -229,9 +227,9 @@ impl SearchPanel {
             Row::File(f) => {
                 let file = &self.results[f];
                 let (icon, color) = icons::file_icon(&file.name);
-                let open = !self.collapsed.contains(&f);
+                let chevron = tree_row::chevron_icon(!self.collapsed.contains(&f));
                 base.px_1()
-                    .child(Icon::new(if open { IconName::ChevronDown } else { IconName::ChevronRight }).xsmall().text_color(muted))
+                    .child(Icon::new(chevron).xsmall().text_color(muted))
                     .child(Icon::new(icon).small().text_color(color))
                     .child(div().flex_none().text_color(fg).child(file.name.clone()))
                     .child(div().flex_1().min_w_0().truncate().text_xs().text_color(muted).child(file.dir.clone()))
@@ -275,7 +273,7 @@ impl SearchPanel {
 impl Render for SearchPanel {
     fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let theme = cx.theme();
-        let (muted, border, danger) = (theme.muted_foreground, theme.border, theme.danger);
+        let (muted, danger) = (theme.muted_foreground, theme.danger);
         let options = self.options;
         let toggle = |id: &'static str, label: &'static str, tip: &'static str, on: bool| {
             buttons::label_button(id, label, tip).selected(on)
@@ -290,18 +288,28 @@ impl Render for SearchPanel {
             Some("No results".into())
         } else {
             let files = self.results.len();
-            let more = if self.truncated { "+" } else { "" };
-            Some(format!("{}{more} results in {files} file{}", self.total, if files == 1 { "" } else { "s" }).into())
+            let more = if self.truncated {
+                "+"
+            } else {
+                ""
+            };
+            let plural = if files == 1 {
+                ""
+            } else {
+                "s"
+            };
+            Some(format!("{}{more} results in {files} file{plural}", self.total).into())
+        };
+        let summary_color = if self.error.is_some() {
+            danger
+        } else {
+            muted
         };
         let entity = cx.entity();
         v_flex()
             .size_full()
             .child(
-                h_flex()
-                    .flex_none()
-                    .h(tabs::STRIP_HEIGHT)
-                    .border_b_1()
-                    .border_color(border)
+                panel_header::header(cx)
                     .child(
                         Input::new(&self.input).appearance(false).flex_1().px_3().cleanable(true).suffix(
                             h_flex()
@@ -325,7 +333,7 @@ impl Render for SearchPanel {
                         .px_3()
                         .py_1p5()
                         .text_xs()
-                        .text_color(if self.error.is_some() { danger } else { muted })
+                        .text_color(summary_color)
                         .child(summary),
                 )
             })

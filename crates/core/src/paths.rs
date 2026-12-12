@@ -96,6 +96,15 @@ pub fn spelled_within(path: &str, dir: &str) -> bool {
     path.strip_prefix(&dir).is_some_and(|rest| rest.is_empty() || rest.starts_with('/'))
 }
 
+/// The folder of `path`: `path` when it is a folder, else the folder holding it
+/// (`path` again when none does).
+pub fn folder_of(path: &Path) -> &Path {
+    if path.is_dir() {
+        return path;
+    }
+    path.parent().unwrap_or(path)
+}
+
 /// The last component of `path` as text ("" when it has none).
 pub fn file_name(path: &Path) -> String {
     path.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default()
@@ -128,10 +137,26 @@ pub fn relative_dir(path: &Path, base: &Path) -> String {
     path.parent().map(|p| p.strip_prefix(base).unwrap_or(p).to_string_lossy().replace('\\', "/")).unwrap_or_default()
 }
 
+/// code-code's folder in the user's config, where its settings are; `None` where the
+/// system has no config folder.
+pub fn config_dir() -> Option<PathBuf> {
+    dirs::config_dir().map(|dir| dir.join("code-code"))
+}
+
 /// The file `program` names in a folder of the `PATH`, if one has it.
 pub fn find_on_path(program: &str) -> Option<PathBuf> {
     let paths = std::env::var_os("PATH")?;
     std::env::split_paths(&paths).map(|dir| dir.join(program)).find(|p| p.is_file())
+}
+
+/// The file name of the program `name` on this system: with `.exe` on Windows.
+pub fn program_name(name: &str) -> String {
+    format!("{name}{}", std::env::consts::EXE_SUFFIX)
+}
+
+/// The program `name` in a folder of the `PATH`, if one has it.
+pub fn find_program(name: &str) -> Option<PathBuf> {
+    find_on_path(&program_name(name))
 }
 
 #[cfg(test)]

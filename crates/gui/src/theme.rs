@@ -20,13 +20,36 @@ pub const MODIFIED: u32 = 0xe2c08d;
 pub const BREAKPOINT: u32 = 0xe51400;
 /// The line where the debugger stopped: its arrow, and (faint) its background.
 pub const CURRENT_STATEMENT: u32 = 0xffcc00;
+/// Files in the trees whose kind has no color of its own.
+pub const FILE: u32 = 0xc5c5c5;
+/// Files git sees as new: added, or not tracked yet.
+pub const ADDED: u32 = 0x73c991;
+/// Files git sees as deleted.
+pub const DELETED: u32 = 0xc74e39;
+/// Files git sees as renamed.
+pub const RENAMED: u32 = 0x6fa8dc;
+/// The filled buttons (the run target chip).
+pub const CHIP: u32 = 0x45454a;
+/// A filled button under the pointer.
+pub const CHIP_HOVER: u32 = 0x505056;
+/// A filled button while it is pressed.
+pub const CHIP_ACTIVE: u32 = 0x5a5a61;
+/// The count beside a tab's label: the accent, made faint by the alpha it carries.
+pub const BADGE: u32 = (ACCENT << 8) | 0x38;
+/// The text of the count beside a tab's label.
+pub const BADGE_TEXT: u32 = 0xc4b9ff;
+/// Text that stands out: the app's name, and the status bar's while something runs.
+pub const BRIGHT: u32 = 0xffffff;
+
+/// The size of the monospace text: the editors' and the terminals'.
+pub const MONO_FONT_SIZE: Pixels = px(13.);
 
 /// Visual Studio dark palette and density.
 pub fn apply(cx: &mut App) {
     let theme = Theme::global_mut(cx);
     let c = |hex: u32| -> Hsla { rgb(hex).into() };
     theme.font_size = px(13.);
-    theme.mono_font_size = px(13.);
+    theme.mono_font_size = MONO_FONT_SIZE;
     if cfg!(windows) {
         theme.mono_font_family = "Cascadia Mono".into();
     }

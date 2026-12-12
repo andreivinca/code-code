@@ -27,6 +27,15 @@ pub(super) fn attribute(element: &BytesStart, name: &[u8]) -> Option<String> {
     element.attributes().flatten().find(|a| a.key.as_ref() == name).and_then(|a| a.unescape_value().ok().map(|v| v.to_string()))
 }
 
+/// `line`, or nothing when the whole line is a `//` comment.
+fn without_comment(line: &str) -> &str {
+    if line.trim_start().starts_with("//") {
+        ""
+    } else {
+        line
+    }
+}
+
 pub(super) fn read_json_lenient(path: &Path) -> Option<Value> {
     let text = fs::read_to_string(path).ok()?;
     let text = text.trim_start_matches('\u{feff}');
@@ -34,7 +43,7 @@ pub(super) fn read_json_lenient(path: &Path) -> Option<Value> {
         // launchSettings.json may contain // comments.
         let stripped: String = text
             .lines()
-            .map(|l| if l.trim_start().starts_with("//") { "" } else { l })
+            .map(without_comment)
             .collect::<Vec<_>>()
             .join("\n");
         serde_json::from_str(&stripped).ok()

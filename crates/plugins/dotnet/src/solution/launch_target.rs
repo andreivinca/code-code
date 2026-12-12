@@ -3,16 +3,18 @@
 
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
-use std::process::{Command, Stdio};
+use std::process::Stdio;
 
 use anyhow::{Context as _, anyhow, ensure};
+use code_code_core::process;
 use serde_json::Value;
 
 use super::commands::RunTarget;
-use super::solution::RunProfile;
+use super::types::RunProfile;
+use crate::toolchain::{DOTNET, TELEMETRY_OPTOUT};
 
 #[derive(Debug, Clone, PartialEq)]
-pub struct DebugLaunch {
+pub struct LaunchTarget {
     /// The built assembly (`.dll`).
     pub program: PathBuf,
     pub args: Vec<String>,
@@ -21,7 +23,7 @@ pub struct DebugLaunch {
     pub env: BTreeMap<String, String>,
 }
 
-impl DebugLaunch {
+impl LaunchTarget {
     /// Ask MSBuild where the build put the project's program and where it runs.
     /// That takes a second or two, so call it off the UI thread.
     pub fn resolve(target: &RunTarget, profile: Option<&RunProfile>, configuration: &str) -> anyhow::Result<Self> {
@@ -52,15 +54,10 @@ impl DebugLaunch {
 
 /// `dotnet msbuild -getProperty` for several properties at once.
 fn msbuild_properties(project: &Path, configuration: &str, names: &[&str]) -> anyhow::Result<serde_json::Map<String, Value>> {
-    let mut command = Command::new("dotnet");
+    let mut command = process::command(DOTNET);
     command.arg("msbuild").arg(project).arg(format!("-p:Configuration={configuration}")).arg("-nologo");
     command.args(names.iter().map(|name| format!("-getProperty:{name}")));
-    command.env("DOTNET_CLI_TELEMETRY_OPTOUT", "1").stdin(Stdio::null()).stderr(Stdio::null());
-    #[cfg(windows)]
-    {
-        use std::os::windows::process::CommandExt;
-        command.creation_flags(code_code_core::process::CREATE_NO_WINDOW);
-    }
+    command.env(TELEMETRY_OPTOUT.0, TELEMETRY_OPTOUT.1).stderr(Stdio::null());
     let output = command.output().context("Could not run dotnet msbuild")?;
     let text = String::from_utf8_lossy(&output.stdout);
     ensure!(output.status.success(), "dotnet msbuild failed for {}: {}", project.display(), text.trim());
@@ -112,8 +109,8 @@ fn split_command_line(line: &str) -> Vec<String> {
 mod tests {
     use std::path::PathBuf;
 
-    use super::{DebugLaunch, split_command_line};
-    use crate::solution::solution::RunProfile;
+    use super::{LaunchTarget, split_command_line};
+    use crate::solution::types::RunProfile;
 
     #[test]
     fn command_lines_split_on_unquoted_spaces() {
@@ -131,7 +128,7 @@ mod tests {
             environment: vec![("ASPNETCORE_ENVIRONMENT".into(), "Development".into())],
             command_line_args: Some("--verbose".into()),
         };
-        let launch = DebugLaunch::new(PathBuf::from("App.dll"), PathBuf::from("."), Some(&profile));
+        let launch = LaunchTarget::new(PathBuf::from("App.dll"), PathBuf::from("."), Some(&profile));
         assert_eq!(launch.env["ASPNETCORE_URLS"], "https://localhost:7165;http://localhost:5284");
         assert_eq!(launch.env["ASPNETCORE_ENVIRONMENT"], "Development");
         assert_eq!(launch.env["DOTNET_LAUNCH_PROFILE"], "https");
@@ -148,7 +145,7 @@ mod tests {
             environment: vec![("ASPNETCORE_URLS".into(), "http://+:8080".into())],
             command_line_args: None,
         };
-        let launch = DebugLaunch::new(PathBuf::from("App.dll"), PathBuf::from("."), Some(&profile));
+        let launch = LaunchTarget::new(PathBuf::from("App.dll"), PathBuf::from("."), Some(&profile));
         assert_eq!(launch.env["ASPNETCORE_URLS"], "http://+:8080");
         assert!(launch.args.is_empty());
     }

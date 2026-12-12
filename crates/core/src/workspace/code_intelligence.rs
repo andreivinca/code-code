@@ -9,7 +9,6 @@ use std::rc::Rc;
 use lsp_types::{LocationLink, Position};
 
 use super::Workspace;
-use crate::document;
 use crate::language_server::{LanguageServer, LanguageServerSpec, Notification, char_column, path_from_uri, utf16_column};
 use crate::runtime;
 
@@ -77,7 +76,9 @@ impl Workspace {
 
     /// The server's copy of a document follows its text.
     pub(super) fn server_text_changed(&self, path: &Path) {
-        let Some(server) = self.code_intelligence.server() else { return };
+        let Some(server) = self.code_intelligence.server() else {
+            return;
+        };
         if !self.has_code_intelligence(path) {
             return;
         }
@@ -102,7 +103,7 @@ impl Workspace {
 
     /// The text of the open file document at `path`.
     fn open_text(&self, path: &Path) -> Option<&str> {
-        self.docs.iter().find(|d| !d.is_diff() && crate::paths::same_path(&d.path, path)).and_then(|d| d.text())
+        self.file_document(path).and_then(|ix| self.docs[ix].text())
     }
 
     /// Install (the first time) and start the language server on the project, in the background.
@@ -110,7 +111,9 @@ impl Workspace {
         if !matches!(self.code_intelligence, ServerState::Off) {
             return;
         }
-        let Some(spec) = self.server_spec() else { return };
+        let Some(spec) = self.server_spec() else {
+            return;
+        };
         self.code_intelligence = ServerState::Starting;
         if (spec.find)().is_none() {
             self.set_status(format!("Installing the {} language server, only this once...", spec.name));
@@ -242,10 +245,7 @@ impl Workspace {
 
     /// Line `row` (zero-based) of `path`: as its document holds it when it is open, else from the disk.
     fn line_text(&self, path: &Path, row: usize) -> Option<String> {
-        let text = match self.open_text(path) {
-            Some(text) => text.to_string(),
-            None => document::load(path).ok()?.0,
-        };
+        let (text, _) = self.file_text(path).ok()?;
         text.split('\n').nth(row).map(str::to_string)
     }
 }

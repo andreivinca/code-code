@@ -1,5 +1,5 @@
 //! Debugging through a debug adapter, which speaks the Debug Adapter Protocol
-//! (DAP): the wire format, the client that talks to the adapter, the parts of
+//! (DAP): the client that talks to the adapter, the parts of
 //! its messages the IDE reads, and the breakpoints the user sets. Which adapter
 //! a project uses is up to its plugin.
 

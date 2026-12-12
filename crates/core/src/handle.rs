@@ -1,5 +1,5 @@
 //! A workspace as a frontend holds it: one of this process, or one that runs
-//! elsewhere (a remote project's). Either way the frontend reads it as a
+//! elsewhere (a remote project's, or another machine's Lead). Either way the frontend reads it as a
 //! [`WorkspaceState`] and changes it with [`Command`]s.
 
 use std::cell::Ref;

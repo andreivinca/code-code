@@ -9,11 +9,20 @@ pub(super) fn wheel_bytes(mode: TermMode, modifiers: Modifiers, column: usize, r
         return None;
     }
     let sequence = if mode.intersects(TermMode::MOUSE_MODE) {
-        let button = if lines > 0 { 64 } else { 65 } + 8 * (modifiers.alt as u8) + 16 * (modifiers.control as u8);
+        let wheel = if lines > 0 {
+            64
+        } else {
+            65
+        };
+        let button = wheel + 8 * (modifiers.alt as u8) + 16 * (modifiers.control as u8);
         if mode.contains(TermMode::SGR_MOUSE) {
             format!("\x1b[<{button};{};{}M", column + 1, row + 1).into_bytes()
         } else {
-            let limit = if mode.contains(TermMode::UTF8_MOUSE) { 2014 } else { 222 };
+            let limit = if mode.contains(TermMode::UTF8_MOUSE) {
+                2014
+            } else {
+                222
+            };
             if column > limit || row > limit {
                 return Some(Vec::new());
             }
@@ -30,8 +39,16 @@ pub(super) fn wheel_bytes(mode: TermMode, modifiers: Modifiers, column: usize, r
             bytes
         }
     } else if mode.contains(TermMode::ALT_SCREEN | TermMode::ALTERNATE_SCROLL) {
-        let prefix = if mode.contains(TermMode::APP_CURSOR) { "\x1bO" } else { "\x1b[" };
-        let direction = if lines > 0 { 'A' } else { 'B' };
+        let prefix = if mode.contains(TermMode::APP_CURSOR) {
+            "\x1bO"
+        } else {
+            "\x1b["
+        };
+        let direction = if lines > 0 {
+            'A'
+        } else {
+            'B'
+        };
         format!("{prefix}{direction}").into_bytes()
     } else {
         return None;

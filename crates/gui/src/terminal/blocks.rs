@@ -94,7 +94,9 @@ pub(super) fn take_blocks(text: String, runs: &mut [TextRun]) -> (String, Vec<Bl
     for run in runs.iter_mut() {
         let (mut taken, run_start) = (0, rest.len());
         while taken < run.len {
-            let Some(c) = chars.next() else { break };
+            let Some(c) = chars.next() else {
+                break;
+            };
             taken += c.len_utf8();
             match shape(c) {
                 Some(shape) => {

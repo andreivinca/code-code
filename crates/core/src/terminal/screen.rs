@@ -91,7 +91,9 @@ impl Terminal {
         let offset = content.display_offset as i32;
         for indexed in content.display_iter {
             let row = (indexed.point.line.0 + offset) as usize;
-            let Some(line) = lines.get_mut(row) else { continue };
+            let Some(line) = lines.get_mut(row) else {
+                continue;
+            };
             let cell = indexed.cell;
             if cell.flags.contains(Flags::WIDE_CHAR_SPACER) {
                 continue;
@@ -108,7 +110,11 @@ impl Terminal {
                 selected: selection.is_some_and(|range| range.contains(indexed.point)),
                 cursor: show_cursor && indexed.point == cursor.point,
             };
-            let ch = if cell.flags.contains(Flags::HIDDEN) || cell.c == '\0' { ' ' } else { cell.c };
+            let ch = if cell.flags.contains(Flags::HIDDEN) || cell.c == '\0' {
+                ' '
+            } else {
+                cell.c
+            };
             let len = ch.len_utf8();
             line.text.push(ch);
             match line.runs.last_mut() {

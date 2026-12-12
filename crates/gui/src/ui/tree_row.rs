@@ -5,19 +5,53 @@ use gpui_kit::component::tree::TreeEntry;
 use gpui_kit::component::{Icon, IconName, Sizable as _};
 use gpui_kit::*;
 
+/// The height of a row.
+pub const ROW_HEIGHT: Pixels = px(22.);
+/// The space before the rows of a tree's first level.
+const INSET: Pixels = px(4.);
+/// How much further in the rows of each level start than those of the level around it.
+const INDENT: Pixels = px(14.);
+/// The width of a row's arrow, kept free in the rows that have none.
+const ARROW_WIDTH: Pixels = px(12.);
+
 /// A row at the entry's depth; add its content and handlers.
 pub fn row(ix: usize, entry: &TreeEntry) -> ListItem {
-    ListItem::new(ix).h(px(22.)).py_0().pl(px(4.) + px(14.) * entry.depth())
+    ListItem::new(ix).h(ROW_HEIGHT).py_0().pl(indent(entry.depth()))
+}
+
+/// Where the rows `depth` levels into a tree start.
+pub fn indent(depth: usize) -> Pixels {
+    INSET + INDENT * depth
 }
 
 /// The arrow that shows whether a folder is open, or the space it would take.
 pub fn chevron(entry: &TreeEntry, color: Hsla) -> AnyElement {
-    if entry.is_folder() {
-        Icon::new(if entry.is_expanded() { IconName::ChevronDown } else { IconName::ChevronRight })
-            .xsmall()
-            .text_color(color)
-            .into_any_element()
+    disclosure(entry.is_folder().then(|| entry.is_expanded()), color)
+}
+
+/// The arrow of a row whose children show (`expanded`) or not, or the space it would
+/// take in a row that has none (`None`).
+pub fn disclosure(expanded: Option<bool>, color: Hsla) -> AnyElement {
+    let Some(expanded) = expanded else {
+        return div().w(ARROW_WIDTH).into_any_element();
+    };
+    Icon::new(chevron_icon(expanded)).xsmall().text_color(color).into_any_element()
+}
+
+/// The arrow of a row whose children show (`expanded`) or not.
+pub fn chevron_icon(expanded: bool) -> IconName {
+    if expanded {
+        IconName::ChevronDown
     } else {
-        div().w(px(12.)).into_any_element()
+        IconName::ChevronRight
+    }
+}
+
+/// The icon of a folder row: open while its children show.
+pub fn folder_icon(entry: &TreeEntry) -> IconName {
+    if entry.is_expanded() {
+        IconName::FolderOpen
+    } else {
+        IconName::Folder
     }
 }

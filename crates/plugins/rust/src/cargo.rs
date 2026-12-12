@@ -59,7 +59,26 @@ impl ProgramKind {
             ProgramKind::Example => "--example",
         }
     }
+
+    /// What agents see it called.
+    pub fn name(self) -> &'static str {
+        match self {
+            ProgramKind::Binary => "binary",
+            ProgramKind::Example => "example",
+        }
+    }
 }
+
+/// A file or folder Cargo reads, and when it last changed (`None` while it is not there).
+#[derive(Debug, PartialEq)]
+struct FileStamp {
+    path: PathBuf,
+    modified: Option<SystemTime>,
+}
+
+/// What [`Workspace::fingerprint`] finds: it changes when the workspace has to be read again.
+#[derive(Debug, PartialEq)]
+pub struct Fingerprint(Vec<FileStamp>);
 
 impl Workspace {
     /// The workspace of the folder `dir`, as `cargo metadata` describes it.
@@ -104,16 +123,17 @@ impl Workspace {
 
     /// The files whose changes can change what `cargo metadata` says: the manifests,
     /// and the folders and files Cargo finds programs in by their place.
-    pub fn fingerprint(&self) -> Vec<(PathBuf, Option<SystemTime>)> {
+    pub fn fingerprint(&self) -> Fingerprint {
         let mut files = vec![self.root.join("Cargo.toml")];
         for package in &self.packages {
             let dir = package.dir();
             files.extend([package.manifest.clone(), dir.join("src").join("main.rs"), dir.join("src").join("bin"), dir.join("examples")]);
         }
-        files.into_iter().map(|file| {
-            let modified = std::fs::metadata(&file).and_then(|m| m.modified()).ok();
-            (file, modified)
-        }).collect()
+        let stamps = files.into_iter().map(|path| {
+            let modified = std::fs::metadata(&path).and_then(|m| m.modified()).ok();
+            FileStamp { path, modified }
+        });
+        Fingerprint(stamps.collect())
     }
 }
 

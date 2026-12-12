@@ -6,8 +6,7 @@ use code_code_core::workspace::WorkspaceState as _;
 use code_code_core::Ide;
 use serde_json::{Value, json};
 
-use super::files::path_and_workspace;
-use super::{AGENTS, resolve};
+use super::{AGENTS, path_and_workspace, resolve};
 use crate::ToolArgs;
 
 /// Lines `read_file` returns when the call does not say.
@@ -17,8 +16,8 @@ pub(super) fn read_file(ide: &Model<Ide>, args: &ToolArgs) -> anyhow::Result<Val
     let (path, workspace) = path_and_workspace(ide, args)?;
     let (text, unsaved) = workspace.read().file_text(&path)?;
     let lines: Vec<&str> = text.lines().collect();
-    let start = args.number("start_line").unwrap_or(1).max(1) as usize;
-    let count = args.number("line_count").map_or(DEFAULT_LINE_COUNT, |count| count as usize);
+    let start = args.count("start_line").unwrap_or(1).max(1);
+    let count = args.count("line_count").unwrap_or(DEFAULT_LINE_COUNT);
     let shown: Vec<&str> = lines.iter().skip(start - 1).take(count).copied().collect();
     Ok(json!({
         "path": path,
@@ -33,8 +32,8 @@ pub(super) fn read_file(ide: &Model<Ide>, args: &ToolArgs) -> anyhow::Result<Val
 /// Replace `old_text` with `new_text` in a file: its only occurrence, or every one.
 pub(super) fn edit_file(ide: &Model<Ide>, args: &ToolArgs) -> anyhow::Result<Value> {
     let (path, workspace) = path_and_workspace(ide, args)?;
-    let old = line_feeds(args.string("old_text")?.ok_or_else(|| anyhow::anyhow!("`old_text` is required"))?);
-    let new = line_feeds(args.string("new_text")?.ok_or_else(|| anyhow::anyhow!("`new_text` is required"))?);
+    let old = line_feeds(args.required_string("old_text")?);
+    let new = line_feeds(args.required_string("new_text")?);
     anyhow::ensure!(!old.is_empty(), "`old_text` must not be empty");
     let replace_all = args.boolean("replace_all", false)?;
     let save = args.boolean("save", true)?;
@@ -57,20 +56,18 @@ pub(super) fn edit_file(ide: &Model<Ide>, args: &ToolArgs) -> anyhow::Result<Val
 /// Give a file all of its text, creating it when it does not exist.
 pub(super) fn write_file(ide: &Model<Ide>, args: &ToolArgs) -> anyhow::Result<Value> {
     let (path, workspace) = path_and_workspace(ide, args)?;
-    let text = line_feeds(args.string("text")?.ok_or_else(|| anyhow::anyhow!("`text` is required"))?);
+    let text = line_feeds(args.required_string("text")?);
     let save = args.boolean("save", true)?;
-    let created = !path.exists();
-    workspace.update(|w| w.write_file(&path, text, save, *AGENTS))?;
+    let created = workspace.update(|w| w.write_file(&path, text, save, *AGENTS))?;
     Ok(json!({ "path": path, "created": created, "saved": save }))
 }
 
 pub(super) fn save_file(ide: &Model<Ide>, args: &ToolArgs) -> anyhow::Result<Value> {
     let (path, workspace) = path_and_workspace(ide, args)?;
-    let saved = workspace.update(|w| {
+    workspace.update(|w| {
         let ix = w.file_document(&path).ok_or_else(|| anyhow::anyhow!("{} is not open in the editor", path.display()))?;
-        anyhow::Ok(w.save_document(ix))
+        w.save_document(ix).map_err(|error| anyhow::anyhow!("Could not save {}: {error}", path.display()))
     })?;
-    anyhow::ensure!(saved, "Could not save {}: {}", path.display(), workspace.read().status());
     Ok(json!({ "saved": path }))
 }
 
@@ -101,7 +98,7 @@ pub(super) fn close_file(ide: &Model<Ide>, args: &ToolArgs) -> anyhow::Result<Va
 
 pub(super) fn move_file_tab(ide: &Model<Ide>, args: &ToolArgs) -> anyhow::Result<Value> {
     let (path, workspace) = path_and_workspace(ide, args)?;
-    let to = args.number("to").and_then(|to| usize::try_from(to).ok()).ok_or_else(|| anyhow::anyhow!("`to` is required: a zero-based tab index"))?;
+    let to = args.required_index("to", "tab index")?;
     workspace.update(|w| {
         let ix = w.file_document(&path).ok_or_else(|| anyhow::anyhow!("{} is not open in the editor", path.display()))?;
         let count = w.docs().len();

@@ -13,7 +13,10 @@ pub fn palette(index: usize) -> Rgb {
         0..16 => rgb(BASE[index]),
         16..232 => {
             let i = index - 16;
-            let level = |n: usize| if n == 0 { 0 } else { (55 + n * 40) as u8 };
+            let level = |n: usize| match n {
+                0 => 0,
+                n => (55 + n * 40) as u8,
+            };
             Rgb { r: level(i / 36), g: level((i / 6) % 6), b: level(i % 6) }
         }
         232..256 => {

@@ -10,6 +10,9 @@ use std::time::SystemTime;
 
 use code_code_core::paths;
 
+/// What [`MainPackage::rel`] is for the package in the module's own folder.
+const MODULE_ROOT: &str = ".";
+
 /// A main package of the module.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct MainPackage {
@@ -19,9 +22,14 @@ pub struct MainPackage {
 }
 
 impl MainPackage {
+    /// Whether it is the package in the module's own folder.
+    pub fn is_module_root(&self) -> bool {
+        self.rel == MODULE_ROOT
+    }
+
     /// What `go build` takes: `./cmd/api`, or `.`.
     pub fn pattern(&self) -> String {
-        if self.rel == "." {
+        if self.is_module_root() {
             ".".to_string()
         } else {
             format!("./{}", self.rel)
@@ -34,12 +42,34 @@ impl MainPackage {
     }
 }
 
+/// The `go build` pattern of every package in the folder `rel` of the module and below it.
+pub fn packages_under(rel: &str) -> String {
+    if rel.is_empty() || rel == MODULE_ROOT {
+        "./...".to_string()
+    } else {
+        format!("./{rel}/...")
+    }
+}
+
+/// `dir` relative to the module's folder `root`, with `/`; `None` when it is not in it.
+pub fn slash_rel(dir: &Path, root: &Path) -> Option<String> {
+    paths::relative_to(dir, root).map(|rel| rel.to_string_lossy().replace('\\', "/"))
+}
+
+/// A `.go` file as it was when last read.
+struct SeenFile {
+    /// When it last changed.
+    modified: SystemTime,
+    /// Whether it is `package main`.
+    is_main: bool,
+}
+
 /// The main packages of the module in `root`, found again only from the files
 /// that changed since the last look.
 #[derive(Default)]
 pub struct MainPackages {
     /// Each `.go` file seen, when it last changed, and whether it is `package main`.
-    files: HashMap<PathBuf, (SystemTime, bool)>,
+    files: HashMap<PathBuf, SeenFile>,
     pub list: Vec<MainPackage>,
 }
 
@@ -49,19 +79,23 @@ impl MainPackages {
         let mut seen = HashMap::new();
         let mut list = Vec::new();
         self.visit(root, root, &mut seen, &mut list);
-        list.sort_by(|a: &MainPackage, b| (a.rel != ".", &a.rel).cmp(&(b.rel != ".", &b.rel)));
+        list.sort_by(|a: &MainPackage, b| (!a.is_module_root(), &a.rel).cmp(&(!b.is_module_root(), &b.rel)));
         self.files = seen;
         self.list = list;
     }
 
-    fn visit(&self, root: &Path, dir: &Path, seen: &mut HashMap<PathBuf, (SystemTime, bool)>, list: &mut Vec<MainPackage>) {
-        let Ok(entries) = std::fs::read_dir(dir) else { return };
+    fn visit(&self, root: &Path, dir: &Path, seen: &mut HashMap<PathBuf, SeenFile>, list: &mut Vec<MainPackage>) {
+        let Ok(entries) = std::fs::read_dir(dir) else {
+            return;
+        };
         let mut is_main = false;
         let mut folders = Vec::new();
         for entry in entries.flatten() {
             let path = entry.path();
             let name = entry.file_name().to_string_lossy().into_owned();
-            let Ok(kind) = entry.file_type() else { continue };
+            let Ok(kind) = entry.file_type() else {
+                continue;
+            };
             if kind.is_dir() {
                 if !skipped_folder(&name) && !path.join("go.mod").is_file() {
                     folders.push(path);
@@ -73,15 +107,15 @@ impl MainPackages {
             }
             let modified = entry.metadata().and_then(|m| m.modified()).unwrap_or(SystemTime::UNIX_EPOCH);
             let main = match self.files.get(&path) {
-                Some((when, main)) if *when == modified => *main,
+                Some(file) if file.modified == modified => file.is_main,
                 _ => package_name(&path).as_deref() == Some("main"),
             };
-            seen.insert(path, (modified, main));
+            seen.insert(path, SeenFile { modified, is_main: main });
             is_main |= main;
         }
         if is_main {
-            let rel = paths::relative_to(dir, root).map(|rel| rel.to_string_lossy().replace('\\', "/")).filter(|rel| !rel.is_empty() && rel != ".");
-            list.push(MainPackage { dir: dir.to_path_buf(), rel: rel.unwrap_or_else(|| ".".to_string()) });
+            let rel = slash_rel(dir, root).filter(|rel| !rel.is_empty() && rel != MODULE_ROOT);
+            list.push(MainPackage { dir: dir.to_path_buf(), rel: rel.unwrap_or_else(|| MODULE_ROOT.to_string()) });
         }
         for folder in folders {
             self.visit(root, &folder, seen, list);

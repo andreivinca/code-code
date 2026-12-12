@@ -125,21 +125,14 @@ impl WindowTools for DesktopWindowTools {
                 Ok(json!({ "visible": ide.read().right_panel_visible() }))
             }
             SELECT_RIGHT_PANEL_TAB => {
-                let tab = match args.required_text("tab")?.trim() {
-                    "explorer" => RightPanelTab::Explorer,
-                    "search" => RightPanelTab::Search,
-                    "changes" => RightPanelTab::Changes,
-                    other => anyhow::bail!("Unknown tab {other}; use explorer, search or changes"),
-                };
+                let name = args.required_text("tab")?.trim();
+                let tab: RightPanelTab = serde_json::from_value(Value::from(name)).map_err(|_| anyhow::anyhow!("Unknown tab {name}; use explorer, search or changes"))?;
                 ide.update(|ide| ide.set_right_panel_tab(tab));
                 Ok(json!({ "tab": ide.read().right_panel_tab() }))
             }
             SET_CHANGES_LAYOUT => {
-                let layout = match args.required_text("layout")?.trim() {
-                    "tree" => ChangesLayout::Tree,
-                    "list" => ChangesLayout::List,
-                    other => anyhow::bail!("Unknown layout {other}; use tree or list"),
-                };
+                let name = args.required_text("layout")?.trim();
+                let layout: ChangesLayout = serde_json::from_value(Value::from(name)).map_err(|_| anyhow::anyhow!("Unknown layout {name}; use tree or list"))?;
                 ide.update(|ide| ide.set_changes_layout(layout));
                 Ok(json!({ "layout": ide.read().changes_layout() }))
             }
@@ -159,7 +152,8 @@ impl WindowTools for DesktopWindowTools {
     }
 }
 
-/// Narrow the Projects panel to the search `args` gives; returns it and the projects shown.
+/// Show the Projects panel as `args` say (narrowed to a search, a machine expanded or
+/// collapsed); returns the view and the projects shown.
 fn set_projects_view(ide: &mut Ide, args: &ToolArgs) -> anyhow::Result<Value> {
     let mut view = ide.projects_view();
     if let Some(search) = args.string("search")? {
@@ -167,19 +161,17 @@ fn set_projects_view(ide: &mut Ide, args: &ToolArgs) -> anyhow::Result<Value> {
     }
     if let Some(machine) = args.string("expand")? {
         anyhow::ensure!(ide.machine(machine).is_some(), "No machine {machine} is added; use a host of list_machines");
-        if !view.expanded.iter().any(|expanded| expanded == machine) {
-            view.expanded.push(machine.to_string());
-        }
+        view.expand(machine);
     }
     if let Some(machine) = args.string("collapse")? {
-        view.expanded.retain(|expanded| expanded != machine);
+        view.collapse(machine);
     }
     ide.set_projects_view(view.clone());
     let root = ide.lead_machine().map(|machine| machine.name());
     let shown: Vec<_> = ide
         .projects()
         .iter()
-        .filter(|p| view.shows(p.name(), p.path(), p.detail(), p.remote().map(|remote| remote.location()).as_deref(), root.as_deref()))
+        .filter(|p| view.shows_project(p, root.as_deref()))
         .map(|p| json!({ "name": p.name(), "path": p.path(), "host": p.remote().map(|remote| remote.location()) }))
         .collect();
     Ok(json!({ "search": view.search, "expanded": view.expanded, "shown": shown }))

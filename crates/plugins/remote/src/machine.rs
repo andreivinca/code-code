@@ -5,23 +5,21 @@
 use std::path::PathBuf;
 use std::rc::Rc;
 
-use code_code_core::events::Events;
-use code_code_core::plugin::remote::{Connection, Flow, LocalFuture, Opening, RemoteMachine, RemoteProject, RemoteProjectInfo, RemoteWorkspace, THROUGH};
+use code_code_core::plugin::remote::{Connection, Flow, LocalFuture, Opening, RemoteMachine, RemoteProject, RemoteProjectInfo, RemoteWorkspace, joined};
 use code_code_core::runtime;
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 use smol::channel::{Receiver, Sender, unbounded};
 
 use crate::flow::OpenProject;
-use crate::host::Hosts;
+use crate::hosts::Reach;
 use crate::workspace::CodeCodeWorkspace;
 
 /// Another machine's code-code, added here or by a machine added here.
 pub(crate) struct CodeCodeMachine {
     /// Its name here ([`RemoteMachine::name`]).
     name: String,
-    hosts: Hosts,
-    events: Events,
+    reach: Reach,
     lead: Rc<CodeCodeWorkspace>,
     /// Where its connections send its list of projects each time they hear it.
     heard: Sender<Vec<RemoteProjectInfo>>,
@@ -36,7 +34,8 @@ pub(crate) struct CodeCodeMachine {
 /// What is saved of a machine.
 #[derive(Serialize, Deserialize)]
 pub(crate) struct SavedMachine {
-    pub host: String,
+    #[serde(rename = "host")]
+    pub machine: String,
     /// Where code-code is on the machine, when it is not on the `PATH` there.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub program: Option<String>,
@@ -45,40 +44,21 @@ pub(crate) struct SavedMachine {
 impl CodeCodeMachine {
     /// The machine `name`: the one added already, else a new one, whose connections
     /// follow its projects and machines from now on.
-    pub(crate) fn added(name: &str, hosts: &Hosts, events: &Events) -> Rc<Self> {
-        if let Some(machine) = hosts.machine(name) {
+    pub(crate) fn added(name: &str, reach: &Reach) -> Rc<Self> {
+        if let Some(machine) = reach.hosts.added_machine(name) {
             return machine;
         }
-        let (heard, infos) = unbounded::<Vec<RemoteProjectInfo>>();
-        let (found, projects) = unbounded();
-        let (host, project_hosts, project_events) = (name.to_string(), hosts.clone(), events.clone());
-        runtime::spawn(async move {
-            while let Ok(infos) = infos.recv().await {
-                let listed = infos.into_iter().map(|info| CodeCodeWorkspace::project(&host, info, &project_hosts, &project_events)).collect();
-                if found.send(listed).await.is_err() {
-                    break;
-                }
-            }
-        })
-        .detach();
-        let (heard_machines, names) = unbounded::<Vec<String>>();
-        let (found_machines, machines) = unbounded();
-        let (through, machine_hosts, machine_events) = (name.to_string(), hosts.clone(), events.clone());
-        runtime::spawn(async move {
-            while let Ok(names) = names.recv().await {
-                let added = names
-                    .iter()
-                    .map(|name| Self::added(&format!("{through}{THROUGH}{name}"), &machine_hosts, &machine_events) as Rc<dyn RemoteMachine>)
-                    .collect();
-                if found_machines.send(added).await.is_err() {
-                    break;
-                }
-            }
-        })
-        .detach();
-        let lead = CodeCodeWorkspace::lead(name, hosts, events);
-        let machine = Rc::new(Self { name: name.to_string(), hosts: hosts.clone(), events: events.clone(), lead, heard, projects, heard_machines, machines });
-        hosts.add_machine(&machine);
+        let (machine, project_reach) = (name.to_string(), reach.clone());
+        let (heard, projects) = relayed(move |infos: Vec<RemoteProjectInfo>| -> Vec<RemoteProject> {
+            infos.into_iter().map(|info| CodeCodeWorkspace::project(&machine, info, &project_reach)).collect()
+        });
+        let (through, machine_reach) = (name.to_string(), reach.clone());
+        let (heard_machines, machines) = relayed(move |names: Vec<String>| -> Vec<Rc<dyn RemoteMachine>> {
+            names.iter().map(|name| Self::added(&joined(&through, name), &machine_reach) as Rc<dyn RemoteMachine>).collect()
+        });
+        let lead = CodeCodeWorkspace::lead(name, reach);
+        let machine = Rc::new(Self { name: name.to_string(), reach: reach.clone(), lead, heard, projects, heard_machines, machines });
+        reach.hosts.add_machine(&machine);
         machine
     }
 
@@ -99,19 +79,19 @@ impl RemoteMachine for CodeCodeMachine {
     }
 
     fn connection(&self) -> Connection {
-        self.hosts.connection(&self.name)
+        self.reach.hosts.connection(&self.name)
     }
 
     fn computer(&self) -> Option<String> {
-        self.hosts.computer(&self.name)
+        self.reach.hosts.computer(&self.name)
     }
 
     fn project_file_openings(&self) -> Vec<Opening> {
-        self.hosts.openings(&self.name)
+        self.reach.hosts.openings(&self.name)
     }
 
     fn connect(&self) {
-        self.hosts.get(&self.name, &self.events);
+        self.reach.host(&self.name);
     }
 
     fn projects(&self) -> Receiver<Vec<RemoteProject>> {
@@ -127,25 +107,41 @@ impl RemoteMachine for CodeCodeMachine {
     }
 
     fn open_flow(&self, opening: Opening) -> Box<dyn Flow> {
-        Box::new(OpenProject::new(&self.name, opening, &self.hosts, &self.events))
+        Box::new(OpenProject::new(&self.name, opening, &self.reach))
     }
 
     fn close_project(&self, path: PathBuf) -> LocalFuture<anyhow::Result<()>> {
-        let host = self.hosts.get(&self.name, &self.events);
+        let host = self.reach.host(&self.name);
         Box::pin(async move { host.close_project(path).await })
     }
 
     fn call_tool(&self, name: String, args: Value) -> LocalFuture<anyhow::Result<Value>> {
-        let host = self.hosts.get(&self.name, &self.events);
+        let host = self.reach.host(&self.name);
         Box::pin(async move { host.call_tool(name, args).await })
     }
 
     fn disconnect(&self) {
-        self.hosts.remove_machine(&self.name);
+        self.reach.hosts.remove_machine(&self.name);
     }
 
     fn saved(&self) -> Value {
-        let saved = SavedMachine { host: self.name.clone(), program: self.hosts.program(&self.name) };
+        let saved = SavedMachine { machine: self.name.clone(), program: self.reach.hosts.program(&self.name) };
         serde_json::to_value(saved).unwrap_or_default()
     }
+}
+
+/// A channel that gives, on the engine's thread, what `map` makes of each thing sent
+/// into it, for as long as both of its ends are held.
+fn relayed<T: 'static, U: 'static>(map: impl Fn(T) -> U + 'static) -> (Sender<T>, Receiver<U>) {
+    let (heard, incoming) = unbounded::<T>();
+    let (found, mapped) = unbounded::<U>();
+    runtime::spawn(async move {
+        while let Ok(heard) = incoming.recv().await {
+            if found.send(map(heard)).await.is_err() {
+                break;
+            }
+        }
+    })
+    .detach();
+    (heard, mapped)
 }

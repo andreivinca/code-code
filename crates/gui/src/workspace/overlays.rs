@@ -85,27 +85,26 @@ impl WorkspaceView {
         true
     }
 
+    /// Close the open status popup; the focus goes back to the document.
+    pub(super) fn dismiss_status_popup(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        self.status_popup = None;
+        self.focus_default(window, cx);
+        cx.notify();
+    }
+
     pub(super) fn has_status_popup(&self, anchor: &PopupAnchor) -> bool {
         self.status_popup.as_ref().is_some_and(|popup| popup.anchor.is(anchor))
     }
 
     pub(super) fn render_status_popup(&self, cx: &mut Context<Self>) -> Option<Stateful<Div>> {
         let open = self.status_popup.as_ref()?;
-        let dismiss = cx.listener(|this, _, window, cx| {
-            this.status_popup = None;
-            this.focus_default(window, cx);
-            cx.notify();
-        });
+        let dismiss = cx.listener(|this, _, window, cx| this.dismiss_status_popup(window, cx));
         Some(status_bar::popup(&open.anchor, open.view.clone(), dismiss))
     }
 
     pub(super) fn render_palette(&self, cx: &mut Context<Self>) -> Option<Stateful<Div>> {
         let open = self.palette.as_ref()?;
-        let dismiss = cx.listener(|this, _, window, cx| {
-            this.palette = None;
-            this.focus_default(window, cx);
-            cx.notify();
-        });
+        let dismiss = cx.listener(|this, _, window, cx| this.close_palette(window, cx));
         // Near the top like VS Code's; a click anywhere else closes it.
         Some(popup::backdrop("palette-backdrop", dismiss).flex().flex_col().items_center().pt(px(44.)).child(open.view.clone()))
     }

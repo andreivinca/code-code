@@ -6,24 +6,31 @@ use gpui_kit::component::tooltip::Tooltip;
 use gpui_kit::component::{Icon, IconName, Sizable as _, h_flex};
 use gpui_kit::*;
 
+use super::TabStrip;
 use crate::theme;
-use crate::ui::buttons;
-use crate::ui::tabs::{self, DraggedTab, TabColors, TabStrip};
+use crate::ui::tabs::{self, TabColors};
+use crate::ui::{buttons, sliding};
+
+/// What using a terminal's tab does.
+pub(super) struct TabHandlers<S, C, M> {
+    /// A click selects it.
+    pub(super) on_select: S,
+    /// The close button and the middle button close it.
+    pub(super) on_close: C,
+    /// Dragging it along the strip moves it (`on_move(from, to)`).
+    pub(super) on_move: M,
+}
 
 /// The tab of `terminal`, at `ix` of its panel's `strip`: an icon for its kind, colored
 /// by how it runs, its title (whole in its tooltip) and its close button. A click selects it; the close button
-/// and the middle button close it; dragging it along the strip moves it (`on_move(from, to)`).
-pub fn terminal_tab(
-    ix: usize,
-    strip: TabStrip,
-    terminal: &TerminalTab,
-    active: bool,
-    colors: TabColors,
-    on_select: impl Fn(&ClickEvent, &mut Window, &mut App) + 'static,
-    on_close: impl Fn(&mut Window, &mut App) + Clone + 'static,
-    on_move: impl Fn(usize, usize, &mut Window, &mut App) + 'static,
-    cx: &App,
-) -> AnyElement {
+/// and the middle button close it; dragging it along the strip moves it (`handlers`).
+pub(super) fn terminal_tab<S, C, M>(ix: usize, strip: TabStrip, terminal: &TerminalTab, active: bool, colors: TabColors, handlers: TabHandlers<S, C, M>, cx: &App) -> AnyElement
+where
+    S: Fn(&ClickEvent, &mut Window, &mut App) + 'static,
+    C: Fn(&mut Window, &mut App) + Clone + 'static,
+    M: Fn(usize, usize, &mut Window, &mut App) + 'static,
+{
+    let TabHandlers { on_select, on_close, on_move } = handlers;
     let group: SharedString = format!("terminal-tab-{ix}").into();
     let icon = match &terminal.kind {
         TerminalKind::Shell => IconName::SquareTerminal,
@@ -48,12 +55,12 @@ pub fn terminal_tab(
         .tooltip(move |window, cx| Tooltip::new(title.clone()).build(window, cx))
         .on_click(on_select)
         .on_mouse_down(MouseButton::Middle, move |_, window, cx| on_close(window, cx));
-    let tab = tabs::reorderable(tab, DraggedTab { strip, ix }, active, colors, on_move, cx);
-    tabs::lifted(tab, strip, ix, cx)
+    let tab = tabs::reorderable(tab, strip, ix, active, colors, on_move, cx);
+    sliding::lifted(tab, &strip, ix, cx)
 }
 
 /// The button after the last tab that opens a new shell.
-pub fn new_terminal_button(id: &'static str, tooltip: &'static str, on_click: impl Fn(&ClickEvent, &mut Window, &mut App) + 'static) -> Div {
+pub(super) fn new_terminal_button(id: &'static str, tooltip: &'static str, on_click: impl Fn(&ClickEvent, &mut Window, &mut App) + 'static) -> Div {
     // Right after the last tab, centered on the tabs' height.
     h_flex()
         .flex_none()

@@ -4,13 +4,14 @@
 
 mod delve;
 mod diagnostics;
+mod gopls;
 mod model;
 mod packages;
 mod toolchain;
 
 use std::path::Path;
 
-use code_code_core::plugin::{ProjectModel, ProjectPlugin, ToolInstall};
+use code_code_core::plugin::{InstallStep, ProjectModel, ProjectPlugin, ToolInstall};
 
 pub use model::GoProject;
 
@@ -45,29 +46,10 @@ impl ProjectPlugin for GoPlugin {
     /// Delve to debug and gopls for code intelligence, which `go install` builds;
     /// without Go there is nothing to install them with.
     fn missing_tools(&self) -> Option<ToolInstall> {
-        let delve_missing = toolchain::find_delve().is_none();
-        let gopls_missing = toolchain::find_gopls().is_none();
-        if (!delve_missing && !gopls_missing) || toolchain::find_go().is_none() {
-            return None;
-        }
-        let install = move || {
-            let mut errors = Vec::new();
-            if delve_missing {
-                if let Err(error) = toolchain::ensure_delve() {
-                    errors.push(format!("{error:#}"));
-                }
-            }
-            if gopls_missing {
-                if let Err(error) = toolchain::ensure_gopls() {
-                    errors.push(format!("{error:#}"));
-                }
-            }
-            errors
-        };
-        Some(ToolInstall {
-            status: "Installing the Go tools (debugger, language server), only this once...".into(),
-            done: "The Go tools are installed".into(),
-            install: Box::new(install),
-        })
+        let steps = vec![
+            InstallStep { missing: delve::find_delve().is_none(), ensure: delve::ensure_delve },
+            InstallStep { missing: gopls::find_gopls().is_none(), ensure: gopls::ensure_gopls },
+        ];
+        ToolInstall::of("Go", "debugger, language server", steps).filter(|_| toolchain::find_go().is_some())
     }
 }

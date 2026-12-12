@@ -23,9 +23,11 @@ use code_code_core::runtime::{self, Model};
 use smol::channel::unbounded;
 
 pub use bridge::{print_context, stdio_bridge};
-pub use protocol::{ToolCall, ToolId};
-pub use tools::{Tool, ToolArgs};
+pub use tools::ToolArgs;
 pub use window::WindowTools;
+
+pub(crate) use protocol::ToolCall;
+pub(crate) use tools::{Tool, ToolId};
 
 use protocol::Router;
 use tools::PluginTool;
@@ -65,7 +67,7 @@ pub fn agent_tools(ide: &Model<Ide>) -> Rc<dyn AgentTools> {
 /// The tools the app's plugins add: the project plugins', then the remote plugins'.
 fn plugin_tools(ide: &Model<Ide>) -> Vec<PluginTool> {
     let ide = ide.read();
-    let projects = ide.plugins().agent_tools().into_iter().map(|(kind, definition)| PluginTool::new(kind, definition));
+    let projects = ide.plugins().agent_tools().into_iter().map(|(kind, definition)| PluginTool::project(kind, definition));
     let remotes = ide.plugins().remotes().iter().flat_map(|plugin| plugin.agent_tools().into_iter().map(|definition| PluginTool::remote(plugin.kind(), definition)));
     projects.chain(remotes).collect()
 }

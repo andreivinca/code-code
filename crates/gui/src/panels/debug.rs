@@ -9,14 +9,13 @@ use code_code_core::handle::WeakWorkspaceHandle;
 use code_code_core::workspace::{Command, DebugSection, DebugView, VariableTree};
 use gpui_kit::component::input::{Input, InputEvent, InputState};
 use gpui_kit::component::tooltip::Tooltip;
-use gpui_kit::component::{ActiveTheme as _, Icon, IconName, Sizable as _, h_flex, v_flex};
+use gpui_kit::component::{ActiveTheme as _, h_flex, v_flex};
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
 
 use crate::ui::tabs::{self, TabColors};
+use crate::ui::tree_row;
 
-const ROW_HEIGHT: f32 = 22.;
-const INDENT: f32 = 14.;
 const SECTION_TAB_HEIGHT: f32 = 24.;
 
 pub struct DebugPanel {
@@ -79,7 +78,7 @@ impl DebugPanel {
         };
         h_flex()
             .id(("frame", ix))
-            .h(px(ROW_HEIGHT))
+            .h(tree_row::ROW_HEIGHT)
             .px_2()
             .gap_2()
             .cursor_pointer()
@@ -96,13 +95,7 @@ impl DebugPanel {
         let (fg, muted, hover) = (theme.foreground, theme.muted_foreground, theme.list_hover);
         let row = &view.rows(tree)[ix];
         let variable = &row.variable;
-        let chevron = if variable.variables_reference == 0 {
-            div().w(px(12.)).into_any_element()
-        } else if row.expanded {
-            Icon::new(IconName::ChevronDown).xsmall().text_color(muted).into_any_element()
-        } else {
-            Icon::new(IconName::ChevronRight).xsmall().text_color(muted).into_any_element()
-        };
+        let chevron = tree_row::disclosure((variable.variables_reference != 0).then_some(row.expanded), muted);
         let tip = match &variable.type_name {
             Some(type_name) => format!("{}: {type_name}\n{}", variable.name, variable.value),
             None => format!("{}\n{}", variable.name, variable.value),
@@ -117,8 +110,8 @@ impl DebugPanel {
         h_flex()
             .id(("variable", ix))
             .group(group)
-            .h(px(ROW_HEIGHT))
-            .pl(px(4. + INDENT * row.depth as f32))
+            .h(tree_row::ROW_HEIGHT)
+            .pl(tree_row::indent(row.depth))
             .pr_2()
             .gap_1()
             .hover(|s| s.bg(hover))
@@ -133,8 +126,22 @@ impl DebugPanel {
     }
 
     fn variable_list(&self, id: &'static str, tree: VariableTree, scroll: &UniformListScrollHandle, cx: &mut Context<Self>) -> UniformList {
-        let entity = cx.entity();
         let count = self.read_view(|view| view.rows(tree).len());
+        let rows = move |view: &DebugView| view.rows(tree).len();
+        self.row_list(id, count, rows, move |this, view, ix, cx| this.render_variable(view, tree, ix, cx), cx).track_scroll(scroll)
+    }
+
+    /// A list of `count` rows of the Debug tab's state, each drawn by `render_row`. `rows`
+    /// says how many the state has when they are drawn; those it no longer has are left out.
+    fn row_list(
+        &self,
+        id: &'static str,
+        count: usize,
+        rows: impl Fn(&DebugView) -> usize + 'static,
+        render_row: impl Fn(&Self, &DebugView, usize, &mut Context<Self>) -> AnyElement + 'static,
+        cx: &mut Context<Self>,
+    ) -> UniformList {
+        let entity = cx.entity();
         uniform_list(id, count, move |range, _, cx| {
             entity.update(cx, |this, cx| {
                 let Some(workspace) = this.workspace.upgrade() else {
@@ -142,10 +149,10 @@ impl DebugPanel {
                 };
                 let workspace = workspace.read();
                 let view = workspace.debug_view();
-                range.filter(|ix| *ix < view.rows(tree).len()).map(|ix| this.render_variable(view, tree, ix, cx)).collect::<Vec<_>>()
+                let rows = rows(view);
+                range.filter(|ix| *ix < rows).map(|ix| render_row(this, view, ix, cx)).collect::<Vec<_>>()
             })
         })
-        .track_scroll(scroll)
     }
 
     fn render_section(&self, cx: &mut Context<Self>) -> AnyElement {
@@ -166,23 +173,12 @@ impl DebugPanel {
                 .into_any_element(),
             _ if frame_count == 0 => v_flex().size_full().p_3().text_sm().text_color(muted).child(message).into_any_element(),
             DebugSection::Locals => self.variable_list("variables", VariableTree::Locals, &self.variables_scroll, cx).size_full().text_sm().into_any_element(),
-            DebugSection::CallStack => {
-                let entity = cx.entity();
-                uniform_list("frames", frame_count, move |range, _, cx| {
-                    entity.update(cx, |this, cx| {
-                        let Some(workspace) = this.workspace.upgrade() else {
-                            return Vec::new();
-                        };
-                        let workspace = workspace.read();
-                        let view = workspace.debug_view();
-                        range.filter(|ix| *ix < view.frames().len()).map(|ix| this.render_frame(view, ix, cx)).collect::<Vec<_>>()
-                    })
-                })
+            DebugSection::CallStack => self
+                .row_list("frames", frame_count, |view| view.frames().len(), |this, view, ix, cx| this.render_frame(view, ix, cx), cx)
                 .track_scroll(&self.frames_scroll)
                 .size_full()
                 .text_sm()
-                .into_any_element()
-            }
+                .into_any_element(),
         }
     }
 

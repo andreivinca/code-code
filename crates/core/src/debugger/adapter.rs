@@ -2,8 +2,7 @@
 //! and stdout, or a server that takes a connection per debug session.
 
 use std::path::Path;
-use std::process::{Command, Stdio};
-use std::sync::{Arc, Mutex};
+use std::process::Stdio;
 use std::time::Duration;
 
 use anyhow::anyhow;
@@ -11,6 +10,7 @@ use smol::channel::Receiver;
 
 use super::client::{DapClient, DapMessage};
 use crate::plugin::DebugAdapter;
+use crate::process::{self, ProcessTree};
 
 /// How long a server adapter may take to listen once started.
 const SERVER_START: Duration = Duration::from_secs(15);
@@ -28,7 +28,7 @@ pub struct AdapterSession {
 pub struct AdapterServer {
     port: u16,
     /// The server's process id until it has exited.
-    pid: Arc<Mutex<Option<u32>>>,
+    server: ProcessTree,
 }
 
 impl AdapterServer {
@@ -38,29 +38,22 @@ impl AdapterServer {
     }
 
     fn start(program: &Path, args: &[String], port: u16) -> anyhow::Result<Self> {
-        let mut command = Command::new(program);
-        command.args(args).stdin(Stdio::null()).stdout(Stdio::null()).stderr(Stdio::null());
-        #[cfg(windows)]
-        {
-            use std::os::windows::process::CommandExt;
-            command.creation_flags(crate::process::CREATE_NO_WINDOW);
-        }
+        let mut command = process::command(program);
+        command.args(args).stdout(Stdio::null()).stderr(Stdio::null());
         let mut child = command.spawn().map_err(|e| anyhow!("Could not start {}: {e}", program.display()))?;
-        let pid = Arc::new(Mutex::new(Some(child.id())));
-        let exited = pid.clone();
+        let server = ProcessTree::of(&child);
+        let exited = server.clone();
         std::thread::spawn(move || {
             let _ = child.wait();
-            *exited.lock().unwrap() = None;
+            exited.exited();
         });
-        Ok(Self { port, pid })
+        Ok(Self { port, server })
     }
 }
 
 impl Drop for AdapterServer {
     fn drop(&mut self) {
-        if let Some(pid) = self.pid.lock().unwrap().take() {
-            crate::process::kill_tree(pid);
-        }
+        self.server.kill();
     }
 }
 

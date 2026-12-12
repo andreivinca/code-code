@@ -5,14 +5,17 @@ use std::path::PathBuf;
 
 use code_code_core::agent_instructions;
 use code_code_core::plugin::BuildScope;
+use code_code_core::plugin::remote::Opening;
 use code_code_core::state::RightPanelTab;
 use code_code_core::workspace::{Command, Step};
 use gpui_kit::component::input::GoToDefinition;
 use gpui_kit::*;
 
-use super::{WorkspaceEvent, WorkspaceView};
+use super::{KEY_CONTEXT, WorkspaceEvent, WorkspaceView, editor_area};
 use crate::panels::command_palette::{CommandChoice, CommandPalette};
 use crate::panels::quick_open::QuickOpen;
+use crate::terminal;
+use crate::ui::prompts;
 
 gpui_kit::actions!(
     code_code,
@@ -67,18 +70,19 @@ const TREE: &str = "Tree";
 /// The key context of a focused editor (gpui-kit's `Input`), for the actions it handles itself.
 const EDITOR: &str = "Input";
 
-/// The key context of a focused terminal, which takes Tab and Shift+Tab as input
-/// instead of moving focus.
-const TERMINAL: &str = "Terminal";
-
-/// `mod!("s")` is Cmd+S on macOS and Ctrl+S elsewhere (like Visual Studio).
+/// `m!("s")` is Cmd+S on macOS and Ctrl+S elsewhere (like Visual Studio).
 macro_rules! m {
     ($keys:literal) => {
-        if cfg!(target_os = "macos") { concat!("cmd-", $keys) } else { concat!("ctrl-", $keys) }
+        if cfg!(target_os = "macos") {
+            concat!("cmd-", $keys)
+        } else {
+            concat!("ctrl-", $keys)
+        }
     };
 }
 
 pub fn bind_keys(cx: &mut App) {
+    let document_editor = format!("{} > {EDITOR}", editor_area::KEY_CONTEXT);
     cx.bind_keys([
         KeyBinding::new(m!("shift-p"), ShowCommands, None),
         KeyBinding::new(m!("shift-o"), OpenProjectFile, None),
@@ -94,10 +98,10 @@ pub fn bind_keys(cx: &mut App) {
         KeyBinding::new("ctrl-f4", CloseTab, None),
         KeyBinding::new("ctrl-tab", NextTab, None),
         KeyBinding::new("ctrl-shift-tab", PreviousTab, None),
-        KeyBinding::new("alt-left", NavigateBack, Some("Workspace")),
-        KeyBinding::new("alt-right", NavigateForward, Some("Workspace")),
-        KeyBinding::new("alt-left", NavigateBack, Some("DocumentEditor > Input")),
-        KeyBinding::new("alt-right", NavigateForward, Some("DocumentEditor > Input")),
+        KeyBinding::new("alt-left", NavigateBack, Some(KEY_CONTEXT)),
+        KeyBinding::new("alt-right", NavigateForward, Some(KEY_CONTEXT)),
+        KeyBinding::new("alt-left", NavigateBack, Some(document_editor.as_str())),
+        KeyBinding::new("alt-right", NavigateForward, Some(document_editor.as_str())),
         KeyBinding::new("f5", Start, None),
         KeyBinding::new("ctrl-f5", StartWithoutDebugging, None),
         KeyBinding::new("shift-f5", Stop, None),
@@ -117,8 +121,8 @@ pub fn bind_keys(cx: &mut App) {
         KeyBinding::new(m!("c"), CopyInExplorer, Some(TREE)),
         KeyBinding::new(m!("v"), PasteInExplorer, Some(TREE)),
         KeyBinding::new("delete", DeleteInExplorer, Some(TREE)),
-        KeyBinding::new("tab", NoAction, Some(TERMINAL)),
-        KeyBinding::new("shift-tab", NoAction, Some(TERMINAL)),
+        KeyBinding::new("tab", NoAction, Some(terminal::KEY_CONTEXT)),
+        KeyBinding::new("shift-tab", NoAction, Some(terminal::KEY_CONTEXT)),
     ]);
 }
 
@@ -232,27 +236,26 @@ impl WorkspaceView {
 
     /// The first plugin's open command (`Open Solution...`), for its key.
     fn on_open_project_file(&mut self, _: &OpenProjectFile, window: &mut Window, cx: &mut Context<Self>) {
-        if let Some(&label) = self.open_commands.first() {
-            self.prompt_open_project_file(label, window, cx);
+        if let Some(opening) = self.open_commands.first().cloned() {
+            self.prompt_open_project_file(&opening, window, cx);
         }
     }
 
-    /// Ask for a project file to open, for the open command `label` of a plugin.
-    pub(super) fn prompt_open_project_file(&mut self, label: &str, window: &mut Window, cx: &mut Context<Self>) {
-        let prompt = label.trim_end_matches("...").to_string();
-        let rx = cx.prompt_for_paths(PathPromptOptions { files: true, directories: false, multiple: false, prompt: Some(prompt.into()) });
+    /// Ask for a project file to open, for the open command `opening` of a plugin.
+    pub(super) fn prompt_open_project_file(&mut self, opening: &Opening, window: &mut Window, cx: &mut Context<Self>) {
+        let picked = prompts::pick_paths(&prompts::dialog_title(opening.label()), false, false, cx);
         cx.spawn_in(window, async move |this, cx| {
-            if let Ok(Ok(Some(paths))) = rx.await {
-                if let Some(path) = paths.into_iter().next() {
-                    let _ = this.update(cx, |this, cx| this.open_project(path, cx));
-                }
+            if let Some(path) = picked.await.into_iter().next() {
+                let _ = this.update(cx, |this, cx| this.open_project(path, cx));
             }
         })
         .detach();
     }
 
     fn on_go_to_file(&mut self, _: &GoToFile, window: &mut Window, cx: &mut Context<Self>) {
-        let Some(dir) = self.model.read().project_info().map(|p| p.dir.clone()) else { return };
+        let Some(dir) = self.model.read().project_info().map(|p| p.dir.clone()) else {
+            return;
+        };
         if self.refocus_palette::<QuickOpen>(window, cx) {
             return;
         }
@@ -270,15 +273,17 @@ impl WorkspaceView {
     }
 
     fn on_open_file(&mut self, _: &OpenFile, window: &mut Window, cx: &mut Context<Self>) {
-        let rx = cx.prompt_for_paths(PathPromptOptions { files: true, directories: false, multiple: true, prompt: Some("Open File".into()) });
+        let picked = prompts::pick_paths("Open File", false, true, cx);
         cx.spawn_in(window, async move |this, cx| {
-            if let Ok(Ok(Some(paths))) = rx.await {
-                let _ = this.update_in(cx, |this, window, cx| {
-                    for path in paths {
-                        this.send(Command::OpenFile { path, focus: true }, window, cx);
-                    }
-                });
+            let paths = picked.await;
+            if paths.is_empty() {
+                return;
             }
+            let _ = this.update_in(cx, |this, window, cx| {
+                for path in paths {
+                    this.send(Command::OpenFile { path, focus: true }, window, cx);
+                }
+            });
         })
         .detach();
     }
@@ -329,7 +334,7 @@ impl WorkspaceView {
         }
     }
 
-    fn on_start(&mut self, _: &Start, window: &mut Window, cx: &mut Context<Self>) {
+    pub(super) fn on_start(&mut self, _: &Start, window: &mut Window, cx: &mut Context<Self>) {
         self.send(Command::StartOrContinue, window, cx);
     }
 
@@ -341,19 +346,19 @@ impl WorkspaceView {
         self.send(Command::NavigateHistory { backward: false }, window, cx);
     }
 
-    fn on_start_without_debugging(&mut self, _: &StartWithoutDebugging, window: &mut Window, cx: &mut Context<Self>) {
+    pub(super) fn on_start_without_debugging(&mut self, _: &StartWithoutDebugging, window: &mut Window, cx: &mut Context<Self>) {
         self.send(Command::Start { debug: false }, window, cx);
     }
 
-    fn on_stop(&mut self, _: &Stop, window: &mut Window, cx: &mut Context<Self>) {
+    pub(super) fn on_stop(&mut self, _: &Stop, window: &mut Window, cx: &mut Context<Self>) {
         self.send(Command::Stop, window, cx);
     }
 
-    fn on_restart(&mut self, _: &Restart, window: &mut Window, cx: &mut Context<Self>) {
+    pub(super) fn on_restart(&mut self, _: &Restart, window: &mut Window, cx: &mut Context<Self>) {
         self.send(Command::Restart, window, cx);
     }
 
-    fn on_break_all(&mut self, _: &BreakAll, window: &mut Window, cx: &mut Context<Self>) {
+    pub(super) fn on_break_all(&mut self, _: &BreakAll, window: &mut Window, cx: &mut Context<Self>) {
         self.send(Command::PauseDebugging, window, cx);
     }
 
@@ -394,16 +399,16 @@ impl WorkspaceView {
         self.send(Command::ToggleTerminalPanel, window, cx);
     }
 
-    fn on_new_terminal(&mut self, _: &NewTerminal, window: &mut Window, cx: &mut Context<Self>) {
+    pub(super) fn on_new_terminal(&mut self, _: &NewTerminal, window: &mut Window, cx: &mut Context<Self>) {
         self.send(Command::NewTerminalTab, window, cx);
     }
 
-    fn on_toggle_lead(&mut self, _: &ToggleLead, window: &mut Window, cx: &mut Context<Self>) {
-        self.toggle_lead(window, cx);
+    fn on_toggle_lead(&mut self, _: &ToggleLead, _: &mut Window, cx: &mut Context<Self>) {
+        self.toggle_lead(cx);
     }
 
-    fn on_toggle_projects(&mut self, _: &ToggleProjects, window: &mut Window, cx: &mut Context<Self>) {
-        self.toggle_projects(window, cx);
+    fn on_toggle_projects(&mut self, _: &ToggleProjects, _: &mut Window, cx: &mut Context<Self>) {
+        self.toggle_projects(cx);
     }
 
     fn on_toggle_right_panel(&mut self, _: &ToggleRightPanel, _: &mut Window, cx: &mut Context<Self>) {
@@ -411,18 +416,18 @@ impl WorkspaceView {
     }
 
     /// Show the Lead panel, or hide it.
-    pub(super) fn toggle_lead(&mut self, _: &mut Window, cx: &mut Context<Self>) {
+    pub(super) fn toggle_lead(&mut self, cx: &mut Context<Self>) {
         self.panels.lead.update(cx, |panel, cx| panel.toggle(cx));
         cx.notify();
     }
 
     /// Show the Projects panel, or hide it.
-    pub(super) fn toggle_projects(&mut self, _: &mut Window, cx: &mut Context<Self>) {
+    pub(super) fn toggle_projects(&mut self, cx: &mut Context<Self>) {
         self.panels.projects.update(cx, |panel, cx| panel.toggle(cx));
         cx.notify();
     }
 
-    fn on_reveal(&mut self, _: &RevealInExplorer, window: &mut Window, cx: &mut Context<Self>) {
+    pub(super) fn on_reveal(&mut self, _: &RevealInExplorer, window: &mut Window, cx: &mut Context<Self>) {
         self.send(Command::RevealInExplorer { path: None }, window, cx);
     }
 
@@ -463,7 +468,7 @@ impl WorkspaceView {
         self.show_right_tab(RightPanelTab::Changes, window, cx);
     }
 
-    fn on_show_debug(&mut self, _: &ShowDebug, window: &mut Window, cx: &mut Context<Self>) {
+    pub(super) fn on_show_debug(&mut self, _: &ShowDebug, window: &mut Window, cx: &mut Context<Self>) {
         self.send(Command::ShowDebugTab, window, cx);
     }
 }

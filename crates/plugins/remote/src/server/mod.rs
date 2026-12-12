@@ -1,0 +1,99 @@
+//! Serving this machine's projects and Lead to code-codes of other machines. Each
+//! connection is a session: a frontend of this engine, like the window, that
+//! shows the workspaces it attached to and sends them commands. What changes in
+//! them is sent back as [`WorkspaceUpdate`](crate::replica::WorkspaceUpdate)s, a few at a time; the lists of projects
+//! and of machines, when the session watches them, as a whole. A session also
+//! reaches the machines added here through tunnels: this machine connects to them,
+//! and passes the messages on.
+
+mod attached;
+mod listing;
+mod session;
+mod tunnel;
+
+use std::cell::RefCell;
+use std::io::{BufRead, BufReader, BufWriter};
+use std::net::{TcpListener, TcpStream};
+use std::rc::Rc;
+
+use code_code_core::Ide;
+use code_code_core::plugin::remote::AgentTools;
+use code_code_core::runtime::{self, Model};
+use serde_json::Value;
+use smol::channel::{Receiver, Sender, unbounded};
+
+use crate::endpoint::Endpoint;
+use crate::hosts::Hosts;
+use crate::protocol;
+
+use session::Session;
+
+/// Take connections from code-codes of other machines, straight from ssh or as the
+/// relay hands them over; `hosts` says where code-code is on the machines added here. Fails when no
+/// port can be had or the endpoint file cannot be written.
+pub(crate) fn serve(ide: &Model<Ide>, tools: Rc<dyn AgentTools>, hosts: &Hosts) -> anyhow::Result<()> {
+    let listener = TcpListener::bind(("127.0.0.1", 0))?;
+    let endpoint = Endpoint::new(listener.local_addr()?.port());
+    endpoint.publish()?;
+    let (clients, accepted) = unbounded::<Client>();
+    let token = endpoint.token.clone();
+    std::thread::spawn(move || {
+        for stream in listener.incoming().flatten() {
+            let (clients, token) = (clients.clone(), token.clone());
+            std::thread::spawn(move || {
+                if let Some(client) = Client::open(stream, &token) {
+                    let _ = clients.send_blocking(client);
+                }
+            });
+        }
+    });
+    let (ide, hosts) = (ide.downgrade(), hosts.clone());
+    runtime::spawn(async move {
+        while let Ok(client) = accepted.recv().await {
+            let Some(model) = ide.upgrade() else {
+                break;
+            };
+            let events = model.read().events().subscribe();
+            let session = Rc::new(RefCell::new(Session::new(ide.clone(), client.out, tools.clone(), hosts.clone())));
+            runtime::spawn(Session::run(session, client.incoming, events)).detach();
+        }
+        endpoint.withdraw();
+    })
+    .detach();
+    Ok(())
+}
+
+/// A client's connection, once it gave the token: its messages and the way back,
+/// as they are on the wire.
+struct Client {
+    incoming: Receiver<Value>,
+    out: Sender<Value>,
+}
+
+impl Client {
+    /// Check the token the connection starts with, then pass its messages on in
+    /// both directions on threads of their own.
+    fn open(stream: TcpStream, token: &str) -> Option<Self> {
+        let mut reader = BufReader::new(stream.try_clone().ok()?);
+        let mut line = String::new();
+        reader.read_line(&mut line).ok()?;
+        if line.trim() != token {
+            return None;
+        }
+        let (to_engine, incoming) = unbounded::<Value>();
+        std::thread::spawn(move || {
+            while let Ok(Some(message)) = protocol::read(&mut reader) {
+                if to_engine.send_blocking(message).is_err() {
+                    break;
+                }
+            }
+        });
+        let (out, outgoing) = unbounded::<Value>();
+        std::thread::spawn(move || {
+            let mut writer = BufWriter::new(stream);
+            protocol::write_all(&mut writer, &outgoing);
+            let _ = writer.get_ref().shutdown(std::net::Shutdown::Both);
+        });
+        Some(Self { incoming, out })
+    }
+}

@@ -10,9 +10,9 @@ use crate::runtime::{self, Task};
 impl Workspace {
     /// `git switch` in the background; the watcher then reloads the files that changed.
     /// The task fails with git's message when the switch did not happen.
-    pub fn switch_branch(&mut self, branch: String) -> Task<Result<(), String>> {
+    pub fn switch_branch(&mut self, branch: String) -> Task<anyhow::Result<()>> {
         let Some(dir) = self.project.as_ref().map(|p| p.dir().to_path_buf()) else {
-            return runtime::spawn(async { Err("No project is open".to_string()) });
+            return runtime::spawn(async { Err(anyhow::anyhow!("No project is open")) });
         };
         let dirty = self.dirty_count();
         if dirty > 0 {
@@ -40,7 +40,7 @@ impl Workspace {
                 }
                 this.changed();
             });
-            result
+            result.map_err(anyhow::Error::msg)
         })
     }
 

@@ -10,6 +10,7 @@
 //!
 //! Remote plugins ([`remote`]) give projects that run somewhere else.
 
+pub mod diagnostics;
 mod folder;
 pub mod remote;
 mod run;
@@ -19,8 +20,11 @@ use std::path::{Path, PathBuf};
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
-pub use folder::FolderProject;
-pub use run::{App, BuildPlan, BuildScope, Command, DebugAdapter, DebugLaunch, DebugSetup, Diagnostic, RunChoice, RunMenu, RunSection, StartPlan};
+pub use folder::{FolderProject, ProjectFolder};
+pub use run::{
+    App, BuildPlan, BuildScope, CommandLine, Configuration, DebugAdapter, DebugLaunch, DebugSetup, Diagnostic, RunChoice, RunMenu, RunSection, STARTUP_TITLE,
+    StartPlan, save_text, saved_text, unknown_section,
+};
 
 use crate::explorer::Node;
 use crate::language_server::LanguageServerSpec;
@@ -71,6 +75,39 @@ pub struct ToolInstall {
     pub install: Box<dyn FnOnce() -> Vec<String> + Send>,
 }
 
+/// One of a plugin's tools, for [`ToolInstall::of`].
+pub struct InstallStep {
+    /// Whether the tool is not there yet.
+    pub missing: bool,
+    /// The tool, installed first when it is not there.
+    pub ensure: fn() -> anyhow::Result<PathBuf>,
+}
+
+impl ToolInstall {
+    /// The install of the `steps` that are missing, for the plugin of `name` (`Go`)
+    /// projects; `tools` names them all in the status bar (`debugger, language
+    /// server`). `None` when nothing is missing.
+    pub fn of(name: &str, tools: &str, steps: Vec<InstallStep>) -> Option<Self> {
+        if !steps.iter().any(|step| step.missing) {
+            return None;
+        }
+        let install = move || {
+            let mut errors = Vec::new();
+            for step in steps.iter().filter(|step| step.missing) {
+                if let Err(error) = (step.ensure)() {
+                    errors.push(format!("{error:#}"));
+                }
+            }
+            errors
+        };
+        Some(Self {
+            status: format!("Installing the {name} tools ({tools}), only this once..."),
+            done: format!("The {name} tools are installed"),
+            install: Box::new(install),
+        })
+    }
+}
+
 /// The scan of a project's files the explorer shows.
 pub struct Scan {
     pub root: Node,
@@ -83,6 +120,13 @@ pub struct Scan {
 pub struct RowAction {
     pub label: String,
     pub command: RowCommand,
+}
+
+impl RowAction {
+    /// The entry `label`, which runs `command`.
+    pub fn new(label: &str, command: RowCommand) -> Self {
+        Self { label: label.into(), command }
+    }
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
@@ -221,12 +265,12 @@ impl Plugins {
         &self.remotes
     }
 
-    /// The kind of project `path` opens as: the kind of the plugin that claims it, else a folder.
     /// What the plugins' menu entries that open a project file (`Open Solution...`) open.
     pub fn project_file_openings(&self) -> Vec<Opening> {
         self.iter().filter_map(|plugin| plugin.open_label().map(|label| Opening::ProjectFile { kind: plugin.kind().to_string(), label: label.to_string() })).collect()
     }
 
+    /// The kind of project `path` opens as: the kind of the plugin that claims it, else a folder.
     pub fn kind_of(&self, path: &Path) -> &'static str {
         self.iter().find(|p| p.claims(path)).map_or(FOLDER_KIND, |p| p.kind())
     }

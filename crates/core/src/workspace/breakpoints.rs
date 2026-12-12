@@ -20,7 +20,9 @@ pub(super) struct DebugMarks {
 impl Workspace {
     /// F9: toggle the breakpoint on the caret's line.
     pub fn toggle_breakpoint_at_caret(&mut self) {
-        let Some(doc) = self.docs.active().filter(|doc| !doc.is_diff()) else { return };
+        let Some(doc) = self.docs.active().filter(|doc| !doc.is_diff()) else {
+            return;
+        };
         let (path, row) = (doc.path.clone(), doc.cursor().line as usize);
         self.toggle_breakpoint(&path, row);
     }
@@ -51,7 +53,9 @@ impl Workspace {
     /// debugger keeps the old lines: they match the program it runs, which was built
     /// before the edit.
     pub fn follow_edits(&mut self, id: DocumentId, edits: &[LineEdit]) {
-        let Some(path) = self.document(id).map(|doc| doc.path.clone()) else { return };
+        let Some(path) = self.document(id).map(|doc| doc.path.clone()) else {
+            return;
+        };
         let mut moved = false;
         for edit in edits {
             moved |= self.marks.breakpoints.apply_edit(&path, *edit);

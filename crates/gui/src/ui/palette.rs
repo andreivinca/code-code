@@ -1,5 +1,5 @@
 //! A palette: a query box over a list of rows, floating over the window. Go to
-//! File and the branch picker are palettes; so will the commands be.
+//! File, the branch picker and the command palette are palettes.
 //!
 //! The palette draws the box and handles the keys. What it lists, and what choosing
 //! a row means, comes from its [`PaletteDelegate`]. A palette without a list is
@@ -19,6 +19,23 @@ pub struct PaletteRow<C> {
     pub choice: C,
 }
 
+/// How big a palette is, and how it fits the window.
+pub struct PaletteLayout {
+    pub width: Pixels,
+    /// The list scrolls past this height.
+    pub max_height: Pixels,
+    /// A larger query box and rows.
+    pub large: bool,
+    /// Narrower than [`Self::width`] in a window too small for it (for palettes
+    /// shown across the window).
+    pub shrinks_with_window: bool,
+}
+
+impl PaletteLayout {
+    /// The layout of the palettes shown across the window (Go to File, the commands).
+    pub const ACROSS_WINDOW: Self = Self { width: px(640.), max_height: px(420.), large: true, shrinks_with_window: true };
+}
+
 /// The contents of a [`Palette`].
 pub trait PaletteDelegate: Sized + 'static {
     /// What choosing a row yields.
@@ -26,14 +43,8 @@ pub trait PaletteDelegate: Sized + 'static {
 
     /// The element id of the palette.
     const ID: &'static str;
-    const WIDTH: Pixels;
-    /// The list scrolls past this height.
-    const MAX_HEIGHT: Pixels;
-    /// A larger query box and rows.
-    const LARGE: bool = false;
-    /// Narrower than [`Self::WIDTH`] in a window too small for it (for palettes
-    /// shown across the window).
-    const SHRINKS_WITH_WINDOW: bool = false;
+    /// How big the palette is, and how it fits the window.
+    const LAYOUT: PaletteLayout = PaletteLayout::ACROSS_WINDOW;
     /// Whether [`Self::rows`] matches the query itself. Otherwise the palette keeps
     /// the rows whose label or keywords contain the query.
     const MATCHES_QUERY: bool = false;
@@ -128,7 +139,7 @@ impl<D: PaletteDelegate> Palette<D> {
 
 impl<D: PaletteDelegate> Palette<D> {
     fn size() -> Size {
-        match D::LARGE {
+        match D::LAYOUT.large {
             true => Size::Large,
             false => Size::Medium,
         }
@@ -145,7 +156,7 @@ impl<D: PaletteDelegate> Palette<D> {
         let mut command = Command::new(&self.state)
             .filterable(!D::MATCHES_QUERY)
             .bordered(false)
-            .max_h(D::MAX_HEIGHT)
+            .max_h(D::LAYOUT.max_height)
             .placeholder(self.delegate.placeholder())
             .items(items)
             .empty(move |_, _, _| div().p_3().text_sm().child(empty_text))
@@ -186,8 +197,8 @@ impl<D: PaletteDelegate> Palette<D> {
 
 impl<D: PaletteDelegate> Render for Palette<D> {
     fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-        let mut frame = popup::frame(D::ID, cx).w(D::WIDTH);
-        if D::SHRINKS_WITH_WINDOW {
+        let mut frame = popup::frame(D::ID, cx).w(D::LAYOUT.width);
+        if D::LAYOUT.shrinks_with_window {
             frame = frame.max_w(relative(0.9));
         }
         frame

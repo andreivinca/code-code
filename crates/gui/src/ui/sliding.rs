@@ -65,6 +65,17 @@ impl<K> Slide<K> {
     }
 }
 
+/// An item of a list as it was drawn, which follows the drag from there.
+#[derive(Clone, Copy)]
+struct Drawn {
+    /// Where the item is in its list.
+    ix: usize,
+    /// The places the dragged item had taken by then.
+    moves: usize,
+    /// How far the item was drawn from its place.
+    offset: Pixels,
+}
+
 /// The item of `list` being dragged, if any.
 fn sliding<'a, K: ListKey>(list: &K, cx: &'a App) -> Option<&'a Slide<K>> {
     cx.try_global::<Slide<K>>().filter(|slide| slide.list == *list)
@@ -88,6 +99,7 @@ pub fn reorderable<K: ListKey>(
 ) -> Stateful<Div> {
     let moves = sliding(&list, cx).map_or(0, |slide| slide.moves);
     let offset = sliding(&list, cx).filter(|slide| slide.ix == ix).map(|slide| slide.offset);
+    let drawn = Drawn { ix, moves, offset: offset.unwrap_or_default() };
     let listening = list.clone();
     item.relative()
         .on_drag(Dragged { list, ix }, move |dragged: &Dragged<K>, grab, _, cx| {
@@ -112,7 +124,7 @@ pub fn reorderable<K: ListKey>(
             preview
         })
         .on_drag_move::<Dragged<K>>(move |event, window, cx| {
-            slide(&listening, ix, moves, offset.unwrap_or_default(), event, &on_move, window, cx)
+            slide(&listening, drawn, event, &on_move, window, cx)
         })
         .when_some(offset, |el, offset| match axis {
             Axis::Horizontal => el.left(offset),
@@ -142,19 +154,17 @@ pub fn confine<K: ListKey>(holder: Stateful<Div>, list: K, inset: Pixels) -> Sta
     })
 }
 
-/// The pointer moved during a drag: the dragged item follows it, and the neighbour at
-/// `here`, drawn when the item had taken `moves` places, swaps with it once passed.
-/// `drawn` is how far the item at `here` was drawn from its place.
+/// The pointer moved during a drag: the dragged item follows it, and the neighbour
+/// `drawn` swaps with it once passed, unless the item took a place since it was drawn.
 fn slide<K: ListKey>(
     list: &K,
-    here: usize,
-    moves: usize,
-    drawn: Pixels,
+    drawn: Drawn,
     event: &DragMoveEvent<Dragged<K>>,
     on_move: &dyn Fn(usize, usize, &mut Window, &mut App),
     window: &mut Window,
     cx: &mut App,
 ) {
+    let Drawn { ix: here, moves, offset: drawn } = drawn;
     let Some(slide) = sliding(list, cx).filter(|slide| slide.moves == moves) else {
         return;
     };

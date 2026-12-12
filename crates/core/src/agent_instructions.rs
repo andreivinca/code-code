@@ -7,6 +7,8 @@ use std::path::PathBuf;
 
 use anyhow::{Context as _, anyhow};
 
+use crate::paths;
+
 /// The suggestions code-code starts the file with.
 pub const DEFAULT: &str = "\
 # Suggestions for coding agents
@@ -42,7 +44,7 @@ each agent works with the project's files and tools at hand.
 
 /// Where the file is; `None` where the system has no config folder.
 pub fn path() -> Option<PathBuf> {
-    dirs::config_dir().map(|dir| dir.join("code-code").join("agent-instructions.md"))
+    paths::config_dir().map(|dir| dir.join("agent-instructions.md"))
 }
 
 /// The suggestions: the file's text, else [`DEFAULT`] while there is no file.

@@ -8,11 +8,10 @@ use std::sync::Mutex;
 
 use anyhow::{anyhow, ensure};
 use code_code_core::debugger::free_port;
-use code_code_core::install::{download_and_unpack, tool_dir};
+use code_code_core::install::{download_and_unpack, find_or_install, versioned_dir};
+use code_code_core::paths::program_name;
 use code_code_core::plugin::{DebugAdapter, DebugLaunch};
 use serde_json::json;
-
-use crate::toolchain::EXE;
 
 /// The CodeLLDB release to download.
 const VERSION: &str = "1.12.3";
@@ -26,21 +25,22 @@ static INSTALLING: Mutex<()> = Mutex::new(());
 
 /// The adapter, when it has been downloaded.
 pub fn find_codelldb() -> Option<PathBuf> {
-    adapter().filter(|program| program.is_file())
+    install_dir().map(|dir| program_in(&dir)).filter(|program| program.is_file())
 }
 
 /// The adapter, downloaded first when it is not there. Takes a while the first
 /// time, so call it off the UI thread.
 pub fn ensure_codelldb() -> anyhow::Result<PathBuf> {
-    let _installing = INSTALLING.lock().unwrap_or_else(|e| e.into_inner());
-    if let Some(program) = find_codelldb() {
-        return Ok(program);
-    }
+    find_or_install(&INSTALLING, find_codelldb, install)
+}
+
+/// Download the adapter's package and unpack it into its folder.
+fn install() -> anyhow::Result<PathBuf> {
     let platform = platform().ok_or_else(|| anyhow!("There is no Rust debugger (CodeLLDB) for this system"))?;
     let dir = install_dir().ok_or_else(|| anyhow!("There is no local app data folder to download the Rust debugger to"))?;
     let url = format!("https://github.com/vadimcn/codelldb/releases/download/v{VERSION}/codelldb-{platform}.vsix");
     download_and_unpack(&url, &dir, "the Rust debugger (CodeLLDB)")?;
-    let program = adapter().ok_or_else(|| anyhow!("There is no local app data folder for the Rust debugger"))?;
+    let program = program_in(&dir);
     ensure!(program.is_file(), "The Rust debugger download has no {}", program.display());
     make_executable(&dir.join("extension"))?;
     Ok(program)
@@ -87,7 +87,9 @@ fn platform() -> Option<&'static str> {
 fn make_executable(extension: &Path) -> anyhow::Result<()> {
     use std::os::unix::fs::PermissionsExt as _;
     for folder in [extension.join("adapter"), extension.join("lldb").join("bin"), extension.join("lldb").join("lib")] {
-        let Ok(entries) = std::fs::read_dir(&folder) else { continue };
+        let Ok(entries) = std::fs::read_dir(&folder) else {
+            continue;
+        };
         for entry in entries.flatten().filter(|entry| entry.path().is_file()) {
             std::fs::set_permissions(entry.path(), std::fs::Permissions::from_mode(0o755))?;
         }
@@ -100,11 +102,12 @@ fn make_executable(_extension: &Path) -> anyhow::Result<()> {
     Ok(())
 }
 
-fn adapter() -> Option<PathBuf> {
-    Some(install_dir()?.join("extension").join("adapter").join(format!("codelldb{EXE}")))
+/// The adapter in `dir`, the folder its package is unpacked into.
+fn program_in(dir: &Path) -> PathBuf {
+    dir.join("extension").join("adapter").join(program_name("codelldb"))
 }
 
 /// A folder per version, so a newer code-code downloads its own.
 fn install_dir() -> Option<PathBuf> {
-    tool_dir(&format!("codelldb-{VERSION}"))
+    versioned_dir("codelldb", VERSION)
 }

@@ -78,8 +78,8 @@ fn lock(answers: &Answers) -> std::sync::MutexGuard<'_, HashMap<String, String>>
 }
 
 impl Askpass {
-    /// Take the prompts of the `ssh` processes to `host`, asking through `events`.
-    pub(crate) fn start(host: &str, events: &Events) -> std::io::Result<Self> {
+    /// Take the prompts of the `ssh` processes to `machine`, asking through `events`.
+    pub(crate) fn start(machine: &str, events: &Events) -> std::io::Result<Self> {
         let listener = TcpListener::bind(("127.0.0.1", 0))?;
         let port = listener.local_addr()?.port();
         let (token, closed) = (new_token(), Arc::new(AtomicBool::new(false)));
@@ -97,7 +97,7 @@ impl Askpass {
             }
         });
         let passwords = Passwords::default();
-        let (title, events, typed) = (format!("ssh {host}"), events.clone(), passwords.clone());
+        let (title, events, typed) = (format!("ssh {machine}"), events.clone(), passwords.clone());
         runtime::spawn(async move {
             while let Ok(Asked { prompt, answer }) = asked.recv().await {
                 let secret = is_secret(&prompt);
@@ -151,12 +151,16 @@ impl Drop for Askpass {
 
 /// Answer one helper: pass its prompt on, then send it the answer.
 fn serve_helper(stream: TcpStream, token: &str, to_engine: &Sender<Asked>) {
-    let Ok(mut writer) = stream.try_clone() else { return };
+    let Ok(mut writer) = stream.try_clone() else {
+        return;
+    };
     let mut line = String::new();
     if BufReader::new(stream).read_line(&mut line).is_err() {
         return;
     }
-    let Ok(Prompt { token: given, prompt }) = serde_json::from_str(&line) else { return };
+    let Ok(Prompt { token: given, prompt }) = serde_json::from_str(&line) else {
+        return;
+    };
     if given != token {
         return;
     }
@@ -229,7 +233,9 @@ mod tests {
                 let handle = handle.clone();
                 move || ask(&handle, "me@machine's password: ").unwrap()
             });
-            let Ok(Event::Ask(question)) = asked.recv().await else { panic!("no question") };
+            let Ok(Event::Ask(question)) = asked.recv().await else {
+                panic!("no question");
+            };
             assert_eq!((question.title.as_str(), question.secret), ("ssh me@machine", true));
             question.answer(Some("hunter2".into()));
             assert_eq!(helper.await.as_deref(), Some("hunter2"));

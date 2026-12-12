@@ -77,7 +77,9 @@ impl Workspace {
     /// prints them, errors first. Builds may print them again in a summary, so equal
     /// lines count once.
     pub(super) fn build_diagnostics(&self, build: &Terminal) -> Vec<Diagnostic> {
-        let Some(project) = &self.project else { return Vec::new() };
+        let Some(project) = &self.project else {
+            return Vec::new();
+        };
         let mut seen = HashSet::new();
         let mut found: Vec<Diagnostic> =
             build.text_lines().into_iter().filter(|l| seen.insert(l.clone())).filter_map(|l| project.model().parse_diagnostic(&l)).collect();
@@ -95,11 +97,6 @@ impl Workspace {
             .ok_or_else(|| anyhow::anyhow!("Build, run and debug need a project code-code can build and run (a .NET solution, a Node.js package), and none is open"))?;
         anyhow::ensure!(self.run.state == RunState::Idle, "The project is already {}; stop it first", self.run.state.as_str());
         Ok(model)
-    }
-
-    fn ensure_started(&self) -> anyhow::Result<()> {
-        anyhow::ensure!(self.run.state == RunState::Building, "{}", self.status);
-        Ok(())
     }
 
     /// Choose, for each run menu section named, the choice given (its id or label):
@@ -128,8 +125,7 @@ impl Workspace {
         let plan = match plan {
             Ok(plan) => plan,
             Err(error) => {
-                self.report_error(format!("{error:#}"));
-                return self.ensure_started();
+                return Err(self.reported(format!("{error:#}")));
             }
         };
         self.save_all();
@@ -137,8 +133,7 @@ impl Workspace {
         match plan.build {
             Some(build) => {
                 self.run.pending = Some(plan.apps);
-                self.begin_build(Ok(build), false);
-                self.ensure_started()
+                self.begin_build(build, false)
             }
             None => {
                 self.remove_managed_terminals();
@@ -152,29 +147,37 @@ impl Workspace {
         let plan = self.ensure_idle()?.build_plan(&scope, rebuild);
         self.save_all();
         self.run.pending = None;
-        self.begin_build(plan, rebuild);
-        self.ensure_started()
-    }
-
-    fn begin_build(&mut self, plan: anyhow::Result<BuildPlan>, rebuild: bool) {
         let plan = match plan {
             Ok(plan) => plan,
             Err(e) => {
-                self.report_error(format!("Could not prepare build: {e:#}"));
-                return;
+                return Err(self.reported(format!("Could not prepare build: {e:#}")));
             }
         };
+        self.begin_build(plan, rebuild)
+    }
+
+    /// Start the build of `plan` in a tab of its own; the user is told when it cannot start.
+    fn begin_build(&mut self, plan: BuildPlan, rebuild: bool) -> anyhow::Result<()> {
         self.remove_managed_terminals();
         self.run.state = RunState::Building;
         self.run.errors = 0;
         self.run.warnings = 0;
         self.status = "Build started...".into();
-        self.show_terminal = true;
-        let title = if rebuild { "Rebuild" } else { "Build" };
-        if self.add_terminal(TerminalKind::Build, title, Some(plan.command), plan.dir).is_none() {
-            self.run.state = RunState::Idle;
+        self.bottom_panel_visible = true;
+        let title = if rebuild {
+            "Rebuild"
+        } else {
+            "Build"
+        };
+        let started = self.add_terminal(TerminalKind::Build, title, Some(plan.command), plan.dir);
+        match started {
+            Ok(build) => self.reveal_terminal(build),
+            Err(_) => {
+                self.run.state = RunState::Idle;
+            }
         }
         self.changed();
+        started.map(|_| ())
     }
 
     pub fn stop(&mut self) {
@@ -206,12 +209,7 @@ impl Workspace {
             Some(Some(Exit::Code(_))) => BuildState::Failed,
             Some(Some(Exit::Killed)) => BuildState::Stopped,
         };
-        let running_apps = self
-            .terminals
-            .iter()
-            .filter(|t| matches!(t.kind, TerminalKind::Run(_)) && t.is_running())
-            .map(|t| t.title.clone())
-            .collect();
+        let running_apps = self.running_apps().map(|t| t.title.clone()).collect();
         BuildReport { build: state, diagnostics, running_apps }
     }
 
@@ -241,12 +239,15 @@ impl Workspace {
     fn start_apps(&mut self, apps: Vec<App>) {
         self.run.state = RunState::Running;
         self.status = "Running".into();
-        self.show_terminal = true;
+        self.bottom_panel_visible = true;
         for app in apps {
             if self.run.debug {
                 self.start_debugging(&app.name, app.debug);
-            } else if self.add_terminal(TerminalKind::Run(app.name.clone()), &app.name, Some(app.run), app.dir).is_none() {
-                continue;
+            } else {
+                let Ok(terminal) = self.add_terminal(TerminalKind::Run(app.name.clone()), &app.name, Some(app.run), app.dir) else {
+                    continue;
+                };
+                self.reveal_terminal(terminal);
             }
             if let Some(url) = app.browser_url {
                 self.open_browser_when_ready(url);
@@ -261,12 +262,10 @@ impl Workspace {
 
     /// One of the started apps ended; the run is over when the last one has.
     pub(super) fn on_app_exited(&mut self, name: &str, exit: Exit) {
-        if let Some(code) = exit.code().filter(|code| *code != 0) {
-            if self.run.state == RunState::Running {
-                self.status = format!("{name} exited with code {code}");
-            }
+        if let Some(code) = exit.code().filter(|code| *code != 0) && self.run.state == RunState::Running {
+            self.status = format!("{name} exited with code {code}");
         }
-        let any_running = self.terminals.iter().any(|t| matches!(t.kind, TerminalKind::Run(_)) && t.is_running());
+        let any_running = self.running_apps().next().is_some();
         if self.run.state == RunState::Running && !any_running {
             self.run.state = RunState::Idle;
             // A debugger may not say how the app ended (js-debug does not); only a failure stays in the status bar.
@@ -279,7 +278,9 @@ impl Workspace {
 
     /// Ask for the browser at `url` once the app accepts connections there.
     fn open_browser_when_ready(&self, url: String) {
-        let Some(address) = host_port(&url) else { return };
+        let Some(address) = host_port(&url) else {
+            return;
+        };
         let (this, events) = (self.this.clone(), self.events.clone());
         runtime::spawn(async move {
             for _ in 0..240 {
@@ -315,7 +316,9 @@ fn host_port(url: &str) -> Option<String> {
     let authority = rest.split(['/', '?', '#']).next()?;
     if authority.contains(':') && !authority.ends_with(']') {
         Some(authority.to_string())
+    } else if scheme == "https" {
+        Some(format!("{authority}:443"))
     } else {
-        Some(format!("{authority}:{}", if scheme == "https" { 443 } else { 80 }))
+        Some(format!("{authority}:80"))
     }
 }

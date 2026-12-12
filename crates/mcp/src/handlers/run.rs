@@ -1,21 +1,19 @@
 //! Building, starting and stopping what the project starts, choosing it, and the
 //! tools its plugin adds.
 
-use std::time::Instant;
-
 use code_code_core::Ide;
 use code_code_core::runtime::{self, Model};
 use code_code_core::plugin::BuildScope;
 use code_code_core::workspace::{RunState, Workspace, WorkspaceState as _};
 use serde_json::Value;
 
-use super::{POLL, resolve, timeout};
+use super::{POLL, resolve, timeout, wait_until};
 use crate::ToolArgs;
 use crate::reports;
 
 pub(super) fn get_build_errors(ide: &Model<Ide>, args: &ToolArgs) -> anyhow::Result<Value> {
     let workspace = resolve(ide, args)?;
-    Ok(reports::build_report(&workspace.read()))
+    Ok(reports::build_json(&workspace.read()))
 }
 
 pub(super) async fn build(ide: &Model<Ide>, args: &ToolArgs) -> anyhow::Result<Value> {
@@ -28,8 +26,18 @@ pub(super) async fn build(ide: &Model<Ide>, args: &ToolArgs) -> anyhow::Result<V
     after_build(workspace, args).await
 }
 
+/// Build what the project starts, then start it (F5).
+pub(super) async fn start(ide: &Model<Ide>, args: &ToolArgs) -> anyhow::Result<Value> {
+    start_apps(false, ide, args).await
+}
+
+/// Stop what runs, then build what the project starts and start it again.
+pub(super) async fn restart(ide: &Model<Ide>, args: &ToolArgs) -> anyhow::Result<Value> {
+    start_apps(true, ide, args).await
+}
+
 /// Start what the project starts, stopping what runs first when `restart` is set.
-pub(super) async fn start(restart: bool, ide: &Model<Ide>, args: &ToolArgs) -> anyhow::Result<Value> {
+async fn start_apps(restart: bool, ide: &Model<Ide>, args: &ToolArgs) -> anyhow::Result<Value> {
     let workspace = resolve(ide, args)?;
     let options = args.run_options()?;
     workspace.update(|w| {
@@ -45,7 +53,7 @@ pub(super) async fn start(restart: bool, ide: &Model<Ide>, args: &ToolArgs) -> a
 pub(super) fn stop(ide: &Model<Ide>, args: &ToolArgs) -> anyhow::Result<Value> {
     let workspace = resolve(ide, args)?;
     workspace.update(Workspace::stop);
-    Ok(reports::build_report(&workspace.read()))
+    Ok(reports::build_json(&workspace.read()))
 }
 
 pub(super) fn set_run_options(ide: &Model<Ide>, args: &ToolArgs) -> anyhow::Result<Value> {
@@ -70,20 +78,14 @@ pub(super) fn plugin_tool(kind: &str, name: &str, ide: &Model<Ide>, args: &ToolA
 }
 
 /// Report a build that was just started, after it ends unless the call says not to wait.
+/// The first look comes one [`POLL`] after the build started, and that wait is part of the timeout.
 async fn after_build(workspace: Model<Workspace>, args: &ToolArgs) -> anyhow::Result<Value> {
     if !args.flag("wait", true) {
         return Ok(reports::status_json(&workspace.read()));
     }
     let timeout = timeout(args, 600);
-    let deadline = Instant::now() + timeout;
-    loop {
-        runtime::sleep(POLL).await;
-        if workspace.read().run_state() != RunState::Building {
-            break;
-        }
-        if Instant::now() >= deadline {
-            anyhow::bail!("Still building after {}s; check again with get_build_errors", timeout.as_secs());
-        }
-    }
-    Ok(reports::build_report(&workspace.read()))
+    runtime::sleep(POLL).await;
+    let built = wait_until(timeout.saturating_sub(POLL), || workspace.read().run_state() != RunState::Building).await;
+    anyhow::ensure!(built, "Still building after {}s; check again with get_build_errors", timeout.as_secs());
+    Ok(reports::build_json(&workspace.read()))
 }

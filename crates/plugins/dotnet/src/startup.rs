@@ -11,9 +11,30 @@ pub enum Startup {
     Project(usize),
 }
 
+/// Run menu choice ids of the Startup section.
+const PROFILE_CHOICE: &str = "profile:";
+const PROJECT_CHOICE: &str = "project:";
+
 impl Startup {
     /// Marks a saved startup that is a project's path rather than a profile's name.
     const PROJECT_PREFIX: &'static str = "project:";
+
+    /// Its choice id in the run menu's Startup section.
+    pub fn choice_id(&self) -> String {
+        match self {
+            Startup::Profile(name) => format!("{PROFILE_CHOICE}{name}"),
+            Startup::Project(ix) => format!("{PROJECT_CHOICE}{ix}"),
+        }
+    }
+
+    /// The startup a choice id names, if the solution has it.
+    pub fn from_choice_id(choice: &str, solution: &Solution) -> Option<Self> {
+        match (choice.strip_prefix(PROFILE_CHOICE), choice.strip_prefix(PROJECT_CHOICE)) {
+            (Some(name), _) if solution.launch_profiles.iter().any(|p| p.name == name) => Some(Startup::Profile(name.to_string())),
+            (_, Some(ix)) => ix.parse().ok().filter(|ix| *ix < solution.projects.len()).map(Startup::Project),
+            _ => None,
+        }
+    }
 
     /// The startup as the state file keeps it.
     pub fn to_saved(&self, solution: &Solution) -> String {

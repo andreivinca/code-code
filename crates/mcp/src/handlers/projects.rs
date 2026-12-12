@@ -22,14 +22,18 @@ pub(super) fn open_project(ide: &Model<Ide>, args: &ToolArgs) -> anyhow::Result<
     let path = args.required_path("path")?;
     anyhow::ensure!(path.exists(), "No such file or folder: {}", path.display());
     ide.update(|ide| {
-        let count = ide.projects().len();
-        let ix = ide.open_project(path)?;
-        let project = &ide.projects()[ix];
+        let opened = ide.open_project(path)?;
+        let project = &ide.projects()[opened.index];
+        let action = if opened.added {
+            "added"
+        } else {
+            "activated"
+        };
         Ok(json!({
             "project": project.name(),
             "path": project.path(),
             "branch": project.detail(),
-            "action": if ide.projects().len() > count { "added" } else { "activated" },
+            "action": action,
             "hint": "Pass this path as `project` to build, start and the other tools.",
         }))
     })
@@ -76,7 +80,7 @@ pub(super) fn switch_worktree(ide: &Model<Ide>, args: &ToolArgs) -> anyhow::Resu
 }
 
 /// Take a project out of the list, as its close button does; one with unsaved changes
-/// only when the call says to discard them. A remote project goes on where it runs.
+/// only when the call says to discard them. A remote project closes on its machine too.
 pub(super) fn close_project(ide: &Model<Ide>, args: &ToolArgs) -> anyhow::Result<Value> {
     let discard = args.boolean("discard", false)?;
     ide.update(|ide| {
@@ -92,7 +96,7 @@ pub(super) fn close_project(ide: &Model<Ide>, args: &ToolArgs) -> anyhow::Result
 
 /// Move a project to another place in the list, as dragging its row does.
 pub(super) fn move_project(ide: &Model<Ide>, args: &ToolArgs) -> anyhow::Result<Value> {
-    let to = args.number("to").and_then(|to| usize::try_from(to).ok()).ok_or_else(|| anyhow::anyhow!("`to` is required: a zero-based index in the list"))?;
+    let to = args.required_index("to", "index in the list")?;
     ide.update(|ide| {
         let ix = ide.project_index(args.text("project"))?;
         let count = ide.projects().len();

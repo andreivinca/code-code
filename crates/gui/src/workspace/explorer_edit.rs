@@ -108,7 +108,9 @@ impl WorkspaceView {
         if !matches!(explorer::kind_of(id), NodeKind::File | NodeKind::Folder) {
             return;
         }
-        let Some(path) = explorer::path_of(id) else { return };
+        let Some(path) = explorer::path_of(id) else {
+            return;
+        };
         let checked = self.model.read().check_not_project_folder(&path);
         if let Err(error) = checked {
             self.report(&error);
@@ -138,7 +140,9 @@ impl WorkspaceView {
 
     /// Ctrl+V: paste into the selected folder, or into the folder of the selected file.
     pub(super) fn paste_selected(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        let Some(id) = self.selected_row(cx) else { return };
+        let Some(id) = self.selected_row(cx) else {
+            return;
+        };
         let folder = self.model.read().folder_at_row(&id);
         if let Some(folder) = folder {
             self.paste_into(folder, window, cx);
@@ -153,7 +157,9 @@ impl WorkspaceView {
     /// Drop: move the dragged file or folder into the folder at row `id`, and open that folder.
     pub(super) fn drop_on(&mut self, dragged: &DraggedEntry, id: &str, window: &mut Window, cx: &mut Context<Self>) {
         let folder = self.model.read().folder_at_row(id);
-        let Some(folder) = folder else { return };
+        let Some(folder) = folder else {
+            return;
+        };
         let id = id.to_string();
         self.send_then(Command::MovePath { from: dragged.path.clone(), folder }, window, cx, move |this, _, _, cx| {
             if explorer::kind_of(&id) != NodeKind::File {
@@ -168,7 +174,9 @@ impl WorkspaceView {
         if !matches!(kind, NodeKind::File | NodeKind::Folder) {
             return;
         }
-        let Some(path) = explorer::path_of(id) else { return };
+        let Some(path) = explorer::path_of(id) else {
+            return;
+        };
         let checked = self.model.read().check_not_project_folder(&path);
         if let Err(error) = checked {
             self.report(&error);
@@ -185,7 +193,9 @@ impl WorkspaceView {
 
     /// Add an empty row under the folder or project `parent` to type a new file's or folder's name in.
     pub(super) fn begin_create(&mut self, parent: &str, folder: bool, window: &mut Window, cx: &mut Context<Self>) {
-        let Some(dir) = self.model.read().folder_of_row(parent) else { return };
+        let Some(dir) = self.model.read().folder_of_row(parent) else {
+            return;
+        };
         let id = match folder {
             true => NEW_FOLDER_ID,
             false => NEW_FILE_ID,
@@ -231,7 +241,9 @@ impl WorkspaceView {
 
     /// Rename or create with the name typed. `refocus` gives the tree the keyboard back.
     fn finish_naming(&mut self, refocus: bool, window: &mut Window, cx: &mut Context<Self>) {
-        let Some(naming) = self.explorer.naming.take() else { return };
+        let Some(naming) = self.explorer.naming.take() else {
+            return;
+        };
         let name = naming.input.read(cx).value().trim().to_string();
         self.refresh_explorer(None, cx);
         if refocus {
@@ -260,7 +272,9 @@ impl WorkspaceView {
 
     /// Paste the copied file into `folder`.
     pub(super) fn paste_into(&mut self, folder: PathBuf, window: &mut Window, cx: &mut Context<Self>) {
-        let Some(from) = self.explorer.copied.clone() else { return };
+        let Some(from) = self.explorer.copied.clone() else {
+            return;
+        };
         self.send(Command::CopyPath { from, folder }, window, cx);
     }
 }

@@ -1,0 +1,226 @@
+//! The tools agents can call: their names, their descriptions for `tools/list`
+//! and the arguments of a call. `handlers` runs them.
+
+mod args;
+mod definitions;
+mod id;
+mod plugin;
+mod schema;
+
+use serde_json::{Value, json};
+use strum::{EnumIter, EnumString, IntoEnumIterator as _, IntoStaticStr};
+
+pub use args::ToolArgs;
+pub(crate) use id::ToolId;
+pub(crate) use plugin::PluginTool;
+
+use schema::machine;
+
+/// Every tool of the server, in the order `tools/list` reports them; a tool's name is
+/// its variant's in snake_case. Adding a variant makes the compiler ask for its
+/// description in `definitions`, whether it acts on a project, and its handler in `handlers`.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, EnumIter, EnumString, IntoStaticStr)]
+#[strum(serialize_all = "snake_case")]
+pub enum Tool {
+    ListProjects,
+    GetStatus,
+    Build,
+    GetBuildErrors,
+    Start,
+    Stop,
+    Restart,
+    GetTerminalOutput,
+    ListTerminals,
+    OpenTerminal,
+    SelectTerminal,
+    CloseTerminal,
+    ExecuteTerminalCommand,
+    SendTerminalInput,
+    PasteTerminalImage,
+    RenameTerminal,
+    MoveTerminal,
+    SelectTerminalText,
+    GetTerminalSelection,
+    SetBottomPanelVisibility,
+    SetRunOptions,
+    OpenProject,
+    ListWorktrees,
+    SwitchWorktree,
+    OpenFile,
+    NavigateBack,
+    NavigateForward,
+    RevealInExplorer,
+    SetBreakpoints,
+    ListBreakpoints,
+    GetDebugState,
+    Continue,
+    Step,
+    Pause,
+    Evaluate,
+    AddWatch,
+    RemoveWatch,
+    GetWatches,
+    CreateFile,
+    CreateFolder,
+    Rename,
+    Move,
+    CopyFile,
+    Delete,
+    GoToDefinition,
+    ReadFile,
+    EditFile,
+    WriteFile,
+    SaveFile,
+    SaveAll,
+    CloseFile,
+    MoveFileTab,
+    SearchFiles,
+    ListFiles,
+    RunExplorerAction,
+    GetGitChanges,
+    ListBranches,
+    SwitchBranch,
+    CloseProject,
+    MoveProject,
+    ListMachines,
+    RemoveMachine,
+    WaitForEvents,
+    GetEditorContext,
+    GetAgentInstructions,
+    OpenAgentInstructions,
+}
+
+impl Tool {
+    pub fn name(self) -> &'static str {
+        self.into()
+    }
+
+    pub fn from_name(name: &str) -> Option<Tool> {
+        name.parse().ok()
+    }
+
+    /// Whether the tool acts on one project (the one `project` names, else the active
+    /// one) rather than on the list of projects. Such a call for a remote project runs
+    /// where that project runs, and one that names a `machine` runs on that machine.
+    pub fn acts_on_project(self) -> bool {
+        match self {
+            Tool::ListProjects | Tool::OpenProject | Tool::CloseProject | Tool::MoveProject | Tool::ListMachines
+            | Tool::RemoveMachine | Tool::GetAgentInstructions | Tool::OpenAgentInstructions => false,
+            Tool::GetStatus | Tool::Build | Tool::GetBuildErrors | Tool::Start | Tool::Stop | Tool::Restart
+            | Tool::GetTerminalOutput | Tool::ListTerminals | Tool::OpenTerminal | Tool::SelectTerminal | Tool::CloseTerminal
+            | Tool::ExecuteTerminalCommand | Tool::SendTerminalInput | Tool::PasteTerminalImage | Tool::RenameTerminal
+            | Tool::MoveTerminal | Tool::SelectTerminalText | Tool::GetTerminalSelection | Tool::SetBottomPanelVisibility
+            | Tool::SetRunOptions | Tool::ListWorktrees | Tool::SwitchWorktree | Tool::OpenFile | Tool::NavigateBack
+            | Tool::NavigateForward | Tool::RevealInExplorer | Tool::SetBreakpoints | Tool::ListBreakpoints | Tool::GetDebugState
+            | Tool::Continue | Tool::Step | Tool::Pause | Tool::Evaluate | Tool::AddWatch | Tool::RemoveWatch | Tool::GetWatches
+            | Tool::CreateFile | Tool::CreateFolder | Tool::Rename | Tool::Move | Tool::CopyFile | Tool::Delete
+            | Tool::GoToDefinition | Tool::ReadFile | Tool::EditFile | Tool::WriteFile | Tool::SaveFile | Tool::SaveAll
+            | Tool::CloseFile | Tool::MoveFileTab | Tool::SearchFiles | Tool::ListFiles | Tool::RunExplorerAction
+            | Tool::GetGitChanges | Tool::ListBranches | Tool::SwitchBranch | Tool::WaitForEvents | Tool::GetEditorContext => true,
+        }
+    }
+
+    /// Whether the tool only changes what a person sees of the project (the tab shown,
+    /// the order of tabs, a highlight), which the work itself never needs.
+    pub fn is_ui(self) -> bool {
+        matches!(
+            self,
+            Tool::OpenFile
+                | Tool::NavigateBack
+                | Tool::NavigateForward
+                | Tool::RevealInExplorer
+                | Tool::SelectTerminal
+                | Tool::MoveTerminal
+                | Tool::SelectTerminalText
+                | Tool::SetBottomPanelVisibility
+                | Tool::MoveFileTab
+                | Tool::MoveProject
+                | Tool::OpenAgentInstructions
+        )
+    }
+
+    /// What `tools/list` says of the tool: its definition, with the `machine` argument
+    /// when it acts on a project, marked when it is a UI tool.
+    fn listed(self) -> Value {
+        let mut definition = self.definition();
+        if self.acts_on_project() {
+            definition["inputSchema"]["properties"]["machine"] = machine();
+        }
+        if self.is_ui() {
+            ui_tool(definition)
+        } else {
+            definition
+        }
+    }
+}
+
+/// What `tools/list` answers: the server's tools, then the window's, then the plugins'.
+pub(super) fn catalog(plugin_tools: &[PluginTool], window_tools: &[Value]) -> Vec<Value> {
+    let window = window_tools.iter().cloned().map(ui_tool);
+    Tool::iter().map(Tool::listed).chain(window).chain(plugin_tools.iter().map(|tool| tool.definition.clone())).collect()
+}
+
+/// What the description of a UI tool starts with.
+const UI_PREFIX: &str = "UI tool: ";
+
+/// Mark `definition` as a UI tool's: it only changes what a person sees, to show them
+/// what is happening, and is never needed for the work. Its description starts with
+/// [`UI_PREFIX`], and its `_meta` gives its category.
+fn ui_tool(mut definition: Value) -> Value {
+    let description = definition["description"].as_str().unwrap_or_default();
+    definition["description"] = json!(format!("{UI_PREFIX}{description}"));
+    definition["_meta"] = json!({ "code-code/category": "ui" });
+    definition
+}
+
+#[cfg(test)]
+mod tests {
+    use serde_json::json;
+    use strum::IntoEnumIterator as _;
+
+    use super::Tool;
+
+    #[test]
+    fn every_tool_is_listed_under_its_own_name() {
+        let listed: Vec<String> = super::catalog(&[], &[]).iter().map(|t| t["name"].as_str().unwrap_or_default().to_string()).collect();
+        let names: Vec<&str> = Tool::iter().map(Tool::name).collect();
+        assert_eq!(listed, names);
+        for tool in Tool::iter() {
+            assert_eq!(Tool::from_name(tool.name()), Some(tool));
+        }
+        assert_eq!(Tool::from_name("nope"), None);
+    }
+
+    #[test]
+    fn the_tools_keep_their_names_and_their_order() {
+        let expected = [
+            "list_projects", "get_status", "build", "get_build_errors", "start", "stop", "restart",
+            "get_terminal_output", "list_terminals", "open_terminal", "select_terminal", "close_terminal",
+            "execute_terminal_command", "send_terminal_input", "paste_terminal_image", "rename_terminal",
+            "move_terminal", "select_terminal_text", "get_terminal_selection", "set_bottom_panel_visibility",
+            "set_run_options", "open_project", "list_worktrees", "switch_worktree", "open_file", "navigate_back",
+            "navigate_forward", "reveal_in_explorer", "set_breakpoints", "list_breakpoints", "get_debug_state",
+            "continue", "step", "pause", "evaluate", "add_watch", "remove_watch", "get_watches", "create_file",
+            "create_folder", "rename", "move", "copy_file", "delete", "go_to_definition", "read_file", "edit_file",
+            "write_file", "save_file", "save_all", "close_file", "move_file_tab", "search_files", "list_files",
+            "run_explorer_action", "get_git_changes", "list_branches", "switch_branch", "close_project",
+            "move_project", "list_machines", "remove_machine", "wait_for_events", "get_editor_context",
+            "get_agent_instructions", "open_agent_instructions",
+        ];
+        let listed: Vec<String> = super::catalog(&[], &[]).iter().map(|t| t["name"].as_str().unwrap_or_default().to_string()).collect();
+        assert_eq!(listed, expected);
+    }
+
+    #[test]
+    fn ui_tools_say_so_and_the_others_do_not() {
+        let window_tool = json!({ "name": "select_right_panel_tab", "description": "Show a tab." });
+        let listed = super::catalog(&[], &[window_tool]);
+        let find = |name: &str| listed.iter().find(|t| t["name"] == name).cloned().unwrap_or_default();
+        for name in ["select_right_panel_tab", "open_file", "reveal_in_explorer"] {
+            assert!(find(name)["description"].as_str().unwrap_or_default().starts_with("UI tool: "), "{name}");
+            assert_eq!(find(name)["_meta"]["code-code/category"], "ui", "{name}");
+        }
+        assert!(!find("get_git_changes")["description"].as_str().unwrap_or_default().starts_with("UI tool: "));
+        assert!(find("get_git_changes").get("_meta").is_none());
+    }
+}

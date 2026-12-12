@@ -26,11 +26,15 @@ use gpui_kit::component::scroll::Scrollbar;
 use gpui_kit::component::Sizable as _;
 use gpui_kit::*;
 
+use crate::theme;
 use colors::to_hsla;
 use keys::key_to_bytes;
 use scrollbar::TerminalScroll;
 
-const FONT_SIZE: f32 = 13.;
+/// The key context of a focused terminal, which takes Tab and Shift+Tab as input
+/// instead of moving focus.
+pub const KEY_CONTEXT: &str = "Terminal";
+
 const LINE_HEIGHT: f32 = 18.;
 
 pub struct TerminalView {
@@ -128,7 +132,9 @@ impl TerminalView {
 
     /// Paste the clipboard's text; without text, its image, as a file the program can read.
     fn paste(&self, cx: &mut Context<Self>) {
-        let Some(clipboard) = cx.read_from_clipboard() else { return };
+        let Some(clipboard) = cx.read_from_clipboard() else {
+            return;
+        };
         if let Some(text) = clipboard.text() {
             self.tell(TerminalAction::Paste(text), cx);
             return;
@@ -185,12 +191,7 @@ impl TerminalView {
         let lines = self.scroll_remainder.trunc() as i32;
         if lines != 0 {
             self.scroll_remainder -= lines as f32;
-            let bounds = self.bounds.get();
-            let (column, row) = bounds.map_or((0, 0), |bounds| {
-                let column = (f32::from(event.position.x - bounds.origin.x) / f32::from(self.cell_width)).floor().max(0.) as usize;
-                let row = (f32::from(event.position.y - bounds.origin.y) / LINE_HEIGHT).floor().max(0.) as usize;
-                (column.min(self.grid.columns - 1), row.min(self.grid.lines - 1))
-            });
+            let (column, row) = self.cell_at(event.position).map_or((0, 0), |cell| (cell.column, cell.row));
             let action = match mouse::wheel_bytes(self.mode, event.modifiers, column, row, lines) {
                 Some(bytes) => TerminalAction::Write(bytes),
                 None => TerminalAction::Scroll(lines),
@@ -214,7 +215,9 @@ impl TerminalView {
     /// A double click on a build error's line also opens the file at the error.
     fn on_mouse_down(&mut self, event: &MouseDownEvent, window: &mut Window, cx: &mut Context<Self>) {
         self.focus.focus(window, cx);
-        let Some(cell) = self.cell_at(event.position) else { return };
+        let Some(cell) = self.cell_at(event.position) else {
+            return;
+        };
         if event.modifiers.shift {
             self.tell(TerminalAction::ExtendSelection(cell), cx);
         } else {
@@ -238,7 +241,9 @@ impl TerminalView {
         if !self.selecting {
             return;
         }
-        let Some(bounds) = self.bounds.get() else { return };
+        let Some(bounds) = self.bounds.get() else {
+            return;
+        };
         if position.y < bounds.top() {
             self.tell(TerminalAction::Scroll(1), cx);
         } else if position.y > bounds.bottom() {
@@ -258,7 +263,7 @@ impl Render for TerminalView {
         let selection_bg = theme.selection;
         let font = gpui_kit::font(theme.mono_font_family.clone());
         let font_id = window.text_system().resolve_font(&font);
-        self.cell_width = window.text_system().advance(font_id, px(FONT_SIZE), 'm').map(|s| s.width).unwrap_or(px(8.));
+        self.cell_width = window.text_system().advance(font_id, theme::MONO_FONT_SIZE, 'm').map(|s| s.width).unwrap_or(px(8.));
 
         // Fit the grid to the space measured on the previous frame.
         if let Some(bounds) = self.bounds.get() {
@@ -325,7 +330,7 @@ impl Render for TerminalView {
         let view = cx.entity().downgrade();
         div()
             .id("terminal")
-            .key_context("Terminal")
+            .key_context(KEY_CONTEXT)
             .track_focus(&self.focus)
             .size_full()
             .relative()
@@ -346,7 +351,7 @@ impl Render for TerminalView {
                 } else {
                     div()
                         .h(px(LINE_HEIGHT))
-                        .text_size(px(FONT_SIZE))
+                        .text_size(theme::MONO_FONT_SIZE)
                         .line_height(px(LINE_HEIGHT))
                         .whitespace_nowrap()
                         .child(StyledText::new(text).with_runs(runs))

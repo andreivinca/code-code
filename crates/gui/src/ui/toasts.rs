@@ -6,7 +6,7 @@ use gpui_kit::component::{ActiveTheme as _, Icon, IconName, h_flex, v_flex};
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
 
-use crate::ui::buttons;
+use crate::ui::{buttons, popup};
 
 /// The errors shown, newest last.
 #[derive(Default)]
@@ -58,7 +58,7 @@ impl Render for Toasts {
                     .bg(popover)
                     .border_1()
                     .border_color(border)
-                    .rounded(px(10.))
+                    .rounded(popup::RADIUS)
                     .shadow_lg()
                     .child(div().pt_1p5().child(Icon::new(IconName::CircleX).text_color(danger)))
                     .child(

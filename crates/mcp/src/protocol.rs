@@ -7,7 +7,7 @@ use code_code_core::agent_instructions;
 use serde_json::{Value, json};
 use smol::channel::{Sender, bounded};
 
-use super::tools::{PluginTool, Tool, ToolArgs, catalog};
+use super::tools::{PluginTool, ToolArgs, ToolId, catalog};
 
 const PROTOCOL_VERSIONS: &[&str] = &["2025-06-18", "2025-03-26", "2024-11-05"];
 
@@ -26,48 +26,6 @@ tool given `machine` runs there, so `get_terminal_output` and `send_terminal_inp
 change what the user sees in the code-code window (a panel, a tab, a highlight): use them to show the user what is \
 happening or when the user asks to see something, never to get the work done; the other tools read and do everything \
 the work needs. The user's suggestions for agents follow; `get_agent_instructions` reads them again.";
-
-/// Which tool a call is for.
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub enum ToolId {
-    Server(Tool),
-    /// A plugin's tool, for the projects of its `kind`.
-    Plugin { kind: String, name: String },
-    /// A tool of the remote plugin of `kind`.
-    Remote { kind: String, name: String },
-    /// A tool of the window that serves MCP ([`crate::WindowTools`]).
-    Window(String),
-}
-
-impl ToolId {
-    /// The server's tool called `name`, else the plugin tool of `plugin_tools` called so.
-    pub(crate) fn find(name: &str, plugin_tools: &[PluginTool]) -> Option<ToolId> {
-        Tool::from_name(name).map(ToolId::Server).or_else(|| {
-            let tool = plugin_tools.iter().find(|tool| tool.name == name)?;
-            let (kind, name) = (tool.kind.clone(), tool.name.clone());
-            Some(match tool.remote {
-                true => ToolId::Remote { kind, name },
-                false => ToolId::Plugin { kind, name },
-            })
-        })
-    }
-
-    pub fn name(&self) -> &str {
-        match self {
-            ToolId::Server(tool) => tool.name(),
-            ToolId::Plugin { name, .. } | ToolId::Remote { name, .. } | ToolId::Window(name) => name,
-        }
-    }
-
-    /// Whether the call acts on one project; see [`Tool::acts_on_project`].
-    pub(crate) fn acts_on_project(&self) -> bool {
-        match self {
-            ToolId::Server(tool) => tool.acts_on_project(),
-            ToolId::Plugin { .. } => true,
-            ToolId::Remote { .. } | ToolId::Window(_) => false,
-        }
-    }
-}
 
 /// A `tools/call` for the engine's thread to run.
 pub struct ToolCall {
@@ -104,7 +62,7 @@ pub(super) fn handle_payload(payload: Value, router: &Router) -> Option<Value> {
     match payload {
         Value::Array(messages) => {
             let responses: Vec<Value> = messages.into_iter().filter_map(|m| handle_message(m, router)).collect();
-            (!responses.is_empty()).then(|| Value::Array(responses))
+            (!responses.is_empty()).then_some(Value::Array(responses))
         }
         message => handle_message(message, router),
     }
@@ -161,7 +119,11 @@ fn call_tool(params: &Value, router: &Router) -> Result<Value, (i64, String)> {
     // Tool failures are results the model should see, not protocol errors.
     Ok(match outcome {
         Ok(value) => {
-            let text = if let Value::String(s) = &value { s.clone() } else { serde_json::to_string_pretty(&value).unwrap_or_default() };
+            let text = if let Value::String(s) = &value {
+                s.clone()
+            } else {
+                serde_json::to_string_pretty(&value).unwrap_or_default()
+            };
             json!({ "content": [{ "type": "text", "text": text }], "isError": false })
         }
         Err(message) => json!({ "content": [{ "type": "text", "text": message }], "isError": true }),
@@ -230,7 +192,7 @@ mod tests {
             "name": "create_startup_configuration",
             "inputSchema": { "type": "object", "properties": { "name": { "type": "string" } }, "required": ["name"] },
         });
-        let router = Router::new(tx, vec![PluginTool::new("dotnet", definition)], Vec::new());
+        let router = Router::new(tx, vec![PluginTool::project("dotnet", definition)], Vec::new());
         let list = handle_payload(json!({ "jsonrpc": "2.0", "id": 1, "method": "tools/list" }), &router).unwrap();
         let tools = list["result"]["tools"].as_array().unwrap();
         let create = tools.iter().find(|tool| tool["name"] == "create_startup_configuration").unwrap();

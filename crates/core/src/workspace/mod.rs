@@ -14,6 +14,7 @@ mod breakpoints;
 mod code_intelligence;
 mod command;
 mod debug;
+mod debug_control;
 mod debug_view;
 mod debug_watches;
 mod documents;
@@ -34,7 +35,7 @@ use smol::channel::Sender;
 pub use bottom_panel::{DEBUG_TAB_ID, PanelTab, PanelTabInfo, TabSelector, terminal_tab_id};
 pub use code_intelligence::Definition;
 pub use command::{Command, Pending, RepoBranches, RepoChanges, Reply, SearchResults, TerminalAction};
-pub use debug::{DebugApp, DebugStatus, FrameValues, PausedApp, Step};
+pub use debug_control::{DebugApp, DebugState, DebugStatus, FrameValues, PausedApp, Step};
 pub use debug_view::{DebugSection, DebugView, VariableRow, VariableTree};
 pub use debug_watches::{WatchValue, WatchesReport};
 pub use documents::{Content, Document, TextChanges, TextSource};
@@ -53,6 +54,7 @@ use crate::terminal::Terminal;
 use breakpoints::DebugMarks;
 use code_intelligence::ServerState;
 use debug::DebugSession;
+use debug_view::DebugViewSource;
 use navigation::NavigationHistory;
 use run::RunSession;
 use watch::{FsChange, IgnoredDirs};
@@ -84,7 +86,7 @@ pub struct Workspace {
     docs: TabList<Document>,
     navigation: NavigationHistory,
     terminals: TabList<Terminal>,
-    show_terminal: bool,
+    bottom_panel_visible: bool,
     /// The terminal panel shows its Debug tab, rather than a terminal, while debugging.
     debug_tab_active: bool,
     run: RunSession,
@@ -94,6 +96,8 @@ pub struct Workspace {
     marks: DebugMarks,
     /// Call stack, locals and watch values of the paused app.
     debug_view: DebugView,
+    /// The debugger the Debug tab's rows are read from.
+    debug_source: DebugViewSource,
     /// The expressions the Debug tab's Watch section evaluates.
     watches: Vec<String>,
     /// The project's language server, once a document it reads has been opened.
@@ -130,12 +134,13 @@ impl Workspace {
             docs: TabList::default(),
             navigation: NavigationHistory::default(),
             terminals: TabList::default(),
-            show_terminal: true,
+            bottom_panel_visible: true,
             debug_tab_active: false,
             run: RunSession::default(),
             debug: DebugSession::default(),
             marks: DebugMarks::default(),
             debug_view: DebugView::default(),
+            debug_source: DebugViewSource::default(),
             watches: Vec::new(),
             code_intelligence: ServerState::default(),
             status: "Ready".into(),
@@ -152,9 +157,7 @@ impl Workspace {
             workspace.load_project(project);
         }
         // The first shell is there to use; the bottom panel stays as the session left it.
-        let shown = workspace.show_terminal;
-        workspace.new_shell();
-        workspace.show_terminal = shown;
+        let _ = workspace.new_shell();
         workspace
     }
 
@@ -211,6 +214,13 @@ impl Workspace {
         self.set_status(message);
     }
 
+    /// Tell the user `message` as [`Self::report_error`] does, and make it the error to return.
+    fn reported(&mut self, message: impl Into<String>) -> anyhow::Error {
+        let message = message.into();
+        self.report_error(message.clone());
+        anyhow::anyhow!(message)
+    }
+
     pub fn project(&self) -> Option<&Project> {
         self.project.as_ref()
     }
@@ -220,7 +230,7 @@ impl Workspace {
         self.state.borrow_mut().add_recent(path.clone());
         let saved = self.state.borrow().project(&path).cloned().unwrap_or_default();
         project.model_mut().restore(&saved.settings);
-        self.show_terminal = !saved.bottom_panel_hidden;
+        self.bottom_panel_visible = !saved.bottom_panel_hidden;
         self.marks.breakpoints = Breakpoints::from_saved(&saved.breakpoints);
         self.watches = saved.watches.clone();
         self.refresh_watches();
@@ -235,18 +245,18 @@ impl Workspace {
         for file in saved.open_files.iter().filter(|f| f.exists()) {
             self.open_file(file, false);
         }
-        if let Some(active) = saved.active_file {
-            if let Some(ix) = self.docs.position(|d| d.path == active) {
-                self.docs.activate(ix);
-            }
+        if let Some(active) = saved.active_file && let Some(ix) = self.docs.position(|d| d.path == active) {
+            self.docs.activate(ix);
         }
         self.navigation = NavigationHistory::default();
-        self.state.borrow().save();
+        self.state.borrow().save_or_report(&self.events);
         self.changed();
     }
 
     pub(crate) fn persist(&mut self) {
-        let Some(project) = &self.project else { return };
+        let Some(project) = &self.project else {
+            return;
+        };
         // Diff tabs are views of git state, not files; they are not restored.
         let open_files = self.docs.iter().filter(|d| !d.is_diff()).map(|d| d.path.clone()).collect();
         let active_file = self.docs.active().filter(|d| !d.is_diff()).map(|d| d.path.clone());
@@ -259,8 +269,8 @@ impl Workspace {
         entry.active_file = active_file;
         entry.breakpoints = breakpoints;
         entry.watches = watches;
-        entry.bottom_panel_hidden = !self.show_terminal;
-        state.save();
+        entry.bottom_panel_hidden = !self.bottom_panel_visible;
+        state.save_or_report(&self.events);
     }
 
     /// The folder holding the project's files, else the home folder.

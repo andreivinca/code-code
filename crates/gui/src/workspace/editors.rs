@@ -93,8 +93,7 @@ impl Editors {
         let documents: Vec<DocumentId> = model.read().docs().iter().map(|doc| doc.id()).collect();
         self.0.retain(|id, _| documents.contains(id));
         for id in documents {
-            if !self.0.contains_key(&id) {
-                let editor = open(model, id, window, cx);
+            if !self.0.contains_key(&id) && let Some(editor) = open(model, id, window, cx) {
                 self.0.insert(id, editor);
             }
             self.take_changes(model, id, window, cx);
@@ -105,11 +104,15 @@ impl Editors {
     /// window), its caret, and whether its language server goes to definitions (it
     /// may have been renamed).
     fn take_changes(&mut self, model: &WorkspaceHandle, id: DocumentId, window: &mut Window, cx: &mut Context<WorkspaceView>) {
-        let Some(view) = self.0.get_mut(&id) else { return };
+        let Some(view) = self.0.get_mut(&id) else {
+            return;
+        };
         let own = model.frontend().map(TextSource::Frontend);
         let (text, cursor, goes_to_definitions) = {
             let workspace = model.read();
-            let Some(doc) = workspace.document(id) else { return };
+            let Some(doc) = workspace.document(id) else {
+                return;
+            };
             let version = doc.changes().version();
             let text = (version != view.text_revision).then(|| (version, Some(doc.changes().source()) != own, Shown::of(doc.content())));
             let cursor = (doc.cursor_revision() != view.cursor_revision).then(|| (doc.cursor_revision(), doc.cursor()));
@@ -168,21 +171,22 @@ fn replace_text(editor: &Entity<EditorState>, text: String, window: &mut Window,
     });
 }
 
-/// The view of document `id`, just opened.
-fn open(model: &WorkspaceHandle, id: DocumentId, window: &mut Window, cx: &mut Context<WorkspaceView>) -> DocEditor {
+/// The view of document `id`, just opened; `None` when the workspace has no such document.
+fn open(model: &WorkspaceHandle, id: DocumentId, window: &mut Window, cx: &mut Context<WorkspaceView>) -> Option<DocEditor> {
     let (path, shown, text_revision) = {
         let workspace = model.read();
-        let doc = workspace.document(id).expect("listed above");
+        let doc = workspace.document(id)?;
         (doc.path.clone(), Shown::of(doc.content()), doc.changes().version())
     };
-    match shown {
+    let editor = match shown {
         Shown::Text(text) => open_editor(model, id, &path, text, text_revision, window, cx),
         Shown::Diff(patch) => {
             let files = patch.as_deref().and_then(|patch| DiffFile::parse(patch).ok()).unwrap_or_default();
             let state = cx.new(|cx| DiffState::new(files, cx));
             DocEditor { view: DocView::Diff(state), find_bar: None, text_revision, cursor_revision: 0, goes_to_definitions: false, _marks: None, _subscriptions: Vec::new() }
         }
-    }
+    };
+    Some(editor)
 }
 
 fn open_editor(
@@ -236,7 +240,7 @@ fn open_editor(
         }
     });
     let find_bar = cx.new(|cx| FindBar::new(editor.clone(), window, cx));
-    let mut doc = DocEditor {
+    DocEditor {
         view: DocView::Editor(editor),
         find_bar: Some(find_bar),
         text_revision,
@@ -244,15 +248,7 @@ fn open_editor(
         goes_to_definitions: false,
         _marks: Some(marks),
         _subscriptions: vec![changes, edits, caret],
-    };
-    let goes_to_definitions = model.read().goes_to_definitions(id);
-    if goes_to_definitions {
-        doc.goes_to_definitions = true;
-        if let Some(editor) = doc.editor() {
-            set_definitions(editor, Some((model.downgrade(), id)), cx);
-        }
     }
-    doc
 }
 
 /// Give an editor with code intelligence Go to Definition, or take it away (`None`).
@@ -304,11 +300,15 @@ impl WorkspaceView {
     /// A press in an editor's breakpoint column toggles the breakpoint of its row.
     /// Returns whether it did, so the press does not also move the caret.
     pub(super) fn click_gutter(&mut self, id: DocumentId, position: Point<Pixels>, window: &mut Window, cx: &mut Context<Self>) -> bool {
-        let Some(editor) = self.editors.editor(id) else { return false };
+        let Some(editor) = self.editors.editor(id) else {
+            return false;
+        };
         let Some(InputHit { area: InputHitArea::Gutter { column: Some(GutterColumn::Icons), .. }, row: Some(row), .. }) = editor.read(cx).hit_test(position) else {
             return false;
         };
-        let Some(path) = self.model.read().document(id).map(|d| d.path.clone()) else { return false };
+        let Some(path) = self.model.read().document(id).map(|d| d.path.clone()) else {
+            return false;
+        };
         self.send(Command::ToggleBreakpoint { path, row }, window, cx);
         true
     }
@@ -336,10 +336,8 @@ impl LineDecorationProvider for EditorMarks {
                 .flat_map(|set| set.range(rows.clone()))
                 .map(|&row| LineDecoration::new(row).with_gutter_icon(icons::BREAKPOINT, breakpoint))
                 .collect();
-            if let Some((stopped, row)) = workspace.current_statement() {
-                if paths::same_path(stopped, &path) && rows.contains(&row) {
-                    decorations.push(LineDecoration::new(row).with_background(current.opacity(0.18)).with_gutter_icon(icons::CURRENT_STATEMENT, current));
-                }
+            if let Some((stopped, row)) = workspace.current_statement() && paths::same_path(stopped, &path) && rows.contains(&row) {
+                decorations.push(LineDecoration::new(row).with_background(current.opacity(0.18)).with_gutter_icon(icons::CURRENT_STATEMENT, current));
             }
             decorations
         });

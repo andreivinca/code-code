@@ -12,9 +12,37 @@ use super::project::read_project;
 use super::sln::parse_sln;
 use super::slnx::parse_slnx;
 
+/// What a path opens as, by its extension.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum SolutionFile {
+    Sln,
+    Slnx,
+    /// A single project file (`.csproj`).
+    Project,
+}
+
+impl SolutionFile {
+    /// What `path` opens as; `None` when it is no solution or project file.
+    pub fn of(path: &Path) -> Option<Self> {
+        match extension(path).as_str() {
+            "slnx" => Some(Self::Slnx),
+            "sln" => Some(Self::Sln),
+            ext if ext.ends_with("proj") => Some(Self::Project),
+            _ => None,
+        }
+    }
+
+    /// Whether it is a solution, and not a single project.
+    pub fn is_solution(self) -> bool {
+        matches!(self, Self::Sln | Self::Slnx)
+    }
+}
+
 #[derive(Debug, Clone)]
 pub struct Solution {
     pub path: PathBuf,
+    /// What `path` is.
+    pub file: SolutionFile,
     pub dir: PathBuf,
     pub name: String,
     pub root: Vec<SlnNode>,
@@ -56,6 +84,29 @@ pub struct RunProfile {
     pub command_line_args: Option<String>,
 }
 
+impl RunProfile {
+    /// The URL to open when a web project starts, if its launch profile asks for a browser.
+    pub fn browser_url(&self) -> Option<String> {
+        if !self.launch_browser {
+            return None;
+        }
+        let base = self
+            .application_url
+            .as_deref()
+            .and_then(|u| u.split(';').next())?
+            .trim_end_matches('/')
+            .replace("0.0.0.0", "localhost")
+            .replace("[::]", "localhost")
+            .replace("//*", "//localhost")
+            .replace("//+", "//localhost");
+        Some(match self.launch_url.as_deref().filter(|u| !u.is_empty()) {
+            Some(path) if path.starts_with("http") => path.to_string(),
+            Some(path) => format!("{base}/{}", path.trim_start_matches('/')),
+            None => base,
+        })
+    }
+}
+
 #[derive(Debug, Clone)]
 pub struct LaunchProfile {
     pub name: String,
@@ -66,14 +117,17 @@ impl Solution {
     /// Open a `.sln`, `.slnx` or a single project file. A directory opens the
     /// solution inside it (preferring `.slnx`).
     pub fn open(path: &Path) -> Result<Self> {
-        let path = if path.is_dir() { find_solution_in(path)? } else { path.to_path_buf() };
+        let path = if path.is_dir() {
+            find_solution_in(path)?
+        } else {
+            path.to_path_buf()
+        };
         let path = fs::canonicalize(&path).map(strip_unc).unwrap_or(path);
-        let ext = extension(&path);
-        let mut solution = match ext.as_str() {
-            "slnx" => parse_slnx(&path)?,
-            "sln" => parse_sln(&path)?,
-            e if e.ends_with("proj") => single_project(&path),
-            _ => return Err(anyhow!("Not a solution or project: {}", path.display())),
+        let mut solution = match SolutionFile::of(&path) {
+            Some(SolutionFile::Slnx) => parse_slnx(&path)?,
+            Some(SolutionFile::Sln) => parse_sln(&path)?,
+            Some(SolutionFile::Project) => single_project(&path),
+            None => return Err(anyhow!("Not a solution or project: {}", path.display())),
         };
         solution.launch_profiles = read_launch_profiles(&solution.path);
         if solution.configurations.is_empty() {
@@ -95,17 +149,18 @@ fn find_solution_in(dir: &Path) -> Result<PathBuf> {
     let mut found: Vec<PathBuf> = fs::read_dir(dir)?
         .flatten()
         .map(|e| e.path())
-        .filter(|p| matches!(extension(p).as_str(), "slnx" | "sln"))
+        .filter(|p| SolutionFile::of(p).is_some_and(SolutionFile::is_solution))
         .collect();
-    found.sort_by_key(|p| (extension(p) != "slnx", p.clone()));
+    found.sort_by_key(|p| (SolutionFile::of(p) != Some(SolutionFile::Slnx), p.clone()));
     found.into_iter().next().ok_or_else(|| anyhow!("No .sln or .slnx found in {}", dir.display()))
 }
 
-pub(super) fn solution_shell(path: &Path) -> Solution {
+pub(super) fn solution_shell(path: &Path, file: SolutionFile) -> Solution {
     let dir = path.parent().unwrap_or(Path::new(".")).to_path_buf();
     let name = path.file_stem().and_then(|s| s.to_str()).unwrap_or("Solution").to_string();
     Solution {
         path: path.to_path_buf(),
+        file,
         dir,
         name,
         root: Vec::new(),
@@ -116,7 +171,7 @@ pub(super) fn solution_shell(path: &Path) -> Solution {
 }
 
 fn single_project(path: &Path) -> Solution {
-    let mut solution = solution_shell(path);
+    let mut solution = solution_shell(path, SolutionFile::Project);
     solution.projects.push(read_project(path, None));
     solution.root.push(SlnNode::Project(0));
     solution

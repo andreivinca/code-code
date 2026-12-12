@@ -17,6 +17,9 @@ use super::actions::*;
 use crate::theme;
 use crate::ui::buttons;
 
+/// The room the first part of the title bar leaves for the window's traffic lights on macOS.
+const TRAFFIC_LIGHTS: Pixels = px(80.);
+
 impl WorkspaceView {
     pub(super) fn render_title_bar(&self, cx: &mut Context<Self>) -> impl IntoElement {
         // Each panel of the left column has its part at the top, in its color and as wide
@@ -37,7 +40,7 @@ impl WorkspaceView {
                 .children(lead)
                 .children(projects)
                 .children(menu.map(|menu| {
-                    h_flex().h_full().flex_none().px_2().when(cfg!(target_os = "macos"), |el| el.pl(px(80.))).child(menu)
+                    h_flex().h_full().flex_none().px_2().when(cfg!(target_os = "macos"), |el| el.pl(TRAFFIC_LIGHTS)).child(menu)
                 }))
                 .child(div().flex_1().min_w_0().h_full().overflow_hidden().children(self.render_doc_tabs(cx)))
                 .child(self.render_toolbar(cx)),
@@ -53,7 +56,7 @@ impl WorkspaceView {
             .h_full()
             .flex_none()
             .px_2()
-            .when(first && cfg!(target_os = "macos"), |el| el.pl(px(80.)))
+            .when(first && cfg!(target_os = "macos"), |el| el.pl(TRAFFIC_LIGHTS))
             // Continues the panel's divider up to the top edge.
             .border_r_1()
             .border_color(cx.theme().border)
@@ -62,15 +65,13 @@ impl WorkspaceView {
 
     /// The main menu's button and the app's name.
     fn render_main_menu(&self, cx: &mut Context<Self>) -> AnyElement {
-        let mcp_url = code_code_mcp::local_url(self.mcp_port);
+        let mcp_url = code_code_mcp::local_url(self.mcp_port());
         let open_commands = self.open_commands.clone();
         let remote_commands = self.remote_commands.clone();
         let weak = cx.weak_entity();
         // What the project is called in the menus (Close Solution), and its explorer.
-        let (noun, explorer_title) = match self.model.read().project_info() {
-            Some(project) => (SharedString::from(project.noun.clone()), SharedString::from(project.explorer_title.clone())),
-            None => (SharedString::from("Project"), SharedString::from("Explorer")),
-        };
+        let noun = self.model.read().project_info().map_or_else(|| SharedString::from("Project"), |project| SharedString::from(project.noun.clone()));
+        let explorer_title = SharedString::from(self.explorer_title());
         h_flex()
             .h_full()
             .items_center()
@@ -85,14 +86,15 @@ impl WorkspaceView {
                             let (file_noun, build_noun, explorer_title) = (noun.clone(), noun.clone(), explorer_title.clone());
                             menu.submenu("File", window, cx, move |mut menu, _, _| {
                                 let mcp_url = mcp_url.clone();
-                                for (ix, &label) in open_commands.iter().enumerate() {
+                                for (ix, opening) in open_commands.iter().enumerate() {
+                                    let label = opening.label().to_string();
                                     // The first one has the key (Ctrl+Shift+O); the menu shows it.
                                     menu = match ix {
                                         0 => menu.menu(label, Box::new(OpenProjectFile)),
                                         _ => {
-                                            let weak = weak.clone();
+                                            let (weak, opening) = (weak.clone(), opening.clone());
                                             menu.item(PopupMenuItem::new(label).on_click(move |_, window, cx| {
-                                                let _ = weak.update(cx, |this, cx| this.prompt_open_project_file(label, window, cx));
+                                                let _ = weak.update(cx, |this, cx| this.prompt_open_project_file(&opening, window, cx));
                                             }))
                                         }
                                     };
@@ -151,7 +153,7 @@ impl WorkspaceView {
                                     .menu("Toggle Breakpoint", Box::new(ToggleBreakpoint))
                             })
                         })))
-            .child(div().px_1().font_weight(FontWeight::NORMAL).text_color(rgb(0xffffff)).child("code-code"))
+            .child(div().px_1().font_weight(FontWeight::NORMAL).text_color(rgb(theme::BRIGHT)).child("code-code"))
             .into_any_element()
     }
 
@@ -215,12 +217,12 @@ impl WorkspaceView {
             .gap_0p5()
             .child(
                 buttons::icon_button("run", Icon::new(IconName::Play).text_color(rgb(theme::RUNNING)), "Start Without Debugging (Ctrl+F5)").on_click(
-                    cx.listener(|this, _, window, cx| this.send(Command::Start { debug: false }, window, cx)),
+                    cx.listener(|this, _, window, cx| this.on_start_without_debugging(&StartWithoutDebugging, window, cx)),
                 ),
             )
             .child(
                 buttons::icon_button("debug", Icon::new(gpui_kit::assets::IconName::Bug).text_color(rgb(theme::RUNNING)), "Start Debugging (F5)")
-                    .on_click(cx.listener(|this, _, window, cx| this.send(Command::StartOrContinue, window, cx))),
+                    .on_click(cx.listener(|this, _, window, cx| this.on_start(&Start, window, cx))),
             )
     }
 
@@ -234,11 +236,11 @@ impl WorkspaceView {
             .when(run_state == RunState::Building, |el| el.child(div().px_1().text_sm().text_color(rgb(theme::BUSY)).child("Building…")))
             .child(
                 buttons::icon_button("restart", IconName::RotateCw, "Restart (Ctrl+Shift+F5)")
-                    .on_click(cx.listener(|this, _, window, cx| this.send(Command::Restart, window, cx))),
+                    .on_click(cx.listener(|this, _, window, cx| this.on_restart(&Restart, window, cx))),
             )
             .child(
                 buttons::icon_button("stop", Icon::new(IconName::Square).text_color(rgb(theme::ERROR)), "Stop (Shift+F5)")
-                    .on_click(cx.listener(|this, _, window, cx| this.send(Command::Stop, window, cx))),
+                    .on_click(cx.listener(|this, _, window, cx| this.on_stop(&Stop, window, cx))),
             )
     }
 
@@ -251,10 +253,10 @@ impl WorkspaceView {
         };
         let pause_or_continue = if paused {
             buttons::icon_button("continue", Icon::new(IconName::Play).text_color(rgb(theme::RUNNING)), "Continue (F5)")
-                .on_click(cx.listener(|this, _, window, cx| this.send(Command::StartOrContinue, window, cx)))
+                .on_click(cx.listener(|this, _, window, cx| this.on_start(&Start, window, cx)))
         } else {
             buttons::icon_button("break-all", IconName::Pause, "Break All")
-                .on_click(cx.listener(|this, _, window, cx| this.send(Command::PauseDebugging, window, cx)))
+                .on_click(cx.listener(|this, _, window, cx| this.on_break_all(&BreakAll, window, cx)))
         };
         h_flex()
             .gap_0p5()

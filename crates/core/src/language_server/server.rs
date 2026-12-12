@@ -81,7 +81,9 @@ impl LanguageServer {
 
     /// The server's copy of `path` holds `text` now: opened, or changed.
     pub fn set_text(&self, path: &Path, text: &str) {
-        let Ok(uri) = uri_from_path(path) else { return };
+        let Ok(uri) = uri_from_path(path) else {
+            return;
+        };
         let mut versions = self.versions.borrow_mut();
         match versions.get_mut(path) {
             Some(version) => {
@@ -90,7 +92,9 @@ impl LanguageServer {
                 self.client.notify("textDocument/didChange", json!({ "textDocument": document, "contentChanges": [{ "text": text }] }));
             }
             None => {
-                let Some(language_id) = (self.language_id)(path) else { return };
+                let Some(language_id) = (self.language_id)(path) else {
+                    return;
+                };
                 versions.insert(path.to_path_buf(), 1);
                 let document = json!({ "uri": uri.as_str(), "languageId": language_id, "version": 1, "text": text });
                 self.client.notify("textDocument/didOpen", json!({ "textDocument": document }));

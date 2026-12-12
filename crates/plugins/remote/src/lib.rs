@@ -4,7 +4,8 @@
 //!
 //! Add Remote code-code Machine (the Projects panel's + menu, or the command palette)
 //! picks a machine ([`flow`]); the project list then follows the projects it has open
-//! ([`machine`]). This machine reaches that machine's code-code with
+//! ([`machine`]). This machine reaches that machine's code-code through ssh: straight
+//! to its port when one runs there (`ssh -W`), else with
 //! `ssh <host> code-code --remote-stdio`, which hands the connection to the code-code
 //! running there, started without a window if none is ([`relay`]). That code-code
 //! serves its projects and its Lead ([`server`]); this one keeps a copy of each
@@ -15,7 +16,9 @@ mod askpass;
 mod connect;
 mod endpoint;
 mod flow;
+mod forward;
 mod host;
+mod hosts;
 mod machine;
 mod protocol;
 mod relay;
@@ -23,6 +26,7 @@ mod replica;
 mod server;
 mod text;
 mod tools;
+mod transport;
 mod workspace;
 
 use std::rc::Rc;
@@ -37,7 +41,7 @@ pub use askpass::{askpass, askpass_requested};
 pub use relay::{RELAY_ARG, attach_stdio};
 
 use flow::AddMachine;
-use host::Hosts;
+use hosts::{Hosts, Reach};
 use machine::{CodeCodeMachine, SavedMachine};
 use workspace::{CodeCodeWorkspace, Saved};
 
@@ -45,6 +49,13 @@ use workspace::{CodeCodeWorkspace, Saved};
 #[derive(Default)]
 pub struct RemoteCodeCodePlugin {
     hosts: Hosts,
+}
+
+impl RemoteCodeCodePlugin {
+    /// What reaches other machines for the engine whose events are `events`.
+    fn reach(&self, events: &Events) -> Reach {
+        Reach::new(&self.hosts, events)
+    }
 }
 
 impl RemotePlugin for RemoteCodeCodePlugin {
@@ -57,23 +68,23 @@ impl RemotePlugin for RemoteCodeCodePlugin {
     }
 
     fn add_flow(&self, events: &Events) -> Box<dyn Flow> {
-        Box::new(AddMachine::new(&self.hosts, events))
+        Box::new(AddMachine::new(&self.reach(events)))
     }
 
     fn restore_machine(&self, saved: &Value, events: &Events) -> anyhow::Result<Rc<dyn RemoteMachine>> {
-        let SavedMachine { host, program } = serde_json::from_value(saved.clone())?;
+        let SavedMachine { machine, program } = serde_json::from_value(saved.clone())?;
         if let Some(program) = program {
-            self.hosts.set_program(&host, &program);
+            self.hosts.set_program(&machine, &program);
         }
-        Ok(CodeCodeMachine::added(&host, &self.hosts, events))
+        Ok(CodeCodeMachine::added(&machine, &self.reach(events)))
     }
 
     fn restore(&self, saved: &Value, events: &Events) -> anyhow::Result<RemoteProject> {
-        let Saved { host, project, program } = serde_json::from_value(saved.clone())?;
+        let Saved { machine, project, program } = serde_json::from_value(saved.clone())?;
         if let Some(program) = program {
-            self.hosts.set_program(&host, &program);
+            self.hosts.set_program(&machine, &program);
         }
-        Ok(CodeCodeWorkspace::project(&host, project, &self.hosts, events))
+        Ok(CodeCodeWorkspace::project(&machine, project, &self.reach(events)))
     }
 
     fn agent_tools(&self) -> Vec<Value> {
@@ -81,7 +92,7 @@ impl RemotePlugin for RemoteCodeCodePlugin {
     }
 
     fn call_agent_tool(&self, name: &str, args: Value, events: &Events) -> LocalFuture<anyhow::Result<AgentToolReply>> {
-        tools::call(name, args, &self.hosts, events)
+        tools::call(name, args, &self.reach(events))
     }
 
     fn serve(&self, ide: &Model<Ide>, tools: Rc<dyn AgentTools>) -> anyhow::Result<()> {

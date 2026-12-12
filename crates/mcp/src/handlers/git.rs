@@ -7,6 +7,7 @@ use serde_json::{Value, json};
 
 use super::{AGENTS, resolve};
 use crate::ToolArgs;
+use crate::reports;
 
 /// The working tree's changes, as the Source Control panel lists them, with their diffs when asked.
 pub(super) async fn get_git_changes(ide: &Model<Ide>, args: &ToolArgs) -> anyhow::Result<Value> {
@@ -31,7 +32,7 @@ pub(super) async fn get_git_changes(ide: &Model<Ide>, args: &ToolArgs) -> anyhow
         .iter()
         .enumerate()
         .map(|(ix, change)| {
-            let mut entry = json!({ "path": change.path, "relative_path": change.rel, "kind": format!("{:?}", change.kind).to_lowercase() });
+            let mut entry = json!({ "path": change.path, "relative_path": change.rel, "kind": reports::change_kind_name(change.kind) });
             if let Some(diff) = diffs.get(ix) {
                 entry["diff"] = json!(diff);
             }
@@ -66,6 +67,6 @@ pub(super) async fn switch_branch(ide: &Model<Ide>, args: &ToolArgs) -> anyhow::
     let unsaved = workspace.read().dirty_count();
     anyhow::ensure!(unsaved == 0, "{unsaved} file(s) have unsaved changes: save or close them before switching branches");
     let switch = workspace.update(|w| w.switch_branch(branch));
-    switch.await.map_err(anyhow::Error::msg)?;
+    switch.await?;
     Ok(json!({ "branch": workspace.read().branch() }))
 }

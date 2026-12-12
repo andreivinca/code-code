@@ -7,11 +7,12 @@ mod diagnostics;
 mod js_debug;
 mod model;
 mod package;
+mod toolchain;
 mod typescript;
 
 use std::path::Path;
 
-use code_code_core::plugin::{ProjectModel, ProjectPlugin, ToolInstall};
+use code_code_core::plugin::{InstallStep, ProjectModel, ProjectPlugin, ToolInstall};
 
 pub use model::NodeProject;
 
@@ -45,29 +46,10 @@ impl ProjectPlugin for NodePlugin {
 
     /// js-debug to debug, and TypeScript for code intelligence.
     fn missing_tools(&self) -> Option<ToolInstall> {
-        let debugger_missing = js_debug::find_js_debug().is_none();
-        let typescript_missing = typescript::find_typescript().is_none();
-        if !debugger_missing && !typescript_missing {
-            return None;
-        }
-        let install = move || {
-            let mut errors = Vec::new();
-            if debugger_missing {
-                if let Err(error) = js_debug::ensure_js_debug() {
-                    errors.push(format!("{error:#}"));
-                }
-            }
-            if typescript_missing {
-                if let Err(error) = typescript::ensure_typescript() {
-                    errors.push(format!("{error:#}"));
-                }
-            }
-            errors
-        };
-        Some(ToolInstall {
-            status: "Installing the Node.js tools (debugger, TypeScript language server), only this once...".into(),
-            done: "The Node.js tools are installed".into(),
-            install: Box::new(install),
-        })
+        let steps = vec![
+            InstallStep { missing: js_debug::find_js_debug().is_none(), ensure: js_debug::ensure_js_debug },
+            InstallStep { missing: typescript::find_typescript().is_none(), ensure: typescript::ensure_typescript },
+        ];
+        ToolInstall::of("Node.js", "debugger, TypeScript language server", steps)
     }
 }

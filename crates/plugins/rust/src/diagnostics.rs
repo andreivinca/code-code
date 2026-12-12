@@ -4,29 +4,24 @@
 use std::path::Path;
 
 use code_code_core::plugin::Diagnostic;
+use code_code_core::plugin::diagnostics::{colon_location, is_error};
 
 /// The error or warning on `line`; relative paths are in `root`, the workspace's folder.
 pub fn parse_diagnostic(line: &str, root: &Path) -> Option<Diagnostic> {
     let line = line.trim();
     let (location, rest) = [": error", ": warning"].iter().filter_map(|marker| line.find(marker)).min().map(|at| line.split_at(at))?;
-    let (location, column) = location.rsplit_once(':')?;
-    let (file, line_number) = location.rsplit_once(':')?;
+    let location = colon_location(location)?;
     let rest = &rest[2..];
     let (severity, message) = rest.split_once(": ")?;
     let (severity, code) = match severity.split_once('[') {
         Some((severity, code)) => (severity, code.trim_end_matches(']')),
         None => (severity, ""),
     };
-    let is_error = match severity {
-        "error" => true,
-        "warning" => false,
-        _ => return None,
-    };
     Some(Diagnostic {
-        file: root.join(file),
-        line: line_number.parse().ok()?,
-        column: column.parse().ok()?,
-        is_error,
+        file: root.join(location.file),
+        line: location.line,
+        column: location.column,
+        is_error: is_error(severity)?,
         code: code.to_string(),
         message: message.trim().to_string(),
     })

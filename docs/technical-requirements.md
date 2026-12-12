@@ -66,6 +66,7 @@
 | --- | --- |
 | TR-60 | Settings live in `<config dir>/code-code/state.json` (`%APPDATA%\code-code\state.json` on Windows). |
 | TR-61 | Settings from the old name (`%APPDATA%\vsmini\state.json`) are read once when the new file does not exist yet. |
+| TR-62 | The settings file is replaced whole or not at all, and a save that fails is told to the user. A settings file that cannot be read is kept as `state.json.unreadable` and the user is told; the app then starts as new. |
 
 ## Quality
 

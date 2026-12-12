@@ -6,9 +6,10 @@
 
 use std::borrow::Cow;
 
-use code_code_core::plugin::Plugins;
 use gpui_kit::assets::{Assets, IconName, icon_assets};
 use gpui_kit::{AssetSource, Hsla, Result, SharedString, rgb};
+
+use crate::theme;
 
 icon_assets!(FileIcons, [
     FileCode, FileBraces, FileCog, FileTerminal, FileImage, FileText, FileKey, FileLock, CodeXml, Hash, Database,
@@ -22,10 +23,11 @@ pub const BREAKPOINT: &str = "icons/code-code/breakpoint.svg";
 pub const CURRENT_STATEMENT: &str = "icons/code-code/current-statement.svg";
 /// Before the name of a project of another machine: two chevrons facing each other.
 pub const REMOTE: &str = "icons/code-code/remote.svg";
-/// Gutter marks drawn for code-code (filled shapes, which Lucide does not have).
-const DRAWN: [(&str, &str); 2] = [
+/// Icons drawn for code-code, which Lucide does not have: the gutter marks (filled shapes) and the remote mark.
+const DRAWN: [(&str, &str); 3] = [
     (BREAKPOINT, r##"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><circle cx="12" cy="12" r="8" fill="#000"/></svg>"##),
     (CURRENT_STATEMENT, r##"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M3 8h9V3l9 9-9 9v-5H3z" fill="#000"/></svg>"##),
+    (REMOTE, REMOTE_SVG),
 ];
 /// The [`REMOTE`] icon, which Lucide does not have (VS Code's remote mark).
 const REMOTE_SVG: &str = r##"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none" stroke="#000" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M5 11l4.5 4-4.5 4M19 5l-4.5 4 4.5 4"/></svg>"##;
@@ -42,8 +44,9 @@ pub struct AppAssets {
 }
 
 impl AppAssets {
-    pub fn new(plugins: &Plugins) -> Self {
-        Self { project_icons: plugins.iter().map(|plugin| (project_icon(plugin.kind()), plugin.icon())).collect() }
+    /// The assets with the plugins' `icons`: each kind of project with its icon's SVG.
+    pub fn new<'a>(icons: impl IntoIterator<Item = (&'a str, &'static str)>) -> Self {
+        Self { project_icons: icons.into_iter().map(|(kind, svg)| (project_icon(kind), svg)).collect() }
     }
 }
 
@@ -51,9 +54,6 @@ impl AssetSource for AppAssets {
     fn load(&self, path: &str) -> Result<Option<Cow<'static, [u8]>>> {
         if let Some((_, svg)) = DRAWN.iter().find(|(drawn, _)| *drawn == path) {
             return Ok(Some(Cow::Borrowed(svg.as_bytes())));
-        }
-        if path == REMOTE {
-            return Ok(Some(Cow::Borrowed(REMOTE_SVG.as_bytes())));
         }
         if let Some((_, svg)) = self.project_icons.iter().find(|(icon, _)| icon == path) {
             return Ok(Some(Cow::Borrowed(svg.as_bytes())));
@@ -68,7 +68,6 @@ impl AssetSource for AppAssets {
         let mut all = Assets.list(path)?;
         all.extend(FileIcons.list(path)?);
         all.extend(DRAWN.iter().map(|(drawn, _)| *drawn).filter(|drawn| drawn.starts_with(path)).map(SharedString::from));
-        all.extend([REMOTE].into_iter().filter(|remote| remote.starts_with(path)).map(SharedString::from));
         all.extend(self.project_icons.iter().map(|(icon, _)| icon).filter(|icon| icon.starts_with(path)).map(|icon| SharedString::from(icon.clone())));
         Ok(all)
     }
@@ -89,7 +88,7 @@ pub fn file_icon(name: &str) -> (IconName, Hsla) {
             "html" | "htm" => (IconName::CodeXml, 0xe37933),
             "xaml" | "axaml" | "xml" | "resx" | "config" | "manifest" | "nuspec" => (IconName::CodeXml, 0x4ec9b0),
             "csproj" | "fsproj" | "vbproj" | "sqlproj" | "props" | "targets" | "sln" | "slnx" | "slnf" | "slnlaunch" => {
-                (IconName::FileCog, 0x8f7fe5)
+                (IconName::FileCog, theme::ACCENT)
             }
             "json" | "jsonc" => (IconName::FileBraces, 0xcbcb41),
             "ts" | "tsx" | "mts" | "cts" => (IconName::FileCode, 0x519aba),
@@ -102,7 +101,7 @@ pub fn file_icon(name: &str) -> (IconName, Hsla) {
             "pfx" | "pem" | "key" | "crt" | "cer" | "snk" => (IconName::FileKey, 0xe0c341),
             "env" => (IconName::FileLock, 0xe0c341),
             "md" | "txt" | "log" => (IconName::FileText, 0x9d9d9d),
-            _ => (IconName::File, 0xc5c5c5),
+            _ => (IconName::File, theme::FILE),
         },
     };
     (icon, rgb(hex).into())

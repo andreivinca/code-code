@@ -10,7 +10,7 @@ use serde_json::Value;
 use code_code_core::paths::extension;
 
 use super::parse::{attribute, read_json_lenient};
-use super::solution::{Project, RunProfile};
+use super::types::{Project, RunProfile};
 
 pub(super) fn read_project(path: &Path, display_name: Option<String>) -> Project {
     let dir = path.parent().unwrap_or(Path::new(".")).to_path_buf();
@@ -28,13 +28,10 @@ pub(super) fn read_project(path: &Path, display_name: Option<String>) -> Project
         profiles: Vec::new(),
         active_profile: None,
     };
-    let is_msbuild_project = extension(path).ends_with("proj");
-    if let Ok(text) = fs::read_to_string(path) {
-        if is_msbuild_project {
-            scan_project_xml(&text, &mut project);
-        }
-    }
     let ext = extension(path);
+    if let Ok(text) = fs::read_to_string(path) && ext.ends_with("proj") {
+        scan_project_xml(&text, &mut project);
+    }
     let web_or_worker = project.sdk.contains(".Web") || project.sdk.contains(".Worker");
     let exe = matches!(project.output_type.to_ascii_lowercase().as_str(), "exe" | "winexe");
     project.startable = matches!(ext.as_str(), "csproj" | "fsproj" | "vbproj") && (exe || web_or_worker || project.is_test);
@@ -95,8 +92,12 @@ fn scan_project_xml(text: &str, project: &mut Project) {
 }
 
 fn read_run_profiles(path: &Path) -> Vec<RunProfile> {
-    let Some(json) = read_json_lenient(path) else { return Vec::new() };
-    let Some(profiles) = json.get("profiles").and_then(Value::as_object) else { return Vec::new() };
+    let Some(json) = read_json_lenient(path) else {
+        return Vec::new();
+    };
+    let Some(profiles) = json.get("profiles").and_then(Value::as_object) else {
+        return Vec::new();
+    };
     profiles
         .iter()
         .filter(|(_, p)| p.get("commandName").and_then(Value::as_str) == Some("Project"))

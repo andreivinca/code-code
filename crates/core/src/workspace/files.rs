@@ -16,7 +16,9 @@ impl Workspace {
     fn follow_move(&mut self, from: &Path, to: &Path) {
         self.navigation.rename(from, to);
         for ix in 0..self.docs.len() {
-            let Some(path) = paths::moved(&self.docs[ix].path, from, to) else { continue };
+            let Some(path) = paths::moved(&self.docs[ix].path, from, to) else {
+                continue;
+            };
             let old = self.docs[ix].path.clone();
             let doc = &mut self.docs[ix];
             doc.title = paths::file_name(&path);

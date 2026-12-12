@@ -7,10 +7,9 @@ use std::cell::RefCell;
 use std::path::{Path, PathBuf};
 use std::rc::Rc;
 
-use code_code_core::events::Events;
 use code_code_core::plugin::remote::{Flow, FlowAnswer, FlowStep, Found, LocalFuture, Opening, Pick, PickItem};
 
-use crate::host::Hosts;
+use crate::hosts::{Hosts, Reach};
 use crate::machine::CodeCodeMachine;
 use crate::protocol::{Entry, Listing};
 use crate::workspace::CodeCodeWorkspace;
@@ -20,43 +19,42 @@ use crate::workspace::CodeCodeWorkspace;
 enum Stage {
     /// Picking the machine.
     Machine,
-    /// Typing where code-code is on the machine `name`, where none runs and none is on its `PATH`.
-    Program { name: String },
+    /// Typing where code-code is on the machine `machine`, where none runs and none is on its `PATH`.
+    Program { machine: String },
 }
 
 /// The steps of Add Remote code-code Machine.
 #[derive(Clone)]
 pub(crate) struct AddMachine {
-    hosts: Hosts,
-    events: Events,
+    reach: Reach,
     stage: Rc<RefCell<Stage>>,
 }
 
 impl AddMachine {
-    pub(crate) fn new(hosts: &Hosts, events: &Events) -> Self {
-        Self { hosts: hosts.clone(), events: events.clone(), stage: Rc::new(RefCell::new(Stage::Machine)) }
+    pub(crate) fn new(reach: &Reach) -> Self {
+        Self { reach: reach.clone(), stage: Rc::new(RefCell::new(Stage::Machine)) }
     }
 
     /// The step after `answer` to the stage shown; a failure shows that stage again, saying why.
     async fn step(&self, answer: FlowAnswer) -> FlowStep {
         let stage = self.stage.borrow().clone();
-        let name = match (&stage, answer) {
-            (Stage::Machine, FlowAnswer::Item(ix)) => match machines(&self.hosts).into_iter().nth(ix) {
-                Some(name) => name,
+        let machine = match (&stage, answer) {
+            (Stage::Machine, FlowAnswer::Item(ix)) => match machines(&self.reach.hosts).into_iter().nth(ix) {
+                Some(machine) => machine,
                 None => return FlowStep::Pick(self.pick(&stage, Some("No such machine".into()))),
             },
-            (Stage::Machine, FlowAnswer::Typed(name)) => name.trim().to_string(),
-            (Stage::Program { name }, FlowAnswer::Typed(program)) => {
-                self.hosts.set_program(name, program.trim());
-                name.clone()
+            (Stage::Machine, FlowAnswer::Typed(machine)) => machine.trim().to_string(),
+            (Stage::Program { machine }, FlowAnswer::Typed(program)) => {
+                self.reach.hosts.set_program(machine, program.trim());
+                machine.clone()
             }
             (Stage::Program { .. }, FlowAnswer::Item(_)) => return FlowStep::Pick(self.pick(&stage, Some("Type where code-code is".into()))),
         };
-        let host = self.hosts.get(&name, &self.events);
+        let host = self.reach.host(&machine);
         match host.list_projects().await {
-            Ok(_) => FlowStep::Done(Found::Machine(CodeCodeMachine::added(&name, &self.hosts, &self.events))),
+            Ok(_) => FlowStep::Done(Found::Machine(CodeCodeMachine::added(&machine, &self.reach))),
             Err(_) if host.program_missing() => {
-                let next = Stage::Program { name };
+                let next = Stage::Program { machine };
                 let pick = self.pick(&next, None);
                 *self.stage.borrow_mut() = next;
                 FlowStep::Pick(pick)
@@ -67,22 +65,20 @@ impl AddMachine {
 
     /// What `stage` shows, with `problem` in the query box when the last step failed.
     fn pick(&self, stage: &Stage, problem: Option<String>) -> Pick {
-        let (placeholder, items) = match stage {
+        let (placeholder, items, typed) = match stage {
             Stage::Machine => (
                 "Pick the machine, or type user@host".to_string(),
-                machines(&self.hosts).into_iter().map(|name| PickItem::new(name, "")).collect(),
+                machines(&self.reach.hosts).into_iter().map(|machine| PickItem::new(machine, "")).collect(),
+                "Connect to {}",
             ),
-            Stage::Program { name } => {
-                let tried = self.hosts.program(name).map_or_else(|| "on its PATH".to_string(), |program| format!("at {program}"));
+            Stage::Program { machine } => {
+                let tried = self.reach.hosts.program(machine).map_or_else(|| "on its PATH".to_string(), |program| format!("at {program}"));
                 (
-                    format!("No code-code runs on {name}, and none is {tried}. Start code-code there, or type where it is, like C:\\Tools\\code-code\\code-code.exe"),
+                    format!("No code-code runs on {machine}, and none is {tried}. Start code-code there, or type where it is, like C:\\Tools\\code-code\\code-code.exe"),
                     Vec::new(),
+                    "Run {}",
                 )
             }
-        };
-        let typed = match stage {
-            Stage::Machine => "Connect to {}",
-            Stage::Program { .. } => "Run {}",
         };
         Pick {
             placeholder: with_problem(placeholder, problem),
@@ -112,11 +108,10 @@ impl Flow for AddMachine {
 /// down to the project file or the folder to open.
 #[derive(Clone)]
 pub(crate) struct OpenProject {
-    /// The machine, as `ssh` names it.
-    name: String,
+    /// The machine's name here: as `ssh` names it, after the machines it is reached through.
+    machine: String,
     opening: Opening,
-    hosts: Hosts,
-    events: Events,
+    reach: Reach,
     /// The folder shown, once listed.
     listing: Rc<RefCell<Option<Listing>>>,
 }
@@ -131,8 +126,8 @@ enum Next {
 }
 
 impl OpenProject {
-    pub(crate) fn new(name: &str, opening: Opening, hosts: &Hosts, events: &Events) -> Self {
-        Self { name: name.to_string(), opening, hosts: hosts.clone(), events: events.clone(), listing: Rc::new(RefCell::new(None)) }
+    pub(crate) fn new(machine: &str, opening: Opening, reach: &Reach) -> Self {
+        Self { machine: machine.to_string(), opening, reach: reach.clone(), listing: Rc::new(RefCell::new(None)) }
     }
 
     /// The step after `answer` to the folder shown; a failure shows it again, saying why.
@@ -153,7 +148,7 @@ impl OpenProject {
 
     /// Go where `next` leads from the folder `listing` shows (`None` before any).
     async fn go(&self, next: Next, listing: Option<Listing>) -> FlowStep {
-        let host = self.hosts.get(&self.name, &self.events);
+        let host = self.reach.host(&self.machine);
         match next {
             Next::Folder(path) => match host.list_directory(path).await {
                 Ok(listing) => self.show(listing, None),
@@ -170,25 +165,19 @@ impl OpenProject {
 
     /// Open the project at `path`; a failure shows the folder `listing` again, saying why.
     async fn open(&self, path: PathBuf, listing: Option<Listing>) -> FlowStep {
-        let host = self.hosts.get(&self.name, &self.events);
-        match host.open_project(path).await {
-            Ok(project) => FlowStep::Done(Found::Projects(vec![CodeCodeWorkspace::project(&self.name, project, &self.hosts, &self.events)])),
+        let host = self.reach.host(&self.machine);
+        match CodeCodeWorkspace::open(&host, path, &self.reach).await {
+            Ok(project) => FlowStep::Done(Found::Projects(vec![project])),
             Err(error) => self.failed(error, listing),
         }
     }
 
     /// The folder `listing` again (`None` before any), saying that the last step failed with `error`.
     fn failed(&self, error: anyhow::Error, listing: Option<Listing>) -> FlowStep {
+        let problem = Some(format!("{error:#}"));
         match listing {
-            Some(listing) => self.show(listing, Some(format!("{error:#}"))),
-            None => FlowStep::Pick(Pick {
-                placeholder: "Type a path".to_string(),
-                items: Vec::new(),
-                typed: Some("Go to {}".to_string()),
-                working: "Opening...".to_string(),
-                query: String::new(),
-                title: Some(with_problem(self.title(), Some(format!("{error:#}")))),
-            }),
+            Some(listing) => self.show(listing, problem),
+            None => FlowStep::Pick(self.folder_pick(Vec::new(), String::new(), problem)),
         }
     }
 
@@ -198,19 +187,25 @@ impl OpenProject {
         let items = folder_rows(&listing, &self.opening).iter().map(|row| row.item(&listing)).collect();
         let query = folder_query(&listing.path);
         *self.listing.borrow_mut() = Some(listing);
-        FlowStep::Pick(Pick {
+        FlowStep::Pick(self.folder_pick(items, query, problem))
+    }
+
+    /// What a folder shows: its rows `items`, its path `query` in the query box, and
+    /// `problem` over it when the last step failed.
+    fn folder_pick(&self, items: Vec<PickItem>, query: String, problem: Option<String>) -> Pick {
+        Pick {
             placeholder: "Type a path".to_string(),
             items,
             typed: Some("Go to {}".to_string()),
             working: "Opening...".to_string(),
             query,
             title: Some(with_problem(self.title(), problem)),
-        })
+        }
     }
 
     /// What the steps are for, as the menu entry that started them says: "Open Folder on workpc".
     fn title(&self) -> String {
-        format!("{} on {}", self.opening.label().trim_end_matches("..."), self.name)
+        format!("{} on {}", self.opening.label().trim_end_matches("..."), self.machine)
     }
 }
 
@@ -247,15 +242,19 @@ impl FolderRow {
         match self {
             FolderRow::OpenHere => PickItem::new("Open this folder", listing.path.display().to_string()),
             FolderRow::Enter(path) if Some(path) == listing.parent.as_ref() => PickItem::new("..", "the folder above"),
-            FolderRow::Enter(path) | FolderRow::Open(path) => {
-                let entry = listing.entries.iter().find(|entry| &entry.path == path);
-                let name = entry.map_or_else(|| path.display().to_string(), |entry| entry.name.clone());
-                let kind = entry.and_then(|entry| entry.kind.clone()).unwrap_or_default();
-                let label = if matches!(self, FolderRow::Enter(_)) { format!("{name}/") } else { name };
-                PickItem::new(label, kind)
-            }
+            FolderRow::Enter(path) => entry_item(listing, path, "/"),
+            FolderRow::Open(path) => entry_item(listing, path, ""),
         }
     }
+}
+
+/// The row of the entry of `listing` at `path`: its name, then `mark`, and the kind of
+/// project it opens as.
+fn entry_item(listing: &Listing, path: &Path, mark: &str) -> PickItem {
+    let entry = listing.entries.iter().find(|entry| entry.path == path);
+    let name = entry.map_or_else(|| path.display().to_string(), |entry| entry.name.clone());
+    let kind = entry.and_then(|entry| entry.kind.clone()).unwrap_or_default();
+    PickItem::new(format!("{name}{mark}"), kind)
 }
 
 /// The rows of `listing` for `opening`, in the order shown: what opens first (the folder
@@ -277,7 +276,11 @@ fn folder_rows(listing: &Listing, opening: &Opening) -> Vec<FolderRow> {
 /// what is typed after it narrows its entries.
 fn folder_query(path: &Path) -> String {
     let path = path.display().to_string();
-    let separator = if path.contains('\\') { '\\' } else { '/' };
+    let separator = if path.contains('\\') {
+        '\\'
+    } else {
+        '/'
+    };
     match path.ends_with(['/', '\\']) {
         true => path,
         false => format!("{path}{separator}"),
@@ -287,9 +290,9 @@ fn folder_query(path: &Path) -> String {
 /// The machines to offer: those connected to before, then the hosts of `~/.ssh/config`.
 fn machines(hosts: &Hosts) -> Vec<String> {
     let mut machines = hosts.names();
-    for name in ssh_config_hosts() {
-        if !machines.contains(&name) {
-            machines.push(name);
+    for machine in ssh_config_hosts() {
+        if !machines.contains(&machine) {
+            machines.push(machine);
         }
     }
     machines

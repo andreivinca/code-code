@@ -3,13 +3,14 @@
 
 pub mod buttons;
 pub mod icons;
+pub mod menus;
 pub mod palette;
+pub mod panel_header;
 pub mod popup;
 pub mod prompts;
 pub mod sliding;
 pub mod status_bar;
 pub mod status_details;
 pub mod tabs;
-pub mod terminal_tabs;
 pub mod toasts;
 pub mod tree_row;

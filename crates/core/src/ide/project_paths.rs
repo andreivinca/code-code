@@ -2,10 +2,53 @@
 
 use std::path::Path;
 
-use super::ProjectEntry;
+use super::{Ide, ProjectEntry};
 use crate::paths;
 
-pub(super) fn find(projects: &[ProjectEntry], query: &str) -> anyhow::Result<usize> {
+/// How callers name projects: by path, name or branch.
+impl Ide {
+    /// The index of the project `query` names, or of the active one when it names none.
+    pub fn project_index(&self, query: Option<&str>) -> anyhow::Result<usize> {
+        match query {
+            Some(query) => self.find_project(query),
+            None => self.active.ok_or_else(|| anyhow::anyhow!("No project is open in code-code")),
+        }
+    }
+
+    pub fn find_project(&self, query: &str) -> anyhow::Result<usize> {
+        find(&self.projects, query)
+    }
+
+    /// The project named by `query`, else the one whose folder holds `path` (the innermost
+    /// one if several do), else the active one.
+    pub fn project_for_path(&self, path: &Path, query: Option<&str>) -> anyhow::Result<usize> {
+        if let Some(query) = query {
+            return self.find_project(query);
+        }
+        self.projects
+            .iter()
+            .enumerate()
+            .filter(|(_, p)| !p.is_remote())
+            .filter_map(|(ix, p)| Some(p.dir()).filter(|dir| paths::relative_to(path, dir).is_some()).map(|dir| (ix, dir.as_os_str().len())))
+            .max_by_key(|(_, len)| *len)
+            .map(|(ix, _)| ix)
+            .or(self.active)
+            .ok_or_else(|| anyhow::anyhow!("No project is open"))
+    }
+
+    /// The remote project whose folder holds `path` (the innermost one if several do).
+    /// `path` is spelled the way that project's machine spells its paths.
+    pub fn remote_project_for_path(&self, path: &str) -> Option<usize> {
+        self.projects
+            .iter()
+            .enumerate()
+            .filter(|(_, p)| p.is_remote() && paths::spelled_within(path, &p.dir().to_string_lossy()))
+            .max_by_key(|(_, p)| p.dir().as_os_str().len())
+            .map(|(ix, _)| ix)
+    }
+}
+
+fn find(projects: &[ProjectEntry], query: &str) -> anyhow::Result<usize> {
     let query_path = paths::canonical_or_normalized(Path::new(query));
     let by_path: Vec<_> = projects.iter().enumerate().filter(|(_, project)| paths::same_path(&project.path, &query_path)).map(|(ix, _)| ix).collect();
     let matches: Vec<_> = if by_path.is_empty() {

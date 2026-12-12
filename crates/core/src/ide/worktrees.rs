@@ -22,7 +22,7 @@ struct Target {
 
 /// Only registered worktrees of the source repository qualify; the project keeps its relative location.
 fn target(source: &Path, worktree: &Path) -> anyhow::Result<Target> {
-    let dir = if source.is_dir() { source } else { source.parent().unwrap_or(source) };
+    let dir = paths::folder_of(source);
     let root = git::repo_root(dir).ok_or_else(|| anyhow::anyhow!("{} is not in a Git repository", dir.display()))?;
     let worktree = paths::canonical(worktree).filter(|path| path.is_dir())
         .ok_or_else(|| anyhow::anyhow!("No worktree directory: {}", worktree.display()))?;

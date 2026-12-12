@@ -1,16 +1,13 @@
-//! Debugging: the apps F5 starts under their debugger, what the debugger reports
-//! about them, and pausing, stepping and continuing them.
+//! Debugging: the apps F5 starts under their debugger, and what the debugger
+//! reports about them.
 
-use std::future::Future;
 use std::path::Path;
 use std::rc::Rc;
 
-use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 
-use super::debug_watches::{WatchValue, evaluate_watches};
-use super::{RunState, Workspace};
-use crate::debugger::{self, AdapterServer, AdapterSession, DapClient, DapMessage, Inspected, StackFrame, Stopped, Thread};
+use super::Workspace;
+use crate::debugger::{self, AdapterServer, AdapterSession, DapClient, DapMessage, StackFrame, Stopped};
 use crate::plugin::DebugSetup;
 use crate::events::TerminalId;
 use crate::runtime;
@@ -18,32 +15,32 @@ use crate::terminal::{Exit, TerminalKind};
 
 /// One debug session: an app under the debugger, or one of the processes it
 /// started when its adapter debugs those in sessions of their own.
-struct DebugTarget {
+pub(super) struct DebugTarget {
     id: usize,
-    name: String,
-    client: Rc<DapClient>,
+    pub(super) name: String,
+    pub(super) client: Rc<DapClient>,
     /// The app's first session, which the others belong to; its own id for that one.
     root: usize,
     /// The tab that shows the app's output.
     output: TerminalId,
     /// Set while the app is paused.
-    stopped: Option<Pause>,
+    pub(super) stopped: Option<Pause>,
     exit_code: Option<i32>,
     /// What its plugin set the adapter up with, which the app's other sessions use too.
-    adapter: AdapterSetup,
+    pub(super) adapter: AdapterSetup,
     /// The adapter serving the app's sessions over TCP, held by its first session.
     server: Option<AdapterServer>,
 }
 
 /// What every session of an app tells the adapter.
 #[derive(Clone)]
-struct AdapterSetup {
+pub(super) struct AdapterSetup {
     /// The `adapterID` of the `initialize` request.
     id: String,
     /// The exception breakpoint filters its plugin asked for.
     exception_filters: Vec<String>,
     /// The scopes whose variables are not shown, which its plugin named.
-    skipped_scopes: Vec<String>,
+    pub(super) skipped_scopes: Vec<String>,
 }
 
 /// A session to begin: its adapter, and how it launches (or attaches to) its program.
@@ -60,18 +57,31 @@ struct NewSession {
 }
 
 /// Where and why an app is paused.
-struct Pause {
-    thread: i64,
+pub(super) struct Pause {
+    pub(super) thread: i64,
     /// Why it stopped, as the status bar says it.
-    reason: String,
+    pub(super) reason: String,
     /// The call stack, once the debugger has sent it.
-    frames: Option<Vec<StackFrame>>,
+    pub(super) frames: Option<Vec<StackFrame>>,
+}
+
+impl DebugTarget {
+    /// Its call stack while it is paused, once the debugger has sent it; empty until then.
+    pub(super) fn frames(&self) -> &[StackFrame] {
+        self.stopped.as_ref().and_then(|pause| pause.frames.as_deref()).unwrap_or_default()
+    }
+
+    /// The id of frame `frame` of its call stack.
+    pub(super) fn frame_id(&self, frame: usize) -> anyhow::Result<i64> {
+        let frames = self.frames();
+        Ok(frames.get(frame).ok_or_else(|| anyhow::anyhow!("No frame {frame}; the call stack has {}", frames.len()))?.id)
+    }
 }
 
 /// The apps running under the debugger in a workspace.
 #[derive(Default)]
 pub(super) struct DebugSession {
-    targets: Vec<DebugTarget>,
+    pub(super) targets: Vec<DebugTarget>,
     /// Apps still waiting for the debugger (its download) or for MSBuild before they start.
     starting: usize,
     next_id: usize,
@@ -88,7 +98,7 @@ impl DebugSession {
         self.paused().is_some()
     }
 
-    fn paused(&self) -> Option<&DebugTarget> {
+    pub(super) fn paused(&self) -> Option<&DebugTarget> {
         self.focus.and_then(|id| self.target(id)).filter(|t| t.stopped.is_some())
     }
 
@@ -101,57 +111,12 @@ impl DebugSession {
     }
 }
 
-/// How to step from the statement the program is paused at.
-#[derive(Clone, Copy, Debug, Serialize, Deserialize)]
-pub enum Step {
-    Over,
-    Into,
-    Out,
-}
-
-impl Step {
-    fn command(self) -> &'static str {
-        match self {
-            Step::Over => "next",
-            Step::Into => "stepIn",
-            Step::Out => "stepOut",
-        }
-    }
-}
-
-/// An app under the debugger, as callers see it.
-pub struct DebugApp {
-    pub name: String,
-    pub paused: bool,
-}
-
-/// The app the debugger stopped, why, and its call stack.
-pub struct PausedApp {
-    pub app: String,
-    pub reason: String,
-    pub thread: i64,
-    pub frames: Vec<StackFrame>,
-}
-
-/// The variables of a frame of the paused app, and the watches' values there.
-pub struct FrameValues {
-    pub locals: Vec<Inspected>,
-    pub watches: Vec<WatchValue>,
-}
-
-/// What the debugger is doing in a workspace.
-pub struct DebugStatus {
-    /// `paused`, `running`, `starting` or `not debugging`.
-    pub state: &'static str,
-    pub apps: Vec<DebugApp>,
-    pub paused: Option<PausedApp>,
-}
-
 impl Workspace {
     /// Start the app `name` under its debugger once `setup` has it ready (a download,
     /// a question to the build tool). Its output goes to a tab of its own.
     pub(super) fn start_debugging(&mut self, name: &str, setup: DebugSetup) {
         let output = self.add_output_terminal(TerminalKind::Run(name.to_string()), name);
+        self.reveal_terminal(output);
         self.debug.starting += 1;
         if let Some(notice) = setup.notice {
             self.feed_terminal(output, &format!("\x1b[90m{notice}\x1b[0m\n"));
@@ -253,7 +218,9 @@ impl Workspace {
     /// The adapter asks something of code-code: a session of its own for a process
     /// the app started, which shares the app's output.
     fn on_debug_request(&mut self, id: usize, seq: i64, command: &str, arguments: &Value) {
-        let Some(parent) = self.debug.target(id) else { return };
+        let Some(parent) = self.debug.target(id) else {
+            return;
+        };
         let client = parent.client.clone();
         if command != "startDebugging" {
             client.respond(seq, command, Err(format!("code-code does not support '{command}'")));
@@ -308,7 +275,9 @@ impl Workspace {
 
     /// The debugger is ready for the breakpoints; the app starts once it has them.
     fn configure_debug_target(&mut self, id: usize) {
-        let Some((client, filters)) = self.debug.target(id).map(|t| (t.client.clone(), t.adapter.exception_filters.clone())) else { return };
+        let Some((client, filters)) = self.debug.target(id).map(|t| (t.client.clone(), t.adapter.exception_filters.clone())) else {
+            return;
+        };
         let breakpoints: Vec<_> = self.marks.breakpoints.files().map(|(path, rows)| set_breakpoints(&client, path, rows.iter().copied())).collect();
         let exceptions = client.request("setExceptionBreakpoints", json!({ "filters": filters }));
         let this = self.this.clone();
@@ -338,7 +307,9 @@ impl Workspace {
     }
 
     fn on_debug_output(&mut self, id: usize, body: &Value) {
-        let Some(target) = self.debug.target(id) else { return };
+        let Some(target) = self.debug.target(id) else {
+            return;
+        };
         let text = body["output"].as_str().unwrap_or_default();
         let text = match body["category"].as_str().unwrap_or("console") {
             "stdout" | "stderr" => text.to_string(),
@@ -352,8 +323,12 @@ impl Workspace {
 
     /// A thread hit a breakpoint, finished a step or threw: show where it is.
     fn on_stopped(&mut self, id: usize, stopped: Stopped) {
-        let Some(thread) = stopped.thread_id else { return };
-        let Some(target) = self.debug.target_mut(id) else { return };
+        let Some(thread) = stopped.thread_id else {
+            return;
+        };
+        let Some(target) = self.debug.target_mut(id) else {
+            return;
+        };
         target.stopped = Some(Pause { thread, reason: "Paused".into(), frames: None });
         let client = target.client.clone();
         self.debug.focus = Some(id);
@@ -370,20 +345,19 @@ impl Workspace {
                 Some(request) => request.await.ok(),
                 None => None,
             };
-            let status = match (&exception, stopped.reason.as_str()) {
-                (Some(info), _) => format!("Exception: {}", info["description"].as_str().or(info["exceptionId"].as_str()).unwrap_or("unhandled")),
-                (None, "breakpoint") => "Paused at a breakpoint".to_string(),
-                (None, "exception") => format!("Exception: {}", stopped.text.as_deref().unwrap_or("unhandled")),
-                (None, _) => "Paused".to_string(),
-            };
+            let status = stop_status(&stopped, exception.as_ref());
             let _ = this.update(|this| {
                 // It may have gone on (or ended) while the stack was on its way.
                 if this.debug.focus != Some(id) {
                     return;
                 }
-                let Some(target) = this.debug.target_mut(id) else { return };
+                let Some(target) = this.debug.target_mut(id) else {
+                    return;
+                };
                 let skipped_scopes = target.adapter.skipped_scopes.clone();
-                let Some(pause) = target.stopped.as_mut() else { return };
+                let Some(pause) = target.stopped.as_mut() else {
+                    return;
+                };
                 pause.reason = status.clone();
                 pause.frames = Some(frames.clone());
                 this.status = status;
@@ -413,10 +387,16 @@ impl Workspace {
         }
     }
 
-    fn resume(&mut self, command: &'static str) {
-        let Some(id) = self.debug.focus else { return };
-        let Some(target) = self.debug.target_mut(id) else { return };
-        let Some(thread) = target.stopped.take().map(|pause| pause.thread) else { return };
+    pub(super) fn resume(&mut self, command: &'static str) {
+        let Some(id) = self.debug.focus else {
+            return;
+        };
+        let Some(target) = self.debug.target_mut(id) else {
+            return;
+        };
+        let Some(thread) = target.stopped.take().map(|pause| pause.thread) else {
+            return;
+        };
         let request = target.client.request(command, json!({ "threadId": thread }));
         self.clear_stop();
         let this = self.this.clone();
@@ -457,7 +437,9 @@ impl Workspace {
     /// A debug session is over. When it is the app's first one, the app is: end its
     /// other sessions and its debugger, and close its output.
     fn end_debug_target(&mut self, id: usize) {
-        let Some(target) = self.remove_debug_session(id) else { return };
+        let Some(target) = self.remove_debug_session(id) else {
+            return;
+        };
         if target.root == id {
             let others: Vec<usize> = self.debug.targets.iter().filter(|t| t.root == id).map(|t| t.id).collect();
             for other in others {
@@ -502,105 +484,14 @@ impl Workspace {
     }
 }
 
-/// Debugging as callers drive it: the toolbar, the keys and agents.
-impl Workspace {
-    /// Whether there is nothing to wait for: the app paused and its call stack has
-    /// arrived, or nothing runs (or is about to) under the debugger.
-    pub fn debug_settled(&self) -> bool {
-        match self.debug.paused() {
-            Some(target) => target.stopped.as_ref().is_some_and(|pause| pause.frames.is_some()),
-            None => !self.debug.is_active() && !self.debug_build_running(),
-        }
-    }
-
-    /// A build F5 started is under way; the apps start under the debugger after it.
-    fn debug_build_running(&self) -> bool {
-        self.run.state == RunState::Building && self.run.debug
-    }
-
-    /// The apps under the debugger and, when one is paused, why and its call stack.
-    pub fn debug_status(&self) -> DebugStatus {
-        let apps = self.debug.targets.iter().map(|t| DebugApp { name: t.name.clone(), paused: t.stopped.is_some() }).collect();
-        let state = if self.debug.is_paused() {
-            "paused"
-        } else if !self.debug.targets.is_empty() {
-            "running"
-        } else if self.debug.is_active() || self.debug_build_running() {
-            "starting"
-        } else {
-            "not debugging"
-        };
-        let paused = self.debug.paused().and_then(|target| {
-            let pause = target.stopped.as_ref()?;
-            Some(PausedApp { app: target.name.clone(), reason: pause.reason.clone(), thread: pause.thread, frames: pause.frames.clone().unwrap_or_default() })
-        });
-        DebugStatus { state, apps, paused }
-    }
-
-    /// The debugger of the paused app and the id of its frame `frame`; `None` when
-    /// nothing is paused or the call stack is empty (or still on its way).
-    pub(super) fn paused_frame(&self, frame: usize) -> anyhow::Result<Option<(Rc<DapClient>, i64)>> {
-        let Some(target) = self.debug.paused() else { return Ok(None) };
-        let frames = target.stopped.as_ref().and_then(|pause| pause.frames.as_deref()).unwrap_or_default();
-        if frames.is_empty() {
-            return Ok(None);
-        }
-        let chosen = frames.get(frame).ok_or_else(|| anyhow::anyhow!("No frame {frame}; the call stack has {}", frames.len()))?;
-        Ok(Some((target.client.clone(), chosen.id)))
-    }
-
-    /// The variables of frame `frame` of the paused app and the watches' values there
-    /// (`depth` levels of members); `None` when nothing is paused or the call stack is empty.
-    pub fn frame_values(&self, frame: usize, depth: usize) -> anyhow::Result<impl Future<Output = anyhow::Result<Option<FrameValues>>> + use<>> {
-        let at = self.paused_frame(frame)?;
-        let skipped_scopes = self.debug.paused().map(|target| target.adapter.skipped_scopes.clone()).unwrap_or_default();
-        let watches = self.watches.clone();
-        Ok(async move {
-            let Some((client, frame_id)) = at else {
-                return Ok(None);
-            };
-            let variables = debugger::frame_variables(&client, frame_id, &skipped_scopes).await?;
-            let locals = debugger::inspect_variables(&client, variables, depth).await;
-            let watches = evaluate_watches(&client, frame_id, &watches, depth).await;
-            Ok(Some(FrameValues { locals, watches }))
-        })
-    }
-
-    /// Go on from where the app paused: to the next breakpoint, or one step.
-    pub fn continue_debugging(&mut self, step: Option<Step>) -> anyhow::Result<()> {
-        anyhow::ensure!(self.debug.is_paused(), "Not paused; see get_debug_state");
-        match step {
-            Some(step) => self.resume(step.command()),
-            None => self.resume("continue"),
-        }
-        Ok(())
-    }
-
-    /// Break All: pause every app that runs.
-    pub fn pause_debugging(&mut self) -> anyhow::Result<()> {
-        anyhow::ensure!(self.debug.targets.iter().any(|t| t.stopped.is_none()), "Nothing runs under the debugger");
-        for target in self.debug.targets.iter().filter(|t| t.stopped.is_none()) {
-            let client = target.client.clone();
-            runtime::spawn(async move {
-                let body = client.request("threads", json!({})).await?;
-                let threads: Vec<Thread> = serde_json::from_value(body["threads"].clone())?;
-                if let Some(thread) = threads.first() {
-                    client.request("pause", json!({ "threadId": thread.id })).await?;
-                }
-                anyhow::Ok(())
-            })
-            .detach();
-        }
-        Ok(())
-    }
-
-    /// Evaluate `expression` in frame `frame` of the paused app.
-    pub fn evaluate(&self, expression: &str, frame: usize, depth: usize) -> anyhow::Result<impl Future<Output = anyhow::Result<Inspected>> + use<>> {
-        let target = self.debug.paused().ok_or_else(|| anyhow::anyhow!("Not paused; see get_debug_state"))?;
-        let frames = target.stopped.as_ref().and_then(|pause| pause.frames.as_deref()).unwrap_or_default();
-        let frame_id = frames.get(frame).ok_or_else(|| anyhow::anyhow!("No frame {frame}; the call stack has {}", frames.len()))?.id;
-        let (client, expression) = (target.client.clone(), expression.to_string());
-        Ok(async move { debugger::evaluate(&client, frame_id, &expression, depth).await })
+/// Why an app paused, as the status bar says it; `exception` is what the debugger
+/// tells of the exception it stopped on.
+fn stop_status(stopped: &Stopped, exception: Option<&Value>) -> String {
+    match (exception, stopped.reason.as_str()) {
+        (Some(info), _) => format!("Exception: {}", info["description"].as_str().or(info["exceptionId"].as_str()).unwrap_or("unhandled")),
+        (None, "breakpoint") => "Paused at a breakpoint".to_string(),
+        (None, "exception") => format!("Exception: {}", stopped.text.as_deref().unwrap_or("unhandled")),
+        (None, _) => "Paused".to_string(),
     }
 }
 

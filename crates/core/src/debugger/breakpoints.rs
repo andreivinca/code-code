@@ -96,7 +96,9 @@ impl Breakpoints {
     /// Move `path`'s breakpoints along with its text after `edit`. Breakpoints on
     /// lines the edit removed are dropped. Returns whether any moved or went.
     pub fn apply_edit(&mut self, path: &Path, edit: LineEdit) -> bool {
-        let Some(ix) = self.files.iter().position(|(p, _)| same_path(p, path)) else { return false };
+        let Some(ix) = self.files.iter().position(|(p, _)| same_path(p, path)) else {
+            return false;
+        };
         let rows = &mut self.files[ix].1;
         let moved: BTreeSet<usize> = rows.iter().filter_map(|&row| edit.shift(row)).collect();
         if moved == *rows {

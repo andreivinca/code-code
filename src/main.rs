@@ -57,6 +57,7 @@ fn serve(open: Option<PathBuf>) -> anyhow::Result<()> {
         if let Err(error) = Ide::serve_remotes(&ide, code_code_mcp::agent_tools(&ide)) {
             eprintln!("Other machines cannot reach this code-code's projects: {error:#}");
         }
+        let events = ide.read().events().subscribe();
         if let Err(error) = ide.update(|ide| ide.restore(open)) {
             eprintln!("{error:#}");
         }
@@ -66,11 +67,11 @@ fn serve(open: Option<PathBuf>) -> anyhow::Result<()> {
         ctrlc::set_handler(move || {
             let _ = stop.try_send(());
         })?;
-        let events = ide.read().events().subscribe();
         let report = async {
             while let Ok(event) = events.recv().await {
                 match event {
                     Event::OpenUrl(url) => eprintln!("An app is ready at {url}"),
+                    Event::Error { title, message, .. } => eprintln!("{title}: {message}"),
                     Event::Ask(question) => {
                         eprintln!("{} asks \"{}\", which needs a window to answer", question.title, question.prompt.trim());
                         question.answer(None);
@@ -88,6 +89,12 @@ fn serve(open: Option<PathBuf>) -> anyhow::Result<()> {
     })
 }
 
+/// The port the app serves MCP on, as its settings have it; the usual one when the
+/// settings cannot be read.
+fn mcp_port() -> u16 {
+    state::AppState::load().unwrap_or_else(|_| state::AppState::first()).mcp_port()
+}
+
 fn main() {
     let args: Vec<String> = std::env::args().collect();
     if code_code_remote::askpass_requested() {
@@ -96,8 +103,8 @@ fn main() {
     let path_arg = |ix: usize| args.get(ix).filter(|a| !a.starts_with('-')).map(PathBuf::from);
     let result = match args.get(1).map(String::as_str) {
         Some("--dump") => dump(args.get(2).map(String::as_str).unwrap_or(".")),
-        Some("--mcp-stdio") => code_code_mcp::stdio_bridge(state::AppState::load().mcp_port()),
-        Some("context") => code_code_mcp::print_context(state::AppState::load().mcp_port(), args.get(2).map(String::as_str)),
+        Some("--mcp-stdio") => code_code_mcp::stdio_bridge(mcp_port()),
+        Some("context") => code_code_mcp::print_context(mcp_port(), args.get(2).map(String::as_str)),
         Some(code_code_remote::RELAY_ARG) => code_code_remote::attach_stdio(),
         Some("serve") => serve(path_arg(2)),
         _ => {

@@ -33,8 +33,13 @@ pub(super) async fn get_debug_state(ide: &Model<Ide>, args: &ToolArgs) -> anyhow
     debug_state_when_settled(workspace, args, false).await
 }
 
+/// Let the paused app run on.
+pub(super) async fn continue_debugging(ide: &Model<Ide>, args: &ToolArgs) -> anyhow::Result<Value> {
+    resume(None, ide, args).await
+}
+
 /// Continue, or take one step when `step` is given.
-pub(super) async fn continue_debugging(step: Option<Step>, ide: &Model<Ide>, args: &ToolArgs) -> anyhow::Result<Value> {
+async fn resume(step: Option<Step>, ide: &Model<Ide>, args: &ToolArgs) -> anyhow::Result<Value> {
     let workspace = resolve(ide, args)?;
     workspace.update(|w| w.continue_debugging(step))?;
     debug_state_when_settled(workspace, args, true).await
@@ -47,7 +52,7 @@ pub(super) async fn step(ide: &Model<Ide>, args: &ToolArgs) -> anyhow::Result<Va
         "out" => Step::Out,
         other => anyhow::bail!("Unknown kind '{other}': over, into or out"),
     };
-    continue_debugging(Some(step), ide, args).await
+    resume(Some(step), ide, args).await
 }
 
 pub(super) async fn pause(ide: &Model<Ide>, args: &ToolArgs) -> anyhow::Result<Value> {
@@ -63,8 +68,18 @@ pub(super) async fn evaluate(ide: &Model<Ide>, args: &ToolArgs) -> anyhow::Resul
     Ok(json!(evaluation.await?))
 }
 
+/// Watch an expression.
+pub(super) async fn add_watch(ide: &Model<Ide>, args: &ToolArgs) -> anyhow::Result<Value> {
+    change_watches(true, ide, args).await
+}
+
+/// Stop watching an expression.
+pub(super) async fn remove_watch(ide: &Model<Ide>, args: &ToolArgs) -> anyhow::Result<Value> {
+    change_watches(false, ide, args).await
+}
+
 /// Add (or remove) a watch expression; returns the watches as `get_watches` does.
-pub(super) async fn change_watches(add: bool, ide: &Model<Ide>, args: &ToolArgs) -> anyhow::Result<Value> {
+async fn change_watches(add: bool, ide: &Model<Ide>, args: &ToolArgs) -> anyhow::Result<Value> {
     let workspace = resolve(ide, args)?;
     let expression = args.required_text("expression")?;
     workspace.update(|w| {
@@ -95,10 +110,10 @@ async fn debug_state_when_settled(workspace: Model<Workspace>, args: &ToolArgs, 
         let workspace = workspace.read();
         (workspace.debug_status(), workspace.watches().to_vec(), workspace.frame_values(frame, depth)?)
     };
-    Ok(reports::debug_state(&status, &watches, frame, values.await?))
+    Ok(reports::debug_state_json(&status, &watches, frame, values.await?))
 }
 
 /// The `frame` (0, the innermost, by default) and `depth` (1) arguments.
 fn frame_and_depth(args: &ToolArgs) -> (usize, usize) {
-    (args.number("frame").unwrap_or(0) as usize, args.number("depth").unwrap_or(1) as usize)
+    (args.count("frame").unwrap_or(0), args.count("depth").unwrap_or(1))
 }

@@ -8,18 +8,18 @@ use std::rc::Rc;
 
 use code_code_core::events::TerminalId;
 use code_code_core::handle::WorkspaceHandle;
-use code_code_core::plugin::remote::{Connection, THROUGH, reached_through};
+use code_code_core::plugin::remote::{Connection, reached_through, through_all};
 use code_code_core::state::SharedState;
 use code_code_core::workspace::{Command, Focus};
 use gpui_kit::component::button::{Button, ButtonVariants as _};
 use gpui_kit::component::menu::{DropdownMenu as _, PopupMenuItem};
-use gpui_kit::component::resizable::{HandleEdge, resize_handle};
-use gpui_kit::component::{ActiveTheme as _, IconName, Sizable as _, h_flex, v_flex};
+use gpui_kit::component::{ActiveTheme as _, IconName, Sizable as _, v_flex};
 use gpui_kit::*;
 
 use super::Shell;
+use super::column::{self, ResizeDrag};
 use crate::terminal::TerminalView;
-use crate::ui::{buttons, tabs};
+use crate::ui::{buttons, panel_header};
 use crate::workspace::RemoteCommand;
 
 /// What the header calls this machine.
@@ -44,13 +44,23 @@ pub struct LeadPanel {
     focus_serial: u64,
 }
 
-/// Dragged while resizing the panel.
-struct ResizePanel;
+/// The machine whose Lead shows, and where the header's menu goes instead.
+struct LeadPlaces {
+    /// The machine whose Lead shows; `None` for this one.
+    lead: Option<String>,
+    /// What people call it.
+    label: String,
+    /// The machines the menu goes to.
+    places: Vec<Place>,
+}
 
-impl Render for ResizePanel {
-    fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
-        Empty
-    }
+/// A machine the header's menu shows the Lead of.
+#[derive(Clone)]
+struct Place {
+    /// Its name; `None` for this one.
+    machine: Option<String>,
+    /// What people call it.
+    label: String,
 }
 
 impl LeadPanel {
@@ -94,13 +104,12 @@ impl LeadPanel {
 
     /// Whether the panel is shown.
     pub fn is_visible(&self) -> bool {
-        !self.state.borrow().lead_hidden
+        self.state.borrow().lead_panel_visible()
     }
 
     /// Show the panel, or hide it; saved with the next state write.
     pub fn toggle(&mut self, cx: &mut Context<Self>) {
-        let mut state = self.state.borrow_mut();
-        state.lead_hidden = !state.lead_hidden;
+        self.state.borrow_mut().toggle_lead_panel();
         cx.notify();
     }
 
@@ -111,11 +120,9 @@ impl LeadPanel {
         let (focus, serial) = self.model.read().focus_request();
         if serial != self.focus_serial {
             self.focus_serial = serial;
-            if let (Focus::Terminal(id), Some((shown, view))) = (focus, &self.view) {
-                if id == *shown {
-                    let handle = view.read(cx).focus_handle(cx);
-                    handle.focus(window, cx);
-                }
+            if let (Focus::Terminal(id), Some((shown, view))) = (focus, &self.view) && id == *shown {
+                let handle = view.read(cx).focus_handle(cx);
+                handle.focus(window, cx);
             }
         }
         cx.notify();
@@ -170,9 +177,9 @@ impl LeadPanel {
     /// The machine whose Lead shows, with what people call it, and the machines the
     /// header's menu goes to instead: the one that added it (this one for a machine
     /// added here) and the machines that one added, each with its label.
-    fn places(&self, cx: &App) -> (Option<String>, String, Vec<(Option<String>, String)>) {
+    fn places(&self, cx: &App) -> LeadPlaces {
         let Some(shell) = self.shell.upgrade() else {
-            return (None, THIS_MACHINE.to_string(), Vec::new());
+            return LeadPlaces { lead: None, label: THIS_MACHINE.to_string(), places: Vec::new() };
         };
         let ide = shell.read(cx).ide().read();
         let lead = ide.lead_machine().map(|machine| machine.name());
@@ -180,20 +187,19 @@ impl LeadPanel {
             name.and_then(|name| ide.machines().iter().find(|entry| entry.name() == name)).map_or_else(|| THIS_MACHINE.to_string(), |entry| entry.label())
         };
         let base = lead.as_deref().and_then(reached_through);
-        let places = std::iter::once((base.map(str::to_string), label_of(base)))
-            .chain(ide.machines().iter().filter(|entry| reached_through(&entry.name()) == base).map(|entry| (Some(entry.name()), entry.label())))
+        let places = std::iter::once(Place { machine: base.map(str::to_string), label: label_of(base) })
+            .chain(ide.machines().iter().filter(|entry| reached_through(&entry.name()) == base).map(|entry| Place { machine: Some(entry.name()), label: entry.label() }))
             .collect();
         let label = label_of(lead.as_deref());
-        (lead, label, places)
+        LeadPlaces { lead, label, places }
     }
 
     /// The way back to the machine that added the Lead's machine, where the Lead shown
     /// is (a menu of the machines beside it, across the header) and the buttons that add machines.
     fn render_header(&self, cx: &App) -> Div {
-        let theme = cx.theme();
-        let (lead, label, places) = self.places(cx);
+        let LeadPlaces { lead, label, places } = self.places(cx);
         let path = match &lead {
-            Some(name) => format!("{}/{label}", ".".repeat(name.matches(THROUGH).count() + 1)),
+            Some(name) => format!("{}/{label}", ".".repeat(through_all(name).count() + 1)),
             None => label,
         };
         let back = lead.as_deref().map(|name| {
@@ -204,7 +210,7 @@ impl LeadPanel {
         });
         let shell = self.shell.clone();
         let switch = buttons::filled_button(Button::new("lead-machine"), cx).label(path).small().w_full().dropdown_caret(true).dropdown_menu(move |mut menu, _, _| {
-            for (machine, label) in places.iter().cloned() {
+            for Place { machine, label } in places.iter().cloned() {
                 let (shell, checked) = (shell.clone(), machine == lead);
                 menu = menu.item(PopupMenuItem::new(label).checked(checked).on_click(move |_, window, cx| {
                     let _ = shell.update(cx, |s, cx| s.show_lead(machine.as_deref(), window, cx));
@@ -212,14 +218,10 @@ impl LeadPanel {
             }
             menu
         });
-        h_flex()
-            .h(tabs::STRIP_HEIGHT)
-            .flex_none()
+        panel_header::header(cx)
             .pl_1()
             .pr_1()
             .gap_1()
-            .border_b_1()
-            .border_color(theme.border)
             .text_sm()
             .children(back)
             .child(div().flex_1().min_w_0().child(switch))
@@ -263,17 +265,13 @@ impl Render for LeadPanel {
             .h_full()
             .flex_none()
             .bg(background)
-            .on_drag_move(cx.listener(|this, e: &DragMoveEvent<ResizePanel>, _, cx| {
-                this.width = (e.event.position.x - e.bounds.left()).clamp(MIN_PANEL_WIDTH, MAX_PANEL_WIDTH);
+            .on_drag_move(cx.listener(|this, e: &DragMoveEvent<ResizeDrag<Self>>, _, cx| {
+                this.width = column::dragged_width(e, MIN_PANEL_WIDTH, MAX_PANEL_WIDTH);
                 this.state.borrow_mut().lead_width = Some(f32::from(this.width));
                 cx.notify();
             }))
             .child(self.render_header(cx))
             .child(div().flex_1().min_h_0().child(body))
-            .child(
-                resize_handle::<ResizePanel, ResizePanel>("lead-resize", Axis::Horizontal)
-                    .inside(HandleEdge::Trailing)
-                    .on_drag(ResizePanel, |_, _, _, cx| cx.new(|_| ResizePanel)),
-            )
+            .child(column::divider::<Self>("lead-resize"))
     }
 }

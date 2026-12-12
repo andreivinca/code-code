@@ -1,0 +1,128 @@
+//! The connections to other machines ([`Hosts`]), and what the plugin's machines,
+//! workspaces, flows and tools reach them with ([`Reach`]).
+
+use std::cell::RefCell;
+use std::collections::HashMap;
+use std::rc::{Rc, Weak};
+
+use code_code_core::events::Events;
+use code_code_core::plugin::remote::{Connection, Opening, RemoteMachine as _, own_name, reached_through};
+
+use crate::host::Host;
+use crate::machine::CodeCodeMachine;
+
+/// The program ssh runs on the other machine, unless told where code-code is there.
+const DEFAULT_PROGRAM: &str = "code-code";
+
+/// The connections to other machines, by name, shared by the plugin's machines and projects.
+#[derive(Clone, Default)]
+pub(crate) struct Hosts {
+    connections: Rc<RefCell<HashMap<String, Rc<Host>>>>,
+    /// Where code-code is on the machines where it is not on the `PATH`.
+    programs: Rc<RefCell<HashMap<String, String>>>,
+    /// The machines added here, by name: each connection to one follows its list of projects.
+    machines: Rc<RefCell<HashMap<String, Weak<CodeCodeMachine>>>>,
+}
+
+impl Hosts {
+    /// The machines connected to, live or not.
+    pub(crate) fn names(&self) -> Vec<String> {
+        let mut names: Vec<String> = self.connections.borrow().keys().cloned().collect();
+        names.sort();
+        names
+    }
+
+    /// The connection to `machine`, made when there is none (or it ended): through the
+    /// connection to the machine that added it, when another one did. It follows the
+    /// machine's lists of projects and of machines when the machine is added.
+    pub(crate) fn get(&self, machine: &str, events: &Events) -> Rc<Host> {
+        let live = self.connections.borrow().get(machine).filter(|host| !host.has_ended()).cloned();
+        let host = match live {
+            Some(host) => host,
+            None => {
+                let host = match reached_through(machine) {
+                    Some(through) => Host::connect_through(&self.get(through, events), machine, own_name(machine), events.clone()),
+                    None => Host::connect(machine, &self.program_or_default(machine), events.clone()),
+                };
+                self.connections.borrow_mut().insert(machine.to_string(), host.clone());
+                host
+            }
+        };
+        if let Some(added) = self.added_machine(machine) {
+            host.follow_projects(added.heard());
+            host.follow_machines(added.heard_machines());
+        }
+        host
+    }
+
+    /// Whether `machine` can be reached: not until something connects to it.
+    pub(crate) fn connection(&self, machine: &str) -> Connection {
+        self.connections.borrow().get(machine).map_or(Connection::Idle, |host| host.connection())
+    }
+
+    /// The computer `machine` is, as it said when last connected.
+    pub(crate) fn computer(&self, machine: &str) -> Option<String> {
+        self.connections.borrow().get(machine).and_then(|host| host.computer())
+    }
+
+    /// What the plugins of `machine` open, as it said when last connected.
+    pub(crate) fn openings(&self, machine: &str) -> Vec<Opening> {
+        self.connections.borrow().get(machine).map(|host| host.openings()).unwrap_or_default()
+    }
+
+    /// Where code-code is on `machine`, when it was given; `None` for the `PATH`.
+    pub(crate) fn program(&self, machine: &str) -> Option<String> {
+        self.programs.borrow().get(machine).cloned()
+    }
+
+    /// The program ssh runs on `machine`: where code-code is there when it was given,
+    /// else `code-code` of its `PATH`.
+    pub(crate) fn program_or_default(&self, machine: &str) -> String {
+        self.program(machine).unwrap_or_else(|| DEFAULT_PROGRAM.to_string())
+    }
+
+    /// Run `program` on `machine` from the next connection on.
+    pub(crate) fn set_program(&self, machine: &str, program: &str) {
+        self.programs.borrow_mut().insert(machine.to_string(), program.to_string());
+    }
+
+    /// The machine added here as `machine`.
+    pub(crate) fn added_machine(&self, machine: &str) -> Option<Rc<CodeCodeMachine>> {
+        self.machines.borrow().get(machine).and_then(Weak::upgrade)
+    }
+
+    /// Follow the lists of projects and of machines of `machine`, added here, from the
+    /// next connection on.
+    pub(crate) fn add_machine(&self, machine: &Rc<CodeCodeMachine>) {
+        self.machines.borrow_mut().insert(machine.name(), Rc::downgrade(machine));
+    }
+
+    /// Stop following the lists of projects and of machines of `machine`: it was removed.
+    pub(crate) fn remove_machine(&self, machine: &str) {
+        self.machines.borrow_mut().remove(machine);
+        if let Some(host) = self.connections.borrow().get(machine) {
+            host.unfollow_projects();
+            host.unfollow_machines();
+        }
+    }
+}
+
+/// What the plugin's machines, workspaces, flows and tools reach other machines with:
+/// the connections, and the engine's events for the connections made on the way.
+#[derive(Clone)]
+pub(crate) struct Reach {
+    pub(crate) hosts: Hosts,
+    /// Where this engine tells its frontends what changed.
+    pub(crate) events: Events,
+}
+
+impl Reach {
+    pub(crate) fn new(hosts: &Hosts, events: &Events) -> Self {
+        Self { hosts: hosts.clone(), events: events.clone() }
+    }
+
+    /// The connection to `machine`, made when there is none (or it ended).
+    pub(crate) fn host(&self, machine: &str) -> Rc<Host> {
+        self.hosts.get(machine, &self.events)
+    }
+}

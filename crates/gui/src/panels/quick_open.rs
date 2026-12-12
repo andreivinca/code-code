@@ -29,6 +29,14 @@ struct Candidate {
     dir: String,
 }
 
+/// A file the query finds.
+struct Hit {
+    /// Its index into the candidates.
+    candidate: usize,
+    /// The chars of its "dir/name" the query matched, to highlight; none for an empty query.
+    positions: Vec<usize>,
+}
+
 /// The contents of the Go to File palette; choosing a row yields the file's path.
 pub struct QuickOpen {
     candidates: Rc<Vec<Candidate>>,
@@ -56,12 +64,12 @@ impl QuickOpen {
     }
 
     /// Indices into `candidates` to show for `query`, best first.
-    fn results(&self, query: &str) -> Vec<(usize, Vec<usize>)> {
+    fn results(&self, query: &str) -> Vec<Hit> {
         let query: String = query.chars().filter(|c| !c.is_whitespace()).collect::<String>().replace('\\', "/");
         if query.is_empty() {
             let recent = self.recent.iter().filter_map(|r| self.candidates.iter().position(|c| &c.path == r));
             let rest = (0..self.candidates.len()).filter(|i| !self.recent.contains(&self.candidates[*i].path));
-            return recent.chain(rest).take(MAX_RESULTS).map(|i| (i, Vec::new())).collect();
+            return recent.chain(rest).take(MAX_RESULTS).map(|candidate| Hit { candidate, positions: Vec::new() }).collect();
         }
         let mut scored: Vec<(i64, usize, Vec<usize>)> = self
             .candidates
@@ -74,7 +82,7 @@ impl QuickOpen {
             b.0.cmp(&a.0).then(ca.dir.len().cmp(&cb.dir.len())).then(ca.name.cmp(&cb.name))
         });
         scored.truncate(MAX_RESULTS);
-        scored.into_iter().map(|(_, i, positions)| (i, positions)).collect()
+        scored.into_iter().map(|(_, candidate, positions)| Hit { candidate, positions }).collect()
     }
 }
 
@@ -82,10 +90,6 @@ impl PaletteDelegate for QuickOpen {
     type Choice = PathBuf;
 
     const ID: &'static str = "quick-open";
-    const WIDTH: Pixels = px(640.);
-    const MAX_HEIGHT: Pixels = px(420.);
-    const LARGE: bool = true;
-    const SHRINKS_WITH_WINDOW: bool = true;
     const MATCHES_QUERY: bool = true;
 
     fn placeholder(&self) -> SharedString {
@@ -97,8 +101,8 @@ impl PaletteDelegate for QuickOpen {
         let (fg, muted, primary) = (theme.foreground, theme.muted_foreground, theme.primary);
         self.results(query)
             .into_iter()
-            .map(|(i, positions)| {
-                let c = self.candidates[i].clone();
+            .map(|Hit { candidate, positions }| {
+                let c = self.candidates[candidate].clone();
                 let choice = c.path.clone();
                 PaletteRow { item: CommandItem::new().child(move |_, _| row(&c, &positions, fg, muted, primary)), choice }
             })
@@ -113,7 +117,11 @@ impl PaletteDelegate for QuickOpen {
 /// File icon, the name with its matched letters highlighted, then its folder.
 fn row(c: &Candidate, positions: &[usize], fg: Hsla, muted: Hsla, primary: Hsla) -> Div {
     // Positions index the chars of "dir/name"; split them between the two parts.
-    let name_start = if c.dir.is_empty() { 0 } else { c.dir.chars().count() + 1 };
+    let name_start = if c.dir.is_empty() {
+        0
+    } else {
+        c.dir.chars().count() + 1
+    };
     let in_dir: Vec<usize> = positions.iter().copied().filter(|&p| p < name_start).collect();
     let in_name: Vec<usize> = positions.iter().filter(|&&p| p >= name_start).map(|p| p - name_start).collect();
     let (icon, color) = icons::file_icon(&c.name);

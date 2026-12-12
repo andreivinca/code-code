@@ -7,11 +7,12 @@ mod cargo;
 mod codelldb;
 mod diagnostics;
 mod model;
+mod rust_analyzer;
 mod toolchain;
 
 use std::path::Path;
 
-use code_code_core::plugin::{ProjectModel, ProjectPlugin, ToolInstall};
+use code_code_core::plugin::{InstallStep, ProjectModel, ProjectPlugin, ToolInstall};
 
 pub use model::RustProject;
 
@@ -46,29 +47,10 @@ impl ProjectPlugin for RustPlugin {
     /// CodeLLDB to debug, and rust-analyzer for code intelligence; without Cargo
     /// there is no toolchain to add rust-analyzer to.
     fn missing_tools(&self) -> Option<ToolInstall> {
-        let debugger_missing = codelldb::find_codelldb().is_none();
-        let analyzer_missing = toolchain::find_cargo().is_some() && toolchain::find_rust_analyzer().is_none();
-        if !debugger_missing && !analyzer_missing {
-            return None;
-        }
-        let install = move || {
-            let mut errors = Vec::new();
-            if debugger_missing {
-                if let Err(error) = codelldb::ensure_codelldb() {
-                    errors.push(format!("{error:#}"));
-                }
-            }
-            if analyzer_missing {
-                if let Err(error) = toolchain::ensure_rust_analyzer() {
-                    errors.push(format!("{error:#}"));
-                }
-            }
-            errors
-        };
-        Some(ToolInstall {
-            status: "Installing the Rust tools (debugger, rust-analyzer), only this once...".into(),
-            done: "The Rust tools are installed".into(),
-            install: Box::new(install),
-        })
+        let steps = vec![
+            InstallStep { missing: codelldb::find_codelldb().is_none(), ensure: codelldb::ensure_codelldb },
+            InstallStep { missing: toolchain::find_cargo().is_some() && rust_analyzer::find_rust_analyzer().is_none(), ensure: rust_analyzer::ensure_rust_analyzer },
+        ];
+        ToolInstall::of("Rust", "debugger, rust-analyzer", steps)
     }
 }

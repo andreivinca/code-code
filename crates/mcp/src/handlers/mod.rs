@@ -10,22 +10,23 @@ mod git;
 mod instructions;
 mod projects;
 mod run;
+mod target;
 mod terminals;
 
-use std::path::Path;
 use std::rc::Rc;
 use std::sync::LazyLock;
 use std::time::{Duration, Instant};
 
 use code_code_core::events::FrontendId;
-use code_code_core::{Ide, paths};
+use code_code_core::Ide;
 use code_code_core::plugin::remote::{AgentTools, LocalFuture, RemoteMachine, RemoteWorkspace};
 use code_code_core::runtime::{self, Model, WeakModel};
-use code_code_core::workspace::Workspace;
 use serde_json::Value;
 
 use crate::tools::PluginTool;
 use crate::{Tool, ToolArgs, ToolCall, ToolId, WindowTools};
+
+use target::{Target, path_and_workspace, project_of_call, resolve, shown_project};
 
 /// How often a call that waits for the engine looks again.
 const POLL: Duration = Duration::from_millis(300);
@@ -86,19 +87,26 @@ async fn server_tool(ide: &Model<Ide>, tool: Tool, args: &ToolArgs) -> anyhow::R
         Tool::GetStatus => projects::get_status(ide, args),
         Tool::GetBuildErrors => run::get_build_errors(ide, args),
         Tool::Build => run::build(ide, args).await,
-        Tool::Start => run::start(false, ide, args).await,
-        Tool::Restart => run::start(true, ide, args).await,
+        Tool::Start => run::start(ide, args).await,
+        Tool::Restart => run::restart(ide, args).await,
         Tool::Stop => run::stop(ide, args),
         Tool::GetTerminalOutput => terminals::get_terminal_output(ide, args),
-        Tool::ListTerminals | Tool::OpenTerminal | Tool::SelectTerminal | Tool::CloseTerminal
-        | Tool::ExecuteTerminalCommand | Tool::SendTerminalInput | Tool::PasteTerminalImage | Tool::RenameTerminal | Tool::SelectTerminalText
-        | Tool::GetTerminalSelection | Tool::SetBottomPanelVisibility | Tool::MoveTerminal => {
-            terminals::terminal_tool(tool, ide, args)
-        }
+        Tool::ListTerminals => terminals::list_terminals(ide, args),
+        Tool::OpenTerminal => terminals::open_terminal(ide, args),
+        Tool::SelectTerminal => terminals::select_terminal(ide, args),
+        Tool::CloseTerminal => terminals::close_terminal(ide, args),
+        Tool::ExecuteTerminalCommand => terminals::execute_terminal_command(ide, args),
+        Tool::SendTerminalInput => terminals::send_terminal_input(ide, args),
+        Tool::PasteTerminalImage => terminals::paste_terminal_image(ide, args),
+        Tool::RenameTerminal => terminals::rename_terminal(ide, args),
+        Tool::MoveTerminal => terminals::move_terminal(ide, args),
+        Tool::SelectTerminalText => terminals::select_terminal_text(ide, args),
+        Tool::GetTerminalSelection => terminals::get_terminal_selection(ide, args),
+        Tool::SetBottomPanelVisibility => terminals::set_bottom_panel_visibility(ide, args),
         Tool::SetRunOptions => run::set_run_options(ide, args),
         Tool::OpenFile => files::open_file(ide, args),
-        Tool::NavigateBack => files::navigate_history(true, ide, args),
-        Tool::NavigateForward => files::navigate_history(false, ide, args),
+        Tool::NavigateBack => files::navigate_back(ide, args),
+        Tool::NavigateForward => files::navigate_forward(ide, args),
         Tool::RevealInExplorer => files::reveal_in_explorer(ide, args),
         Tool::OpenProject => projects::open_project(ide, args),
         Tool::ListWorktrees => projects::list_worktrees(ide, args),
@@ -106,15 +114,15 @@ async fn server_tool(ide: &Model<Ide>, tool: Tool, args: &ToolArgs) -> anyhow::R
         Tool::SetBreakpoints => debugging::set_breakpoints(ide, args),
         Tool::ListBreakpoints => debugging::list_breakpoints(ide, args),
         Tool::GetDebugState => debugging::get_debug_state(ide, args).await,
-        Tool::Continue => debugging::continue_debugging(None, ide, args).await,
+        Tool::Continue => debugging::continue_debugging(ide, args).await,
         Tool::Step => debugging::step(ide, args).await,
         Tool::Pause => debugging::pause(ide, args).await,
         Tool::Evaluate => debugging::evaluate(ide, args).await,
-        Tool::AddWatch => debugging::change_watches(true, ide, args).await,
-        Tool::RemoveWatch => debugging::change_watches(false, ide, args).await,
+        Tool::AddWatch => debugging::add_watch(ide, args).await,
+        Tool::RemoveWatch => debugging::remove_watch(ide, args).await,
         Tool::GetWatches => debugging::get_watches(ide, args).await,
-        Tool::CreateFile => files::create(false, ide, args),
-        Tool::CreateFolder => files::create(true, ide, args),
+        Tool::CreateFile => files::create_file(ide, args),
+        Tool::CreateFolder => files::create_folder(ide, args),
         Tool::Rename => files::rename(ide, args),
         Tool::Move => files::move_path(ide, args),
         Tool::CopyFile => files::copy_file(ide, args),
@@ -147,7 +155,9 @@ async fn server_tool(ide: &Model<Ide>, tool: Tool, args: &ToolArgs) -> anyhow::R
 /// The machine a call names with `machine`, and the call's arguments as that machine
 /// takes them; `None` for a call that names none.
 fn machine_call(ide: &Model<Ide>, tool: &ToolId, args: &ToolArgs) -> anyhow::Result<Option<(Rc<dyn RemoteMachine>, Value)>> {
-    let Some(name) = args.text("machine").filter(|_| tool.acts_on_project()) else { return Ok(None) };
+    let Some(name) = args.text("machine").filter(|_| tool.acts_on_project()) else {
+        return Ok(None);
+    };
     let machine = ide.read().machine(name).cloned().ok_or_else(|| anyhow::anyhow!("No machine {name} is added; list_machines lists them"))?;
     let mut args = args.all().as_object().cloned().unwrap_or_default();
     args.remove("machine");
@@ -167,31 +177,6 @@ fn remote_call(ide: &Model<Ide>, tool: &ToolId, args: &ToolArgs) -> Option<(Rc<d
     let mut args = args.all().as_object().cloned().unwrap_or_default();
     args.insert("project".into(), project.path().to_string_lossy().into());
     Some((remote, Value::Object(args)))
-}
-
-/// What `project` is for this machine's Lead: the left panel's terminal, in no project.
-pub(crate) const LEAD: &str = "@lead";
-
-/// The project a call acts on: the one `project` names; else, for a call with a
-/// `path`, the project holding it, a remote one by its machine's spelling; else the
-/// active one. `None` for [`LEAD`].
-fn project_of_call(ide: &Ide, args: &ToolArgs) -> Option<usize> {
-    match (args.text("project"), args.text("path")) {
-        (Some(LEAD), _) => None,
-        (None, Some(path)) => {
-            ide.remote_project_for_path(path).or_else(|| ide.project_for_path(&paths::normalize(Path::new(path)), None).ok())
-        }
-        (project, _) => ide.project_index(project).ok(),
-    }
-}
-
-/// The workspace of the project a call names (the active one when it names none), loaded
-/// if needed; for [`LEAD`], that of this machine's Lead.
-fn resolve(ide: &Model<Ide>, args: &ToolArgs) -> anyhow::Result<Model<Workspace>> {
-    ide.update(|ide| match args.text("project") {
-        Some(LEAD) => Ok(ide.lead_workspace()),
-        project => ide.resolve(project),
-    })
 }
 
 /// Wait until `done` says so or `timeout` passes, looking every [`POLL`]; whether it is done.

@@ -52,10 +52,6 @@ impl PaletteDelegate for CommandPalette {
     type Choice = CommandChoice;
 
     const ID: &'static str = "command-palette";
-    const WIDTH: Pixels = px(640.);
-    const MAX_HEIGHT: Pixels = px(420.);
-    const LARGE: bool = true;
-    const SHRINKS_WITH_WINDOW: bool = true;
 
     fn placeholder(&self) -> SharedString {
         "Type the name of a command".into()

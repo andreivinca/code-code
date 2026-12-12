@@ -12,12 +12,16 @@ use gpui_kit::component::{ActiveTheme as _, Icon, InteractiveElementExt as _, Si
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
 
-use super::WorkspaceView;
 use super::editors::DocView;
+use super::{TabKind, TabStrip, WorkspaceView};
 use crate::theme;
-use crate::ui::icons;
 use crate::ui::prompts::{self, SaveChoice};
-use crate::ui::tabs::{self, DraggedTab, TabColors, TabKind, TabStrip};
+use crate::ui::tabs::{self, TabColors};
+use crate::ui::{icons, menus, sliding};
+
+/// The key context of a document's editor, where the keys of the find bar and of code
+/// navigation apply.
+pub(super) const KEY_CONTEXT: &str = "DocumentEditor";
 
 impl WorkspaceView {
     pub(super) fn render_editor_area(&self, cx: &mut Context<Self>) -> AnyElement {
@@ -39,7 +43,7 @@ impl WorkspaceView {
                     });
                     let find_bar = doc.find_bar.clone();
                     let (open_find, open_replace, close_find) = (find_bar.clone(), find_bar.clone(), find_bar.clone());
-                    el.key_context("DocumentEditor")
+                    el.key_context(KEY_CONTEXT)
                         .capture_any_mouse_down(gutter)
                         .on_action(move |_: &Search, window, cx| {
                             if let Some(bar) = &open_find {
@@ -87,7 +91,6 @@ impl WorkspaceView {
             let move_tab = move |from: usize, to: usize, window: &mut Window, cx: &mut App| {
                 let _ = move_weak.update(cx, |this, cx| this.send(Command::MoveDocument { from, to }, window, cx));
             };
-            let dragged = DraggedTab { strip, ix };
             let title = doc.title.clone();
             let tab = tabs::tab(("doc-tab", ix), group, is_active, colors)
                 .occlude()
@@ -107,33 +110,21 @@ impl WorkspaceView {
                     MouseButton::Middle,
                     cx.listener(move |this, _, window, cx| this.close_doc(ix, window, cx)),
                 );
-            let tab = tabs::reorderable(tab, dragged, is_active, colors, move_tab, cx)
+            let tab = tabs::reorderable(tab, strip, ix, is_active, colors, move_tab, cx)
                 .context_menu(move |menu, _, _| {
-                    let (w1, w2, w3, w4) = (menu_weak.clone(), menu_weak.clone(), menu_weak.clone(), menu_weak.clone());
+                    let (w1, w2, w3) = (menu_weak.clone(), menu_weak.clone(), menu_weak.clone());
                     let menu = menu
                         .item(PopupMenuItem::new("Close").on_click(move |_, window, cx| {
                             let _ = w1.update(cx, |this, cx| this.close_doc(ix, window, cx));
                         }))
                         .item(PopupMenuItem::new("Close All But This").on_click(move |_, window, cx| {
                             let _ = w2.update(cx, |this, cx| this.send(Command::CloseOthers { ix }, window, cx));
-                        }))
-                        .separator()
-                        .item(PopupMenuItem::new("Copy Full Path").on_click(move |_, _, cx| {
-                            if let Some(path) = w3.read_with(cx, |this, _| this.document_path(ix)).ok().flatten() {
-                                cx.write_to_clipboard(ClipboardItem::new_string(path.display().to_string()));
-                            }
                         }));
+                    let path = move |cx: &App| w3.read_with(cx, |this, _| this.document_path(ix)).ok().flatten();
                     // The folder of a remote project's file is on another machine.
-                    match here {
-                        true => menu.item(PopupMenuItem::new("Open Containing Folder").on_click(move |_, _, cx| {
-                            if let Some(path) = w4.read_with(cx, |this, _| this.document_path(ix)).ok().flatten() {
-                                cx.reveal_path(&path);
-                            }
-                        })),
-                        false => menu,
-                    }
+                    menus::path_items(menu, path, here)
                 });
-            tabs::lifted(tab, strip, ix, cx)
+            sliding::lifted(tab, &strip, ix, cx)
         }).collect();
         Some(
             h_flex()

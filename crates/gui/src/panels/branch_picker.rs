@@ -12,7 +12,7 @@ use code_code_core::git::Worktree;
 use code_code_core::handle::WeakWorkspaceHandle;
 use code_code_core::paths::same_path;
 use code_code_core::workspace::{Command, RepoBranches, Reply};
-use crate::ui::palette::{Palette, PaletteDelegate, PaletteRow};
+use crate::ui::palette::{Palette, PaletteDelegate, PaletteLayout, PaletteRow};
 
 /// What the user picked.
 #[derive(Clone)]
@@ -64,8 +64,7 @@ impl PaletteDelegate for BranchPicker {
     type Choice = BranchChoice;
 
     const ID: &'static str = "branch-picker";
-    const WIDTH: Pixels = px(460.);
-    const MAX_HEIGHT: Pixels = px(360.);
+    const LAYOUT: PaletteLayout = PaletteLayout { width: px(460.), max_height: px(360.), large: false, shrinks_with_window: false };
 
     fn opened(&mut self, cx: &mut Context<Palette<Self>>) {
         let Some(request) = self.workspace.upgrade().map(|workspace| workspace.send(Command::GitBranches)) else {
@@ -110,12 +109,17 @@ impl PaletteDelegate for BranchPicker {
                 };
                 let keywords: Vec<String> = detail.iter().cloned().collect();
                 let row_label = label.clone();
+                let icon_color = if is_current {
+                    primary
+                } else {
+                    muted
+                };
                 let item = CommandItem::new().label(label).keywords(keywords).child(move |_, _| {
                     h_flex()
                         .w_full()
                         .min_w_0()
                         .gap_2()
-                        .child(icon.clone().small().text_color(if is_current { primary } else { muted }))
+                        .child(icon.clone().small().text_color(icon_color))
                         .child(div().flex_none().text_color(fg).child(row_label.clone()))
                         .when_some(detail.clone(), |el, path| el.child(div().min_w_0().truncate().text_sm().text_color(muted).child(path)))
                         .when(is_current, |el| el.child(div().ml_auto().flex_none().text_xs().text_color(primary).child("current")))

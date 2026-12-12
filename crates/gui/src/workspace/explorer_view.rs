@@ -18,9 +18,10 @@ use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
 
 use super::WorkspaceView;
+use super::actions::RevealInExplorer;
 use super::explorer_edit::{DraggedEntry, Naming};
 use crate::theme;
-use crate::ui::{buttons, icons, tabs, tree_row};
+use crate::ui::{buttons, icons, menus, panel_header, tree_row};
 
 /// The Solution Explorer's tree: the rows made from the engine's last scan.
 pub(super) struct ExplorerTree {
@@ -103,7 +104,9 @@ impl WorkspaceView {
     pub(super) fn reveal_in_explorer(&mut self, path: &Path, window: &mut Window, cx: &mut Context<Self>) {
         self.show_right_tab(RightPanelTab::Explorer, window, cx);
         let workspace = self.model.read();
-        let Some(root) = workspace.explorer() else { return };
+        let Some(root) = workspace.explorer() else {
+            return;
+        };
         let target = explorer::file_id(path);
         let mut trail = Vec::new();
         if !explorer::ancestors_of(root, &target, &mut trail) {
@@ -122,7 +125,7 @@ impl WorkspaceView {
 
     pub(super) fn render_explorer(&self, cx: &mut Context<Self>) -> impl IntoElement {
         let theme = cx.theme();
-        let (muted, border, drop_target) = (theme.muted_foreground, theme.border, theme.drop_target);
+        let (muted, drop_target) = (theme.muted_foreground, theme.drop_target);
         let weak = cx.weak_entity();
         let menu_weak = cx.weak_entity();
         let workspace = self.model.read();
@@ -140,17 +143,13 @@ impl WorkspaceView {
             .on_action(cx.listener(Self::on_paste_in_explorer))
             .on_action(cx.listener(Self::on_delete_in_explorer))
             .child(
-                h_flex()
-                    .h(tabs::STRIP_HEIGHT)
-                    .flex_none()
+                panel_header::header(cx)
                     .justify_end()
                     .px_1()
                     .gap_0p5()
-                    .border_b_1()
-                    .border_color(border)
                     .child(
                         buttons::icon_button("sync-explorer", gpui_kit::assets::IconName::Locate, "Sync with Active Document (Ctrl+[)")
-                            .on_click(cx.listener(|this, _, window, cx| this.send(Command::RevealInExplorer { path: None }, window, cx))),
+                            .on_click(cx.listener(|this, _, window, cx| this.on_reveal(&RevealInExplorer, window, cx))),
                     )
                     .child(
                         buttons::icon_button("refresh-explorer", IconName::RefreshCw, "Refresh")
@@ -166,9 +165,7 @@ impl WorkspaceView {
                         let icon = match kind {
                             NodeKind::Root => IconName::LayoutDashboard,
                             NodeKind::Project => IconName::Frame,
-                            NodeKind::Group | NodeKind::Folder => {
-                                if entry.is_expanded() { IconName::FolderOpen } else { IconName::Folder }
-                            }
+                            NodeKind::Group | NodeKind::Folder => tree_row::folder_icon(entry),
                             NodeKind::File => IconName::File,
                         };
                         // Files with nested files (appsettings.json) keep their own icon too.
@@ -265,7 +262,7 @@ fn icon_color(kind: NodeKind) -> Hsla {
     let hex = match kind {
         NodeKind::Root | NodeKind::Project => theme::ACCENT,
         NodeKind::Group | NodeKind::Folder => theme::FOLDER,
-        NodeKind::File => 0xc5c5c5,
+        NodeKind::File => theme::FILE,
     };
     rgb(hex).into()
 }
@@ -314,9 +311,8 @@ fn tree_context_menu(
             menu = folder_items(menu, id, can_paste, &weak);
         }
         NodeKind::File => {
-            let (w1, w2, w3, w4) = (weak.clone(), weak.clone(), weak.clone(), weak.clone());
+            let (w1, w2) = (weak.clone(), weak.clone());
             let (p1, p2) = (path.clone(), path.clone());
-            let (row, row2) = (id.to_string(), id.to_string());
             menu = menu
                 .item(PopupMenuItem::new("Open").on_click(move |_, window, cx| {
                     if let Some(p) = &p1 {
@@ -328,43 +324,38 @@ fn tree_context_menu(
                     if let Some(p) = &p2 {
                         let _ = w2.update(cx, |this, _| this.copy_file(p.clone()));
                     }
-                }))
-                .item(PopupMenuItem::new("Rename").on_click(move |_, window, cx| {
-                    let _ = w3.update(cx, |this, cx| this.begin_rename(&row, window, cx));
-                }))
-                .item(PopupMenuItem::new("Delete").on_click(move |_, window, cx| {
-                    let _ = w4.update(cx, |this, cx| this.delete_row(&row2, window, cx));
                 }));
+            menu = rename_delete_items(menu, id, &weak);
         }
         NodeKind::Folder if is_root => {
             menu = folder_items(menu, id, can_paste, &weak);
         }
         NodeKind::Folder if path.is_some() => {
             menu = folder_items(menu, id, can_paste, &weak);
-            let (w1, w2) = (weak.clone(), weak.clone());
-            let (row1, row2) = (id.to_string(), id.to_string());
-            menu = menu
-                .item(PopupMenuItem::new("Rename").on_click(move |_, window, cx| {
-                    let _ = w1.update(cx, |this, cx| this.begin_rename(&row1, window, cx));
-                }))
-                .item(PopupMenuItem::new("Delete").on_click(move |_, window, cx| {
-                    let _ = w2.update(cx, |this, cx| this.delete_row(&row2, window, cx));
-                }));
+            menu = rename_delete_items(menu, id, &weak);
         }
         _ => {}
     }
     if let Some(path) = path {
-        let (p1, p2) = (path.clone(), path);
-        menu = menu
-            .separator()
-            .item(PopupMenuItem::new("Copy Full Path").on_click(move |_, _, cx| {
-                cx.write_to_clipboard(ClipboardItem::new_string(p1.display().to_string()));
-            }));
-        if here {
-            menu = menu.item(PopupMenuItem::new("Open Containing Folder").on_click(move |_, _, cx| cx.reveal_path(&p2)));
-        }
+        menu = menus::path_items(menu, move |_| Some(path.clone()), here);
     }
     menu
+}
+
+/// What a file's or folder's menu offers for the row itself: Rename and Delete.
+fn rename_delete_items(
+    menu: gpui_kit::component::menu::PopupMenu,
+    id: &str,
+    weak: &WeakEntity<WorkspaceView>,
+) -> gpui_kit::component::menu::PopupMenu {
+    let (w1, w2) = (weak.clone(), weak.clone());
+    let (row1, row2) = (id.to_string(), id.to_string());
+    menu.item(PopupMenuItem::new("Rename").on_click(move |_, window, cx| {
+        let _ = w1.update(cx, |this, cx| this.begin_rename(&row1, window, cx));
+    }))
+    .item(PopupMenuItem::new("Delete").on_click(move |_, window, cx| {
+        let _ = w2.update(cx, |this, cx| this.delete_row(&row2, window, cx));
+    }))
 }
 
 /// The project plugin's entries for a row (Set as Startup Project, Build).
@@ -428,7 +419,9 @@ fn drag_and_drop(row: ListItem, id: &str, weak: WeakEntity<WorkspaceView>, highl
     let (w1, w2) = (weak.clone(), weak);
     let (id1, id2) = (id.to_string(), id.to_string());
     row.can_drop(move |dragged, _, cx| {
-        let Some(dragged) = dragged.downcast_ref::<DraggedEntry>() else { return false };
+        let Some(dragged) = dragged.downcast_ref::<DraggedEntry>() else {
+            return false;
+        };
         w1.read_with(cx, |this, _| this.can_drop_on(dragged, &id1)).unwrap_or(false)
     })
     .drag_over::<DraggedEntry>(move |style, _, _, _| style.bg(highlight))

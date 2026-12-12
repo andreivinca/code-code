@@ -49,7 +49,9 @@ impl Workspace {
         let ignored_dirs = self.ignored_dirs.clone();
         let ignored_names = project.model().ignored_dir_names();
         let watcher = notify::recommended_watcher(move |res: notify::Result<notify::Event>| {
-            let Ok(event) = res else { return };
+            let Ok(event) = res else {
+                return;
+            };
             let ignored_dirs = ignored_dirs.lock().unwrap_or_else(|e| e.into_inner());
             let paths: Vec<PathBuf> =
                 event.paths.into_iter().filter(|p| !is_ignored(p, ignored_names) && !ignored_dirs.iter().any(|dir| p.starts_with(dir))).collect();
@@ -63,7 +65,9 @@ impl Workspace {
             };
             let _ = tx.send_blocking(change);
         });
-        let Ok(mut watcher) = watcher else { return };
+        let Ok(mut watcher) = watcher else {
+            return;
+        };
         let mut roots: Vec<PathBuf> = vec![project.dir().to_path_buf()];
         for dir in project.model().watch_roots() {
             if !roots.iter().any(|r| dir.starts_with(r)) {
@@ -99,7 +103,9 @@ impl Workspace {
     /// Scan the project's files again in the background; the explorer shows the
     /// new scan once it arrives.
     pub fn rescan_tree(&mut self) {
-        let Some(project) = &self.project else { return };
+        let Some(project) = &self.project else {
+            return;
+        };
         let task = runtime::background(project.model().scanner());
         let this = self.this.clone();
         runtime::spawn(async move {

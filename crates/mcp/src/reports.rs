@@ -2,11 +2,13 @@
 //! engine's state.
 
 use code_code_core::Ide;
+use code_code_core::explorer::NodeKind;
+use code_code_core::git::ChangeKind;
 use code_code_core::ide::{Happening, What};
 use code_code_core::plugin::remote::{Connection, Opening, reached_through, this_computer};
 use code_code_core::terminal::{Exit, TerminalKind};
 use code_code_core::workspace::{
-    BuildReport, BuildState, DEBUG_TAB_ID, DebugSection, DebugStatus, Definition, FrameValues, NavigationStatus, PanelTab,
+    BuildReport, BuildState, DEBUG_TAB_ID, DebugApp, DebugSection, DebugStatus, Definition, FrameValues, NavigationStatus, PanelTab,
     VariableTree, WatchesReport, Workspace, WorkspaceState as _, terminal_tab_id,
 };
 use serde_json::{Value, json};
@@ -23,10 +25,9 @@ pub fn status_json(workspace: &Workspace) -> Value {
         "active_file": workspace.docs().active().map(|d| d.path.clone()),
         "navigation": navigation_json(&workspace.navigation_status()),
         "terminals": terminal_tabs_json(workspace),
-        "bottom_panel": list_terminals(workspace),
+        "bottom_panel": bottom_panel_json(workspace),
     });
     if let Some(menu) = workspace.run_menu() {
-        let (errors, warnings) = workspace.last_build_counts();
         let options: Vec<Value> = menu
             .sections
             .iter()
@@ -41,22 +42,33 @@ pub fn status_json(workspace: &Workspace) -> Value {
             "how": menu.detail,
             "options": options,
             "details": project.model().agent_status(),
-            "last_build": { "errors": errors, "warnings": warnings },
+            "last_build": last_build_json(workspace),
         });
     }
     status
 }
 
+/// The error and warning counts of the last build.
+fn last_build_json(workspace: &Workspace) -> Value {
+    let (errors, warnings) = workspace.last_build_counts();
+    json!({ "errors": errors, "warnings": warnings })
+}
+
 /// The outcome of the last build.
-pub fn build_report(workspace: &Workspace) -> Value {
+pub fn build_json(workspace: &Workspace) -> Value {
     let BuildReport { build, diagnostics, running_apps } = workspace.build_report();
     let errors = diagnostics.iter().filter(|d| d.is_error).count();
     let list: Vec<_> = diagnostics
         .iter()
         .take(200)
         .map(|d| {
+            let severity = if d.is_error {
+                "error"
+            } else {
+                "warning"
+            };
             json!({
-                "severity": if d.is_error { "error" } else { "warning" },
+                "severity": severity,
                 "file": d.file,
                 "line": d.line,
                 "column": d.column,
@@ -68,18 +80,23 @@ pub fn build_report(workspace: &Workspace) -> Value {
     json!({
         "state": workspace.run_state().as_str(),
         "status": workspace.status(),
-        "build": match build {
-            BuildState::None => "none",
-            BuildState::InProgress => "in progress",
-            BuildState::Succeeded => "succeeded",
-            BuildState::Failed => "failed",
-            BuildState::Stopped => "stopped",
-        },
+        "build": build_state_name(build),
         "errors": errors,
         "warnings": diagnostics.len() - errors,
         "diagnostics": list,
         "running_apps": running_apps,
     })
+}
+
+/// How a build went, as the build report names it.
+fn build_state_name(build: BuildState) -> &'static str {
+    match build {
+        BuildState::None => "none",
+        BuildState::InProgress => "in progress",
+        BuildState::Succeeded => "succeeded",
+        BuildState::Failed => "failed",
+        BuildState::Stopped => "stopped",
+    }
 }
 
 pub fn breakpoints_json(workspace: &Workspace) -> Value {
@@ -177,13 +194,8 @@ pub fn panel_tab_json(workspace: &Workspace, tab: PanelTab) -> Value {
         }),
         PanelTab::Terminal(index) => {
             let terminal = &workspace.terminals()[index];
-            let kind = match &terminal.kind {
-                TerminalKind::Shell => "shell",
-                TerminalKind::Build => "build",
-                TerminalKind::Run(_) => "app",
-            };
             json!({
-                "id": terminal_tab_id(terminal.id()), "index": index, "title": terminal.title, "kind": kind, "selected": selected,
+                "id": terminal_tab_id(terminal.id()), "index": index, "title": terminal.title, "kind": terminal_kind_name(&terminal.kind), "selected": selected,
                 "running": terminal.is_running(), "exit_code": terminal.exit().and_then(Exit::code),
                 "accepts_input": terminal.accepts_input(), "closable": true, "initial_cwd": terminal.initial_cwd(),
             })
@@ -191,11 +203,20 @@ pub fn panel_tab_json(workspace: &Workspace, tab: PanelTab) -> Value {
     }
 }
 
+/// What a terminal runs, as its tab names it.
+fn terminal_kind_name(kind: &TerminalKind) -> &'static str {
+    match kind {
+        TerminalKind::Shell => "shell",
+        TerminalKind::Build => "build",
+        TerminalKind::Run(_) => "app",
+    }
+}
+
 fn terminal_tabs_json(workspace: &Workspace) -> Vec<Value> {
     (0..workspace.terminals().len()).map(|index| panel_tab_json(workspace, PanelTab::Terminal(index))).collect()
 }
 
-pub fn list_terminals(workspace: &Workspace) -> Value {
+pub fn bottom_panel_json(workspace: &Workspace) -> Value {
     let tabs: Vec<_> = workspace.panel_tabs().iter().map(|tab| panel_tab_json(workspace, tab.tab)).collect();
     let active = tabs.iter().find(|tab| tab["selected"] == true).map(|tab| tab["id"].clone());
     json!({ "visible": workspace.bottom_panel_visible(), "active_tab": active, "tabs": tabs })
@@ -214,10 +235,10 @@ pub fn output_tail(mut lines: Vec<String>, tail: usize) -> (usize, String) {
     (total, lines.join("\n"))
 }
 
-pub fn terminal_output(workspace: &Workspace, tab: PanelTab, tail: usize) -> Value {
+pub fn terminal_output_json(workspace: &Workspace, tab: PanelTab, tail: usize) -> Value {
     let mut result = panel_tab_json(workspace, tab);
     if tab == PanelTab::Debug {
-        result["debug"] = debug_snapshot(workspace);
+        result["debug"] = debug_snapshot_json(workspace);
     }
     let (total, text) = output_tail(workspace.panel_tab_lines(tab), tail);
     result["total_lines"] = json!(total);
@@ -230,7 +251,7 @@ fn section_names() -> Vec<&'static str> {
 }
 
 /// A snapshot of the debugger rows the Debug tab shows, without debugger requests.
-fn debug_snapshot(workspace: &Workspace) -> Value {
+fn debug_snapshot_json(workspace: &Workspace) -> Value {
     let view = workspace.debug_view();
     let rows = |tree| {
         view.rows(tree)
@@ -255,11 +276,21 @@ fn debug_snapshot(workspace: &Workspace) -> Value {
     })
 }
 
+/// One app under the debugger, and whether it is paused.
+fn app_json(app: &DebugApp) -> Value {
+    let state = if app.paused {
+        "paused"
+    } else {
+        "running"
+    };
+    json!({ "name": app.name, "state": state })
+}
+
 /// What the debugger shows: the apps under it and, when one is paused, why, its
 /// call stack and the values of frame `frame`.
-pub fn debug_state(status: &DebugStatus, watches: &[String], frame: usize, values: Option<FrameValues>) -> Value {
-    let apps: Vec<Value> = status.apps.iter().map(|app| json!({ "name": app.name, "state": if app.paused { "paused" } else { "running" } })).collect();
-    let mut report = json!({ "state": status.state, "apps": apps, "watches": watches });
+pub fn debug_state_json(status: &DebugStatus, watches: &[String], frame: usize, values: Option<FrameValues>) -> Value {
+    let apps: Vec<Value> = status.apps.iter().map(app_json).collect();
+    let mut report = json!({ "state": status.state.as_str(), "apps": apps, "watches": watches });
     if let Some(paused) = &status.paused {
         let stack: Vec<Value> = paused
             .frames
@@ -280,24 +311,35 @@ pub fn watches_json(report: &WatchesReport) -> Value {
     json!({ "paused": report.paused, "frame": report.frame, "watches": report.watches })
 }
 
+/// The kind of an explorer row, as `list_files` names it.
+pub fn node_kind_name(kind: NodeKind) -> &'static str {
+    match kind {
+        NodeKind::Root => "root",
+        NodeKind::Group => "group",
+        NodeKind::Project => "project",
+        NodeKind::Folder => "folder",
+        NodeKind::File => "file",
+    }
+}
+
+/// The kind of a change of the working tree, as `get_git_changes` names it.
+pub fn change_kind_name(kind: ChangeKind) -> &'static str {
+    match kind {
+        ChangeKind::Modified => "modified",
+        ChangeKind::Added => "added",
+        ChangeKind::Deleted => "deleted",
+        ChangeKind::Renamed => "renamed",
+        ChangeKind::Untracked => "untracked",
+        ChangeKind::Conflicted => "conflicted",
+    }
+}
+
 pub fn definitions_json(definitions: &[Definition]) -> Value {
     let definitions: Vec<Value> = definitions
         .iter()
         .map(|d| json!({ "path": d.path, "line": d.line, "column": d.column, "text": d.text }))
         .collect();
     json!({ "definitions": definitions })
-}
-
-#[cfg(test)]
-mod tests {
-    use super::output_tail;
-
-    #[test]
-    fn output_reading_returns_the_requested_tail_and_full_line_count() {
-        let lines = vec!["first".into(), "second".into(), "third".into(), "  ".into()];
-        assert_eq!(output_tail(lines.clone(), 2), (3, "second\nthird".into()));
-        assert_eq!(output_tail(lines, 0), (3, "first\nsecond\nthird".into()));
-    }
 }
 
 /// What the user has in front of them in a project: the file, the caret and the
@@ -325,15 +367,14 @@ pub fn editor_context_json(workspace: &Workspace) -> Value {
         let top = paused.frames.first();
         json!({ "app": paused.app, "reason": paused.reason, "file": top.and_then(|f| f.path()), "line": top.map(|f| f.line) })
     });
-    let (errors, warnings) = workspace.last_build_counts();
     json!({
         "project": workspace.project_info().map(|project| project.path.clone()),
         "branch": workspace.branch(),
         "status": workspace.status(),
         "active_file": active,
         "unsaved_files": workspace.docs().iter().filter(|doc| doc.is_dirty()).map(|doc| doc.path.clone()).collect::<Vec<_>>(),
-        "run": { "state": workspace.run_state().as_str(), "last_build": { "errors": errors, "warnings": warnings } },
-        "debugger": { "state": status.state, "paused": paused },
+        "run": { "state": workspace.run_state().as_str(), "last_build": last_build_json(workspace) },
+        "debugger": { "state": status.state.as_str(), "paused": paused },
     })
 }
 
@@ -382,4 +423,28 @@ pub fn happening_json(happening: &Happening) -> Value {
     report["event"] = json!(happening_name(&happening.what));
     report["project"] = json!(happening.project);
     report
+}
+
+#[cfg(test)]
+mod tests {
+    use code_code_core::git::ChangeKind;
+
+    use super::{change_kind_name, output_tail};
+
+    #[test]
+    fn changes_keep_the_names_agents_know() {
+        let kinds = [ChangeKind::Modified, ChangeKind::Added, ChangeKind::Deleted, ChangeKind::Renamed, ChangeKind::Untracked, ChangeKind::Conflicted];
+        let names: Vec<&str> = kinds.into_iter().map(change_kind_name).collect();
+        assert_eq!(names, ["modified", "added", "deleted", "renamed", "untracked", "conflicted"]);
+        for kind in kinds {
+            assert_eq!(change_kind_name(kind), format!("{kind:?}").to_lowercase());
+        }
+    }
+
+    #[test]
+    fn output_reading_returns_the_requested_tail_and_full_line_count() {
+        let lines = vec!["first".into(), "second".into(), "third".into(), "  ".into()];
+        assert_eq!(output_tail(lines.clone(), 2), (3, "second\nthird".into()));
+        assert_eq!(output_tail(lines, 0), (3, "first\nsecond\nthird".into()));
+    }
 }

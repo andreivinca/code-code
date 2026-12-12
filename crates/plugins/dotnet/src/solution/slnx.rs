@@ -9,11 +9,11 @@ use quick_xml::events::Event;
 
 use super::parse::{attribute, resolve};
 use super::project::read_project;
-use super::solution::{SlnNode, Solution, solution_shell};
+use super::types::{SlnNode, Solution, SolutionFile, solution_shell};
 
 pub(super) fn parse_slnx(path: &Path) -> Result<Solution> {
     let text = fs::read_to_string(path).with_context(|| format!("Reading {}", path.display()))?;
-    let mut solution = solution_shell(path);
+    let mut solution = solution_shell(path, SolutionFile::Slnx);
     let mut reader = Reader::from_str(&text);
     // Stack of solution folder paths ("/A/B/") we are currently inside.
     let mut folder_stack: Vec<String> = Vec::new();
@@ -21,19 +21,21 @@ pub(super) fn parse_slnx(path: &Path) -> Result<Solution> {
     let mut in_configurations = false;
 
     fn folder_entry<'a>(folders: &'a mut Vec<(String, Vec<SlnNode>)>, name: &str) -> &'a mut Vec<SlnNode> {
-        if let Some(ix) = folders.iter().position(|(n, _)| n == name) {
-            &mut folders[ix].1
-        } else {
-            folders.push((name.to_string(), Vec::new()));
-            &mut folders.last_mut().unwrap().1
-        }
+        let ix = match folders.iter().position(|(n, _)| n == name) {
+            Some(ix) => ix,
+            None => {
+                folders.push((name.to_string(), Vec::new()));
+                folders.len() - 1
+            }
+        };
+        &mut folders[ix].1
     }
 
     loop {
         let event = reader.read_event()?;
-        let (element, is_empty) = match &event {
-            Event::Start(e) => (Some(e.clone()), false),
-            Event::Empty(e) => (Some(e.clone()), true),
+        let (e, is_empty) = match &event {
+            Event::Start(e) => (e.clone(), false),
+            Event::Empty(e) => (e.clone(), true),
             Event::End(e) => {
                 match e.name().as_ref() {
                     b"Folder" => {
@@ -47,7 +49,6 @@ pub(super) fn parse_slnx(path: &Path) -> Result<Solution> {
             Event::Eof => break,
             _ => continue,
         };
-        let Some(e) = element else { continue };
         let attr = |name: &[u8]| attribute(&e, name);
         match e.name().as_ref() {
             b"Folder" => {
@@ -100,7 +101,9 @@ fn nest_folders(folders: Vec<(String, Vec<SlnNode>)>) -> Vec<SlnNode> {
         items: Vec<SlnNode>,
     }
     fn get<'a>(node: &'a mut Tmp, parts: &[&str]) -> &'a mut Tmp {
-        let Some((first, rest)) = parts.split_first() else { return node };
+        let Some((first, rest)) = parts.split_first() else {
+            return node;
+        };
         let ix = match node.children.iter().position(|(n, _)| n == first) {
             Some(ix) => ix,
             None => {

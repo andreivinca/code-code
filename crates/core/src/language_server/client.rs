@@ -2,128 +2,72 @@
 //! both ways, and the answers to what it asks of the IDE. Two threads move the
 //! messages; the UI thread only awaits.
 
-use std::cell::Cell;
-use std::collections::HashMap;
 use std::future::Future;
-use std::io::BufReader;
 use std::path::Path;
-use std::process::{Command, Stdio};
-use std::sync::{Arc, Mutex};
+use std::process::Stdio;
 
 use anyhow::{anyhow, bail};
 use serde_json::{Value, json};
 use smol::channel::{self, Receiver, Sender};
 
-use crate::framing::{read_message, write_message};
+use crate::framing::{self, Connection, Requests};
+use crate::process::{self, ProcessTree};
 
 /// Something the server reported without being asked (`window/logMessage`, ...).
 pub struct Notification {
     pub method: String,
 }
 
-type Reply = Result<Value, String>;
-
-/// The requests still waiting for their answer. Once the server is gone no
-/// answer can come, so the list closes and later requests fail at once.
-#[derive(Default)]
-struct Pending {
-    closed: bool,
-    waiting: HashMap<i64, Sender<Reply>>,
-}
-
 pub struct LspClient {
-    next_id: Cell<i64>,
-    outgoing: Sender<Value>,
-    pending: Arc<Mutex<Pending>>,
+    connection: Connection,
     /// The server's process id until it has exited.
-    pid: Arc<Mutex<Option<u32>>>,
+    server: ProcessTree,
 }
 
 impl LspClient {
     /// Start `program` with `args`, speaking the protocol on its stdin and stdout.
     /// The receiver yields its notifications and closes when the server exits.
     pub fn start(program: &Path, args: &[&str]) -> anyhow::Result<(Self, Receiver<Notification>)> {
-        let mut command = Command::new(program);
+        let mut command = process::windowless(program);
         command.args(args).stdin(Stdio::piped()).stdout(Stdio::piped()).stderr(Stdio::null());
-        #[cfg(windows)]
-        {
-            use std::os::windows::process::CommandExt;
-            command.creation_flags(crate::process::CREATE_NO_WINDOW);
-        }
         let mut child = command.spawn().map_err(|e| anyhow!("Could not start {}: {e}", program.display()))?;
-        let (Some(mut stdin), Some(stdout)) = (child.stdin.take(), child.stdout.take()) else {
+        let (Some(stdin), Some(stdout)) = (child.stdin.take(), child.stdout.take()) else {
             bail!("The language server's input and output are not available");
         };
-        let pid = Arc::new(Mutex::new(Some(child.id())));
+        let server = ProcessTree::of(&child);
 
-        let (outgoing, to_write) = channel::unbounded::<Value>();
-        std::thread::spawn(move || {
-            while let Ok(message) = to_write.recv_blocking() {
-                if write_message(&mut stdin, &message).is_err() {
-                    break;
-                }
-            }
-        });
-
-        let pending = Arc::new(Mutex::new(Pending::default()));
+        let outgoing = framing::write_messages(stdin);
         let (notifications_tx, notifications) = channel::unbounded();
-        let (reader_pending, reader_pid, answers) = (pending.clone(), pid.clone(), outgoing.clone());
-        std::thread::spawn(move || {
-            let mut input = BufReader::new(stdout);
-            while let Ok(Some(message)) = read_message(&mut input) {
-                dispatch(message, &reader_pending, &notifications_tx, &answers);
-            }
-            {
-                let mut pending = reader_pending.lock().unwrap();
-                pending.closed = true;
-                pending.waiting.clear();
-            }
-            let _ = child.wait();
-            *reader_pid.lock().unwrap() = None;
-        });
+        let (exited, answers) = (server.clone(), outgoing.clone());
+        let connection = Connection::open(
+            "language server",
+            stdout,
+            outgoing,
+            move |message, requests| dispatch(message, requests, &notifications_tx, &answers),
+            move || {
+                let _ = child.wait();
+                exited.exited();
+            },
+        );
 
-        Ok((Self { next_id: Cell::new(1), outgoing, pending, pid }, notifications))
+        Ok((Self { connection, server }, notifications))
     }
 
     /// Send a request; the future resolves to its result, or to the server's
     /// message when it failed.
     pub fn request(&self, method: &str, params: Value) -> impl Future<Output = anyhow::Result<Value>> + use<> {
-        let id = self.next_id.get();
-        self.next_id.set(id + 1);
-        let (reply_tx, reply) = channel::bounded(1);
-        let accepted = {
-            let mut pending = self.pending.lock().unwrap();
-            if !pending.closed {
-                pending.waiting.insert(id, reply_tx);
-            }
-            !pending.closed
-        };
-        if accepted {
-            let message = json!({ "jsonrpc": "2.0", "id": id, "method": method, "params": params });
-            let _ = self.outgoing.try_send(message);
-        }
-        let method = method.to_string();
-        async move {
-            if !accepted {
-                bail!("The language server has exited");
-            }
-            match reply.recv().await {
-                Ok(Ok(result)) => Ok(result),
-                Ok(Err(message)) => Err(anyhow!("{message}")),
-                Err(_) => Err(anyhow!("The language server exited before answering '{method}'")),
-            }
-        }
+        let id = self.connection.next_id();
+        let message = json!({ "jsonrpc": "2.0", "id": id, "method": method, "params": params });
+        self.connection.request(id, method, message)
     }
 
     pub fn notify(&self, method: &str, params: Value) {
-        let _ = self.outgoing.try_send(json!({ "jsonrpc": "2.0", "method": method, "params": params }));
+        self.connection.send(json!({ "jsonrpc": "2.0", "method": method, "params": params }));
     }
 
     /// End the server.
     pub fn kill(&self) {
-        if let Some(pid) = self.pid.lock().unwrap().take() {
-            crate::process::kill_tree(pid);
-        }
+        self.server.kill();
     }
 }
 
@@ -135,7 +79,7 @@ impl Drop for LspClient {
 
 /// Hand a response to the request waiting for it, a notification to the
 /// receiver, and answer a request of the server's.
-fn dispatch(message: Value, pending: &Mutex<Pending>, notifications: &Sender<Notification>, answers: &Sender<Value>) {
+fn dispatch(message: Value, requests: &Requests, notifications: &Sender<Notification>, answers: &Sender<Value>) {
     let method = message.get("method").and_then(Value::as_str).map(str::to_string);
     match (message.get("id"), method) {
         (Some(id), Some(method)) => {
@@ -146,13 +90,14 @@ fn dispatch(message: Value, pending: &Mutex<Pending>, notifications: &Sender<Not
             let _ = notifications.send_blocking(Notification { method });
         }
         (Some(id), None) => {
-            let Some(id) = id.as_i64() else { return };
-            let Some(reply) = pending.lock().unwrap().waiting.remove(&id) else { return };
+            let Some(id) = id.as_i64() else {
+                return;
+            };
             let result = match message.get("error") {
                 Some(error) => Err(error["message"].as_str().unwrap_or("The request failed").to_string()),
                 None => Ok(message.get("result").cloned().unwrap_or(Value::Null)),
             };
-            let _ = reply.try_send(result);
+            requests.answer(id, result);
         }
         (None, None) => {}
     }

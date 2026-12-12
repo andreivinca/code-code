@@ -1,6 +1,6 @@
 //! What frontends read of a workspace. [`WorkspaceState`] is the same whether the
 //! workspace runs in this process ([`Workspace`]) or on another machine, where a
-//! copy of it is kept up to date (`crate::remote`): a frontend draws either one
+//! copy of it is kept up to date (by a remote plugin): a frontend draws either one
 //! without knowing which it is.
 
 use std::path::{Path, PathBuf};
@@ -218,7 +218,7 @@ impl WorkspaceState for Workspace {
     }
 
     fn bottom_panel_visible(&self) -> bool {
-        self.show_terminal
+        self.bottom_panel_visible
     }
 
     fn debug_tab_shown(&self) -> bool {

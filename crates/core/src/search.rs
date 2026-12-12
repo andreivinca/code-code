@@ -41,7 +41,11 @@ pub struct FileMatches {
 }
 
 pub fn build_regex(query: &str, options: SearchOptions) -> Result<Regex, String> {
-    let mut pattern = if options.regex { query.to_string() } else { regex::escape(query) };
+    let mut pattern = if options.regex {
+        query.to_string()
+    } else {
+        regex::escape(query)
+    };
     if options.whole_word {
         pattern = format!(r"\b(?:{pattern})\b");
     }
@@ -59,14 +63,18 @@ pub fn search(files: &[PathBuf], base: &Path, pattern: &Regex) -> (Vec<FileMatch
         if std::fs::metadata(path).map(|m| m.len() > MAX_FILE_BYTES).unwrap_or(true) {
             continue;
         }
-        let Ok(bytes) = std::fs::read(path) else { continue };
+        let Ok(bytes) = std::fs::read(path) else {
+            continue;
+        };
         if bytes.contains(&0) {
             continue; // binary
         }
         let text = String::from_utf8_lossy(&bytes);
         let mut matches = Vec::new();
         for (i, line) in text.lines().enumerate() {
-            let Some(found) = pattern.find(line).filter(|m| !m.is_empty()) else { continue };
+            let Some(found) = pattern.find(line).filter(|m| !m.is_empty()) else {
+                continue;
+            };
             let column = line[..found.start()].chars().count() + 1;
             let (preview, range) = preview(line, found.range());
             matches.push(LineMatch { line: i + 1, column, preview, range });
@@ -94,7 +102,11 @@ fn preview(line: &str, found: Range<usize>) -> (String, Range<usize>) {
     if lead > PREVIEW_LEAD {
         start = line[..found.start].char_indices().rev().nth(PREVIEW_LEAD - 1).map(|(i, _)| i).unwrap_or(start);
     }
-    let prefix = if start > indent { "…" } else { "" };
+    let prefix = if start > indent {
+        "…"
+    } else {
+        ""
+    };
     let text = format!("{prefix}{}", line[start..].trim_end());
     let offset = prefix.len() as isize - start as isize;
     let range = (found.start as isize + offset) as usize..(found.end as isize + offset) as usize;

@@ -9,14 +9,18 @@ pub fn fuzzy_match(query: &str, dir: &str, name: &str) -> Option<(i64, Vec<usize
     if query.is_empty() {
         return Some((0, Vec::new()));
     }
-    let full: Vec<char> = if dir.is_empty() { name.chars().collect() } else { format!("{dir}/{name}").chars().collect() };
+    let full: Vec<char> = if dir.is_empty() {
+        name.chars().collect()
+    } else {
+        format!("{dir}/{name}").chars().collect()
+    };
     let name_start = full.len() - name.chars().count();
     let lower: Vec<char> = full.iter().map(|c| c.to_lowercase().next().unwrap_or(*c)).collect();
     let (m, n) = (query.len(), full.len());
     if m > n {
         return None;
     }
-    let letter = |i: usize| 1 + if i >= name_start { 4 } else { 0 } + if is_word_start(&full, i) { 8 } else { 0 };
+    let letter = |i: usize| 1 + 4 * i64::from(i >= name_start) + 8 * i64::from(is_word_start(&full, i));
 
     // best[q][i]: best score with query[..=q] matched and query[q] at i; from[q][i]: where query[q-1] went.
     const NONE: i64 = i64::MIN;
@@ -37,8 +41,16 @@ pub fn fuzzy_match(query: &str, dir: &str, name: &str) -> Option<(i64, Vec<usize
             if lower[i] != query[q] {
                 continue;
             }
-            let adjacent = if best[q - 1][i - 1] == NONE { NONE } else { best[q - 1][i - 1] + 6 };
-            let (prev, at) = if adjacent >= run { (adjacent, i - 1) } else { (run, run_at) };
+            let adjacent = if best[q - 1][i - 1] == NONE {
+                NONE
+            } else {
+                best[q - 1][i - 1] + 6
+            };
+            let (prev, at) = if adjacent >= run {
+                (adjacent, i - 1)
+            } else {
+                (run, run_at)
+            };
             if prev != NONE {
                 best[q][i] = prev + letter(i);
                 from[q][i] = at;

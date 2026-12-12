@@ -16,8 +16,13 @@ pub(super) fn send(source: &Source, exit: Option<Exit>, bytes: Vec<u8>) -> anyho
     Ok(length)
 }
 
+/// `text` with each line ending as the carriage return the Enter key sends.
+pub(super) fn carriage_returns(text: &str) -> String {
+    text.replace("\r\n", "\r").replace('\n', "\r")
+}
+
 pub(super) fn command_bytes(command: &str) -> Vec<u8> {
-    let mut text = command.replace("\r\n", "\r").replace('\n', "\r");
+    let mut text = carriage_returns(command);
     if !text.ends_with('\r') {
         text.push('\r');
     }
@@ -45,7 +50,7 @@ mod tests {
 
     #[test]
     fn output_only_and_exited_tabs_reject_input() {
-        let output = Source::Output(Processor::new());
+        let output = Source::Output(Box::new(Processor::new()));
         assert!(send(&output, None, b"test\r".to_vec()).unwrap_err().to_string().contains("output only"));
         assert!(send(&output, Some(Exit::Code(0)), b"test\r".to_vec()).unwrap_err().to_string().contains("exited"));
     }
@@ -57,8 +62,10 @@ mod tests {
         } else {
             ("/bin/sh".to_string(), Vec::new())
         };
-        let (terminal, events) = Terminal::spawn(TerminalKind::Shell, "MCP terminal test", Some((program, args)), std::env::temp_dir(), &[]).unwrap();
-        let Source::Pty { notifier, .. } = &terminal.source else { unreachable!() };
+        let (terminal, events) = Terminal::spawn(TerminalKind::Shell, "MCP terminal test", Some(crate::plugin::CommandLine { program, args }), std::env::temp_dir(), &[]).unwrap();
+        let Source::Pty { notifier, .. } = &terminal.source else {
+            unreachable!();
+        };
         let source = Source::Pty { notifier: Notifier(notifier.0.clone()), pid: None };
         let (set, echo) = if cfg!(windows) {
             ("set CODE_CODE_MCP_TEST=roundtrip", "echo mcp_%CODE_CODE_MCP_TEST%")

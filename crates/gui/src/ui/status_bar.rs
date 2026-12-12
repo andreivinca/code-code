@@ -20,7 +20,6 @@ pub fn message_summary(message: &str) -> &str {
 
 /// One clipped line in the bar; clicking it can open the complete message above the bar.
 pub fn message_button(message: &str, fg: Hsla, anchor: &PopupAnchor, open: bool) -> Stateful<Div> {
-    let anchor = anchor.clone();
     h_flex()
         .id("status-message")
         .relative()
@@ -32,7 +31,7 @@ pub fn message_button(message: &str, fg: Hsla, anchor: &PopupAnchor, open: bool)
         .hover(|style| style.bg(fg.opacity(0.15)))
         .when(open, |element| element.bg(fg.opacity(0.2)))
         .child(div().flex_1().min_w_0().truncate().child(message_summary(message).to_string()))
-        .child(canvas(move |bounds, _, _| anchor.0.set(Some(bounds)), |_, _, _, _| {}).absolute().size_full())
+        .child(anchor.tracker())
 }
 
 /// Where a button was last drawn, so that its popup opens right above it. Each
@@ -44,6 +43,12 @@ impl PopupAnchor {
     /// Whether `other` is the anchor of the same button.
     pub fn is(&self, other: &PopupAnchor) -> bool {
         Rc::ptr_eq(&self.0, &other.0)
+    }
+
+    /// What a button holds, over all of itself, to record here where it is drawn.
+    fn tracker(&self) -> impl IntoElement + use<> {
+        let anchor = self.clone();
+        canvas(move |bounds, _, _| anchor.0.set(Some(bounds)), |_, _, _, _| {}).absolute().size_full()
     }
 }
 
@@ -72,11 +77,10 @@ pub fn popup_button(
     anchor: &PopupAnchor,
     open: bool,
 ) -> Stateful<Div> {
-    let anchor = anchor.clone();
     button(id, icon, label, fg)
         .relative()
         .when(open, |el| el.bg(fg.opacity(0.2)))
-        .child(canvas(move |bounds, _, _| anchor.0.set(Some(bounds)), |_, _, _, _| {}).absolute().size_full())
+        .child(anchor.tracker())
 }
 
 /// The layer that shows `content` right above the button at `anchor`. Put it last in
@@ -92,6 +96,22 @@ pub fn popup(
         None => above,
     };
     popup::backdrop("status-popup-backdrop", on_dismiss).child(above.child(content))
+}
+
+/// Size of an [`icon_button`]'s icon: bigger than the bar's text, so it is easy to see and to hit.
+const ICON_SIZE: Pixels = px(16.);
+
+/// A flat, full-height button showing only an icon, in `color`. Add its tooltip and its click handler.
+pub fn icon_button(id: impl Into<ElementId>, icon: Icon, color: Hsla) -> Stateful<Div> {
+    h_flex()
+        .id(id)
+        .flex_none()
+        .h_full()
+        .px_2()
+        .items_center()
+        .cursor_pointer()
+        .hover(|s| s.bg(color.opacity(0.15)))
+        .child(icon.size(ICON_SIZE).text_color(color))
 }
 
 #[cfg(test)]
@@ -113,20 +133,4 @@ mod tests {
             assert_eq!(message_summary(&format!("Error{separator}Details")), "Error");
         }
     }
-}
-
-/// Size of an [`icon_button`]'s icon: bigger than the bar's text, so it is easy to see and to hit.
-const ICON_SIZE: Pixels = px(16.);
-
-/// A flat, full-height button showing only an icon, in `color`. Add its tooltip and its click handler.
-pub fn icon_button(id: impl Into<ElementId>, icon: Icon, color: Hsla) -> Stateful<Div> {
-    h_flex()
-        .id(id)
-        .flex_none()
-        .h_full()
-        .px_2()
-        .items_center()
-        .cursor_pointer()
-        .hover(|s| s.bg(color.opacity(0.15)))
-        .child(icon.size(ICON_SIZE).text_color(color))
 }

@@ -6,8 +6,8 @@ use std::path::PathBuf;
 use alacritty_terminal::event::Event as TermEvent;
 use smol::channel::Receiver;
 
-use super::{Focus, Workspace};
-use crate::plugin::Diagnostic;
+use super::Workspace;
+use crate::plugin::{CommandLine, Diagnostic};
 use crate::events::{Event, TerminalId};
 use crate::runtime;
 use crate::terminal::{Exit, Notice, Terminal, TerminalKind, TerminalSize};
@@ -26,35 +26,36 @@ impl Workspace {
     }
 
     /// Open a terminal tab running `command` (the default shell when `None`).
-    pub(super) fn add_terminal(&mut self, kind: TerminalKind, title: &str, command: Option<(String, Vec<String>)>, cwd: PathBuf) -> Option<TerminalId> {
+    /// The user is told when it cannot start. [`Self::reveal_terminal`] shows the tab.
+    pub(super) fn add_terminal(&mut self, kind: TerminalKind, title: &str, command: Option<CommandLine>, cwd: PathBuf) -> anyhow::Result<TerminalId> {
         let env = self.project.as_ref().map_or(&[][..], |p| p.model().terminal_env());
         let (terminal, events) = match Terminal::spawn(kind, title, command, cwd, env) {
             Ok(spawned) => spawned,
             Err(e) => {
-                self.report_error(format!("Could not start terminal: {e:#}"));
-                return None;
+                return Err(self.reported(format!("Could not start terminal: {e:#}")));
             }
         };
         let id = terminal.id();
         self.pump_terminal(id, events);
-        self.push_terminal(terminal);
-        Some(id)
+        self.add_terminal_tab(terminal);
+        Ok(id)
     }
 
     /// Open a tab showing a program's output as the debugger reports it.
+    /// [`Self::reveal_terminal`] shows the tab.
     pub(super) fn add_output_terminal(&mut self, kind: TerminalKind, title: &str) -> TerminalId {
         let terminal = Terminal::output(kind, title);
         let id = terminal.id();
-        self.push_terminal(terminal);
+        self.add_terminal_tab(terminal);
         id
     }
 
-    /// Show `terminal` as the active tab.
-    fn push_terminal(&mut self, terminal: Terminal) {
+    /// Add `terminal` after the other tabs; the tab shown stays, unless there was none.
+    fn add_terminal_tab(&mut self, terminal: Terminal) {
         let ix = self.terminals.push(terminal);
-        self.terminals.activate(ix);
-        self.debug_tab_active = false;
-        self.show_terminal = true;
+        if self.terminals.active_index().is_none() {
+            self.terminals.activate(ix);
+        }
         self.changed();
     }
 
@@ -78,7 +79,9 @@ impl Workspace {
     /// Returns whether the terminal is still open.
     fn on_terminal_events(&mut self, id: TerminalId, batch: Vec<TermEvent>) -> bool {
         for event in batch {
-            let Some(terminal) = self.terminal_mut(id) else { return false };
+            let Some(terminal) = self.terminal_mut(id) else {
+                return false;
+            };
             match terminal.on_event(event) {
                 Some(Notice::Exited(exit)) => self.on_terminal_exited(id, exit),
                 Some(Notice::Copy(text)) => self.events.emit(Event::CopyToClipboard(text)),
@@ -108,33 +111,45 @@ impl Workspace {
     }
 
     fn on_terminal_exited(&mut self, id: TerminalId, exit: Exit) {
-        let Some(terminal) = self.terminal(id) else { return };
+        let Some(terminal) = self.terminal(id) else {
+            return;
+        };
         match terminal.kind.clone() {
-            TerminalKind::Build => {
-                let diagnostics = self.build_diagnostics(terminal);
-                self.on_build_exited(diagnostics, exit);
-            }
-            TerminalKind::Run(name) => self.on_app_exited(&name, exit),
             TerminalKind::Shell => {
                 // Closing the shell (`exit`) closes its tab.
                 if let Some(ix) = self.terminals.position(|t| t.id() == id) {
                     self.close_terminal(ix);
                 }
             }
+            kind => {
+                let diagnostics = self.diagnostics_of(terminal);
+                self.managed_terminal_ended(kind, diagnostics, exit);
+            }
         }
         self.changed();
     }
 
-    /// Show the Debug tab of the terminal panel; it is there only while debugging.
-    pub fn show_debug_tab(&mut self) {
-        if self.debug.is_active() {
-            self.debug_tab_active = true;
-            self.show_terminal = true;
+    /// The errors and warnings `terminal` printed when it is the build's; none for another terminal.
+    fn diagnostics_of(&self, terminal: &Terminal) -> Vec<Diagnostic> {
+        if terminal.kind == TerminalKind::Build {
+            self.build_diagnostics(terminal)
+        } else {
+            Vec::new()
         }
-        self.changed();
     }
 
-    pub(super) fn new_shell(&mut self) -> Option<TerminalId> {
+    /// The build or an app ended, by itself or with its tab: the run goes on from
+    /// there. `diagnostics` are what the build printed. A shell's end is no part of the run.
+    fn managed_terminal_ended(&mut self, kind: TerminalKind, diagnostics: Vec<Diagnostic>, exit: Exit) {
+        match kind {
+            TerminalKind::Build => self.on_build_exited(diagnostics, exit),
+            TerminalKind::Run(name) => self.on_app_exited(&name, exit),
+            TerminalKind::Shell => {}
+        }
+    }
+
+    /// Open a shell in the project's folder, in a tab of its own.
+    pub(super) fn new_shell(&mut self) -> anyhow::Result<TerminalId> {
         let title = self.next_shell_title();
         self.add_terminal(TerminalKind::Shell, &title, None, self.base_dir())
     }
@@ -147,14 +162,8 @@ impl Workspace {
         terminal.kill();
         self.close_debug_output(terminal.id());
         if running {
-            match terminal.kind.clone() {
-                TerminalKind::Build => {
-                    let diagnostics: Vec<Diagnostic> = self.build_diagnostics(&terminal);
-                    self.on_build_exited(diagnostics, Exit::Killed);
-                }
-                TerminalKind::Run(name) => self.on_app_exited(&name, Exit::Killed),
-                TerminalKind::Shell => {}
-            }
+            let diagnostics = self.diagnostics_of(&terminal);
+            self.managed_terminal_ended(terminal.kind.clone(), diagnostics, Exit::Killed);
         }
         self.changed();
     }
@@ -179,49 +188,17 @@ impl Workspace {
         self.terminals.iter().find(|t| t.kind == TerminalKind::Build)
     }
 
-    /// Show the terminal tab at `ix` and give it the keyboard.
-    /// Move the terminal tab at `from` to `to`.
-    pub fn move_terminal(&mut self, from: usize, to: usize) {
-        self.terminals.move_item(from, to);
-        self.changed();
-    }
-
-    pub fn select_terminal_tab(&mut self, ix: usize) {
-        self.terminals.activate(ix);
-        self.debug_tab_active = false;
-        self.focus_terminal();
-        self.changed();
-    }
-
-    /// Show or hide the panel; showing it focuses a terminal, starting one if there is none.
-    pub fn toggle_terminal_panel(&mut self) {
-        self.show_terminal = !self.show_terminal;
-        if self.show_terminal {
-            if self.terminals.is_empty() {
-                self.new_shell();
-            }
-            self.focus_terminal();
-        }
-        self.changed();
-    }
-
-    /// A new shell in a tab of its own, with the keyboard.
-    pub fn new_terminal_tab(&mut self) {
-        if self.new_shell().is_some() {
-            self.focus_terminal();
-        }
-    }
-
-    pub(super) fn focus_terminal(&mut self) {
-        if let Some(id) = self.terminals.active().map(Terminal::id) {
-            self.request_focus(Focus::Terminal(id));
-        }
+    /// The terminals of the apps that still run.
+    pub(super) fn running_apps(&self) -> impl Iterator<Item = &Terminal> {
+        self.terminals.iter().filter(|t| matches!(t.kind, TerminalKind::Run(_)) && t.is_running())
     }
 
     /// Fit terminal `id`'s grid to the space a frontend gives it. The other frontends
     /// hear of it: the last to fit a shared terminal sizes it for all.
     pub fn resize_terminal(&mut self, id: TerminalId, size: TerminalSize) {
-        let Some(terminal) = self.terminal_mut(id) else { return };
+        let Some(terminal) = self.terminal_mut(id) else {
+            return;
+        };
         if terminal.size() == size {
             return;
         }

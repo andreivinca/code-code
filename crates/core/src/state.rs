@@ -2,14 +2,19 @@
 
 use std::cell::RefCell;
 use std::collections::{BTreeMap, HashMap};
+use std::io::Write as _;
 use std::path::{Path, PathBuf};
 use std::rc::Rc;
 
+use anyhow::Context as _;
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
+use crate::events::{Event, Events};
+use crate::ide::ProjectEntry;
+use crate::paths;
 use crate::plugin::Settings;
-use crate::plugin::remote::reached_through;
+use crate::plugin::remote::{is_within, reached_through};
 
 /// The port the MCP server listens on when the state names none.
 pub const DEFAULT_MCP_PORT: u16 = 47811;
@@ -31,12 +36,9 @@ pub struct AppState {
     /// Whether the Projects panel is hidden.
     #[serde(default)]
     pub projects_hidden: bool,
-    /// What the Projects panel's search box narrows the list to; not kept between sessions.
+    /// How the Projects panel shows the list; not kept between sessions.
     #[serde(skip)]
-    pub projects_search: String,
-    /// The machines expanded in the Projects panel; not kept between sessions.
-    #[serde(skip)]
-    pub projects_expanded: Vec<String>,
+    pub projects_view: ProjectsView,
     /// Width of the Lead panel, left of the Projects panel, in pixels.
     pub lead_width: Option<f32>,
     /// Whether the Lead panel is hidden.
@@ -112,6 +114,13 @@ impl ProjectsView {
         is_under(machine, root) && texts.iter().any(|text| text.to_lowercase().contains(&query))
     }
 
+    /// Whether the panel shows `project` in the tree rooted at `root`, the machine whose
+    /// Lead shows (`None` for this one).
+    pub fn shows_project(&self, project: &ProjectEntry, root: Option<&str>) -> bool {
+        let machine = project.remote().map(|remote| remote.location());
+        self.shows(project.name(), project.path(), project.detail(), machine.as_deref(), root)
+    }
+
     /// Whether the projects of `machine` (`None` for this one) show in the tree rooted at
     /// `root`: it is the root, or it is expanded and so is every machine it is reached
     /// through, up to the root.
@@ -121,14 +130,40 @@ impl ProjectsView {
         }
         match machine {
             None => false,
-            Some(name) => self.expanded.iter().any(|expanded| expanded == name) && self.reveals(reached_through(name), root),
+            Some(name) => self.is_expanded(name) && self.reveals(reached_through(name), root),
+        }
+    }
+
+    /// Whether the projects and machines of the machine `name` show under it.
+    pub fn is_expanded(&self, name: &str) -> bool {
+        self.expanded.iter().any(|expanded| expanded == name)
+    }
+
+    /// Show the projects and machines of the machine `name` under it.
+    pub fn expand(&mut self, name: &str) {
+        if !self.is_expanded(name) {
+            self.expanded.push(name.to_string());
+        }
+    }
+
+    /// Stop showing the projects and machines of the machine `name` under it.
+    pub fn collapse(&mut self, name: &str) {
+        self.expanded.retain(|expanded| expanded != name);
+    }
+
+    /// Expand the machine `name`, or collapse it when it is expanded.
+    pub fn toggle(&mut self, name: &str) {
+        if self.is_expanded(name) {
+            self.collapse(name);
+        } else {
+            self.expand(name);
         }
     }
 }
 
 /// Whether `machine` (`None` for this one) is `root` or reached through it.
 pub fn is_under(machine: Option<&str>, root: Option<&str>) -> bool {
-    std::iter::successors(Some(machine), |machine| machine.map(reached_through)).any(|machine| machine == root)
+    root.is_none_or(|root| machine.is_some_and(|machine| is_within(machine, root)))
 }
 
 /// A project of the Projects panel.
@@ -205,7 +240,25 @@ pub fn path_key(path: &Path) -> String {
 }
 
 fn state_path() -> Option<PathBuf> {
-    dirs::config_dir().map(|d| d.join("code-code").join("state.json"))
+    paths::config_dir().map(|d| d.join("state.json"))
+}
+
+/// A state file that is there but cannot be used.
+#[derive(Debug)]
+pub struct Unreadable {
+    pub path: PathBuf,
+    /// Why not: reading it failed, or it is not a state code-code saved.
+    pub error: String,
+}
+
+impl Unreadable {
+    /// Move the file out of the way of the next save, so what it holds is kept;
+    /// returns where it is now.
+    pub fn set_aside(&self) -> std::io::Result<PathBuf> {
+        let kept = self.path.with_extension("json.unreadable");
+        std::fs::rename(&self.path, &kept)?;
+        Ok(kept)
+    }
 }
 
 impl AppState {
@@ -213,28 +266,59 @@ impl AppState {
         self.mcp_port.unwrap_or(DEFAULT_MCP_PORT)
     }
 
-    pub fn load() -> Self {
+    /// The state saved last, or a first start's when none was saved yet. A file that
+    /// is there but cannot be read is an error, not a first start: saving a new state
+    /// would replace what it holds.
+    pub fn load() -> Result<Self, Unreadable> {
         // Settings from before the rename to code-code (`%APPDATA%\vsmini`).
         let legacy = || dirs::config_dir().map(|d| d.join("vsmini").join("state.json"));
-        state_path()
-            .and_then(|p| std::fs::read_to_string(p).ok())
-            .or_else(|| legacy().and_then(|p| std::fs::read_to_string(p).ok()))
-            .and_then(|t| serde_json::from_str(&t).ok())
-            .unwrap_or_else(Self::first)
+        let saved = state_path().filter(|path| path.exists()).or_else(|| legacy().filter(|path| path.exists()));
+        match saved {
+            Some(path) => Self::read(path),
+            None => Ok(Self::first()),
+        }
+    }
+
+    /// The state the file at `path` holds.
+    fn read(path: PathBuf) -> Result<Self, Unreadable> {
+        let text = match std::fs::read_to_string(&path) {
+            Ok(text) => text,
+            Err(error) => return Err(Unreadable { path, error: error.to_string() }),
+        };
+        serde_json::from_str(&text).map_err(|error| Unreadable { path, error: error.to_string() })
     }
 
     /// The state of a first start: what the fields' serde defaults make of nothing.
-    fn first() -> Self {
+    pub fn first() -> Self {
         serde_json::from_str("{}").unwrap_or_default()
     }
 
-    pub fn save(&self) {
-        let Some(path) = state_path() else { return };
-        if let Some(dir) = path.parent() {
-            let _ = std::fs::create_dir_all(dir);
+    /// Write the state file.
+    pub fn save(&self) -> anyhow::Result<()> {
+        match state_path() {
+            Some(path) => self.write(&path).with_context(|| format!("Could not write {}", path.display())),
+            None => Ok(()),
         }
-        if let Ok(json) = serde_json::to_string_pretty(self) {
-            let _ = std::fs::write(path, json);
+    }
+
+    /// Write the state to the file at `path`. It is written beside its place and moved
+    /// there once complete, so the file is the last state or this one, never half of one.
+    fn write(&self, path: &Path) -> anyhow::Result<()> {
+        if let Some(dir) = path.parent() {
+            std::fs::create_dir_all(dir)?;
+        }
+        let partial = path.with_extension("json.partial");
+        let mut file = std::fs::File::create(&partial)?;
+        file.write_all(serde_json::to_string_pretty(self)?.as_bytes())?;
+        file.sync_all()?;
+        std::fs::rename(&partial, path)?;
+        Ok(())
+    }
+
+    /// Write the state file, and tell the user through `events` when that fails.
+    pub fn save_or_report(&self, events: &Events) {
+        if let Err(error) = self.save() {
+            events.emit(Event::Error { workspace: None, title: "Could not save code-code's state".to_string(), message: format!("{error:#}") });
         }
     }
 
@@ -253,6 +337,81 @@ impl AppState {
     }
 }
 
+/// What is remembered of how the window shows the engine. Each change says whether it
+/// changed anything; saving it and telling the frontends is the caller's.
+impl AppState {
+    /// Whether the window shows its Projects panel.
+    pub fn projects_panel_visible(&self) -> bool {
+        !self.projects_hidden
+    }
+
+    /// Show the window's Projects panel, or hide it.
+    pub fn set_projects_panel_visible(&mut self, visible: bool) -> bool {
+        replace(&mut self.projects_hidden, !visible)
+    }
+
+    /// Show the window's Projects panel when it is hidden, else hide it.
+    pub fn toggle_projects_panel(&mut self) {
+        self.projects_hidden = !self.projects_hidden;
+    }
+
+    /// Whether the window shows its Lead panel.
+    pub fn lead_panel_visible(&self) -> bool {
+        !self.lead_hidden
+    }
+
+    /// Show the window's Lead panel, or hide it.
+    pub fn set_lead_panel_visible(&mut self, visible: bool) -> bool {
+        replace(&mut self.lead_hidden, !visible)
+    }
+
+    /// Show the window's Lead panel when it is hidden, else hide it.
+    pub fn toggle_lead_panel(&mut self) {
+        self.lead_hidden = !self.lead_hidden;
+    }
+
+    /// Whether the window shows its right panel (Explorer, Search, Changes).
+    pub fn right_panel_visible(&self) -> bool {
+        !self.right_panel_hidden
+    }
+
+    /// Show the window's right panel, or hide it.
+    pub fn set_right_panel_visible(&mut self, visible: bool) -> bool {
+        replace(&mut self.right_panel_hidden, !visible)
+    }
+
+    /// Show the window's right panel when it is hidden, else hide it.
+    pub fn toggle_right_panel(&mut self) {
+        self.right_panel_hidden = !self.right_panel_hidden;
+    }
+
+    /// The tab the window's right panel shows.
+    pub fn right_panel_tab(&self) -> RightPanelTab {
+        self.right_panel_tab.unwrap_or_default()
+    }
+
+    /// Show `tab` in the window's right panel, showing the panel too.
+    pub fn show_right_panel_tab(&mut self, tab: RightPanelTab) -> bool {
+        let chosen = replace(&mut self.right_panel_tab, Some(tab));
+        let shown = replace(&mut self.right_panel_hidden, false);
+        chosen || shown
+    }
+
+    /// Lay out the changed files in the window's Changes panel as `layout` says.
+    pub fn set_changes_layout(&mut self, layout: ChangesLayout) -> bool {
+        replace(&mut self.changes_layout, layout)
+    }
+}
+
+/// Put `value` in `slot`, and say whether that changed it.
+fn replace<T: PartialEq>(slot: &mut T, value: T) -> bool {
+    if *slot == value {
+        return false;
+    }
+    *slot = value;
+    true
+}
+
 #[cfg(test)]
 mod tests {
     use std::path::PathBuf;
@@ -260,6 +419,38 @@ mod tests {
     use serde_json::json;
 
     use super::{AppState, ProjectsView, SavedProject};
+
+    /// An empty folder for the state file of the test `name`.
+    fn folder(name: &str) -> PathBuf {
+        let folder = std::env::temp_dir().join(format!("code-code-state-{name}-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&folder);
+        std::fs::create_dir_all(&folder).unwrap();
+        folder
+    }
+
+    #[test]
+    fn a_saved_state_reads_back_and_leaves_nothing_beside_it() {
+        let folder = folder("saved");
+        let path = folder.join("state.json");
+        let state = AppState { recent: vec![PathBuf::from("/src/Api.slnx")], ..AppState::first() };
+        state.write(&path).unwrap();
+        state.write(&path).unwrap();
+        assert_eq!(AppState::read(path).unwrap().recent, state.recent);
+        assert_eq!(std::fs::read_dir(&folder).unwrap().count(), 1);
+        std::fs::remove_dir_all(folder).unwrap();
+    }
+
+    #[test]
+    fn a_state_that_cannot_be_read_is_set_aside_as_it_is() {
+        let folder = folder("unreadable");
+        let path = folder.join("state.json");
+        std::fs::write(&path, "{ \"recent\": [").unwrap();
+        let unreadable = AppState::read(path.clone()).unwrap_err();
+        let kept = unreadable.set_aside().unwrap();
+        assert!(!path.exists());
+        assert_eq!(std::fs::read_to_string(kept).unwrap(), "{ \"recent\": [");
+        std::fs::remove_dir_all(folder).unwrap();
+    }
 
     #[test]
     fn the_projects_view_narrows_by_search_across_machines() {

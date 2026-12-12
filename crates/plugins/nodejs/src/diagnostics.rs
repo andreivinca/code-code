@@ -5,41 +5,33 @@
 use std::path::Path;
 
 use code_code_core::plugin::Diagnostic;
+use code_code_core::plugin::diagnostics::{Location, colon_location, is_error};
 
 /// The error or warning on `line`; relative paths are in `dir`.
 pub fn parse_diagnostic(line: &str, dir: &Path) -> Option<Diagnostic> {
     let line = line.trim();
     let (location, rest) = split_compact(line).or_else(|| split_pretty(line))?;
-    let (file, line_number, column) = location;
     let (severity, rest) = rest.split_once(' ')?;
-    let is_error = match severity {
-        "error" => true,
-        "warning" => false,
-        _ => return None,
-    };
+    let is_error = is_error(severity)?;
     let (code, message) = rest.split_once(": ")?;
     if !code.starts_with("TS") {
         return None;
     }
-    Some(Diagnostic { file: dir.join(file), line: line_number, column, is_error, code: code.to_string(), message: message.trim().to_string() })
+    Some(Diagnostic { file: dir.join(location.file), line: location.line, column: location.column, is_error, code: code.to_string(), message: message.trim().to_string() })
 }
-
-type Location<'a> = (&'a str, usize, usize);
 
 /// `file(line,column): rest`.
 fn split_compact(line: &str) -> Option<(Location<'_>, &str)> {
     let (location, rest) = line.split_once("): ")?;
     let (file, position) = location.rsplit_once('(')?;
     let (row, column) = position.split_once(',')?;
-    Some(((file, row.parse().ok()?, column.parse().ok()?), rest))
+    Some((Location { file, line: row.parse().ok()?, column: column.parse().ok()? }, rest))
 }
 
 /// `file:line:column - rest`.
 fn split_pretty(line: &str) -> Option<(Location<'_>, &str)> {
     let (location, rest) = line.split_once(" - ")?;
-    let (location, column) = location.rsplit_once(':')?;
-    let (file, row) = location.rsplit_once(':')?;
-    Some(((file, row.parse().ok()?, column.parse().ok()?), rest))
+    Some((colon_location(location)?, rest))
 }
 
 #[cfg(test)]

@@ -143,7 +143,9 @@ impl WorkspaceData {
     pub(crate) fn update_from(&self, old: &WorkspaceData, resend: &HashSet<DocumentId>) -> WorkspaceUpdate {
         let mut update = self.fields_changed_from(old);
         for doc in self.docs.iter() {
-            let Some(text) = doc.text() else { continue };
+            let Some(text) = doc.text() else {
+                continue;
+            };
             let known = old.docs.iter().find(|d| d.id() == doc.id()).and_then(Document::text).filter(|_| !resend.contains(&doc.id()));
             let change = match known {
                 Some(known) if known == text => continue,
@@ -167,7 +169,9 @@ impl WorkspaceData {
             }
         }
         for TextUpdate { id, change } in update.texts {
-            let Some(text) = self.docs.iter_mut().find(|doc| doc.id() == id).and_then(Document::text_mut) else { continue };
+            let Some(text) = self.docs.iter_mut().find(|doc| doc.id() == id).and_then(Document::text_mut) else {
+                continue;
+            };
             match change {
                 TextChange::Full(full) => *text = full,
                 TextChange::Delta(delta) => delta.apply(text)?,
@@ -219,30 +223,37 @@ fn row_infos(workspace: &Workspace) -> HashMap<String, RowInfo> {
 pub struct Replica {
     /// Its id among this engine's workspaces (the other machine has its own).
     id: WorkspaceId,
-    /// The machine, as `ssh` names it.
-    host: String,
+    /// The machine's name here: as `ssh` names it, after the machines it is reached through.
+    machine: String,
     /// What it shows there: a project, or the Lead.
     target: Target,
     /// The connection to the other machine, once there is one.
-    pub(crate) link: Option<Rc<Host>>,
+    host: Option<Rc<Host>>,
     /// The id the other machine gave the workspace, once attached.
-    pub(crate) remote_id: Option<WorkspaceId>,
+    remote_id: Option<WorkspaceId>,
     /// Who this machine is to the other one, for the changes it makes there.
-    pub(crate) frontend: Option<FrontendId>,
-    pub(crate) connection: Connection,
-    pub(crate) data: WorkspaceData,
+    frontend: Option<FrontendId>,
+    connection: Connection,
+    data: WorkspaceData,
     /// What the terminals showed last, so a tab shows its text again at once.
     screens: HashMap<TerminalId, TerminalScreen>,
 }
 
+/// A change an editor of this side made to a document's text, as it travels.
+pub(crate) struct TextEdit {
+    /// The version of the text the editor changed.
+    pub(crate) base: u64,
+    pub(crate) delta: TextDelta,
+}
+
 impl Replica {
-    pub(crate) fn new(host: &str, target: Target) -> Self {
-        let data = WorkspaceData { status: format!("Connecting to {host}..."), ..WorkspaceData::default() };
+    pub(crate) fn new(machine: &str, target: Target) -> Self {
+        let data = WorkspaceData { status: format!("Connecting to {machine}..."), ..WorkspaceData::default() };
         Self {
             id: WorkspaceId::next(),
-            host: host.to_string(),
+            machine: machine.to_string(),
             target,
-            link: None,
+            host: None,
             remote_id: None,
             frontend: None,
             connection: Connection::Idle,
@@ -265,13 +276,45 @@ impl Replica {
     }
 
     /// The connection to the other machine, while it lasts.
-    pub fn link(&self) -> Option<&Rc<Host>> {
-        self.link.as_ref().filter(|host| !host.has_ended())
+    pub fn host(&self) -> Option<&Rc<Host>> {
+        self.host.as_ref().filter(|host| !host.has_ended())
+    }
+
+    /// The id the other machine gave the workspace, once attached.
+    pub(crate) fn remote_id(&self) -> Option<WorkspaceId> {
+        self.remote_id
     }
 
     /// Who this machine's frontends are to the other machine, once connected.
     pub fn frontend(&self) -> Option<FrontendId> {
         self.frontend
+    }
+
+    /// `host` is the connection to the other machine from now on.
+    pub(crate) fn set_host(&mut self, host: Rc<Host>) {
+        self.host = Some(host);
+    }
+
+    /// The other machine attached the workspace, which it knows as `remote_id`;
+    /// `frontend` is who this machine is to it.
+    pub(crate) fn attached(&mut self, remote_id: WorkspaceId, frontend: Option<FrontendId>) {
+        self.remote_id = Some(remote_id);
+        self.frontend = frontend;
+        self.connection = Connection::Online;
+    }
+
+    /// An editor of this side made the text of document `id` into `text`: the copy
+    /// takes it at once, and the change it made is what travels.
+    pub(crate) fn edit(&mut self, id: DocumentId, text: String) -> TextEdit {
+        let base = self.document(id).map_or(0, |doc| doc.changes().version());
+        let delta = TextDelta::between(self.data.text(id).unwrap_or_default(), &text);
+        self.data.set_text(id, text);
+        TextEdit { base, delta }
+    }
+
+    /// The terminal whose screen the copy holds: the one shown in the panel there.
+    pub(crate) fn shown_terminal(&self) -> Option<TerminalId> {
+        self.data.screen.as_ref().map(|(id, _)| *id)
     }
 
     /// Take what changed there; fails when the copy can no longer be trusted.
@@ -287,18 +330,18 @@ impl Replica {
 
     /// Whether it has to connect (again) to be shown: it never did, or the connection ended.
     pub(crate) fn needs_connection(&self) -> bool {
-        self.link().is_none() || matches!(self.connection, Connection::Offline(_))
+        self.host().is_none() || matches!(self.connection, Connection::Offline(_))
     }
 
     /// Connecting again: say so where the status shows.
     pub(crate) fn reconnect(&mut self) {
-        self.data.status = format!("Connecting to {}...", self.host);
+        self.data.status = format!("Connecting to {}...", self.machine);
         self.connection = Connection::Connecting;
     }
 
     /// The connection is gone: say so where the status shows.
     pub(crate) fn go_offline(&mut self, reason: String) {
-        self.data.status = format!("Disconnected from {}: {reason}", self.host);
+        self.data.status = format!("Disconnected from {}: {reason}", self.machine);
         self.connection = Connection::Offline(reason);
     }
 }

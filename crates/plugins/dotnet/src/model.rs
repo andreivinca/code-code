@@ -7,26 +7,23 @@ use std::path::{Path, PathBuf};
 
 use code_code_core::explorer;
 use code_code_core::language_server::LanguageServerSpec;
-use code_code_core::paths::{extension, same_path};
+use code_code_core::paths::same_path;
 use code_code_core::plugin::{
-    App, BuildPlan, BuildScope, DebugAdapter, DebugLaunch as AdapterLaunch, DebugSetup, Diagnostic, ProjectModel, RowAction, RowCommand, RunChoice, RunMenu,
-    RunSection, Scan, Settings, StartPlan,
+    App, BuildPlan, BuildScope, Configuration, DebugSetup, Diagnostic, ProjectModel, RowAction, RowCommand, RunChoice, RunMenu, RunSection, STARTUP_TITLE, Scan,
+    Settings, StartPlan, saved_text, unknown_section,
 };
 use code_code_core::state::path_key;
 use serde_json::{Value, json};
 
+use crate::agent_tools::{CREATE_STARTUP_CONFIGURATION, StartupConfiguration};
+use crate::diagnostics::parse_diagnostic;
 use crate::explorer::{project_of, scan};
-use crate::solution::{self, DebugLaunch, RunProfile, RunTarget, Solution};
+use crate::solution::{self, RunProfile, RunTarget, Solution, SolutionFile};
 use crate::startup::Startup;
-use crate::{CREATE_STARTUP_CONFIGURATION, netcoredbg, roslyn};
+use crate::toolchain::TELEMETRY_OPTOUT;
+use crate::{netcoredbg, roslyn};
 
-const STARTUP: &str = "Startup";
 const LAUNCH_PROFILE: &str = "Launch profile";
-const CONFIGURATION: &str = "Configuration";
-
-/// Run menu choice ids of the Startup section.
-const PROFILE_CHOICE: &str = "profile:";
-const PROJECT_CHOICE: &str = "project:";
 
 pub struct DotNetProject {
     solution: Solution,
@@ -98,12 +95,7 @@ impl DotNetProject {
     /// project's name or path.
     fn startup_named(&self, choice: &str) -> anyhow::Result<Startup> {
         let solution = &self.solution;
-        let by_id = match (choice.strip_prefix(PROFILE_CHOICE), choice.strip_prefix(PROJECT_CHOICE)) {
-            (Some(name), _) if solution.launch_profiles.iter().any(|p| p.name == name) => Some(Startup::Profile(name.to_string())),
-            (_, Some(ix)) => ix.parse().ok().filter(|ix| *ix < solution.projects.len()).map(Startup::Project),
-            _ => None,
-        };
-        if let Some(startup) = by_id {
+        if let Some(startup) = Startup::from_choice_id(choice, solution) {
             return Ok(startup);
         }
         match solution.launch_profiles.iter().find(|profile| profile.name.eq_ignore_ascii_case(choice)) {
@@ -140,39 +132,26 @@ impl DotNetProject {
         let target = RunTarget::new(&self.solution.projects[ix], self.run_profile_for(ix));
         let profile = self.launch_settings(&target).cloned();
         let configuration = self.configuration.clone();
-        let notice = netcoredbg::find_netcoredbg().is_none().then(|| "Downloading the debugger (netcoredbg), only this once...".to_string());
         App {
             name: target.name.clone(),
             dir: target.dir.clone(),
             run: solution::run_command(&target, &self.configuration),
-            browser_url: profile.as_ref().and_then(browser_url),
-            debug: DebugSetup {
-                notice,
-                prepare: Box::new(move || {
-                    let adapter = netcoredbg::ensure_netcoredbg()?;
-                    let launch = DebugLaunch::resolve(&target, profile.as_ref(), &configuration)?;
-                    Ok(adapter_launch(adapter, launch))
-                }),
-            },
+            browser_url: profile.as_ref().and_then(RunProfile::browser_url),
+            debug: DebugSetup::new(netcoredbg::find_netcoredbg, "Downloading the debugger (netcoredbg), only this once...", move || {
+                netcoredbg::launch(&target, profile.as_ref(), &configuration)
+            }),
         }
     }
 
     fn create_startup_configuration(&mut self, args: &Value, unsaved: &[PathBuf]) -> anyhow::Result<Value> {
-        let name = args.get("name").and_then(Value::as_str).filter(|name| !name.trim().is_empty())
-            .ok_or_else(|| anyhow::anyhow!("Give the new startup profile a `name`"))?;
-        let projects = args.get("startup_projects").and_then(Value::as_array)
-            .ok_or_else(|| anyhow::anyhow!("`startup_projects` must be an array of runnable project names or paths"))?;
-        let projects: Vec<String> = projects.iter().map(|value| {
-            value.as_str().filter(|name| !name.trim().is_empty()).map(str::to_string)
-                .ok_or_else(|| anyhow::anyhow!("Every startup project must be a non-empty name or path"))
-        }).collect::<anyhow::Result<_>>()?;
+        let request = StartupConfiguration::parse(args)?;
         let [shared, _] = solution::launch_files(&self.solution.path);
         anyhow::ensure!(!unsaved.iter().any(|path| same_path(path, &shared)), "Save the open {} before adding a startup configuration", shared.display());
-        let file = self.solution.create_startup_configuration(name, &projects)?;
-        if args.get("select").and_then(Value::as_bool).unwrap_or(true) {
-            self.startup = Some(Startup::Profile(name.trim().to_string()));
+        let file = self.solution.create_startup_configuration(&request.name, &request.projects)?;
+        if request.select {
+            self.startup = Some(Startup::Profile(request.name.clone()));
         }
-        Ok(json!({ "created": name.trim(), "launch_file": file }))
+        Ok(json!({ "created": request.name, "launch_file": file }))
     }
 }
 
@@ -213,7 +192,7 @@ impl ProjectModel for DotNetProject {
 
     fn restore(&mut self, saved: &Settings) {
         let solution = &self.solution;
-        let text = |key: &str| saved.get(key).and_then(Value::as_str);
+        let text = |key: &str| saved_text(saved, key);
         if let Some(configuration) = text("configuration").filter(|c| solution.configurations.iter().any(|known| known == c)) {
             self.configuration = configuration.to_string();
         }
@@ -232,23 +211,19 @@ impl ProjectModel for DotNetProject {
     fn run_menu(&self) -> Option<RunMenu> {
         let solution = &self.solution;
         let choice = |id: String, label: &str, checked: bool| RunChoice { id, label: label.to_string(), checked };
-        let profiles: Vec<RunChoice> = solution
-            .launch_profiles
-            .iter()
-            .map(|profile| choice(format!("{PROFILE_CHOICE}{}", profile.name), &profile.name, self.startup == Some(Startup::Profile(profile.name.clone()))))
-            .collect();
+        let startup_choice = |startup: Startup, label: &str| choice(startup.choice_id(), label, self.startup.as_ref() == Some(&startup));
+        let profiles: Vec<RunChoice> = solution.launch_profiles.iter().map(|profile| startup_choice(Startup::Profile(profile.name.clone()), &profile.name)).collect();
         let mut projects: Vec<_> = solution.startable_projects().collect();
         projects.sort_by_key(|(_, p)| p.name.to_lowercase());
-        let projects: Vec<RunChoice> =
-            projects.into_iter().map(|(ix, project)| choice(format!("{PROJECT_CHOICE}{ix}"), &project.name, self.startup == Some(Startup::Project(ix)))).collect();
-        let mut sections = vec![RunSection { title: STARTUP.into(), groups: [profiles, projects].into_iter().filter(|g| !g.is_empty()).collect() }];
+        let projects: Vec<RunChoice> = projects.into_iter().map(|(ix, project)| startup_choice(Startup::Project(ix), &project.name)).collect();
+        let mut sections = vec![RunSection::grouped(STARTUP_TITLE, [profiles, projects])];
         let launch = self.profiled_startup().map(|ix| (ix, self.run_profile_for(ix).unwrap_or_default()));
         if let Some((ix, current)) = &launch {
             let profiles = solution.projects[*ix].profiles.iter().map(|p| choice(p.name.clone(), &p.name, &p.name == current)).collect();
-            sections.push(RunSection { title: LAUNCH_PROFILE.into(), groups: vec![profiles] });
+            sections.push(RunSection::single(LAUNCH_PROFILE, profiles));
         }
         let configurations = solution.configurations.iter().map(|c| choice(c.clone(), c, *c == self.configuration)).collect();
-        sections.push(RunSection { title: CONFIGURATION.into(), groups: vec![configurations] });
+        sections.push(RunSection::single(Configuration::TITLE, configurations));
         let detail = match launch {
             Some((_, profile)) => format!("{profile} · {}", self.configuration),
             None => self.configuration.clone(),
@@ -259,13 +234,14 @@ impl ProjectModel for DotNetProject {
     /// The startup first, as its launch profile depends on it.
     fn select(&mut self, choices: &[(String, String)]) -> anyhow::Result<()> {
         let chosen = |title: &str| choices.iter().find(|(section, _)| section.eq_ignore_ascii_case(title)).map(|(_, choice)| choice.as_str());
-        if let Some((section, _)) = choices.iter().find(|(section, _)| ![STARTUP, LAUNCH_PROFILE, CONFIGURATION].iter().any(|t| section.eq_ignore_ascii_case(t))) {
-            anyhow::bail!("Unknown run option '{section}' (have: {STARTUP}, {LAUNCH_PROFILE}, {CONFIGURATION})");
+        let titles = [STARTUP_TITLE, LAUNCH_PROFILE, Configuration::TITLE];
+        if let Some((section, _)) = choices.iter().find(|(section, _)| !titles.iter().any(|t| section.eq_ignore_ascii_case(t))) {
+            return Err(unknown_section(section, &titles));
         }
-        let startup = chosen(STARTUP).map(|choice| self.startup_named(choice)).transpose()?;
+        let startup = chosen(STARTUP_TITLE).map(|choice| self.startup_named(choice)).transpose()?;
         let launch_profile =
             chosen(LAUNCH_PROFILE).map(|choice| self.launch_profile_named(startup.as_ref().or(self.startup.as_ref()), choice)).transpose()?;
-        let configuration = chosen(CONFIGURATION).map(|choice| self.configuration_named(choice)).transpose()?;
+        let configuration = chosen(Configuration::TITLE).map(|choice| self.configuration_named(choice)).transpose()?;
         if let Some(startup) = startup {
             self.startup = Some(startup);
         }
@@ -300,11 +276,11 @@ impl ProjectModel for DotNetProject {
     }
 
     fn parse_diagnostic(&self, line: &str) -> Option<Diagnostic> {
-        solution::parse_diagnostic(line)
+        parse_diagnostic(line)
     }
 
     fn terminal_env(&self) -> &'static [(&'static str, &'static str)] {
-        &[("DOTNET_CLI_TELEMETRY_OPTOUT", "1")]
+        &[TELEMETRY_OPTOUT]
     }
 
     fn emphasized_rows(&self) -> Vec<String> {
@@ -312,17 +288,18 @@ impl ProjectModel for DotNetProject {
     }
 
     fn row_actions(&self, row: &str) -> Vec<RowAction> {
-        let action = |label: &str, command: RowCommand| RowAction { label: label.into(), command };
         match explorer::kind_of(row) {
             explorer::NodeKind::Project => {
-                let Some(ix) = project_of(row).filter(|ix| *ix < self.solution.projects.len()) else { return Vec::new() };
+                let Some(ix) = project_of(row).filter(|ix| *ix < self.solution.projects.len()) else {
+                    return Vec::new();
+                };
                 vec![
-                    action("Set as Startup Project", RowCommand::Select { section: STARTUP.into(), choice: format!("{PROJECT_CHOICE}{ix}") }),
-                    action("Build", RowCommand::Build(BuildScope::Row(row.to_string()))),
-                    action("Edit Project File", RowCommand::OpenFile(self.solution.projects[ix].path.clone())),
+                    RowAction::new("Set as Startup Project", RowCommand::Select { section: STARTUP_TITLE.into(), choice: Startup::Project(ix).choice_id() }),
+                    RowAction::new("Build", RowCommand::Build(BuildScope::Row(row.to_string()))),
+                    RowAction::new("Edit Project File", RowCommand::OpenFile(self.solution.projects[ix].path.clone())),
                 ]
             }
-            explorer::NodeKind::Root => vec![action("Build Solution", RowCommand::Build(BuildScope::All))],
+            explorer::NodeKind::Root => vec![RowAction::new("Build Solution", RowCommand::Build(BuildScope::All))],
             _ => Vec::new(),
         }
     }
@@ -343,13 +320,13 @@ impl ProjectModel for DotNetProject {
     fn language_server(&self) -> Option<LanguageServerSpec> {
         let path = &self.solution.path;
         let uri = code_code_core::language_server::uri_from_path(path).ok()?;
-        let open = match extension(path).as_str() {
-            "sln" | "slnx" => ("solution/open", json!({ "solution": uri.as_str() })),
-            _ => ("project/open", json!({ "projects": [uri.as_str()] })),
+        let open = match self.solution.file {
+            SolutionFile::Sln | SolutionFile::Slnx => ("solution/open", json!({ "solution": uri.as_str() })),
+            SolutionFile::Project => ("project/open", json!({ "projects": [uri.as_str()] })),
         };
         Some(LanguageServerSpec {
             name: "C#",
-            language_id: csharp_id,
+            language_id: roslyn::language_id,
             find: roslyn::find_roslyn,
             install: roslyn::ensure_roslyn,
             args: &["--stdio", "--logLevel", "Warning", "--telemetryLevel", "off"],
@@ -375,49 +352,4 @@ impl ProjectModel for DotNetProject {
             _ => anyhow::bail!("{} has no tool {name}", self.solution.name),
         }
     }
-}
-
-/// The `languageId` of a C# file.
-fn csharp_id(path: &Path) -> Option<&'static str> {
-    (code_code_core::document::language_for(path) == "csharp").then_some("csharp")
-}
-
-/// How netcoredbg launches what MSBuild said: a `coreclr` launch that stops, like
-/// Visual Studio, where the app's own code leaves an exception unhandled.
-fn adapter_launch(adapter: PathBuf, launch: DebugLaunch) -> AdapterLaunch {
-    AdapterLaunch {
-        adapter: DebugAdapter::Stdio { program: adapter, args: vec!["--interpreter=vscode".into()] },
-        adapter_id: "coreclr".into(),
-        launch: json!({
-            "program": launch.program,
-            "args": launch.args,
-            "cwd": launch.cwd,
-            "env": launch.env,
-            "stopAtEntry": false,
-            "justMyCode": true,
-        }),
-        exception_filters: vec!["user-unhandled".into()],
-        skipped_scopes: Vec::new(),
-    }
-}
-
-/// The URL to open when a web project starts, if its launch profile asks for a browser.
-fn browser_url(profile: &RunProfile) -> Option<String> {
-    if !profile.launch_browser {
-        return None;
-    }
-    let base = profile
-        .application_url
-        .as_deref()
-        .and_then(|u| u.split(';').next())?
-        .trim_end_matches('/')
-        .replace("0.0.0.0", "localhost")
-        .replace("[::]", "localhost")
-        .replace("//*", "//localhost")
-        .replace("//+", "//localhost");
-    Some(match profile.launch_url.as_deref().filter(|u| !u.is_empty()) {
-        Some(path) if path.starts_with("http") => path.to_string(),
-        Some(path) => format!("{base}/{}", path.trim_start_matches('/')),
-        None => base,
-    })
 }

@@ -16,8 +16,10 @@ use std::io::{BufReader, Read, Write};
 use std::process::{Child, ChildStderr, ChildStdin, ChildStdout, Command, Stdio};
 use std::sync::mpsc::{self, RecvTimeoutError};
 use std::sync::{Arc, Mutex, PoisonError};
+use std::thread::JoinHandle;
 use std::time::Duration;
 
+use code_code_core::process::windowless;
 use serde_json::Value;
 
 use crate::endpoint::Endpoint;
@@ -35,14 +37,14 @@ const RELAY_ANSWERS_WITHIN: Duration = Duration::from_secs(60);
 #[derive(Clone)]
 pub(crate) struct Ssh {
     /// The machine, as `ssh` names it.
-    name: String,
+    machine: String,
     /// Set for every `ssh` run, so that it asks for passwords through code-code.
     env: Vec<(OsString, OsString)>,
 }
 
 /// A connection made: the `ssh` process carrying it, and the other code-code's
 /// answer to the Hello.
-pub(crate) struct Link {
+pub(crate) struct Connected {
     pub(crate) child: Child,
     pub(crate) stdin: ChildStdin,
     pub(crate) stdout: BufReader<ChildStdout>,
@@ -51,6 +53,7 @@ pub(crate) struct Link {
 }
 
 /// Why a connection was not made, or ended.
+#[derive(Clone)]
 pub(crate) struct Ending {
     pub(crate) reason: String,
     /// No code-code runs on the machine, and there is none where ssh looked for one.
@@ -66,7 +69,8 @@ impl Ending {
 /// The shell the other machine runs commands with.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum Shell {
-    PowerShell,
+    /// PowerShell.
+    Pwsh,
     Cmd,
     Posix,
 }
@@ -76,23 +80,18 @@ enum Shell {
 const PROBE: &str = "echo %COMSPEC% $PSHOME";
 
 impl Ssh {
-    pub(crate) fn new(name: &str, env: Vec<(OsString, OsString)>) -> Self {
-        Self { name: name.to_string(), env }
+    pub(crate) fn new(machine: &str, env: Vec<(OsString, OsString)>) -> Self {
+        Self { machine: machine.to_string(), env }
     }
 
-    pub(crate) fn name(&self) -> &str {
-        &self.name
+    pub(crate) fn machine(&self) -> &str {
+        &self.machine
     }
 
     /// `ssh`, without a console window on Windows; the machine's name is left to add.
     pub(crate) fn command(&self) -> Command {
-        let mut command = Command::new("ssh");
+        let mut command = windowless("ssh");
         command.envs(self.env.iter().map(|(key, value)| (key, value)));
-        #[cfg(windows)]
-        {
-            use std::os::windows::process::CommandExt;
-            command.creation_flags(code_code_core::process::CREATE_NO_WINDOW);
-        }
         command
     }
 
@@ -100,13 +99,13 @@ impl Ssh {
     fn run(&self, remote: &str) -> Result<String, String> {
         let output = self
             .command()
-            .args(["-T", &self.name, "--", remote])
+            .args(["-T", &self.machine, "--", remote])
             .stdin(Stdio::null())
             .output()
             .map_err(|error| format!("Could not run ssh: {error}"))?;
         match output.status.success() {
             true => Ok(String::from_utf8_lossy(&output.stdout).into_owned()),
-            false => Err(last_line(&String::from_utf8_lossy(&output.stderr)).unwrap_or_else(|| format!("ssh to {} failed", self.name))),
+            false => Err(last_line(&String::from_utf8_lossy(&output.stderr)).unwrap_or_else(|| format!("ssh to {} failed", self.machine))),
         }
     }
 }
@@ -114,20 +113,20 @@ impl Ssh {
 /// Connect to the code-code of `ssh`'s machine, saying `hello` first. `authenticated`
 /// runs once the machine let ssh in. `program` is how to run code-code there when
 /// none runs yet.
-pub(crate) fn connect(ssh: &Ssh, program: &str, hello: &Value, authenticated: impl Fn()) -> Result<Link, Ending> {
+pub(crate) fn connect(ssh: &Ssh, program: &str, hello: &Value, authenticated: impl Fn()) -> Result<Connected, Ending> {
     let shell = Shell::of(&ssh.run(PROBE).map_err(Ending::because)?);
     authenticated();
     if let Some(endpoint) = read_endpoint(ssh, shell) {
-        let mut tunnel = ssh.command();
-        tunnel.args(["-W", &format!("127.0.0.1:{}", endpoint.port), &ssh.name]);
-        if let Ok(link) = open(tunnel, Some(&endpoint.token), hello, RUNNING_ANSWERS_WITHIN) {
-            return Ok(link);
+        let mut direct = ssh.command();
+        direct.args(["-W", &format!("127.0.0.1:{}", endpoint.port), &ssh.machine]);
+        if let Ok(connected) = open(direct, Some(&endpoint.token), hello, RUNNING_ANSWERS_WITHIN) {
+            return Ok(connected);
         }
     }
     let mut relay = ssh.command();
-    relay.args(["-T", &ssh.name, "--", &shell.command(program), RELAY_ARG]);
+    relay.args(["-T", &ssh.machine, "--", &shell.command(program), RELAY_ARG]);
     open(relay, None, hello, RELAY_ANSWERS_WITHIN).map_err(|said| match says_program_missing(&said) {
-        true => Ending { reason: format!("No code-code runs on {}, and {program} is not there", ssh.name), program_missing: true },
+        true => Ending { reason: format!("No code-code runs on {}, and {program} is not there", ssh.machine), program_missing: true },
         false => Ending::because(last_line(&said).unwrap_or_else(|| "the connection closed".to_string())),
     })
 }
@@ -139,9 +138,9 @@ fn read_endpoint(ssh: &Ssh, shell: Shell) -> Option<Endpoint> {
 }
 
 /// Start `command`, a connection to a code-code, and say `hello` (after `token`, for a
-/// code-code's own port). The link, once it answered; else what ssh said, or that
+/// code-code's own port). The connection, once it answered; else what ssh said, or that
 /// nothing answered `within` the time it had.
-fn open(mut command: Command, token: Option<&str>, hello: &Value, within: Duration) -> Result<Link, String> {
+fn open(mut command: Command, token: Option<&str>, hello: &Value, within: Duration) -> Result<Connected, String> {
     let mut child = command
         .stdin(Stdio::piped())
         .stdout(Stdio::piped())
@@ -154,16 +153,7 @@ fn open(mut command: Command, token: Option<&str>, hello: &Value, within: Durati
     let mut stderr = child.stderr.take();
     let child = Arc::new(Mutex::new(child));
     let (answered, waiting) = mpsc::channel::<()>();
-    let watchdog = {
-        let child = child.clone();
-        std::thread::spawn(move || {
-            let timed_out = waiting.recv_timeout(within) == Err(RecvTimeoutError::Timeout);
-            if timed_out {
-                let _ = child.lock().unwrap_or_else(PoisonError::into_inner).kill();
-            }
-            timed_out
-        })
-    };
+    let watchdog = watchdog(child.clone(), waiting, within);
     let said_hello = match token {
         Some(token) => writeln!(stdin, "{token}").and_then(|()| protocol::write(&mut stdin, hello)),
         None => protocol::write(&mut stdin, hello),
@@ -175,25 +165,47 @@ fn open(mut command: Command, token: Option<&str>, hello: &Value, within: Durati
     };
     let _ = answered.send(());
     let timed_out = watchdog.join().unwrap_or(false);
-    let Some(child) = Arc::into_inner(child) else {
+    let Ok(child) = Arc::try_unwrap(child) else {
         return Err("ssh is still in use".to_string());
     };
     let mut child = child.into_inner().unwrap_or_else(PoisonError::into_inner);
     match welcome {
-        Ok(Some(welcome)) if !timed_out => Ok(Link { child, stdin, stdout, stderr, welcome }),
+        Ok(Some(welcome)) if !timed_out => Ok(Connected { child, stdin, stdout, stderr, welcome }),
         _ => {
-            let _ = child.kill();
-            let _ = child.wait();
+            end(&mut child);
             if timed_out {
                 return Err(format!("code-code did not answer within {} seconds", within.as_secs()));
             }
-            let mut said = String::new();
-            if let Some(stderr) = stderr.as_mut() {
-                let _ = stderr.read_to_string(&mut said);
-            }
-            Err(said)
+            Err(said(&mut stderr))
         }
     }
+}
+
+/// Kill `child` unless `waiting` hears, `within` the time it has, that the other
+/// code-code answered; the thread gives whether it ran out of time.
+fn watchdog(child: Arc<Mutex<Child>>, waiting: mpsc::Receiver<()>, within: Duration) -> JoinHandle<bool> {
+    std::thread::spawn(move || {
+        let timed_out = waiting.recv_timeout(within) == Err(RecvTimeoutError::Timeout);
+        if timed_out {
+            let _ = child.lock().unwrap_or_else(PoisonError::into_inner).kill();
+        }
+        timed_out
+    })
+}
+
+/// End `child`, an `ssh` process, and wait until it is gone.
+pub(crate) fn end(child: &mut Child) {
+    let _ = child.kill();
+    let _ = child.wait();
+}
+
+/// What `ssh` said on `stderr` until it ended; nothing when it has none.
+pub(crate) fn said(stderr: &mut Option<ChildStderr>) -> String {
+    let mut said = String::new();
+    if let Some(stderr) = stderr.as_mut() {
+        let _ = stderr.read_to_string(&mut said);
+    }
+    said
 }
 
 impl Shell {
@@ -204,14 +216,14 @@ impl Shell {
         }
         match answer.split_whitespace().count() {
             0 | 1 => Shell::Posix,
-            _ => Shell::PowerShell,
+            _ => Shell::Pwsh,
         }
     }
 
     /// The command that prints the endpoint file, where [`Endpoint`] puts it there.
     fn read_endpoint(self) -> &'static str {
         match self {
-            Shell::PowerShell => "Get-Content -Raw -LiteralPath (Join-Path $env:LOCALAPPDATA 'code-code\\remote.json')",
+            Shell::Pwsh => "Get-Content -Raw -LiteralPath (Join-Path $env:LOCALAPPDATA 'code-code\\remote.json')",
             Shell::Cmd => "type \"%LOCALAPPDATA%\\code-code\\remote.json\"",
             Shell::Posix => {
                 "cat \"$XDG_RUNTIME_DIR/code-code/remote.json\" 2>/dev/null || cat \"${XDG_DATA_HOME:-$HOME/.local/share}/code-code/remote.json\" 2>/dev/null || cat \"$HOME/Library/Application Support/code-code/remote.json\""
@@ -225,7 +237,7 @@ impl Shell {
             return program.to_string();
         }
         match self {
-            Shell::PowerShell => format!("& '{}'", program.replace('\'', "''")),
+            Shell::Pwsh => format!("& '{}'", program.replace('\'', "''")),
             Shell::Cmd => format!("\"{program}\""),
             Shell::Posix => format!("'{}'", program.replace('\'', "'\\''")),
         }
@@ -251,15 +263,15 @@ mod tests {
     #[test]
     fn each_shell_answers_the_probe_its_own_way() {
         assert_eq!(Shell::of("C:\\WINDOWS\\system32\\cmd.exe $PSHOME\r\n"), Shell::Cmd);
-        assert_eq!(Shell::of("%COMSPEC%\r\nC:\\Program Files\\PowerShell\\7\r\n"), Shell::PowerShell);
-        assert_eq!(Shell::of("%COMSPEC%\r\nC:\\Windows\\System32\\WindowsPowerShell\\v1.0\r\n"), Shell::PowerShell);
+        assert_eq!(Shell::of("%COMSPEC%\r\nC:\\Program Files\\PowerShell\\7\r\n"), Shell::Pwsh);
+        assert_eq!(Shell::of("%COMSPEC%\r\nC:\\Windows\\System32\\WindowsPowerShell\\v1.0\r\n"), Shell::Pwsh);
         assert_eq!(Shell::of("%COMSPEC%\n"), Shell::Posix);
     }
 
     #[test]
     fn programs_with_spaces_are_quoted_for_their_shell() {
-        assert_eq!(Shell::PowerShell.command("code-code"), "code-code");
-        assert_eq!(Shell::PowerShell.command("C:\\Program Files\\code-code\\code-code.exe"), "& 'C:\\Program Files\\code-code\\code-code.exe'");
+        assert_eq!(Shell::Pwsh.command("code-code"), "code-code");
+        assert_eq!(Shell::Pwsh.command("C:\\Program Files\\code-code\\code-code.exe"), "& 'C:\\Program Files\\code-code\\code-code.exe'");
         assert_eq!(Shell::Cmd.command("C:\\My Tools\\code-code.exe"), "\"C:\\My Tools\\code-code.exe\"");
         assert_eq!(Shell::Posix.command("/opt/my tools/code-code"), "'/opt/my tools/code-code'");
     }

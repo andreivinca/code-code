@@ -6,12 +6,11 @@
 //!
 //! A dragged tab slides along its strip and takes the places it passes ([`reorderable`]).
 
-use code_code_core::events::WorkspaceId;
 use gpui_kit::component::{ActiveTheme as _, Icon, IconName, Sizable as _, h_flex};
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
 
-use super::sliding;
+use super::sliding::{self, ListKey};
 
 /// Radius of a tab's top corners and of the inverted corners at the active tab's
 /// bottom; the same on both, so the outline flows evenly into the content.
@@ -47,48 +46,22 @@ impl TabColors {
     }
 }
 
-/// The row of tabs a tab belongs to; a dragged tab moves only within its own.
-#[derive(Clone, Copy, PartialEq, Eq)]
-pub struct TabStrip {
-    pub workspace: WorkspaceId,
-    pub kind: TabKind,
-}
-
-/// What the tabs of a strip show.
-#[derive(Clone, Copy, PartialEq, Eq)]
-pub enum TabKind {
-    Documents,
-    Terminals,
-}
-
-/// A tab that can be dragged to another place of its strip.
-#[derive(Clone)]
-pub struct DraggedTab {
-    pub strip: TabStrip,
-    /// Where the tab is in its strip.
-    pub ix: usize,
-}
-
-/// Let `tab`, which `dragged` describes, be dragged along its strip: it slides with the
+/// Let `tab`, at `ix` of `strip`, be dragged along its strip: it slides with the
 /// pointer, and `on_move(from, to)` moves it each time it passes a neighbour. Draw the
-/// result through [`lifted`], so it slides over its neighbours. While dragged, a tab that
+/// result through [`sliding::lifted`], so it slides over its neighbours. While dragged, a tab that
 /// is not `active` keeps the hover look it had when it was taken.
-pub fn reorderable(
+pub fn reorderable<K: ListKey>(
     tab: Stateful<Div>,
-    dragged: DraggedTab,
+    strip: K,
+    ix: usize,
     active: bool,
     colors: TabColors,
     on_move: impl Fn(usize, usize, &mut Window, &mut App) + 'static,
     cx: &App,
 ) -> Stateful<Div> {
-    let held = sliding::is_dragged(&dragged.strip, dragged.ix, cx);
-    sliding::reorderable(tab, dragged.strip, dragged.ix, Axis::Horizontal, on_move, cx)
+    let held = sliding::is_dragged(&strip, ix, cx);
+    sliding::reorderable(tab, strip, ix, Axis::Horizontal, on_move, cx)
         .when(held && !active, |el| el.bg(colors.hover).text_color(colors.fg))
-}
-
-/// `tab`, at `ix` of `strip`, drawn above the other tabs while it is dragged.
-pub fn lifted(tab: impl IntoElement, strip: TabStrip, ix: usize, cx: &App) -> AnyElement {
-    sliding::lifted(tab, &strip, ix, cx)
 }
 
 /// Where a strip of tabs is scrolled to. It brings the active tab into view each time
@@ -125,7 +98,7 @@ impl<Id: PartialEq> StripScroll<Id> {
 
 /// The scrollable row the tabs of `tab_strip` go in. Its padding leaves room for the first
 /// tab's flare; a dragged tab stays within it.
-pub fn strip(id: impl Into<ElementId>, tab_strip: TabStrip) -> Stateful<Div> {
+pub fn strip<K: ListKey>(id: impl Into<ElementId>, tab_strip: K) -> Stateful<Div> {
     h_flex()
         .id(id)
         .h_full()
@@ -151,6 +124,11 @@ pub fn square_tab(id: impl Into<ElementId>, group: SharedString, active: bool, c
 
 /// What both kinds of tab share: size, padding, colors and hover.
 fn tab_base(id: impl Into<ElementId>, group: SharedString, active: bool, colors: TabColors) -> Stateful<Div> {
+    let text_color = if active {
+        colors.fg
+    } else {
+        colors.muted
+    };
     h_flex()
         .id(id)
         .group(group)
@@ -162,7 +140,7 @@ fn tab_base(id: impl Into<ElementId>, group: SharedString, active: bool, colors:
         .gap_2()
         .cursor_pointer()
         .text_sm()
-        .text_color(if active { colors.fg } else { colors.muted })
+        .text_color(text_color)
         .when(active, |el| el.bg(colors.active))
         .when(!active, |el| el.hover(|s| s.bg(colors.hover).text_color(colors.fg)))
 }
@@ -172,14 +150,12 @@ fn tab_base(id: impl Into<ElementId>, group: SharedString, active: bool, colors:
 /// (A rounded corner can't do it: GPUI caps a corner's radius at half the box's size.)
 fn flare(left: bool, colors: TabColors) -> Div {
     let circle = div().absolute().top(-FLARE).size(FLARE * 2.).rounded_full().bg(colors.strip);
-    div()
-        .absolute()
-        .bottom_0()
-        .size(FLARE)
-        .overflow_hidden()
-        .bg(colors.active)
-        .map(|el| if left { el.left(-FLARE) } else { el.right(-FLARE) })
-        .child(if left { circle.left(-FLARE) } else { circle.left_0() })
+    let square = div().absolute().bottom_0().size(FLARE).overflow_hidden().bg(colors.active);
+    if left {
+        square.left(-FLARE).child(circle.left(-FLARE))
+    } else {
+        square.right(-FLARE).child(circle.left_0())
+    }
 }
 
 /// The close cross of a tab, shown on the active tab and on hover over the others.
@@ -194,9 +170,14 @@ pub fn close_button(id: impl Into<ElementId>, group: SharedString, active: bool,
 
 /// An unsaved-changes dot that turns into the close cross while the tab is hovered.
 pub fn dirty_close_button(id: impl Into<ElementId>, group: SharedString, active: bool, colors: TabColors) -> Stateful<Div> {
+    let dot = if active {
+        colors.fg
+    } else {
+        colors.muted
+    };
     close_slot(id, colors)
         .relative()
-        .child(div().size(px(6.)).rounded_full().bg(if active { colors.fg } else { colors.muted }).group_hover(group.clone(), |s| s.invisible()))
+        .child(div().size(px(6.)).rounded_full().bg(dot).group_hover(group.clone(), |s| s.invisible()))
         .child(
             div()
                 .absolute()

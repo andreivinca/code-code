@@ -1,7 +1,7 @@
 //! The project's files as the explorer shows them: the tree, its rows' menu
 //! entries, and searching the files for text.
 
-use code_code_core::explorer::{self, Node, NodeKind};
+use code_code_core::explorer::{self, Node};
 use code_code_core::runtime::Model;
 use code_code_core::search::SearchOptions;
 use code_code_core::workspace::{Command, Reply, Workspace, WorkspaceState as _};
@@ -10,19 +10,19 @@ use serde_json::{Value, json};
 
 use super::{AGENTS, resolve};
 use crate::ToolArgs;
+use crate::reports;
 
 /// Levels of the tree `list_files` returns when the call does not say.
 const DEFAULT_DEPTH: u64 = 3;
 /// Matches `search_files` returns when the call does not say.
-const DEFAULT_MAX_MATCHES: u64 = 200;
+const DEFAULT_MAX_MATCHES: usize = 200;
 
 pub(super) fn list_files(ide: &Model<Ide>, args: &ToolArgs) -> anyhow::Result<Value> {
     let workspace = resolve(ide, args)?;
     let workspace = workspace.read();
     let root = workspace.explorer().ok_or_else(|| anyhow::anyhow!("The project's files are not listed yet"))?;
-    let top = match args.text("path") {
-        Some(_) => {
-            let path = args.required_path("path")?;
+    let top = match args.path("path") {
+        Some(path) => {
             find(root, &|node| explorer::path_of(&node.id).is_some_and(|p| paths::same_path(&p, &path)))
                 .ok_or_else(|| anyhow::anyhow!("{} is not in the explorer", path.display()))?
         }
@@ -55,7 +55,7 @@ pub(super) async fn search_files(ide: &Model<Ide>, args: &ToolArgs) -> anyhow::R
         whole_word: args.boolean("whole_word", false)?,
         regex: args.boolean("regex", false)?,
     };
-    let max = args.number("max_matches").unwrap_or(DEFAULT_MAX_MATCHES) as usize;
+    let max = args.count("max_matches").unwrap_or(DEFAULT_MAX_MATCHES);
     let search = workspace.update(|w| w.apply(*AGENTS, Command::Search { query, options }));
     let Reply::Search(results) = search.await? else {
         anyhow::bail!("Searching answered something else");
@@ -89,7 +89,7 @@ fn node_json(workspace: &Workspace, node: &Node, depth: u64) -> Value {
     let mut row = json!({
         "row": node.id,
         "label": node.label,
-        "kind": kind_name(explorer::kind_of(&node.id)),
+        "kind": reports::node_kind_name(explorer::kind_of(&node.id)),
         "path": explorer::path_of(&node.id),
         "actions": actions,
     });
@@ -101,14 +101,4 @@ fn node_json(workspace: &Workspace, node: &Node, depth: u64) -> Value {
         _ => row["children"] = node.children.iter().map(|child| node_json(workspace, child, depth - 1)).collect(),
     }
     row
-}
-
-fn kind_name(kind: NodeKind) -> &'static str {
-    match kind {
-        NodeKind::Root => "root",
-        NodeKind::Group => "group",
-        NodeKind::Project => "project",
-        NodeKind::Folder => "folder",
-        NodeKind::File => "file",
-    }
 }

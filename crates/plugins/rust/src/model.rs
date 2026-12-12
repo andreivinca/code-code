@@ -2,30 +2,28 @@
 //! builds and starts, `cargo build` builds it, CodeLLDB debugs it and
 //! rust-analyzer reads its code.
 
-use std::collections::HashSet;
 use std::path::{Path, PathBuf};
-use std::time::SystemTime;
 
-use code_code_core::explorer::{dir_id, file_id, scan_folder};
+use code_code_core::explorer::{dir_id, file_id};
 use code_code_core::language_server::LanguageServerSpec;
 use code_code_core::plugin::{
-    App, BuildPlan, BuildScope, DebugSetup, Diagnostic, ProjectModel, RowAction, RowCommand, RunChoice, RunMenu, RunSection, Scan, Settings,
-    StartPlan,
+    App, BuildPlan, BuildScope, CommandLine, Configuration, DebugSetup, Diagnostic, ProjectFolder, ProjectModel, RowAction, RowCommand, RunChoice, RunMenu,
+    RunSection, STARTUP_TITLE, Scan, Settings, StartPlan, save_text, saved_text, unknown_section,
 };
-use code_code_core::{explorer, git, paths};
+use code_code_core::{explorer, paths};
 use serde_json::{Value, json};
 
-use crate::cargo::{Package, Program, ProgramKind, Workspace};
+use crate::cargo::{Fingerprint, Package, Program, ProgramKind, Workspace};
 use crate::diagnostics::parse_diagnostic;
-use crate::{codelldb, toolchain};
-
-const STARTUP: &str = "Startup";
-const CONFIGURATION: &str = "Configuration";
+use crate::{codelldb, rust_analyzer, toolchain};
 
 /// Cargo's `dev` profile, with debug information.
-const DEBUG: &str = "Debug";
+const DEBUG: Configuration = Configuration::Debug;
 /// Cargo's `release` profile (`--release`).
-const RELEASE: &str = "Release";
+const RELEASE: Configuration = Configuration::Release;
+
+/// What the chosen program is saved under.
+const STARTUP_KEY: &str = "startup";
 
 /// Where Cargo builds to, which the explorer and the watcher leave out.
 const TARGET: &str = "target";
@@ -34,31 +32,42 @@ const TARGET: &str = "target";
 const EXAMPLE_CHOICE: &str = "example:";
 
 pub struct RustProject {
-    dir: PathBuf,
-    name: String,
+    folder: ProjectFolder,
     workspace: Workspace,
     /// What [`Workspace::fingerprint`] was when the workspace was read.
-    fingerprint: Vec<(PathBuf, Option<SystemTime>)>,
+    fingerprint: Fingerprint,
     /// The program the user chose for F5, by its choice id; it may since have gone.
     startup: Option<String>,
-    configuration: String,
+    configuration: Configuration,
+}
+
+/// The programs F5 can start, each with the package it belongs to.
+struct Programs<'a> {
+    binaries: Vec<(&'a Package, &'a Program)>,
+    examples: Vec<(&'a Package, &'a Program)>,
+}
+
+impl<'a> Programs<'a> {
+    /// All of them, binaries first.
+    fn all(&self) -> impl Iterator<Item = (&'a Package, &'a Program)> + '_ {
+        self.binaries.iter().chain(&self.examples).copied()
+    }
 }
 
 impl RustProject {
     /// The package or workspace in the folder `path`.
     pub fn open(path: &Path) -> anyhow::Result<Self> {
-        anyhow::ensure!(path.is_dir(), "No such folder: {}", path.display());
-        let dir = paths::canonical(path).unwrap_or_else(|| path.to_path_buf());
-        let workspace = Workspace::read(&dir)?;
+        let folder = ProjectFolder::open(path)?;
+        let workspace = Workspace::read(&folder.dir)?;
         let fingerprint = workspace.fingerprint();
-        Ok(Self { name: paths::file_name(&dir), dir, workspace, fingerprint, startup: None, configuration: DEBUG.into() })
+        Ok(Self { folder, workspace, fingerprint, startup: None, configuration: DEBUG })
     }
 
     /// The programs F5 can start, with the package each belongs to, binaries first.
-    fn programs(&self) -> Vec<(&Package, &Program)> {
+    fn programs(&self) -> Programs<'_> {
         let all = self.workspace.packages.iter().flat_map(|package| package.programs.iter().map(move |program| (package, program)));
-        let (binaries, examples): (Vec<_>, Vec<_>) = all.partition(|(_, program)| program.kind == ProgramKind::Binary);
-        binaries.into_iter().chain(examples).collect()
+        let (binaries, examples) = all.partition(|(_, program)| program.kind == ProgramKind::Binary);
+        Programs { binaries, examples }
     }
 
     /// The run menu's id of `program`.
@@ -87,16 +96,16 @@ impl RustProject {
     /// own binary in the opened folder, else the first binary.
     fn startup(&self) -> Option<(&Package, &Program)> {
         let programs = self.programs();
-        let chosen = self.startup.as_deref().and_then(|id| programs.iter().find(|(package, program)| Self::choice_id(package, program) == id));
-        let here = || programs.iter().find(|(package, program)| program.kind == ProgramKind::Binary && paths::same_path(package.dir(), &self.dir));
-        let first = || programs.iter().find(|(_, program)| program.kind == ProgramKind::Binary);
-        chosen.or_else(here).or_else(first).copied()
+        let chosen = self.startup.as_deref().and_then(|id| programs.all().find(|(package, program)| Self::choice_id(package, program) == id));
+        let here = || programs.binaries.iter().copied().find(|(package, _)| paths::same_path(package.dir(), &self.folder.dir));
+        let first = || programs.binaries.first().copied();
+        chosen.or_else(here).or_else(first)
     }
 
     /// The program an explorer row stands for: its `main` file.
     fn program_of_row(&self, row: &str) -> Option<(&Package, &Program)> {
         let file = explorer::path_of(row)?;
-        self.programs().into_iter().find(|(_, program)| paths::same_path(&program.source, &file))
+        self.programs().all().find(|(_, program)| paths::same_path(&program.source, &file))
     }
 
     /// Where Cargo builds `program` to with the configuration's profile.
@@ -110,7 +119,7 @@ impl RustProject {
         if program.kind == ProgramKind::Example {
             dir = dir.join("examples");
         }
-        dir.join(format!("{}{}", program.name, toolchain::EXE))
+        dir.join(paths::program_name(&program.name))
     }
 
     /// `cargo build` with the configuration's profile and errors Cargo prints one per line, and `rest`.
@@ -121,7 +130,7 @@ impl RustProject {
             args.push("--release".into());
         }
         args.extend_from_slice(rest);
-        Ok(BuildPlan { command: (cargo.to_string_lossy().into_owned(), args), dir: self.dir.clone() })
+        Ok(BuildPlan { command: CommandLine::new(cargo, args), dir: self.folder.dir.clone() })
     }
 
     /// What picks `program` of `package` for `cargo build`.
@@ -130,30 +139,24 @@ impl RustProject {
     }
 
     fn app(&self, package: &Package, program: &Program) -> App {
-        let (path, dir, name) = (self.program_path(program), self.dir.clone(), self.label(package, program));
+        let (path, dir, name) = (self.program_path(program), self.folder.dir.clone(), self.label(package, program));
         let (debugged, debug_name) = (path.clone(), name.clone());
-        let notice = codelldb::find_codelldb().is_none().then(|| "Downloading the Rust debugger (CodeLLDB), only this once...".to_string());
-        App {
-            name,
-            dir: self.dir.clone(),
-            run: (path.to_string_lossy().into_owned(), Vec::new()),
-            browser_url: None,
-            debug: DebugSetup { notice, prepare: Box::new(move || codelldb::launch(&debugged, &dir, &debug_name)) },
-        }
+        let debug = DebugSetup::new(codelldb::find_codelldb, "Downloading the Rust debugger (CodeLLDB), only this once...", move || codelldb::launch(&debugged, &dir, &debug_name));
+        App::of_program(name, self.folder.dir.clone(), &path, debug)
     }
 }
 
 impl ProjectModel for RustProject {
     fn path(&self) -> &Path {
-        &self.dir
+        &self.folder.dir
     }
 
     fn dir(&self) -> &Path {
-        &self.dir
+        &self.folder.dir
     }
 
     fn name(&self) -> &str {
-        &self.name
+        &self.folder.name
     }
 
     fn noun(&self) -> &'static str {
@@ -170,15 +173,8 @@ impl ProjectModel for RustProject {
 
     /// Everything but `.git`, what Cargo builds and what git ignores.
     fn scanner(&self) -> Box<dyn FnOnce() -> Scan + Send> {
-        let (dir, target) = (self.dir.clone(), self.workspace.target_dir.clone());
-        Box::new(move || {
-            let mut ignored = git::ignored_dirs(&dir);
-            if !ignored.contains(&target) {
-                ignored.push(target);
-            }
-            let skip: HashSet<PathBuf> = ignored.iter().cloned().collect();
-            Scan { root: scan_folder(&dir, &skip), ignored }
-        })
+        let (dir, target) = (self.folder.dir.clone(), self.workspace.target_dir.clone());
+        Box::new(move || Scan::of_folder(&dir, vec![target]))
     }
 
     fn ignored_dir_names(&self) -> &'static [&'static str] {
@@ -191,76 +187,69 @@ impl ProjectModel for RustProject {
         if self.workspace.fingerprint() == self.fingerprint {
             return;
         }
-        if let Ok(workspace) = Workspace::read(&self.dir) {
+        if let Ok(workspace) = Workspace::read(&self.folder.dir) {
             self.workspace = workspace;
         }
         self.fingerprint = self.workspace.fingerprint();
     }
 
     fn restore(&mut self, saved: &Settings) {
-        self.startup = saved.get("startup").and_then(Value::as_str).map(str::to_string);
-        if let Some(configuration) = saved.get("configuration").and_then(Value::as_str).filter(|c| [DEBUG, RELEASE].contains(c)) {
-            self.configuration = configuration.to_string();
+        self.startup = saved_text(saved, STARTUP_KEY).map(str::to_string);
+        if let Some(configuration) = Configuration::restore(saved) {
+            self.configuration = configuration;
         }
     }
 
     fn save(&self, settings: &mut Settings) {
-        match &self.startup {
-            Some(startup) => settings.insert("startup".into(), Value::String(startup.clone())),
-            None => settings.remove("startup"),
-        };
-        settings.insert("configuration".into(), Value::String(self.configuration.clone()));
+        save_text(settings, STARTUP_KEY, self.startup.as_deref());
+        self.configuration.save(settings);
     }
 
     fn run_menu(&self) -> Option<RunMenu> {
-        let selected = self.startup().map(|(package, program)| Self::choice_id(package, program));
-        let choice = |package: &Package, program: &Program| {
+        let startup = self.startup();
+        let selected = startup.map(|(package, program)| Self::choice_id(package, program));
+        let choice = |(package, program): &(&Package, &Program)| {
             let id = Self::choice_id(package, program);
             RunChoice { checked: Some(&id) == selected.as_ref(), id, label: self.label(package, program) }
         };
         let programs = self.programs();
-        let binaries: Vec<RunChoice> = programs.iter().filter(|(_, p)| p.kind == ProgramKind::Binary).map(|(package, program)| choice(package, program)).collect();
-        let examples: Vec<RunChoice> = programs.iter().filter(|(_, p)| p.kind == ProgramKind::Example).map(|(package, program)| choice(package, program)).collect();
-        let configurations = [DEBUG, RELEASE].map(|c| RunChoice { id: c.into(), label: c.into(), checked: self.configuration == c }).to_vec();
+        let binaries: Vec<RunChoice> = programs.binaries.iter().map(choice).collect();
+        let examples: Vec<RunChoice> = programs.examples.iter().map(choice).collect();
         Some(RunMenu {
-            label: self.startup().map_or_else(|| "No binaries".to_string(), |(package, program)| self.label(package, program)),
-            detail: self.configuration.clone(),
-            sections: vec![
-                RunSection { title: STARTUP.into(), groups: [binaries, examples].into_iter().filter(|group| !group.is_empty()).collect() },
-                RunSection { title: CONFIGURATION.into(), groups: vec![configurations] },
-            ],
+            label: startup.map_or_else(|| "No binaries".to_string(), |(package, program)| self.label(package, program)),
+            detail: self.configuration.name().to_string(),
+            sections: vec![RunSection::grouped(STARTUP_TITLE, [binaries, examples]), self.configuration.section()],
         })
     }
 
     fn select(&mut self, choices: &[(String, String)]) -> anyhow::Result<()> {
         let (mut startup, mut configuration) = (None, None);
         for (section, choice) in choices {
-            if section.eq_ignore_ascii_case(STARTUP) {
+            if section.eq_ignore_ascii_case(STARTUP_TITLE) {
                 let found = self
                     .programs()
-                    .into_iter()
+                    .all()
                     .find(|(package, program)| Self::choice_id(package, program) == *choice || self.label(package, program).eq_ignore_ascii_case(choice) || program.name == *choice)
                     .map(|(package, program)| Self::choice_id(package, program));
-                startup = Some(found.ok_or_else(|| anyhow::anyhow!("{} has no binary or example '{choice}'", self.name))?);
-            } else if section.eq_ignore_ascii_case(CONFIGURATION) {
-                let found = [DEBUG, RELEASE].into_iter().find(|c| c.eq_ignore_ascii_case(choice));
-                configuration = Some(found.ok_or_else(|| anyhow::anyhow!("Unknown configuration '{choice}' (have: {DEBUG}, {RELEASE})"))?);
+                startup = Some(found.ok_or_else(|| anyhow::anyhow!("{} has no binary or example '{choice}'", self.folder.name))?);
+            } else if section.eq_ignore_ascii_case(Configuration::TITLE) {
+                configuration = Some(Configuration::named(choice)?);
             } else {
-                anyhow::bail!("Unknown run option '{section}' (have: {STARTUP}, {CONFIGURATION})");
+                return Err(unknown_section(section, &[STARTUP_TITLE, Configuration::TITLE]));
             }
         }
         if let Some(startup) = startup {
             self.startup = Some(startup);
         }
         if let Some(configuration) = configuration {
-            self.configuration = configuration.to_string();
+            self.configuration = configuration;
         }
         Ok(())
     }
 
     /// Build the program, then run what Cargo built.
     fn start_plan(&self) -> anyhow::Result<StartPlan> {
-        let (package, program) = self.startup().ok_or_else(|| anyhow::anyhow!("{} has no binary to start", self.name))?;
+        let (package, program) = self.startup().ok_or_else(|| anyhow::anyhow!("{} has no binary to start", self.folder.name))?;
         let build = self.cargo_build(&Self::select_program(package, program))?;
         Ok(StartPlan { build: Some(build), apps: vec![self.app(package, program)] })
     }
@@ -276,8 +265,8 @@ impl ProjectModel for RustProject {
                 None => vec!["--workspace".to_string()],
             },
             BuildScope::Row(row) => {
-                let dir = explorer::path_of(row).ok_or_else(|| anyhow::anyhow!("{row} is no folder of {}", self.name))?;
-                let package = self.workspace.package_in(&dir).ok_or_else(|| anyhow::anyhow!("{} is no package of {}", dir.display(), self.name))?;
+                let dir = explorer::path_of(row).ok_or_else(|| anyhow::anyhow!("{row} is no folder of {}", self.folder.name))?;
+                let package = self.workspace.package_in(&dir).ok_or_else(|| anyhow::anyhow!("{} is no package of {}", dir.display(), self.folder.name))?;
                 vec!["--package".to_string(), package.name.clone()]
             }
         };
@@ -295,34 +284,33 @@ impl ProjectModel for RustProject {
 
     /// A program's `main` file can become what F5 starts; a package's folder builds it.
     fn row_actions(&self, row: &str) -> Vec<RowAction> {
-        let action = |label: &str, command: RowCommand| RowAction { label: label.into(), command };
         if let Some((package, program)) = self.program_of_row(row) {
-            return vec![action("Set as Startup Program", RowCommand::Select { section: STARTUP.into(), choice: Self::choice_id(package, program) })];
+            return vec![RowAction::new("Set as Startup Program", RowCommand::Select { section: STARTUP_TITLE.into(), choice: Self::choice_id(package, program) })];
         }
-        let Some(dir) = explorer::path_of(row).filter(|_| explorer::kind_of(row) == explorer::NodeKind::Folder) else {
+        let Some(dir) = explorer::folder_of(row) else {
             return Vec::new();
         };
         let mut actions = Vec::new();
         if row == dir_id(&self.workspace.root) && self.workspace.packages.len() > 1 {
-            actions.push(action("Build Workspace", RowCommand::Build(BuildScope::All)));
+            actions.push(RowAction::new("Build Workspace", RowCommand::Build(BuildScope::All)));
         }
         if self.workspace.package_in(&dir).is_some() {
-            actions.push(action("Build", RowCommand::Build(BuildScope::Row(row.to_string()))));
+            actions.push(RowAction::new("Build", RowCommand::Build(BuildScope::Row(row.to_string()))));
         }
         actions
     }
 
     fn file_of_row(&self, row: &str) -> Option<PathBuf> {
-        let dir = explorer::path_of(row).filter(|_| explorer::kind_of(row) == explorer::NodeKind::Folder)?;
+        let dir = explorer::folder_of(row)?;
         self.workspace.package_in(&dir).map(|package| package.manifest.clone())
     }
 
     fn language_server(&self) -> Option<LanguageServerSpec> {
         Some(LanguageServerSpec {
             name: "Rust",
-            language_id: toolchain::language_id,
-            find: toolchain::find_rust_analyzer,
-            install: toolchain::ensure_rust_analyzer,
+            language_id: rust_analyzer::language_id,
+            find: rust_analyzer::find_rust_analyzer,
+            install: rust_analyzer::ensure_rust_analyzer,
             args: &[],
             root: self.workspace.root.clone(),
             open: Vec::new(),
@@ -339,7 +327,7 @@ impl ProjectModel for RustProject {
                 let programs: Vec<Value> = package
                     .programs
                     .iter()
-                    .map(|program| json!({ "name": program.name, "kind": format!("{:?}", program.kind).to_lowercase(), "source": program.source, "choice": Self::choice_id(package, program) }))
+                    .map(|program| json!({ "name": program.name, "kind": program.kind.name(), "source": program.source, "choice": Self::choice_id(package, program) }))
                     .collect();
                 json!({ "name": package.name, "manifest": package.manifest, "programs": programs })
             })
@@ -349,7 +337,7 @@ impl ProjectModel for RustProject {
             "target_dir": self.workspace.target_dir,
             "packages": packages,
             "startup": self.startup().map(|(package, program)| Self::choice_id(package, program)),
-            "configuration": self.configuration,
+            "configuration": self.configuration.name(),
             "cargo": toolchain::find_cargo(),
         })
     }

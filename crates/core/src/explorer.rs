@@ -79,19 +79,28 @@ pub fn path_of(id: &str) -> Option<PathBuf> {
     id.strip_prefix("f:").or_else(|| id.strip_prefix("d:")).map(PathBuf::from)
 }
 
+/// The folder a row stands for, when it is a folder's row.
+pub fn folder_of(id: &str) -> Option<PathBuf> {
+    path_of(id).filter(|_| kind_of(id) == NodeKind::Folder)
+}
+
 /// The files of a folder project: everything but `.git` and the folders in `skip`.
 pub fn scan_folder(dir: &Path, skip: &HashSet<PathBuf>) -> Node {
     Node { id: dir_id(dir), label: paths::file_name(dir), children: folder_nodes(dir, skip) }
 }
 
 fn folder_nodes(dir: &Path, skip: &HashSet<PathBuf>) -> Vec<Node> {
-    let Ok(entries) = fs::read_dir(dir) else { return Vec::new() };
+    let Ok(entries) = fs::read_dir(dir) else {
+        return Vec::new();
+    };
     let mut dirs = Vec::new();
     let mut files = Vec::new();
     for entry in entries.flatten() {
         let path = entry.path();
         let name = entry.file_name().to_string_lossy().into_owned();
-        let Ok(ft) = entry.file_type() else { continue };
+        let Ok(ft) = entry.file_type() else {
+            continue;
+        };
         if ft.is_dir() {
             if name == ".git" || skip.contains(&path) {
                 continue;

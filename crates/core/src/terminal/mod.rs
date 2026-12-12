@@ -1,5 +1,5 @@
 //! An embedded terminal: alacritty_terminal does the emulation and the PTY
-//! (ConPTY on Windows). Frontends draw its grid ([`Terminal::grid`]) and send it
+//! (ConPTY on Windows). Frontends draw its screen ([`Terminal::screen`]) and send it
 //! input; the workspace that owns it hands it the PTY's events.
 
 mod input;
@@ -26,12 +26,13 @@ use serde::{Deserialize, Serialize};
 use smol::channel::{Receiver, Sender};
 
 use crate::events::{ClipboardFormat, TerminalId};
-pub use palette::palette;
+use crate::plugin::CommandLine;
+use palette::palette;
 pub use screen::{CellStyle, ScreenColor, ScreenLine, ScreenRun, TerminalScreen};
 pub use selection::{ScreenCell, SelectionUnit};
 
-/// The emulated screen and scrollback that frontends draw.
-pub type TerminalGrid = Arc<FairMutex<Term<Listener>>>;
+/// The emulated screen and scrollback.
+type TerminalGrid = Arc<FairMutex<Term<Listener>>>;
 
 /// What a terminal is running; build and run terminals are managed by F5.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
@@ -81,7 +82,7 @@ pub(crate) enum Notice {
 
 /// Hands the emulator's events to the terminal's owner.
 #[derive(Clone)]
-pub struct Listener(Sender<TermEvent>);
+struct Listener(Sender<TermEvent>);
 
 impl EventListener for Listener {
     fn send_event(&self, event: TermEvent) {
@@ -132,7 +133,7 @@ enum Source {
     },
     /// Text handed to [`Terminal::feed`]: the output of a program under the
     /// debugger, which has no input.
-    Output(Processor),
+    Output(Box<Processor>),
 }
 
 pub struct Terminal {
@@ -154,7 +155,7 @@ impl Terminal {
     pub(crate) fn spawn(
         kind: TerminalKind,
         title: &str,
-        command: Option<(String, Vec<String>)>,
+        command: Option<CommandLine>,
         cwd: PathBuf,
         env: &[(&str, &str)],
     ) -> anyhow::Result<(Self, Receiver<TermEvent>)> {
@@ -162,7 +163,7 @@ impl Terminal {
         ENV.call_once(setup_env);
 
         let size = TerminalSize::default();
-        let (program, args) = command.unwrap_or_else(default_shell);
+        let CommandLine { program, args } = command.unwrap_or_else(default_shell);
         let env: HashMap<String, String> = env.iter().map(|(name, value)| (name.to_string(), value.to_string())).collect();
         let options = tty::Options {
             shell: Some(tty::Shell::new(program, args)),
@@ -208,7 +209,7 @@ impl Terminal {
             kind,
             title: title.to_string(),
             term: Arc::new(FairMutex::new(Term::new(config, &size, Listener(tx)))),
-            source: Source::Output(Processor::new()),
+            source: Source::Output(Box::new(Processor::new())),
             initial_cwd: None,
             exit: None,
             size,
@@ -219,11 +220,6 @@ impl Terminal {
         self.id
     }
 
-    /// The screen and scrollback, to draw.
-    pub fn grid(&self) -> TerminalGrid {
-        self.term.clone()
-    }
-
     pub fn size(&self) -> TerminalSize {
         self.size
     }
@@ -231,7 +227,9 @@ impl Terminal {
     /// Show `text` as a program's output. Lines end in `\n` alone: no terminal
     /// driver adds the carriage return a pseudo-terminal would.
     pub(crate) fn feed(&mut self, text: &str) {
-        let Source::Output(parser) = &mut self.source else { return };
+        let Source::Output(parser) = &mut self.source else {
+            return;
+        };
         let text = text.replace('\n', "\r\n");
         parser.advance(&mut *self.term.lock(), text.as_bytes());
     }
@@ -301,7 +299,7 @@ impl Terminal {
 
     /// Paste `text`, bracketed when the program asked for that; the selection goes.
     pub fn paste(&self, text: &str) {
-        let text = text.replace("\r\n", "\r").replace('\n', "\r");
+        let text = input::carriage_returns(text);
         let mut term = self.term.lock();
         term.selection = None;
         let bracketed = term.mode().contains(TermMode::BRACKETED_PASTE);
@@ -316,11 +314,6 @@ impl Terminal {
     /// Move the view `lines` up (positive) or down through the scrollback.
     pub fn scroll(&self, lines: i32) {
         self.term.lock().scroll_display(Scroll::Delta(lines));
-    }
-
-    /// The modes the program set (cursor keys, mouse reporting, bracketed paste...).
-    pub fn mode(&self) -> TermMode {
-        *self.term.lock().mode()
     }
 
     /// How the process ended; `None` while it runs.
@@ -416,10 +409,8 @@ impl Terminal {
     /// Bytes for the process, as they are: keys, replies to its requests, pastes.
     pub fn write(&self, bytes: impl Into<Cow<'static, [u8]>>) {
         let bytes = bytes.into();
-        if let Source::Pty { notifier, .. } = &self.source {
-            if !bytes.is_empty() {
-                let _ = notifier.0.send(Msg::Input(bytes));
-            }
+        if let Source::Pty { notifier, .. } = &self.source && !bytes.is_empty() {
+            let _ = notifier.0.send(Msg::Input(bytes));
         }
     }
 
@@ -463,15 +454,19 @@ fn setup_env() {
     unsafe { std::env::remove_var("NO_COLOR") };
 }
 
-fn default_shell() -> (String, Vec<String>) {
+fn default_shell() -> CommandLine {
     if cfg!(windows) {
         let has_pwsh = std::env::var_os("PATH")
             .map(|p| std::env::split_paths(&p).any(|d| d.join("pwsh.exe").exists()))
             .unwrap_or(false);
-        let program = if has_pwsh { "pwsh.exe" } else { "powershell.exe" };
-        (program.to_string(), vec!["-NoLogo".to_string()])
+        let program = if has_pwsh {
+            "pwsh.exe"
+        } else {
+            "powershell.exe"
+        };
+        CommandLine { program: program.to_string(), args: vec!["-NoLogo".to_string()] }
     } else {
-        (std::env::var("SHELL").unwrap_or_else(|_| "/bin/bash".to_string()), Vec::new())
+        CommandLine { program: std::env::var("SHELL").unwrap_or_else(|_| "/bin/bash".to_string()), args: Vec::new() }
     }
 }
 

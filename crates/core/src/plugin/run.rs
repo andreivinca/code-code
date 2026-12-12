@@ -2,13 +2,28 @@
 //! menu's choices, the build's command, the apps F5 starts, and how to start
 //! each one under its debugger.
 
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
+use super::Settings;
+
+/// The title of the run menu section that chooses what F5 starts.
+pub const STARTUP_TITLE: &str = "Startup";
+
 /// A program and its arguments, run in a terminal.
-pub type Command = (String, Vec<String>);
+pub struct CommandLine {
+    pub program: String,
+    pub args: Vec<String>,
+}
+
+impl CommandLine {
+    /// The program at `program` (or of that name, on the `PATH`) with `args`.
+    pub fn new(program: impl AsRef<Path>, args: Vec<String>) -> Self {
+        Self { program: program.as_ref().to_string_lossy().into_owned(), args }
+    }
+}
 
 /// The toolbar's run menu: what F5 starts, and the choices of how.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
@@ -37,8 +52,86 @@ pub struct RunChoice {
 }
 
 impl RunSection {
+    /// A section whose choices are one group.
+    pub fn single(title: &str, choices: Vec<RunChoice>) -> Self {
+        Self { title: title.into(), groups: vec![choices] }
+    }
+
+    /// A section of several groups of choices; the empty ones are left out.
+    pub fn grouped(title: &str, groups: impl IntoIterator<Item = Vec<RunChoice>>) -> Self {
+        Self { title: title.into(), groups: groups.into_iter().filter(|group| !group.is_empty()).collect() }
+    }
+
     pub fn choices(&self) -> impl Iterator<Item = &RunChoice> {
         self.groups.iter().flatten()
+    }
+}
+
+/// The error of [`super::ProjectModel::select`] for a `section` the run menu does
+/// not have; `titles` are the ones it has.
+pub fn unknown_section(section: &str, titles: &[&str]) -> anyhow::Error {
+    anyhow::anyhow!("Unknown run option '{section}' (have: {})", titles.join(", "))
+}
+
+/// The text saved under `key`, if one is.
+pub fn saved_text<'a>(saved: &'a Settings, key: &str) -> Option<&'a str> {
+    saved.get(key).and_then(Value::as_str)
+}
+
+/// Save `value` under `key`; nothing stays saved there when it is `None`.
+pub fn save_text(settings: &mut Settings, key: &str, value: Option<&str>) {
+    match value {
+        Some(value) => settings.insert(key.into(), Value::String(value.into())),
+        None => settings.remove(key),
+    };
+}
+
+/// How a project is built, for the toolchains that have just these two ways.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Configuration {
+    Debug,
+    Release,
+}
+
+impl Configuration {
+    /// The title of the run menu section that chooses it.
+    pub const TITLE: &'static str = "Configuration";
+
+    /// What it is saved under.
+    const KEY: &'static str = "configuration";
+
+    /// Both, in the run menu's order.
+    const ALL: [Self; 2] = [Self::Debug, Self::Release];
+
+    /// Its name, in the run menu and as it is saved.
+    pub fn name(self) -> &'static str {
+        match self {
+            Self::Debug => "Debug",
+            Self::Release => "Release",
+        }
+    }
+
+    /// The configuration `choice` names, without case.
+    pub fn named(choice: &str) -> anyhow::Result<Self> {
+        let found = Self::ALL.into_iter().find(|configuration| configuration.name().eq_ignore_ascii_case(choice));
+        found.ok_or_else(|| anyhow::anyhow!("Unknown configuration '{choice}' (have: {}, {})", Self::Debug.name(), Self::Release.name()))
+    }
+
+    /// The configuration saved with the project, if one of these two was.
+    pub fn restore(saved: &Settings) -> Option<Self> {
+        let name = saved_text(saved, Self::KEY)?;
+        Self::ALL.into_iter().find(|configuration| configuration.name() == name)
+    }
+
+    /// Save it with the project.
+    pub fn save(self, settings: &mut Settings) {
+        save_text(settings, Self::KEY, Some(self.name()));
+    }
+
+    /// The run menu's section that chooses it, with this one checked.
+    pub fn section(self) -> RunSection {
+        let choices = Self::ALL.map(|configuration| RunChoice { id: configuration.name().into(), label: configuration.name().into(), checked: configuration == self }).to_vec();
+        RunSection::single(Self::TITLE, choices)
     }
 }
 
@@ -55,7 +148,7 @@ pub enum BuildScope {
 
 /// A build: its command, and the folder it runs in.
 pub struct BuildPlan {
-    pub command: Command,
+    pub command: CommandLine,
     pub dir: PathBuf,
 }
 
@@ -71,11 +164,18 @@ pub struct App {
     pub name: String,
     pub dir: PathBuf,
     /// How it runs without the debugger.
-    pub run: Command,
+    pub run: CommandLine,
     /// The page to open once it accepts connections.
     pub browser_url: Option<String>,
     /// How it starts under the debugger.
     pub debug: DebugSetup,
+}
+
+impl App {
+    /// The app that is the program at `program`, run without arguments.
+    pub fn of_program(name: String, dir: PathBuf, program: &Path, debug: DebugSetup) -> Self {
+        Self { name, dir, run: CommandLine::new(program, Vec::new()), browser_url: None, debug }
+    }
 }
 
 /// Getting ready to debug an app.
@@ -85,6 +185,13 @@ pub struct DebugSetup {
     /// Finds (or installs) the debugger and says what it launches. Blocks, so
     /// the engine calls it off the UI thread.
     pub prepare: Box<dyn FnOnce() -> anyhow::Result<DebugLaunch> + Send>,
+}
+
+impl DebugSetup {
+    /// `prepare`, with `notice` shown while it installs the debugger `find` does not find.
+    pub fn new(find: fn() -> Option<PathBuf>, notice: &str, prepare: impl FnOnce() -> anyhow::Result<DebugLaunch> + Send + 'static) -> Self {
+        Self { notice: find().is_none().then(|| notice.to_string()), prepare: Box::new(prepare) }
+    }
 }
 
 /// A debug adapter, and the app it launches.

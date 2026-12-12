@@ -3,11 +3,14 @@
 use gpui_kit::component::{ActiveTheme as _, v_flex};
 use gpui_kit::*;
 
+/// Corner radius of what floats over the window: the palettes, the popups and the toasts.
+pub const RADIUS: Pixels = px(10.);
+
 /// A rounded, bordered box in the popover color. It occludes what is under it, so a
 /// click inside does not reach the backdrop that closes the palette.
 pub fn frame(id: impl Into<ElementId>, cx: &App) -> Stateful<Div> {
     let theme = cx.theme();
-    v_flex().id(id).occlude().p_1().bg(theme.popover).border_1().border_color(theme.border).rounded(px(10.)).shadow_lg()
+    v_flex().id(id).occlude().p_1().bg(theme.popover).border_1().border_color(theme.border).rounded(RADIUS).shadow_lg()
 }
 
 /// Covers the window behind a palette; `on_dismiss` runs for a click outside the palette.

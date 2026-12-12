@@ -70,7 +70,7 @@ impl Workspace {
         Ok(async move {
             let paused = at.is_some();
             let watches = match at {
-                Some((client, frame_id)) => evaluate_watches(&client, frame_id, &watches, depth).await,
+                Some(at) => evaluate_watches(&at.client, at.frame_id, &watches, depth).await,
                 None => watches.into_iter().map(|expression| WatchValue { expression, value: None, error: None }).collect(),
             };
             WatchesReport { paused, frame, watches }

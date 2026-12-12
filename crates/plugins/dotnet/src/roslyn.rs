@@ -3,10 +3,13 @@
 //! `dotnet tool install` into code-code's folder of the user's local app data.
 
 use std::path::{Path, PathBuf};
-use std::process::{Command, Stdio};
+use std::process::Stdio;
 use std::sync::Mutex;
 
 use anyhow::{Context as _, anyhow, bail, ensure};
+use code_code_core::install::{find_or_install, versioned_dir};
+
+use crate::toolchain;
 
 /// What the server sends once the solution's projects have loaded.
 pub const PROJECTS_LOADED: &str = "workspace/projectInitializationComplete";
@@ -18,12 +21,6 @@ const PROGRAMS: &[&str] = if cfg!(windows) {
     &["roslyn-language-server.exe", "roslyn-language-server.cmd"]
 } else {
     &["roslyn-language-server"]
-};
-
-const DOTNET: &str = if cfg!(windows) {
-    "dotnet.exe"
-} else {
-    "dotnet"
 };
 
 /// The start-up check and a solution opening at the same time must not install it twice.
@@ -44,35 +41,29 @@ pub fn ensure_roslyn() -> anyhow::Result<PathBuf> {
     }
 }
 
-/// Whether the .NET SDK, which installs and runs the language server, is on the `PATH`.
-fn has_dotnet() -> bool {
-    code_code_core::paths::find_on_path(DOTNET).is_some()
+/// The `languageId` of a C# file.
+pub fn language_id(path: &Path) -> Option<&'static str> {
+    (code_code_core::document::language_for(path) == "csharp").then_some("csharp")
 }
 
 fn install() -> anyhow::Result<PathBuf> {
-    let _installing = INSTALLING.lock().unwrap_or_else(|e| e.into_inner());
     let dir = install_dir().ok_or_else(|| anyhow!("There is no local app data folder to install the C# language server to"))?;
-    if let Some(program) = program_in(&dir) {
-        return Ok(program);
-    }
-    ensure!(has_dotnet(), "The C# language server needs the .NET SDK, and `dotnet` is not on the PATH");
+    find_or_install(&INSTALLING, || program_in(&dir), || install_tool(&dir))
+}
+
+/// Install the tool into `dir` with `dotnet tool install`, which needs the .NET SDK.
+fn install_tool(dir: &Path) -> anyhow::Result<PathBuf> {
+    ensure!(toolchain::find_dotnet().is_some(), "The C# language server needs the .NET SDK, and `dotnet` is not on the PATH");
     // What is left of an earlier install that lost its program; `dotnet tool
     // install` rolls back on failure, so it leaves nothing half done itself.
-    let _ = std::fs::remove_dir_all(&dir);
-    let mut command = Command::new(DOTNET);
+    let _ = std::fs::remove_dir_all(dir);
+    let mut command = toolchain::dotnet();
     command
         .args(["tool", "install", "roslyn-language-server", "--version", VERSION, "--tool-path"])
-        .arg(&dir)
-        .env("DOTNET_CLI_TELEMETRY_OPTOUT", "1")
+        .arg(dir)
         .env("DOTNET_NOLOGO", "1")
-        .stdin(Stdio::null())
         .stdout(Stdio::piped())
         .stderr(Stdio::piped());
-    #[cfg(windows)]
-    {
-        use std::os::windows::process::CommandExt;
-        command.creation_flags(code_code_core::process::CREATE_NO_WINDOW);
-    }
     let output = command.output().context("Could not run dotnet to install the C# language server")?;
     if !output.status.success() {
         let stderr = String::from_utf8_lossy(&output.stderr);
@@ -83,7 +74,7 @@ fn install() -> anyhow::Result<PathBuf> {
         };
         bail!("Could not install the C# language server: {}", reason.trim());
     }
-    program_in(&dir).ok_or_else(|| anyhow!("The C# language server install has no launcher ({}) in {}", PROGRAMS.join(" or "), dir.display()))
+    program_in(dir).ok_or_else(|| anyhow!("The C# language server install has no launcher ({}) in {}", PROGRAMS.join(" or "), dir.display()))
 }
 
 /// Where code-code installs the language server, whether or not it is there yet.
@@ -98,7 +89,7 @@ fn program_in(dir: &Path) -> Option<PathBuf> {
 
 /// A folder per version, so a newer code-code installs its own.
 fn install_dir() -> Option<PathBuf> {
-    Some(dirs::data_local_dir()?.join("code-code").join(format!("roslyn-language-server-{VERSION}")))
+    versioned_dir("roslyn-language-server", VERSION)
 }
 
 #[cfg(test)]

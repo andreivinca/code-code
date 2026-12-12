@@ -23,8 +23,12 @@ pub fn stdio_bridge(port: u16) -> anyhow::Result<()> {
             Ok(body) => serde_json::from_str::<Value>(&body).map(|v| v.to_string()).unwrap_or(body),
             Err(e) => {
                 // Answer requests so the client doesn't hang; notifications need no answer.
-                let Ok(message) = serde_json::from_str::<Value>(&line) else { continue };
-                let Some(id) = message.get("id").cloned() else { continue };
+                let Ok(message) = serde_json::from_str::<Value>(&line) else {
+                    continue;
+                };
+                let Some(id) = message.get("id").cloned() else {
+                    continue;
+                };
                 error_response(id, -32000, &format!("code-code is not running (nothing on 127.0.0.1:{port}): {e}")).to_string()
             }
         };

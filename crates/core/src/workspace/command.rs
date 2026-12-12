@@ -17,7 +17,7 @@ use crate::git::{self, Change, Worktree};
 use crate::plugin::{BuildScope, RowCommand};
 use crate::runtime;
 use crate::search::{self, FileMatches, SearchOptions};
-use crate::terminal::{ScreenCell, SelectionUnit, TerminalSize};
+use crate::terminal::{ScreenCell, SelectionUnit, Terminal, TerminalSize};
 
 /// Something a frontend asks a workspace to do, or to look up.
 #[derive(Clone, Debug, Serialize, Deserialize)]
@@ -164,6 +164,15 @@ fn path(result: anyhow::Result<PathBuf>) -> Pending {
     done(result.map(Reply::Path))
 }
 
+fn unit(result: anyhow::Result<()>) -> Pending {
+    done(result.map(|()| Reply::Done))
+}
+
+/// What a frontend is told that acts on a terminal which has closed.
+fn terminal_closed() -> anyhow::Error {
+    anyhow::anyhow!("The terminal was closed")
+}
+
 impl Workspace {
     /// Do what frontend `origin` asks. Commands that change the workspace do so
     /// before this returns; the answer may come later (a search, a definition).
@@ -173,7 +182,7 @@ impl Workspace {
             Command::OpenAt { path, line, column } => self.open_at(&path, line, column),
             Command::OpenPosition { path, position, utf16 } => self.open_position(&path, position, utf16),
             Command::ActivateDocument { ix, focus } => self.activate_document(ix, focus),
-            Command::SaveDocument { ix } => return done(Ok(Reply::Saved(self.save_document(ix)))),
+            Command::SaveDocument { ix } => return done(Ok(Reply::Saved(self.save_document(ix).is_ok()))),
             Command::SaveAll => self.save_all(),
             Command::CloseDocument { ix } => self.close_document(ix),
             Command::CloseOthers { ix } => self.close_others(ix),
@@ -185,17 +194,17 @@ impl Workspace {
             Command::NavigateHistory { backward } => {
                 self.navigate_history(backward);
             }
-            Command::Start { debug } => return done(self.start(debug).map(|()| Reply::Done)),
+            Command::Start { debug } => return unit(self.start(debug)),
             Command::StartOrContinue => self.start_or_continue(),
             Command::Stop => self.stop(),
             Command::Restart => self.restart(),
-            Command::PauseDebugging => return done(self.pause_debugging().map(|()| Reply::Done)),
-            Command::ContinueDebugging { step } => return done(self.continue_debugging(step).map(|()| Reply::Done)),
+            Command::PauseDebugging => return unit(self.pause_debugging()),
+            Command::ContinueDebugging { step } => return unit(self.continue_debugging(step)),
             Command::ToggleBreakpointAtCaret => self.toggle_breakpoint_at_caret(),
             Command::ToggleBreakpoint { path, row } => self.toggle_breakpoint(&path, row),
-            Command::Build { scope, rebuild } => return done(self.build(scope, rebuild).map(|()| Reply::Done)),
+            Command::Build { scope, rebuild } => return unit(self.build(scope, rebuild)),
             Command::SelectRunOption { section, choice } => self.select_run_option(&section, &choice),
-            Command::RunRowCommand { command } => return done(self.run_row_command(command).map(|()| Reply::Done)),
+            Command::RunRowCommand { command } => return unit(self.run_row_command(command)),
             Command::ToggleTerminalPanel => self.toggle_terminal_panel(),
             Command::SetBottomPanelVisible { visible } => self.set_bottom_panel_visible(visible),
             Command::NewTerminalTab => self.new_terminal_tab(),
@@ -209,16 +218,16 @@ impl Workspace {
             Command::CreatePath { dir, name, folder } => return path(self.create_path(&dir, &name, folder)),
             Command::MovePath { from, folder } => return path(self.move_path(&from, &folder)),
             Command::CopyPath { from, folder } => return path(self.copy_path(&from, &folder)),
-            Command::DeletePath { path } => return done(self.delete_path(&path).map(|()| Reply::Done)),
+            Command::DeletePath { path } => return unit(self.delete_path(&path)),
             Command::RevealInExplorer { path: file } => return path(self.reveal_in_explorer(file.as_deref())),
             Command::SetStatus { status } => self.set_status(status),
             Command::SwitchBranch { branch } => {
                 let switched = self.switch_branch(branch);
-                return Box::pin(async move { switched.await.map(|()| Reply::Done).map_err(anyhow::Error::msg) });
+                return Box::pin(async move { switched.await.map(|()| Reply::Done) });
             }
             Command::SelectFrame { ix } => self.select_frame(ix),
             Command::ToggleVariable { tree, ix } => self.toggle_variable(tree, ix),
-            Command::AddWatch { expression } => return done(self.add_watch(&expression).map(|()| Reply::Done)),
+            Command::AddWatch { expression } => return unit(self.add_watch(&expression)),
             Command::RemoveWatchRow { ix } => self.remove_watch_row(ix),
             Command::SelectDebugSection { section } => self.select_debug_section(section),
             Command::Definitions { path, position } => {
@@ -236,61 +245,81 @@ impl Workspace {
     }
 
     fn act_on_terminal(&mut self, id: TerminalId, action: TerminalAction) -> Pending {
-        if let TerminalAction::Resize(size) = action {
-            self.resize_terminal(id, size);
-            return done(Ok(Reply::Done));
-        }
-        if let TerminalAction::OpenDiagnostic { row } = action {
-            let line = self.terminal(id).and_then(|terminal| terminal.screen_line(row as i32));
-            if let Some(diagnostic) = line.and_then(|line| self.diagnostic_in(&line)) {
-                self.open_at(&diagnostic.file, diagnostic.line, diagnostic.column);
+        match action {
+            TerminalAction::Resize(size) => {
+                self.resize_terminal(id, size);
+                done(Ok(Reply::Done))
             }
-            return done(Ok(Reply::Done));
-        }
-        let Some(terminal) = self.terminal(id) else {
-            return done(Err(anyhow::anyhow!("The terminal was closed")));
-        };
-        let reply = match action {
-            TerminalAction::Type(bytes) => {
+            TerminalAction::OpenDiagnostic { row } => {
+                self.open_diagnostic(id, row);
+                done(Ok(Reply::Done))
+            }
+            TerminalAction::Type(bytes) => self.on_terminal(id, |terminal| {
                 terminal.type_bytes(bytes);
                 Reply::Done
-            }
-            TerminalAction::Write(bytes) => {
+            }),
+            TerminalAction::Write(bytes) => self.on_terminal(id, |terminal| {
                 terminal.write(bytes);
                 Reply::Done
-            }
-            TerminalAction::Paste(text) => {
+            }),
+            TerminalAction::Paste(text) => self.on_terminal(id, |terminal| {
                 terminal.paste(&text);
                 Reply::Done
-            }
-            TerminalAction::PasteImage { bytes, extension } => match terminal.paste_image(&bytes, &extension) {
-                Ok(path) => Reply::Path(path),
-                Err(error) => {
-                    self.report_error(format!("Could not paste the image: {error:#}"));
-                    return done(Err(error));
-                }
-            },
-            TerminalAction::Scroll(lines) => {
+            }),
+            TerminalAction::PasteImage { bytes, extension } => self.paste_image(id, &bytes, &extension),
+            TerminalAction::Scroll(lines) => self.on_terminal(id, |terminal| {
                 terminal.scroll(lines);
                 Reply::Done
-            }
-            TerminalAction::StartSelection { at, unit } => {
+            }),
+            TerminalAction::StartSelection { at, unit } => self.on_terminal(id, |terminal| {
                 terminal.start_selection(at, unit);
                 Reply::Done
-            }
-            TerminalAction::ExtendSelection(to) => {
+            }),
+            TerminalAction::ExtendSelection(to) => self.on_terminal(id, |terminal| {
                 terminal.extend_selection(to);
                 Reply::Done
-            }
-            TerminalAction::ClearSelection => {
+            }),
+            TerminalAction::ClearSelection => self.on_terminal(id, |terminal| {
                 terminal.clear_selection();
                 Reply::Done
-            }
-            TerminalAction::SelectedText => Reply::Text(terminal.selected_text()),
-            TerminalAction::Resize(_) | TerminalAction::OpenDiagnostic { .. } => unreachable!("handled above"),
+            }),
+            TerminalAction::SelectedText => self.on_terminal(id, |terminal| Reply::Text(terminal.selected_text())),
+        }
+    }
+
+    /// Do `act` with terminal `id` and tell the frontends that it changed; an error when it has closed.
+    fn on_terminal(&self, id: TerminalId, act: impl FnOnce(&Terminal) -> Reply) -> Pending {
+        let Some(terminal) = self.terminal(id) else {
+            return done(Err(terminal_closed()));
         };
+        let reply = act(terminal);
         self.events.emit(Event::TerminalChanged { workspace: self.id, terminal: id });
         done(Ok(reply))
+    }
+
+    /// Paste an image into terminal `id` as [`TerminalAction::PasteImage`] says; the user is told when it fails.
+    fn paste_image(&mut self, id: TerminalId, bytes: &[u8], extension: &str) -> Pending {
+        let Some(terminal) = self.terminal(id) else {
+            return done(Err(terminal_closed()));
+        };
+        match terminal.paste_image(bytes, extension) {
+            Ok(path) => {
+                self.events.emit(Event::TerminalChanged { workspace: self.id, terminal: id });
+                done(Ok(Reply::Path(path)))
+            }
+            Err(error) => {
+                self.report_error(format!("Could not paste the image: {error:#}"));
+                done(Err(error))
+            }
+        }
+    }
+
+    /// Open the file at the build error terminal `id` shows on screen row `row`, if it shows one.
+    fn open_diagnostic(&mut self, id: TerminalId, row: usize) {
+        let line = self.terminal(id).and_then(|terminal| terminal.screen_line(row as i32));
+        if let Some(diagnostic) = line.and_then(|line| self.diagnostic_in(&line)) {
+            self.open_at(&diagnostic.file, diagnostic.line, diagnostic.column);
+        }
     }
 
     /// `query` in the project's files (those of the explorer, so build output stays out).

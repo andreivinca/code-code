@@ -17,10 +17,15 @@ use code_code_core::handle::WeakWorkspaceHandle;
 use code_code_core::state::{ChangesLayout, SharedState};
 use code_code_core::workspace::{Command, RepoChanges, Reply};
 use crate::theme;
-use crate::ui::{buttons, icons, tree_row};
+use crate::ui::{buttons, icons, panel_header, tree_row};
+
+/// What the id of a changed file's row starts with; its index into the changes follows.
+const FILE_ID_PREFIX: &str = "cf:";
 
 pub enum ChangesEvent {
     OpenDiff(Change),
+    /// The user chose this layout; the panel shows it once the window remembers it.
+    LayoutChosen(ChangesLayout),
 }
 
 pub struct ChangesPanel {
@@ -119,15 +124,6 @@ impl ChangesPanel {
         .detach();
     }
 
-    /// Remember `layout` and show the changes in it.
-    fn set_layout(&mut self, layout: ChangesLayout, cx: &mut Context<Self>) {
-        let mut state = self.state.borrow_mut();
-        state.changes_layout = layout;
-        state.save();
-        drop(state);
-        self.follow_layout(cx);
-    }
-
     /// Lay the rows out again if the remembered layout is not the one they have.
     fn follow_layout(&mut self, cx: &mut Context<Self>) {
         let layout = self.state.borrow().changes_layout;
@@ -153,13 +149,13 @@ impl ChangesPanel {
         ButtonGroup::new("changes-layout")
             .child(buttons::switch_button("changes-as-list", AssetIcon::List, "View as List", list, cx))
             .child(buttons::switch_button("changes-as-tree", AssetIcon::ListTree, "View as Tree", !list, cx))
-            .on_click(cx.listener(|this, clicked: &Vec<usize>, _, cx| {
+            .on_click(cx.listener(|_, clicked: &Vec<usize>, _, cx| {
                 let layout = if clicked.contains(&0) {
                     ChangesLayout::List
                 } else {
                     ChangesLayout::Tree
                 };
-                this.set_layout(layout, cx);
+                cx.emit(ChangesEvent::LayoutChosen(layout));
             }))
     }
 
@@ -175,7 +171,7 @@ impl Render for ChangesPanel {
         self.follow_layout(cx);
         let layout_switch = self.render_layout_switch(cx);
         let theme = cx.theme();
-        let (muted, border) = (theme.muted_foreground, theme.border);
+        let muted = theme.muted_foreground;
         // How many files changed shows on the Changes tab, so only the other states are told here.
         let status = match (&self.root, self.changes.len()) {
             (None, _) if !self.loaded => Some("Reading changes..."),
@@ -191,13 +187,9 @@ impl Render for ChangesPanel {
         v_flex()
             .size_full()
             .child(
-                h_flex()
-                    .h(px(36.))
-                    .flex_none()
+                panel_header::header(cx)
                     .px_1()
                     .gap_1()
-                    .border_b_1()
-                    .border_color(border)
                     .text_sm()
                     .child(layout_switch)
                     .child(div().flex_1().min_w_0().truncate().text_color(muted).children(status))
@@ -216,10 +208,7 @@ impl Render for ChangesPanel {
                             let (icon, color) = icons::file_icon(&item.label);
                             (Icon::new(icon), color)
                         }
-                        None => (
-                            Icon::new(if entry.is_expanded() { IconName::FolderOpen } else { IconName::Folder }),
-                            rgb(theme::FOLDER).into(),
-                        ),
+                        None => (Icon::new(tree_row::folder_icon(entry)), rgb(theme::FOLDER).into()),
                     };
                     let folder = file.and_then(|_| change_index(&id)).and_then(|i| folders.as_ref().map(|folders| folders[i].clone()));
                     let chevron = folders.is_none().then(|| tree_row::chevron(entry, muted));
@@ -259,9 +248,9 @@ impl Render for ChangesPanel {
 fn kind_color(kind: ChangeKind) -> Hsla {
     rgb(match kind {
         ChangeKind::Modified => theme::MODIFIED,
-        ChangeKind::Added | ChangeKind::Untracked => 0x73c991,
-        ChangeKind::Deleted => 0xc74e39,
-        ChangeKind::Renamed => 0x6fa8dc,
+        ChangeKind::Added | ChangeKind::Untracked => theme::ADDED,
+        ChangeKind::Deleted => theme::DELETED,
+        ChangeKind::Renamed => theme::RENAMED,
         ChangeKind::Conflicted => theme::ERROR,
     })
     .into()
@@ -269,7 +258,17 @@ fn kind_color(kind: ChangeKind) -> Hsla {
 
 /// The index into the changes that a file row's id (`cf:<index>`) carries.
 fn change_index(id: &str) -> Option<usize> {
-    id.strip_prefix("cf:").and_then(|i| i.parse().ok())
+    id.strip_prefix(FILE_ID_PREFIX).and_then(|i| i.parse().ok())
+}
+
+/// The id of the row of the changed file at `ix` of the changes.
+fn file_id(ix: usize) -> String {
+    format!("{FILE_ID_PREFIX}{ix}")
+}
+
+/// The id of the row of the folder at `path` of the repository ("src/Api/").
+fn folder_id(path: &str) -> String {
+    format!("cd:{path}")
 }
 
 /// The changed files one after the other, as git lists them.
@@ -279,7 +278,7 @@ fn build_list(changes: &[Change]) -> Vec<TreeItem> {
         .enumerate()
         .map(|(ix, change)| {
             let name = change.rel.rsplit_once('/').map_or(change.rel.as_str(), |(_, name)| name);
-            TreeItem::new(format!("cf:{ix}"), name.to_string())
+            TreeItem::new(file_id(ix), name.to_string())
         })
         .collect()
 }
@@ -313,10 +312,10 @@ fn build_tree(changes: &[Change]) -> Vec<TreeItem> {
             }
             let path = format!("{prefix}{label}/");
             let children = items(sub, &path);
-            out.push(TreeItem::new(format!("cd:{path}"), label).children(children).expanded(true));
+            out.push(TreeItem::new(folder_id(&path), label).children(children).expanded(true));
         }
         for (name, ix) in dir.files {
-            out.push(TreeItem::new(format!("cf:{ix}"), name));
+            out.push(TreeItem::new(file_id(ix), name));
         }
         out
     }

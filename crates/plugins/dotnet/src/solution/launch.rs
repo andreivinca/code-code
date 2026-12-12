@@ -9,7 +9,7 @@ use serde_json::{Value, json};
 use code_code_core::paths::same_path;
 
 use super::parse::{read_json_lenient, resolve};
-use super::solution::{LaunchProfile, Solution};
+use super::types::{LaunchProfile, Solution};
 
 impl Solution {
     /// Resolve a runnable project by name or by a path relative to the solution.
@@ -81,9 +81,13 @@ pub(super) fn read_launch_profiles(solution_path: &Path) -> Vec<LaunchProfile> {
     let mut out: Vec<LaunchProfile> = Vec::new();
     let mut seen = HashSet::new();
     for file in launch_files(solution_path) {
-        let Some(Value::Array(items)) = read_json_lenient(&file) else { continue };
+        let Some(Value::Array(items)) = read_json_lenient(&file) else {
+            continue;
+        };
         for item in items {
-            let Some(name) = item.get("Name").and_then(Value::as_str) else { continue };
+            let Some(name) = item.get("Name").and_then(Value::as_str) else {
+                continue;
+            };
             let projects: Vec<PathBuf> = item
                 .get("Projects")
                 .and_then(Value::as_array)
@@ -118,7 +122,11 @@ mod tests {
             let dir = std::env::temp_dir().join(format!("code-code-startup-{}-{nonce}", std::process::id()));
             for name in ["Api", "Worker", "Library"] {
                 fs::create_dir_all(dir.join(name)).unwrap();
-                let text = if name == "Library" { "<Project />" } else { "<Project><PropertyGroup><OutputType>Exe</OutputType></PropertyGroup></Project>" };
+                let text = if name == "Library" {
+                    "<Project />"
+                } else {
+                    "<Project><PropertyGroup><OutputType>Exe</OutputType></PropertyGroup></Project>"
+                };
                 fs::write(dir.join(name).join(format!("{name}.csproj")), text).unwrap();
             }
             fs::write(dir.join("App.slnx"), r#"<Solution><Project Path="Api/Api.csproj" /><Project Path="Worker/Worker.csproj" /><Project Path="Library/Library.csproj" /></Solution>"#).unwrap();

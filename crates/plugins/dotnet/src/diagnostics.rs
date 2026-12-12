@@ -3,6 +3,7 @@
 use std::path::PathBuf;
 
 use code_code_core::plugin::Diagnostic;
+use code_code_core::plugin::diagnostics::is_error;
 
 /// Parse `path(line,col): error CODE: message [project]` from MSBuild output.
 pub fn parse_diagnostic(text: &str) -> Option<Diagnostic> {
@@ -12,16 +13,14 @@ pub fn parse_diagnostic(text: &str) -> Option<Diagnostic> {
     let line = nums.next()??;
     let column = nums.next().flatten().unwrap_or(1);
     let (severity, rest) = rest.split_once(' ')?;
-    if severity != "error" && severity != "warning" {
-        return None;
-    }
+    let is_error = is_error(severity)?;
     let (code, message) = rest.split_once(": ").unwrap_or(("", rest));
     let message = message.rsplit_once(" [").map(|(m, _)| m).unwrap_or(message);
     Some(Diagnostic {
         file: PathBuf::from(file.trim()),
         line,
         column,
-        is_error: severity == "error",
+        is_error,
         code: code.to_string(),
         message: message.to_string(),
     })

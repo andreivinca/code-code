@@ -49,7 +49,11 @@ impl NavigationHistory {
     }
 
     fn take(&mut self, backward: bool, current: Option<Location>) -> Option<Location> {
-        let (source, destination) = if backward { (&mut self.back, &mut self.forward) } else { (&mut self.forward, &mut self.back) };
+        let (source, destination) = if backward {
+            (&mut self.back, &mut self.forward)
+        } else {
+            (&mut self.forward, &mut self.back)
+        };
         while let Some(location) = source.pop() {
             if current.as_ref() == Some(&location) {
                 continue;
@@ -95,10 +99,8 @@ impl Workspace {
     pub fn open_position(&mut self, path: &Path, position: Position, utf16: bool) {
         let previous = self.current_location();
         self.move_to(path, position, utf16);
-        if self.current_location() != previous {
-            if let Some(previous) = previous {
-                self.navigation.record(previous);
-            }
+        if self.current_location() != previous && let Some(previous) = previous {
+            self.navigation.record(previous);
         }
     }
 
@@ -107,7 +109,7 @@ impl Workspace {
         let suspended = self.navigation.suspended;
         self.navigation.suspended = true;
         self.open_file(path, true);
-        let active = self.docs.active_index().filter(|&ix| !self.docs[ix].is_diff() && paths::same_path(&self.docs[ix].path, path));
+        let active = self.docs.active_index().filter(|&ix| self.docs[ix].is_file(path));
         if let Some(ix) = active {
             self.move_cursor(ix, position, utf16);
         }
@@ -118,12 +120,12 @@ impl Workspace {
     pub fn navigate_history(&mut self, backward: bool) -> bool {
         let current = self.current_location();
         while let Some(location) = self.navigation.take(backward, current.clone()) {
-            let open = self.docs.iter().any(|doc| !doc.is_diff() && paths::same_path(&doc.path, &location.path));
+            let open = self.docs.iter().any(|doc| doc.is_file(&location.path));
             if !open && !location.path.is_file() {
                 continue;
             }
             self.move_to(&location.path, location.position, false);
-            if self.docs.active().is_some_and(|doc| paths::same_path(&doc.path, &location.path) && !doc.is_diff()) {
+            if self.docs.active().is_some_and(|doc| doc.is_file(&location.path)) {
                 self.changed();
                 return true;
             }
@@ -184,8 +186,7 @@ mod tests {
 
     #[test]
     fn restoration_does_not_record_new_jumps() {
-        let mut history = NavigationHistory::default();
-        history.suspended = true;
+        let mut history = NavigationHistory { suspended: true, ..NavigationHistory::default() };
         history.record(location("a.cs", 1, 0));
         assert!(history.back.is_empty());
         assert!(history.forward.is_empty());

@@ -1,5 +1,5 @@
 //! The little of git the IDE needs, through the `git` CLI: the working tree's
-//! changes and a file's diff against HEAD.
+//! changes, a file's diff against HEAD, and the branches and worktrees.
 
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
@@ -7,6 +7,7 @@ use std::process::{Command, Stdio};
 use serde::{Deserialize, Serialize};
 
 use crate::paths::canonical;
+use crate::process;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 pub enum ChangeKind {
@@ -43,13 +44,8 @@ pub struct Change {
 
 /// A git command to run in `dir`, without input and without a console window.
 fn command(dir: &Path, args: &[&str]) -> Command {
-    let mut command = Command::new("git");
-    command.arg("-C").arg(dir).args(args).stdin(Stdio::null());
-    #[cfg(windows)]
-    {
-        use std::os::windows::process::CommandExt;
-        command.creation_flags(crate::process::CREATE_NO_WINDOW);
-    }
+    let mut command = process::command("git");
+    command.arg("-C").arg(dir).args(args);
     command
 }
 
@@ -66,7 +62,11 @@ fn git_checked(dir: &Path, args: &[&str]) -> Result<String, String> {
         Ok(String::from_utf8_lossy(&output.stdout).into_owned())
     } else {
         let error = String::from_utf8_lossy(&output.stderr).trim().to_string();
-        Err(if error.is_empty() { format!("git {} failed", args.join(" ")) } else { error })
+        if error.is_empty() {
+            Err(format!("git {} failed", args.join(" ")))
+        } else {
+            Err(error)
+        }
     }
 }
 
@@ -122,7 +122,11 @@ pub fn switch(root: &Path, branch: &str) -> Result<(), String> {
 /// Where `file` (inside some worktree of a repository) is in `worktree`, another
 /// worktree of it: the same path relative to the worktree's top folder.
 pub fn same_file_in_worktree(file: &Path, worktree: &Path) -> Option<PathBuf> {
-    let dir = if file.is_dir() { file } else { file.parent()? };
+    let dir = if file.is_dir() {
+        file
+    } else {
+        file.parent()?
+    };
     let root = repo_root(dir)?;
     // Git reports long, canonical paths; ours may be spelled differently (8.3 names,
     // symlinks), so compare canonical forms when the plain ones don't line up.
@@ -146,7 +150,7 @@ pub fn current_branch(dir: &Path) -> Option<String> {
             // A worktree: `.git` is a file pointing at its own git dir.
             let text = std::fs::read_to_string(&git).ok()?;
             let gitdir = PathBuf::from(text.trim().strip_prefix("gitdir:")?.trim());
-            if gitdir.is_relative() { d.join(gitdir) } else { gitdir }.join("HEAD")
+            d.join(gitdir).join("HEAD")
         } else {
             return None;
         };
@@ -210,7 +214,7 @@ fn parse_status(root: &Path, out: &str) -> Vec<Change> {
         let rel = rel.trim_end_matches('/').to_string();
         changes.push(Change { path: root.join(native(&rel)), rel, kind });
     }
-    changes.sort_by(|a, b| a.rel.to_lowercase().cmp(&b.rel.to_lowercase()));
+    changes.sort_by_key(|change| change.rel.to_lowercase());
     changes
 }
 

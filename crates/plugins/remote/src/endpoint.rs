@@ -1,6 +1,7 @@
 //! Where a running code-code takes connections from code-codes of other machines:
 //! a port of `127.0.0.1`, and the token a connection must start with. Both are in
-//! a file only the user can read, which `code-code attach` reads on their behalf.
+//! a file only the user can read, which a code-code that connects over ssh reads on
+//! their behalf.
 
 use std::collections::hash_map::RandomState;
 use std::hash::{BuildHasher, Hasher};
@@ -27,7 +28,7 @@ impl Endpoint {
         serde_json::from_str(&text).ok()
     }
 
-    /// Tell `code-code attach` where this code-code is.
+    /// Tell the code-codes that connect over ssh where this code-code is.
     pub(crate) fn publish(&self) -> anyhow::Result<()> {
         let path = path().ok_or_else(|| anyhow::anyhow!("No folder for the endpoint file"))?;
         if let Some(dir) = path.parent() {
@@ -47,10 +48,8 @@ impl Endpoint {
 
     /// The endpoint file goes with this code-code, unless another one wrote its own since.
     pub(crate) fn withdraw(&self) {
-        if Self::read().as_ref() == Some(self) {
-            if let Some(path) = path() {
-                let _ = std::fs::remove_file(path);
-            }
+        if Self::read().as_ref() == Some(self) && let Some(path) = path() {
+            let _ = std::fs::remove_file(path);
         }
     }
 }

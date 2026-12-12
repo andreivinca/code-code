@@ -16,6 +16,18 @@ use crate::theme;
 /// Height of the row of tab labels.
 const TAB_ROW_HEIGHT: Pixels = px(38.);
 
+/// A tab of the right panel, as its row of labels draws it.
+struct RightTab {
+    tab: RightPanelTab,
+    /// What the tab says, and the end of its element id.
+    label: &'static str,
+    tooltip: SharedString,
+    /// The number beside the label, when there is one to show.
+    count: Option<usize>,
+    /// The action that shows the tab, for the key in its tooltip.
+    action: Rc<dyn Action>,
+}
+
 impl WorkspaceView {
     /// The right side: Solution Explorer, Search and (in a git repository) Changes, as tabs.
     pub(super) fn render_right_panel(&self, cx: &mut Context<Self>) -> impl IntoElement {
@@ -29,16 +41,22 @@ impl WorkspaceView {
         };
 
         let mut panels = vec![
-            (RightPanelTab::Explorer, "Explorer", SharedString::from(self.explorer_title()), None, Rc::new(ShowExplorer) as Rc<dyn Action>),
-            (RightPanelTab::Search, "Search", SharedString::from("Search"), None, Rc::new(FindInFiles)),
+            RightTab { tab: RightPanelTab::Explorer, label: "Explorer", tooltip: self.explorer_title().into(), count: None, action: Rc::new(ShowExplorer) },
+            RightTab { tab: RightPanelTab::Search, label: "Search", tooltip: "Search".into(), count: None, action: Rc::new(FindInFiles) },
         ];
         if changes.is_some() {
-            panels.push((RightPanelTab::Changes, "Changes", SharedString::from("Changes"), (change_count > 0).then_some(change_count), Rc::new(ShowChanges)));
+            let count = (change_count > 0).then_some(change_count);
+            panels.push(RightTab { tab: RightPanelTab::Changes, label: "Changes", tooltip: "Changes".into(), count, action: Rc::new(ShowChanges) });
         }
         let tab_row: Vec<_> = panels
             .into_iter()
-            .map(|(which, label, tooltip, count, action)| {
+            .map(|RightTab { tab: which, label, tooltip, count, action }| {
                 let active = which == current;
+                let text_color = if active {
+                    foreground
+                } else {
+                    muted
+                };
                 h_flex()
                     .id(SharedString::from(format!("right-tab-{label}")))
                     .relative()
@@ -48,7 +66,7 @@ impl WorkspaceView {
                     .gap(px(6.))
                     .cursor_pointer()
                     .text_sm()
-                    .text_color(if active { foreground } else { muted })
+                    .text_color(text_color)
                     .when(!active, |el| el.hover(|s| s.text_color(foreground)))
                     .child(label)
                     .when_some(count, |el, n| el.child(count_pill(n)))
@@ -85,7 +103,7 @@ impl WorkspaceView {
 
     /// The tab the right panel shows, which agents can choose too.
     fn right_tab(&self) -> RightPanelTab {
-        self.state.borrow().right_panel_tab.unwrap_or_default()
+        self.state.borrow().right_panel_tab()
     }
 
     pub(super) fn show_right_tab(&mut self, tab: RightPanelTab, window: &mut Window, cx: &mut Context<Self>) {
@@ -103,20 +121,17 @@ impl WorkspaceView {
     /// Make `tab` the one shown, with the panel, and remember it: saved with the next
     /// state write, and projects opened later start on it too.
     fn set_right_tab(&mut self, tab: RightPanelTab) {
-        let mut state = self.state.borrow_mut();
-        state.right_panel_tab = Some(tab);
-        state.right_panel_hidden = false;
+        self.state.borrow_mut().show_right_panel_tab(tab);
     }
 
     /// Whether the right panel is shown.
     pub(super) fn right_panel_visible(&self) -> bool {
-        !self.state.borrow().right_panel_hidden
+        self.state.borrow().right_panel_visible()
     }
 
     /// Show the right panel, or hide it; saved with the next state write.
     pub(super) fn toggle_right_panel(&mut self, cx: &mut Context<Self>) {
-        let mut state = self.state.borrow_mut();
-        state.right_panel_hidden = !state.right_panel_hidden;
+        self.state.borrow_mut().toggle_right_panel();
         cx.notify();
     }
 
@@ -141,6 +156,11 @@ impl WorkspaceView {
 
 /// The number of changed files beside the Changes tab's label.
 fn count_pill(count: usize) -> Div {
+    let label = if count > 99 {
+        "99+".to_string()
+    } else {
+        count.to_string()
+    };
     div()
         .min_w(px(18.))
         .h(px(16.))
@@ -149,8 +169,8 @@ fn count_pill(count: usize) -> Div {
         .items_center()
         .justify_center()
         .rounded_full()
-        .bg(rgba(0x8f7fe538))
-        .text_color(rgb(0xc4b9ff))
+        .bg(rgba(theme::BADGE))
+        .text_color(rgb(theme::BADGE_TEXT))
         .text_size(px(10.))
-        .child(if count > 99 { "99+".to_string() } else { count.to_string() })
+        .child(label)
 }
