@@ -72,6 +72,8 @@ pub enum Command {
     /// Answers [`Reply::Path`].
     CopyPath { from: PathBuf, folder: PathBuf },
     DeletePath { path: PathBuf },
+    /// Answers [`Reply::Path`]: show the file in the explorer (the active document's when `None`).
+    RevealInExplorer { path: Option<PathBuf> },
     SetStatus { status: String },
     SwitchBranch { branch: String },
     SelectFrame { ix: usize },
@@ -208,6 +210,7 @@ impl Workspace {
             Command::MovePath { from, folder } => return path(self.move_path(&from, &folder)),
             Command::CopyPath { from, folder } => return path(self.copy_path(&from, &folder)),
             Command::DeletePath { path } => return done(self.delete_path(&path).map(|()| Reply::Done)),
+            Command::RevealInExplorer { path: file } => return path(self.reveal_in_explorer(file.as_deref())),
             Command::SetStatus { status } => self.set_status(status),
             Command::SwitchBranch { branch } => {
                 let switched = self.switch_branch(branch);

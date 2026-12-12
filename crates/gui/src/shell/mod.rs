@@ -5,6 +5,7 @@
 
 mod local_terminals;
 mod projects_panel;
+mod window_tools;
 
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
@@ -22,6 +23,7 @@ pub use local_terminals::LocalTerminals;
 pub use projects_panel::ProjectsPanel;
 
 use crate::ui::prompts::{self, SaveChoice};
+use window_tools::DesktopWindowTools;
 use crate::ui::toasts;
 use crate::workspace::{Panels, RemoteCommand, WorkspaceEvent, WorkspaceView};
 
@@ -49,7 +51,8 @@ impl Shell {
             plugins.remotes().iter().map(|plugin| RemoteCommand { kind: plugin.kind(), label: plugin.add_label() }).collect();
         let ide = Ide::new(plugins);
         let port = ide.read().state().borrow().mcp_port();
-        let mcp_error = code_code_mcp::serve(&ide, port).err();
+        let window_tools = Rc::new(DesktopWindowTools::new(ide.downgrade()));
+        let mcp_error = code_code_mcp::serve(&ide, port, Some(window_tools)).err();
         let remote_error = Ide::serve_remotes(&ide, code_code_mcp::agent_tools(&ide)).err().map(|error| format!("{error:#}"));
         let startup_error = mcp_error.into_iter().chain(remote_error).reduce(|first, second| format!("{first}; {second}"));
         let weak = cx.weak_entity();

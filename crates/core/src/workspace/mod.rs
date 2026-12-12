@@ -26,7 +26,7 @@ mod tab_list;
 mod terminals;
 mod watch;
 
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 
 use serde::{Deserialize, Serialize};
 use smol::channel::Sender;
@@ -45,7 +45,7 @@ pub use tab_list::TabList;
 
 use crate::debugger::Breakpoints;
 use crate::events::{Event, Events, WorkspaceId};
-use crate::explorer::Node;
+use crate::explorer::{self, Node};
 use crate::project::Project;
 use crate::runtime::{Task, WeakModel};
 use crate::state::SharedState;
@@ -108,6 +108,8 @@ pub struct Workspace {
     branch_poll: Option<Task<()>>,
     /// What should have the keyboard, and how many times focus was asked for.
     focus: (Focus, u64),
+    /// The file to show in the explorer, and how many times one was asked for.
+    reveal: (Option<PathBuf>, u64),
     _tasks: Vec<Task<()>>,
 }
 
@@ -143,6 +145,7 @@ impl Workspace {
             branch: None,
             branch_poll: None,
             focus: (Focus::Default, 0),
+            reveal: (None, 0),
             _tasks: vec![fs_task],
         };
         if let Some(project) = project {
@@ -178,6 +181,20 @@ impl Workspace {
     pub fn request_focus(&mut self, target: Focus) {
         self.focus = (target, self.focus.1 + 1);
         self.changed();
+    }
+
+    /// Ask the frontends to show `path` in the explorer, selected; the active
+    /// document when `None`. Returns the file shown.
+    pub fn reveal_in_explorer(&mut self, path: Option<&Path>) -> anyhow::Result<PathBuf> {
+        let path = match path {
+            Some(path) => path.to_path_buf(),
+            None => self.docs.active().map(|doc| doc.path.clone()).ok_or_else(|| anyhow::anyhow!("No file is open; give a `path`"))?,
+        };
+        let root = self.explorer.as_ref().ok_or_else(|| anyhow::anyhow!("The explorer has not listed the project's files yet"))?;
+        anyhow::ensure!(explorer::ancestors_of(root, &explorer::file_id(&path), &mut Vec::new()), "The explorer does not list {}", path.display());
+        self.reveal = (Some(path.clone()), self.reveal.1 + 1);
+        self.changed();
+        Ok(path)
     }
 
     pub fn set_status(&mut self, status: impl Into<String>) {

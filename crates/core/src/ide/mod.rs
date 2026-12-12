@@ -30,7 +30,7 @@ use crate::plugin::remote::{AgentTools, RemoteProject, RemoteWorkspace};
 use crate::plugin::{FOLDER_KIND, Plugins};
 use crate::project;
 use crate::runtime::{self, Model, WeakModel};
-use crate::state::{AppState, ChangesLayout, ProjectsView, SavedProject, SavedRemote, SharedState};
+use crate::state::{AppState, ChangesLayout, ProjectsView, RightPanelTab, SavedProject, SavedRemote, SharedState};
 use crate::workspace::{Focus, Workspace};
 
 /// A project of the list, and its workspace once loaded.
@@ -293,6 +293,43 @@ impl Ide {
                 return;
             }
             state.right_panel_hidden = !visible;
+            state.save();
+        }
+        self.changed();
+    }
+
+    /// The tab the window's right panel shows.
+    pub fn right_panel_tab(&self) -> RightPanelTab {
+        self.state.borrow().right_panel_tab.unwrap_or_default()
+    }
+
+    /// Show `tab` in the window's right panel, showing the panel too; remembered.
+    pub fn set_right_panel_tab(&mut self, tab: RightPanelTab) {
+        {
+            let mut state = self.state.borrow_mut();
+            if state.right_panel_tab == Some(tab) && !state.right_panel_hidden {
+                return;
+            }
+            state.right_panel_tab = Some(tab);
+            state.right_panel_hidden = false;
+            state.save();
+        }
+        self.changed();
+    }
+
+    /// Whether the window shows its Projects panel.
+    pub fn projects_panel_visible(&self) -> bool {
+        !self.state.borrow().projects_hidden
+    }
+
+    /// Show the window's Projects panel, or hide it; remembered.
+    pub fn set_projects_panel_visible(&mut self, visible: bool) {
+        {
+            let mut state = self.state.borrow_mut();
+            if state.projects_hidden != visible {
+                return;
+            }
+            state.projects_hidden = !visible;
             state.save();
         }
         self.changed();

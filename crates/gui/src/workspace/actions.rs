@@ -5,11 +5,11 @@ use std::path::PathBuf;
 
 use code_code_core::agent_instructions;
 use code_code_core::plugin::BuildScope;
+use code_code_core::state::RightPanelTab;
 use code_code_core::workspace::{Command, Step};
 use gpui_kit::component::input::GoToDefinition;
 use gpui_kit::*;
 
-use super::side_panel::RightTab;
 use super::{WorkspaceEvent, WorkspaceView};
 use crate::panels::command_palette::{CommandChoice, CommandPalette};
 use crate::panels::quick_open::QuickOpen;
@@ -422,8 +422,8 @@ impl WorkspaceView {
         cx.notify();
     }
 
-    fn on_reveal(&mut self, _: &RevealInExplorer, _: &mut Window, cx: &mut Context<Self>) {
-        self.reveal_active_doc(cx);
+    fn on_reveal(&mut self, _: &RevealInExplorer, window: &mut Window, cx: &mut Context<Self>) {
+        self.send(Command::RevealInExplorer { path: None }, window, cx);
     }
 
     /// The Solution Explorer handles these itself, so the Changes tree leaves them alone.
@@ -456,11 +456,11 @@ impl WorkspaceView {
     }
 
     fn on_show_explorer(&mut self, _: &ShowExplorer, window: &mut Window, cx: &mut Context<Self>) {
-        self.show_right_tab(RightTab::Explorer, window, cx);
+        self.show_right_tab(RightPanelTab::Explorer, window, cx);
     }
 
     fn on_show_changes(&mut self, _: &ShowChanges, window: &mut Window, cx: &mut Context<Self>) {
-        self.show_right_tab(RightTab::Changes, window, cx);
+        self.show_right_tab(RightPanelTab::Changes, window, cx);
     }
 
     fn on_show_debug(&mut self, _: &ShowDebug, window: &mut Window, cx: &mut Context<Self>) {

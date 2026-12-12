@@ -21,7 +21,7 @@ mod terminal_panel;
 mod title_bar;
 
 use std::collections::HashMap;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::rc::Rc;
 
 use code_code_core::events::{DocumentId, TerminalId};
@@ -46,7 +46,6 @@ use crate::ui::tabs::StripScroll;
 use editors::Editors;
 use explorer_view::ExplorerTree;
 use overlays::{OpenPalette, StatusPopup};
-use side_panel::RightTab;
 
 pub use remote::RemoteCommand;
 use remote::WaitingFlow;
@@ -113,12 +112,13 @@ pub struct WorkspaceView {
     waiting_flow: Option<WaitingFlow>,
     /// The popup a status bar button opened, while it is open (the branch picker).
     status_popup: Option<StatusPopup>,
-    right_tab: RightTab,
     search: Entity<SearchPanel>,
     /// Git changes of the solution's repository (created with the solution).
     changes: Option<(Entity<ChangesPanel>, Subscription)>,
     /// The engine's focus request this view acted on last.
     focus_serial: u64,
+    /// The engine's request to show a file in the explorer this view acted on last.
+    reveal_serial: u64,
     /// The breakpoints and current statement the editors drew last.
     marks_revision: u64,
     _subscriptions: Vec<Subscription>,
@@ -138,7 +138,7 @@ impl WorkspaceView {
         cx: &mut Context<Self>,
     ) -> Self {
         let has_project = model.read().project_info().is_some();
-        let right_tab = state.borrow().right_panel_tab.as_deref().and_then(RightTab::named).unwrap_or(RightTab::Explorer);
+        let (_, reveal_serial) = model.read().reveal_request();
         let search = cx.new(|cx| SearchPanel::new(model.downgrade(), window, cx));
         let search_events = cx.subscribe_in(&search, window, |this, _, event: &SearchEvent, window, cx| match event {
             SearchEvent::OpenAt(path, line, column, len) => {
@@ -181,10 +181,10 @@ impl WorkspaceView {
             palette: None,
             waiting_flow: None,
             status_popup: None,
-            right_tab,
             search,
             changes,
             focus_serial: 0,
+            reveal_serial,
             marks_revision: 0,
             _subscriptions: subscriptions,
         };
@@ -264,6 +264,17 @@ impl WorkspaceView {
             self.focus_serial = serial;
             if self.shown {
                 self.apply_focus(focus, window, cx);
+            }
+        }
+        let (reveal, serial) = {
+            let workspace = self.model.read();
+            let (path, serial) = workspace.reveal_request();
+            (path.map(Path::to_path_buf), serial)
+        };
+        if serial != self.reveal_serial {
+            self.reveal_serial = serial;
+            if let Some(path) = reveal {
+                self.reveal_in_explorer(&path, window, cx);
             }
         }
         self.debug_panel.update(cx, |_, cx| cx.notify());

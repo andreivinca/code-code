@@ -53,7 +53,7 @@ fn serve(open: Option<PathBuf>) -> anyhow::Result<()> {
     runtime::block_on(async move {
         let ide = Ide::new(plugins());
         let port = ide.read().state().borrow().mcp_port();
-        code_code_mcp::serve(&ide, port).map_err(anyhow::Error::msg)?;
+        code_code_mcp::serve(&ide, port, None).map_err(anyhow::Error::msg)?;
         if let Err(error) = Ide::serve_remotes(&ide, code_code_mcp::agent_tools(&ide)) {
             eprintln!("Other machines cannot reach this code-code's projects: {error:#}");
         }

@@ -1,7 +1,6 @@
 //! The projects open in code-code: listing, opening, closing and switching worktrees.
 
 use code_code_core::runtime::Model;
-use code_code_core::state::{ChangesLayout, ProjectsFilter};
 use code_code_core::workspace::WorkspaceState as _;
 use code_code_core::{Ide, git, paths};
 use serde_json::{Value, json};
@@ -100,60 +99,6 @@ pub(super) fn move_project(ide: &Model<Ide>, args: &ToolArgs) -> anyhow::Result<
         anyhow::ensure!(to < count, "No index {to}; there are {count} projects");
         ide.move_project(ix, to);
         Ok(json!({ "moved": ide.projects()[to].path(), "to": to, "projects": reports::projects_json(ide) }))
-    })
-}
-
-/// Show or hide the window's right panel.
-pub(super) fn set_right_panel_visibility(ide: &Model<Ide>, args: &ToolArgs) -> anyhow::Result<Value> {
-    let visible = args.required_boolean("visible")?;
-    ide.update(|ide| ide.set_right_panel_visible(visible));
-    Ok(json!({ "visible": ide.read().right_panel_visible() }))
-}
-
-/// Lay out the window's Changes panel as a tree or a list.
-pub(super) fn set_changes_layout(ide: &Model<Ide>, args: &ToolArgs) -> anyhow::Result<Value> {
-    let layout = match args.required_text("layout")?.trim() {
-        "tree" => ChangesLayout::Tree,
-        "list" => ChangesLayout::List,
-        other => anyhow::bail!("Unknown layout {other}; use tree or list"),
-    };
-    ide.update(|ide| ide.set_changes_layout(layout));
-    Ok(json!({ "layout": ide.read().changes_layout() }))
-}
-
-pub(super) fn set_projects_view(ide: &Model<Ide>, args: &ToolArgs) -> anyhow::Result<Value> {
-    ide.update(|ide| {
-        let mut view = ide.projects_view();
-        if let Some(filter) = args.string("filter")? {
-            view.filter = match filter.trim() {
-                "all" => None,
-                "this_machine" => Some(ProjectsFilter::ThisMachine),
-                machine => {
-                    let listed = ide.projects().iter().any(|p| p.remote().is_some_and(|remote| remote.location() == machine));
-                    anyhow::ensure!(listed, "No project of {machine} is listed; use all, this_machine or a host of list_projects");
-                    Some(ProjectsFilter::Machine(machine.to_string()))
-                }
-            };
-        }
-        if args.value("grouped").is_some() {
-            view.grouped = args.boolean("grouped", view.grouped)?;
-        }
-        if let Some(search) = args.string("search")? {
-            view.search = search.to_string();
-        }
-        ide.set_projects_view(view.clone());
-        let shown: Vec<_> = ide
-            .projects()
-            .iter()
-            .filter(|p| view.shows(p.name(), p.path(), p.detail(), p.remote().map(|remote| remote.location()).as_deref()))
-            .map(|p| json!({ "name": p.name(), "path": p.path(), "host": p.remote().map(|remote| remote.location()) }))
-            .collect();
-        let filter = match &view.filter {
-            None => "all".to_string(),
-            Some(ProjectsFilter::ThisMachine) => "this_machine".to_string(),
-            Some(ProjectsFilter::Machine(machine)) => machine.clone(),
-        };
-        Ok(json!({ "filter": filter, "grouped": view.grouped, "search": view.search, "shown": shown }))
     })
 }
 

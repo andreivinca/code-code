@@ -3,10 +3,11 @@
 //! right-clicking them does.
 
 use std::collections::HashSet;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 
 use code_code_core::explorer::{self, Node, NodeKind};
 use code_code_core::plugin::RowAction;
+use code_code_core::state::RightPanelTab;
 use code_code_core::workspace::Command;
 use gpui_kit::component::input::Input;
 use gpui_kit::component::list::ListItem;
@@ -97,11 +98,13 @@ impl WorkspaceView {
         self.explorer.show(root, &expanded, cx);
     }
 
-    /// Select the active document in the Solution Explorer (VS: Ctrl+[, S).
-    pub(super) fn reveal_active_doc(&mut self, cx: &mut Context<Self>) {
+    /// Show the Solution Explorer with `path` selected, its folders opened and the row
+    /// scrolled into view (VS: Ctrl+[, S), as the engine asked.
+    pub(super) fn reveal_in_explorer(&mut self, path: &Path, window: &mut Window, cx: &mut Context<Self>) {
+        self.show_right_tab(RightPanelTab::Explorer, window, cx);
         let workspace = self.model.read();
-        let (Some(doc), Some(root)) = (workspace.docs().active(), workspace.explorer()) else { return };
-        let target = explorer::file_id(&doc.path);
+        let Some(root) = workspace.explorer() else { return };
+        let target = explorer::file_id(path);
         let mut trail = Vec::new();
         if !explorer::ancestors_of(root, &target, &mut trail) {
             return;
@@ -147,7 +150,7 @@ impl WorkspaceView {
                     .border_color(border)
                     .child(
                         buttons::icon_button("sync-explorer", gpui_kit::assets::IconName::Locate, "Sync with Active Document (Ctrl+[)")
-                            .on_click(cx.listener(|this, _, _, cx| this.reveal_active_doc(cx))),
+                            .on_click(cx.listener(|this, _, window, cx| this.send(Command::RevealInExplorer { path: None }, window, cx))),
                     )
                     .child(
                         buttons::icon_button("refresh-explorer", IconName::RefreshCw, "Refresh")

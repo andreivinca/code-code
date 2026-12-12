@@ -85,7 +85,7 @@ the terminal tools (`open_terminal`, `execute_terminal_command`, `get_terminal_o
 | `rename_terminal` | `project`, `terminal`, `title` (both required) | Renames a terminal without changing its ID/process. Titles must be one line without control characters; duplicate titles require IDs for lookup. |
 | `select_terminal_text` | `project`, `terminal`, `first_line` (both required), `last_line` (default `first_line`), `copy` (default false) | Selects whole lines of the output, highlighted and scrolled into view as if dragged over. Lines are 1-based from the first line of the full output, as `get_terminal_output` counts `total_lines`. `copy` also puts them on the clipboard when a window runs. Returns metadata plus `selection` (the text). Not for Debug. |
 | `get_terminal_selection` | `project`, `terminal` (default the selected tab) | Metadata plus `selection`: the text the user (or `select_terminal_text`) selected, `null` when none. |
-| `set_bottom_panel_visibility` | `project`, `visible` (required boolean) | Shows/hides the project's bottom panel without stopping or closing anything. Returns the full listing. |
+| `set_bottom_panel_visibility` | `project`, `visible` (required boolean) | Shows/hides the project's bottom panel without stopping or closing anything; `project: "@local"` shows/hides the panel of this machine's own terminals. Returns the full listing. |
 | `set_run_options` | `project`, `options` (required object: section title → choice id or label) | Sets the run menu's choices, as the toolbar does, without starting anything; all or nothing. The sections and choices are in `get_status` `run.options`. For .NET: `Startup` (a startup profile, or a runnable project by name or file path), `Launch profile`, `Configuration` (existing ones such as Debug/Release). For Node.js: `Script` (a `package.json` script). For Go: `Startup` (a `main` package, by its folder relative to the module, `.` for the root) and `Configuration` (`Debug`, `Release`). For Rust: `Startup` (a binary or example: its id `package/name` or `example:package/name`, its label, or its name) and `Configuration` (`Debug`, `Release`). Returns the new status. |
 | `create_startup_configuration` (.NET plugin) | `project`, `name` (required), `startup_projects` (required array of runnable project names or file paths), `select` (default true) | Creates a named startup profile in `<solution>.slnLaunch` and adds it to the toolbar. Returns the new status plus `created` (profile name) and `launch_file` (saved path). Existing shared/user profiles are preserved; duplicate names, ambiguous names, duplicate/invalid projects, and malformed existing files are rejected. Does not start apps. |
 | `open_project` | `path` (required) | Adds a file or folder with the plugin that claims it (`.sln`/`.slnx`/project files: .NET; a folder with a `package.json`: Node.js; with a `go.mod` or `go.work`: Go; with a `Cargo.toml`: Rust), or another folder as a folder project, and shows it; activates an already-open entry. Returns `action` (`added` or `activated`) and its canonical `path` to pass as `project`. Keeps other project entries open. |
@@ -93,6 +93,7 @@ the terminal tools (`open_terminal`, `execute_terminal_command`, `get_terminal_o
 | `switch_worktree` | `project`, `worktree` (required root path from `list_worktrees`) | Replaces the chosen project entry with the same solution/project file or folder at the same relative location in an existing registered worktree. Reuses an already-open target and removes the source entry. Rejects unsaved files or active builds/apps; saves the old session and closes its terminals. Does not modify Git branches or create worktrees. Returns `mode: "replace"`, `changed`, `reused_existing`, `previous_path`, `worktree`, and the target's canonical `path` for subsequent calls. |
 | `open_file` | `path` (required), `line`, `column`, `project` | Shows the file in its project (the project whose folder contains it, unless given) and switches the UI to it. |
 | `navigate_back` / `navigate_forward` | `project` | Alt+Left / Alt+Right within that project's editor history. Defaults to the selected project; specifying a project selects it first. Returns `moved`, `location` (`path`, 1-based `line` and character `column`, or null), `can_go_back`, and `can_go_forward`. Empty history returns `moved: false`. Histories are separate for every project. |
+| `reveal_in_explorer` | `path` (default: the active file), `project` | Selects the file in the explorer, its folders opened and its row scrolled into view, as Sync with Active Document (Ctrl+[) does, and switches the UI to its project. Returns `revealed` (the file) and `project`. |
 | `set_breakpoints` | `project`, `path` (required), `lines` (required, 1-based; empty removes) | Replaces the file's breakpoints; running debuggers get them at once. Returns all breakpoints. |
 | `list_breakpoints` | `project` | Each file with breakpoints and its lines. |
 | `get_debug_state` | `project`, `frame` (default 0), `depth` (default 1), `wait` (default false), `timeout_seconds` (default 30) | Debug state (below). With `wait`, returns once an app pauses or debugging ends, or at the timeout. |
@@ -125,13 +126,38 @@ the terminal tools (`open_terminal`, `execute_terminal_command`, `get_terminal_o
 | `switch_branch` | `branch` (required), `project` | `git switch`, as the branch menu does; open files reload. Rejected while files have unsaved changes, or with git's message. Returns the `branch` now checked out. |
 | `close_project` | `project`, `discard` (default false) | Takes the project out of the list, as its close button does: its terminals and apps end. With unsaved changes only when `discard`. A remote project goes on running on its machine. Returns the projects left. |
 | `move_project` | `to` (required: a zero-based index in the list), `project` | Moves the project to that place in code-code's list, as dragging its row in the Projects panel does; the shown project stays shown. Remembered. Returns the projects in their new order. |
-| `set_projects_view` | `filter` (`all`, `this_machine` or a machine's host), `grouped`, `search` | What the window's Projects panel shows, as its filter menu, Group by Machine button and search box do; what is not given stays. The filter and the grouping are remembered, the search is not. Returns the view and the projects it `shown`. |
-| `set_right_panel_visibility` | `visible` (required) | Shows or hides the window's right panel (Solution Explorer, Search, Changes), as the toggle at the end of the status bar does. Remembered. Returns `visible`. |
-| `set_changes_layout` | `layout` (required: `tree` or `list`) | Lays out the changed files in the window's Changes panel as a tree of their folders or as a list, as the panel's List / Tree switcher does. Remembered. Returns `layout`. |
 | `wait_for_events` | `project`, `events` (names to wait for; default all), `since` (a seq), `timeout_seconds` (default 60) | Waits until something happens in the project, instead of polling, and returns `events` (each with `seq`, `event`, `project` and its details), `next` (pass it as `since` next time) and `missed_some`. See [Events](#events). |
 | `get_editor_context` | `project` | What the user has in front of them: `active_file` with the caret (`line`, `column`) and `selection` (`start`, `end`, `text`), `unsaved_files`, `branch`, `status`, `run` (state and last build counts), `debugger` (state, and where it `paused`), and `next_event`, the seq to wait from. |
 | `get_agent_instructions` | none | The user's suggestions for agents, as the handshake's instructions end with them: `path` (the file) and `text`. For clients that do not show server instructions. |
 | `open_agent_instructions` | none | Shows the suggestions file in an editor tab of the project shown, as **MCP: Open Agent Instructions** does, writing the default suggestions first when there is no file. Returns `opened`, its path. |
+
+### UI tools
+
+Some tools only change what the user sees: which tab or panel shows, the order of tabs, a
+highlight. They help a person follow what an agent does, and the work itself never needs them;
+the other tools read and do everything. `tools/list` marks them: their description starts with
+`UI tool: ` and their `_meta` is `{"code-code/category": "ui"}`, and the server's instructions tell
+agents to use them only to show the user something.
+
+What a project shows is the engine's, so every window of the project follows it, on any machine:
+`open_file`, `navigate_back` / `navigate_forward`, `reveal_in_explorer`, `select_terminal`,
+`move_terminal`, `select_terminal_text`, `set_bottom_panel_visibility`, `move_file_tab`,
+`move_project` and `open_agent_instructions`.
+
+How the window lays itself out is the window's own, so the window adds these tools when it starts
+and `code-code serve`, which has no window, does not list them. They act on this machine's window
+whatever project a call names:
+
+| Tool | Arguments | Result |
+| --- | --- | --- |
+| `set_projects_panel_visibility` | `visible` (required) | Shows or hides the Projects panel, as **View: Toggle Projects** does. Remembered. Returns `visible`. |
+| `set_right_panel_visibility` | `visible` (required) | Shows or hides the right panel (Solution Explorer, Search, Changes), as the toggle at the end of the status bar does. Remembered. Returns `visible`. |
+| `select_right_panel_tab` | `tab` (required: `explorer`, `search` or `changes`) | Shows that tab of the right panel, and the panel, as clicking the tab does; Changes only in a git repository. Remembered. Returns `tab`. |
+| `set_changes_layout` | `layout` (required: `tree` or `list`) | Lays out the changed files in the Changes panel as a tree of their folders or as a list, as the panel's List / Tree switcher does. Remembered. Returns `layout`. |
+| `set_projects_view` | `filter` (`all`, `this_machine` or a machine's host), `grouped`, `search` | What the Projects panel shows, as its filter menu, Group by Machine button and search box do; what is not given stays. The filter and the grouping are remembered, the search is not. Returns the view and the projects it `shown`. |
+
+The panel of this machine's own terminals shows and hides with `set_bottom_panel_visibility` and
+`project: "@local"`.
 
 ### Terminal examples
 
@@ -205,8 +231,8 @@ Once added, every tool given that `path` as `project` (or acting on the remote p
 is shown) runs on that machine: `build`, `start`, terminals, debugging and files. File paths
 are that machine's: a file tool given only a `path` runs on the remote project whose folder holds
 it (`C:\Users\me\Repo\src\App.cs` and `c:/users/me/repo/src/App.cs` alike for a Windows
-machine). Only `list_projects`, `open_project`, `close_project`, `move_project`, `set_projects_view`,
-`set_right_panel_visibility` and `set_changes_layout` act on this code-code's own list.
+machine). Only `list_projects`, `open_project`, `close_project`, `move_project` and the
+[window's tools](#ui-tools) act on this code-code's own list and window.
 
 ### Events
 

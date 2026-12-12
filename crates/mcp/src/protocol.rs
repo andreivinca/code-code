@@ -19,8 +19,10 @@ the project starts (`get_status` run.options) and runs it, each app in its own t
 output with `get_terminal_output` and end them with `stop`. Use `list_terminals` for every bottom-panel \
 tab and its stable id, `open_terminal` for a new shell, and `execute_terminal_command` or \
 `send_terminal_input` for an existing live PTY. Submitted input runs asynchronously; read its output \
-separately. Debugger output-only tabs cannot accept terminal input. The user's suggestions for agents follow; \
-`get_agent_instructions` reads them again.";
+separately. Debugger output-only tabs cannot accept terminal input. Tools whose description starts with \"UI tool:\" only \
+change what the user sees in the code-code window (a panel, a tab, a highlight): use them to show the user what is \
+happening or when the user asks to see something, never to get the work done; the other tools read and do everything \
+the work needs. The user's suggestions for agents follow; `get_agent_instructions` reads them again.";
 
 /// Which tool a call is for.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -30,6 +32,8 @@ pub enum ToolId {
     Plugin { kind: String, name: String },
     /// A tool of the remote plugin of `kind`.
     Remote { kind: String, name: String },
+    /// A tool of the window that serves MCP ([`crate::WindowTools`]).
+    Window(String),
 }
 
 impl ToolId {
@@ -48,7 +52,7 @@ impl ToolId {
     pub fn name(&self) -> &str {
         match self {
             ToolId::Server(tool) => tool.name(),
-            ToolId::Plugin { name, .. } | ToolId::Remote { name, .. } => name,
+            ToolId::Plugin { name, .. } | ToolId::Remote { name, .. } | ToolId::Window(name) => name,
         }
     }
 
@@ -57,7 +61,7 @@ impl ToolId {
         match self {
             ToolId::Server(tool) => tool.acts_on_project(),
             ToolId::Plugin { .. } => true,
-            ToolId::Remote { .. } => false,
+            ToolId::Remote { .. } | ToolId::Window(_) => false,
         }
     }
 }
@@ -69,20 +73,26 @@ pub struct ToolCall {
     pub reply: Sender<Result<Value, String>>,
 }
 
-/// Where the server thread sends tool calls, and the tools the app's plugins add.
+/// Where the server thread sends tool calls, and the tools the app's plugins and its
+/// window add.
 #[derive(Clone)]
 pub struct Router {
     calls: Sender<ToolCall>,
     plugin_tools: Arc<[PluginTool]>,
+    /// What `tools/list` says of the window's tools.
+    window_tools: Arc<[Value]>,
 }
 
 impl Router {
-    pub fn new(calls: Sender<ToolCall>, plugin_tools: Vec<PluginTool>) -> Self {
-        Self { calls, plugin_tools: plugin_tools.into() }
+    pub fn new(calls: Sender<ToolCall>, plugin_tools: Vec<PluginTool>, window_tools: Vec<Value>) -> Self {
+        Self { calls, plugin_tools: plugin_tools.into(), window_tools: window_tools.into() }
     }
 
     fn tool(&self, name: &str) -> Option<ToolId> {
-        ToolId::find(name, &self.plugin_tools)
+        ToolId::find(name, &self.plugin_tools).or_else(|| {
+            let listed = self.window_tools.iter().any(|tool| tool["name"] == name);
+            listed.then(|| ToolId::Window(name.to_string()))
+        })
     }
 }
 
@@ -113,7 +123,7 @@ fn handle_message(message: Value, router: &Router) -> Option<Value> {
             }))
         }
         "ping" => Ok(json!({})),
-        "tools/list" => Ok(json!({ "tools": catalog(&router.plugin_tools) })),
+        "tools/list" => Ok(json!({ "tools": catalog(&router.plugin_tools, &router.window_tools) })),
         "tools/call" => call_tool(&params, router),
         _ => Err((-32601, format!("Method not found: {method}"))),
     };
@@ -163,7 +173,7 @@ mod tests {
     #[test]
     fn answers_protocol_messages_without_the_engine() {
         let (tx, _rx) = smol::channel::unbounded();
-        let router = Router::new(tx, Vec::new());
+        let router = Router::new(tx, Vec::new(), Vec::new());
         let init = handle_payload(json!({"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocolVersion":"2025-03-26"}}), &router).unwrap();
         assert_eq!(init["result"]["protocolVersion"], "2025-03-26");
         assert!(handle_payload(json!({"jsonrpc":"2.0","method":"notifications/initialized"}), &router).is_none());
@@ -176,7 +186,7 @@ mod tests {
     #[test]
     fn the_handshake_ends_with_the_users_suggestions() {
         let (tx, _rx) = smol::channel::unbounded();
-        let router = Router::new(tx, Vec::new());
+        let router = Router::new(tx, Vec::new(), Vec::new());
         let init = handle_payload(json!({"jsonrpc":"2.0","id":1,"method":"initialize","params":{}}), &router).unwrap();
         let instructions = init["result"]["instructions"].as_str().unwrap();
         assert!(instructions.starts_with(super::INSTRUCTIONS));
@@ -188,7 +198,7 @@ mod tests {
     #[test]
     fn navigation_tools_are_listed_and_routed_with_project_scope() {
         let (tx, rx) = smol::channel::unbounded::<crate::ToolCall>();
-        let router = Router::new(tx, Vec::new());
+        let router = Router::new(tx, Vec::new(), Vec::new());
         let worker = std::thread::spawn(move || {
             for expected in [crate::Tool::NavigateBack, crate::Tool::NavigateForward] {
                 let call = rx.recv_blocking().unwrap();
@@ -217,7 +227,7 @@ mod tests {
             "name": "create_startup_configuration",
             "inputSchema": { "type": "object", "properties": { "name": { "type": "string" } }, "required": ["name"] },
         });
-        let router = Router::new(tx, vec![PluginTool::new("dotnet", definition)]);
+        let router = Router::new(tx, vec![PluginTool::new("dotnet", definition)], Vec::new());
         let list = handle_payload(json!({ "jsonrpc": "2.0", "id": 1, "method": "tools/list" }), &router).unwrap();
         let tools = list["result"]["tools"].as_array().unwrap();
         let create = tools.iter().find(|tool| tool["name"] == "create_startup_configuration").unwrap();
@@ -258,7 +268,7 @@ mod tests {
     #[test]
     fn worktree_switch_is_a_separate_tool_with_explicit_replacement_semantics() {
         let (tx, rx) = smol::channel::unbounded::<crate::ToolCall>();
-        let router = Router::new(tx, Vec::new());
+        let router = Router::new(tx, Vec::new(), Vec::new());
         let list = handle_payload(json!({ "jsonrpc": "2.0", "id": 1, "method": "tools/list" }), &router).unwrap();
         let tools = list["result"]["tools"].as_array().unwrap();
         let switch = tools.iter().find(|tool| tool["name"] == "switch_worktree").unwrap();
@@ -290,7 +300,7 @@ mod tests {
         use crate::Tool;
 
         let (tx, rx) = smol::channel::unbounded::<crate::ToolCall>();
-        let router = Router::new(tx, Vec::new());
+        let router = Router::new(tx, Vec::new(), Vec::new());
         let list = handle_payload(json!({ "jsonrpc": "2.0", "id": 1, "method": "tools/list" }), &router).unwrap();
         let tools = list["result"]["tools"].as_array().unwrap();
         for (name, required) in [

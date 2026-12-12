@@ -1,7 +1,7 @@
 //! Files: opening them, moving through the places visited, changing them on disk
 //! and finding definitions.
 
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 
 use code_code_core::runtime::Model;
 use code_code_core::workspace::Workspace;
@@ -36,6 +36,21 @@ pub(super) fn navigate_history(backward: bool, ide: &Model<Ide>, args: &ToolArgs
     let mut result = reports::navigation_json(&workspace.read().navigation_status());
     result["moved"] = json!(moved);
     Ok(result)
+}
+
+/// Show a file (the active one by default) selected in the explorer, switching to its project.
+pub(super) fn reveal_in_explorer(ide: &Model<Ide>, args: &ToolArgs) -> anyhow::Result<Value> {
+    let path = args.text("path").map(|path| paths::normalize(Path::new(path)));
+    let (workspace, name) = ide.update(|ide| {
+        let ix = match &path {
+            Some(path) => ide.project_for_path(path, args.text("project"))?,
+            None => ide.project_index(args.text("project"))?,
+        };
+        ide.activate(ix)?;
+        anyhow::Ok((ide.loaded_workspace(ix)?, ide.projects()[ix].name().to_string()))
+    })?;
+    let revealed = workspace.update(|w| w.reveal_in_explorer(path.as_deref()))?;
+    Ok(json!({ "revealed": revealed, "project": name }))
 }
 
 /// Create an empty file, or a folder, at `path`.

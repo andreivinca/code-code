@@ -37,6 +37,7 @@ pub enum Tool {
     OpenFile,
     NavigateBack,
     NavigateForward,
+    RevealInExplorer,
     SetBreakpoints,
     ListBreakpoints,
     GetDebugState,
@@ -69,9 +70,6 @@ pub enum Tool {
     SwitchBranch,
     CloseProject,
     MoveProject,
-    SetProjectsView,
-    SetRightPanelVisibility,
-    SetChangesLayout,
     WaitForEvents,
     GetEditorContext,
     GetAgentInstructions,
@@ -80,7 +78,7 @@ pub enum Tool {
 
 impl Tool {
     /// Every tool, in the order `tools/list` reports them. A new tool goes here too.
-    const ALL: [Tool; 66] = [
+    const ALL: [Tool; 64] = [
         Tool::ListProjects,
         Tool::GetStatus,
         Tool::Build,
@@ -108,6 +106,7 @@ impl Tool {
         Tool::OpenFile,
         Tool::NavigateBack,
         Tool::NavigateForward,
+        Tool::RevealInExplorer,
         Tool::SetBreakpoints,
         Tool::ListBreakpoints,
         Tool::GetDebugState,
@@ -140,9 +139,6 @@ impl Tool {
         Tool::SwitchBranch,
         Tool::CloseProject,
         Tool::MoveProject,
-        Tool::SetProjectsView,
-        Tool::SetRightPanelVisibility,
-        Tool::SetChangesLayout,
         Tool::WaitForEvents,
         Tool::GetEditorContext,
         Tool::GetAgentInstructions,
@@ -178,6 +174,7 @@ impl Tool {
             Tool::OpenFile => "open_file",
             Tool::NavigateBack => "navigate_back",
             Tool::NavigateForward => "navigate_forward",
+            Tool::RevealInExplorer => "reveal_in_explorer",
             Tool::SetBreakpoints => "set_breakpoints",
             Tool::ListBreakpoints => "list_breakpoints",
             Tool::GetDebugState => "get_debug_state",
@@ -210,9 +207,6 @@ impl Tool {
             Tool::SwitchBranch => "switch_branch",
             Tool::CloseProject => "close_project",
             Tool::MoveProject => "move_project",
-            Tool::SetProjectsView => "set_projects_view",
-            Tool::SetRightPanelVisibility => "set_right_panel_visibility",
-            Tool::SetChangesLayout => "set_changes_layout",
             Tool::WaitForEvents => "wait_for_events",
             Tool::GetEditorContext => "get_editor_context",
             Tool::GetAgentInstructions => "get_agent_instructions",
@@ -228,7 +222,35 @@ impl Tool {
     /// one) rather than on the list of projects. Such a call for a remote project runs
     /// where that project runs.
     pub fn acts_on_project(self) -> bool {
-        !matches!(self, Tool::ListProjects | Tool::OpenProject | Tool::CloseProject | Tool::MoveProject | Tool::SetProjectsView | Tool::SetRightPanelVisibility | Tool::SetChangesLayout | Tool::GetAgentInstructions | Tool::OpenAgentInstructions)
+        !matches!(self, Tool::ListProjects | Tool::OpenProject | Tool::CloseProject | Tool::MoveProject | Tool::GetAgentInstructions | Tool::OpenAgentInstructions)
+    }
+
+    /// Whether the tool only changes what a person sees of the project (the tab shown,
+    /// the order of tabs, a highlight), which the work itself never needs.
+    pub fn is_ui(self) -> bool {
+        matches!(
+            self,
+            Tool::OpenFile
+                | Tool::NavigateBack
+                | Tool::NavigateForward
+                | Tool::RevealInExplorer
+                | Tool::SelectTerminal
+                | Tool::MoveTerminal
+                | Tool::SelectTerminalText
+                | Tool::SetBottomPanelVisibility
+                | Tool::MoveFileTab
+                | Tool::MoveProject
+                | Tool::OpenAgentInstructions
+        )
+    }
+
+    /// What `tools/list` says of the tool: its definition, marked when it is a UI tool.
+    fn listed(self) -> Value {
+        if self.is_ui() {
+            ui_tool(self.definition())
+        } else {
+            self.definition()
+        }
     }
 
     /// The tool as `tools/list` describes it: name, title, description and input schema.
@@ -375,7 +397,7 @@ impl Tool {
             }),
             Tool::SetBottomPanelVisibility => json!({
                 "name": name, "title": "Show or hide bottom panel",
-                "description": "Show or hide a project's bottom panel without closing its tabs or stopping processes. Returns the complete bottom-panel listing.",
+                "description": "Show or hide a project's bottom panel without closing its tabs or stopping processes; project \"@local\" shows or hides the panel of this machine's own terminals. Returns the complete bottom-panel listing.",
                 "inputSchema": schema(json!({ "project": project(), "visible": { "type": "boolean" } }), &["visible"]),
                 "annotations": { "destructiveHint": false, "idempotentHint": true, "openWorldHint": false },
             }),
@@ -420,6 +442,16 @@ impl Tool {
                     "column": { "type": "integer", "description": "1-based column." },
                     "project": project(),
                 }), &["path"]),
+            }),
+            Tool::RevealInExplorer => json!({
+                "name": name,
+                "title": "Reveal in explorer",
+                "description": "Show a file selected in the explorer, its folders opened and its row scrolled into view, as Sync with Active Document (Ctrl+[) does, switching to its project. Returns revealed (the file) and project.",
+                "inputSchema": schema(json!({
+                    "path": { "type": "string", "description": "Absolute file path (default: the active file)." },
+                    "project": project(),
+                }), &[]),
+                "annotations": { "destructiveHint": false, "idempotentHint": true, "openWorldHint": false },
             }),
             Tool::NavigateBack | Tool::NavigateForward => json!({
                 "name": name,
@@ -731,31 +763,6 @@ impl Tool {
                 }), &["to"]),
                 "annotations": { "destructiveHint": false, "idempotentHint": true },
             }),
-            Tool::SetProjectsView => json!({
-                "name": name,
-                "title": "Set the Projects panel's view",
-                "description": "Choose what the window's Projects panel shows, as its search box, filter menu and Group by Machine button do: the projects of one machine or all of them, grouped by machine or not, narrowed to those with some text in their name, path, branch or machine. What is not given stays as it is. The filter and the grouping are remembered; the search is not. Returns the view and the projects it shows.",
-                "inputSchema": schema(json!({
-                    "filter": { "type": "string", "description": "all, this_machine, or the name of a remote machine of the list (its host)." },
-                    "grouped": { "type": "boolean", "description": "Group the projects by the machine they run on." },
-                    "search": { "type": "string", "description": "Text the shown projects have; empty for all." },
-                }), &[]),
-                "annotations": { "destructiveHint": false, "idempotentHint": true },
-            }),
-            Tool::SetRightPanelVisibility => json!({
-                "name": name,
-                "title": "Show or hide the right panel",
-                "description": "Show or hide the window's right panel (Solution Explorer, Search, Changes), as the toggle at the right end of the status bar does. Remembered. Returns whether it is shown.",
-                "inputSchema": schema(json!({ "visible": { "type": "boolean" } }), &["visible"]),
-                "annotations": { "destructiveHint": false, "idempotentHint": true },
-            }),
-            Tool::SetChangesLayout => json!({
-                "name": name,
-                "title": "Lay out the Changes panel",
-                "description": "Show the changed files in the window's Changes panel as a tree of their folders, or as a list with each file's folder beside its name, as the List / Tree switcher in the panel does. Remembered. Returns the layout.",
-                "inputSchema": schema(json!({ "layout": { "type": "string", "enum": ["tree", "list"] } }), &["layout"]),
-                "annotations": { "destructiveHint": false, "idempotentHint": true },
-            }),
             Tool::WaitForEvents => json!({
                 "name": name,
                 "title": "Wait for events",
@@ -793,9 +800,23 @@ impl Tool {
     }
 }
 
-/// What `tools/list` answers: the server's tools, then the plugins'.
-pub(super) fn catalog(plugin_tools: &[PluginTool]) -> Vec<Value> {
-    Tool::ALL.into_iter().map(Tool::definition).chain(plugin_tools.iter().map(|tool| tool.definition.clone())).collect()
+/// What `tools/list` answers: the server's tools, then the window's, then the plugins'.
+pub(super) fn catalog(plugin_tools: &[PluginTool], window_tools: &[Value]) -> Vec<Value> {
+    let window = window_tools.iter().cloned().map(ui_tool);
+    Tool::ALL.into_iter().map(Tool::listed).chain(window).chain(plugin_tools.iter().map(|tool| tool.definition.clone())).collect()
+}
+
+/// What the description of a UI tool starts with.
+const UI_PREFIX: &str = "UI tool: ";
+
+/// Mark `definition` as a UI tool's: it only changes what a person sees, to show them
+/// what is happening, and is never needed for the work. Its description starts with
+/// [`UI_PREFIX`], and its `_meta` gives its category.
+fn ui_tool(mut definition: Value) -> Value {
+    let description = definition["description"].as_str().unwrap_or_default();
+    definition["description"] = json!(format!("{UI_PREFIX}{description}"));
+    definition["_meta"] = json!({ "code-code/category": "ui" });
+    definition
 }
 
 /// A tool a plugin adds: a project plugin, for its kind of project, or a remote plugin.
@@ -961,16 +982,31 @@ impl ToolArgs {
 
 #[cfg(test)]
 mod tests {
+    use serde_json::json;
+
     use super::Tool;
 
     #[test]
     fn every_tool_is_listed_under_its_own_name() {
-        let listed: Vec<String> = super::catalog(&[]).iter().map(|t| t["name"].as_str().unwrap_or_default().to_string()).collect();
+        let listed: Vec<String> = super::catalog(&[], &[]).iter().map(|t| t["name"].as_str().unwrap_or_default().to_string()).collect();
         let names: Vec<&str> = Tool::ALL.iter().map(|t| t.name()).collect();
         assert_eq!(listed, names);
         for tool in Tool::ALL {
             assert_eq!(Tool::from_name(tool.name()), Some(tool));
         }
         assert_eq!(Tool::from_name("nope"), None);
+    }
+
+    #[test]
+    fn ui_tools_say_so_and_the_others_do_not() {
+        let window_tool = json!({ "name": "select_right_panel_tab", "description": "Show a tab." });
+        let listed = super::catalog(&[], &[window_tool]);
+        let find = |name: &str| listed.iter().find(|t| t["name"] == name).cloned().unwrap_or_default();
+        for name in ["select_right_panel_tab", "open_file", "reveal_in_explorer"] {
+            assert!(find(name)["description"].as_str().unwrap_or_default().starts_with("UI tool: "), "{name}");
+            assert_eq!(find(name)["_meta"]["code-code/category"], "ui", "{name}");
+        }
+        assert!(!find("get_git_changes")["description"].as_str().unwrap_or_default().starts_with("UI tool: "));
+        assert!(find("get_git_changes").get("_meta").is_none());
     }
 }

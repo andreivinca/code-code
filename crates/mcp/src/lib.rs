@@ -13,6 +13,7 @@ mod protocol;
 mod reports;
 mod server;
 mod tools;
+mod window;
 
 use std::rc::Rc;
 
@@ -24,6 +25,7 @@ use smol::channel::unbounded;
 pub use bridge::{print_context, stdio_bridge};
 pub use protocol::{ToolCall, ToolId};
 pub use tools::{Tool, ToolArgs};
+pub use window::WindowTools;
 
 use protocol::Router;
 use tools::PluginTool;
@@ -35,17 +37,19 @@ pub fn local_url(port: u16) -> String {
 
 /// Serve MCP on localhost; tool calls run against `ide` on the engine's thread, each
 /// as a task of its own so a call that waits (for a build, say) holds up no other.
+/// `window` adds the tools of the window that shows the engine, when one does.
 /// Fails when the port is taken (e.g. by another code-code).
-pub fn serve(ide: &Model<Ide>, port: u16) -> Result<(), String> {
+pub fn serve(ide: &Model<Ide>, port: u16, window: Option<Rc<dyn WindowTools>>) -> Result<(), String> {
     let (calls, incoming) = unbounded::<ToolCall>();
-    server::serve(port, Router::new(calls, plugin_tools(ide))).map_err(|e| format!("MCP server not started: port {port} is unavailable ({e})"))?;
+    let window_tools = window.as_ref().map(|window| window.definitions()).unwrap_or_default();
+    server::serve(port, Router::new(calls, plugin_tools(ide), window_tools)).map_err(|e| format!("MCP server not started: port {port} is unavailable ({e})"))?;
     let ide = ide.downgrade();
     runtime::spawn(async move {
         while let Ok(call) = incoming.recv().await {
             let Some(ide) = ide.upgrade() else {
                 break;
             };
-            runtime::spawn(handlers::run(ide, call)).detach();
+            runtime::spawn(handlers::run(ide, window.clone(), call)).detach();
         }
     })
     .detach();

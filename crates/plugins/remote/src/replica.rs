@@ -84,6 +84,7 @@ workspace_data! {
     current_statement: Option<(PathBuf, usize)>,
     marks_revision: u64,
     focus: (Focus, u64),
+    reveal: (Option<PathBuf>, u64),
     emphasized_rows: Vec<String>,
     /// What the plugin says about the explorer's rows, for those it says something about.
     rows: HashMap<String, RowInfo>,
@@ -130,6 +131,7 @@ impl WorkspaceData {
             current_statement: workspace.current_statement().map(|(path, row)| (path.to_path_buf(), row)),
             marks_revision: workspace.marks_revision(),
             focus: workspace.focus_request(),
+            reveal: reveal_request(workspace),
             emphasized_rows: workspace.emphasized_rows(),
             rows: row_infos(workspace),
         }
@@ -183,6 +185,12 @@ impl WorkspaceData {
     pub(crate) fn text(&self, id: DocumentId) -> Option<&str> {
         self.docs.iter().find(|doc| doc.id() == id)?.text()
     }
+}
+
+/// The file `workspace` asked its frontends to show in the explorer, and how many times it asked.
+fn reveal_request(workspace: &Workspace) -> (Option<PathBuf>, u64) {
+    let (path, serial) = workspace.reveal_request();
+    (path.map(Path::to_path_buf), serial)
 }
 
 /// What the plugin says about each explorer row that is not a file.
@@ -377,6 +385,10 @@ impl WorkspaceState for Replica {
 
     fn focus_request(&self) -> (Focus, u64) {
         self.data.focus
+    }
+
+    fn reveal_request(&self) -> (Option<&Path>, u64) {
+        (self.data.reveal.0.as_deref(), self.data.reveal.1)
     }
 
     fn emphasized_rows(&self) -> Vec<String> {

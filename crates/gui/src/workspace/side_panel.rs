@@ -7,36 +7,14 @@ use gpui_kit::component::{ActiveTheme as _, h_flex, v_flex};
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
 
+use code_code_core::state::RightPanelTab;
+
 use super::WorkspaceView;
 use super::actions::{FindInFiles, ShowChanges, ShowExplorer};
 use crate::theme;
 
 /// Height of the row of tab labels.
 const TAB_ROW_HEIGHT: Pixels = px(38.);
-
-/// The tabs of the right-hand panel.
-#[derive(Clone, Copy, PartialEq, Eq)]
-pub(super) enum RightTab {
-    Explorer,
-    Search,
-    Changes,
-}
-
-impl RightTab {
-    /// How the state file names the tab.
-    pub(super) fn name(self) -> &'static str {
-        match self {
-            RightTab::Explorer => "explorer",
-            RightTab::Search => "search",
-            RightTab::Changes => "changes",
-        }
-    }
-
-    /// The tab the state file names `name`.
-    pub(super) fn named(name: &str) -> Option<Self> {
-        [RightTab::Explorer, RightTab::Search, RightTab::Changes].into_iter().find(|tab| tab.name() == name)
-    }
-}
 
 impl WorkspaceView {
     /// The right side: Solution Explorer, Search and (in a git repository) Changes, as tabs.
@@ -45,17 +23,17 @@ impl WorkspaceView {
         let (sidebar, border, foreground, muted) = (theme.sidebar, theme.border, theme.foreground, theme.muted_foreground);
         let changes = self.changes.as_ref().map(|(c, _)| c.clone()).filter(|c| c.read(cx).is_repo());
         let change_count = changes.as_ref().map(|c| c.read(cx).count()).unwrap_or(0);
-        let current = match self.right_tab {
-            RightTab::Changes if changes.is_none() => RightTab::Explorer,
+        let current = match self.right_tab() {
+            RightPanelTab::Changes if changes.is_none() => RightPanelTab::Explorer,
             tab => tab,
         };
 
         let mut panels = vec![
-            (RightTab::Explorer, "Explorer", SharedString::from(self.explorer_title()), None, Rc::new(ShowExplorer) as Rc<dyn Action>),
-            (RightTab::Search, "Search", SharedString::from("Search"), None, Rc::new(FindInFiles)),
+            (RightPanelTab::Explorer, "Explorer", SharedString::from(self.explorer_title()), None, Rc::new(ShowExplorer) as Rc<dyn Action>),
+            (RightPanelTab::Search, "Search", SharedString::from("Search"), None, Rc::new(FindInFiles)),
         ];
         if changes.is_some() {
-            panels.push((RightTab::Changes, "Changes", SharedString::from("Changes"), (change_count > 0).then_some(change_count), Rc::new(ShowChanges)));
+            panels.push((RightPanelTab::Changes, "Changes", SharedString::from("Changes"), (change_count > 0).then_some(change_count), Rc::new(ShowChanges)));
         }
         let tab_row: Vec<_> = panels
             .into_iter()
@@ -82,8 +60,8 @@ impl WorkspaceView {
             })
             .collect();
         let body = match (current, changes) {
-            (RightTab::Search, _) => self.search.clone().into_any_element(),
-            (RightTab::Changes, Some(changes)) => changes.into_any_element(),
+            (RightPanelTab::Search, _) => self.search.clone().into_any_element(),
+            (RightPanelTab::Changes, Some(changes)) => changes.into_any_element(),
             _ => self.render_explorer(cx).into_any_element(),
         };
         v_flex()
@@ -105,26 +83,30 @@ impl WorkspaceView {
             .child(div().flex_1().min_h_0().child(body))
     }
 
-    pub(super) fn show_right_tab(&mut self, tab: RightTab, window: &mut Window, cx: &mut Context<Self>) {
+    /// The tab the right panel shows, which agents can choose too.
+    fn right_tab(&self) -> RightPanelTab {
+        self.state.borrow().right_panel_tab.unwrap_or_default()
+    }
+
+    pub(super) fn show_right_tab(&mut self, tab: RightPanelTab, window: &mut Window, cx: &mut Context<Self>) {
         self.set_right_tab(tab);
         match tab {
-            RightTab::Search => self.search.update(cx, |s, cx| s.focus(None, window, cx)),
-            RightTab::Changes => {
+            RightPanelTab::Search => self.search.update(cx, |s, cx| s.focus(None, window, cx)),
+            RightPanelTab::Changes => {
                 if let Some((changes, _)) = &self.changes {
                     changes.update(cx, |c, cx| c.refresh(cx));
                 }
             }
-            RightTab::Explorer => {}
+            RightPanelTab::Explorer => {}
         }
         cx.notify();
     }
 
     /// Make `tab` the one shown, with the panel, and remember it: saved with the next
     /// state write, and projects opened later start on it too.
-    fn set_right_tab(&mut self, tab: RightTab) {
-        self.right_tab = tab;
+    fn set_right_tab(&mut self, tab: RightPanelTab) {
         let mut state = self.state.borrow_mut();
-        state.right_panel_tab = Some(tab.name().to_string());
+        state.right_panel_tab = Some(tab);
         state.right_panel_hidden = false;
     }
 
@@ -148,7 +130,7 @@ impl WorkspaceView {
             let text = e.read(cx).selected_text().to_string();
             (!text.is_empty() && !text.contains('\n')).then_some(text)
         });
-        self.set_right_tab(RightTab::Search);
+        self.set_right_tab(RightPanelTab::Search);
         self.search.update(cx, |s, cx| s.focus(selection, window, cx));
         cx.notify();
     }

@@ -134,6 +134,9 @@ pub trait WorkspaceState {
     /// What should have the keyboard, with a count that grows each time it is asked for.
     fn focus_request(&self) -> (Focus, u64);
 
+    /// The file to show in the explorer, with a count that grows each time it is asked for.
+    fn reveal_request(&self) -> (Option<&Path>, u64);
+
     /// The explorer rows drawn in bold: what F5 starts.
     fn emphasized_rows(&self) -> Vec<String>;
 
@@ -258,6 +261,10 @@ impl WorkspaceState for Workspace {
 
     fn focus_request(&self) -> (Focus, u64) {
         self.focus
+    }
+
+    fn reveal_request(&self) -> (Option<&Path>, u64) {
+        (self.reveal.0.as_deref(), self.reveal.1)
     }
 
     fn emphasized_rows(&self) -> Vec<String> {

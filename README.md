@@ -132,6 +132,7 @@ MCP Server URL). The port is `mcp_port` in `%APPDATA%\code-code\state.json`.
 | `switch_worktree` | Replace a project with its counterpart in an existing Git worktree |
 | `open_file` | Show a file at a line/column, switching to its project |
 | `navigate_back` / `navigate_forward` | Navigate one project's editor history; return the location and available directions |
+| `reveal_in_explorer` | Select a file (the active one by default) in the explorer, as Ctrl+[ does |
 | `set_breakpoints` / `list_breakpoints` | Breakpoints of a file / of the project |
 | `get_debug_state` | Running or paused; where, why, call stack, locals and watches |
 | `continue` / `step` / `pause` | F5 / F10, F11, Shift+F11 / Break All |
@@ -146,14 +147,26 @@ MCP Server URL). The port is `mcp_port` in `%APPDATA%\code-code\state.json`.
 | `get_git_changes` | The Source Control panel's changes, optionally with diffs |
 | `list_branches` / `switch_branch` | The branch menu |
 | `close_project` | Close a project, as its close button does |
-| `set_projects_view` | Filter, group and search the Projects panel |
-| `set_right_panel_visibility` | Show or hide the right panel (Solution Explorer, Search, Changes) |
 | `wait_for_events` | Wait for builds, apps, the debugger, saves and branch switches instead of polling |
 | `get_editor_context` | The user's file, caret and selection, unsaved files, build and debugger state |
 | `get_agent_instructions` / `open_agent_instructions` | The user's suggestions for agents / show their file in a tab |
 | `list_remote_projects` / `list_remote_directory` | Projects open in another machine's code-code / its folders, over ssh |
 | `add_remote_project` | Add a project of another machine; tools given its path then run there |
 | `add_all_remote_projects` | Add every project of another machine, and those it gets later |
+
+The window adds tools for its own layout:
+
+| Tool | What it does |
+| --- | --- |
+| `set_projects_panel_visibility` / `set_right_panel_visibility` | Show or hide the Projects panel / the right panel |
+| `select_right_panel_tab` | Show the Solution Explorer, Search or Changes in the right panel |
+| `set_changes_layout` | Lay out the Changes panel as a tree or a list |
+| `set_projects_view` | Filter, group and search the Projects panel |
+
+Those, and the tools that only change what a project shows (`open_file`, navigation,
+`reveal_in_explorer`, selecting and moving tabs, the bottom panel), are UI tools: they help the
+user follow what an agent does, and the work never needs them. Their description starts with
+`UI tool: `. See [docs/mcp.md](docs/mcp.md#ui-tools).
 
 Tools take an optional `project` (name, git branch or solution path); the
 default is the project shown in the IDE. `project: "@local"` is this machine's

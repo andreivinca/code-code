@@ -25,7 +25,7 @@ use code_code_core::workspace::Workspace;
 use serde_json::Value;
 
 use crate::tools::PluginTool;
-use crate::{Tool, ToolArgs, ToolCall, ToolId};
+use crate::{Tool, ToolArgs, ToolCall, ToolId, WindowTools};
 
 /// How often a call that waits for the engine looks again.
 const POLL: Duration = Duration::from_millis(300);
@@ -34,9 +34,10 @@ const POLL: Duration = Duration::from_millis(300);
 /// every window takes them as another's.
 static AGENTS: LazyLock<FrontendId> = LazyLock::new(FrontendId::next);
 
-/// Run `call` and answer it; failures are answers too, for the model to read.
-pub(crate) async fn run(ide: Model<Ide>, call: ToolCall) {
-    let result = call_tool(&ide, call.tool, &call.args).await.map_err(|e| format!("{e:#}"));
+/// Run `call` and answer it; failures are answers too, for the model to read. `window`
+/// runs the tools of the window that shows the engine, when one does.
+pub(crate) async fn run(ide: Model<Ide>, window: Option<Rc<dyn WindowTools>>, call: ToolCall) {
+    let result = call_tool(&ide, window.as_deref(), call.tool, &call.args).await.map_err(|e| format!("{e:#}"));
     let _ = call.reply.send(result).await;
 }
 
@@ -59,12 +60,12 @@ impl AgentTools for RemoteCalls {
         Box::pin(async move {
             let tool = tool.ok_or_else(|| format!("Unknown tool: {name}"))?;
             let ide = ide.ok_or_else(|| "code-code is closing".to_string())?;
-            call_tool(&ide, tool, &ToolArgs::new(args)).await.map_err(|e| format!("{e:#}"))
+            call_tool(&ide, None, tool, &ToolArgs::new(args)).await.map_err(|e| format!("{e:#}"))
         })
     }
 }
 
-async fn call_tool(ide: &Model<Ide>, tool: ToolId, args: &ToolArgs) -> anyhow::Result<Value> {
+async fn call_tool(ide: &Model<Ide>, window: Option<&dyn WindowTools>, tool: ToolId, args: &ToolArgs) -> anyhow::Result<Value> {
     if let Some((remote, args)) = remote_call(ide, &tool, args) {
         return remote.call_tool(tool.name().to_string(), args).await;
     }
@@ -72,6 +73,7 @@ async fn call_tool(ide: &Model<Ide>, tool: ToolId, args: &ToolArgs) -> anyhow::R
         ToolId::Server(tool) => server_tool(ide, tool, args).await,
         ToolId::Plugin { kind, name } => run::plugin_tool(&kind, &name, ide, args),
         ToolId::Remote { kind, name } => projects::remote_plugin_tool(&kind, &name, ide, args).await,
+        ToolId::Window(name) => window.ok_or_else(|| anyhow::anyhow!("No window shows code-code; {name} needs one"))?.call(&name, args),
     }
 }
 
@@ -94,6 +96,7 @@ async fn server_tool(ide: &Model<Ide>, tool: Tool, args: &ToolArgs) -> anyhow::R
         Tool::OpenFile => files::open_file(ide, args),
         Tool::NavigateBack => files::navigate_history(true, ide, args),
         Tool::NavigateForward => files::navigate_history(false, ide, args),
+        Tool::RevealInExplorer => files::reveal_in_explorer(ide, args),
         Tool::OpenProject => projects::open_project(ide, args),
         Tool::ListWorktrees => projects::list_worktrees(ide, args),
         Tool::SwitchWorktree => projects::switch_worktree(ide, args),
@@ -129,9 +132,6 @@ async fn server_tool(ide: &Model<Ide>, tool: Tool, args: &ToolArgs) -> anyhow::R
         Tool::SwitchBranch => git::switch_branch(ide, args).await,
         Tool::CloseProject => projects::close_project(ide, args),
         Tool::MoveProject => projects::move_project(ide, args),
-        Tool::SetProjectsView => projects::set_projects_view(ide, args),
-        Tool::SetRightPanelVisibility => projects::set_right_panel_visibility(ide, args),
-        Tool::SetChangesLayout => projects::set_changes_layout(ide, args),
         Tool::WaitForEvents => activity::wait_for_events(ide, args).await,
         Tool::GetEditorContext => activity::get_editor_context(ide, args),
         Tool::GetAgentInstructions => instructions::get_agent_instructions(),

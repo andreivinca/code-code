@@ -48,8 +48,8 @@ pub struct AppState {
     pub bottom_panel_height: Option<f32>,
     /// Width of the right panel (Explorer, Search, Changes), in pixels.
     pub right_panel_width: Option<f32>,
-    /// The right panel's tab shown: `explorer`, `search` or `changes`.
-    pub right_panel_tab: Option<String>,
+    /// The right panel's tab shown; the Explorer when `None`.
+    pub right_panel_tab: Option<RightPanelTab>,
     /// Whether the right panel (Explorer, Search, Changes) is hidden.
     #[serde(default)]
     pub right_panel_hidden: bool,
@@ -83,6 +83,18 @@ pub enum ChangesLayout {
     Tree,
     /// One after the other, each with its folder beside its name.
     List,
+}
+
+/// The tabs of the window's right panel.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum RightPanelTab {
+    /// The Solution Explorer (a folder's Explorer).
+    #[default]
+    Explorer,
+    Search,
+    /// The working tree's changes, in a git repository.
+    Changes,
 }
 
 /// How the Projects panel shows the list: which projects, and grouped by machine or not.

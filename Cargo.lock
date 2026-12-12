@@ -1021,6 +1021,7 @@ dependencies = [
  "fontconfig",
  "gpui-kit",
  "lsp-types",
+ "serde_json",
  "smol",
  "unicode-width",
 ]
