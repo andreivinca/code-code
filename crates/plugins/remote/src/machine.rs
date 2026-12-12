@@ -1,11 +1,12 @@
-//! A machine added here: another machine's code-code, whose projects the project
-//! list follows and whose Lead the Lead panel shows while its projects are shown.
+//! A machine added here, or added by such a machine and reached through it: another
+//! machine's code-code, whose projects and machines the lists follow and whose Lead
+//! the Lead panel shows.
 
 use std::path::PathBuf;
 use std::rc::Rc;
 
 use code_code_core::events::Events;
-use code_code_core::plugin::remote::{Connection, Flow, LocalFuture, RemoteMachine, RemoteProject, RemoteProjectInfo, RemoteWorkspace};
+use code_code_core::plugin::remote::{Connection, Flow, LocalFuture, RemoteMachine, RemoteProject, RemoteProjectInfo, RemoteWorkspace, THROUGH};
 use code_code_core::runtime;
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
@@ -15,9 +16,9 @@ use crate::flow::OpenProject;
 use crate::host::Hosts;
 use crate::workspace::CodeCodeWorkspace;
 
-/// Another machine's code-code, added here.
+/// Another machine's code-code, added here or by a machine added here.
 pub(crate) struct CodeCodeMachine {
-    /// The machine, as `ssh` names it.
+    /// Its name here ([`RemoteMachine::name`]).
     name: String,
     hosts: Hosts,
     events: Events,
@@ -26,6 +27,10 @@ pub(crate) struct CodeCodeMachine {
     heard: Sender<Vec<RemoteProjectInfo>>,
     /// Its projects each time they change, for the engine to take.
     projects: Receiver<Vec<RemoteProject>>,
+    /// Where its connections send the names of the machines it added each time they hear them.
+    heard_machines: Sender<Vec<String>>,
+    /// The machines it added each time they change, for the engine to take.
+    machines: Receiver<Vec<Rc<dyn RemoteMachine>>>,
 }
 
 /// What is saved of a machine.
@@ -38,8 +43,8 @@ pub(crate) struct SavedMachine {
 }
 
 impl CodeCodeMachine {
-    /// The machine `name`, added here: the one added already, else a new one, whose
-    /// connections follow its projects from now on.
+    /// The machine `name`: the one added already, else a new one, whose connections
+    /// follow its projects and machines from now on.
     pub(crate) fn added(name: &str, hosts: &Hosts, events: &Events) -> Rc<Self> {
         if let Some(machine) = hosts.machine(name) {
             return machine;
@@ -56,8 +61,23 @@ impl CodeCodeMachine {
             }
         })
         .detach();
+        let (heard_machines, names) = unbounded::<Vec<String>>();
+        let (found_machines, machines) = unbounded();
+        let (through, machine_hosts, machine_events) = (name.to_string(), hosts.clone(), events.clone());
+        runtime::spawn(async move {
+            while let Ok(names) = names.recv().await {
+                let added = names
+                    .iter()
+                    .map(|name| Self::added(&format!("{through}{THROUGH}{name}"), &machine_hosts, &machine_events) as Rc<dyn RemoteMachine>)
+                    .collect();
+                if found_machines.send(added).await.is_err() {
+                    break;
+                }
+            }
+        })
+        .detach();
         let lead = CodeCodeWorkspace::lead(name, hosts, events);
-        let machine = Rc::new(Self { name: name.to_string(), hosts: hosts.clone(), events: events.clone(), lead, heard, projects });
+        let machine = Rc::new(Self { name: name.to_string(), hosts: hosts.clone(), events: events.clone(), lead, heard, projects, heard_machines, machines });
         hosts.add_machine(&machine);
         machine
     }
@@ -65,6 +85,11 @@ impl CodeCodeMachine {
     /// Where its connections send its list of projects each time they hear it.
     pub(crate) fn heard(&self) -> &Sender<Vec<RemoteProjectInfo>> {
         &self.heard
+    }
+
+    /// Where its connections send the names of the machines it added each time they hear them.
+    pub(crate) fn heard_machines(&self) -> &Sender<Vec<String>> {
+        &self.heard_machines
     }
 }
 
@@ -77,12 +102,20 @@ impl RemoteMachine for CodeCodeMachine {
         self.hosts.connection(&self.name)
     }
 
+    fn computer(&self) -> Option<String> {
+        self.hosts.computer(&self.name)
+    }
+
     fn connect(&self) {
         self.hosts.get(&self.name, &self.events);
     }
 
     fn projects(&self) -> Receiver<Vec<RemoteProject>> {
         self.projects.clone()
+    }
+
+    fn machines(&self) -> Receiver<Vec<Rc<dyn RemoteMachine>>> {
+        self.machines.clone()
     }
 
     fn lead(&self) -> Rc<dyn RemoteWorkspace> {

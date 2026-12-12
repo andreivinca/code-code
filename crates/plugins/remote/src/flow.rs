@@ -1,4 +1,4 @@
-//! The palette steps, as in VS Code's Remote-SSH. Add code-code Machine picks the
+//! The palette steps, as in VS Code's Remote-SSH. Add Remote code-code Machine picks the
 //! machine (one connected before, one of `~/.ssh/config`, or one typed); when no
 //! code-code runs there and none is on the machine's `PATH`, it asks where it is
 //! there. Open Project on a machine browses its folders for one to open there.
@@ -15,7 +15,7 @@ use crate::machine::CodeCodeMachine;
 use crate::protocol::Listing;
 use crate::workspace::CodeCodeWorkspace;
 
-/// Where Add code-code Machine is.
+/// Where Add Remote code-code Machine is.
 #[derive(Clone)]
 enum Stage {
     /// Picking the machine.
@@ -24,7 +24,7 @@ enum Stage {
     Program { name: String },
 }
 
-/// The steps of Add code-code Machine.
+/// The steps of Add Remote code-code Machine.
 #[derive(Clone)]
 pub(crate) struct AddMachine {
     hosts: Hosts,

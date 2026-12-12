@@ -47,6 +47,8 @@
 - Other machines: add a machine instead of single projects; picking it shows its projects,
   kept in step with the ones it has open, and its Lead, to type in (`machine` over MCP).
   Search and group by machine in the Projects panel.
+- Machines of machines (D-19): follow the Lead to a machine another machine added, through
+  that machine's code-code (`../buildbox`), and back.
 - Drag tabs to reorder them: documents and the bottom panel's terminals.
 
 ## Next

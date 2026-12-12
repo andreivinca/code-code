@@ -1,8 +1,9 @@
 //! A connection to code-code on another machine, over ssh ([`connect`](crate::connect)),
-//! with the protocol's messages on its stdin and stdout. It attaches the remote
-//! workspaces this engine shows, keeps their copies up to date, passes on the
-//! commands its frontends send them, and follows the machine's list of projects
-//! for a machine added here.
+//! with the protocol's messages on its stdin and stdout; or, to a machine another
+//! machine added, through a tunnel of that machine's code-code, which reaches it.
+//! It attaches the remote workspaces this engine shows, keeps their copies up to
+//! date, passes on the commands its frontends send them, and follows the machine's
+//! lists of projects and of machines for a machine added here or there.
 
 use std::cell::{Cell, RefCell};
 use std::collections::HashMap;
@@ -15,7 +16,7 @@ use std::sync::{Arc, Mutex, PoisonError};
 use std::time::Duration;
 
 use code_code_core::events::{Event, Events, FrontendId, WorkspaceId};
-use code_code_core::plugin::remote::{Connection, RemoteMachine as _, RemoteProjectInfo};
+use code_code_core::plugin::remote::{Connection, RemoteMachine as _, RemoteProjectInfo, THROUGH, reached_through};
 use code_code_core::runtime::{self, Model, WeakModel};
 use code_code_core::workspace::{Command as WorkspaceCommand, Pending, Reply, WorkspaceState as _};
 use serde_json::Value;
@@ -32,10 +33,10 @@ use crate::text::TextDelta;
 const FORWARD_TIMEOUT: Duration = Duration::from_secs(10);
 
 /// The program ssh runs on the other machine, unless told where code-code is there.
-const DEFAULT_PROGRAM: &str = "code-code";
+pub(crate) const DEFAULT_PROGRAM: &str = "code-code";
 
 /// What the reader of the connection hands the engine's thread.
-enum Incoming {
+pub(crate) enum Incoming {
     Message(Value),
     /// The connection ended; why.
     Ended(Ending),
@@ -43,7 +44,9 @@ enum Incoming {
 
 /// A connection to code-code on another machine.
 pub struct Host {
-    /// The machine, as `ssh` names it (`user@machine`, or an alias of `~/.ssh/config`).
+    /// The machine's name here ([`RemoteMachine::name`](code_code_core::plugin::remote::RemoteMachine::name)):
+    /// as `ssh` names it (`user@machine`, or an alias of `~/.ssh/config`), after the
+    /// machines it is reached through.
     name: String,
     out: Sender<Value>,
     next_request: Cell<u64>,
@@ -56,13 +59,37 @@ pub struct Host {
     frontend: Cell<Option<FrontendId>>,
     /// Why the connection ended, once it has.
     ended: RefCell<Option<String>>,
+    /// The computer the machine is, once it said (`me@workpc`).
+    computer: RefCell<Option<String>>,
     /// Where the machine's list of projects goes each time it changes, while this
     /// connection follows it.
     projects: RefCell<Option<Sender<Vec<RemoteProjectInfo>>>>,
+    /// Where the names of the machines it added go each time they change, while this
+    /// connection follows them.
+    machines: RefCell<Option<Sender<Vec<String>>>>,
+    /// The tunnels through this machine that are open, by their id there: where what
+    /// comes through each goes.
+    tunnels: RefCell<HashMap<u64, Sender<Incoming>>>,
+    /// Requests that open a tunnel, by request id: where what comes through it goes.
+    opening: RefCell<HashMap<u64, Sender<Incoming>>>,
     /// Whether it ended because the other machine has no code-code where ssh looked.
     program_missing: Cell<bool>,
     /// Where this engine tells its frontends what changed.
     events: Events,
+    transport: Transport,
+}
+
+/// How a connection's messages travel.
+enum Transport {
+    /// Over `ssh` from this machine.
+    Ssh(SshLink),
+    /// Through a tunnel of the machine that added this one, open for as long as the
+    /// link lives.
+    Tunnel { _link: TunnelLink },
+}
+
+/// A connection over `ssh` from this machine.
+struct SshLink {
     /// How to run `ssh` to the machine.
     ssh_to: Ssh,
     /// The `ssh` process carrying the connection, once it is made.
@@ -72,6 +99,33 @@ pub struct Host {
     _askpass: Option<Askpass>,
     /// The `ssh` processes that bring ports of the other machine here, by port.
     forwards: RefCell<HashMap<u16, Child>>,
+}
+
+impl Drop for SshLink {
+    fn drop(&mut self) {
+        let mut ssh = self.ssh.lock().unwrap_or_else(PoisonError::into_inner);
+        for child in ssh.iter_mut().chain(self.forwards.get_mut().values_mut()) {
+            let _ = child.kill();
+            let _ = child.wait();
+        }
+    }
+}
+
+/// A connection through a tunnel of the code-code of the machine that added this one.
+struct TunnelLink {
+    /// The connection to the machine that added this one.
+    through: Rc<Host>,
+    /// The tunnel's id there, once it opened.
+    tunnel: Rc<Cell<Option<u64>>>,
+}
+
+impl Drop for TunnelLink {
+    fn drop(&mut self) {
+        if let Some(tunnel) = self.tunnel.get() {
+            self.through.tunnels.borrow_mut().remove(&tunnel);
+            self.through.post(&ClientMessage::CloseTunnel { tunnel });
+        }
+    }
 }
 
 impl Host {
@@ -86,6 +140,24 @@ impl Host {
         let hello = protocol::encode(&ClientMessage::Hello { version: protocol::version() });
         let ssh = Arc::new(Mutex::new(None));
         spawn_connection(ssh_to.clone(), program.to_string(), hello, passwords, ssh.clone(), outgoing, to_engine);
+        let transport = Transport::Ssh(SshLink { ssh_to, ssh, _askpass: askpass, forwards: RefCell::new(HashMap::new()) });
+        Self::start_with(name, out, incoming, transport, events)
+    }
+
+    /// Connect to the code-code of `machine`, added on the machine `through` reaches,
+    /// through that machine's code-code; `name` is its name here.
+    pub(crate) fn connect_through(through: &Rc<Host>, name: &str, machine: &str, events: Events) -> Rc<Self> {
+        let (out, outgoing) = unbounded::<Value>();
+        let (to_engine, incoming) = unbounded::<Incoming>();
+        let tunnel = Rc::new(Cell::new(None));
+        through.open_tunnel(machine, to_engine, outgoing, tunnel.clone());
+        let transport = Transport::Tunnel { _link: TunnelLink { through: through.clone(), tunnel } };
+        Self::start_with(name, out, incoming, transport, events)
+    }
+
+    /// The connection to `name` that sends what goes to `out`, `transport` carrying it,
+    /// and takes what comes from `incoming`.
+    fn start_with(name: &str, out: Sender<Value>, incoming: Receiver<Incoming>, transport: Transport, events: Events) -> Rc<Self> {
         let host = Rc::new(Self {
             name: name.to_string(),
             out,
@@ -95,13 +167,14 @@ impl Host {
             workspaces: RefCell::new(HashMap::new()),
             frontend: Cell::new(None),
             ended: RefCell::new(None),
+            computer: RefCell::new(None),
             projects: RefCell::new(None),
+            machines: RefCell::new(None),
+            tunnels: RefCell::new(HashMap::new()),
+            opening: RefCell::new(HashMap::new()),
             program_missing: Cell::new(false),
             events,
-            ssh_to,
-            ssh,
-            _askpass: askpass,
-            forwards: RefCell::new(HashMap::new()),
+            transport,
         });
         let weak = Rc::downgrade(&host);
         runtime::spawn(async move {
@@ -147,6 +220,11 @@ impl Host {
             (None, Some(_)) => Connection::Online,
             (None, None) => Connection::Connecting,
         }
+    }
+
+    /// The computer the machine is, once it said (`me@workpc`).
+    pub(crate) fn computer(&self) -> Option<String> {
+        self.computer.borrow().clone()
     }
 
     /// Whether the connection ended because the other machine has no code-code where
@@ -204,6 +282,50 @@ impl Host {
     /// Stop following the machine's list of projects.
     pub(crate) fn unfollow_projects(&self) {
         self.projects.borrow_mut().take();
+    }
+
+    /// Send the names of the machines added there to `to` now and each time they
+    /// change, unless this connection follows them already.
+    pub(crate) fn follow_machines(self: &Rc<Self>, to: &Sender<Vec<String>>) {
+        if self.machines.borrow().is_some() {
+            return;
+        }
+        *self.machines.borrow_mut() = Some(to.clone());
+        let answer = self.start(Request::WatchMachines).1;
+        let to = to.clone();
+        runtime::spawn(async move {
+            if let Ok(Response::Machines(machines)) = Self::ask(answer).await {
+                let _ = to.try_send(machines);
+            }
+        })
+        .detach();
+    }
+
+    /// Stop following the machines added there.
+    pub(crate) fn unfollow_machines(&self) {
+        self.machines.borrow_mut().take();
+    }
+
+    /// Open a tunnel to the code-code of `machine`, added there: what it says goes to
+    /// `to`, what comes from `outgoing` goes to it, and `opened` takes the tunnel's id.
+    fn open_tunnel(self: &Rc<Self>, machine: &str, to: Sender<Incoming>, outgoing: Receiver<Value>, opened: Rc<Cell<Option<u64>>>) {
+        if let Some(reason) = self.ended.borrow().clone() {
+            let _ = to.try_send(Incoming::Ended(Ending::because(reason)));
+            return;
+        }
+        let hello = protocol::encode(&ClientMessage::Hello { version: protocol::version() });
+        let (id, answer) = self.start(Request::OpenTunnel { machine: machine.to_string(), hello });
+        self.opening.borrow_mut().insert(id, to);
+        let through = Rc::downgrade(self);
+        runtime::spawn(async move {
+            let Ok(Response::Tunnel { tunnel }) = Self::ask(answer).await else { return };
+            opened.set(Some(tunnel));
+            while let Ok(message) = outgoing.recv().await {
+                let Some(through) = through.upgrade() else { break };
+                through.post(&ClientMessage::Tunnel { tunnel, message });
+            }
+        })
+        .detach();
     }
 
     /// Close the project at `path` there.
@@ -275,16 +397,21 @@ impl Host {
 
     fn on_message(&self, message: ServerMessage) {
         match message {
-            ServerMessage::Welcome { version, frontend } => {
+            ServerMessage::Welcome { version, frontend, computer } => {
                 if version != protocol::version() {
                     self.end(format!("{} has code-code {version}, this machine {}; update both to the same version", self.name, protocol::version()));
                     return;
                 }
                 self.frontend.set(Some(frontend));
+                *self.computer.borrow_mut() = Some(computer).filter(|computer| !computer.is_empty());
+                self.events.emit(Event::ProjectsChanged);
             }
             ServerMessage::Response { id, result } => {
                 if let Some(copy) = self.attaching.borrow_mut().remove(&id).and_then(|weak| weak.upgrade()) {
                     self.on_attached(&copy, &result);
+                }
+                if let Some(to) = self.opening.borrow_mut().remove(&id) {
+                    self.on_tunnel_opened(to, &result);
                 }
                 if let Some(reply) = self.pending.borrow_mut().remove(&id) {
                     let _ = reply.try_send(result);
@@ -321,6 +448,21 @@ impl Host {
                     let _ = to.try_send(projects);
                 }
             }
+            ServerMessage::Machines(machines) => {
+                if let Some(to) = self.machines.borrow().as_ref() {
+                    let _ = to.try_send(machines);
+                }
+            }
+            ServerMessage::Tunnelled { tunnel, message } => {
+                if let Some(to) = self.tunnels.borrow().get(&tunnel) {
+                    let _ = to.try_send(Incoming::Message(message));
+                }
+            }
+            ServerMessage::TunnelEnded { tunnel, reason, program_missing } => {
+                if let Some(to) = self.tunnels.borrow_mut().remove(&tunnel) {
+                    let _ = to.try_send(Incoming::Ended(Ending { reason, program_missing }));
+                }
+            }
             ServerMessage::OpenUrl(url) => self.open_url(url),
             ServerMessage::CopyToClipboard(text) => self.events.emit(Event::CopyToClipboard(text)),
             ServerMessage::Error { workspace, title, message } => {
@@ -352,6 +494,21 @@ impl Host {
         self.events.emit(Event::WorkspaceChanged(copy.read().id()));
     }
 
+    /// The other machine answered the opening of a tunnel whose messages go `to`.
+    fn on_tunnel_opened(&self, to: Sender<Incoming>, result: &Result<Response, String>) {
+        match result {
+            Ok(Response::Tunnel { tunnel }) => {
+                self.tunnels.borrow_mut().insert(*tunnel, to);
+            }
+            Ok(_) => {
+                let _ = to.try_send(Incoming::Ended(Ending::because("unexpected answer")));
+            }
+            Err(error) => {
+                let _ = to.try_send(Incoming::Ended(Ending::because(error.clone())));
+            }
+        }
+    }
+
     /// The copy no longer matches: attach again, which sends all of it.
     fn resync(&self, copy: &Model<Replica>) {
         let target = copy.read().target().clone();
@@ -372,6 +529,11 @@ impl Host {
         for (_, reply) in self.pending.borrow_mut().drain() {
             let _ = reply.try_send(Err(reason.clone()));
         }
+        let through_it = format!("the connection to {} ended: {reason}", self.name);
+        let tunnels: Vec<_> = self.tunnels.borrow_mut().drain().chain(self.opening.borrow_mut().drain()).map(|(_, to)| to).collect();
+        for to in tunnels {
+            let _ = to.try_send(Incoming::Ended(Ending::because(through_it.clone())));
+        }
         let copies: Vec<_> = self.workspaces.borrow_mut().drain().filter_map(|(_, weak)| weak.upgrade()).collect();
         let attaching: Vec<_> = self.attaching.borrow_mut().drain().filter_map(|(_, weak)| weak.upgrade()).collect();
         let shown = !copies.is_empty() || !attaching.is_empty();
@@ -388,14 +550,14 @@ impl Host {
     /// An app there asks for a page: when it is one of that machine's own ports, bring
     /// the port here first, so the page opens here as it would there.
     fn open_url(&self, url: String) {
-        let Some(port) = local_port(&url) else {
+        let (Some(port), Transport::Ssh(link)) = (local_port(&url), &self.transport) else {
             self.events.emit(Event::OpenUrl(url));
             return;
         };
-        if !self.forwards.borrow().contains_key(&port) {
-            match forward_port(&self.ssh_to, port) {
+        if !link.forwards.borrow().contains_key(&port) {
+            match forward_port(&link.ssh_to, port) {
                 Ok(child) => {
-                    self.forwards.borrow_mut().insert(port, child);
+                    link.forwards.borrow_mut().insert(port, child);
                 }
                 Err(error) => {
                     self.events.emit(Event::OpenUrl(url));
@@ -410,16 +572,6 @@ impl Host {
             events.emit(Event::OpenUrl(url));
         })
         .detach();
-    }
-}
-
-impl Drop for Host {
-    fn drop(&mut self) {
-        let mut ssh = self.ssh.lock().unwrap_or_else(PoisonError::into_inner);
-        for child in ssh.iter_mut().chain(self.forwards.get_mut().values_mut()) {
-            let _ = child.kill();
-            let _ = child.wait();
-        }
     }
 }
 
@@ -441,23 +593,31 @@ impl Hosts {
         names
     }
 
-    /// The connection to `name`, made when there is none (or it ended). It follows
-    /// the machine's list of projects when the machine is added here.
+    /// The connection to `name`, made when there is none (or it ended): through the
+    /// connection to the machine that added it, when another one did. It follows the
+    /// machine's lists of projects and of machines when the machine is added.
     pub(crate) fn get(&self, name: &str, events: &Events) -> Rc<Host> {
-        let host = {
-            let mut connections = self.connections.borrow_mut();
-            match connections.get(name) {
-                Some(host) if !host.has_ended() => host.clone(),
-                _ => {
-                    let program = self.program(name).unwrap_or_else(|| DEFAULT_PROGRAM.to_string());
-                    let host = Host::connect(name, &program, events.clone());
-                    connections.insert(name.to_string(), host.clone());
-                    host
-                }
+        let live = self.connections.borrow().get(name).filter(|host| !host.has_ended()).cloned();
+        let host = match live {
+            Some(host) => host,
+            None => {
+                let host = match reached_through(name) {
+                    Some(through) => {
+                        let machine = &name[through.len() + THROUGH.len_utf8()..];
+                        Host::connect_through(&self.get(through, events), name, machine, events.clone())
+                    }
+                    None => {
+                        let program = self.program(name).unwrap_or_else(|| DEFAULT_PROGRAM.to_string());
+                        Host::connect(name, &program, events.clone())
+                    }
+                };
+                self.connections.borrow_mut().insert(name.to_string(), host.clone());
+                host
             }
         };
         if let Some(machine) = self.machine(name) {
             host.follow_projects(machine.heard());
+            host.follow_machines(machine.heard_machines());
         }
         host
     }
@@ -465,6 +625,11 @@ impl Hosts {
     /// Whether `name` can be reached: not until something connects to it.
     pub(crate) fn connection(&self, name: &str) -> Connection {
         self.connections.borrow().get(name).map_or(Connection::Idle, |host| host.connection())
+    }
+
+    /// The computer `name` is, as it said when last connected.
+    pub(crate) fn computer(&self, name: &str) -> Option<String> {
+        self.connections.borrow().get(name).and_then(|host| host.computer())
     }
 
     /// Where code-code is on `name`, when it was given; `None` for the `PATH`.
@@ -492,6 +657,7 @@ impl Hosts {
         self.machines.borrow_mut().remove(name);
         if let Some(host) = self.connections.borrow().get(name) {
             host.unfollow_projects();
+            host.unfollow_machines();
         }
     }
 }
@@ -499,7 +665,7 @@ impl Hosts {
 /// Connect to the machine on a thread of its own ([`connect::connect`]), then pass
 /// messages through the connection's stdin and stdout. The `ssh` process goes in
 /// `child` for the host to end.
-fn spawn_connection(
+pub(crate) fn spawn_connection(
     ssh: Ssh,
     program: String,
     hello: Value,

@@ -787,14 +787,14 @@ impl Tool {
             Tool::ListMachines => json!({
                 "name": name,
                 "title": "List machines",
-                "description": "The other machines added to this code-code (add_machine adds one): each one's host, whether it is reached (idle, connecting, online, offline and why), whether the Projects and Lead panels show it, and how many of its projects are listed. Pass a host as `machine` to run a tool there, as project \"@lead\" to reach its Lead.",
+                "description": "The other machines added to this code-code (add_machine adds one), then those they added as far as they are known, reached through them (host workpc/buildbox, added_by workpc): each one's host, whether it is reached (idle, connecting, online, offline and why), whether the Projects and Lead panels show it, and how many of its projects are listed. Pass a host as `machine` to run a tool there, as project \"@lead\" to reach its Lead.",
                 "inputSchema": schema(json!({}), &[]),
                 "annotations": { "readOnlyHint": true },
             }),
             Tool::RemoveMachine => json!({
                 "name": name,
                 "title": "Remove machine",
-                "description": "Remove a machine added to this code-code, and its projects from the list; its code-code, projects and Lead go on running there. Returns the machines left.",
+                "description": "Remove a machine added to this code-code, with the machines it added and its projects from the list; its code-code, projects and Lead go on running there. A machine another machine added is removed there. Returns the machines left.",
                 "inputSchema": schema(json!({ "host": { "type": "string", "minLength": 1, "description": "The machine's host, as list_machines gives it." } }), &["host"]),
                 "annotations": { "destructiveHint": true },
             }),

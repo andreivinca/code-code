@@ -26,7 +26,7 @@ use crate::events::{Event, Events, FrontendId};
 use crate::git;
 use crate::handle::WorkspaceHandle;
 use crate::paths::{self, same_path};
-use crate::plugin::remote::{AgentTools, Found, RemoteMachine, RemoteProject, RemoteWorkspace};
+use crate::plugin::remote::{AgentTools, Found, RemoteMachine, RemoteProject, RemoteWorkspace, THROUGH, reached_through};
 use crate::plugin::{FOLDER_KIND, Plugins};
 use crate::project;
 use crate::runtime::{self, Model, WeakModel};
@@ -157,6 +157,15 @@ impl MachineEntry {
     pub fn name(&self) -> String {
         self.machine.name()
     }
+
+    /// What people call it: the computer it said it is, else its own name, without
+    /// the machines it is reached through.
+    pub fn label(&self) -> String {
+        self.machine.computer().unwrap_or_else(|| {
+            let name = self.name();
+            name.rsplit(THROUGH).next().unwrap_or(&name).to_string()
+        })
+    }
 }
 
 pub struct Ide {
@@ -168,7 +177,8 @@ pub struct Ide {
     plugins: Plugins,
     projects: Vec<ProjectEntry>,
     active: Option<usize>,
-    /// The other machines added, whose projects the list follows.
+    /// The other machines: those added here, then those they added, as they say; the
+    /// list follows the projects of each.
     machines: Vec<MachineEntry>,
     /// The start page's workspace, while a frontend shows it (no project is open).
     start: Option<Model<Workspace>>,
@@ -233,6 +243,7 @@ impl Ide {
         let machines: Vec<_> = ide.read().machines.iter().map(|entry| entry.machine.clone()).collect();
         for machine in machines {
             follow_projects(ide.downgrade(), &machine);
+            follow_machines(ide.downgrade(), &machine);
         }
         ide
     }
@@ -258,7 +269,7 @@ impl Ide {
             }
         };
         self.install_missing_tools();
-        self.connect_machine_shown();
+        self.connect_shown();
         restored
     }
 
@@ -289,27 +300,47 @@ impl Ide {
     /// How the Projects panel shows the list.
     pub fn projects_view(&self) -> ProjectsView {
         let state = self.state.borrow();
-        ProjectsView { filter: state.projects_filter.clone(), grouped: state.projects_grouped, search: state.projects_search.clone() }
+        ProjectsView { filter: state.projects_filter.clone(), search: state.projects_search.clone() }
     }
 
     /// Show the list in the Projects panel as `view` says; remembered, but for the search.
-    /// Showing another machine's projects connects to it, and shows its Lead.
+    /// Showing the projects of another machine connects to it.
     pub fn set_projects_view(&mut self, view: ProjectsView) {
         let machine_changed = {
             let mut state = self.state.borrow_mut();
             let machine_changed = state.projects_filter != view.filter;
-            let remembered = machine_changed || state.projects_grouped != view.grouped;
             state.projects_filter = view.filter;
-            state.projects_grouped = view.grouped;
             state.projects_search = view.search;
-            if remembered {
+            if machine_changed {
                 state.save();
             }
             machine_changed
         };
         if machine_changed {
-            self.connect_machine_shown();
+            self.connect_shown();
         }
+        self.changed();
+    }
+
+    /// Show the Lead of the machine added as `machine` in the Lead panel (this
+    /// machine's for `None`), connecting to it; remembered. A Projects panel that
+    /// follows the Lead shows that machine's projects from then on.
+    pub fn show_lead(&mut self, machine: Option<&str>) -> anyhow::Result<()> {
+        if let Some(name) = machine {
+            anyhow::ensure!(self.machine(name).is_some(), "No machine {name} is added");
+        }
+        self.set_lead_machine(machine.map(str::to_string));
+        Ok(())
+    }
+
+    /// Show the Lead of `machine`, one added (this machine's for `None`), and remember it.
+    fn set_lead_machine(&mut self, machine: Option<String>) {
+        {
+            let mut state = self.state.borrow_mut();
+            state.lead_machine = machine;
+            state.save();
+        }
+        self.connect_shown();
         self.changed();
     }
 
@@ -328,22 +359,45 @@ impl Ide {
     pub fn machine_shown(&self) -> Option<&Rc<dyn RemoteMachine>> {
         match &self.state.borrow().projects_filter {
             Some(ProjectsFilter::Machine(name)) => self.machine(name),
+            Some(ProjectsFilter::Lead) => self.lead_machine(),
             _ => None,
         }
     }
 
-    /// Connect to the machine shown, and to its Lead.
-    fn connect_machine_shown(&self) {
+    /// The machine whose Lead the Lead panel shows; `None` for this one.
+    pub fn lead_machine(&self) -> Option<&Rc<dyn RemoteMachine>> {
+        self.state.borrow().lead_machine.as_deref().and_then(|name| self.machine(name))
+    }
+
+    /// Connect to the machine whose projects show, and to the one whose Lead shows: to
+    /// the machine it is reached through while it is not known yet, which then says
+    /// which machines it added. Following the Lead, connect to the machines the Lead's
+    /// machine added too, whose projects show.
+    fn connect_shown(&self) {
         if let Some(machine) = self.machine_shown() {
             machine.connect();
-            machine.lead().connect();
+        }
+        let Some(lead) = self.state.borrow().lead_machine.clone() else { return };
+        let Some(machine) = self.machine(&lead) else {
+            let known = std::iter::successors(reached_through(&lead), |name| reached_through(name)).find_map(|name| self.machine(name));
+            if let Some(machine) = known {
+                machine.connect();
+            }
+            return;
+        };
+        machine.connect();
+        machine.lead().connect();
+        if self.state.borrow().projects_filter == Some(ProjectsFilter::Lead) {
+            let added = self.machines.iter().filter(|entry| reached_through(&entry.name()) == Some(lead.as_str()));
+            for entry in added {
+                entry.machine.connect();
+            }
         }
     }
 
-    /// The Lead to show: that of the machine whose projects the Projects panel shows,
-    /// else this machine's.
+    /// The Lead to show: that of the machine [`Self::show_lead`] chose, else this machine's.
     pub fn lead_shown(&mut self) -> WorkspaceHandle {
-        if let Some(machine) = self.machine_shown() {
+        if let Some(machine) = self.lead_machine() {
             return WorkspaceHandle::Remote(machine.lead());
         }
         WorkspaceHandle::Local { workspace: self.lead_workspace(), frontend: self.frontend }
@@ -616,28 +670,30 @@ impl Ide {
     }
 
     /// Add `machine` of remote plugin `plugin`, unless one of its name is there, and
-    /// show its projects and its Lead.
+    /// show its Lead, and its projects unless the Projects panel follows the Lead.
     pub fn add_machine(&mut self, plugin: &str, machine: Rc<dyn RemoteMachine>) {
         let name = machine.name();
         if self.machine(&name).is_none() {
-            follow_projects(self.this.clone(), &machine);
-            self.machines.push(MachineEntry { plugin: plugin.to_string(), machine });
+            self.take_machine(plugin, machine);
             self.persist();
         }
-        let view = ProjectsView { filter: Some(ProjectsFilter::Machine(name)), ..self.projects_view() };
-        self.set_projects_view(view);
+        if self.state.borrow().projects_filter != Some(ProjectsFilter::Lead) {
+            let view = ProjectsView { filter: Some(ProjectsFilter::Machine(name.clone())), ..self.projects_view() };
+            self.set_projects_view(view);
+        }
+        self.set_lead_machine(Some(name));
     }
 
-    /// Remove the machine added as `name`, and its projects from the list; they go on
-    /// there. Showing it, the list shows this machine's projects instead.
+    /// Remove the machine added as `name`, with the machines it added, and their projects
+    /// from the list; they go on there. Showing it, the list shows this machine's
+    /// projects instead, and the Lead panel this machine's Lead.
     pub fn remove_machine(&mut self, name: &str) -> anyhow::Result<()> {
-        let ix = self.machines.iter().position(|entry| entry.name() == name).ok_or_else(|| anyhow::anyhow!("No machine {name} is added"))?;
-        let entry = self.machines.remove(ix);
-        entry.machine.lead().disconnect();
-        entry.machine.disconnect();
-        let on_it: Vec<usize> = self.projects_on(name).collect();
-        for ix in on_it.into_iter().rev() {
-            self.detach_project(ix);
+        anyhow::ensure!(self.machine(name).is_some(), "No machine {name} is added");
+        anyhow::ensure!(reached_through(name).is_none(), "{name} was added by another machine; remove it there");
+        self.drop_machine(name);
+        let lead = self.state.borrow().lead_machine.clone();
+        if lead.is_some_and(|lead| within(&lead, name)) {
+            self.state.borrow_mut().lead_machine = None;
         }
         if self.state.borrow().projects_filter == Some(ProjectsFilter::Machine(name.to_string())) {
             let view = ProjectsView { filter: Some(ProjectsFilter::ThisMachine), ..self.projects_view() };
@@ -646,6 +702,51 @@ impl Ide {
         self.persist();
         self.changed();
         Ok(())
+    }
+
+    /// Take `machine` of remote plugin `plugin` into the list, following its projects
+    /// and the machines it added.
+    fn take_machine(&mut self, plugin: &str, machine: Rc<dyn RemoteMachine>) {
+        follow_projects(self.this.clone(), &machine);
+        follow_machines(self.this.clone(), &machine);
+        self.machines.push(MachineEntry { plugin: plugin.to_string(), machine });
+    }
+
+    /// Take machine `name` out of the list, with the machines reached through it and
+    /// the projects of them all, disconnecting from them.
+    fn drop_machine(&mut self, name: &str) {
+        let (gone, kept): (Vec<MachineEntry>, Vec<MachineEntry>) = std::mem::take(&mut self.machines).into_iter().partition(|entry| within(&entry.name(), name));
+        self.machines = kept;
+        for entry in gone {
+            entry.machine.lead().disconnect();
+            entry.machine.disconnect();
+            let on_it: Vec<usize> = self.projects_on(&entry.name()).collect();
+            for ix in on_it.into_iter().rev() {
+                self.detach_project(ix);
+            }
+        }
+    }
+
+    /// Machine `through` has added `machines` now: take in those not in the list yet,
+    /// and drop those it removed.
+    fn follow_added(&mut self, through: &str, machines: Vec<Rc<dyn RemoteMachine>>) {
+        let Some(plugin) = self.machines.iter().find(|entry| entry.name() == through).map(|entry| entry.plugin.clone()) else { return };
+        let removed: Vec<String> = self
+            .machines
+            .iter()
+            .map(MachineEntry::name)
+            .filter(|name| reached_through(name) == Some(through) && !machines.iter().any(|machine| machine.name() == *name))
+            .collect();
+        for name in removed {
+            self.drop_machine(&name);
+        }
+        for machine in machines {
+            if self.machine(&machine.name()).is_none() {
+                self.take_machine(&plugin, machine);
+            }
+        }
+        self.connect_shown();
+        self.changed();
     }
 
     /// The indexes of the projects of machine `name`.
@@ -739,9 +840,15 @@ impl Ide {
     /// Save which projects are listed and which one is shown.
     pub fn persist(&self) {
         let mut state = self.state.borrow_mut();
-        state.projects = self.projects.iter().map(ProjectEntry::saved).collect();
+        let added_here = |name: &str| reached_through(name).is_none();
+        state.projects = self.projects.iter().filter(|p| p.remote().is_none_or(|remote| added_here(&remote.location()))).map(ProjectEntry::saved).collect();
         state.active_project = self.active.map(|ix| self.projects[ix].path.clone());
-        state.machines = self.machines.iter().map(|entry| SavedRemote { plugin: entry.plugin.clone(), data: entry.machine.saved() }).collect();
+        state.machines = self
+            .machines
+            .iter()
+            .filter(|entry| added_here(&entry.name()))
+            .map(|entry| SavedRemote { plugin: entry.plugin.clone(), data: entry.machine.saved() })
+            .collect();
         state.save();
     }
 
@@ -828,6 +935,24 @@ fn follow_projects(ide: WeakModel<Ide>, machine: &Rc<dyn RemoteMachine>) {
     .detach();
 }
 
+/// Keep the list of machines in step with those `machine` added, for as long as the
+/// engine and the machine are there.
+fn follow_machines(ide: WeakModel<Ide>, machine: &Rc<dyn RemoteMachine>) {
+    let (name, machines) = (machine.name(), machine.machines());
+    runtime::spawn(async move {
+        while let Ok(machines) = machines.recv().await {
+            let Some(ide) = ide.upgrade() else { break };
+            ide.update(|ide| ide.follow_added(&name, machines));
+        }
+    })
+    .detach();
+}
+
+/// Whether machine `name` is `machine`, or reached through it.
+fn within(name: &str, machine: &str) -> bool {
+    name == machine || name.strip_prefix(machine).is_some_and(|rest| rest.starts_with(THROUGH))
+}
+
 /// The machine `saved`, unless its plugin is gone or cannot read what it saved.
 fn restore_machine(plugins: &Plugins, saved: &SavedRemote, events: &Events) -> Option<MachineEntry> {
     let plugin = plugins.remotes().by_kind(&saved.plugin)?;
@@ -868,7 +993,13 @@ fn move_item<T>(list: &mut Vec<T>, active: &mut Option<usize>, from: usize, to: 
 
 #[cfg(test)]
 mod tests {
-    use super::move_item;
+    use super::{move_item, within};
+
+    #[test]
+    fn a_machine_holds_those_reached_through_it() {
+        assert!(within("workpc", "workpc") && within("workpc/buildbox", "workpc") && within("workpc/a/b", "workpc"));
+        assert!(!within("workpc2", "workpc") && !within("workpc", "workpc/buildbox"));
+    }
 
     fn moved(from: usize, to: usize, active: Option<usize>) -> (Vec<char>, Option<usize>, bool) {
         let mut list = vec!['a', 'b', 'c', 'd'];

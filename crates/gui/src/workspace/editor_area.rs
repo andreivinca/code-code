@@ -7,6 +7,7 @@ use gpui_kit::component::diff::Diff;
 use gpui_kit::component::input::{Editor, Escape, Replace, Search};
 use gpui_kit::component::menu::{ContextMenuExt as _, PopupMenuItem};
 use gpui_kit::component::scroll::ScrollableMask;
+use gpui_kit::component::tooltip::Tooltip;
 use gpui_kit::component::{ActiveTheme as _, Icon, InteractiveElementExt as _, Sizable as _, h_flex, v_flex};
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
@@ -87,6 +88,7 @@ impl WorkspaceView {
                 let _ = move_weak.update(cx, |this, cx| this.send(Command::MoveDocument { from, to }, window, cx));
             };
             let dragged = DraggedTab { strip, ix };
+            let title = doc.title.clone();
             let tab = tabs::tab(("doc-tab", ix), group, is_active, colors)
                 .occlude()
                 .child({
@@ -99,6 +101,7 @@ impl WorkspaceView {
                 })
                 .when(doc.is_diff(), |el| el.child(div().text_xs().text_color(rgb(theme::MODIFIED)).child("changes")))
                 .child(close)
+                .tooltip(move |window, cx| Tooltip::new(title.clone()).build(window, cx))
                 .on_click(cx.listener(move |this, _, window, cx| this.send(Command::ActivateDocument { ix, focus: true }, window, cx)))
                 .on_mouse_down(
                     MouseButton::Middle,

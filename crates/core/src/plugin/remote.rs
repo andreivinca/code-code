@@ -82,14 +82,38 @@ pub enum Found {
     Projects(Vec<RemoteProject>),
 }
 
+/// What joins the names of the machines a machine is reached through to its own, in
+/// the name of a machine another machine added (`workpc/buildbox`).
+pub const THROUGH: char = '/';
+
+/// The machine that added machine `name`, when another one did; `None` for one added here.
+pub fn reached_through(name: &str) -> Option<&str> {
+    name.rsplit_once(THROUGH).map(|(through, _)| through)
+}
+
+/// This computer, for people: the user code-code runs as, at its host name (`me@workpc`).
+pub fn this_computer() -> String {
+    let host = gethostname::gethostname().to_string_lossy().into_owned();
+    match std::env::var("USER").or_else(|_| std::env::var("USERNAME")) {
+        Ok(user) if !user.is_empty() => format!("{user}@{host}"),
+        _ => host,
+    }
+}
+
 /// Another machine: its projects and its Lead, the terminal where the agent leading
 /// the work there runs.
 pub trait RemoteMachine {
     /// Its name, for people and agents ("build-server"); also the
-    /// [`RemoteWorkspace::location`] of its workspaces.
+    /// [`RemoteWorkspace::location`] of its workspaces. For a machine another machine
+    /// added, the names of the machines it is reached through come first, joined by
+    /// [`THROUGH`] (`workpc/buildbox`).
     fn name(&self) -> String;
 
     fn connection(&self) -> Connection;
+
+    /// The computer it is, as it said when last connected: the user its code-code runs
+    /// as, at its host name (`me@workpc`); `None` until it has said.
+    fn computer(&self) -> Option<String>;
 
     /// Connect, unless connected or connecting; its projects come in [`Self::projects`].
     fn connect(&self);
@@ -97,6 +121,10 @@ pub trait RemoteMachine {
     /// The projects it has open, all of them each time they change, for as long as it
     /// is connected. Asked once, when the engine takes the machine.
     fn projects(&self) -> Receiver<Vec<RemoteProject>>;
+
+    /// The machines it added, reached through it, all of them each time they change,
+    /// for as long as it is connected. Asked once, when the engine takes the machine.
+    fn machines(&self) -> Receiver<Vec<Rc<dyn RemoteMachine>>>;
 
     /// Its Lead's workspace; it connects when first shown.
     fn lead(&self) -> Rc<dyn RemoteWorkspace>;

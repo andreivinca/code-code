@@ -1,15 +1,19 @@
 //! Serving this machine's projects and Lead to code-codes of other machines. Each
 //! connection is a session: a frontend of this engine, like the window, that
 //! shows the workspaces it attached to and sends them commands. What changes in
-//! them is sent back as [`WorkspaceUpdate`]s, a few at a time; the list of projects,
-//! when the session watches it, as a whole.
+//! them is sent back as [`WorkspaceUpdate`]s, a few at a time; the lists of projects
+//! and of machines, when the session watches them, as a whole. A session also
+//! reaches the machines added here through tunnels: this machine connects to them,
+//! and passes the messages on.
 
 use std::cell::RefCell;
 use std::collections::{HashMap, HashSet};
 use std::io::{BufRead, BufReader, BufWriter};
 use std::net::{TcpListener, TcpStream};
 use std::path::{Path, PathBuf};
+use std::process::Child;
 use std::rc::Rc;
+use std::sync::{Arc, Mutex, PoisonError};
 use std::time::Duration;
 
 use anyhow::Context as _;
@@ -18,13 +22,15 @@ use code_code_core::events::{DocumentId, Event, FrontendId, WorkspaceId};
 use code_code_core::ide::ProjectEntry;
 use code_code_core::paths::same_path;
 use code_code_core::plugin::FOLDER_KIND;
-use code_code_core::plugin::remote::{AgentTools, RemoteProjectInfo};
+use code_code_core::plugin::remote::{AgentTools, RemoteProjectInfo, reached_through, this_computer};
 use code_code_core::runtime::{self, Model, WeakModel};
 use code_code_core::workspace::{Reply, TextSource, Workspace, WorkspaceState as _};
 use serde_json::Value;
 use smol::channel::{Receiver, Sender, unbounded};
 
+use crate::connect::{Ending, Ssh};
 use crate::endpoint::Endpoint;
+use crate::host::{DEFAULT_PROGRAM, Hosts, Incoming, spawn_connection};
 use crate::protocol::{self, ClientMessage, Entry, Listing, Request, Response, ServerMessage, Target};
 use crate::replica::WorkspaceData;
 use crate::text::TextDelta;
@@ -33,8 +39,9 @@ use crate::text::TextDelta;
 const BATCH: Duration = Duration::from_millis(25);
 
 /// Take connections from code-codes of other machines, as the relay hands them
-/// over. Fails when no port can be had or the endpoint file cannot be written.
-pub(crate) fn serve(ide: &Model<Ide>, tools: Rc<dyn AgentTools>) -> anyhow::Result<()> {
+/// over; `hosts` says where code-code is on the machines added here. Fails when no
+/// port can be had or the endpoint file cannot be written.
+pub(crate) fn serve(ide: &Model<Ide>, tools: Rc<dyn AgentTools>, hosts: &Hosts) -> anyhow::Result<()> {
     let listener = TcpListener::bind(("127.0.0.1", 0))?;
     let endpoint = Endpoint::new(listener.local_addr()?.port());
     endpoint.publish()?;
@@ -50,12 +57,12 @@ pub(crate) fn serve(ide: &Model<Ide>, tools: Rc<dyn AgentTools>) -> anyhow::Resu
             });
         }
     });
-    let ide = ide.downgrade();
+    let (ide, hosts) = (ide.downgrade(), hosts.clone());
     runtime::spawn(async move {
         while let Ok(connection) = accepted.recv().await {
             let Some(model) = ide.upgrade() else { break };
             let events = model.read().events().subscribe();
-            let session = Rc::new(RefCell::new(Session::new(ide.clone(), connection.out, tools.clone())));
+            let session = Rc::new(RefCell::new(Session::new(ide.clone(), connection.out, tools.clone(), hosts.clone())));
             runtime::spawn(Session::run(session, connection.incoming, events)).detach();
         }
         endpoint.withdraw();
@@ -113,6 +120,23 @@ struct Attached {
     changed: bool,
 }
 
+/// A tunnel a client opened to a machine added here.
+struct Tunnel {
+    /// Where what the client says to that machine goes.
+    out: Sender<Value>,
+    /// The `ssh` process carrying the connection to that machine, once it is made.
+    ssh: Arc<Mutex<Option<Child>>>,
+}
+
+impl Drop for Tunnel {
+    fn drop(&mut self) {
+        if let Some(child) = self.ssh.lock().unwrap_or_else(PoisonError::into_inner).as_mut() {
+            let _ = child.kill();
+            let _ = child.wait();
+        }
+    }
+}
+
 /// One client's connection, on the engine's thread.
 struct Session {
     ide: WeakModel<Ide>,
@@ -120,9 +144,17 @@ struct Session {
     frontend: FrontendId,
     out: Sender<Value>,
     tools: Rc<dyn AgentTools>,
+    /// Where code-code is on the machines added here.
+    hosts: Hosts,
     attached: HashMap<WorkspaceId, Attached>,
     /// The list of projects as the client last had it, while it watches the list.
     watched_projects: Option<Vec<RemoteProjectInfo>>,
+    /// The machines added here as the client last had them, while it watches them.
+    watched_machines: Option<Vec<String>>,
+    /// The tunnels the client opened, by id.
+    tunnels: HashMap<u64, Tunnel>,
+    /// The id of the next tunnel.
+    next_tunnel: u64,
     /// Whether changes are waiting to be sent.
     batching: bool,
 }
@@ -135,8 +167,20 @@ enum Input {
 }
 
 impl Session {
-    fn new(ide: WeakModel<Ide>, out: Sender<Value>, tools: Rc<dyn AgentTools>) -> Self {
-        Self { ide, frontend: FrontendId::next(), out, tools, attached: HashMap::new(), watched_projects: None, batching: false }
+    fn new(ide: WeakModel<Ide>, out: Sender<Value>, tools: Rc<dyn AgentTools>, hosts: Hosts) -> Self {
+        Self {
+            ide,
+            frontend: FrontendId::next(),
+            out,
+            tools,
+            hosts,
+            attached: HashMap::new(),
+            watched_projects: None,
+            watched_machines: None,
+            tunnels: HashMap::new(),
+            next_tunnel: 1,
+            batching: false,
+        }
     }
 
     async fn run(this: Rc<RefCell<Self>>, incoming: Receiver<Value>, events: Receiver<Event>) {
@@ -168,9 +212,17 @@ impl Session {
         match message {
             ClientMessage::Hello { .. } => {
                 let session = this.borrow();
-                session.send(ServerMessage::Welcome { version: protocol::version(), frontend: session.frontend });
+                session.send(ServerMessage::Welcome { version: protocol::version(), frontend: session.frontend, computer: this_computer() });
             }
             ClientMessage::Request { id, request } => Self::on_request(this, id, request),
+            ClientMessage::Tunnel { tunnel, message } => {
+                if let Some(tunnel) = this.borrow().tunnels.get(&tunnel) {
+                    let _ = tunnel.out.try_send(message);
+                }
+            }
+            ClientMessage::CloseTunnel { tunnel } => {
+                this.borrow_mut().tunnels.remove(&tunnel);
+            }
         }
     }
 
@@ -208,6 +260,12 @@ impl Session {
                 session.watched_projects = Some(projects.clone());
                 Ok(Response::Projects(projects))
             }),
+            Request::WatchMachines => Self::answer(this, id, |session| {
+                let machines = session.machines()?;
+                session.watched_machines = Some(machines.clone());
+                Ok(Response::Machines(machines))
+            }),
+            Request::OpenTunnel { machine, hello } => Self::answer(this, id, |session| session.open_tunnel(machine, hello)),
             Request::CloseProject { path } => Self::answer(this, id, |session| session.close_project(&path)),
             Request::OpenProject { path } => Self::answer(this, id, |session| session.open_project(path)),
             Request::ListDirectory { path } => Self::answer(this, id, |session| session.list_directory(path)),
@@ -239,6 +297,41 @@ impl Session {
         let ide = self.ide()?;
         let projects = ide.read().projects().iter().filter(|p| !p.is_remote()).map(info_of).collect();
         Ok(projects)
+    }
+
+    /// The names of the machines added here.
+    fn machines(&self) -> anyhow::Result<Vec<String>> {
+        let ide = self.ide()?;
+        let machines = ide.read().machines().iter().map(|entry| entry.name()).filter(|name| reached_through(name).is_none()).collect();
+        Ok(machines)
+    }
+
+    /// Connect to the code-code of `machine`, added here, saying the client's `hello`;
+    /// what it says goes to the client through the new tunnel, as this machine hears it.
+    fn open_tunnel(&mut self, machine: String, hello: Value) -> anyhow::Result<Response> {
+        anyhow::ensure!(self.machines()?.contains(&machine), "No machine {machine} is added there");
+        let program = self.hosts.program(&machine).unwrap_or_else(|| DEFAULT_PROGRAM.to_string());
+        let tunnel = self.next_tunnel;
+        self.next_tunnel += 1;
+        let (out, outgoing) = unbounded::<Value>();
+        let (to_tunnel, incoming) = unbounded::<Incoming>();
+        let ssh = Arc::new(Mutex::new(None));
+        spawn_connection(Ssh::new(&machine, Vec::new()), program, hello, None, ssh.clone(), outgoing, to_tunnel);
+        let client = self.out.clone();
+        runtime::spawn(async move {
+            while let Ok(incoming) = incoming.recv().await {
+                let (message, ended) = match incoming {
+                    Incoming::Message(message) => (ServerMessage::Tunnelled { tunnel, message }, false),
+                    Incoming::Ended(Ending { reason, program_missing }) => (ServerMessage::TunnelEnded { tunnel, reason, program_missing }, true),
+                };
+                if client.try_send(protocol::encode(&message)).is_err() || ended {
+                    break;
+                }
+            }
+        })
+        .detach();
+        self.tunnels.insert(tunnel, Tunnel { out, ssh });
+        Ok(Response::Tunnel { tunnel })
     }
 
     fn close_project(&mut self, path: &Path) -> anyhow::Result<Response> {
@@ -343,6 +436,7 @@ impl Session {
             Event::ProjectsChanged => {
                 session.drop_closed();
                 session.send_projects();
+                session.send_machines();
             }
             Event::OpenUrl(url) => {
                 if !session.attached.is_empty() {
@@ -406,6 +500,16 @@ impl Session {
         if *watched != projects {
             self.watched_projects = Some(projects.clone());
             self.send(ServerMessage::Projects(projects));
+        }
+    }
+
+    /// Send the machines added here, when the client watches them and they changed.
+    fn send_machines(&mut self) {
+        let Some(watched) = &self.watched_machines else { return };
+        let Ok(machines) = self.machines() else { return };
+        if *watched != machines {
+            self.watched_machines = Some(machines.clone());
+            self.send(ServerMessage::Machines(machines));
         }
     }
 

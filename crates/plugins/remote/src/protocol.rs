@@ -22,6 +22,10 @@ pub(crate) enum ClientMessage {
     /// The first message: which code-code is asking.
     Hello { version: String },
     Request { id: u64, request: Request },
+    /// A message for the code-code at the other end of tunnel `tunnel`.
+    Tunnel { tunnel: u64, message: Value },
+    /// The client is done with tunnel `tunnel`.
+    CloseTunnel { tunnel: u64 },
 }
 
 /// What a client asks; each is answered by a [`ServerMessage::Response`] with its id.
@@ -49,6 +53,14 @@ pub(crate) enum Request {
     EditDocument { workspace: WorkspaceId, id: DocumentId, base: u64, delta: TextDelta },
     /// Answers [`Response::Tool`]: an MCP tool of the server, run on its projects.
     Tool { name: String, args: Value },
+    /// Answers [`Response::Machines`]: the names of the machines added there; a
+    /// [`ServerMessage::Machines`] follows each change of them.
+    WatchMachines,
+    /// Answers [`Response::Tunnel`]: connect to the code-code of `machine`, added
+    /// there, saying `hello` first. What it says comes as [`ServerMessage::Tunnelled`],
+    /// and [`ClientMessage::Tunnel`] says something to it: the client talks to it
+    /// through the server, as the server reaches it.
+    OpenTunnel { machine: String, hello: Value },
 }
 
 /// A workspace of the server a client shows.
@@ -74,7 +86,13 @@ impl Target {
 #[derive(Serialize, Deserialize)]
 pub(crate) enum ServerMessage {
     /// The answer to [`ClientMessage::Hello`]: who the client is to the server.
-    Welcome { version: String, frontend: FrontendId },
+    Welcome {
+        version: String,
+        frontend: FrontendId,
+        /// The computer the server runs on (`me@workpc`).
+        #[serde(default)]
+        computer: String,
+    },
     Response { id: u64, result: Result<Response, String> },
     /// What changed in an attached workspace.
     Update { workspace: WorkspaceId, update: WorkspaceUpdate },
@@ -90,6 +108,13 @@ pub(crate) enum ServerMessage {
     CopyToClipboard(String),
     /// Something failed in an attached workspace, for the user to see.
     Error { workspace: WorkspaceId, title: String, message: String },
+    /// The machines added there changed, for a client that watches them.
+    Machines(Vec<String>),
+    /// What the code-code at the other end of tunnel `tunnel` said.
+    Tunnelled { tunnel: u64, message: Value },
+    /// Tunnel `tunnel` closed: its connection ended, for `reason`. `program_missing`
+    /// says it ended because that machine has no code-code where it was looked for.
+    TunnelEnded { tunnel: u64, reason: String, program_missing: bool },
 }
 
 #[derive(Serialize, Deserialize)]
@@ -100,6 +125,8 @@ pub(crate) enum Response {
     Attached { workspace: WorkspaceId },
     Reply(Reply),
     Tool(Value),
+    Machines(Vec<String>),
+    Tunnel { tunnel: u64 },
 }
 
 /// What is in a folder of the server's machine.

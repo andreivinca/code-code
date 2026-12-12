@@ -255,3 +255,27 @@ Short records of choices that are not obvious from the code. Newest last.
   machine's. Remote projects saved without their machine (from Add Remote Project) are not
   restored: add the machine. Reaching a machine through another one (a machine of workpc,
   seen from here) is left for later: `machine` forwarding already works the same at every hop.
+- **Amended:** the Lead and the filter are chosen apart. The Lead panel shows the Lead picked
+  last (the button on a machine's bar in the always-grouped Projects panel, or adding a
+  machine, from the Lead panel's header); the filter's **Follow the Lead** shows the projects
+  of whichever machine that is. Picking a machine in the filter no longer moves the Lead.
+
+## D-19 Going from machine to machine, through the machines that added them
+
+- **Context:** workpc runs a code-code that added machines of its own (buildbox). From this
+  machine, the user wants to reach buildbox's Lead and projects as workpc sees them, without
+  copying ssh keys to workpc or reaching buildbox from here.
+- **Decision:** a machine's code-code relays. `OpenTunnel` asks workpc's server to connect to
+  a machine it added, the way workpc connects anywhere, and to pass the protocol's messages
+  both ways inside the connection to workpc. Here, a `Host` whose transport is such a tunnel
+  is like any other, so attaching, the Lead, projects and MCP calls work unchanged, and
+  tunnels nest. A machine reached so is named by its path (`workpc/buildbox`); servers say
+  which machines they added (`WatchMachines`), and the engine keeps them in its list while
+  the machine that added them is connected. The Lead panel's header is the path: back one
+  step, and `./workpc`, `../buildbox` (a dot per machine from here) as a menu of the
+  machines beside it. **Follow the Lead**, the default once a machine is added, shows in the
+  Projects panel what the Lead's machine's own panel shows: its projects and its machines'.
+- **Consequences:** only machines added here are saved; the others come back from the
+  machines that added them. A password an inner hop asks for cannot be typed from here: the
+  machine that reaches it needs keys of its own. A page an app opens on a machine reached
+  through another opens here without its port brought over.

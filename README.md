@@ -32,10 +32,14 @@ JavaScript code intelligence from TypeScript's. Runs on Windows and Linux.
 - **The Lead** (far left): one terminal per machine, where the agent leading the work on
   that machine runs (Claude orchestrating the projects, say). It lives in the engine, so the
   window that shows it is only a view of it.
-- **Other machines** (the Projects panel's machine menu > Add code-code Machine...): another
-  machine's code-code, reached over ssh like VS Code's Remote-SSH. Pick it in that menu to see
-  it as it sees itself: its projects in the Projects panel, kept in step with the ones it has
-  open, and its Lead in the Lead panel, to type in. Its projects run there, and both machines
+- **Other machines** (**+** in the Lead panel's header > Add Remote code-code Machine...):
+  another machine's code-code, reached over ssh like VS Code's Remote-SSH. The Projects panel
+  groups the projects by machine, each under a bar with the computer's name (`user@host`) and
+  a button that shows its Lead in the Lead panel, to type in. **Follow the Lead** (the
+  default) shows the Projects panel as the machine whose Lead you see shows it: its projects,
+  kept in step with the ones it has open, and the machines it added, whose Leads you can go
+  on to through it (`../buildbox`, two hops away), with no keys copied anywhere. Back in the
+  Lead's header goes one step up. Its projects run there, and both machines
   share their live workspaces: files, terminals, builds and debugging.
 - **Go to Definition** (F12, Ctrl+click) in C# files of a .NET project, across the
   solution and into decompiled framework source, from the Roslyn language server
@@ -165,7 +169,8 @@ The window adds tools for its own layout:
 | `set_lead_panel_visibility` / `set_projects_panel_visibility` / `set_right_panel_visibility` | Show or hide the Lead panel / the Projects panel / the right panel |
 | `select_right_panel_tab` | Show the Solution Explorer, Search or Changes in the right panel |
 | `set_changes_layout` | Lay out the Changes panel as a tree or a list |
-| `set_projects_view` | Pick the machine the Projects panel (and the Lead panel) shows, group and search it |
+| `set_projects_view` | Pick the machine the Projects panel (and the Lead panel) shows, and search it |
+| `show_lead` | Show this machine's Lead, or another machine's, in the Lead panel |
 
 Those, and the tools that only change what a project shows (`open_file`, navigation,
 `reveal_in_explorer`, selecting and moving tabs, the bottom panel), are UI tools: they help the

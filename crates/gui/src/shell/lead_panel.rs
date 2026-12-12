@@ -1,19 +1,29 @@
 //! The Lead panel, left of the Projects panel: the one terminal where the agent
 //! leading the work on a machine runs. It shows this machine's Lead, or the Lead of
-//! the machine the Projects panel shows; the terminal runs on that machine.
+//! the machine chosen last; the terminal runs on that machine. Its header goes from
+//! machine to machine, as a path that starts at this machine (`../buildbox` is a
+//! machine buildbox, added by a machine added here), and adds machines.
+
+use std::rc::Rc;
 
 use code_code_core::events::TerminalId;
 use code_code_core::handle::WorkspaceHandle;
-use code_code_core::plugin::remote::Connection;
+use code_code_core::plugin::remote::{Connection, THROUGH, reached_through};
 use code_code_core::state::SharedState;
 use code_code_core::workspace::{Command, Focus};
 use gpui_kit::component::button::{Button, ButtonVariants as _};
+use gpui_kit::component::menu::{DropdownMenu as _, PopupMenuItem};
 use gpui_kit::component::resizable::{HandleEdge, resize_handle};
-use gpui_kit::component::{ActiveTheme as _, Sizable as _, h_flex, v_flex};
+use gpui_kit::component::{ActiveTheme as _, IconName, Sizable as _, h_flex, v_flex};
 use gpui_kit::*;
 
+use super::Shell;
 use crate::terminal::TerminalView;
-use crate::ui::tabs;
+use crate::ui::{buttons, tabs};
+use crate::workspace::RemoteCommand;
+
+/// What the header calls this machine.
+const THIS_MACHINE: &str = "This Machine";
 
 const MIN_PANEL_WIDTH: Pixels = px(200.);
 const MAX_PANEL_WIDTH: Pixels = px(1200.);
@@ -21,6 +31,9 @@ const MAX_PANEL_WIDTH: Pixels = px(1200.);
 /// The Lead panel. Shared by every workspace view, which places it in its layout
 /// while it is visible.
 pub struct LeadPanel {
+    shell: WeakEntity<Shell>,
+    /// The remote plugins' entries that add a machine, each a button of the header.
+    remote_commands: Rc<[RemoteCommand]>,
     /// The workspace of the Lead shown.
     model: WorkspaceHandle,
     /// The view of its terminal, while it has one.
@@ -41,12 +54,19 @@ impl Render for ResizePanel {
 }
 
 impl LeadPanel {
-    /// The panel of the Lead `model`, as wide as it was last time.
-    pub(super) fn new(model: WorkspaceHandle, state: SharedState, cx: &mut Context<Self>) -> Self {
+    /// The panel of the Lead `model`, as wide as it was last time, whose header adds
+    /// machines with `remote_commands`.
+    pub(super) fn new(
+        shell: WeakEntity<Shell>,
+        remote_commands: Rc<[RemoteCommand]>,
+        model: WorkspaceHandle,
+        state: SharedState,
+        cx: &mut Context<Self>,
+    ) -> Self {
         let width = state.borrow().lead_width.map(px).unwrap_or(px(420.)).clamp(MIN_PANEL_WIDTH, MAX_PANEL_WIDTH);
         // The keyboard stays where the window puts it at start; later requests move it here.
         let (_, focus_serial) = model.read().focus_request();
-        let mut this = Self { model, view: None, state, width, focus_serial };
+        let mut this = Self { shell, remote_commands, model, view: None, state, width, focus_serial };
         this.sync_view(cx);
         this
     }
@@ -147,19 +167,70 @@ impl LeadPanel {
         cx.notify();
     }
 
+    /// The machine whose Lead shows, with what people call it, and the machines the
+    /// header's menu goes to instead: the one that added it (this one for a machine
+    /// added here) and the machines that one added, each with its label.
+    fn places(&self, cx: &App) -> (Option<String>, String, Vec<(Option<String>, String)>) {
+        let Some(shell) = self.shell.upgrade() else {
+            return (None, THIS_MACHINE.to_string(), Vec::new());
+        };
+        let ide = shell.read(cx).ide().read();
+        let lead = ide.lead_machine().map(|machine| machine.name());
+        let label_of = |name: Option<&str>| {
+            name.and_then(|name| ide.machines().iter().find(|entry| entry.name() == name)).map_or_else(|| THIS_MACHINE.to_string(), |entry| entry.label())
+        };
+        let base = lead.as_deref().and_then(reached_through);
+        let places = std::iter::once((base.map(str::to_string), label_of(base)))
+            .chain(ide.machines().iter().filter(|entry| reached_through(&entry.name()) == base).map(|entry| (Some(entry.name()), entry.label())))
+            .collect();
+        let label = label_of(lead.as_deref());
+        (lead, label, places)
+    }
+
+    /// The title, the way back to the machine that added the Lead's machine, where the
+    /// Lead shown is (a menu of the machines beside it) and the buttons that add machines.
     fn render_header(&self, cx: &App) -> Div {
         let theme = cx.theme();
-        let machine = self.model.location().unwrap_or_else(|| "This Machine".to_string());
+        let (lead, label, places) = self.places(cx);
+        let path = match &lead {
+            Some(name) => format!("{}/{label}", ".".repeat(name.matches(THROUGH).count() + 1)),
+            None => label,
+        };
+        let back = lead.as_deref().map(|name| {
+            let (shell, up) = (self.shell.clone(), reached_through(name).map(str::to_string));
+            buttons::icon_button("lead-back", IconName::ChevronLeft, "Back").on_click(move |_, window, cx| {
+                let _ = shell.update(cx, |s, cx| s.show_lead(up.as_deref(), window, cx));
+            })
+        });
+        let shell = self.shell.clone();
+        let switch = buttons::ghost_button(Button::new("lead-machine")).label(path).small().dropdown_caret(true).dropdown_menu(move |mut menu, _, _| {
+            for (machine, label) in places.iter().cloned() {
+                let (shell, checked) = (shell.clone(), machine == lead);
+                menu = menu.item(PopupMenuItem::new(label).checked(checked).on_click(move |_, window, cx| {
+                    let _ = shell.update(cx, |s, cx| s.show_lead(machine.as_deref(), window, cx));
+                }));
+            }
+            menu
+        });
         h_flex()
             .h(tabs::STRIP_HEIGHT)
             .flex_none()
-            .px_4()
+            .pl_4()
+            .pr_2()
             .gap_2()
             .border_b_1()
             .border_color(theme.border)
             .text_sm()
             .child(div().font_weight(FontWeight::SEMIBOLD).child("Lead"))
-            .child(div().flex_1().min_w_0().truncate().text_xs().text_color(theme.muted_foreground).child(machine))
+            .children(back)
+            .child(div().min_w_0().text_xs().text_color(theme.muted_foreground).child(switch))
+            .child(div().flex_1())
+            .children(self.remote_commands.iter().enumerate().map(|(ix, remote)| {
+                let (shell, kind) = (self.shell.clone(), remote.kind);
+                buttons::icon_button(("add-machine", ix), IconName::Plus, remote.label).on_click(move |_, window, cx| {
+                    let _ = shell.update(cx, |s, cx| s.start_remote_flow(kind, window, cx));
+                })
+            }))
     }
 
     /// What shows while there is no terminal to show: the Lead's machine being

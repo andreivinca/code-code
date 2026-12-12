@@ -56,9 +56,9 @@ impl Shell {
         let remote_error = Ide::serve_remotes(&ide, code_code_mcp::agent_tools(&ide)).err().map(|error| format!("{error:#}"));
         let startup_error = mcp_error.into_iter().chain(remote_error).reduce(|first, second| format!("{first}; {second}"));
         let weak = cx.weak_entity();
-        let panel = cx.new(|cx| ProjectsPanel::new(weak, ide.read().state().clone(), window, cx));
+        let panel = cx.new(|cx| ProjectsPanel::new(weak.clone(), ide.read().state().clone(), window, cx));
         let lead = ide.update(Ide::lead_shown);
-        let lead = cx.new(|cx| LeadPanel::new(lead, ide.read().state().clone(), cx));
+        let lead = cx.new(|cx| LeadPanel::new(weak.clone(), remote_commands.clone(), lead, ide.read().state().clone(), cx));
         let mut this = Self { ide, panel, lead, views: HashMap::new(), shown: None, startup_error, open_commands, remote_commands };
         this.listen(window, cx);
         this.install_close_guard(window, cx);
@@ -88,11 +88,6 @@ impl Shell {
     /// The plugins' menu entries that open a project file (`Open Solution...`).
     pub(crate) fn open_commands(&self) -> Rc<[&'static str]> {
         self.open_commands.clone()
-    }
-
-    /// The remote plugins' entries that add a project of another machine.
-    pub(crate) fn remote_commands(&self) -> Rc<[RemoteCommand]> {
-        self.remote_commands.clone()
     }
 
     /// Hand the engine's events to the views they concern.
@@ -271,6 +266,14 @@ impl Shell {
     pub fn remove_machine(&mut self, machine: &str, window: &mut Window, cx: &mut Context<Self>) {
         if let Err(error) = self.ide.update(|ide| ide.remove_machine(machine)) {
             toasts::show_error(&format!("Could not remove {machine}"), &format!("{error:#}"), window, cx);
+        }
+        self.sync(window, cx);
+    }
+
+    /// Show the Lead of the machine added as `machine` in the Lead panel; this machine's for `None`.
+    pub fn show_lead(&mut self, machine: Option<&str>, window: &mut Window, cx: &mut Context<Self>) {
+        if let Err(error) = self.ide.update(|ide| ide.show_lead(machine)) {
+            toasts::show_error("Could not show the Lead", &format!("{error:#}"), window, cx);
         }
         self.sync(window, cx);
     }

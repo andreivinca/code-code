@@ -1,4 +1,4 @@
-//! Remote plugins' flows ("Add code-code Machine...", opening a project on a
+//! Remote plugins' flows ("Add Remote code-code Machine...", opening a project on a
 //! machine): each step of a flow shows in the palette, and the machine or project it
 //! ends with goes to the shell. A question
 //! the user must answer meanwhile (ssh's password) takes the palette's place, and
@@ -19,7 +19,7 @@ use crate::ui::question::{QuestionBox, QuestionEvent};
 pub struct RemoteCommand {
     /// The plugin's kind.
     pub kind: &'static str,
-    /// "Add code-code Machine..."
+    /// "Add Remote code-code Machine..."
     pub label: &'static str,
 }
 

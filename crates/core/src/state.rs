@@ -9,6 +9,7 @@ use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
 use crate::plugin::Settings;
+use crate::plugin::remote::reached_through;
 
 /// The port the MCP server listens on when the state names none.
 pub const DEFAULT_MCP_PORT: u16 = 47811;
@@ -30,12 +31,10 @@ pub struct AppState {
     /// Whether the Projects panel is hidden.
     #[serde(default)]
     pub projects_hidden: bool,
-    /// The projects the Projects panel shows; `None` for all of them.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
+    /// The projects the Projects panel shows; `None` for all of them. Those of the
+    /// machine whose Lead shows until the user picks.
+    #[serde(default = "following_the_lead")]
     pub projects_filter: Option<ProjectsFilter>,
-    /// Whether the Projects panel groups the projects by the machine they run on.
-    #[serde(default)]
-    pub projects_grouped: bool,
     /// What the Projects panel's search box narrows the list to; not kept between sessions.
     #[serde(skip)]
     pub projects_search: String,
@@ -44,6 +43,9 @@ pub struct AppState {
     /// Whether the Lead panel is hidden.
     #[serde(default)]
     pub lead_hidden: bool,
+    /// The machine added whose Lead the Lead panel shows; this machine's when `None`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub lead_machine: Option<String>,
     /// Height of the bottom panel (a project's terminals), in pixels.
     pub bottom_panel_height: Option<f32>,
     /// Width of the right panel (Explorer, Search, Changes), in pixels.
@@ -63,6 +65,11 @@ pub struct AppState {
     pub machines: Vec<SavedRemote>,
 }
 
+/// The Projects panel's filter until the user picks one: it follows the Lead.
+fn following_the_lead() -> Option<ProjectsFilter> {
+    Some(ProjectsFilter::Lead)
+}
+
 /// Which projects the Projects panel shows, when not all of them.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
@@ -71,6 +78,8 @@ pub enum ProjectsFilter {
     ThisMachine,
     /// Those of the machine with this name, as its remote plugin names it.
     Machine(String),
+    /// Those of the machine whose Lead the Lead panel shows, whichever it is.
+    Lead,
 }
 
 /// How the Changes panel lays out the changed files.
@@ -96,29 +105,45 @@ pub enum RightPanelTab {
     Changes,
 }
 
-/// How the Projects panel shows the list: which projects, and grouped by machine or not.
+/// How the Projects panel shows the list: which projects. It groups them by the machine
+/// they run on.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct ProjectsView {
     /// `None` for all projects.
     pub filter: Option<ProjectsFilter>,
-    pub grouped: bool,
     /// Text a shown project has in its name, path, branch or machine; empty for any.
     pub search: String,
 }
 
 impl ProjectsView {
-    /// Whether the panel shows the project `name` at `path`, on git branch `branch`
-    /// (or its plugin's detail), that runs on `machine` (`None` for this one).
-    pub fn shows(&self, name: &str, path: &Path, branch: &str, machine: Option<&str>) -> bool {
-        let picked = match &self.filter {
-            None => true,
+    /// Whether the panel shows the projects of `machine` (`None` for this one), while
+    /// the Lead panel shows the Lead of `lead` (`None` for this machine's). Following
+    /// the Lead, it shows what that machine's own panel shows: its projects, and those
+    /// of the machines it added; otherwise, this machine's view.
+    pub fn picks(&self, machine: Option<&str>, lead: Option<&str>) -> bool {
+        match &self.filter {
+            None => seen_from(machine, None),
             Some(ProjectsFilter::ThisMachine) => machine.is_none(),
             Some(ProjectsFilter::Machine(wanted)) => machine == Some(wanted.as_str()),
-        };
+            Some(ProjectsFilter::Lead) => seen_from(machine, lead),
+        }
+    }
+
+    /// Whether the panel shows the project `name` at `path`, on git branch `branch`
+    /// (or its plugin's detail), that runs on `machine` (`None` for this one), while
+    /// the Lead panel shows the Lead of `lead` (`None` for this machine's).
+    pub fn shows(&self, name: &str, path: &Path, branch: &str, machine: Option<&str>, lead: Option<&str>) -> bool {
+        let picked = self.picks(machine, lead);
         let query = self.search.trim().to_lowercase();
         let texts = [name.to_string(), path.to_string_lossy().into_owned(), branch.to_string(), machine.unwrap_or_default().to_string()];
         picked && (query.is_empty() || texts.iter().any(|text| text.to_lowercase().contains(&query)))
     }
+}
+
+/// Whether the Projects panel of machine `from` (`None` for this one) lists the projects
+/// of `machine`: they are its own, or those of a machine it added.
+fn seen_from(machine: Option<&str>, from: Option<&str>) -> bool {
+    machine == from || (machine.is_some() && machine.and_then(reached_through) == from)
 }
 
 /// A project of the Projects panel.
@@ -210,7 +235,12 @@ impl AppState {
             .and_then(|p| std::fs::read_to_string(p).ok())
             .or_else(|| legacy().and_then(|p| std::fs::read_to_string(p).ok()))
             .and_then(|t| serde_json::from_str(&t).ok())
-            .unwrap_or_default()
+            .unwrap_or_else(Self::first)
+    }
+
+    /// The state of a first start: what the fields' serde defaults make of nothing.
+    fn first() -> Self {
+        serde_json::from_str("{}").unwrap_or_default()
     }
 
     pub fn save(&self) {
@@ -250,17 +280,40 @@ mod tests {
     fn the_projects_view_picks_by_machine_and_search() {
         let path = PathBuf::from("/src/Api.slnx");
         let all = ProjectsView::default();
-        assert!(all.shows("Api", &path, "main", None));
+        assert!(all.shows("Api", &path, "main", None, None));
         let workpc = ProjectsView { filter: Some(ProjectsFilter::Machine("workpc".into())), ..ProjectsView::default() };
-        assert!(workpc.shows("Api", &path, "main", Some("workpc")));
-        assert!(!workpc.shows("Api", &path, "main", None));
+        assert!(workpc.shows("Api", &path, "main", Some("workpc"), None));
+        assert!(!workpc.shows("Api", &path, "main", None, None));
         let here = ProjectsView { filter: Some(ProjectsFilter::ThisMachine), ..ProjectsView::default() };
-        assert!(here.shows("Api", &path, "main", None) && !here.shows("Api", &path, "main", Some("workpc")));
+        assert!(here.shows("Api", &path, "main", None, None) && !here.shows("Api", &path, "main", Some("workpc"), None));
         let search = |text: &str| ProjectsView { search: text.into(), ..ProjectsView::default() };
-        assert!(search(" API ").shows("Api", &path, "main", None));
-        assert!(search("feature/x").shows("Web", &PathBuf::from("/w"), "feature/x", None));
-        assert!(search("workpc").shows("Web", &PathBuf::from("/w"), "", Some("workpc")));
-        assert!(!search("nope").shows("Api", &path, "main", Some("workpc")));
+        assert!(search(" API ").shows("Api", &path, "main", None, None));
+        assert!(search("feature/x").shows("Web", &PathBuf::from("/w"), "feature/x", None, None));
+        assert!(search("workpc").shows("Web", &PathBuf::from("/w"), "", Some("workpc"), None));
+        assert!(!search("nope").shows("Api", &path, "main", Some("workpc"), None));
+        let lead = ProjectsView { filter: Some(ProjectsFilter::Lead), ..ProjectsView::default() };
+        assert!(lead.shows("Api", &path, "main", Some("workpc"), Some("workpc")));
+        assert!(!lead.shows("Api", &path, "main", None, Some("workpc")));
+    }
+
+    #[test]
+    fn following_the_lead_shows_what_its_machine_shows() {
+        let path = PathBuf::from("/src/Api.slnx");
+        let lead = ProjectsView { filter: Some(ProjectsFilter::Lead), ..ProjectsView::default() };
+        let from_workpc = |machine: Option<&str>| lead.shows("Api", &path, "main", machine, Some("workpc"));
+        assert!(from_workpc(Some("workpc")) && from_workpc(Some("workpc/buildbox")));
+        assert!(!from_workpc(None) && !from_workpc(Some("workpc/buildbox/deep")) && !from_workpc(Some("laptop")));
+        let from_here = |machine: Option<&str>| lead.shows("Api", &path, "main", machine, None);
+        assert!(from_here(None) && from_here(Some("workpc")) && !from_here(Some("workpc/buildbox")));
+        let all = ProjectsView::default();
+        assert!(!all.shows("Api", &path, "main", Some("workpc/buildbox"), None));
+    }
+
+    #[test]
+    fn a_first_start_follows_the_lead() {
+        assert_eq!(AppState::first().projects_filter, Some(ProjectsFilter::Lead));
+        let all: AppState = serde_json::from_str(r#"{ "projects_filter": null }"#).unwrap();
+        assert_eq!(all.projects_filter, None);
     }
 
     #[test]

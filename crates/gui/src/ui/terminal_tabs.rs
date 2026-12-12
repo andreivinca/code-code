@@ -2,6 +2,7 @@
 
 use code_code_core::terminal::{Exit, TerminalKind};
 use code_code_core::workspace::TerminalTab;
+use gpui_kit::component::tooltip::Tooltip;
 use gpui_kit::component::{Icon, IconName, Sizable as _, h_flex};
 use gpui_kit::*;
 
@@ -10,7 +11,7 @@ use crate::ui::buttons;
 use crate::ui::tabs::{self, DraggedTab, TabColors, TabStrip};
 
 /// The tab of `terminal`, at `ix` of its panel's `strip`: an icon for its kind, colored
-/// by how it runs, its title and its close button. A click selects it; the close button
+/// by how it runs, its title (whole in its tooltip) and its close button. A click selects it; the close button
 /// and the middle button close it; dragging it along the strip moves it (`on_move(from, to)`).
 pub fn terminal_tab(
     ix: usize,
@@ -35,6 +36,7 @@ pub fn terminal_tab(
         _ => colors.muted,
     };
     let close_click = on_close.clone();
+    let title = terminal.title.clone();
     let close = tabs::close_button(("close-terminal", ix), group.clone(), active, colors).on_click(move |_, window, cx| {
         cx.stop_propagation();
         close_click(window, cx);
@@ -43,6 +45,7 @@ pub fn terminal_tab(
         .child(Icon::new(icon).xsmall().text_color(color))
         .child(div().max_w(px(220.)).truncate().child(terminal.title.clone()))
         .child(close)
+        .tooltip(move |window, cx| Tooltip::new(title.clone()).build(window, cx))
         .on_click(on_select)
         .on_mouse_down(MouseButton::Middle, move |_, window, cx| on_close(window, cx));
     let tab = tabs::reorderable(tab, DraggedTab { strip, ix }, active, colors, on_move, cx);

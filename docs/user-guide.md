@@ -18,17 +18,23 @@ code-code context [project]    # what you have in front of you, as JSON, for age
 - **Lead** (far left): one terminal, the machine's Lead, where the agent that leads the work
   on that machine runs (start Claude in it to orchestrate the projects). It runs in your home
   folder, whichever project is shown, and stays when projects close. It shows this machine's
-  Lead, or, while the Projects panel shows another machine, that machine's: you type in the
-  agent working there. When its shell ends, **Start Shell** starts another. The panel icon in
+  Lead, or another machine's, picked with the button on that machine's bar in the Projects
+  panel: you type in the agent working there. Its header shows where the Lead is: **This
+  Machine**, `./workpc` for a machine added here, `../buildbox` for a machine workpc added,
+  a dot more for each machine further. That name is a menu of the machines beside it, and
+  the back button before it goes one step up. **+** at the top right adds a machine. When its shell ends, **Start Shell** starts another. The panel icon in
   the Projects panel's part of the status bar (beside MCP), ☰ > View > Lead or Ctrl+Alt+`
   shows or hides the panel. Drag its right edge to resize.
 - **Projects panel** (left): the open projects. Drag its right edge to resize; the panel icon
   at the start of the project's status bar (or ☰ > View > Projects) shows or hides it. The box
   at its top narrows the list to the projects with the typed text in their name, path or
-  branch. The machine menu (the filter button) shows the projects of this machine, of one
-  other machine added (with its Lead in the Lead panel), or all of them; it also adds a
-  machine, and removes the one shown. The button beside it groups the projects by the machine
-  they run on. The choice and the grouping are remembered.
+  branch. The projects are grouped by the machine they run on, each under a bar with the
+  computer's name (`user@host`) and a terminal button that shows that machine's Lead in the
+  Lead panel. The filter menu (the filter button) shows all the projects, those of this
+  machine or of one other machine added, or, once a machine is added, **Follow the Lead**
+  (the default): what the panel of the machine whose Lead shows would show, its projects and
+  those of the machines it added, keeping up as you pick another Lead. It also removes the
+  machine shown. The choice is remembered. **+** opens a project.
 - **Editor** (center) with the **terminal panel** below it: the project's terminals, which run
   where the project runs.
 - **Solution Explorer** (right), with Search and Changes. The panel icon at the end of the
@@ -78,12 +84,16 @@ code-code context [project]    # what you have in front of you, as JSON, for age
 
 ### Other machines
 
-- The machine menu of the Projects panel > **Add code-code Machine...** (also in the command
+- **+** in the Lead panel's header > **Add Remote code-code Machine...** (also in the command
   palette) adds another machine's code-code: pick one used before, a `Host` of
   `~/.ssh/config`, or type `user@host`. The panels then show that machine as it sees itself:
   the Projects panel its projects, which follow the ones it has open (a project it opens joins
   the list, one it closes leaves it), and the Lead panel its Lead. Pick **This Machine** in the
-  same menu to come back.
+  filter menu to come back, or **All Projects** to see every machine's. The button on a
+  machine's bar shows its Lead; the filter changes with it only under **Follow the Lead**.
+- Under **Follow the Lead**, the machines another machine added show too, with their own Lead
+  buttons: go on to their Leads and projects as far as they go. That machine's code-code
+  connects to them for you, so it needs to reach them (with its own keys), not this one.
 - While a machine is shown, **+** > **Open Project on ...** browses that machine's folders (or
   takes a typed path) to open a solution, a project file or a folder there.
 - code-code reaches the machine with `ssh`, like VS Code's Remote-SSH. When code-code runs
@@ -272,7 +282,7 @@ On macOS, Cmd replaces Ctrl for the Ctrl-letter shortcuts.
 
 ## ☰ menu
 
-- **File:** Open Solution, Add code-code Machine, Open File, Save, Save All, Close
+- **File:** Open Solution, Add Remote code-code Machine, Open File, Save, Save All, Close
   Solution, Copy MCP Server URL.
 - **View:** Terminal, New Terminal, Lead, Projects, Right Panel, Sync with Active
   Document.

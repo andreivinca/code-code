@@ -1,4 +1,4 @@
-//! The plugin's MCP tools: what Add code-code Machine and Open Project on a machine
+//! The plugin's MCP tools: what Add Remote code-code Machine and Open Project on a machine
 //! do in the palette, for agents.
 
 use std::path::PathBuf;

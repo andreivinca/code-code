@@ -2,7 +2,7 @@
 //! are shown and driven here as this machine's own. Both machines share each such
 //! workspace live: either one can type in the Lead, open terminals, build, debug and edit.
 //!
-//! Add code-code Machine (the Projects panel's machine menu, or the command palette)
+//! Add Remote code-code Machine (the Projects panel's + menu, or the command palette)
 //! picks a machine ([`flow`]); the project list then follows the projects it has open
 //! ([`machine`]). This machine reaches that machine's code-code with
 //! `ssh <host> code-code --remote-stdio`, which hands the connection to the code-code
@@ -53,7 +53,7 @@ impl RemotePlugin for RemoteCodeCodePlugin {
     }
 
     fn add_label(&self) -> &'static str {
-        "Add code-code Machine..."
+        "Add Remote code-code Machine..."
     }
 
     fn add_flow(&self, events: &Events) -> Box<dyn Flow> {
@@ -85,6 +85,6 @@ impl RemotePlugin for RemoteCodeCodePlugin {
     }
 
     fn serve(&self, ide: &Model<Ide>, tools: Rc<dyn AgentTools>) -> anyhow::Result<()> {
-        server::serve(ide, tools)
+        server::serve(ide, tools, &self.hosts)
     }
 }
