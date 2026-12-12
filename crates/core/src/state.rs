@@ -31,13 +31,12 @@ pub struct AppState {
     /// Whether the Projects panel is hidden.
     #[serde(default)]
     pub projects_hidden: bool,
-    /// The projects the Projects panel shows; `None` for all of them. Those of the
-    /// machine whose Lead shows until the user picks.
-    #[serde(default = "following_the_lead")]
-    pub projects_filter: Option<ProjectsFilter>,
     /// What the Projects panel's search box narrows the list to; not kept between sessions.
     #[serde(skip)]
     pub projects_search: String,
+    /// The machines expanded in the Projects panel; not kept between sessions.
+    #[serde(skip)]
+    pub projects_expanded: Vec<String>,
     /// Width of the Lead panel, left of the Projects panel, in pixels.
     pub lead_width: Option<f32>,
     /// Whether the Lead panel is hidden.
@@ -65,23 +64,6 @@ pub struct AppState {
     pub machines: Vec<SavedRemote>,
 }
 
-/// The Projects panel's filter until the user picks one: it follows the Lead.
-fn following_the_lead() -> Option<ProjectsFilter> {
-    Some(ProjectsFilter::Lead)
-}
-
-/// Which projects the Projects panel shows, when not all of them.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(rename_all = "snake_case")]
-pub enum ProjectsFilter {
-    /// Those that run on this machine.
-    ThisMachine,
-    /// Those of the machine with this name, as its remote plugin names it.
-    Machine(String),
-    /// Those of the machine whose Lead the Lead panel shows, whichever it is.
-    Lead,
-}
-
 /// How the Changes panel lays out the changed files.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
@@ -105,45 +87,48 @@ pub enum RightPanelTab {
     Changes,
 }
 
-/// How the Projects panel shows the list: which projects. It groups them by the machine
-/// they run on.
+/// How the Projects panel shows the list: a tree rooted at the machine whose Lead the Lead
+/// panel shows, its projects, then each machine it added with its projects and the
+/// machines that one added, as deep as they go.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct ProjectsView {
-    /// `None` for all projects.
-    pub filter: Option<ProjectsFilter>,
     /// Text a shown project has in its name, path, branch or machine; empty for any.
+    /// Searching shows what matches in every machine of the tree, expanded or not.
     pub search: String,
+    /// The machines whose projects and machines show under them, by name.
+    pub expanded: Vec<String>,
 }
 
 impl ProjectsView {
-    /// Whether the panel shows the projects of `machine` (`None` for this one), while
-    /// the Lead panel shows the Lead of `lead` (`None` for this machine's). Following
-    /// the Lead, it shows what that machine's own panel shows: its projects, and those
-    /// of the machines it added; otherwise, this machine's view.
-    pub fn picks(&self, machine: Option<&str>, lead: Option<&str>) -> bool {
-        match &self.filter {
-            None => seen_from(machine, None),
-            Some(ProjectsFilter::ThisMachine) => machine.is_none(),
-            Some(ProjectsFilter::Machine(wanted)) => machine == Some(wanted.as_str()),
-            Some(ProjectsFilter::Lead) => seen_from(machine, lead),
+    /// Whether the panel shows the project `name` at `path`, on git branch `branch`
+    /// (or its plugin's detail), that runs on `machine` (`None` for this one), in the
+    /// tree rooted at `root`, the machine whose Lead shows (`None` for this one).
+    pub fn shows(&self, name: &str, path: &Path, branch: &str, machine: Option<&str>, root: Option<&str>) -> bool {
+        let query = self.search.trim().to_lowercase();
+        if query.is_empty() {
+            return self.reveals(machine, root);
         }
+        let texts = [name.to_string(), path.to_string_lossy().into_owned(), branch.to_string(), machine.unwrap_or_default().to_string()];
+        is_under(machine, root) && texts.iter().any(|text| text.to_lowercase().contains(&query))
     }
 
-    /// Whether the panel shows the project `name` at `path`, on git branch `branch`
-    /// (or its plugin's detail), that runs on `machine` (`None` for this one), while
-    /// the Lead panel shows the Lead of `lead` (`None` for this machine's).
-    pub fn shows(&self, name: &str, path: &Path, branch: &str, machine: Option<&str>, lead: Option<&str>) -> bool {
-        let picked = self.picks(machine, lead);
-        let query = self.search.trim().to_lowercase();
-        let texts = [name.to_string(), path.to_string_lossy().into_owned(), branch.to_string(), machine.unwrap_or_default().to_string()];
-        picked && (query.is_empty() || texts.iter().any(|text| text.to_lowercase().contains(&query)))
+    /// Whether the projects of `machine` (`None` for this one) show in the tree rooted at
+    /// `root`: it is the root, or it is expanded and so is every machine it is reached
+    /// through, up to the root.
+    pub fn reveals(&self, machine: Option<&str>, root: Option<&str>) -> bool {
+        if machine == root {
+            return true;
+        }
+        match machine {
+            None => false,
+            Some(name) => self.expanded.iter().any(|expanded| expanded == name) && self.reveals(reached_through(name), root),
+        }
     }
 }
 
-/// Whether the Projects panel of machine `from` (`None` for this one) lists the projects
-/// of `machine`: they are its own, or those of a machine it added.
-fn seen_from(machine: Option<&str>, from: Option<&str>) -> bool {
-    machine == from || (machine.is_some() && machine.and_then(reached_through) == from)
+/// Whether `machine` (`None` for this one) is `root` or reached through it.
+pub fn is_under(machine: Option<&str>, root: Option<&str>) -> bool {
+    std::iter::successors(Some(machine), |machine| machine.map(reached_through)).any(|machine| machine == root)
 }
 
 /// A project of the Projects panel.
@@ -274,46 +259,32 @@ mod tests {
 
     use serde_json::json;
 
-    use super::{AppState, ProjectsFilter, ProjectsView, SavedProject};
+    use super::{AppState, ProjectsView, SavedProject};
 
     #[test]
-    fn the_projects_view_picks_by_machine_and_search() {
+    fn the_projects_view_narrows_by_search_across_machines() {
         let path = PathBuf::from("/src/Api.slnx");
-        let all = ProjectsView::default();
-        assert!(all.shows("Api", &path, "main", None, None));
-        let workpc = ProjectsView { filter: Some(ProjectsFilter::Machine("workpc".into())), ..ProjectsView::default() };
-        assert!(workpc.shows("Api", &path, "main", Some("workpc"), None));
-        assert!(!workpc.shows("Api", &path, "main", None, None));
-        let here = ProjectsView { filter: Some(ProjectsFilter::ThisMachine), ..ProjectsView::default() };
-        assert!(here.shows("Api", &path, "main", None, None) && !here.shows("Api", &path, "main", Some("workpc"), None));
         let search = |text: &str| ProjectsView { search: text.into(), ..ProjectsView::default() };
         assert!(search(" API ").shows("Api", &path, "main", None, None));
-        assert!(search("feature/x").shows("Web", &PathBuf::from("/w"), "feature/x", None, None));
-        assert!(search("workpc").shows("Web", &PathBuf::from("/w"), "", Some("workpc"), None));
+        assert!(search("feature/x").shows("Web", &PathBuf::from("/w"), "feature/x", Some("workpc"), None));
+        assert!(search("buildbox").shows("Web", &PathBuf::from("/w"), "", Some("workpc/buildbox"), None));
         assert!(!search("nope").shows("Api", &path, "main", Some("workpc"), None));
-        let lead = ProjectsView { filter: Some(ProjectsFilter::Lead), ..ProjectsView::default() };
-        assert!(lead.shows("Api", &path, "main", Some("workpc"), Some("workpc")));
-        assert!(!lead.shows("Api", &path, "main", None, Some("workpc")));
+        assert!(!search("Api").shows("Api", &path, "main", None, Some("workpc")));
+        assert!(search("Api").shows("Api", &path, "main", Some("workpc/buildbox"), Some("workpc")));
     }
 
     #[test]
-    fn following_the_lead_shows_what_its_machine_shows() {
+    fn a_machines_projects_show_once_it_and_the_machines_up_to_the_root_are_expanded() {
         let path = PathBuf::from("/src/Api.slnx");
-        let lead = ProjectsView { filter: Some(ProjectsFilter::Lead), ..ProjectsView::default() };
-        let from_workpc = |machine: Option<&str>| lead.shows("Api", &path, "main", machine, Some("workpc"));
-        assert!(from_workpc(Some("workpc")) && from_workpc(Some("workpc/buildbox")));
-        assert!(!from_workpc(None) && !from_workpc(Some("workpc/buildbox/deep")) && !from_workpc(Some("laptop")));
-        let from_here = |machine: Option<&str>| lead.shows("Api", &path, "main", machine, None);
-        assert!(from_here(None) && from_here(Some("workpc")) && !from_here(Some("workpc/buildbox")));
-        let all = ProjectsView::default();
-        assert!(!all.shows("Api", &path, "main", Some("workpc/buildbox"), None));
-    }
-
-    #[test]
-    fn a_first_start_follows_the_lead() {
-        assert_eq!(AppState::first().projects_filter, Some(ProjectsFilter::Lead));
-        let all: AppState = serde_json::from_str(r#"{ "projects_filter": null }"#).unwrap();
-        assert_eq!(all.projects_filter, None);
+        let expanded = |names: &[&str]| ProjectsView { expanded: names.iter().map(|name| name.to_string()).collect(), ..ProjectsView::default() };
+        assert!(expanded(&[]).shows("Api", &path, "main", None, None));
+        assert!(!expanded(&[]).shows("Api", &path, "main", Some("workpc"), None));
+        assert!(expanded(&["workpc"]).shows("Api", &path, "main", Some("workpc"), None));
+        assert!(!expanded(&["workpc/buildbox"]).shows("Api", &path, "main", Some("workpc/buildbox"), None));
+        assert!(expanded(&["workpc", "workpc/buildbox"]).shows("Api", &path, "main", Some("workpc/buildbox"), None));
+        assert!(expanded(&[]).shows("Api", &path, "main", Some("workpc"), Some("workpc")));
+        assert!(!expanded(&["workpc"]).shows("Api", &path, "main", None, Some("workpc")));
+        assert!(expanded(&["workpc/buildbox"]).shows("Api", &path, "main", Some("workpc/buildbox"), Some("workpc")));
     }
 
     #[test]

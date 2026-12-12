@@ -3,7 +3,7 @@
 
 use code_code_core::Ide;
 use code_code_core::ide::{Happening, What};
-use code_code_core::plugin::remote::{Connection, reached_through, this_computer};
+use code_code_core::plugin::remote::{Connection, Opening, reached_through, this_computer};
 use code_code_core::terminal::{Exit, TerminalKind};
 use code_code_core::workspace::{
     BuildReport, BuildState, DEBUG_TAB_ID, DebugSection, DebugStatus, Definition, FrameValues, NavigationStatus, PanelTab,
@@ -128,8 +128,8 @@ pub fn projects_json(ide: &Ide) -> Value {
 
 /// The other machines added, as list_machines reports them.
 pub fn machines_json(ide: &Ide) -> Value {
-    let shown = ide.machine_shown().map(|machine| machine.name());
     let lead = ide.lead_machine().map(|machine| machine.name());
+    let view = ide.projects_view();
     let machines: Vec<_> = ide
         .machines()
         .iter()
@@ -142,15 +142,25 @@ pub fn machines_json(ide: &Ide) -> Value {
                 Connection::Offline(reason) => ("offline", Some(reason)),
             };
             let projects = ide.projects().iter().filter(|p| p.remote().is_some_and(|remote| remote.location() == name)).count();
+            let opens: Vec<_> = entry
+                .machine()
+                .project_file_openings()
+                .into_iter()
+                .filter_map(|opening| match opening {
+                    Opening::ProjectFile { kind, label } => Some(json!({ "kind": kind, "label": label })),
+                    Opening::Folder => None,
+                })
+                .collect();
             json!({
                 "host": name,
                 "added_by": reached_through(&name),
                 "computer": entry.machine().computer(),
                 "connection": connection,
                 "offline_reason": reason,
-                "shown": shown.as_ref() == Some(&name),
+                "expanded": view.expanded.contains(&name),
                 "lead_shown": lead.as_ref() == Some(&name),
                 "projects": projects,
+                "opens": opens,
             })
         })
         .collect();

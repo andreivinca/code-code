@@ -21,7 +21,7 @@ impl WorkspaceView {
     pub(super) fn render_right_panel(&self, cx: &mut Context<Self>) -> impl IntoElement {
         let theme = cx.theme();
         let (sidebar, border, foreground, muted) = (theme.sidebar, theme.border, theme.foreground, theme.muted_foreground);
-        let changes = self.changes.as_ref().map(|(c, _)| c.clone()).filter(|c| c.read(cx).is_repo());
+        let changes = Some(self.changes.clone()).filter(|c| c.read(cx).is_repo());
         let change_count = changes.as_ref().map(|c| c.read(cx).count()).unwrap_or(0);
         let current = match self.right_tab() {
             RightPanelTab::Changes if changes.is_none() => RightPanelTab::Explorer,
@@ -93,9 +93,7 @@ impl WorkspaceView {
         match tab {
             RightPanelTab::Search => self.search.update(cx, |s, cx| s.focus(None, window, cx)),
             RightPanelTab::Changes => {
-                if let Some((changes, _)) = &self.changes {
-                    changes.update(cx, |c, cx| c.refresh(cx));
-                }
+                self.changes.update(cx, |c, cx| c.refresh(cx));
             }
             RightPanelTab::Explorer => {}
         }

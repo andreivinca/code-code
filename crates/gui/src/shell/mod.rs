@@ -14,7 +14,7 @@ use code_code_core::Ide;
 use code_code_core::events::{Event, WorkspaceId};
 use code_code_core::handle::WorkspaceHandle;
 use code_code_core::plugin::Plugins;
-use code_code_core::plugin::remote::{Flow, Found};
+use code_code_core::plugin::remote::{Flow, Found, Opening};
 use code_code_core::runtime::Model;
 use code_code_core::workspace::{Command, TerminalAction};
 use gpui_kit::*;
@@ -88,9 +88,14 @@ impl Shell {
         &self.ide
     }
 
-    /// The plugins' menu entries that open a project file (`Open Solution...`).
-    pub(crate) fn open_commands(&self) -> Rc<[&'static str]> {
-        self.open_commands.clone()
+    /// What the menu entries that open a project file (`Open Solution...`) of `machine`
+    /// open (`None` for this one): its plugins', which know its projects.
+    pub(crate) fn project_file_openings(&self, machine: Option<&str>) -> Vec<Opening> {
+        let ide = self.ide.read();
+        match machine {
+            Some(machine) => ide.machine(machine).map(|machine| machine.project_file_openings()).unwrap_or_default(),
+            None => ide.plugins().project_file_openings(),
+        }
     }
 
     /// Hand the engine's events to the views they concern.
@@ -245,14 +250,14 @@ impl Shell {
         self.run_flow(flow, window, cx);
     }
 
-    /// Start the flow that opens a project on the machine added as `machine`, in the
-    /// palette of the workspace shown.
-    pub fn start_open_flow(&mut self, machine: &str, window: &mut Window, cx: &mut Context<Self>) {
+    /// Start the flow that opens a project file or a folder (`opening`) on the machine
+    /// added as `machine`, in the palette of the workspace shown.
+    pub fn start_open_flow(&mut self, machine: &str, opening: Opening, window: &mut Window, cx: &mut Context<Self>) {
         let flow = {
             let ide = self.ide.read();
             let entry = ide.machines().iter().find(|entry| entry.name() == machine);
             let kind = entry.and_then(|entry| ide.plugins().remotes().by_kind(entry.plugin())).map(|plugin| plugin.kind());
-            kind.zip(entry.map(|entry| entry.machine().open_flow()))
+            kind.zip(entry.map(|entry| entry.machine().open_flow(opening)))
         };
         self.run_flow(flow, window, cx);
     }

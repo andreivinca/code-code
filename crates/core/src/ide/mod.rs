@@ -30,7 +30,7 @@ use crate::plugin::remote::{AgentTools, Found, RemoteMachine, RemoteProject, Rem
 use crate::plugin::{FOLDER_KIND, Plugins};
 use crate::project;
 use crate::runtime::{self, Model, WeakModel};
-use crate::state::{AppState, ChangesLayout, ProjectsFilter, ProjectsView, RightPanelTab, SavedProject, SavedRemote, SharedState};
+use crate::state::{AppState, ChangesLayout, ProjectsView, RightPanelTab, SavedProject, SavedRemote, SharedState};
 use crate::workspace::{Focus, Workspace};
 
 /// A project of the list, and its workspace once loaded.
@@ -300,31 +300,26 @@ impl Ide {
     /// How the Projects panel shows the list.
     pub fn projects_view(&self) -> ProjectsView {
         let state = self.state.borrow();
-        ProjectsView { filter: state.projects_filter.clone(), search: state.projects_search.clone() }
+        ProjectsView { search: state.projects_search.clone(), expanded: state.projects_expanded.clone() }
     }
 
-    /// Show the list in the Projects panel as `view` says; remembered, but for the search.
-    /// Showing the projects of another machine connects to it.
+    /// Show the list in the Projects panel as `view` says, connecting to the machines it
+    /// expands; not kept between sessions.
     pub fn set_projects_view(&mut self, view: ProjectsView) {
-        let machine_changed = {
+        {
             let mut state = self.state.borrow_mut();
-            let machine_changed = state.projects_filter != view.filter;
-            state.projects_filter = view.filter;
             state.projects_search = view.search;
-            if machine_changed {
-                state.save();
-            }
-            machine_changed
-        };
-        if machine_changed {
-            self.connect_shown();
+            state.projects_expanded = view.expanded;
+        }
+        let expanded = self.state.borrow().projects_expanded.clone();
+        for machine in expanded.iter().filter_map(|name| self.machine(name)) {
+            machine.connect();
         }
         self.changed();
     }
 
     /// Show the Lead of the machine added as `machine` in the Lead panel (this
-    /// machine's for `None`), connecting to it; remembered. A Projects panel that
-    /// follows the Lead shows that machine's projects from then on.
+    /// machine's for `None`), connecting to it; remembered.
     pub fn show_lead(&mut self, machine: Option<&str>) -> anyhow::Result<()> {
         if let Some(name) = machine {
             anyhow::ensure!(self.machine(name).is_some(), "No machine {name} is added");
@@ -354,29 +349,14 @@ impl Ide {
         self.machines.iter().find(|entry| entry.name() == name).map(|entry| &entry.machine)
     }
 
-    /// The machine whose projects the Projects panel shows; `None` for this one, or
-    /// for all of them.
-    pub fn machine_shown(&self) -> Option<&Rc<dyn RemoteMachine>> {
-        match &self.state.borrow().projects_filter {
-            Some(ProjectsFilter::Machine(name)) => self.machine(name),
-            Some(ProjectsFilter::Lead) => self.lead_machine(),
-            _ => None,
-        }
-    }
-
     /// The machine whose Lead the Lead panel shows; `None` for this one.
     pub fn lead_machine(&self) -> Option<&Rc<dyn RemoteMachine>> {
         self.state.borrow().lead_machine.as_deref().and_then(|name| self.machine(name))
     }
 
-    /// Connect to the machine whose projects show, and to the one whose Lead shows: to
-    /// the machine it is reached through while it is not known yet, which then says
-    /// which machines it added. Following the Lead, connect to the machines the Lead's
-    /// machine added too, whose projects show.
+    /// Connect to the machine whose Lead shows: to the machine it is reached through
+    /// while it is not known yet, which then says which machines it added.
     fn connect_shown(&self) {
-        if let Some(machine) = self.machine_shown() {
-            machine.connect();
-        }
         let Some(lead) = self.state.borrow().lead_machine.clone() else { return };
         let Some(machine) = self.machine(&lead) else {
             let known = std::iter::successors(reached_through(&lead), |name| reached_through(name)).find_map(|name| self.machine(name));
@@ -387,12 +367,6 @@ impl Ide {
         };
         machine.connect();
         machine.lead().connect();
-        if self.state.borrow().projects_filter == Some(ProjectsFilter::Lead) {
-            let added = self.machines.iter().filter(|entry| reached_through(&entry.name()) == Some(lead.as_str()));
-            for entry in added {
-                entry.machine.connect();
-            }
-        }
     }
 
     /// The Lead to show: that of the machine [`Self::show_lead`] chose, else this machine's.
@@ -670,23 +644,19 @@ impl Ide {
     }
 
     /// Add `machine` of remote plugin `plugin`, unless one of its name is there, and
-    /// show its Lead, and its projects unless the Projects panel follows the Lead.
+    /// show its Lead.
     pub fn add_machine(&mut self, plugin: &str, machine: Rc<dyn RemoteMachine>) {
         let name = machine.name();
         if self.machine(&name).is_none() {
             self.take_machine(plugin, machine);
             self.persist();
         }
-        if self.state.borrow().projects_filter != Some(ProjectsFilter::Lead) {
-            let view = ProjectsView { filter: Some(ProjectsFilter::Machine(name.clone())), ..self.projects_view() };
-            self.set_projects_view(view);
-        }
         self.set_lead_machine(Some(name));
     }
 
     /// Remove the machine added as `name`, with the machines it added, and their projects
-    /// from the list; they go on there. Showing it, the list shows this machine's
-    /// projects instead, and the Lead panel this machine's Lead.
+    /// from the list; they go on there. Showing its Lead, the Lead panel shows this
+    /// machine's instead.
     pub fn remove_machine(&mut self, name: &str) -> anyhow::Result<()> {
         anyhow::ensure!(self.machine(name).is_some(), "No machine {name} is added");
         anyhow::ensure!(reached_through(name).is_none(), "{name} was added by another machine; remove it there");
@@ -695,10 +665,7 @@ impl Ide {
         if lead.is_some_and(|lead| within(&lead, name)) {
             self.state.borrow_mut().lead_machine = None;
         }
-        if self.state.borrow().projects_filter == Some(ProjectsFilter::Machine(name.to_string())) {
-            let view = ProjectsView { filter: Some(ProjectsFilter::ThisMachine), ..self.projects_view() };
-            self.set_projects_view(view);
-        }
+        self.state.borrow_mut().projects_expanded.retain(|expanded| !within(expanded, name));
         self.persist();
         self.changed();
         Ok(())

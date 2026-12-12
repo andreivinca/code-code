@@ -16,7 +16,7 @@ use std::sync::{Arc, Mutex, PoisonError};
 use std::time::Duration;
 
 use code_code_core::events::{Event, Events, FrontendId, WorkspaceId};
-use code_code_core::plugin::remote::{Connection, RemoteMachine as _, RemoteProjectInfo, THROUGH, reached_through};
+use code_code_core::plugin::remote::{Connection, Opening, RemoteMachine as _, RemoteProjectInfo, THROUGH, reached_through};
 use code_code_core::runtime::{self, Model, WeakModel};
 use code_code_core::workspace::{Command as WorkspaceCommand, Pending, Reply, WorkspaceState as _};
 use serde_json::Value;
@@ -61,6 +61,8 @@ pub struct Host {
     ended: RefCell<Option<String>>,
     /// The computer the machine is, once it said (`me@workpc`).
     computer: RefCell<Option<String>>,
+    /// What its plugins open, once it said.
+    openings: RefCell<Vec<Opening>>,
     /// Where the machine's list of projects goes each time it changes, while this
     /// connection follows it.
     projects: RefCell<Option<Sender<Vec<RemoteProjectInfo>>>>,
@@ -168,6 +170,7 @@ impl Host {
             frontend: Cell::new(None),
             ended: RefCell::new(None),
             computer: RefCell::new(None),
+            openings: RefCell::new(Vec::new()),
             projects: RefCell::new(None),
             machines: RefCell::new(None),
             tunnels: RefCell::new(HashMap::new()),
@@ -225,6 +228,11 @@ impl Host {
     /// The computer the machine is, once it said (`me@workpc`).
     pub(crate) fn computer(&self) -> Option<String> {
         self.computer.borrow().clone()
+    }
+
+    /// What its plugins open, once it said.
+    pub(crate) fn openings(&self) -> Vec<Opening> {
+        self.openings.borrow().clone()
     }
 
     /// Whether the connection ended because the other machine has no code-code where
@@ -397,7 +405,7 @@ impl Host {
 
     fn on_message(&self, message: ServerMessage) {
         match message {
-            ServerMessage::Welcome { version, frontend, computer, protocol } => {
+            ServerMessage::Welcome { version, frontend, computer, protocol, openings } => {
                 if let Some(theirs) = protocol.filter(|&theirs| theirs != protocol::PROTOCOL) {
                     self.end(format!(
                         "{} has code-code {version}, which speaks protocol {theirs}; this machine has code-code {}, which speaks {}: update the older one",
@@ -409,6 +417,7 @@ impl Host {
                 }
                 self.frontend.set(Some(frontend));
                 *self.computer.borrow_mut() = Some(computer).filter(|computer| !computer.is_empty());
+                *self.openings.borrow_mut() = openings;
                 self.events.emit(Event::ProjectsChanged);
             }
             ServerMessage::Response { id, result } => {
@@ -635,6 +644,11 @@ impl Hosts {
     /// The computer `name` is, as it said when last connected.
     pub(crate) fn computer(&self, name: &str) -> Option<String> {
         self.connections.borrow().get(name).and_then(|host| host.computer())
+    }
+
+    /// What the plugins of `name` open, as it said when last connected.
+    pub(crate) fn openings(&self, name: &str) -> Vec<Opening> {
+        self.connections.borrow().get(name).map(|host| host.openings()).unwrap_or_default()
     }
 
     /// Where code-code is on `name`, when it was given; `None` for the `PATH`.

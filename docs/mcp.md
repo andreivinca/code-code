@@ -162,7 +162,7 @@ whatever project a call names:
 | `set_right_panel_visibility` | `visible` (required) | Shows or hides the right panel (Solution Explorer, Search, Changes), as the toggle at the end of the status bar does. Remembered. Returns `visible`. |
 | `select_right_panel_tab` | `tab` (required: `explorer`, `search` or `changes`) | Shows that tab of the right panel, and the panel, as clicking the tab does; Changes only in a git repository. Remembered. Returns `tab`. |
 | `set_changes_layout` | `layout` (required: `tree` or `list`) | Lays out the changed files in the Changes panel as a tree of their folders or as a list, as the panel's List / Tree switcher does. Remembered. Returns `layout`. |
-| `set_projects_view` | `filter` (`all`, `lead`, `this_machine` or a machine's host), `search` | What the Projects panel shows, grouped by machine, as its filter menu and search box do; what is not given stays. `lead` follows the Lead: the projects of the machine whose Lead the Lead panel shows, whichever it is. Another machine's projects connect to it. The filter is remembered, the search is not. Returns the view and the projects it `shown`. |
+| `set_projects_view` | `search`, `expand`, `collapse` | What the Projects panel shows, as its search box and machine rows do. The panel is a tree rooted at the machine whose Lead the Lead panel shows (`show_lead` picks it): its projects, then each machine it added, whose projects and machines show under it once expanded (`expand`, a host; expanding connects to it). A search shows the matching projects in every machine of the tree. What is not given stays; nothing is remembered. Returns the `search`, the machines `expanded` and the projects `shown`. |
 | `show_lead` | `machine` (required: `this_machine` or a host of `list_machines`, `workpc/buildbox` included) | Shows that machine's Lead in the Lead panel, connecting to it, as the Lead button on a machine's bar in the Projects panel does; a Projects panel that follows the Lead shows its projects then. Remembered. Returns the `machine` whose Lead shows. |
 
 ### Terminal examples
@@ -220,8 +220,9 @@ argument like them, and are rejected for a project of another kind. The .NET plu
 `list_machines` lists the machines added, then those they added as far as they are known
 (reached through them: `host` `workpc/buildbox`, `added_by` `workpc`): each one's `host`, the `computer` it said it is
 (`user@hostname`, once connected), its `connection` (`idle`, `connecting`, `online`, or
-`offline` with `offline_reason`), whether the Projects panel shows it alone (`shown`), whether
-the Lead panel shows its Lead (`lead_shown`) and how many of its projects are listed. It gives
+`offline` with `offline_reason`), whether it is expanded in the Projects panel (`expanded`), whether
+the Lead panel shows its Lead (`lead_shown`), how many of its projects are listed, and the
+project files its plugins open (`opens`: `kind` and menu `label`, once it said). It gives
 this machine's name too (`this_computer`), and whether its Lead shows (`lead_shown_here`). `remove_machine` (`host`, required) takes a
 machine added here, the machines it added and their projects out of the list; they go on
 running there. Every tool that takes `machine` takes the path of one reached through another.

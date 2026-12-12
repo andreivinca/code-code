@@ -6,7 +6,7 @@ use std::path::PathBuf;
 use std::rc::Rc;
 
 use code_code_core::events::Events;
-use code_code_core::plugin::remote::{Connection, Flow, LocalFuture, RemoteMachine, RemoteProject, RemoteProjectInfo, RemoteWorkspace, THROUGH};
+use code_code_core::plugin::remote::{Connection, Flow, LocalFuture, Opening, RemoteMachine, RemoteProject, RemoteProjectInfo, RemoteWorkspace, THROUGH};
 use code_code_core::runtime;
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
@@ -106,6 +106,10 @@ impl RemoteMachine for CodeCodeMachine {
         self.hosts.computer(&self.name)
     }
 
+    fn project_file_openings(&self) -> Vec<Opening> {
+        self.hosts.openings(&self.name)
+    }
+
     fn connect(&self) {
         self.hosts.get(&self.name, &self.events);
     }
@@ -122,8 +126,8 @@ impl RemoteMachine for CodeCodeMachine {
         self.lead.clone()
     }
 
-    fn open_flow(&self) -> Box<dyn Flow> {
-        Box::new(OpenProject::new(&self.name, &self.hosts, &self.events))
+    fn open_flow(&self, opening: Opening) -> Box<dyn Flow> {
+        Box::new(OpenProject::new(&self.name, opening, &self.hosts, &self.events))
     }
 
     fn close_project(&self, path: PathBuf) -> LocalFuture<anyhow::Result<()>> {

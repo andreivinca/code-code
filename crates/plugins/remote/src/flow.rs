@@ -4,15 +4,15 @@
 //! there. Open Project on a machine browses its folders for one to open there.
 
 use std::cell::RefCell;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::rc::Rc;
 
 use code_code_core::events::Events;
-use code_code_core::plugin::remote::{Flow, FlowAnswer, FlowStep, Found, LocalFuture, Pick, PickItem};
+use code_code_core::plugin::remote::{Flow, FlowAnswer, FlowStep, Found, LocalFuture, Opening, Pick, PickItem};
 
 use crate::host::Hosts;
 use crate::machine::CodeCodeMachine;
-use crate::protocol::Listing;
+use crate::protocol::{Entry, Listing};
 use crate::workspace::CodeCodeWorkspace;
 
 /// Where Add Remote code-code Machine is.
@@ -84,7 +84,14 @@ impl AddMachine {
             Stage::Machine => "Connect to {}",
             Stage::Program { .. } => "Run {}",
         };
-        Pick { placeholder: with_problem(placeholder, problem), items, typed: Some(typed.to_string()), working: "Connecting...".to_string() }
+        Pick {
+            placeholder: with_problem(placeholder, problem),
+            items,
+            typed: Some(typed.to_string()),
+            working: "Connecting...".to_string(),
+            query: String::new(),
+            title: None,
+        }
     }
 }
 
@@ -101,11 +108,13 @@ impl Flow for AddMachine {
     }
 }
 
-/// The steps of Open Project on a machine added here: its folders, from its home folder.
+/// The steps of Open Project on a machine added here: its folders, from its home folder,
+/// down to the project file or the folder to open.
 #[derive(Clone)]
 pub(crate) struct OpenProject {
     /// The machine, as `ssh` names it.
     name: String,
+    opening: Opening,
     hosts: Hosts,
     events: Events,
     /// The folder shown, once listed.
@@ -113,23 +122,25 @@ pub(crate) struct OpenProject {
 }
 
 /// What a row of a folder leads to: another folder (`None` for the home folder), or
-/// the project to open.
+/// the project to open; or what a typed path does: go into it when it is a folder,
+/// else open it.
 enum Next {
     Folder(Option<PathBuf>),
     Open(PathBuf),
+    Typed(PathBuf),
 }
 
 impl OpenProject {
-    pub(crate) fn new(name: &str, hosts: &Hosts, events: &Events) -> Self {
-        Self { name: name.to_string(), hosts: hosts.clone(), events: events.clone(), listing: Rc::new(RefCell::new(None)) }
+    pub(crate) fn new(name: &str, opening: Opening, hosts: &Hosts, events: &Events) -> Self {
+        Self { name: name.to_string(), opening, hosts: hosts.clone(), events: events.clone(), listing: Rc::new(RefCell::new(None)) }
     }
 
     /// The step after `answer` to the folder shown; a failure shows it again, saying why.
     async fn step(&self, answer: FlowAnswer) -> FlowStep {
         let listing = self.listing.borrow().clone();
         let next = match (answer, &listing) {
-            (FlowAnswer::Typed(path), _) => Next::Open(PathBuf::from(path.trim())),
-            (FlowAnswer::Item(ix), Some(listing)) => match folder_rows(listing).into_iter().nth(ix) {
+            (FlowAnswer::Typed(path), _) => Next::Typed(PathBuf::from(path.trim())),
+            (FlowAnswer::Item(ix), Some(listing)) => match folder_rows(listing, &self.opening).into_iter().nth(ix) {
                 Some(FolderRow::OpenHere) => Next::Open(listing.path.clone()),
                 Some(FolderRow::Enter(path)) => Next::Folder(Some(path)),
                 Some(FolderRow::Open(path)) => Next::Open(path),
@@ -143,28 +154,63 @@ impl OpenProject {
     /// Go where `next` leads from the folder `listing` shows (`None` before any).
     async fn go(&self, next: Next, listing: Option<Listing>) -> FlowStep {
         let host = self.hosts.get(&self.name, &self.events);
-        let failed = |error: anyhow::Error| match listing.clone() {
-            Some(listing) => self.show(listing, Some(format!("{error:#}"))),
-            None => FlowStep::Pick(Pick { placeholder: format!("{error:#}"), items: Vec::new(), typed: Some("Open {}".into()), working: "Opening...".into() }),
-        };
         match next {
             Next::Folder(path) => match host.list_directory(path).await {
                 Ok(listing) => self.show(listing, None),
-                Err(error) => failed(error),
+                Err(error) => self.failed(error, listing),
             },
-            Next::Open(path) => match host.open_project(path).await {
-                Ok(project) => FlowStep::Done(Found::Projects(vec![CodeCodeWorkspace::project(&self.name, project, &self.hosts, &self.events)])),
-                Err(error) => failed(error),
+            Next::Open(path) => self.open(path, listing).await,
+            Next::Typed(path) => match host.list_directory(Some(path.clone())).await {
+                Ok(listing) => self.show(listing, None),
+                Err(error) if self.opening == Opening::Folder => self.failed(error, listing),
+                Err(_) => self.open(path, listing).await,
             },
         }
     }
 
-    /// Show the folder `listing`, with `problem` in the query box when the last step failed.
+    /// Open the project at `path`; a failure shows the folder `listing` again, saying why.
+    async fn open(&self, path: PathBuf, listing: Option<Listing>) -> FlowStep {
+        let host = self.hosts.get(&self.name, &self.events);
+        match host.open_project(path).await {
+            Ok(project) => FlowStep::Done(Found::Projects(vec![CodeCodeWorkspace::project(&self.name, project, &self.hosts, &self.events)])),
+            Err(error) => self.failed(error, listing),
+        }
+    }
+
+    /// The folder `listing` again (`None` before any), saying that the last step failed with `error`.
+    fn failed(&self, error: anyhow::Error, listing: Option<Listing>) -> FlowStep {
+        match listing {
+            Some(listing) => self.show(listing, Some(format!("{error:#}"))),
+            None => FlowStep::Pick(Pick {
+                placeholder: "Type a path".to_string(),
+                items: Vec::new(),
+                typed: Some("Go to {}".to_string()),
+                working: "Opening...".to_string(),
+                query: String::new(),
+                title: Some(with_problem(self.title(), Some(format!("{error:#}")))),
+            }),
+        }
+    }
+
+    /// Show the folder `listing`, its path in the query box to edit, with `problem` over
+    /// it when the last step failed.
     fn show(&self, listing: Listing, problem: Option<String>) -> FlowStep {
-        let placeholder = format!("{} on {}: pick a folder or a project file, or type a path", listing.path.display(), self.name);
-        let items = folder_rows(&listing).iter().map(|row| row.item(&listing)).collect();
+        let items = folder_rows(&listing, &self.opening).iter().map(|row| row.item(&listing)).collect();
+        let query = folder_query(&listing.path);
         *self.listing.borrow_mut() = Some(listing);
-        FlowStep::Pick(Pick { placeholder: with_problem(placeholder, problem), items, typed: Some("Open {}".to_string()), working: "Opening...".to_string() })
+        FlowStep::Pick(Pick {
+            placeholder: "Type a path".to_string(),
+            items,
+            typed: Some("Go to {}".to_string()),
+            working: "Opening...".to_string(),
+            query,
+            title: Some(with_problem(self.title(), problem)),
+        })
+    }
+
+    /// What the steps are for, as the menu entry that started them says: "Open Folder on workpc".
+    fn title(&self) -> String {
+        format!("{} on {}", self.opening.label().trim_end_matches("..."), self.name)
     }
 }
 
@@ -212,14 +258,30 @@ impl FolderRow {
     }
 }
 
-/// The rows of `listing`, in the order shown.
-fn folder_rows(listing: &Listing) -> Vec<FolderRow> {
+/// The rows of `listing` for `opening`, in the order shown: what opens first (the folder
+/// itself, or the files of the plugin asked for), then the folders to go into, then the
+/// one above.
+fn folder_rows(listing: &Listing, opening: &Opening) -> Vec<FolderRow> {
+    let open_here = (*opening == Opening::Folder).then_some(FolderRow::OpenHere);
+    let opens = |entry: &Entry| match opening {
+        Opening::ProjectFile { kind, .. } => !entry.folder && entry.kind.as_ref() == Some(kind),
+        Opening::Folder => false,
+    };
+    let files = listing.entries.iter().filter(|entry| opens(entry)).map(|entry| FolderRow::Open(entry.path.clone()));
+    let folders = listing.entries.iter().filter(|entry| entry.folder).map(|entry| FolderRow::Enter(entry.path.clone()));
     let parent = listing.parent.clone().map(FolderRow::Enter);
-    let entries = listing.entries.iter().map(|entry| match entry.folder {
-        true => FolderRow::Enter(entry.path.clone()),
-        false => FolderRow::Open(entry.path.clone()),
-    });
-    std::iter::once(FolderRow::OpenHere).chain(parent).chain(entries).collect()
+    open_here.into_iter().chain(files).chain(folders).chain(parent).collect()
+}
+
+/// The folder `path` as the query box starts with it: ending with its separator, so
+/// what is typed after it narrows its entries.
+fn folder_query(path: &Path) -> String {
+    let path = path.display().to_string();
+    let separator = if path.contains('\\') { '\\' } else { '/' };
+    match path.ends_with(['/', '\\']) {
+        true => path,
+        false => format!("{path}{separator}"),
+    }
 }
 
 /// The machines to offer: those connected to before, then the hosts of `~/.ssh/config`.
@@ -257,7 +319,40 @@ fn parse_ssh_hosts(config: &str) -> Vec<String> {
 
 #[cfg(test)]
 mod tests {
-    use super::parse_ssh_hosts;
+    use std::path::{Path, PathBuf};
+
+    use code_code_core::plugin::remote::Opening;
+
+    use super::{FolderRow, folder_query, folder_rows, parse_ssh_hosts};
+    use crate::protocol::{Entry, Listing};
+
+    #[test]
+    fn a_folder_is_opened_from_its_rows_and_a_project_file_from_its_plugins_files() {
+        let entry = |name: &str, kind: Option<&str>| Entry { name: name.into(), path: PathBuf::from("/src").join(name), folder: kind.is_none(), kind: kind.map(str::to_string) };
+        let entries = vec![entry("Api", None), entry("Api.slnx", Some("dotnet")), entry("main.go", Some("go"))];
+        let listing = Listing { path: "/src".into(), parent: Some("/".into()), entries };
+        let shown = |opening: &Opening| {
+            folder_rows(&listing, opening)
+                .into_iter()
+                .map(|row| match row {
+                    FolderRow::OpenHere => "open here".to_string(),
+                    FolderRow::Enter(path) => format!("enter {}", path.display()),
+                    FolderRow::Open(path) => format!("open {}", path.display()),
+                })
+                .collect::<Vec<_>>()
+        };
+        assert_eq!(shown(&Opening::Folder), ["open here", "enter /src/Api", "enter /"]);
+        let dotnet = Opening::ProjectFile { kind: "dotnet".into(), label: "Open Solution...".into() };
+        assert_eq!(shown(&dotnet), ["open /src/Api.slnx", "enter /src/Api", "enter /"]);
+    }
+
+    #[test]
+    fn a_folder_starts_the_query_with_its_separator() {
+        assert_eq!(folder_query(Path::new("/src")), "/src/");
+        assert_eq!(folder_query(Path::new("/")), "/");
+        assert_eq!(folder_query(Path::new("E:\\A2Z")), "E:\\A2Z\\");
+        assert_eq!(folder_query(Path::new("E:\\")), "E:\\");
+    }
 
     #[test]
     fn ssh_config_hosts_leave_patterns_out() {

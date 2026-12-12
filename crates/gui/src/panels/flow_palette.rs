@@ -1,9 +1,11 @@
 //! The palette a remote plugin's flow runs in ("Add Remote code-code Machine..."):
 //! one [`Pick`] of the flow at a time, like VS Code's Remote-SSH prompts.
 //!
-//! The rows are the pick's; typing keeps those whose label contains the query and,
-//! when the pick takes typed text, offers the query itself as a row. While the
-//! flow works on an answer the palette shows what it is doing instead.
+//! The rows are the pick's. The query box starts with the pick's own text (a folder's
+//! path, as in VS Code's remote Open Folder); typing after it keeps the rows whose
+//! label contains what is typed and, when the pick takes typed text, offers the query
+//! itself as a row. While the flow works on an answer the palette shows what it is
+//! doing instead.
 
 use gpui_kit::component::command::CommandItem;
 use gpui_kit::component::{ActiveTheme as _, h_flex};
@@ -54,18 +56,35 @@ impl PaletteDelegate for FlowPalette {
         }
     }
 
+    fn query(&self) -> SharedString {
+        match &self.shown {
+            Shown::Pick(pick) => pick.query.clone().into(),
+            Shown::Working(_) => SharedString::default(),
+        }
+    }
+
+    fn title(&self) -> Option<SharedString> {
+        match &self.shown {
+            Shown::Pick(pick) => pick.title.clone().map(Into::into),
+            Shown::Working(_) => None,
+        }
+    }
+
+    /// The rows whose label has what is typed after the pick's own query; none when
+    /// that query was edited. Then the typed text itself, when the pick takes it.
     fn rows(&self, query: &str, cx: &App) -> Vec<PaletteRow<FlowAnswer>> {
         let Shown::Pick(pick) = &self.shown else {
             return Vec::new();
         };
         let (foreground, muted) = (cx.theme().foreground, cx.theme().muted_foreground);
-        let lowered = query.to_lowercase();
-        let typed = pick.typed.as_ref().filter(|_| !query.is_empty()).map(|template| {
+        let narrowed = query.strip_prefix(pick.query.as_str()).map(str::to_lowercase);
+        let typed = pick.typed.as_ref().filter(|_| query != pick.query && !query.is_empty()).map(|template| {
             let label: SharedString = template.replace("{}", query).into();
             let item = CommandItem::new().label(label.clone()).child(move |_, _| div().text_color(foreground).child(label.clone()));
             PaletteRow { item, choice: FlowAnswer::Typed(query.to_string()) }
         });
-        let items = pick.items.iter().enumerate().filter(|(_, item)| item.label.to_lowercase().contains(&lowered)).map(|(ix, item)| {
+        let matches = |label: &str| narrowed.as_ref().is_some_and(|narrowed| label.to_lowercase().contains(narrowed));
+        let items = pick.items.iter().enumerate().filter(|(_, item)| matches(&item.label)).map(|(ix, item)| {
             let (label, detail): (SharedString, SharedString) = (item.label.clone().into(), item.detail.clone().into());
             let row = CommandItem::new().label(label.clone()).child(move |_, _| {
                 h_flex()

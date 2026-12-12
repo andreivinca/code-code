@@ -217,6 +217,7 @@ impl Session {
                     frontend: session.frontend,
                     computer: this_computer(),
                     protocol: Some(protocol::PROTOCOL),
+                    openings: session.ide().map(|ide| ide.read().plugins().project_file_openings()).unwrap_or_default(),
                 });
             }
             ClientMessage::Request { id, request } => Self::on_request(this, id, request),
@@ -356,7 +357,7 @@ impl Session {
     fn list_directory(&mut self, path: Option<PathBuf>) -> anyhow::Result<Response> {
         let ide = self.ide()?;
         let path = match path {
-            Some(path) => path,
+            Some(path) => std::path::absolute(&path).with_context(|| format!("Could not read {}", path.display()))?,
             None => dirs::home_dir().ok_or_else(|| anyhow::anyhow!("There is no home folder"))?,
         };
         let ide = ide.read();

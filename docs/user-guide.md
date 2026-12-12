@@ -28,14 +28,15 @@ code-code context [project]    # what you have in front of you, as JSON, for age
 - **Projects panel** (left): the open projects. Drag its right edge to resize; the panel icon
   at the start of the project's status bar (or ☰ > View > Projects) shows or hides it. The box
   at its top narrows the list to the projects with the typed text in their name, path or
-  branch. Once a machine is added, the projects are grouped by the machine they run on, each under a bar with the
-  computer's name (`user@host`) and a terminal button that shows that machine's Lead in the
-  Lead panel. The filter menu (the filter button) shows all the projects, those of this
-  machine or of one other machine added, or, once a machine is added, **Follow the Lead**
-  (the default): what the panel of the machine whose Lead shows would show, its projects and
-  those of the machines it added, keeping up as you pick another Lead. It also removes the
-  machine shown. The choice is remembered. **+** opens a project: at the top of the panel
-  while no machine is added, then on each machine's bar, which replaces the panel's title.
+  branch, in every machine of the list. The list is a tree that follows the Lead: the
+  projects of the machine whose Lead the Lead panel shows come first, under the
+  **Projects** heading below the search, then each machine it added, with the remote icon
+  and its computer's name (`user@host`), joined to it by dashed lines. A machine starts
+  collapsed; click it to expand it, which connects to it and shows its projects, then the
+  machines it added, as deep as they go. **+** (on the heading for the Lead's machine, on
+  its row for another) opens a project there; the terminal button on a machine's row shows
+  its Lead, and the list then starts at that machine. A right click on the row of a machine
+  added here removes it.
 - **Editor** (center) with the **terminal panel** below it: the project's terminals, which run
   where the project runs.
 - **Solution Explorer** (right), with Search and Changes. The panel icon at the end of the
@@ -80,7 +81,7 @@ code-code context [project]    # what you have in front of you, as JSON, for age
 - Under each name: the git branch (or the parent folder when there is no repository).
 - A dot before the name: **orange** while building, **green** while its apps run. A dot on the
   right means unsaved changes; hover it for **✕** to close the project. Right-click for
-  Close Project, Copy Full Path, Open Containing Folder.
+  Remove Project, Copy Full Path, Open Containing Folder.
 - Closing a project asks first: about its unsaved files when it has any, otherwise
   whether to close it. Then its processes stop.
 
@@ -88,16 +89,17 @@ code-code context [project]    # what you have in front of you, as JSON, for age
 
 - **+** in the Lead panel's header > **Add Remote code-code Machine...** (also in the command
   palette) adds another machine's code-code: pick one used before, a `Host` of
-  `~/.ssh/config`, or type `user@host`. The panels then show that machine as it sees itself:
-  the Projects panel its projects, which follow the ones it has open (a project it opens joins
-  the list, one it closes leaves it), and the Lead panel its Lead. Pick **This Machine** in the
-  filter menu to come back, or **All Projects** to see every machine's. The button on a
-  machine's bar shows its Lead; the filter changes with it only under **Follow the Lead**.
-- Under **Follow the Lead**, the machines another machine added show too, with their own Lead
-  buttons: go on to their Leads and projects as far as they go. That machine's code-code
+  `~/.ssh/config`, or type `user@host`. The Lead panel then shows its Lead, and the
+  Projects panel its projects, which follow the ones it has open (a project it opens joins
+  the list, one it closes leaves it). Back in the Lead panel's header comes back to this
+  machine.
+- The machines another machine added show under it, with their own Lead buttons: go on to their Leads and projects as far as they go. That machine's code-code
   connects to them for you, so it needs to reach them (with its own keys), not this one.
-- **+** on a machine's bar browses that machine's folders (or takes a typed path) to open a
-  solution, a project file or a folder there.
+- **+** on a machine's row has that machine's plugins' entries (**Open Solution...**), as
+  they know its projects, and **Open Folder...**; the entry picked browses that machine's folders, as VS Code's
+  remote Open Folder does: the box holds the folder's path, typing after it narrows its
+  entries, and an edited path (`/tmp`, `E:`) goes to that folder, or opens the file. The
+  plugin's project files (a solution) come first, or **Open this folder**; `..` is last.
 - code-code reaches the machine with `ssh`, like VS Code's Remote-SSH. When code-code runs
   there (its window, or `code-code serve`), it connects to that one; nothing needs to be on
   the machine's `PATH`. When none runs, it starts one without a window, which keeps running:

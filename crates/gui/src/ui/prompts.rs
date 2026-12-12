@@ -32,8 +32,8 @@ pub fn confirm_delete(name: &str, window: &mut Window, cx: &mut App) -> impl Fut
 
 /// Ask before closing project `name`, which takes it off the Projects list; `true` to close.
 pub fn confirm_close_project(name: &str, window: &mut Window, cx: &mut App) -> impl Future<Output = bool> + use<> {
-    let message = format!("Close '{name}'?");
+    let message = format!("Remove '{name}'?");
     let detail = "It is removed from the Projects list. Its files stay on disk.";
-    let answer = window.prompt(PromptLevel::Info, &message, Some(detail), &["Close", "Cancel"], cx);
+    let answer = window.prompt(PromptLevel::Info, &message, Some(detail), &["Remove", "Cancel"], cx);
     async move { matches!(answer.await, Ok(0)) }
 }

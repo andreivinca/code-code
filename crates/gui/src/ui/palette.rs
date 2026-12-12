@@ -44,6 +44,16 @@ pub trait PaletteDelegate: Sized + 'static {
     /// Shown in the empty query box.
     fn placeholder(&self) -> SharedString;
 
+    /// What the query box starts with, to edit.
+    fn query(&self) -> SharedString {
+        SharedString::default()
+    }
+
+    /// Shown over the query box: what the palette is for.
+    fn title(&self) -> Option<SharedString> {
+        None
+    }
+
     /// The rows to show, best first. `query` matters only with [`Self::MATCHES_QUERY`].
     fn rows(&self, query: &str, cx: &App) -> Vec<PaletteRow<Self::Choice>>;
 
@@ -97,8 +107,10 @@ impl<D: PaletteDelegate> Palette<D> {
                 }
             }
         });
+        let query = delegate.query();
+        state.update(cx, |state, cx| state.set_query(query.clone(), window, cx));
         delegate.opened(cx);
-        Self { state, prompt, delegate, query: String::new(), _subscription: subscription }
+        Self { state, prompt, delegate, query: query.to_string(), _subscription: subscription }
     }
 
     pub fn focus(&self, window: &mut Window, cx: &mut App) {
@@ -186,6 +198,7 @@ impl<D: PaletteDelegate> Render for Palette<D> {
                     cx.emit(PaletteEvent::Dismissed);
                 }
             }))
+            .children(self.delegate.title().map(|title| div().px_3().pt_1().pb_1p5().text_xs().text_color(cx.theme().muted_foreground).child(title)))
             .map(|frame| match self.delegate.lists() {
                 true => frame.child(self.render_list(cx)),
                 false => frame.child(self.render_prompt(cx)),

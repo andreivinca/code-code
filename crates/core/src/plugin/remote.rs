@@ -129,8 +129,12 @@ pub trait RemoteMachine {
     /// Its Lead's workspace; it connects when first shown.
     fn lead(&self) -> Rc<dyn RemoteWorkspace>;
 
-    /// The palette steps that open one of its folders or project files there.
-    fn open_flow(&self) -> Box<dyn Flow>;
+    /// What its plugins open, as their menu entries say (`Open Solution...`), once it
+    /// said; empty until then. They, not this machine's, know its projects.
+    fn project_file_openings(&self) -> Vec<Opening>;
+
+    /// The palette steps that open one of its project files, or one of its folders, there.
+    fn open_flow(&self, opening: Opening) -> Box<dyn Flow>;
 
     /// Close its project at `path` there.
     fn close_project(&self, path: PathBuf) -> LocalFuture<anyhow::Result<()>>;
@@ -213,6 +217,27 @@ pub trait RemoteWorkspace {
     fn open_project(&self, path: PathBuf) -> LocalFuture<anyhow::Result<RemoteProject>>;
 }
 
+/// What a machine's [`RemoteMachine::open_flow`] opens, as the entry of the menu that
+/// started it says (a plugin's `open_label`, or `Open Folder...`).
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub enum Opening {
+    /// A project file of the plugin of kind `kind` of the machine it is on, picked
+    /// among the files of its folders; `label` is the plugin's menu entry that asked.
+    ProjectFile { kind: String, label: String },
+    /// A folder.
+    Folder,
+}
+
+impl Opening {
+    /// The menu entry that asks for it ("Open Folder...").
+    pub fn label(&self) -> &str {
+        match self {
+            Opening::ProjectFile { label, .. } => label,
+            Opening::Folder => "Open Folder...",
+        }
+    }
+}
+
 /// Palette steps a plugin leads the user through, like VS Code's quick picks: each
 /// answer gives the next step, until the last gives what was found.
 pub trait Flow {
@@ -241,6 +266,12 @@ pub struct Pick {
     pub typed: Option<String>,
     /// Shown while the answer is worked on ("Connecting...").
     pub working: String,
+    /// What the query box starts with, to edit (the path of the folder shown); typing
+    /// after it narrows the rows to those whose label has the text typed. Empty for none.
+    pub query: String,
+    /// Shown over the query box: what the steps are for, and what went wrong last
+    /// ("Open Solution on workpc"); `None` for nothing.
+    pub title: Option<String>,
 }
 
 /// A row of a [`Pick`].

@@ -275,6 +275,14 @@ Short records of choices that are not obvious from the code. Newest last.
   step, and `./workpc`, `../buildbox` (a dot per machine from here) as a menu of the
   machines beside it. **Follow the Lead**, the default once a machine is added, shows in the
   Projects panel what the Lead's machine's own panel shows: its projects and its machines'.
+- **Amended:** the Projects panel always follows the Lead; its filter menu is gone. Picking
+  between all projects, one machine's and the Lead's confused more than it helped: the panel
+  shows the Lead's machine and the machines it added, and the Lead panel picks the machine.
+  Removing a machine moved to its bar's right-click menu.
+- **Amended again:** the Projects panel is a tree rooted at the Lead's machine. Its projects
+  come first under the panel's header, whose + opens a project there; each machine it added
+  is a collapsed node (remote icon, `user@host`, Lead and + buttons) that, expanded, connects
+  and shows its projects and the machines it added, as deep as they go.
 - **Consequences:** only machines added here are saved; the others come back from the
   machines that added them. A password an inner hop asks for cannot be typed from here: the
   machine that reaches it needs keys of its own. A page an app opens on a machine reached

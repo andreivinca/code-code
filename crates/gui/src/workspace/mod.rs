@@ -113,8 +113,8 @@ pub struct WorkspaceView {
     /// The popup a status bar button opened, while it is open (the branch picker).
     status_popup: Option<StatusPopup>,
     search: Entity<SearchPanel>,
-    /// Git changes of the solution's repository (created with the solution).
-    changes: Option<(Entity<ChangesPanel>, Subscription)>,
+    /// Git changes of the solution's repository, shown once the solution is known to be in one.
+    changes: Entity<ChangesPanel>,
     /// The engine's focus request this view acted on last.
     focus_serial: u64,
     /// The engine's request to show a file in the explorer this view acted on last.
@@ -137,7 +137,6 @@ impl WorkspaceView {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> Self {
-        let has_project = model.read().project_info().is_some();
         let (_, reveal_serial) = model.read().reveal_request();
         let search = cx.new(|cx| SearchPanel::new(model.downgrade(), window, cx));
         let search_events = cx.subscribe_in(&search, window, |this, _, event: &SearchEvent, window, cx| match event {
@@ -147,20 +146,16 @@ impl WorkspaceView {
             }
         });
         let debug_panel = cx.new(|cx| DebugPanel::new(model.downgrade(), window, cx));
-        let mut subscriptions = vec![search_events];
-        let changes = has_project.then(|| {
-            let changes = cx.new(|cx| ChangesPanel::new(model.downgrade(), state.clone(), cx));
-            let changes_events = cx.subscribe_in(&changes, window, |this, panel, event: &ChangesEvent, window, cx| match event {
-                ChangesEvent::OpenDiff(change) => {
-                    if let Some(root) = panel.read(cx).root() {
-                        this.send(Command::OpenDiff { change: change.clone(), root }, window, cx);
-                    }
+        let changes = cx.new(|cx| ChangesPanel::new(model.downgrade(), state.clone(), cx));
+        let changes_events = cx.subscribe_in(&changes, window, |this, panel, event: &ChangesEvent, window, cx| match event {
+            ChangesEvent::OpenDiff(change) => {
+                if let Some(root) = panel.read(cx).root() {
+                    this.send(Command::OpenDiff { change: change.clone(), root }, window, cx);
                 }
-            });
-            // Its badge and tab follow the panel's state.
-            subscriptions.push(cx.observe(&changes, |_, _, cx| cx.notify()));
-            (changes, changes_events)
+            }
         });
+        // Its badge and tab follow the panel's state.
+        let subscriptions = vec![search_events, changes_events, cx.observe(&changes, |_, _, cx| cx.notify())];
         let mut this = Self {
             model,
             focus: cx.focus_handle(),
@@ -316,9 +311,7 @@ impl WorkspaceView {
 
     /// Files changed on disk: the Changes panel looks again, and so does the search.
     pub fn on_disk_changed(&mut self, structure: bool, cx: &mut Context<Self>) {
-        if let Some((changes, _)) = &self.changes {
-            changes.update(cx, |c, cx| c.refresh(cx));
-        }
+        self.changes.update(cx, |c, cx| c.refresh(cx));
         if !structure {
             // A rescan hands the search new files and searches again by itself.
             self.search.update(cx, |s, cx| s.refresh(cx));

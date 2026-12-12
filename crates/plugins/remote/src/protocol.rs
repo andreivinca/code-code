@@ -7,7 +7,7 @@ use std::path::PathBuf;
 
 use code_code_core::events::{DocumentId, FrontendId, WorkspaceId};
 use code_code_core::framing;
-use code_code_core::plugin::remote::RemoteProjectInfo;
+use code_code_core::plugin::remote::{Opening, RemoteProjectInfo};
 use code_code_core::workspace::{Command, Reply};
 use serde::de::DeserializeOwned;
 use serde::{Deserialize, Serialize};
@@ -100,6 +100,9 @@ pub(crate) enum ServerMessage {
         /// The [`PROTOCOL`] it speaks; `None` from code-codes older than the number.
         #[serde(default)]
         protocol: Option<u32>,
+        /// What its plugins' menu entries that open a project file open.
+        #[serde(default)]
+        openings: Vec<Opening>,
     },
     Response { id: u64, result: Result<Response, String> },
     /// What changed in an attached workspace.

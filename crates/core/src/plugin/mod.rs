@@ -24,7 +24,7 @@ pub use run::{App, BuildPlan, BuildScope, Command, DebugAdapter, DebugLaunch, De
 
 use crate::explorer::Node;
 use crate::language_server::LanguageServerSpec;
-use remote::{RemotePlugin, RemotePlugins};
+use remote::{Opening, RemotePlugin, RemotePlugins};
 use crate::project::Project;
 
 /// The kind of a project no plugin claims: a folder with nothing but its files.
@@ -222,6 +222,11 @@ impl Plugins {
     }
 
     /// The kind of project `path` opens as: the kind of the plugin that claims it, else a folder.
+    /// What the plugins' menu entries that open a project file (`Open Solution...`) open.
+    pub fn project_file_openings(&self) -> Vec<Opening> {
+        self.iter().filter_map(|plugin| plugin.open_label().map(|label| Opening::ProjectFile { kind: plugin.kind().to_string(), label: label.to_string() })).collect()
+    }
+
     pub fn kind_of(&self, path: &Path) -> &'static str {
         self.iter().find(|p| p.claims(path)).map_or(FOLDER_KIND, |p| p.kind())
     }

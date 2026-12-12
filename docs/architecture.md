@@ -101,7 +101,7 @@ The workspace's crates run from the foundation up: a crate only uses the ones li
 | `terminal/` | `TerminalView`: draws a terminal's `TerminalScreen` and sends it keys (`keys.rs`), mouse reports (`mouse.rs`) and its size as `Command`s. |
 | `panels/` | Self-contained panels and palette contents: `search.rs` (Find in Files), `changes.rs` (git changes), `quick_open.rs` (Go to File), `command_palette.rs` (Ctrl+Shift+P), `flow_palette.rs` (a remote plugin's Add Project steps), `question_palette.rs` (a plugin's question, such as ssh's password: the palette without a list, typed hidden for a secret), `branch_picker.rs`, `debug.rs` (draws the workspace's Debug tab state and passes clicks back). |
 | `workspace/` | `WorkspaceView`: shows one engine workspace. `mod.rs` holds the view and its reconciliation with the engine; `editors.rs` keeps an editor per open document in step with it; `actions.rs` (commands and key bindings), `overlays.rs`, `remote.rs` (running a remote plugin's flow in the palette), `branch.rs`, `explorer_view.rs` and `explorer_edit.rs` (the Solution Explorer and editing in it), and the window parts `title_bar.rs`, `editor_area.rs`, `side_panel.rs`, `terminal_panel.rs`, `status_bar.rs`. |
-| `shell/` | `Shell` (`mod.rs`): the window root. It owns the `Ide`, starts the MCP server and the remote plugins' serving, keeps one `WorkspaceView` per loaded workspace (this engine's or a remote one), hands each the engine's events, and asks the questions only a window can (save before closing?). `projects_panel.rs`: the Projects panel, grouped by machine, with its filter menu and a Lead button on each machine bar; `lead_panel.rs`: the Lead panel, left of it, showing the Lead of the machine chosen last (`Ide::show_lead`), with a button per remote plugin that adds a machine. Every workspace view places both (`Panels`) and the ☰ menu above the first one shown. |
+| `shell/` | `Shell` (`mod.rs`): the window root. It owns the `Ide`, starts the MCP server and the remote plugins' serving, keeps one `WorkspaceView` per loaded workspace (this engine's or a remote one), hands each the engine's events, and asks the questions only a window can (save before closing?). `projects_panel.rs`: the Projects panel, a tree rooted at the Lead's machine: its projects, then each machine it added, which shows its projects and machines once expanded, with a Lead button on each machine row; `lead_panel.rs`: the Lead panel, left of it, showing the Lead of the machine chosen last (`Ide::show_lead`), with a button per remote plugin that adds a machine. Every workspace view places both (`Panels`) and the ☰ menu above the first one shown. |
 
 ## How a frontend works with the engine
 
@@ -234,7 +234,7 @@ the click turns into a window move and never reaches the element.
 | `projects` | Solutions listed in the Projects panel, in order. |
 | `active_project` | The project shown on start. |
 | `projects_width` | Width of the Projects panel. |
-| `projects_hidden`, `projects_filter` | Whether the Projects panel is hidden, and which projects it shows (`this_machine`, `{"machine": name}`, `lead` for the machine whose Lead shows, else all). |
+| `projects_hidden` | Whether the Projects panel is hidden. |
 | `machines` | The other machines added, each as its remote plugin saved it (for `code-code`: `host`, and `program` when given). |
 | `lead_width`, `lead_hidden`, `lead_machine` | Width of the Lead panel, whether it is hidden, and the machine added whose Lead it shows (this machine's when absent). |
 | `mcp_port` | MCP server port (default 47811). |
@@ -320,8 +320,7 @@ sequenceDiagram
 - **Machines:** a `RemoteMachine` added to the `Ide` sends its list of projects each time it
   changes (the server pushes it to a connection that watches it), and the `Ide` keeps its list
   in step. The Lead panel shows the Lead of `lead_machine` (`Ide::show_lead`), connecting to
-  it; the Projects panel's filter (`projects_filter`) picks a machine apart, or follows the
-  Lead's (`"lead"`), connecting to the machine it shows.
+  it; the Projects panel connects to a machine when it is expanded (`ProjectsView::expanded`).
 - **Machines of machines (D-19):** a server says which machines it added (`WatchMachines`);
   the engine lists them as `workpc/buildbox` while workpc is connected. Reaching one, a
   `Host` opens a tunnel through the host of the machine that added it (`OpenTunnel`): that
