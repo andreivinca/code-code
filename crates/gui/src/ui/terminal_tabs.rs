@@ -1,5 +1,4 @@
-//! The tabs of a terminal panel: the bottom panel of a project and the panel of
-//! this machine's own terminals draw their terminals' tabs the same way.
+//! The tabs of a project's terminal panel, the bottom panel.
 
 use code_code_core::terminal::{Exit, TerminalKind};
 use code_code_core::workspace::TerminalTab;

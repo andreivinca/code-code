@@ -1,5 +1,5 @@
 //! The status bar: a part under each panel of the left column (the Projects panel's holds
-//! the local terminals' toggle and the MCP server), then the Projects panel's toggle, the branch, the last status
+//! the Lead's toggle and the MCP server), then the Projects panel's toggle, the branch, the last status
 //! message, the build's counts and the caret position.
 
 use gpui_kit::component::tooltip::Tooltip;
@@ -10,7 +10,7 @@ use gpui_kit::*;
 use code_code_core::workspace::{Content, RunState};
 
 use super::WorkspaceView;
-use super::actions::{ToggleLocalTerminals, ToggleProjects, ToggleRightPanel};
+use super::actions::{ToggleLead, ToggleProjects, ToggleRightPanel};
 use crate::theme;
 use crate::ui::status_bar;
 use crate::ui::status_details::{Dismissed, StatusDetails};
@@ -37,9 +37,9 @@ impl WorkspaceView {
         let mcp_url = code_code_mcp::local_url(port);
         let (errors, warnings) = workspace.last_build_counts();
         // Each panel of the left column has its own part of the bar, as wide as it is. The
-        // Projects panel's holds the button that shows or hides the local terminals, and the
+        // Projects panel's holds the button that shows or hides the Lead, and the
         // MCP server agents connect to.
-        let (local_width, projects_width) = self.panels.widths(cx);
+        let (lead_width, projects_width) = self.panels.widths(cx);
         let column_part = |width: Pixels| {
             h_flex()
                 .w(width)
@@ -53,16 +53,16 @@ impl WorkspaceView {
                 .border_color(fg.opacity(0.25))
                 .text_color(fg)
         };
-        let local = local_width.map(column_part);
-        let local_visible = local_width.is_some();
+        let lead = lead_width.map(column_part);
+        let lead_visible = lead_width.is_some();
         let projects = projects_width.map(|width| {
-            let local_toggle = status_bar::icon_button("toggle-local-terminals", panel_toggle_icon(local_visible), fg)
+            let lead_toggle = status_bar::icon_button("toggle-lead", panel_toggle_icon(lead_visible), fg)
             .tooltip(move |window, cx| {
-                Tooltip::new(if local_visible { "Hide Local Terminals" } else { "Show Local Terminals" })
-                    .action(&ToggleLocalTerminals, None)
+                Tooltip::new(if lead_visible { "Hide Lead" } else { "Show Lead" })
+                    .action(&ToggleLead, None)
                     .build(window, cx)
             })
-            .on_click(cx.listener(|this, _, window, cx| this.toggle_local_terminals(window, cx)));
+            .on_click(cx.listener(|this, _, window, cx| this.toggle_lead(window, cx)));
             let mcp = h_flex()
                 .id("mcp-status")
                 .h_full()
@@ -75,7 +75,7 @@ impl WorkspaceView {
                     move |_, _, cx| cx.write_to_clipboard(ClipboardItem::new_string(url.clone()))
                 })
                 .tooltip(move |window, cx| Tooltip::new(format!("MCP server for coding agents: {mcp_url} (click to copy)")).build(window, cx));
-            column_part(width).child(local_toggle).child(mcp)
+            column_part(width).child(lead_toggle).child(mcp)
         });
         let projects_visible = projects_width.is_some();
         let projects_toggle = status_bar::icon_button("toggle-projects", panel_toggle_icon(projects_visible), fg)
@@ -120,7 +120,7 @@ impl WorkspaceView {
             .child(div().flex_1())
             .children(position)
             .child(right_panel_toggle);
-        h_flex().h(px(24.)).flex_none().text_xs().children(local).children(projects).child(right)
+        h_flex().h(px(24.)).flex_none().text_xs().children(lead).children(projects).child(right)
     }
 
     fn toggle_status_details(&mut self, window: &mut Window, cx: &mut Context<Self>) {

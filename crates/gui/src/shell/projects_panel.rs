@@ -1,4 +1,6 @@
-//! The Projects panel: the list of open projects on the left of the window.
+//! The Projects panel: the list of open projects on the left of the window. Its
+//! machine menu picks whose projects it shows: this machine's, another machine's
+//! (whose Lead the Lead panel then shows too), or all of them.
 
 use std::path::PathBuf;
 use std::rc::Rc;
@@ -107,10 +109,21 @@ impl ProjectsPanel {
             .collect()
     }
 
-    /// The button that chooses which machine's projects the list shows, among `machines`.
+    /// The machines added, by name.
+    fn machines(&self, cx: &App) -> Vec<String> {
+        let Some(shell) = self.shell.upgrade() else {
+            return Vec::new();
+        };
+        shell.read(cx).ide().read().machines().iter().map(|entry| entry.name()).collect()
+    }
+
+    /// The button that chooses which machine's projects the list shows, among `machines`;
+    /// its menu also adds a machine, and removes the one shown.
     fn render_filter_button(&self, view: &ProjectsView, machines: Vec<String>, cx: &mut Context<Self>) -> impl IntoElement + use<> {
         let filter = view.filter.clone();
         let panel = cx.entity().downgrade();
+        let shell = self.shell.clone();
+        let remote_commands = shell.upgrade().map(|s| s.read(cx).remote_commands()).unwrap_or_default();
         let tooltip = match &filter {
             None => "Show: All Projects".to_string(),
             Some(ProjectsFilter::ThisMachine) => "Show: This Machine".to_string(),
@@ -120,19 +133,38 @@ impl ProjectsPanel {
             let choices = std::iter::once((None, "All Projects".to_string()))
                 .chain(std::iter::once((Some(ProjectsFilter::ThisMachine), "This Machine".to_string())))
                 .chain(machines.iter().map(|machine| (Some(ProjectsFilter::Machine(machine.clone())), machine.clone())));
-            choices.fold(menu, |menu, (choice, label)| {
+            let mut menu = choices.fold(menu, |menu, (choice, label)| {
                 let (panel, checked) = (panel.clone(), choice == filter);
                 menu.item(PopupMenuItem::new(label).checked(checked).on_click(move |_, _, cx| {
                     let choice = choice.clone();
                     let _ = panel.read_with(cx, |panel, cx| panel.change_view(|view| view.filter = choice, cx));
                 }))
-            })
+            });
+            menu = menu.separator();
+            for remote in remote_commands.iter() {
+                let (shell, kind) = (shell.clone(), remote.kind);
+                menu = menu.item(PopupMenuItem::new(remote.label).on_click(move |_, window, cx| {
+                    let _ = shell.update(cx, |s, cx| s.start_remote_flow(kind, window, cx));
+                }));
+            }
+            if let Some(ProjectsFilter::Machine(machine)) = filter.clone() {
+                let shell = shell.clone();
+                menu = menu.item(PopupMenuItem::new(format!("Remove {machine}")).on_click(move |_, window, cx| {
+                    let _ = shell.update(cx, |s, cx| s.remove_machine(&machine, window, cx));
+                }));
+            }
+            menu
         })
     }
 
-    fn render_header(&self, view: &ProjectsView, cx: &mut Context<Self>) -> Div {
+    fn render_header(&self, view: &ProjectsView, machines: &[String], cx: &mut Context<Self>) -> Div {
         let grouped = view.grouped;
         let shell = self.shell.clone();
+        let machine_shown = match &view.filter {
+            Some(ProjectsFilter::Machine(machine)) => machines.contains(machine).then(|| machine.clone()),
+            _ => None,
+        };
+        let muted = cx.theme().muted_foreground;
         h_flex()
             .h(tabs::STRIP_HEIGHT)
             .flex_none()
@@ -142,7 +174,14 @@ impl ProjectsPanel {
             .border_b_1()
             .border_color(cx.theme().border)
             .text_sm()
-            .child(div().flex_1().font_weight(FontWeight::SEMIBOLD).child("Projects"))
+            .child(
+                h_flex()
+                    .flex_1()
+                    .min_w_0()
+                    .gap_2()
+                    .child(div().font_weight(FontWeight::SEMIBOLD).child("Projects"))
+                    .children(machine_shown.clone().map(|machine| div().min_w_0().truncate().text_xs().text_color(muted).child(machine))),
+            )
             .child(
                 buttons::icon_button("group-projects", AssetIcon::ListTree, "Group by Machine")
                     .selected(grouped)
@@ -150,24 +189,19 @@ impl ProjectsPanel {
             )
             .child({
                 let open_commands = shell.upgrade().map(|s| s.read(cx).open_commands()).unwrap_or_default();
-                let remote_commands = shell.upgrade().map(|s| s.read(cx).remote_commands()).unwrap_or_default();
                 buttons::icon_button("add-project", IconName::Plus, "Add Project").dropdown_menu(move |mut menu, _, _| {
+                    if let Some(machine) = machine_shown.clone() {
+                        let shell = shell.clone();
+                        return menu.item(PopupMenuItem::new(format!("Open Project on {machine}...")).on_click(move |_, window, cx| {
+                            let _ = shell.update(cx, |s, cx| s.start_open_flow(&machine, window, cx));
+                        }));
+                    }
                     for &label in open_commands.iter() {
                         let shell = shell.clone();
                         menu = menu.item(PopupMenuItem::new(label).on_click(move |_, window, cx| prompt_open(shell.clone(), label, false, window, cx)));
                     }
                     let opener = shell.clone();
-                    menu = menu.item(PopupMenuItem::new("Open Folder...").on_click(move |_, window, cx| prompt_open(opener.clone(), "Open Folder...", true, window, cx)));
-                    if !remote_commands.is_empty() {
-                        menu = menu.separator();
-                    }
-                    for remote in remote_commands.iter() {
-                        let (shell, kind) = (shell.clone(), remote.kind);
-                        menu = menu.item(PopupMenuItem::new(remote.label).on_click(move |_, window, cx| {
-                            let _ = shell.update(cx, |s, cx| s.start_remote_flow(kind, window, cx));
-                        }));
-                    }
-                    menu
+                    menu.item(PopupMenuItem::new("Open Folder...").on_click(move |_, window, cx| prompt_open(opener.clone(), "Open Folder...", true, window, cx)))
                 })
             })
     }
@@ -213,10 +247,8 @@ impl Render for ProjectsPanel {
             self.search.update(cx, |search, cx| search.set_value(view.search.clone(), window, cx));
         }
         let rows = self.rows(cx);
-        let mut machines: Vec<String> = rows.iter().filter_map(|row| row.machine.clone()).collect();
-        machines.sort();
-        machines.dedup();
-        let header = self.render_header(&view, cx);
+        let machines = self.machines(cx);
+        let header = self.render_header(&view, &machines, cx);
         let filter_button = self.render_filter_button(&view, machines, cx);
         let grouped = view.grouped;
         let mut shown: Vec<Row> = rows.into_iter().filter(|row| view.shows(&row.name, &row.path, &row.branch, row.machine.as_deref())).collect();

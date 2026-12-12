@@ -14,9 +14,11 @@ shown. Two frontends drive it today, both through the same methods:
 server with no window at all, as a service piloted by agents. A terminal UI would be a third
 frontend of the same engine.
 
-A project can also run in another machine's code-code (D-16). A remote plugin brings it in: the
-local engine holds a replica of that workspace, and both machines' frontends show and change
-the same live state.
+A project can also run in another machine's code-code (D-16), added as a machine (D-18). A
+remote plugin brings it in: the local engine holds a replica of that workspace, and both
+machines' frontends show and change the same live state. Each machine also has its Lead: one
+terminal, in no project, where the agent leading the work there runs; another machine's Lead
+is reached the same way.
 
 ```mermaid
 graph TD
@@ -67,7 +69,7 @@ The workspace's crates run from the foundation up: a crate only uses the ones li
 | `framing.rs` | Messages framed by a `Content-Length` header, as the debugger and the language server send them. |
 | `git.rs` | Everything that runs `git`: branch, status, diff, worktrees, switching. |
 | `document.rs` | Loads and saves files, preserving BOM and line endings; maps file extensions to highlighting languages. |
-| `plugin/` | What a project plugin provides. `mod.rs`: `ProjectPlugin` (its kind, "Open" label, icon, which files it claims, the tools it needs, its MCP tools), `ProjectModel` (one open project: explorer scan, watched folders, saved settings, run menu, build and start plans, diagnostics, terminal environment, explorer row actions, language server, MCP status and tools) and `Plugins`, the registry. `run.rs`: the plans and menus a model answers with (`RunMenu`, `BuildPlan`, `StartPlan`, `App`, `DebugSetup`, `DebugLaunch`, `Diagnostic`). `folder.rs`: `FolderProject`, the built-in model of a plain folder. `remote.rs`: `RemotePlugin` (its Add Project entry and `Flow`, restoring, its own saved state, the projects it finds on its own, MCP tools, serving other machines), `RemoteWorkspace` (a workspace running elsewhere) and `RemotePlugins`. |
+| `plugin/` | What a project plugin provides. `mod.rs`: `ProjectPlugin` (its kind, "Open" label, icon, which files it claims, the tools it needs, its MCP tools), `ProjectModel` (one open project: explorer scan, watched folders, saved settings, run menu, build and start plans, diagnostics, terminal environment, explorer row actions, language server, MCP status and tools) and `Plugins`, the registry. `run.rs`: the plans and menus a model answers with (`RunMenu`, `BuildPlan`, `StartPlan`, `App`, `DebugSetup`, `DebugLaunch`, `Diagnostic`). `folder.rs`: `FolderProject`, the built-in model of a plain folder. `remote.rs`: `RemotePlugin` (its Add Machine entry and `Flow`, restoring machines and projects, MCP tools, serving other machines), `RemoteMachine` (another machine: its projects as they change, its Lead, its Open Project flow, closing a project there), `RemoteWorkspace` (a workspace running elsewhere), `Found` and `RemotePlugins`. |
 | `handle.rs` | `WorkspaceHandle`: a workspace as frontends hold it, this engine's or a remote one; `read()` gives its `WorkspaceState`, `send()` applies a `Command`. |
 | `project.rs` | `Project`: what a workspace has open, its kind and its `ProjectModel`. |
 | `debugger/` | A debug adapter over the Debug Adapter Protocol, started from the plugin's `DebugLaunch`: `adapter.rs` (starting it over stdio, or as a TCP server with `AdapterServer`), `client.rs` (`DapClient`: one session, its requests, events and the adapter's own requests), `types.rs`, `breakpoints.rs` (line breakpoints and how they follow edits), `inspect.rs` (variables and evaluation). |
@@ -76,7 +78,7 @@ The workspace's crates run from the foundation up: a crate only uses the ones li
 | `search.rs`, `fuzzy.rs` | Find in Files over a project's files, and the fuzzy matching of Go to File. |
 | `terminal/` | `Terminal`: a pseudo-terminal running a shell or command (or an output-only one for an app under the debugger), its grid, scrollback, exit and output text. `input.rs` turns keys and wheel turns into the bytes a program expects; `palette.rs` holds the terminal colors; `screen.rs` is `TerminalScreen`, what a terminal shows as lines of colored runs, which frontends draw. |
 | `state.rs` | `AppState`, persisted as JSON, shared by the `Ide` and all workspaces. |
-| `ide/` | `Ide` (`mod.rs`): the project list, the active project, lazy loading, closing, the start page's workspace, the local workspace (this machine's own terminals, in no project), shutdown. `project_paths.rs` finds a project by name or path; `worktrees.rs` switches a project to another git worktree; `dependencies.rs` installs each plugin's missing tools while one of its projects is listed; `activity.rs` logs what happens in the projects (builds, apps, the debugger, saves, branches) by comparing each workspace before and after it changes, for agents that wait for it. |
+| `ide/` | `Ide` (`mod.rs`): the project list, the active project, lazy loading, closing, the start page's workspace, the Lead's workspace (this machine's Lead, in no project), the other machines added (whose projects the list follows, and the one the panels show), shutdown. `project_paths.rs` finds a project by name or path; `worktrees.rs` switches a project to another git worktree; `dependencies.rs` installs each plugin's missing tools while one of its projects is listed; `activity.rs` logs what happens in the projects (builds, apps, the debugger, saves, branches) by comparing each workspace before and after it changes, for agents that wait for it. |
 | `workspace/` | `Workspace`: one project's state. `mod.rs` holds the struct, focus requests and persistence; each concern has its file: `documents.rs` (open documents and their text, caret and dirty state), `navigation.rs` (back and forward), `run.rs` (build/run state machine), `debug.rs` (apps under the debugger: events, stepping), `debug_view.rs` (the Debug tab's call stack, locals and watch rows), `debug_watches.rs`, `breakpoints.rs`, `code_intelligence.rs` (the project's language server, Go to Definition), `project_actions.rs` (explorer row actions and plugin MCP tools), `terminals.rs` and `bottom_panel.rs` (terminal tabs and the Debug tab), `files.rs` (rename, create, copy, move, delete), `watch.rs` (the file watcher, explorer scans), `branch.rs`. `tab_list.rs` is the model behind both tab lists. `state.rs`: `WorkspaceState`, the read API frontends use, which a remote replica implements too; `command.rs`: `Command`, `Reply` and `Workspace::apply`, every change a frontend asks for. |
 
 ### The MCP server (`crates/mcp/src`)
@@ -95,11 +97,11 @@ The workspace's crates run from the foundation up: a crate only uses the ones li
 | --- | --- |
 | `lib.rs` | `run`: theme, key bindings, the window, and driving the engine's runtime from the UI loop. |
 | `theme.rs` | The Visual Studio dark theme and the app's named colors. |
-| `ui/` | Building blocks that know nothing about projects: `palette.rs` (the Ctrl+P-style popup, also the command palette and remote flows), `status_bar.rs`, `tabs.rs`, `terminal_tabs.rs` (a terminal panel's tabs, for the bottom panel and the local terminals), `buttons.rs`, `popup.rs`, `prompts.rs`, `question.rs` (a plugin's question, such as ssh's password, in the palette's place, typed hidden for a secret), `tree_row.rs`, `icons.rs`. |
+| `ui/` | Building blocks that know nothing about projects: `palette.rs` (the Ctrl+P-style popup, also the command palette and remote flows), `status_bar.rs`, `tabs.rs`, `terminal_tabs.rs` (the bottom panel's terminal tabs), `buttons.rs`, `popup.rs`, `prompts.rs`, `question.rs` (a plugin's question, such as ssh's password, in the palette's place, typed hidden for a secret), `tree_row.rs`, `icons.rs`. |
 | `terminal/` | `TerminalView`: draws a terminal's `TerminalScreen` and sends it keys (`keys.rs`), mouse reports (`mouse.rs`) and its size as `Command`s. |
 | `panels/` | Self-contained panels and palette contents: `search.rs` (Find in Files), `changes.rs` (git changes), `quick_open.rs` (Go to File), `command_palette.rs` (Ctrl+Shift+P), `flow_palette.rs` (a remote plugin's Add Project steps), `branch_picker.rs`, `debug.rs` (draws the workspace's Debug tab state and passes clicks back). |
 | `workspace/` | `WorkspaceView`: shows one engine workspace. `mod.rs` holds the view and its reconciliation with the engine; `editors.rs` keeps an editor per open document in step with it; `actions.rs` (commands and key bindings), `overlays.rs`, `remote.rs` (running a remote plugin's flow in the palette), `branch.rs`, `explorer_view.rs` and `explorer_edit.rs` (the Solution Explorer and editing in it), and the window parts `title_bar.rs`, `editor_area.rs`, `side_panel.rs`, `terminal_panel.rs`, `status_bar.rs`. |
-| `shell/` | `Shell` (`mod.rs`): the window root. It owns the `Ide`, starts the MCP server and the remote plugins' serving, keeps one `WorkspaceView` per loaded workspace (this engine's or a remote one), hands each the engine's events, and asks the questions only a window can (save before closing?). `projects_panel.rs`: the Projects panel; `local_terminals.rs`: the panel of this machine's own terminals, left of it. Every workspace view places both (`Panels`) and the ☰ menu above the first one shown. |
+| `shell/` | `Shell` (`mod.rs`): the window root. It owns the `Ide`, starts the MCP server and the remote plugins' serving, keeps one `WorkspaceView` per loaded workspace (this engine's or a remote one), hands each the engine's events, and asks the questions only a window can (save before closing?). `projects_panel.rs`: the Projects panel, with its machine menu; `lead_panel.rs`: the Lead panel, left of it, showing the Lead of the machine the Projects panel shows. Every workspace view places both (`Panels`) and the ☰ menu above the first one shown. |
 
 ## How a frontend works with the engine
 
@@ -233,7 +235,8 @@ the click turns into a window move and never reaches the element.
 | `active_project` | The project shown on start. |
 | `projects_width` | Width of the Projects panel. |
 | `projects_hidden`, `projects_filter`, `projects_grouped` | Whether the Projects panel is hidden, which projects it shows (`this_machine`, `{"machine": name}`, else all) and whether it groups them by machine. |
-| `remote_plugins[<kind>]` | What a remote plugin keeps beyond its projects; for `code-code`, `imported`: the machines whose whole project list is listed here, with the paths of the projects seen there. |
+| `machines` | The other machines added, each as its remote plugin saved it (for `code-code`: `host`, and `program` when given). |
+| `lead_width`, `lead_hidden` | Width of the Lead panel, and whether it is hidden. |
 | `mcp_port` | MCP server port (default 47811). |
 | `solutions[<path>]` | Per project: `open_files`, `active_file`, breakpoints and watches, plus the plugin's own settings beside them (for .NET: `configuration`, `startup` (profile name or `project:<path>`), `run_profiles` (launch profile per project)). |
 
@@ -297,21 +300,27 @@ sequenceDiagram
     participant R as code-code-remote (here)
     participant S as ssh
     participant X as code-code there
-    W->>R: Add Remote code-code Project... (palette flow)
+    W->>R: Add code-code Machine... (palette flow)
     R->>S: ssh host -- echo %COMSPEC% $PSHOME (which shell?)
     R->>S: ssh host -- read remote.json (in that shell's words)
     R->>S: ssh -W 127.0.0.1:port host, token, Hello
     S->>X: the running code-code (when none runs: ssh host -- code-code --remote-stdio starts one)
-    R->>X: ListProjects / ListDirectory / OpenProject
-    R->>X: Attach project
+    R->>X: ListProjects, then WatchProjects (the list, and each change of it)
+    R->>X: ListDirectory / OpenProject / CloseProject
+    R->>X: Attach project, or Attach Lead
     X-->>R: the workspace, then batched updates
     W->>R: Command (typed text as deltas)
     R->>X: Command
     X-->>R: Reply, updates
 ```
 
-- **Flow:** the plugin's `Flow` answers each palette step with the next `Pick` (machine, project
-  or folder) until it ends with a `RemoteProject`, which the shell adds to the `Ide`.
+- **Flow:** the plugin's `Flow` answers each palette step with the next `Pick` (machine, or
+  folder) until it ends with what it `Found`: a `RemoteMachine` (Add Machine) or a
+  `RemoteProject` (Open Project on a machine), which the shell adds to the `Ide`.
+- **Machines:** a `RemoteMachine` added to the `Ide` sends its list of projects each time it
+  changes (the server pushes it to a connection that watches it), and the `Ide` keeps its list
+  in step. The Projects panel's machine (`projects_filter`) is the machine the panels show:
+  picking another machine connects to it and to its Lead, which the Lead panel shows.
 - **Replica:** `Replica` implements `WorkspaceState` from what the other machine sent. A local
   `WorkspaceView` draws it like any workspace; the other machine's window draws the real one.
 - **Text:** an editor's change is sent as a delta against the document's version. When

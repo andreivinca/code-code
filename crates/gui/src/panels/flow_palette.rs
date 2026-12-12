@@ -1,4 +1,4 @@
-//! The palette a remote plugin's flow runs in ("Add Remote code-code Project..."):
+//! The palette a remote plugin's flow runs in ("Add code-code Machine..."):
 //! one [`Pick`] of the flow at a time, like VS Code's Remote-SSH prompts.
 //!
 //! The rows are the pick's; typing keeps those whose label contains the query and,

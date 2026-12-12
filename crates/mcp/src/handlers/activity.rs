@@ -6,17 +6,17 @@ use code_code_core::paths::same_path;
 use code_code_core::runtime::Model;
 use serde_json::{Value, json};
 
-use super::{LOCAL, resolve, timeout, wait_until};
+use super::{LEAD, resolve, timeout, wait_until};
 use crate::ToolArgs;
 use crate::reports;
 
 /// Wait until something happens in a project (or has, since `since`), and report it;
-/// for [`LOCAL`], what happens in no project (this machine's own terminals, apps ready).
+/// for [`LEAD`], what happens in no project (the Lead's terminal, apps ready).
 pub(super) async fn wait_for_events(ide: &Model<Ide>, args: &ToolArgs) -> anyhow::Result<Value> {
     let (project, activity) = {
         let ide = ide.read();
         let project = match args.text("project") {
-            Some(LOCAL) => None,
+            Some(LEAD) => None,
             project => Some(ide.projects()[ide.project_index(project)?].path().to_path_buf()),
         };
         (project, ide.activity().clone())

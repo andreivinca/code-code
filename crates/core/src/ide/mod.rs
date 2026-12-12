@@ -4,9 +4,9 @@
 //!
 //! A project keeps its documents, terminals (and the processes in them) and
 //! explorer state while another project is shown. Projects load the first time
-//! they are shown or a caller names them. A remote project runs elsewhere: its
-//! remote plugin connects to it the first time it is shown (see
-//! [`crate::plugin::remote`]).
+//! they are shown or a caller names them. A remote project runs on another machine
+//! added here: its remote plugin connects to it the first time it is shown, and the
+//! list follows the projects that machine has open (see [`crate::plugin::remote`]).
 
 mod activity;
 mod dependencies;
@@ -26,11 +26,11 @@ use crate::events::{Event, Events, FrontendId};
 use crate::git;
 use crate::handle::WorkspaceHandle;
 use crate::paths::{self, same_path};
-use crate::plugin::remote::{AgentTools, RemoteProject, RemoteWorkspace};
+use crate::plugin::remote::{AgentTools, Found, RemoteMachine, RemoteProject, RemoteWorkspace};
 use crate::plugin::{FOLDER_KIND, Plugins};
 use crate::project;
 use crate::runtime::{self, Model, WeakModel};
-use crate::state::{AppState, ChangesLayout, ProjectsView, RightPanelTab, SavedProject, SavedRemote, SharedState};
+use crate::state::{AppState, ChangesLayout, ProjectsFilter, ProjectsView, RightPanelTab, SavedProject, SavedRemote, SharedState};
 use crate::workspace::{Focus, Workspace};
 
 /// A project of the list, and its workspace once loaded.
@@ -138,6 +138,27 @@ impl ProjectEntry {
     }
 }
 
+/// Another machine added here, and the kind of its remote plugin.
+pub struct MachineEntry {
+    plugin: String,
+    machine: Rc<dyn RemoteMachine>,
+}
+
+impl MachineEntry {
+    /// The kind of its remote plugin.
+    pub fn plugin(&self) -> &str {
+        &self.plugin
+    }
+
+    pub fn machine(&self) -> &Rc<dyn RemoteMachine> {
+        &self.machine
+    }
+
+    pub fn name(&self) -> String {
+        self.machine.name()
+    }
+}
+
 pub struct Ide {
     /// This engine, for the tasks it starts.
     this: WeakModel<Ide>,
@@ -147,10 +168,13 @@ pub struct Ide {
     plugins: Plugins,
     projects: Vec<ProjectEntry>,
     active: Option<usize>,
+    /// The other machines added, whose projects the list follows.
+    machines: Vec<MachineEntry>,
     /// The start page's workspace, while a frontend shows it (no project is open).
     start: Option<Model<Workspace>>,
-    /// This machine's own terminals, in no project: made the first time one asks for them.
-    local: Option<Model<Workspace>>,
+    /// This machine's Lead: the one terminal, in no project, where the agent leading
+    /// the work on this machine runs. Made, with its shell, the first time one asks for it.
+    lead: Option<Model<Workspace>>,
     /// The kinds of project whose tools have been checked for (and installed) this session.
     tools_checked: Vec<String>,
     /// Who the frontend of this process (the window) is to its workspaces.
@@ -174,23 +198,21 @@ impl Ide {
             saved
         };
         saved.retain(|p| p.remote.is_some() || p.path.exists());
+        let events = Events::default();
+        let machines: Vec<MachineEntry> = state.borrow().machines.iter().filter_map(|saved| restore_machine(&plugins, saved, &events)).collect();
+        let on_machine = |entry: &ProjectEntry| entry.remote().is_none_or(|remote| machines.iter().any(|m| m.name() == remote.location()));
         // A plain folder opens with the plugin that claims it now, if one has come since.
         let kind_now = |p: &SavedProject| match p.kind.as_str() {
             FOLDER_KIND => plugins.kind_of(&p.path).to_string(),
             kind => kind.to_string(),
         };
-        let events = Events::default();
-        for plugin in plugins.remotes().iter() {
-            if let Some(kept) = state.borrow().remote_plugins.get(plugin.kind()) {
-                plugin.restore_state(kept);
-            }
-        }
         let projects = saved
             .iter()
             .filter_map(|p| match &p.remote {
                 Some(remote) => restore_remote(&plugins, remote, &events),
                 None => Some(ProjectEntry::new(p.path.clone(), &kind_now(p))),
             })
+            .filter(on_machine)
             .collect();
         let activity = Model::new(Activity::default());
         let ide = Model::new_cyclic(|this| Self {
@@ -200,14 +222,18 @@ impl Ide {
             plugins,
             projects,
             active: None,
+            machines,
             start: None,
-            local: None,
+            lead: None,
             tools_checked: Vec::new(),
             frontend: FrontendId::next(),
             activity: activity.clone(),
         });
         activity::watch(&ide, &activity);
-        list_found(&ide);
+        let machines: Vec<_> = ide.read().machines.iter().map(|entry| entry.machine.clone()).collect();
+        for machine in machines {
+            follow_projects(ide.downgrade(), &machine);
+        }
         ide
     }
 
@@ -232,6 +258,7 @@ impl Ide {
             }
         };
         self.install_missing_tools();
+        self.connect_machine_shown();
         restored
     }
 
@@ -266,18 +293,60 @@ impl Ide {
     }
 
     /// Show the list in the Projects panel as `view` says; remembered, but for the search.
+    /// Showing another machine's projects connects to it, and shows its Lead.
     pub fn set_projects_view(&mut self, view: ProjectsView) {
-        {
+        let machine_changed = {
             let mut state = self.state.borrow_mut();
-            let remembered = state.projects_filter != view.filter || state.projects_grouped != view.grouped;
+            let machine_changed = state.projects_filter != view.filter;
+            let remembered = machine_changed || state.projects_grouped != view.grouped;
             state.projects_filter = view.filter;
             state.projects_grouped = view.grouped;
             state.projects_search = view.search;
             if remembered {
                 state.save();
             }
+            machine_changed
+        };
+        if machine_changed {
+            self.connect_machine_shown();
         }
         self.changed();
+    }
+
+    /// The other machines added, in the order they were added.
+    pub fn machines(&self) -> &[MachineEntry] {
+        &self.machines
+    }
+
+    /// The machine added as `name`.
+    pub fn machine(&self, name: &str) -> Option<&Rc<dyn RemoteMachine>> {
+        self.machines.iter().find(|entry| entry.name() == name).map(|entry| &entry.machine)
+    }
+
+    /// The machine whose projects the Projects panel shows; `None` for this one, or
+    /// for all of them.
+    pub fn machine_shown(&self) -> Option<&Rc<dyn RemoteMachine>> {
+        match &self.state.borrow().projects_filter {
+            Some(ProjectsFilter::Machine(name)) => self.machine(name),
+            _ => None,
+        }
+    }
+
+    /// Connect to the machine shown, and to its Lead.
+    fn connect_machine_shown(&self) {
+        if let Some(machine) = self.machine_shown() {
+            machine.connect();
+            machine.lead().connect();
+        }
+    }
+
+    /// The Lead to show: that of the machine whose projects the Projects panel shows,
+    /// else this machine's.
+    pub fn lead_shown(&mut self) -> WorkspaceHandle {
+        if let Some(machine) = self.machine_shown() {
+            return WorkspaceHandle::Remote(machine.lead());
+        }
+        WorkspaceHandle::Local { workspace: self.lead_workspace(), frontend: self.frontend }
     }
 
     /// Whether the window shows its right panel (Explorer, Search, Changes).
@@ -335,6 +404,24 @@ impl Ide {
         self.changed();
     }
 
+    /// Whether the window shows its Lead panel.
+    pub fn lead_panel_visible(&self) -> bool {
+        !self.state.borrow().lead_hidden
+    }
+
+    /// Show the window's Lead panel, or hide it; remembered.
+    pub fn set_lead_panel_visible(&mut self, visible: bool) {
+        {
+            let mut state = self.state.borrow_mut();
+            if state.lead_hidden != visible {
+                return;
+            }
+            state.lead_hidden = !visible;
+            state.save();
+        }
+        self.changed();
+    }
+
     /// How the window's Changes panel lays out the changed files.
     pub fn changes_layout(&self) -> ChangesLayout {
         self.state.borrow().changes_layout
@@ -378,20 +465,21 @@ impl Ide {
         self.projects.iter().filter_map(|p| p.handle(self.frontend)).chain(start).collect()
     }
 
-    /// The workspaces loaded in this process, the start page's and the local one included.
+    /// The workspaces loaded in this process, the start page's and the Lead's included.
     pub fn loaded_here(&self) -> Vec<Model<Workspace>> {
-        self.projects.iter().filter_map(|p| p.workspace.clone()).chain(self.start.clone()).chain(self.local.clone()).collect()
+        self.projects.iter().filter_map(|p| p.workspace.clone()).chain(self.start.clone()).chain(self.lead.clone()).collect()
     }
 
-    /// The workspace of this machine's own terminals, in no project and running here
-    /// whichever project is shown; made, with a shell, the first time.
-    pub fn local_workspace(&mut self) -> Model<Workspace> {
-        if let Some(local) = &self.local {
-            return local.clone();
+    /// The workspace of this machine's Lead, in no project and running here whichever
+    /// project is shown; made, with its shell, the first time.
+    pub fn lead_workspace(&mut self) -> Model<Workspace> {
+        if let Some(lead) = &self.lead {
+            return lead.clone();
         }
-        let local = self.new_workspace(None);
-        self.local = Some(local.clone());
-        local
+        let lead = self.new_workspace(None);
+        lead.update(Workspace::new_terminal_tab);
+        self.lead = Some(lead.clone());
+        lead
     }
 
     /// The start page's workspace (a shell, no project), made the first time a frontend
@@ -515,10 +603,68 @@ impl Ide {
         }
     }
 
-    /// Add `project`, which remote plugin `plugin` found on its own, to the list
-    /// (unless it is there), without showing it.
-    fn add_found(&mut self, plugin: &str, project: RemoteProject) {
-        self.list_remote(plugin, project);
+    /// Add what remote plugin `plugin` found: a machine, whose projects and Lead show
+    /// from now on, or projects of a machine added, the first of which shows.
+    pub fn add_found(&mut self, plugin: &str, found: Found) -> anyhow::Result<()> {
+        match found {
+            Found::Machine(machine) => {
+                self.add_machine(plugin, machine);
+                Ok(())
+            }
+            Found::Projects(projects) => self.add_remote_projects(plugin, projects),
+        }
+    }
+
+    /// Add `machine` of remote plugin `plugin`, unless one of its name is there, and
+    /// show its projects and its Lead.
+    pub fn add_machine(&mut self, plugin: &str, machine: Rc<dyn RemoteMachine>) {
+        let name = machine.name();
+        if self.machine(&name).is_none() {
+            follow_projects(self.this.clone(), &machine);
+            self.machines.push(MachineEntry { plugin: plugin.to_string(), machine });
+            self.persist();
+        }
+        let view = ProjectsView { filter: Some(ProjectsFilter::Machine(name)), ..self.projects_view() };
+        self.set_projects_view(view);
+    }
+
+    /// Remove the machine added as `name`, and its projects from the list; they go on
+    /// there. Showing it, the list shows this machine's projects instead.
+    pub fn remove_machine(&mut self, name: &str) -> anyhow::Result<()> {
+        let ix = self.machines.iter().position(|entry| entry.name() == name).ok_or_else(|| anyhow::anyhow!("No machine {name} is added"))?;
+        let entry = self.machines.remove(ix);
+        entry.machine.lead().disconnect();
+        entry.machine.disconnect();
+        let on_it: Vec<usize> = self.projects_on(name).collect();
+        for ix in on_it.into_iter().rev() {
+            self.detach_project(ix);
+        }
+        if self.state.borrow().projects_filter == Some(ProjectsFilter::Machine(name.to_string())) {
+            let view = ProjectsView { filter: Some(ProjectsFilter::ThisMachine), ..self.projects_view() };
+            self.set_projects_view(view);
+        }
+        self.persist();
+        self.changed();
+        Ok(())
+    }
+
+    /// The indexes of the projects of machine `name`.
+    fn projects_on<'a>(&'a self, name: &'a str) -> impl Iterator<Item = usize> + 'a {
+        self.projects.iter().enumerate().filter(move |(_, p)| p.remote().is_some_and(|remote| remote.location() == name)).map(|(ix, _)| ix)
+    }
+
+    /// Machine `name` has `projects` open now: list those not listed yet, and take
+    /// those it closed out of the list.
+    fn follow_machine(&mut self, name: &str, projects: Vec<RemoteProject>) {
+        let Some(plugin) = self.machines.iter().find(|entry| entry.name() == name).map(|entry| entry.plugin.clone()) else { return };
+        let open = |p: &ProjectEntry| projects.iter().any(|project| same_path(&project.info.path, &p.path));
+        let closed: Vec<usize> = self.projects_on(name).filter(|&ix| !open(&self.projects[ix])).collect();
+        for ix in closed.into_iter().rev() {
+            self.detach_project(ix);
+        }
+        for project in projects {
+            self.list_remote(&plugin, project);
+        }
         self.persist();
         self.changed();
     }
@@ -543,6 +689,7 @@ impl Ide {
         if ix >= self.projects.len() {
             return Ok(());
         }
+        self.close_there(ix);
         let was_active = self.active == Some(ix);
         self.detach_project(ix);
         let shown = match was_active && !self.projects.is_empty() {
@@ -564,6 +711,20 @@ impl Ide {
         self.changed();
     }
 
+    /// Close the project at `ix` on the machine it runs on, when that is another one:
+    /// the list follows that machine's.
+    fn close_there(&self, ix: usize) {
+        let project = &self.projects[ix];
+        let Some(machine) = project.remote().and_then(|remote| self.machine(&remote.location())) else { return };
+        let (closing, events, name) = (machine.close_project(project.path.clone()), self.events.clone(), project.name.clone());
+        runtime::spawn(async move {
+            if let Err(error) = closing.await {
+                events.emit(Event::Error { workspace: None, title: format!("Could not close {name}"), message: format!("{error:#}") });
+            }
+        })
+        .detach();
+    }
+
     /// Take the project at `ix` out of the list and shut its workspace down. `active`
     /// keeps naming the same project, or `None` when it was this one.
     fn detach_project(&mut self, ix: usize) {
@@ -580,7 +741,7 @@ impl Ide {
         let mut state = self.state.borrow_mut();
         state.projects = self.projects.iter().map(ProjectEntry::saved).collect();
         state.active_project = self.active.map(|ix| self.projects[ix].path.clone());
-        state.remote_plugins = self.plugins.remotes().iter().map(|plugin| (plugin.kind().to_string(), plugin.state())).filter(|(_, kept)| !kept.is_null()).collect();
+        state.machines = self.machines.iter().map(|entry| SavedRemote { plugin: entry.plugin.clone(), data: entry.machine.saved() }).collect();
         state.save();
     }
 
@@ -654,20 +815,24 @@ impl Ide {
     }
 }
 
-/// List the projects the remote plugins of `ide` find on their own, for as long as
-/// the engine is there.
-fn list_found(ide: &Model<Ide>) {
-    let found: Vec<_> = ide.read().plugins.remotes().iter().filter_map(|plugin| Some((plugin.kind(), plugin.found()?))).collect();
-    for (kind, found) in found {
-        let ide = ide.downgrade();
-        runtime::spawn(async move {
-            while let Ok(project) = found.recv().await {
-                let Some(ide) = ide.upgrade() else { break };
-                ide.update(|ide| ide.add_found(kind, project));
-            }
-        })
-        .detach();
-    }
+/// Keep the list in step with the projects `machine` has open, for as long as the
+/// engine and the machine are there.
+fn follow_projects(ide: WeakModel<Ide>, machine: &Rc<dyn RemoteMachine>) {
+    let (name, projects) = (machine.name(), machine.projects());
+    runtime::spawn(async move {
+        while let Ok(projects) = projects.recv().await {
+            let Some(ide) = ide.upgrade() else { break };
+            ide.update(|ide| ide.follow_machine(&name, projects));
+        }
+    })
+    .detach();
+}
+
+/// The machine `saved`, unless its plugin is gone or cannot read what it saved.
+fn restore_machine(plugins: &Plugins, saved: &SavedRemote, events: &Events) -> Option<MachineEntry> {
+    let plugin = plugins.remotes().by_kind(&saved.plugin)?;
+    let machine = plugin.restore_machine(&saved.data, events).ok()?;
+    Some(MachineEntry { plugin: saved.plugin.clone(), machine })
 }
 
 /// The entry of a remote project as `saved`, unless its plugin is gone or cannot

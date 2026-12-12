@@ -19,7 +19,7 @@ use std::time::{Duration, Instant};
 
 use code_code_core::events::FrontendId;
 use code_code_core::{Ide, paths};
-use code_code_core::plugin::remote::{AgentTools, LocalFuture, RemoteWorkspace};
+use code_code_core::plugin::remote::{AgentTools, LocalFuture, RemoteMachine, RemoteWorkspace};
 use code_code_core::runtime::{self, Model, WeakModel};
 use code_code_core::workspace::Workspace;
 use serde_json::Value;
@@ -66,6 +66,9 @@ impl AgentTools for RemoteCalls {
 }
 
 async fn call_tool(ide: &Model<Ide>, window: Option<&dyn WindowTools>, tool: ToolId, args: &ToolArgs) -> anyhow::Result<Value> {
+    if let Some((machine, args)) = machine_call(ide, &tool, args)? {
+        return machine.call_tool(tool.name().to_string(), args).await;
+    }
     if let Some((remote, args)) = remote_call(ide, &tool, args) {
         return remote.call_tool(tool.name().to_string(), args).await;
     }
@@ -132,11 +135,23 @@ async fn server_tool(ide: &Model<Ide>, tool: Tool, args: &ToolArgs) -> anyhow::R
         Tool::SwitchBranch => git::switch_branch(ide, args).await,
         Tool::CloseProject => projects::close_project(ide, args),
         Tool::MoveProject => projects::move_project(ide, args),
+        Tool::ListMachines => Ok(projects::list_machines(ide)),
+        Tool::RemoveMachine => projects::remove_machine(ide, args),
         Tool::WaitForEvents => activity::wait_for_events(ide, args).await,
         Tool::GetEditorContext => activity::get_editor_context(ide, args),
         Tool::GetAgentInstructions => instructions::get_agent_instructions(),
         Tool::OpenAgentInstructions => instructions::open_agent_instructions(ide),
     }
+}
+
+/// The machine a call names with `machine`, and the call's arguments as that machine
+/// takes them; `None` for a call that names none.
+fn machine_call(ide: &Model<Ide>, tool: &ToolId, args: &ToolArgs) -> anyhow::Result<Option<(Rc<dyn RemoteMachine>, Value)>> {
+    let Some(name) = args.text("machine").filter(|_| tool.acts_on_project()) else { return Ok(None) };
+    let machine = ide.read().machine(name).cloned().ok_or_else(|| anyhow::anyhow!("No machine {name} is added; list_machines lists them"))?;
+    let mut args = args.all().as_object().cloned().unwrap_or_default();
+    args.remove("machine");
+    Ok(Some((machine, Value::Object(args))))
 }
 
 /// The workspace that runs a call for a remote project, and the call's arguments
@@ -154,15 +169,15 @@ fn remote_call(ide: &Model<Ide>, tool: &ToolId, args: &ToolArgs) -> Option<(Rc<d
     Some((remote, Value::Object(args)))
 }
 
-/// What `project` is for this machine's own terminals, the left panel's, which are in no project.
-pub(crate) const LOCAL: &str = "@local";
+/// What `project` is for this machine's Lead: the left panel's terminal, in no project.
+pub(crate) const LEAD: &str = "@lead";
 
 /// The project a call acts on: the one `project` names; else, for a call with a
 /// `path`, the project holding it, a remote one by its machine's spelling; else the
-/// active one. `None` for [`LOCAL`].
+/// active one. `None` for [`LEAD`].
 fn project_of_call(ide: &Ide, args: &ToolArgs) -> Option<usize> {
     match (args.text("project"), args.text("path")) {
-        (Some(LOCAL), _) => None,
+        (Some(LEAD), _) => None,
         (None, Some(path)) => {
             ide.remote_project_for_path(path).or_else(|| ide.project_for_path(&paths::normalize(Path::new(path)), None).ok())
         }
@@ -171,10 +186,10 @@ fn project_of_call(ide: &Ide, args: &ToolArgs) -> Option<usize> {
 }
 
 /// The workspace of the project a call names (the active one when it names none), loaded
-/// if needed; for [`LOCAL`], that of this machine's own terminals.
+/// if needed; for [`LEAD`], that of this machine's Lead.
 fn resolve(ide: &Model<Ide>, args: &ToolArgs) -> anyhow::Result<Model<Workspace>> {
     ide.update(|ide| match args.text("project") {
-        Some(LOCAL) => Ok(ide.local_workspace()),
+        Some(LEAD) => Ok(ide.lead_workspace()),
         project => ide.resolve(project),
     })
 }

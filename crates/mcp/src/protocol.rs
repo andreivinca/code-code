@@ -19,7 +19,10 @@ the project starts (`get_status` run.options) and runs it, each app in its own t
 output with `get_terminal_output` and end them with `stop`. Use `list_terminals` for every bottom-panel \
 tab and its stable id, `open_terminal` for a new shell, and `execute_terminal_command` or \
 `send_terminal_input` for an existing live PTY. Submitted input runs asynchronously; read its output \
-separately. Debugger output-only tabs cannot accept terminal input. Tools whose description starts with \"UI tool:\" only \
+separately. Debugger output-only tabs cannot accept terminal input. `project: \"@lead\"` is the machine's Lead, the \
+terminal where the agent leading the work on that machine runs. `list_machines` lists the other machines added; any \
+tool given `machine` runs there, so `get_terminal_output` and `send_terminal_input` with `project: \"@lead\"` and \
+`machine` read and talk to the agent leading the work on that machine. Tools whose description starts with \"UI tool:\" only \
 change what the user sees in the code-code window (a panel, a tab, a highlight): use them to show the user what is \
 happening or when the user asks to see something, never to get the work done; the other tools read and do everything \
 the work needs. The user's suggestions for agents follow; `get_agent_instructions` reads them again.";

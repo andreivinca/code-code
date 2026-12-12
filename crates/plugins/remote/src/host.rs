@@ -1,20 +1,21 @@
 //! A connection to code-code on another machine, over ssh ([`connect`](crate::connect)),
 //! with the protocol's messages on its stdin and stdout. It attaches the remote
-//! workspaces this engine shows, keeps their copies up to date, and passes on the
-//! commands its frontends send them.
+//! workspaces this engine shows, keeps their copies up to date, passes on the
+//! commands its frontends send them, and follows the machine's list of projects
+//! for a machine added here.
 
 use std::cell::{Cell, RefCell};
-use std::collections::{BTreeMap, BTreeSet, HashMap};
+use std::collections::HashMap;
 use std::io::{BufWriter, Read};
 use std::net::TcpStream;
 use std::path::PathBuf;
 use std::process::{Child, Stdio};
-use std::rc::Rc;
+use std::rc::{Rc, Weak};
 use std::sync::{Arc, Mutex, PoisonError};
 use std::time::Duration;
 
 use code_code_core::events::{Event, Events, FrontendId, WorkspaceId};
-use code_code_core::plugin::remote::{Connection, RemoteProject, RemoteProjectInfo};
+use code_code_core::plugin::remote::{Connection, RemoteMachine as _, RemoteProjectInfo};
 use code_code_core::runtime::{self, Model, WeakModel};
 use code_code_core::workspace::{Command as WorkspaceCommand, Pending, Reply, WorkspaceState as _};
 use serde_json::Value;
@@ -22,10 +23,10 @@ use smol::channel::{Receiver, Sender, bounded, unbounded};
 
 use crate::askpass::{Askpass, Passwords};
 use crate::connect::{self, Ending, Link, Ssh, last_line};
-use crate::protocol::{self, ClientMessage, Listing, Request, Response, ServerMessage};
+use crate::machine::CodeCodeMachine;
+use crate::protocol::{self, ClientMessage, Listing, Request, Response, ServerMessage, Target};
 use crate::replica::Replica;
 use crate::text::TextDelta;
-use crate::workspace::CodeCodeWorkspace;
 
 /// How long a forwarded port gets to open before the page opens anyway.
 const FORWARD_TIMEOUT: Duration = Duration::from_secs(10);
@@ -55,6 +56,9 @@ pub struct Host {
     frontend: Cell<Option<FrontendId>>,
     /// Why the connection ended, once it has.
     ended: RefCell<Option<String>>,
+    /// Where the machine's list of projects goes each time it changes, while this
+    /// connection follows it.
+    projects: RefCell<Option<Sender<Vec<RemoteProjectInfo>>>>,
     /// Whether it ended because the other machine has no code-code where ssh looked.
     program_missing: Cell<bool>,
     /// Where this engine tells its frontends what changed.
@@ -91,6 +95,7 @@ impl Host {
             workspaces: RefCell::new(HashMap::new()),
             frontend: Cell::new(None),
             ended: RefCell::new(None),
+            projects: RefCell::new(None),
             program_missing: Cell::new(false),
             events,
             ssh_to,
@@ -135,6 +140,15 @@ impl Host {
         self.ended.borrow().is_some()
     }
 
+    /// Whether the machine can be reached through this connection.
+    pub(crate) fn connection(&self) -> Connection {
+        match (self.ended.borrow().clone(), self.frontend.get()) {
+            (Some(reason), _) => Connection::Offline(reason),
+            (None, Some(_)) => Connection::Online,
+            (None, None) => Connection::Connecting,
+        }
+    }
+
     /// Whether the connection ended because the other machine has no code-code where
     /// ssh looked for it.
     pub(crate) fn program_missing(&self) -> bool {
@@ -170,6 +184,33 @@ impl Host {
         }
     }
 
+    /// Send the machine's list of projects to `to` now and each time it changes,
+    /// unless this connection follows it already.
+    pub(crate) fn follow_projects(self: &Rc<Self>, to: &Sender<Vec<RemoteProjectInfo>>) {
+        if self.projects.borrow().is_some() {
+            return;
+        }
+        *self.projects.borrow_mut() = Some(to.clone());
+        let answer = self.start(Request::WatchProjects).1;
+        let to = to.clone();
+        runtime::spawn(async move {
+            if let Ok(Response::Projects(projects)) = Self::ask(answer).await {
+                let _ = to.try_send(projects);
+            }
+        })
+        .detach();
+    }
+
+    /// Stop following the machine's list of projects.
+    pub(crate) fn unfollow_projects(&self) {
+        self.projects.borrow_mut().take();
+    }
+
+    /// Close the project at `path` there.
+    pub async fn close_project(&self, path: PathBuf) -> anyhow::Result<()> {
+        Self::ask(self.start(Request::CloseProject { path }).1).await.map(|_| ())
+    }
+
     /// The project at `path` there, added to that machine's list if need be.
     pub async fn open_project(&self, path: PathBuf) -> anyhow::Result<RemoteProjectInfo> {
         match Self::ask(self.start(Request::OpenProject { path }).1).await? {
@@ -186,10 +227,10 @@ impl Host {
         }
     }
 
-    /// Show the workspace of the project at `path` there in `copy`, kept up to date from now on.
-    pub(crate) async fn attach(self: &Rc<Self>, copy: &Model<Replica>, path: PathBuf) -> anyhow::Result<()> {
+    /// Show the workspace of `target` there in `copy`, kept up to date from now on.
+    pub(crate) async fn attach(self: &Rc<Self>, copy: &Model<Replica>, target: Target) -> anyhow::Result<()> {
         copy.update(|copy| copy.link = Some(self.clone()));
-        let (id, answer) = self.start(Request::Attach { path });
+        let (id, answer) = self.start(Request::Attach { target });
         self.attaching.borrow_mut().insert(id, copy.downgrade());
         Self::ask(answer).await.map(|_| ())
     }
@@ -275,6 +316,11 @@ impl Host {
                 }
                 self.workspaces.borrow_mut().remove(&workspace);
             }
+            ServerMessage::Projects(projects) => {
+                if let Some(to) = self.projects.borrow().as_ref() {
+                    let _ = to.try_send(projects);
+                }
+            }
             ServerMessage::OpenUrl(url) => self.open_url(url),
             ServerMessage::CopyToClipboard(text) => self.events.emit(Event::CopyToClipboard(text)),
             ServerMessage::Error { workspace, title, message } => {
@@ -299,7 +345,7 @@ impl Host {
             Ok(_) => copy.update(|copy| copy.go_offline("unexpected answer".into())),
             Err(error) => {
                 copy.update(|copy| copy.go_offline(error.clone()));
-                let title = format!("Could not open {} on {}", copy.read().path().display(), self.name);
+                let title = format!("Could not open {} on {}", copy.read().target().describe(), self.name);
                 self.events.emit(Event::Error { workspace: Some(copy.read().id()), title, message: error.clone() });
             }
         }
@@ -308,8 +354,8 @@ impl Host {
 
     /// The copy no longer matches: attach again, which sends all of it.
     fn resync(&self, copy: &Model<Replica>) {
-        let path = copy.read().path().to_path_buf();
-        let (id, _) = self.start(Request::Attach { path });
+        let target = copy.read().target().clone();
+        let (id, _) = self.start(Request::Attach { target });
         self.attaching.borrow_mut().insert(id, copy.downgrade());
     }
 
@@ -377,33 +423,14 @@ impl Drop for Host {
     }
 }
 
-/// The connections to other machines, by name, shared by the plugin's projects.
-#[derive(Clone)]
+/// The connections to other machines, by name, shared by the plugin's machines and projects.
+#[derive(Clone, Default)]
 pub(crate) struct Hosts {
     connections: Rc<RefCell<HashMap<String, Rc<Host>>>>,
     /// Where code-code is on the machines where it is not on the `PATH`.
     programs: Rc<RefCell<HashMap<String, String>>>,
-    /// The machines whose whole project list is listed here, with the paths of the
-    /// projects seen there so far. A project seen there for the first time joins
-    /// the list when the machine connects.
-    imported: Rc<RefCell<BTreeMap<String, BTreeSet<PathBuf>>>>,
-    /// Where the projects that join the list that way go, for the engine to list.
-    found: Sender<RemoteProject>,
-    /// The other end of `found`, which the engine takes.
-    listed: Receiver<RemoteProject>,
-}
-
-impl Default for Hosts {
-    fn default() -> Self {
-        let (found, listed) = unbounded();
-        Self {
-            connections: Rc::default(),
-            programs: Rc::default(),
-            imported: Rc::default(),
-            found,
-            listed,
-        }
-    }
+    /// The machines added here, by name: each connection to one follows its list of projects.
+    machines: Rc<RefCell<HashMap<String, Weak<CodeCodeMachine>>>>,
 }
 
 impl Hosts {
@@ -414,21 +441,30 @@ impl Hosts {
         names
     }
 
-    /// The connection to `name`, made when there is none (or it ended).
+    /// The connection to `name`, made when there is none (or it ended). It follows
+    /// the machine's list of projects when the machine is added here.
     pub(crate) fn get(&self, name: &str, events: &Events) -> Rc<Host> {
-        let mut connections = self.connections.borrow_mut();
-        match connections.get(name) {
-            Some(host) if !host.has_ended() => host.clone(),
-            _ => {
-                let program = self.program(name).unwrap_or_else(|| DEFAULT_PROGRAM.to_string());
-                let host = Host::connect(name, &program, events.clone());
-                connections.insert(name.to_string(), host.clone());
-                if self.imported.borrow().contains_key(name) {
-                    self.list_new_projects(&host, events);
+        let host = {
+            let mut connections = self.connections.borrow_mut();
+            match connections.get(name) {
+                Some(host) if !host.has_ended() => host.clone(),
+                _ => {
+                    let program = self.program(name).unwrap_or_else(|| DEFAULT_PROGRAM.to_string());
+                    let host = Host::connect(name, &program, events.clone());
+                    connections.insert(name.to_string(), host.clone());
+                    host
                 }
-                host
             }
+        };
+        if let Some(machine) = self.machine(name) {
+            host.follow_projects(machine.heard());
         }
+        host
+    }
+
+    /// Whether `name` can be reached: not until something connects to it.
+    pub(crate) fn connection(&self, name: &str) -> Connection {
+        self.connections.borrow().get(name).map_or(Connection::Idle, |host| host.connection())
     }
 
     /// Where code-code is on `name`, when it was given; `None` for the `PATH`.
@@ -441,43 +477,22 @@ impl Hosts {
         self.programs.borrow_mut().insert(name.to_string(), program.to_string());
     }
 
-    /// List every project of `name` here, `projects` now and those it gets later.
-    pub(crate) fn import_all(&self, name: &str, projects: &[RemoteProjectInfo]) {
-        let mut imported = self.imported.borrow_mut();
-        imported.entry(name.to_string()).or_default().extend(projects.iter().map(|project| project.path.clone()));
+    /// The machine added here as `name`.
+    pub(crate) fn machine(&self, name: &str) -> Option<Rc<CodeCodeMachine>> {
+        self.machines.borrow().get(name).and_then(Weak::upgrade)
     }
 
-    /// The machines whose whole project list is listed here, with the projects seen there.
-    pub(crate) fn imported(&self) -> BTreeMap<String, BTreeSet<PathBuf>> {
-        self.imported.borrow().clone()
+    /// Follow the list of projects of `machine`, added here, from the next connection on.
+    pub(crate) fn add_machine(&self, machine: &Rc<CodeCodeMachine>) {
+        self.machines.borrow_mut().insert(machine.name(), Rc::downgrade(machine));
     }
 
-    /// Take back [`Self::imported`] as it was when the app last ran.
-    pub(crate) fn restore_imported(&self, imported: BTreeMap<String, BTreeSet<PathBuf>>) {
-        *self.imported.borrow_mut() = imported;
-    }
-
-    /// The projects that joined the list because their machine's whole list is listed here.
-    pub(crate) fn found(&self) -> Receiver<RemoteProject> {
-        self.listed.clone()
-    }
-
-    /// Ask `host`, a machine whose whole list is listed here, for its projects, and
-    /// pass on those not seen there before.
-    fn list_new_projects(&self, host: &Rc<Host>, events: &Events) {
-        let (hosts, host, events) = (self.clone(), host.clone(), events.clone());
-        runtime::spawn(async move {
-            let Ok(projects) = host.list_projects().await else { return };
-            let new: Vec<RemoteProjectInfo> = {
-                let mut imported = hosts.imported.borrow_mut();
-                let seen = imported.entry(host.name().to_string()).or_default();
-                projects.into_iter().filter(|project| seen.insert(project.path.clone())).collect()
-            };
-            for project in new {
-                let _ = hosts.found.try_send(CodeCodeWorkspace::project(host.name(), project, &hosts, &events));
-            }
-        })
-        .detach();
+    /// Stop following the list of projects of machine `name`: it was removed.
+    pub(crate) fn remove_machine(&self, name: &str) {
+        self.machines.borrow_mut().remove(name);
+        if let Some(host) = self.connections.borrow().get(name) {
+            host.unfollow_projects();
+        }
     }
 }
 

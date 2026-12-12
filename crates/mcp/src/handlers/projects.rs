@@ -102,7 +102,7 @@ pub(super) fn move_project(ide: &Model<Ide>, args: &ToolArgs) -> anyhow::Result<
     })
 }
 
-/// A remote plugin's tool; the projects it finds join the list, and the first is shown.
+/// A remote plugin's tool; the machine or projects it finds join the list and show.
 pub(super) async fn remote_plugin_tool(kind: &str, name: &str, ide: &Model<Ide>, args: &ToolArgs) -> anyhow::Result<Value> {
     let call = {
         let ide = ide.read();
@@ -110,6 +110,18 @@ pub(super) async fn remote_plugin_tool(kind: &str, name: &str, ide: &Model<Ide>,
         plugin.call_agent_tool(name, args.all().clone(), ide.events())
     };
     let reply = call.await?;
-    ide.update(|ide| ide.add_remote_projects(kind, reply.add))?;
+    if let Some(found) = reply.found {
+        ide.update(|ide| ide.add_found(kind, found))?;
+    }
     Ok(reply.value)
+}
+
+pub(super) fn list_machines(ide: &Model<Ide>) -> Value {
+    reports::machines_json(&ide.read())
+}
+
+pub(super) fn remove_machine(ide: &Model<Ide>, args: &ToolArgs) -> anyhow::Result<Value> {
+    let host = args.required_text("host")?;
+    ide.update(|ide| ide.remove_machine(host))?;
+    Ok(reports::machines_json(&ide.read()))
 }

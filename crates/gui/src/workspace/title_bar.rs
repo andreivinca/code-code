@@ -22,9 +22,9 @@ impl WorkspaceView {
         // Each panel of the left column has its part at the top, in its color and as wide
         // as it is, so the column runs from the top of the window to the bottom. The main
         // menu is in the first one; with both panels hidden, before the document tabs.
-        let (local_width, projects_width) = self.panels.widths(cx);
+        let (lead_width, projects_width) = self.panels.widths(cx);
         let mut menu = Some(self.render_main_menu(cx));
-        let local = local_width.map(|width| self.render_left_part(width, menu.take(), cx));
+        let lead = lead_width.map(|width| self.render_left_part(width, menu.take(), cx));
         let projects = projects_width.map(|width| self.render_left_part(width, menu.take(), cx));
         // No bottom border: the left parts join the panels below, the active tab the editor.
         TitleBar::new().pl_0().border_b_0().child(
@@ -34,7 +34,7 @@ impl WorkspaceView {
                 .min_w_0()
                 .h_full()
                 .items_center()
-                .children(local)
+                .children(lead)
                 .children(projects)
                 .children(menu.map(|menu| {
                     h_flex().h_full().flex_none().px_2().when(cfg!(target_os = "macos"), |el| el.pl(px(80.))).child(menu)
@@ -123,7 +123,7 @@ impl WorkspaceView {
                             .submenu("View", window, cx, move |menu, _, _| {
                                 menu.menu("Terminal", Box::new(ToggleTerminal))
                                     .menu("New Terminal", Box::new(NewTerminal))
-                                    .menu("Local Terminals", Box::new(ToggleLocalTerminals))
+                                    .menu("Lead", Box::new(ToggleLead))
                                     .menu("Projects", Box::new(ToggleProjects))
                                     .menu("Right Panel", Box::new(ToggleRightPanel))
                                     .menu("Sync with Active Document", Box::new(RevealInExplorer))

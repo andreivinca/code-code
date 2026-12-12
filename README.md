@@ -29,9 +29,14 @@ JavaScript code intelligence from TypeScript's. Runs on Windows and Linux.
     with their status; click one to see its diff against HEAD.
 - **Go to File** (Ctrl+P): fuzzy file finder, like VS Code's.
 - **Command palette** (Ctrl+Shift+P): every command by name, with its key.
-- **Remote projects** (**+** > Add Remote code-code Project...): a project in another
-  machine's code-code, reached over ssh like VS Code's Remote-SSH. It runs there, and both
-  machines share its live workspace: files, terminals, builds and debugging.
+- **The Lead** (far left): one terminal per machine, where the agent leading the work on
+  that machine runs (Claude orchestrating the projects, say). It lives in the engine, so the
+  window that shows it is only a view of it.
+- **Other machines** (the Projects panel's machine menu > Add code-code Machine...): another
+  machine's code-code, reached over ssh like VS Code's Remote-SSH. Pick it in that menu to see
+  it as it sees itself: its projects in the Projects panel, kept in step with the ones it has
+  open, and its Lead in the Lead panel, to type in. Its projects run there, and both machines
+  share their live workspaces: files, terminals, builds and debugging.
 - **Go to Definition** (F12, Ctrl+click) in C# files of a .NET project, across the
   solution and into decompiled framework source, from the Roslyn language server
   (installed with `dotnet tool install` on first use); in TypeScript and JavaScript files
@@ -150,18 +155,17 @@ MCP Server URL). The port is `mcp_port` in `%APPDATA%\code-code\state.json`.
 | `wait_for_events` | Wait for builds, apps, the debugger, saves and branch switches instead of polling |
 | `get_editor_context` | The user's file, caret and selection, unsaved files, build and debugger state |
 | `get_agent_instructions` / `open_agent_instructions` | The user's suggestions for agents / show their file in a tab |
-| `list_remote_projects` / `list_remote_directory` | Projects open in another machine's code-code / its folders, over ssh |
-| `add_remote_project` | Add a project of another machine; tools given its path then run there |
-| `add_all_remote_projects` | Add every project of another machine, and those it gets later |
+| `add_machine` / `list_machines` / `remove_machine` | Add another machine's code-code over ssh, and show its projects and Lead / the machines added / remove one |
+| `list_remote_directory` / `open_remote_project` | A folder of a machine added / open a project there; tools given its path then run there |
 
 The window adds tools for its own layout:
 
 | Tool | What it does |
 | --- | --- |
-| `set_projects_panel_visibility` / `set_right_panel_visibility` | Show or hide the Projects panel / the right panel |
+| `set_lead_panel_visibility` / `set_projects_panel_visibility` / `set_right_panel_visibility` | Show or hide the Lead panel / the Projects panel / the right panel |
 | `select_right_panel_tab` | Show the Solution Explorer, Search or Changes in the right panel |
 | `set_changes_layout` | Lay out the Changes panel as a tree or a list |
-| `set_projects_view` | Filter, group and search the Projects panel |
+| `set_projects_view` | Pick the machine the Projects panel (and the Lead panel) shows, group and search it |
 
 Those, and the tools that only change what a project shows (`open_file`, navigation,
 `reveal_in_explorer`, selecting and moving tabs, the bottom panel), are UI tools: they help the
@@ -169,8 +173,9 @@ user follow what an agent does, and the work never needs them. Their description
 `UI tool: `. See [docs/mcp.md](docs/mcp.md#ui-tools).
 
 Tools take an optional `project` (name, git branch or solution path); the
-default is the project shown in the IDE. `project: "@local"` is this machine's
-own terminals, the panel left of the Projects panel.
+default is the project shown in the IDE. `project: "@lead"` is this machine's
+Lead, the terminal left of the Projects panel. `machine` (a host of `list_machines`) runs a
+call on that machine: `project: "@lead", machine: "workpc"` is workpc's Lead.
 
 The server tells agents how to use it, then adds the user's own suggestions from
 `agent-instructions.md` in code-code's config folder: ☰ > File > Open Agent

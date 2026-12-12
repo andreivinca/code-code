@@ -29,13 +29,18 @@ pub(crate) enum ClientMessage {
 pub(crate) enum Request {
     /// Answers [`Response::Projects`]: the projects of the server's list.
     ListProjects,
+    /// Answers [`Response::Projects`]: the projects of the server's list; a
+    /// [`ServerMessage::Projects`] follows each change of it.
+    WatchProjects,
+    /// Answers [`Response::Reply`]: close the project at `path` there.
+    CloseProject { path: PathBuf },
     /// Answers [`Response::Project`]: the project at `path`, added to the server's list if need be.
     OpenProject { path: PathBuf },
     /// Answers [`Response::Directory`]: what is in the folder at `path`, else in the home folder.
     ListDirectory { path: Option<PathBuf> },
-    /// Answers [`Response::Attached`]: show the workspace of the project at `path` from
-    /// now on (loading it if need be); [`ServerMessage::Update`]s follow its changes.
-    Attach { path: PathBuf },
+    /// Answers [`Response::Attached`]: show the workspace of `target` from now on
+    /// (loading it if need be); [`ServerMessage::Update`]s follow its changes.
+    Attach { target: Target },
     Detach { workspace: WorkspaceId },
     /// Answers [`Response::Reply`].
     Command { workspace: WorkspaceId, command: Command },
@@ -44,6 +49,25 @@ pub(crate) enum Request {
     EditDocument { workspace: WorkspaceId, id: DocumentId, base: u64, delta: TextDelta },
     /// Answers [`Response::Tool`]: an MCP tool of the server, run on its projects.
     Tool { name: String, args: Value },
+}
+
+/// A workspace of the server a client shows.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub(crate) enum Target {
+    /// The project at this path there.
+    Project(PathBuf),
+    /// Its Lead: the terminal where the agent leading the work there runs.
+    Lead,
+}
+
+impl Target {
+    /// What it is, for people: the project's path, or the Lead.
+    pub(crate) fn describe(&self) -> String {
+        match self {
+            Target::Project(path) => path.display().to_string(),
+            Target::Lead => "the Lead".to_string(),
+        }
+    }
 }
 
 /// What a server says.
@@ -58,6 +82,8 @@ pub(crate) enum ServerMessage {
     DiskChanged { workspace: WorkspaceId, structure: bool },
     /// The project of an attached workspace was closed there.
     Closed { workspace: WorkspaceId },
+    /// The server's list of projects changed, for a client that watches it.
+    Projects(Vec<RemoteProjectInfo>),
     /// An app started there asks for this page to be opened.
     OpenUrl(String),
     /// A program in a terminal there put this text on the clipboard.

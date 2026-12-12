@@ -13,7 +13,7 @@ use crate::events::{DocumentId, TerminalId};
 use crate::explorer::{self, Node, NodeKind};
 use crate::plugin::{RowAction, RunMenu};
 use crate::project::Project;
-use crate::terminal::{Exit, TerminalKind, TerminalScreen};
+use crate::terminal::{Exit, TerminalKind, TerminalScreen, TerminalSize};
 
 /// What a frontend shows of the project a workspace has open.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
@@ -69,6 +69,8 @@ pub struct TerminalTab {
     pub title: String,
     /// How its process ended; `None` while it runs.
     pub exit: Option<Exit>,
+    /// Its grid, as the frontend that fitted it last made it.
+    pub size: TerminalSize,
 }
 
 /// A workspace as frontends read it.
@@ -208,7 +210,7 @@ impl WorkspaceState for Workspace {
     }
 
     fn terminal_tabs(&self) -> TabList<TerminalTab> {
-        self.terminals.map(|t| TerminalTab { id: t.id(), kind: t.kind.clone(), title: t.title.clone(), exit: t.exit() })
+        self.terminals.map(|t| TerminalTab { id: t.id(), kind: t.kind.clone(), title: t.title.clone(), exit: t.exit(), size: t.size() })
     }
 
     fn terminal_screen(&self, id: TerminalId) -> Option<TerminalScreen> {

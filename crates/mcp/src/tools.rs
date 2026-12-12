@@ -70,6 +70,8 @@ pub enum Tool {
     SwitchBranch,
     CloseProject,
     MoveProject,
+    ListMachines,
+    RemoveMachine,
     WaitForEvents,
     GetEditorContext,
     GetAgentInstructions,
@@ -78,7 +80,7 @@ pub enum Tool {
 
 impl Tool {
     /// Every tool, in the order `tools/list` reports them. A new tool goes here too.
-    const ALL: [Tool; 64] = [
+    const ALL: [Tool; 66] = [
         Tool::ListProjects,
         Tool::GetStatus,
         Tool::Build,
@@ -139,6 +141,8 @@ impl Tool {
         Tool::SwitchBranch,
         Tool::CloseProject,
         Tool::MoveProject,
+        Tool::ListMachines,
+        Tool::RemoveMachine,
         Tool::WaitForEvents,
         Tool::GetEditorContext,
         Tool::GetAgentInstructions,
@@ -207,6 +211,8 @@ impl Tool {
             Tool::SwitchBranch => "switch_branch",
             Tool::CloseProject => "close_project",
             Tool::MoveProject => "move_project",
+            Tool::ListMachines => "list_machines",
+            Tool::RemoveMachine => "remove_machine",
             Tool::WaitForEvents => "wait_for_events",
             Tool::GetEditorContext => "get_editor_context",
             Tool::GetAgentInstructions => "get_agent_instructions",
@@ -220,9 +226,19 @@ impl Tool {
 
     /// Whether the tool acts on one project (the one `project` names, else the active
     /// one) rather than on the list of projects. Such a call for a remote project runs
-    /// where that project runs.
+    /// where that project runs, and one that names a `machine` runs on that machine.
     pub fn acts_on_project(self) -> bool {
-        !matches!(self, Tool::ListProjects | Tool::OpenProject | Tool::CloseProject | Tool::MoveProject | Tool::GetAgentInstructions | Tool::OpenAgentInstructions)
+        !matches!(
+            self,
+            Tool::ListProjects
+                | Tool::OpenProject
+                | Tool::CloseProject
+                | Tool::MoveProject
+                | Tool::ListMachines
+                | Tool::RemoveMachine
+                | Tool::GetAgentInstructions
+                | Tool::OpenAgentInstructions
+        )
     }
 
     /// Whether the tool only changes what a person sees of the project (the tab shown,
@@ -244,12 +260,17 @@ impl Tool {
         )
     }
 
-    /// What `tools/list` says of the tool: its definition, marked when it is a UI tool.
+    /// What `tools/list` says of the tool: its definition, with the `machine` argument
+    /// when it acts on a project, marked when it is a UI tool.
     fn listed(self) -> Value {
+        let mut definition = self.definition();
+        if self.acts_on_project() {
+            definition["inputSchema"]["properties"]["machine"] = machine();
+        }
         if self.is_ui() {
-            ui_tool(self.definition())
+            ui_tool(definition)
         } else {
-            self.definition()
+            definition
         }
     }
 
@@ -374,7 +395,7 @@ impl Tool {
             }),
             Tool::MoveTerminal => json!({
                 "name": name, "title": "Move terminal tab",
-                "description": "Move a terminal tab to another place among its panel's terminals, as dragging it does; the tabs between shift over and the same tab stays selected. Works for the local terminals too (project \"@local\"). The Debug tab has a fixed place. Returns the panel's tabs in their new order.",
+                "description": "Move a terminal tab to another place among its panel's terminals, as dragging it does; the tabs between shift over and the same tab stays selected. The Debug tab has a fixed place. Returns the panel's tabs in their new order.",
                 "inputSchema": schema(json!({ "project": project(), "terminal": terminal(), "to": { "type": "integer", "minimum": 0, "description": "The zero-based terminal index it moves to." } }), &["terminal", "to"]),
                 "annotations": { "destructiveHint": false, "idempotentHint": true, "openWorldHint": false },
             }),
@@ -397,7 +418,7 @@ impl Tool {
             }),
             Tool::SetBottomPanelVisibility => json!({
                 "name": name, "title": "Show or hide bottom panel",
-                "description": "Show or hide a project's bottom panel without closing its tabs or stopping processes; project \"@local\" shows or hides the panel of this machine's own terminals. Returns the complete bottom-panel listing.",
+                "description": "Show or hide a project's bottom panel without closing its tabs or stopping processes. Returns the complete bottom-panel listing.",
                 "inputSchema": schema(json!({ "project": project(), "visible": { "type": "boolean" } }), &["visible"]),
                 "annotations": { "destructiveHint": false, "idempotentHint": true, "openWorldHint": false },
             }),
@@ -763,6 +784,20 @@ impl Tool {
                 }), &["to"]),
                 "annotations": { "destructiveHint": false, "idempotentHint": true },
             }),
+            Tool::ListMachines => json!({
+                "name": name,
+                "title": "List machines",
+                "description": "The other machines added to this code-code (add_machine adds one): each one's host, whether it is reached (idle, connecting, online, offline and why), whether the Projects and Lead panels show it, and how many of its projects are listed. Pass a host as `machine` to run a tool there, as project \"@lead\" to reach its Lead.",
+                "inputSchema": schema(json!({}), &[]),
+                "annotations": { "readOnlyHint": true },
+            }),
+            Tool::RemoveMachine => json!({
+                "name": name,
+                "title": "Remove machine",
+                "description": "Remove a machine added to this code-code, and its projects from the list; its code-code, projects and Lead go on running there. Returns the machines left.",
+                "inputSchema": schema(json!({ "host": { "type": "string", "minLength": 1, "description": "The machine's host, as list_machines gives it." } }), &["host"]),
+                "annotations": { "destructiveHint": true },
+            }),
             Tool::WaitForEvents => json!({
                 "name": name,
                 "title": "Wait for events",
@@ -855,7 +890,15 @@ impl PluginTool {
 fn project() -> Value {
     json!({
         "type": "string",
-        "description": "Project name, git branch or canonical project path returned by open_project/list_projects. Windows paths accept either slash style, case differences, trailing separators and dot segments. Defaults to the project shown in the IDE. \"@local\" is this machine's own terminals (the left terminal panel, in no project) for the terminal tools, get_status and wait_for_events; it is never a remote project's."
+        "description": "Project name, git branch or canonical project path returned by open_project/list_projects. Windows paths accept either slash style, case differences, trailing separators and dot segments. Defaults to the project shown in the IDE. \"@lead\" is this machine's Lead, the one terminal of the left panel (in no project), where the agent leading the work here runs, for the terminal tools, get_status and wait_for_events; it has no other terminal to open, move or hide."
+    })
+}
+
+/// The `machine` argument of the tools that act on a project.
+fn machine() -> Value {
+    json!({
+        "type": "string",
+        "description": "Run the call on this machine added to code-code (a host of list_machines), as if called there: `project` then names one of its projects, or \"@lead\" for its Lead. Default: this machine, or the machine of the project `project` names."
     })
 }
 

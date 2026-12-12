@@ -1,5 +1,6 @@
-//! Remote plugins' flows ("Add Remote code-code Project..."): each step of a flow
-//! shows in the palette, and the project it ends with goes to the shell. A question
+//! Remote plugins' flows ("Add code-code Machine...", opening a project on a
+//! machine): each step of a flow shows in the palette, and the machine or project it
+//! ends with goes to the shell. A question
 //! the user must answer meanwhile (ssh's password) takes the palette's place, and
 //! the flow goes on there once it is answered.
 
@@ -18,7 +19,7 @@ use crate::ui::question::{QuestionBox, QuestionEvent};
 pub struct RemoteCommand {
     /// The plugin's kind.
     pub kind: &'static str,
-    /// "Add Remote code-code Project..."
+    /// "Add code-code Machine..."
     pub label: &'static str,
 }
 
@@ -114,9 +115,9 @@ impl WorkspaceView {
                 };
                 self.show_palette(FlowPalette::pick(pick), on_choice, window, cx);
             }
-            FlowStep::Done(projects) => {
+            FlowStep::Done(found) => {
                 self.close_palette(window, cx);
-                cx.emit(WorkspaceEvent::AddRemoteProjects { plugin: kind, projects });
+                cx.emit(WorkspaceEvent::AddFound { plugin: kind, found });
             }
         }
     }

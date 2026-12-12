@@ -1,5 +1,5 @@
-//! A project of another machine's code-code as this engine holds it: the copy of
-//! its workspace ([`Replica`]) and the way to that machine.
+//! A workspace of another machine's code-code as this engine holds it, a project's
+//! or the Lead's: the copy of the workspace ([`Replica`]) and the way to that machine.
 
 use std::cell::Ref;
 use std::future::ready;
@@ -14,15 +14,16 @@ use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
 use crate::host::Hosts;
+use crate::protocol::Target;
 use crate::replica::Replica;
 
-/// A project of another machine's code-code.
+/// A workspace of another machine's code-code: a project's, or the Lead's.
 pub(crate) struct CodeCodeWorkspace {
     replica: Model<Replica>,
     /// The machine, as `ssh` names it.
     host: String,
-    /// The project as that machine described it; saved with it.
-    project: RemoteProjectInfo,
+    /// The project as that machine described it, saved with it; `None` for the Lead.
+    project: Option<RemoteProjectInfo>,
     hosts: Hosts,
     events: Events,
 }
@@ -40,14 +41,18 @@ pub(crate) struct Saved {
 impl CodeCodeWorkspace {
     /// Project `project` of `host`, for the project list; it connects when shown.
     pub(crate) fn project(host: &str, project: RemoteProjectInfo, hosts: &Hosts, events: &Events) -> RemoteProject {
-        let workspace = Rc::new(Self {
-            replica: Model::new(Replica::new(host, &project.path)),
-            host: host.to_string(),
-            project: project.clone(),
-            hosts: hosts.clone(),
-            events: events.clone(),
-        });
+        let workspace = Rc::new(Self::new(host, Some(project.clone()), hosts, events));
         RemoteProject { info: project, workspace }
+    }
+
+    /// The Lead of `host`; it connects when shown.
+    pub(crate) fn lead(host: &str, hosts: &Hosts, events: &Events) -> Rc<Self> {
+        Rc::new(Self::new(host, None, hosts, events))
+    }
+
+    fn new(host: &str, project: Option<RemoteProjectInfo>, hosts: &Hosts, events: &Events) -> Self {
+        let target = project.as_ref().map_or(Target::Lead, |project| Target::Project(project.path.clone()));
+        Self { replica: Model::new(Replica::new(host, target)), host: host.to_string(), project, hosts: hosts.clone(), events: events.clone() }
     }
 }
 
@@ -86,9 +91,10 @@ impl RemoteWorkspace for CodeCodeWorkspace {
         }
         let host = self.hosts.get(&self.host, &self.events);
         self.replica.update(Replica::reconnect);
-        let (replica, path, events) = (self.replica.clone(), self.project.path.clone(), self.events.clone());
+        let (replica, events) = (self.replica.clone(), self.events.clone());
+        let target = replica.read().target().clone();
         runtime::spawn(async move {
-            if let Err(error) = host.attach(&replica, path).await {
+            if let Err(error) = host.attach(&replica, target).await {
                 replica.update(|replica| replica.go_offline(format!("{error:#}")));
                 events.emit(Event::WorkspaceChanged(replica.read().id()));
             }
@@ -104,7 +110,8 @@ impl RemoteWorkspace for CodeCodeWorkspace {
     }
 
     fn saved(&self) -> Value {
-        let saved = Saved { host: self.host.clone(), project: self.project.clone(), program: self.hosts.program(&self.host) };
+        let Some(project) = self.project.clone() else { return Value::Null };
+        let saved = Saved { host: self.host.clone(), project, program: self.hosts.program(&self.host) };
         serde_json::to_value(saved).unwrap_or_default()
     }
 

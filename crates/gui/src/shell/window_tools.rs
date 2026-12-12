@@ -8,6 +8,7 @@ use code_code_core::state::{ChangesLayout, ProjectsFilter, RightPanelTab};
 use code_code_mcp::{ToolArgs, WindowTools};
 use serde_json::{Value, json};
 
+const SET_LEAD_PANEL_VISIBILITY: &str = "set_lead_panel_visibility";
 const SET_PROJECTS_PANEL_VISIBILITY: &str = "set_projects_panel_visibility";
 const SET_RIGHT_PANEL_VISIBILITY: &str = "set_right_panel_visibility";
 const SELECT_RIGHT_PANEL_TAB: &str = "select_right_panel_tab";
@@ -30,6 +31,13 @@ impl WindowTools for DesktopWindowTools {
         let visible = json!({ "type": "object", "properties": { "visible": { "type": "boolean" } }, "required": ["visible"] });
         let annotations = json!({ "destructiveHint": false, "idempotentHint": true, "openWorldHint": false });
         vec![
+            json!({
+                "name": SET_LEAD_PANEL_VISIBILITY,
+                "title": "Show or hide the Lead panel",
+                "description": "Show or hide the window's Lead panel, the Lead's terminal on the far left, as View: Toggle Lead does. Its shell goes on running. Remembered. Returns whether it is shown.",
+                "inputSchema": visible,
+                "annotations": annotations,
+            }),
             json!({
                 "name": SET_PROJECTS_PANEL_VISIBILITY,
                 "title": "Show or hide the Projects panel",
@@ -69,11 +77,11 @@ impl WindowTools for DesktopWindowTools {
             json!({
                 "name": SET_PROJECTS_VIEW,
                 "title": "Set the Projects panel's view",
-                "description": "Choose what the window's Projects panel shows, as its search box, filter menu and Group by Machine button do: the projects of one machine or all of them, grouped by machine or not, narrowed to those with some text in their name, path, branch or machine. What is not given stays as it is. The filter and the grouping are remembered; the search is not. Returns the view and the projects it shows.",
+                "description": "Choose what the window's Projects panel shows, as its search box, filter menu and Group by Machine button do: the projects of one machine (another machine's shows its Lead in the Lead panel too, connecting to it) or all of them, grouped by machine or not, narrowed to those with some text in their name, path, branch or machine. What is not given stays as it is. The filter and the grouping are remembered; the search is not. Returns the view and the projects it shows.",
                 "inputSchema": {
                     "type": "object",
                     "properties": {
-                        "filter": { "type": "string", "description": "all, this_machine, or the name of a remote machine of the list (its host)." },
+                        "filter": { "type": "string", "description": "all, this_machine, or a machine added (its host, as list_machines gives it)." },
                         "grouped": { "type": "boolean", "description": "Group the projects by the machine they run on." },
                         "search": { "type": "string", "description": "Text the shown projects have; empty for all." },
                     },
@@ -87,6 +95,11 @@ impl WindowTools for DesktopWindowTools {
     fn call(&self, name: &str, args: &ToolArgs) -> anyhow::Result<Value> {
         let ide = self.ide.upgrade().ok_or_else(|| anyhow::anyhow!("code-code is closing"))?;
         match name {
+            SET_LEAD_PANEL_VISIBILITY => {
+                let visible = args.required_boolean("visible")?;
+                ide.update(|ide| ide.set_lead_panel_visible(visible));
+                Ok(json!({ "visible": ide.read().lead_panel_visible() }))
+            }
             SET_PROJECTS_PANEL_VISIBILITY => {
                 let visible = args.required_boolean("visible")?;
                 ide.update(|ide| ide.set_projects_panel_visible(visible));
@@ -130,8 +143,7 @@ fn set_projects_view(ide: &mut Ide, args: &ToolArgs) -> anyhow::Result<Value> {
             "all" => None,
             "this_machine" => Some(ProjectsFilter::ThisMachine),
             machine => {
-                let listed = ide.projects().iter().any(|p| p.remote().is_some_and(|remote| remote.location() == machine));
-                anyhow::ensure!(listed, "No project of {machine} is listed; use all, this_machine or a host of list_projects");
+                anyhow::ensure!(ide.machine(machine).is_some(), "No machine {machine} is added; use all, this_machine or a host of list_machines");
                 Some(ProjectsFilter::Machine(machine.to_string()))
             }
         };

@@ -49,7 +49,7 @@ gpui_kit::actions!(
         BuildStartup,
         ToggleTerminal,
         NewTerminal,
-        ToggleLocalTerminals,
+        ToggleLead,
         ToggleProjects,
         ToggleRightPanel,
         RevealInExplorer,
@@ -110,7 +110,7 @@ pub fn bind_keys(cx: &mut App) {
         KeyBinding::new(m!("shift-b"), BuildAll, None),
         KeyBinding::new("ctrl-`", ToggleTerminal, None),
         KeyBinding::new("ctrl-shift-`", NewTerminal, None),
-        KeyBinding::new("ctrl-alt-`", ToggleLocalTerminals, None),
+        KeyBinding::new("ctrl-alt-`", ToggleLead, None),
         KeyBinding::new("ctrl-alt-b", ToggleRightPanel, None),
         KeyBinding::new("ctrl-[", RevealInExplorer, None),
         KeyBinding::new("f2", RenameInExplorer, Some(TREE)),
@@ -158,7 +158,7 @@ fn palette_commands() -> Vec<(&'static str, Box<dyn Action>)> {
         ("Debug: Toggle Breakpoint", Box::new(ToggleBreakpoint)),
         ("Terminal: Toggle Panel", Box::new(ToggleTerminal)),
         ("Terminal: New Terminal", Box::new(NewTerminal)),
-        ("View: Toggle Local Terminals", Box::new(ToggleLocalTerminals)),
+        ("View: Toggle Lead", Box::new(ToggleLead)),
         ("View: Toggle Projects", Box::new(ToggleProjects)),
         ("View: Toggle Right Panel", Box::new(ToggleRightPanel)),
         ("MCP: Open Agent Instructions", Box::new(OpenAgentInstructions)),
@@ -200,7 +200,7 @@ impl WorkspaceView {
             .on_action(cx.listener(Self::on_build_startup))
             .on_action(cx.listener(Self::on_toggle_terminal))
             .on_action(cx.listener(Self::on_new_terminal))
-            .on_action(cx.listener(Self::on_toggle_local_terminals))
+            .on_action(cx.listener(Self::on_toggle_lead))
             .on_action(cx.listener(Self::on_toggle_projects))
             .on_action(cx.listener(Self::on_toggle_right_panel))
             .on_action(cx.listener(Self::on_reveal))
@@ -398,8 +398,8 @@ impl WorkspaceView {
         self.send(Command::NewTerminalTab, window, cx);
     }
 
-    fn on_toggle_local_terminals(&mut self, _: &ToggleLocalTerminals, window: &mut Window, cx: &mut Context<Self>) {
-        self.toggle_local_terminals(window, cx);
+    fn on_toggle_lead(&mut self, _: &ToggleLead, window: &mut Window, cx: &mut Context<Self>) {
+        self.toggle_lead(window, cx);
     }
 
     fn on_toggle_projects(&mut self, _: &ToggleProjects, window: &mut Window, cx: &mut Context<Self>) {
@@ -410,9 +410,9 @@ impl WorkspaceView {
         self.toggle_right_panel(cx);
     }
 
-    /// Show the panel of this machine's own terminals, or hide it.
-    pub(super) fn toggle_local_terminals(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        self.panels.local_terminals.update(cx, |panel, cx| panel.toggle(window, cx));
+    /// Show the Lead panel, or hide it.
+    pub(super) fn toggle_lead(&mut self, _: &mut Window, cx: &mut Context<Self>) {
+        self.panels.lead.update(cx, |panel, cx| panel.toggle(cx));
         cx.notify();
     }
 

@@ -2,6 +2,9 @@
 //! [`TerminalScreen`]) with GPUI and sends it the keys typed, the pastes and the
 //! wheel. Pressing and dragging selects text (double-click: words, triple-click:
 //! lines); Ctrl+C copies it while there is a selection, Ctrl+Shift+C always.
+//!
+//! A terminal several windows show (another machine's, say) has one grid: the last
+//! view to fit it sizes it. The others offer to fit it to themselves again.
 
 mod blocks;
 mod colors;
@@ -18,7 +21,9 @@ use code_code_core::handle::WeakWorkspaceHandle;
 use code_code_core::terminal::{ScreenCell, SelectionUnit, TerminalScreen, TerminalSize};
 use code_code_core::workspace::{Command, Reply, TerminalAction, TerminalTab};
 use gpui_kit::component::ActiveTheme as _;
+use gpui_kit::component::button::Button;
 use gpui_kit::component::scroll::Scrollbar;
+use gpui_kit::component::Sizable as _;
 use gpui_kit::*;
 
 use colors::to_hsla;
@@ -37,8 +42,14 @@ pub struct TerminalView {
     mode: TermMode,
     /// Whether text was selected, as last drawn.
     has_selection: bool,
-    /// The grid's size, as last given to the terminal.
-    size: TerminalSize,
+    /// The size that fits the space this view has, as last measured; given to the
+    /// terminal whenever it changes.
+    fit: TerminalSize,
+    /// The terminal's grid, as last drawn: as the view that fitted it last made it.
+    grid: TerminalSize,
+    /// The grid's size when this view last gave it its fit: while the grid still has
+    /// it, the new size is on its way.
+    fitted_over: Option<TerminalSize>,
     bounds: Rc<StdCell<Option<Bounds<Pixels>>>>,
     cell_width: Pixels,
     scroll_remainder: f32,
@@ -58,7 +69,9 @@ impl TerminalView {
             focus: cx.focus_handle(),
             mode: TermMode::empty(),
             has_selection: false,
-            size: TerminalSize::default(),
+            fit: TerminalSize::default(),
+            grid: TerminalSize::default(),
+            fitted_over: None,
             bounds,
             cell_width: px(8.),
             scroll_remainder: 0.,
@@ -86,10 +99,31 @@ impl TerminalView {
         self.workspace.upgrade().and_then(|workspace| workspace.read().terminal_screen(self.id)).unwrap_or_default()
     }
 
-    /// Fit the terminal to the space it was given.
-    fn resize(&mut self, size: TerminalSize, cx: &mut Context<Self>) {
-        self.size = size;
-        self.tell(TerminalAction::Resize(size), cx);
+    /// The terminal's grid now; `None` once the terminal is gone.
+    fn current_grid(&self) -> Option<TerminalSize> {
+        let workspace = self.workspace.upgrade()?;
+        let terminals = workspace.read().terminal_tabs();
+        terminals.iter().find(|tab| tab.id == self.id).map(|tab| tab.size)
+    }
+
+    /// Fit the terminal to the space this view has: `fit`, just measured.
+    fn resize(&mut self, fit: TerminalSize, cx: &mut Context<Self>) {
+        self.fit = fit;
+        self.fit_here(cx);
+    }
+
+    /// Size the terminal for this view again, after another view sized it for itself.
+    fn fit_here(&mut self, cx: &mut Context<Self>) {
+        self.fitted_over = self.current_grid();
+        self.tell(TerminalAction::Resize(self.fit), cx);
+        cx.notify();
+    }
+
+    /// Whether another view sized the terminal since this one did, for a grid this
+    /// view does not fit.
+    fn sized_elsewhere(&self) -> bool {
+        let same = |a: TerminalSize, b: TerminalSize| a.columns == b.columns && a.lines == b.lines;
+        !same(self.grid, self.fit) && self.fitted_over.is_none_or(|over| !same(self.grid, over))
     }
 
     /// Paste the clipboard's text; without text, its image, as a file the program can read.
@@ -155,7 +189,7 @@ impl TerminalView {
             let (column, row) = bounds.map_or((0, 0), |bounds| {
                 let column = (f32::from(event.position.x - bounds.origin.x) / f32::from(self.cell_width)).floor().max(0.) as usize;
                 let row = (f32::from(event.position.y - bounds.origin.y) / LINE_HEIGHT).floor().max(0.) as usize;
-                (column.min(self.size.columns - 1), row.min(self.size.lines - 1))
+                (column.min(self.grid.columns - 1), row.min(self.grid.lines - 1))
             });
             let action = match mouse::wheel_bytes(self.mode, event.modifiers, column, row, lines) {
                 Some(bytes) => TerminalAction::Write(bytes),
@@ -171,8 +205,8 @@ impl TerminalView {
         let bounds = self.bounds.get()?;
         let x = f32::from(position.x - bounds.origin.x) / f32::from(self.cell_width);
         let y = f32::from(position.y - bounds.origin.y) / LINE_HEIGHT;
-        let x = x.clamp(0., self.size.columns as f32 - 0.01);
-        let row = y.floor().clamp(0., (self.size.lines - 1) as f32) as usize;
+        let x = x.clamp(0., self.grid.columns as f32 - 0.01);
+        let row = y.floor().clamp(0., (self.grid.lines - 1) as f32) as usize;
         Some(ScreenCell { row, column: x.floor() as usize, right_half: x.fract() >= 0.5 })
     }
 
@@ -230,11 +264,18 @@ impl Render for TerminalView {
         if let Some(bounds) = self.bounds.get() {
             let columns = (f32::from(bounds.size.width) / f32::from(self.cell_width)).floor().max(2.) as usize;
             let lines = (f32::from(bounds.size.height) / LINE_HEIGHT).floor().max(1.) as usize;
-            if columns != self.size.columns || lines != self.size.lines {
+            if columns != self.fit.columns || lines != self.fit.lines {
                 self.resize(TerminalSize { columns, lines, cell_width: f32::from(self.cell_width) as u16, cell_height: LINE_HEIGHT as u16 }, cx);
             }
         }
 
+        self.grid = self.current_grid().unwrap_or(self.fit);
+        let fit_here = self.sized_elsewhere().then(|| {
+            let tooltip = format!("Another window sized this terminal ({} × {}); fit it to this one", self.grid.columns, self.grid.lines);
+            div().absolute().top_1().right_3().child(
+                Button::new("fit-terminal").label("Fit to This Window").small().tooltip(tooltip).on_click(cx.listener(|this, _, _, cx| this.fit_here(cx))),
+            )
+        });
         let focused = self.focus.is_focused(window);
         let screen = self.screen();
         self.mode = TermMode::from_bits_truncate(screen.mode);
@@ -323,6 +364,7 @@ impl Render for TerminalView {
                 .size_full(),
             )
             .child(Scrollbar::vertical(&self.scroll))
+            .children(fit_here)
     }
 }
 

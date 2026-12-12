@@ -56,9 +56,16 @@ Most tools take an optional `project`: a project's **name**, its **git branch** 
 several worktrees is rejected with the list of paths to use instead. Projects that are listed
 but not loaded yet are loaded on demand (without switching the UI).
 
-`project: "@local"` is this machine's own terminals, the left panel's, which are in no project:
-the terminal tools (`open_terminal`, `execute_terminal_command`, `get_terminal_output`, ...),
-`get_status` and `wait_for_events` take it. It always means this machine, never a remote project.
+`project: "@lead"` is the machine's Lead, the left panel's one terminal, where the agent leading
+the work on that machine runs; it is in no project. The terminal tools (`execute_terminal_command`,
+`send_terminal_input`, `get_terminal_output`, ...), `get_status` and `wait_for_events` take it;
+`open_terminal`, `move_terminal` and `set_bottom_panel_visibility` do not, as the Lead has its one
+terminal in its own panel.
+
+`machine` (a host of `list_machines`) runs a call on that machine, as if it were called there:
+`project` then names one of that machine's projects, or `"@lead"` for its Lead. So
+`send_terminal_input` with `project: "@lead", machine: "workpc"` types in the agent leading the
+work on workpc. Every tool that acts on a project takes it.
 
 `open_project` and `list_projects` return a canonical `path` to use as `project` in later calls. On Windows, either slash style, case differences, trailing separators, and `.`/`..` segments are accepted consistently. For example, `E:/repo/App.slnx` and `E:\repo\App.slnx` identify the same open project. Unix paths remain case-sensitive.
 
@@ -81,11 +88,11 @@ the terminal tools (`open_terminal`, `execute_terminal_command`, `get_terminal_o
 | `execute_terminal_command` | `project`, `terminal`, `command` (both required) | Sends the command followed by Enter to the existing live PTY. Returns metadata plus `submitted: true` and `bytes_written`. Execution is asynchronous; read output separately. |
 | `send_terminal_input` | `project`, `terminal` (required), `text`, `press_enter` (default false) | Sends raw UTF-8/control characters; no implicit newline unless requested. Give text or `press_enter: true`. Returns submission metadata. |
 | `paste_terminal_image` | `project`, `terminal`, `image_base64` (required), `extension` (default `png`) | Pastes an image as Ctrl+V does: saves it as a file on the machine the terminal runs on and pastes its path, which Codex and Claude Code take as the image. Returns the tab and `path`. |
-| `move_terminal` | `project`, `terminal`, `to` (both required: a zero-based terminal index) | Moves the terminal's tab there, as dragging it does; the same tab stays selected. `project: "@local"` moves a local terminal. The Debug tab has a fixed place. Returns the full listing. |
+| `move_terminal` | `project`, `terminal`, `to` (both required: a zero-based terminal index) | Moves the terminal's tab there, as dragging it does; the same tab stays selected. The Debug tab has a fixed place. Returns the full listing. |
 | `rename_terminal` | `project`, `terminal`, `title` (both required) | Renames a terminal without changing its ID/process. Titles must be one line without control characters; duplicate titles require IDs for lookup. |
 | `select_terminal_text` | `project`, `terminal`, `first_line` (both required), `last_line` (default `first_line`), `copy` (default false) | Selects whole lines of the output, highlighted and scrolled into view as if dragged over. Lines are 1-based from the first line of the full output, as `get_terminal_output` counts `total_lines`. `copy` also puts them on the clipboard when a window runs. Returns metadata plus `selection` (the text). Not for Debug. |
 | `get_terminal_selection` | `project`, `terminal` (default the selected tab) | Metadata plus `selection`: the text the user (or `select_terminal_text`) selected, `null` when none. |
-| `set_bottom_panel_visibility` | `project`, `visible` (required boolean) | Shows/hides the project's bottom panel without stopping or closing anything; `project: "@local"` shows/hides the panel of this machine's own terminals. Returns the full listing. |
+| `set_bottom_panel_visibility` | `project`, `visible` (required boolean) | Shows/hides the project's bottom panel without stopping or closing anything. Returns the full listing. |
 | `set_run_options` | `project`, `options` (required object: section title → choice id or label) | Sets the run menu's choices, as the toolbar does, without starting anything; all or nothing. The sections and choices are in `get_status` `run.options`. For .NET: `Startup` (a startup profile, or a runnable project by name or file path), `Launch profile`, `Configuration` (existing ones such as Debug/Release). For Node.js: `Script` (a `package.json` script). For Go: `Startup` (a `main` package, by its folder relative to the module, `.` for the root) and `Configuration` (`Debug`, `Release`). For Rust: `Startup` (a binary or example: its id `package/name` or `example:package/name`, its label, or its name) and `Configuration` (`Debug`, `Release`). Returns the new status. |
 | `create_startup_configuration` (.NET plugin) | `project`, `name` (required), `startup_projects` (required array of runnable project names or file paths), `select` (default true) | Creates a named startup profile in `<solution>.slnLaunch` and adds it to the toolbar. Returns the new status plus `created` (profile name) and `launch_file` (saved path). Existing shared/user profiles are preserved; duplicate names, ambiguous names, duplicate/invalid projects, and malformed existing files are rejected. Does not start apps. |
 | `open_project` | `path` (required) | Adds a file or folder with the plugin that claims it (`.sln`/`.slnx`/project files: .NET; a folder with a `package.json`: Node.js; with a `go.mod` or `go.work`: Go; with a `Cargo.toml`: Rust), or another folder as a folder project, and shows it; activates an already-open entry. Returns `action` (`added` or `activated`) and its canonical `path` to pass as `project`. Keeps other project entries open. |
@@ -150,14 +157,12 @@ whatever project a call names:
 
 | Tool | Arguments | Result |
 | --- | --- | --- |
+| `set_lead_panel_visibility` | `visible` (required) | Shows or hides the Lead panel, as **View: Toggle Lead** does; its shell goes on. Remembered. Returns `visible`. |
 | `set_projects_panel_visibility` | `visible` (required) | Shows or hides the Projects panel, as **View: Toggle Projects** does. Remembered. Returns `visible`. |
 | `set_right_panel_visibility` | `visible` (required) | Shows or hides the right panel (Solution Explorer, Search, Changes), as the toggle at the end of the status bar does. Remembered. Returns `visible`. |
 | `select_right_panel_tab` | `tab` (required: `explorer`, `search` or `changes`) | Shows that tab of the right panel, and the panel, as clicking the tab does; Changes only in a git repository. Remembered. Returns `tab`. |
 | `set_changes_layout` | `layout` (required: `tree` or `list`) | Lays out the changed files in the Changes panel as a tree of their folders or as a list, as the panel's List / Tree switcher does. Remembered. Returns `layout`. |
-| `set_projects_view` | `filter` (`all`, `this_machine` or a machine's host), `grouped`, `search` | What the Projects panel shows, as its filter menu, Group by Machine button and search box do; what is not given stays. The filter and the grouping are remembered, the search is not. Returns the view and the projects it `shown`. |
-
-The panel of this machine's own terminals shows and hides with `set_bottom_panel_visibility` and
-`project: "@local"`.
+| `set_projects_view` | `filter` (`all`, `this_machine` or a machine's host), `grouped`, `search` | What the Projects panel shows, as its machine menu, Group by Machine button and search box do; what is not given stays. Another machine's projects come with its Lead in the Lead panel, connecting to it. The filter and the grouping are remembered, the search is not. Returns the view and the projects it `shown`. |
 
 ### Terminal examples
 
@@ -209,9 +214,14 @@ Each project plugin can add its own tools. They are listed with the others, take
 argument like them, and are rejected for a project of another kind. The .NET plugin adds
 `create_startup_configuration`.
 
-### Remote projects
+### Other machines
 
-The remote plugin (D-16) adds tools that reach another machine's code-code over ssh, to the
+`list_machines` lists the machines added: each one's `host`, its `connection` (`idle`,
+`connecting`, `online`, or `offline` with `offline_reason`), whether the panels show it
+(`shown`) and how many of its projects are listed. `remove_machine` (`host`, required) takes a
+machine and its projects out of the list; they go on running there.
+
+The remote plugin (D-16, D-18) adds tools that reach another machine's code-code over ssh, to the
 code-code running there (when none runs, one is started without a window: that needs
 `code-code` on the machine's `PATH`, or `program`). When the machine
 asks for a password, the code-code window asks the user; a headless `code-code serve` cannot
@@ -222,17 +232,17 @@ machine. Without it, a machine where none runs and none is on its `PATH` fails w
 
 | Tool | Arguments | Result |
 | --- | --- | --- |
-| `list_remote_projects` | `host`, `program` | The projects open there: name, path there, kind and branch. |
-| `list_remote_directory` | `host`, `program`, `path` (default: the home folder) | The folders, and the files that open as projects, in a folder there. |
-| `add_remote_project` | `host`, `program`, `path` (absolute, there) | Adds the project to this code-code's list and shows it (or activates it). Returns its `path`. |
-| `add_all_remote_projects` | `host`, `program` | Adds every project open there and shows the first; the machine stays imported, so a project it gets later joins the list the next time code-code connects to it (one closed here does not come back). Returns the projects. |
+| `add_machine` | `host`, `program` | Adds the machine and shows it: its projects in the Projects panel, which follow the ones it has open from then on, and its Lead in the Lead panel. Returns its projects. |
+| `list_remote_directory` | `host`, `path` (default: the home folder) | The folders, and the files that open as projects, in a folder of a machine added. |
+| `open_remote_project` | `host`, `path` (absolute, there) | Opens the project in that machine's code-code and shows it here. Returns its `path`. |
 
-Once added, every tool given that `path` as `project` (or acting on the remote project while it
+Once listed, every tool given that `path` as `project` (or acting on the remote project while it
 is shown) runs on that machine: `build`, `start`, terminals, debugging and files. File paths
 are that machine's: a file tool given only a `path` runs on the remote project whose folder holds
 it (`C:\Users\me\Repo\src\App.cs` and `c:/users/me/repo/src/App.cs` alike for a Windows
-machine). Only `list_projects`, `open_project`, `close_project`, `move_project` and the
-[window's tools](#ui-tools) act on this code-code's own list and window.
+machine). Only `list_projects`, `open_project`, `close_project`, `move_project`, the machine
+tools and the [window's tools](#ui-tools) act on this code-code's own list and window;
+`close_project` on a remote project closes it there too, since the list follows that machine's.
 
 ### Events
 

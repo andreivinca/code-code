@@ -1,7 +1,8 @@
-//! Serving this machine's projects to code-codes of other machines. Each
+//! Serving this machine's projects and Lead to code-codes of other machines. Each
 //! connection is a session: a frontend of this engine, like the window, that
 //! shows the workspaces it attached to and sends them commands. What changes in
-//! them is sent back as [`WorkspaceUpdate`]s, a few at a time.
+//! them is sent back as [`WorkspaceUpdate`]s, a few at a time; the list of projects,
+//! when the session watches it, as a whole.
 
 use std::cell::RefCell;
 use std::collections::{HashMap, HashSet};
@@ -15,6 +16,7 @@ use anyhow::Context as _;
 use code_code_core::Ide;
 use code_code_core::events::{DocumentId, Event, FrontendId, WorkspaceId};
 use code_code_core::ide::ProjectEntry;
+use code_code_core::paths::same_path;
 use code_code_core::plugin::FOLDER_KIND;
 use code_code_core::plugin::remote::{AgentTools, RemoteProjectInfo};
 use code_code_core::runtime::{self, Model, WeakModel};
@@ -23,7 +25,7 @@ use serde_json::Value;
 use smol::channel::{Receiver, Sender, unbounded};
 
 use crate::endpoint::Endpoint;
-use crate::protocol::{self, ClientMessage, Entry, Listing, Request, Response, ServerMessage};
+use crate::protocol::{self, ClientMessage, Entry, Listing, Request, Response, ServerMessage, Target};
 use crate::replica::WorkspaceData;
 use crate::text::TextDelta;
 
@@ -119,6 +121,8 @@ struct Session {
     out: Sender<Value>,
     tools: Rc<dyn AgentTools>,
     attached: HashMap<WorkspaceId, Attached>,
+    /// The list of projects as the client last had it, while it watches the list.
+    watched_projects: Option<Vec<RemoteProjectInfo>>,
     /// Whether changes are waiting to be sent.
     batching: bool,
 }
@@ -132,7 +136,7 @@ enum Input {
 
 impl Session {
     fn new(ide: WeakModel<Ide>, out: Sender<Value>, tools: Rc<dyn AgentTools>) -> Self {
-        Self { ide, frontend: FrontendId::next(), out, tools, attached: HashMap::new(), batching: false }
+        Self { ide, frontend: FrontendId::next(), out, tools, attached: HashMap::new(), watched_projects: None, batching: false }
     }
 
     async fn run(this: Rc<RefCell<Self>>, incoming: Receiver<Value>, events: Receiver<Event>) {
@@ -198,10 +202,16 @@ impl Session {
                 })
                 .detach();
             }
-            Request::ListProjects => Self::answer(this, id, Self::list_projects),
+            Request::ListProjects => Self::answer(this, id, |session| Ok(Response::Projects(session.projects()?))),
+            Request::WatchProjects => Self::answer(this, id, |session| {
+                let projects = session.projects()?;
+                session.watched_projects = Some(projects.clone());
+                Ok(Response::Projects(projects))
+            }),
+            Request::CloseProject { path } => Self::answer(this, id, |session| session.close_project(&path)),
             Request::OpenProject { path } => Self::answer(this, id, |session| session.open_project(path)),
             Request::ListDirectory { path } => Self::answer(this, id, |session| session.list_directory(path)),
-            Request::Attach { path } => Self::answer(this, id, |session| session.attach(path)),
+            Request::Attach { target } => Self::answer(this, id, |session| session.attach(target)),
             Request::Detach { workspace } => Self::answer(this, id, |session| {
                 session.attached.remove(&workspace);
                 Ok(Response::Reply(Reply::Done))
@@ -224,10 +234,19 @@ impl Session {
         self.ide.upgrade().ok_or_else(|| anyhow::anyhow!("code-code is closing"))
     }
 
-    fn list_projects(&mut self) -> anyhow::Result<Response> {
+    /// The projects of this machine's list.
+    fn projects(&self) -> anyhow::Result<Vec<RemoteProjectInfo>> {
         let ide = self.ide()?;
         let projects = ide.read().projects().iter().filter(|p| !p.is_remote()).map(info_of).collect();
-        Ok(Response::Projects(projects))
+        Ok(projects)
+    }
+
+    fn close_project(&mut self, path: &Path) -> anyhow::Result<Response> {
+        let ide = self.ide()?;
+        let ix = ide.read().projects().iter().position(|p| !p.is_remote() && same_path(p.path(), path));
+        let ix = ix.ok_or_else(|| anyhow::anyhow!("No project {} is open there", path.display()))?;
+        ide.update(|ide| ide.close_project(ix))?;
+        Ok(Response::Reply(Reply::Done))
     }
 
     fn open_project(&mut self, path: PathBuf) -> anyhow::Result<Response> {
@@ -260,11 +279,14 @@ impl Session {
         Ok(Response::Directory(Listing { path, parent, entries }))
     }
 
-    fn attach(&mut self, path: PathBuf) -> anyhow::Result<Response> {
+    fn attach(&mut self, target: Target) -> anyhow::Result<Response> {
         let ide = self.ide()?;
-        let workspace = ide.update(|ide| {
-            let ix = ide.add_project(path)?;
-            ide.loaded_workspace(ix)
+        let workspace = ide.update(|ide| match target {
+            Target::Project(path) => {
+                let ix = ide.add_project(path)?;
+                ide.loaded_workspace(ix)
+            }
+            Target::Lead => Ok(ide.lead_workspace()),
         })?;
         let id = workspace.read().id();
         let attached = Attached { workspace: workspace.downgrade(), sent: WorkspaceData::default(), resend: HashSet::new(), changed: true };
@@ -318,7 +340,10 @@ impl Session {
                     session.send(ServerMessage::DiskChanged { workspace, structure });
                 }
             }
-            Event::ProjectsChanged => session.drop_closed(),
+            Event::ProjectsChanged => {
+                session.drop_closed();
+                session.send_projects();
+            }
             Event::OpenUrl(url) => {
                 if !session.attached.is_empty() {
                     session.send(ServerMessage::OpenUrl(url));
@@ -371,6 +396,16 @@ impl Session {
         attached.sent = data;
         if !update.is_empty() {
             self.send(ServerMessage::Update { workspace: id, update });
+        }
+    }
+
+    /// Send the list of projects, when the client watches it and it changed.
+    fn send_projects(&mut self) {
+        let Some(watched) = &self.watched_projects else { return };
+        let Ok(projects) = self.projects() else { return };
+        if *watched != projects {
+            self.watched_projects = Some(projects.clone());
+            self.send(ServerMessage::Projects(projects));
         }
     }
 

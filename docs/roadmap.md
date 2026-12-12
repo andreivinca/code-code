@@ -42,11 +42,12 @@
 - Agents wait for events (builds, apps, the debugger, saves, branch switches) instead of
   polling, and read the user's editor context (file, caret, selection), also as
   `code-code context` for hooks.
-- Local terminals: a panel left of the Projects panel with this machine's own terminals,
-  to pilot the projects from (also `project: "@local"` over MCP); the panels can be hidden.
-- Add all the projects of a remote machine, and those it gets later; search, filter by machine
-  and group by machine in the Projects panel.
-- Drag tabs to reorder them: documents, the bottom panel's terminals and the local terminals.
+- The Lead: one terminal per machine, left of the Projects panel, where the agent leading the
+  work there runs (also `project: "@lead"` over MCP); the panels can be hidden.
+- Other machines: add a machine instead of single projects; picking it shows its projects,
+  kept in step with the ones it has open, and its Lead, to type in (`machine` over MCP).
+  Search and group by machine in the Projects panel.
+- Drag tabs to reorder them: documents and the bottom panel's terminals.
 
 ## Next
 

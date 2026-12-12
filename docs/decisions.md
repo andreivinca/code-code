@@ -234,3 +234,24 @@ Short records of choices that are not obvious from the code. Newest last.
   rust-analyzer), on the `PATH`. The first Go module listed takes a minute or two to install
   its tools, since `go install` compiles them. CodeLLDB brings its own LLDB, so no system
   debugger is needed.
+
+## D-18 The Lead, and machines instead of remote projects
+
+- **Context:** each machine runs a code-code with an agent (Claude) in its left terminal,
+  leading the work there. From one machine the user wants to talk to the agent working on
+  another, and to see that machine as it sees itself. Tabs in the left panel only got in the
+  way of that one terminal.
+- **Decision:** the left panel is the **Lead**: one terminal, no tabs. It is a workspace the
+  engine owns (made with its shell the first time it is asked for), so any frontend can show it,
+  the window of another machine included; the panel is only a view of it. Remote work is added
+  per **machine**, not per project: a `RemoteMachine` brings all its projects (the list follows
+  the ones it has open, pushed by its server) and its Lead (attached like a project). The
+  Projects panel's machine filter is the machine the panels show: another machine's projects
+  come with its Lead in the Lead panel. Over MCP, `project: "@lead"` is the Lead, and
+  `machine` runs any project tool on another machine as if called there. A terminal shown by
+  several windows has one grid: the window that sized it last; the others offer to fit it to
+  themselves again.
+- **Consequences:** closing a remote project closes it on its machine, since the list is that
+  machine's. Remote projects saved without their machine (from Add Remote Project) are not
+  restored: add the machine. Reaching a machine through another one (a machine of workpc,
+  seen from here) is left for later: `machine` forwarding already works the same at every hop.

@@ -9,7 +9,7 @@ use code_code_core::workspace::{PanelTab, TabSelector, Workspace};
 use code_code_core::{Ide, paths};
 use serde_json::{Value, json};
 
-use super::{LOCAL, resolve};
+use super::{LEAD, resolve};
 use crate::reports;
 use crate::{Tool, ToolArgs};
 
@@ -47,7 +47,11 @@ pub(super) fn get_terminal_output(ide: &Model<Ide>, args: &ToolArgs) -> anyhow::
 
 pub(super) fn terminal_tool(tool: Tool, ide: &Model<Ide>, args: &ToolArgs) -> anyhow::Result<Value> {
     let (index, workspace) = ide.update(|ide| match args.text("project") {
-        Some(LOCAL) => anyhow::Ok((None, ide.local_workspace())),
+        Some(LEAD) => {
+            let alone = !matches!(tool, Tool::OpenTerminal | Tool::MoveTerminal | Tool::SetBottomPanelVisibility);
+            anyhow::ensure!(alone, "The Lead has one terminal, in its own panel; {} is for a project's terminals", tool.name());
+            anyhow::Ok((None, ide.lead_workspace()))
+        }
         project => {
             let index = ide.project_index(project)?;
             anyhow::Ok((Some(index), ide.loaded_workspace(index)?))
@@ -145,7 +149,7 @@ pub(super) fn terminal_tool(tool: Tool, ide: &Model<Ide>, args: &ToolArgs) -> an
     };
     result["project"] = match index {
         Some(index) => json!(ide.read().projects()[index].path()),
-        None => json!(LOCAL),
+        None => json!(LEAD),
     };
     Ok(result)
 }

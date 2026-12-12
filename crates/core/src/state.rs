@@ -39,11 +39,11 @@ pub struct AppState {
     /// What the Projects panel's search box narrows the list to; not kept between sessions.
     #[serde(skip)]
     pub projects_search: String,
-    /// Width of the panel of this machine's own terminals, left of the Projects panel, in pixels.
-    pub local_terminals_width: Option<f32>,
-    /// Whether the panel of this machine's own terminals is hidden.
+    /// Width of the Lead panel, left of the Projects panel, in pixels.
+    pub lead_width: Option<f32>,
+    /// Whether the Lead panel is hidden.
     #[serde(default)]
-    pub local_terminals_hidden: bool,
+    pub lead_hidden: bool,
     /// Height of the bottom panel (a project's terminals), in pixels.
     pub bottom_panel_height: Option<f32>,
     /// Width of the right panel (Explorer, Search, Changes), in pixels.
@@ -58,10 +58,9 @@ pub struct AppState {
     pub changes_layout: ChangesLayout,
     /// Port of the MCP server (`http://127.0.0.1:<port>/mcp`).
     pub mcp_port: Option<u16>,
-    /// What each remote plugin keeps beyond its projects (the machines whose whole
-    /// project list is listed here, say), by the plugin's kind.
-    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
-    pub remote_plugins: BTreeMap<String, Value>,
+    /// The other machines added, in the order they were added.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub machines: Vec<SavedRemote>,
 }
 
 /// Which projects the Projects panel shows, when not all of them.
@@ -135,12 +134,12 @@ pub struct SavedProject {
     pub remote: Option<SavedRemote>,
 }
 
-/// A remote project as its plugin saved it.
+/// A remote machine or project as its plugin saved it.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct SavedRemote {
     /// The remote plugin's kind ([`crate::plugin::remote::RemotePlugin::kind`]).
     pub plugin: String,
-    /// What the plugin's `restore` takes.
+    /// What the plugin's `restore` (`restore_machine`, for a machine) takes.
     pub data: Value,
 }
 

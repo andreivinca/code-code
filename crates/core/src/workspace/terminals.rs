@@ -218,10 +218,14 @@ impl Workspace {
         }
     }
 
-    /// Fit terminal `id`'s grid to the space a frontend gives it.
+    /// Fit terminal `id`'s grid to the space a frontend gives it. The other frontends
+    /// hear of it: the last to fit a shared terminal sizes it for all.
     pub fn resize_terminal(&mut self, id: TerminalId, size: TerminalSize) {
-        if let Some(terminal) = self.terminal_mut(id) {
-            terminal.resize(size);
+        let Some(terminal) = self.terminal_mut(id) else { return };
+        if terminal.size() == size {
+            return;
         }
+        terminal.resize(size);
+        self.changed();
     }
 }

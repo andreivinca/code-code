@@ -15,17 +15,20 @@ code-code context [project]    # what you have in front of you, as JSON, for age
 - **Title bar:** `code-code` and the ☰ menu, above the first panel on the left (before the
   document tabs when both are hidden), the open document tabs, the run toolbar, the solution
   name and the window buttons.
-- **Local terminals** (far left): this machine's own terminals. They run here, in your home
-  folder, whichever project is shown (a remote one included), and stay when projects close:
-  a place to pilot the projects from (start agents, open more terminals). **+** adds one; the
-  panel icon in the Projects panel's part of the status bar (beside MCP), ☰ > View > Local
-  Terminals or Ctrl+Alt+` shows or hides the panel. Drag its right edge to resize.
+- **Lead** (far left): one terminal, the machine's Lead, where the agent that leads the work
+  on that machine runs (start Claude in it to orchestrate the projects). It runs in your home
+  folder, whichever project is shown, and stays when projects close. It shows this machine's
+  Lead, or, while the Projects panel shows another machine, that machine's: you type in the
+  agent working there. When its shell ends, **Start Shell** starts another. The panel icon in
+  the Projects panel's part of the status bar (beside MCP), ☰ > View > Lead or Ctrl+Alt+`
+  shows or hides the panel. Drag its right edge to resize.
 - **Projects panel** (left): the open projects. Drag its right edge to resize; the panel icon
   at the start of the project's status bar (or ☰ > View > Projects) shows or hides it. The box
   at its top narrows the list to the projects with the typed text in their name, path or
-  branch. The filter button shows all projects, those of this machine or those of one other
-  machine; the button beside it groups the projects by the machine they run on. The filter and
-  the grouping are remembered.
+  branch. The machine menu (the filter button) shows the projects of this machine, of one
+  other machine added (with its Lead in the Lead panel), or all of them; it also adds a
+  machine, and removes the one shown. The button beside it groups the projects by the machine
+  they run on. The choice and the grouping are remembered.
 - **Editor** (center) with the **terminal panel** below it: the project's terminals, which run
   where the project runs.
 - **Solution Explorer** (right), with Search and Changes. The panel icon at the end of the
@@ -73,15 +76,16 @@ code-code context [project]    # what you have in front of you, as JSON, for age
 - Closing a project asks first: about its unsaved files when it has any, otherwise
   whether to close it. Then its processes stop.
 
-### Projects on another machine
+### Other machines
 
-- **+** > **Add Remote code-code Project...** (also in ☰ > File and the command palette) adds a
-  project that runs in the code-code of another machine. The palette asks, step by step:
-  1. the machine: one used before, a `Host` of `~/.ssh/config`, or type `user@host`;
-  2. a project open there, or **Open a project on ...** to browse that machine's folders (or
-     type a path) and pick a solution, a project file or a folder, or **Add All Projects of
-     ...**: every project open there now and, from then on, each project it gets later, added
-     the next time code-code connects to that machine (a project closed here stays closed).
+- The machine menu of the Projects panel > **Add code-code Machine...** (also in the command
+  palette) adds another machine's code-code: pick one used before, a `Host` of
+  `~/.ssh/config`, or type `user@host`. The panels then show that machine as it sees itself:
+  the Projects panel its projects, which follow the ones it has open (a project it opens joins
+  the list, one it closes leaves it), and the Lead panel its Lead. Pick **This Machine** in the
+  same menu to come back.
+- While a machine is shown, **+** > **Open Project on ...** browses that machine's folders (or
+  takes a typed path) to open a solution, a project file or a folder there.
 - code-code reaches the machine with `ssh`, like VS Code's Remote-SSH. When code-code runs
   there (its window, or `code-code serve`), it connects to that one; nothing needs to be on
   the machine's `PATH`. When none runs, it starts one without a window, which keeps running:
@@ -94,11 +98,15 @@ code-code context [project]    # what you have in front of you, as JSON, for age
   takes it, for example `AzureAD\first.last@machine`.
 - The project runs there: files, terminals, builds, apps and the debugger. Both machines show
   the same live workspace; edits, terminals and runs show on both.
-- Starting code-code does not connect to other machines: each remote project connects the
-  first time you click it. When the project shown last was a remote one, code-code starts on
-  a local project (or the start page) instead.
+- Starting code-code connects only to the machine the panels showed last; each other remote
+  project connects the first time you click it. When the project shown last was a remote one,
+  code-code starts on a local project (or the start page) instead.
 - Under its name the panel shows the machine, with **(connecting)** or **(offline)** while it
-  is not reached. Closing it here leaves it running there.
+  is not reached. Closing it closes it on that machine, as the list is that machine's.
+- The Lead panel says while that machine's Lead is being reached; when it is out of reach,
+  **Reconnect** tries again.
+- A terminal both machines show has one size: the window that showed it last sizes it. The
+  other one shows **Fit to This Window**, which sizes it for that window again.
 - Open Containing Folder is not offered for its files, which are not on this machine.
 
 ## Solution Explorer
@@ -223,8 +231,7 @@ After a failed build, double-click an error line in the Build tab to jump to it.
   PowerShell; `$SHELL` elsewhere).
 - F5 adds a **Build** tab and one tab per started app. The icon is green while it runs and red
   if it exited with an error.
-- Drag a terminal's tab onto another tab of the same panel to move it there, in the bottom
-  panel and in the local terminals panel alike.
+- Drag a terminal's tab onto another tab of the same panel to move it there.
 - Drag to select text; double-click selects a word, triple-click a line, Shift+click extends the
   selection. Dragging past the top or bottom scrolls. Ctrl+C copies while text is selected
   (otherwise it interrupts the program), Ctrl+Shift+C always copies.
@@ -265,9 +272,9 @@ On macOS, Cmd replaces Ctrl for the Ctrl-letter shortcuts.
 
 ## ☰ menu
 
-- **File:** Open Solution, Add Remote code-code Project, Open File, Save, Save All, Close
+- **File:** Open Solution, Add code-code Machine, Open File, Save, Save All, Close
   Solution, Copy MCP Server URL.
-- **View:** Terminal, New Terminal, Local Terminals, Projects, Right Panel, Sync with Active
+- **View:** Terminal, New Terminal, Lead, Projects, Right Panel, Sync with Active
   Document.
 - **Build:** Build Solution, Rebuild Solution, Build Startup Projects.
 - **Debug:** Start / Continue, Start Without Debugging, Stop, Restart, Break All, Step Over,

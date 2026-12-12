@@ -26,7 +26,7 @@ use std::rc::Rc;
 
 use code_code_core::events::{DocumentId, TerminalId};
 use code_code_core::handle::WorkspaceHandle;
-use code_code_core::plugin::remote::RemoteProject;
+use code_code_core::plugin::remote::Found;
 use code_code_core::state::{AppState, SharedState};
 use code_code_core::workspace::{Command, Focus, Pending, Reply};
 use gpui_kit::component::resizable::ResizableState;
@@ -39,7 +39,7 @@ pub use actions::bind_keys;
 use crate::panels::changes::{ChangesEvent, ChangesPanel};
 use crate::panels::debug::DebugPanel;
 use crate::panels::search::{SearchEvent, SearchPanel};
-use crate::shell::{LocalTerminals, ProjectsPanel};
+use crate::shell::{LeadPanel, ProjectsPanel};
 use crate::terminal::TerminalView;
 use crate::ui::status_bar::PopupAnchor;
 use crate::ui::tabs::StripScroll;
@@ -50,19 +50,19 @@ use overlays::{OpenPalette, StatusPopup};
 pub use remote::RemoteCommand;
 use remote::WaitingFlow;
 
-/// The panels of the left column, which every workspace view shows: this machine's
-/// own terminals, then the Projects panel. Either can be hidden.
+/// The panels of the left column, which every workspace view shows: the Lead, then
+/// the Projects panel. Either can be hidden.
 #[derive(Clone)]
 pub struct Panels {
     pub projects: Entity<ProjectsPanel>,
-    pub local_terminals: Entity<LocalTerminals>,
+    pub lead: Entity<LeadPanel>,
 }
 
 impl Panels {
-    /// The widths of the visible ones: the local terminals', then the Projects panel's.
+    /// The widths of the visible ones: the Lead's, then the Projects panel's.
     fn widths(&self, cx: &App) -> (Option<Pixels>, Option<Pixels>) {
-        let (local, projects) = (self.local_terminals.read(cx), self.projects.read(cx));
-        (local.is_visible().then(|| local.width()), projects.is_visible().then(|| projects.width()))
+        let (lead, projects) = (self.lead.read(cx), self.projects.read(cx));
+        (lead.is_visible().then(|| lead.width()), projects.is_visible().then(|| projects.width()))
     }
 }
 
@@ -72,10 +72,10 @@ pub enum WorkspaceEvent {
     OpenProject(PathBuf),
     /// Close this workspace's project.
     CloseProject,
-    /// Start the flow that adds a project of remote plugin `kind`.
+    /// Start the flow that adds a machine of remote plugin `kind`.
     StartRemoteFlow(&'static str),
-    /// Add the projects a remote plugin's flow ended with, showing the first.
-    AddRemoteProjects { plugin: &'static str, projects: Vec<RemoteProject> },
+    /// Add what a remote plugin's flow found: a machine, or projects of one.
+    AddFound { plugin: &'static str, found: Found },
 }
 
 pub struct WorkspaceView {
@@ -377,8 +377,8 @@ impl Render for WorkspaceView {
     fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let (background, foreground) = (cx.theme().background, cx.theme().foreground);
         let show_terminal = self.model.read().bottom_panel_visible();
-        let (local_width, projects_width) = self.panels.widths(cx);
-        let (local_visible, projects_visible) = (local_width.is_some(), projects_width.is_some());
+        let (lead_width, projects_width) = self.panels.widths(cx);
+        let (lead_visible, projects_visible) = (lead_width.is_some(), projects_width.is_some());
         let (bottom_height, right_width) = {
             let state = self.state.borrow();
             (state.bottom_panel_height.map_or(px(240.), px), state.right_panel_width.map_or(px(340.), px))
@@ -394,7 +394,7 @@ impl Render for WorkspaceView {
                 h_flex()
                     .flex_1()
                     .min_h_0()
-                    .when(local_visible, |el| el.child(self.panels.local_terminals.clone()))
+                    .when(lead_visible, |el| el.child(self.panels.lead.clone()))
                     .when(projects_visible, |el| el.child(self.panels.projects.clone()))
                     .child(
                         div().flex_1().min_w_0().h_full().child(
