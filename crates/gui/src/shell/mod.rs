@@ -24,7 +24,7 @@ pub use projects_panel::ProjectsPanel;
 
 use crate::ui::prompts::{self, SaveChoice};
 use window_tools::DesktopWindowTools;
-use crate::ui::toasts;
+use crate::ui::toasts::Toasts;
 use crate::workspace::{Panels, RemoteCommand, WorkspaceEvent, WorkspaceView};
 
 pub struct Shell {
@@ -38,6 +38,8 @@ pub struct Shell {
     shown: Option<WorkspaceId>,
     /// Why agents or other machines cannot connect, when serving them did not start.
     startup_error: Option<String>,
+    /// The errors shown in the window's bottom right corner.
+    toasts: Entity<Toasts>,
     /// The plugins' menu entries that open a project file (`Open Solution...`).
     open_commands: Rc<[&'static str]>,
     /// The remote plugins' entries that add a project of another machine.
@@ -58,8 +60,9 @@ impl Shell {
         let weak = cx.weak_entity();
         let panel = cx.new(|cx| ProjectsPanel::new(weak.clone(), ide.read().state().clone(), window, cx));
         let lead = ide.update(Ide::lead_shown);
+        let toasts = cx.new(|_| Toasts::default());
         let lead = cx.new(|cx| LeadPanel::new(weak.clone(), remote_commands.clone(), lead, ide.read().state().clone(), cx));
-        let mut this = Self { ide, panel, lead, views: HashMap::new(), shown: None, startup_error, open_commands, remote_commands };
+        let mut this = Self { ide, panel, lead, views: HashMap::new(), shown: None, startup_error, toasts, open_commands, remote_commands };
         this.listen(window, cx);
         this.install_close_guard(window, cx);
         let quit = this.ide.clone();
@@ -72,11 +75,11 @@ impl Shell {
         if let Err(error) = restored {
             let title = error.to_string();
             let detail = error.chain().skip(1).map(ToString::to_string).collect::<Vec<_>>().join(": ");
-            toasts::show_error(&title, &detail, window, cx);
+            this.show_error(&title, &detail, cx);
         }
         this.sync(window, cx);
         if let Some(error) = this.startup_error.take() {
-            toasts::show_error("Agents and other machines cannot connect", &error, window, cx);
+            this.show_error("Agents and other machines cannot connect", &error, cx);
         }
         this
     }
@@ -129,7 +132,7 @@ impl Shell {
                     view.update(cx, |view, cx| view.terminal_changed(terminal, cx));
                 }
             }
-            Event::Error { title, message, .. } => toasts::show_error(&title, &message, window, cx),
+            Event::Error { title, message, .. } => self.show_error(&title, &message, cx),
             Event::OpenUrl(url) => cx.open_url(&url),
             Event::CopyToClipboard(text) => cx.write_to_clipboard(ClipboardItem::new_string(text)),
             Event::Ask(question) => match self.current_view() {
@@ -225,7 +228,7 @@ impl Shell {
                     Found::Machine(_) => PathBuf::new(),
                 };
                 if let Err(error) = self.ide.update(|ide| ide.add_found(plugin, found.clone())) {
-                    Self::report_open_error(&path, &error, window, cx);
+                    self.report_open_error(&path, &error, cx);
                 }
                 self.sync(window, cx);
             }
@@ -265,7 +268,7 @@ impl Shell {
     /// Remove the machine added as `machine`, and its projects from the list.
     pub fn remove_machine(&mut self, machine: &str, window: &mut Window, cx: &mut Context<Self>) {
         if let Err(error) = self.ide.update(|ide| ide.remove_machine(machine)) {
-            toasts::show_error(&format!("Could not remove {machine}"), &format!("{error:#}"), window, cx);
+            self.show_error(&format!("Could not remove {machine}"), &format!("{error:#}"), cx);
         }
         self.sync(window, cx);
     }
@@ -273,9 +276,14 @@ impl Shell {
     /// Show the Lead of the machine added as `machine` in the Lead panel; this machine's for `None`.
     pub fn show_lead(&mut self, machine: Option<&str>, window: &mut Window, cx: &mut Context<Self>) {
         if let Err(error) = self.ide.update(|ide| ide.show_lead(machine)) {
-            toasts::show_error("Could not show the Lead", &format!("{error:#}"), window, cx);
+            self.show_error("Could not show the Lead", &format!("{error:#}"), cx);
         }
         self.sync(window, cx);
+    }
+
+    /// Show `message` under `title` in the window's bottom right corner until dismissed.
+    fn show_error(&self, title: &str, message: &str, cx: &mut App) {
+        self.toasts.update(cx, |toasts, cx| toasts.show_error(title, message, cx));
     }
 
     /// The project `view` shows; `None` for the start page.
@@ -297,7 +305,7 @@ impl Shell {
             let opened = opened.await;
             let _ = this.update_in(cx, |this, window, cx| {
                 if let Err(error) = opened.and_then(|project| this.ide.update(|ide| ide.add_remote_project(&plugin, project))) {
-                    Self::report_open_error(&path, &error, window, cx);
+                    this.report_open_error(&path, &error, cx);
                 }
                 this.sync(window, cx);
             });
@@ -310,7 +318,7 @@ impl Shell {
         if let Err(error) = self.ide.update(|ide| ide.activate(ix)) {
             let path = self.ide.read().projects().get(ix).map(|p| p.path().to_path_buf());
             if let Some(path) = path {
-                Self::report_open_error(&path, &error, window, cx);
+                self.report_open_error(&path, &error, cx);
             }
         }
         self.sync(window, cx);
@@ -319,14 +327,14 @@ impl Shell {
     /// Switch to `path` if it is already a project, otherwise add it.
     pub fn open_project(&mut self, path: PathBuf, window: &mut Window, cx: &mut Context<Self>) {
         if let Err(error) = self.ide.update(|ide| ide.open_project(path.clone())) {
-            Self::report_open_error(&path, &error, window, cx);
+            self.report_open_error(&path, &error, cx);
         }
         self.sync(window, cx);
     }
 
     /// Tell the user a project did not open.
-    fn report_open_error(path: &Path, error: &anyhow::Error, window: &mut Window, cx: &mut Context<Self>) {
-        toasts::show_error(&format!("Could not open {}", path.display()), &format!("{error:#}"), window, cx);
+    fn report_open_error(&self, path: &Path, error: &anyhow::Error, cx: &mut App) {
+        self.show_error(&format!("Could not open {}", path.display()), &format!("{error:#}"), cx);
     }
 
     /// Close a project, asking first: whether to save its unsaved changes, or else
@@ -393,7 +401,7 @@ impl Shell {
         };
         if let Err(error) = self.ide.update(|ide| ide.close_project(ix)) {
             if let Some(path) = neighbour {
-                Self::report_open_error(&path, &error, window, cx);
+                self.report_open_error(&path, &error, cx);
             }
         }
         self.sync(window, cx);
@@ -435,6 +443,6 @@ impl Shell {
 
 impl Render for Shell {
     fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
-        div().size_full().children(self.current_view())
+        div().relative().size_full().children(self.current_view()).child(self.toasts.clone())
     }
 }

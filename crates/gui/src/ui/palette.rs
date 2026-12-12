@@ -2,10 +2,13 @@
 //! File and the branch picker are palettes; so will the commands be.
 //!
 //! The palette draws the box and handles the keys. What it lists, and what choosing
-//! a row means, comes from its [`PaletteDelegate`].
+//! a row means, comes from its [`PaletteDelegate`]. A palette without a list is
+//! only its query box, as a question to type the answer to (ssh's password).
 
-use gpui_kit::component::Sizable as _;
 use gpui_kit::component::command::{Command, CommandItem, CommandState};
+use gpui_kit::component::input::{Input, InputEvent, InputState};
+use gpui_kit::component::{ActiveTheme as _, Icon, IconName, Size, Sizable as _};
+use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
 
 use super::popup;
@@ -46,6 +49,23 @@ pub trait PaletteDelegate: Sized + 'static {
 
     /// Shown instead of the list when there is no row.
     fn empty_text(&self) -> &'static str;
+
+    /// Whether rows are listed under the query box. Without a list the palette is
+    /// only the box, and Enter answers with what is typed ([`Self::typed`]).
+    fn lists(&self) -> bool {
+        true
+    }
+
+    /// Whether what is typed is hidden, as a password is.
+    fn secret(&self) -> bool {
+        false
+    }
+
+    /// What Enter on the typed `text` yields in a palette without a list; `None`
+    /// keeps the palette open.
+    fn typed(&self, _text: &str) -> Option<Self::Choice> {
+        None
+    }
 }
 
 pub enum PaletteEvent<C> {
@@ -56,8 +76,11 @@ pub enum PaletteEvent<C> {
 
 pub struct Palette<D: PaletteDelegate> {
     state: Entity<CommandState>,
+    /// The query box of a palette without a list; the list's box is the `state`'s own.
+    prompt: Entity<InputState>,
     delegate: D,
     query: String,
+    _subscription: Subscription,
 }
 
 impl<D: PaletteDelegate> EventEmitter<PaletteEvent<D::Choice>> for Palette<D> {}
@@ -65,12 +88,25 @@ impl<D: PaletteDelegate> EventEmitter<PaletteEvent<D::Choice>> for Palette<D> {}
 impl<D: PaletteDelegate> Palette<D> {
     pub fn new(mut delegate: D, window: &mut Window, cx: &mut Context<Self>) -> Self {
         let state = cx.new(|cx| CommandState::new(window, cx));
+        let prompt = cx.new(|cx| InputState::new(window, cx).masked(delegate.secret()).placeholder(delegate.placeholder()));
+        let subscription = cx.subscribe_in(&prompt, window, |this, prompt, event: &InputEvent, _, cx| {
+            if let InputEvent::PressEnter { .. } = event {
+                let typed = this.delegate.typed(&prompt.read(cx).unmask_value());
+                if let Some(choice) = typed {
+                    cx.emit(PaletteEvent::Chosen(choice));
+                }
+            }
+        });
         delegate.opened(cx);
-        Self { state, delegate, query: String::new() }
+        Self { state, prompt, delegate, query: String::new(), _subscription: subscription }
     }
 
     pub fn focus(&self, window: &mut Window, cx: &mut App) {
-        self.state.update(cx, |state, cx| state.focus(window, cx));
+        if self.delegate.lists() {
+            self.state.update(cx, |state, cx| state.focus(window, cx));
+        } else {
+            self.prompt.focus_handle(cx).focus(window, cx);
+        }
     }
 
     pub fn delegate_mut(&mut self) -> &mut D {
@@ -78,8 +114,16 @@ impl<D: PaletteDelegate> Palette<D> {
     }
 }
 
-impl<D: PaletteDelegate> Render for Palette<D> {
-    fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+impl<D: PaletteDelegate> Palette<D> {
+    fn size() -> Size {
+        match D::LARGE {
+            true => Size::Large,
+            false => Size::Medium,
+        }
+    }
+
+    /// The list under the query box, with the box itself.
+    fn render_list(&self, cx: &mut Context<Self>) -> Command {
         let (items, choices): (Vec<CommandItem>, Vec<D::Choice>) =
             self.delegate.rows(&self.query, cx).into_iter().map(|row| (row.item, row.choice)).unzip();
         let empty_text = self.delegate.empty_text();
@@ -109,10 +153,27 @@ impl<D: PaletteDelegate> Render for Palette<D> {
                 });
             });
         }
-        if D::LARGE {
-            command = command.large();
-        }
+        command.with_size(Self::size())
+    }
 
+    /// The query box alone, drawn as the list's own box is (gpui-kit's `Command`).
+    fn render_prompt(&self, cx: &mut Context<Self>) -> Div {
+        let icon = match self.delegate.secret() {
+            true => IconName::EyeOff,
+            false => IconName::Search,
+        };
+        div().flex_none().px_3().child(
+            Input::new(&self.prompt)
+                .with_size(Self::size())
+                .prefix(Icon::new(icon).text_color(cx.theme().muted_foreground))
+                .appearance(false)
+                .p_0(),
+        )
+    }
+}
+
+impl<D: PaletteDelegate> Render for Palette<D> {
+    fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let mut frame = popup::frame(D::ID, cx).w(D::WIDTH);
         if D::SHRINKS_WITH_WINDOW {
             frame = frame.max_w(relative(0.9));
@@ -125,6 +186,9 @@ impl<D: PaletteDelegate> Render for Palette<D> {
                     cx.emit(PaletteEvent::Dismissed);
                 }
             }))
-            .child(command)
+            .map(|frame| match self.delegate.lists() {
+                true => frame.child(self.render_list(cx)),
+                false => frame.child(self.render_prompt(cx)),
+            })
     }
 }

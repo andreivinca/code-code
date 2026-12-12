@@ -12,7 +12,7 @@ use gpui_kit::*;
 
 use super::{WorkspaceEvent, WorkspaceView};
 use crate::panels::flow_palette::FlowPalette;
-use crate::ui::question::{QuestionBox, QuestionEvent};
+use crate::panels::question_palette::QuestionPalette;
 
 /// A remote plugin's entry in the menus and the command palette.
 #[derive(Clone, Copy)]
@@ -92,13 +92,16 @@ impl WorkspaceView {
     /// answered; closing the question ends it.
     pub fn ask(&mut self, question: Question, window: &mut Window, cx: &mut Context<Self>) {
         let resumes = self.waits_in_palette(None);
-        let asking = cx.new(|cx| QuestionBox::new(question, window, cx));
-        let subscription = cx.subscribe_in(&asking, window, move |this, _, event: &QuestionEvent, window, cx| match event {
-            QuestionEvent::Answered if resumes => this.show_waiting(window, cx),
-            QuestionEvent::Answered | QuestionEvent::Dismissed => this.close_palette(window, cx),
-        });
-        asking.update(cx, |asking, cx| asking.focus(window, cx));
-        self.show_in_palette_place(asking.into(), subscription, cx);
+        let asking = QuestionPalette::new(&question);
+        let on_answer = move |this: &mut Self, answer: &String, window: &mut Window, cx: &mut Context<Self>| {
+            question.answer(Some(answer.clone()));
+            if resumes {
+                this.show_waiting(window, cx);
+            } else {
+                this.focus_default(window, cx);
+            }
+        };
+        self.show_palette(asking, on_answer, window, cx);
         let palette = self.open_palette();
         if let (true, Some(waiting)) = (resumes, &mut self.waiting_flow) {
             waiting.palette = palette;
