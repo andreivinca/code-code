@@ -32,6 +32,10 @@ use crate::text::TextDelta;
 /// How long a forwarded port gets to open before the page opens anyway.
 const FORWARD_TIMEOUT: Duration = Duration::from_secs(10);
 
+/// How long the machine gets to answer a request that it answers at once, once
+/// connected; a machine that does not has stopped answering, and the connection ends.
+const ANSWER_TIMEOUT: Duration = Duration::from_secs(30);
+
 /// The program ssh runs on the other machine, unless told where code-code is there.
 pub(crate) const DEFAULT_PROGRAM: &str = "code-code";
 
@@ -262,9 +266,30 @@ impl Host {
         }
     }
 
+    /// The answer to a request the machine answers at once. When none comes within
+    /// [`ANSWER_TIMEOUT`] of the machine being connected, the connection ends, so
+    /// that the next request connects again.
+    async fn ask_in_time(&self, answer: Receiver<Result<Response, String>>) -> anyhow::Result<Response> {
+        loop {
+            let answered = async { Some(Self::ask(answer.clone()).await) };
+            let late = async {
+                runtime::sleep(ANSWER_TIMEOUT).await;
+                None
+            };
+            match smol::future::or(answered, late).await {
+                Some(result) => return result,
+                None => {
+                    if self.connection() == Connection::Online {
+                        self.end(format!("{} stopped answering", self.name));
+                    }
+                }
+            }
+        }
+    }
+
     /// The projects of the other machine's list.
     pub async fn list_projects(&self) -> anyhow::Result<Vec<RemoteProjectInfo>> {
-        match Self::ask(self.start(Request::ListProjects).1).await? {
+        match self.ask_in_time(self.start(Request::ListProjects).1).await? {
             Response::Projects(projects) => Ok(projects),
             _ => anyhow::bail!("Unexpected answer to a project list"),
         }
@@ -338,12 +363,12 @@ impl Host {
 
     /// Close the project at `path` there.
     pub async fn close_project(&self, path: PathBuf) -> anyhow::Result<()> {
-        Self::ask(self.start(Request::CloseProject { path }).1).await.map(|_| ())
+        self.ask_in_time(self.start(Request::CloseProject { path }).1).await.map(|_| ())
     }
 
     /// The project at `path` there, added to that machine's list if need be.
     pub async fn open_project(&self, path: PathBuf) -> anyhow::Result<RemoteProjectInfo> {
-        match Self::ask(self.start(Request::OpenProject { path }).1).await? {
+        match self.ask_in_time(self.start(Request::OpenProject { path }).1).await? {
             Response::Project(project) => Ok(project),
             _ => anyhow::bail!("Unexpected answer to opening a project"),
         }
@@ -351,7 +376,7 @@ impl Host {
 
     /// What is in the folder at `path` there, else in the home folder.
     pub async fn list_directory(&self, path: Option<PathBuf>) -> anyhow::Result<Listing> {
-        match Self::ask(self.start(Request::ListDirectory { path }).1).await? {
+        match self.ask_in_time(self.start(Request::ListDirectory { path }).1).await? {
             Response::Directory(listing) => Ok(listing),
             _ => anyhow::bail!("Unexpected answer to a folder listing"),
         }
@@ -362,7 +387,7 @@ impl Host {
         copy.update(|copy| copy.link = Some(self.clone()));
         let (id, answer) = self.start(Request::Attach { target });
         self.attaching.borrow_mut().insert(id, copy.downgrade());
-        Self::ask(answer).await.map(|_| ())
+        self.ask_in_time(answer).await.map(|_| ())
     }
 
     /// Stop showing the workspace the other machine knows as `workspace`.

@@ -14,12 +14,22 @@
 use std::ffi::OsString;
 use std::io::{BufReader, Read, Write};
 use std::process::{Child, ChildStderr, ChildStdin, ChildStdout, Command, Stdio};
+use std::sync::mpsc::{self, RecvTimeoutError};
+use std::sync::{Arc, Mutex, PoisonError};
+use std::time::Duration;
 
 use serde_json::Value;
 
 use crate::endpoint::Endpoint;
 use crate::protocol;
 use crate::relay::RELAY_ARG;
+
+/// How long the code-code running on the machine gets to answer the Hello.
+const RUNNING_ANSWERS_WITHIN: Duration = Duration::from_secs(15);
+
+/// How long the relay gets to answer the Hello: more than it waits for a code-code
+/// it starts there.
+const RELAY_ANSWERS_WITHIN: Duration = Duration::from_secs(60);
 
 /// How to run `ssh` to one machine.
 #[derive(Clone)]
@@ -110,13 +120,13 @@ pub(crate) fn connect(ssh: &Ssh, program: &str, hello: &Value, authenticated: im
     if let Some(endpoint) = read_endpoint(ssh, shell) {
         let mut tunnel = ssh.command();
         tunnel.args(["-W", &format!("127.0.0.1:{}", endpoint.port), &ssh.name]);
-        if let Ok(link) = open(tunnel, Some(&endpoint.token), hello) {
+        if let Ok(link) = open(tunnel, Some(&endpoint.token), hello, RUNNING_ANSWERS_WITHIN) {
             return Ok(link);
         }
     }
     let mut relay = ssh.command();
     relay.args(["-T", &ssh.name, "--", &shell.command(program), RELAY_ARG]);
-    open(relay, None, hello).map_err(|said| match says_program_missing(&said) {
+    open(relay, None, hello, RELAY_ANSWERS_WITHIN).map_err(|said| match says_program_missing(&said) {
         true => Ending { reason: format!("No code-code runs on {}, and {program} is not there", ssh.name), program_missing: true },
         false => Ending::because(last_line(&said).unwrap_or_else(|| "the connection closed".to_string())),
     })
@@ -129,8 +139,9 @@ fn read_endpoint(ssh: &Ssh, shell: Shell) -> Option<Endpoint> {
 }
 
 /// Start `command`, a connection to a code-code, and say `hello` (after `token`, for a
-/// code-code's own port). The link, once it answered; else what ssh said.
-fn open(mut command: Command, token: Option<&str>, hello: &Value) -> Result<Link, String> {
+/// code-code's own port). The link, once it answered; else what ssh said, or that
+/// nothing answered `within` the time it had.
+fn open(mut command: Command, token: Option<&str>, hello: &Value, within: Duration) -> Result<Link, String> {
     let mut child = command
         .stdin(Stdio::piped())
         .stdout(Stdio::piped())
@@ -141,6 +152,18 @@ fn open(mut command: Command, token: Option<&str>, hello: &Value) -> Result<Link
         return Err("ssh has no input or output".to_string());
     };
     let mut stderr = child.stderr.take();
+    let child = Arc::new(Mutex::new(child));
+    let (answered, waiting) = mpsc::channel::<()>();
+    let watchdog = {
+        let child = child.clone();
+        std::thread::spawn(move || {
+            let timed_out = waiting.recv_timeout(within) == Err(RecvTimeoutError::Timeout);
+            if timed_out {
+                let _ = child.lock().unwrap_or_else(PoisonError::into_inner).kill();
+            }
+            timed_out
+        })
+    };
     let said_hello = match token {
         Some(token) => writeln!(stdin, "{token}").and_then(|()| protocol::write(&mut stdin, hello)),
         None => protocol::write(&mut stdin, hello),
@@ -150,15 +173,24 @@ fn open(mut command: Command, token: Option<&str>, hello: &Value) -> Result<Link
         Ok(()) => protocol::read(&mut stdout),
         Err(error) => Err(error),
     };
+    let _ = answered.send(());
+    let timed_out = watchdog.join().unwrap_or(false);
+    let Some(child) = Arc::into_inner(child) else {
+        return Err("ssh is still in use".to_string());
+    };
+    let mut child = child.into_inner().unwrap_or_else(PoisonError::into_inner);
     match welcome {
-        Ok(Some(welcome)) => Ok(Link { child, stdin, stdout, stderr, welcome }),
+        Ok(Some(welcome)) if !timed_out => Ok(Link { child, stdin, stdout, stderr, welcome }),
         _ => {
+            let _ = child.kill();
+            let _ = child.wait();
+            if timed_out {
+                return Err(format!("code-code did not answer within {} seconds", within.as_secs()));
+            }
             let mut said = String::new();
             if let Some(stderr) = stderr.as_mut() {
                 let _ = stderr.read_to_string(&mut said);
             }
-            let _ = child.kill();
-            let _ = child.wait();
             Err(said)
         }
     }
