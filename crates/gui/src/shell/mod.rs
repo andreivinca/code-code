@@ -36,6 +36,7 @@ pub use projects_panel::ProjectsPanel;
 
 use window_tools::DesktopWindowTools;
 use crate::ui::toasts::Toasts;
+use crate::updates;
 use crate::workspace::{Panels, RemoteCommand, WorkspaceEvent, WorkspaceView};
 
 pub struct Shell {
@@ -78,6 +79,12 @@ impl Shell {
         let mut this = Self { ide, projects, lead, chat, views: HashMap::new(), shown: None, toasts, open_commands, remote_commands };
         this.listen(window, cx);
         this.install_close_guard(window, cx);
+        cx.observe_global_in::<updates::Updates>(window, |this, window, cx| {
+            if updates::take_restart(cx) {
+                this.restart_to_update(window, cx);
+            }
+        })
+        .detach();
         let quit = this.ide.clone();
         cx.on_app_quit(move |_, _| {
             quit.update(Ide::shutdown);
