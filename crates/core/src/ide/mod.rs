@@ -14,6 +14,7 @@ mod dependencies;
 mod entries;
 mod machines;
 mod project_paths;
+mod terminal_threads;
 mod window;
 mod worktrees;
 

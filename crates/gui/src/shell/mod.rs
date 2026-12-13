@@ -7,6 +7,7 @@
 mod agent_chat;
 mod chat;
 mod chat_panel;
+mod chat_terminal;
 mod close_guard;
 mod column;
 mod lead_panel;

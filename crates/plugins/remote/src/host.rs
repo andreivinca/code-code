@@ -503,8 +503,8 @@ impl Host {
                 let Some(copy) = self.copy(workspace) else {
                     return;
                 };
-                let screen_before = copy.read().shown_terminal();
-                let workspace_changed = update.changes_more_than_the_screen();
+                let workspace_changed = update.changes_more_than_the_screens();
+                let screened = update.screened_terminals();
                 let applied = copy.update(|copy| copy.apply(*update));
                 let local = copy.read().id();
                 if applied.is_err() {
@@ -513,8 +513,7 @@ impl Host {
                 if workspace_changed || applied.is_err() {
                     self.events.emit(Event::WorkspaceChanged(local));
                 }
-                let screen = copy.read().shown_terminal().or(screen_before);
-                if let Some(terminal) = screen {
+                for terminal in screened {
                     self.events.emit(Event::TerminalChanged { workspace: local, terminal });
                 }
             }

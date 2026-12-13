@@ -1,5 +1,6 @@
 //! The terminal panel of a workspace: its tabs (shells, the build, the running
-//! apps, and the Debug tab while debugging) and their lifetime.
+//! apps, and the Debug tab while debugging) and their lifetime. Also the shells of
+//! the chats' terminal threads, which the chats show rather than the panel.
 
 use std::path::PathBuf;
 
@@ -12,17 +13,51 @@ use crate::events::{Event, TerminalId};
 use crate::runtime;
 use crate::terminal::{Exit, Notice, Terminal, TerminalKind, TerminalSize};
 
+/// The shell of a chat's terminal thread.
+pub(super) struct ChatTerminal {
+    /// The terminal thread whose shell it is.
+    pub(super) thread: String,
+    pub(super) terminal: Terminal,
+}
+
 impl Workspace {
     pub fn terminals(&self) -> &super::TabList<Terminal> {
         &self.terminals
     }
 
+    /// Terminal `id`: a tab of the panel, or the shell of a chat's terminal thread.
     pub fn terminal(&self, id: TerminalId) -> Option<&Terminal> {
-        self.terminals.iter().find(|t| t.id() == id)
+        self.terminals.iter().chain(self.chat_terminals.iter().map(|chat| &chat.terminal)).find(|t| t.id() == id)
     }
 
     fn terminal_mut(&mut self, id: TerminalId) -> Option<&mut Terminal> {
-        self.terminals.iter_mut().find(|t| t.id() == id)
+        self.terminals.iter_mut().chain(self.chat_terminals.iter_mut().map(|chat| &mut chat.terminal)).find(|t| t.id() == id)
+    }
+
+    /// Start the shell of terminal thread `thread` in `cwd`, a folder of this machine,
+    /// unless it runs already.
+    pub fn open_chat_terminal(&mut self, thread: &str, cwd: PathBuf) -> anyhow::Result<()> {
+        if self.chat_terminals.iter().any(|chat| chat.thread == thread) {
+            return Ok(());
+        }
+        anyhow::ensure!(cwd.is_dir(), "No folder {}", cwd.display());
+        let env = self.project.as_ref().map_or(&[][..], |p| p.model().terminal_env());
+        let (terminal, events) = Terminal::spawn(TerminalKind::Shell, "Terminal", None, cwd, env)?;
+        let id = terminal.id();
+        self.pump_terminal(id, events);
+        self.chat_terminals.push(ChatTerminal { thread: thread.to_string(), terminal });
+        self.changed();
+        Ok(())
+    }
+
+    /// End the shell of terminal thread `thread`, if it runs.
+    pub fn close_chat_terminal(&mut self, thread: &str) {
+        let Some(ix) = self.chat_terminals.iter().position(|chat| chat.thread == thread) else {
+            return;
+        };
+        let mut chat = self.chat_terminals.remove(ix);
+        chat.terminal.kill();
+        self.changed();
     }
 
     /// Open a terminal tab running `command` (the default shell when `None`).
@@ -111,6 +146,12 @@ impl Workspace {
     }
 
     fn on_terminal_exited(&mut self, id: TerminalId, exit: Exit) {
+        if let Some(ix) = self.chat_terminals.iter().position(|chat| chat.terminal.id() == id) {
+            // The thread stays: its chat offers to start a shell again.
+            self.chat_terminals.remove(ix);
+            self.changed();
+            return;
+        }
         let Some(terminal) = self.terminal(id) else {
             return;
         };
@@ -178,7 +219,7 @@ impl Workspace {
     }
 
     pub(super) fn kill_all_terminals(&mut self) {
-        for terminal in self.terminals.iter_mut() {
+        for terminal in self.terminals.iter_mut().chain(self.chat_terminals.iter_mut().map(|chat| &mut chat.terminal)) {
             terminal.kill();
         }
     }

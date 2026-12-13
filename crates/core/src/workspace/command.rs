@@ -67,6 +67,11 @@ pub enum Command {
     /// Move the terminal tab at `from` to `to`.
     MoveTerminal { from: usize, to: usize },
     Terminal { id: TerminalId, action: TerminalAction },
+    /// Start the shell of a chat's terminal thread `thread` in `cwd`, a folder of the
+    /// workspace's machine, unless it runs already.
+    OpenChatTerminal { thread: String, cwd: PathBuf },
+    /// End the shell of a chat's terminal thread `thread`.
+    CloseChatTerminal { thread: String },
     RescanTree,
     /// Answers [`Reply::Path`]: where it is now.
     RenamePath { from: PathBuf, name: String },
@@ -226,6 +231,8 @@ impl Workspace {
             Command::SelectTerminalTab { ix } => self.select_terminal_tab(ix),
             Command::MoveTerminal { from, to } => self.move_terminal(from, to),
             Command::Terminal { id, action } => return self.act_on_terminal(id, action),
+            Command::OpenChatTerminal { thread, cwd } => return unit(self.open_chat_terminal(&thread, cwd)),
+            Command::CloseChatTerminal { thread } => self.close_chat_terminal(&thread),
             Command::RescanTree => self.rescan_tree(),
             Command::RenamePath { from, name } => return path(self.rename_path(&from, &name)),
             Command::CreatePath { dir, name, folder } => return path(self.create_path(&dir, &name, folder)),

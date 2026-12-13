@@ -18,6 +18,8 @@ const SET_CHANGES_LAYOUT: &str = "set_changes_layout";
 const SET_PROJECTS_VIEW: &str = "set_projects_view";
 const SHOW_LEAD: &str = "show_lead";
 const SHOW_CHAT: &str = "show_chat";
+const OPEN_TERMINAL_THREAD: &str = "open_terminal_thread";
+const CLOSE_TERMINAL_THREAD: &str = "close_terminal_thread";
 
 /// The desktop window's tools, which change the layout the engine remembers for it.
 pub(super) struct DesktopWindowTools {
@@ -115,6 +117,32 @@ impl WindowTools for DesktopWindowTools {
                 "annotations": annotations,
             }),
             json!({
+                "name": OPEN_TERMINAL_THREAD,
+                "title": "Open a terminal thread",
+                "description": "Add a terminal thread to a project's chat and show it in the window's Chat panel, as the terminal button beside New thread does: a thread that is a shell in the project's folder rather than a conversation, where the user runs an agent's own CLI (claude --remote-control, to go on from the phone). The shell starts once the thread shows and ends with code-code; the thread stays in the chat's list until closed. Returns the thread's id and title.",
+                "inputSchema": {
+                    "type": "object",
+                    "properties": {
+                        "project": { "type": "string", "description": "A project name, git branch or path, as list_projects gives it." },
+                    },
+                    "required": ["project"],
+                },
+                "annotations": { "destructiveHint": false, "idempotentHint": false, "openWorldHint": false },
+            }),
+            json!({
+                "name": CLOSE_TERMINAL_THREAD,
+                "title": "Close a terminal thread",
+                "description": "End the shell of a terminal thread and take the thread out of its chat, as the close button in its header does. Returns the id of the thread closed.",
+                "inputSchema": {
+                    "type": "object",
+                    "properties": {
+                        "thread": { "type": "string", "description": "The id open_terminal_thread gave." },
+                    },
+                    "required": ["thread"],
+                },
+                "annotations": { "destructiveHint": true, "idempotentHint": false, "openWorldHint": false },
+            }),
+            json!({
                 "name": SHOW_LEAD,
                 "title": "Show a machine's Lead",
                 "description": "Show the Lead of this machine or of a machine added in the window's Lead panel, connecting to it and showing the panel when it is hidden, as the Lead button on a machine's row in the Projects panel does. When the project shown is not on that machine, its first project shows. Remembered. Returns the machine whose Lead shows.",
@@ -167,6 +195,12 @@ impl WindowTools for DesktopWindowTools {
             }
             SET_PROJECTS_VIEW => ide.update(|ide| set_projects_view(ide, args)),
             SHOW_CHAT => ide.update(|ide| show_chat(ide, args)),
+            OPEN_TERMINAL_THREAD => ide.update(|ide| open_terminal_thread(ide, args)),
+            CLOSE_TERMINAL_THREAD => {
+                let thread = args.required_text("thread")?;
+                ide.update(|ide| ide.close_terminal_thread(thread))?;
+                Ok(json!({ "thread": thread }))
+            }
             SHOW_LEAD => {
                 let machine = args.required_text("machine")?;
                 let machine = match machine.trim() {
@@ -218,4 +252,17 @@ fn show_chat(ide: &mut Ide, args: &ToolArgs) -> anyhow::Result<Value> {
     ide.show_chat(ix, thread)?;
     let shown = ide.chat_shown().map(|ix| ide.projects()[ix].path().to_path_buf());
     Ok(json!({ "project": shown }))
+}
+
+/// Add a terminal thread to the chat of the project `args` names and show it there;
+/// returns the thread.
+fn open_terminal_thread(ide: &mut Ide, args: &ToolArgs) -> anyhow::Result<Value> {
+    let ix = ide.find_project(args.required_text("project")?)?;
+    let (machine, dir) = {
+        let project = &ide.projects()[ix];
+        (project.remote().map(|remote| remote.location()), project.dir().to_string_lossy().into_owned())
+    };
+    let thread = ide.add_terminal_thread(machine.as_deref(), &dir);
+    ide.show_chat(Some(ix), Some(thread.id.clone()))?;
+    Ok(json!({ "thread": thread.id, "title": thread.title }))
 }

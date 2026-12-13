@@ -12,7 +12,7 @@ use code_code_core::explorer::{Node, NodeKind, kind_of};
 use code_code_core::plugin::RunMenu;
 use code_code_core::plugin::remote::Connection;
 use code_code_core::terminal::TerminalScreen;
-use code_code_core::workspace::{DebugView, Document, Focus, ProjectInfo, RowInfo, RunState, ServerWork, TabList, TerminalTab, Workspace, WorkspaceState};
+use code_code_core::workspace::{ChatTerminalTab, DebugView, Document, Focus, ProjectInfo, RowInfo, RunState, ServerWork, TabList, TerminalTab, Workspace, WorkspaceState};
 use serde::{Deserialize, Serialize};
 
 use crate::host::Host;
@@ -27,26 +27,27 @@ macro_rules! workspace_data {
         #[derive(Clone, Default)]
         pub(crate) struct WorkspaceData {
             $($(#[$doc])* pub(crate) $field: $ty,)*
-            /// What the terminal shown in the panel shows.
-            pub(crate) screen: Option<(TerminalId, TerminalScreen)>,
+            /// What the terminals shown show: the one shown in the panel, then the
+            /// shells of the chats' terminal threads.
+            pub(crate) screens: Vec<(TerminalId, TerminalScreen)>,
         }
 
         /// The fields of a workspace's [`WorkspaceData`] that changed, and how its
-        /// documents' texts and its terminal's screen changed (they travel apart).
+        /// documents' texts and its terminals' screens changed (they travel apart).
         #[derive(Default, Serialize, Deserialize)]
         pub struct WorkspaceUpdate {
             $(#[serde(default, skip_serializing_if = "Option::is_none")]
             $field: Option<$ty>,)*
             #[serde(default, skip_serializing_if = "Vec::is_empty")]
             texts: Vec<TextUpdate>,
-            #[serde(default, skip_serializing_if = "Option::is_none")]
-            screen: Option<ScreenChange>,
+            #[serde(default, skip_serializing_if = "Vec::is_empty")]
+            screens: Vec<ScreenChange>,
         }
 
         impl WorkspaceData {
             /// The fields of `self` that differ from `old`.
             fn fields_changed_from(&self, old: &WorkspaceData) -> WorkspaceUpdate {
-                WorkspaceUpdate { $($field: (self.$field != old.$field).then(|| self.$field.clone()),)* texts: Vec::new(), screen: None }
+                WorkspaceUpdate { $($field: (self.$field != old.$field).then(|| self.$field.clone()),)* texts: Vec::new(), screens: Vec::new() }
             }
 
             /// Take the fields an update brings.
@@ -58,7 +59,7 @@ macro_rules! workspace_data {
         }
 
         impl WorkspaceUpdate {
-            /// Whether it changes any field, the texts and the screen aside.
+            /// Whether it changes any field, the texts and the screens aside.
             fn changes_fields(&self) -> bool {
                 $(self.$field.is_some() ||)* false
             }
@@ -78,6 +79,7 @@ workspace_data! {
     references_revision: u64,
     server_work: Option<ServerWork>,
     terminals: TabList<TerminalTab>,
+    chat_terminals: Vec<ChatTerminalTab>,
     bottom_panel_visible: bool,
     debug_tab_shown: bool,
     run_menu: Option<RunMenu>,
@@ -98,18 +100,23 @@ workspace_data! {
 
 impl WorkspaceUpdate {
     pub(crate) fn is_empty(&self) -> bool {
-        !self.changes_fields() && self.texts.is_empty() && self.screen.is_none()
+        !self.changes_fields() && self.texts.is_empty() && self.screens.is_empty()
     }
 
-    /// Whether it changes more than what the panel's terminal shows: a change of that
-    /// alone needs only the terminal drawn again.
-    pub(crate) fn changes_more_than_the_screen(&self) -> bool {
+    /// Whether it changes more than what the terminals shown show: a change of that
+    /// alone needs only those terminals drawn again.
+    pub(crate) fn changes_more_than_the_screens(&self) -> bool {
         self.changes_fields() || !self.texts.is_empty()
     }
 
-    /// Only the screen changed: it went from `old` to `new`.
-    pub(crate) fn of_screen(old: Option<&(TerminalId, TerminalScreen)>, new: Option<&(TerminalId, TerminalScreen)>) -> Self {
-        Self { screen: ScreenChange::between(old, new), ..Self::default() }
+    /// Only the screens changed: they went from `old` to `new`.
+    pub(crate) fn of_screens(old: &[(TerminalId, TerminalScreen)], new: &[(TerminalId, TerminalScreen)]) -> Self {
+        Self { screens: ScreenChange::between(old, new), ..Self::default() }
+    }
+
+    /// The terminals whose screens it changes.
+    pub(crate) fn screened_terminals(&self) -> Vec<TerminalId> {
+        self.screens.iter().map(ScreenChange::terminal).collect()
     }
 }
 
@@ -127,35 +134,46 @@ enum TextChange {
     Delta(TextDelta),
 }
 
-/// How the screen of the terminal shown in the panel changed since it was last sent.
+/// How the screen of one of the terminals shown changed since it was last sent.
 #[derive(Debug, Serialize, Deserialize)]
 enum ScreenChange {
-    /// No terminal shows any more.
-    Gone,
-    /// The whole screen of the terminal shown: another terminal than before shows.
+    /// The terminal no longer shows.
+    Gone(TerminalId),
+    /// The whole screen of a terminal that did not show before.
     Full(TerminalId, TerminalScreen),
-    /// Rows of the same terminal's screen changed.
-    Delta(ScreenDelta),
+    /// Rows of the terminal's screen changed.
+    Delta(TerminalId, ScreenDelta),
 }
 
 impl ScreenChange {
-    /// What makes screen `old` into `new`; `None` when they are the same.
-    fn between(old: Option<&(TerminalId, TerminalScreen)>, new: Option<&(TerminalId, TerminalScreen)>) -> Option<Self> {
-        match (old, new) {
-            (None, None) => None,
-            (Some(_), None) => Some(ScreenChange::Gone),
-            (Some((old_id, old)), Some((id, new))) if old_id == id => (old != new).then(|| ScreenChange::Delta(ScreenDelta::between(old, new))),
-            (_, Some((id, new))) => Some(ScreenChange::Full(*id, new.clone())),
+    /// What makes the screens `old` into `new`: none for a screen that stayed the same.
+    fn between(old: &[(TerminalId, TerminalScreen)], new: &[(TerminalId, TerminalScreen)]) -> Vec<Self> {
+        let gone = old.iter().filter(|(id, _)| !new.iter().any(|(new_id, _)| new_id == id)).map(|(id, _)| ScreenChange::Gone(*id));
+        let changed = new.iter().filter_map(|(id, screen)| match old.iter().find(|(old_id, _)| old_id == id) {
+            Some((_, known)) if known == screen => None,
+            Some((_, known)) => Some(ScreenChange::Delta(*id, ScreenDelta::between(known, screen))),
+            None => Some(ScreenChange::Full(*id, screen.clone())),
+        });
+        gone.chain(changed).collect()
+    }
+
+    /// The terminal whose screen it changes.
+    fn terminal(&self) -> TerminalId {
+        match self {
+            ScreenChange::Gone(id) | ScreenChange::Full(id, _) | ScreenChange::Delta(id, _) => *id,
         }
     }
 
-    /// Make the change to `screen`; fails when it does not fit it.
-    fn apply(self, screen: &mut Option<(TerminalId, TerminalScreen)>) -> anyhow::Result<()> {
+    /// Make the change to `screens`; fails when it does not fit them.
+    fn apply(self, screens: &mut Vec<(TerminalId, TerminalScreen)>) -> anyhow::Result<()> {
         match self {
-            ScreenChange::Gone => *screen = None,
-            ScreenChange::Full(id, full) => *screen = Some((id, full)),
-            ScreenChange::Delta(delta) => {
-                let (_, screen) = screen.as_mut().ok_or_else(|| anyhow::anyhow!("No screen to change"))?;
+            ScreenChange::Gone(id) => screens.retain(|(shown, _)| *shown != id),
+            ScreenChange::Full(id, full) => match screens.iter_mut().find(|(shown, _)| *shown == id) {
+                Some((_, screen)) => *screen = full,
+                None => screens.push((id, full)),
+            },
+            ScreenChange::Delta(id, delta) => {
+                let (_, screen) = screens.iter_mut().find(|(shown, _)| *shown == id).ok_or_else(|| anyhow::anyhow!("No screen to change"))?;
                 delta.apply(screen)?;
             }
         }
@@ -177,7 +195,8 @@ impl WorkspaceData {
             references_revision: workspace.references_revision(),
             server_work: workspace.server_work(),
             terminals: workspace.terminal_tabs(),
-            screen: shown_screen(workspace),
+            chat_terminals: workspace.chat_terminals(),
+            screens: shown_screens(workspace),
             bottom_panel_visible: workspace.bottom_panel_visible(),
             debug_tab_shown: workspace.debug_tab_shown(),
             run_menu: workspace.run_menu(),
@@ -200,7 +219,7 @@ impl WorkspaceData {
     /// texts for documents `old` did not have, and for those in `resend`.
     pub(crate) fn update_from(&self, old: &WorkspaceData, resend: &HashSet<DocumentId>) -> WorkspaceUpdate {
         let mut update = self.fields_changed_from(old);
-        update.screen = ScreenChange::between(old.screen.as_ref(), self.screen.as_ref());
+        update.screens = ScreenChange::between(&old.screens, &self.screens);
         for doc in self.docs.iter() {
             let Some(text) = doc.text() else {
                 continue;
@@ -236,8 +255,8 @@ impl WorkspaceData {
                 TextChange::Delta(delta) => delta.apply(text)?,
             }
         }
-        if let Some(change) = update.screen {
-            change.apply(&mut self.screen)?;
+        for change in update.screens {
+            change.apply(&mut self.screens)?;
         }
         Ok(())
     }
@@ -254,10 +273,12 @@ impl WorkspaceData {
     }
 }
 
-/// The terminal shown in `workspace`'s panel, and what it shows.
-pub(crate) fn shown_screen(workspace: &Workspace) -> Option<(TerminalId, TerminalScreen)> {
-    let terminal = workspace.terminals().active()?;
-    Some((terminal.id(), terminal.screen()))
+/// The terminals of `workspace` that show, and what they show: the one shown in its
+/// panel, then the shells of the chats' terminal threads.
+pub(crate) fn shown_screens(workspace: &Workspace) -> Vec<(TerminalId, TerminalScreen)> {
+    let panel = workspace.terminals().active().map(|terminal| terminal.id());
+    let chats = workspace.chat_terminals().into_iter().map(|chat| chat.tab.id);
+    panel.into_iter().chain(chats).filter_map(|id| Some((id, workspace.terminal(id)?.screen()))).collect()
 }
 
 /// The file `workspace` asked its frontends to show in the explorer, and how many times it asked.
@@ -380,18 +401,13 @@ impl Replica {
         TextEdit { base, delta }
     }
 
-    /// The terminal whose screen the copy holds: the one shown in the panel there.
-    pub(crate) fn shown_terminal(&self) -> Option<TerminalId> {
-        self.data.screen.as_ref().map(|(id, _)| *id)
-    }
-
     /// Take what changed there; fails when the copy can no longer be trusted.
     pub(crate) fn apply(&mut self, update: WorkspaceUpdate) -> anyhow::Result<()> {
         self.data.apply(update)?;
-        if let Some((id, screen)) = &self.data.screen {
+        for (id, screen) in &self.data.screens {
             self.screens.insert(*id, screen.clone());
         }
-        let open: Vec<TerminalId> = self.data.terminals.iter().map(|tab| tab.id).collect();
+        let open: Vec<TerminalId> = self.data.terminals.iter().map(|tab| tab.id).chain(self.data.chat_terminals.iter().map(|chat| chat.tab.id)).collect();
         self.screens.retain(|id, _| open.contains(id));
         Ok(())
     }
@@ -453,6 +469,10 @@ impl WorkspaceState for Replica {
 
     fn terminal_tabs(&self) -> TabList<TerminalTab> {
         self.data.terminals.clone()
+    }
+
+    fn chat_terminals(&self) -> Vec<ChatTerminalTab> {
+        self.data.chat_terminals.clone()
     }
 
     fn terminal_screen(&self, id: TerminalId) -> Option<TerminalScreen> {
@@ -548,30 +568,55 @@ mod tests {
     }
 
     #[test]
-    fn a_new_screen_alone_changes_no_more_than_the_screen() {
+    fn new_screens_alone_change_no_more_than_the_screens() {
         let old = WorkspaceData::default();
         let terminal: TerminalId = serde_json::from_value(serde_json::json!(1)).unwrap();
-        let screen = WorkspaceData { screen: Some((terminal, TerminalScreen::default())), ..WorkspaceData::default() };
-        assert!(!screen.update_from(&old, &HashSet::new()).changes_more_than_the_screen());
-        let status = WorkspaceData { status: "Building...".into(), ..screen.clone() };
-        assert!(status.update_from(&old, &HashSet::new()).changes_more_than_the_screen());
+        let screens = WorkspaceData { screens: vec![(terminal, TerminalScreen::default())], ..WorkspaceData::default() };
+        assert!(!screens.update_from(&old, &HashSet::new()).changes_more_than_the_screens());
+        let status = WorkspaceData { status: "Building...".into(), ..screens.clone() };
+        assert!(status.update_from(&old, &HashSet::new()).changes_more_than_the_screens());
     }
 
     #[test]
     fn a_screen_travels_whole_then_as_its_changed_rows() {
         let terminal: TerminalId = serde_json::from_value(serde_json::json!(1)).unwrap();
-        let rows = |texts: &[&str]| TerminalScreen { lines: texts.iter().map(|text| ScreenLine { text: text.to_string(), runs: Vec::new() }).collect(), ..TerminalScreen::default() };
         let mut copy = WorkspaceData::default();
         let mut sent = WorkspaceData::default();
         for screen in [Some(rows(&["$ ", ""])), Some(rows(&["$ l", ""])), None] {
-            let now = WorkspaceData { screen: screen.map(|screen| (terminal, screen)), ..WorkspaceData::default() };
-            let update = WorkspaceUpdate::of_screen(sent.screen.as_ref(), now.screen.as_ref());
+            let now = WorkspaceData { screens: screen.map(|screen| (terminal, screen)).into_iter().collect(), ..WorkspaceData::default() };
+            let update = WorkspaceUpdate::of_screens(&sent.screens, &now.screens);
             copy.apply(update).unwrap();
-            assert_eq!(copy.screen, now.screen);
+            assert_eq!(copy.screens, now.screens);
             sent = now;
         }
-        let edited = WorkspaceData { screen: Some((terminal, rows(&["$ ls", ""]))), ..WorkspaceData::default() };
-        let json = serde_json::to_value(WorkspaceUpdate::of_screen(Some(&(terminal, rows(&["$ l", ""]))), edited.screen.as_ref())).unwrap();
-        assert_eq!(json["screen"]["Delta"]["rows"].as_array().map(Vec::len), Some(1));
+        let json = serde_json::to_value(WorkspaceUpdate::of_screens(&[(terminal, rows(&["$ l", ""]))], &[(terminal, rows(&["$ ls", ""]))])).unwrap();
+        assert_eq!(json["screens"][0]["Delta"][1]["rows"].as_array().map(Vec::len), Some(1));
+    }
+
+    #[test]
+    fn several_screens_travel_each_as_it_changed() {
+        let panel: TerminalId = serde_json::from_value(serde_json::json!(1)).unwrap();
+        let chat: TerminalId = serde_json::from_value(serde_json::json!(2)).unwrap();
+        let mut copy = WorkspaceData::default();
+        let steps = [
+            vec![(panel, rows(&["$ "]))],
+            vec![(panel, rows(&["$ "])), (chat, rows(&["> "]))],
+            vec![(panel, rows(&["$ "])), (chat, rows(&["> claude"]))],
+            vec![(chat, rows(&["> claude"]))],
+        ];
+        let mut sent: Vec<(TerminalId, TerminalScreen)> = Vec::new();
+        for now in steps {
+            let update = WorkspaceUpdate::of_screens(&sent, &now);
+            let changed = update.screened_terminals();
+            copy.apply(update).unwrap();
+            assert_eq!(copy.screens, now);
+            assert_eq!(changed.len(), 1);
+            sent = now;
+        }
+    }
+
+    /// A screen of `texts`, a row each.
+    fn rows(texts: &[&str]) -> TerminalScreen {
+        TerminalScreen { lines: texts.iter().map(|text| ScreenLine { text: text.to_string(), runs: Vec::new() }).collect(), ..TerminalScreen::default() }
     }
 }

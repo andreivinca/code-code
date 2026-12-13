@@ -3,6 +3,7 @@
 //! from the chat's Threads button; a new thread or a row opens the chat.
 
 use super::ChatView;
+use super::terminal::TerminalThread;
 use crate::brand::agent_logo;
 use crate::press::ClaimsPress as _;
 use crate::spinner::Spinner;
@@ -18,11 +19,42 @@ use gpui_kit::{
 };
 use loft_protocol::{Project, Thread, ThreadStatus};
 
-/// What the window shows: the list of threads, or the chat of one.
-#[derive(Clone, Copy, PartialEq, Eq)]
+/// What the window shows: the list of threads, the chat of one, or the shell of
+/// a terminal thread (by its id).
+#[derive(Clone, PartialEq, Eq)]
 pub(super) enum Screen {
     Threads,
     Chat,
+    Terminal(String),
+}
+
+/// A row of the list: an agent's thread, or a terminal thread.
+enum Row<'a> {
+    Agent(&'a Thread),
+    Terminal(TerminalThread),
+}
+
+impl Row<'_> {
+    /// When it last changed, as the list orders rows: newest first.
+    fn changed_at_ms(&self) -> i64 {
+        match self {
+            Row::Agent(thread) => thread.updated_at_ms,
+            Row::Terminal(thread) => thread.created_at_ms,
+        }
+    }
+}
+
+/// The rows to list, newest first: the agents' threads `listed` gives, and the
+/// terminal threads whose title holds the search.
+fn rows<'a>(agents: Vec<&'a Thread>, terminals: Vec<TerminalThread>, query: &str) -> Vec<Row<'a>> {
+    let query = query.trim().to_lowercase();
+    let terminals = terminals
+        .into_iter()
+        .filter(|t| query.is_empty() || t.title.to_lowercase().contains(&query))
+        .map(Row::Terminal);
+    let mut rows: Vec<Row<'a>> = agents.into_iter().map(Row::Agent).chain(terminals).collect();
+    rows.sort_by_key(|row| std::cmp::Reverse(row.changed_at_ms()));
+    rows
 }
 
 /// Up to two letters standing for a project: "acme-landing" → "AL".
@@ -133,7 +165,7 @@ impl ChatView {
     /// of threads, or a new thread not started yet.
     pub fn shown_thread(&self, cx: &gpui_kit::App) -> Option<loft_protocol::ThreadId> {
         match self.screen {
-            Screen::Threads => None,
+            Screen::Threads | Screen::Terminal(_) => None,
             Screen::Chat => self.store.read(cx).selected.clone(),
         }
     }
@@ -279,14 +311,25 @@ impl ChatView {
             )
         };
         let end = self.header_end(cx);
-        let rows = listed(&threads, &projects, &query);
+        let rows = rows(
+            listed(&threads, &projects, &query),
+            self.terminal_thread_list(cx),
+            &query,
+        );
         let searching = !query.trim().is_empty();
         let mut list = v_flex().gap_px().px_2().py_2();
         if !searching {
             list = list.child(self.new_thread_row(p, cx));
         }
         let none_match = searching && rows.is_empty();
-        for thread in rows {
+        for row in rows {
+            let thread = match row {
+                Row::Agent(thread) => thread,
+                Row::Terminal(thread) => {
+                    list = list.child(self.terminal_row(&thread, p, cx));
+                    continue;
+                }
+            };
             // In one folder every row's project is the same: not named.
             let project = projects
                 .iter()
@@ -342,28 +385,99 @@ impl ChatView {
             .into_any_element()
     }
 
-    /// The row at the top of the list that starts a new thread: dashed, so it
-    /// isn't taken for one of the threads.
-    fn new_thread_row(&self, p: &Palette, cx: &mut Context<Self>) -> AnyElement {
+    /// A terminal thread's row: a terminal for the agent's logo, its title and
+    /// when it was made.
+    fn terminal_row(&self, thread: &TerminalThread, p: &Palette, cx: &mut Context<Self>) -> AnyElement {
+        let id = thread.id.clone();
         h_flex()
-            .id("new-thread")
-            .mb_1()
+            .id(SharedString::from(format!("terminal-thread-{}", thread.id)))
             .gap_3()
             .items_center()
             .px_3()
             .py_2()
             .rounded(px(8.))
-            .border_1()
-            .border_dashed()
-            .border_color(p.border)
             .cursor_pointer()
-            .text_sm()
-            .text_color(p.muted_foreground)
-            .hover(|d| d.bg(p.hover).text_color(p.foreground))
-            .child(div().flex_none().child(Icon::new(IconName::SquarePen).small()))
-            .child("New thread")
+            .hover(|d| d.bg(p.hover))
+            .child(
+                div()
+                    .flex_none()
+                    .text_color(p.muted_foreground)
+                    .child(Icon::new(IconName::SquareTerminal).small()),
+            )
+            .child(
+                div()
+                    .flex_1()
+                    .min_w_0()
+                    .truncate()
+                    .text_sm()
+                    .font_weight(FontWeight::MEDIUM)
+                    .child(thread.title.clone()),
+            )
+            .child(
+                div()
+                    .flex_none()
+                    .text_xs()
+                    .text_color(p.faint_foreground)
+                    .child(relative_time(thread.created_at_ms)),
+            )
             .claims_press()
-            .on_click(cx.listener(|this, _, _, cx| this.start_new(cx)))
+            .on_click(cx.listener(move |this, _, _, cx| this.open_terminal_thread(&id, cx)))
             .into_any_element()
     }
+
+    /// The row at the top of the list that starts a new thread: dashed, so it
+    /// isn't taken for one of the threads.
+    /// Beside it, when the chat has terminal threads, a square button starts one
+    /// (to run an agent's own CLI, e.g. `claude --remote-control`).
+    fn new_thread_row(&self, p: &Palette, cx: &mut Context<Self>) -> AnyElement {
+        let has_terminals = self.terminal_threads.is_some();
+        h_flex()
+            .mb_1()
+            .gap_1()
+            .child(
+                dashed_button("new-thread", p)
+                    .flex_1()
+                    .gap_3()
+                    .px_3()
+                    .child(div().flex_none().child(Icon::new(IconName::SquarePen).small()))
+                    .child("New thread")
+                    .on_click(cx.listener(|this, _, _, cx| this.start_new(cx))),
+            )
+            .when(has_terminals, |row| {
+                row.child(
+                    dashed_button("new-terminal-thread", p)
+                        .flex_none()
+                        .w(NEW_THREAD_ROW_HEIGHT)
+                        .justify_center()
+                        .tooltip(|window, cx| {
+                            gpui_kit::component::tooltip::Tooltip::new("New terminal thread")
+                                .build(window, cx)
+                        })
+                        .child(Icon::new(IconName::SquareTerminal).small())
+                        .on_click(cx.listener(|this, _, _, cx| this.start_terminal(cx))),
+                )
+            })
+            .into_any_element()
+    }
+}
+
+/// The height of the row that starts a new thread, and the width of the
+/// square terminal button beside it.
+const NEW_THREAD_ROW_HEIGHT: gpui_kit::Pixels = px(36.);
+
+/// A dashed button of the row that starts a new thread.
+fn dashed_button(id: &'static str, p: &Palette) -> gpui_kit::Stateful<gpui_kit::Div> {
+    h_flex()
+        .id(id)
+        .h(NEW_THREAD_ROW_HEIGHT)
+        .items_center()
+        .rounded(px(8.))
+        .border_1()
+        .border_dashed()
+        .border_color(p.border)
+        .cursor_pointer()
+        .text_sm()
+        .text_color(p.muted_foreground)
+        .hover(|d| d.bg(p.hover).text_color(p.foreground))
+        .claims_press()
 }

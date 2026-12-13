@@ -47,7 +47,10 @@ JavaScript code intelligence from TypeScript's. Runs on Windows and Linux.
   questions, a composer with files, images, `/` commands and `@` mentions, the model picker
   and find (Ctrl+F). It opens where it was left: the thread that was open, or the list of threads, as Agentloft's sidebar has it (search,
   each thread's agent, title and state), with only the threads of the project's folder; the dashed **New thread** row at its top starts one, a row opens its chat,
-  and the chat's Threads icon goes back to the list. The agents run in agent-chat's host on the project's machine, so for a project
+  and the chat's Threads icon goes back to the list. The square terminal button beside **New thread** starts a
+  terminal thread: a shell in the project's folder, listed among the threads and shown in the chat, where an agent's
+  own CLI runs (`claude --remote-control`, to go on from the phone); it ends with code-code, and its close button
+  takes it out of the list. The agents run in agent-chat's host on the project's machine, so for a project
   of another machine only messages and events cross the network and typing never waits for
   it. The chat comes from agent-chat, which takes it from
   [Agentloft](https://github.com/agentloft/agentloft) (Apache-2.0).
@@ -192,6 +195,7 @@ The window adds tools for its own layout:
 | `set_projects_view` | Search the Projects panel, and expand or collapse its machines |
 | `show_lead` | Show this machine's Lead, or another machine's, in the Lead panel, and its projects in the Projects panel |
 | `show_chat` | Show a project's chat in the Chat panel, at one of its threads, or hide it |
+| `open_terminal_thread` / `close_terminal_thread` | Add a terminal thread (a shell in the project's folder) to a project's chat and show it / close one |
 
 Those, and the tools that only change what a project shows (`open_file`, navigation,
 `reveal_in_explorer`, selecting and moving tabs, the bottom panel), are UI tools: they help the
