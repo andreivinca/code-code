@@ -34,6 +34,7 @@ pub fn run(open: Option<PathBuf>, plugins: Plugins) {
             // After the app's own keys: it keeps them, and binds the chat's in the chat's context.
             agent_chat_ui::keymap::apply_embedded(cx);
             agent_chat_ui::windows::init(code_code_chat::runtime::handle(), cx);
+            cx.set_global(agent_chat_ui::theme::EmbeddedBackground(rgb(theme::CHAT_BACKGROUND).into()));
             cx.foreground_executor().spawn(runtime::run(future::pending::<()>())).detach();
             let options = WindowOptions {
                 window_bounds: Some(WindowBounds::centered(None, size(px(1400.), px(900.)), cx)),
