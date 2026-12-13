@@ -1,4 +1,4 @@
-# Builds code-code for Windows and Linux and attaches the binaries to a GitHub release.
+# Builds code-code for Windows, Linux and macOS and attaches the binaries to a GitHub release.
 # Runs when a release is published, or by hand (Actions > Release binaries > Run workflow)
 # for an existing release tag. The chat's host, agent-chat-host, is built with code-code
 # and ships next to it.
@@ -41,6 +41,9 @@ jobs:
           - name: Windows x86_64
             os: windows-latest
             suffix: x86_64-windows
+          - name: macOS arm64
+            os: macos-latest
+            suffix: aarch64-macos
     steps:
       - uses: actions/checkout@v4
         with:
@@ -76,6 +79,17 @@ jobs:
           mkdir "$name"
           cp target/release/code-code target/release/agent-chat-host README.md LICENSE THIRD_PARTY_NOTICES.md "$name/"
           curl -fsSL "https://github.com/Samsung/netcoredbg/releases/download/$NETCOREDBG/netcoredbg-linux-amd64.tar.gz" | tar -xz -C "$name"
+          tar -czf "$name.tar.gz" "$name"
+          echo "ASSET=$name.tar.gz" >> "$GITHUB_ENV"
+
+      - name: Package (macOS)
+        if: runner.os == 'macOS'
+        run: |
+          name="code-code-${TAG}-${{ matrix.suffix }}"
+          mkdir "$name"
+          cp target/release/code-code target/release/agent-chat-host README.md LICENSE THIRD_PARTY_NOTICES.md "$name/"
+          curl -fsSL -o netcoredbg.zip "https://github.com/Samsung/netcoredbg/releases/download/$NETCOREDBG/netcoredbg-osx-arm64.zip"
+          unzip -q netcoredbg.zip -d "$name"
           tar -czf "$name.tar.gz" "$name"
           echo "ASSET=$name.tar.gz" >> "$GITHUB_ENV"
 
