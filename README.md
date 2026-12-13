@@ -63,6 +63,9 @@ JavaScript code intelligence from TypeScript's. Runs on Windows and Linux.
 - **References** wherever Go to Definition works: a row above each type and member with how
   many places use it, an eye beside it (or Shift+F12) that lists them all, and
   `find_references` for agents.
+- **Live errors for agents**: `get_diagnostics` answers what the language server finds wrong
+  in the code right after a change (file, line, message), with no build, in C#, TypeScript,
+  Go and Rust; `wait_for_events` reports when the counts change.
 - **Node.js packages**: the run toolbar picks a `package.json` script; F5 runs it with the
   package's manager (npm, pnpm, yarn or bun, from `packageManager` or the lock file), after
   installing the dependencies when `node_modules` is missing, under
@@ -170,11 +173,12 @@ MCP Server URL). The port is `mcp_port` in `%APPDATA%\code-code\state.json`.
 | `search_files` | The Search panel: text, whole word or regex in the project's files |
 | `get_file_outline` / `search_symbols` | A file's symbols with their lines / the project's symbols by name, from the language server |
 | `get_hover` | The signature, type and documentation of the symbol at a place, as the editor's hover shows it |
+| `get_diagnostics` | The errors and warnings the language server finds in the code now, without a build: what a change broke |
 | `list_files` / `run_explorer_action` | The explorer tree with each row's menu / run a menu entry (build one project, Set as Startup) |
 | `get_git_changes` | The Source Control panel's changes, optionally with diffs |
 | `list_branches` / `switch_branch` | The branch menu |
 | `close_project` | Close a project, as Remove Project on its row does |
-| `wait_for_events` | Wait for builds, apps, the debugger, saves and branch switches instead of polling |
+| `wait_for_events` | Wait for builds, apps, the debugger, saves, branch switches and changes in the live errors instead of polling |
 | `get_editor_context` | The user's file, caret and selection, unsaved files, build and debugger state |
 | `get_agent_instructions` / `open_agent_instructions` | The user's suggestions for agents / show their file in a tab |
 | `list_chat_threads` / `send_chat_message` | A project's chat threads / send a coding agent a message, in the latest thread or a new one |

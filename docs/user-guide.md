@@ -206,6 +206,11 @@ code-code context [project]    # what you have in front of you, as JSON, for age
 - While a project's language server starts, loads the project or indexes its code, the status
   bar says where it is, left of the caret position (`Rust: Indexing 45% · 12/30 (serde)`),
   for the project shown; it goes away once the server has settled.
+- The language server also finds errors as the code changes. The editor does not underline
+  them yet; agents read them over MCP (`get_diagnostics`) right after a change, instead of
+  building. For that the server is told of the files that change on the disk and of saves, so
+  saving a Rust file runs `cargo check` in the background, as rust-analyzer does in other
+  editors (the status bar says `Rust: cargo check` meanwhile).
 
 ## Run toolbar
 

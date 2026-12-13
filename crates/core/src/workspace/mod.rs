@@ -19,6 +19,7 @@ mod debug_view;
 mod debug_watches;
 mod documents;
 mod files;
+mod live_diagnostics;
 mod navigation;
 mod project_actions;
 mod run;
@@ -40,6 +41,7 @@ pub use debug_control::{DebugApp, DebugState, DebugStatus, FrameValues, PausedAp
 pub use debug_view::{DebugSection, DebugView, VariableRow, VariableTree};
 pub use debug_watches::{WatchValue, WatchesReport};
 pub use documents::{Content, Document, TextChanges, TextSource};
+pub use live_diagnostics::{LiveDiagnostic, LiveDiagnostics, LiveSeverity};
 pub use navigation::NavigationStatus;
 pub use run::{BuildReport, BuildState, RunState};
 pub use state::{ChatTerminalTab, ProjectInfo, RowInfo, TerminalTab, WorkspaceState};
@@ -60,7 +62,7 @@ use debug::DebugSession;
 use debug_view::DebugViewSource;
 use navigation::NavigationHistory;
 use run::RunSession;
-use watch::{FsChange, IgnoredDirs};
+use watch::{FsChange, IgnoredDirs, PendingFsChanges};
 
 /// What should have the keyboard, as the engine last asked for it.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
@@ -109,8 +111,12 @@ pub struct Workspace {
     code_intelligence: ServerState,
     /// Grows whenever the references the language server finds may have changed.
     references_revision: u64,
+    /// Grows whenever the language server is to be asked what problems it finds.
+    diagnostics_asked: u64,
     status: String,
     fs_events: Sender<FsChange>,
+    /// The file system changes the watcher saw that the workspace has not taken yet.
+    fs_pending: PendingFsChanges,
     watcher: Option<notify::RecommendedWatcher>,
     /// What the watcher ignores besides build output.
     ignored_dirs: IgnoredDirs,
@@ -152,8 +158,10 @@ impl Workspace {
             watches: Vec::new(),
             code_intelligence: ServerState::default(),
             references_revision: 0,
+            diagnostics_asked: 0,
             status: "Ready".into(),
             fs_events,
+            fs_pending: PendingFsChanges::default(),
             watcher: None,
             ignored_dirs: IgnoredDirs::default(),
             branch: None,

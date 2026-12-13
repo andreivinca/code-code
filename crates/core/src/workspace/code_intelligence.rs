@@ -2,15 +2,21 @@
 //! starts with the first document it reads, the documents it is kept told
 //! about, and Go to Definition for the editors and for agents.
 
+use std::collections::HashSet;
 use std::future::Future;
-use std::path::Path;
+use std::path::{Path, PathBuf};
 use std::rc::Rc;
+use std::time::Instant;
 
 use lsp_types::{DocumentSymbol, DocumentSymbolResponse, Location, LocationLink, Position, SymbolKind, Uri};
 use serde::{Deserialize, Serialize};
 
 use super::Workspace;
-use crate::language_server::{LanguageServer, LanguageServerSpec, Notification, Work, WorkInProgress, char_column, path_from_uri, utf16_column};
+use super::live_diagnostics::open_spelling;
+use crate::language_server::{
+    Diagnostics, LanguageServer, LanguageServerSpec, Notification, PUBLISH_DIAGNOSTICS, Work, WorkInProgress, char_column, path_from_uri, utf16_column,
+};
+use crate::paths::same_path;
 use crate::runtime;
 
 /// Where the workspace's language server is.
@@ -27,13 +33,17 @@ pub(super) enum ServerState {
         loaded: bool,
         /// The work it reports doing now, such as indexing.
         work: WorkInProgress,
+        /// When it last reported on its work.
+        worked: Option<Instant>,
+        /// The problems it finds in the code, as it last told them.
+        diagnostics: Diagnostics,
     },
     /// It could not be installed or started; the message says why.
     Failed(String),
 }
 
 impl ServerState {
-    fn server(&self) -> Option<Rc<LanguageServer>> {
+    pub(super) fn server(&self) -> Option<Rc<LanguageServer>> {
         match self {
             ServerState::Running { server, .. } => Some(server.clone()),
             _ => None,
@@ -49,6 +59,10 @@ pub struct ServerWork {
     pub language: String,
     pub work: Work,
 }
+
+/// How many files that changed on the disk together the server is handed at most:
+/// more is a checkout or a generator at work, not an edit.
+const FOLLOWED_AT_ONCE: usize = 50;
 
 /// The method of the notification a server reports its work with.
 const PROGRESS: &str = "$/progress";
@@ -121,6 +135,7 @@ impl Workspace {
         if let Some(text) = self.open_text(path) {
             server.set_text(path, text);
             self.references_revision += 1;
+            self.ask_diagnostics_soon();
         }
     }
 
@@ -132,9 +147,65 @@ impl Workspace {
     }
 
     /// The document at `path` closed; the server reads that file from the disk again.
-    pub(super) fn server_doc_closed(&self, path: &Path) {
+    pub(super) fn server_doc_closed(&mut self, path: &Path) {
         if let Some(server) = self.code_intelligence.server() {
             server.close(path);
+            self.server_stopped_following(path);
+        }
+    }
+
+    /// Files changed on the disk: the server hears of it, as it may watch no files
+    /// itself. The changed files it reads are handed to it, so that it follows what
+    /// other tools (an agent's own) edit and says what is wrong there; the files it
+    /// was handed before follow the disk too. A server that reports problems by
+    /// itself is then made to look at its other open files again: not every server
+    /// does after a file they use changed.
+    pub(super) fn server_disk_changed(&mut self, modified: &HashSet<PathBuf>, restructured: &HashSet<PathBuf>) {
+        let Some(server) = self.code_intelligence.server() else {
+            return;
+        };
+        if !server.disk_changed(modified, restructured) {
+            return;
+        }
+        let changed: Vec<&PathBuf> = modified.iter().chain(restructured).filter(|path| path.is_file() && self.has_code_intelligence(path)).collect();
+        if changed.len() <= FOLLOWED_AT_ONCE {
+            for path in &changed {
+                let path = open_spelling(&server, path).unwrap_or_else(|| path.to_path_buf());
+                if let Ok((text, _)) = self.file_text(&path) && server.set_text(&path, &text) {
+                    server.saved(&path);
+                }
+            }
+        }
+        self.server_files_follow_disk();
+        if server.answers_diagnostics() {
+            self.ask_diagnostics_soon();
+            return;
+        }
+        for path in server.open_paths().into_iter().filter(|path| !changed.iter().any(|changed| same_path(changed, path))) {
+            if let Ok((text, _)) = self.file_text(&path) {
+                server.look_again(&path, &text);
+            }
+        }
+    }
+
+    /// An agent wrote `text` to the file `path`, which no document shows: a running
+    /// server that reads it is handed it, and follows the file from then on.
+    pub(super) fn server_file_written(&mut self, path: &Path, text: &str) {
+        let Some(server) = self.code_intelligence.server() else {
+            return;
+        };
+        if self.has_code_intelligence(path) {
+            let path = open_spelling(&server, path).unwrap_or_else(|| path.to_path_buf());
+            server.set_text(&path, text);
+            server.saved(&path);
+            self.ask_diagnostics_soon();
+        }
+    }
+
+    /// The document at `path` holds what the disk holds now: saved, or read again.
+    pub(super) fn server_doc_saved(&self, path: &Path) {
+        if let Some(server) = self.code_intelligence.server() {
+            server.saved(path);
         }
     }
 
@@ -196,8 +267,9 @@ impl Workspace {
                 server.set_text(&doc.path, text);
             }
         }
-        self.code_intelligence = ServerState::Running { server, loaded, work: WorkInProgress::default() };
+        self.code_intelligence = ServerState::Running { server, loaded, work: WorkInProgress::default(), worked: None, diagnostics: Diagnostics::default() };
         self.references_revision += 1;
+        self.ask_diagnostics_soon();
         if !loaded {
             self.set_status(format!("Loading the {name} projects..."));
         }
@@ -214,6 +286,10 @@ impl Workspace {
             self.on_server_progress(&notification.params);
             return;
         }
+        if notification.method == PUBLISH_DIAGNOSTICS {
+            self.on_diagnostics_published(&notification.params);
+            return;
+        }
         if Some(notification.method.as_str()) != loaded {
             return;
         }
@@ -221,15 +297,17 @@ impl Workspace {
             *loaded = true;
         }
         self.references_revision += 1;
+        self.ask_diagnostics_soon();
         self.set_status("Ready");
     }
 
     /// The server began, moved on with or ended a piece of work. What it finds may
     /// change once all of it has ended, so the references are counted again then.
     fn on_server_progress(&mut self, params: &serde_json::Value) {
-        let ServerState::Running { work, .. } = &mut self.code_intelligence else {
+        let ServerState::Running { work, worked, .. } = &mut self.code_intelligence else {
             return;
         };
+        *worked = Some(Instant::now());
         let before = work.first().cloned();
         work.report(params);
         let (now, ended) = (work.first().cloned(), work.is_empty());
@@ -238,6 +316,7 @@ impl Workspace {
         }
         if ended {
             self.references_revision += 1;
+            self.ask_diagnostics_soon();
         }
         self.changed();
     }

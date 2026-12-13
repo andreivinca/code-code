@@ -123,6 +123,7 @@ work on workpc. Every tool that acts on a project takes it.
 | `get_file_outline` | `path` (required), `max_depth` (default all levels), `project`, `timeout_seconds` (default 120) | The symbols the file declares, from the project's language server, nested in `children`: each one's `name`, `kind` (`class`, `method`, `field`...), 1-based `line` and `column` of its name, `end_line` of its whole declaration, and `detail` (a signature or type) when the server gives one. Read only the lines of the member you need with `read_file`. Unsaved editor changes count. The first call starts the server and waits for the project to load. |
 | `get_hover` | `path`, `line`, `column` (all required, 1-based; the column in characters), `project`, `timeout_seconds` (default 120) | What the symbol there is, as the editor's hover shows it: `contents`, its signature or type and documentation as text, or null where there is no symbol. |
 | `search_symbols` | `query` (required), `max_results` (default 50), `project`, `timeout_seconds` (default 120) | The project's symbols whose name matches, as the language server matches it (usually fuzzy; rust-analyzer finds only types unless the query ends with `#`): each one's `name`, `kind`, `container`, `path`, 1-based `line` and `column` (null when the server gives only the file). Returns `total` and `truncated`. Finds declarations, where `search_files` finds text. |
+| `get_diagnostics` | `path` (a file, or a folder; default the whole project), `severity` (`problems`, `all`, `error`, `warning`, `information` or `hint`; default `problems`: errors and warnings), `max_diagnostics` (default 100), `project`, `timeout_seconds` (default 120) | The errors and warnings the project's language server finds in the code as it is now, without a build: what a change broke, a second or so after it. See [Live diagnostics](#live-diagnostics). The first call starts the server and waits for the project to load. |
 | `read_file` | `path` (required), `start_line` (default 1), `line_count` (default 2000), `project` | The file's text as the editor has it (an open file's unsaved changes included): `total_lines`, the lines asked for, and `unsaved`. |
 | `edit_file` | `path`, `old_text`, `new_text` (all required), `replace_all` (default false), `save` (default true), `project` | Replaces exact text, as typing it in the editor does; `old_text` must occur once unless `replace_all`. An open file changes in its tab, live in every window; one not open changes on disk, or with `save: false` in a tab opened to hold the unsaved change. Line endings and encoding are kept. Returns `replacements`. |
 | `write_file` | `path`, `text` (both required), `save` (default true), `project` | Gives a file all of its text, like `edit_file`; a file that does not exist is created as Add File does (its folder must exist). Returns `created`. |
@@ -301,6 +302,7 @@ for it instead of polling: start the app, then `wait_for_events` with `events: [
 | `terminal_closed` | `terminal`, `title`: a shell's tab closed (its program ended, or someone closed it) |
 | `file_edited` / `file_saved` | `path`: a file got unsaved changes (in a window or by an agent) / was saved |
 | `branch_switched` | `branch` |
+| `diagnostics_changed` | `errors`, `warnings`: the language server finds another number of them in the code than before; `get_diagnostics` lists them |
 | `error` | `title`, `message`: something failed that the window shows the user (a file that cannot be saved, a branch git refuses, a remote project that cannot open) |
 
 Without `since`, only what happens after the call counts. Passing each answer's `next` as the
@@ -365,6 +367,61 @@ Pass `"select": false` when creating a profile to keep the current startup selec
 errors first, de-duplicated: those of `severity` (all by default, or only `error` or only
 `warning`), at most `max_diagnostics` (default 200). `errors` and `warnings` always count all of
 them, and `truncated` says whether the limit left some out.
+
+### Live diagnostics
+
+`get_diagnostics` answers what the project's language server finds wrong in the code as it is
+now, so an agent learns what a change broke without building:
+
+```json
+{
+  "errors": 2,
+  "warnings": 0,
+  "information": 0,
+  "hints": 1,
+  "complete": true,
+  "truncated": false,
+  "files": [
+    {
+      "path": "E:\\repo\\WebApp\\Program.cs",
+      "diagnostics": [
+        { "line": 3, "column": 18, "severity": "error", "message": "There is no argument given that corresponds to the required parameter 'c' of 'Util.Add(int, int, int)'", "code": "CS7036" }
+      ]
+    },
+    {
+      "path": "E:\\repo\\WebApp\\Util.cs",
+      "diagnostics": [
+        { "line": 7, "column": 24, "severity": "error", "message": "The name 'q' does not exist in the current context", "code": "CS0103" }
+      ]
+    }
+  ]
+}
+```
+
+- The four counts are of everything the server finds in `path` (default: the whole project),
+  whatever is listed. `files` lists the diagnostics of `severity`: `problems` by default (the
+  errors and the warnings), `all`, or only one of `error`, `warning`, `information`, `hint`.
+  At most `max_diagnostics` are listed (default 100), the worst first when the limit leaves
+  some out, which `truncated` says. Lines and columns are 1-based, columns in characters;
+  `code` is left out when the server gives none.
+- Changes made by any tool count: `edit_file` and `write_file`, an agent's own file tools, a
+  `git checkout`, what the user types (unsaved too). The call waits until the server has caught
+  up: until the changes on the disk have reached it, it reports no work (loading, indexing,
+  `cargo check`) and it has spoken of every file whose text changed. So the usual call comes
+  right after the edit, with no `path`, and takes about a second.
+- `complete` is `false` when the server was still loading or working at `timeout_seconds`;
+  `language_server` then says on what, as in `get_status`, and the diagnostics are the ones it
+  told so far. `unconfirmed`, when present, lists the files that changed and that the server
+  said nothing of within two seconds: their diagnostics are those of before the change.
+- The server speaks of the files it follows: those open in the editor, those that changed on
+  the disk since it started (it is handed them, 50 at once and 100 at most), and the file
+  `path` names. gopls reports the rest of the project too, and so does rust-analyzer, which
+  runs `cargo check` each time a file is saved and adds what the compiler finds to its own
+  checks (the same problem can then come twice, worded differently). Roslyn and TypeScript's
+  server answer only for followed files, so a file nobody touched that the change broke shows
+  up once it is asked for by `path`, or in the next build.
+- `wait_for_events` reports `diagnostics_changed` with the new counts of errors and warnings
+  whenever they change, in every followed file.
 
 ### Debug state
 

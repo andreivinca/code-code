@@ -1,7 +1,8 @@
 //! What happened in this engine's projects, kept for agents that wait for it:
 //! builds that started and finished, apps that started and ended, the debugger
 //! pausing, shells closing, files getting unsaved changes or saved, branches
-//! switched, apps ready in the browser, errors shown to the user.
+//! switched, apps ready in the browser, errors shown to the user, the language
+//! server finding more or fewer problems in the code.
 //!
 //! The engine only says that a workspace changed. The activity log reads the
 //! workspace then, compares it with what it read before and logs the difference.
@@ -52,6 +53,9 @@ pub enum What {
     FileEdited { path: PathBuf },
     FileSaved { path: PathBuf },
     BranchSwitched { branch: Option<String> },
+    /// The language server finds this many errors and warnings in the code now, not
+    /// as many as before.
+    DiagnosticsChanged { errors: usize, warnings: usize },
     /// Something failed, and the user was shown it.
     Error { title: String, message: String },
 }
@@ -189,6 +193,8 @@ struct Snapshot {
     unsaved: Vec<PathBuf>,
     branch: Option<String>,
     build_counts: (usize, usize),
+    /// The errors and warnings the language server finds in the code.
+    live_counts: (usize, usize),
 }
 
 /// An app the debugger paused, as the log compares it.
@@ -229,6 +235,7 @@ impl Snapshot {
             unsaved: workspace.docs().iter().filter(|doc| doc.is_dirty()).map(|doc| doc.path.clone()).collect(),
             branch: workspace.branch().map(str::to_string),
             build_counts: workspace.last_build_counts(),
+            live_counts: workspace.live_diagnostic_counts(),
         }
     }
 
@@ -265,6 +272,9 @@ impl Snapshot {
         }
         if self.branch != before.branch {
             happened.push(What::BranchSwitched { branch: self.branch.clone() });
+        }
+        if self.live_counts != before.live_counts {
+            happened.push(What::DiagnosticsChanged { errors: self.live_counts.0, warnings: self.live_counts.1 });
         }
         happened
     }

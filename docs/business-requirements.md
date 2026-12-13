@@ -68,7 +68,7 @@ Status: **Done**, **Partial**, **Planned**.
 | BR-21 | Preserve each file's encoding marker (BOM) and line endings when saving. | Done |
 | BR-22 | Reload open files changed on disk by agents, unless they have unsaved edits. | Done |
 | BR-23 | Never lose unsaved edits silently: ask on closing a tab, a project or the window. | Done |
-| BR-24 | Code intelligence from Roslyn: go to definition (F12, Ctrl+click), find references (Shift+F12), go to implementation (Ctrl+F12), hover, completion, live diagnostics. | Partial (go to definition, find references; for agents also a file's outline, hover and the project's symbols) |
+| BR-24 | Code intelligence from Roslyn: go to definition (F12, Ctrl+click), find references (Shift+F12), go to implementation (Ctrl+F12), hover, completion, live diagnostics. | Partial (go to definition, find references; for agents also a file's outline, hover, the project's symbols and live diagnostics) |
 
 ### Build and run (the F5 loop)
 
@@ -96,7 +96,7 @@ Status: **Done**, **Partial**, **Planned**.
 | --- | --- | --- |
 | BR-50 | Agents can list projects, read status, build and get structured errors, start/stop/restart, read terminal output, change the startup and configuration, open files, and create, rename, move, copy and delete files and folders. | Done |
 | BR-51 | Agents can target any open project (by name, branch or path), not just the one shown. | Done |
-| BR-52 | Agents can use code intelligence (definitions, references) through MCP. | Done |
+| BR-52 | Agents can use code intelligence (definitions, references, live diagnostics) through MCP. | Done |
 | BR-53 | Agents can debug: set breakpoints, start under the debugger, wait for a stop, read the call stack and locals, step, continue, pause, evaluate expressions and watch them. | Done |
 
 ### Look and feel
