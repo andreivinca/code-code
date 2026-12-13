@@ -15,6 +15,7 @@ use code_code_core::workspace::{Command, RunState, Step};
 use super::{ColumnWidth, WorkspaceView};
 use super::actions::*;
 use crate::theme;
+use crate::updates;
 use crate::ui::buttons;
 
 /// The room the first part of the title bar leaves for the window's traffic lights on macOS.
@@ -159,6 +160,8 @@ impl WorkspaceView {
                                     .separator()
                                     .menu("Toggle Breakpoint", Box::new(ToggleBreakpoint))
                             })
+                            .separator()
+                            .item(PopupMenuItem::new("Check for Updates").on_click(|_, _, cx| updates::check_now(cx)))
                         })))
             .child(div().px_1().font_weight(FontWeight::NORMAL).text_color(rgb(theme::BRIGHT)).child("code-code"))
             .into_any_element()

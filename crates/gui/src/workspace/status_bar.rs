@@ -13,6 +13,7 @@ use code_code_core::workspace::{Content, RunState};
 use super::WorkspaceView;
 use super::actions::{ToggleChat, ToggleEditorArea, ToggleLead, ToggleProjects, ToggleRightPanel};
 use crate::theme;
+use crate::updates::{self, Notice};
 use crate::ui::status_bar;
 use crate::ui::status_details::{Dismissed, StatusDetails};
 
@@ -147,6 +148,7 @@ impl WorkspaceView {
             )
             .when(errors + warnings > 0, |this| this.child(format!("{errors} errors, {warnings} warnings")))
             .child(div().flex_1())
+            .children(updates::notice(cx).map(|notice| update_button(notice, fg)))
             .children(position)
             .child(ide_toggles);
         h_flex().h(px(24.)).flex_none().text_xs().child(column).child(right)
@@ -164,6 +166,18 @@ impl WorkspaceView {
         details.update(cx, |details, cx| details.focus(window, cx));
         self.open_status_popup(anchor, details.into(), subscription, cx);
     }
+}
+
+/// The status bar's notice about updates: a newer release opens its page, any other
+/// answer hides.
+fn update_button(notice: Notice, fg: Hsla) -> Stateful<Div> {
+    let Notice { label, tooltip, url } = notice;
+    status_bar::button("update-notice", Icon::new(gpui_kit::assets::IconName::CircleArrowUp), label, fg)
+        .tooltip(move |window, cx| Tooltip::new(tooltip.clone()).build(window, cx))
+        .on_click(move |_, _, cx| match &url {
+            Some(url) => cx.open_url(url),
+            None => updates::dismiss(cx),
+        })
 }
 
 /// The tooltip of a button that hides `panel` while it is `visible`, else shows it.
