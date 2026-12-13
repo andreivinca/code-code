@@ -14,6 +14,8 @@ use gpui_kit::*;
 use loft_protocol::{HarnessId, ThreadId};
 
 use super::Shell;
+use crate::theme;
+use crate::ui::rem_size::{WithRemSize, with_rem_size};
 
 /// A chat whose agents work in a folder of a machine.
 pub(super) struct AgentChat {
@@ -51,8 +53,14 @@ impl AgentChat {
         Self { view, _events: events }
     }
 
-    pub(super) fn view(&self) -> &Entity<ChatView> {
-        &self.view
+    /// The chat as the panels show it, at the chats' size.
+    pub(super) fn element(&self) -> WithRemSize {
+        with_rem_size(theme::CHAT_REM_SIZE, self.view.clone())
+    }
+
+    /// Put what `end` makes at the end of the chat's top row, beside the thread's title.
+    pub(super) fn set_header_end(&self, cx: &mut App, end: impl Fn(&mut App) -> AnyElement + 'static) {
+        self.view.update(cx, |view, _| view.set_header_end(end));
     }
 
     /// Open the thread `thread` of its folder, leaving the list.

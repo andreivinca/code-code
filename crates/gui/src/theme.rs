@@ -46,6 +46,10 @@ pub const BRIGHT: u32 = 0xffffff;
 /// The size of the monospace text: the editors' and the terminals'.
 pub const MONO_FONT_SIZE: Pixels = px(13.);
 
+/// The size of a rem in the chats, which measure their text in rems: a little larger
+/// than the window's, for reading.
+pub const CHAT_REM_SIZE: Pixels = px(15.);
+
 /// Visual Studio dark palette and density.
 pub fn apply(cx: &mut App) {
     let theme = Theme::global_mut(cx);

@@ -15,7 +15,7 @@ use super::Shell;
 use super::agent_chat::AgentChat;
 use super::column::{self, ResizeDrag};
 use crate::theme;
-use crate::ui::{buttons, panel_header};
+use crate::ui::buttons;
 
 const MIN_PANEL_WIDTH: Pixels = px(320.);
 const MAX_PANEL_WIDTH: Pixels = px(1200.);
@@ -69,6 +69,15 @@ impl ChatPanel {
             && !self.chats.contains_key(&project)
         {
             let chat = AgentChat::open(&self.opener, self.shell.clone(), project.machine.clone(), dir, window, cx);
+            let close_shell = self.shell.clone();
+            chat.set_header_end(cx, move |_| {
+                let close_shell = close_shell.clone();
+                buttons::icon_button("chat-close", IconName::Close, "Hide Chat")
+                    .on_click(move |_, _, cx| {
+                        let _ = close_shell.update(cx, |shell, cx| shell.show_chat(None, cx));
+                    })
+                    .into_any_element()
+            });
             self.chats.insert(project, chat);
         }
         if let (Some(thread), Some(shown)) = (thread, self.shown.as_ref().and_then(|shown| self.chats.get(shown))) {
@@ -83,26 +92,12 @@ impl ChatPanel {
     pub fn toggle(&mut self, cx: &mut Context<Self>) {
         let _ = self.shell.update(cx, |shell, cx| shell.toggle_chat_panel(cx));
     }
-
-    /// The header: its title, and hiding the panel.
-    fn render_header(&self, cx: &mut Context<Self>) -> Div {
-        let close_shell = self.shell.clone();
-        panel_header::header(cx)
-            .pl_3()
-            .pr_1()
-            .gap_1()
-            .text_sm()
-            .child(div().flex_1().min_w_0().truncate().font_weight(FontWeight::SEMIBOLD).child("Threads"))
-            .child(buttons::icon_button("chat-close", IconName::Close, "Hide Chat").on_click(move |_, _, cx| {
-                let _ = close_shell.update(cx, |shell, cx| shell.show_chat(None, cx));
-            }))
-    }
 }
 
 impl Render for ChatPanel {
     fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let background: Hsla = rgb(theme::CHAT_BACKGROUND).into();
-        let shown = self.shown.as_ref().and_then(|shown| self.chats.get(shown)).map(|shown| shown.view().clone());
+        let shown = self.shown.as_ref().and_then(|shown| self.chats.get(shown)).map(|shown| shown.element());
         let panel = v_flex()
             .id("chat-panel")
             .relative()
@@ -119,7 +114,6 @@ impl Render for ChatPanel {
             return panel;
         };
         panel
-            .child(self.render_header(cx))
             .child(div().flex_1().min_h_0().child(view))
             .child(column::divider::<Self>("chat-resize"))
     }
