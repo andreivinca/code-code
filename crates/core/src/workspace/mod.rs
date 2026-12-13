@@ -34,7 +34,7 @@ use serde::{Deserialize, Serialize};
 use smol::channel::Sender;
 
 pub use bottom_panel::{DEBUG_TAB_ID, PanelTab, PanelTabInfo, TabSelector, terminal_tab_id};
-pub use code_intelligence::{Definition, Reference, SymbolReferences};
+pub use code_intelligence::{Definition, Reference, ServerWork, SymbolReferences};
 pub use command::{Command, Pending, RepoBranches, RepoChanges, Reply, SearchResults, TerminalAction};
 pub use debug_control::{DebugApp, DebugState, DebugStatus, FrameValues, PausedApp, Step};
 pub use debug_view::{DebugSection, DebugView, VariableRow, VariableTree};

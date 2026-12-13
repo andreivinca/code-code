@@ -203,6 +203,9 @@ code-code context [project]    # what you have in front of you, as JSON, for age
   short pause. Clicking the count, or the eye beside it, lists every place that uses the
   symbol with the text of its line; type to filter, Enter or a click opens it. Shift+F12
   lists the references of the symbol at the caret the same way.
+- While a project's language server starts, loads the project or indexes its code, the status
+  bar says where it is, left of the caret position (`Rust: Indexing 45% · 12/30 (serde)`),
+  for the project shown; it goes away once the server has settled.
 
 ## Run toolbar
 

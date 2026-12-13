@@ -10,7 +10,7 @@ use lsp_types::{DocumentSymbol, DocumentSymbolResponse, Location, LocationLink, 
 use serde::{Deserialize, Serialize};
 
 use super::Workspace;
-use crate::language_server::{LanguageServer, LanguageServerSpec, Notification, char_column, path_from_uri, utf16_column};
+use crate::language_server::{LanguageServer, LanguageServerSpec, Notification, Work, WorkInProgress, char_column, path_from_uri, utf16_column};
 use crate::runtime;
 
 /// Where the workspace's language server is.
@@ -25,6 +25,8 @@ pub(super) enum ServerState {
         server: Rc<LanguageServer>,
         /// Whether the project has loaded; until then answers may miss symbols.
         loaded: bool,
+        /// The work it reports doing now, such as indexing.
+        work: WorkInProgress,
     },
     /// It could not be installed or started; the message says why.
     Failed(String),
@@ -38,6 +40,18 @@ impl ServerState {
         }
     }
 }
+
+/// What the project's language server is doing before its answers are complete, as
+/// the status bar says it.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct ServerWork {
+    /// The language the server is for, as its plugin names it (`C#`).
+    pub language: String,
+    pub work: Work,
+}
+
+/// The method of the notification a server reports its work with.
+const PROGRESS: &str = "$/progress";
 
 /// A definition as callers read it: file, one-based line and column (in characters),
 /// and the text of that line.
@@ -182,7 +196,7 @@ impl Workspace {
                 server.set_text(&doc.path, text);
             }
         }
-        self.code_intelligence = ServerState::Running { server, loaded };
+        self.code_intelligence = ServerState::Running { server, loaded, work: WorkInProgress::default() };
         self.references_revision += 1;
         if !loaded {
             self.set_status(format!("Loading the {name} projects..."));
@@ -196,6 +210,10 @@ impl Workspace {
     }
 
     fn on_server_notification(&mut self, loaded: Option<&'static str>, notification: Notification) {
+        if notification.method == PROGRESS {
+            self.on_server_progress(&notification.params);
+            return;
+        }
         if Some(notification.method.as_str()) != loaded {
             return;
         }
@@ -204,6 +222,41 @@ impl Workspace {
         }
         self.references_revision += 1;
         self.set_status("Ready");
+    }
+
+    /// The server began, moved on with or ended a piece of work. What it finds may
+    /// change once all of it has ended, so the references are counted again then.
+    fn on_server_progress(&mut self, params: &serde_json::Value) {
+        let ServerState::Running { work, .. } = &mut self.code_intelligence else {
+            return;
+        };
+        let before = work.first().cloned();
+        work.report(params);
+        let (now, ended) = (work.first().cloned(), work.is_empty());
+        if now == before {
+            return;
+        }
+        if ended {
+            self.references_revision += 1;
+        }
+        self.changed();
+    }
+
+    /// What the language server is doing before its answers are complete: starting,
+    /// loading the project, or the work it reports (indexing); `None` once it has
+    /// settled, and for a project without one running.
+    pub fn server_work(&self) -> Option<ServerWork> {
+        let named = |title: &str| Work { title: title.to_string(), message: None, percentage: None };
+        let work = match &self.code_intelligence {
+            ServerState::Off | ServerState::Failed(_) => return None,
+            ServerState::Starting => named("Starting"),
+            ServerState::Running { work, loaded, .. } => match (work.first(), loaded) {
+                (Some(work), _) => work.clone(),
+                (None, false) => named("Loading projects"),
+                (None, true) => return None,
+            },
+        };
+        Some(ServerWork { language: self.server_spec()?.name.to_string(), work })
     }
 
     /// End the language server; it starts again with the next document it reads.
@@ -236,7 +289,7 @@ impl Workspace {
         if !self.has_code_intelligence(path) {
             return None;
         }
-        let ServerState::Running { server, loaded: true } = &self.code_intelligence else {
+        let ServerState::Running { server, loaded: true, .. } = &self.code_intelligence else {
             return None;
         };
         let (server, path) = (server.clone(), path.to_path_buf());

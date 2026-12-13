@@ -381,7 +381,12 @@ Short records of choices that are not obvious from the code. Newest last.
   half a second after the last change. Until the counts come back the rows of the last ones
   stay where they were, so after an edit that adds lines a row can stand one line off for that
   half second. Counts appear only once the server has loaded the project, rather than
-  showing zeros before it has; a server that does not say when it has loaded (rust-analyzer,
-  gopls, TypeScript's: their plugins name no `loaded` notification) is asked at once, so its
-  first counts can miss places while it still indexes, until the next change asks again.
+  showing zeros before it has; a server whose plugin names no `loaded` notification
+  (rust-analyzer, gopls, TypeScript's) is asked at once, so its first counts can miss places
+  while it still indexes.
+- **Amended:** the engine follows the work a server reports (`$/progress`: fetching, indexing,
+  with its percentage) and says it per project (`WorkspaceState::server_work`, the status bar,
+  `get_status`); the counts are asked again when all of that work has ended, so a server
+  that reports its indexing (rust-analyzer, gopls) gets right counts without a `loaded`
+  notification.
 

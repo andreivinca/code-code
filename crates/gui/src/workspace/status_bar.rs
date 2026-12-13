@@ -1,5 +1,6 @@
 //! The status bar: a part under the left column (a toggle for each of its panels and
-//! the MCP server), then the branch, the last status message, the build's counts, the caret
+//! the MCP server), then the branch, the last status message, the build's counts, what the
+//! language server is doing while it loads and indexes the project, the caret
 //! position and the toggles of the editor area and the right panel.
 
 use gpui_kit::component::tooltip::Tooltip;
@@ -8,7 +9,7 @@ use gpui_kit::component::{ActiveTheme as _, Icon, Sizable as _, h_flex};
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
 
-use code_code_core::workspace::{Content, RunState};
+use code_code_core::workspace::{Content, RunState, ServerWork};
 
 use super::WorkspaceView;
 use super::actions::{ToggleChat, ToggleEditorArea, ToggleLead, ToggleProjects, ToggleRightPanel};
@@ -148,6 +149,10 @@ impl WorkspaceView {
             )
             .when(errors + warnings > 0, |this| this.child(format!("{errors} errors, {warnings} warnings")))
             .child(div().flex_1())
+            .when_some(workspace.server_work(), |this, work| {
+                let label = div().max_w(px(420.)).truncate().child(server_work_label(&work));
+                this.child(h_flex().flex_none().gap_1().child(Icon::new(IconName::LoaderCircle).xsmall()).child(label))
+            })
             .children(updates::notice(cx).map(|notice| update_button(notice, fg)))
             .children(position)
             .child(ide_toggles);
@@ -178,6 +183,18 @@ fn update_button(notice: Notice, fg: Hsla) -> Stateful<Div> {
             Some(url) => cx.open_url(url),
             None => updates::dismiss(cx),
         })
+}
+
+/// What the bar says of the language server's work: `Rust: Indexing 45% · 12/30 (serde)`.
+fn server_work_label(ServerWork { language, work }: &ServerWork) -> String {
+    let mut label = format!("{language}: {}", work.title);
+    if let Some(percentage) = work.percentage {
+        label.push_str(&format!(" {percentage}%"));
+    }
+    if let Some(message) = &work.message {
+        label.push_str(&format!(" · {message}"));
+    }
+    label
 }
 
 /// The tooltip of a button that hides `panel` while it is `visible`, else shows it.

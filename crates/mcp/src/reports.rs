@@ -9,7 +9,7 @@ use code_code_core::plugin::remote::{Connection, Opening, reached_through, this_
 use code_code_core::terminal::{Exit, TerminalKind};
 use code_code_core::workspace::{
     BuildReport, BuildState, DEBUG_TAB_ID, DebugApp, DebugSection, DebugStatus, Definition, FoundSymbol, FrameValues, NavigationStatus,
-    OutlineSymbol, PanelTab, Reference, VariableTree, WatchesReport, Workspace, WorkspaceState as _, terminal_tab_id,
+    OutlineSymbol, PanelTab, Reference, ServerWork, VariableTree, WatchesReport, Workspace, WorkspaceState as _, terminal_tab_id,
 };
 use lsp_types::SymbolKind;
 use serde_json::{Value, json};
@@ -28,6 +28,9 @@ pub fn status_json(workspace: &Workspace) -> Value {
         "terminals": terminal_tabs_json(workspace),
         "bottom_panel": bottom_panel_json(workspace),
     });
+    if let Some(ServerWork { language, work }) = workspace.server_work() {
+        status["language_server"] = json!({ "language": language, "work": work.title, "message": work.message, "percentage": work.percentage });
+    }
     if let Some(menu) = workspace.run_menu() {
         let options: Vec<Value> = menu
             .sections

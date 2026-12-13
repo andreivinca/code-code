@@ -80,7 +80,7 @@ The workspace's crates run from the foundation up: a crate only uses the ones li
 | `handle.rs` | `WorkspaceHandle`: a workspace as frontends hold it, this engine's or a remote one; `read()` gives its `WorkspaceState`, `send()` applies a `Command`. |
 | `project.rs` | `Project`: what a workspace has open, its kind and its `ProjectModel`. |
 | `debugger/` | A debug adapter over the Debug Adapter Protocol, started from the plugin's `DebugLaunch`: `adapter.rs` (starting it over stdio, or as a TCP server with `AdapterServer`), `client.rs` (`DapClient`: one session, its requests, events and the adapter's own requests), `types.rs`, `breakpoints.rs` (line breakpoints and how they follow edits), `inspect.rs` (variables and evaluation). |
-| `language_server/` | A language server over the Language Server Protocol, described by the plugin's `LanguageServerSpec`: `client.rs` (`LspClient`), `server.rs` (`LanguageServer`), `symbols.rs` (a document's symbols, the project's symbols by name, hover), `positions.rs` (paths, URIs, UTF-16 columns). |
+| `language_server/` | A language server over the Language Server Protocol, described by the plugin's `LanguageServerSpec`: `client.rs` (`LspClient`), `server.rs` (`LanguageServer`), `symbols.rs` (a document's symbols, the project's symbols by name, hover), `positions.rs` (paths, URIs, UTF-16 columns), `progress.rs` (the work a server reports doing, such as indexing). |
 | `explorer.rs` | `Node`s of the explorer tree and their ids, and the scan of a folder project's files; plugins scan their own projects. |
 | `search.rs`, `fuzzy.rs` | Find in Files over a project's files, and the fuzzy matching of Go to File. |
 | `terminal/` | `Terminal`: a pseudo-terminal running a shell or command (or an output-only one for an app under the debugger), its grid, scrollback, exit and output text. `input.rs` sends a command or raw input to the process a terminal runs; `palette.rs` holds the terminal colors; `screen.rs` is `TerminalScreen`, what a terminal shows as lines of colored runs, which frontends draw; `selection.rs` selects its text, from a pointer or by lines of output, and reads what is selected. |
@@ -314,7 +314,7 @@ runs it the same way for every kind. For .NET, each workspace runs Microsoft's R
 5. Agents also read a file's outline (`textDocument/documentSymbol`), hover
    (`textDocument/hover`) and the project's symbols by name (`workspace/symbol`) through
    `get_file_outline`, `get_hover` and `search_symbols`, which start the server the same way.
-6. Each such editor also shows how many places use each type and member above its line
+6. Each editor that goes to definitions also shows how many places use each type and member above its line
    (D-23). It asks `Command::ReferenceCounts`: the workspace asks the server for the
    document's symbols (`textDocument/documentSymbol`), keeps the types and members, and sends
    a `textDocument/references` for each (declaration aside) before awaiting the first answer,
@@ -324,6 +324,11 @@ runs it the same way for every kind. For .NET, each workspace runs Microsoft's R
    has stayed the same for half a second. Clicking a count (or Shift+F12) sends
    `Command::References`, answered with each place and the text of its line, which agents get
    from `find_references`.
+7. While the server starts, loads the project or reports work of its own (`$/progress`, which
+   `language_server/progress.rs` keeps: rust-analyzer's `Indexing 45% · 12/30 (serde)`), the
+   workspace says so in `WorkspaceState::server_work`: the status bar of the project's window
+   shows it, and `get_status` answers it as `language_server`. When all the work has ended,
+   `references_revision` grows.
 
 The server ends with its project, and when the app quits.
 

@@ -7,7 +7,7 @@ use std::path::{Path, PathBuf};
 
 use serde::{Deserialize, Serialize};
 
-use super::{Document, DebugView, Focus, RunState, TabList, Workspace};
+use super::{Document, DebugView, Focus, RunState, ServerWork, TabList, Workspace};
 use crate::debugger::Breakpoints;
 use crate::events::{DocumentId, TerminalId};
 use crate::explorer::{self, Node, NodeKind};
@@ -99,6 +99,10 @@ pub trait WorkspaceState {
     /// Grows whenever the references the language server finds may have changed: it
     /// loaded the project, or a document it reads changed.
     fn references_revision(&self) -> u64;
+
+    /// What the project's language server is doing before its answers are complete
+    /// (starting, loading the project, indexing); `None` once it has settled.
+    fn server_work(&self) -> Option<ServerWork>;
 
     /// The terminal panel's terminals, as tabs.
     fn terminal_tabs(&self) -> TabList<TerminalTab>;
@@ -215,6 +219,10 @@ impl WorkspaceState for Workspace {
 
     fn references_revision(&self) -> u64 {
         self.references_revision
+    }
+
+    fn server_work(&self) -> Option<ServerWork> {
+        Workspace::server_work(self)
     }
 
     fn terminal_tabs(&self) -> TabList<TerminalTab> {

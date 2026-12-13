@@ -64,6 +64,7 @@ impl LanguageServer {
                 "workspaceFolders": [{ "uri": root_uri.as_str(), "name": crate::paths::file_name(&root) }],
                 "capabilities": {
                     "general": { "positionEncodings": ["utf-16"] },
+                    "window": { "workDoneProgress": true },
                     "textDocument": {
                         "synchronization": { "dynamicRegistration": false },
                         "definition": { "dynamicRegistration": false, "linkSupport": true },
