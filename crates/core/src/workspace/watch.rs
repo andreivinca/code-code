@@ -2,6 +2,7 @@
 
 use std::collections::HashSet;
 use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
@@ -16,11 +17,14 @@ use crate::runtime::{self, Task, WeakModel};
 /// ignores, as the project's scans say. The explorer's scans keep it up to date.
 pub(super) type IgnoredDirs = Arc<Mutex<Vec<PathBuf>>>;
 
+/// How many file system changes the watcher saw that the workspace has not taken yet.
+pub(super) type PendingFsChanges = Arc<AtomicUsize>;
+
 pub(super) enum FsChange {
     /// Files whose contents may have changed.
     Modified(Vec<PathBuf>),
-    /// Files or folders were created, removed or renamed.
-    Structure,
+    /// Files or folders were created, removed or renamed: these ones.
+    Structure(Vec<PathBuf>),
 }
 
 impl Workspace {
@@ -46,6 +50,7 @@ impl Workspace {
     pub(super) fn watch(&mut self, project: &Project) {
         use notify::{EventKind, RecursiveMode, Watcher as _};
         let tx = self.fs_events.clone();
+        let pending = self.fs_pending.clone();
         let ignored_dirs = self.ignored_dirs.clone();
         let ignored_names = project.model().ignored_dir_names();
         let watcher = notify::recommended_watcher(move |res: notify::Result<notify::Event>| {
@@ -59,10 +64,11 @@ impl Workspace {
                 return;
             }
             let change = match event.kind {
-                EventKind::Create(_) | EventKind::Remove(_) | EventKind::Modify(notify::event::ModifyKind::Name(_)) => FsChange::Structure,
+                EventKind::Create(_) | EventKind::Remove(_) | EventKind::Modify(notify::event::ModifyKind::Name(_)) => FsChange::Structure(paths),
                 EventKind::Modify(_) => FsChange::Modified(paths),
                 _ => return,
             };
+            pending.fetch_add(1, Ordering::SeqCst);
             let _ = tx.send_blocking(change);
         });
         let Ok(mut watcher) = watcher else {
@@ -81,14 +87,16 @@ impl Workspace {
     }
 
     fn on_fs_changes(&mut self, changes: Vec<FsChange>) {
-        let mut structure = false;
+        self.fs_pending.fetch_sub(changes.len(), Ordering::SeqCst);
+        let mut restructured: HashSet<PathBuf> = HashSet::new();
         let mut modified: HashSet<PathBuf> = HashSet::new();
         for change in changes {
             match change {
-                FsChange::Structure => structure = true,
+                FsChange::Structure(paths) => restructured.extend(paths),
                 FsChange::Modified(paths) => modified.extend(paths),
             }
         }
+        let structure = !restructured.is_empty();
         if let Some(project) = &mut self.project {
             project.model_mut().files_changed();
         }
@@ -97,7 +105,14 @@ impl Workspace {
         }
         self.events.emit(Event::DiskChanged { workspace: self.id, structure });
         self.reload_changed_docs(structure, &modified);
+        self.server_disk_changed(&modified, &restructured);
         self.changed();
+    }
+
+    /// Whether the watcher saw changes of files that the workspace has not taken
+    /// yet: what it holds of those files is about to change.
+    pub fn disk_changes_pending(&self) -> bool {
+        self.fs_pending.load(Ordering::SeqCst) > 0
     }
 
     /// Scan the project's files again in the background; the explorer shows the
