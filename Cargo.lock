@@ -1145,6 +1145,7 @@ dependencies = [
  "ctrlc",
  "embed-resource",
  "smol",
+ "windows-sys 0.61.2",
 ]
 
 [[package]]
@@ -1177,6 +1178,7 @@ dependencies = [
  "regex",
  "serde",
  "serde_json",
+ "sha2 0.10.9",
  "smol",
  "url",
  "zip",

@@ -73,6 +73,10 @@ anyhow.workspace = true
 smol.workspace = true
 ctrlc = "3"
 
+# Lets `code-code update` print to the terminal that ran it (code-code.exe is a windowed program).
+[target.'cfg(windows)'.dependencies]
+windows-sys = { version = "0.61", features = ["Win32_System_Console"] }
+
 # Puts the app's icon in code-code.exe (build.rs).
 [build-dependencies]
 embed-resource = "3"

@@ -256,6 +256,10 @@ code-code to the `PATH`, a Start menu shortcut and a desktop shortcut. A newer i
 replaces the installed code-code and keeps those choices; uninstall it from Windows'
 Installed apps.
 
+code-code says in its status bar when a newer release is out. On Windows, click it to
+download the release's installer, then **Restart to update** to install it; `code-code update`
+does the same from a terminal. Elsewhere the click opens the release's page.
+
 ## Build
 
 Requires Rust (stable); on Windows also the MSVC build tools + Windows SDK, on
