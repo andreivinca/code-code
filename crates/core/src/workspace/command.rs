@@ -101,6 +101,7 @@ pub enum Command {
     /// Answers [`Reply::Search`]: `query` in the project's files.
     Search { query: String, options: SearchOptions },
     /// Answers [`Reply::Changes`]: the working tree's changes.
+    /// The diff tabs of files no longer changed close.
     GitChanges,
     /// Answers [`Reply::Branches`]: the repository's worktrees and branches.
     GitBranches,
@@ -382,13 +383,18 @@ impl Workspace {
         let Some(dir) = self.project_info().map(|p| p.dir.clone()) else {
             return done(Ok(Reply::Changes(None)));
         };
+        let this = self.this.clone();
         Box::pin(async move {
             let changes = runtime::background(move || {
                 let root = git::repo_root(&dir)?;
                 let changes = git::status(&root)?;
                 Some(RepoChanges { root, changes })
-            });
-            Ok(Reply::Changes(changes.await))
+            })
+            .await;
+            if let Some(repo) = &changes {
+                let _ = this.update(|this| this.close_settled_diffs(&repo.root, &repo.changes));
+            }
+            Ok(Reply::Changes(changes))
         })
     }
 
