@@ -130,6 +130,7 @@ async fn server_tool(ide: &Model<Ide>, tool: Tool, args: &ToolArgs) -> anyhow::R
         Tool::CopyFile => files::copy_file(ide, args),
         Tool::Delete => files::delete(ide, args),
         Tool::GoToDefinition => files::go_to_definition(ide, args).await,
+        Tool::FindReferences => files::find_references(ide, args).await,
         Tool::GetFileOutline => symbols::get_file_outline(ide, args).await,
         Tool::GetHover => symbols::get_hover(ide, args).await,
         Tool::SearchSymbols => symbols::search_symbols(ide, args).await,

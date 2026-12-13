@@ -96,7 +96,7 @@ Status: **Done**, **Partial**, **Planned**.
 | --- | --- | --- |
 | BR-50 | Agents can list projects, read status, build and get structured errors, start/stop/restart, read terminal output, change the startup and configuration, open files, and create, rename, move, copy and delete files and folders. | Done |
 | BR-51 | Agents can target any open project (by name, branch or path), not just the one shown. | Done |
-| BR-52 | Agents can use code intelligence (definitions, references) through MCP. | Partial (definitions) |
+| BR-52 | Agents can use code intelligence (definitions, references) through MCP. | Done |
 | BR-53 | Agents can debug: set breakpoints, start under the debugger, wait for a stop, read the call stack and locals, step, continue, pause, evaluate expressions and watch them. | Done |
 
 ### Look and feel

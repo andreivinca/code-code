@@ -9,7 +9,7 @@ use code_code_core::plugin::remote::{Connection, Opening, reached_through, this_
 use code_code_core::terminal::{Exit, TerminalKind};
 use code_code_core::workspace::{
     BuildReport, BuildState, DEBUG_TAB_ID, DebugApp, DebugSection, DebugStatus, Definition, FoundSymbol, FrameValues, NavigationStatus,
-    OutlineSymbol, PanelTab, VariableTree, WatchesReport, Workspace, WorkspaceState as _, terminal_tab_id,
+    OutlineSymbol, PanelTab, Reference, VariableTree, WatchesReport, Workspace, WorkspaceState as _, terminal_tab_id,
 };
 use lsp_types::SymbolKind;
 use serde_json::{Value, json};
@@ -454,6 +454,14 @@ pub fn symbol_kind_name(kind: SymbolKind) -> &'static str {
         SymbolKind::TYPE_PARAMETER => "type parameter",
         _ => "other",
     }
+}
+
+pub fn references_json(references: &[Reference]) -> Value {
+    let places: Vec<Value> = references
+        .iter()
+        .map(|r| json!({ "path": r.path, "line": r.line, "column": r.column, "text": r.text }))
+        .collect();
+    json!({ "count": places.len(), "references": places })
 }
 
 /// What the user has in front of them in a project: the file, the caret and the
