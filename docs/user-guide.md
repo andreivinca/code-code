@@ -46,7 +46,7 @@ code-code context [project]    # what you have in front of you, as JSON, for age
   it; the speech bubbles at the left of the status bar, ☰ > View > Chat or **View: Toggle Chat** do the same for the project shown. It opens
   where you left it, even after a restart: on the thread you had open, or else on the list
   of threads (the first time, too): search them, click one to open its chat, or start a new one with
-  the dashed **New thread** row at the top of the list; the Threads icon at the top left of a
+  the dashed **New thread** row at the top of the list; the Threads icon (speech bubbles) at the top left of a
   chat goes back to the list. Its search row is like the other panels'. It lists only the threads of the project's folder: another project's chat lists its
   own, even on the same machine. Each row shows the thread's agent, title, and how long ago it
   changed, or that it is working, waiting for an approval, a draft or failed. The host's
@@ -56,22 +56,31 @@ code-code context [project]    # what you have in front of you, as JSON, for age
   Ctrl+. stops it, Ctrl+F finds in the conversation. Approvals and questions come in the
   conversation. The agents run in agent-chat's host (`agent-chat-host`, beside code-code) on
   the project's machine, in its folder, and go on with the panel hidden or the window
-  closed. A file the agent names opens in the editor. Drag its right edge to resize.
+  closed. A file the agent names, or one in the changed files under a turn, opens in the editor;
+  that card's **Open diff** shows the project's Changes tab with the turn's first file
+  selected and its diff open. A subagent's row opens it in a tab of the terminal panel: its prompt,
+  the tools it ran, its messages and its report, live while it works; closing the tab
+  leaves it running. A queued message's pencil puts it back in the composer to edit. Drag
+  its right edge to resize.
 - **Editor** (center) with the **terminal panel** below it: the project's terminals, which run
-  where the project runs.
-- **Solution Explorer** (right), with Search and Changes. The panel icon at the right end of the
+  where the project runs. The code icon (`</>`) at the right end of the status bar, ☰ > View >
+  Editor Area or **View: Toggle Editor Area** hides the two, document tabs and all: the left
+  column then takes their width, its last panel (the Chat, say) widening, and the right panel
+  keeps its own. Opening a file (clicking it in the Solution Explorer, a file an agent names,
+  a search result) or a terminal shows them again.
+- **Solution Explorer** (right), with Search and Changes. The files icon at the right end of the
   status bar, ☰ > View > Right Panel or Ctrl+Alt+B shows or hides it; showing one of its tabs
   (Ctrl+Shift+E, Ctrl+Shift+F, Ctrl+Shift+G) shows it too.
 - **Changes** lists the files git sees changed; its tab shows how many. The List / Tree
   switcher beside Refresh shows them in their folders or one after the other, each with its
   folder beside its name; the choice is remembered. Click a file for its diff.
-- The layout is remembered: which panels are shown or hidden, their widths and heights, and
-  the right panel's tab. Each project remembers whether its bottom panel was shown.
+- The layout is remembered: which panels are shown or hidden (the editor area too), their
+  widths and heights, and the right panel's tab. Each project remembers whether its bottom panel was shown.
 - **Status bar:** purple when idle, orange while building or running. Its left part, under
   the left column, has a toggle for the Lead, the Projects panel and the Chat panel (lit
   while the panel shows) and the MCP server's port; the rest shows the cursor
-  position, line endings and encoding of the active file, then the toggles of the terminal
-  panel (as Ctrl+`) and the right panel, lit while they show.
+  position, line endings and encoding of the active file, then the toggles of the editor
+  area and the right panel, lit while they show.
 - **Errors** show in the bottom right corner until you dismiss them with their **×**: a file
   that cannot be opened or saved, a build or debugger that cannot start, a branch git refuses,
   a remote machine whose code-code speaks another protocol (an update changed what the two
@@ -112,8 +121,8 @@ code-code context [project]    # what you have in front of you, as JSON, for age
 
 ### Other machines
 
-- **+** in the Lead panel's header > **Add Remote code-code Machine...** (also in the command
-  palette) adds another machine's code-code: pick one used before, a `Host` of
+- **+** in the Projects panel's header > **Add Remote code-code Machine...** (while the panel
+  shows this machine; also in ☰ > File and the command palette) adds another machine's code-code: pick one used before, a `Host` of
   `~/.ssh/config`, or type `user@host`. The Lead panel then shows its Lead, and the
   Projects panel its projects, which follow the ones it has open (a project it opens joins
   the list, one it closes leaves it). Back in the Lead panel's header comes back to this

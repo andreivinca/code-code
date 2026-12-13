@@ -1,11 +1,13 @@
-//! The chats: which project's the Chat panel shows, and the files they and the Lead's open.
+//! The chats: which project's the Chat panel shows, and the files, changes and
+//! subagents they and the Lead's open.
 
 use std::collections::HashMap;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 
 use code_code_core::plugin::remote::Connection;
 use code_code_core::state::ChatProject;
 use code_code_core::workspace::Command;
+use agent_chat_ui::panel::agent::AgentView;
 use gpui_kit::*;
 
 use super::Shell;
@@ -53,6 +55,36 @@ impl Shell {
         };
         if let Some(workspace) = workspace {
             drop(workspace.send(Command::OpenFile { path, focus: true }));
+        }
+    }
+
+    /// Show the Changes tab of the project of `machine` (this one for `None`) that holds
+    /// `dir`, a chat's folder, with the file at `first` selected and its diff open (the
+    /// tab's first file when `first` is `None` or not among the changes), showing the
+    /// project.
+    pub fn show_chat_changes(&mut self, machine: Option<&str>, dir: &Path, first: Option<PathBuf>, window: &mut Window, cx: &mut Context<Self>) {
+        let Some(ix) = self.ide.read().project_holding(machine, dir) else {
+            self.show_error("Could not show the changes", &format!("{} is in no project open in code-code", dir.display()), cx);
+            return;
+        };
+        self.activate(ix, window, cx);
+        if let Some(view) = self.current_view() {
+            view.update(cx, |view, cx| view.show_changes(first, cx));
+        }
+    }
+
+    /// Show `subagent`, of a chat's thread working in folder `dir` on `machine` (this one
+    /// for `None`), in a tab of the terminal panel of the project there that holds the
+    /// folder, showing the project; of the project shown when none holds it (the Lead's
+    /// home folder).
+    pub fn open_chat_subagent(&mut self, machine: Option<&str>, dir: &Path, subagent: Entity<AgentView>, window: &mut Window, cx: &mut Context<Self>) {
+        let holding = self.ide.read().project_holding(machine, dir);
+        if let Some(ix) = holding {
+            self.activate(ix, window, cx);
+        }
+        match self.current_view() {
+            Some(view) => view.update(cx, |view, cx| view.show_subagent(subagent, window, cx)),
+            None => self.show_error("Could not show the subagent", "Open a project first: its terminal panel shows subagents.", cx),
         }
     }
 

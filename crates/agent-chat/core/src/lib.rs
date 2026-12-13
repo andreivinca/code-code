@@ -12,6 +12,7 @@
 //! (`pull_requests`, `cleanup`): those modules are kept to what it calls.
 
 mod cleanup;
+pub mod copilot;
 // Copied whole: some of it serves forks, which the chat doesn't offer yet.
 #[allow(dead_code)]
 mod handoff;
@@ -1781,6 +1782,7 @@ fn probe_harness_auth(
                 hint: (!has_creds).then(|| "Run `agy acp --login` to sign in.".into()),
             })
         }
+        copilot::ID => Some(copilot::auth(env, home.as_deref())),
         HarnessId::OPENCODE => {
             let has_key = has_env("OPENAI_API_KEY")
                 || has_env("ANTHROPIC_API_KEY")

@@ -826,6 +826,7 @@ impl AppStore {
             HarnessId::OPENCODE,
             HarnessId::ANTIGRAVITY,
             HarnessId::KIRO,
+            crate::workspace::COPILOT,
         ]
         .into_iter()
         .map(|h| HarnessId(h.into()))
@@ -859,6 +860,7 @@ impl AppStore {
             (HarnessId::OPENCODE, "OpenCode"),
             (HarnessId::ANTIGRAVITY, "Antigravity"),
             (HarnessId::KIRO, "Kiro"),
+            (crate::workspace::COPILOT, "GitHub Copilot"),
         ] {
             if self
                 .harness_status

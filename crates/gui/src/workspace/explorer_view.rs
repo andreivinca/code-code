@@ -234,6 +234,7 @@ impl WorkspaceView {
             _ => (None, false),
         };
         if let Some(path) = path {
+            self.show_editor_area(cx);
             self.send(Command::OpenFile { path, focus }, window, cx);
         }
     }

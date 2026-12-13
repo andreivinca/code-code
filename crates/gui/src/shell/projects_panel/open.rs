@@ -1,5 +1,6 @@
 //! Opening a project from the Projects panel: the button whose menu lists what a machine
-//! opens, and the system's dialog that picks it on this machine.
+//! opens (and, on this machine, the machines it adds), and the system's dialog that picks
+//! it on this machine.
 
 use gpui_kit::component::IconName;
 use gpui_kit::component::menu::{DropdownMenu as _, PopupMenuItem};
@@ -9,19 +10,33 @@ use super::super::Shell;
 use code_code_core::plugin::remote::Opening;
 
 use crate::ui::{buttons, prompts};
+use crate::workspace::RemoteCommand;
 
-/// The button whose menu opens a project file or a folder of `machine` (`None` for this one).
-pub(super) fn open_button(id: impl Into<ElementId>, machine: Option<String>, shell: &WeakEntity<Shell>, cx: &App) -> AnyElement {
+/// The button whose menu opens a project file or a folder of `machine` (`None` for this
+/// one), then, below a separator, adds a machine with each of `remotes`.
+pub(super) fn open_button(id: impl Into<ElementId>, machine: Option<String>, remotes: &[RemoteCommand], shell: &WeakEntity<Shell>, cx: &App) -> AnyElement {
     let shell = shell.clone();
     let project_files = shell.upgrade().map(|s| s.read(cx).project_file_openings(machine.as_deref())).unwrap_or_default();
+    let remotes = remotes.to_vec();
     buttons::icon_button(id, IconName::Plus, "Add Project").dropdown_menu(move |menu, _, _| {
-        project_files.iter().cloned().chain([Opening::Folder]).fold(menu, |menu, opening| {
+        let menu = project_files.iter().cloned().chain([Opening::Folder]).fold(menu, |menu, opening| {
             let (shell, machine) = (shell.clone(), machine.clone());
             menu.item(PopupMenuItem::new(opening.label().to_string()).on_click(move |_, window, cx| match &machine {
                 Some(machine) => {
                     let _ = shell.update(cx, |s, cx| s.start_open_flow(machine, opening.clone(), window, cx));
                 }
                 None => prompt_open(shell.clone(), &opening, window, cx),
+            }))
+        });
+        let menu = if remotes.is_empty() {
+            menu
+        } else {
+            menu.separator()
+        };
+        remotes.iter().fold(menu, |menu, remote| {
+            let (shell, kind) = (shell.clone(), remote.kind);
+            menu.item(PopupMenuItem::new(remote.label).on_click(move |_, window, cx| {
+                let _ = shell.update(cx, |s, cx| s.start_remote_flow(kind, window, cx));
             }))
         })
     })

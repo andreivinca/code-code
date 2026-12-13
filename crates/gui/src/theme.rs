@@ -46,6 +46,10 @@ pub const BRIGHT: u32 = 0xffffff;
 /// The size of the monospace text: the editors' and the terminals'.
 pub const MONO_FONT_SIZE: Pixels = px(13.);
 
+/// The size of a rem in the diff views, which make their code 13/16 of a rem: as large
+/// as the editors' ([`MONO_FONT_SIZE`]).
+pub const DIFF_REM_SIZE: Pixels = px(16.);
+
 /// The size of a rem in the chats, which measure their text in rems: a little larger
 /// than the window's, for reading.
 pub const CHAT_REM_SIZE: Pixels = px(15.);

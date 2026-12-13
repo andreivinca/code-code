@@ -23,6 +23,10 @@ actions!(
     ]
 );
 
+/// GitHub Copilot's harness id, as the host registers it
+/// (`agent_chat_core::copilot::ID`).
+pub const COPILOT: &str = "copilot";
+
 pub fn harness_name(h: &HarnessId) -> &'static str {
     match h.as_str() {
         HarnessId::CLAUDE => "Claude",
@@ -30,6 +34,7 @@ pub fn harness_name(h: &HarnessId) -> &'static str {
         HarnessId::OPENCODE => "OpenCode",
         HarnessId::ANTIGRAVITY => "Antigravity",
         HarnessId::KIRO => "Kiro",
+        COPILOT => "Copilot",
         HarnessId::FAKE => "Echo",
         _ => "Agent",
     }

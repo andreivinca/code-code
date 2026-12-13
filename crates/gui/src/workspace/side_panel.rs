@@ -1,5 +1,6 @@
 //! The panel on the right: the Solution Explorer, Search and Changes, as tabs.
 
+use std::path::PathBuf;
 use std::rc::Rc;
 
 use gpui_kit::component::tooltip::Tooltip;
@@ -118,6 +119,14 @@ impl WorkspaceView {
         cx.notify();
     }
 
+    /// Show the Changes tab, with the file at `path` selected and its diff open; the
+    /// first file when `path` is `None` or not among the changes.
+    pub fn show_changes(&mut self, path: Option<PathBuf>, cx: &mut Context<Self>) {
+        self.set_right_tab(RightPanelTab::Changes);
+        self.changes.update(cx, |changes, cx| changes.show_change(path, cx));
+        cx.notify();
+    }
+
     /// Make `tab` the one shown, with the panel, and remember it: saved with the next
     /// state write, and projects opened later start on it too.
     fn set_right_tab(&mut self, tab: RightPanelTab) {
@@ -127,6 +136,11 @@ impl WorkspaceView {
     /// Whether the right panel is shown.
     pub(super) fn right_panel_visible(&self) -> bool {
         self.state.borrow().right_panel_visible()
+    }
+
+    /// How wide the right panel is, as it was left.
+    pub(super) fn right_panel_width(&self) -> Pixels {
+        self.state.borrow().right_panel_width.map_or(px(340.), px)
     }
 
     /// Show the right panel, or hide it; saved with the next state write.

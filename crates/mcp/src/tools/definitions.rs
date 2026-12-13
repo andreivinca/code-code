@@ -586,7 +586,7 @@ impl Tool {
                     "text": { "type": "string", "minLength": 1, "description": "The message; a /command of the agent works as typed in the panel." },
                     "thread": chat_thread(),
                     "new_thread": { "type": "boolean", "description": "Start a new thread for it (default false).", "default": false },
-                    "agent": { "type": "string", "description": "The agent of a new thread: claude, codex, opencode, antigravity, kiro (default claude).", "default": "claude" },
+                    "agent": { "type": "string", "description": "The agent of a new thread: claude, codex, opencode, antigravity, kiro, copilot (default claude).", "default": "claude" },
                     "model": chat_model(),
                     "effort": chat_effort(),
                     "permission_mode": chat_permission_mode(),
@@ -622,7 +622,7 @@ impl Tool {
                 "description": "Change a thread of the project's chat as the Chat panel's pickers and title do: its agent (switched between turns, the context handed over), model, reasoning effort, permission mode, title, and whether it carries on by itself when its agent's usage limit resets. What is not given stays; \"default\" puts the model, effort or permission mode back to the agent's default. list_chat_models gives an agent's models and the efforts each accepts. Returns thread_id.",
                 "inputSchema": schema(json!({
                     "thread": chat_thread(),
-                    "agent": { "type": "string", "description": "Switch the thread to this agent: claude, codex, opencode, antigravity, kiro." },
+                    "agent": { "type": "string", "description": "Switch the thread to this agent: claude, codex, opencode, antigravity, kiro, copilot." },
                     "model": chat_model(),
                     "effort": chat_effort(),
                     "permission_mode": chat_permission_mode(),
@@ -637,7 +637,7 @@ impl Tool {
                 "title": "List an agent's models",
                 "description": "The models a chat agent offers on the project's machine, as the Chat panel's model picker lists them: id (what model takes), display_name, description, is_default, and efforts, the reasoning efforts it accepts (lowest first), with default_effort.",
                 "inputSchema": schema(json!({
-                    "agent": { "type": "string", "description": "claude, codex, opencode, antigravity, kiro (default claude).", "default": "claude" },
+                    "agent": { "type": "string", "description": "claude, codex, opencode, antigravity, kiro, copilot (default claude).", "default": "claude" },
                     "project": project(),
                 }), &[]),
                 "annotations": { "readOnlyHint": true },

@@ -8,6 +8,7 @@
 //! Each part of the window lives in its own file here.
 
 mod actions;
+mod agent_tabs;
 mod branch;
 mod editor_area;
 mod editors;
@@ -25,6 +26,7 @@ use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 use std::rc::Rc;
 
+use agent_chat_ui::panel::agent::AgentView;
 use code_code_core::events::{DocumentId, TerminalId, WorkspaceId};
 use code_code_core::handle::WorkspaceHandle;
 use code_code_core::plugin::remote::{Found, Opening};
@@ -87,6 +89,26 @@ impl ColumnWidths {
     }
 }
 
+/// How wide the left column, or one of its panels, is laid out.
+#[derive(Clone, Copy)]
+enum ColumnWidth {
+    /// As wide as its panels, or as the panel was left.
+    Panels(Pixels),
+    /// All the width the rest leaves: the column while the editor area is hidden, and
+    /// its last panel then.
+    Fill,
+}
+
+impl ColumnWidth {
+    /// Size `element`, as wide as the column or the panel, to this.
+    fn apply<E: Styled>(self, element: E) -> E {
+        match self {
+            Self::Panels(width) => element.w(width).flex_none(),
+            Self::Fill => element.flex_1().min_w_0(),
+        }
+    }
+}
+
 /// The key context of a workspace's view, for the keys that act on the workspace.
 const KEY_CONTEXT: &str = "Workspace";
 
@@ -133,6 +155,11 @@ pub struct WorkspaceView {
     terminal_tabs_scroll: StripScroll<TerminalId>,
     /// Call stack, locals and watches of the paused app.
     debug_panel: Entity<DebugPanel>,
+    /// The chats' subagents shown as tabs of the terminal panel, after its terminals.
+    agent_tabs: Vec<Entity<AgentView>>,
+    /// The subagent tab shown in place of the terminal or Debug tab the workspace
+    /// selected; `None` while that one shows.
+    shown_agent: Option<usize>,
     /// The panels of the left column.
     panels: Panels,
     /// What the window remembers between sessions: the panels' sizes, the right panel's tab.
@@ -208,6 +235,8 @@ impl WorkspaceView {
             state,
             open_commands,
             remote_commands,
+            agent_tabs: Vec::new(),
+            shown_agent: None,
             branch_anchor: PopupAnchor::default(),
             status_details_anchor: PopupAnchor::default(),
             palette: None,
@@ -363,8 +392,13 @@ impl WorkspaceView {
     fn apply_focus(&mut self, focus: Focus, window: &mut Window, cx: &mut Context<Self>) {
         match focus {
             Focus::Default => self.focus_default(window, cx),
-            Focus::Document(id) => self.editors.focus(id, window, cx),
+            Focus::Document(id) => {
+                self.show_editor_area(cx);
+                self.editors.focus(id, window, cx);
+            }
             Focus::Terminal(id) => {
+                self.show_editor_area(cx);
+                self.leave_agent_tab(cx);
                 if let Some(view) = self.terminals.get(&id) {
                     let handle = view.read(cx).focus_handle(cx);
                     handle.focus(window, cx);
@@ -400,16 +434,50 @@ impl WorkspaceView {
         cx.emit(WorkspaceEvent::OpenProject(path));
     }
 
+    /// How wide the left column is: as its panels, or all the width the right panel
+    /// leaves while the editor area is hidden; `None` while every panel of it is hidden.
+    fn column_width(&self, widths: ColumnWidths) -> Option<ColumnWidth> {
+        let total = widths.total()?;
+        Some(if self.editor_area_visible() {
+            ColumnWidth::Panels(total)
+        } else {
+            ColumnWidth::Fill
+        })
+    }
+
+    /// Size `element`, the part of the title bar or the status bar right of the left
+    /// column that is `column` wide: the rest of the bar, or, beside a column that fills
+    /// the window, as wide as the right panel under it.
+    fn size_beside_column<E: Styled>(&self, column: Option<ColumnWidth>, element: E) -> E {
+        match column {
+            Some(ColumnWidth::Fill) if self.right_panel_visible() => element.w(self.right_panel_width()).flex_none(),
+            Some(ColumnWidth::Fill) => element.flex_none(),
+            _ => element.flex_1().min_w_0(),
+        }
+    }
+
     /// The left column: one panel holding the Lead, the Projects panel and the Chat
     /// panel that show, side by side, under one part of the title bar and over one part
-    /// of the status bar.
-    fn render_left_column(&self, widths: ColumnWidths) -> Div {
-        h_flex()
-            .h_full()
-            .flex_none()
-            .when(widths.lead.is_some(), |el| el.child(self.panels.lead.clone()))
-            .when(widths.projects.is_some(), |el| el.child(self.panels.projects.clone()))
-            .when(widths.chat.is_some(), |el| el.child(self.panels.chat.clone()))
+    /// of the status bar. When it is to `Fill`, its last panel takes the width the
+    /// others leave.
+    fn render_left_column(&self, widths: ColumnWidths, width: ColumnWidth) -> Div {
+        let shown: Vec<(Pixels, AnyView)> = [
+            (widths.lead, AnyView::from(self.panels.lead.clone())),
+            (widths.projects, AnyView::from(self.panels.projects.clone())),
+            (widths.chat, AnyView::from(self.panels.chat.clone())),
+        ]
+        .into_iter()
+        .filter_map(|(panel_width, panel)| Some((panel_width?, panel)))
+        .collect();
+        let last = shown.len().saturating_sub(1);
+        let panels = shown.into_iter().enumerate().map(|(ix, (panel_width, panel))| {
+            let slot = match width {
+                ColumnWidth::Fill if ix == last => ColumnWidth::Fill,
+                _ => ColumnWidth::Panels(panel_width),
+            };
+            slot.apply(div().h_full()).child(panel)
+        });
+        width.apply(h_flex().h_full()).children(panels)
     }
 }
 
@@ -424,14 +492,23 @@ impl Render for WorkspaceView {
         let (background, foreground) = (cx.theme().background, cx.theme().foreground);
         let show_terminal = self.model.read().bottom_panel_visible();
         let widths = self.panels.widths(cx);
-        let (bottom_height, right_width) = {
-            let state = self.state.borrow();
-            (state.bottom_panel_height.map_or(px(240.), px), state.right_panel_width.map_or(px(340.), px))
-        };
+        let bottom_height = self.state.borrow().bottom_panel_height.map_or(px(240.), px);
+        let right_width = self.right_panel_width();
+        let column = self.column_width(widths);
+        let right_visible = self.right_panel_visible();
         let center = v_resizable("center")
             .on_resize(self.remember_size(|state, height| state.bottom_panel_height = Some(height)))
             .child(resizable_panel().child(self.render_editor_area(cx)))
             .child(resizable_panel().size(bottom_height).visible(show_terminal).child(self.render_terminal_panel(cx)));
+        let main = h_resizable("main")
+            .on_resize(self.remember_size(|state, width| state.right_panel_width = Some(width)))
+            .child(resizable_panel().visible(self.editor_area_visible()).child(center))
+            .child(resizable_panel().size(right_width).size_range(px(180.)..px(900.)).visible(right_visible).child(self.render_right_panel(cx)));
+        // While the left column fills the window, the right panel keeps its width beside it.
+        let main = match column {
+            Some(ColumnWidth::Fill) => right_visible.then(|| div().h_full().w(right_width).flex_none().child(main)),
+            _ => Some(div().flex_1().min_w_0().h_full().child(main)),
+        };
         let root = v_flex().relative().size_full().key_context(KEY_CONTEXT).track_focus(&self.focus).bg(background).text_color(foreground);
         Self::handle_actions(root, cx)
             .child(self.render_title_bar(cx))
@@ -439,21 +516,8 @@ impl Render for WorkspaceView {
                 h_flex()
                     .flex_1()
                     .min_h_0()
-                    .when(widths.total().is_some(), |el| el.child(self.render_left_column(widths)))
-                    .child(
-                        div().flex_1().min_w_0().h_full().child(
-                            h_resizable("main")
-                                .on_resize(self.remember_size(|state, width| state.right_panel_width = Some(width)))
-                                .child(resizable_panel().child(center))
-                                .child(
-                                    resizable_panel()
-                                        .size(right_width)
-                                        .size_range(px(180.)..px(900.))
-                                        .visible(self.right_panel_visible())
-                                        .child(self.render_right_panel(cx)),
-                                ),
-                        ),
-                    ),
+                    .when_some(column, |el, width| el.child(self.render_left_column(widths, width)))
+                    .children(main),
             )
             .child(self.render_status_bar(cx))
             .children(self.render_status_popup(cx))

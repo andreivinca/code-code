@@ -12,7 +12,7 @@ use gpui_kit::*;
 use code_code_core::plugin::{RunChoice, RunMenu};
 use code_code_core::workspace::{Command, RunState, Step};
 
-use super::WorkspaceView;
+use super::{ColumnWidth, WorkspaceView};
 use super::actions::*;
 use crate::theme;
 use crate::ui::buttons;
@@ -26,10 +26,18 @@ impl WorkspaceView {
         // top of the window to the bottom. The main menu is in it; with every panel of the
         // column hidden, before the document tabs.
         let menu = self.render_main_menu(cx);
-        let (column, menu) = match self.panels.widths(cx).total() {
+        let column_width = self.column_width(self.panels.widths(cx));
+        let (column, menu) = match column_width {
             Some(width) => (Some(self.render_left_part(width, menu, cx)), None),
             None => (None, Some(menu)),
         };
+        let doc_tabs = self.editor_area_visible().then(|| self.render_doc_tabs(cx)).flatten();
+        let rest = self
+            .size_beside_column(column_width, h_flex())
+            .h_full()
+            .items_center()
+            .child(div().flex_1().min_w_0().h_full().overflow_hidden().children(doc_tabs))
+            .child(self.render_toolbar(cx));
         // No bottom border: the left part joins the panels below, the active tab the editor.
         TitleBar::new().pl_0().border_b_0().child(
             h_flex()
@@ -42,18 +50,16 @@ impl WorkspaceView {
                 .children(menu.map(|menu| {
                     h_flex().h_full().flex_none().px_2().when(cfg!(target_os = "macos"), |el| el.pl(TRAFFIC_LIGHTS)).child(menu)
                 }))
-                .child(div().flex_1().min_w_0().h_full().overflow_hidden().children(self.render_doc_tabs(cx)))
-                .child(self.render_toolbar(cx)),
+                .child(rest),
         )
     }
 
-    /// The part of the title bar above the left column, `width` wide, holding the main
+    /// The part of the title bar above the left column, as wide as it, holding the main
     /// menu and leaving room for the traffic lights on macOS.
-    fn render_left_part(&self, width: Pixels, menu: AnyElement, cx: &App) -> Div {
-        h_flex()
-            .w(width)
+    fn render_left_part(&self, width: ColumnWidth, menu: AnyElement, cx: &App) -> Div {
+        width
+            .apply(h_flex())
             .h_full()
-            .flex_none()
             .px_2()
             .when(cfg!(target_os = "macos"), |el| el.pl(TRAFFIC_LIGHTS))
             // Continues the column's divider up to the top edge.
@@ -128,6 +134,7 @@ impl WorkspaceView {
                                     .menu("Projects", Box::new(ToggleProjects))
                                     .menu("Chat", Box::new(ToggleChat))
                                     .menu("Right Panel", Box::new(ToggleRightPanel))
+                                    .menu("Editor Area", Box::new(ToggleEditorArea))
                                     .menu("Sync with Active Document", Box::new(RevealInExplorer))
                                     .separator()
                                     .menu(explorer_title.clone(), Box::new(ShowExplorer))

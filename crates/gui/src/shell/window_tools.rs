@@ -12,6 +12,7 @@ use serde_json::{Value, json};
 const SET_LEAD_PANEL_VISIBILITY: &str = "set_lead_panel_visibility";
 const SET_PROJECTS_PANEL_VISIBILITY: &str = "set_projects_panel_visibility";
 const SET_RIGHT_PANEL_VISIBILITY: &str = "set_right_panel_visibility";
+const SET_EDITOR_AREA_VISIBILITY: &str = "set_editor_area_visibility";
 const SELECT_RIGHT_PANEL_TAB: &str = "select_right_panel_tab";
 const SET_CHANGES_LAYOUT: &str = "set_changes_layout";
 const SET_PROJECTS_VIEW: &str = "set_projects_view";
@@ -52,6 +53,13 @@ impl WindowTools for DesktopWindowTools {
                 "name": SET_RIGHT_PANEL_VISIBILITY,
                 "title": "Show or hide the right panel",
                 "description": "Show or hide the window's right panel (Solution Explorer, Search, Changes), as the toggle at the right end of the status bar does. Remembered. Returns whether it is shown.",
+                "inputSchema": visible,
+                "annotations": annotations,
+            }),
+            json!({
+                "name": SET_EDITOR_AREA_VISIBILITY,
+                "title": "Show or hide the editor area",
+                "description": "Show or hide the window's editor area (the open files and the terminal panel), as the toggle at the right end of the status bar does; while it is hidden, the left column takes its width. Opening a file shows it again. Remembered. Returns whether it is shown.",
                 "inputSchema": visible,
                 "annotations": annotations,
             }),
@@ -139,6 +147,11 @@ impl WindowTools for DesktopWindowTools {
                 let visible = args.required_boolean("visible")?;
                 ide.update(|ide| ide.set_right_panel_visible(visible));
                 Ok(json!({ "visible": ide.read().right_panel_visible() }))
+            }
+            SET_EDITOR_AREA_VISIBILITY => {
+                let visible = args.required_boolean("visible")?;
+                ide.update(|ide| ide.set_editor_area_visible(visible));
+                Ok(json!({ "visible": ide.read().editor_area_visible() }))
             }
             SELECT_RIGHT_PANEL_TAB => {
                 let name = args.required_text("tab")?.trim();

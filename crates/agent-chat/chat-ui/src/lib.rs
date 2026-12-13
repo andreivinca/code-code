@@ -29,7 +29,7 @@ mod info_cards;
 mod items;
 pub mod keymap;
 mod model_picker;
-mod panel;
+pub mod panel;
 // Copied from Agentloft with little or no change: the parts only its full app
 // uses stay, so taking a newer version stays a copy.
 #[allow(dead_code)]

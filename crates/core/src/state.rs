@@ -64,6 +64,9 @@ pub struct AppState {
     /// Whether the right panel (Explorer, Search, Changes) is hidden.
     #[serde(default)]
     pub right_panel_hidden: bool,
+    /// Whether the editor area (the open files and the terminal panel) is hidden.
+    #[serde(default)]
+    pub editor_area_hidden: bool,
     /// How the Changes panel lays out the changed files.
     #[serde(default)]
     pub changes_layout: ChangesLayout,
@@ -435,6 +438,21 @@ impl AppState {
         self.right_panel_hidden = !self.right_panel_hidden;
     }
 
+    /// Whether the window shows its editor area (the open files and the terminal panel).
+    pub fn editor_area_visible(&self) -> bool {
+        !self.editor_area_hidden
+    }
+
+    /// Show the window's editor area, or hide it.
+    pub fn set_editor_area_visible(&mut self, visible: bool) -> bool {
+        replace(&mut self.editor_area_hidden, !visible)
+    }
+
+    /// Show the window's editor area when it is hidden, else hide it.
+    pub fn toggle_editor_area(&mut self) {
+        self.editor_area_hidden = !self.editor_area_hidden;
+    }
+
     /// The tab the window's right panel shows.
     pub fn right_panel_tab(&self) -> RightPanelTab {
         self.right_panel_tab.unwrap_or_default()
@@ -503,6 +521,17 @@ mod tests {
         state.set_chat_thread(None, "/src/api", None);
         assert_eq!(state.chat_thread(None, "/src/api"), None);
         assert_eq!(state.chat_threads.len(), 2);
+    }
+
+    #[test]
+    fn the_editor_area_shows_unless_it_was_hidden() {
+        let mut state: AppState = serde_json::from_str("{}").unwrap();
+        assert!(state.editor_area_visible());
+        state.toggle_editor_area();
+        let saved: AppState = serde_json::from_str(&serde_json::to_string(&state).unwrap()).unwrap();
+        assert!(!saved.editor_area_visible());
+        assert!(state.set_editor_area_visible(true));
+        assert!(state.editor_area_visible());
     }
 
     #[test]

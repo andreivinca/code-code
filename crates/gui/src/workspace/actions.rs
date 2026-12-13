@@ -56,6 +56,7 @@ gpui_kit::actions!(
         ToggleProjects,
         ToggleChat,
         ToggleRightPanel,
+        ToggleEditorArea,
         RevealInExplorer,
         RenameInExplorer,
         CopyInExplorer,
@@ -167,6 +168,7 @@ fn palette_commands() -> Vec<(&'static str, Box<dyn Action>)> {
         ("View: Toggle Projects", Box::new(ToggleProjects)),
         ("View: Toggle Chat", Box::new(ToggleChat)),
         ("View: Toggle Right Panel", Box::new(ToggleRightPanel)),
+        ("View: Toggle Editor Area", Box::new(ToggleEditorArea)),
         ("MCP: Open Agent Instructions", Box::new(OpenAgentInstructions)),
     ]
 }
@@ -210,6 +212,7 @@ impl WorkspaceView {
             .on_action(cx.listener(Self::on_toggle_projects))
             .on_action(cx.listener(Self::on_toggle_chat))
             .on_action(cx.listener(Self::on_toggle_right_panel))
+            .on_action(cx.listener(Self::on_toggle_editor_area))
             .on_action(cx.listener(Self::on_reveal))
             .on_action(cx.listener(Self::on_open_agent_instructions))
     }
@@ -398,7 +401,7 @@ impl WorkspaceView {
         self.send(Command::Build { scope: BuildScope::Startup, rebuild: false }, window, cx);
     }
 
-    pub(super) fn on_toggle_terminal(&mut self, _: &ToggleTerminal, window: &mut Window, cx: &mut Context<Self>) {
+    fn on_toggle_terminal(&mut self, _: &ToggleTerminal, window: &mut Window, cx: &mut Context<Self>) {
         self.send(Command::ToggleTerminalPanel, window, cx);
     }
 
@@ -420,6 +423,10 @@ impl WorkspaceView {
 
     fn on_toggle_right_panel(&mut self, _: &ToggleRightPanel, _: &mut Window, cx: &mut Context<Self>) {
         self.toggle_right_panel(cx);
+    }
+
+    fn on_toggle_editor_area(&mut self, _: &ToggleEditorArea, _: &mut Window, cx: &mut Context<Self>) {
+        self.toggle_editor_area(cx);
     }
 
     /// Show the Lead panel, or hide it.

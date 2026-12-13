@@ -1,6 +1,6 @@
 //! The status bar: a part under the left column (a toggle for each of its panels and
 //! the MCP server), then the branch, the last status message, the build's counts, the caret
-//! position and the toggles of the terminal panel and the right panel.
+//! position and the toggles of the editor area and the right panel.
 
 use gpui_kit::component::tooltip::Tooltip;
 use gpui_kit::assets::IconName;
@@ -11,7 +11,7 @@ use gpui_kit::*;
 use code_code_core::workspace::{Content, RunState};
 
 use super::WorkspaceView;
-use super::actions::{ToggleChat, ToggleLead, ToggleProjects, ToggleRightPanel, ToggleTerminal};
+use super::actions::{ToggleChat, ToggleEditorArea, ToggleLead, ToggleProjects, ToggleRightPanel};
 use crate::theme;
 use crate::ui::status_bar;
 use crate::ui::status_details::{Dismissed, StatusDetails};
@@ -40,7 +40,8 @@ impl WorkspaceView {
             RunState::Building | RunState::Running => (rgb(theme::BUSY).into(), rgb(theme::BRIGHT).into()),
         };
         let bg = theme::bar_color(theme.sidebar, bg);
-        let position = workspace.docs().active().and_then(|doc| match doc.content() {
+        let editor_visible = self.editor_area_visible();
+        let position = workspace.docs().active().filter(|_| editor_visible).and_then(|doc| match doc.content() {
             Content::Text { format, .. } => {
                 let pos = doc.cursor();
                 let eol = if format.crlf {
@@ -64,6 +65,7 @@ impl WorkspaceView {
         // holds while the column is hidden): a toggle for each of its panels, and the MCP
         // server agents connect to.
         let widths = self.panels.widths(cx);
+        let column_width = self.column_width(widths);
         let toggles = [
             (PanelToggle { id: "toggle-lead", icon: IconName::Crown, panel: "Lead", action: &ToggleLead, toggle: Self::toggle_lead }, widths.lead.is_some()),
             (PanelToggle { id: "toggle-projects", icon: IconName::FolderTree, panel: "Projects", action: &ToggleProjects, toggle: Self::toggle_projects }, widths.projects.is_some()),
@@ -87,12 +89,11 @@ impl WorkspaceView {
             })
             .tooltip(move |window, cx| Tooltip::new(format!("MCP server for coding agents: {mcp_url} (click to copy)")).build(window, cx));
         let column = h_flex()
-            .map(|el| match widths.total() {
-                Some(width) => el.w(width),
-                None => el.pr_3(),
+            .map(|el| match column_width {
+                Some(width) => width.apply(el),
+                None => el.flex_none().pr_3(),
             })
             .h_full()
-            .flex_none()
             .px_1()
             .gap_0p5()
             .items_center()
@@ -104,7 +105,6 @@ impl WorkspaceView {
             .children(toggles)
             .child(div().w_2())
             .child(mcp);
-        let terminal_visible = workspace.bottom_panel_visible();
         let right_visible = self.right_panel_visible();
         let ide_toggles = h_flex()
             .flex_none()
@@ -113,18 +113,17 @@ impl WorkspaceView {
             .items_center()
             .mr(-OUTSET)
             .child(
-                status_bar::toggle_button("toggle-terminal", Icon::new(IconName::SquareTerminal), terminal_visible, fg)
-                    .tooltip(move |window, cx| Tooltip::new(toggle_label(terminal_visible, "Terminal")).action(&ToggleTerminal, None).build(window, cx))
-                    .on_click(cx.listener(|this, _, window, cx| this.on_toggle_terminal(&ToggleTerminal, window, cx))),
+                status_bar::toggle_button("toggle-editor-area", Icon::new(IconName::SquareCode), editor_visible, fg)
+                    .tooltip(move |window, cx| Tooltip::new(toggle_label(editor_visible, "Editor Area")).action(&ToggleEditorArea, None).build(window, cx))
+                    .on_click(cx.listener(|this, _, _, cx| this.toggle_editor_area(cx))),
             )
             .child(
-                status_bar::toggle_button("toggle-right-panel", Icon::new(IconName::PanelRight), right_visible, fg)
+                status_bar::toggle_button("toggle-right-panel", Icon::new(IconName::Files), right_visible, fg)
                     .tooltip(move |window, cx| Tooltip::new(toggle_label(right_visible, "Right Panel")).action(&ToggleRightPanel, None).build(window, cx))
                     .on_click(cx.listener(|this, _, _, cx| this.toggle_right_panel(cx))),
             );
-        let right = h_flex()
-            .flex_1()
-            .min_w_0()
+        let right = self
+            .size_beside_column(column_width, h_flex())
             .h_full()
             .px_3()
             .gap_4()

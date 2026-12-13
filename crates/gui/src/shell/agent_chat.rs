@@ -6,6 +6,7 @@
 use std::path::Path;
 
 use agent_chat_ui::chat::ChatView;
+use agent_chat_ui::panel::agent::AgentView;
 use agent_chat_ui::store::{AppStore, Open, StoreEvent};
 use agent_chat_ui::windows;
 use code_code_chat::link::Opener;
@@ -13,7 +14,7 @@ use code_code_chat::runtime;
 use code_code_chat::threads::DEFAULT_AGENT;
 use code_code_core::state::SharedState;
 use gpui_kit::*;
-use loft_protocol::{HarnessId, ThreadId};
+use loft_protocol::{HarnessId, ThreadId, TurnId};
 
 use super::Shell;
 use crate::theme;
@@ -30,8 +31,9 @@ pub(super) struct AgentChat {
 impl AgentChat {
     /// The chat of folder `dir` on `machine` (this one for `None`), shown in `window`
     /// on the thread it showed last as `state` remembers it, else on its list of
-    /// threads, where a new thread starts in `dir`; the files it names open in the
-    /// projects of that machine through `shell`.
+    /// threads, where a new thread starts in `dir`; the files it names, those its turns
+    /// changed, the turns' changes and its subagents open in the projects of that machine
+    /// through `shell`.
     pub(super) fn open<T: 'static>(
         opener: &Opener,
         shell: WeakEntity<Shell>,
@@ -52,16 +54,54 @@ impl AgentChat {
         let shown = Self::remember_shown(&view, state, machine.clone(), dir, cx);
         windows::embed(window.window_handle(), &store, cx);
         let events = cx.subscribe_in(&store, window, move |_, store, event: &StoreEvent, window, cx| {
-            let StoreEvent::OpenFile { thread_id, rel_path } = event else {
-                return;
-            };
-            let Some(cwd) = store.read(cx).thread_cwd(thread_id, cx) else {
-                return;
-            };
-            let path = Path::new(&cwd).join(rel_path);
-            let _ = shell.update(cx, |shell, cx| shell.open_chat_file(machine.as_deref(), path, window, cx));
+            Self::follow(event, store, &shell, machine.as_deref(), window, cx);
         });
         Self { view, _events: events, _shown: shown }
+    }
+
+    /// Do in the window what `event` of the chat's `store` asks, through `shell`: open a
+    /// file, show a turn's changes or a subagent, in the projects of `machine`. Done once
+    /// the chat's update is over, since showing a project updates the panels holding it.
+    fn follow<T: 'static>(event: &StoreEvent, store: &Entity<AppStore>, shell: &WeakEntity<Shell>, machine: Option<&str>, window: &mut Window, cx: &mut Context<T>) {
+        let (shell, machine) = (shell.clone(), machine.map(str::to_string));
+        match event {
+            StoreEvent::OpenFile { thread_id, rel_path } | StoreEvent::OpenTurnDiff { thread_id, path: Some(rel_path), .. } => {
+                let Some(cwd) = store.read(cx).thread_cwd(thread_id, cx) else {
+                    return;
+                };
+                let path = Path::new(&cwd).join(rel_path);
+                window.defer(cx, move |window, cx| {
+                    let _ = shell.update(cx, |shell, cx| shell.open_chat_file(machine.as_deref(), path, window, cx));
+                });
+            }
+            StoreEvent::OpenTurnDiff { thread_id, turn_id, path: None } => {
+                let Some(cwd) = store.read(cx).thread_cwd(thread_id, cx) else {
+                    return;
+                };
+                let first = Self::first_change(store, thread_id, turn_id, cx).map(|rel_path| Path::new(&cwd).join(rel_path));
+                window.defer(cx, move |window, cx| {
+                    let _ = shell.update(cx, |shell, cx| shell.show_chat_changes(machine.as_deref(), Path::new(&cwd), first, window, cx));
+                });
+            }
+            StoreEvent::OpenAgent { thread_id, item_id } => {
+                let Some(cwd) = store.read(cx).thread_cwd(thread_id, cx) else {
+                    return;
+                };
+                let subagent = cx.new(|cx| AgentView::new(store.clone(), thread_id.clone(), item_id.clone(), cx));
+                window.defer(cx, move |window, cx| {
+                    let _ = shell.update(cx, |shell, cx| shell.open_chat_subagent(machine.as_deref(), Path::new(&cwd), subagent, window, cx));
+                });
+            }
+            _ => {}
+        }
+    }
+
+    /// The first file turn `turn_id` of thread `thread_id` changed, relative to the
+    /// thread's folder, as its changed-files card lists them.
+    fn first_change(store: &Entity<AppStore>, thread_id: &ThreadId, turn_id: &TurnId, cx: &App) -> Option<String> {
+        let thread = store.read(cx).threads.get(thread_id)?.read(cx);
+        let turn = thread.model.as_ref()?.turns.iter().find(|turn| turn.id == *turn_id)?;
+        Some(turn.changes.as_ref()?.first()?.path.clone())
     }
 
     /// Keep in `state` the thread `view` shows, the chat of folder `dir` on `machine`,

@@ -2,7 +2,8 @@
 //! the machine whose Lead the Lead panel shows. Its projects come first, under the
 //! panel's header; then each machine it added, which shows its projects and the machines
 //! it added once expanded, as deep as they go. The header opens a project on the Lead's
-//! machine; each machine's row opens one there and shows its Lead.
+//! machine, and adds a machine while that is this one; each machine's row opens a project
+//! there and shows its Lead.
 
 mod agents;
 mod guides;
@@ -16,6 +17,7 @@ use gpui_kit::component::{ActiveTheme as _, Icon, Sizable as _, h_flex, v_flex};
 use gpui_kit::*;
 
 use std::collections::HashMap;
+use std::rc::Rc;
 
 use super::Shell;
 use super::column::{self, ResizeDrag};
@@ -24,6 +26,7 @@ use code_code_chat::link::Opener;
 use code_code_core::state::{ProjectsView, SharedState};
 
 use crate::ui::panel_header;
+use crate::workspace::RemoteCommand;
 use open::open_button;
 use rows::Row;
 use tree::{Machine, Tree};
@@ -38,14 +41,17 @@ pub struct ProjectsPanel {
     _search_changed: Subscription,
     /// Which projects have coding agents at work, for their rows' dots.
     agents: AgentWatch,
+    /// The remote plugins' entries that add a machine, in the header's menu.
+    remote_commands: Rc<[RemoteCommand]>,
 }
 
 const MIN_PANEL_WIDTH: Pixels = px(140.);
 const MAX_PANEL_WIDTH: Pixels = px(600.);
 
 impl ProjectsPanel {
-    /// The panel at the width it had last time.
-    pub(super) fn new(shell: WeakEntity<Shell>, state: SharedState, opener: Opener, window: &mut Window, cx: &mut Context<Self>) -> Self {
+    /// The panel at the width it had last time, whose header adds machines with
+    /// `remote_commands`.
+    pub(super) fn new(shell: WeakEntity<Shell>, state: SharedState, opener: Opener, remote_commands: Rc<[RemoteCommand]>, window: &mut Window, cx: &mut Context<Self>) -> Self {
         let width = state.borrow().projects_width.map(px).unwrap_or(px(220.)).clamp(MIN_PANEL_WIDTH, MAX_PANEL_WIDTH);
         let search = cx.new(|cx| InputState::new(window, cx).placeholder("Search projects"));
         let search_changed = cx.subscribe(&search, |this, input, event: &InputEvent, cx| {
@@ -54,7 +60,7 @@ impl ProjectsPanel {
                 this.change_view(|view| view.search = text, cx);
             }
         });
-        Self { shell, state, width, search, _search_changed: search_changed, agents: AgentWatch::new(opener) }
+        Self { shell, state, width, search, _search_changed: search_changed, agents: AgentWatch::new(opener), remote_commands }
     }
 
     /// Watch for agents at work on the machines of `folders`, a folder of a project
@@ -146,8 +152,13 @@ impl ProjectsPanel {
     }
 
     /// The heading of the tree's root, under the search, with the button that opens a
-    /// project on `root`, the machine whose Lead shows (`None` for this one).
+    /// project on `root`, the machine whose Lead shows (`None` for this one), and adds a
+    /// machine while that is this one: machines are added from here only.
     fn render_header(&self, root: Option<String>, cx: &mut Context<Self>) -> Div {
+        let remotes: &[RemoteCommand] = match root {
+            None => &self.remote_commands,
+            Some(_) => &[],
+        };
         h_flex()
             .pl_3()
             .pr_2()
@@ -156,7 +167,7 @@ impl ProjectsPanel {
             .text_xs()
             .text_color(cx.theme().muted_foreground)
             .child(div().flex_1().min_w_0().font_weight(FontWeight::SEMIBOLD).child("Projects"))
-            .child(open_button("add-project", root, &self.shell, cx))
+            .child(open_button("add-project", root, remotes, &self.shell, cx))
     }
 }
 
@@ -181,9 +192,7 @@ impl Render for ProjectsPanel {
         v_flex()
             .id("projects-panel")
             .relative()
-            .w(self.width)
-            .h_full()
-            .flex_none()
+            .size_full()
             .bg(background)
             .on_drag_move(cx.listener(|this, e: &DragMoveEvent<ResizeDrag<Self>>, _, cx| {
                 this.width = column::dragged_width(e, MIN_PANEL_WIDTH, MAX_PANEL_WIDTH);

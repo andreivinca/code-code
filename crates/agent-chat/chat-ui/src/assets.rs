@@ -115,6 +115,7 @@ gpui_kit::assets::icon_assets!(
         Moon,
         PanelLeft,
         Paperclip,
+        MessagesSquare,
         PanelRight,
         Plus,
         Presentation,
@@ -323,6 +324,8 @@ fn brand_svg(path: &str) -> Option<&'static [u8]> {
         "brand/opencode.svg" => include_bytes!("../assets/brand/opencode.svg"),
         // kirodotdev/KiroCrew, website/src/assets/kiro-ghost-mark.svg.
         "brand/kiro.svg" => include_bytes!("../assets/brand/kiro.svg"),
+        // Simple Icons (CC0), githubcopilot.svg.
+        "brand/githubcopilot.svg" => include_bytes!("../assets/brand/githubcopilot.svg"),
         _ => return None,
     })
 }

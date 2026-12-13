@@ -74,6 +74,8 @@ pub struct ChatView {
     /// The last thing the store asked to tell the user, and whether it is
     /// an error.
     notice: Option<(String, bool)>,
+    /// What a slow action is doing (creating a fork), until it is done.
+    progress: Option<String>,
     /// The list of threads or one thread's chat.
     screen: Screen,
     /// The list's search box.
@@ -123,6 +125,7 @@ impl ChatView {
             timeline_widths: Default::default(),
             peek: None,
             notice: None,
+            progress: None,
             screen: if on_list { Screen::Threads } else { Screen::Chat },
             search,
             header_end: None,
@@ -160,8 +163,118 @@ impl ChatView {
                     composer.update(cx, |c, cx| c.focus(window, cx));
                 }
             }
+            StoreEvent::Progress { message } => {
+                self.progress = message.clone();
+                cx.notify();
+            }
+            StoreEvent::EditQueued { thread_id, id } => {
+                self.edit_queued(thread_id, *id, window, cx);
+            }
+            StoreEvent::CommandsUpdated => {
+                if let Some(tid) = self.store.read(cx).selected.clone()
+                    && let Some(composer) = self.composers.get(&tid).cloned()
+                    && gpui_kit::Focusable::focus_handle(composer.read(cx), cx).is_focused(window)
+                {
+                    let (text, cursor) = {
+                        let c = composer.read(cx);
+                        (c.value().to_string(), c.cursor())
+                    };
+                    if matches!(
+                        crate::completion::trigger(&text, cursor),
+                        Some((crate::completion::Kind::Slash, _, _))
+                    ) {
+                        self.refresh_completion(&tid, &composer, cx);
+                    }
+                }
+            }
             _ => {}
         }
+    }
+
+    fn edit_queued(
+        &mut self,
+        thread_id: &ThreadId,
+        id: u64,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let Some(q) = self.store.read(cx).queued(thread_id, id, cx) else {
+            return;
+        };
+        self.store.update(cx, |s, cx| s.dequeue(thread_id, id, cx));
+        // Threads it carried as context come back as chips.
+        let (text, threads) = crate::thread_ref::split(&q.text);
+        self.back_to_composer(thread_id, &text, window, cx);
+        if !threads.is_empty() {
+            let waiting = self.pasted.entry(thread_id.clone()).or_default();
+            for thread in threads {
+                let line = thread.to_text();
+                if !waiting.contains(&line) {
+                    waiting.push(line);
+                }
+            }
+        }
+        // Its images are the daemon's by now: read them back.
+        let Some(client) = self.store.read(cx).client() else {
+            return;
+        };
+        let thread_id = thread_id.clone();
+        cx.spawn(async move |this, cx| {
+            let mut images = Vec::new();
+            for a in q.attachments {
+                let mut data = Vec::new();
+                loop {
+                    let part = client
+                        .request(loft_protocol::Request::ReadPath {
+                            path: a.path.clone(),
+                            thread_id: None,
+                            offset: data.len() as u64,
+                        })
+                        .await;
+                    let Ok(loft_protocol::Response::File { file }) = part else {
+                        data.clear();
+                        break;
+                    };
+                    data.extend_from_slice(&file.bytes.0);
+                    if !file.truncated || file.bytes.0.is_empty() {
+                        break;
+                    }
+                }
+                images.extend(crate::attachments::PendingImage::stored(
+                    a.name,
+                    std::path::Path::new(&a.path),
+                    data,
+                ));
+            }
+            let _ = this.update(cx, |this, cx| this.add_images(&thread_id, images, cx));
+        })
+        .detach();
+    }
+
+    /// Put `text` in a thread's composer, ahead of what is typed there.
+    fn back_to_composer(
+        &mut self,
+        thread_id: &ThreadId,
+        text: &str,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let Some(thread) = self.store.read(cx).threads.get(thread_id).cloned() else {
+            return;
+        };
+        let composer = self.composer_for(&thread, window, cx);
+        composer.update(cx, |c, cx| {
+            let current = c.value().to_string();
+            let text = if current.trim().is_empty() {
+                text.to_owned()
+            } else {
+                format!("{}\n\n{}", text, current.trim_end())
+            };
+            let end = text.len();
+            c.set_value(text, window, cx);
+            c.set_selected_range(end..end, cx);
+            c.focus(window, cx);
+        });
     }
 
     /// Put messages the host didn't take back into the composer, so
@@ -2041,7 +2154,7 @@ impl ChatView {
                             .flex_none()
                             .child(
                                 Button::new("show-threads")
-                                    .icon(IconName::PanelLeft)
+                                    .icon(IconName::MessagesSquare)
                                     .ghost()
                                     .small()
                                     .rounded(px(8.))
@@ -2100,6 +2213,22 @@ impl ChatView {
                     .children(end),
             )
             .into_any_element()
+    }
+
+    /// What a slow action is doing, while it does it.
+    fn render_progress(&self, p: &Palette) -> Option<AnyElement> {
+        let message = self.progress.clone()?;
+        Some(
+            h_flex()
+                .flex_none()
+                .px_4()
+                .py_2()
+                .text_sm()
+                .bg(p.hover)
+                .text_color(p.foreground)
+                .child(message)
+                .into_any_element(),
+        )
     }
 
     /// What the store last said went wrong (or right), until dismissed.
@@ -2185,6 +2314,7 @@ impl Render for ChatView {
                 this.answer(DecisionKind::Deny, cx);
             }))
             .when(!listing, |d| d.child(self.render_header(&p, cx)))
+            .children(self.render_progress(&p))
             .children(self.render_notice(&p, cx))
             .child(body)
     }

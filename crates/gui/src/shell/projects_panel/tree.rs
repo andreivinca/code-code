@@ -126,7 +126,7 @@ impl Tree<'_> {
             .children(guides::lines(guides, cx))
             .child(toggle)
             .children((self.lead != Some(name.as_str())).then(|| lead_button(SharedString::from(format!("lead-of-{name}")), Some(name.clone()), self.shell)))
-            .child(open_button(SharedString::from(format!("open-on-{name}")), Some(name.clone()), self.shell, cx))
+            .child(open_button(SharedString::from(format!("open-on-{name}")), Some(name.clone()), &[], self.shell, cx))
             .map(|row| match removable {
                 Some((name, label)) => row
                     .context_menu(move |menu, _, _| {
@@ -144,7 +144,7 @@ impl Tree<'_> {
 /// The button that shows the Lead of `machine` (`None` for this one).
 fn lead_button(id: impl Into<ElementId>, machine: Option<String>, shell: &WeakEntity<Shell>) -> impl IntoElement {
     let shell = shell.clone();
-    buttons::icon_button(id, AssetIcon::Bot, "Show Lead").on_click(move |_, window, cx| {
+    buttons::icon_button(id, AssetIcon::Crown, "Show Lead").on_click(move |_, window, cx| {
         let _ = shell.update(cx, |s, cx| s.show_lead(machine.as_deref(), window, cx));
     })
 }

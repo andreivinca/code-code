@@ -18,6 +18,7 @@ pub fn agent_logo(harness: &str, size: Pixels, p: &Palette) -> AnyElement {
         HarnessId::CODEX => ("brand/openai.svg", p.foreground),
         HarnessId::OPENCODE => ("brand/opencode.svg", p.foreground),
         HarnessId::KIRO => ("brand/kiro.svg", p.foreground),
+        crate::workspace::COPILOT => ("brand/githubcopilot.svg", p.foreground),
         HarnessId::ANTIGRAVITY => {
             static LOGO: OnceLock<Arc<Image>> = OnceLock::new();
             let logo = LOGO.get_or_init(|| {

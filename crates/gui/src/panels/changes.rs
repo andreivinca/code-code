@@ -1,5 +1,6 @@
 //! The Changes panel: the git working tree's changed files as a folder tree or a list.
-//! Clicking a file asks the workspace to show its diff.
+//! Clicking a file asks the workspace to show its diff; so does showing one from
+//! elsewhere (a chat's changed files), which selects it.
 
 use std::collections::BTreeMap;
 use std::path::PathBuf;
@@ -14,6 +15,7 @@ use gpui_kit::*;
 
 use code_code_core::git::{Change, ChangeKind};
 use code_code_core::handle::WeakWorkspaceHandle;
+use code_code_core::paths::same_path;
 use code_code_core::state::{ChangesLayout, SharedState};
 use code_code_core::workspace::{Command, RepoChanges, Reply};
 use crate::theme;
@@ -42,6 +44,9 @@ pub struct ChangesPanel {
     refreshing: bool,
     /// Refresh again once the running one finishes.
     stale: bool,
+    /// The file to select and show the diff of once the changes are read: this one
+    /// when it is among them, else the first; `None` while none is asked for.
+    wanted: Option<Option<PathBuf>>,
     _poll: Task<()>,
 }
 
@@ -71,6 +76,7 @@ impl ChangesPanel {
             loaded: false,
             refreshing: false,
             stale: false,
+            wanted: None,
             _poll: poll,
         };
         this.refresh(cx);
@@ -118,10 +124,38 @@ impl ChangesPanel {
                 }
                 if std::mem::take(&mut this.stale) {
                     this.refresh(cx);
+                } else {
+                    this.show_wanted(cx);
                 }
             });
         })
         .detach();
+    }
+
+    /// Read the changes again, then select the file at `path` and show its diff; the
+    /// first file when `path` is `None` or not among them.
+    pub fn show_change(&mut self, path: Option<PathBuf>, cx: &mut Context<Self>) {
+        self.wanted = Some(path);
+        self.refresh(cx);
+    }
+
+    /// Select the file [`Self::show_change`] asked for, revealed in the tree, and show
+    /// its diff.
+    fn show_wanted(&mut self, cx: &mut Context<Self>) {
+        let Some(path) = self.wanted.take() else {
+            return;
+        };
+        let ix = path.and_then(|path| self.changes.iter().position(|change| same_path(&change.path, &path))).unwrap_or(0);
+        let Some(change) = self.changes.get(ix).cloned() else {
+            return;
+        };
+        let id = SharedString::from(file_id(ix));
+        self.tree.update(cx, |tree, cx| {
+            tree.reveal_item(&id, ScrollStrategy::Center, cx);
+            let row = tree.index_of(&id);
+            tree.set_selected_index(row, cx);
+        });
+        cx.emit(ChangesEvent::OpenDiff(change));
     }
 
     /// Lay the rows out again if the remembered layout is not the one they have.

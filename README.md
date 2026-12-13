@@ -33,7 +33,7 @@ JavaScript code intelligence from TypeScript's. Runs on Windows and Linux.
 - **The Lead** (far left): one chat per machine with the coding agents leading the work on
   that machine (Claude orchestrating the projects, say), working in its home folder. The
   agents run in agent-chat's host on that machine, so they go on with the window closed.
-- **Other machines** (**+** in the Lead panel's header > Add Remote code-code Machine...):
+- **Other machines** (**+** in the Projects panel's header > Add Remote code-code Machine...):
   another machine's code-code, reached over ssh like VS Code's Remote-SSH. The Projects panel
   is a tree that follows the Lead: the projects of the machine whose Lead you see, kept in step
   with the ones it has open, then each machine it added, with the computer's name (`user@host`)
@@ -181,7 +181,7 @@ The window adds tools for its own layout:
 
 | Tool | What it does |
 | --- | --- |
-| `set_lead_panel_visibility` / `set_projects_panel_visibility` / `set_right_panel_visibility` | Show or hide the Lead panel / the Projects panel / the right panel |
+| `set_lead_panel_visibility` / `set_projects_panel_visibility` / `set_right_panel_visibility` / `set_editor_area_visibility` | Show or hide the Lead panel / the Projects panel / the right panel / the editor area (open files and terminals) |
 | `select_right_panel_tab` | Show the Solution Explorer, Search or Changes in the right panel |
 | `set_changes_layout` | Lay out the Changes panel as a tree or a list |
 | `set_projects_view` | Search the Projects panel, and expand or collapse its machines |

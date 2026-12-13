@@ -32,6 +32,16 @@ impl Ide {
         self.remember(|state| state.set_right_panel_visible(visible));
     }
 
+    /// Whether the window shows its editor area (the open files and the terminal panel).
+    pub fn editor_area_visible(&self) -> bool {
+        self.state.borrow().editor_area_visible()
+    }
+
+    /// Show the window's editor area, or hide it; remembered.
+    pub fn set_editor_area_visible(&mut self, visible: bool) {
+        self.remember(|state| state.set_editor_area_visible(visible));
+    }
+
     /// The tab the window's right panel shows.
     pub fn right_panel_tab(&self) -> RightPanelTab {
         self.state.borrow().right_panel_tab()

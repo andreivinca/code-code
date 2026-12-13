@@ -1,5 +1,6 @@
 //! The terminal panel of a workspace: its tabs (shells, the build, the running
-//! apps, and the Debug tab while debugging) and the view of the one shown.
+//! apps, the Debug tab while debugging, and the chats' subagents) and the view of the
+//! one shown.
 
 use code_code_core::workspace::Command;
 use gpui_kit::component::tooltip::Tooltip;
@@ -19,21 +20,28 @@ impl WorkspaceView {
         let strip = TabStrip { workspace: self.model.id(), kind: TabKind::Terminals };
         let workspace = self.model.read();
         let debugging = workspace.is_debugging();
-        let debug_shown = workspace.debug_tab_shown();
+        let agent_shown = self.shown_agent.is_some();
+        let debug_shown = workspace.debug_tab_shown() && !agent_shown;
         let debug_tab = debugging.then(|| {
             tabs::tab("debug-tab", "debug-tab".into(), debug_shown, colors)
                 .child(Icon::new(gpui_kit::assets::IconName::Bug).xsmall().text_color(muted))
                 .child("Debug")
                 .tooltip(|window, cx| Tooltip::new("Debug").action(&ShowDebug, None).build(window, cx))
-                .on_click(cx.listener(|this, _, window, cx| this.on_show_debug(&ShowDebug, window, cx)))
+                .on_click(cx.listener(|this, _, window, cx| {
+                    this.leave_agent_tab(cx);
+                    this.on_show_debug(&ShowDebug, window, cx);
+                }))
         });
         let terminals = workspace.terminal_tabs();
         let tabs: Vec<_> = terminals
             .iter()
             .enumerate()
             .map(|(ix, terminal)| {
-                let is_active = !debug_shown && Some(ix) == terminals.active_index();
-                let select = cx.listener(move |this, _, window, cx| this.send(Command::SelectTerminalTab { ix }, window, cx));
+                let is_active = !debug_shown && !agent_shown && Some(ix) == terminals.active_index();
+                let select = cx.listener(move |this, _, window, cx| {
+                    this.leave_agent_tab(cx);
+                    this.send(Command::SelectTerminalTab { ix }, window, cx);
+                });
                 let weak = cx.weak_entity();
                 let close = move |window: &mut Window, cx: &mut App| {
                     let _ = weak.update(cx, |this, cx| this.send(Command::CloseTerminal { ix }, window, cx));
@@ -46,7 +54,10 @@ impl WorkspaceView {
                 terminal_tabs::terminal_tab(ix, strip, terminal, is_active, colors, handlers, cx)
             })
             .collect();
-        let body = if debug_shown {
+        let agent_tabs = self.render_agent_tabs(colors, cx);
+        let body = if agent_shown {
+            self.render_shown_agent()
+        } else if debug_shown {
             Some(self.debug_panel.clone().into_any_element())
         } else {
             terminals.active().and_then(|t| self.terminals.get(&t.id)).map(|view| view.clone().into_any_element())
@@ -60,7 +71,7 @@ impl WorkspaceView {
                     .flex_none()
                     .bg(colors.strip)
                     .child(
-                        tabs::strip("terminal-tabs", strip).flex_1().min_w_0().track_scroll(self.terminal_tabs_scroll.handle()).children(debug_tab).children(tabs).child(
+                        tabs::strip("terminal-tabs", strip).flex_1().min_w_0().track_scroll(self.terminal_tabs_scroll.handle()).children(debug_tab).children(tabs).children(agent_tabs).child(
                             terminal_tabs::new_terminal_button(
                                 "new-terminal",
                                 "New Terminal (Ctrl+Shift+`)",

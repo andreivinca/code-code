@@ -1,6 +1,7 @@
 // Taken from Agentloft (https://github.com/agentloft/agentloft, Apache-2.0) at 3a35dcf:
 // crates/loftd/src/main.rs, and changed: only running the host and its bridge.
 
+use agent_chat_core::copilot;
 use agent_chat_host::{Host, HostOptions};
 use anyhow::Result;
 use clap::{Parser, Subcommand};
@@ -87,6 +88,12 @@ async fn run(paths: Paths) -> Result<()> {
         Arc::new(loft_harness_acp::AcpHarness::opencode()),
         Arc::new(loft_harness_acp::AcpHarness::antigravity()),
         Arc::new(loft_harness_acp::AcpHarness::kiro()),
+        Arc::new(loft_harness_acp::AcpHarness::new(
+            copilot::ID,
+            "GitHub Copilot",
+            copilot::BINARY,
+            copilot::ACP_ARGS.iter().map(|arg| (*arg).to_owned()).collect(),
+        )),
         Arc::new(loft_harness::fake::FakeHarness),
     ];
     if let Ok(cfg) = loft_config::Config::load(&paths) {

@@ -101,9 +101,7 @@ impl Render for ChatPanel {
         let panel = v_flex()
             .id("chat-panel")
             .relative()
-            .w(self.width)
-            .h_full()
-            .flex_none()
+            .size_full()
             .bg(background)
             .on_drag_move(cx.listener(|this, e: &DragMoveEvent<ResizeDrag<Self>>, _, cx| {
                 this.width = column::dragged_width(e, MIN_PANEL_WIDTH, MAX_PANEL_WIDTH);

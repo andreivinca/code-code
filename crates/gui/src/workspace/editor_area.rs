@@ -17,6 +17,7 @@ use super::{TabKind, TabStrip, WorkspaceView};
 use crate::theme;
 use crate::ui::prompts::{self, SaveChoice};
 use crate::ui::tabs::{self, TabColors};
+use crate::ui::rem_size::with_rem_size;
 use crate::ui::{icons, menus, sliding};
 
 /// The key context of a document's editor, where the keys of the find bar and of code
@@ -24,6 +25,25 @@ use crate::ui::{icons, menus, sliding};
 pub(super) const KEY_CONTEXT: &str = "DocumentEditor";
 
 impl WorkspaceView {
+    /// Whether the editor area (the open files and the terminal panel) is shown.
+    pub(super) fn editor_area_visible(&self) -> bool {
+        self.state.borrow().editor_area_visible()
+    }
+
+    /// Show the editor area, or hide it; saved with the next state write.
+    pub(super) fn toggle_editor_area(&mut self, cx: &mut Context<Self>) {
+        self.state.borrow_mut().toggle_editor_area();
+        cx.notify();
+    }
+
+    /// Show the editor area when it is hidden, for a file or terminal it is to show;
+    /// saved with the next state write.
+    pub(super) fn show_editor_area(&mut self, cx: &mut Context<Self>) {
+        if self.state.borrow_mut().set_editor_area_visible(true) {
+            cx.notify();
+        }
+    }
+
     pub(super) fn render_editor_area(&self, cx: &mut Context<Self>) -> AnyElement {
         let theme = cx.theme();
         let active = self.model.read().docs().active().map(Document::id);
@@ -61,7 +81,7 @@ impl WorkspaceView {
                         })
                         .child(v_flex().size_full().children(find_bar).child(Editor::new(editor).bordered(false).flex_1().min_h_0()))
                 }
-                DocView::Diff(state) => el.child(Diff::new(state).size_full().border_0()),
+                DocView::Diff(state) => el.child(with_rem_size(theme::DIFF_REM_SIZE, Diff::new(state).size_full().border_0())),
             })
             .into_any_element()
     }

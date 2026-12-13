@@ -2,11 +2,9 @@
 //! lead the work on a machine, in its home folder. It shows this machine's Lead, or
 //! the Lead of the machine chosen last; the agents run in agent-chat's host on that
 //! machine. Its header goes from machine to machine, as a path that starts at this
-//! machine (`../buildbox` is a machine buildbox, added by a machine added here), and
-//! adds machines.
+//! machine (`../buildbox` is a machine buildbox, added by a machine added here).
 
 use std::collections::HashMap;
-use std::rc::Rc;
 
 use code_code_chat::link::Opener;
 use code_code_core::plugin::remote::{Connection, reached_through, through_all};
@@ -21,7 +19,6 @@ use super::agent_chat::AgentChat;
 use super::column::{self, ResizeDrag};
 use crate::theme;
 use crate::ui::{buttons, panel_header};
-use crate::workspace::RemoteCommand;
 
 /// What the header calls this machine.
 const THIS_MACHINE: &str = "This Machine";
@@ -33,8 +30,6 @@ const MAX_PANEL_WIDTH: Pixels = px(1200.);
 /// while it is visible.
 pub struct LeadPanel {
     shell: WeakEntity<Shell>,
-    /// The remote plugins' entries that add a machine, each a button of the header.
-    remote_commands: Rc<[RemoteCommand]>,
     /// How the chats reach the host of each machine: through the engine.
     opener: Opener,
     /// The Lead shown.
@@ -78,11 +73,10 @@ struct Place {
 
 impl LeadPanel {
     /// The panel, as wide as it was last time and showing nothing until the shell says
-    /// which Lead, whose header adds machines with `remote_commands` and whose chats
-    /// reach their hosts with `opener`.
-    pub(super) fn new(shell: WeakEntity<Shell>, remote_commands: Rc<[RemoteCommand]>, opener: Opener, state: SharedState) -> Self {
+    /// which Lead, whose chats reach their hosts with `opener`.
+    pub(super) fn new(shell: WeakEntity<Shell>, opener: Opener, state: SharedState) -> Self {
         let width = state.borrow().lead_width.map(px).unwrap_or(px(420.)).clamp(MIN_PANEL_WIDTH, MAX_PANEL_WIDTH);
-        Self { shell, remote_commands, opener, shown: ShownLead::default(), chats: HashMap::new(), state, width }
+        Self { shell, opener, shown: ShownLead::default(), chats: HashMap::new(), state, width }
     }
 
     /// Show the Lead `shown`, opening its chat once its machine can be reached. The
@@ -182,12 +176,6 @@ impl LeadPanel {
             .text_sm()
             .children(back)
             .child(div().flex_1().min_w_0().child(switch))
-            .children(self.remote_commands.iter().enumerate().map(|(ix, remote)| {
-                let (shell, kind) = (self.shell.clone(), remote.kind);
-                buttons::icon_button(("add-machine", ix), IconName::Plus, remote.label).on_click(move |_, window, cx| {
-                    let _ = shell.update(cx, |s, cx| s.start_remote_flow(kind, window, cx));
-                })
-            }))
     }
 
     /// What shows while there is no chat to show: the Lead's machine being reached, or
@@ -216,9 +204,7 @@ impl Render for LeadPanel {
         v_flex()
             .id("lead-panel")
             .relative()
-            .w(self.width)
-            .h_full()
-            .flex_none()
+            .size_full()
             .bg(background)
             .on_drag_move(cx.listener(|this, e: &DragMoveEvent<ResizeDrag<Self>>, _, cx| {
                 this.width = column::dragged_width(e, MIN_PANEL_WIDTH, MAX_PANEL_WIDTH);

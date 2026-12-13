@@ -315,6 +315,12 @@ Short records of choices that are not obvious from the code. Newest last.
 - **Amended:** each chat (the Lead of a machine, a project's) opens where it was left, even after
   a restart: the window's state keeps the thread it showed by machine and folder, and a chat
   left on its list opens on it again.
+- **Amended:** what a chat asks of Agentloft's side panel opens in the IDE instead, in the
+  project holding the thread's folder. A turn's **Open diff** shows its Changes tab with the
+  turn's first file selected and its diff open (the working tree's changes, not the turn's
+  own); a subagent is a tab of its terminal panel showing Agentloft's subagent view, a tab of
+  the window's own, as the Debug tab, not one the engine keeps. The window acts once the
+  chat's update is over, since showing a project updates the panels holding the chat.
 - **Consequences:** releases ship `agent-chat-host` beside code-code, and each machine needs
   it beside its code-code. code-code builds with agent-chat checked out beside it. The
   chat's keys are bound in its own key context (`AgentChat`), without its Quit. An approval
