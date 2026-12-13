@@ -38,7 +38,9 @@ code-code context [project]    # what you have in front of you, as JSON, for age
   its row for another) opens a project there; the terminal button on a machine's row shows
   its Lead, and the list then starts at that machine. A right click on the row of a machine
   added here removes it.
-- **Chat panel** (right of the Projects panel): a project's chat with coding agents. The chat
+- **Chat panel** (right of the Projects panel): the chat with coding agents of the project
+  shown. It follows the project: switching projects switches chats, and coming back finds
+  the chat as it was left, like the project's tabs and terminals. The chat
   button on a project's row (shown on hover, and lit while its chat shows) shows it or hides
   it; ☰ > View > Chat or **View: Toggle Chat** does the same for the project shown. It opens
   on the list of threads: search them, click one to open its chat, or start a new one with

@@ -10,7 +10,7 @@ use super::Shell;
 use super::chat_panel::ShownChat;
 
 impl Shell {
-    /// Show the chat of the project at `ix` in the Chat panel, or hide the panel for
+    /// Show the project at `ix` with its chat in the Chat panel, or hide the panel for
     /// `None`; remembered.
     pub fn show_chat(&mut self, ix: Option<usize>, cx: &mut Context<Self>) {
         if let Err(error) = self.ide.update(|ide| ide.show_chat(ix, None)) {
@@ -54,7 +54,7 @@ impl Shell {
         }
     }
 
-    /// The chat the Chat panel shows, as the engine remembers it, and every project
+    /// The chat the Chat panel shows, the project shown's while it shows, and every project
     /// listed, whose chats the panel keeps.
     pub(super) fn chats(&self) -> (Option<ShownChat>, Vec<ChatProject>) {
         let ide = self.ide.read();

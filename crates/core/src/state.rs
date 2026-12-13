@@ -49,9 +49,9 @@ pub struct AppState {
     pub lead_machine: Option<String>,
     /// Width of the Chat panel, right of the Projects panel, in pixels.
     pub chat_width: Option<f32>,
-    /// The project whose chat the Chat panel shows; hidden when `None`.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub chat_project: Option<ChatProject>,
+    /// Whether the Chat panel shows, with the chat of the project shown.
+    #[serde(default)]
+    pub chat_shown: bool,
     /// Height of the bottom panel (a project's terminals), in pixels.
     pub bottom_panel_height: Option<f32>,
     /// Width of the right panel (Explorer, Search, Changes), in pixels.
@@ -71,7 +71,7 @@ pub struct AppState {
     pub machines: Vec<SavedRemote>,
 }
 
-/// A project of the list, as the Chat panel remembers which one it shows.
+/// A project of the list, as the Chat panel keeps its chat.
 #[derive(Debug, Clone, PartialEq, Eq, Hash, Serialize, Deserialize)]
 pub struct ChatProject {
     /// Its path; where it runs, for a remote project.
@@ -385,9 +385,9 @@ impl AppState {
         self.lead_hidden = !self.lead_hidden;
     }
 
-    /// Show the chat of `project` in the window's Chat panel, or hide the panel for `None`.
-    pub fn show_chat(&mut self, project: Option<ChatProject>) -> bool {
-        replace(&mut self.chat_project, project)
+    /// Show the window's Chat panel, or hide it.
+    pub fn show_chat(&mut self, shown: bool) -> bool {
+        replace(&mut self.chat_shown, shown)
     }
 
     /// Whether the window shows its right panel (Explorer, Search, Changes).
