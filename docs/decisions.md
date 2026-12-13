@@ -390,3 +390,37 @@ Short records of choices that are not obvious from the code. Newest last.
   that reports its indexing (rust-analyzer, gopls) gets right counts without a `loaded`
   notification.
 
+## D-24 Live diagnostics for agents, from what the server reports and answers
+
+- **Context:** an agent that changed code learned what it broke only from a build, and read
+  the build's output for it, after every step. The language servers already find the errors
+  as the code changes; the engine ignored what they said. They say it in two ways: gopls
+  reports by itself (`textDocument/publishDiagnostics`), Roslyn and TypeScript 7's server only
+  answer when asked (`textDocument/diagnostic`), and rust-analyzer does both, answering its own
+  checks and reporting `cargo check`'s. Agents mostly edit with their own tools, on the disk,
+  where no server looked: gopls and TypeScript's watch no files themselves.
+- **Decision:** the engine keeps the problems per file, both what a server reports and what it
+  answers, and asks the servers that answer half a second after the last change, as an editor
+  does. It keeps the server's view the disk's: the watcher's changes go to the server
+  (`workspace/didChangeWatchedFiles`), and the files the server reads that changed on the disk
+  are handed to it and followed like open documents (up to 50 at once, more is a checkout; at
+  most 100, the oldest closed first), so a file an agent edited is checked whether or not a
+  tab shows it. Saves are told (`didSave`), which is what makes rust-analyzer run
+  `cargo check`: without it rust-analyzer misses what only the compiler finds (unknown names,
+  the borrow checker). Agents read the problems with `get_diagnostics`, which first waits for
+  the server to have caught up: no change of the disk still on its way, no work reported, a
+  word (or two seconds) since each file's text changed, then 400 ms of quiet. The answer is
+  compact: counts of every severity, then errors and warnings by default, grouped by file, the
+  worst first, with a limit and `truncated`; any severity can be asked for. The activity log
+  adds `diagnostics_changed`. No `Command` and no change to the remote protocol: a remote
+  project's call runs on its machine, as the other code intelligence tools do.
+- **Consequences:** an edit is answered in about a second in C#, TypeScript, Go and Rust (a
+  larger Rust crate takes as long as its `cargo check`). Saving a Rust file now runs
+  `cargo check` in the background, in the window too, as rust-analyzer does in other editors;
+  it shares the build's target folder, so a build started meanwhile waits for it. A server
+  that says nothing after a change (its findings did not change, or it is slow) costs the two
+  seconds, and the file is listed as `unconfirmed`. Roslyn and TypeScript's answer only for
+  followed files, so a file nobody touched that the change broke shows only once asked for, or
+  in the next build. rust-analyzer's own finding and the compiler's of the same problem are
+  both listed. The editors do not draw the problems yet; the state they would read is the
+  same.

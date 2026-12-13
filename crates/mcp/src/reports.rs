@@ -8,8 +8,8 @@ use code_code_core::ide::{Happening, What};
 use code_code_core::plugin::remote::{Connection, Opening, reached_through, this_computer};
 use code_code_core::terminal::{Exit, TerminalKind};
 use code_code_core::workspace::{
-    BuildReport, BuildState, DEBUG_TAB_ID, DebugApp, DebugSection, DebugStatus, Definition, FoundSymbol, FrameValues, NavigationStatus,
-    OutlineSymbol, PanelTab, Reference, ServerWork, VariableTree, WatchesReport, Workspace, WorkspaceState as _, terminal_tab_id,
+    BuildReport, BuildState, DEBUG_TAB_ID, DebugApp, DebugSection, DebugStatus, Definition, FoundSymbol, FrameValues, LiveDiagnostic, LiveDiagnostics,
+    LiveSeverity, NavigationStatus, OutlineSymbol, PanelTab, Reference, ServerWork, VariableTree, WatchesReport, Workspace, WorkspaceState as _, terminal_tab_id,
 };
 use lsp_types::SymbolKind;
 use serde_json::{Value, json};
@@ -28,8 +28,8 @@ pub fn status_json(workspace: &Workspace) -> Value {
         "terminals": terminal_tabs_json(workspace),
         "bottom_panel": bottom_panel_json(workspace),
     });
-    if let Some(ServerWork { language, work }) = workspace.server_work() {
-        status["language_server"] = json!({ "language": language, "work": work.title, "message": work.message, "percentage": work.percentage });
+    if let Some(work) = workspace.server_work() {
+        status["language_server"] = server_work_json(&work);
     }
     if let Some(menu) = workspace.run_menu() {
         let options: Vec<Value> = menu
@@ -50,6 +50,11 @@ pub fn status_json(workspace: &Workspace) -> Value {
         });
     }
     status
+}
+
+/// What a language server is doing before its answers are complete.
+fn server_work_json(ServerWork { language, work }: &ServerWork) -> Value {
+    json!({ "language": language, "work": work.title, "message": work.message, "percentage": work.percentage })
 }
 
 /// The error and warning counts of the last build.
@@ -426,6 +431,93 @@ pub fn found_symbols_json(symbols: &[FoundSymbol], total: usize, truncated: bool
     json!({ "symbols": symbols, "total": total, "truncated": truncated })
 }
 
+/// Which of the language server's diagnostics an answer lists; the others are only counted.
+#[derive(Clone, Copy)]
+pub enum LiveFilter {
+    /// Errors and warnings.
+    Problems,
+    All,
+    Only(LiveSeverity),
+}
+
+impl LiveFilter {
+    /// The filter a call names: `problems`, `all`, or one severity.
+    pub fn named(name: &str) -> anyhow::Result<LiveFilter> {
+        match name {
+            "problems" => Ok(LiveFilter::Problems),
+            "all" => Ok(LiveFilter::All),
+            "error" => Ok(LiveFilter::Only(LiveSeverity::Error)),
+            "warning" => Ok(LiveFilter::Only(LiveSeverity::Warning)),
+            "information" => Ok(LiveFilter::Only(LiveSeverity::Information)),
+            "hint" => Ok(LiveFilter::Only(LiveSeverity::Hint)),
+            _ => anyhow::bail!("`severity` is problems, all, error, warning, information or hint, not {name}"),
+        }
+    }
+
+    fn includes(self, severity: LiveSeverity) -> bool {
+        match self {
+            LiveFilter::Problems => severity <= LiveSeverity::Warning,
+            LiveFilter::All => true,
+            LiveFilter::Only(only) => severity == only,
+        }
+    }
+}
+
+fn live_severity_name(severity: LiveSeverity) -> &'static str {
+    match severity {
+        LiveSeverity::Error => "error",
+        LiveSeverity::Warning => "warning",
+        LiveSeverity::Information => "information",
+        LiveSeverity::Hint => "hint",
+    }
+}
+
+/// The problems the language server finds now: the counts of all of them, then
+/// those `filter` includes, the worst first, `max_diagnostics` at most, under
+/// their files. `complete` says the server had caught up; `work` is what it
+/// was doing when it had not.
+pub fn live_diagnostics_json(found: &LiveDiagnostics, filter: LiveFilter, max_diagnostics: usize, complete: bool, work: Option<ServerWork>) -> Value {
+    let count = |severity: LiveSeverity| found.diagnostics.iter().filter(|d| d.severity == severity).count();
+    let matching = || found.diagnostics.iter().filter(|d| filter.includes(d.severity));
+    let mut listed: Vec<&LiveDiagnostic> = matching().take(max_diagnostics).collect();
+    let truncated = matching().count() > listed.len();
+    listed.sort_by(|a, b| (&a.path, a.line, a.column).cmp(&(&b.path, b.line, b.column)));
+    let files: Vec<Value> = listed
+        .chunk_by(|a, b| a.path == b.path)
+        .map(|file| json!({ "path": file[0].path, "diagnostics": file.iter().map(|d| live_diagnostic_json(d)).collect::<Vec<_>>() }))
+        .collect();
+    let mut report = json!({
+        "errors": count(LiveSeverity::Error),
+        "warnings": count(LiveSeverity::Warning),
+        "information": count(LiveSeverity::Information),
+        "hints": count(LiveSeverity::Hint),
+        "complete": complete,
+        "truncated": truncated,
+        "files": files,
+    });
+    if !found.unconfirmed.is_empty() {
+        report["unconfirmed"] = json!(found.unconfirmed);
+    }
+    if let Some(work) = work.filter(|_| !complete) {
+        report["language_server"] = server_work_json(&work);
+    }
+    report
+}
+
+/// A problem under its file; a code the server did not give is left out.
+fn live_diagnostic_json(diagnostic: &LiveDiagnostic) -> Value {
+    let mut json = json!({
+        "line": diagnostic.line,
+        "column": diagnostic.column,
+        "severity": live_severity_name(diagnostic.severity),
+        "message": diagnostic.message,
+    });
+    if let Some(code) = &diagnostic.code {
+        json["code"] = json!(code);
+    }
+    json
+}
+
 /// A symbol's kind as agents read it.
 pub fn symbol_kind_name(kind: SymbolKind) -> &'static str {
     match kind {
@@ -517,6 +609,7 @@ pub fn happening_name(what: &What) -> &'static str {
         What::FileEdited { .. } => "file_edited",
         What::FileSaved { .. } => "file_saved",
         What::BranchSwitched { .. } => "branch_switched",
+        What::DiagnosticsChanged { .. } => "diagnostics_changed",
         What::Error { .. } => "error",
     }
 }
@@ -542,6 +635,7 @@ pub fn happening_json(happening: &Happening) -> Value {
         What::TerminalClosed { terminal, title } => json!({ "terminal": terminal_tab_id(*terminal), "title": title }),
         What::FileEdited { path } | What::FileSaved { path } => json!({ "path": path }),
         What::BranchSwitched { branch } => json!({ "branch": branch }),
+        What::DiagnosticsChanged { errors, warnings } => json!({ "errors": errors, "warnings": warnings }),
         What::Error { title, message } => json!({ "title": title, "message": message }),
     };
     report["seq"] = json!(happening.seq);
@@ -553,8 +647,49 @@ pub fn happening_json(happening: &Happening) -> Value {
 #[cfg(test)]
 mod tests {
     use code_code_core::git::ChangeKind;
+    use code_code_core::workspace::{LiveDiagnostic, LiveDiagnostics, LiveSeverity};
+    use serde_json::json;
 
-    use super::{Severity, change_kind_name, output_tail};
+    use super::{LiveFilter, Severity, change_kind_name, live_diagnostics_json, output_tail};
+
+    #[test]
+    fn the_language_servers_diagnostics_are_listed_by_severity_under_their_files() {
+        let diagnostic = |path: &str, line: u32, severity: LiveSeverity, code: Option<&str>| LiveDiagnostic {
+            path: path.into(),
+            line,
+            column: 1,
+            severity,
+            code: code.map(str::to_string),
+            message: format!("{severity:?} at {line}"),
+        };
+        let found = LiveDiagnostics {
+            diagnostics: vec![
+                diagnostic("/src/a.rs", 9, LiveSeverity::Error, Some("E0308")),
+                diagnostic("/src/b.rs", 2, LiveSeverity::Error, None),
+                diagnostic("/src/a.rs", 3, LiveSeverity::Warning, None),
+                diagnostic("/src/a.rs", 5, LiveSeverity::Hint, None),
+            ],
+            unconfirmed: vec!["/src/c.rs".into()],
+        };
+        let problems = live_diagnostics_json(&found, LiveFilter::named("problems").unwrap(), 100, true, None);
+        assert_eq!((&problems["errors"], &problems["warnings"], &problems["information"], &problems["hints"]), (&json!(2), &json!(1), &json!(0), &json!(1)));
+        assert_eq!(problems["truncated"], false);
+        assert_eq!(problems["unconfirmed"], json!(["/src/c.rs"]));
+        assert_eq!(problems["files"][0]["path"], "/src/a.rs");
+        assert_eq!(problems["files"][0]["diagnostics"], json!([
+            { "line": 3, "column": 1, "severity": "warning", "message": "Warning at 3" },
+            { "line": 9, "column": 1, "severity": "error", "message": "Error at 9", "code": "E0308" },
+        ]));
+        assert_eq!(problems["files"][1]["diagnostics"][0]["line"], 2);
+        let worst = live_diagnostics_json(&found, LiveFilter::named("all").unwrap(), 2, false, None);
+        assert_eq!(worst["truncated"], true);
+        assert_eq!(worst["complete"], false);
+        assert_eq!(worst["files"].as_array().unwrap().iter().map(|file| file["diagnostics"][0]["severity"].clone()).collect::<Vec<_>>(), ["error", "error"]);
+        let hints = live_diagnostics_json(&found, LiveFilter::named("hint").unwrap(), 100, true, None);
+        assert_eq!(hints["files"][0]["diagnostics"][0]["line"], 5);
+        assert!(hints["files"].as_array().unwrap().len() == 1);
+        assert!(LiveFilter::named("fatal").is_err());
+    }
 
     #[test]
     fn each_severity_lists_its_diagnostics() {

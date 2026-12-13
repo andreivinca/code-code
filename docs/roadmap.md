@@ -54,12 +54,15 @@
 - Drag tabs to reorder them: documents and the bottom panel's terminals.
 - References (D-23): a row above each type and member with how many places use it, an eye
   (or Shift+F12) that lists them, and MCP `find_references` (BR-24, BR-52).
+- Live diagnostics for agents (D-24): MCP `get_diagnostics` answers what the language server
+  finds wrong right after a change, without a build, and `wait_for_events` reports
+  `diagnostics_changed` (BR-24, BR-52).
 
 ## Next
 
 1. **Roslyn code intelligence, next** (BR-24): go to implementation
-   (Ctrl+F12), hover, completion and diagnostics, through the same language server as go to
-   definition. Decide whether to delete the superseded `roslyn/VsMini.Roslyn` prototype.
+   (Ctrl+F12), hover, completion and the diagnostics in the editor (agents have them, D-24),
+   through the same language server as go to definition. Decide whether to delete the superseded `roslyn/VsMini.Roslyn` prototype.
 2. **Terminal performance** (TR-34): keep the UI responsive while a large build streams output.
 3. **Terminal mouse reporting** for programs that ask for clicks.
 4. **Error list** panel (BR-35).

@@ -4,7 +4,10 @@
 use serde_json::{Value, json};
 
 use super::Tool;
-use super::schema::{chat_effort, chat_model, chat_permission_mode, chat_thread, debug, depth, discard, frame, max_diagnostics, project, run_options, save, schema, severity, terminal, timeout, wait};
+use super::schema::{
+    chat_effort, chat_model, chat_permission_mode, chat_thread, debug, depth, discard, frame, live_severity, max_diagnostics, max_live_diagnostics, project, run_options, save,
+    schema, severity, terminal, timeout, wait,
+};
 
 impl Tool {
     /// The tool as `tools/list` describes it: name, title, description and input schema.
@@ -429,6 +432,19 @@ impl Tool {
                 }), &["query"]),
                 "annotations": { "readOnlyHint": true },
             }),
+            Tool::GetDiagnostics => json!({
+                "name": name,
+                "title": "Get diagnostics (live errors)",
+                "description": "The errors and warnings the project's language server finds in the code as it is now, without a build: call it after a change to learn what the change broke. Answers the counts of all of them (`errors`, `warnings`, `information`, `hints`) and `files`, each with its `path` and `diagnostics` (1-based `line` and `column`, `severity`, `message`, `code`). Changes made by any tool count, once they are on the disk or in an editor tab (unsaved too): the call waits until the server has caught up with them. `complete` is false when the server was still loading or working at the timeout (`language_server` says on what); `unconfirmed` lists the files that changed and that the server said nothing of since (their diagnostics are those of before the change). Covers the files the server follows (those open in the editor, those that changed on the disk since it started, and the file `path` names) and whatever else it reports of the project: gopls and rust-analyzer (which runs `cargo check` after a file is saved) report the whole project, Roslyn and TypeScript's only followed files. The first call starts the language server and waits for it to load the project. wait_for_events reports diagnostics_changed.",
+                "inputSchema": schema(json!({
+                    "path": { "type": "string", "description": "Absolute path of a file the language server reads, to list only its diagnostics (the server follows it from then on), or of a folder, for the files in it. Default: the whole project." },
+                    "severity": live_severity(),
+                    "max_diagnostics": max_live_diagnostics(),
+                    "project": project(),
+                    "timeout_seconds": timeout(120),
+                }), &[]),
+                "annotations": { "readOnlyHint": true },
+            }),
             Tool::ReadFile => json!({
                 "name": name,
                 "title": "Read file",
@@ -593,10 +609,10 @@ impl Tool {
             Tool::WaitForEvents => json!({
                 "name": name,
                 "title": "Wait for events",
-                "description": "Wait until something happens in a project, instead of polling, and report it: build_started, build_finished (result, errors, warnings), app_started, app_exited (exit_code), app_ready (url), debugger_paused (app, reason, file, line), debugger_resumed, terminal_closed (a shell's tab closed), file_edited (got unsaved changes, in a window or by an agent), file_saved, branch_switched, error (title, message: something failed and the window showed it). Returns as soon as there are events, or at the timeout with none. Each event has a seq; pass the returned next as since in the following call so nothing is missed in between (without since, only what happens after the call counts). missed_some says events older than since were dropped.",
+                "description": "Wait until something happens in a project, instead of polling, and report it: build_started, build_finished (result, errors, warnings), app_started, app_exited (exit_code), app_ready (url), debugger_paused (app, reason, file, line), debugger_resumed, terminal_closed (a shell's tab closed), file_edited (got unsaved changes, in a window or by an agent), file_saved, branch_switched, diagnostics_changed (errors, warnings: the language server finds another number of them in the code; get_diagnostics lists them), error (title, message: something failed and the window showed it). Returns as soon as there are events, or at the timeout with none. Each event has a seq; pass the returned next as since in the following call so nothing is missed in between (without since, only what happens after the call counts). missed_some says events older than since were dropped.",
                 "inputSchema": schema(json!({
                     "project": project(),
-                    "events": { "type": "array", "items": { "type": "string", "enum": ["build_started", "build_finished", "app_started", "app_exited", "app_ready", "debugger_paused", "debugger_resumed", "terminal_closed", "file_edited", "file_saved", "branch_switched", "error"] }, "description": "Only these events (default all)." },
+                    "events": { "type": "array", "items": { "type": "string", "enum": ["build_started", "build_finished", "app_started", "app_exited", "app_ready", "debugger_paused", "debugger_resumed", "terminal_closed", "file_edited", "file_saved", "branch_switched", "diagnostics_changed", "error"] }, "description": "Only these events (default all)." },
                     "since": { "type": "integer", "minimum": 0, "description": "Report events from this seq on: next of the previous call, or next_event of get_editor_context." },
                     "timeout_seconds": timeout(60),
                 }), &[]),

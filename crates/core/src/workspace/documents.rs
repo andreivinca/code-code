@@ -247,6 +247,8 @@ impl Workspace {
         match document::save(&doc.path, text, *format) {
             Ok(()) => {
                 doc.dirty = false;
+                let path = doc.path.clone();
+                self.server_doc_saved(&path);
                 self.changed();
                 Ok(())
             }
@@ -357,6 +359,7 @@ impl Workspace {
             None if save => {
                 let (_, format) = document::load(path).map_err(|e| anyhow::anyhow!("Cannot read {}: {e}", path.display()))?;
                 document::save(path, &text, format).map_err(|e| anyhow::anyhow!("Cannot write {}: {e}", path.display()))?;
+                self.server_file_written(path, &text);
                 return Ok(created);
             }
             None => {
@@ -446,6 +449,7 @@ impl Workspace {
             doc.cursor = clamp(text, doc.cursor);
             let path = doc.path.clone();
             self.server_text_changed(&path);
+            self.server_doc_saved(&path);
             self.changed();
         }
     }

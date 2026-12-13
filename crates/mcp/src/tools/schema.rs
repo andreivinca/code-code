@@ -87,6 +87,16 @@ pub(super) fn max_diagnostics() -> Value {
     json!({ "type": "integer", "minimum": 1, "description": "Diagnostics to list at most, errors first (default 200); `truncated` says whether some were left out.", "default": 200 })
 }
 
+/// The `severity` argument of the tool that answers with the language server's diagnostics.
+pub(super) fn live_severity() -> Value {
+    json!({ "type": "string", "enum": ["problems", "all", "error", "warning", "information", "hint"], "description": "Which diagnostics to list: problems (default: the errors and the warnings), all, or only those of one severity. The counts of every severity stay in `errors`, `warnings`, `information` and `hints`.", "default": "problems" })
+}
+
+/// The `max_diagnostics` argument of the tool that answers with the language server's diagnostics.
+pub(super) fn max_live_diagnostics() -> Value {
+    json!({ "type": "integer", "minimum": 1, "description": "Diagnostics to list at most, the worst first (default 100); `truncated` says whether some were left out.", "default": 100 })
+}
+
 /// The `frame` argument of the debugging tools.
 pub(super) fn frame() -> Value {
     json!({ "type": "integer", "description": "Call stack frame, 0 being where the app paused (default 0).", "default": 0 })
