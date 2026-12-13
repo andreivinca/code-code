@@ -149,7 +149,7 @@ impl ProjectsPanel {
     /// project on `root`, the machine whose Lead shows (`None` for this one).
     fn render_header(&self, root: Option<String>, cx: &mut Context<Self>) -> Div {
         h_flex()
-            .pl_2()
+            .pl_3()
             .pr_2()
             .pt_1()
             .gap_1()

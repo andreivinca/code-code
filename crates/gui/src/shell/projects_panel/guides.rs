@@ -5,7 +5,7 @@ use gpui_kit::component::ActiveTheme as _;
 use gpui_kit::*;
 
 /// The space before the rows of the tree's root level.
-const INSET: Pixels = px(6.);
+const INSET: Pixels = px(12.);
 /// How much further in the rows of each level start than those of the level around it.
 const LEVEL_WIDTH: Pixels = px(24.);
 /// How far after its level's start a level's line runs: under the middle of an avatar.
