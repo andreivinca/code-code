@@ -3,6 +3,7 @@
 use std::path::PathBuf;
 use std::rc::Rc;
 
+use gpui_kit::component::resizable::{HandleEdge, resize_handle};
 use gpui_kit::component::tooltip::Tooltip;
 use gpui_kit::component::{ActiveTheme as _, h_flex, v_flex};
 use gpui_kit::prelude::FluentBuilder as _;
@@ -16,6 +17,18 @@ use crate::theme;
 
 /// Height of the row of tab labels.
 const TAB_ROW_HEIGHT: Pixels = px(38.);
+
+/// How narrow and how wide the right panel can be dragged.
+pub(super) const RIGHT_PANEL_WIDTHS: std::ops::Range<Pixels> = px(180.)..px(900.);
+
+/// Dragged while resizing the right panel beside a left column that fills the window.
+struct RightPanelResize;
+
+impl Render for RightPanelResize {
+    fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
+        Empty
+    }
+}
 
 /// A tab of the right panel, as its row of labels draws it.
 struct RightTab {
@@ -141,6 +154,29 @@ impl WorkspaceView {
     /// How wide the right panel is, as it was left.
     pub(super) fn right_panel_width(&self) -> Pixels {
         self.state.borrow().right_panel_width.map_or(px(340.), px)
+    }
+
+    /// The right panel beside a left column that fills the window, while the editor
+    /// area is hidden: as wide as it was left, and resized by dragging the divider at
+    /// its leading edge; remembered.
+    pub(super) fn render_right_panel_beside_column(&self, cx: &mut Context<Self>) -> impl IntoElement {
+        div()
+            .id("right-panel")
+            .relative()
+            .h_full()
+            .w(self.right_panel_width())
+            .flex_none()
+            .child(self.render_right_panel(cx))
+            .child(
+                resize_handle::<RightPanelResize, RightPanelResize>("right-panel-resize", Axis::Horizontal)
+                    .inside(HandleEdge::Leading)
+                    .on_drag(RightPanelResize, |_, _, _, cx| cx.new(|_| RightPanelResize)),
+            )
+            .on_drag_move(cx.listener(|this, e: &DragMoveEvent<RightPanelResize>, _, cx| {
+                let width = (e.bounds.right() - e.event.position.x).clamp(RIGHT_PANEL_WIDTHS.start, RIGHT_PANEL_WIDTHS.end);
+                this.state.borrow_mut().right_panel_width = Some(f32::from(width));
+                cx.notify();
+            }))
     }
 
     /// Show the right panel, or hide it; saved with the next state write.

@@ -496,18 +496,19 @@ impl Render for WorkspaceView {
         let right_width = self.right_panel_width();
         let column = self.column_width(widths);
         let right_visible = self.right_panel_visible();
-        let center = v_resizable("center")
-            .on_resize(self.remember_size(|state, height| state.bottom_panel_height = Some(height)))
-            .child(resizable_panel().child(self.render_editor_area(cx)))
-            .child(resizable_panel().size(bottom_height).visible(show_terminal).child(self.render_terminal_panel(cx)));
-        let main = h_resizable("main")
-            .on_resize(self.remember_size(|state, width| state.right_panel_width = Some(width)))
-            .child(resizable_panel().visible(self.editor_area_visible()).child(center))
-            .child(resizable_panel().size(right_width).size_range(px(180.)..px(900.)).visible(right_visible).child(self.render_right_panel(cx)));
-        // While the left column fills the window, the right panel keeps its width beside it.
         let main = match column {
-            Some(ColumnWidth::Fill) => right_visible.then(|| div().h_full().w(right_width).flex_none().child(main)),
-            _ => Some(div().flex_1().min_w_0().h_full().child(main)),
+            Some(ColumnWidth::Fill) => right_visible.then(|| self.render_right_panel_beside_column(cx).into_any_element()),
+            _ => {
+                let center = v_resizable("center")
+                    .on_resize(self.remember_size(|state, height| state.bottom_panel_height = Some(height)))
+                    .child(resizable_panel().child(self.render_editor_area(cx)))
+                    .child(resizable_panel().size(bottom_height).visible(show_terminal).child(self.render_terminal_panel(cx)));
+                let main = h_resizable("main")
+                    .on_resize(self.remember_size(|state, width| state.right_panel_width = Some(width)))
+                    .child(resizable_panel().visible(self.editor_area_visible()).child(center))
+                    .child(resizable_panel().size(right_width).size_range(side_panel::RIGHT_PANEL_WIDTHS).visible(right_visible).child(self.render_right_panel(cx)));
+                Some(div().flex_1().min_w_0().h_full().child(main).into_any_element())
+            }
         };
         let root = v_flex().relative().size_full().key_context(KEY_CONTEXT).track_focus(&self.focus).bg(background).text_color(foreground);
         Self::handle_actions(root, cx)
