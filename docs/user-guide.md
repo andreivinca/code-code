@@ -42,10 +42,11 @@ code-code context [project]    # what you have in front of you, as JSON, for age
   button on a project's row (shown on hover, and lit while its chat shows) shows it or hides
   it; ☰ > View > Chat or **View: Toggle Chat** does the same for the project shown. It opens
   on the list of threads: search them, click one to open its chat, or start a new one with
-  the pencil beside the search; the **Threads** button at the top of a chat goes back to the
-  list. It lists only the threads of the project's folder: another project's chat lists its
+  the dashed **New thread** row at the top of the list; the Threads icon at the top left of a
+  chat goes back to the list. Its search row is like the other panels'. It lists only the threads of the project's folder: another project's chat lists its
   own, even on the same machine. Each row shows the thread's agent, title, and how long ago it
-  changed, or that it is working, waiting for an approval, a draft or failed. Pick the agent and model
+  changed, or that it is working, waiting for an approval, a draft or failed. The host's
+  connection shows only while it is being made or made again. Pick the agent and model
   below the composer, attach files and images, type `/` for the agent's commands and `@` for
   files; Enter sends, queued while the agent works, Ctrl+Enter steers the running turn,
   Ctrl+. stops it, Ctrl+F finds in the conversation. Approvals and questions come in the
