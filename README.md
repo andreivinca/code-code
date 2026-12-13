@@ -162,6 +162,8 @@ MCP Server URL). The port is `mcp_port` in `%APPDATA%\code-code\state.json`.
 | `read_file` / `edit_file` / `write_file` | Read a file as the editor has it; change it as typing does, live in every window |
 | `save_file` / `save_all` / `close_file` / `move_file_tab` | Ctrl+S, Save All, close a tab, move a tab |
 | `search_files` | The Search panel: text, whole word or regex in the project's files |
+| `get_file_outline` / `search_symbols` | A file's symbols with their lines / the project's symbols by name, from the language server |
+| `get_hover` | The signature, type and documentation of the symbol at a place, as the editor's hover shows it |
 | `list_files` / `run_explorer_action` | The explorer tree with each row's menu / run a menu entry (build one project, Set as Startup) |
 | `get_git_changes` | The Source Control panel's changes, optionally with diffs |
 | `list_branches` / `switch_branch` | The branch menu |

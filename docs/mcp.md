@@ -76,8 +76,8 @@ work on workpc. Every tool that acts on a project takes it.
 | --- | --- | --- |
 | `list_projects` | none | Each project's name, path, kind (`dotnet`, `nodejs`, `go`, `rust` or `folder`), branch, `host` (the machine a remote project runs on, else `null`), active/loaded flags and state (`idle`, `building`, `running`, `not loaded`). |
 | `get_status` | `project` | Project path and kind, status text, open files, terminal tabs (including stable IDs and input capabilities), `bottom_panel` (all tabs and Debug sections), `navigation` (current location and available history directions), and `run`: its `state`, what it `starts`, `how`, the run menu's `options` (each section with its choices, `id`, `label`, `selected`), the plugin's `details` (for .NET: solution, startup projects, `project_details`, `launch_profile_details`; for Node.js: `package`, `package_manager`, `script`, `scripts`, `dependencies_installed`; for Go: `module`, `main_packages`, `startup`, `configuration`, `go`; for Rust: `workspace_root`, `target_dir`, `packages` with their `programs` (binaries and examples, each with its `choice` id), `startup`, `configuration`, `cargo`) and the last build's counts. |
-| `build` | `project`, `target` (`all` or `startup`), `rebuild`, `wait` (default true), `timeout_seconds` (default 600) | Build report (below). |
-| `get_build_errors` | `project` | Build report of the last build. |
+| `build` | `project`, `target` (`all` or `startup`), `rebuild`, `severity` (`all`, `error` or `warning`; default all), `max_diagnostics` (default 200), `wait` (default true), `timeout_seconds` (default 600) | Build report (below). |
+| `get_build_errors` | `project`, `severity`, `max_diagnostics` | Build report of the last build. |
 | `start` | `project`, `options`, `debug` (default false), `wait`, `timeout_seconds` | Ctrl+F5, or F5 with `debug`: the apps run under the debugger. Optionally choose run options in the same call (as `set_run_options`); choices are remembered. With `wait`, returns after the build: either the apps are running or the errors. |
 | `restart` | `project`, `options`, `debug`, `wait`, `timeout_seconds` | Validate optional run options, then stop and start. |
 | `stop` | `project` | Ends the build and all started apps; returns the build report. |
@@ -119,6 +119,9 @@ work on workpc. Every tool that acts on a project takes it.
 | `copy_file` | `path`, `to_folder` (both required), `project` | Copies a file into a folder, like Copy and Paste; a name in use becomes `Name - Copy.ext`. Returns the new path. |
 | `delete` | `path` (required), `project` | Deletes a file or folder permanently, without asking; its editors close, unsaved changes included. |
 | `go_to_definition` | `path`, `line`, `column` (all required, 1-based; the column in characters), `project`, `timeout_seconds` (default 120) | Where the symbol there is defined, from the project's language server (Roslyn for C#, TypeScript's for TypeScript and JavaScript, gopls for Go, rust-analyzer for Rust): each definition's path, line, column and line text. Framework symbols point to decompiled source in a temporary file. Unsaved editor changes count. The first call starts the server and waits for the project to load. |
+| `get_file_outline` | `path` (required), `max_depth` (default all levels), `project`, `timeout_seconds` (default 120) | The symbols the file declares, from the project's language server, nested in `children`: each one's `name`, `kind` (`class`, `method`, `field`...), 1-based `line` and `column` of its name, `end_line` of its whole declaration, and `detail` (a signature or type) when the server gives one. Read only the lines of the member you need with `read_file`. Unsaved editor changes count. The first call starts the server and waits for the project to load. |
+| `get_hover` | `path`, `line`, `column` (all required, 1-based; the column in characters), `project`, `timeout_seconds` (default 120) | What the symbol there is, as the editor's hover shows it: `contents`, its signature or type and documentation as text, or null where there is no symbol. |
+| `search_symbols` | `query` (required), `max_results` (default 50), `project`, `timeout_seconds` (default 120) | The project's symbols whose name matches, as the language server matches it (usually fuzzy; rust-analyzer finds only types unless the query ends with `#`): each one's `name`, `kind`, `container`, `path`, 1-based `line` and `column` (null when the server gives only the file). Returns `total` and `truncated`. Finds declarations, where `search_files` finds text. |
 | `read_file` | `path` (required), `start_line` (default 1), `line_count` (default 2000), `project` | The file's text as the editor has it (an open file's unsaved changes included): `total_lines`, the lines asked for, and `unsaved`. |
 | `edit_file` | `path`, `old_text`, `new_text` (all required), `replace_all` (default false), `save` (default true), `project` | Replaces exact text, as typing it in the editor does; `old_text` must occur once unless `replace_all`. An open file changes in its tab, live in every window; one not open changes on disk, or with `save: false` in a tab opened to hold the unsaved change. Line endings and encoding are kept. Returns `replacements`. |
 | `write_file` | `path`, `text` (both required), `save` (default true), `project` | Gives a file all of its text, like `edit_file`; a file that does not exist is created as Add File does (its folder must exist). Returns `created`. |
@@ -340,6 +343,7 @@ Pass `"select": false` when creating a profile to keep the current startup selec
   "build": "failed",
   "errors": 1,
   "warnings": 0,
+  "truncated": false,
   "diagnostics": [
     {
       "severity": "error",
@@ -355,7 +359,9 @@ Pass `"select": false` when creating a profile to keep the current startup selec
 ```
 
 `build` is one of `none`, `in progress`, `succeeded`, `failed`, `stopped`. Diagnostics list
-errors first, de-duplicated, at most 200.
+errors first, de-duplicated: those of `severity` (all by default, or only `error` or only
+`warning`), at most `max_diagnostics` (default 200). `errors` and `warnings` always count all of
+them, and `truncated` says whether the limit left some out.
 
 ### Debug state
 

@@ -13,7 +13,7 @@ use crate::reports;
 
 pub(super) fn get_build_errors(ide: &Model<Ide>, args: &ToolArgs) -> anyhow::Result<Value> {
     let workspace = resolve(ide, args)?;
-    Ok(reports::build_json(&workspace.read()))
+    build_report(&workspace.read(), args)
 }
 
 pub(super) async fn build(ide: &Model<Ide>, args: &ToolArgs) -> anyhow::Result<Value> {
@@ -53,7 +53,7 @@ async fn start_apps(restart: bool, ide: &Model<Ide>, args: &ToolArgs) -> anyhow:
 pub(super) fn stop(ide: &Model<Ide>, args: &ToolArgs) -> anyhow::Result<Value> {
     let workspace = resolve(ide, args)?;
     workspace.update(Workspace::stop);
-    Ok(reports::build_json(&workspace.read()))
+    build_report(&workspace.read(), args)
 }
 
 pub(super) fn set_run_options(ide: &Model<Ide>, args: &ToolArgs) -> anyhow::Result<Value> {
@@ -87,5 +87,12 @@ async fn after_build(workspace: Model<Workspace>, args: &ToolArgs) -> anyhow::Re
     runtime::sleep(POLL).await;
     let built = wait_until(timeout.saturating_sub(POLL), || workspace.read().run_state() != RunState::Building).await;
     anyhow::ensure!(built, "Still building after {}s; check again with get_build_errors", timeout.as_secs());
-    Ok(reports::build_json(&workspace.read()))
+    build_report(&workspace.read(), args)
+}
+
+/// The build report, listing the diagnostics the call asks for: those of its
+/// `severity` (default all), `max_diagnostics` of them at most (default 200).
+fn build_report(workspace: &Workspace, args: &ToolArgs) -> anyhow::Result<Value> {
+    let severity = reports::Severity::named(args.text("severity").unwrap_or("all"))?;
+    Ok(reports::build_json(workspace, severity, args.count("max_diagnostics").unwrap_or(200)))
 }

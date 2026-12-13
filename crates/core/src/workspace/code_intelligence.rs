@@ -199,13 +199,25 @@ impl Workspace {
     /// symbols of `path`.
     pub fn start_language_server_for(&mut self, path: &Path) -> anyhow::Result<()> {
         anyhow::ensure!(path.is_file(), "No such file: {}", path.display());
-        let spec = self.server_spec().ok_or_else(|| anyhow::anyhow!("Go to definition needs a project with a language server (a .NET solution, a Node.js package); this one has none"))?;
-        anyhow::ensure!(reads(&spec, path), "Go to definition works in {} files; {} is not one", spec.name, path.display());
+        let spec = self.code_intelligence_spec()?;
+        anyhow::ensure!(reads(&spec, path), "Code intelligence works in {} files; {} is not one", spec.name, path.display());
+        self.start_project_language_server()
+    }
+
+    /// For agents: start the language server, unless it runs already, to look up
+    /// symbols anywhere in the project.
+    pub fn start_project_language_server(&mut self) -> anyhow::Result<()> {
+        self.code_intelligence_spec()?;
         if matches!(self.code_intelligence, ServerState::Failed(_)) {
             self.code_intelligence = ServerState::Off;
         }
         self.start_language_server();
         Ok(())
+    }
+
+    /// The project's language server, or why there is none.
+    fn code_intelligence_spec(&self) -> anyhow::Result<LanguageServerSpec> {
+        self.server_spec().ok_or_else(|| anyhow::anyhow!("Code intelligence needs a project with a language server (a .NET solution, a Node.js package, a Go module, a Cargo package); this one has none"))
     }
 
     /// Whether there is nothing to wait for before asking the language server:
@@ -217,16 +229,27 @@ impl Workspace {
     /// For agents: where the symbol at `line` and `column` (one-based, the column
     /// in characters) of `path` is defined. Answers what the server knows now.
     pub fn definitions_at(&self, path: &Path, line: usize, column: usize) -> anyhow::Result<impl Future<Output = anyhow::Result<Vec<LocationLink>>> + use<>> {
-        anyhow::ensure!(line > 0 && column > 0, "Lines and columns start at 1");
-        let server = match &self.code_intelligence {
-            ServerState::Running { server, .. } => server.clone(),
+        let position = self.protocol_position(path, line, column)?;
+        Ok(self.running_server()?.definitions(path, position))
+    }
+
+    /// The running language server, for agents; an error says why it does not run.
+    pub(super) fn running_server(&self) -> anyhow::Result<Rc<LanguageServer>> {
+        match &self.code_intelligence {
+            ServerState::Running { server, .. } => Ok(server.clone()),
             ServerState::Failed(message) => anyhow::bail!("{message}"),
             ServerState::Off | ServerState::Starting => anyhow::bail!("The language server is still starting; try again in a moment"),
-        };
+        }
+    }
+
+    /// The protocol position (zero-based, the column in UTF-16 units) of `line` and
+    /// `column` (one-based, the column in characters) of `path`.
+    pub(super) fn protocol_position(&self, path: &Path, line: usize, column: usize) -> anyhow::Result<Position> {
+        anyhow::ensure!(line > 0 && column > 0, "Lines and columns start at 1");
         let row = line - 1;
         let text = self.line_text(path, row).ok_or_else(|| anyhow::anyhow!("{} has no line {line}", path.display()))?;
         let byte_column = text.char_indices().nth(column - 1).map_or(text.len(), |(i, _)| i);
-        Ok(server.definitions(path, Position::new(row as u32, utf16_column(&text, byte_column))))
+        Ok(Position::new(row as u32, utf16_column(&text, byte_column)))
     }
 
     /// Definitions as agents read them: file, one-based line and column (in

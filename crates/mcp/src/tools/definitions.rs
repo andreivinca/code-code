@@ -4,7 +4,7 @@
 use serde_json::{Value, json};
 
 use super::Tool;
-use super::schema::{chat_effort, chat_model, chat_permission_mode, chat_thread, debug, depth, discard, frame, project, run_options, save, schema, terminal, timeout, wait};
+use super::schema::{chat_effort, chat_model, chat_permission_mode, chat_thread, debug, depth, discard, frame, max_diagnostics, project, run_options, save, schema, severity, terminal, timeout, wait};
 
 impl Tool {
     /// The tool as `tools/list` describes it: name, title, description and input schema.
@@ -33,6 +33,8 @@ impl Tool {
                     "project": project(),
                     "target": { "type": "string", "enum": ["all", "startup"], "description": "What to build: the whole project, or what start runs (default all).", "default": "all" },
                     "rebuild": { "type": "boolean", "description": "Rebuild everything (--no-incremental).", "default": false },
+                    "severity": severity(),
+                    "max_diagnostics": max_diagnostics(),
                     "wait": wait("the build finishes", true),
                     "timeout_seconds": timeout(600),
                 }), &[]),
@@ -41,7 +43,7 @@ impl Tool {
                 "name": name,
                 "title": "Get build errors",
                 "description": "The errors and warnings of the project's last build.",
-                "inputSchema": schema(json!({ "project": project() }), &[]),
+                "inputSchema": schema(json!({ "project": project(), "severity": severity(), "max_diagnostics": max_diagnostics() }), &[]),
                 "annotations": { "readOnlyHint": true },
             }),
             Tool::Start => json!({
@@ -375,6 +377,43 @@ impl Tool {
                     "project": project(),
                     "timeout_seconds": timeout(120),
                 }), &["path", "line", "column"]),
+                "annotations": { "readOnlyHint": true },
+            }),
+            Tool::GetFileOutline => json!({
+                "name": name,
+                "title": "Get file outline",
+                "description": "The symbols a file declares (types, methods, fields...), nested, from the project's language server: each one's name, kind, 1-based line and column of its name, end_line of its whole declaration and detail (a signature or type, when the server gives one). Read only the lines of the member you need with read_file instead of the whole file. Unsaved editor changes count. The first call starts the language server and waits for it to load the project.",
+                "inputSchema": schema(json!({
+                    "path": { "type": "string", "description": "Absolute path of a file the language server reads (a .cs file in a .NET solution, a .ts/.tsx/.js/.jsx file in a Node.js package, a .go file, a .rs file)." },
+                    "max_depth": { "type": "integer", "minimum": 1, "description": "Levels of nesting to include (default all); 1 lists only the top-level symbols." },
+                    "project": project(),
+                    "timeout_seconds": timeout(120),
+                }), &["path"]),
+                "annotations": { "readOnlyHint": true },
+            }),
+            Tool::GetHover => json!({
+                "name": name,
+                "title": "Get hover (signature and type)",
+                "description": "What the symbol at a line and column of a file is, as the editor's hover shows it, from the project's language server: its signature or type and its documentation, as text. Unsaved editor changes count. The first call starts the language server and waits for it to load the project.",
+                "inputSchema": schema(json!({
+                    "path": { "type": "string", "description": "Absolute path of a file the language server reads." },
+                    "line": { "type": "integer", "description": "1-based line." },
+                    "column": { "type": "integer", "description": "1-based column of any character of the symbol." },
+                    "project": project(),
+                    "timeout_seconds": timeout(120),
+                }), &["path", "line", "column"]),
+                "annotations": { "readOnlyHint": true },
+            }),
+            Tool::SearchSymbols => json!({
+                "name": name,
+                "title": "Search symbols",
+                "description": "The project's symbols (types, methods, fields...) whose name matches a query, from the project's language server, as Go to Symbol in Workspace finds them: each one's name, kind, container (the symbol it is declared in), path, and 1-based line and column of its name. Matching is the server's, usually fuzzy and case-insensitive; rust-analyzer finds only types unless the query ends with #. Finds declarations, not every use of a name as search_files does. The first call starts the language server and waits for it to load the project.",
+                "inputSchema": schema(json!({
+                    "query": { "type": "string", "minLength": 1, "description": "The name, or part of it." },
+                    "max_results": { "type": "integer", "minimum": 1, "description": "Symbols to return at most (default 50).", "default": 50 },
+                    "project": project(),
+                    "timeout_seconds": timeout(120),
+                }), &["query"]),
                 "annotations": { "readOnlyHint": true },
             }),
             Tool::ReadFile => json!({

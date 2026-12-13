@@ -36,7 +36,7 @@ pub struct LanguageServerSpec {
 }
 
 pub struct LanguageServer {
-    client: LspClient,
+    pub(super) client: LspClient,
     language_id: fn(&Path) -> Option<&'static str>,
     /// The version of each open document's text; the server orders changes by it.
     versions: RefCell<HashMap<PathBuf, i32>>,
@@ -67,6 +67,11 @@ impl LanguageServer {
                     "textDocument": {
                         "synchronization": { "dynamicRegistration": false },
                         "definition": { "dynamicRegistration": false, "linkSupport": true },
+                        "documentSymbol": { "dynamicRegistration": false, "hierarchicalDocumentSymbolSupport": true },
+                        "hover": { "dynamicRegistration": false, "contentFormat": ["plaintext", "markdown"] },
+                    },
+                    "workspace": {
+                        "symbol": { "dynamicRegistration": false },
                     },
                 },
             });
