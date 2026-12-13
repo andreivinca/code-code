@@ -114,5 +114,6 @@ fn main() {
     };
     if let Err(e) = result {
         eprintln!("{e:#}");
+        std::process::exit(1);
     }
 }
