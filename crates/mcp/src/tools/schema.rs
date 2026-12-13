@@ -15,6 +15,25 @@ pub(super) fn chat_thread() -> Value {
     json!({ "type": "string", "description": "A thread_id from list_chat_threads or send_chat_message. Defaults to the project's thread that changed last." })
 }
 
+/// The `model` argument of the chat's tools.
+pub(super) fn chat_model() -> Value {
+    json!({ "type": "string", "description": "The thread's model: an id of list_chat_models, or \"default\" for the agent's default." })
+}
+
+/// The `effort` argument of the chat's tools.
+pub(super) fn chat_effort() -> Value {
+    json!({ "type": "string", "description": "The thread's reasoning effort: one of the model's efforts in list_chat_models (low, medium, high...), or \"default\" for the model's." })
+}
+
+/// The `permission_mode` argument of the chat's tools.
+pub(super) fn chat_permission_mode() -> Value {
+    json!({
+        "type": "string",
+        "enum": ["read-only", "ask-all", "accept-edits", "auto", "full-access", "default"],
+        "description": "What the thread's agent may do without asking: read-only, ask-all (asks before every tool), accept-edits (edits files without asking), auto, full-access (never asks), or default (the agent's own setting)."
+    })
+}
+
 /// The `machine` argument of the tools that act on a project.
 pub(super) fn machine() -> Value {
     json!({

@@ -154,6 +154,12 @@ async fn server_tool(ide: &Model<Ide>, tool: Tool, args: &ToolArgs) -> anyhow::R
         Tool::SendChatMessage => chat::send_chat_message(ide, args).await,
         Tool::GetChatThread => chat::get_chat_thread(ide, args).await,
         Tool::StopChat => chat::stop_chat(ide, args).await,
+        Tool::SetChatThread => chat::set_chat_thread(ide, args).await,
+        Tool::ListChatModels => chat::list_chat_models(args).await,
+        Tool::AnswerChatRequest => chat::answer_chat_request(ide, args).await,
+        Tool::ManageChatQueue => chat::manage_chat_queue(ide, args).await,
+        Tool::RetryChatTurn => chat::retry_chat_turn(ide, args).await,
+        Tool::GetChatAgentInfo => chat::get_chat_agent_info(ide, args).await,
     }
 }
 

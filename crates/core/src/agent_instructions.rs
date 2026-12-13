@@ -23,13 +23,16 @@ project's chat (not in a terminal):
 
 1. Start the project agent in a new thread of that project's chat: `send_chat_message` with
    `project` set to it, `new_thread: true`, `agent` (`claude` by default, or `codex`) and the task
-   as `text`. Give it the whole context it needs, because it knows only what you tell it. Keep the
-   `thread_id` it returns.
+   as `text`; `model`, `effort` and `permission_mode` choose what it runs with
+   (`list_chat_models` lists them). Give it the whole context it needs, because it knows only
+   what you tell it. Keep the `thread_id` it returns.
 2. Show it to the user: `show_chat` with the same `project` and `thread` set to that `thread_id`,
    so the project's Chat panel opens at the thread.
 3. Follow its work with `get_chat_thread` with `wait: true` (add `transcript: \"summary\"` to read
-   what it did). When it waits for an approval or an answer, the user gives it in the Chat panel:
-   tell the user what it asks.
+   what it did); wait again while its `status` is still `running`. When it waits for an approval
+   or an answer (`open_requests`), answer it with `answer_chat_request` only when the user asked
+   for that work or would clearly agree; otherwise tell the user what it asks, who can answer it
+   in the Chat panel.
 4. For follow-ups on the same project, send them to its thread (`send_chat_message` with that
    `thread`) instead of starting another agent; `stop_chat` stops it.
 

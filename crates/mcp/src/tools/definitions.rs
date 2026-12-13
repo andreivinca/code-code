@@ -4,7 +4,7 @@
 use serde_json::{Value, json};
 
 use super::Tool;
-use super::schema::{chat_thread, debug, depth, discard, frame, project, run_options, save, schema, terminal, timeout, wait};
+use super::schema::{chat_effort, chat_model, chat_permission_mode, chat_thread, debug, depth, discard, frame, project, run_options, save, schema, terminal, timeout, wait};
 
 impl Tool {
     /// The tool as `tools/list` describes it: name, title, description and input schema.
@@ -581,12 +581,17 @@ impl Tool {
             Tool::SendChatMessage => json!({
                 "name": name,
                 "title": "Send a chat message",
-                "description": "Send a message to a coding agent in the project's chat, as typing it in the Chat panel does: it is queued while the agent works on an earlier one. It goes to `thread`, else to the thread that changed last, else (or with new_thread) to a new thread of `agent` in the project's folder. Returns thread_id; get_chat_thread with wait=true gives the answer.",
+                "description": "Send a message to a coding agent in the project's chat, as typing it in the Chat panel does: it is queued while the agent works on an earlier one, or with steer=true taken into the running turn (the panel's Ctrl+Enter). It goes to `thread`, else to the thread that changed last, else (or with new_thread) to a new thread of `agent` in the project's folder. model, effort and permission_mode set the thread's pickers first, as set_chat_thread does. Returns thread_id; get_chat_thread with wait=true gives the answer.",
                 "inputSchema": schema(json!({
-                    "text": { "type": "string", "minLength": 1, "description": "The message." },
+                    "text": { "type": "string", "minLength": 1, "description": "The message; a /command of the agent works as typed in the panel." },
                     "thread": chat_thread(),
                     "new_thread": { "type": "boolean", "description": "Start a new thread for it (default false).", "default": false },
                     "agent": { "type": "string", "description": "The agent of a new thread: claude, codex, opencode, antigravity, kiro (default claude).", "default": "claude" },
+                    "model": chat_model(),
+                    "effort": chat_effort(),
+                    "permission_mode": chat_permission_mode(),
+                    "attachments": { "type": "array", "items": { "type": "string" }, "description": "Files to send with it, absolute or relative to the project's folder on its machine: PNG, JPEG, GIF and WebP go as pictures the agent sees, others as files it reads." },
+                    "steer": { "type": "boolean", "description": "Into the running turn, which the agent takes in at its next step, instead of queued after it (default false).", "default": false },
                     "project": project(),
                 }), &["text"]),
                 "annotations": { "destructiveHint": false, "openWorldHint": true },
@@ -594,7 +599,7 @@ impl Tool {
             Tool::GetChatThread => json!({
                 "name": name,
                 "title": "Get a chat thread",
-                "description": "How a thread of the project's chat stands: status (idle, running, waiting_for_approval, error...), agent, model, turns, the last turn's timing and tokens, and latest_reply, the agent's last answer. With transcript, what was said: summary (the messages) or full (with the tools the agent used). With wait=true it first waits until the agent stops working or timeout_seconds passes. An approval the agent waits for is answered by the person in the Chat panel.",
+                "description": "How a thread of the project's chat stands: status (idle, running, waiting_for_approval, error...), agent, model, effort, permission_mode, turns, the last turn's turn_id, timing and tokens, latest_reply (the agent's last answer), open_requests (the approvals and questions it waits on: request_id, kind, title, detail with the questions, options) and queued (the messages waiting: id, text). With transcript, what was said: summary (the messages) or full (with the tools the agent used). With wait=true it first waits until the agent stops working or timeout_seconds passes; an agent waiting for an approval has stopped. answer_chat_request answers what it waits on.",
                 "inputSchema": schema(json!({
                     "thread": chat_thread(),
                     "transcript": { "type": "string", "enum": ["none", "summary", "full"], "description": "What of the conversation to include (default none).", "default": "none" },
@@ -610,6 +615,81 @@ impl Tool {
                 "description": "Stop what the agent of a thread of the project's chat is doing, as the Chat panel's stop button does.",
                 "inputSchema": schema(json!({ "thread": chat_thread(), "project": project() }), &[]),
                 "annotations": { "destructiveHint": false, "idempotentHint": true },
+            }),
+            Tool::SetChatThread => json!({
+                "name": name,
+                "title": "Set up a chat thread",
+                "description": "Change a thread of the project's chat as the Chat panel's pickers and title do: its agent (switched between turns, the context handed over), model, reasoning effort, permission mode, title, and whether it carries on by itself when its agent's usage limit resets. What is not given stays; \"default\" puts the model, effort or permission mode back to the agent's default. list_chat_models gives an agent's models and the efforts each accepts. Returns thread_id.",
+                "inputSchema": schema(json!({
+                    "thread": chat_thread(),
+                    "agent": { "type": "string", "description": "Switch the thread to this agent: claude, codex, opencode, antigravity, kiro." },
+                    "model": chat_model(),
+                    "effort": chat_effort(),
+                    "permission_mode": chat_permission_mode(),
+                    "title": { "type": "string", "description": "The thread's new title." },
+                    "resume_at_reset": { "type": "boolean", "description": "For a thread its agent's usage limit stopped: carry on by itself when the limit resets." },
+                    "project": project(),
+                }), &[]),
+                "annotations": { "destructiveHint": false, "idempotentHint": true },
+            }),
+            Tool::ListChatModels => json!({
+                "name": name,
+                "title": "List an agent's models",
+                "description": "The models a chat agent offers on the project's machine, as the Chat panel's model picker lists them: id (what model takes), display_name, description, is_default, and efforts, the reasoning efforts it accepts (lowest first), with default_effort.",
+                "inputSchema": schema(json!({
+                    "agent": { "type": "string", "description": "claude, codex, opencode, antigravity, kiro (default claude).", "default": "claude" },
+                    "project": project(),
+                }), &[]),
+                "annotations": { "readOnlyHint": true },
+            }),
+            Tool::AnswerChatRequest => json!({
+                "name": name,
+                "title": "Answer a chat agent",
+                "description": "Answer what the agent of a thread of the project's chat waits on (get_chat_thread open_requests), as the Chat panel's approval and question cards do: allow or deny a tool or a file change, answer its questions, approve its plan or send it back. Allow only what the user asked for or would clearly agree to; when in doubt, ask the user instead. Returns thread_id, request_id and decision.",
+                "inputSchema": schema(json!({
+                    "thread": chat_thread(),
+                    "request_id": { "type": "string", "description": "The request_id of one of get_chat_thread's open_requests." },
+                    "decision": { "type": "string", "enum": ["allow_once", "allow_session", "deny", "deny_and_stop"], "description": "One of the request's options. For a question, allow_once sends the answers; for a plan, allow_once approves it, allow_session approves it and accepts edits, deny keeps planning with `message` as feedback." },
+                    "answers": { "type": "object", "additionalProperties": { "type": ["string", "array"], "items": { "type": "string" } }, "description": "For a question: each question's id to the label picked (or labels, when several may be), or text of your own where it allows one." },
+                    "message": { "type": "string", "description": "Words for the agent: what to change in a plan sent back, or why something is denied." },
+                    "project": project(),
+                }), &["request_id", "decision"]),
+                "annotations": { "destructiveHint": false, "openWorldHint": true },
+            }),
+            Tool::ManageChatQueue => json!({
+                "name": name,
+                "title": "Manage a chat's queue",
+                "description": "Change the messages waiting in a thread's queue (get_chat_thread queued), as the Chat panel's queue does: remove one, move it to where another is, or send it now, into the running turn or as the next. Returns thread_id.",
+                "inputSchema": schema(json!({
+                    "thread": chat_thread(),
+                    "action": { "type": "string", "enum": ["remove", "move", "send_now"], "description": "What to do with the message." },
+                    "id": { "type": "integer", "minimum": 0, "description": "The queued message's id." },
+                    "to": { "type": "integer", "minimum": 0, "description": "For move: the id of the queued message whose place it takes." },
+                    "project": project(),
+                }), &["action", "id"]),
+                "annotations": { "destructiveHint": false },
+            }),
+            Tool::RetryChatTurn => json!({
+                "name": name,
+                "title": "Retry a chat turn",
+                "description": "Send what was asked in a turn of a thread again, as a new turn, as the Chat panel's Retry on a failed turn does (signed out, network down...). Returns thread_id and turn_id.",
+                "inputSchema": schema(json!({
+                    "thread": chat_thread(),
+                    "turn": { "type": "string", "description": "A turn_id (get_chat_thread last_turn); the thread's last turn by default." },
+                    "project": project(),
+                }), &[]),
+                "annotations": { "destructiveHint": false, "openWorldHint": true },
+            }),
+            Tool::GetChatAgentInfo => json!({
+                "name": name,
+                "title": "Get a chat agent's report",
+                "description": "What the agent of a thread reports about itself, as the Chat panel's context ring and usage card show: context (what fills its context window), usage (plan limits and the session's cost) or status (account, limits and the thread's tokens; Codex). Its shape is the agent's own.",
+                "inputSchema": schema(json!({
+                    "thread": chat_thread(),
+                    "kind": { "type": "string", "enum": ["context", "usage", "status"], "description": "Which report (default context).", "default": "context" },
+                    "project": project(),
+                }), &[]),
+                "annotations": { "readOnlyHint": true, "openWorldHint": true },
             }),
         }
     }

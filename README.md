@@ -170,6 +170,9 @@ MCP Server URL). The port is `mcp_port` in `%APPDATA%\code-code\state.json`.
 | `get_agent_instructions` / `open_agent_instructions` | The user's suggestions for agents / show their file in a tab |
 | `list_chat_threads` / `send_chat_message` | A project's chat threads / send a coding agent a message, in the latest thread or a new one |
 | `get_chat_thread` / `stop_chat` | How a thread stands, its latest reply and transcript, waiting until the agent is done / stop the agent |
+| `set_chat_thread` / `list_chat_models` | A thread's agent, model, effort, permission mode and title / the models and efforts an agent offers |
+| `answer_chat_request` / `manage_chat_queue` | Answer the approvals and questions an agent waits on / change its queued messages |
+| `retry_chat_turn` / `get_chat_agent_info` | Run a failed turn again / the agent's context, usage and status reports |
 | `add_machine` / `list_machines` / `remove_machine` | Add another machine's code-code over ssh, and show its projects and Lead / the machines added / remove one |
 | `list_remote_directory` / `open_remote_project` | A folder of a machine added / open a project there; tools given its path then run there |
 

@@ -92,6 +92,12 @@ pub enum Tool {
     SendChatMessage,
     GetChatThread,
     StopChat,
+    SetChatThread,
+    ListChatModels,
+    AnswerChatRequest,
+    ManageChatQueue,
+    RetryChatTurn,
+    GetChatAgentInfo,
 }
 
 impl Tool {
@@ -121,7 +127,9 @@ impl Tool {
             | Tool::GoToDefinition | Tool::ReadFile | Tool::EditFile | Tool::WriteFile | Tool::SaveFile | Tool::SaveAll
             | Tool::CloseFile | Tool::MoveFileTab | Tool::SearchFiles | Tool::ListFiles | Tool::RunExplorerAction
             | Tool::GetGitChanges | Tool::ListBranches | Tool::SwitchBranch | Tool::WaitForEvents | Tool::GetEditorContext
-            | Tool::ListChatThreads | Tool::SendChatMessage | Tool::GetChatThread | Tool::StopChat => true,
+            | Tool::ListChatThreads | Tool::SendChatMessage | Tool::GetChatThread | Tool::StopChat | Tool::SetChatThread
+            | Tool::ListChatModels | Tool::AnswerChatRequest | Tool::ManageChatQueue | Tool::RetryChatTurn
+            | Tool::GetChatAgentInfo => true,
         }
     }
 
@@ -211,7 +219,8 @@ mod tests {
             "run_explorer_action", "get_git_changes", "list_branches", "switch_branch", "close_project",
             "move_project", "list_machines", "remove_machine", "wait_for_events", "get_editor_context",
             "get_agent_instructions", "open_agent_instructions", "list_chat_threads", "send_chat_message",
-            "get_chat_thread", "stop_chat",
+            "get_chat_thread", "stop_chat", "set_chat_thread", "list_chat_models", "answer_chat_request",
+            "manage_chat_queue", "retry_chat_turn", "get_chat_agent_info",
         ];
         let listed: Vec<String> = super::catalog(&[], &[]).iter().map(|t| t["name"].as_str().unwrap_or_default().to_string()).collect();
         assert_eq!(listed, expected);

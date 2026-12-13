@@ -1,5 +1,6 @@
 //! What agents do with a project's chat (code-code's MCP tools): its threads, sending
-//! a message, how a thread stands and what was said, stopping it. Each call connects
+//! a message, how a thread stands and what was said, stopping it; [`crate::control`]
+//! has the rest of what the Chat panel does. Each call connects
 //! to the host through a [`ChatLink`] of its own and runs on the chat's runtime.
 
 use std::time::{Duration, Instant};
@@ -7,9 +8,10 @@ use std::time::{Duration, Instant};
 use agent_chat_connect::{latest_thread, start_thread};
 use code_code_core::chat::ChatLink;
 use loft_client::Client;
-use loft_protocol::{ClientKind, HarnessId, ReadDetail, Request, Response, ThreadId};
+use loft_protocol::{Attachment, ClientKind, HarnessId, ReadDetail, Request, Response, ThreadId};
 use serde_json::{Value, json};
 
+use crate::control::{Settings, apply};
 use crate::link::stream;
 use crate::runtime;
 
@@ -43,17 +45,34 @@ pub async fn list(link: ChatLink, dir: String) -> anyhow::Result<Value> {
     .await
 }
 
-/// Send `text` to `thread` of the folder `dir`, queued after what its agent works on;
-/// answers the thread's id.
-pub async fn send(link: ChatLink, dir: String, thread: Thread, text: String) -> anyhow::Result<Value> {
+/// A message for a thread's agent, as the composer sends it.
+pub struct Message {
+    pub text: String,
+    /// Files and pictures sent with it.
+    pub attachments: Vec<Attachment>,
+    /// Into the running turn, which the agent takes in at its next step, instead of
+    /// queued after it.
+    pub steer: bool,
+}
+
+/// Send `message` to `thread` of the folder `dir`, queued after what its agent works
+/// on unless it steers, the thread first changed as `settings` say; answers the
+/// thread's id.
+pub async fn send(link: ChatLink, dir: String, thread: Thread, message: Message, settings: Settings) -> anyhow::Result<Value> {
     runtime::run(async move {
         let client = connect(link).await?;
-        let thread_id = match thread {
-            Thread::Id(id) => ThreadId(id),
-            Thread::Latest { agent } => latest_thread(&client, dir, HarnessId(agent)).await?,
-            Thread::New { agent } => start_thread(&client, dir, HarnessId(agent)).await?,
+        let (thread_id, settings) = match thread {
+            Thread::Id(id) => (ThreadId(id), settings),
+            Thread::Latest { agent } => (latest_thread(&client, dir, HarnessId(agent)).await?, settings),
+            Thread::New { agent } => (start_thread(&client, dir, HarnessId(agent)).await?, Settings { agent: None, ..settings }),
         };
-        let request = Request::Enqueue { thread_id: thread_id.clone(), text, attachments: Vec::new() };
+        apply(&client, &thread_id, settings).await?;
+        let Message { text, attachments, steer } = message;
+        let request = if steer {
+            Request::Steer { thread_id: thread_id.clone(), text, attachments }
+        } else {
+            Request::Enqueue { thread_id: thread_id.clone(), text, attachments }
+        };
         client.request(request).await?;
         Ok(json!({ "thread_id": thread_id }))
     })
@@ -112,13 +131,13 @@ pub async fn stop(link: ChatLink, dir: String, thread: Option<String>) -> anyhow
 }
 
 /// A client of the host at the other end of `link`.
-async fn connect(link: ChatLink) -> anyhow::Result<Client> {
+pub(crate) async fn connect(link: ChatLink) -> anyhow::Result<Client> {
     let (client, _events) = Client::connect_over(stream(link), ClientKind::McpBridge, env!("CARGO_PKG_VERSION"), &[]).await?;
     Ok(client)
 }
 
 /// `thread`, else the thread of the folder `dir` that changed last.
-async fn thread_or_latest(client: &Client, dir: String, thread: Option<String>) -> anyhow::Result<ThreadId> {
+pub(crate) async fn thread_or_latest(client: &Client, dir: String, thread: Option<String>) -> anyhow::Result<ThreadId> {
     if let Some(thread) = thread {
         return Ok(ThreadId(thread));
     }
@@ -137,7 +156,7 @@ async fn project_of(client: &Client, dir: String) -> anyhow::Result<loft_protoco
 }
 
 /// The JSON an answer holds.
-fn json_of(response: Response) -> anyhow::Result<Value> {
+pub(crate) fn json_of(response: Response) -> anyhow::Result<Value> {
     match response {
         Response::Json { value } => Ok(value),
         _ => anyhow::bail!("The chat's host did not answer with JSON"),

@@ -1099,6 +1099,7 @@ dependencies = [
  "code-code-core",
  "loft-protocol",
  "lsp-types",
+ "serde",
  "serde_json",
  "smol",
  "strum",
