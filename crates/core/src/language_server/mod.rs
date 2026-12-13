@@ -3,9 +3,11 @@
 
 mod client;
 mod positions;
+mod progress;
 mod server;
 mod symbols;
 
 pub use client::Notification;
+pub use progress::{Work, WorkInProgress};
 pub use positions::{char_column, path_from_uri, uri_from_path, utf16_column};
 pub use server::{LanguageServer, LanguageServerSpec};

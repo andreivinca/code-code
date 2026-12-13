@@ -16,6 +16,7 @@ use crate::process::{self, ProcessTree};
 /// Something the server reported without being asked (`window/logMessage`, ...).
 pub struct Notification {
     pub method: String,
+    pub params: Value,
 }
 
 pub struct LspClient {
@@ -87,7 +88,8 @@ fn dispatch(message: Value, requests: &Requests, notifications: &Sender<Notifica
             let _ = answers.try_send(json!({ "jsonrpc": "2.0", "id": id, "result": result }));
         }
         (None, Some(method)) => {
-            let _ = notifications.send_blocking(Notification { method });
+            let params = message.get("params").cloned().unwrap_or(Value::Null);
+            let _ = notifications.send_blocking(Notification { method, params });
         }
         (Some(id), None) => {
             let Some(id) = id.as_i64() else {

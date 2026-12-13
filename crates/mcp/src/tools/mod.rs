@@ -67,6 +67,7 @@ pub enum Tool {
     CopyFile,
     Delete,
     GoToDefinition,
+    FindReferences,
     GetFileOutline,
     GetHover,
     SearchSymbols,
@@ -127,7 +128,7 @@ impl Tool {
             | Tool::NavigateForward | Tool::RevealInExplorer | Tool::SetBreakpoints | Tool::ListBreakpoints | Tool::GetDebugState
             | Tool::Continue | Tool::Step | Tool::Pause | Tool::Evaluate | Tool::AddWatch | Tool::RemoveWatch | Tool::GetWatches
             | Tool::CreateFile | Tool::CreateFolder | Tool::Rename | Tool::Move | Tool::CopyFile | Tool::Delete
-            | Tool::GoToDefinition | Tool::GetFileOutline | Tool::GetHover | Tool::SearchSymbols | Tool::ReadFile
+            | Tool::GoToDefinition | Tool::FindReferences | Tool::GetFileOutline | Tool::GetHover | Tool::SearchSymbols | Tool::ReadFile
             | Tool::EditFile | Tool::WriteFile | Tool::SaveFile | Tool::SaveAll
             | Tool::CloseFile | Tool::MoveFileTab | Tool::SearchFiles | Tool::ListFiles | Tool::RunExplorerAction
             | Tool::GetGitChanges | Tool::ListBranches | Tool::SwitchBranch | Tool::WaitForEvents | Tool::GetEditorContext
@@ -218,7 +219,7 @@ mod tests {
             "set_run_options", "open_project", "list_worktrees", "switch_worktree", "open_file", "navigate_back",
             "navigate_forward", "reveal_in_explorer", "set_breakpoints", "list_breakpoints", "get_debug_state",
             "continue", "step", "pause", "evaluate", "add_watch", "remove_watch", "get_watches", "create_file",
-            "create_folder", "rename", "move", "copy_file", "delete", "go_to_definition", "get_file_outline", "get_hover",
+            "create_folder", "rename", "move", "copy_file", "delete", "go_to_definition", "find_references", "get_file_outline", "get_hover",
             "search_symbols", "read_file", "edit_file",
             "write_file", "save_file", "save_all", "close_file", "move_file_tab", "search_files", "list_files",
             "run_explorer_action", "get_git_changes", "list_branches", "switch_branch", "close_project",

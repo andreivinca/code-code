@@ -9,7 +9,7 @@ use std::pin::Pin;
 use lsp_types::{LocationLink, Position, Range};
 use serde::{Deserialize, Serialize};
 
-use super::{DebugSection, Step, VariableTree, Workspace, WorkspaceState as _};
+use super::{DebugSection, Reference, Step, SymbolReferences, VariableTree, Workspace, WorkspaceState as _};
 use crate::debugger::LineEdit;
 use crate::events::{DocumentId, Event, FrontendId, TerminalId};
 use crate::explorer;
@@ -83,6 +83,11 @@ pub enum Command {
     SelectDebugSection { section: DebugSection },
     /// Answers [`Reply::Definitions`]: where the symbol at a protocol `position` is defined.
     Definitions { path: PathBuf, position: Position },
+    /// Answers [`Reply::References`]: where the symbol at a protocol `position` is used.
+    References { path: PathBuf, position: Position },
+    /// Answers [`Reply::ReferenceCounts`]: the symbols of `path` whose references
+    /// editors count, with their counts.
+    ReferenceCounts { path: PathBuf },
     /// Answers [`Reply::Search`]: `query` in the project's files.
     Search { query: String, options: SearchOptions },
     /// Answers [`Reply::Changes`]: the working tree's changes.
@@ -124,6 +129,8 @@ pub enum Reply {
     Path(PathBuf),
     Text(Option<String>),
     Definitions(Vec<LocationLink>),
+    References(Vec<Reference>),
+    ReferenceCounts(Vec<SymbolReferences>),
     Search(SearchResults),
     /// `None` outside a git repository.
     Changes(Option<RepoChanges>),
@@ -236,6 +243,13 @@ impl Workspace {
                 };
                 return Box::pin(async move { request.await.map(Reply::Definitions) });
             }
+            Command::References { path, position } => return self.references(&path, position),
+            Command::ReferenceCounts { path } => {
+                let Some(request) = self.reference_counts_request(&path) else {
+                    return done(Ok(Reply::ReferenceCounts(Vec::new())));
+                };
+                return Box::pin(async move { request.await.map(Reply::ReferenceCounts) });
+            }
             Command::Search { query, options } => return self.search(query, options),
             Command::GitChanges => return self.git_changes(),
             Command::GitBranches => return self.git_branches(),
@@ -336,6 +350,18 @@ impl Workspace {
         Box::pin(async move {
             let (files, truncated) = runtime::background(move || search::search(&files, &base, &pattern)).await;
             Ok(Reply::Search(SearchResults { files, truncated }))
+        })
+    }
+
+    /// Where the symbol at a protocol `position` of `path` is used, with the text of each line.
+    fn references(&self, path: &std::path::Path, position: Position) -> Pending {
+        let Some(request) = self.references_request(path, position) else {
+            return done(Ok(Reply::References(Vec::new())));
+        };
+        let this = self.this.clone();
+        Box::pin(async move {
+            let locations = request.await?;
+            this.read_with(|workspace| Reply::References(workspace.describe_references(&locations)))
         })
     }
 

@@ -9,7 +9,7 @@ use code_code_core::plugin::remote::{Connection, Opening, reached_through, this_
 use code_code_core::terminal::{Exit, TerminalKind};
 use code_code_core::workspace::{
     BuildReport, BuildState, DEBUG_TAB_ID, DebugApp, DebugSection, DebugStatus, Definition, FoundSymbol, FrameValues, NavigationStatus,
-    OutlineSymbol, PanelTab, VariableTree, WatchesReport, Workspace, WorkspaceState as _, terminal_tab_id,
+    OutlineSymbol, PanelTab, Reference, ServerWork, VariableTree, WatchesReport, Workspace, WorkspaceState as _, terminal_tab_id,
 };
 use lsp_types::SymbolKind;
 use serde_json::{Value, json};
@@ -28,6 +28,9 @@ pub fn status_json(workspace: &Workspace) -> Value {
         "terminals": terminal_tabs_json(workspace),
         "bottom_panel": bottom_panel_json(workspace),
     });
+    if let Some(ServerWork { language, work }) = workspace.server_work() {
+        status["language_server"] = json!({ "language": language, "work": work.title, "message": work.message, "percentage": work.percentage });
+    }
     if let Some(menu) = workspace.run_menu() {
         let options: Vec<Value> = menu
             .sections
@@ -454,6 +457,14 @@ pub fn symbol_kind_name(kind: SymbolKind) -> &'static str {
         SymbolKind::TYPE_PARAMETER => "type parameter",
         _ => "other",
     }
+}
+
+pub fn references_json(references: &[Reference]) -> Value {
+    let places: Vec<Value> = references
+        .iter()
+        .map(|r| json!({ "path": r.path, "line": r.line, "column": r.column, "text": r.text }))
+        .collect();
+    json!({ "count": places.len(), "references": places })
 }
 
 /// What the user has in front of them in a project: the file, the caret and the

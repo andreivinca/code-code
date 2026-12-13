@@ -12,7 +12,7 @@ use code_code_core::explorer::{Node, NodeKind, kind_of};
 use code_code_core::plugin::RunMenu;
 use code_code_core::plugin::remote::Connection;
 use code_code_core::terminal::TerminalScreen;
-use code_code_core::workspace::{DebugView, Document, Focus, ProjectInfo, RowInfo, RunState, TabList, TerminalTab, Workspace, WorkspaceState};
+use code_code_core::workspace::{DebugView, Document, Focus, ProjectInfo, RowInfo, RunState, ServerWork, TabList, TerminalTab, Workspace, WorkspaceState};
 use serde::{Deserialize, Serialize};
 
 use crate::host::Host;
@@ -75,6 +75,8 @@ workspace_data! {
     docs: TabList<Document>,
     /// The documents the project's language server reads.
     definitions: Vec<DocumentId>,
+    references_revision: u64,
+    server_work: Option<ServerWork>,
     terminals: TabList<TerminalTab>,
     bottom_panel_visible: bool,
     debug_tab_shown: bool,
@@ -172,6 +174,8 @@ impl WorkspaceData {
             explorer_revision: workspace.explorer_revision(),
             docs: workspace.docs().clone(),
             definitions: workspace.docs().iter().map(Document::id).filter(|id| workspace.goes_to_definitions(*id)).collect(),
+            references_revision: workspace.references_revision(),
+            server_work: workspace.server_work(),
             terminals: workspace.terminal_tabs(),
             screen: shown_screen(workspace),
             bottom_panel_visible: workspace.bottom_panel_visible(),
@@ -437,6 +441,14 @@ impl WorkspaceState for Replica {
 
     fn goes_to_definitions(&self, id: DocumentId) -> bool {
         self.data.definitions.contains(&id)
+    }
+
+    fn references_revision(&self) -> u64 {
+        self.data.references_revision
+    }
+
+    fn server_work(&self) -> Option<ServerWork> {
+        self.data.server_work.clone()
     }
 
     fn terminal_tabs(&self) -> TabList<TerminalTab> {

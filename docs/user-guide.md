@@ -196,6 +196,16 @@ code-code context [project]    # what you have in front of you, as JSON, for age
   (the status bar says when it is ready). code-code uses the one on the `PATH` if you installed
   it as a global tool, else installs it with `dotnet tool install` into
   `%LOCALAPPDATA%\code-code` on Windows or `~/.local/share/code-code` on Linux.
+- Wherever Go to Definition works, a row above each type and member (class, interface,
+  struct, enum, method, function, constructor, property, event) says how many places use it
+  (`3 references`), as Visual Studio's CodeLens does; fields and locals have none. The counts
+  appear once the language server has loaded the project and follow your edits, after a
+  short pause. Clicking the count, or the eye beside it, lists every place that uses the
+  symbol with the text of its line; type to filter, Enter or a click opens it. Shift+F12
+  lists the references of the symbol at the caret the same way.
+- While a project's language server starts, loads the project or indexes its code, the status
+  bar says where it is, left of the caret position (`Rust: Indexing 45% · 12/30 (serde)`),
+  for the project shown; it goes away once the server has settled.
 
 ## Run toolbar
 
@@ -299,6 +309,7 @@ After a failed build, double-click an error line in the Build tab to jump to it.
 | Ctrl+Shift+F5 | Restart |
 | F9 | Toggle breakpoint |
 | F12 / Ctrl+click | Go to definition (C#) |
+| Shift+F12 | Find all references of the symbol at the caret |
 | F10 / F11 / Shift+F11 | Step over / into / out |
 | Ctrl+Shift+B | Build solution |
 | Ctrl+S / Ctrl+Shift+S | Save / Save all |

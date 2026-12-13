@@ -379,6 +379,19 @@ impl Tool {
                 }), &["path", "line", "column"]),
                 "annotations": { "readOnlyHint": true },
             }),
+            Tool::FindReferences => json!({
+                "name": name,
+                "title": "Find all references (Shift+F12)",
+                "description": "Where the symbol at a line and column of a file is used, its declaration aside, from the project's language server (Roslyn for C# in a .NET solution, TypeScript for TypeScript and JavaScript in a Node.js package, gopls for Go, rust-analyzer for Rust): count, then each place's file, line, column and the text of that line. Unsaved editor changes count. The first call starts the language server and waits for it to load the project.",
+                "inputSchema": schema(json!({
+                    "path": { "type": "string", "description": "Absolute path of a file the language server reads (a .cs file in a .NET solution, a .ts/.tsx/.js/.jsx file in a Node.js package, a .go or .rs file)." },
+                    "line": { "type": "integer", "description": "1-based line." },
+                    "column": { "type": "integer", "description": "1-based column of any character of the symbol." },
+                    "project": project(),
+                    "timeout_seconds": timeout(120),
+                }), &["path", "line", "column"]),
+                "annotations": { "readOnlyHint": true },
+            }),
             Tool::GetFileOutline => json!({
                 "name": name,
                 "title": "Get file outline",

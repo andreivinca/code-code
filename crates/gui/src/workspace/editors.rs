@@ -24,6 +24,7 @@ use gpui_kit::*;
 use lsp_types::LocationLink;
 
 use super::WorkspaceView;
+use super::code_lens::CodeLens;
 use crate::panels::find_bar::FindBar;
 use crate::theme;
 use crate::ui::icons;
@@ -45,6 +46,8 @@ pub(super) struct DocEditor {
     cursor_revision: u64,
     /// Whether the editor goes to definitions (its file is one the project's language server reads).
     goes_to_definitions: bool,
+    /// The reference counts above its symbols, while it goes to definitions.
+    pub(super) code_lens: Option<CodeLens>,
     /// The breakpoints and current statement its editor draws; none in a diff.
     _marks: Option<LineDecorationCollection>,
     _subscriptions: Vec<Subscription>,
@@ -70,6 +73,11 @@ impl Editors {
     /// The editor of document `id`, unless it is a diff.
     pub(super) fn editor(&self, id: DocumentId) -> Option<&Entity<EditorState>> {
         self.0.get(&id).and_then(DocEditor::editor)
+    }
+
+    /// The reference counts of document `id`'s editor, when it shows them.
+    pub(super) fn code_lens_mut(&mut self, id: DocumentId) -> Option<&mut CodeLens> {
+        self.0.get_mut(&id)?.code_lens.as_mut()
     }
 
     /// Give document `id` the keyboard.
@@ -135,8 +143,14 @@ impl Editors {
         }
         if goes_to_definitions != view.goes_to_definitions {
             view.goes_to_definitions = goes_to_definitions;
-            if let Some(editor) = view.editor() {
-                set_definitions(editor, goes_to_definitions.then(|| (model.downgrade(), id)), cx);
+            if let Some(editor) = view.editor().cloned() {
+                set_definitions(&editor, goes_to_definitions.then(|| (model.downgrade(), id)), cx);
+                view.code_lens = if goes_to_definitions {
+                    Some(CodeLens::attach(&editor, cx))
+                } else {
+                    CodeLens::detach(&editor, cx);
+                    None
+                };
             }
         }
     }
@@ -183,7 +197,16 @@ fn open(model: &WorkspaceHandle, id: DocumentId, window: &mut Window, cx: &mut C
         Shown::Diff(patch) => {
             let files = patch.as_deref().and_then(|patch| DiffFile::parse(patch).ok()).unwrap_or_default();
             let state = cx.new(|cx| DiffState::new(files, cx));
-            DocEditor { view: DocView::Diff(state), find_bar: None, text_revision, cursor_revision: 0, goes_to_definitions: false, _marks: None, _subscriptions: Vec::new() }
+            DocEditor {
+                view: DocView::Diff(state),
+                find_bar: None,
+                text_revision,
+                cursor_revision: 0,
+                goes_to_definitions: false,
+                code_lens: None,
+                _marks: None,
+                _subscriptions: Vec::new(),
+            }
         }
     };
     Some(editor)
@@ -246,6 +269,7 @@ fn open_editor(
         text_revision,
         cursor_revision: 0,
         goes_to_definitions: false,
+        code_lens: None,
         _marks: Some(marks),
         _subscriptions: vec![changes, edits, caret],
     }

@@ -62,6 +62,7 @@ impl WorkspaceView {
                         }
                     });
                     let find_bar = doc.find_bar.clone();
+                    let code_lens = self.render_code_lens(id, editor, cx);
                     let (open_find, open_replace, close_find) = (find_bar.clone(), find_bar.clone(), find_bar.clone());
                     el.key_context(KEY_CONTEXT)
                         .capture_any_mouse_down(gutter)
@@ -79,7 +80,16 @@ impl WorkspaceView {
                             Some(bar) => bar.update(cx, |bar, cx| bar.close(window, cx)),
                             None => cx.propagate(),
                         })
-                        .child(v_flex().size_full().children(find_bar).child(Editor::new(editor).bordered(false).flex_1().min_h_0()))
+                        .child(
+                            v_flex().size_full().children(find_bar).child(
+                                div()
+                                    .relative()
+                                    .flex_1()
+                                    .min_h_0()
+                                    .child(Editor::new(editor).bordered(false).size_full())
+                                    .children(code_lens),
+                            ),
+                        )
                 }
                 DocView::Diff(state) => el.child(with_rem_size(theme::DIFF_REM_SIZE, Diff::new(state).size_full().border_0())),
             })

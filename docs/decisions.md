@@ -362,3 +362,31 @@ Short records of choices that are not obvious from the code. Newest last.
 - **Consequences:** `cargo build` builds `agent-chat-host` beside code-code, with no second
   checkout. Agentloft's crates keep their pinned `rev`. agent-chat is no longer needed.
 
+## D-23 Reference counts from document symbols and references
+
+- **Context:** a row above each type and member says how many places use it, as Visual
+  Studio's CodeLens and VS Code's do (BR-24). The protocol's own `textDocument/codeLens`
+  differs from server to server: Roslyn and rust-analyzer offer reference lenses in their own
+  shapes, gopls none, and TypeScript's only behind settings.
+- **Decision:** the engine counts them the same way for every language server: the
+  document's symbols (`textDocument/documentSymbol`), kept to types and the members other
+  code calls (not fields, variables or namespaces), then `textDocument/references` for each,
+  declaration aside. Counts are an answer to `Command::ReferenceCounts`, not workspace state,
+  as definitions and searches are; frontends ask again when
+  `WorkspaceState::references_revision` grows (the project loaded, a document the server reads
+  changed). The desktop app makes room with the editor's spacer rows (GPUI Kit's
+  `SpacerProvider`) and draws the counts over them, where the editor laid its lines out in
+  the same frame. The remote protocol goes to 5.
+- **Consequences:** one request per symbol, all sent at once, for the active document only,
+  half a second after the last change. Until the counts come back the rows of the last ones
+  stay where they were, so after an edit that adds lines a row can stand one line off for that
+  half second. Counts appear only once the server has loaded the project, rather than
+  showing zeros before it has; a server whose plugin names no `loaded` notification
+  (rust-analyzer, gopls, TypeScript's) is asked at once, so its first counts can miss places
+  while it still indexes.
+- **Amended:** the engine follows the work a server reports (`$/progress`: fetching, indexing,
+  with its percentage) and says it per project (`WorkspaceState::server_work`, the status bar,
+  `get_status`); the counts are asked again when all of that work has ended, so a server
+  that reports its indexing (rust-analyzer, gopls) gets right counts without a `loaded`
+  notification.
+
