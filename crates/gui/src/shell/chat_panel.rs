@@ -8,12 +8,13 @@ use std::collections::HashMap;
 
 use code_code_chat::link::Opener;
 use code_code_core::state::{ChatProject, SharedState};
-use gpui_kit::component::{ActiveTheme as _, IconName, v_flex};
+use gpui_kit::component::{IconName, v_flex};
 use gpui_kit::*;
 
 use super::Shell;
 use super::agent_chat::AgentChat;
 use super::column::{self, ResizeDrag};
+use crate::theme;
 use crate::ui::{buttons, panel_header};
 
 const MIN_PANEL_WIDTH: Pixels = px(320.);
@@ -100,7 +101,7 @@ impl ChatPanel {
 
 impl Render for ChatPanel {
     fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-        let background = cx.theme().background;
+        let background: Hsla = rgb(theme::CHAT_BACKGROUND).into();
         let shown = self.shown.as_ref().and_then(|shown| self.chats.get(shown)).map(|shown| shown.view().clone());
         let panel = v_flex()
             .id("chat-panel")

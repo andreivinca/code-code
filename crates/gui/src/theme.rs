@@ -28,7 +28,7 @@ pub const ADDED: u32 = 0x73c991;
 pub const DELETED: u32 = 0xc74e39;
 /// Files git sees as renamed.
 pub const RENAMED: u32 = 0x6fa8dc;
-/// The chats' background: a shade darker than the panels around them.
+/// The chats' background, with the panels that show them: a shade darker than the panels around them.
 pub const CHAT_BACKGROUND: u32 = 0x181818;
 /// The filled buttons (the run target chip).
 pub const CHIP: u32 = 0x45454a;

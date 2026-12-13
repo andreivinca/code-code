@@ -19,6 +19,7 @@ use gpui_kit::*;
 use super::Shell;
 use super::agent_chat::AgentChat;
 use super::column::{self, ResizeDrag};
+use crate::theme;
 use crate::ui::{buttons, panel_header};
 use crate::workspace::RemoteCommand;
 
@@ -207,7 +208,7 @@ impl LeadPanel {
 
 impl Render for LeadPanel {
     fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-        let background = cx.theme().background;
+        let background: Hsla = rgb(theme::CHAT_BACKGROUND).into();
         let body = match self.shown_chat() {
             Some(chat) => chat.view().clone().into_any_element(),
             None => self.render_without_chat(cx).into_any_element(),
