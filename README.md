@@ -40,6 +40,15 @@ JavaScript code intelligence from TypeScript's. Runs on Windows and Linux.
   projects and the machines it added, whose projects and Leads you can go on to through it (`../buildbox`, two hops away), with no keys copied anywhere. Back in the
   Lead's header goes one step up. Its projects run there, and both machines
   share their live workspaces: files, terminals, builds and debugging.
+- **Chat with coding agents** (the chat button on a project's row, or **View: Toggle Chat**):
+  a Chat panel right of the Projects panel with the project's conversation with Claude Code,
+  Codex or another agent working in its folder: streaming answers, tool calls, approvals and
+  questions, a composer with files, images, `/` commands and `@` mentions, the model picker
+  and find (Ctrl+F). **+** in its header starts a new thread; a project's latest thread opens
+  by default. The agents run in agent-chat's host on the project's machine, so for a project
+  of another machine only messages and events cross the network and typing never waits for
+  it. The chat comes from agent-chat, which takes it from
+  [Agentloft](https://github.com/agentloft/agentloft) (Apache-2.0).
 - **Go to Definition** (F12, Ctrl+click) in C# files of a .NET project, across the
   solution and into decompiled framework source, from the Roslyn language server
   (installed with `dotnet tool install` on first use); in TypeScript and JavaScript files
@@ -158,6 +167,8 @@ MCP Server URL). The port is `mcp_port` in `%APPDATA%\code-code\state.json`.
 | `wait_for_events` | Wait for builds, apps, the debugger, saves and branch switches instead of polling |
 | `get_editor_context` | The user's file, caret and selection, unsaved files, build and debugger state |
 | `get_agent_instructions` / `open_agent_instructions` | The user's suggestions for agents / show their file in a tab |
+| `list_chat_threads` / `send_chat_message` | A project's chat threads / send a coding agent a message, in the latest thread or a new one |
+| `get_chat_thread` / `stop_chat` | How a thread stands, its latest reply and transcript, waiting until the agent is done / stop the agent |
 | `add_machine` / `list_machines` / `remove_machine` | Add another machine's code-code over ssh, and show its projects and Lead / the machines added / remove one |
 | `list_remote_directory` / `open_remote_project` | A folder of a machine added / open a project there; tools given its path then run there |
 
@@ -170,6 +181,7 @@ The window adds tools for its own layout:
 | `set_changes_layout` | Lay out the Changes panel as a tree or a list |
 | `set_projects_view` | Search the Projects panel, and expand or collapse its machines |
 | `show_lead` | Show this machine's Lead, or another machine's, in the Lead panel, and its projects in the Projects panel |
+| `show_chat` | Show a project's chat in the Chat panel, or hide it |
 
 Those, and the tools that only change what a project shows (`open_file`, navigation,
 `reveal_in_explorer`, selecting and moving tabs, the bottom panel), are UI tools: they help the
@@ -211,6 +223,11 @@ relays to the running code-code:
 { "mcpServers": { "code-code": { "command": "E:\\vsMini\\target\\debug\\code-code.exe", "args": ["--mcp-stdio"] } } }
 ```
 
+## License
+
+Apache-2.0 (`LICENSE`). The chat comes from [Agentloft](https://github.com/agentloft/agentloft)
+(Apache-2.0), through agent-chat; see `THIRD_PARTY_NOTICES.md`.
+
 ## Build
 
 Requires Rust (stable); on Windows also the MSVC build tools + Windows SDK, on
@@ -222,6 +239,15 @@ Changes panel.
 ```sh
 cargo run --release -- path/to/YourSolution.slnx
 cargo test
+```
+
+The chat is built from [agent-chat](../agent-chat), checked out beside this repository
+(`../agent-chat`). Its agents run in `agent-chat-host`, which code-code finds beside its own
+executable, else on the `PATH`; on another machine, beside that machine's code-code:
+
+```sh
+cargo build --release --manifest-path ../agent-chat/Cargo.toml -p agent-chat-host
+cp ../agent-chat/target/release/agent-chat-host target/release/
 ```
 
 Diagnostics: `code-code --dump <solution>` prints what the solution parser sees.

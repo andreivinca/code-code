@@ -37,6 +37,16 @@ code-code context [project]    # what you have in front of you, as JSON, for age
   its row for another) opens a project there; the terminal button on a machine's row shows
   its Lead, and the list then starts at that machine. A right click on the row of a machine
   added here removes it.
+- **Chat panel** (right of the Projects panel): a project's chat with coding agents. The chat
+  button on a project's row (shown on hover, and lit while its chat shows) shows it or hides
+  it; ☰ > View > Chat or **View: Toggle Chat** does the same for the project shown. It opens
+  the project's latest thread; **+** in its header starts a new one. Pick the agent and model
+  below the composer, attach files and images, type `/` for the agent's commands and `@` for
+  files; Enter sends, queued while the agent works, Ctrl+Enter steers the running turn,
+  Ctrl+. stops it, Ctrl+F finds in the conversation. Approvals and questions come in the
+  conversation. The agents run in agent-chat's host (`agent-chat-host`, beside code-code) on
+  the project's machine, in its folder, and go on with the panel hidden or the window
+  closed. A file the agent names opens in the editor. Drag its right edge to resize.
 - **Editor** (center) with the **terminal panel** below it: the project's terminals, which run
   where the project runs.
 - **Solution Explorer** (right), with Search and Changes. The panel icon at the end of the

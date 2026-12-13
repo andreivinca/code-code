@@ -1,0 +1,19 @@
+[package]
+name = "code-code-chat"
+description = "The chat with coding agents in code-code: agent-chat's client, reaching the host of any machine through the engine"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[dependencies]
+code-code-core.workspace = true
+agent-chat-connect.workspace = true
+loft-protocol.workspace = true
+loft-client.workspace = true
+tokio.workspace = true
+tokio-util.workspace = true
+futures.workspace = true
+bytes.workspace = true
+smol.workspace = true
+anyhow.workspace = true
+serde_json.workspace = true

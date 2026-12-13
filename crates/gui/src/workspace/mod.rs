@@ -40,7 +40,7 @@ pub use actions::bind_keys;
 use crate::panels::changes::{ChangesEvent, ChangesPanel};
 use crate::panels::debug::DebugPanel;
 use crate::panels::search::{SearchEvent, SearchPanel};
-use crate::shell::{LeadPanel, ProjectsPanel};
+use crate::shell::{ChatPanel, LeadPanel, ProjectsPanel};
 use crate::terminal::TerminalView;
 use crate::ui::status_bar::PopupAnchor;
 use crate::ui::tabs::StripScroll;
@@ -51,19 +51,32 @@ use overlays::{OpenPalette, StatusPopup};
 pub use remote::RemoteCommand;
 use remote::WaitingFlow;
 
-/// The panels of the left column, which every workspace view shows: the Lead, then
-/// the Projects panel. Either can be hidden.
+/// The panels of the left column, which every workspace view shows: the Lead, the
+/// Projects panel, then the Chat panel. Each can be hidden.
 #[derive(Clone)]
 pub struct Panels {
     pub projects: Entity<ProjectsPanel>,
     pub lead: Entity<LeadPanel>,
+    pub chat: Entity<ChatPanel>,
+}
+
+/// The widths of the panels of the left column that show; `None` for a hidden one.
+#[derive(Clone, Copy)]
+struct ColumnWidths {
+    lead: Option<Pixels>,
+    projects: Option<Pixels>,
+    chat: Option<Pixels>,
 }
 
 impl Panels {
-    /// The widths of the visible ones: the Lead's, then the Projects panel's.
-    fn widths(&self, cx: &App) -> (Option<Pixels>, Option<Pixels>) {
-        let (lead, projects) = (self.lead.read(cx), self.projects.read(cx));
-        (lead.is_visible().then(|| lead.width()), projects.is_visible().then(|| projects.width()))
+    /// The widths of the visible ones.
+    fn widths(&self, cx: &App) -> ColumnWidths {
+        let (lead, projects, chat) = (self.lead.read(cx), self.projects.read(cx), self.chat.read(cx));
+        ColumnWidths {
+            lead: lead.is_visible().then(|| lead.width()),
+            projects: projects.is_visible().then(|| projects.width()),
+            chat: chat.is_visible().then(|| chat.width()),
+        }
     }
 }
 
@@ -391,8 +404,7 @@ impl Render for WorkspaceView {
     fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let (background, foreground) = (cx.theme().background, cx.theme().foreground);
         let show_terminal = self.model.read().bottom_panel_visible();
-        let (lead_width, projects_width) = self.panels.widths(cx);
-        let (lead_visible, projects_visible) = (lead_width.is_some(), projects_width.is_some());
+        let widths = self.panels.widths(cx);
         let (bottom_height, right_width) = {
             let state = self.state.borrow();
             (state.bottom_panel_height.map_or(px(240.), px), state.right_panel_width.map_or(px(340.), px))
@@ -408,8 +420,9 @@ impl Render for WorkspaceView {
                 h_flex()
                     .flex_1()
                     .min_h_0()
-                    .when(lead_visible, |el| el.child(self.panels.lead.clone()))
-                    .when(projects_visible, |el| el.child(self.panels.projects.clone()))
+                    .when(widths.lead.is_some(), |el| el.child(self.panels.lead.clone()))
+                    .when(widths.projects.is_some(), |el| el.child(self.panels.projects.clone()))
+                    .when(widths.chat.is_some(), |el| el.child(self.panels.chat.clone()))
                     .child(
                         div().flex_1().min_w_0().h_full().child(
                             h_resizable("main")

@@ -1,0 +1,67 @@
+//! The projects' chats: which one the Chat panel shows, and the files they open.
+
+use std::path::PathBuf;
+
+use code_code_core::state::ChatProject;
+use code_code_core::workspace::Command;
+use gpui_kit::*;
+
+use super::Shell;
+use super::chat_panel::ShownChat;
+
+impl Shell {
+    /// Show the chat of the project at `ix` in the Chat panel, or hide the panel for
+    /// `None`; remembered.
+    pub fn show_chat(&mut self, ix: Option<usize>, cx: &mut Context<Self>) {
+        if let Err(error) = self.ide.update(|ide| ide.show_chat(ix)) {
+            self.show_error("Could not show the chat", &format!("{error:#}"), cx);
+        }
+    }
+
+    /// Show the chat of the project at `ix`, or hide it while it shows.
+    pub fn toggle_chat(&mut self, ix: usize, cx: &mut Context<Self>) {
+        let shown = self.ide.read().chat_shown();
+        self.show_chat((shown != Some(ix)).then_some(ix), cx);
+    }
+
+    /// Hide the Chat panel while it shows a chat, else show the chat of the project shown.
+    pub fn toggle_chat_panel(&mut self, cx: &mut Context<Self>) {
+        let (shown, active) = {
+            let ide = self.ide.read();
+            (ide.chat_shown(), ide.active())
+        };
+        match (shown, active) {
+            (Some(_), _) => self.show_chat(None, cx),
+            (None, Some(active)) => self.show_chat(Some(active), cx),
+            (None, None) => self.show_error("No chat to show", "Open a project first: its chat's agents work in its folder.", cx),
+        }
+    }
+
+    /// Open the file at `path`, which the chat shown names, in its project's editor,
+    /// showing the project.
+    pub fn open_chat_file(&mut self, path: PathBuf, window: &mut Window, cx: &mut Context<Self>) {
+        let Some(ix) = self.ide.read().chat_shown() else {
+            return;
+        };
+        self.activate(ix, window, cx);
+        let workspace = {
+            let ide = self.ide.read();
+            ide.projects()[ix].handle(ide.frontend())
+        };
+        if let Some(workspace) = workspace {
+            drop(workspace.send(Command::OpenFile { path, focus: true }));
+        }
+    }
+
+    /// The chat the Chat panel shows, as the engine remembers it, and every project
+    /// listed, whose chats the panel keeps.
+    pub(super) fn chats(&self) -> (Option<ShownChat>, Vec<ChatProject>) {
+        let ide = self.ide.read();
+        let project = |ix: usize| {
+            let entry = &ide.projects()[ix];
+            ChatProject { path: entry.path().to_path_buf(), machine: entry.remote().map(|remote| remote.location()) }
+        };
+        let shown = ide.chat_shown().map(|ix| ShownChat { project: project(ix), name: ide.projects()[ix].name().to_string(), dir: ide.projects()[ix].dir().to_string_lossy().into_owned() });
+        (shown, (0..ide.projects().len()).map(project).collect())
+    }
+}

@@ -17,6 +17,7 @@ use serde_json::Value;
 use smol::channel::{Receiver, Sender};
 
 use super::attached::{Attached, Unsent, project_closed};
+use super::chat::Chat;
 use super::listing::{info_of, list_directory};
 use super::tunnel::Tunnel;
 use crate::hosts::Hosts;
@@ -66,6 +67,10 @@ pub(super) struct Session {
     tunnels: HashMap<u64, Tunnel>,
     /// The id of the next tunnel.
     next_tunnel: u64,
+    /// The chats the client opened with the agent-chat host here, by id.
+    chats: HashMap<u64, Chat>,
+    /// The id of the next chat.
+    next_chat: u64,
     /// Whether changes are waiting to be sent.
     batching: bool,
     /// When changes were last sent.
@@ -94,6 +99,8 @@ impl Session {
             watched_machines: Watched(None),
             tunnels: HashMap::new(),
             next_tunnel: 1,
+            chats: HashMap::new(),
+            next_chat: 1,
             batching: false,
             last_flush: None,
         }
@@ -189,6 +196,14 @@ impl Session {
             ClientMessage::CloseTunnel { tunnel } => {
                 this.borrow_mut().tunnels.remove(&tunnel);
             }
+            ClientMessage::Chat { chat, frame } => {
+                if let Some(chat) = this.borrow().chats.get(&chat) {
+                    chat.say(frame);
+                }
+            }
+            ClientMessage::CloseChat { chat } => {
+                this.borrow_mut().chats.remove(&chat);
+            }
         }
     }
 
@@ -230,6 +245,7 @@ impl Session {
                 Ok(Response::Machines(session.watched_machines.watch(machines)))
             }),
             Request::OpenTunnel { machine, hello } => Self::answer(this, id, |session| session.open_tunnel(machine, hello)),
+            Request::OpenChat => Self::answer(this, id, Self::open_chat),
             Request::CloseProject { path } => Self::answer(this, id, |session| session.close_project(&path)),
             Request::OpenProject { path } => Self::answer(this, id, |session| session.open_project(path)),
             Request::ListDirectory { path } => Self::answer(this, id, |session| session.list_directory(path)),
@@ -279,6 +295,14 @@ impl Session {
         self.next_tunnel += 1;
         self.tunnels.insert(tunnel, Tunnel::open(tunnel, &machine, program, hello, self.out.clone()));
         Ok(Response::Tunnel { tunnel })
+    }
+
+    /// Connect to the agent-chat host here; what it says goes to the client through the new chat.
+    fn open_chat(&mut self) -> anyhow::Result<Response> {
+        let chat = self.next_chat;
+        self.next_chat += 1;
+        self.chats.insert(chat, Chat::open(chat, self.out.clone())?);
+        Ok(Response::Chat { chat })
     }
 
     fn close_project(&self, path: &Path) -> anyhow::Result<Response> {

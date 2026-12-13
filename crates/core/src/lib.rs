@@ -8,6 +8,7 @@
 //! drives, and [`events`] tells frontends what changed.
 
 pub mod agent_instructions;
+pub mod chat;
 pub mod debugger;
 pub mod document;
 pub mod events;

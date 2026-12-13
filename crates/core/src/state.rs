@@ -47,6 +47,11 @@ pub struct AppState {
     /// The machine added whose Lead the Lead panel shows; this machine's when `None`.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub lead_machine: Option<String>,
+    /// Width of the Chat panel, right of the Projects panel, in pixels.
+    pub chat_width: Option<f32>,
+    /// The project whose chat the Chat panel shows; hidden when `None`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub chat_project: Option<ChatProject>,
     /// Height of the bottom panel (a project's terminals), in pixels.
     pub bottom_panel_height: Option<f32>,
     /// Width of the right panel (Explorer, Search, Changes), in pixels.
@@ -64,6 +69,16 @@ pub struct AppState {
     /// The other machines added, in the order they were added.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub machines: Vec<SavedRemote>,
+}
+
+/// A project of the list, as the Chat panel remembers which one it shows.
+#[derive(Debug, Clone, PartialEq, Eq, Hash, Serialize, Deserialize)]
+pub struct ChatProject {
+    /// Its path; where it runs, for a remote project.
+    pub path: PathBuf,
+    /// The machine it runs on; `None` for this one.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub machine: Option<String>,
 }
 
 /// How the Changes panel lays out the changed files.
@@ -368,6 +383,11 @@ impl AppState {
     /// Show the window's Lead panel when it is hidden, else hide it.
     pub fn toggle_lead_panel(&mut self) {
         self.lead_hidden = !self.lead_hidden;
+    }
+
+    /// Show the chat of `project` in the window's Chat panel, or hide the panel for `None`.
+    pub fn show_chat(&mut self, project: Option<ChatProject>) -> bool {
+        replace(&mut self.chat_project, project)
     }
 
     /// Whether the window shows its right panel (Explorer, Search, Changes).

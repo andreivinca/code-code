@@ -1,6 +1,7 @@
 //! This window's MCP tools: its layout as agents change it, to show the user what is
-//! happening. Which panels show, the tab of the right panel and how the Projects and
-//! Changes panels list things are the window's own; the server lists them as UI tools.
+//! happening. Which panels show, the tab of the right panel, whose chat the Chat panel
+//! shows and how the Projects and Changes panels list things are the window's own; the
+//! server lists them as UI tools.
 
 use code_code_core::Ide;
 use code_code_core::runtime::WeakModel;
@@ -15,6 +16,7 @@ const SELECT_RIGHT_PANEL_TAB: &str = "select_right_panel_tab";
 const SET_CHANGES_LAYOUT: &str = "set_changes_layout";
 const SET_PROJECTS_VIEW: &str = "set_projects_view";
 const SHOW_LEAD: &str = "show_lead";
+const SHOW_CHAT: &str = "show_chat";
 
 /// The desktop window's tools, which change the layout the engine remembers for it.
 pub(super) struct DesktopWindowTools {
@@ -91,6 +93,19 @@ impl WindowTools for DesktopWindowTools {
                 "annotations": annotations,
             }),
             json!({
+                "name": SHOW_CHAT,
+                "title": "Show a project's chat",
+                "description": "Show a project's chat with coding agents in the window's Chat panel, right of the Projects panel, as the chat button on a project's row does; or hide the panel. The chat's work goes through list_chat_threads, send_chat_message, get_chat_thread and stop_chat, whether it shows or not. Remembered. Returns the project whose chat shows, or null.",
+                "inputSchema": {
+                    "type": "object",
+                    "properties": {
+                        "project": { "type": ["string", "null"], "description": "A project name, git branch or path, as list_projects gives it; null hides the panel." },
+                    },
+                    "required": ["project"],
+                },
+                "annotations": annotations,
+            }),
+            json!({
                 "name": SHOW_LEAD,
                 "title": "Show a machine's Lead",
                 "description": "Show the Lead of this machine or of a machine added in the window's Lead panel, connecting to it, as the Lead button on a machine's row in the Projects panel does. Remembered. Returns the machine whose Lead shows.",
@@ -137,6 +152,7 @@ impl WindowTools for DesktopWindowTools {
                 Ok(json!({ "layout": ide.read().changes_layout() }))
             }
             SET_PROJECTS_VIEW => ide.update(|ide| set_projects_view(ide, args)),
+            SHOW_CHAT => ide.update(|ide| show_chat(ide, args)),
             SHOW_LEAD => {
                 let machine = args.required_text("machine")?;
                 let machine = match machine.trim() {
@@ -175,4 +191,16 @@ fn set_projects_view(ide: &mut Ide, args: &ToolArgs) -> anyhow::Result<Value> {
         .map(|p| json!({ "name": p.name(), "path": p.path(), "host": p.remote().map(|remote| remote.location()) }))
         .collect();
     Ok(json!({ "search": view.search, "expanded": view.expanded, "shown": shown }))
+}
+
+/// Show the chat of the project `args` names in the Chat panel, or hide it; returns the
+/// project whose chat shows.
+fn show_chat(ide: &mut Ide, args: &ToolArgs) -> anyhow::Result<Value> {
+    let ix = match args.string("project")? {
+        Some(project) => Some(ide.find_project(project)?),
+        None => None,
+    };
+    ide.show_chat(ix)?;
+    let shown = ide.chat_shown().map(|ix| ide.projects()[ix].path().to_path_buf());
+    Ok(json!({ "project": shown }))
 }

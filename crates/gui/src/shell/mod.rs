@@ -1,8 +1,10 @@
-//! The window root: the Lead panel and the Projects panel on the left, and the view
-//! of the workspace shown. The engine's [`Ide`] holds the projects; the shell keeps
+//! The window root: the Lead panel and the Projects panel on the left, the Chat panel
+//! beside them while it shows a project's chat, and the view of the workspace shown. The engine's [`Ide`] holds the projects; the shell keeps
 //! one view per loaded workspace, hands each the engine's events, and asks the questions only
 //! a window can (save before closing?).
 
+mod chat;
+mod chat_panel;
 mod close_guard;
 mod column;
 mod lead_panel;
@@ -15,6 +17,7 @@ use std::collections::HashMap;
 use std::path::PathBuf;
 use std::rc::Rc;
 
+use code_code_chat::link::Opener;
 use code_code_core::Ide;
 use code_code_core::events::{Event, WorkspaceId};
 use code_code_core::handle::WorkspaceHandle;
@@ -24,6 +27,7 @@ use code_code_core::runtime::Model;
 use code_code_core::workspace::{Command, TerminalAction};
 use gpui_kit::*;
 
+pub use chat_panel::ChatPanel;
 pub use lead_panel::LeadPanel;
 pub use projects_panel::ProjectsPanel;
 
@@ -37,6 +41,8 @@ pub struct Shell {
     projects: Entity<ProjectsPanel>,
     /// The panel of the Lead shown.
     lead: Entity<LeadPanel>,
+    /// The panel of the projects' chats.
+    chat: Entity<ChatPanel>,
     /// The view of each loaded workspace.
     views: HashMap<WorkspaceId, Entity<WorkspaceView>>,
     /// The workspace whose view the window shows.
@@ -65,7 +71,9 @@ impl Shell {
         let lead = ide.update(Ide::lead_shown);
         let toasts = cx.new(|_| Toasts::default());
         let lead = cx.new(|cx| LeadPanel::new(weak.clone(), remote_commands.clone(), lead, ide.read().state().clone(), cx));
-        let mut this = Self { ide, projects, lead, views: HashMap::new(), shown: None, toasts, open_commands, remote_commands };
+        let opener = Opener::new(&ide);
+        let chat = cx.new(|_| ChatPanel::new(weak.clone(), opener, ide.read().state().clone()));
+        let mut this = Self { ide, projects, lead, chat, views: HashMap::new(), shown: None, toasts, open_commands, remote_commands };
         this.listen(window, cx);
         this.install_close_guard(window, cx);
         let quit = this.ide.clone();
@@ -169,7 +177,7 @@ impl Shell {
         for workspace in loaded {
             let id = workspace.id();
             if !self.views.contains_key(&id) {
-                let panels = Panels { projects: self.projects.clone(), lead: self.lead.clone() };
+                let panels = Panels { projects: self.projects.clone(), lead: self.lead.clone(), chat: self.chat.clone() };
                 let (open_commands, remote_commands) = (self.open_commands.clone(), self.remote_commands.clone());
                 let state = self.ide.read().state().clone();
                 let view = cx.new(|cx| WorkspaceView::new(workspace, panels, state, open_commands, remote_commands, window, cx));
@@ -190,6 +198,8 @@ impl Shell {
         window.set_window_title(title.as_deref().unwrap_or("code-code"));
         let lead = self.ide.update(Ide::lead_shown);
         self.lead.update(cx, |panel, cx| panel.show(lead, cx));
+        let (chat, listed) = self.chats();
+        self.chat.update(cx, |panel, cx| panel.show(chat, &listed, window, cx));
         self.projects.update(cx, |_, cx| cx.notify());
         cx.notify();
     }

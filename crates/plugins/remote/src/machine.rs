@@ -5,6 +5,7 @@
 use std::path::PathBuf;
 use std::rc::Rc;
 
+use code_code_core::chat::ChatLink;
 use code_code_core::plugin::remote::{Connection, Flow, LocalFuture, Opening, RemoteMachine, RemoteProject, RemoteProjectInfo, RemoteWorkspace, joined};
 use code_code_core::runtime;
 use serde::{Deserialize, Serialize};
@@ -118,6 +119,11 @@ impl RemoteMachine for CodeCodeMachine {
     fn call_tool(&self, name: String, args: Value) -> LocalFuture<anyhow::Result<Value>> {
         let host = self.reach.host(&self.name);
         Box::pin(async move { host.call_tool(name, args).await })
+    }
+
+    fn open_chat(&self) -> LocalFuture<anyhow::Result<ChatLink>> {
+        let host = self.reach.host(&self.name);
+        Box::pin(async move { host.open_chat().await })
     }
 
     fn disconnect(&self) {

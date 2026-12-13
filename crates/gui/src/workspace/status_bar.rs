@@ -50,7 +50,7 @@ impl WorkspaceView {
         // Each panel of the left column has its own part of the bar, as wide as it is. The
         // Projects panel's holds the button that shows or hides the Lead, and the
         // MCP server agents connect to.
-        let (lead_width, projects_width) = self.panels.widths(cx);
+        let widths = self.panels.widths(cx);
         let column_part = |width: Pixels| {
             h_flex()
                 .w(width)
@@ -64,9 +64,9 @@ impl WorkspaceView {
                 .border_color(fg.opacity(0.25))
                 .text_color(fg)
         };
-        let lead = lead_width.map(column_part);
-        let lead_visible = lead_width.is_some();
-        let projects = projects_width.map(|width| {
+        let lead = widths.lead.map(column_part);
+        let lead_visible = widths.lead.is_some();
+        let projects = widths.projects.map(|width| {
             let lead_toggle = status_bar::icon_button("toggle-lead", panel_toggle_icon(lead_visible), fg)
                 .tooltip(move |window, cx| Tooltip::new(toggle_label(lead_visible, "Lead")).action(&ToggleLead, None).build(window, cx))
                 .on_click(cx.listener(|this, _, _, cx| this.toggle_lead(cx)));
@@ -84,7 +84,8 @@ impl WorkspaceView {
                 .tooltip(move |window, cx| Tooltip::new(format!("MCP server for coding agents: {mcp_url} (click to copy)")).build(window, cx));
             column_part(width).child(lead_toggle).child(mcp)
         });
-        let projects_visible = projects_width.is_some();
+        let projects_visible = widths.projects.is_some();
+        let chat = widths.chat.map(column_part);
         let projects_toggle = status_bar::icon_button("toggle-projects", panel_toggle_icon(projects_visible), fg)
             .ml(-OUTSET)
             .tooltip(move |window, cx| Tooltip::new(toggle_label(projects_visible, "Projects")).action(&ToggleProjects, None).build(window, cx))
@@ -123,7 +124,7 @@ impl WorkspaceView {
             .child(div().flex_1())
             .children(position)
             .child(right_panel_toggle);
-        h_flex().h(px(24.)).flex_none().text_xs().children(lead).children(projects).child(right)
+        h_flex().h(px(24.)).flex_none().text_xs().children(lead).children(projects).children(chat).child(right)
     }
 
     fn toggle_status_details(&mut self, window: &mut Window, cx: &mut Context<Self>) {

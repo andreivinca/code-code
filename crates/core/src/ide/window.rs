@@ -1,9 +1,10 @@
 //! What the engine remembers of how the window shows it: which panels show, the
-//! right panel's tab, the Changes panel's layout, and how the Projects panel
-//! shows the list.
+//! right panel's tab, the Changes panel's layout, how the Projects panel
+//! shows the list, and whose chat the Chat panel shows.
 
-use super::Ide;
-use crate::state::{AppState, ChangesLayout, ProjectsView, RightPanelTab};
+use super::{Ide, ProjectEntry};
+use crate::paths::same_path;
+use crate::state::{AppState, ChangesLayout, ChatProject, ProjectsView, RightPanelTab};
 
 impl Ide {
     /// How the Projects panel shows the list.
@@ -62,6 +63,24 @@ impl Ide {
         self.remember(|state| state.set_lead_panel_visible(visible));
     }
 
+    /// The project whose chat the window's Chat panel shows; `None` while it is hidden,
+    /// or when that project is no longer listed.
+    pub fn chat_shown(&self) -> Option<usize> {
+        let shown = self.state.borrow().chat_project.clone()?;
+        self.projects.iter().position(|project| is_same_project(project, &shown))
+    }
+
+    /// Show the chat of the project at `ix` in the window's Chat panel, or hide the
+    /// panel for `None`; remembered.
+    pub fn show_chat(&mut self, ix: Option<usize>) -> anyhow::Result<()> {
+        let project = match ix {
+            Some(ix) => Some(chat_project(self.projects.get(ix).ok_or_else(|| anyhow::anyhow!("No project {ix} is listed"))?)),
+            None => None,
+        };
+        self.remember(|state| state.show_chat(project));
+        Ok(())
+    }
+
     /// How the window's Changes panel lays out the changed files.
     pub fn changes_layout(&self) -> ChangesLayout {
         self.state.borrow().changes_layout
@@ -84,4 +103,14 @@ impl Ide {
         }
         self.changed();
     }
+}
+
+/// `project` as the Chat panel remembers it.
+fn chat_project(project: &ProjectEntry) -> ChatProject {
+    ChatProject { path: project.path().to_path_buf(), machine: project.remote().map(|remote| remote.location()) }
+}
+
+/// Whether `project` is the one `shown` names, its path spelled another way.
+fn is_same_project(project: &ProjectEntry, shown: &ChatProject) -> bool {
+    project.remote().map(|remote| remote.location()) == shown.machine && same_path(project.path(), &shown.path)
 }

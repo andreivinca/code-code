@@ -104,6 +104,7 @@ impl ProjectsPanel {
                     run_state: workspace.as_ref().map(|w| w.run_state()),
                     dirty: workspace.is_some_and(|w| w.dirty_count() > 0),
                     machine: p.remote().map(|remote| remote.location()),
+                    chat_shown: ide.chat_shown() == Some(ix),
                 }
             })
             .collect()

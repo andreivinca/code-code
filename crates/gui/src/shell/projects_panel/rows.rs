@@ -5,6 +5,8 @@ use std::path::PathBuf;
 use std::rc::Rc;
 
 use gpui_kit::component::menu::{ContextMenuExt as _, PopupMenuItem};
+use gpui_kit::assets::IconName as AssetIcon;
+use gpui_kit::component::tooltip::Tooltip;
 use gpui_kit::component::{ActiveTheme as _, Icon, IconName, Sizable as _, h_flex, v_flex};
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
@@ -42,6 +44,8 @@ pub(super) struct Row {
     pub(super) dirty: bool,
     /// The machine the project runs on; `None` for this one.
     pub(super) machine: Option<String>,
+    /// Whether the Chat panel shows the project's chat.
+    pub(super) chat_shown: bool,
 }
 
 /// The round mark a row starts with: `icon` in `color`. A project's is filled and
@@ -72,7 +76,7 @@ pub(super) fn reach(connection: &Connection) -> Option<&'static str> {
 
 /// The row of a project, with the tree's `guides` beside it, at `position` of `list`, whose
 /// rows show the projects at `order` of the engine's list: its icon as an avatar with its run state as a status dot, its name
-/// and detail, and a button that closes it. Dragged, it slides up and down its list.
+/// and detail, a button that shows its chat, and a button that closes it. Dragged, it slides up and down its list.
 pub(super) fn project_row(
     row: Row,
     position: usize,
@@ -91,7 +95,7 @@ pub(super) fn project_row(
         Some(RunState::Running) => Some(rgb(theme::RUNNING).into()),
         _ => None,
     };
-    let (s_click, s_close, s_menu, s_move) = (shell.clone(), shell.clone(), shell.clone(), shell.clone());
+    let (s_click, s_close, s_menu, s_move, s_chat) = (shell.clone(), shell.clone(), shell.clone(), shell.clone(), shell.clone());
     let order = order.clone();
     let move_row = move |from: usize, to: usize, _: &mut Window, cx: &mut App| {
         if let Some(shell) = s_move.upgrade() {
@@ -117,6 +121,27 @@ pub(super) fn project_row(
             } else {
                 el.child(div().invisible().group_hover(group.clone(), |s| s.visible()).child(Icon::new(IconName::Close).xsmall().text_color(muted)))
             }
+        });
+    let (chat_tooltip, chat_color) = if row.chat_shown {
+        ("Hide Chat", fg)
+    } else {
+        ("Chat with an Agent", muted)
+    };
+    let chat = div()
+        .id(("chat-project", ix))
+        .size(px(16.))
+        .flex_none()
+        .flex()
+        .items_center()
+        .justify_center()
+        .rounded_sm()
+        .hover(|s| s.bg(hover))
+        .when(!row.chat_shown, |el| el.invisible().group_hover(group.clone(), |s| s.visible()))
+        .child(Icon::new(AssetIcon::MessageSquare).xsmall().text_color(chat_color))
+        .tooltip(move |window, cx| Tooltip::new(chat_tooltip).build(window, cx))
+        .on_click(move |_, _, cx| {
+            cx.stop_propagation();
+            let _ = s_chat.update(cx, |s, cx| s.toggle_chat(ix, cx));
         });
     let (path, remote) = (row.path.clone(), row.machine.is_some());
     let (icon, color): (Icon, Hsla) = match row.kind.as_str() {
@@ -173,6 +198,7 @@ pub(super) fn project_row(
         .when(held, |el| el.bg(held_bg))
         .child(avatar)
         .child(title_column(row.name.clone(), name_color, None, detail, muted))
+        .child(chat)
         .child(close)
         .on_click(move |_, window, cx| {
             let _ = s_click.update(cx, |s, cx| s.activate(ix, window, cx));

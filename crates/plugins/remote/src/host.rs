@@ -3,7 +3,8 @@
 //! machine added, through a tunnel of that machine's code-code, which reaches it.
 //! It attaches the remote workspaces this engine shows, keeps their copies up to
 //! date, passes on the commands its frontends send them, and follows the machine's
-//! lists of projects and of machines for a machine added here or there.
+//! lists of projects and of machines for a machine added here or there. It also
+//! carries this engine's chats with the agent-chat host there.
 
 use std::cell::{Cell, RefCell};
 use std::collections::HashMap;
@@ -11,6 +12,7 @@ use std::path::PathBuf;
 use std::rc::Rc;
 use std::time::Duration;
 
+use code_code_core::chat::ChatLink;
 use code_code_core::events::{Event, Events, FrontendId, WorkspaceId};
 use code_code_core::plugin::remote::{Connection, Opening, RemoteProjectInfo};
 use code_code_core::runtime::{self, Model, WeakModel};
@@ -61,6 +63,9 @@ pub struct Host {
     /// The tunnels through this machine that are open, by their id there: where what
     /// comes through each goes.
     tunnels: RefCell<HashMap<u64, Sender<Incoming>>>,
+    /// The chats with the agent-chat host there that are open, by their id there:
+    /// where the frames the host says go.
+    chats: RefCell<HashMap<u64, Sender<String>>>,
     /// Where this engine tells its frontends what changed.
     events: Events,
     transport: Transport,
@@ -81,6 +86,8 @@ enum Then {
     Attach(WeakModel<Replica>),
     /// A request that opens a tunnel: where what comes through it goes.
     OpenTunnel(Sender<Incoming>),
+    /// A request that opens a chat: where the frames the host says go.
+    OpenChat(Sender<String>),
 }
 
 /// Where a list the machine sends each time it changes goes, while the connection
@@ -152,6 +159,7 @@ impl Host {
             projects: Followed::new(),
             machines: Followed::new(),
             tunnels: RefCell::new(HashMap::new()),
+            chats: RefCell::new(HashMap::new()),
             events,
             transport,
         });
@@ -362,6 +370,31 @@ impl Host {
         let _ = self.out.try_send(protocol::close_tunnel(tunnel));
     }
 
+    /// A connection to the agent-chat host there, which starts it when none runs. It
+    /// ends when the connection to the machine does, or when its sender is dropped.
+    pub(crate) async fn open_chat(self: &Rc<Self>) -> anyhow::Result<ChatLink> {
+        let (link, ours) = ChatLink::pair();
+        let answer = self.request_then(Request::OpenChat, Then::OpenChat(ours.send));
+        let Response::Chat { chat } = self.ask_in_time(answer).await? else {
+            anyhow::bail!("Unexpected answer to opening a chat");
+        };
+        let host = Rc::downgrade(self);
+        runtime::spawn(async move {
+            while let Ok(frame) = ours.receive.recv().await {
+                let Some(host) = host.upgrade() else {
+                    return;
+                };
+                let _ = host.out.try_send(protocol::chat(chat, frame));
+            }
+            if let Some(host) = host.upgrade() {
+                host.chats.borrow_mut().remove(&chat);
+                let _ = host.out.try_send(protocol::close_chat(chat));
+            }
+        })
+        .detach();
+        Ok(link)
+    }
+
     /// Close the project at `path` there.
     pub async fn close_project(&self, path: PathBuf) -> anyhow::Result<()> {
         self.ask_in_time(self.request(Request::CloseProject { path })).await.map(|_| ())
@@ -494,6 +527,14 @@ impl Host {
                     let _ = to.try_send(Incoming::Ended(Ending { reason, program_missing }));
                 }
             }
+            ServerMessage::ChatFrame { chat, frame } => {
+                if let Some(to) = self.chats.borrow().get(&chat) {
+                    let _ = to.try_send(frame);
+                }
+            }
+            ServerMessage::ChatEnded { chat } => {
+                self.chats.borrow_mut().remove(&chat);
+            }
             ServerMessage::OpenUrl(url) => self.open_url(url),
             ServerMessage::CopyToClipboard(text) => self.events.emit(Event::CopyToClipboard(text)),
             ServerMessage::Error { workspace, title, message } => {
@@ -517,6 +558,11 @@ impl Host {
                 }
             }
             Some(Then::OpenTunnel(to)) => self.on_tunnel_opened(to, &result),
+            Some(Then::OpenChat(to)) => {
+                if let Ok(Response::Chat { chat }) = &result {
+                    self.chats.borrow_mut().insert(*chat, to);
+                }
+            }
             None => {}
         }
         let _ = reply.try_send(result);
@@ -578,9 +624,10 @@ impl Host {
             match then {
                 Some(Then::Attach(copy)) => attaching.extend(copy.upgrade()),
                 Some(Then::OpenTunnel(to)) => opening.push(to),
-                None => {}
+                Some(Then::OpenChat(_)) | None => {}
             }
         }
+        self.chats.borrow_mut().clear();
         let through_it = format!("the connection to {} ended: {reason}", self.machine);
         let tunnels: Vec<_> = self.tunnels.borrow_mut().drain().map(|(_, to)| to).chain(opening).collect();
         for to in tunnels {

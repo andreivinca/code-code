@@ -88,6 +88,10 @@ pub enum Tool {
     GetEditorContext,
     GetAgentInstructions,
     OpenAgentInstructions,
+    ListChatThreads,
+    SendChatMessage,
+    GetChatThread,
+    StopChat,
 }
 
 impl Tool {
@@ -116,7 +120,8 @@ impl Tool {
             | Tool::CreateFile | Tool::CreateFolder | Tool::Rename | Tool::Move | Tool::CopyFile | Tool::Delete
             | Tool::GoToDefinition | Tool::ReadFile | Tool::EditFile | Tool::WriteFile | Tool::SaveFile | Tool::SaveAll
             | Tool::CloseFile | Tool::MoveFileTab | Tool::SearchFiles | Tool::ListFiles | Tool::RunExplorerAction
-            | Tool::GetGitChanges | Tool::ListBranches | Tool::SwitchBranch | Tool::WaitForEvents | Tool::GetEditorContext => true,
+            | Tool::GetGitChanges | Tool::ListBranches | Tool::SwitchBranch | Tool::WaitForEvents | Tool::GetEditorContext
+            | Tool::ListChatThreads | Tool::SendChatMessage | Tool::GetChatThread | Tool::StopChat => true,
         }
     }
 
@@ -205,7 +210,8 @@ mod tests {
             "write_file", "save_file", "save_all", "close_file", "move_file_tab", "search_files", "list_files",
             "run_explorer_action", "get_git_changes", "list_branches", "switch_branch", "close_project",
             "move_project", "list_machines", "remove_machine", "wait_for_events", "get_editor_context",
-            "get_agent_instructions", "open_agent_instructions",
+            "get_agent_instructions", "open_agent_instructions", "list_chat_threads", "send_chat_message",
+            "get_chat_thread", "stop_chat",
         ];
         let listed: Vec<String> = super::catalog(&[], &[]).iter().map(|t| t["name"].as_str().unwrap_or_default().to_string()).collect();
         assert_eq!(listed, expected);

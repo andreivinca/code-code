@@ -19,6 +19,7 @@ use serde_json::Value;
 use smol::channel::Receiver;
 
 use crate::Ide;
+use crate::chat::ChatLink;
 use crate::events::{Events, FrontendId, WorkspaceId};
 use crate::runtime::Model;
 use crate::workspace::{Command, Pending, WorkspaceState};
@@ -161,6 +162,9 @@ pub trait RemoteMachine {
 
     /// Run MCP tool `name` with `args` there.
     fn call_tool(&self, name: String, args: Value) -> LocalFuture<anyhow::Result<Value>>;
+
+    /// A connection to the agent-chat host there, which runs the agents of its projects.
+    fn open_chat(&self) -> LocalFuture<anyhow::Result<ChatLink>>;
 
     /// Stop showing it here: it was removed. It goes on there.
     fn disconnect(&self);

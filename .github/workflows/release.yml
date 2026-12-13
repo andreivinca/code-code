@@ -1,6 +1,7 @@
 # Builds code-code for Windows and Linux and attaches the binaries to a GitHub release.
 # Runs when a release is published, or by hand (Actions > Release binaries > Run workflow)
-# for an existing release tag.
+# for an existing release tag. The chat comes from agent-chat, checked out beside code-code
+# as it is in development; its host, agent-chat-host, ships next to code-code.
 name: Release binaries
 
 on:
@@ -22,6 +23,10 @@ env:
   # keep it the same as VERSION in crates/plugins/dotnet/src/netcoredbg.rs.
   NETCOREDBG: 3.2.0-1092
 
+defaults:
+  run:
+    working-directory: code-code
+
 jobs:
   build:
     name: ${{ matrix.name }}
@@ -40,6 +45,12 @@ jobs:
       - uses: actions/checkout@v4
         with:
           ref: ${{ env.TAG }}
+          path: code-code
+
+      - uses: actions/checkout@v4
+        with:
+          repository: ${{ github.repository_owner }}/agent-chat
+          path: agent-chat
 
       - uses: dtolnay/rust-toolchain@stable
 
@@ -47,6 +58,9 @@ jobs:
       - uses: Swatinem/rust-cache@v2
         with:
           key: ${{ matrix.suffix }}
+          workspaces: |
+            code-code -> target
+            agent-chat -> target
 
       - name: Install Linux build dependencies
         if: runner.os == 'Linux'
@@ -62,12 +76,15 @@ jobs:
       - name: Build
         run: cargo build --release --locked
 
+      - name: Build the chat's host
+        run: cargo build --release --manifest-path ../agent-chat/Cargo.toml -p agent-chat-host
+
       - name: Package (Linux)
         if: runner.os == 'Linux'
         run: |
           name="code-code-${TAG}-${{ matrix.suffix }}"
           mkdir "$name"
-          cp target/release/code-code README.md "$name/"
+          cp target/release/code-code ../agent-chat/target/release/agent-chat-host README.md LICENSE THIRD_PARTY_NOTICES.md "$name/"
           curl -fsSL "https://github.com/Samsung/netcoredbg/releases/download/$NETCOREDBG/netcoredbg-linux-amd64.tar.gz" | tar -xz -C "$name"
           tar -czf "$name.tar.gz" "$name"
           echo "ASSET=$name.tar.gz" >> "$GITHUB_ENV"
@@ -78,7 +95,7 @@ jobs:
         run: |
           $name = "code-code-$env:TAG-${{ matrix.suffix }}"
           New-Item -ItemType Directory $name | Out-Null
-          Copy-Item target/release/code-code.exe, README.md $name
+          Copy-Item target/release/code-code.exe, ../agent-chat/target/release/agent-chat-host.exe, README.md, LICENSE, THIRD_PARTY_NOTICES.md $name
           Invoke-WebRequest "https://github.com/Samsung/netcoredbg/releases/download/$env:NETCOREDBG/netcoredbg-win64.zip" -OutFile netcoredbg.zip
           Expand-Archive netcoredbg.zip -DestinationPath $name
           Compress-Archive -Path $name -DestinationPath "$name.zip"

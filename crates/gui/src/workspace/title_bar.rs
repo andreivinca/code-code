@@ -25,10 +25,11 @@ impl WorkspaceView {
         // Each panel of the left column has its part at the top, in its color and as wide
         // as it is, so the column runs from the top of the window to the bottom. The main
         // menu is in the first one; with both panels hidden, before the document tabs.
-        let (lead_width, projects_width) = self.panels.widths(cx);
+        let widths = self.panels.widths(cx);
         let mut menu = Some(self.render_main_menu(cx));
-        let lead = lead_width.map(|width| self.render_left_part(width, menu.take(), cx));
-        let projects = projects_width.map(|width| self.render_left_part(width, menu.take(), cx));
+        let lead = widths.lead.map(|width| self.render_left_part(width, menu.take(), cx));
+        let projects = widths.projects.map(|width| self.render_left_part(width, menu.take(), cx));
+        let chat = widths.chat.map(|width| self.render_left_part(width, menu.take(), cx));
         // No bottom border: the left parts join the panels below, the active tab the editor.
         TitleBar::new().pl_0().border_b_0().child(
             h_flex()
@@ -39,6 +40,7 @@ impl WorkspaceView {
                 .items_center()
                 .children(lead)
                 .children(projects)
+                .children(chat)
                 .children(menu.map(|menu| {
                     h_flex().h_full().flex_none().px_2().when(cfg!(target_os = "macos"), |el| el.pl(TRAFFIC_LIGHTS)).child(menu)
                 }))
@@ -127,6 +129,7 @@ impl WorkspaceView {
                                     .menu("New Terminal", Box::new(NewTerminal))
                                     .menu("Lead", Box::new(ToggleLead))
                                     .menu("Projects", Box::new(ToggleProjects))
+                                    .menu("Chat", Box::new(ToggleChat))
                                     .menu("Right Panel", Box::new(ToggleRightPanel))
                                     .menu("Sync with Active Document", Box::new(RevealInExplorer))
                                     .separator()

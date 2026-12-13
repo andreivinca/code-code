@@ -4,9 +4,10 @@
 //! them is sent back as [`WorkspaceUpdate`](crate::replica::WorkspaceUpdate)s, a few at a time; the lists of projects
 //! and of machines, when the session watches them, as a whole. A session also
 //! reaches the machines added here through tunnels: this machine connects to them,
-//! and passes the messages on.
+//! and passes the messages on; and the agent-chat host here through chats.
 
 mod attached;
+mod chat;
 mod listing;
 mod session;
 mod tunnel;

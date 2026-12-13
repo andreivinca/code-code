@@ -2,6 +2,7 @@
 //! `Tool` lists them; each has its handler here, grouped by what it acts on.
 
 mod activity;
+mod chat;
 mod debugging;
 mod editing;
 mod explorer;
@@ -149,6 +150,10 @@ async fn server_tool(ide: &Model<Ide>, tool: Tool, args: &ToolArgs) -> anyhow::R
         Tool::GetEditorContext => activity::get_editor_context(ide, args),
         Tool::GetAgentInstructions => instructions::get_agent_instructions(),
         Tool::OpenAgentInstructions => instructions::open_agent_instructions(ide),
+        Tool::ListChatThreads => chat::list_chat_threads(ide, args).await,
+        Tool::SendChatMessage => chat::send_chat_message(ide, args).await,
+        Tool::GetChatThread => chat::get_chat_thread(ide, args).await,
+        Tool::StopChat => chat::stop_chat(ide, args).await,
     }
 }
 

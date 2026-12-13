@@ -4,7 +4,7 @@
 use serde_json::{Value, json};
 
 use super::Tool;
-use super::schema::{debug, depth, discard, frame, project, run_options, save, schema, terminal, timeout, wait};
+use super::schema::{chat_thread, debug, depth, discard, frame, project, run_options, save, schema, terminal, timeout, wait};
 
 impl Tool {
     /// The tool as `tools/list` describes it: name, title, description and input schema.
@@ -570,6 +570,46 @@ impl Tool {
                 "description": "Show the file of suggestions for agents in an editor tab of the project shown, as the command palette's 'MCP: Open Agent Instructions' does, writing code-code's default suggestions there first when there is no file yet. Returns its path.",
                 "inputSchema": schema(json!({}), &[]),
                 "annotations": { "destructiveHint": false, "idempotentHint": true, "openWorldHint": false },
+            }),
+            Tool::ListChatThreads => json!({
+                "name": name,
+                "title": "List chat threads",
+                "description": "The project's chat threads with coding agents, as its Chat panel shows them, the one that changed last first: thread_id, title, harness (the agent), status and updated_at_ms. The agents run in agent-chat's host on the machine the project is on, in the project's folder.",
+                "inputSchema": schema(json!({ "project": project() }), &[]),
+                "annotations": { "readOnlyHint": true },
+            }),
+            Tool::SendChatMessage => json!({
+                "name": name,
+                "title": "Send a chat message",
+                "description": "Send a message to a coding agent in the project's chat, as typing it in the Chat panel does: it is queued while the agent works on an earlier one. It goes to `thread`, else to the thread that changed last, else (or with new_thread) to a new thread of `agent` in the project's folder. Returns thread_id; get_chat_thread with wait=true gives the answer.",
+                "inputSchema": schema(json!({
+                    "text": { "type": "string", "minLength": 1, "description": "The message." },
+                    "thread": chat_thread(),
+                    "new_thread": { "type": "boolean", "description": "Start a new thread for it (default false).", "default": false },
+                    "agent": { "type": "string", "description": "The agent of a new thread: claude, codex, opencode, antigravity, kiro (default claude).", "default": "claude" },
+                    "project": project(),
+                }), &["text"]),
+                "annotations": { "destructiveHint": false, "openWorldHint": true },
+            }),
+            Tool::GetChatThread => json!({
+                "name": name,
+                "title": "Get a chat thread",
+                "description": "How a thread of the project's chat stands: status (idle, running, waiting_for_approval, error...), agent, model, turns, the last turn's timing and tokens, and latest_reply, the agent's last answer. With transcript, what was said: summary (the messages) or full (with the tools the agent used). With wait=true it first waits until the agent stops working or timeout_seconds passes. An approval the agent waits for is answered by the person in the Chat panel.",
+                "inputSchema": schema(json!({
+                    "thread": chat_thread(),
+                    "transcript": { "type": "string", "enum": ["none", "summary", "full"], "description": "What of the conversation to include (default none).", "default": "none" },
+                    "wait": wait("the agent stops working", false),
+                    "timeout_seconds": timeout(600),
+                    "project": project(),
+                }), &[]),
+                "annotations": { "readOnlyHint": true },
+            }),
+            Tool::StopChat => json!({
+                "name": name,
+                "title": "Stop a chat's agent",
+                "description": "Stop what the agent of a thread of the project's chat is doing, as the Chat panel's stop button does.",
+                "inputSchema": schema(json!({ "thread": chat_thread(), "project": project() }), &[]),
+                "annotations": { "destructiveHint": false, "idempotentHint": true },
             }),
         }
     }

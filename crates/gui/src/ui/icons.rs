@@ -2,11 +2,13 @@
 //! the kinds of project the plugins know.
 //!
 //! The default GPUI Kit bundle carries only the icons its components use, so the
-//! extra Lucide icons named here are embedded alongside it by [`AppAssets`].
+//! extra Lucide icons named here are embedded alongside it by [`AppAssets`], with
+//! the chat's (agent-chat's icons, agents' logos and spinner) after them.
 
 use std::borrow::Cow;
 
-use gpui_kit::assets::{Assets, IconName, icon_assets};
+use agent_chat_ui::assets::Assets as ChatAssets;
+use gpui_kit::assets::{IconName, icon_assets};
 use gpui_kit::{AssetSource, Hsla, Result, SharedString, rgb};
 
 use crate::theme;
@@ -37,7 +39,8 @@ pub fn project_icon(kind: &str) -> String {
     format!("icons/plugins/{kind}.svg")
 }
 
-/// The default component icons plus [`FileIcons`], the drawn marks and the plugins' icons.
+/// The default component icons plus [`FileIcons`], the drawn marks, the plugins' icons
+/// and the chat's assets.
 pub struct AppAssets {
     /// Each plugin's icon, by its [`project_icon`] path.
     project_icons: Vec<(String, &'static str)>,
@@ -60,12 +63,12 @@ impl AssetSource for AppAssets {
         }
         match FileIcons.load(path)? {
             Some(data) => Ok(Some(data)),
-            None => Assets.load(path),
+            None => ChatAssets.load(path),
         }
     }
 
     fn list(&self, path: &str) -> Result<Vec<SharedString>> {
-        let mut all = Assets.list(path)?;
+        let mut all = ChatAssets.list(path)?;
         all.extend(FileIcons.list(path)?);
         all.extend(DRAWN.iter().map(|(drawn, _)| *drawn).filter(|drawn| drawn.starts_with(path)).map(SharedString::from));
         all.extend(self.project_icons.iter().map(|(icon, _)| icon).filter(|icon| icon.starts_with(path)).map(|icon| SharedString::from(icon.clone())));

@@ -10,6 +10,11 @@ pub(super) fn project() -> Value {
     })
 }
 
+/// The `thread` argument of the chat's tools.
+pub(super) fn chat_thread() -> Value {
+    json!({ "type": "string", "description": "A thread_id from list_chat_threads or send_chat_message. Defaults to the project's thread that changed last." })
+}
+
 /// The `machine` argument of the tools that act on a project.
 pub(super) fn machine() -> Value {
     json!({

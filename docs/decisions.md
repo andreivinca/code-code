@@ -287,3 +287,25 @@ Short records of choices that are not obvious from the code. Newest last.
   machines that added them. A password an inner hop asks for cannot be typed from here: the
   machine that reaches it needs keys of its own. A page an app opens on a machine reached
   through another opens here without its port brought over.
+
+## D-20 The projects' chats, from agent-chat
+
+- **Context:** the user wants a chat with coding agents per project, in a panel between the
+  Projects panel and the workspace, for remote projects too. agent-chat (`../agent-chat`)
+  has it, taken from Agentloft (Apache-2.0): a GPUI view, and a host process that runs the
+  agents and keeps the threads, which the view is a client of.
+- **Decision:** code-code embeds agent-chat's view (`ChatView`) in a Chat panel and uses
+  agent-chat's host as it is, on the machine the project is on. The view talks to the host
+  through a `Link` code-code gives it: here, `agent-chat-host bridge` started as a child;
+  on another machine, a chat channel of the remote protocol (`OpenChat`, protocol 4), whose
+  server end starts the bridge there. So a remote project's chat goes through the
+  connection code-code already has (passwords, relays through another machine), and only
+  messages and events cross it; what is typed stays here. A project's chat opens the
+  thread of its folder that changed last; the host is the only record of threads, so the
+  panel and the MCP tools (`list_chat_threads`, `send_chat_message`, `get_chat_thread`,
+  `stop_chat`; `show_chat` in the window) see the same ones. The engine remembers only
+  which project's chat shows. agent-chat's client runs on a tokio runtime of its own.
+- **Consequences:** releases ship `agent-chat-host` beside code-code, and each machine needs
+  it beside its code-code. code-code builds with agent-chat checked out beside it. The
+  chat's keys are bound in its own key context (`AgentChat`), without its Quit. An approval
+  an agent waits for is answered in the panel; MCP only sees that it waits.

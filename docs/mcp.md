@@ -137,6 +137,10 @@ work on workpc. Every tool that acts on a project takes it.
 | `get_editor_context` | `project` | What the user has in front of them: `active_file` with the caret (`line`, `column`) and `selection` (`start`, `end`, `text`), `unsaved_files`, `branch`, `status`, `run` (state and last build counts), `debugger` (state, and where it `paused`), and `next_event`, the seq to wait from. |
 | `get_agent_instructions` | none | The user's suggestions for agents, as the handshake's instructions end with them: `path` (the file) and `text`. For clients that do not show server instructions. |
 | `open_agent_instructions` | none | Shows the suggestions file in an editor tab of the project shown, as **MCP: Open Agent Instructions** does, writing the default suggestions first when there is no file. Returns `opened`, its path. |
+| `list_chat_threads` | `project` | The project's chat threads with coding agents, as its Chat panel shows them, the one that changed last first: `thread_id`, `title`, `harness` (the agent), `status` and `updated_at_ms`. See [Chat](#chat). |
+| `send_chat_message` | `text` (required), `thread`, `new_thread` (default false), `agent` (default `claude`), `project` | Sends a coding agent a message, as typing it in the Chat panel does; queued while the agent works on an earlier one. It goes to `thread`, else the thread that changed last, else (or with `new_thread`) a new thread of `agent` (`claude`, `codex`, `opencode`, `antigravity`, `kiro`) in the project's folder. Returns `thread_id`. |
+| `get_chat_thread` | `thread`, `transcript` (`none`, `summary` or `full`; default `none`), `wait` (default false), `timeout_seconds` (default 600), `project` | How a thread stands: `status` (`idle`, `running`, `waiting_for_approval`, `error`...), `agent`, `model`, `turns`, `last_turn` (timing, tokens, context) and `latest_reply`; with `transcript`, what was said (`full` adds the tools the agent used). With `wait`, first waits until the agent stops working. The thread that changed last when `thread` is not given. |
+| `stop_chat` | `thread`, `project` | Stops what the thread's agent is doing, as the Chat panel's stop button does. |
 
 ### UI tools
 
@@ -164,6 +168,24 @@ whatever project a call names:
 | `set_changes_layout` | `layout` (required: `tree` or `list`) | Lays out the changed files in the Changes panel as a tree of their folders or as a list, as the panel's List / Tree switcher does. Remembered. Returns `layout`. |
 | `set_projects_view` | `search`, `expand`, `collapse` | What the Projects panel shows, as its search box and machine rows do. The panel is a tree rooted at the machine whose Lead the Lead panel shows (`show_lead` picks it): its projects, then each machine it added, whose projects and machines show under it once expanded (`expand`, a host; expanding connects to it). A search shows the matching projects in every machine of the tree. What is not given stays; nothing is remembered. Returns the `search`, the machines `expanded` and the projects `shown`. |
 | `show_lead` | `machine` (required: `this_machine` or a host of `list_machines`, `workpc/buildbox` included) | Shows that machine's Lead in the Lead panel, connecting to it, as the Lead button on a machine's bar in the Projects panel does; a Projects panel that follows the Lead shows its projects then. Remembered. Returns the `machine` whose Lead shows. |
+| `show_chat` | `project` (required: a project, or `null` to hide) | Shows the project's chat in the Chat panel, right of the Projects panel, as the chat button on its row does; or hides the panel. Remembered. Returns the `project` whose chat shows, or `null`. |
+
+### Chat
+
+A project's chat is a conversation with a coding agent (Claude Code, Codex, or an ACP agent)
+working in the project's folder. The agents run in agent-chat's host (`agent-chat-host`, from
+agent-chat, taken from [Agentloft](https://github.com/agentloft/agentloft)) on the machine the
+project is on, which keeps its threads in `~/.agent-chat`; the Chat panel and these tools are
+its clients, so a thread goes on when nobody watches it, and the panel and an agent see the
+same threads. A call for a project of another machine runs there, like every project tool.
+
+```json
+{ "name": "send_chat_message", "arguments": { "project": "Api", "text": "Add a health check endpoint" } }
+{ "name": "get_chat_thread", "arguments": { "project": "Api", "wait": true, "transcript": "summary" } }
+```
+
+An approval or a question the agent waits for (`status: "waiting_for_approval"`) is answered
+by the person in the Chat panel.
 
 ### Terminal examples
 

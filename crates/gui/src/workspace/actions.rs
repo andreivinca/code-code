@@ -54,6 +54,7 @@ gpui_kit::actions!(
         NewTerminal,
         ToggleLead,
         ToggleProjects,
+        ToggleChat,
         ToggleRightPanel,
         RevealInExplorer,
         RenameInExplorer,
@@ -164,6 +165,7 @@ fn palette_commands() -> Vec<(&'static str, Box<dyn Action>)> {
         ("Terminal: New Terminal", Box::new(NewTerminal)),
         ("View: Toggle Lead", Box::new(ToggleLead)),
         ("View: Toggle Projects", Box::new(ToggleProjects)),
+        ("View: Toggle Chat", Box::new(ToggleChat)),
         ("View: Toggle Right Panel", Box::new(ToggleRightPanel)),
         ("MCP: Open Agent Instructions", Box::new(OpenAgentInstructions)),
     ]
@@ -206,6 +208,7 @@ impl WorkspaceView {
             .on_action(cx.listener(Self::on_new_terminal))
             .on_action(cx.listener(Self::on_toggle_lead))
             .on_action(cx.listener(Self::on_toggle_projects))
+            .on_action(cx.listener(Self::on_toggle_chat))
             .on_action(cx.listener(Self::on_toggle_right_panel))
             .on_action(cx.listener(Self::on_reveal))
             .on_action(cx.listener(Self::on_open_agent_instructions))
@@ -409,6 +412,10 @@ impl WorkspaceView {
 
     fn on_toggle_projects(&mut self, _: &ToggleProjects, _: &mut Window, cx: &mut Context<Self>) {
         self.toggle_projects(cx);
+    }
+
+    fn on_toggle_chat(&mut self, _: &ToggleChat, _: &mut Window, cx: &mut Context<Self>) {
+        self.panels.chat.update(cx, |panel, cx| panel.toggle(cx));
     }
 
     fn on_toggle_right_panel(&mut self, _: &ToggleRightPanel, _: &mut Window, cx: &mut Context<Self>) {

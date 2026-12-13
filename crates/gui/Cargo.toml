@@ -8,6 +8,9 @@ license.workspace = true
 [dependencies]
 code-code-core.workspace = true
 code-code-mcp.workspace = true
+code-code-chat.workspace = true
+agent-chat-ui.workspace = true
+loft-protocol.workspace = true
 gpui-kit = { version = "0.13", features = ["tree-sitter-csharp", "tree-sitter-html", "tree-sitter-css", "tree-sitter-javascript", "tree-sitter-typescript", "tree-sitter-yaml", "tree-sitter-markdown", "tree-sitter-bash"] }
 anyhow.workspace = true
 smol.workspace = true

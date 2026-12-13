@@ -9,6 +9,7 @@
 //! list follows the projects that machine has open (see [`crate::plugin::remote`]).
 
 mod activity;
+mod chat;
 mod dependencies;
 mod entries;
 mod machines;

@@ -32,6 +32,10 @@ pub(crate) enum ClientMessage {
     Tunnel { tunnel: u64, message: Value },
     /// The client is done with tunnel `tunnel`.
     CloseTunnel { tunnel: u64 },
+    /// A frame of the agent-chat host's protocol for the host at the other end of chat `chat`.
+    Chat { chat: u64, frame: String },
+    /// The client is done with chat `chat`.
+    CloseChat { chat: u64 },
 }
 
 /// What a client asks; each is answered by a [`ServerMessage::Response`] with its id.
@@ -67,6 +71,10 @@ pub(crate) enum Request {
     /// and [`ClientMessage::Tunnel`] says something to it: the client talks to it
     /// through the server, as the server reaches it.
     OpenTunnel { machine: String, hello: Value },
+    /// Answers [`Response::Chat`]: connect to the agent-chat host there, which runs the
+    /// agents of its projects, starting it when none runs. Its frames come as
+    /// [`ServerMessage::ChatFrame`], and [`ClientMessage::Chat`] sends it one.
+    OpenChat,
 }
 
 /// A workspace of the server a client shows.
@@ -127,6 +135,10 @@ pub(crate) enum ServerMessage {
     /// Tunnel `tunnel` closed: its connection ended, for `reason`. `program_missing`
     /// says it ended because that machine has no code-code where it was looked for.
     TunnelEnded { tunnel: u64, reason: String, program_missing: bool },
+    /// A frame the agent-chat host at the other end of chat `chat` said.
+    ChatFrame { chat: u64, frame: String },
+    /// Chat `chat` closed: the host's connection ended.
+    ChatEnded { chat: u64 },
 }
 
 #[derive(Serialize, Deserialize)]
@@ -139,6 +151,7 @@ pub(crate) enum Response {
     Tool(Value),
     Machines(Vec<String>),
     Tunnel { tunnel: u64 },
+    Chat { chat: u64 },
 }
 
 /// What is in a folder of the server's machine.
@@ -229,6 +242,26 @@ pub(crate) fn tunnel_ended(tunnel: u64, reason: String, program_missing: bool) -
     plain(&ServerMessage::TunnelEnded { tunnel, reason, program_missing })
 }
 
+/// [`ClientMessage::Chat`], as it goes on the wire.
+pub(crate) fn chat(chat: u64, frame: String) -> Value {
+    plain(&ClientMessage::Chat { chat, frame })
+}
+
+/// [`ClientMessage::CloseChat`], as it goes on the wire.
+pub(crate) fn close_chat(chat: u64) -> Value {
+    plain(&ClientMessage::CloseChat { chat })
+}
+
+/// [`ServerMessage::ChatFrame`], as it goes on the wire.
+pub(crate) fn chat_frame(chat: u64, frame: String) -> Value {
+    plain(&ServerMessage::ChatFrame { chat, frame })
+}
+
+/// [`ServerMessage::ChatEnded`], as it goes on the wire.
+pub(crate) fn chat_ended(chat: u64) -> Value {
+    plain(&ServerMessage::ChatEnded { chat })
+}
+
 /// The version of this code-code, for people.
 pub(crate) fn version() -> String {
     env!("CARGO_PKG_VERSION").to_string()
@@ -238,13 +271,13 @@ pub(crate) fn version() -> String {
 /// workspace's `Command` and `Reply`). Raise it whenever any of them changes shape:
 /// two code-codes that speak different ones refuse to connect, rather than misread
 /// each other. Versions of code-code that speak the same one connect.
-pub(crate) const PROTOCOL: u32 = 3;
+pub(crate) const PROTOCOL: u32 = 4;
 
 #[cfg(test)]
 mod tests {
     use serde_json::json;
 
-    use super::{ClientMessage, Request, decode, encode, hello, request_id};
+    use super::{ClientMessage, Request, ServerMessage, chat, chat_frame, decode, encode, hello, request_id};
 
     #[test]
     fn a_request_keeps_its_id_when_the_rest_cannot_be_read() {
@@ -254,6 +287,20 @@ mod tests {
         assert!(decode::<ClientMessage>(newer.clone()).is_err());
         assert_eq!(request_id(&newer), Some(8));
         assert_eq!(request_id(&hello()), None);
+    }
+
+    #[test]
+    fn a_chats_frames_travel_as_they_were_said() {
+        let frame = r#"{"type":"hello","text":"two\nlines"}"#.to_string();
+        let Ok(ClientMessage::Chat { chat: 3, frame: said }) = decode(chat(3, frame.clone())) else {
+            panic!("a client's chat frame did not read back");
+        };
+        assert_eq!(said, frame);
+        let Ok(ServerMessage::ChatFrame { chat: 3, frame: heard }) = decode(chat_frame(3, frame.clone())) else {
+            panic!("a host's chat frame did not read back");
+        };
+        assert_eq!(heard, frame);
+        assert_eq!(request_id(&encode(&ClientMessage::Request { id: 9, request: Request::OpenChat }).unwrap()), Some(9));
     }
 
     #[cfg(unix)]
