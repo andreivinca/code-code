@@ -56,6 +56,9 @@ pub enum Command {
     ToggleTerminalPanel,
     SetBottomPanelVisible { visible: bool },
     NewTerminalTab,
+    /// Open a shell titled `title` in the project's folder, show and focus it, and run
+    /// `command` in it.
+    RunInNewTerminal { title: String, command: String },
     ShowDebugTab,
     CloseTerminal { ix: usize },
     SelectTerminalTab { ix: usize },
@@ -215,6 +218,7 @@ impl Workspace {
             Command::ToggleTerminalPanel => self.toggle_terminal_panel(),
             Command::SetBottomPanelVisible { visible } => self.set_bottom_panel_visible(visible),
             Command::NewTerminalTab => self.new_terminal_tab(),
+            Command::RunInNewTerminal { title, command } => return unit(self.run_in_new_terminal(&title, &command)),
             Command::ShowDebugTab => self.show_debug_tab(),
             Command::CloseTerminal { ix } => self.close_terminal(ix),
             Command::SelectTerminalTab { ix } => self.select_terminal_tab(ix),

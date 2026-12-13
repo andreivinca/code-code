@@ -229,6 +229,16 @@ impl Workspace {
         Ok(index)
     }
 
+    /// Open a shell titled `title` in the project's folder, show and focus it, and run
+    /// `command` in it.
+    pub fn run_in_new_terminal(&mut self, title: &str, command: &str) -> anyhow::Result<()> {
+        let tab = PanelTab::Terminal(self.open_terminal(Some(title), None, true)?);
+        self.execute_terminal_command(tab, command)?;
+        self.focus_terminal();
+        self.changed();
+        Ok(())
+    }
+
     pub(super) fn next_shell_title(&self) -> String {
         let base = if cfg!(windows) {
             "PowerShell"

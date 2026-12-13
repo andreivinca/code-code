@@ -88,6 +88,29 @@ impl Shell {
         }
     }
 
+    /// Run `command` in a new terminal titled `title` of the project of `machine` (this
+    /// one for `None`) that holds `dir`, a chat's folder, else of the first project listed
+    /// there (the Lead's home folder), showing the project.
+    pub fn run_chat_command(&mut self, machine: Option<&str>, dir: &Path, title: String, command: String, window: &mut Window, cx: &mut Context<Self>) {
+        let ix = {
+            let ide = self.ide.read();
+            ide.project_holding(machine, dir)
+                .or_else(|| ide.projects().iter().position(|project| project.remote().map(|remote| remote.location()).as_deref() == machine))
+        };
+        let Some(ix) = ix else {
+            self.show_error("Could not open a terminal", &format!("No project is open on {}", machine.unwrap_or("this computer")), cx);
+            return;
+        };
+        self.activate(ix, window, cx);
+        let workspace = {
+            let ide = self.ide.read();
+            ide.projects()[ix].handle(ide.frontend())
+        };
+        if let Some(workspace) = workspace {
+            drop(workspace.send(Command::RunInNewTerminal { title, command }));
+        }
+    }
+
     /// A folder of a project listed on each machine with projects, where the Projects
     /// panel hears of the agents at work on that machine.
     /// Only machines connected already: hearing of their agents connects to none.

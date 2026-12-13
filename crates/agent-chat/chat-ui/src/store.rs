@@ -418,8 +418,13 @@ pub enum StoreEvent {
     Unsent { thread_id: ThreadId },
     /// Slash commands for an agent or thread arrived (refresh open `/` menu).
     CommandsUpdated,
-    /// Open a terminal and run a command (e.g. 1-click agent CLI login).
-    RunCommand(String),
+    /// Open a terminal titled `title` where thread `thread_id` works and run
+    /// `command` in it (e.g. 1-click agent CLI login).
+    RunCommand {
+        thread_id: ThreadId,
+        title: String,
+        command: String,
+    },
 }
 
 impl gpui_kit::EventEmitter<StoreEvent> for AppStore {}
@@ -1138,6 +1143,28 @@ impl AppStore {
     pub fn thread_cwd(&self, thread_id: &ThreadId, cx: &App) -> Option<String> {
         let state = self.threads.get(thread_id)?.read(cx);
         Some(state.model.as_ref()?.thread.cwd.clone())
+    }
+
+    /// The command that signs `harness`'s CLI in, as its probe said.
+    pub fn login_command(&self, harness: &HarnessId) -> Option<&str> {
+        self.harness_status
+            .get(harness)?
+            .auth
+            .as_ref()?
+            .login_command
+            .as_deref()
+    }
+
+    /// Sign `harness`'s CLI in, in a terminal where thread `thread_id` works.
+    pub fn sign_in(&mut self, thread_id: ThreadId, harness: &HarnessId, cx: &mut Context<Self>) {
+        let Some(command) = self.login_command(harness) else {
+            return;
+        };
+        cx.emit(StoreEvent::RunCommand {
+            thread_id,
+            title: format!("Sign in to {}", crate::workspace::harness_name(harness)),
+            command: command.to_owned(),
+        });
     }
 
     pub fn open_file(&mut self, thread_id: ThreadId, rel_path: String, cx: &mut Context<Self>) {

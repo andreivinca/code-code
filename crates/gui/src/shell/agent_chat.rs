@@ -60,7 +60,8 @@ impl AgentChat {
     }
 
     /// Do in the window what `event` of the chat's `store` asks, through `shell`: open a
-    /// file, show a turn's changes or a subagent, in the projects of `machine`. Done once
+    /// file, show a turn's changes or a subagent, or run a command in a terminal, in the
+    /// projects of `machine`. Done once
     /// the chat's update is over, since showing a project updates the panels holding it.
     fn follow<T: 'static>(event: &StoreEvent, store: &Entity<AppStore>, shell: &WeakEntity<Shell>, machine: Option<&str>, window: &mut Window, cx: &mut Context<T>) {
         let (shell, machine) = (shell.clone(), machine.map(str::to_string));
@@ -90,6 +91,15 @@ impl AgentChat {
                 let subagent = cx.new(|cx| AgentView::new(store.clone(), thread_id.clone(), item_id.clone(), cx));
                 window.defer(cx, move |window, cx| {
                     let _ = shell.update(cx, |shell, cx| shell.open_chat_subagent(machine.as_deref(), Path::new(&cwd), subagent, window, cx));
+                });
+            }
+            StoreEvent::RunCommand { thread_id, title, command } => {
+                let Some(cwd) = store.read(cx).thread_cwd(thread_id, cx) else {
+                    return;
+                };
+                let (title, command) = (title.clone(), command.clone());
+                window.defer(cx, move |window, cx| {
+                    let _ = shell.update(cx, |shell, cx| shell.run_chat_command(machine.as_deref(), Path::new(&cwd), title, command, window, cx));
                 });
             }
             _ => {}

@@ -532,7 +532,10 @@ pub fn render_row(
                 )
                 .into_any_element()
         }
-        Row::Item(i) => render_item(thread, state, &model.items[*i], p),
+        Row::Item(i) => match signed_out_error(&model.items[*i]) {
+            Some(error) => render_signed_out(store, model, &model.items[*i], error, p, cx),
+            None => render_item(thread, state, &model.items[*i], p),
+        },
         Row::ToolGroup { members } => {
             let items: Vec<&Item> = members.iter().map(|i| &model.items[*i]).collect();
             render_tool_group(thread, store, state, model, &items, p, cx)
@@ -1098,31 +1101,131 @@ fn render_item_spaced(
             .child(text.clone())
             .into_any_element(),
 
-        ItemBody::Error { text } => h_flex()
-            .gap_2()
-            .items_start()
-            .px_3()
-            .py_2()
-            .rounded(px(10.))
-            .border_1()
-            .border_color(p.danger.opacity(0.35))
-            .bg(p.danger_soft)
-            .text_sm()
-            .text_color(p.foreground)
-            .child(
-                div()
-                    .pt(px(2.))
-                    .text_color(p.danger)
-                    .child(Icon::new(IconName::CircleAlert).small()),
-            )
-            // `min_w_0`: or a long line widens the box past the window
-            // instead of wrapping.
-            .child(div().flex_1().min_w_0().child(text.clone()))
-            .into_any_element(),
+        ItemBody::Error { text } => error_card(text.clone(), p),
 
         // Tool calls are rendered as groups (`Row::ToolGroup`).
         ItemBody::ToolCall { .. } => div().into_any_element(),
     }
+}
+
+/// A turn's error: `content` beside an alert icon, in a red box.
+fn error_card(content: impl IntoElement, p: &Palette) -> AnyElement {
+    h_flex()
+        .gap_2()
+        .items_start()
+        .px_3()
+        .py_2()
+        .rounded(px(10.))
+        .border_1()
+        .border_color(p.danger.opacity(0.35))
+        .bg(p.danger_soft)
+        .text_sm()
+        .text_color(p.foreground)
+        .child(
+            div()
+                .pt(px(2.))
+                .text_color(p.danger)
+                .child(Icon::new(IconName::CircleAlert).small()),
+        )
+        // `min_w_0`: or a long line widens the box past the window
+        // instead of wrapping.
+        .child(div().flex_1().min_w_0().child(content))
+        .into_any_element()
+}
+
+/// What an agent's CLI says when a turn fails because it is signed out:
+/// Claude Code's "Failed to authenticate: …" and "Not logged in · Please run
+/// /login", and the ACP agents' "Authentication required".
+const SIGNED_OUT_ERRORS: [&str; 4] = [
+    "failed to authenticate",
+    "not logged in",
+    "please run /login",
+    "authentication required",
+];
+
+/// The text of `item` when it is a turn's error that says its agent's CLI is
+/// signed out.
+fn signed_out_error(item: &Item) -> Option<&str> {
+    let ItemBody::Error { text } = &item.body else {
+        return None;
+    };
+    let lower = text.to_lowercase();
+    SIGNED_OUT_ERRORS
+        .iter()
+        .any(|said| lower.contains(said))
+        .then_some(text.as_str())
+}
+
+/// A turn that failed because its agent's CLI is signed out (`error`, what
+/// the CLI said): says so, and, on the thread's last turn, offers to sign in
+/// in a terminal where the thread works, to Retry after.
+fn render_signed_out(
+    store: &Entity<AppStore>,
+    model: &ThreadModel,
+    item: &Item,
+    error: &str,
+    p: &Palette,
+    cx: &App,
+) -> AnyElement {
+    let store_state = store.read(cx);
+    let turn = item
+        .turn_id
+        .as_ref()
+        .and_then(|id| model.turns.iter().find(|turn| turn.id == *id));
+    let harness = turn
+        .and_then(|turn| turn.harness.clone())
+        .unwrap_or_else(|| model.thread.harness.clone());
+    let agent = crate::workspace::harness_name(&harness);
+    let headline = match store_state.remote() {
+        Some(machine) => format!("{agent} is signed out on {machine}"),
+        None => format!("{agent} is signed out"),
+    };
+    let last = model.turns.last().map(|turn| &turn.id) == item.turn_id.as_ref();
+    let actionable = last && model.running_turn().is_none();
+    let sign_in = actionable
+        .then(|| store_state.login_command(&harness))
+        .flatten()
+        .map(|command| {
+            let (store, thread_id) = (store.clone(), model.thread.id.clone());
+            Button::new(SharedString::from(format!("sign-in-{}", item.id)))
+                .cursor_pointer()
+                .icon(IconName::LogIn)
+                .label("Sign in")
+                .outline()
+                .xsmall()
+                .tooltip(format!("Run `{command}` in a terminal"))
+                .on_click(move |_, _, cx| {
+                    store.update(cx, |s, cx| s.sign_in(thread_id.clone(), &harness, cx))
+                })
+        });
+    error_card(
+        v_flex()
+            .gap_1()
+            .items_start()
+            .child(div().font_weight(FontWeight::MEDIUM).child(headline))
+            .child(
+                div()
+                    .text_xs()
+                    .text_color(p.muted_foreground)
+                    .child(error.to_owned()),
+            )
+            .when(actionable, |d| {
+                d.child(
+                    h_flex()
+                        .pt_1()
+                        .gap_2()
+                        .items_center()
+                        .children(sign_in)
+                        .child(
+                            div()
+                                .text_xs()
+                                .text_color(p.muted_foreground)
+                                .child("Sign in again, then Retry."),
+                        ),
+                )
+            }),
+        p,
+    )
 }
 
 // -- turn work ---------------------------------------------------------------
@@ -3804,5 +3907,19 @@ mod tests {
             agentloft_mcp_op("Mcp_agentloft_show_ui", "Run mcp_agentloft_show_ui"),
             Some("show_ui")
         );
+    }
+
+    #[test]
+    fn signed_out_errors_are_told_from_other_errors() {
+        let error = |text: &str| Item {
+            body: ItemBody::Error { text: text.into() },
+            ..tool(ToolKind::Other)
+        };
+        let oauth = "Failed to authenticate: OAuth session expired and could not be refreshed";
+        assert_eq!(signed_out_error(&error(oauth)), Some(oauth));
+        assert!(signed_out_error(&error("Not logged in · Please run /login")).is_some());
+        assert!(signed_out_error(&error("Authentication required — run `kiro-cli login`")).is_some());
+        assert_eq!(signed_out_error(&error("Connection refused")), None);
+        assert_eq!(signed_out_error(&tool(ToolKind::Other)), None);
     }
 }
