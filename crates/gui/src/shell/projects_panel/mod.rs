@@ -13,7 +13,7 @@ mod tree;
 
 use gpui_kit::assets::IconName as AssetIcon;
 use gpui_kit::component::input::{Input, InputEvent, InputState};
-use gpui_kit::component::{ActiveTheme as _, Icon, Sizable as _, h_flex, v_flex};
+use gpui_kit::component::{ActiveTheme as _, Icon, Sizable as _, v_flex};
 use gpui_kit::*;
 
 use std::collections::HashMap;
@@ -151,18 +151,18 @@ impl ProjectsPanel {
         self.change_view(|view| view.toggle(name), cx);
     }
 
-    /// The heading of the tree's root, under the search, with the button that opens a
-    /// project on `root`, the machine whose Lead shows (`None` for this one), and adds a
-    /// machine while that is this one: machines are added from here only.
+    /// The panel's header, above the search: the heading of the tree's root, with the
+    /// button that opens a project on `root`, the machine whose Lead shows (`None` for
+    /// this one), and adds a machine while that is this one: machines are added from
+    /// here only.
     fn render_header(&self, root: Option<String>, cx: &mut Context<Self>) -> Div {
         let remotes: &[RemoteCommand] = match root {
             None => &self.remote_commands,
             Some(_) => &[],
         };
-        h_flex()
+        panel_header::header(cx)
             .pl_3()
             .pr_2()
-            .pt_1()
             .gap_1()
             .text_xs()
             .text_color(cx.theme().muted_foreground)
@@ -200,11 +200,12 @@ impl Render for ProjectsPanel {
                 this.state.borrow_mut().projects_width = Some(f32::from(this.width));
                 cx.notify();
             }))
+            .child(header)
             .child(
                 panel_header::header(cx)
                     .child(Input::new(&self.search).appearance(false).flex_1().px_3().cleanable(true).prefix(Icon::new(AssetIcon::Search).xsmall().text_color(muted))),
             )
-            .child(v_flex().id("projects-list").flex_1().min_h_0().overflow_y_scroll().child(header).children(items).children(nothing))
+            .child(v_flex().id("projects-list").flex_1().min_h_0().overflow_y_scroll().children(items).children(nothing))
             .child(column::divider::<Self>("projects-resize"))
     }
 }
