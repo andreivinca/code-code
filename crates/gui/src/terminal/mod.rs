@@ -329,18 +329,10 @@ impl Render for TerminalView {
         let cell_width = f32::from(self.cell_width);
         let bounds = self.bounds.clone();
         let view = cx.entity().downgrade();
-        div()
-            .id("terminal")
-            .key_context(KEY_CONTEXT)
-            .track_focus(&self.focus)
-            .size_full()
+        let grid = div()
             .relative()
+            .size_full()
             .overflow_hidden()
-            .bg(default_bg)
-            .px_1()
-            .on_key_down(cx.listener(Self::on_key_down))
-            .on_scroll(cx.listener(Self::on_scroll))
-            .on_mouse_down(MouseButton::Left, cx.listener(Self::on_mouse_down))
             .child(
                 canvas(move |b, _, _| bounds.set(Some(b)), move |_, _, window, _| track_selection_drag(view, window))
                     .absolute()
@@ -368,7 +360,21 @@ impl Render for TerminalView {
                 })
                 .absolute()
                 .size_full(),
-            )
+            );
+        div()
+            .id("terminal")
+            .key_context(KEY_CONTEXT)
+            .track_focus(&self.focus)
+            .size_full()
+            .relative()
+            .overflow_hidden()
+            .bg(default_bg)
+            .px_3()
+            .py_2()
+            .on_key_down(cx.listener(Self::on_key_down))
+            .on_scroll(cx.listener(Self::on_scroll))
+            .on_mouse_down(MouseButton::Left, cx.listener(Self::on_mouse_down))
+            .child(grid)
             .child(Scrollbar::vertical(&self.scroll))
             .children(fit_here)
     }
