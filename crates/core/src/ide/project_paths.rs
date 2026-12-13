@@ -52,6 +52,14 @@ impl Ide {
             .map(|(ix, _)| ix)
     }
 
+    /// The project whose terminals serve the chat of folder `dir` on `machine` (this one
+    /// for `None`): the one holding the folder, else the first listed on that machine
+    /// (the Lead's chat, in its home folder).
+    pub fn chat_project(&self, machine: Option<&str>, dir: &Path) -> Option<usize> {
+        self.project_holding(machine, dir)
+            .or_else(|| self.projects.iter().position(|project| project.remote().map(|remote| remote.location()).as_deref() == machine))
+    }
+
     /// The remote project whose folder holds `path` (the innermost one if several do).
     /// `path` is spelled the way that project's machine spells its paths.
     pub fn remote_project_for_path(&self, path: &str) -> Option<usize> {

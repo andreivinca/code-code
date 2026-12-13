@@ -106,8 +106,9 @@ impl TerminalView {
     /// The terminal's grid now; `None` once the terminal is gone.
     fn current_grid(&self) -> Option<TerminalSize> {
         let workspace = self.workspace.upgrade()?;
-        let terminals = workspace.read().terminal_tabs();
-        terminals.iter().find(|tab| tab.id == self.id).map(|tab| tab.size)
+        let workspace = workspace.read();
+        let panel = workspace.terminal_tabs().iter().find(|tab| tab.id == self.id).map(|tab| tab.size);
+        panel.or_else(|| workspace.chat_terminals().into_iter().find(|chat| chat.tab.id == self.id).map(|chat| chat.tab.size))
     }
 
     /// Fit the terminal to the space this view has: `fit`, just measured.

@@ -32,7 +32,7 @@ use code_code_core::events::{DocumentId, TerminalId, WorkspaceId};
 use code_code_core::handle::WorkspaceHandle;
 use code_code_core::plugin::remote::{Found, Opening};
 use code_code_core::state::{AppState, ChangesLayout, SharedState};
-use code_code_core::workspace::{Command, Focus, Pending, Reply};
+use code_code_core::workspace::{Command, Focus, Pending, Reply, TerminalTab};
 use gpui_kit::component::resizable::ResizableState;
 use gpui_kit::component::{ActiveTheme as _, h_flex, h_resizable, resizable_panel, v_flex, v_resizable};
 use gpui_kit::prelude::FluentBuilder as _;
@@ -149,7 +149,8 @@ pub struct WorkspaceView {
     shown: bool,
     /// The editors of the open documents.
     editors: Editors,
-    /// The views of the terminals.
+    /// The views of the terminals: the panel's, and the shells of the chats' terminal
+    /// threads.
     terminals: HashMap<TerminalId, Entity<TerminalView>>,
     explorer: ExplorerTree,
     doc_tabs_scroll: StripScroll<DocumentId>,
@@ -361,17 +362,27 @@ impl WorkspaceView {
         self.terminal_tabs_scroll.follow(active.map(|tab| tab.id).zip(terminals.active_index().map(|ix| before + ix)));
     }
 
-    /// A view for each new terminal; the views of closed ones go.
+    /// A view for each new terminal, of the panel or of a chat's terminal thread; the
+    /// views of closed ones go.
     fn sync_terminals(&mut self, cx: &mut Context<Self>) {
-        let tabs = self.model.read().terminal_tabs();
+        let tabs: Vec<TerminalTab> = {
+            let workspace = self.model.read();
+            workspace.terminal_tabs().iter().cloned().chain(workspace.chat_terminals().into_iter().map(|chat| chat.tab)).collect()
+        };
         self.terminals.retain(|id, _| tabs.iter().any(|tab| tab.id == *id));
-        for tab in tabs.iter() {
+        for tab in &tabs {
             if !self.terminals.contains_key(&tab.id) {
                 let weak = self.model.downgrade();
                 let view = cx.new(|cx| TerminalView::new(weak, tab, cx));
                 self.terminals.insert(tab.id, view);
             }
         }
+    }
+
+    /// The view of the shell of a chat's terminal thread `thread`, while it runs.
+    pub fn chat_terminal(&self, thread: &str) -> Option<Entity<TerminalView>> {
+        let id = self.model.read().chat_terminals().into_iter().find(|chat| chat.thread == thread)?.tab.id;
+        self.terminals.get(&id).cloned()
     }
 
     /// Terminal `id` has new output, or its process ended.

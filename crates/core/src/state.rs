@@ -16,6 +16,11 @@ use crate::paths;
 use crate::plugin::Settings;
 use crate::plugin::remote::{is_within, reached_through};
 
+/// The id of a terminal thread made at `ms`, in milliseconds since the Unix epoch.
+fn terminal_thread_id(ms: i64) -> String {
+    format!("terminal-{ms}")
+}
+
 /// The port the MCP server listens on when the state names none.
 pub const DEFAULT_MCP_PORT: u16 = 47811;
 
@@ -55,6 +60,9 @@ pub struct AppState {
     /// The thread each chat showed last; a chat not here showed its list of threads.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub chat_threads: Vec<ChatThread>,
+    /// The chats' terminal threads, oldest first.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub terminal_threads: Vec<TerminalThread>,
     /// Height of the bottom panel (a project's terminals), in pixels.
     pub bottom_panel_height: Option<f32>,
     /// Width of the right panel (Explorer, Search, Changes), in pixels.
@@ -97,6 +105,22 @@ pub struct ChatThread {
     pub dir: String,
     /// The thread's id.
     pub thread: String,
+}
+
+/// A thread of a chat that is a shell in the chat's folder rather than a conversation
+/// with an agent: there the user runs an agent's own CLI (`claude --remote-control`).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct TerminalThread {
+    /// The machine the chat's agents work on; `None` for this one.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub machine: Option<String>,
+    /// The chat's folder there, where the shell starts.
+    pub dir: String,
+    /// The thread's id, unique among the terminal threads.
+    pub id: String,
+    pub title: String,
+    /// When it was made, in milliseconds since the Unix epoch.
+    pub created_at_ms: i64,
 }
 
 /// How the Changes panel lays out the changed files.
@@ -418,6 +442,40 @@ impl AppState {
         }
     }
 
+    /// The terminal threads of the chat of folder `dir` on `machine` (this one for
+    /// `None`), oldest first.
+    pub fn terminal_threads(&self, machine: Option<&str>, dir: &str) -> Vec<TerminalThread> {
+        self.terminal_threads.iter().filter(|thread| thread.machine.as_deref() == machine && thread.dir == dir).cloned().collect()
+    }
+
+    /// The terminal thread `id`, if there is one.
+    pub fn terminal_thread(&self, id: &str) -> Option<&TerminalThread> {
+        self.terminal_threads.iter().find(|thread| thread.id == id)
+    }
+
+    /// Add a terminal thread to the chat of folder `dir` on `machine`, made at
+    /// `now_ms`, titled after the chat's others ("Terminal", "Terminal 2", ...).
+    pub fn add_terminal_thread(&mut self, machine: Option<&str>, dir: &str, now_ms: i64) -> TerminalThread {
+        let mut id_ms = now_ms;
+        while self.terminal_thread(&terminal_thread_id(id_ms)).is_some() {
+            id_ms += 1;
+        }
+        let titles: Vec<String> = self.terminal_threads(machine, dir).into_iter().map(|thread| thread.title).collect();
+        let title = (1..)
+            .map(|n| if n == 1 { "Terminal".to_string() } else { format!("Terminal {n}") })
+            .find(|title| !titles.contains(title))
+            .unwrap_or_default();
+        let thread = TerminalThread { machine: machine.map(str::to_string), dir: dir.to_string(), id: terminal_thread_id(id_ms), title, created_at_ms: now_ms };
+        self.terminal_threads.push(thread.clone());
+        thread
+    }
+
+    /// Take out terminal thread `id`; returns it, if there was one.
+    pub fn remove_terminal_thread(&mut self, id: &str) -> Option<TerminalThread> {
+        let ix = self.terminal_threads.iter().position(|thread| thread.id == id)?;
+        Some(self.terminal_threads.remove(ix))
+    }
+
     /// Show the window's Chat panel, or hide it.
     pub fn show_chat(&mut self, shown: bool) -> bool {
         replace(&mut self.chat_shown, shown)
@@ -506,6 +564,20 @@ mod tests {
         assert_eq!(AppState::read(path).unwrap().recent, state.recent);
         assert_eq!(std::fs::read_dir(&folder).unwrap().count(), 1);
         std::fs::remove_dir_all(folder).unwrap();
+    }
+
+    #[test]
+    fn terminal_threads_are_titled_and_numbered_per_chat() {
+        let mut state = AppState::first();
+        let first = state.add_terminal_thread(None, "/src/api", 1000);
+        let second = state.add_terminal_thread(None, "/src/api", 1000);
+        let elsewhere = state.add_terminal_thread(Some("workpc"), "/src/api", 1000);
+        assert_eq!((first.title.as_str(), second.title.as_str(), elsewhere.title.as_str()), ("Terminal", "Terminal 2", "Terminal"));
+        assert_ne!(first.id, second.id);
+        assert_eq!(state.terminal_threads(None, "/src/api"), vec![first.clone(), second.clone()]);
+        assert_eq!(state.remove_terminal_thread(&first.id), Some(first));
+        assert_eq!(state.add_terminal_thread(None, "/src/api", 2000).title, "Terminal");
+        assert_eq!(state.terminal_threads(Some("workpc"), "/src/api"), vec![elsewhere]);
     }
 
     #[test]

@@ -4,8 +4,10 @@
 
 mod compose;
 mod find;
+mod terminal;
 mod threads;
 
+pub use self::terminal::{TerminalThread, TerminalThreads};
 use self::threads::Screen;
 use crate::items::render_row;
 use crate::press::ClaimsPress as _;
@@ -84,6 +86,9 @@ pub struct ChatView {
     /// (the list's search row, a thread's header): a button that hides its
     /// panel, say. `None` in a window of the chat's own.
     header_end: Option<HeaderEnd>,
+    /// What keeps the chat's terminal threads; `None` in a window of the chat's own,
+    /// which has none.
+    terminal_threads: Option<std::rc::Rc<dyn TerminalThreads>>,
     _subs: Vec<Subscription>,
 }
 
@@ -129,6 +134,7 @@ impl ChatView {
             screen: if on_list { Screen::Threads } else { Screen::Chat },
             search,
             header_end: None,
+            terminal_threads: None,
             _subs: subs,
         }
     }
@@ -2100,14 +2106,15 @@ impl ChatView {
 
     /// The thread's title above the conversation, and the host being reached
     /// while it isn't.
-    fn render_header(&self, p: &Palette, cx: &mut Context<Self>) -> AnyElement {
+    /// `title` is the thread's; `action`, what the thread offers, goes at the end.
+    fn render_header(
+        &self,
+        title: String,
+        action: Option<AnyElement>,
+        p: &Palette,
+        cx: &mut Context<Self>,
+    ) -> AnyElement {
         let store = self.store.read(cx);
-        let title = store
-            .selected
-            .as_ref()
-            .and_then(|id| store.workspace.threads.iter().find(|t| &t.id == id))
-            .map(|t| t.title.clone())
-            .unwrap_or_default();
         let working: Vec<&loft_protocol::Thread> = store
             .workspace
             .threads
@@ -2210,9 +2217,21 @@ impl ChatView {
                             .child(div().size(px(7.)).rounded_full().bg(dot))
                             .child(status)
                     }))
+                    .children(action)
                     .children(end),
             )
             .into_any_element()
+    }
+
+    /// The title of the thread the store selects; empty while it has none.
+    fn selected_title(&self, cx: &gpui_kit::App) -> String {
+        let store = self.store.read(cx);
+        store
+            .selected
+            .as_ref()
+            .and_then(|id| store.workspace.threads.iter().find(|t| &t.id == id))
+            .map(|t| t.title.clone())
+            .unwrap_or_default()
     }
 
     /// What a slow action is doing, while it does it.
@@ -2287,14 +2306,19 @@ impl ChatView {
 impl Render for ChatView {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let p = Palette::of(cx);
-        let selected = self.store.read(cx).selected_thread();
-        let listing = self.screen == Screen::Threads;
-        let body = if listing {
-            self.render_threads(&p, window, cx)
-        } else {
-            match selected {
-                Some(thread) => self.render_thread(thread, &p, window, cx),
-                None => self.render_waiting(&p, cx),
+        let (header, body) = match self.screen.clone() {
+            Screen::Threads => (None, self.render_threads(&p, window, cx)),
+            Screen::Terminal(id) => {
+                let (header, body) = self.render_terminal(&id, &p, window, cx);
+                (Some(header), body)
+            }
+            Screen::Chat => {
+                let header = self.render_header(self.selected_title(cx), None, &p, cx);
+                let body = match self.store.read(cx).selected_thread() {
+                    Some(thread) => self.render_thread(thread, &p, window, cx),
+                    None => self.render_waiting(&p, cx),
+                };
+                (Some(header), body)
             }
         };
         v_flex()
@@ -2313,7 +2337,7 @@ impl Render for ChatView {
             .on_action(cx.listener(|this, _: &DenyRequest, _, cx| {
                 this.answer(DecisionKind::Deny, cx);
             }))
-            .when(!listing, |d| d.child(self.render_header(&p, cx)))
+            .children(header)
             .children(self.render_progress(&p))
             .children(self.render_notice(&p, cx))
             .child(body)

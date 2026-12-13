@@ -6,7 +6,7 @@ use std::future::{Future, ready};
 use std::path::PathBuf;
 use std::pin::Pin;
 
-use lsp_types::{LocationLink, Position, Range};
+use lsp_types::{LocationLink, Position, Range, Uri};
 use serde::{Deserialize, Serialize};
 
 use super::{DebugSection, Reference, Step, SymbolReferences, VariableTree, Workspace, WorkspaceState as _};
@@ -25,8 +25,10 @@ pub enum Command {
     OpenFile { path: PathBuf, focus: bool },
     /// Open `path` with the caret on one-based `line` and `column` (in characters).
     OpenAt { path: PathBuf, line: usize, column: usize },
-    /// Open `path` with the caret at `position`, a protocol position when `utf16` is set.
-    OpenPosition { path: PathBuf, position: Position, utf16: bool },
+    /// Open the file a `file:` URI of a language server names with the caret at the
+    /// protocol position `position`. The workspace reads the URI, as it spells a path
+    /// of the workspace's machine, which may not be the frontend's.
+    OpenUri { uri: Uri, position: Position },
     ActivateDocument { ix: usize, focus: bool },
     /// Answers [`Reply::Saved`].
     SaveDocument { ix: usize },
@@ -65,6 +67,11 @@ pub enum Command {
     /// Move the terminal tab at `from` to `to`.
     MoveTerminal { from: usize, to: usize },
     Terminal { id: TerminalId, action: TerminalAction },
+    /// Start the shell of a chat's terminal thread `thread` in `cwd`, a folder of the
+    /// workspace's machine, unless it runs already.
+    OpenChatTerminal { thread: String, cwd: PathBuf },
+    /// End the shell of a chat's terminal thread `thread`.
+    CloseChatTerminal { thread: String },
     RescanTree,
     /// Answers [`Reply::Path`]: where it is now.
     RenamePath { from: PathBuf, name: String },
@@ -94,6 +101,7 @@ pub enum Command {
     /// Answers [`Reply::Search`]: `query` in the project's files.
     Search { query: String, options: SearchOptions },
     /// Answers [`Reply::Changes`]: the working tree's changes.
+    /// The diff tabs of files no longer changed close.
     GitChanges,
     /// Answers [`Reply::Branches`]: the repository's worktrees and branches.
     GitBranches,
@@ -190,7 +198,7 @@ impl Workspace {
         match command {
             Command::OpenFile { path, focus } => self.open_file(&path, focus),
             Command::OpenAt { path, line, column } => self.open_at(&path, line, column),
-            Command::OpenPosition { path, position, utf16 } => self.open_position(&path, position, utf16),
+            Command::OpenUri { uri, position } => self.open_uri(&uri, position),
             Command::ActivateDocument { ix, focus } => self.activate_document(ix, focus),
             Command::SaveDocument { ix } => return done(Ok(Reply::Saved(self.save_document(ix).is_ok()))),
             Command::SaveAll => self.save_all(),
@@ -224,6 +232,8 @@ impl Workspace {
             Command::SelectTerminalTab { ix } => self.select_terminal_tab(ix),
             Command::MoveTerminal { from, to } => self.move_terminal(from, to),
             Command::Terminal { id, action } => return self.act_on_terminal(id, action),
+            Command::OpenChatTerminal { thread, cwd } => return unit(self.open_chat_terminal(&thread, cwd)),
+            Command::CloseChatTerminal { thread } => self.close_chat_terminal(&thread),
             Command::RescanTree => self.rescan_tree(),
             Command::RenamePath { from, name } => return path(self.rename_path(&from, &name)),
             Command::CreatePath { dir, name, folder } => return path(self.create_path(&dir, &name, folder)),
@@ -373,13 +383,18 @@ impl Workspace {
         let Some(dir) = self.project_info().map(|p| p.dir.clone()) else {
             return done(Ok(Reply::Changes(None)));
         };
+        let this = self.this.clone();
         Box::pin(async move {
             let changes = runtime::background(move || {
                 let root = git::repo_root(&dir)?;
                 let changes = git::status(&root)?;
                 Some(RepoChanges { root, changes })
-            });
-            Ok(Reply::Changes(changes.await))
+            })
+            .await;
+            if let Some(repo) = &changes {
+                let _ = this.update(|this| this.close_settled_diffs(&repo.root, &repo.changes));
+            }
+            Ok(Reply::Changes(changes))
         })
     }
 

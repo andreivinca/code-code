@@ -44,7 +44,7 @@ pub use documents::{Content, Document, TextChanges, TextSource};
 pub use live_diagnostics::{LiveDiagnostic, LiveDiagnostics, LiveSeverity};
 pub use navigation::NavigationStatus;
 pub use run::{BuildReport, BuildState, RunState};
-pub use state::{ProjectInfo, RowInfo, TerminalTab, WorkspaceState};
+pub use state::{ChatTerminalTab, ProjectInfo, RowInfo, TerminalTab, WorkspaceState};
 pub use symbols::{FoundSymbol, OutlineSymbol};
 pub use tab_list::TabList;
 
@@ -54,6 +54,7 @@ use crate::explorer::{self, Node};
 use crate::project::Project;
 use crate::runtime::{Task, WeakModel};
 use crate::state::SharedState;
+use terminals::ChatTerminal;
 use crate::terminal::Terminal;
 use breakpoints::DebugMarks;
 use code_intelligence::ServerState;
@@ -90,6 +91,8 @@ pub struct Workspace {
     docs: TabList<Document>,
     navigation: NavigationHistory,
     terminals: TabList<Terminal>,
+    /// The shells of the chats' terminal threads, outside the terminal panel.
+    chat_terminals: Vec<ChatTerminal>,
     bottom_panel_visible: bool,
     /// The terminal panel shows its Debug tab, rather than a terminal, while debugging.
     debug_tab_active: bool,
@@ -144,6 +147,7 @@ impl Workspace {
             docs: TabList::default(),
             navigation: NavigationHistory::default(),
             terminals: TabList::default(),
+            chat_terminals: Vec::new(),
             bottom_panel_visible: true,
             debug_tab_active: false,
             run: RunSession::default(),

@@ -270,6 +270,11 @@ impl Workspace {
 
     /// Close the tab at `ix`, saved or not; frontends ask about unsaved changes first.
     pub fn close_document(&mut self, ix: usize) {
+        self.remove_document(ix, true);
+    }
+
+    /// Close the tab at `ix`; the tab shown next takes the keyboard when `focus` says so.
+    fn remove_document(&mut self, ix: usize, focus: bool) {
         if self.docs.active_index() == Some(ix) {
             self.remember_location();
         }
@@ -278,7 +283,7 @@ impl Workspace {
         };
         self.server_doc_closed(&doc.path);
         if let Some(a) = self.docs.active_index() {
-            self.activate_document(a, true);
+            self.activate_document(a, focus);
         }
         self.persist();
         self.changed();
@@ -388,6 +393,20 @@ impl Workspace {
         };
         self.reload_diff(ix);
         self.activate_document(ix, true);
+    }
+
+    /// Close the diff tabs of files of the repository at `root` that are no longer
+    /// among its `changes`: committed, or their changes undone.
+    pub(super) fn close_settled_diffs(&mut self, root: &Path, changes: &[Change]) {
+        for ix in (0..self.docs.len()).rev() {
+            let settled = match &self.docs[ix].content {
+                Content::Diff { change, root: diff_root, .. } => same_path(diff_root, root) && !changes.iter().any(|c| same_path(&c.path, &change.path)),
+                _ => false,
+            };
+            if settled {
+                self.remove_document(ix, false);
+            }
+        }
     }
 
     /// Read the diff of a diff tab again, in the background.
