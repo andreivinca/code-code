@@ -1,0 +1,136 @@
+<!--
+  The Windows installer of code-code: an MSI that installs code-code for the user who runs it,
+  in %LOCALAPPDATA%\Programs\code-code, without asking for administrator rights. It offers to
+  add code-code to the PATH, a Start menu shortcut and a desktop shortcut. A newer installer
+  replaces the installed code-code and keeps those choices, so it can run without its dialogs:
+  `msiexec /i code-code-<tag>-x86_64-windows.msi /passive RELAUNCH=1` is how code-code installs
+  its own update and opens again.
+
+  Built by the release workflow with WiX 5 from the release package's folder:
+  wix build installer/code-code.wxs -arch x64 -ext WixToolset.UI.wixext -d Version=0.0.18 -d PackageDir=<folder> -o <name>.msi
+-->
+<Wix xmlns="http://wixtoolset.org/schemas/v4/wxs">
+  <Package Name="code-code" Manufacturer="code-code" Version="$(var.Version)" UpgradeCode="4b3312f7-f864-4b2d-9411-d2de673dd3d9" Scope="perUser">
+    <MajorUpgrade DowngradeErrorMessage="A newer code-code is already installed." />
+    <MediaTemplate EmbedCab="yes" />
+
+    <Icon Id="CodeCodeIcon" SourceFile="$(sys.SOURCEFILEDIR)..\assets\code-code.ico" />
+    <Property Id="ARPPRODUCTICON" Value="CodeCodeIcon" />
+    <Property Id="ARPNOMODIFY" Value="1" />
+
+    <!-- The options' check boxes, all ticked at first. -->
+    <Property Id="ADDTOPATH" Value="1" />
+    <Property Id="STARTMENUSHORTCUT" Value="1" />
+    <Property Id="DESKTOPSHORTCUT" Value="1" />
+
+    <StandardDirectory Id="LocalAppDataFolder">
+      <Directory Id="LocalProgramsFolder" Name="Programs">
+        <Directory Id="INSTALLFOLDER" Name="code-code" />
+      </Directory>
+    </StandardDirectory>
+
+    <!-- Each option is a feature, so a newer installer keeps the user's choices (MajorUpgrade migrates feature states). -->
+    <Feature Id="MainFeature" Title="code-code" AllowAbsent="no" Display="hidden">
+      <ComponentGroupRef Id="AppFiles" />
+    </Feature>
+    <Feature Id="PathFeature" Title="Add code-code to the PATH" Display="hidden">
+      <ComponentRef Id="PathEntry" />
+    </Feature>
+    <Feature Id="StartMenuFeature" Title="Start menu shortcut" Display="hidden">
+      <ComponentRef Id="StartMenuShortcut" />
+    </Feature>
+    <Feature Id="DesktopFeature" Title="Desktop shortcut" Display="hidden">
+      <ComponentRef Id="DesktopShortcut" />
+    </Feature>
+
+    <!-- What the release package holds: code-code, agent-chat-host, netcoredbg and the notices. -->
+    <ComponentGroup Id="AppFiles" Directory="INSTALLFOLDER">
+      <Component Id="App">
+        <File Id="CodeCodeExe" Source="$(var.PackageDir)\code-code.exe" KeyPath="yes" />
+      </Component>
+      <Files Include="$(var.PackageDir)\**">
+        <Exclude Files="$(var.PackageDir)\code-code.exe" />
+      </Files>
+    </ComponentGroup>
+
+    <Component Id="PathEntry" Directory="INSTALLFOLDER">
+      <Environment Id="PathEntry" Name="PATH" Value="[INSTALLFOLDER]" Action="set" Part="last" System="no" Permanent="no" />
+      <RegistryValue Root="HKCU" Key="Software\code-code" Name="PathEntry" Type="integer" Value="1" KeyPath="yes" />
+    </Component>
+    <Component Id="StartMenuShortcut" Directory="ProgramMenuFolder">
+      <Shortcut Id="StartMenuShortcut" Name="code-code" Target="[#CodeCodeExe]" WorkingDirectory="INSTALLFOLDER" />
+      <RegistryValue Root="HKCU" Key="Software\code-code" Name="StartMenuShortcut" Type="integer" Value="1" KeyPath="yes" />
+    </Component>
+    <Component Id="DesktopShortcut" Directory="DesktopFolder">
+      <Shortcut Id="DesktopShortcut" Name="code-code" Target="[#CodeCodeExe]" WorkingDirectory="INSTALLFOLDER" />
+      <RegistryValue Root="HKCU" Key="Software\code-code" Name="DesktopShortcut" Type="integer" Value="1" KeyPath="yes" />
+    </Component>
+    <StandardDirectory Id="ProgramMenuFolder" />
+    <StandardDirectory Id="DesktopFolder" />
+
+    <!-- Opens the installed code-code: from the last dialog's check box, or after an update installed with RELAUNCH=1. -->
+    <CustomAction Id="LaunchApp" Directory="INSTALLFOLDER" ExeCommand="&quot;[#CodeCodeExe]&quot;" Return="asyncNoWait" />
+    <InstallExecuteSequence>
+      <Custom Action="LaunchApp" After="InstallFinalize" Condition="RELAUNCH = 1 AND NOT REMOVE" />
+    </InstallExecuteSequence>
+
+    <UI Id="CodeCodeUI">
+      <TextStyle Id="WixUI_Font_Normal" FaceName="Tahoma" Size="8" />
+      <TextStyle Id="WixUI_Font_Bigger" FaceName="Tahoma" Size="12" />
+      <TextStyle Id="WixUI_Font_Title" FaceName="Tahoma" Size="9" Bold="yes" />
+      <Property Id="DefaultUIFont" Value="WixUI_Font_Normal" />
+      <Property Id="WixUI_Mode" Value="Minimal" />
+      <Property Id="WIXUI_EXITDIALOGOPTIONALCHECKBOXTEXT" Value="Open code-code" />
+      <Property Id="WIXUI_EXITDIALOGOPTIONALCHECKBOX" Value="1" />
+
+      <DialogRef Id="ErrorDlg" />
+      <DialogRef Id="FatalError" />
+      <DialogRef Id="FilesInUse" />
+      <DialogRef Id="MsiRMFilesInUse" />
+      <DialogRef Id="PrepareDlg" />
+      <DialogRef Id="ProgressDlg" />
+      <DialogRef Id="ResumeDlg" />
+      <DialogRef Id="UserExit" />
+
+      <!-- The installer's options, between the welcome and "ready to install". -->
+      <Dialog Id="OptionsDlg" Width="370" Height="270" Title="!(loc.WelcomeDlg_Title)">
+        <Control Id="BannerBitmap" Type="Bitmap" X="0" Y="0" Width="370" Height="44" TabSkip="no" Text="!(loc.InstallDirDlgBannerBitmap)" />
+        <Control Id="BannerLine" Type="Line" X="0" Y="44" Width="370" Height="0" />
+        <Control Id="Title" Type="Text" X="15" Y="6" Width="200" Height="15" Transparent="yes" NoPrefix="yes" Text="{\WixUI_Font_Title}Options" />
+        <Control Id="Description" Type="Text" X="25" Y="23" Width="280" Height="15" Transparent="yes" NoPrefix="yes" Text="Choose what to add besides code-code." />
+        <Control Id="PathCheckBox" Type="CheckBox" X="20" Y="60" Width="330" Height="17" Property="ADDTOPATH" CheckBoxValue="1" Text="Add code-code to the PATH, to run it from any terminal" />
+        <Control Id="StartMenuCheckBox" Type="CheckBox" X="20" Y="85" Width="330" Height="17" Property="STARTMENUSHORTCUT" CheckBoxValue="1" Text="Add a Start menu shortcut" />
+        <Control Id="DesktopCheckBox" Type="CheckBox" X="20" Y="110" Width="330" Height="17" Property="DESKTOPSHORTCUT" CheckBoxValue="1" Text="Add a desktop shortcut" />
+        <Control Id="BottomLine" Type="Line" X="0" Y="234" Width="370" Height="0" />
+        <Control Id="Back" Type="PushButton" X="180" Y="243" Width="56" Height="17" Text="!(loc.WixUIBack)">
+          <Publish Event="NewDialog" Value="WelcomeDlg" />
+        </Control>
+        <Control Id="Next" Type="PushButton" X="236" Y="243" Width="56" Height="17" Default="yes" Text="!(loc.WixUINext)">
+          <Publish Event="AddLocal" Value="PathFeature" Order="1" Condition="ADDTOPATH" />
+          <Publish Event="Remove" Value="PathFeature" Order="2" Condition="NOT ADDTOPATH" />
+          <Publish Event="AddLocal" Value="StartMenuFeature" Order="3" Condition="STARTMENUSHORTCUT" />
+          <Publish Event="Remove" Value="StartMenuFeature" Order="4" Condition="NOT STARTMENUSHORTCUT" />
+          <Publish Event="AddLocal" Value="DesktopFeature" Order="5" Condition="DESKTOPSHORTCUT" />
+          <Publish Event="Remove" Value="DesktopFeature" Order="6" Condition="NOT DESKTOPSHORTCUT" />
+          <Publish Event="NewDialog" Value="VerifyReadyDlg" Order="7" />
+        </Control>
+        <Control Id="Cancel" Type="PushButton" X="304" Y="243" Width="56" Height="17" Cancel="yes" Text="!(loc.WixUICancel)">
+          <Publish Event="SpawnDialog" Value="CancelDlg" />
+        </Control>
+      </Dialog>
+
+      <Publish Dialog="WelcomeDlg" Control="Next" Event="NewDialog" Value="OptionsDlg" Condition="NOT Installed" />
+      <Publish Dialog="WelcomeDlg" Control="Next" Event="NewDialog" Value="VerifyReadyDlg" Condition="Installed AND PATCH" />
+      <Publish Dialog="VerifyReadyDlg" Control="Back" Event="NewDialog" Value="OptionsDlg" Order="1" Condition="NOT Installed" />
+      <Publish Dialog="VerifyReadyDlg" Control="Back" Event="NewDialog" Value="MaintenanceTypeDlg" Order="2" Condition="Installed AND NOT PATCH" />
+      <Publish Dialog="VerifyReadyDlg" Control="Back" Event="NewDialog" Value="WelcomeDlg" Order="2" Condition="Installed AND PATCH" />
+      <Publish Dialog="MaintenanceWelcomeDlg" Control="Next" Event="NewDialog" Value="MaintenanceTypeDlg" />
+      <Publish Dialog="MaintenanceTypeDlg" Control="RepairButton" Event="NewDialog" Value="VerifyReadyDlg" />
+      <Publish Dialog="MaintenanceTypeDlg" Control="RemoveButton" Event="NewDialog" Value="VerifyReadyDlg" />
+      <Publish Dialog="MaintenanceTypeDlg" Control="Back" Event="NewDialog" Value="MaintenanceWelcomeDlg" />
+      <Publish Dialog="ExitDialog" Control="Finish" Event="DoAction" Value="LaunchApp" Order="1" Condition="WIXUI_EXITDIALOGOPTIONALCHECKBOX = 1 AND NOT Installed" />
+      <Publish Dialog="ExitDialog" Control="Finish" Event="EndDialog" Value="Return" Order="999" />
+    </UI>
+    <UIRef Id="WixUI_Common" />
+  </Package>
+</Wix>

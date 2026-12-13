@@ -246,6 +246,16 @@ relays to the running code-code:
 Apache-2.0 (`LICENSE`). The chat comes from [Agentloft](https://github.com/agentloft/agentloft)
 (Apache-2.0), through agent-chat; see `THIRD_PARTY_NOTICES.md`.
 
+## Install
+
+Each [release](https://github.com/andreivinca/code-code/releases) has a package for Windows,
+Linux and macOS: unpack it anywhere and run `code-code`. On Windows there is also an
+installer, `code-code-<version>-x86_64-windows.msi`. It installs code-code for your user in
+`%LOCALAPPDATA%\Programs\code-code`, with no administrator rights, and offers to add
+code-code to the `PATH`, a Start menu shortcut and a desktop shortcut. A newer installer
+replaces the installed code-code and keeps those choices; uninstall it from Windows'
+Installed apps.
+
 ## Build
 
 Requires Rust (stable); on Windows also the MSVC build tools + Windows SDK, on
