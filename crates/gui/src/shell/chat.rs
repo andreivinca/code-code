@@ -43,10 +43,11 @@ impl Shell {
     }
 
     /// Open the file at `path` on `machine` (this one for `None`), which a chat names,
-    /// in the editor of the project there that holds it, showing the project.
+    /// in the editor of the project there that holds it, else of the first project listed
+    /// there (a file outside the projects, like a temporary one), showing the project.
     pub fn open_chat_file(&mut self, machine: Option<&str>, path: PathBuf, window: &mut Window, cx: &mut Context<Self>) {
-        let Some(ix) = self.ide.read().project_holding(machine, &path) else {
-            self.show_error("Could not open the file", &format!("{} is in no project open in code-code", path.display()), cx);
+        let Some(ix) = self.ide.read().chat_project(machine, &path) else {
+            self.show_error("Could not open the file", &format!("No project is open on {}", machine.unwrap_or("this computer")), cx);
             return;
         };
         self.activate(ix, window, cx);
