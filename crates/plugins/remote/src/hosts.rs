@@ -37,12 +37,25 @@ impl Hosts {
     /// connection to the machine that added it, when another one did. It follows the
     /// machine's lists of projects and of machines when the machine is added.
     pub(crate) fn get(&self, machine: &str, events: &Events) -> Rc<Host> {
-        let live = self.connections.borrow().get(machine).filter(|host| !host.has_ended()).cloned();
-        let host = match live {
+        self.connected(machine, events, true)
+    }
+
+    /// The connection to `machine` as [`Self::get`] makes it, except that one the user
+    /// declined to give ssh a password for stays ended, for nobody to be asked again
+    /// before the user turns to the machine.
+    pub(crate) fn get_unless_declined(&self, machine: &str, events: &Events) -> Rc<Host> {
+        self.connected(machine, events, false)
+    }
+
+    /// The connection to `machine`, made when there is none, or it ended and either
+    /// `even_declined` or the user did not decline.
+    fn connected(&self, machine: &str, events: &Events, even_declined: bool) -> Rc<Host> {
+        let kept = self.connections.borrow().get(machine).filter(|host| !host.has_ended() || (host.was_declined() && !even_declined)).cloned();
+        let host = match kept {
             Some(host) => host,
             None => {
                 let host = match reached_through(machine) {
-                    Some(through) => Host::connect_through(&self.get(through, events), machine, own_name(machine), events.clone()),
+                    Some(through) => Host::connect_through(&self.connected(through, events, even_declined), machine, own_name(machine), events.clone()),
                     None => Host::connect(machine, &self.program_or_default(machine), events.clone()),
                 };
                 self.connections.borrow_mut().insert(machine.to_string(), host.clone());
@@ -130,5 +143,10 @@ impl Reach {
     /// The connection to `machine`, made when there is none (or it ended).
     pub(crate) fn host(&self, machine: &str) -> Rc<Host> {
         self.hosts.get(machine, &self.events)
+    }
+
+    /// The connection to `machine` as [`Hosts::get_unless_declined`] makes it.
+    pub(crate) fn host_unless_declined(&self, machine: &str) -> Rc<Host> {
+        self.hosts.get_unless_declined(machine, &self.events)
     }
 }

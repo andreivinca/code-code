@@ -67,17 +67,22 @@ pub(crate) struct SshLink {
     forwards: Forwards,
     /// Where the `ssh` processes to the machine ask for passwords, for as long as the
     /// host lives; without it they cannot.
-    _askpass: Option<Askpass>,
+    askpass: Option<Askpass>,
 }
 
 impl SshLink {
     pub(crate) fn new(ssh_to: Ssh, ssh: SshProcess, askpass: Option<Askpass>) -> Self {
-        Self { ssh_to, _ssh: ssh, forwards: Forwards::default(), _askpass: askpass }
+        Self { ssh_to, _ssh: ssh, forwards: Forwards::default(), askpass }
     }
 
     /// Bring `port` of the machine here, unless it is here already.
     pub(crate) fn forward(&self, port: u16) -> std::io::Result<()> {
         self.forwards.open(&self.ssh_to, port)
+    }
+
+    /// Whether the user declined a question of ssh's, a password, so that ssh could not get in.
+    pub(crate) fn declined(&self) -> bool {
+        self.askpass.as_ref().is_some_and(Askpass::declined)
     }
 }
 

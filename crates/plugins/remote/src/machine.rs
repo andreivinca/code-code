@@ -120,7 +120,7 @@ impl RemoteMachine for CodeCodeMachine {
     }
 
     fn open_chat(&self) -> LocalFuture<anyhow::Result<ChatLink>> {
-        let host = self.reach.host(&self.name);
+        let host = self.reach.host_unless_declined(&self.name);
         Box::pin(async move { host.open_chat().await })
     }
 

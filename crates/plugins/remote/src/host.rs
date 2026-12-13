@@ -200,6 +200,12 @@ impl Host {
         self.ended.borrow().is_some()
     }
 
+    /// Whether the connection ended because the user declined to give ssh a password.
+    pub(crate) fn was_declined(&self) -> bool {
+        let declined = matches!(&self.transport, Transport::Ssh(link) if link.declined());
+        self.has_ended() && declined
+    }
+
     /// Why the connection ended, once it has.
     fn ended_because(&self) -> Option<String> {
         self.ended.borrow().as_ref().map(|ending| ending.reason.clone())

@@ -6,11 +6,16 @@
 //! A password that let ssh in is kept, in memory only, for the other `ssh`
 //! processes to the same machine (connecting takes a few, and the ports of pages
 //! it opens one each), so they do not ask again. It goes with the connection.
+//!
+//! A question the user declined ends the asking: the `ssh` processes of the
+//! connection get no answer from then on, and fail.
 
+use std::cell::Cell;
 use std::collections::HashMap;
 use std::ffi::OsString;
 use std::io::{BufRead, BufReader, Write};
 use std::net::{TcpListener, TcpStream};
+use std::rc::Rc;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex, PoisonError};
 
@@ -52,6 +57,8 @@ pub(crate) struct Askpass {
     token: String,
     /// The passwords that let ssh in, and those typed since, until ssh gets in.
     passwords: Passwords,
+    /// Whether the user declined a question; none is asked from then on.
+    declined: Rc<Cell<bool>>,
     /// Tells the listening thread to stop.
     closed: Arc<AtomicBool>,
 }
@@ -96,10 +103,14 @@ impl Askpass {
                 }
             }
         });
-        let passwords = Passwords::default();
-        let (title, events, typed) = (format!("ssh {machine}"), events.clone(), passwords.clone());
+        let (passwords, declined) = (Passwords::default(), Rc::new(Cell::new(false)));
+        let (title, events, typed, refused) = (format!("ssh {machine}"), events.clone(), passwords.clone(), declined.clone());
         runtime::spawn(async move {
             while let Ok(Asked { prompt, answer }) = asked.recv().await {
+                if refused.get() {
+                    let _ = answer.try_send(None);
+                    continue;
+                }
                 let secret = is_secret(&prompt);
                 let known = lock(&typed.known).get(&prompt).cloned();
                 if let (true, Some(password)) = (secret, known) {
@@ -109,6 +120,9 @@ impl Askpass {
                 let (question, answered) = Question::new(title.clone(), prompt.clone(), secret);
                 events.emit(Event::Ask(question));
                 let given = answered.recv().await.ok().flatten();
+                if given.is_none() {
+                    refused.set(true);
+                }
                 if let (true, Some(password)) = (secret, &given) {
                     lock(&typed.tried).insert(prompt, password.clone());
                 }
@@ -116,7 +130,7 @@ impl Askpass {
             }
         })
         .detach();
-        Ok(Self { port, token, passwords, closed })
+        Ok(Self { port, token, passwords, declined, closed })
     }
 
     /// What the helper is given to reach this: the port and the token.
@@ -139,6 +153,11 @@ impl Askpass {
     /// The passwords typed for the machine.
     pub(crate) fn passwords(&self) -> Passwords {
         self.passwords.clone()
+    }
+
+    /// Whether the user declined a question, so that ssh got no answer.
+    pub(crate) fn declined(&self) -> bool {
+        self.declined.get()
     }
 }
 
@@ -243,6 +262,30 @@ mod tests {
             askpass.passwords().accepted();
             let again = runtime::background(move || ask(&handle, "me@machine's password: ").unwrap());
             assert_eq!(again.await.as_deref(), Some("hunter2"));
+            assert!(asked.try_recv().is_err());
+        });
+    }
+
+    #[test]
+    fn once_the_user_declines_nothing_more_is_asked() {
+        runtime::block_on(async {
+            let events = Events::default();
+            let asked = events.subscribe();
+            let askpass = Askpass::start("me@machine", &events).unwrap();
+            let handle = askpass.handle();
+            let helper = runtime::background({
+                let handle = handle.clone();
+                move || ask(&handle, "me@machine's password: ").unwrap()
+            });
+            let Ok(Event::Ask(question)) = asked.recv().await else {
+                panic!("no question");
+            };
+            question.answer(None);
+            assert_eq!(helper.await, None);
+            assert!(askpass.declined());
+
+            let again = runtime::background(move || ask(&handle, "me@machine's password: ").unwrap());
+            assert_eq!(again.await, None);
             assert!(asked.try_recv().is_err());
         });
     }
