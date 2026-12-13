@@ -16,13 +16,27 @@ use crate::state::SavedRemote;
 
 impl Ide {
     /// Show the Lead of the machine added as `machine` in the Lead panel (this
-    /// machine's for `None`), connecting to it; remembered.
+    /// machine's for `None`), connecting to it; remembered. When the project shown is
+    /// not on that machine, the first project there shows instead.
     pub fn show_lead(&mut self, machine: Option<&str>) -> anyhow::Result<()> {
         if let Some(name) = machine {
             anyhow::ensure!(self.machine(name).is_some(), "No machine {name} is added");
         }
         self.set_lead_machine(machine.map(str::to_string));
-        Ok(())
+        self.show_project_on(machine)
+    }
+
+    /// Show the first project listed on `machine` (this one for `None`), unless the
+    /// project shown is on it already, or none is.
+    fn show_project_on(&mut self, machine: Option<&str>) -> anyhow::Result<()> {
+        let is_on_machine = |project: &ProjectEntry| project.remote().map(|remote| remote.location()).as_deref() == machine;
+        if self.active.is_some_and(|ix| is_on_machine(&self.projects[ix])) {
+            return Ok(());
+        }
+        match self.projects.iter().position(is_on_machine) {
+            Some(ix) => self.activate(ix),
+            None => Ok(()),
+        }
     }
 
     /// Show the Lead of `machine`, one added (this machine's for `None`), and remember it.

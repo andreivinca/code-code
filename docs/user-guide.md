@@ -36,7 +36,8 @@ code-code context [project]    # what you have in front of you, as JSON, for age
   collapsed; click it to expand it, which connects to it and shows its projects, then the
   machines it added, as deep as they go. **+** (on the heading for the Lead's machine, on
   its row for another) opens a project there; the terminal button on a machine's row shows
-  its Lead, and the list then starts at that machine. A right click on the row of a machine
+  its Lead, and the list then starts at that machine, showing its first project unless one of
+  its projects shows already. A right click on the row of a machine
   added here removes it.
 - **Chat panel** (right of the Projects panel): the chat with coding agents of the project
   shown. It follows the project: switching projects switches chats, and coming back finds
