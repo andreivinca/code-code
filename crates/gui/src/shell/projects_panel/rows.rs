@@ -46,6 +46,8 @@ pub(super) struct Row {
     pub(super) machine: Option<String>,
     /// Whether the Chat panel shows the project's chat.
     pub(super) chat_shown: bool,
+    /// Whether a coding agent works in the project's folder.
+    pub(super) agents_working: bool,
 }
 
 /// The round mark a row starts with: `icon` in `color`. A project's is filled and
@@ -75,8 +77,9 @@ pub(super) fn reach(connection: &Connection) -> Option<&'static str> {
 }
 
 /// The row of a project, with the tree's `guides` beside it, at `position` of `list`, whose
-/// rows show the projects at `order` of the engine's list: its icon as an avatar with its run state as a status dot, its name
-/// and detail, a button that shows its chat, and a button that closes it. Dragged, it slides up and down its list.
+/// rows show the projects at `order` of the engine's list: its icon as an avatar, a green play icon while it runs, with a
+/// status dot while an agent works in it or it builds, its name and detail, a button that shows its chat, and a dot while it
+/// has unsaved files. A right click removes it. Dragged, it slides up and down its list.
 pub(super) fn project_row(
     row: Row,
     position: usize,
@@ -90,38 +93,19 @@ pub(super) fn project_row(
     let (fg, muted, hover, active_bg) = (theme.foreground, theme.muted_foreground, theme.list_hover, theme.list_active);
     let ix = row.ix;
     let group: SharedString = format!("project-{ix}").into();
-    let dot: Option<Hsla> = match row.run_state {
-        Some(RunState::Building) => Some(rgb(theme::BUSY).into()),
-        Some(RunState::Running) => Some(rgb(theme::RUNNING).into()),
+    let dot: Option<Hsla> = match (row.agents_working, row.run_state) {
+        (true, _) => Some(rgb(theme::RUNNING).into()),
+        (false, Some(RunState::Building)) => Some(rgb(theme::BUSY).into()),
         _ => None,
     };
-    let (s_click, s_close, s_menu, s_move, s_chat) = (shell.clone(), shell.clone(), shell.clone(), shell.clone(), shell.clone());
+    let (s_click, s_menu, s_move, s_chat) = (shell.clone(), shell.clone(), shell.clone(), shell.clone());
     let order = order.clone();
     let move_row = move |from: usize, to: usize, _: &mut Window, cx: &mut App| {
         if let Some(shell) = s_move.upgrade() {
             shell.read(cx).ide().update(|ide| ide.move_project(order[from], order[to]));
         }
     };
-    let close = div()
-        .id(("close-project", ix))
-        .size(px(16.))
-        .flex_none()
-        .flex()
-        .items_center()
-        .justify_center()
-        .rounded_sm()
-        .hover(|s| s.bg(hover))
-        .on_click(move |_, window, cx| {
-            cx.stop_propagation();
-            let _ = s_close.update(cx, |s, cx| s.close_project_at(ix, window, cx));
-        })
-        .map(|el| {
-            if row.dirty {
-                el.child(div().size(px(6.)).rounded_full().bg(muted).group_hover(group.clone(), |s| s.invisible()))
-            } else {
-                el.child(div().invisible().group_hover(group.clone(), |s| s.visible()).child(Icon::new(IconName::Close).xsmall().text_color(muted)))
-            }
-        });
+    let unsaved = row.dirty.then(|| div().size(px(16.)).flex_none().flex().items_center().justify_center().child(div().size(px(6.)).rounded_full().bg(muted)));
     let (chat_tooltip, chat_color) = if row.chat_shown {
         ("Hide Chat", fg)
     } else {
@@ -144,9 +128,10 @@ pub(super) fn project_row(
             let _ = s_chat.update(cx, |s, cx| s.toggle_chat(ix, cx));
         });
     let (path, remote) = (row.path.clone(), row.machine.is_some());
-    let (icon, color): (Icon, Hsla) = match row.kind.as_str() {
-        FOLDER_KIND => (Icon::new(IconName::Folder), rgb(theme::FOLDER).into()),
-        kind => (Icon::default().path(icons::project_icon(kind)), rgb(theme::ACCENT).into()),
+    let (icon, color): (Icon, Hsla) = match (row.run_state, row.kind.as_str()) {
+        (Some(RunState::Running), _) => (Icon::new(IconName::Play), rgb(theme::RUNNING).into()),
+        (_, FOLDER_KIND) => (Icon::new(IconName::Folder), rgb(theme::FOLDER).into()),
+        (_, kind) => (Icon::default().path(icons::project_icon(kind)), rgb(theme::ACCENT).into()),
     };
     let row_bg = if row.active {
         theme.sidebar.blend(active_bg)
@@ -199,7 +184,7 @@ pub(super) fn project_row(
         .child(avatar)
         .child(title_column(row.name.clone(), name_color, None, detail, muted))
         .child(chat)
-        .child(close)
+        .children(unsaved)
         .on_click(move |_, window, cx| {
             let _ = s_click.update(cx, |s, cx| s.activate(ix, window, cx));
         });

@@ -16,8 +16,9 @@ JavaScript code intelligence from TypeScript's. Runs on Windows and Linux.
   any other folder as a folder project (**+** > Open Folder): its files, git, search and terminals.
 - **Projects** panel on the left: each opened solution or folder is a project with its own open files, terminals, running apps,
   Solution Explorer and run settings. Switching keeps everything alive in the
-  background; a dot shows projects that are building (orange) or running
-  (green). Projects load on first selection and are restored on start.
+  background; a running project's icon turns into a green play icon, and a dot shows
+  projects where a coding agent works (green) or that are building (orange). Projects
+  load on first selection and are restored on start.
 - Right panel with these tabs:
   - **Solution Explorer**: solution folders, projects, files with file-type
     icons (VS-style nesting, `bin`/`obj`/`node_modules` hidden), startup
@@ -164,7 +165,7 @@ MCP Server URL). The port is `mcp_port` in `%APPDATA%\code-code\state.json`.
 | `list_files` / `run_explorer_action` | The explorer tree with each row's menu / run a menu entry (build one project, Set as Startup) |
 | `get_git_changes` | The Source Control panel's changes, optionally with diffs |
 | `list_branches` / `switch_branch` | The branch menu |
-| `close_project` | Close a project, as its close button does |
+| `close_project` | Close a project, as Remove Project on its row does |
 | `wait_for_events` | Wait for builds, apps, the debugger, saves and branch switches instead of polling |
 | `get_editor_context` | The user's file, caret and selection, unsaved files, build and debugger state |
 | `get_agent_instructions` / `open_agent_instructions` | The user's suggestions for agents / show their file in a tab |

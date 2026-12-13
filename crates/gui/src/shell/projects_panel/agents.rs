@@ -1,0 +1,62 @@
+//! Which projects have coding agents at work: a client of agent-chat's host on each
+//! machine with projects listed, which hears how every thread there stands, whatever
+//! its folder.
+
+use std::collections::HashMap;
+use std::path::Path;
+
+use agent_chat_ui::store::{AppStore, Open};
+use code_code_chat::link::Opener;
+use code_code_chat::runtime;
+use code_code_chat::threads::DEFAULT_AGENT;
+use code_code_core::paths::same_path;
+use gpui_kit::*;
+use loft_protocol::{HarnessId, ThreadStatus};
+
+/// The hosts watched, one per machine (this one under `None`).
+pub(super) struct AgentWatch {
+    /// How the clients reach the host of each machine: through the engine.
+    opener: Opener,
+    hosts: HashMap<Option<String>, Watched>,
+}
+
+/// A machine's host, as its client hears it, and the panel drawing again when it
+/// says something.
+struct Watched {
+    store: Entity<AppStore>,
+    _changed: Subscription,
+}
+
+impl AgentWatch {
+    pub(super) fn new(opener: Opener) -> Self {
+        Self { opener, hosts: HashMap::new() }
+    }
+
+    /// Watch the hosts of the machines of `folders`, each client opened in the folder
+    /// given for its machine, and stop watching the others.
+    pub(super) fn watch<T: 'static>(&mut self, folders: HashMap<Option<String>, String>, cx: &mut Context<T>) {
+        self.hosts.retain(|machine, _| folders.contains_key(machine));
+        for (machine, dir) in folders {
+            if self.hosts.contains_key(&machine) {
+                continue;
+            }
+            let place = self.opener.place(machine.clone());
+            let open = Open::List { dir, harness: HarnessId(DEFAULT_AGENT.to_string()) };
+            let store = cx.new(|cx| AppStore::new(runtime::handle(), place, open, cx));
+            let changed = cx.observe(&store, |_, _, cx| cx.notify());
+            self.hosts.insert(machine, Watched { store, _changed: changed });
+        }
+    }
+
+    /// Whether an agent works in folder `dir` of `machine` (this one for `None`): in a
+    /// turn, or waiting on an approval.
+    pub(super) fn is_working(&self, machine: Option<&str>, dir: &Path, cx: &App) -> bool {
+        let Some(watched) = self.hosts.get(&machine.map(str::to_string)) else {
+            return false;
+        };
+        let workspace = &watched.store.read(cx).workspace;
+        workspace.threads.iter().filter(|thread| matches!(thread.status, ThreadStatus::Running | ThreadStatus::WaitingApproval)).any(|thread| {
+            workspace.projects.iter().any(|project| project.id == thread.project_id && same_path(Path::new(&project.root_path), dir))
+        })
+    }
+}

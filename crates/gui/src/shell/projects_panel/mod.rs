@@ -4,6 +4,7 @@
 //! it added once expanded, as deep as they go. The header opens a project on the Lead's
 //! machine; each machine's row opens one there and shows its Lead.
 
+mod agents;
 mod guides;
 mod open;
 mod rows;
@@ -14,8 +15,12 @@ use gpui_kit::component::input::{Input, InputEvent, InputState};
 use gpui_kit::component::{ActiveTheme as _, Icon, Sizable as _, h_flex, v_flex};
 use gpui_kit::*;
 
+use std::collections::HashMap;
+
 use super::Shell;
 use super::column::{self, ResizeDrag};
+use agents::AgentWatch;
+use code_code_chat::link::Opener;
 use code_code_core::state::{ProjectsView, SharedState};
 
 use crate::ui::panel_header;
@@ -31,6 +36,8 @@ pub struct ProjectsPanel {
     /// What the list is narrowed to: text in a project's name, path, branch or machine.
     search: Entity<InputState>,
     _search_changed: Subscription,
+    /// Which projects have coding agents at work, for their rows' dots.
+    agents: AgentWatch,
 }
 
 const MIN_PANEL_WIDTH: Pixels = px(140.);
@@ -38,7 +45,7 @@ const MAX_PANEL_WIDTH: Pixels = px(600.);
 
 impl ProjectsPanel {
     /// The panel at the width it had last time.
-    pub(super) fn new(shell: WeakEntity<Shell>, state: SharedState, window: &mut Window, cx: &mut Context<Self>) -> Self {
+    pub(super) fn new(shell: WeakEntity<Shell>, state: SharedState, opener: Opener, window: &mut Window, cx: &mut Context<Self>) -> Self {
         let width = state.borrow().projects_width.map(px).unwrap_or(px(220.)).clamp(MIN_PANEL_WIDTH, MAX_PANEL_WIDTH);
         let search = cx.new(|cx| InputState::new(window, cx).placeholder("Search projects"));
         let search_changed = cx.subscribe(&search, |this, input, event: &InputEvent, cx| {
@@ -47,7 +54,14 @@ impl ProjectsPanel {
                 this.change_view(|view| view.search = text, cx);
             }
         });
-        Self { shell, state, width, search, _search_changed: search_changed }
+        Self { shell, state, width, search, _search_changed: search_changed, agents: AgentWatch::new(opener) }
+    }
+
+    /// Watch for agents at work on the machines of `folders`, a folder of a project
+    /// listed on each, and on no others.
+    pub(super) fn watch_agents(&mut self, folders: HashMap<Option<String>, String>, cx: &mut Context<Self>) {
+        self.agents.watch(folders, cx);
+        cx.notify();
     }
 
     pub fn width(&self) -> Pixels {
@@ -105,6 +119,7 @@ impl ProjectsPanel {
                     dirty: workspace.is_some_and(|w| w.dirty_count() > 0),
                     machine: p.remote().map(|remote| remote.location()),
                     chat_shown: ide.chat_shown() == Some(ix),
+                    agents_working: self.agents.is_working(p.remote().map(|remote| remote.location()).as_deref(), p.dir(), cx),
                 }
             })
             .collect()

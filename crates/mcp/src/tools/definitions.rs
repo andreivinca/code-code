@@ -510,7 +510,7 @@ impl Tool {
             Tool::CloseProject => json!({
                 "name": name,
                 "title": "Close project",
-                "description": "Take a project out of code-code's list, as its close button does: its terminals and apps end. A project with unsaved changes closes only with discard=true. A remote project closes on its machine too. Returns the projects left.",
+                "description": "Take a project out of code-code's list, as Remove Project on its row does: its terminals and apps end. A project with unsaved changes closes only with discard=true. A remote project closes on its machine too. Returns the projects left.",
                 "inputSchema": schema(json!({ "project": project(), "discard": discard() }), &[]),
                 "annotations": { "destructiveHint": true },
             }),

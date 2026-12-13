@@ -1,5 +1,6 @@
 //! The chats: which project's the Chat panel shows, and the files they and the Lead's open.
 
+use std::collections::HashMap;
 use std::path::PathBuf;
 
 use code_code_core::state::ChatProject;
@@ -52,6 +53,18 @@ impl Shell {
         if let Some(workspace) = workspace {
             drop(workspace.send(Command::OpenFile { path, focus: true }));
         }
+    }
+
+    /// A folder of a project listed on each machine with projects, where the Projects
+    /// panel hears of the agents at work on that machine.
+    pub(super) fn agent_folders(&self) -> HashMap<Option<String>, String> {
+        let ide = self.ide.read();
+        let mut folders = HashMap::new();
+        for project in ide.projects() {
+            let machine = project.remote().map(|remote| remote.location());
+            folders.entry(machine).or_insert_with(|| project.dir().to_string_lossy().into_owned());
+        }
+        folders
     }
 
     /// The chat the Chat panel shows, the project shown's while it shows, and every project

@@ -69,9 +69,9 @@ impl Shell {
         let remote_error = Ide::serve_remotes(&ide, code_code_mcp::agent_tools(&ide)).err().map(|error| format!("{error:#}"));
         let startup_error = mcp_error.into_iter().chain(remote_error).reduce(|first, second| format!("{first}; {second}"));
         let weak = cx.weak_entity();
-        let projects = cx.new(|cx| ProjectsPanel::new(weak.clone(), ide.read().state().clone(), window, cx));
-        let toasts = cx.new(|_| Toasts::default());
         let opener = Opener::new(&ide);
+        let projects = cx.new(|cx| ProjectsPanel::new(weak.clone(), ide.read().state().clone(), opener.clone(), window, cx));
+        let toasts = cx.new(|_| Toasts::default());
         let lead = cx.new(|_| LeadPanel::new(weak.clone(), remote_commands.clone(), opener.clone(), ide.read().state().clone()));
         let chat = cx.new(|_| ChatPanel::new(weak.clone(), opener, ide.read().state().clone()));
         let mut this = Self { ide, projects, lead, chat, views: HashMap::new(), shown: None, toasts, open_commands, remote_commands };
@@ -188,7 +188,8 @@ impl Shell {
         let (chat, listed) = self.chats();
         let thread = self.ide.update(Ide::take_chat_thread);
         self.chat.update(cx, |panel, cx| panel.show(chat, thread, &listed, window, cx));
-        self.projects.update(cx, |_, cx| cx.notify());
+        let folders = self.agent_folders();
+        self.projects.update(cx, |panel, cx| panel.watch_agents(folders, cx));
         cx.notify();
     }
 

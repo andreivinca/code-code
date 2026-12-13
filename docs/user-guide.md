@@ -98,9 +98,10 @@ code-code context [project]    # what you have in front of you, as JSON, for age
 - Click a project to switch to it. Everything is per project: open files, terminals, running
   apps, Solution Explorer, configuration and startup selection. Switching never stops anything.
 - Under each name: the git branch (or the parent folder when there is no repository).
-- A dot before the name: **orange** while building, **green** while its apps run. A dot on the
-  right means unsaved changes; hover it for **✕** to close the project. Right-click for
-  Remove Project, Copy Full Path, Open Containing Folder.
+- The project's icon turns into a green **▶** while its apps run. A dot on the icon: **green**
+  while a coding agent works in its folder (in a turn, or waiting for an approval), in any
+  of its chat's threads; else **orange** while it builds. A dot on the right means unsaved
+  changes. Right-click for Remove Project, Copy Full Path, Open Containing Folder.
 - Closing a project asks first: about its unsaved files when it has any, otherwise
   whether to close it. Then its processes stop. When a file you chose to save cannot be
   saved, nothing closes, and the same holds for closing the window.

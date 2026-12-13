@@ -79,7 +79,7 @@ pub(super) fn switch_worktree(ide: &Model<Ide>, args: &ToolArgs) -> anyhow::Resu
     })
 }
 
-/// Take a project out of the list, as its close button does; one with unsaved changes
+/// Take a project out of the list, as Remove Project on its row does; one with unsaved changes
 /// only when the call says to discard them. A remote project closes on its machine too.
 pub(super) fn close_project(ide: &Model<Ide>, args: &ToolArgs) -> anyhow::Result<Value> {
     let discard = args.boolean("discard", false)?;
