@@ -156,11 +156,6 @@ impl WorkspaceView {
 
 /// The number of changed files beside the Changes tab's label.
 fn count_pill(count: usize) -> Div {
-    let label = if count > 99 {
-        "99+".to_string()
-    } else {
-        count.to_string()
-    };
     div()
         .min_w(px(18.))
         .h(px(16.))
@@ -172,5 +167,5 @@ fn count_pill(count: usize) -> Div {
         .bg(rgba(theme::BADGE))
         .text_color(rgb(theme::BADGE_TEXT))
         .text_size(px(10.))
-        .child(label)
+        .child(count.to_string())
 }
