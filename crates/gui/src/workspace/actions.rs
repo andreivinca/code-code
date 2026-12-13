@@ -398,7 +398,7 @@ impl WorkspaceView {
         self.send(Command::Build { scope: BuildScope::Startup, rebuild: false }, window, cx);
     }
 
-    fn on_toggle_terminal(&mut self, _: &ToggleTerminal, window: &mut Window, cx: &mut Context<Self>) {
+    pub(super) fn on_toggle_terminal(&mut self, _: &ToggleTerminal, window: &mut Window, cx: &mut Context<Self>) {
         self.send(Command::ToggleTerminalPanel, window, cx);
     }
 

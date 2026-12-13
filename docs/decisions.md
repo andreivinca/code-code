@@ -312,6 +312,9 @@ Short records of choices that are not obvious from the code. Newest last.
   A list shows only the threads of its folder (its project at the host), so two projects of
   one machine list different threads.
   The MCP tools still take the thread that changed last when none is named.
+- **Amended:** each chat (the Lead of a machine, a project's) opens where it was left, even after
+  a restart: the window's state keeps the thread it showed by machine and folder, and a chat
+  left on its list opens on it again.
 - **Consequences:** releases ship `agent-chat-host` beside code-code, and each machine needs
   it beside its code-code. code-code builds with agent-chat checked out beside it. The
   chat's keys are bound in its own key context (`AgentChat`), without its Quit. An approval

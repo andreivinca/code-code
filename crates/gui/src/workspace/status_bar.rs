@@ -1,5 +1,6 @@
 //! The status bar: a part under the left column (a toggle for each of its panels and
-//! the MCP server), then the branch, the last status message, the build's counts and the caret position.
+//! the MCP server), then the branch, the last status message, the build's counts, the caret
+//! position and the toggles of the terminal panel and the right panel.
 
 use gpui_kit::component::tooltip::Tooltip;
 use gpui_kit::assets::IconName;
@@ -10,7 +11,7 @@ use gpui_kit::*;
 use code_code_core::workspace::{Content, RunState};
 
 use super::WorkspaceView;
-use super::actions::{ToggleChat, ToggleLead, ToggleProjects, ToggleRightPanel};
+use super::actions::{ToggleChat, ToggleLead, ToggleProjects, ToggleRightPanel, ToggleTerminal};
 use crate::theme;
 use crate::ui::status_bar;
 use crate::ui::status_details::{Dismissed, StatusDetails};
@@ -103,11 +104,24 @@ impl WorkspaceView {
             .children(toggles)
             .child(div().w_2())
             .child(mcp);
+        let terminal_visible = workspace.bottom_panel_visible();
         let right_visible = self.right_panel_visible();
-        let right_panel_toggle = status_bar::icon_button("toggle-right-panel", right_panel_toggle_icon(right_visible), fg)
+        let ide_toggles = h_flex()
+            .flex_none()
+            .h_full()
+            .gap_0p5()
+            .items_center()
             .mr(-OUTSET)
-            .tooltip(move |window, cx| Tooltip::new(toggle_label(right_visible, "Right Panel")).action(&ToggleRightPanel, None).build(window, cx))
-            .on_click(cx.listener(|this, _, _, cx| this.toggle_right_panel(cx)));
+            .child(
+                status_bar::toggle_button("toggle-terminal", Icon::new(IconName::SquareTerminal), terminal_visible, fg)
+                    .tooltip(move |window, cx| Tooltip::new(toggle_label(terminal_visible, "Terminal")).action(&ToggleTerminal, None).build(window, cx))
+                    .on_click(cx.listener(|this, _, window, cx| this.on_toggle_terminal(&ToggleTerminal, window, cx))),
+            )
+            .child(
+                status_bar::toggle_button("toggle-right-panel", Icon::new(IconName::PanelRight), right_visible, fg)
+                    .tooltip(move |window, cx| Tooltip::new(toggle_label(right_visible, "Right Panel")).action(&ToggleRightPanel, None).build(window, cx))
+                    .on_click(cx.listener(|this, _, _, cx| this.toggle_right_panel(cx))),
+            );
         let right = h_flex()
             .flex_1()
             .min_w_0()
@@ -135,7 +149,7 @@ impl WorkspaceView {
             .when(errors + warnings > 0, |this| this.child(format!("{errors} errors, {warnings} warnings")))
             .child(div().flex_1())
             .children(position)
-            .child(right_panel_toggle);
+            .child(ide_toggles);
         h_flex().h(px(24.)).flex_none().text_xs().child(column).child(right)
     }
 
@@ -159,14 +173,5 @@ fn toggle_label(visible: bool, panel: &str) -> String {
         format!("Hide {panel}")
     } else {
         format!("Show {panel}")
-    }
-}
-
-/// The icon of a button that hides the right panel while it is `visible`, else shows it.
-fn right_panel_toggle_icon(visible: bool) -> Icon {
-    if visible {
-        Icon::new(gpui_kit::assets::IconName::PanelRightClose)
-    } else {
-        Icon::new(gpui_kit::assets::IconName::PanelRightOpen)
     }
 }

@@ -68,7 +68,7 @@ impl ChatPanel {
         if let Some(ShownChat { project, dir }) = chat
             && !self.chats.contains_key(&project)
         {
-            let chat = AgentChat::open(&self.opener, self.shell.clone(), project.machine.clone(), dir, window, cx);
+            let chat = AgentChat::open(&self.opener, self.shell.clone(), self.state.clone(), project.machine.clone(), dir, window, cx);
             let close_shell = self.shell.clone();
             chat.set_header_end(cx, move |_| {
                 let close_shell = close_shell.clone();

@@ -52,6 +52,9 @@ pub struct AppState {
     /// Whether the Chat panel shows, with the chat of the project shown.
     #[serde(default)]
     pub chat_shown: bool,
+    /// The thread each chat showed last; a chat not here showed its list of threads.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub chat_threads: Vec<ChatThread>,
     /// Height of the bottom panel (a project's terminals), in pixels.
     pub bottom_panel_height: Option<f32>,
     /// Width of the right panel (Explorer, Search, Changes), in pixels.
@@ -79,6 +82,18 @@ pub struct ChatProject {
     /// The machine it runs on; `None` for this one.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub machine: Option<String>,
+}
+
+/// The thread a chat showed last: the Lead's of a machine, or a project's.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ChatThread {
+    /// The machine the chat's agents work on; `None` for this one.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub machine: Option<String>,
+    /// The folder they work in there.
+    pub dir: String,
+    /// The thread's id.
+    pub thread: String,
 }
 
 /// How the Changes panel lays out the changed files.
@@ -385,6 +400,21 @@ impl AppState {
         self.lead_hidden = !self.lead_hidden;
     }
 
+    /// The thread the chat of folder `dir` on `machine` (this one for `None`) showed
+    /// last; `None` when it showed its list of threads.
+    pub fn chat_thread(&self, machine: Option<&str>, dir: &str) -> Option<String> {
+        self.chat_threads.iter().find(|shown| shown.machine.as_deref() == machine && shown.dir == dir).map(|shown| shown.thread.clone())
+    }
+
+    /// Remember that the chat of folder `dir` on `machine` shows `thread`, or its list
+    /// of threads for `None`.
+    pub fn set_chat_thread(&mut self, machine: Option<&str>, dir: &str, thread: Option<String>) {
+        self.chat_threads.retain(|shown| shown.machine.as_deref() != machine || shown.dir != dir);
+        if let Some(thread) = thread {
+            self.chat_threads.push(ChatThread { machine: machine.map(str::to_string), dir: dir.to_string(), thread });
+        }
+    }
+
     /// Show the window's Chat panel, or hide it.
     pub fn show_chat(&mut self, shown: bool) -> bool {
         replace(&mut self.chat_shown, shown)
@@ -458,6 +488,21 @@ mod tests {
         assert_eq!(AppState::read(path).unwrap().recent, state.recent);
         assert_eq!(std::fs::read_dir(&folder).unwrap().count(), 1);
         std::fs::remove_dir_all(folder).unwrap();
+    }
+
+    #[test]
+    fn each_chat_remembers_its_own_thread_until_its_list_shows() {
+        let mut state = AppState::first();
+        state.set_chat_thread(None, "/home/me", Some("lead".into()));
+        state.set_chat_thread(Some("workpc"), "/home/me", Some("remote".into()));
+        state.set_chat_thread(None, "/src/api", Some("first".into()));
+        state.set_chat_thread(None, "/src/api", Some("second".into()));
+        assert_eq!(state.chat_thread(None, "/home/me").as_deref(), Some("lead"));
+        assert_eq!(state.chat_thread(Some("workpc"), "/home/me").as_deref(), Some("remote"));
+        assert_eq!(state.chat_thread(None, "/src/api").as_deref(), Some("second"));
+        state.set_chat_thread(None, "/src/api", None);
+        assert_eq!(state.chat_thread(None, "/src/api"), None);
+        assert_eq!(state.chat_threads.len(), 2);
     }
 
     #[test]

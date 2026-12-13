@@ -17,6 +17,7 @@ icon_assets!(FileIcons, [
     FileCode, FileBraces, FileCog, FileTerminal, FileImage, FileText, FileKey, FileLock, CodeXml, Hash, Database,
     Container, GitBranch, Plug, Bug, Pause, RedoDot, ArrowDownToDot, ArrowUpFromDot, Locate,
     List, ListFilter, ListTree, Monitor, Crown, FolderTree, MessagesSquare,
+    PanelRight, SquareTerminal,
 ]);
 
 /// The breakpoint dot in an editor's gutter.

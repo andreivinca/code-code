@@ -18,7 +18,7 @@ code-code context [project]    # what you have in front of you, as JSON, for age
 - **Lead** (far left): the machine's Lead, a chat with the coding agents that lead the work
   on that machine (Claude orchestrating the projects, say). They work in your home folder,
   whichever project is shown, and go on when projects close or the window does. The chat is
-  the same as the Chat panel's, starting on its list of threads, those of the home folder. It shows this machine's Lead, or another machine's, picked with the button on that
+  the same as the Chat panel's, on its list of threads (those of the home folder) or the thread you left it on. It shows this machine's Lead, or another machine's, picked with the button on that
   machine's bar in the Projects panel (which shows the panel when it is hidden): you talk to the agents working there. Its header shows where the Lead is: **This
   Machine**, `./workpc` for a machine added here, `../buildbox` for a machine workpc added,
   a dot more for each machine further. That name is a menu of the machines beside it, and
@@ -44,7 +44,8 @@ code-code context [project]    # what you have in front of you, as JSON, for age
   the chat as it was left, like the project's tabs and terminals. The chat
   button on a project's row (shown on hover, and lit while its chat shows) shows it or hides
   it; the speech bubbles at the left of the status bar, ☰ > View > Chat or **View: Toggle Chat** do the same for the project shown. It opens
-  on the list of threads: search them, click one to open its chat, or start a new one with
+  where you left it, even after a restart: on the thread you had open, or else on the list
+  of threads (the first time, too): search them, click one to open its chat, or start a new one with
   the dashed **New thread** row at the top of the list; the Threads icon at the top left of a
   chat goes back to the list. Its search row is like the other panels'. It lists only the threads of the project's folder: another project's chat lists its
   own, even on the same machine. Each row shows the thread's agent, title, and how long ago it
@@ -58,7 +59,7 @@ code-code context [project]    # what you have in front of you, as JSON, for age
   closed. A file the agent names opens in the editor. Drag its right edge to resize.
 - **Editor** (center) with the **terminal panel** below it: the project's terminals, which run
   where the project runs.
-- **Solution Explorer** (right), with Search and Changes. The panel icon at the end of the
+- **Solution Explorer** (right), with Search and Changes. The panel icon at the right end of the
   status bar, ☰ > View > Right Panel or Ctrl+Alt+B shows or hides it; showing one of its tabs
   (Ctrl+Shift+E, Ctrl+Shift+F, Ctrl+Shift+G) shows it too.
 - **Changes** lists the files git sees changed; its tab shows how many. The List / Tree
@@ -69,7 +70,8 @@ code-code context [project]    # what you have in front of you, as JSON, for age
 - **Status bar:** purple when idle, orange while building or running. Its left part, under
   the left column, has a toggle for the Lead, the Projects panel and the Chat panel (lit
   while the panel shows) and the MCP server's port; the rest shows the cursor
-  position, line endings and encoding of the active file.
+  position, line endings and encoding of the active file, then the toggles of the terminal
+  panel (as Ctrl+`) and the right panel, lit while they show.
 - **Errors** show in the bottom right corner until you dismiss them with their **×**: a file
   that cannot be opened or saved, a build or debugger that cannot start, a branch git refuses,
   a remote machine whose code-code speaks another protocol (an update changed what the two

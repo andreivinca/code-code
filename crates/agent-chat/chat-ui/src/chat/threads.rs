@@ -129,6 +129,15 @@ impl ChatView {
         cx.notify();
     }
 
+    /// The thread whose chat the window shows; `None` while it shows the list
+    /// of threads, or a new thread not started yet.
+    pub fn shown_thread(&self, cx: &gpui_kit::App) -> Option<loft_protocol::ThreadId> {
+        match self.screen {
+            Screen::Threads => None,
+            Screen::Chat => self.store.read(cx).selected.clone(),
+        }
+    }
+
     /// Back to the list, from the chat's Threads button.
     pub(super) fn show_threads(&mut self, cx: &mut Context<Self>) {
         self.screen = Screen::Threads;

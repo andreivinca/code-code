@@ -92,7 +92,7 @@ impl LeadPanel {
         if let (true, Some(dir)) = (Self::is_reached(&shown), &shown.dir)
             && !self.chats.contains_key(&shown.machine)
         {
-            let chat = AgentChat::open(&self.opener, self.shell.clone(), shown.machine.clone(), dir.clone(), window, cx);
+            let chat = AgentChat::open(&self.opener, self.shell.clone(), self.state.clone(), shown.machine.clone(), dir.clone(), window, cx);
             self.chats.insert(shown.machine.clone(), chat);
         }
         self.shown = shown;
