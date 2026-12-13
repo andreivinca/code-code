@@ -3,6 +3,7 @@
 use std::collections::HashMap;
 use std::path::PathBuf;
 
+use code_code_core::plugin::remote::Connection;
 use code_code_core::state::ChatProject;
 use code_code_core::workspace::Command;
 use gpui_kit::*;
@@ -57,11 +58,16 @@ impl Shell {
 
     /// A folder of a project listed on each machine with projects, where the Projects
     /// panel hears of the agents at work on that machine.
+    /// Only machines connected already: hearing of their agents connects to none.
     pub(super) fn agent_folders(&self) -> HashMap<Option<String>, String> {
         let ide = self.ide.read();
+        let is_online = |name: &str| ide.machine(name).is_some_and(|machine| machine.connection() == Connection::Online);
         let mut folders = HashMap::new();
         for project in ide.projects() {
             let machine = project.remote().map(|remote| remote.location());
+            if machine.as_deref().is_some_and(|name| !is_online(name)) {
+                continue;
+            }
             folders.entry(machine).or_insert_with(|| project.dir().to_string_lossy().into_owned());
         }
         folders
