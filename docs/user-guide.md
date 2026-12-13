@@ -80,7 +80,8 @@ code-code context [project]    # what you have in front of you, as JSON, for age
   the left column, has a toggle for the Lead, the Projects panel and the Chat panel (lit
   while the panel shows) and the MCP server's port; the rest shows the cursor
   position, line endings and encoding of the active file, then the toggles of the editor
-  area and the right panel, lit while they show.
+  area and the right panel, lit while they show. When a newer code-code has been released, it
+  shows **Update available** with the release's version; click it to open the release's page.
 - **Errors** show in the bottom right corner until you dismiss them with their **×**: a file
   that cannot be opened or saved, a build or debugger that cannot start, a branch git refuses,
   a remote machine whose code-code speaks another protocol (an update changed what the two
@@ -327,3 +328,6 @@ On macOS, Cmd replaces Ctrl for the Ctrl-letter shortcuts.
 - **Build:** Build Solution, Rebuild Solution, Build Startup Projects.
 - **Debug:** Start / Continue, Start Without Debugging, Stop, Restart, Break All, Step Over,
   Step Into, Step Out, Toggle Breakpoint.
+- **Check for Updates:** asks GitHub for the latest release now; the status bar says whether
+  one is newer (click the answer to hide it). code-code also checks at startup and every 6
+  hours. It only tells you; download the new version from the release's page.

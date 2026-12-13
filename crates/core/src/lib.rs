@@ -28,6 +28,7 @@ pub mod runtime;
 pub mod search;
 pub mod state;
 pub mod terminal;
+pub mod update;
 pub mod workspace;
 
 pub use ide::Ide;

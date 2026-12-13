@@ -84,7 +84,7 @@ fn unzip(archive: &Path, dir: &Path) -> anyhow::Result<()> {
 
 /// On Windows the System32 copy, not whatever else is on the `PATH` (Git's `tar`
 /// cannot unpack a `.zip`).
-fn system_tool(name: &str) -> PathBuf {
+pub(crate) fn system_tool(name: &str) -> PathBuf {
     match std::env::var_os("SystemRoot").filter(|_| cfg!(windows)) {
         Some(root) => Path::new(&root).join("System32").join(format!("{name}.exe")),
         None => PathBuf::from(name),
