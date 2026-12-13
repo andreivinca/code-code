@@ -10,6 +10,7 @@
 mod actions;
 mod agent_tabs;
 mod branch;
+mod code_lens;
 mod editor_area;
 mod editors;
 mod explorer_edit;
@@ -317,6 +318,7 @@ impl WorkspaceView {
     /// Bring the view in line with the workspace after it changed.
     pub fn reconcile(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         self.editors.sync(&self.model, window, cx);
+        self.refresh_code_lens(cx);
         self.sync_terminals(cx);
         self.sync_explorer(cx);
         let marks_revision = self.model.read().marks_revision();

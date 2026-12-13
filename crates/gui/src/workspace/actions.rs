@@ -63,6 +63,7 @@ gpui_kit::actions!(
         PasteInExplorer,
         DeleteInExplorer,
         OpenAgentInstructions,
+        FindAllReferences,
     ]
 );
 
@@ -113,6 +114,7 @@ pub fn bind_keys(cx: &mut App) {
         KeyBinding::new("shift-f11", StepOut, None),
         KeyBinding::new("f9", ToggleBreakpoint, None),
         KeyBinding::new("f12", GoToDefinition, Some(EDITOR)),
+        KeyBinding::new("shift-f12", FindAllReferences, Some(EDITOR)),
         KeyBinding::new(m!("shift-b"), BuildAll, None),
         KeyBinding::new("ctrl-`", ToggleTerminal, None),
         KeyBinding::new("ctrl-shift-`", NewTerminal, None),
@@ -215,6 +217,7 @@ impl WorkspaceView {
             .on_action(cx.listener(Self::on_toggle_editor_area))
             .on_action(cx.listener(Self::on_reveal))
             .on_action(cx.listener(Self::on_open_agent_instructions))
+            .on_action(cx.listener(Self::on_find_all_references))
     }
 
     /// Open the command palette. A command chosen there runs as its key would in the
@@ -292,6 +295,10 @@ impl WorkspaceView {
             });
         })
         .detach();
+    }
+
+    fn on_find_all_references(&mut self, _: &FindAllReferences, window: &mut Window, cx: &mut Context<Self>) {
+        self.find_all_references(window, cx);
     }
 
     /// Open the suggestions the MCP server gives agents, a file of the code-code app.

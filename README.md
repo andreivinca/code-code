@@ -57,6 +57,9 @@ JavaScript code intelligence from TypeScript's. Runs on Windows and Linux.
   of a Node.js package from TypeScript 7's language server (installed with npm on first use);
   in Go from gopls (installed with `go install`) and in Rust from rust-analyzer (added with
   `rustup component add`).
+- **References** wherever Go to Definition works: a row above each type and member with how
+  many places use it, an eye beside it (or Shift+F12) that lists them all, and
+  `find_references` for agents.
 - **Node.js packages**: the run toolbar picks a `package.json` script; F5 runs it with the
   package's manager (npm, pnpm, yarn or bun, from `packageManager` or the lock file), after
   installing the dependencies when `node_modules` is missing, under

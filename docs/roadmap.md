@@ -52,16 +52,18 @@
 - Machines of machines (D-19): follow the Lead to a machine another machine added, through
   that machine's code-code (`../buildbox`), and back.
 - Drag tabs to reorder them: documents and the bottom panel's terminals.
+- References (D-23): a row above each type and member with how many places use it, an eye
+  (or Shift+F12) that lists them, and MCP `find_references` (BR-24, BR-52).
 
 ## Next
 
-1. **Roslyn code intelligence, next** (BR-24): find references (Shift+F12), go to implementation
+1. **Roslyn code intelligence, next** (BR-24): go to implementation
    (Ctrl+F12), hover, completion and diagnostics, through the same language server as go to
    definition. Decide whether to delete the superseded `roslyn/VsMini.Roslyn` prototype.
 2. **Terminal performance** (TR-34): keep the UI responsive while a large build streams output.
 3. **Terminal mouse reporting** for programs that ask for clicks.
 4. **Error list** panel (BR-35).
-5. **MCP:** authentication token; more code-intelligence tools (references) (BR-52).
+5. **MCP:** authentication token.
 6. **Go To All** / find in files.
 7. **Debugger, next steps** (BR-36): conditional breakpoints, Watch, values on hover, a Breakpoints
    list, other threads' stacks.

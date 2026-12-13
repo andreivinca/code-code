@@ -9,4 +9,5 @@ pub mod find_bar;
 pub mod flow_palette;
 pub mod question_palette;
 pub mod quick_open;
+pub mod references;
 pub mod search;

@@ -68,7 +68,7 @@ Status: **Done**, **Partial**, **Planned**.
 | BR-21 | Preserve each file's encoding marker (BOM) and line endings when saving. | Done |
 | BR-22 | Reload open files changed on disk by agents, unless they have unsaved edits. | Done |
 | BR-23 | Never lose unsaved edits silently: ask on closing a tab, a project or the window. | Done |
-| BR-24 | Code intelligence from Roslyn: go to definition (F12, Ctrl+click), find references (Shift+F12), go to implementation (Ctrl+F12), hover, completion, live diagnostics. | Partial (go to definition; for agents also a file's outline, hover and the project's symbols) |
+| BR-24 | Code intelligence from Roslyn: go to definition (F12, Ctrl+click), find references (Shift+F12), go to implementation (Ctrl+F12), hover, completion, live diagnostics. | Partial (go to definition, find references; for agents also a file's outline, hover and the project's symbols) |
 
 ### Build and run (the F5 loop)
 
