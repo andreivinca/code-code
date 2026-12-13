@@ -44,8 +44,9 @@ JavaScript code intelligence from TypeScript's. Runs on Windows and Linux.
   a Chat panel right of the Projects panel with the project's conversation with Claude Code,
   Codex or another agent working in its folder: streaming answers, tool calls, approvals and
   questions, a composer with files, images, `/` commands and `@` mentions, the model picker
-  and find (Ctrl+F). **+** in its header starts a new thread; a project's latest thread opens
-  by default. The agents run in agent-chat's host on the project's machine, so for a project
+  and find (Ctrl+F). It opens on the list of threads, as Agentloft's sidebar has it (search,
+  each thread's agent, title and state); the pencil starts a new thread, a row opens its chat,
+  and the chat's Threads button goes back to the list. The agents run in agent-chat's host on the project's machine, so for a project
   of another machine only messages and events cross the network and typing never waits for
   it. The chat comes from agent-chat, which takes it from
   [Agentloft](https://github.com/agentloft/agentloft) (Apache-2.0).

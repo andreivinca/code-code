@@ -8,7 +8,6 @@ use std::collections::HashMap;
 
 use code_code_chat::link::Opener;
 use code_code_core::state::{ChatProject, SharedState};
-use gpui_kit::assets::IconName as AssetIcon;
 use gpui_kit::component::{ActiveTheme as _, IconName, v_flex};
 use gpui_kit::*;
 
@@ -79,12 +78,6 @@ impl ChatPanel {
         cx.notify();
     }
 
-    /// Start a new thread in the shown project's folder.
-    fn new_thread(&mut self, cx: &mut Context<Self>) {
-        if let Some(shown) = self.shown.as_ref().and_then(|shown| self.chats.get(shown)) {
-            shown.chat.new_thread(cx);
-        }
-    }
 
     /// Hide the panel when it shows a chat, else show the chat of the project shown;
     /// remembered.
@@ -92,7 +85,7 @@ impl ChatPanel {
         let _ = self.shell.update(cx, |shell, cx| shell.toggle_chat_panel(cx));
     }
 
-    /// The header: the project's name, a new thread, and hiding the panel.
+    /// The header: the project's name, and hiding the panel.
     fn render_header(&self, name: SharedString, cx: &mut Context<Self>) -> Div {
         let close_shell = self.shell.clone();
         panel_header::header(cx)
@@ -101,7 +94,6 @@ impl ChatPanel {
             .gap_1()
             .text_sm()
             .child(div().flex_1().min_w_0().truncate().font_weight(FontWeight::SEMIBOLD).child(name))
-            .child(buttons::icon_button("chat-new-thread", AssetIcon::MessageSquarePlus, "New Chat").on_click(cx.listener(|this, _, _, cx| this.new_thread(cx))))
             .child(buttons::icon_button("chat-close", IconName::Close, "Hide Chat").on_click(move |_, _, cx| {
                 let _ = close_shell.update(cx, |shell, cx| shell.show_chat(None, cx));
             }))

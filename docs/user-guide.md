@@ -18,8 +18,7 @@ code-code context [project]    # what you have in front of you, as JSON, for age
 - **Lead** (far left): the machine's Lead, a chat with the coding agents that lead the work
   on that machine (Claude orchestrating the projects, say). They work in your home folder,
   whichever project is shown, and go on when projects close or the window does. The chat is
-  the same as the Chat panel's, and the button beside the machine's name starts a new
-  thread. It shows this machine's Lead, or another machine's, picked with the button on that
+  the same as the Chat panel's, starting on its list of threads. It shows this machine's Lead, or another machine's, picked with the button on that
   machine's bar in the Projects panel: you talk to the agents working there. Its header shows where the Lead is: **This
   Machine**, `./workpc` for a machine added here, `../buildbox` for a machine workpc added,
   a dot more for each machine further. That name is a menu of the machines beside it, and
@@ -42,7 +41,10 @@ code-code context [project]    # what you have in front of you, as JSON, for age
 - **Chat panel** (right of the Projects panel): a project's chat with coding agents. The chat
   button on a project's row (shown on hover, and lit while its chat shows) shows it or hides
   it; ☰ > View > Chat or **View: Toggle Chat** does the same for the project shown. It opens
-  the project's latest thread; **+** in its header starts a new one. Pick the agent and model
+  on the list of threads: search them, click one to open its chat, or start a new one with
+  the pencil beside the search; the **Threads** button at the top of a chat goes back to the
+  list. Each row shows the thread's agent, title, project, and how long ago it changed, or
+  that it is working, waiting for an approval, a draft or failed. Pick the agent and model
   below the composer, attach files and images, type `/` for the agent's commands and `@` for
   files; Enter sends, queued while the agent works, Ctrl+Enter steers the running turn,
   Ctrl+. stops it, Ctrl+F finds in the conversation. Approvals and questions come in the

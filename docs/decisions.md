@@ -307,6 +307,9 @@ Short records of choices that are not obvious from the code. Newest last.
   panel and the MCP tools (`list_chat_threads`, `send_chat_message`, `get_chat_thread`,
   `stop_chat`; `show_chat` in the window) see the same ones. The engine remembers only
   which project's chat shows. agent-chat's client runs on a tokio runtime of its own.
+- **Amended:** the Chat panel and the Lead (D-21) open on agent-chat's list of threads (after Agentloft's sidebar), not
+  on the latest thread; a row or a new thread opens the chat, whose Threads button goes back.
+  The MCP tools still take the thread that changed last when none is named.
 - **Consequences:** releases ship `agent-chat-host` beside code-code, and each machine needs
   it beside its code-code. code-code builds with agent-chat checked out beside it. The
   chat's keys are bound in its own key context (`AgentChat`), without its Quit. An approval
@@ -319,7 +322,7 @@ Short records of choices that are not obvious from the code. Newest last.
   terminal. The projects' chats (D-20) do better: the composer is here and only messages
   cross.
 - **Decision:** the Lead is a chat with agent-chat's host on its machine, in the home folder
-  there, whose latest thread it opens. The Lead's terminal is gone: the engine keeps no Lead
+  there, starting on its list of threads. The Lead's terminal is gone: the engine keeps no Lead
   workspace, a remote machine no longer serves one (`Attach` takes a project's path), and its
   `Welcome` says its home folder instead. The Lead panel keeps its header (the machine path,
   back, adding machines) and shows the chat of the Lead's machine, or why it cannot be reached.

@@ -11,11 +11,9 @@ use std::rc::Rc;
 use code_code_chat::link::Opener;
 use code_code_core::plugin::remote::{Connection, reached_through, through_all};
 use code_code_core::state::SharedState;
-use gpui_kit::assets::IconName as AssetIcon;
 use gpui_kit::component::button::{Button, ButtonVariants as _};
 use gpui_kit::component::menu::{DropdownMenu as _, PopupMenuItem};
 use gpui_kit::component::{ActiveTheme as _, IconName, Sizable as _, v_flex};
-use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
 
 use super::Shell;
@@ -125,12 +123,6 @@ impl LeadPanel {
         Self::is_reached(&self.shown).then(|| self.chats.get(&self.shown.machine)).flatten()
     }
 
-    /// Start a new thread in the Lead's chat.
-    fn new_thread(&mut self, cx: &mut Context<Self>) {
-        if let Some(chat) = self.shown_chat() {
-            chat.new_thread(cx);
-        }
-    }
 
     /// Connect to the Lead's machine again, after the connection ended.
     fn reconnect(&mut self, window: &mut Window, cx: &mut Context<Self>) {
@@ -159,9 +151,8 @@ impl LeadPanel {
     }
 
     /// The way back to the machine that added the Lead's machine, where the Lead shown
-    /// is (a menu of the machines beside it, across the header), a new thread of its
-    /// chat and the buttons that add machines.
-    fn render_header(&self, cx: &mut Context<Self>) -> Div {
+    /// is (a menu of the machines beside it, across the header) and the buttons that add machines.
+    fn render_header(&self, cx: &App) -> Div {
         let LeadPlaces { lead, label, places } = self.places(cx);
         let path = match &lead {
             Some(name) => format!("{}/{label}", ".".repeat(through_all(name).count() + 1)),
@@ -190,9 +181,6 @@ impl LeadPanel {
             .text_sm()
             .children(back)
             .child(div().flex_1().min_w_0().child(switch))
-            .when(self.shown_chat().is_some(), |header| {
-                header.child(buttons::icon_button("lead-new-thread", AssetIcon::MessageSquarePlus, "New Chat").on_click(cx.listener(|this, _, _, cx| this.new_thread(cx))))
-            })
             .children(self.remote_commands.iter().enumerate().map(|(ix, remote)| {
                 let (shell, kind) = (self.shell.clone(), remote.kind);
                 buttons::icon_button(("add-machine", ix), IconName::Plus, remote.label).on_click(move |_, window, cx| {
