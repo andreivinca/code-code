@@ -1,0 +1,11 @@
+[package]
+name = "workspace-hack"
+description = "Stands in for Agentloft's own workspace-hack, which pins its dependencies' features (gpui 0.9 among them) for its macOS build"
+version = "0.1.0"
+edition.workspace = true
+license.workspace = true
+publish.workspace = true
+
+# Unsafe code is denied, as in Agentloft's crates.
+[lints.rust]
+unsafe_code = "deny"

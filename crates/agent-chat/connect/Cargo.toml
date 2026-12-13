@@ -1,0 +1,17 @@
+[package]
+name = "agent-chat-connect"
+description = "Reaching agent-chat-host, on this computer or through SSH, and starting a thread there"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[dependencies]
+loft-protocol.workspace = true
+loft-client.workspace = true
+tokio.workspace = true
+anyhow.workspace = true
+
+# Unsafe code is denied, as in Agentloft's crates.
+[lints.rust]
+unsafe_code = "deny"

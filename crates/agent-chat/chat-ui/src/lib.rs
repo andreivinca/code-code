@@ -1,0 +1,52 @@
+//! The chat's GPUI views, taken from Agentloft's `loft-ui`: the thread's
+//! timeline (`items.rs`), its approvals and questions (`ask.rs`) and what
+//! they need, in a window of their own (`chat.rs`). All state comes from
+//! `agent-chat-host` through [`store::AppStore`].
+
+mod ask;
+pub mod assets;
+// Copied from Agentloft with little or no change: the parts only its full app
+// uses stay, so taking a newer version stays a copy.
+#[allow(dead_code)]
+mod attachments;
+pub mod brand;
+pub mod chat;
+mod completion;
+mod file_icons;
+mod file_links;
+pub mod host;
+// Copied from Agentloft with little or no change: the parts only its full app
+// uses stay, so taking a newer version stays a copy.
+#[allow(dead_code)]
+mod image_preview;
+// Copied from Agentloft with little or no change: the parts only its full app
+// uses stay, so taking a newer version stays a copy.
+#[allow(dead_code)]
+mod info_cards;
+// Copied from Agentloft with little or no change: the parts only its full app
+// uses stay, so taking a newer version stays a copy.
+#[allow(dead_code)]
+mod items;
+pub mod keymap;
+mod model_picker;
+mod panel;
+// Copied from Agentloft with little or no change: the parts only its full app
+// uses stay, so taking a newer version stays a copy.
+#[allow(dead_code)]
+mod press;
+mod recall;
+mod shell_highlight;
+mod spinner;
+// Copied from Agentloft with little or no change: the parts only its full app
+// uses stay, so taking a newer version stays a copy.
+#[allow(dead_code)]
+pub mod store;
+pub mod theme;
+pub mod themes;
+// Copied from Agentloft with little or no change: the parts only its full app
+// uses stay, so taking a newer version stays a copy.
+#[allow(dead_code)]
+mod thread_ref;
+mod view;
+pub mod windows;
+pub mod workspace;

@@ -3,7 +3,7 @@
 code-code is Apache-2.0 (`LICENSE`). Parts of it come from others:
 
 - **Agentloft** (https://github.com/agentloft/agentloft, Apache-2.0): the chat with coding
-  agents, through agent-chat, which takes its view, client, host and protocol from Agentloft
+  agents (`crates/agent-chat`), whose view, client, host and protocol are taken from Agentloft
   at 3a35dcf. Each file taken says so on its first line, and what was changed. The crates
   `loft-protocol` and `loft-client` are Agentloft's own.
 - **Material Icon Theme** (https://github.com/material-extensions/vscode-material-icon-theme,

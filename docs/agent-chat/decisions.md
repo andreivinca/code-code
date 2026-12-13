@@ -1,0 +1,57 @@
+# Decisions
+
+## D-01: take the chat from Agentloft (2026-12-13)
+
+**Decision.** Copy the chat from [Agentloft](https://github.com/agentloft/agentloft) and adapt it to code-code.
+
+**Why.**
+- Apache-2.0: the code can be copied, changed and shipped in code-code (also Apache-2.0). No rewrite needed.
+- Same UI stack: GPUI through gpui-kit, the crate code-code uses.
+- Its agent drivers are separate from its UI (`loft-harness*`, about 17,500 lines with the protocol), so they can be taken without the app.
+- Its design matches code-code's: agents run in a headless process, possibly over SSH, and the UI only receives events.
+
+**Set aside.**
+- Porting Zed's agent panel: tried, too entangled with the rest of Zed, and GPL.
+- Writing our own chat on stream-json: too much to maintain alone.
+- agentaps (gpui-kit 0.7.3, ACP only), agentpool-rs (one author), Sheprd (chat is 4 MB and bound to its app).
+
+## D-02: each agent through its own protocol
+
+**Decision.** Keep Agentloft's choice: Claude Code through stream-json, Codex through `codex app-server`, the others through ACP.
+
+**Why.** Each agent's own protocol gives everything it offers (models, permission modes, questions, usage), without waiting for an ACP adapter to support it.
+
+## D-03: gpui-kit 0.13
+
+**Decision.** The copied UI code moves to gpui-kit 0.13, code-code's version.
+
+**Why.** The chat ends up inside code-code; one GPUI in the build.
+
+## D-04: Agentloft's crates as they are (2026-12-13)
+
+**Decision.** The crates the chat takes whole (`loft-protocol`, `loft-view`, `loft-config`, `loft-store`, `loft-git`, `loft-harness*`, `loft-client`) are git dependencies at a fixed commit (`Cargo.toml`), never copied. Files that must be copied stay byte for byte as in Agentloft, with one line on top saying where they come from.
+
+**Why.** An update is then a new `rev`, and a diff of the few copied files against the same files upstream. Every change of ours to their code would be merged again by hand at each update.
+
+**Cost.** `loft-protocol` keeps the types of the app's other features (pages, devices, automations…). They cost nothing at run time.
+
+## D-05: a core of our own around Agentloft's thread actor
+
+**Decision.** `crates/core` copies `loft-core/src/thread.rs` and the modules it uses (`handoff`, `titles`, `suggestions`, `limits`, `item_pages`) unchanged. Its `lib.rs` keeps the methods of Agentloft's `Core` that those call, copied, and serves only the requests about projects and threads (and, since phase 3, what the composer asks: models, commands, agents installed, files). `pull_requests.rs` and `cleanup.rs` keep only the functions `thread.rs` calls: the chat makes no worktrees or branches, so they do nothing.
+
+**Why.** `loft-core` is 62,000 lines and depends on the browser, devices, voice and the rest: it can't be taken whole. Its thread actor (3,000 lines) is where events from the agents become the thread's items, and is the part most worth keeping identical.
+
+## D-06: the agents in a host, the UI a client
+
+**Decision.** The agents run in `agent-chat-host`, a cut-down `agentloftd`, on the computer where they work. Clients speak Agentloft's protocol to it, on its socket or through `agent-chat-host bridge` over SSH (as `agentloftd bridge`). Its home is `~/.agent-chat`, never Agentloft's own.
+
+**Why.** The UI and the agents must be able to run on different computers (code-code's remote). Agentloft already splits them this way, so `loft-client` and its thread model work unchanged, threads go on when a client leaves, and a client may reconnect from anywhere. Any UI that speaks the protocol can be a client: GPUI in code-code, QML in note-note.
+
+## D-07: the window's UI copied from `loft-ui`, cut at the edges (2026-12-13)
+
+**Decision.** `crates/chat-ui` copies `loft-ui`'s chat files. Those the rows use as they are stay unchanged. `store.rs`, `host.rs`, `keymap.rs`, `brand.rs`, `windows.rs` and `items.rs` are copied and cut: what they do for panes, the sidebar, terminals, the browser, devices, report cards and agents' views is taken out, and the connection goes through `agent-chat-connect`. Files the rows reach into for a function or two (`workspace.rs`, `view.rs`, `model_picker.rs`, `info_cards.rs`, `panel/agent.rs`) are copied with only those functions, at the same paths, so the rows don't change. Copied modules keep the parts only Agentloft's app uses (`#[allow(dead_code)]` on their `mod` lines) instead of losing them.
+
+**Why.** The rows (`items.rs`, 3,800 lines, and `ask.rs`) are what makes the chat look as it does; keeping them nearly identical keeps updates a diff. They compiled on gpui-kit 0.13 as they were.
+
+**Cost.** Agentloft's crates name a `workspace-hack` crate (cargo-hakari) that pins gpui 0.9; the workspace patches it with an empty one (`crates/workspace-hack`), or two GPUIs would be in the build.
+

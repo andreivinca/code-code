@@ -16,14 +16,9 @@ cargo test                            # unit tests of every crate
 cargo build --release                 # optimised build
 ```
 
-The chat builds from agent-chat, checked out beside this repository (`../agent-chat`). Its
-agents run in `agent-chat-host`, which code-code looks for beside its executable, then on the
-`PATH`:
-
-```sh
-cargo build --manifest-path ../agent-chat/Cargo.toml -p agent-chat-host
-cp ../agent-chat/target/debug/agent-chat-host target/debug/
-```
+The chat's agents run in `agent-chat-host` (`crates/agent-chat/host`), which code-code looks
+for beside its executable, then on the `PATH`. `cargo build` builds it with the rest, into the
+same `target/` folder.
 
 The engine and the MCP server build and test without a display; only the desktop app needs one
 to run.
@@ -41,7 +36,9 @@ Rebuilding on Windows fails with "Access is denied" while `code-code.exe` is run
 crates/core/  the engine, with no UI (see architecture.md for each module)
 crates/mcp/   the MCP server and its tools
 crates/gui/   the desktop app
-crates/chat/  the projects' chats, on agent-chat (checked out at ../agent-chat)
+crates/chat/  the projects' chats, on the chat's crates below
+crates/agent-chat/  the chat, taken from Agentloft (docs/agent-chat): core and host (the
+              agent-chat-host program, which runs the agents), connect, chat-ui (the view)
 crates/plugins/dotnet/  the .NET plugin (solutions, dotnet, netcoredbg, Roslyn)
 crates/plugins/nodejs/  the Node.js plugin (package.json scripts, js-debug, TypeScript)
 src/          the code-code binary: window, `serve`, `--dump`, `--mcp-stdio`

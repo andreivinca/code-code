@@ -246,13 +246,8 @@ cargo run --release -- path/to/YourSolution.slnx
 cargo test
 ```
 
-The chat is built from [agent-chat](../agent-chat), checked out beside this repository
-(`../agent-chat`). Its agents run in `agent-chat-host`, which code-code finds beside its own
-executable, else on the `PATH`; on another machine, beside that machine's code-code:
-
-```sh
-cargo build --release --manifest-path ../agent-chat/Cargo.toml -p agent-chat-host
-cp ../agent-chat/target/release/agent-chat-host target/release/
-```
+The chat's agents run in `agent-chat-host` (`crates/agent-chat/host`), which the same build
+puts beside code-code in `target/`. code-code finds it beside its own executable, else on the
+`PATH`; on another machine, beside that machine's code-code, so install both there.
 
 Diagnostics: `code-code --dump <solution>` prints what the solution parser sees.

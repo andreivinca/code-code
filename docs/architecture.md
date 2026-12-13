@@ -48,10 +48,14 @@ The workspace's crates run from the foundation up: a crate only uses the ones li
 
 | Crate | Responsibility |
 | --- | --- |
+| `crates/agent-chat/core` (`agent-chat-core`) | The chat's host, taken from Agentloft: the threads and their agents (Claude Code, Codex, ACP agents), in a store of its own. No UI. |
+| `crates/agent-chat/host` (`agent-chat-host`) | The program that runs `agent-chat-core` on a machine, serving its clients on a local socket, or one over stdin and stdout (`bridge`), which code-code starts. |
+| `crates/agent-chat/connect` (`agent-chat-connect`) | How the chat's client reaches a host: its socket, or a `Link` code-code gives it. |
+| `crates/agent-chat/chat-ui` (`agent-chat-ui`) | The chat's view on GPUI Kit (`ChatView`) and its store, the host's client. |
 | `crates/core` (`code-code-core`) | The engine. No UI dependency: it compiles and runs without a display. |
 | `crates/mcp` (`code-code-mcp`) | The MCP server and its tools, over the engine. |
 | `crates/gui` (`code-code-gui`) | The desktop app on GPUI Kit: views of the engine's state. |
-| `crates/chat` (`code-code-chat`) | The projects' chats with coding agents, from agent-chat (`../agent-chat`, taken from Agentloft): `runtime.rs` (the tokio runtime agent-chat's client needs, apart from the engine's), `link.rs` (`Opener`, which reaches a machine's `agent-chat-host` through the engine, and the stream a client talks over), `threads.rs` (what the MCP tools do with a project's threads: list, send, read, wait, stop). |
+| `crates/chat` (`code-code-chat`) | The projects' chats with coding agents, on the chat's crates (`crates/agent-chat`, taken from Agentloft): `runtime.rs` (the tokio runtime agent-chat's client needs, apart from the engine's), `link.rs` (`Opener`, which reaches a machine's `agent-chat-host` through the engine, and the stream a client talks over), `threads.rs` (what the MCP tools do with a project's threads: list, send, read, wait, stop). |
 | `crates/plugins/dotnet` (`code-code-dotnet`) | The .NET plugin: solutions, `dotnet build` / `dotnet run`, netcoredbg, Roslyn. |
 | `crates/plugins/nodejs` (`code-code-nodejs`) | The Node.js plugin: `package.json` scripts, npm/pnpm/yarn/bun, js-debug, TypeScript's language server. |
 | `crates/plugins/go` (`code-code-go`) | The Go plugin: modules and their `main` packages, `go build`, Delve, gopls. |

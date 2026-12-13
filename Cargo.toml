@@ -1,13 +1,14 @@
 [workspace]
-members = ["crates/core", "crates/chat", "crates/mcp", "crates/gui", "crates/plugins/dotnet", "crates/plugins/nodejs", "crates/plugins/go", "crates/plugins/rust", "crates/plugins/remote"]
+members = ["crates/core", "crates/chat", "crates/mcp", "crates/gui", "crates/plugins/dotnet", "crates/plugins/nodejs", "crates/plugins/go", "crates/plugins/rust", "crates/plugins/remote", "crates/agent-chat/core", "crates/agent-chat/connect", "crates/agent-chat/chat-ui", "crates/agent-chat/host", "crates/agent-chat/workspace-hack"]
 # Plain `cargo build` and `cargo test` cover the engine, the MCP server and the UI too.
-default-members = [".", "crates/core", "crates/chat", "crates/mcp", "crates/gui", "crates/plugins/dotnet", "crates/plugins/nodejs", "crates/plugins/go", "crates/plugins/rust", "crates/plugins/remote"]
+default-members = [".", "crates/core", "crates/chat", "crates/mcp", "crates/gui", "crates/plugins/dotnet", "crates/plugins/nodejs", "crates/plugins/go", "crates/plugins/rust", "crates/plugins/remote", "crates/agent-chat/core", "crates/agent-chat/connect", "crates/agent-chat/chat-ui", "crates/agent-chat/host"]
 resolver = "3"
 
 [workspace.package]
 version = "0.0.13"
 edition = "2024"
 license = "Apache-2.0"
+publish = false
 
 [workspace.dependencies]
 code-code-core = { path = "crates/core" }
@@ -25,17 +26,32 @@ serde_json = "1"
 smol = "2"
 # The editor's language server hooks take these types; same version as gpui-kit's.
 lsp-types = "0.97"
-# The chat with coding agents, from agent-chat (taken from Agentloft), next to this repository.
-agent-chat-connect = { path = "../agent-chat/crates/connect" }
-agent-chat-ui = { path = "../agent-chat/crates/chat-ui" }
-# Agentloft's crates the chat speaks with its host, at agent-chat's revision.
+# The chat with coding agents, taken from Agentloft (docs/agent-chat): its host, which
+# runs the agents, the host's connections, and the chat's view.
+agent-chat-core = { path = "crates/agent-chat/core" }
+agent-chat-connect = { path = "crates/agent-chat/connect" }
+agent-chat-ui = { path = "crates/agent-chat/chat-ui" }
+# Agentloft's crates, used as they are: an update is a new `rev` (docs/agent-chat/decisions.md, D-04).
 loft-protocol = { git = "https://github.com/agentloft/agentloft", rev = "3a35dcf" }
+loft-view = { git = "https://github.com/agentloft/agentloft", rev = "3a35dcf" }
+loft-config = { git = "https://github.com/agentloft/agentloft", rev = "3a35dcf" }
+loft-store = { git = "https://github.com/agentloft/agentloft", rev = "3a35dcf" }
+loft-git = { git = "https://github.com/agentloft/agentloft", rev = "3a35dcf" }
+loft-harness = { git = "https://github.com/agentloft/agentloft", rev = "3a35dcf" }
+loft-harness-claude = { git = "https://github.com/agentloft/agentloft", rev = "3a35dcf" }
+loft-harness-codex = { git = "https://github.com/agentloft/agentloft", rev = "3a35dcf" }
+loft-harness-acp = { git = "https://github.com/agentloft/agentloft", rev = "3a35dcf" }
 loft-client = { git = "https://github.com/agentloft/agentloft", rev = "3a35dcf" }
-# The chat's client runs on tokio; the engine stays on smol.
-tokio = { version = "1", features = ["rt-multi-thread", "io-util", "time", "macros"] }
+# The chat and its host run on tokio; the engine stays on smol.
+tokio = { version = "1", features = ["rt-multi-thread", "macros", "net", "io-util", "io-std", "process", "sync", "time", "signal", "fs"] }
 tokio-util = { version = "0.7", features = ["codec"] }
 futures = "0.3"
 bytes = "1"
+uuid = { version = "1", features = ["v4", "v7", "serde"] }
+tracing = "0.1"
+tracing-subscriber = { version = "0.3", features = ["env-filter", "fmt"] }
+clap = { version = "4", features = ["derive"] }
+tempfile = "3"
 
 [package]
 name = "code-code"
@@ -58,10 +74,10 @@ smol.workspace = true
 ctrlc = "3"
 
 # Agentloft's crates depend on its `workspace-hack` (cargo-hakari), which pins
-# an older gpui; agent-chat's empty one takes its place. Cargo applies a patch
+# an older gpui; the chat's empty one takes its place. Cargo applies a patch
 # only from the root workspace.
 [patch."https://github.com/agentloft/agentloft"]
-workspace-hack = { path = "../agent-chat/crates/workspace-hack" }
+workspace-hack = { path = "crates/agent-chat/workspace-hack" }
 
 [profile.dev]
 # gpui is heavy; optimise dependencies so the debug app stays responsive.

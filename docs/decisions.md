@@ -338,3 +338,18 @@ Short records of choices that are not obvious from the code. Newest last.
 - **Consequences:** the Lead and a project's chat show in one window together, so agent-chat
   finds the store a row belongs to by its thread rather than by its window. An agent that
   used the Lead's terminal over MCP talks to the Lead's chat instead.
+
+## D-22 The chat's crates live in this repository
+
+- **Context:** the chat came from agent-chat (D-20), a proof of concept in a repository of its
+  own, checked out beside this one and depended on by path (`../agent-chat`). Its code was
+  not committed anywhere, so a clone of code-code did not build, and changes to the chat were
+  made outside this repository.
+- **Decision:** the crates code-code uses move here, under `crates/agent-chat`: `core`,
+  `host`, `connect`, `chat-ui`, and the empty `workspace-hack` that stands in for Agentloft's.
+  They keep their names (`agent-chat-*`) and each file's line saying what it takes from
+  Agentloft and what was changed. agent-chat's standalone window (`app`) and command line
+  (`cli`) stay behind. Its documents move to `docs/agent-chat`.
+- **Consequences:** `cargo build` builds `agent-chat-host` beside code-code, with no second
+  checkout. Agentloft's crates keep their pinned `rev`. agent-chat is no longer needed.
+
