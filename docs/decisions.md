@@ -309,6 +309,8 @@ Short records of choices that are not obvious from the code. Newest last.
   which project's chat shows. agent-chat's client runs on a tokio runtime of its own.
 - **Amended:** the Chat panel and the Lead (D-21) open on agent-chat's list of threads (after Agentloft's sidebar), not
   on the latest thread; a row or a new thread opens the chat, whose Threads button goes back.
+  A list shows only the threads of its folder (its project at the host), so two projects of
+  one machine list different threads.
   The MCP tools still take the thread that changed last when none is named.
 - **Consequences:** releases ship `agent-chat-host` beside code-code, and each machine needs
   it beside its code-code. code-code builds with agent-chat checked out beside it. The
