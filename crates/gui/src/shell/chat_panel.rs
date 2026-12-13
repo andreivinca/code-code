@@ -64,9 +64,10 @@ impl ChatPanel {
         self.shown.is_some()
     }
 
-    /// Show the chat of `chat`, connecting to its machine's host the first time, or
-    /// hide the panel for `None`. The chats of projects no longer `listed` go.
-    pub(super) fn show(&mut self, chat: Option<ShownChat>, listed: &[ChatProject], window: &mut Window, cx: &mut Context<Self>) {
+    /// Show the chat of `chat`, connecting to its machine's host the first time, open
+    /// at `thread` when one is given, or hide the panel for `None`. The chats of
+    /// projects no longer `listed` go.
+    pub(super) fn show(&mut self, chat: Option<ShownChat>, thread: Option<String>, listed: &[ChatProject], window: &mut Window, cx: &mut Context<Self>) {
         self.chats.retain(|project, _| listed.contains(project));
         self.shown = chat.as_ref().map(|chat| chat.project.clone());
         if let Some(ShownChat { project, name, dir }) = chat
@@ -74,6 +75,9 @@ impl ChatPanel {
         {
             let chat = AgentChat::open(&self.opener, self.shell.clone(), project.machine.clone(), dir, window, cx);
             self.chats.insert(project, ProjectChat { name: name.into(), chat });
+        }
+        if let (Some(thread), Some(shown)) = (thread, self.shown.as_ref().and_then(|shown| self.chats.get(shown))) {
+            shown.chat.open_thread(thread, cx);
         }
         cx.notify();
     }

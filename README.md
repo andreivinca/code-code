@@ -182,7 +182,7 @@ The window adds tools for its own layout:
 | `set_changes_layout` | Lay out the Changes panel as a tree or a list |
 | `set_projects_view` | Search the Projects panel, and expand or collapse its machines |
 | `show_lead` | Show this machine's Lead, or another machine's, in the Lead panel, and its projects in the Projects panel |
-| `show_chat` | Show a project's chat in the Chat panel, or hide it |
+| `show_chat` | Show a project's chat in the Chat panel, at one of its threads, or hide it |
 
 Those, and the tools that only change what a project shows (`open_file`, navigation,
 `reveal_in_explorer`, selecting and moving tabs, the bottom panel), are UI tools: they help the

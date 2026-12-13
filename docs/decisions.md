@@ -331,6 +331,10 @@ Short records of choices that are not obvious from the code. Newest last.
   Over MCP, `project: "@lead"` names the Lead's chat for the chat tools; the terminal tools and
   `get_status` refuse it. A file a chat names opens in the project of that machine holding it,
   so the Lead and the projects' chats open files the same way.
+- **Amended:** the Lead starts project agents in the projects' chats, not in their terminals:
+  the default suggestions for agents say `send_chat_message` with `new_thread`, then `show_chat`
+  with that `thread`, which opens the project's Chat panel at it, and `get_chat_thread` to
+  follow it.
 - **Consequences:** the Lead and a project's chat show in one window together, so agent-chat
   finds the store a row belongs to by its thread rather than by its window. An agent that
   used the Lead's terminal over MCP talks to the Lead's chat instead.

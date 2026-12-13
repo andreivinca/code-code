@@ -11,7 +11,7 @@ use code_code_chat::link::Opener;
 use code_code_chat::runtime;
 use code_code_chat::threads::DEFAULT_AGENT;
 use gpui_kit::*;
-use loft_protocol::HarnessId;
+use loft_protocol::{HarnessId, ThreadId};
 
 use super::Shell;
 
@@ -53,5 +53,10 @@ impl AgentChat {
 
     pub(super) fn view(&self) -> &Entity<ChatView> {
         &self.view
+    }
+
+    /// Open the thread `thread` of its folder, leaving the list.
+    pub(super) fn open_thread(&self, thread: String, cx: &mut App) {
+        self.view.update(cx, |view, cx| view.open_listed(ThreadId(thread), cx));
     }
 }

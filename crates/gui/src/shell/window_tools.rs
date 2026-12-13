@@ -95,11 +95,12 @@ impl WindowTools for DesktopWindowTools {
             json!({
                 "name": SHOW_CHAT,
                 "title": "Show a project's chat",
-                "description": "Show a project's chat with coding agents in the window's Chat panel, right of the Projects panel, as the chat button on a project's row does; or hide the panel. The chat's work goes through list_chat_threads, send_chat_message, get_chat_thread and stop_chat, whether it shows or not. Remembered. Returns the project whose chat shows, or null.",
+                "description": "Show a project's chat with coding agents in the window's Chat panel, right of the Projects panel, as the chat button on a project's row does, on its list of threads or at `thread`; or hide the panel. Use it to show the user a thread you started with send_chat_message. The chat's work goes through list_chat_threads, send_chat_message, get_chat_thread and stop_chat, whether it shows or not. Remembered. Returns the project whose chat shows, or null.",
                 "inputSchema": {
                     "type": "object",
                     "properties": {
                         "project": { "type": ["string", "null"], "description": "A project name, git branch or path, as list_projects gives it; null hides the panel." },
+                        "thread": { "type": "string", "description": "The thread_id of a thread of that project (send_chat_message and list_chat_threads give them) to open in the panel; without it the panel shows the list of threads." },
                     },
                     "required": ["project"],
                 },
@@ -193,14 +194,15 @@ fn set_projects_view(ide: &mut Ide, args: &ToolArgs) -> anyhow::Result<Value> {
     Ok(json!({ "search": view.search, "expanded": view.expanded, "shown": shown }))
 }
 
-/// Show the chat of the project `args` names in the Chat panel, or hide it; returns the
-/// project whose chat shows.
+/// Show the chat of the project `args` names in the Chat panel, at its `thread` when
+/// it names one, or hide it; returns the project whose chat shows.
 fn show_chat(ide: &mut Ide, args: &ToolArgs) -> anyhow::Result<Value> {
     let ix = match args.string("project")? {
         Some(project) => Some(ide.find_project(project)?),
         None => None,
     };
-    ide.show_chat(ix)?;
+    let thread = args.string("thread")?.map(str::to_string);
+    ide.show_chat(ix, thread)?;
     let shown = ide.chat_shown().map(|ix| ide.projects()[ix].path().to_path_buf());
     Ok(json!({ "project": shown }))
 }

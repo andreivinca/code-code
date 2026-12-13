@@ -71,6 +71,9 @@ pub struct Ide {
     /// What of the last session could not be brought back, told to the user by
     /// [`Ide::restore`]: nobody listens yet when the engine is made.
     not_restored: Vec<NotRestored>,
+    /// The thread of the chat shown that the window's Chat panel is asked to open,
+    /// until the window takes it.
+    chat_thread: Option<String>,
 }
 
 /// A part of the last session that could not be brought back.
@@ -170,6 +173,7 @@ impl Ide {
             frontend: FrontendId::next(),
             activity: activity.clone(),
             not_restored,
+            chat_thread: None,
         });
         activity::watch(&ide, &activity);
         let machines: Vec<_> = ide.read().machines.iter().map(|entry| entry.machine.clone()).collect();

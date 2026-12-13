@@ -45,9 +45,11 @@ agents get code-code's default suggestions; ☰ > File > Open Agent Instructions
 palette's **MCP: Open Agent Instructions**) writes them to the file and opens it in a tab.
 
 The default suggestions enforce nothing; every tool stays available. They recommend that an agent
-not change a project's code itself, but open a terminal in that project's terminal panel, start a
-CLI agent there (`claude`, `codex`), and hand that project agent the task: investigate, check,
-change the code. It then follows the work with `get_terminal_output` and `wait_for_events`.
+not change a project's code itself, but start a project agent in a new thread of that project's
+chat (`send_chat_message` with `new_thread`, `claude` or `codex`), show it to the user
+(`show_chat` with its `thread`), and hand it the task: investigate, check, change the code. It
+then follows the work with `get_chat_thread` and `wait`, and sends follow-ups to the same thread.
+A suggestions file written before keeps its own text: open it to take the new suggestions.
 
 ## Choosing the project
 
@@ -167,7 +169,7 @@ whatever project a call names:
 | `set_changes_layout` | `layout` (required: `tree` or `list`) | Lays out the changed files in the Changes panel as a tree of their folders or as a list, as the panel's List / Tree switcher does. Remembered. Returns `layout`. |
 | `set_projects_view` | `search`, `expand`, `collapse` | What the Projects panel shows, as its search box and machine rows do. The panel is a tree rooted at the machine whose Lead the Lead panel shows (`show_lead` picks it): its projects, then each machine it added, whose projects and machines show under it once expanded (`expand`, a host; expanding connects to it). A search shows the matching projects in every machine of the tree. What is not given stays; nothing is remembered. Returns the `search`, the machines `expanded` and the projects `shown`. |
 | `show_lead` | `machine` (required: `this_machine` or a host of `list_machines`, `workpc/buildbox` included) | Shows that machine's Lead in the Lead panel, connecting to it, as the Lead button on a machine's bar in the Projects panel does; a Projects panel that follows the Lead shows its projects then. Remembered. Returns the `machine` whose Lead shows. |
-| `show_chat` | `project` (required: a project, or `null` to hide) | Shows the project's chat in the Chat panel, right of the Projects panel, as the chat button on its row does; or hides the panel. Remembered. Returns the `project` whose chat shows, or `null`. |
+| `show_chat` | `project` (required: a project, or `null` to hide), `thread` | Shows the project's chat in the Chat panel, right of the Projects panel, as the chat button on its row does: its list of threads, or the `thread` given (a `thread_id` of `send_chat_message` or `list_chat_threads`); or hides the panel. Remembered. Returns the `project` whose chat shows, or `null`. |
 
 ### Chat
 

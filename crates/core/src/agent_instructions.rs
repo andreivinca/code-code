@@ -18,21 +18,23 @@ These are suggestions, not rules: every tool stays available, and you may use an
 ## Let a project agent do the project's work
 
 You can read, search and change any project's code yourself through these tools, but we recommend
-you don't. For work on a project, hand it to an agent that runs inside that project:
+you don't. For work on a project, hand it to an agent that runs inside that project, in the
+project's chat (not in a terminal):
 
-1. Open a terminal in that project's terminal panel and start a CLI coding agent in it:
-   `open_terminal` with `project` set to it, a `title` that says what it is for (for example
-   \"agent: fix login\") and `command` set to the agent (for example `claude` or `codex`).
-2. Tell that project agent what to do: investigate, check, change the code. Send the task with
-   `send_terminal_input` and `press_enter: true`. Give it the whole context it needs, because it
-   knows only what you tell it.
-3. Follow its work with `get_terminal_output`, and answer its questions in the same terminal.
-   Use `wait_for_events` instead of polling while it works.
-4. For follow-ups on the same project, reuse its terminal (keep the `id` that `open_terminal`
-   returned) instead of starting another agent.
+1. Start the project agent in a new thread of that project's chat: `send_chat_message` with
+   `project` set to it, `new_thread: true`, `agent` (`claude` by default, or `codex`) and the task
+   as `text`. Give it the whole context it needs, because it knows only what you tell it. Keep the
+   `thread_id` it returns.
+2. Show it to the user: `show_chat` with the same `project` and `thread` set to that `thread_id`,
+   so the project's Chat panel opens at the thread.
+3. Follow its work with `get_chat_thread` with `wait: true` (add `transcript: \"summary\"` to read
+   what it did). When it waits for an approval or an answer, the user gives it in the Chat panel:
+   tell the user what it asks.
+4. For follow-ups on the same project, send them to its thread (`send_chat_message` with that
+   `thread`) instead of starting another agent; `stop_chat` stops it.
 
-This way the user sees each project's work in that project's own terminal and can step in, and
-each agent works with the project's files and tools at hand.
+This way the user sees each project's work in that project's own chat and can step in, and each
+agent works with the project's files and tools at hand.
 
 ## Your part
 

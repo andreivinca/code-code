@@ -70,15 +70,25 @@ impl Ide {
         self.projects.iter().position(|project| is_same_project(project, &shown))
     }
 
-    /// Show the chat of the project at `ix` in the window's Chat panel, or hide the
-    /// panel for `None`; remembered.
-    pub fn show_chat(&mut self, ix: Option<usize>) -> anyhow::Result<()> {
+    /// Show the chat of the project at `ix` in the window's Chat panel, open at
+    /// `thread` when one is given, or hide the panel for `None`; which project is
+    /// remembered.
+    pub fn show_chat(&mut self, ix: Option<usize>, thread: Option<String>) -> anyhow::Result<()> {
         let project = match ix {
             Some(ix) => Some(chat_project(self.projects.get(ix).ok_or_else(|| anyhow::anyhow!("No project {ix} is listed"))?)),
             None => None,
         };
-        self.remember(|state| state.show_chat(project));
+        self.chat_thread = thread.filter(|_| project.is_some());
+        let opens_thread = self.chat_thread.is_some();
+        if !self.remember(|state| state.show_chat(project)) && opens_thread {
+            self.changed();
+        }
         Ok(())
+    }
+
+    /// The thread the window's Chat panel is asked to open, taken: asked once.
+    pub fn take_chat_thread(&mut self) -> Option<String> {
+        self.chat_thread.take()
     }
 
     /// How the window's Changes panel lays out the changed files.
@@ -93,15 +103,17 @@ impl Ide {
 
     /// Change what is remembered of the window with `change`, which says whether it
     /// changed anything: when it did, the state is saved and frontends hear of it.
-    fn remember(&mut self, change: impl FnOnce(&mut AppState) -> bool) {
+    /// Returns whether it did.
+    fn remember(&mut self, change: impl FnOnce(&mut AppState) -> bool) -> bool {
         {
             let mut state = self.state.borrow_mut();
             if !change(&mut state) {
-                return;
+                return false;
             }
             state.save_or_report(&self.events);
         }
         self.changed();
+        true
     }
 }
 

@@ -186,7 +186,8 @@ impl Shell {
         let (lead, machines) = self.lead();
         self.lead.update(cx, |panel, cx| panel.show(lead, &machines, window, cx));
         let (chat, listed) = self.chats();
-        self.chat.update(cx, |panel, cx| panel.show(chat, &listed, window, cx));
+        let thread = self.ide.update(Ide::take_chat_thread);
+        self.chat.update(cx, |panel, cx| panel.show(chat, thread, &listed, window, cx));
         self.projects.update(cx, |_, cx| cx.notify());
         cx.notify();
     }

@@ -13,7 +13,7 @@ impl Shell {
     /// Show the chat of the project at `ix` in the Chat panel, or hide the panel for
     /// `None`; remembered.
     pub fn show_chat(&mut self, ix: Option<usize>, cx: &mut Context<Self>) {
-        if let Err(error) = self.ide.update(|ide| ide.show_chat(ix)) {
+        if let Err(error) = self.ide.update(|ide| ide.show_chat(ix, None)) {
             self.show_error("Could not show the chat", &format!("{error:#}"), cx);
         }
     }
