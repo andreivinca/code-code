@@ -1,4 +1,5 @@
-# Builds code-code for Windows, Linux and macOS and attaches the binaries to a GitHub release.
+# Builds code-code for Windows, Linux and macOS and attaches the binaries to a GitHub release,
+# and on Windows the installer too (installer/code-code.wxs).
 # Runs when a release is published, or by hand (Actions > Release binaries > Run workflow)
 # for an existing release tag. The chat's host, agent-chat-host, is built with code-code
 # and ships next to it.
@@ -22,6 +23,8 @@ env:
   # The .NET debugger shipped in the packages (https://github.com/Samsung/netcoredbg);
   # keep it the same as VERSION in crates/plugins/dotnet/src/netcoredbg.rs.
   NETCOREDBG: 3.2.0-1092
+  # The WiX Toolset that builds the Windows installer, and its dialogs.
+  WIX: 5.0.2
 
 defaults:
   run:
@@ -105,7 +108,23 @@ jobs:
           Compress-Archive -Path $name -DestinationPath "$name.zip"
           "ASSET=$name.zip" | Out-File -FilePath $env:GITHUB_ENV -Append
 
+      - name: Installer (Windows)
+        if: runner.os == 'Windows'
+        shell: pwsh
+        run: |
+          $name = "code-code-$env:TAG-${{ matrix.suffix }}"
+          dotnet tool install --global wix --version $env:WIX
+          wix extension add --global "WixToolset.UI.wixext/$env:WIX"
+          wix build installer/code-code.wxs -arch x64 -ext WixToolset.UI.wixext -d "Version=$($env:TAG.TrimStart('v'))" -d "PackageDir=$((Resolve-Path $name).Path)" -o "$name.msi"
+          "INSTALLER=$name.msi" | Out-File -FilePath $env:GITHUB_ENV -Append
+
       - name: Attach to the release
         env:
           GH_TOKEN: ${{ github.token }}
         run: gh release upload "${{ env.TAG }}" "${{ env.ASSET }}" --clobber
+
+      - name: Attach the installer to the release
+        if: runner.os == 'Windows'
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: gh release upload "${{ env.TAG }}" "${{ env.INSTALLER }}" --clobber
