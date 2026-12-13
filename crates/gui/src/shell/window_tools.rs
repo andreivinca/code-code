@@ -109,7 +109,7 @@ impl WindowTools for DesktopWindowTools {
             json!({
                 "name": SHOW_LEAD,
                 "title": "Show a machine's Lead",
-                "description": "Show the Lead of this machine or of a machine added in the window's Lead panel, connecting to it, as the Lead button on a machine's row in the Projects panel does. When the project shown is not on that machine, its first project shows. Remembered. Returns the machine whose Lead shows.",
+                "description": "Show the Lead of this machine or of a machine added in the window's Lead panel, connecting to it and showing the panel when it is hidden, as the Lead button on a machine's row in the Projects panel does. When the project shown is not on that machine, its first project shows. Remembered. Returns the machine whose Lead shows.",
                 "inputSchema": {
                     "type": "object",
                     "properties": {

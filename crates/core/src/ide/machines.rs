@@ -16,13 +16,15 @@ use crate::state::SavedRemote;
 
 impl Ide {
     /// Show the Lead of the machine added as `machine` in the Lead panel (this
-    /// machine's for `None`), connecting to it; remembered. When the project shown is
-    /// not on that machine, the first project there shows instead.
+    /// machine's for `None`), connecting to it, and the panel when it is hidden;
+    /// remembered. When the project shown is not on that machine, the first project
+    /// there shows instead.
     pub fn show_lead(&mut self, machine: Option<&str>) -> anyhow::Result<()> {
         if let Some(name) = machine {
             anyhow::ensure!(self.machine(name).is_some(), "No machine {name} is added");
         }
         self.set_lead_machine(machine.map(str::to_string));
+        self.set_lead_panel_visible(true);
         self.show_project_on(machine)
     }
 

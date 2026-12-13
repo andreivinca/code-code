@@ -114,6 +114,31 @@ pub fn icon_button(id: impl Into<ElementId>, icon: Icon, color: Hsla) -> Statefu
         .child(icon.size(ICON_SIZE).text_color(color))
 }
 
+/// Height of a [`toggle_button`]: shorter than the bar, so its lit background reads as a key.
+const TOGGLE_HEIGHT: Pixels = px(20.);
+
+/// A button showing only an icon, in `color`, that turns something on and off: while
+/// `on`, it is lit and its icon is at full strength; while off, its icon is dimmed.
+/// Add its tooltip and its click handler.
+pub fn toggle_button(id: impl Into<ElementId>, icon: Icon, on: bool, color: Hsla) -> Stateful<Div> {
+    let (icon_color, hover) = if on {
+        (color, color.opacity(0.3))
+    } else {
+        (color.opacity(0.55), color.opacity(0.15))
+    };
+    h_flex()
+        .id(id)
+        .flex_none()
+        .h(TOGGLE_HEIGHT)
+        .px_1p5()
+        .items_center()
+        .rounded(px(4.))
+        .cursor_pointer()
+        .when(on, |el| el.bg(color.opacity(0.22)))
+        .hover(move |s| s.bg(hover))
+        .child(icon.size(ICON_SIZE).text_color(icon_color))
+}
+
 #[cfg(test)]
 mod tests {
     use super::message_summary;

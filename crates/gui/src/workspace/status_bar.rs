@@ -1,8 +1,8 @@
-//! The status bar: a part under each panel of the left column (the Projects panel's holds
-//! the Lead's toggle and the MCP server), then the Projects panel's toggle, the branch, the last status
-//! message, the build's counts and the caret position.
+//! The status bar: a part under the left column (a toggle for each of its panels and
+//! the MCP server), then the branch, the last status message, the build's counts and the caret position.
 
 use gpui_kit::component::tooltip::Tooltip;
+use gpui_kit::assets::IconName;
 use gpui_kit::component::{ActiveTheme as _, Icon, Sizable as _, h_flex};
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
@@ -10,13 +10,25 @@ use gpui_kit::*;
 use code_code_core::workspace::{Content, RunState};
 
 use super::WorkspaceView;
-use super::actions::{ToggleLead, ToggleProjects, ToggleRightPanel};
+use super::actions::{ToggleChat, ToggleLead, ToggleProjects, ToggleRightPanel};
 use crate::theme;
 use crate::ui::status_bar;
 use crate::ui::status_details::{Dismissed, StatusDetails};
 
 /// How far a button of the bar's right part reaches into the space beside it.
 const OUTSET: Pixels = px(8.);
+
+/// The toggle of a panel of the left column, in the bar's left part.
+struct PanelToggle {
+    id: &'static str,
+    icon: IconName,
+    /// What the tooltip calls the panel.
+    panel: &'static str,
+    /// The action of the same toggle, whose key the tooltip shows.
+    action: &'static dyn Action,
+    /// Shows the panel, or hides it.
+    toggle: fn(&mut WorkspaceView, &mut Context<WorkspaceView>),
+}
 
 impl WorkspaceView {
     pub(super) fn render_status_bar(&self, cx: &mut Context<Self>) -> impl IntoElement {
@@ -47,49 +59,50 @@ impl WorkspaceView {
         let port = self.mcp_port();
         let mcp_url = code_code_mcp::local_url(port);
         let (errors, warnings) = workspace.last_build_counts();
-        // Each panel of the left column has its own part of the bar, as wide as it is. The
-        // Projects panel's holds the button that shows or hides the Lead, and the
-        // MCP server agents connect to.
+        // The left column has one part of the bar, as wide as it is (as wide as what it
+        // holds while the column is hidden): a toggle for each of its panels, and the MCP
+        // server agents connect to.
         let widths = self.panels.widths(cx);
-        let column_part = |width: Pixels| {
-            h_flex()
-                .w(width)
-                .h_full()
-                .flex_none()
-                .px_1()
-                .gap_2()
-                // The same bar as the right part, divided from it where the panel ends.
-                .bg(bg)
-                .border_r_1()
-                .border_color(fg.opacity(0.25))
-                .text_color(fg)
-        };
-        let lead = widths.lead.map(column_part);
-        let lead_visible = widths.lead.is_some();
-        let projects = widths.projects.map(|width| {
-            let lead_toggle = status_bar::icon_button("toggle-lead", panel_toggle_icon(lead_visible), fg)
-                .tooltip(move |window, cx| Tooltip::new(toggle_label(lead_visible, "Lead")).action(&ToggleLead, None).build(window, cx))
-                .on_click(cx.listener(|this, _, _, cx| this.toggle_lead(cx)));
-            let mcp = h_flex()
-                .id("mcp-status")
-                .h_full()
-                .gap_1()
-                .cursor_pointer()
-                .child(Icon::new(gpui_kit::assets::IconName::Plug).xsmall())
-                .child(format!("MCP {port}"))
-                .on_click({
-                    let url = mcp_url.clone();
-                    move |_, _, cx| cx.write_to_clipboard(ClipboardItem::new_string(url.clone()))
-                })
-                .tooltip(move |window, cx| Tooltip::new(format!("MCP server for coding agents: {mcp_url} (click to copy)")).build(window, cx));
-            column_part(width).child(lead_toggle).child(mcp)
+        let toggles = [
+            (PanelToggle { id: "toggle-lead", icon: IconName::Crown, panel: "Lead", action: &ToggleLead, toggle: Self::toggle_lead }, widths.lead.is_some()),
+            (PanelToggle { id: "toggle-projects", icon: IconName::FolderTree, panel: "Projects", action: &ToggleProjects, toggle: Self::toggle_projects }, widths.projects.is_some()),
+            (PanelToggle { id: "toggle-chat", icon: IconName::MessagesSquare, panel: "Chat", action: &ToggleChat, toggle: Self::toggle_chat }, widths.chat.is_some()),
+        ]
+        .map(|(PanelToggle { id, icon, panel, action, toggle }, visible)| {
+            status_bar::toggle_button(id, Icon::new(icon), visible, fg)
+                .tooltip(move |window, cx| Tooltip::new(toggle_label(visible, panel)).action(action, None).build(window, cx))
+                .on_click(cx.listener(move |this, _, _, cx| toggle(this, cx)))
         });
-        let projects_visible = widths.projects.is_some();
-        let chat = widths.chat.map(column_part);
-        let projects_toggle = status_bar::icon_button("toggle-projects", panel_toggle_icon(projects_visible), fg)
-            .ml(-OUTSET)
-            .tooltip(move |window, cx| Tooltip::new(toggle_label(projects_visible, "Projects")).action(&ToggleProjects, None).build(window, cx))
-            .on_click(cx.listener(|this, _, _, cx| this.toggle_projects(cx)));
+        let mcp = h_flex()
+            .id("mcp-status")
+            .h_full()
+            .gap_1()
+            .cursor_pointer()
+            .child(Icon::new(IconName::Plug).xsmall())
+            .child(format!("MCP {port}"))
+            .on_click({
+                let url = mcp_url.clone();
+                move |_, _, cx| cx.write_to_clipboard(ClipboardItem::new_string(url.clone()))
+            })
+            .tooltip(move |window, cx| Tooltip::new(format!("MCP server for coding agents: {mcp_url} (click to copy)")).build(window, cx));
+        let column = h_flex()
+            .map(|el| match widths.total() {
+                Some(width) => el.w(width),
+                None => el.pr_3(),
+            })
+            .h_full()
+            .flex_none()
+            .px_1()
+            .gap_0p5()
+            .items_center()
+            // The same bar as the right part, divided from it where the column ends.
+            .bg(bg)
+            .border_r_1()
+            .border_color(fg.opacity(0.25))
+            .text_color(fg)
+            .children(toggles)
+            .child(div().w_2())
+            .child(mcp);
         let right_visible = self.right_panel_visible();
         let right_panel_toggle = status_bar::icon_button("toggle-right-panel", right_panel_toggle_icon(right_visible), fg)
             .mr(-OUTSET)
@@ -104,7 +117,6 @@ impl WorkspaceView {
             .overflow_hidden()
             .bg(bg)
             .text_color(fg)
-            .child(projects_toggle)
             .when_some(workspace.branch().map(str::to_string), |this, branch| {
                 // The branch / worktree picker opens above it.
                 let (anchor, icon) = (&self.branch_anchor, Icon::new(gpui_kit::assets::IconName::GitBranch));
@@ -124,7 +136,7 @@ impl WorkspaceView {
             .child(div().flex_1())
             .children(position)
             .child(right_panel_toggle);
-        h_flex().h(px(24.)).flex_none().text_xs().children(lead).children(projects).children(chat).child(right)
+        h_flex().h(px(24.)).flex_none().text_xs().child(column).child(right)
     }
 
     fn toggle_status_details(&mut self, window: &mut Window, cx: &mut Context<Self>) {
@@ -147,15 +159,6 @@ fn toggle_label(visible: bool, panel: &str) -> String {
         format!("Hide {panel}")
     } else {
         format!("Show {panel}")
-    }
-}
-
-/// The icon of a button that hides a panel on the left while it is `visible`, else shows it.
-fn panel_toggle_icon(visible: bool) -> Icon {
-    if visible {
-        Icon::new(gpui_kit::assets::IconName::PanelLeftClose)
-    } else {
-        Icon::new(gpui_kit::assets::IconName::PanelLeftOpen)
     }
 }
 

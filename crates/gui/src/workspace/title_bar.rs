@@ -22,15 +22,15 @@ const TRAFFIC_LIGHTS: Pixels = px(80.);
 
 impl WorkspaceView {
     pub(super) fn render_title_bar(&self, cx: &mut Context<Self>) -> impl IntoElement {
-        // Each panel of the left column has its part at the top, in its color and as wide
-        // as it is, so the column runs from the top of the window to the bottom. The main
-        // menu is in the first one; with both panels hidden, before the document tabs.
-        let widths = self.panels.widths(cx);
-        let mut menu = Some(self.render_main_menu(cx));
-        let lead = widths.lead.map(|width| self.render_left_part(width, menu.take(), cx));
-        let projects = widths.projects.map(|width| self.render_left_part(width, menu.take(), cx));
-        let chat = widths.chat.map(|width| self.render_left_part(width, menu.take(), cx));
-        // No bottom border: the left parts join the panels below, the active tab the editor.
+        // The left column has one part at the top, as wide as it is, so it runs from the
+        // top of the window to the bottom. The main menu is in it; with every panel of the
+        // column hidden, before the document tabs.
+        let menu = self.render_main_menu(cx);
+        let (column, menu) = match self.panels.widths(cx).total() {
+            Some(width) => (Some(self.render_left_part(width, menu, cx)), None),
+            None => (None, Some(menu)),
+        };
+        // No bottom border: the left part joins the panels below, the active tab the editor.
         TitleBar::new().pl_0().border_b_0().child(
             h_flex()
                 .w_0()
@@ -38,9 +38,7 @@ impl WorkspaceView {
                 .min_w_0()
                 .h_full()
                 .items_center()
-                .children(lead)
-                .children(projects)
-                .children(chat)
+                .children(column)
                 .children(menu.map(|menu| {
                     h_flex().h_full().flex_none().px_2().when(cfg!(target_os = "macos"), |el| el.pl(TRAFFIC_LIGHTS)).child(menu)
                 }))
@@ -49,20 +47,19 @@ impl WorkspaceView {
         )
     }
 
-    /// The part of the title bar above a panel of the left column, `width` wide; the
-    /// first one holds the main menu and leaves room for the traffic lights on macOS.
-    fn render_left_part(&self, width: Pixels, menu: Option<AnyElement>, cx: &App) -> Div {
-        let first = menu.is_some();
+    /// The part of the title bar above the left column, `width` wide, holding the main
+    /// menu and leaving room for the traffic lights on macOS.
+    fn render_left_part(&self, width: Pixels, menu: AnyElement, cx: &App) -> Div {
         h_flex()
             .w(width)
             .h_full()
             .flex_none()
             .px_2()
-            .when(first && cfg!(target_os = "macos"), |el| el.pl(TRAFFIC_LIGHTS))
-            // Continues the panel's divider up to the top edge.
+            .when(cfg!(target_os = "macos"), |el| el.pl(TRAFFIC_LIGHTS))
+            // Continues the column's divider up to the top edge.
             .border_r_1()
             .border_color(cx.theme().border)
-            .children(menu)
+            .child(menu)
     }
 
     /// The main menu's button and the app's name.

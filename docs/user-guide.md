@@ -12,22 +12,22 @@ code-code context [project]    # what you have in front of you, as JSON, for age
 
 ## Layout
 
-- **Title bar:** `code-code` and the ☰ menu, above the first panel on the left (before the
-  document tabs when both are hidden), the open document tabs, the run toolbar, the solution
+- **Title bar:** `code-code` and the ☰ menu, above the left column (before the document
+  tabs when its panels are all hidden), the open document tabs, the run toolbar, the solution
   name and the window buttons.
 - **Lead** (far left): the machine's Lead, a chat with the coding agents that lead the work
   on that machine (Claude orchestrating the projects, say). They work in your home folder,
   whichever project is shown, and go on when projects close or the window does. The chat is
   the same as the Chat panel's, starting on its list of threads, those of the home folder. It shows this machine's Lead, or another machine's, picked with the button on that
-  machine's bar in the Projects panel: you talk to the agents working there. Its header shows where the Lead is: **This
+  machine's bar in the Projects panel (which shows the panel when it is hidden): you talk to the agents working there. Its header shows where the Lead is: **This
   Machine**, `./workpc` for a machine added here, `../buildbox` for a machine workpc added,
   a dot more for each machine further. That name is a menu of the machines beside it, and
   the back button before it goes one step up. **+** at the top right adds a machine. While
-  another machine cannot be reached, it says why, with **Reconnect**. The panel icon in
-  the Projects panel's part of the status bar (beside MCP), ☰ > View > Lead or Ctrl+Alt+`
+  another machine cannot be reached, it says why, with **Reconnect**. The crown at the
+  left of the status bar, ☰ > View > Lead or Ctrl+Alt+`
   shows or hides the panel. Drag its right edge to resize.
-- **Projects panel** (left): the open projects. Drag its right edge to resize; the panel icon
-  at the start of the project's status bar (or ☰ > View > Projects) shows or hides it. The box
+- **Projects panel** (left): the open projects. Drag its right edge to resize; the folder tree
+  at the left of the status bar (or ☰ > View > Projects) shows or hides it. The box
   at its top narrows the list to the projects with the typed text in their name, path or
   branch, in every machine of the list. The list is a tree that follows the Lead: the
   projects of the machine whose Lead the Lead panel shows come first, under the
@@ -43,7 +43,7 @@ code-code context [project]    # what you have in front of you, as JSON, for age
   shown. It follows the project: switching projects switches chats, and coming back finds
   the chat as it was left, like the project's tabs and terminals. The chat
   button on a project's row (shown on hover, and lit while its chat shows) shows it or hides
-  it; ☰ > View > Chat or **View: Toggle Chat** does the same for the project shown. It opens
+  it; the speech bubbles at the left of the status bar, ☰ > View > Chat or **View: Toggle Chat** do the same for the project shown. It opens
   on the list of threads: search them, click one to open its chat, or start a new one with
   the dashed **New thread** row at the top of the list; the Threads icon at the top left of a
   chat goes back to the list. Its search row is like the other panels'. It lists only the threads of the project's folder: another project's chat lists its
@@ -66,7 +66,9 @@ code-code context [project]    # what you have in front of you, as JSON, for age
   folder beside its name; the choice is remembered. Click a file for its diff.
 - The layout is remembered: which panels are shown or hidden, their widths and heights, and
   the right panel's tab. Each project remembers whether its bottom panel was shown.
-- **Status bar:** purple when idle, orange while building or running; shows the cursor
+- **Status bar:** purple when idle, orange while building or running. Its left part, under
+  the left column, has a toggle for the Lead, the Projects panel and the Chat panel (lit
+  while the panel shows) and the MCP server's port; the rest shows the cursor
   position, line endings and encoding of the active file.
 - **Errors** show in the bottom right corner until you dismiss them with their **×**: a file
   that cannot be opened or saved, a build or debugger that cannot start, a branch git refuses,

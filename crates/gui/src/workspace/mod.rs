@@ -80,6 +80,13 @@ impl Panels {
     }
 }
 
+impl ColumnWidths {
+    /// The width of the whole column; `None` while every panel of it is hidden.
+    fn total(self) -> Option<Pixels> {
+        [self.lead, self.projects, self.chat].into_iter().flatten().reduce(|total, width| total + width)
+    }
+}
+
 /// The key context of a workspace's view, for the keys that act on the workspace.
 const KEY_CONTEXT: &str = "Workspace";
 
@@ -392,6 +399,18 @@ impl WorkspaceView {
     fn open_project(&self, path: PathBuf, cx: &mut Context<Self>) {
         cx.emit(WorkspaceEvent::OpenProject(path));
     }
+
+    /// The left column: one panel holding the Lead, the Projects panel and the Chat
+    /// panel that show, side by side, under one part of the title bar and over one part
+    /// of the status bar.
+    fn render_left_column(&self, widths: ColumnWidths) -> Div {
+        h_flex()
+            .h_full()
+            .flex_none()
+            .when(widths.lead.is_some(), |el| el.child(self.panels.lead.clone()))
+            .when(widths.projects.is_some(), |el| el.child(self.panels.projects.clone()))
+            .when(widths.chat.is_some(), |el| el.child(self.panels.chat.clone()))
+    }
 }
 
 impl Focusable for WorkspaceView {
@@ -420,9 +439,7 @@ impl Render for WorkspaceView {
                 h_flex()
                     .flex_1()
                     .min_h_0()
-                    .when(widths.lead.is_some(), |el| el.child(self.panels.lead.clone()))
-                    .when(widths.projects.is_some(), |el| el.child(self.panels.projects.clone()))
-                    .when(widths.chat.is_some(), |el| el.child(self.panels.chat.clone()))
+                    .when(widths.total().is_some(), |el| el.child(self.render_left_column(widths)))
                     .child(
                         div().flex_1().min_w_0().h_full().child(
                             h_resizable("main")

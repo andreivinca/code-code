@@ -415,7 +415,7 @@ impl WorkspaceView {
     }
 
     fn on_toggle_chat(&mut self, _: &ToggleChat, _: &mut Window, cx: &mut Context<Self>) {
-        self.panels.chat.update(cx, |panel, cx| panel.toggle(cx));
+        self.toggle_chat(cx);
     }
 
     fn on_toggle_right_panel(&mut self, _: &ToggleRightPanel, _: &mut Window, cx: &mut Context<Self>) {
@@ -432,6 +432,11 @@ impl WorkspaceView {
     pub(super) fn toggle_projects(&mut self, cx: &mut Context<Self>) {
         self.panels.projects.update(cx, |panel, cx| panel.toggle(cx));
         cx.notify();
+    }
+
+    /// Hide the Chat panel, or show the chat of the project shown.
+    pub(super) fn toggle_chat(&mut self, cx: &mut Context<Self>) {
+        self.panels.chat.update(cx, |panel, cx| panel.toggle(cx));
     }
 
     pub(super) fn on_reveal(&mut self, _: &RevealInExplorer, window: &mut Window, cx: &mut Context<Self>) {
