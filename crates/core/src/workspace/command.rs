@@ -6,7 +6,7 @@ use std::future::{Future, ready};
 use std::path::PathBuf;
 use std::pin::Pin;
 
-use lsp_types::{LocationLink, Position, Range};
+use lsp_types::{LocationLink, Position, Range, Uri};
 use serde::{Deserialize, Serialize};
 
 use super::{DebugSection, Reference, Step, SymbolReferences, VariableTree, Workspace, WorkspaceState as _};
@@ -25,8 +25,10 @@ pub enum Command {
     OpenFile { path: PathBuf, focus: bool },
     /// Open `path` with the caret on one-based `line` and `column` (in characters).
     OpenAt { path: PathBuf, line: usize, column: usize },
-    /// Open `path` with the caret at `position`, a protocol position when `utf16` is set.
-    OpenPosition { path: PathBuf, position: Position, utf16: bool },
+    /// Open the file a `file:` URI of a language server names with the caret at the
+    /// protocol position `position`. The workspace reads the URI, as it spells a path
+    /// of the workspace's machine, which may not be the frontend's.
+    OpenUri { uri: Uri, position: Position },
     ActivateDocument { ix: usize, focus: bool },
     /// Answers [`Reply::Saved`].
     SaveDocument { ix: usize },
@@ -190,7 +192,7 @@ impl Workspace {
         match command {
             Command::OpenFile { path, focus } => self.open_file(&path, focus),
             Command::OpenAt { path, line, column } => self.open_at(&path, line, column),
-            Command::OpenPosition { path, position, utf16 } => self.open_position(&path, position, utf16),
+            Command::OpenUri { uri, position } => self.open_uri(&uri, position),
             Command::ActivateDocument { ix, focus } => self.activate_document(ix, focus),
             Command::SaveDocument { ix } => return done(Ok(Reply::Saved(self.save_document(ix).is_ok()))),
             Command::SaveAll => self.save_all(),

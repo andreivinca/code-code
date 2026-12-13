@@ -11,7 +11,7 @@ use std::rc::Rc;
 
 use code_code_core::debugger::LineEdit;
 use code_code_core::events::DocumentId;
-use code_code_core::language_server::{path_from_uri, utf16_column};
+use code_code_core::language_server::utf16_column;
 use code_code_core::handle::{WeakWorkspaceHandle, WorkspaceHandle};
 use code_code_core::workspace::{Command, Content, Reply, TextSource};
 use code_code_core::{document, paths};
@@ -21,7 +21,7 @@ use gpui_kit::component::input::{
     LineDecorationCollection, LineDecorationProvider, Position, Rope, RopeExt, ShowDocumentHandler, TabSize,
 };
 use gpui_kit::*;
-use lsp_types::LocationLink;
+use lsp_types::{LocationLink, Uri};
 
 use super::WorkspaceView;
 use super::code_lens::CodeLens;
@@ -291,22 +291,20 @@ fn set_definitions(editor: &Entity<EditorState>, definitions: Option<(WeakWorksp
 fn show_document_handler(cx: &mut Context<WorkspaceView>) -> ShowDocumentHandler {
     let view = cx.weak_entity();
     Rc::new(move |params, window, cx| {
-        let Some(path) = path_from_uri(&params.uri) else {
-            return false;
-        };
+        let uri = params.uri.clone();
         let position = params.selection.map(|range| range.start).unwrap_or_default();
         let view = view.clone();
         window.defer(cx, move |window, cx| {
-            let _ = view.update(cx, |this, cx| this.show_definition(&path, position, window, cx));
+            let _ = view.update(cx, |this, cx| this.show_definition(uri, position, window, cx));
         });
         true
     })
 }
 
 impl WorkspaceView {
-    /// Open `path` with the caret at `position`, a protocol position (UTF-16 columns).
-    fn show_definition(&mut self, path: &Path, position: Position, window: &mut Window, cx: &mut Context<Self>) {
-        self.send(Command::OpenPosition { path: path.to_path_buf(), position, utf16: true }, window, cx);
+    /// Open the file `uri` names with the caret at `position`, a protocol position (UTF-16 columns).
+    fn show_definition(&mut self, uri: Uri, position: Position, window: &mut Window, cx: &mut Context<Self>) {
+        self.send(Command::OpenUri { uri, position }, window, cx);
     }
 
     /// Select `len` bytes from the active editor's caret (a search match it was put on).

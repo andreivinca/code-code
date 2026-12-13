@@ -2,9 +2,10 @@
 
 use std::path::{Path, PathBuf};
 
-use lsp_types::Position;
+use lsp_types::{Position, Uri};
 
 use super::Workspace;
+use crate::language_server::path_from_uri;
 use crate::paths;
 
 const HISTORY_LIMIT: usize = 200;
@@ -101,6 +102,14 @@ impl Workspace {
         self.move_to(path, position, utf16);
         if self.current_location() != previous && let Some(previous) = previous {
             self.navigation.record(previous);
+        }
+    }
+
+    /// Open the file `uri` names at the protocol position `position`, as one jump.
+    /// URIs of other schemes name no file and open nothing.
+    pub fn open_uri(&mut self, uri: &Uri, position: Position) {
+        if let Some(path) = path_from_uri(uri) {
+            self.open_position(&path, position, true);
         }
     }
 
