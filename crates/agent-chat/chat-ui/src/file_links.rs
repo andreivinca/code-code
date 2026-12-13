@@ -1,4 +1,4 @@
-// Taken from Agentloft (https://github.com/agentloft/agentloft, Apache-2.0) at 3a35dcf: crates/loft-ui/src/file_links.rs, and changed: a link finds the store of its thread, among the chats of its window.
+// Taken from Agentloft (https://github.com/agentloft/agentloft, Apache-2.0) at 3a35dcf: crates/loft-ui/src/file_links.rs, and changed: a link finds the store of its thread, among the chats of its window; the test of a file named like a line runs only off Windows.
 //! A file's path in backticks, shown as a link to the file: its icon and
 //! its name, which open it in the side panel. Only a path that is a file on
 //! this machine becomes one (`open /some/file` stays code), so there is
@@ -431,14 +431,20 @@ mod tests {
             link("src/main.rs:12:5"),
             found("src/main.rs", "main.rs:12:5")
         );
-        // A file whose own name ends that way is that file.
-        assert_eq!(link("a:1"), found("a:1", "a:1"));
         // Commands, folders, names of nothing, and other code are code.
         assert_eq!(link("open /w/proj/src/main.rs"), None);
         assert_eq!(link("src"), None);
         assert_eq!(link("src/nope.rs"), None);
         assert_eq!(link("let x = 1;"), None);
         assert_eq!(link(""), None);
+    }
+
+    /// A file whose own name ends the way a line does is that file. Not on Windows,
+    /// where `a:` names a drive and no file's name holds a colon.
+    #[cfg(not(windows))]
+    #[test]
+    fn a_file_named_like_a_line_is_that_file() {
+        assert_eq!(link("a:1"), Some(("a:1".to_string(), "a:1".to_string())));
     }
 
     #[test]
