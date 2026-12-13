@@ -3,8 +3,9 @@
 
 use std::rc::Rc;
 
+use gpui_kit::assets::IconName as AssetIcon;
 use gpui_kit::component::menu::{ContextMenuExt as _, PopupMenuItem};
-use gpui_kit::component::{ActiveTheme as _, Icon, IconName, Sizable as _, h_flex, v_flex};
+use gpui_kit::component::{ActiveTheme as _, Icon, Sizable as _, h_flex, v_flex};
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
 
@@ -143,7 +144,7 @@ impl Tree<'_> {
 /// The button that shows the Lead of `machine` (`None` for this one).
 fn lead_button(id: impl Into<ElementId>, machine: Option<String>, shell: &WeakEntity<Shell>) -> impl IntoElement {
     let shell = shell.clone();
-    buttons::icon_button(id, IconName::SquareTerminal, "Show Lead").on_click(move |_, window, cx| {
+    buttons::icon_button(id, AssetIcon::Bot, "Show Lead").on_click(move |_, window, cx| {
         let _ = shell.update(cx, |s, cx| s.show_lead(machine.as_deref(), window, cx));
     })
 }

@@ -21,7 +21,7 @@ use super::chat::Chat;
 use super::listing::{info_of, list_directory};
 use super::tunnel::Tunnel;
 use crate::hosts::Hosts;
-use crate::protocol::{self, ClientMessage, Request, Response, ServerMessage, Target};
+use crate::protocol::{self, ClientMessage, Request, Response, ServerMessage};
 use crate::text::TextDelta;
 
 /// The least time between two sends: changes that come sooner after a send gather
@@ -183,6 +183,7 @@ impl Session {
                     version: protocol::version(),
                     frontend: session.frontend,
                     computer: this_computer(),
+                    home: dirs::home_dir(),
                     protocol: Some(protocol::PROTOCOL),
                     openings: session.ide().map(|ide| ide.read().plugins().project_file_openings()).unwrap_or_default(),
                 });
@@ -249,7 +250,7 @@ impl Session {
             Request::CloseProject { path } => Self::answer(this, id, |session| session.close_project(&path)),
             Request::OpenProject { path } => Self::answer(this, id, |session| session.open_project(path)),
             Request::ListDirectory { path } => Self::answer(this, id, |session| session.list_directory(path)),
-            Request::Attach { target } => Self::answer(this, id, |session| session.attach(target)),
+            Request::Attach { path } => Self::answer(this, id, |session| session.attach(path)),
             Request::Detach { workspace } => Self::answer(this, id, |session| {
                 session.attached.remove(&workspace);
                 Ok(Response::Reply(Reply::Done))
@@ -325,14 +326,11 @@ impl Session {
         Ok(Response::Directory(listing))
     }
 
-    fn attach(&mut self, target: Target) -> anyhow::Result<Response> {
+    fn attach(&mut self, path: PathBuf) -> anyhow::Result<Response> {
         let ide = self.ide()?;
-        let workspace = ide.update(|ide| match target {
-            Target::Project(path) => {
-                let opened = ide.add_project(path)?;
-                ide.loaded_workspace(opened.index)
-            }
-            Target::Lead => Ok(ide.lead_workspace()),
+        let workspace = ide.update(|ide| {
+            let opened = ide.add_project(path)?;
+            ide.loaded_workspace(opened.index)
         })?;
         let id = workspace.read().id();
         self.attached.insert(id, Attached::new(&workspace));

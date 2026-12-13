@@ -1,5 +1,5 @@
-//! A workspace of another machine's code-code as this engine holds it, a project's
-//! or the Lead's: the copy of the workspace ([`Replica`]) and the way to that machine.
+//! A project's workspace of another machine's code-code as this engine holds it: the
+//! copy of the workspace ([`Replica`]) and the way to that machine.
 
 use std::cell::Ref;
 use std::future::ready;
@@ -15,16 +15,15 @@ use serde_json::Value;
 
 use crate::host::Host;
 use crate::hosts::Reach;
-use crate::protocol::Target;
 use crate::replica::Replica;
 
-/// A workspace of another machine's code-code: a project's, or the Lead's.
+/// A project's workspace of another machine's code-code.
 pub(crate) struct CodeCodeWorkspace {
     replica: Model<Replica>,
     /// The machine's name here: as `ssh` names it, after the machines it is reached through.
     machine: String,
-    /// The project as that machine described it, saved with it; `None` for the Lead.
-    project: Option<RemoteProjectInfo>,
+    /// The project as that machine described it, saved with it.
+    project: RemoteProjectInfo,
     reach: Reach,
 }
 
@@ -42,7 +41,8 @@ pub(crate) struct Saved {
 impl CodeCodeWorkspace {
     /// Project `project` of `machine`, for the project list; it connects when shown.
     pub(crate) fn project(machine: &str, project: RemoteProjectInfo, reach: &Reach) -> RemoteProject {
-        let workspace = Rc::new(Self::new(machine, Some(project.clone()), reach));
+        let replica = Model::new(Replica::new(machine, project.path.clone()));
+        let workspace = Rc::new(Self { replica, machine: machine.to_string(), project: project.clone(), reach: reach.clone() });
         RemoteProject { info: project, workspace }
     }
 
@@ -51,16 +51,6 @@ impl CodeCodeWorkspace {
     pub(crate) async fn open(host: &Host, path: PathBuf, reach: &Reach) -> anyhow::Result<RemoteProject> {
         let info = host.open_project(path).await?;
         Ok(Self::project(host.machine(), info, reach))
-    }
-
-    /// The Lead of `machine`; it connects when shown.
-    pub(crate) fn lead(machine: &str, reach: &Reach) -> Rc<Self> {
-        Rc::new(Self::new(machine, None, reach))
-    }
-
-    fn new(machine: &str, project: Option<RemoteProjectInfo>, reach: &Reach) -> Self {
-        let target = project.as_ref().map_or(Target::Lead, |project| Target::Project(project.path.clone()));
-        Self { replica: Model::new(Replica::new(machine, target)), machine: machine.to_string(), project, reach: reach.clone() }
     }
 }
 
@@ -117,10 +107,7 @@ impl RemoteWorkspace for CodeCodeWorkspace {
     }
 
     fn saved(&self) -> Value {
-        let Some(project) = self.project.clone() else {
-            return Value::Null;
-        };
-        let saved = Saved { machine: self.machine.clone(), project, program: self.reach.hosts.program(&self.machine) };
+        let saved = Saved { machine: self.machine.clone(), project: self.project.clone(), program: self.reach.hosts.program(&self.machine) };
         serde_json::to_value(saved).unwrap_or_default()
     }
 

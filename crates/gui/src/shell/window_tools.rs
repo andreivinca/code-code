@@ -37,7 +37,7 @@ impl WindowTools for DesktopWindowTools {
             json!({
                 "name": SET_LEAD_PANEL_VISIBILITY,
                 "title": "Show or hide the Lead panel",
-                "description": "Show or hide the window's Lead panel, the Lead's terminal on the far left, as View: Toggle Lead does. Its shell goes on running. Remembered. Returns whether it is shown.",
+                "description": "Show or hide the window's Lead panel, the Lead's chat on the far left, as View: Toggle Lead does. Its agents go on working. Remembered. Returns whether it is shown.",
                 "inputSchema": visible,
                 "annotations": annotations,
             }),

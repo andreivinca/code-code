@@ -10,7 +10,7 @@ use serde_json::{Value, json};
 
 use crate::ToolArgs;
 
-/// What `project` is for this machine's Lead: the left panel's terminal, in no project.
+/// What `project` is for this machine's Lead: the left panel's chat, in no project.
 pub(super) const LEAD: &str = "@lead";
 
 /// What a call acts on: this machine's Lead, or the project at an index of the list.
@@ -33,7 +33,7 @@ impl Target {
     /// Its workspace, loaded if needed.
     pub(super) fn workspace(self, ide: &mut Ide) -> anyhow::Result<Model<Workspace>> {
         match self {
-            Target::Lead => Ok(ide.lead_workspace()),
+            Target::Lead => anyhow::bail!("The Lead is a chat, in no project: use the chat tools (send_chat_message, get_chat_thread...) with project \"@lead\""),
             Target::Project(index) => ide.loaded_workspace(index),
         }
     }
@@ -69,7 +69,7 @@ pub(super) fn project_of_call(ide: &Ide, args: &ToolArgs) -> Option<usize> {
 }
 
 /// The workspace of the project a call names (the active one when it names none), loaded
-/// if needed; for [`LEAD`], that of this machine's Lead.
+/// if needed; [`LEAD`] has none.
 pub(super) fn resolve(ide: &Model<Ide>, args: &ToolArgs) -> anyhow::Result<Model<Workspace>> {
     ide.update(|ide| Target::named(ide, args)?.workspace(ide))
 }

@@ -6,7 +6,7 @@ use serde_json::{Value, json};
 pub(super) fn project() -> Value {
     json!({
         "type": "string",
-        "description": "Project name, git branch or canonical project path returned by open_project/list_projects. Windows paths accept either slash style, case differences, trailing separators and dot segments. Defaults to the project shown in the IDE. \"@lead\" is this machine's Lead, the one terminal of the left panel (in no project), where the agent leading the work here runs, for the terminal tools, get_status and wait_for_events; it has no other terminal to open, move or hide."
+        "description": "Project name, git branch or canonical project path returned by open_project/list_projects. Windows paths accept either slash style, case differences, trailing separators and dot segments. Defaults to the project shown in the IDE. \"@lead\" is this machine's Lead, the chat of the left panel (in no project, its agents in the home folder) where the agents leading the work here run, for the chat tools and wait_for_events."
     })
 }
 

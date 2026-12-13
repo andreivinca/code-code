@@ -4,9 +4,10 @@
 //! A [`RemotePlugin`] owns the whole integration: the Add Machine entry and the
 //! palette steps that find a machine ([`Flow`]), the connection, and bringing its
 //! machines back after a restart. What it hands the engine is a [`RemoteMachine`],
-//! whose projects and Lead are [`RemoteWorkspace`]s: read as a [`WorkspaceState`],
-//! changed with [`Command`]s, like a local workspace. A plugin may also serve this
-//! engine's projects and Lead to others ([`RemotePlugin::serve`]).
+//! whose projects are [`RemoteWorkspace`]s: read as a [`WorkspaceState`], changed
+//! with [`Command`]s, like a local workspace; its Lead is a chat with the agent-chat
+//! host there ([`RemoteMachine::open_chat`]). A plugin may also serve this engine's
+//! projects and chats to others ([`RemotePlugin::serve`]).
 
 use std::cell::Ref;
 use std::future::Future;
@@ -121,8 +122,8 @@ pub fn this_computer() -> String {
     }
 }
 
-/// Another machine: its projects and its Lead, the terminal where the agent leading
-/// the work there runs.
+/// Another machine: its projects and its Lead, the chat whose agents lead the work
+/// there, in its home folder.
 pub trait RemoteMachine {
     /// Its name, for people and agents ("build-server"); also the
     /// [`RemoteWorkspace::location`] of its workspaces. For a machine another machine
@@ -147,8 +148,9 @@ pub trait RemoteMachine {
     /// for as long as it is connected. Asked once, when the engine takes the machine.
     fn machines(&self) -> Receiver<Vec<Rc<dyn RemoteMachine>>>;
 
-    /// Its Lead's workspace; it connects when first shown.
-    fn lead(&self) -> Rc<dyn RemoteWorkspace>;
+    /// Its home folder, where its Lead's agents work, as it said when last connected;
+    /// `None` until it has said.
+    fn home(&self) -> Option<PathBuf>;
 
     /// What its plugins open, as their menu entries say (`Open Solution...`), once it
     /// said; empty until then. They, not this machine's, know its projects.

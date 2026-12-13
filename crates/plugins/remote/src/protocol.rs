@@ -52,9 +52,9 @@ pub(crate) enum Request {
     OpenProject { path: PathBuf },
     /// Answers [`Response::Directory`]: what is in the folder at `path`, else in the home folder.
     ListDirectory { path: Option<PathBuf> },
-    /// Answers [`Response::Attached`]: show the workspace of `target` from now on
-    /// (loading it if need be); [`ServerMessage::Update`]s follow its changes.
-    Attach { target: Target },
+    /// Answers [`Response::Attached`]: show the workspace of the project at `path` from
+    /// now on (adding and loading it if need be); [`ServerMessage::Update`]s follow its changes.
+    Attach { path: PathBuf },
     Detach { workspace: WorkspaceId },
     /// Answers [`Response::Reply`].
     Command { workspace: WorkspaceId, command: Command },
@@ -77,25 +77,6 @@ pub(crate) enum Request {
     OpenChat,
 }
 
-/// A workspace of the server a client shows.
-#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
-pub(crate) enum Target {
-    /// The project at this path there.
-    Project(PathBuf),
-    /// Its Lead: the terminal where the agent leading the work there runs.
-    Lead,
-}
-
-impl Target {
-    /// What it is, for people: the project's path, or the Lead.
-    pub(crate) fn describe(&self) -> String {
-        match self {
-            Target::Project(path) => path.display().to_string(),
-            Target::Lead => "the Lead".to_string(),
-        }
-    }
-}
-
 /// What a server says.
 #[derive(Serialize, Deserialize)]
 pub(crate) enum ServerMessage {
@@ -106,6 +87,9 @@ pub(crate) enum ServerMessage {
         /// The computer the server runs on (`me@workpc`).
         #[serde(default)]
         computer: String,
+        /// The home folder there, where the Lead's agents work.
+        #[serde(default)]
+        home: Option<PathBuf>,
         /// The [`PROTOCOL`] it speaks; `None` from code-codes older than the number.
         #[serde(default)]
         protocol: Option<u32>,

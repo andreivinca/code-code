@@ -52,11 +52,12 @@ pub(super) async fn stop_chat(ide: &Model<Ide>, args: &ToolArgs) -> anyhow::Resu
     threads::stop(open_here()?, dir, thread).await
 }
 
-/// The folder of the project the call names, where its chat's agents work.
+/// The folder of the project the call names, where its chat's agents work; the home
+/// folder for the Lead.
 fn chat_dir(ide: &Model<Ide>, args: &ToolArgs) -> anyhow::Result<String> {
     let ide = ide.read();
     match Target::named(&ide, args)? {
-        Target::Lead => anyhow::bail!("The Lead has no chat; name a project"),
+        Target::Lead => Ok(ide.lead_dir(None)?.to_string_lossy().into_owned()),
         Target::Project(ix) => Ok(ide.projects()[ix].dir().to_string_lossy().into_owned()),
     }
 }

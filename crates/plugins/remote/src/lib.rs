@@ -1,6 +1,7 @@
 //! The remote code-code plugin: other machines' code-codes, whose projects and Lead
 //! are shown and driven here as this machine's own. Both machines share each such
-//! workspace live: either one can type in the Lead, open terminals, build, debug and edit.
+//! workspace live: either one can open terminals, build, debug and edit; and the
+//! chats of its projects and its Lead run in the agent-chat host there.
 //!
 //! Add Remote code-code Machine (the Projects panel's + menu, or the command palette)
 //! picks a machine ([`flow`]); the project list then follows the projects it has open
@@ -8,7 +9,7 @@
 //! to its port when one runs there (`ssh -W`), else with
 //! `ssh <host> code-code --remote-stdio`, which hands the connection to the code-code
 //! running there, started without a window if none is ([`relay`]). That code-code
-//! serves its projects and its Lead ([`server`]); this one keeps a copy of each
+//! serves its projects and its chats ([`server`]); this one keeps a copy of each
 //! workspace it shows ([`replica`]) and sends it the commands of its frontends
 //! ([`host`]). A machine that wants a password asks for it in the window ([`askpass`]).
 

@@ -1,4 +1,4 @@
-//! The projects' chats: which one the Chat panel shows, and the files they open.
+//! The chats: which project's the Chat panel shows, and the files they and the Lead's open.
 
 use std::path::PathBuf;
 
@@ -37,10 +37,11 @@ impl Shell {
         }
     }
 
-    /// Open the file at `path`, which the chat shown names, in its project's editor,
-    /// showing the project.
-    pub fn open_chat_file(&mut self, path: PathBuf, window: &mut Window, cx: &mut Context<Self>) {
-        let Some(ix) = self.ide.read().chat_shown() else {
+    /// Open the file at `path` on `machine` (this one for `None`), which a chat names,
+    /// in the editor of the project there that holds it, showing the project.
+    pub fn open_chat_file(&mut self, machine: Option<&str>, path: PathBuf, window: &mut Window, cx: &mut Context<Self>) {
+        let Some(ix) = self.ide.read().project_holding(machine, &path) else {
+            self.show_error("Could not open the file", &format!("{} is in no project open in code-code", path.display()), cx);
             return;
         };
         self.activate(ix, window, cx);

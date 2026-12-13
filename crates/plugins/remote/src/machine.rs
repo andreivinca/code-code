@@ -1,12 +1,12 @@
 //! A machine added here, or added by such a machine and reached through it: another
 //! machine's code-code, whose projects and machines the lists follow and whose Lead
-//! the Lead panel shows.
+//! (a chat whose agents work in its home folder) the Lead panel shows.
 
 use std::path::PathBuf;
 use std::rc::Rc;
 
 use code_code_core::chat::ChatLink;
-use code_code_core::plugin::remote::{Connection, Flow, LocalFuture, Opening, RemoteMachine, RemoteProject, RemoteProjectInfo, RemoteWorkspace, joined};
+use code_code_core::plugin::remote::{Connection, Flow, LocalFuture, Opening, RemoteMachine, RemoteProject, RemoteProjectInfo, joined};
 use code_code_core::runtime;
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
@@ -21,7 +21,6 @@ pub(crate) struct CodeCodeMachine {
     /// Its name here ([`RemoteMachine::name`]).
     name: String,
     reach: Reach,
-    lead: Rc<CodeCodeWorkspace>,
     /// Where its connections send its list of projects each time they hear it.
     heard: Sender<Vec<RemoteProjectInfo>>,
     /// Its projects each time they change, for the engine to take.
@@ -57,8 +56,7 @@ impl CodeCodeMachine {
         let (heard_machines, machines) = relayed(move |names: Vec<String>| -> Vec<Rc<dyn RemoteMachine>> {
             names.iter().map(|name| Self::added(&joined(&through, name), &machine_reach) as Rc<dyn RemoteMachine>).collect()
         });
-        let lead = CodeCodeWorkspace::lead(name, reach);
-        let machine = Rc::new(Self { name: name.to_string(), reach: reach.clone(), lead, heard, projects, heard_machines, machines });
+        let machine = Rc::new(Self { name: name.to_string(), reach: reach.clone(), heard, projects, heard_machines, machines });
         reach.hosts.add_machine(&machine);
         machine
     }
@@ -103,8 +101,8 @@ impl RemoteMachine for CodeCodeMachine {
         self.machines.clone()
     }
 
-    fn lead(&self) -> Rc<dyn RemoteWorkspace> {
-        self.lead.clone()
+    fn home(&self) -> Option<PathBuf> {
+        self.reach.hosts.home(&self.name)
     }
 
     fn open_flow(&self, opening: Opening) -> Box<dyn Flow> {

@@ -56,15 +56,14 @@ Most tools take an optional `project`: a project's **name**, its **git branch** 
 several worktrees is rejected with the list of paths to use instead. Projects that are listed
 but not loaded yet are loaded on demand (without switching the UI).
 
-`project: "@lead"` is the machine's Lead, the left panel's one terminal, where the agent leading
-the work on that machine runs; it is in no project. The terminal tools (`execute_terminal_command`,
-`send_terminal_input`, `get_terminal_output`, ...), `get_status` and `wait_for_events` take it;
-`open_terminal`, `move_terminal` and `set_bottom_panel_visibility` do not, as the Lead has its one
-terminal in its own panel.
+`project: "@lead"` is the machine's Lead, the left panel's chat with the coding agents leading
+the work on that machine, in its home folder; it is in no project. The chat tools
+(`list_chat_threads`, `send_chat_message`, `get_chat_thread`, `stop_chat`) take it, and
+`wait_for_events`, for what happens in no project; the tools of a project's workspace do not.
 
 `machine` (a host of `list_machines`) runs a call on that machine, as if it were called there:
 `project` then names one of that machine's projects, or `"@lead"` for its Lead. So
-`send_terminal_input` with `project: "@lead", machine: "workpc"` types in the agent leading the
+`send_chat_message` with `project: "@lead", machine: "workpc"` talks to the agents leading the
 work on workpc. Every tool that acts on a project takes it.
 
 `open_project` and `list_projects` return a canonical `path` to use as `project` in later calls. On Windows, either slash style, case differences, trailing separators, and `.`/`..` segments are accepted consistently. For example, `E:/repo/App.slnx` and `E:\repo\App.slnx` identify the same open project. Unix paths remain case-sensitive.
@@ -161,7 +160,7 @@ whatever project a call names:
 
 | Tool | Arguments | Result |
 | --- | --- | --- |
-| `set_lead_panel_visibility` | `visible` (required) | Shows or hides the Lead panel, as **View: Toggle Lead** does; its shell goes on. Remembered. Returns `visible`. |
+| `set_lead_panel_visibility` | `visible` (required) | Shows or hides the Lead panel, as **View: Toggle Lead** does; its agents go on. Remembered. Returns `visible`. |
 | `set_projects_panel_visibility` | `visible` (required) | Shows or hides the Projects panel, as **View: Toggle Projects** does. Remembered. Returns `visible`. |
 | `set_right_panel_visibility` | `visible` (required) | Shows or hides the right panel (Solution Explorer, Search, Changes), as the toggle at the end of the status bar does. Remembered. Returns `visible`. |
 | `select_right_panel_tab` | `tab` (required: `explorer`, `search` or `changes`) | Shows that tab of the right panel, and the panel, as clicking the tab does; Changes only in a git repository. Remembered. Returns `tab`. |

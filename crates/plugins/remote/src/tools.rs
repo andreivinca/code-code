@@ -50,7 +50,7 @@ pub(crate) fn definitions() -> Vec<Value> {
         json!({
             "name": Tool::AddMachine.name(),
             "title": "Add machine",
-            "description": "Add another machine's code-code, reached with ssh (`code-code` on that machine's PATH; a password, when the machine wants one, is asked in the code-code window), and show it: its projects in the Projects panel and its Lead (the terminal where the agent leading the work there runs) in the Lead panel. Starts a code-code without a window there when none runs. The project list follows the projects that machine has open; list_projects gives them with their `host`. Pass `machine` with project \"@lead\" to the terminal tools to work with its Lead.",
+            "description": "Add another machine's code-code, reached with ssh (`code-code` on that machine's PATH; a password, when the machine wants one, is asked in the code-code window), and show it: its projects in the Projects panel and its Lead (the chat whose agents lead the work there, in its home folder) in the Lead panel. Starts a code-code without a window there when none runs. The project list follows the projects that machine has open; list_projects gives them with their `host`. Pass `machine` with project \"@lead\" to the chat tools to work with its Lead.",
             "inputSchema": { "type": "object", "properties": { "host": host, "program": program }, "required": ["host"] },
         }),
         json!({
@@ -113,7 +113,7 @@ async fn run(tool: Tool, args: &Value, host: &Host, reach: &Reach) -> anyhow::Re
             let value = json!({
                 "host": machine,
                 "projects": projects,
-                "hint": "Its projects are listed with this host; pass a project's path as `project` to build, start and the other tools, which run on that machine. Its Lead is project \"@lead\" with `machine` set to this host.",
+                "hint": "Its projects are listed with this host; pass a project's path as `project` to build, start and the other tools, which run on that machine. Its Lead is the chat of project \"@lead\" with `machine` set to this host.",
             });
             Ok(AgentToolReply { value, found: Some(Found::Machine(CodeCodeMachine::added(machine, reach))) })
         }

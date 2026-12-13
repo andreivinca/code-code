@@ -3,6 +3,7 @@
 
 use std::cell::RefCell;
 use std::collections::HashMap;
+use std::path::PathBuf;
 use std::rc::{Rc, Weak};
 
 use code_code_core::events::Events;
@@ -63,6 +64,11 @@ impl Hosts {
     /// The computer `machine` is, as it said when last connected.
     pub(crate) fn computer(&self, machine: &str) -> Option<String> {
         self.connections.borrow().get(machine).and_then(|host| host.computer())
+    }
+
+    /// The home folder on `machine`, as it said when last connected.
+    pub(crate) fn home(&self, machine: &str) -> Option<PathBuf> {
+        self.connections.borrow().get(machine).and_then(|host| host.home())
     }
 
     /// What the plugins of `machine` open, as it said when last connected.

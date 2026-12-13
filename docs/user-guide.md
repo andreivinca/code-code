@@ -15,14 +15,16 @@ code-code context [project]    # what you have in front of you, as JSON, for age
 - **Title bar:** `code-code` and the ☰ menu, above the first panel on the left (before the
   document tabs when both are hidden), the open document tabs, the run toolbar, the solution
   name and the window buttons.
-- **Lead** (far left): one terminal, the machine's Lead, where the agent that leads the work
-  on that machine runs (start Claude in it to orchestrate the projects). It runs in your home
-  folder, whichever project is shown, and stays when projects close. It shows this machine's
-  Lead, or another machine's, picked with the button on that machine's bar in the Projects
-  panel: you type in the agent working there. Its header shows where the Lead is: **This
+- **Lead** (far left): the machine's Lead, a chat with the coding agents that lead the work
+  on that machine (Claude orchestrating the projects, say). They work in your home folder,
+  whichever project is shown, and go on when projects close or the window does. The chat is
+  the same as the Chat panel's, and the button beside the machine's name starts a new
+  thread. It shows this machine's Lead, or another machine's, picked with the button on that
+  machine's bar in the Projects panel: you talk to the agents working there. Its header shows where the Lead is: **This
   Machine**, `./workpc` for a machine added here, `../buildbox` for a machine workpc added,
   a dot more for each machine further. That name is a menu of the machines beside it, and
-  the back button before it goes one step up. **+** at the top right adds a machine. When its shell ends, **Start Shell** starts another. The panel icon in
+  the back button before it goes one step up. **+** at the top right adds a machine. While
+  another machine cannot be reached, it says why, with **Reconnect**. The panel icon in
   the Projects panel's part of the status bar (beside MCP), ☰ > View > Lead or Ctrl+Alt+`
   shows or hides the panel. Drag its right edge to resize.
 - **Projects panel** (left): the open projects. Drag its right edge to resize; the panel icon

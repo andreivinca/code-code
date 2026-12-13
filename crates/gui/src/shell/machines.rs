@@ -6,6 +6,7 @@ use code_code_core::plugin::remote::{Flow, Opening};
 use gpui_kit::*;
 
 use super::Shell;
+use super::lead_panel::ShownLead;
 
 impl Shell {
     /// Start the flow that adds a machine of remote plugin `kind`, in the palette
@@ -52,5 +53,24 @@ impl Shell {
             self.show_error("Could not show the Lead", &format!("{error:#}"), cx);
         }
         self.sync(window, cx);
+    }
+
+    /// Connect to the machine added as `machine` again, after its connection ended.
+    pub fn connect_machine(&mut self, machine: Option<&str>, window: &mut Window, cx: &mut Context<Self>) {
+        if let Some(machine) = machine.and_then(|name| self.ide.read().machine(name).cloned()) {
+            machine.connect();
+        }
+        self.sync(window, cx);
+    }
+
+    /// The Lead the Lead panel shows, as the engine has it, and the names of every
+    /// machine added, whose Leads' chats the panel keeps.
+    pub(super) fn lead(&self) -> (ShownLead, Vec<String>) {
+        let ide = self.ide.read();
+        let machine = ide.lead_machine();
+        let name = machine.map(|machine| machine.name());
+        let dir = ide.lead_dir(name.as_deref()).ok().map(|dir| dir.to_string_lossy().into_owned());
+        let shown = ShownLead { connection: machine.map(|machine| machine.connection()), machine: name, dir };
+        (shown, ide.machines().iter().map(|entry| entry.name()).collect())
     }
 }

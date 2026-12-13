@@ -1,4 +1,4 @@
-//! The other machines added to the engine: the list of them, the Lead shown, and
+//! The other machines added to the engine: the list of them, whose Lead shows, and
 //! keeping the project list in step with the projects each has open and the
 //! machines each added.
 
@@ -8,7 +8,6 @@ use smol::channel::Receiver;
 
 use super::{Ide, MachineEntry, ProjectEntry};
 use crate::events::Events;
-use crate::handle::WorkspaceHandle;
 use crate::paths::same_path;
 use crate::plugin::Plugins;
 use crate::plugin::remote::{AgentTools, Found, RemoteMachine, RemotePlugin, RemoteProject, is_within, reached_through, through_all};
@@ -71,15 +70,6 @@ impl Ide {
             return;
         };
         machine.connect();
-        machine.lead().connect();
-    }
-
-    /// The Lead to show: that of the machine [`Self::show_lead`] chose, else this machine's.
-    pub fn lead_shown(&mut self) -> WorkspaceHandle {
-        if let Some(machine) = self.lead_machine() {
-            return WorkspaceHandle::Remote(machine.lead());
-        }
-        WorkspaceHandle::Local { workspace: self.lead_workspace(), frontend: self.frontend }
     }
 
     /// Let the remote plugins serve this engine's projects to others; `tools` runs the
@@ -152,7 +142,6 @@ impl Ide {
         let (gone, kept): (Vec<MachineEntry>, Vec<MachineEntry>) = std::mem::take(&mut self.machines).into_iter().partition(|entry| is_within(&entry.name(), name));
         self.machines = kept;
         for entry in gone {
-            entry.machine.lead().disconnect();
             entry.machine.disconnect();
             let on_it: Vec<usize> = self.projects_on(&entry.name()).collect();
             for ix in on_it.into_iter().rev() {

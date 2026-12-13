@@ -1,4 +1,7 @@
-//! Reaching the agent-chat host of a machine, which runs the agents of its projects.
+//! Reaching the agent-chat host of a machine, which runs the agents of its projects
+//! and of its Lead.
+
+use std::path::PathBuf;
 
 use super::Ide;
 use crate::chat::{self, ChatLink};
@@ -18,5 +21,15 @@ impl Ide {
                 Box::pin(std::future::ready(Err(error)))
             }
         }
+    }
+
+    /// The folder the agents of the Lead of `machine` work in: the home folder there
+    /// (this machine's for `None`), which another machine says once connected.
+    pub fn lead_dir(&self, machine: Option<&str>) -> anyhow::Result<PathBuf> {
+        let Some(name) = machine else {
+            return dirs::home_dir().ok_or_else(|| anyhow::anyhow!("This machine has no home folder"));
+        };
+        let machine = self.machine(name).ok_or_else(|| anyhow::anyhow!("No machine {name} is added"))?;
+        machine.home().ok_or_else(|| anyhow::anyhow!("{name} has not said its home folder: it is not connected"))
     }
 }

@@ -16,7 +16,6 @@ use code_code_core::workspace::{DebugView, Document, Focus, ProjectInfo, RowInfo
 use serde::{Deserialize, Serialize};
 
 use crate::host::Host;
-use crate::protocol::Target;
 use crate::screen::ScreenDelta;
 use crate::text::TextDelta;
 
@@ -290,8 +289,8 @@ pub struct Replica {
     id: WorkspaceId,
     /// The machine's name here: as `ssh` names it, after the machines it is reached through.
     machine: String,
-    /// What it shows there: a project, or the Lead.
-    target: Target,
+    /// The path there of the project it is the workspace of.
+    path: PathBuf,
     /// The connection to the other machine, once there is one.
     host: Option<Rc<Host>>,
     /// The id the other machine gave the workspace, once attached.
@@ -312,12 +311,12 @@ pub(crate) struct TextEdit {
 }
 
 impl Replica {
-    pub(crate) fn new(machine: &str, target: Target) -> Self {
+    pub(crate) fn new(machine: &str, path: PathBuf) -> Self {
         let data = WorkspaceData { status: format!("Connecting to {machine}..."), ..WorkspaceData::default() };
         Self {
             id: WorkspaceId::next(),
             machine: machine.to_string(),
-            target,
+            path,
             host: None,
             remote_id: None,
             frontend: None,
@@ -331,9 +330,9 @@ impl Replica {
         self.id
     }
 
-    /// What it shows on the other machine: a project, or the Lead.
-    pub(crate) fn target(&self) -> &Target {
-        &self.target
+    /// The path there of the project it is the workspace of.
+    pub(crate) fn path(&self) -> &Path {
+        &self.path
     }
 
     pub fn connection(&self) -> &Connection {

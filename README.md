@@ -29,14 +29,14 @@ JavaScript code intelligence from TypeScript's. Runs on Windows and Linux.
     with their status; click one to see its diff against HEAD.
 - **Go to File** (Ctrl+P): fuzzy file finder, like VS Code's.
 - **Command palette** (Ctrl+Shift+P): every command by name, with its key.
-- **The Lead** (far left): one terminal per machine, where the agent leading the work on
-  that machine runs (Claude orchestrating the projects, say). It lives in the engine, so the
-  window that shows it is only a view of it.
+- **The Lead** (far left): one chat per machine with the coding agents leading the work on
+  that machine (Claude orchestrating the projects, say), working in its home folder. The
+  agents run in agent-chat's host on that machine, so they go on with the window closed.
 - **Other machines** (**+** in the Lead panel's header > Add Remote code-code Machine...):
   another machine's code-code, reached over ssh like VS Code's Remote-SSH. The Projects panel
   is a tree that follows the Lead: the projects of the machine whose Lead you see, kept in step
   with the ones it has open, then each machine it added, with the computer's name (`user@host`)
-  and a button that shows its Lead in the Lead panel, to type in. Expanded, a machine shows its
+  and a button that shows its Lead in the Lead panel, to talk to. Expanded, a machine shows its
   projects and the machines it added, whose projects and Leads you can go on to through it (`../buildbox`, two hops away), with no keys copied anywhere. Back in the
   Lead's header goes one step up. Its projects run there, and both machines
   share their live workspaces: files, terminals, builds and debugging.
@@ -190,7 +190,7 @@ user follow what an agent does, and the work never needs them. Their description
 
 Tools take an optional `project` (name, git branch or solution path); the
 default is the project shown in the IDE. `project: "@lead"` is this machine's
-Lead, the terminal left of the Projects panel. `machine` (a host of `list_machines`) runs a
+Lead, the chat left of the Projects panel, for the chat tools. `machine` (a host of `list_machines`) runs a
 call on that machine: `project: "@lead", machine: "workpc"` is workpc's Lead.
 
 The server tells agents how to use it, then adds the user's own suggestions from

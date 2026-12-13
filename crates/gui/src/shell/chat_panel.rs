@@ -5,20 +5,15 @@
 //! machine. The button on a project's row shows its chat; the engine remembers which.
 
 use std::collections::HashMap;
-use std::path::Path;
 
-use agent_chat_ui::chat::ChatView;
-use agent_chat_ui::store::{AppStore, Open, StoreEvent};
-use agent_chat_ui::windows;
 use code_code_chat::link::Opener;
-use code_code_chat::runtime;
-use code_code_chat::threads::DEFAULT_AGENT;
 use code_code_core::state::{ChatProject, SharedState};
+use gpui_kit::assets::IconName as AssetIcon;
 use gpui_kit::component::{ActiveTheme as _, IconName, v_flex};
 use gpui_kit::*;
-use loft_protocol::HarnessId;
 
 use super::Shell;
+use super::agent_chat::AgentChat;
 use super::column::{self, ResizeDrag};
 use crate::ui::{buttons, panel_header};
 
@@ -51,11 +46,7 @@ pub struct ChatPanel {
 /// A project's chat.
 struct ProjectChat {
     name: SharedString,
-    /// The folder the agents work in, on the project's machine.
-    dir: String,
-    store: Entity<AppStore>,
-    view: Entity<ChatView>,
-    _events: Subscription,
+    chat: AgentChat,
 }
 
 impl ChatPanel {
@@ -79,47 +70,20 @@ impl ChatPanel {
     pub(super) fn show(&mut self, chat: Option<ShownChat>, listed: &[ChatProject], window: &mut Window, cx: &mut Context<Self>) {
         self.chats.retain(|project, _| listed.contains(project));
         self.shown = chat.as_ref().map(|chat| chat.project.clone());
-        if let Some(ShownChat { project, name, dir }) = chat {
-            if !self.chats.contains_key(&project) {
-                let chat = self.open(&project, name, dir, window, cx);
-                self.chats.insert(project.clone(), chat);
-            }
-            if let Some(chat) = self.chats.get(&project) {
-                windows::embed(window.window_handle(), &chat.store, cx);
-            }
+        if let Some(ShownChat { project, name, dir }) = chat
+            && !self.chats.contains_key(&project)
+        {
+            let chat = AgentChat::open(&self.opener, self.shell.clone(), project.machine.clone(), dir, window, cx);
+            self.chats.insert(project, ProjectChat { name: name.into(), chat });
         }
         cx.notify();
     }
 
-    /// The chat of `project`, on the thread of its folder `dir` that changed last.
-    fn open(&self, project: &ChatProject, name: String, dir: String, window: &mut Window, cx: &mut Context<Self>) -> ProjectChat {
-        let place = self.opener.place(project.machine.clone());
-        let open = Open::Latest { dir: dir.clone(), harness: HarnessId(DEFAULT_AGENT.to_string()) };
-        let store = cx.new(|cx| AppStore::new(runtime::handle(), place, open, cx));
-        let view = cx.new(|cx| ChatView::new(store.clone(), window, cx));
-        let events = cx.subscribe_in(&store, window, Self::on_store_event);
-        ProjectChat { name: name.into(), dir, store, view, _events: events }
-    }
-
-    /// The chat asks for what the window does: a file it names opens in the project's editor.
-    fn on_store_event(&mut self, store: &Entity<AppStore>, event: &StoreEvent, window: &mut Window, cx: &mut Context<Self>) {
-        let StoreEvent::OpenFile { thread_id, rel_path } = event else {
-            return;
-        };
-        let Some(cwd) = store.read(cx).thread_cwd(thread_id, cx) else {
-            return;
-        };
-        let path = Path::new(&cwd).join(rel_path);
-        let _ = self.shell.update(cx, |shell, cx| shell.open_chat_file(path, window, cx));
-    }
-
     /// Start a new thread in the shown project's folder.
     fn new_thread(&mut self, cx: &mut Context<Self>) {
-        let Some(chat) = self.shown.as_ref().and_then(|shown| self.chats.get(shown)) else {
-            return;
-        };
-        let open = Open::New { dir: chat.dir.clone(), harness: HarnessId(DEFAULT_AGENT.to_string()) };
-        chat.store.update(cx, |store, cx| store.open_thread(open, cx));
+        if let Some(shown) = self.shown.as_ref().and_then(|shown| self.chats.get(shown)) {
+            shown.chat.new_thread(cx);
+        }
     }
 
     /// Hide the panel when it shows a chat, else show the chat of the project shown;
@@ -137,7 +101,7 @@ impl ChatPanel {
             .gap_1()
             .text_sm()
             .child(div().flex_1().min_w_0().truncate().font_weight(FontWeight::SEMIBOLD).child(name))
-            .child(buttons::icon_button("chat-new-thread", IconName::Plus, "New Chat").on_click(cx.listener(|this, _, _, cx| this.new_thread(cx))))
+            .child(buttons::icon_button("chat-new-thread", AssetIcon::MessageSquarePlus, "New Chat").on_click(cx.listener(|this, _, _, cx| this.new_thread(cx))))
             .child(buttons::icon_button("chat-close", IconName::Close, "Hide Chat").on_click(move |_, _, cx| {
                 let _ = close_shell.update(cx, |shell, cx| shell.show_chat(None, cx));
             }))
@@ -147,7 +111,7 @@ impl ChatPanel {
 impl Render for ChatPanel {
     fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let background = cx.theme().background;
-        let shown = self.shown.as_ref().and_then(|shown| self.chats.get(shown)).map(|chat| (chat.name.clone(), chat.view.clone()));
+        let shown = self.shown.as_ref().and_then(|shown| self.chats.get(shown)).map(|shown| (shown.name.clone(), shown.chat.view().clone()));
         let panel = v_flex()
             .id("chat-panel")
             .relative()

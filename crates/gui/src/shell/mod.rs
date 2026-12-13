@@ -1,8 +1,10 @@
-//! The window root: the Lead panel and the Projects panel on the left, the Chat panel
-//! beside them while it shows a project's chat, and the view of the workspace shown. The engine's [`Ide`] holds the projects; the shell keeps
+//! The window root: the Lead panel (the chat leading the work on a machine) and the
+//! Projects panel on the left, the Chat panel beside them while it shows a project's
+//! chat, and the view of the workspace shown. The engine's [`Ide`] holds the projects; the shell keeps
 //! one view per loaded workspace, hands each the engine's events, and asks the questions only
 //! a window can (save before closing?).
 
+mod agent_chat;
 mod chat;
 mod chat_panel;
 mod close_guard;
@@ -68,10 +70,9 @@ impl Shell {
         let startup_error = mcp_error.into_iter().chain(remote_error).reduce(|first, second| format!("{first}; {second}"));
         let weak = cx.weak_entity();
         let projects = cx.new(|cx| ProjectsPanel::new(weak.clone(), ide.read().state().clone(), window, cx));
-        let lead = ide.update(Ide::lead_shown);
         let toasts = cx.new(|_| Toasts::default());
-        let lead = cx.new(|cx| LeadPanel::new(weak.clone(), remote_commands.clone(), lead, ide.read().state().clone(), cx));
         let opener = Opener::new(&ide);
+        let lead = cx.new(|_| LeadPanel::new(weak.clone(), remote_commands.clone(), opener.clone(), ide.read().state().clone()));
         let chat = cx.new(|_| ChatPanel::new(weak.clone(), opener, ide.read().state().clone()));
         let mut this = Self { ide, projects, lead, chat, views: HashMap::new(), shown: None, toasts, open_commands, remote_commands };
         this.listen(window, cx);
@@ -115,9 +116,6 @@ impl Shell {
     fn on_event(&mut self, event: Event, window: &mut Window, cx: &mut Context<Self>) {
         match event {
             Event::ProjectsChanged => self.sync(window, cx),
-            Event::WorkspaceChanged(id) if id == self.lead_id(cx) => {
-                self.lead.update(cx, |panel, cx| panel.reconcile(window, cx));
-            }
             Event::WorkspaceChanged(id) => {
                 if let Some(view) = self.views.get(&id).cloned() {
                     view.update(cx, |view, cx| view.reconcile(window, cx));
@@ -129,9 +127,6 @@ impl Shell {
                 if let Some(view) = self.views.get(&workspace).cloned() {
                     view.update(cx, |view, cx| view.on_disk_changed(structure, cx));
                 }
-            }
-            Event::TerminalChanged { workspace, terminal } if workspace == self.lead_id(cx) => {
-                self.lead.update(cx, |panel, cx| panel.terminal_changed(terminal, cx));
             }
             Event::TerminalChanged { workspace, terminal } => {
                 if let Some(view) = self.views.get(&workspace).cloned() {
@@ -155,16 +150,8 @@ impl Shell {
         }
     }
 
-    /// The workspace of the Lead shown.
-    fn lead_id(&self, cx: &App) -> WorkspaceId {
-        self.lead.read(cx).model().id()
-    }
-
-    /// The workspace `id`, as this window holds it: a view's, or the Lead's.
+    /// The workspace `id`, as this window holds it: a view's.
     fn handle_by_id(&self, id: WorkspaceId, cx: &App) -> Option<WorkspaceHandle> {
-        if id == self.lead_id(cx) {
-            return Some(self.lead.read(cx).model().clone());
-        }
         self.views.get(&id).map(|view| view.read(cx).model().clone())
     }
 
@@ -196,8 +183,8 @@ impl Shell {
             ide.active().map(|ix| format!("{} - code-code", ide.projects()[ix].name()))
         };
         window.set_window_title(title.as_deref().unwrap_or("code-code"));
-        let lead = self.ide.update(Ide::lead_shown);
-        self.lead.update(cx, |panel, cx| panel.show(lead, cx));
+        let (lead, machines) = self.lead();
+        self.lead.update(cx, |panel, cx| panel.show(lead, &machines, window, cx));
         let (chat, listed) = self.chats();
         self.chat.update(cx, |panel, cx| panel.show(chat, &listed, window, cx));
         self.projects.update(cx, |_, cx| cx.notify());

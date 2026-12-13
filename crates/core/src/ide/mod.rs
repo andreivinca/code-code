@@ -62,9 +62,6 @@ pub struct Ide {
     machines: Vec<MachineEntry>,
     /// The start page's workspace, while a frontend shows it (no project is open).
     start: Option<Model<Workspace>>,
-    /// This machine's Lead: the one terminal, in no project, where the agent leading
-    /// the work on this machine runs. Made, with its shell, the first time one asks for it.
-    lead: Option<Model<Workspace>>,
     /// The kinds of project whose tools have been checked for (and installed) this session.
     tools_checked: Vec<String>,
     /// Who the frontend of this process (the window) is to its workspaces.
@@ -169,7 +166,6 @@ impl Ide {
             active: None,
             machines,
             start: None,
-            lead: None,
             tools_checked: Vec::new(),
             frontend: FrontendId::next(),
             activity: activity.clone(),
@@ -260,21 +256,9 @@ impl Ide {
         self.projects.iter().filter_map(|p| p.handle(self.frontend)).chain(start).collect()
     }
 
-    /// The workspaces loaded in this process, the start page's and the Lead's included.
+    /// The workspaces loaded in this process, the start page's included.
     pub fn loaded_here(&self) -> Vec<Model<Workspace>> {
-        self.projects.iter().filter_map(|p| p.workspace.clone()).chain(self.start.clone()).chain(self.lead.clone()).collect()
-    }
-
-    /// The workspace of this machine's Lead, in no project and running here whichever
-    /// project is shown; made, with its shell, the first time.
-    pub fn lead_workspace(&mut self) -> Model<Workspace> {
-        if let Some(lead) = &self.lead {
-            return lead.clone();
-        }
-        let lead = self.new_workspace(None);
-        lead.update(Workspace::new_terminal_tab);
-        self.lead = Some(lead.clone());
-        lead
+        self.projects.iter().filter_map(|p| p.workspace.clone()).chain(self.start.clone()).collect()
     }
 
     /// The start page's workspace (a shell, no project), made the first time a frontend

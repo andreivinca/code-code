@@ -259,6 +259,8 @@ Short records of choices that are not obvious from the code. Newest last.
   last (the button on a machine's bar in the always-grouped Projects panel, or adding a
   machine, from the Lead panel's header); the filter's **Follow the Lead** shows the projects
   of whichever machine that is. Picking a machine in the filter no longer moves the Lead.
+- **Amended (D-21):** the Lead is a chat with the agents of its machine, in its home folder,
+  no longer a terminal.
 
 ## D-19 Going from machine to machine, through the machines that added them
 
@@ -309,3 +311,21 @@ Short records of choices that are not obvious from the code. Newest last.
   it beside its code-code. code-code builds with agent-chat checked out beside it. The
   chat's keys are bound in its own key context (`AgentChat`), without its Quit. An approval
   an agent waits for is answered in the panel; MCP only sees that it waits.
+
+## D-21 The Lead is a chat
+
+- **Context:** the Lead was a terminal per machine (D-18) where the user started the agent
+  leading the work there. On another machine every key crossed the network, as in any remote
+  terminal. The projects' chats (D-20) do better: the composer is here and only messages
+  cross.
+- **Decision:** the Lead is a chat with agent-chat's host on its machine, in the home folder
+  there, whose latest thread it opens. The Lead's terminal is gone: the engine keeps no Lead
+  workspace, a remote machine no longer serves one (`Attach` takes a project's path), and its
+  `Welcome` says its home folder instead. The Lead panel keeps its header (the machine path,
+  back, adding machines) and shows the chat of the Lead's machine, or why it cannot be reached.
+  Over MCP, `project: "@lead"` names the Lead's chat for the chat tools; the terminal tools and
+  `get_status` refuse it. A file a chat names opens in the project of that machine holding it,
+  so the Lead and the projects' chats open files the same way.
+- **Consequences:** the Lead and a project's chat show in one window together, so agent-chat
+  finds the store a row belongs to by its thread rather than by its window. An agent that
+  used the Lead's terminal over MCP talks to the Lead's chat instead.

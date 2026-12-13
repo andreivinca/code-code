@@ -52,6 +52,8 @@ pub struct Host {
     ended: RefCell<Option<Ending>>,
     /// The computer the machine is, once it said (`me@workpc`).
     computer: RefCell<Option<String>>,
+    /// The home folder there, once it said.
+    home: RefCell<Option<PathBuf>>,
     /// What its plugins open, once it said.
     openings: RefCell<Vec<Opening>>,
     /// Where the machine's list of projects goes each time it changes, while this
@@ -155,6 +157,7 @@ impl Host {
             frontend: Cell::new(None),
             ended: RefCell::new(None),
             computer: RefCell::new(None),
+            home: RefCell::new(None),
             openings: RefCell::new(Vec::new()),
             projects: Followed::new(),
             machines: Followed::new(),
@@ -214,6 +217,11 @@ impl Host {
     /// The computer the machine is, once it said (`me@workpc`).
     pub(crate) fn computer(&self) -> Option<String> {
         self.computer.borrow().clone()
+    }
+
+    /// The home folder there, once it said.
+    pub(crate) fn home(&self) -> Option<PathBuf> {
+        self.home.borrow().clone()
     }
 
     /// What its plugins open, once it said.
@@ -426,8 +434,8 @@ impl Host {
     /// Ask for the workspace `copy` is the copy of; the answer fills the copy as soon
     /// as it arrives.
     fn request_attach(&self, copy: &Model<Replica>) -> Answer {
-        let target = copy.read().target().clone();
-        self.request_then(Request::Attach { target }, Then::Attach(copy.downgrade()))
+        let path = copy.read().path().to_path_buf();
+        self.request_then(Request::Attach { path }, Then::Attach(copy.downgrade()))
     }
 
     /// Stop showing the workspace the other machine knows as `workspace`.
@@ -468,7 +476,7 @@ impl Host {
 
     fn on_message(&self, message: ServerMessage) {
         match message {
-            ServerMessage::Welcome { version, frontend, computer, protocol, openings } => {
+            ServerMessage::Welcome { version, frontend, computer, home, protocol, openings } => {
                 if let Some(theirs) = protocol.filter(|&theirs| theirs != protocol::PROTOCOL) {
                     self.end(Ending::because(format!(
                         "{} has code-code {version}, which speaks protocol {theirs}; this machine has code-code {}, which speaks {}: update the older one",
@@ -480,6 +488,7 @@ impl Host {
                 }
                 self.frontend.set(Some(frontend));
                 *self.computer.borrow_mut() = Some(computer).filter(|computer| !computer.is_empty());
+                *self.home.borrow_mut() = home;
                 *self.openings.borrow_mut() = openings;
                 self.events.emit(Event::ProjectsChanged);
             }
@@ -578,7 +587,7 @@ impl Host {
             Ok(_) => copy.update(|copy| copy.go_offline("unexpected answer".into())),
             Err(error) => {
                 copy.update(|copy| copy.go_offline(error.clone()));
-                let title = format!("Could not open {} on {}", copy.read().target().describe(), self.machine);
+                let title = format!("Could not open {} on {}", copy.read().path().display(), self.machine);
                 self.events.emit(Event::Error { workspace: Some(copy.read().id()), title, message: error.clone() });
             }
         }

@@ -42,10 +42,10 @@
 - Agents wait for events (builds, apps, the debugger, saves, branch switches) instead of
   polling, and read the user's editor context (file, caret, selection), also as
   `code-code context` for hooks.
-- The Lead: one terminal per machine, left of the Projects panel, where the agent leading the
-  work there runs (also `project: "@lead"` over MCP); the panels can be hidden.
+- The Lead: one chat per machine, left of the Projects panel, with the agents leading the
+  work there, in its home folder (also `project: "@lead"` over MCP); the panels can be hidden.
 - Other machines: add a machine instead of single projects; picking it shows its projects,
-  kept in step with the ones it has open, and its Lead, to type in (`machine` over MCP).
+  kept in step with the ones it has open, and its Lead, to talk to (`machine` over MCP).
   Search and group by machine in the Projects panel.
 - Machines of machines (D-19): follow the Lead to a machine another machine added, through
   that machine's code-code (`../buildbox`), and back.

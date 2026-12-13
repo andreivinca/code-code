@@ -36,6 +36,22 @@ impl Ide {
             .ok_or_else(|| anyhow::anyhow!("No project is open"))
     }
 
+    /// The project of `machine` (this one for `None`) whose folder holds `path`, the
+    /// innermost one if several do.
+    pub fn project_holding(&self, machine: Option<&str>, path: &Path) -> Option<usize> {
+        let spelled = path.to_string_lossy();
+        self.projects
+            .iter()
+            .enumerate()
+            .filter(|(_, p)| p.remote().map(|remote| remote.location()).as_deref() == machine)
+            .filter(|(_, p)| match machine {
+                None => paths::relative_to(path, p.dir()).is_some(),
+                Some(_) => paths::spelled_within(&spelled, &p.dir().to_string_lossy()),
+            })
+            .max_by_key(|(_, p)| p.dir().as_os_str().len())
+            .map(|(ix, _)| ix)
+    }
+
     /// The remote project whose folder holds `path` (the innermost one if several do).
     /// `path` is spelled the way that project's machine spells its paths.
     pub fn remote_project_for_path(&self, path: &str) -> Option<usize> {

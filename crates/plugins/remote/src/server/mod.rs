@@ -1,4 +1,4 @@
-//! Serving this machine's projects and Lead to code-codes of other machines. Each
+//! Serving this machine's projects and chats to code-codes of other machines. Each
 //! connection is a session: a frontend of this engine, like the window, that
 //! shows the workspaces it attached to and sends them commands. What changes in
 //! them is sent back as [`WorkspaceUpdate`](crate::replica::WorkspaceUpdate)s, a few at a time; the lists of projects

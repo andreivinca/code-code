@@ -11,7 +11,7 @@ use serde_json::{Value, json};
 
 use super::{Target, resolve};
 use crate::reports;
-use crate::{Tool, ToolArgs};
+use crate::ToolArgs;
 
 /// How a call names a tab: nothing (the tab shown), a terminal's index, or a tab's id or title.
 fn selector(which: Option<&Value>) -> anyhow::Result<TabSelector<'_>> {
@@ -44,7 +44,7 @@ pub(super) fn get_terminal_output(ide: &Model<Ide>, args: &ToolArgs) -> anyhow::
     Ok(reports::terminal_output_json(&workspace, tab, tail))
 }
 
-/// The panel a terminal tool acts on: a project's bottom panel, or the Lead's one terminal.
+/// The panel a terminal tool acts on: a project's bottom panel.
 struct Panel {
     /// Whose panel it is.
     target: Target,
@@ -53,20 +53,10 @@ struct Panel {
 }
 
 impl Panel {
-    /// The panel of the project a call names, or of the Lead.
+    /// The panel of the project a call names.
     fn of(ide: &Model<Ide>, args: &ToolArgs) -> anyhow::Result<Panel> {
         ide.update(|ide| {
             let target = Target::named(ide, args)?;
-            Ok(Panel { target, workspace: target.workspace(ide)? })
-        })
-    }
-
-    /// The panel of the project a call names, for `tool`, which is not for the Lead:
-    /// it has one terminal, in its own panel.
-    fn of_project(ide: &Model<Ide>, args: &ToolArgs, tool: Tool) -> anyhow::Result<Panel> {
-        ide.update(|ide| {
-            let target = Target::named(ide, args)?;
-            anyhow::ensure!(!matches!(target, Target::Lead), "The Lead has one terminal, in its own panel; {} is for a project's terminals", tool.name());
             Ok(Panel { target, workspace: target.workspace(ide)? })
         })
     }
@@ -102,7 +92,7 @@ pub(super) fn list_terminals(ide: &Model<Ide>, args: &ToolArgs) -> anyhow::Resul
 
 /// Open a shell in a project's bottom panel, and submit a command to it when the call gives one.
 pub(super) fn open_terminal(ide: &Model<Ide>, args: &ToolArgs) -> anyhow::Result<Value> {
-    let panel = Panel::of_project(ide, args, Tool::OpenTerminal)?;
+    let panel = Panel::of(ide, args)?;
     let select = args.boolean("select", true)?;
     let title = args.string("title")?;
     let cwd = args.string("cwd")?.map(|path| paths::normalize(Path::new(path)));
@@ -206,7 +196,7 @@ pub(super) fn get_terminal_selection(ide: &Model<Ide>, args: &ToolArgs) -> anyho
 
 /// Move a terminal's tab to another place among its project's terminals.
 pub(super) fn move_terminal(ide: &Model<Ide>, args: &ToolArgs) -> anyhow::Result<Value> {
-    let panel = Panel::of_project(ide, args, Tool::MoveTerminal)?;
+    let panel = Panel::of(ide, args)?;
     let tab = terminal(&panel.workspace.read(), args)?;
     let to = args.required_index("to", "terminal index")?;
     panel.workspace.update(|w| w.move_panel_tab(tab, to))?;
@@ -216,7 +206,7 @@ pub(super) fn move_terminal(ide: &Model<Ide>, args: &ToolArgs) -> anyhow::Result
 
 /// Show or hide a project's bottom panel.
 pub(super) fn set_bottom_panel_visibility(ide: &Model<Ide>, args: &ToolArgs) -> anyhow::Result<Value> {
-    let panel = Panel::of_project(ide, args, Tool::SetBottomPanelVisibility)?;
+    let panel = Panel::of(ide, args)?;
     let visible = args.required_boolean("visible")?;
     panel.workspace.update(|w| w.set_bottom_panel_visible(visible));
     let listing = reports::bottom_panel_json(&panel.workspace.read());

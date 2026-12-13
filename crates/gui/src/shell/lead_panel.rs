@@ -1,24 +1,26 @@
-//! The Lead panel, left of the Projects panel: the one terminal where the agent
-//! leading the work on a machine runs. It shows this machine's Lead, or the Lead of
-//! the machine chosen last; the terminal runs on that machine. Its header goes from
-//! machine to machine, as a path that starts at this machine (`../buildbox` is a
-//! machine buildbox, added by a machine added here), and adds machines.
+//! The Lead panel, left of the Projects panel: the chat with the coding agents that
+//! lead the work on a machine, in its home folder. It shows this machine's Lead, or
+//! the Lead of the machine chosen last; the agents run in agent-chat's host on that
+//! machine. Its header goes from machine to machine, as a path that starts at this
+//! machine (`../buildbox` is a machine buildbox, added by a machine added here), and
+//! adds machines.
 
+use std::collections::HashMap;
 use std::rc::Rc;
 
-use code_code_core::events::TerminalId;
-use code_code_core::handle::WorkspaceHandle;
+use code_code_chat::link::Opener;
 use code_code_core::plugin::remote::{Connection, reached_through, through_all};
 use code_code_core::state::SharedState;
-use code_code_core::workspace::{Command, Focus};
+use gpui_kit::assets::IconName as AssetIcon;
 use gpui_kit::component::button::{Button, ButtonVariants as _};
 use gpui_kit::component::menu::{DropdownMenu as _, PopupMenuItem};
 use gpui_kit::component::{ActiveTheme as _, IconName, Sizable as _, v_flex};
+use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
 
 use super::Shell;
+use super::agent_chat::AgentChat;
 use super::column::{self, ResizeDrag};
-use crate::terminal::TerminalView;
 use crate::ui::{buttons, panel_header};
 use crate::workspace::RemoteCommand;
 
@@ -34,14 +36,26 @@ pub struct LeadPanel {
     shell: WeakEntity<Shell>,
     /// The remote plugins' entries that add a machine, each a button of the header.
     remote_commands: Rc<[RemoteCommand]>,
-    /// The workspace of the Lead shown.
-    model: WorkspaceHandle,
-    /// The view of its terminal, while it has one.
-    view: Option<(TerminalId, Entity<TerminalView>)>,
+    /// How the chats reach the host of each machine: through the engine.
+    opener: Opener,
+    /// The Lead shown.
+    shown: ShownLead,
+    /// The chat of each machine whose Lead showed since the window opened, by its
+    /// name (`None` for this one), kept with its thread and what is typed in it.
+    chats: HashMap<Option<String>, AgentChat>,
     state: SharedState,
     width: Pixels,
-    /// The engine's focus request this panel acted on last.
-    focus_serial: u64,
+}
+
+/// The Lead the panel shows, as the shell reads it from the engine.
+#[derive(Clone, Default)]
+pub struct ShownLead {
+    /// Its machine; `None` for this one.
+    pub machine: Option<String>,
+    /// Whether that machine can be reached; `None` for this one.
+    pub connection: Option<Connection>,
+    /// The folder its agents work in, the home folder there, once known.
+    pub dir: Option<String>,
 }
 
 /// The machine whose Lead shows, and where the header's menu goes instead.
@@ -64,38 +78,31 @@ struct Place {
 }
 
 impl LeadPanel {
-    /// The panel of the Lead `model`, as wide as it was last time, whose header adds
-    /// machines with `remote_commands`.
-    pub(super) fn new(
-        shell: WeakEntity<Shell>,
-        remote_commands: Rc<[RemoteCommand]>,
-        model: WorkspaceHandle,
-        state: SharedState,
-        cx: &mut Context<Self>,
-    ) -> Self {
+    /// The panel, as wide as it was last time and showing nothing until the shell says
+    /// which Lead, whose header adds machines with `remote_commands` and whose chats
+    /// reach their hosts with `opener`.
+    pub(super) fn new(shell: WeakEntity<Shell>, remote_commands: Rc<[RemoteCommand]>, opener: Opener, state: SharedState) -> Self {
         let width = state.borrow().lead_width.map(px).unwrap_or(px(420.)).clamp(MIN_PANEL_WIDTH, MAX_PANEL_WIDTH);
-        // The keyboard stays where the window puts it at start; later requests move it here.
-        let (_, focus_serial) = model.read().focus_request();
-        let mut this = Self { shell, remote_commands, model, view: None, state, width, focus_serial };
-        this.sync_view(cx);
-        this
+        Self { shell, remote_commands, opener, shown: ShownLead::default(), chats: HashMap::new(), state, width }
     }
 
-    /// The workspace of the Lead shown.
-    pub fn model(&self) -> &WorkspaceHandle {
-        &self.model
-    }
-
-    /// Show the Lead `model` from now on, unless it is shown.
-    pub fn show(&mut self, model: WorkspaceHandle, cx: &mut Context<Self>) {
-        if model == self.model {
-            return;
+    /// Show the Lead `shown`, opening its chat once its machine can be reached. The
+    /// chats of machines no longer among `machines` go.
+    pub(super) fn show(&mut self, shown: ShownLead, machines: &[String], window: &mut Window, cx: &mut Context<Self>) {
+        self.chats.retain(|machine, _| machine.as_ref().is_none_or(|machine| machines.contains(machine)));
+        if let (true, Some(dir)) = (Self::is_reached(&shown), &shown.dir)
+            && !self.chats.contains_key(&shown.machine)
+        {
+            let chat = AgentChat::open(&self.opener, self.shell.clone(), shown.machine.clone(), dir.clone(), window, cx);
+            self.chats.insert(shown.machine.clone(), chat);
         }
-        self.focus_serial = model.read().focus_request().1;
-        self.model = model;
-        self.view = None;
-        self.sync_view(cx);
+        self.shown = shown;
         cx.notify();
+    }
+
+    /// Whether the machine of the Lead `shown` can be reached: this one always.
+    fn is_reached(shown: &ShownLead) -> bool {
+        matches!(shown.connection, None | Some(Connection::Online))
     }
 
     pub fn width(&self) -> Pixels {
@@ -113,65 +120,22 @@ impl LeadPanel {
         cx.notify();
     }
 
-    /// Bring the panel in line with its workspace after it changed: the view of its
-    /// terminal, and the keyboard where the engine asked.
-    pub fn reconcile(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        self.sync_view(cx);
-        let (focus, serial) = self.model.read().focus_request();
-        if serial != self.focus_serial {
-            self.focus_serial = serial;
-            if let (Focus::Terminal(id), Some((shown, view))) = (focus, &self.view) && id == *shown {
-                let handle = view.read(cx).focus_handle(cx);
-                handle.focus(window, cx);
-            }
-        }
-        cx.notify();
+    /// The chat of the Lead shown, while its machine can be reached.
+    fn shown_chat(&self) -> Option<&AgentChat> {
+        Self::is_reached(&self.shown).then(|| self.chats.get(&self.shown.machine)).flatten()
     }
 
-    /// Terminal `id` has new output, or its process ended.
-    pub fn terminal_changed(&mut self, id: TerminalId, cx: &mut Context<Self>) {
-        if let Some((_, view)) = self.view.as_ref().filter(|(shown, _)| *shown == id) {
-            view.update(cx, |_, cx| cx.notify());
+    /// Start a new thread in the Lead's chat.
+    fn new_thread(&mut self, cx: &mut Context<Self>) {
+        if let Some(chat) = self.shown_chat() {
+            chat.new_thread(cx);
         }
     }
 
-    /// The view of the Lead's terminal, made when it is new; none while another
-    /// machine's Lead cannot be reached.
-    fn sync_view(&mut self, cx: &mut Context<Self>) {
-        let terminals = self.model.read().terminal_tabs();
-        let reached = matches!(self.connection(), None | Some(Connection::Online));
-        let Some(tab) = terminals.active().filter(|_| reached) else {
-            self.view = None;
-            return;
-        };
-        if self.view.as_ref().is_some_and(|(id, _)| *id == tab.id) {
-            return;
-        }
-        let weak = self.model.downgrade();
-        let view = cx.new(|cx| TerminalView::new(weak, tab, cx));
-        self.view = Some((tab.id, view));
-    }
-
-    /// Start the Lead's shell again, after it ended.
-    fn start_shell(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        drop(self.model.send(Command::NewTerminalTab));
-        self.reconcile(window, cx);
-    }
-
-    /// Whether another machine's Lead can be reached; `None` for this machine's.
-    fn connection(&self) -> Option<Connection> {
-        match &self.model {
-            WorkspaceHandle::Local { .. } => None,
-            WorkspaceHandle::Remote(remote) => Some(remote.connection()),
-        }
-    }
-
-    /// Connect to the other machine's Lead again, after the connection ended.
-    fn reconnect(&mut self, cx: &mut Context<Self>) {
-        if let WorkspaceHandle::Remote(remote) = &self.model {
-            remote.connect();
-        }
-        cx.notify();
+    /// Connect to the Lead's machine again, after the connection ended.
+    fn reconnect(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let machine = self.shown.machine.clone();
+        let _ = self.shell.update(cx, |shell, cx| shell.connect_machine(machine.as_deref(), window, cx));
     }
 
     /// The machine whose Lead shows, with what people call it, and the machines the
@@ -195,8 +159,9 @@ impl LeadPanel {
     }
 
     /// The way back to the machine that added the Lead's machine, where the Lead shown
-    /// is (a menu of the machines beside it, across the header) and the buttons that add machines.
-    fn render_header(&self, cx: &App) -> Div {
+    /// is (a menu of the machines beside it, across the header), a new thread of its
+    /// chat and the buttons that add machines.
+    fn render_header(&self, cx: &mut Context<Self>) -> Div {
         let LeadPlaces { lead, label, places } = self.places(cx);
         let path = match &lead {
             Some(name) => format!("{}/{label}", ".".repeat(through_all(name).count() + 1)),
@@ -225,6 +190,9 @@ impl LeadPanel {
             .text_sm()
             .children(back)
             .child(div().flex_1().min_w_0().child(switch))
+            .when(self.shown_chat().is_some(), |header| {
+                header.child(buttons::icon_button("lead-new-thread", AssetIcon::MessageSquarePlus, "New Chat").on_click(cx.listener(|this, _, _, cx| this.new_thread(cx))))
+            })
             .children(self.remote_commands.iter().enumerate().map(|(ix, remote)| {
                 let (shell, kind) = (self.shell.clone(), remote.kind);
                 buttons::icon_button(("add-machine", ix), IconName::Plus, remote.label).on_click(move |_, window, cx| {
@@ -233,20 +201,18 @@ impl LeadPanel {
             }))
     }
 
-    /// What shows while there is no terminal to show: the Lead's machine being
-    /// reached, or out of reach, with a way to connect again; or the Lead's shell
-    /// ended, with a way to start it again.
-    fn render_without_terminal(&self, cx: &mut Context<Self>) -> Div {
+    /// What shows while there is no chat to show: the Lead's machine being reached, or
+    /// out of reach, with a way to connect again; or its home folder unknown.
+    fn render_without_chat(&self, cx: &mut Context<Self>) -> Div {
         let muted = cx.theme().muted_foreground;
         let body = v_flex().size_full().items_center().justify_center().gap_2().px_4().text_sm().text_color(muted);
-        match self.connection() {
-            None | Some(Connection::Online) => body.child("The Lead's shell has ended").child(
-                Button::new("start-lead-shell").label("Start Shell").small().primary().on_click(cx.listener(|this, _, window, cx| this.start_shell(window, cx))),
-            ),
-            Some(Connection::Offline(_)) => body
-                .child(div().text_center().child(self.model.read().status().to_string()))
-                .child(Button::new("reconnect-lead").label("Reconnect").small().primary().on_click(cx.listener(|this, _, _, cx| this.reconnect(cx)))),
-            Some(Connection::Idle | Connection::Connecting) => body.child(self.model.read().status().to_string()),
+        let machine = self.shown.machine.as_deref().unwrap_or("this machine");
+        match &self.shown.connection {
+            Some(Connection::Offline(reason)) => body
+                .child(div().text_center().child(format!("{machine} cannot be reached: {reason}")))
+                .child(Button::new("reconnect-lead").label("Reconnect").small().primary().on_click(cx.listener(|this, _, window, cx| this.reconnect(window, cx)))),
+            Some(Connection::Idle | Connection::Connecting) => body.child(format!("Connecting to {machine}...")),
+            None | Some(Connection::Online) => body.child(format!("{machine} has no home folder for the Lead's agents to work in")),
         }
     }
 }
@@ -254,9 +220,9 @@ impl LeadPanel {
 impl Render for LeadPanel {
     fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let background = cx.theme().background;
-        let body = match &self.view {
-            Some((_, view)) => view.clone().into_any_element(),
-            None => self.render_without_terminal(cx).into_any_element(),
+        let body = match self.shown_chat() {
+            Some(chat) => chat.view().clone().into_any_element(),
+            None => self.render_without_chat(cx).into_any_element(),
         };
         v_flex()
             .id("lead-panel")
