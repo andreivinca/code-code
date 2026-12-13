@@ -75,6 +75,7 @@ workspace_data! {
     docs: TabList<Document>,
     /// The documents the project's language server reads.
     definitions: Vec<DocumentId>,
+    references_revision: u64,
     terminals: TabList<TerminalTab>,
     bottom_panel_visible: bool,
     debug_tab_shown: bool,
@@ -172,6 +173,7 @@ impl WorkspaceData {
             explorer_revision: workspace.explorer_revision(),
             docs: workspace.docs().clone(),
             definitions: workspace.docs().iter().map(Document::id).filter(|id| workspace.goes_to_definitions(*id)).collect(),
+            references_revision: workspace.references_revision(),
             terminals: workspace.terminal_tabs(),
             screen: shown_screen(workspace),
             bottom_panel_visible: workspace.bottom_panel_visible(),
@@ -437,6 +439,10 @@ impl WorkspaceState for Replica {
 
     fn goes_to_definitions(&self, id: DocumentId) -> bool {
         self.data.definitions.contains(&id)
+    }
+
+    fn references_revision(&self) -> u64 {
+        self.data.references_revision
     }
 
     fn terminal_tabs(&self) -> TabList<TerminalTab> {

@@ -96,6 +96,10 @@ pub trait WorkspaceState {
     /// Whether the project's language server reads document `id`: Go to Definition works there.
     fn goes_to_definitions(&self, id: DocumentId) -> bool;
 
+    /// Grows whenever the references the language server finds may have changed: it
+    /// loaded the project, or a document it reads changed.
+    fn references_revision(&self) -> u64;
+
     /// The terminal panel's terminals, as tabs.
     fn terminal_tabs(&self) -> TabList<TerminalTab>;
 
@@ -207,6 +211,10 @@ impl WorkspaceState for Workspace {
 
     fn goes_to_definitions(&self, id: DocumentId) -> bool {
         self.document(id).is_some_and(|doc| !doc.is_diff() && self.has_code_intelligence(&doc.path))
+    }
+
+    fn references_revision(&self) -> u64 {
+        self.references_revision
     }
 
     fn terminal_tabs(&self) -> TabList<TerminalTab> {

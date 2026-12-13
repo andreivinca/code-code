@@ -6,7 +6,8 @@ use std::future::Future;
 use std::path::Path;
 use std::rc::Rc;
 
-use lsp_types::{LocationLink, Position};
+use lsp_types::{DocumentSymbol, DocumentSymbolResponse, Location, LocationLink, Position, SymbolKind, Uri};
+use serde::{Deserialize, Serialize};
 
 use super::Workspace;
 use crate::language_server::{LanguageServer, LanguageServerSpec, Notification, char_column, path_from_uri, utf16_column};
@@ -47,6 +48,27 @@ pub struct Definition {
     pub text: String,
 }
 
+/// A place a symbol is used, as callers read it: file, one-based line and column
+/// (in characters), and the text of that line.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct Reference {
+    pub path: std::path::PathBuf,
+    pub line: u32,
+    pub column: u32,
+    pub text: String,
+}
+
+/// A symbol of a document with how many places use it, as an editor shows above
+/// its declaration.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct SymbolReferences {
+    pub name: String,
+    /// Where its name starts, a protocol position (UTF-16 column).
+    pub position: Position,
+    /// The places that use it, its declaration aside.
+    pub count: usize,
+}
+
 impl Workspace {
     /// The language server the project's plugin names, if it has one.
     fn server_spec(&self) -> Option<LanguageServerSpec> {
@@ -75,7 +97,7 @@ impl Workspace {
     }
 
     /// The server's copy of a document follows its text.
-    pub(super) fn server_text_changed(&self, path: &Path) {
+    pub(super) fn server_text_changed(&mut self, path: &Path) {
         let Some(server) = self.code_intelligence.server() else {
             return;
         };
@@ -84,6 +106,7 @@ impl Workspace {
         }
         if let Some(text) = self.open_text(path) {
             server.set_text(path, text);
+            self.references_revision += 1;
         }
     }
 
@@ -160,6 +183,7 @@ impl Workspace {
             }
         }
         self.code_intelligence = ServerState::Running { server, loaded };
+        self.references_revision += 1;
         if !loaded {
             self.set_status(format!("Loading the {name} projects..."));
         }
@@ -178,6 +202,7 @@ impl Workspace {
         if let ServerState::Running { loaded, .. } = &mut self.code_intelligence {
             *loaded = true;
         }
+        self.references_revision += 1;
         self.set_status("Ready");
     }
 
@@ -193,6 +218,38 @@ impl Workspace {
             return None;
         }
         Some(self.code_intelligence.server()?.definitions(path, position))
+    }
+
+    /// Where the symbol at a protocol `position` of the document `path` is used, its
+    /// declaration aside, as an editor asks; `None` while the server is not running.
+    pub fn references_request(&self, path: &Path, position: Position) -> Option<impl Future<Output = anyhow::Result<Vec<Location>>> + use<>> {
+        if !self.has_code_intelligence(path) {
+            return None;
+        }
+        Some(self.code_intelligence.server()?.references(path, position, false))
+    }
+
+    /// The symbols of the document `path` that editors count references of (types and
+    /// their members, not fields or locals), with their counts, as an editor asks;
+    /// `None` until the server has loaded the project, as counts before that miss places.
+    pub fn reference_counts_request(&self, path: &Path) -> Option<impl Future<Output = anyhow::Result<Vec<SymbolReferences>>> + use<>> {
+        if !self.has_code_intelligence(path) {
+            return None;
+        }
+        let ServerState::Running { server, loaded: true } = &self.code_intelligence else {
+            return None;
+        };
+        let (server, path) = (server.clone(), path.to_path_buf());
+        Some(async move {
+            let symbols: Vec<DeclaredSymbol> = declared(server.document_symbols(&path).await?).into_iter().filter(|s| counts_references(s.kind)).collect();
+            // Every request goes out before the first answer is awaited, so the server works on them together.
+            let requests: Vec<_> = symbols.iter().map(|s| server.references(&path, s.position, false)).collect();
+            let mut counted = Vec::with_capacity(symbols.len());
+            for (symbol, request) in symbols.into_iter().zip(requests) {
+                counted.push(SymbolReferences { count: request.await?.len(), name: symbol.name, position: symbol.position });
+            }
+            Ok(counted)
+        })
     }
 
     /// For agents: start the language server, unless it runs already, to look up
@@ -252,18 +309,43 @@ impl Workspace {
         Ok(Position::new(row as u32, utf16_column(&text, byte_column)))
     }
 
+    /// For agents: where the symbol at `line` and `column` (one-based, the column in
+    /// characters) of `path` is used, its declaration aside. Answers what the server knows now.
+    pub fn references_at(&self, path: &Path, line: usize, column: usize) -> anyhow::Result<impl Future<Output = anyhow::Result<Vec<Location>>> + use<>> {
+        let position = self.protocol_position(path, line, column)?;
+        Ok(self.running_server()?.references(path, position, false))
+    }
+
     /// Definitions as agents read them: file, one-based line and column (in
     /// characters), and the text of that line.
     pub fn describe_definitions(&self, links: &[LocationLink]) -> Vec<Definition> {
         links
             .iter()
             .filter_map(|link| {
-                let path = path_from_uri(&link.target_uri)?;
-                let start = link.target_selection_range.start;
-                let text = self.line_text(&path, start.line as usize).unwrap_or_default();
-                Some(Definition { column: char_column(&text, start.character) + 1, line: start.line + 1, text: text.trim().to_string(), path })
+                let (path, line, column, text) = self.describe_place(&link.target_uri, link.target_selection_range.start)?;
+                Some(Definition { path, line, column, text })
             })
             .collect()
+    }
+
+    /// References as agents read them: file, one-based line and column (in
+    /// characters), and the text of that line.
+    pub fn describe_references(&self, locations: &[Location]) -> Vec<Reference> {
+        locations
+            .iter()
+            .filter_map(|location| {
+                let (path, line, column, text) = self.describe_place(&location.uri, location.range.start)?;
+                Some(Reference { path, line, column, text })
+            })
+            .collect()
+    }
+
+    /// The file of `uri`, the one-based line and column (in characters) of the protocol
+    /// position `start`, and the text of that line; `None` for a URI that names no file.
+    fn describe_place(&self, uri: &Uri, start: Position) -> Option<(std::path::PathBuf, u32, u32, String)> {
+        let path = path_from_uri(uri)?;
+        let text = self.line_text(&path, start.line as usize).unwrap_or_default();
+        Some((path, start.line + 1, char_column(&text, start.character) + 1, text.trim().to_string()))
     }
 
     /// Line `row` (zero-based) of `path`: as its document holds it when it is open, else from the disk.
@@ -276,4 +358,82 @@ impl Workspace {
 /// Whether the server of `spec` reads `path`.
 fn reads(spec: &LanguageServerSpec, path: &Path) -> bool {
     (spec.language_id)(path).is_some()
+}
+
+/// A symbol a document declares, and where its name starts.
+#[derive(Debug, PartialEq)]
+struct DeclaredSymbol {
+    name: String,
+    kind: SymbolKind,
+    position: Position,
+}
+
+/// The symbols of a document symbol answer, nested ones included, in the order of the file.
+fn declared(symbols: DocumentSymbolResponse) -> Vec<DeclaredSymbol> {
+    let mut declared = Vec::new();
+    match symbols {
+        DocumentSymbolResponse::Flat(flat) => {
+            declared.extend(flat.into_iter().map(|s| DeclaredSymbol { name: s.name, kind: s.kind, position: s.location.range.start }));
+        }
+        DocumentSymbolResponse::Nested(nested) => flatten(nested, &mut declared),
+    }
+    declared.sort_by_key(|s| (s.position.line, s.position.character));
+    declared
+}
+
+/// `nested` and their children, depth first, into `declared`.
+fn flatten(nested: Vec<DocumentSymbol>, declared: &mut Vec<DeclaredSymbol>) {
+    for symbol in nested {
+        declared.push(DeclaredSymbol { name: symbol.name, kind: symbol.kind, position: symbol.selection_range.start });
+        flatten(symbol.children.unwrap_or_default(), declared);
+    }
+}
+
+/// Whether editors count the references of a symbol of `kind`: types and the members
+/// other code calls, as Visual Studio does, not fields, variables or namespaces.
+fn counts_references(kind: SymbolKind) -> bool {
+    matches!(
+        kind,
+        SymbolKind::CLASS
+            | SymbolKind::INTERFACE
+            | SymbolKind::STRUCT
+            | SymbolKind::ENUM
+            | SymbolKind::METHOD
+            | SymbolKind::FUNCTION
+            | SymbolKind::CONSTRUCTOR
+            | SymbolKind::PROPERTY
+            | SymbolKind::EVENT
+    )
+}
+
+#[cfg(test)]
+mod tests {
+    use lsp_types::{DocumentSymbolResponse, SymbolKind};
+    use serde_json::json;
+
+    use super::{counts_references, declared};
+
+    #[test]
+    fn nested_and_flat_symbols_read_as_one_list_in_file_order() {
+        let range = |line: u32| json!({ "start": { "line": line, "character": 4 }, "end": { "line": line, "character": 9 } });
+        let method = json!({ "name": "Run", "kind": 6, "range": range(3), "selectionRange": range(3) });
+        let class = json!({ "name": "App", "kind": 5, "range": range(1), "selectionRange": range(1), "children": [method] });
+        let nested = declared(serde_json::from_value::<DocumentSymbolResponse>(json!([class])).unwrap());
+        assert_eq!(nested.iter().map(|s| s.name.as_str()).collect::<Vec<_>>(), ["App", "Run"]);
+        assert_eq!(nested[1].position.line, 3);
+        let flat = json!([
+            { "name": "Run", "kind": 6, "location": { "uri": "file:///src/App.cs", "range": range(3) } },
+            { "name": "App", "kind": 5, "location": { "uri": "file:///src/App.cs", "range": range(1) } },
+        ]);
+        assert_eq!(declared(serde_json::from_value::<DocumentSymbolResponse>(flat).unwrap()), nested);
+    }
+
+    #[test]
+    fn types_and_members_have_their_references_counted_fields_do_not() {
+        assert!(counts_references(SymbolKind::CLASS));
+        assert!(counts_references(SymbolKind::METHOD));
+        assert!(!counts_references(SymbolKind::FIELD));
+        assert!(!counts_references(SymbolKind::VARIABLE));
+        assert!(!counts_references(SymbolKind::NAMESPACE));
+    }
 }

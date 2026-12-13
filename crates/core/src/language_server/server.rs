@@ -7,7 +7,7 @@ use std::future::Future;
 use std::path::{Path, PathBuf};
 use std::rc::Rc;
 
-use lsp_types::{GotoDefinitionResponse, LocationLink, Position};
+use lsp_types::{GotoDefinitionResponse, Location, LocationLink, Position};
 use serde_json::{Value, json};
 use smol::channel::Receiver;
 
@@ -67,6 +67,7 @@ impl LanguageServer {
                     "textDocument": {
                         "synchronization": { "dynamicRegistration": false },
                         "definition": { "dynamicRegistration": false, "linkSupport": true },
+                        "references": { "dynamicRegistration": false },
                         "documentSymbol": { "dynamicRegistration": false, "hierarchicalDocumentSymbolSupport": true },
                         "hover": { "dynamicRegistration": false, "contentFormat": ["plaintext", "markdown"] },
                     },
@@ -125,6 +126,20 @@ impl LanguageServer {
             self.client.request("textDocument/definition", params)
         });
         async move { Ok(location_links(request?.await?)) }
+    }
+
+    /// Where the symbol at `position` of `path` is used, its declaration too when
+    /// `include_declaration` is set.
+    pub fn references(&self, path: &Path, position: Position, include_declaration: bool) -> impl Future<Output = anyhow::Result<Vec<Location>>> + use<> {
+        let request = uri_from_path(path).map(|uri| {
+            let params = json!({
+                "textDocument": { "uri": uri.as_str() },
+                "position": position,
+                "context": { "includeDeclaration": include_declaration },
+            });
+            self.client.request("textDocument/references", params)
+        });
+        async move { Ok(serde_json::from_value::<Option<Vec<Location>>>(request?.await?).ok().flatten().unwrap_or_default()) }
     }
 }
 

@@ -34,7 +34,7 @@ use serde::{Deserialize, Serialize};
 use smol::channel::Sender;
 
 pub use bottom_panel::{DEBUG_TAB_ID, PanelTab, PanelTabInfo, TabSelector, terminal_tab_id};
-pub use code_intelligence::Definition;
+pub use code_intelligence::{Definition, Reference, SymbolReferences};
 pub use command::{Command, Pending, RepoBranches, RepoChanges, Reply, SearchResults, TerminalAction};
 pub use debug_control::{DebugApp, DebugState, DebugStatus, FrameValues, PausedApp, Step};
 pub use debug_view::{DebugSection, DebugView, VariableRow, VariableTree};
@@ -104,6 +104,8 @@ pub struct Workspace {
     watches: Vec<String>,
     /// The project's language server, once a document it reads has been opened.
     code_intelligence: ServerState,
+    /// Grows whenever the references the language server finds may have changed.
+    references_revision: u64,
     status: String,
     fs_events: Sender<FsChange>,
     watcher: Option<notify::RecommendedWatcher>,
@@ -145,6 +147,7 @@ impl Workspace {
             debug_source: DebugViewSource::default(),
             watches: Vec::new(),
             code_intelligence: ServerState::default(),
+            references_revision: 0,
             status: "Ready".into(),
             fs_events,
             watcher: None,
