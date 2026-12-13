@@ -5,7 +5,8 @@ use code_code_core::runtime::Model;
 use code_code_core::{Ide, paths};
 use serde_json::{Value, json};
 
-use super::{path_and_workspace, shown_project, timeout, wait_until};
+use super::symbols::path_with_language_server;
+use super::{path_and_workspace, shown_project};
 use crate::ToolArgs;
 use crate::reports;
 
@@ -106,11 +107,9 @@ pub(super) fn delete(ide: &Model<Ide>, args: &ToolArgs) -> anyhow::Result<Value>
 /// Where a symbol is defined, once the language server has loaded the project
 /// (or the timeout passed: then it answers with what it knows).
 pub(super) async fn go_to_definition(ide: &Model<Ide>, args: &ToolArgs) -> anyhow::Result<Value> {
-    let (path, workspace) = path_and_workspace(ide, args)?;
     let line = args.count("line").ok_or_else(|| anyhow::anyhow!("`line` is required"))?;
     let column = args.count("column").ok_or_else(|| anyhow::anyhow!("`column` is required"))?;
-    workspace.update(|w| w.start_language_server_for(&path))?;
-    wait_until(timeout(args, 120), || workspace.read().language_server_settled()).await;
+    let (path, workspace) = path_with_language_server(ide, args).await?;
     let request = workspace.read().definitions_at(&path, line, column)?;
     let links = request.await?;
     Ok(reports::definitions_json(&workspace.read().describe_definitions(&links)))

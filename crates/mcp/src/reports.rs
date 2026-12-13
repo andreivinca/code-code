@@ -8,9 +8,10 @@ use code_code_core::ide::{Happening, What};
 use code_code_core::plugin::remote::{Connection, Opening, reached_through, this_computer};
 use code_code_core::terminal::{Exit, TerminalKind};
 use code_code_core::workspace::{
-    BuildReport, BuildState, DEBUG_TAB_ID, DebugApp, DebugSection, DebugStatus, Definition, FrameValues, NavigationStatus, PanelTab,
-    VariableTree, WatchesReport, Workspace, WorkspaceState as _, terminal_tab_id,
+    BuildReport, BuildState, DEBUG_TAB_ID, DebugApp, DebugSection, DebugStatus, Definition, FoundSymbol, FrameValues, NavigationStatus,
+    OutlineSymbol, PanelTab, VariableTree, WatchesReport, Workspace, WorkspaceState as _, terminal_tab_id,
 };
+use lsp_types::SymbolKind;
 use serde_json::{Value, json};
 
 pub fn status_json(workspace: &Workspace) -> Value {
@@ -54,13 +55,44 @@ fn last_build_json(workspace: &Workspace) -> Value {
     json!({ "errors": errors, "warnings": warnings })
 }
 
-/// The outcome of the last build.
-pub fn build_json(workspace: &Workspace) -> Value {
+/// Which diagnostics a build report lists; the others are only counted.
+#[derive(Clone, Copy)]
+pub enum Severity {
+    All,
+    Errors,
+    Warnings,
+}
+
+impl Severity {
+    /// The severity a call names: `all`, `error` or `warning`.
+    pub fn named(name: &str) -> anyhow::Result<Severity> {
+        match name {
+            "all" => Ok(Severity::All),
+            "error" => Ok(Severity::Errors),
+            "warning" => Ok(Severity::Warnings),
+            _ => anyhow::bail!("`severity` is all, error or warning, not {name}"),
+        }
+    }
+
+    fn includes(self, is_error: bool) -> bool {
+        match self {
+            Severity::All => true,
+            Severity::Errors => is_error,
+            Severity::Warnings => !is_error,
+        }
+    }
+}
+
+/// The outcome of the last build, listing the diagnostics of `severity`, errors
+/// first, `max_diagnostics` of them at most.
+pub fn build_json(workspace: &Workspace, severity: Severity, max_diagnostics: usize) -> Value {
     let BuildReport { build, diagnostics, running_apps } = workspace.build_report();
     let errors = diagnostics.iter().filter(|d| d.is_error).count();
+    let matching = diagnostics.iter().filter(|d| severity.includes(d.is_error)).count();
     let list: Vec<_> = diagnostics
         .iter()
-        .take(200)
+        .filter(|d| severity.includes(d.is_error))
+        .take(max_diagnostics)
         .map(|d| {
             let severity = if d.is_error {
                 "error"
@@ -83,6 +115,7 @@ pub fn build_json(workspace: &Workspace) -> Value {
         "build": build_state_name(build),
         "errors": errors,
         "warnings": diagnostics.len() - errors,
+        "truncated": matching > list.len(),
         "diagnostics": list,
         "running_apps": running_apps,
     })
@@ -342,6 +375,87 @@ pub fn definitions_json(definitions: &[Definition]) -> Value {
     json!({ "definitions": definitions })
 }
 
+/// A file's outline, `max_depth` levels of it at most.
+pub fn outline_json(symbols: &[OutlineSymbol], max_depth: Option<usize>) -> Value {
+    json!({ "symbols": outline_symbols_json(symbols, max_depth.unwrap_or(usize::MAX)) })
+}
+
+/// Symbols of an outline and, while `depth` allows, the symbols inside them; what an
+/// agent does not need (no detail, no children) is left out.
+fn outline_symbols_json(symbols: &[OutlineSymbol], depth: usize) -> Vec<Value> {
+    symbols
+        .iter()
+        .map(|symbol| {
+            let mut json = json!({
+                "name": symbol.name,
+                "kind": symbol_kind_name(symbol.kind),
+                "line": symbol.line,
+                "column": symbol.column,
+                "end_line": symbol.end_line,
+            });
+            if let Some(detail) = &symbol.detail {
+                json["detail"] = json!(detail);
+            }
+            if depth > 1 && !symbol.children.is_empty() {
+                json["children"] = json!(outline_symbols_json(&symbol.children, depth - 1));
+            }
+            json
+        })
+        .collect()
+}
+
+/// Symbols found by name; `total` counts those the server found, also the ones left
+/// out, and `truncated` says whether some were left out for the limit.
+pub fn found_symbols_json(symbols: &[FoundSymbol], total: usize, truncated: bool) -> Value {
+    let symbols: Vec<Value> = symbols
+        .iter()
+        .map(|s| {
+            json!({
+                "name": s.name,
+                "kind": symbol_kind_name(s.kind),
+                "container": s.container,
+                "path": s.path,
+                "line": s.line,
+                "column": s.column,
+            })
+        })
+        .collect();
+    json!({ "symbols": symbols, "total": total, "truncated": truncated })
+}
+
+/// A symbol's kind as agents read it.
+pub fn symbol_kind_name(kind: SymbolKind) -> &'static str {
+    match kind {
+        SymbolKind::FILE => "file",
+        SymbolKind::MODULE => "module",
+        SymbolKind::NAMESPACE => "namespace",
+        SymbolKind::PACKAGE => "package",
+        SymbolKind::CLASS => "class",
+        SymbolKind::METHOD => "method",
+        SymbolKind::PROPERTY => "property",
+        SymbolKind::FIELD => "field",
+        SymbolKind::CONSTRUCTOR => "constructor",
+        SymbolKind::ENUM => "enum",
+        SymbolKind::INTERFACE => "interface",
+        SymbolKind::FUNCTION => "function",
+        SymbolKind::VARIABLE => "variable",
+        SymbolKind::CONSTANT => "constant",
+        SymbolKind::STRING => "string",
+        SymbolKind::NUMBER => "number",
+        SymbolKind::BOOLEAN => "boolean",
+        SymbolKind::ARRAY => "array",
+        SymbolKind::OBJECT => "object",
+        SymbolKind::KEY => "key",
+        SymbolKind::NULL => "null",
+        SymbolKind::ENUM_MEMBER => "enum member",
+        SymbolKind::STRUCT => "struct",
+        SymbolKind::EVENT => "event",
+        SymbolKind::OPERATOR => "operator",
+        SymbolKind::TYPE_PARAMETER => "type parameter",
+        _ => "other",
+    }
+}
+
 /// What the user has in front of them in a project: the file, the caret and the
 /// selection, the unsaved files, the last build and the debugger.
 pub fn editor_context_json(workspace: &Workspace) -> Value {
@@ -429,7 +543,18 @@ pub fn happening_json(happening: &Happening) -> Value {
 mod tests {
     use code_code_core::git::ChangeKind;
 
-    use super::{change_kind_name, output_tail};
+    use super::{Severity, change_kind_name, output_tail};
+
+    #[test]
+    fn each_severity_lists_its_diagnostics() {
+        let all = Severity::named("all").unwrap();
+        let errors = Severity::named("error").unwrap();
+        let warnings = Severity::named("warning").unwrap();
+        assert!(all.includes(true) && all.includes(false));
+        assert!(errors.includes(true) && !errors.includes(false));
+        assert!(!warnings.includes(true) && warnings.includes(false));
+        assert!(Severity::named("info").is_err());
+    }
 
     #[test]
     fn changes_keep_the_names_agents_know() {

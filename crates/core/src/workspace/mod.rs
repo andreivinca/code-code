@@ -23,6 +23,7 @@ mod navigation;
 mod project_actions;
 mod run;
 mod state;
+mod symbols;
 mod tab_list;
 mod terminals;
 mod watch;
@@ -42,6 +43,7 @@ pub use documents::{Content, Document, TextChanges, TextSource};
 pub use navigation::NavigationStatus;
 pub use run::{BuildReport, BuildState, RunState};
 pub use state::{ProjectInfo, RowInfo, TerminalTab, WorkspaceState};
+pub use symbols::{FoundSymbol, OutlineSymbol};
 pub use tab_list::TabList;
 
 use crate::debugger::Breakpoints;

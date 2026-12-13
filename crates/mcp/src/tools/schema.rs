@@ -77,6 +77,16 @@ pub(super) fn discard() -> Value {
     json!({ "type": "boolean", "description": "Close even with unsaved changes, losing them (default false).", "default": false })
 }
 
+/// The `severity` argument of the tools that answer with the build report.
+pub(super) fn severity() -> Value {
+    json!({ "type": "string", "enum": ["all", "error", "warning"], "description": "Which diagnostics to list: all (default), only the errors, or only the warnings. The counts of both stay in `errors` and `warnings`.", "default": "all" })
+}
+
+/// The `max_diagnostics` argument of the tools that answer with the build report.
+pub(super) fn max_diagnostics() -> Value {
+    json!({ "type": "integer", "minimum": 1, "description": "Diagnostics to list at most, errors first (default 200); `truncated` says whether some were left out.", "default": 200 })
+}
+
 /// The `frame` argument of the debugging tools.
 pub(super) fn frame() -> Value {
     json!({ "type": "integer", "description": "Call stack frame, 0 being where the app paused (default 0).", "default": 0 })
