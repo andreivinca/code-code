@@ -1,0 +1,2 @@
+// The icon of code-code.exe. gpui loads the icon with id 1 for the window and the taskbar.
+1 ICON "code-code.ico"

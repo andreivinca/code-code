@@ -1143,6 +1143,7 @@ dependencies = [
  "code-code-remote",
  "code-code-rust",
  "ctrlc",
+ "embed-resource",
  "smol",
 ]
 
