@@ -2124,6 +2124,13 @@ impl ChatView {
         // Counted only while another thread works too: the one shown alone says nothing.
         let others_work = working.iter().any(|t| store.selected.as_ref() != Some(&t.id));
         let badge = others_work.then_some(working.len());
+        let others_waiting = working
+            .iter()
+            .filter(|t| {
+                store.selected.as_ref() != Some(&t.id)
+                    && t.status == loft_protocol::ThreadStatus::WaitingApproval
+            })
+            .count();
         let trouble = match (&store.conn, store.remote()) {
             (ConnState::Connected, _) => None,
             (ConnState::Connecting, None) => Some((p.warning, "Connecting…".to_owned())),
@@ -2168,6 +2175,9 @@ impl ChatView {
                                     .w(px(28.))
                                     .h(px(28.))
                                     .tooltip(match badge {
+                                        Some(count) if others_waiting > 0 => format!(
+                                            "Threads ({count} working, {others_waiting} waiting for you)"
+                                        ),
                                         Some(count) => format!("Threads ({count} working)"),
                                         None => "Threads".to_owned(),
                                     })
@@ -2185,7 +2195,7 @@ impl ChatView {
                                     .items_center()
                                     .justify_center()
                                     .rounded_full()
-                                    .bg(p.accent)
+                                    .bg(if others_waiting > 0 { p.warning } else { p.accent })
                                     .text_color(p.accent_foreground)
                                     .text_size(px(9.))
                                     .font_weight(FontWeight::SEMIBOLD)
