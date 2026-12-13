@@ -62,7 +62,7 @@ impl Shell {
             let entry = &ide.projects()[ix];
             ChatProject { path: entry.path().to_path_buf(), machine: entry.remote().map(|remote| remote.location()) }
         };
-        let shown = ide.chat_shown().map(|ix| ShownChat { project: project(ix), name: ide.projects()[ix].name().to_string(), dir: ide.projects()[ix].dir().to_string_lossy().into_owned() });
+        let shown = ide.chat_shown().map(|ix| ShownChat { project: project(ix), dir: ide.projects()[ix].dir().to_string_lossy().into_owned() });
         (shown, (0..ide.projects().len()).map(project).collect())
     }
 }

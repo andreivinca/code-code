@@ -22,7 +22,6 @@ const MAX_PANEL_WIDTH: Pixels = px(1200.);
 /// The project whose chat the panel shows, as the shell reads it from the engine.
 pub struct ShownChat {
     pub project: ChatProject,
-    pub name: String,
     /// The folder the agents work in, on the project's machine.
     pub dir: String,
 }
@@ -37,16 +36,11 @@ pub struct ChatPanel {
     opener: Opener,
     /// The chat of each project shown since the window opened, kept with its thread,
     /// what is typed in it and its connection.
-    chats: HashMap<ChatProject, ProjectChat>,
+    chats: HashMap<ChatProject, AgentChat>,
     /// The project whose chat shows; `None` while the panel is hidden.
     shown: Option<ChatProject>,
 }
 
-/// A project's chat.
-struct ProjectChat {
-    name: SharedString,
-    chat: AgentChat,
-}
 
 impl ChatPanel {
     /// The panel at the width it had last time, showing nothing yet.
@@ -70,14 +64,14 @@ impl ChatPanel {
     pub(super) fn show(&mut self, chat: Option<ShownChat>, thread: Option<String>, listed: &[ChatProject], window: &mut Window, cx: &mut Context<Self>) {
         self.chats.retain(|project, _| listed.contains(project));
         self.shown = chat.as_ref().map(|chat| chat.project.clone());
-        if let Some(ShownChat { project, name, dir }) = chat
+        if let Some(ShownChat { project, dir }) = chat
             && !self.chats.contains_key(&project)
         {
             let chat = AgentChat::open(&self.opener, self.shell.clone(), project.machine.clone(), dir, window, cx);
-            self.chats.insert(project, ProjectChat { name: name.into(), chat });
+            self.chats.insert(project, chat);
         }
         if let (Some(thread), Some(shown)) = (thread, self.shown.as_ref().and_then(|shown| self.chats.get(shown))) {
-            shown.chat.open_thread(thread, cx);
+            shown.open_thread(thread, cx);
         }
         cx.notify();
     }
@@ -89,15 +83,15 @@ impl ChatPanel {
         let _ = self.shell.update(cx, |shell, cx| shell.toggle_chat_panel(cx));
     }
 
-    /// The header: the project's name, and hiding the panel.
-    fn render_header(&self, name: SharedString, cx: &mut Context<Self>) -> Div {
+    /// The header: its title, and hiding the panel.
+    fn render_header(&self, cx: &mut Context<Self>) -> Div {
         let close_shell = self.shell.clone();
         panel_header::header(cx)
             .pl_3()
             .pr_1()
             .gap_1()
             .text_sm()
-            .child(div().flex_1().min_w_0().truncate().font_weight(FontWeight::SEMIBOLD).child(name))
+            .child(div().flex_1().min_w_0().truncate().font_weight(FontWeight::SEMIBOLD).child("Threads"))
             .child(buttons::icon_button("chat-close", IconName::Close, "Hide Chat").on_click(move |_, _, cx| {
                 let _ = close_shell.update(cx, |shell, cx| shell.show_chat(None, cx));
             }))
@@ -107,7 +101,7 @@ impl ChatPanel {
 impl Render for ChatPanel {
     fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let background = cx.theme().background;
-        let shown = self.shown.as_ref().and_then(|shown| self.chats.get(shown)).map(|shown| (shown.name.clone(), shown.chat.view().clone()));
+        let shown = self.shown.as_ref().and_then(|shown| self.chats.get(shown)).map(|shown| shown.view().clone());
         let panel = v_flex()
             .id("chat-panel")
             .relative()
@@ -120,11 +114,11 @@ impl Render for ChatPanel {
                 this.state.borrow_mut().chat_width = Some(f32::from(this.width));
                 cx.notify();
             }));
-        let Some((name, view)) = shown else {
+        let Some(view) = shown else {
             return panel;
         };
         panel
-            .child(self.render_header(name, cx))
+            .child(self.render_header(cx))
             .child(div().flex_1().min_h_0().child(view))
             .child(column::divider::<Self>("chat-resize"))
     }
