@@ -73,6 +73,10 @@ anyhow.workspace = true
 smol.workspace = true
 ctrlc = "3"
 
+# Puts the app's icon in code-code.exe (build.rs).
+[build-dependencies]
+embed-resource = "3"
+
 # Agentloft's crates depend on its `workspace-hack` (cargo-hakari), which pins
 # an older gpui; the chat's empty one takes its place. Cargo applies a patch
 # only from the root workspace.
