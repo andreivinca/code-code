@@ -74,8 +74,8 @@ impl Shell {
         let opener = Opener::new(&ide);
         let projects = cx.new(|cx| ProjectsPanel::new(weak.clone(), ide.read().state().clone(), opener.clone(), remote_commands.clone(), window, cx));
         let toasts = cx.new(|_| Toasts::default());
-        let lead = cx.new(|_| LeadPanel::new(weak.clone(), opener.clone(), ide.read().state().clone()));
-        let chat = cx.new(|_| ChatPanel::new(weak.clone(), opener, ide.read().state().clone()));
+        let lead = cx.new(|_| LeadPanel::new(weak.clone(), ide.clone(), opener.clone(), ide.read().state().clone()));
+        let chat = cx.new(|_| ChatPanel::new(weak.clone(), ide.clone(), opener, ide.read().state().clone()));
         let mut this = Self { ide, projects, lead, chat, views: HashMap::new(), shown: None, toasts, open_commands, remote_commands };
         this.listen(window, cx);
         this.install_close_guard(window, cx);

@@ -8,6 +8,8 @@ use std::collections::HashMap;
 
 use code_code_chat::link::Opener;
 use code_code_core::plugin::remote::{Connection, reached_through, through_all};
+use code_code_core::Ide;
+use code_code_core::runtime::Model;
 use code_code_core::state::SharedState;
 use gpui_kit::component::button::{Button, ButtonVariants as _};
 use gpui_kit::component::menu::{DropdownMenu as _, PopupMenuItem};
@@ -30,6 +32,8 @@ const MAX_PANEL_WIDTH: Pixels = px(1200.);
 /// while it is visible.
 pub struct LeadPanel {
     shell: WeakEntity<Shell>,
+    /// The engine, which keeps the chats' terminal threads.
+    ide: Model<Ide>,
     /// How the chats reach the host of each machine: through the engine.
     opener: Opener,
     /// The Lead shown.
@@ -74,9 +78,9 @@ struct Place {
 impl LeadPanel {
     /// The panel, as wide as it was last time and showing nothing until the shell says
     /// which Lead, whose chats reach their hosts with `opener`.
-    pub(super) fn new(shell: WeakEntity<Shell>, opener: Opener, state: SharedState) -> Self {
+    pub(super) fn new(shell: WeakEntity<Shell>, ide: Model<Ide>, opener: Opener, state: SharedState) -> Self {
         let width = state.borrow().lead_width.map(px).unwrap_or(px(420.)).clamp(MIN_PANEL_WIDTH, MAX_PANEL_WIDTH);
-        Self { shell, opener, shown: ShownLead::default(), chats: HashMap::new(), state, width }
+        Self { shell, ide, opener, shown: ShownLead::default(), chats: HashMap::new(), state, width }
     }
 
     /// Show the Lead `shown`, opening its chat once its machine can be reached. The
@@ -86,7 +90,7 @@ impl LeadPanel {
         if let (true, Some(dir)) = (Self::is_reached(&shown), &shown.dir)
             && !self.chats.contains_key(&shown.machine)
         {
-            let chat = AgentChat::open(&self.opener, self.shell.clone(), self.state.clone(), shown.machine.clone(), dir.clone(), window, cx);
+            let chat = AgentChat::open(&self.opener, self.shell.clone(), self.ide.clone(), shown.machine.clone(), dir.clone(), window, cx);
             self.chats.insert(shown.machine.clone(), chat);
         }
         self.shown = shown;

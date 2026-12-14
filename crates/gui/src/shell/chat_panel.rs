@@ -7,6 +7,8 @@
 use std::collections::HashMap;
 
 use code_code_chat::link::Opener;
+use code_code_core::Ide;
+use code_code_core::runtime::Model;
 use code_code_core::state::{ChatProject, SharedState};
 use gpui_kit::component::{IconName, v_flex};
 use gpui_kit::*;
@@ -31,6 +33,8 @@ pub struct ShownChat {
 /// while it shows a project's chat.
 pub struct ChatPanel {
     shell: WeakEntity<Shell>,
+    /// The engine, which keeps the chats' terminal threads.
+    ide: Model<Ide>,
     state: SharedState,
     width: Pixels,
     /// How the chats reach the host of each machine: through the engine.
@@ -45,9 +49,9 @@ pub struct ChatPanel {
 
 impl ChatPanel {
     /// The panel at the width it had last time, showing nothing yet.
-    pub(super) fn new(shell: WeakEntity<Shell>, opener: Opener, state: SharedState) -> Self {
+    pub(super) fn new(shell: WeakEntity<Shell>, ide: Model<Ide>, opener: Opener, state: SharedState) -> Self {
         let width = state.borrow().chat_width.map(px).unwrap_or(px(460.)).clamp(MIN_PANEL_WIDTH, MAX_PANEL_WIDTH);
-        Self { shell, state, width, opener, chats: HashMap::new(), shown: None }
+        Self { shell, ide, state, width, opener, chats: HashMap::new(), shown: None }
     }
 
     pub fn width(&self) -> Pixels {
@@ -68,7 +72,7 @@ impl ChatPanel {
         if let Some(ShownChat { project, dir }) = chat
             && !self.chats.contains_key(&project)
         {
-            let chat = AgentChat::open(&self.opener, self.shell.clone(), self.state.clone(), project.machine.clone(), dir, window, cx);
+            let chat = AgentChat::open(&self.opener, self.shell.clone(), self.ide.clone(), project.machine.clone(), dir, window, cx);
             let close_shell = self.shell.clone();
             chat.set_header_end(cx, move |_| {
                 let close_shell = close_shell.clone();

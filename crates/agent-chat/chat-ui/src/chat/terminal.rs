@@ -20,6 +20,8 @@ pub struct TerminalThread {
     pub title: String,
     /// When it was made, in milliseconds since the Unix epoch.
     pub created_at_ms: i64,
+    /// Its shell ended with an earlier run of the program: there is nothing to show.
+    pub closed: bool,
 }
 
 /// What the program that shows the chat does for its terminal threads: it keeps
@@ -49,9 +51,9 @@ impl ChatView {
         self.terminal_threads.as_ref().map(|threads| threads.list(cx)).unwrap_or_default()
     }
 
-    /// Show terminal thread `id`, when the chat has it.
+    /// Show terminal thread `id`, when the chat has it and it is not closed.
     pub fn open_terminal_thread(&mut self, id: &str, cx: &mut Context<Self>) {
-        if self.terminal_thread_list(cx).iter().any(|thread| thread.id == id) {
+        if self.terminal_thread_list(cx).iter().any(|thread| thread.id == id && !thread.closed) {
             self.screen = Screen::Terminal(id.to_owned());
             cx.notify();
         }
