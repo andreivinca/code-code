@@ -62,7 +62,7 @@
 
 1. **Roslyn code intelligence, next** (BR-24): go to implementation
    (Ctrl+F12), hover, completion and the diagnostics in the editor (agents have them, D-24),
-   through the same language server as go to definition. Decide whether to delete the superseded `roslyn/VsMini.Roslyn` prototype.
+   through the same language server as go to definition.
 2. **Terminal performance** (TR-34): keep the UI responsive while a large build streams output.
 3. **Terminal mouse reporting** for programs that ask for clicks.
 4. **Error list** panel (BR-35).
