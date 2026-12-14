@@ -60,7 +60,7 @@ impl Tree<'_> {
         }
         if own.is_empty() && !searching {
             let muted = cx.theme().muted_foreground;
-            items.push(div().pl(rows::INSET).py_1().text_xs().text_color(muted).child("No projects open").into_any_element());
+            items.push(div().pl(rows::INSET).py_1().text_sm().text_color(muted).child("No projects open").into_any_element());
         } else if !own.is_empty() {
             let list = ProjectList(machine.map(str::to_string));
             let order: Rc<[usize]> = own.iter().map(|row| row.ix).collect();
@@ -111,14 +111,14 @@ impl Tree<'_> {
             .h_full()
             .gap(rows::GAP)
             .cursor_pointer()
-            .child(div().w(rows::TILE_SIZE).flex_none().flex().justify_center().child(Icon::new(AssetIcon::Monitor).small().text_color(name_color)))
-            .child(div().flex_none().text_xs().font_weight(FontWeight::SEMIBOLD).text_color(name_color).child(machine.label.clone()))
+            .child(div().w(rows::TILE_SIZE).flex_none().flex().justify_center().child(Icon::new(AssetIcon::Monitor).with_size(rows::TILE_ICON_SIZE).text_color(name_color)))
+            .child(div().flex_none().text_sm().font_weight(FontWeight::SEMIBOLD).text_color(name_color).child(machine.label.clone()))
             .child(
                 h_flex()
                     .flex_1()
                     .min_w_0()
                     .gap_1()
-                    .text_xs()
+                    .text_sm()
                     .text_color(muted)
                     .child(div().size(px(6.)).flex_none().rounded_full().bg(state_color))
                     .child(div().truncate().child(status)),

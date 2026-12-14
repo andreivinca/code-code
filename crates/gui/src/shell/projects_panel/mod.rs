@@ -163,7 +163,7 @@ impl ProjectsPanel {
             .pl_3()
             .pr_2()
             .gap_1()
-            .text_xs()
+            .text_sm()
             .text_color(cx.theme().muted_foreground)
             .child(div().flex_1().min_w_0().font_weight(FontWeight::SEMIBOLD).child("Projects"))
             .child(open_button("add-project", root, remotes, &self.shell, cx))
@@ -194,7 +194,7 @@ impl ProjectsPanel {
             .py_2()
             .border_t_1()
             .border_color(theme.border)
-            .text_xs()
+            .text_sm()
             .text_color(theme.muted_foreground)
             .children(working)
             .child(div().flex_1())
@@ -226,7 +226,7 @@ impl Render for ProjectsPanel {
         let tree = Tree { view: &view, machines: &machines, lead: lead.as_deref(), shell: &self.shell, panel: cx.entity().downgrade() };
         let mut items = Vec::new();
         tree.add_level(lead.as_deref(), shown, &mut items, cx);
-        let nothing = (!view.search.trim().is_empty() && items.is_empty()).then(|| div().px_3().py_2().text_xs().text_color(muted).child("No projects match"));
+        let nothing = (!view.search.trim().is_empty() && items.is_empty()).then(|| div().px_3().py_2().text_sm().text_color(muted).child("No projects match"));
 
         v_flex()
             .id("projects-panel")
