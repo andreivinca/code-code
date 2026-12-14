@@ -34,15 +34,38 @@ pub enum Thread {
     New { agent: String },
 }
 
-/// The threads of the folder `dir`, the one that changed last first.
-pub async fn list(link: ChatLink, dir: String) -> anyhow::Result<Value> {
+/// The threads of the folder `dir` and the threads `elsewhere` its chat started in other
+/// folders, the one that changed last first.
+pub async fn list(link: ChatLink, dir: String, elsewhere: Vec<String>) -> anyhow::Result<Value> {
     runtime::run(async move {
         let client = connect(link).await?;
         let project_id = project_of(&client, dir).await?;
         let request = Request::ListThreads { query: None, project_id: Some(project_id), from: None };
-        json_of(client.request(request).await?)
+        let own = json_of(client.request(request).await?)?;
+        if elsewhere.is_empty() {
+            return Ok(own);
+        }
+        let all = json_of(client.request(Request::ListThreads { query: None, project_id: None, from: None }).await?)?;
+        Ok(with_threads_elsewhere(own, &all, &elsewhere))
     })
     .await
+}
+
+/// The threads `own` with those of `all` whose ids are among `elsewhere`, the one that
+/// changed last first.
+fn with_threads_elsewhere(own: Value, all: &Value, elsewhere: &[String]) -> Value {
+    let id = |row: &Value| row["thread_id"].as_str().unwrap_or_default().to_string();
+    let mut rows = own.as_array().cloned().unwrap_or_default();
+    let started: Vec<Value> = all
+        .as_array()
+        .into_iter()
+        .flatten()
+        .filter(|row| elsewhere.contains(&id(row)) && !rows.iter().any(|listed| id(listed) == id(row)))
+        .cloned()
+        .collect();
+    rows.extend(started);
+    rows.sort_by_key(|row| std::cmp::Reverse(row["updated_at_ms"].as_i64().unwrap_or_default()));
+    Value::Array(rows)
 }
 
 /// A message for a thread's agent, as the composer sends it.
@@ -160,5 +183,26 @@ pub(crate) fn json_of(response: Response) -> anyhow::Result<Value> {
     match response {
         Response::Json { value } => Ok(value),
         _ => anyhow::bail!("The chat's host did not answer with JSON"),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use serde_json::json;
+
+    use super::with_threads_elsewhere;
+
+    #[test]
+    fn threads_started_elsewhere_join_the_folder_s_newest_first() {
+        let own = json!([{ "thread_id": "a", "updated_at_ms": 30 }, { "thread_id": "b", "updated_at_ms": 10 }]);
+        let all = json!([
+            { "thread_id": "x", "updated_at_ms": 40 },
+            { "thread_id": "a", "updated_at_ms": 30 },
+            { "thread_id": "y", "updated_at_ms": 20 },
+            { "thread_id": "b", "updated_at_ms": 10 },
+        ]);
+        let listed = with_threads_elsewhere(own, &all, &["y".to_string(), "a".to_string()]);
+        let ids: Vec<_> = listed.as_array().unwrap().iter().map(|row| row["thread_id"].as_str().unwrap()).collect();
+        assert_eq!(ids, ["a", "y", "b"]);
     }
 }

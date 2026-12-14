@@ -146,6 +146,8 @@ pub enum WorkspaceEvent {
     StartRemoteFlow(&'static str),
     /// Add what a remote plugin's flow found: a machine, or projects of one.
     AddFound { plugin: &'static str, found: Found },
+    /// The folder the user chose in a remote plugin's flow that chooses one.
+    FolderChosen(PathBuf),
     /// Lay out the changed files in the window's Changes panels this way.
     SetChangesLayout(ChangesLayout),
 }

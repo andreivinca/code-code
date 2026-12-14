@@ -206,7 +206,7 @@ pub fn machines_json(ide: &Ide) -> Value {
                 .into_iter()
                 .filter_map(|opening| match opening {
                     Opening::ProjectFile { kind, label } => Some(json!({ "kind": kind, "label": label })),
-                    Opening::Folder => None,
+                    Opening::Folder | Opening::ChooseFolder => None,
                 })
                 .collect();
             json!({

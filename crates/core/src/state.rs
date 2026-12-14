@@ -63,6 +63,10 @@ pub struct AppState {
     /// The chats' terminal threads, oldest first.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub terminal_threads: Vec<TerminalThread>,
+    /// The threads the chats started in other folders than their own, which they list
+    /// with their own.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub chat_threads_elsewhere: Vec<ChatThreadElsewhere>,
     /// Height of the bottom panel (a project's terminals), in pixels.
     pub bottom_panel_height: Option<f32>,
     /// Width of the right panel (Explorer, Search, Changes), in pixels.
@@ -102,6 +106,18 @@ pub struct ChatThread {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub machine: Option<String>,
     /// The folder they work in there.
+    pub dir: String,
+    /// The thread's id.
+    pub thread: String,
+}
+
+/// A thread a chat started in another folder than its own, whose agent works there.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ChatThreadElsewhere {
+    /// The machine the chat's agents work on; `None` for this one.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub machine: Option<String>,
+    /// The chat's own folder there.
     pub dir: String,
     /// The thread's id.
     pub thread: String,
@@ -442,6 +458,24 @@ impl AppState {
         }
     }
 
+    /// The threads the chat of folder `dir` on `machine` (this one for `None`) started
+    /// in other folders.
+    pub fn chat_threads_elsewhere(&self, machine: Option<&str>, dir: &str) -> Vec<String> {
+        self.chat_threads_elsewhere
+            .iter()
+            .filter(|elsewhere| elsewhere.machine.as_deref() == machine && elsewhere.dir == dir)
+            .map(|elsewhere| elsewhere.thread.clone())
+            .collect()
+    }
+
+    /// Remember that the chat of folder `dir` on `machine` started `thread` in another folder.
+    pub fn add_chat_thread_elsewhere(&mut self, machine: Option<&str>, dir: &str, thread: String) {
+        let elsewhere = ChatThreadElsewhere { machine: machine.map(str::to_string), dir: dir.to_string(), thread };
+        if !self.chat_threads_elsewhere.contains(&elsewhere) {
+            self.chat_threads_elsewhere.push(elsewhere);
+        }
+    }
+
     /// The terminal threads of the chat of folder `dir` on `machine` (this one for
     /// `None`), oldest first.
     pub fn terminal_threads(&self, machine: Option<&str>, dir: &str) -> Vec<TerminalThread> {
@@ -593,6 +627,17 @@ mod tests {
         state.set_chat_thread(None, "/src/api", None);
         assert_eq!(state.chat_thread(None, "/src/api"), None);
         assert_eq!(state.chat_threads.len(), 2);
+    }
+
+    #[test]
+    fn each_chat_lists_the_threads_it_started_elsewhere() {
+        let mut state = AppState::first();
+        state.add_chat_thread_elsewhere(None, "/home/me", "mockups".into());
+        state.add_chat_thread_elsewhere(None, "/home/me", "mockups".into());
+        state.add_chat_thread_elsewhere(Some("workpc"), "/home/me", "remote".into());
+        assert_eq!(state.chat_threads_elsewhere(None, "/home/me"), ["mockups"]);
+        assert_eq!(state.chat_threads_elsewhere(Some("workpc"), "/home/me"), ["remote"]);
+        assert!(state.chat_threads_elsewhere(None, "/src/api").is_empty());
     }
 
     #[test]

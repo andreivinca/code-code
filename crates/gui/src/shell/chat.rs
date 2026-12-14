@@ -4,7 +4,7 @@
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 
-use code_code_core::plugin::remote::Connection;
+use code_code_core::plugin::remote::{Connection, Opening};
 use code_code_core::state::ChatProject;
 use code_code_core::workspace::Command;
 use agent_chat_ui::panel::agent::AgentView;
@@ -12,6 +12,7 @@ use gpui_kit::*;
 
 use super::Shell;
 use super::chat_panel::ShownChat;
+use crate::ui::prompts;
 use crate::workspace::WorkspaceView;
 
 impl Shell {
@@ -53,6 +54,25 @@ impl Shell {
         if let Some(view) = self.current_view() {
             view.update(cx, |view, cx| view.open_file(path, window, cx));
         }
+    }
+
+    /// Ask the user for a folder of `machine` (this one for `None`), where a chat's new
+    /// thread is to work: in the system's dialog here, among the machine's folders in the
+    /// palette of the workspace shown for another machine. `None` when they pick none.
+    pub fn choose_folder(&mut self, machine: Option<&str>, window: &mut Window, cx: &mut Context<Self>) -> Task<Option<PathBuf>> {
+        let title = prompts::dialog_title(Opening::ChooseFolder.label());
+        let Some(machine) = machine else {
+            let picked = prompts::pick_paths(&title, true, false, cx);
+            return cx.spawn(async move |_, _| picked.await.into_iter().next());
+        };
+        if self.current_view().is_none() {
+            self.show_error("Could not choose a folder", &format!("Open a project first: {machine}'s folders show in its palette."), cx);
+            return Task::ready(None);
+        }
+        let (chosen, choice) = smol::channel::bounded(1);
+        self.folder_choice = Some(chosen);
+        self.start_open_flow(machine, Opening::ChooseFolder, window, cx);
+        cx.spawn(async move |_, _| choice.recv().await.ok())
     }
 
     /// Show the Changes tab of the project of `machine` (this one for `None`) that holds

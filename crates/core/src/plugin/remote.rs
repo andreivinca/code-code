@@ -252,6 +252,9 @@ pub enum Opening {
     ProjectFile { kind: String, label: String },
     /// A folder.
     Folder,
+    /// A folder chosen rather than opened, for whoever started the flow (the folder a
+    /// chat's new thread works in).
+    ChooseFolder,
 }
 
 impl Opening {
@@ -260,7 +263,13 @@ impl Opening {
         match self {
             Opening::ProjectFile { label, .. } => label,
             Opening::Folder => "Open Folder...",
+            Opening::ChooseFolder => "Choose Folder...",
         }
+    }
+
+    /// Whether it is a folder, opened or chosen, rather than a project file.
+    pub fn is_folder(&self) -> bool {
+        matches!(self, Opening::Folder | Opening::ChooseFolder)
     }
 }
 
@@ -280,6 +289,8 @@ pub enum FlowStep {
     Pick(Pick),
     /// The flow found what it looked for.
     Done(Found),
+    /// The user chose this folder, for whoever started the flow ([`Opening::ChooseFolder`]).
+    Chosen(PathBuf),
 }
 
 /// A list to pick from.

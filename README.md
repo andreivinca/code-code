@@ -182,7 +182,7 @@ MCP Server URL). The port is `mcp_port` in `%APPDATA%\code-code\state.json`.
 | `wait_for_events` | Wait for builds, apps, the debugger, saves, branch switches and changes in the live errors instead of polling |
 | `get_editor_context` | The user's file, caret and selection, unsaved files, build and debugger state |
 | `get_agent_instructions` / `open_agent_instructions` | The user's suggestions for agents / show their file in a tab |
-| `list_chat_threads` / `send_chat_message` | A project's chat threads / send a coding agent a message, in the latest thread or a new one |
+| `list_chat_threads` / `send_chat_message` | A project's chat threads / send a coding agent a message, in the latest thread or a new one (in another folder with `folder`) |
 | `get_chat_thread` / `stop_chat` | How a thread stands, its latest reply and transcript, waiting until the agent is done / stop the agent |
 | `set_chat_thread` / `list_chat_models` | A thread's agent, model, effort, permission mode and title / the models and efforts an agent offers |
 | `answer_chat_request` / `manage_chat_queue` | Answer the approvals and questions an agent waits on / change its queued messages |

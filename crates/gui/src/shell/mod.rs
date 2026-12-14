@@ -6,6 +6,7 @@
 
 mod agent_chat;
 mod chat;
+mod chat_folders;
 mod chat_panel;
 mod chat_terminal;
 mod close_guard;
@@ -58,6 +59,9 @@ pub struct Shell {
     open_commands: Rc<[Opening]>,
     /// The remote plugins' entries that add a project of another machine.
     remote_commands: Rc<[RemoteCommand]>,
+    /// Where the folder chosen in the palette goes, while a machine's flow that
+    /// chooses one runs.
+    folder_choice: Option<smol::channel::Sender<PathBuf>>,
 }
 
 impl Shell {
@@ -78,7 +82,7 @@ impl Shell {
         let toasts = cx.new(|_| Toasts::default());
         let lead = cx.new(|_| LeadPanel::new(weak.clone(), ide.clone(), opener.clone(), ide.read().state().clone()));
         let chat = cx.new(|_| ChatPanel::new(weak.clone(), ide.clone(), opener, ide.read().state().clone()));
-        let mut this = Self { ide, projects, lead, chat, views: HashMap::new(), shown: None, toasts, open_commands, remote_commands };
+        let mut this = Self { ide, projects, lead, chat, views: HashMap::new(), shown: None, toasts, open_commands, remote_commands, folder_choice: None };
         this.listen(window, cx);
         Self::open_pages(opened_pages, cx);
         this.install_close_guard(window, cx);
@@ -248,6 +252,11 @@ impl Shell {
                     self.report_open_error(&path, &error, cx);
                 }
                 self.sync(window, cx);
+            }
+            WorkspaceEvent::FolderChosen(folder) => {
+                if let Some(choice) = self.folder_choice.take() {
+                    let _ = choice.try_send(folder.clone());
+                }
             }
             WorkspaceEvent::SetChangesLayout(layout) => self.ide.update(|ide| ide.set_changes_layout(*layout)),
         }

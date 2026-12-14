@@ -660,12 +660,13 @@ impl Tool {
             Tool::SendChatMessage => json!({
                 "name": name,
                 "title": "Send a chat message",
-                "description": "Send a message to a coding agent in the project's chat, as typing it in the Chat panel does: it is queued while the agent works on an earlier one, or with steer=true taken into the running turn (the panel's Ctrl+Enter). It goes to `thread`, else to the thread that changed last, else (or with new_thread) to a new thread of `agent` in the project's folder. model, effort and permission_mode set the thread's pickers first, as set_chat_thread does. Returns thread_id; get_chat_thread with wait=true gives the answer.",
+                "description": "Send a message to a coding agent in the project's chat, as typing it in the Chat panel does: it is queued while the agent works on an earlier one, or with steer=true taken into the running turn (the panel's Ctrl+Enter). It goes to `thread`, else to the thread that changed last, else (or with new_thread) to a new thread of `agent` in the project's folder, or in `folder`: the chat lists such a thread with its own, as when the user picks another folder over a new thread in the panel. model, effort and permission_mode set the thread's pickers first, as set_chat_thread does. Returns thread_id; get_chat_thread with wait=true gives the answer.",
                 "inputSchema": schema(json!({
                     "text": { "type": "string", "minLength": 1, "description": "The message; a /command of the agent works as typed in the panel." },
                     "thread": chat_thread(),
                     "new_thread": { "type": "boolean", "description": "Start a new thread for it (default false).", "default": false },
                     "agent": { "type": "string", "description": "The agent of a new thread: claude, codex, opencode, antigravity, kiro, copilot (default claude).", "default": "claude" },
+                    "folder": { "type": "string", "description": "With new_thread: the folder on the project's machine the new thread's agent works in, instead of the project's (the home folder for the Lead)." },
                     "model": chat_model(),
                     "effort": chat_effort(),
                     "permission_mode": chat_permission_mode(),
