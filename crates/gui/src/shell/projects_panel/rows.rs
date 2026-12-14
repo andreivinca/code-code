@@ -22,6 +22,9 @@ use crate::ui::{icons, menus, sliding};
 const HEIGHT: Pixels = px(40.);
 /// The width and height of the tile a project's row starts with.
 pub(super) const TILE_SIZE: Pixels = px(26.);
+/// The size of the icon in a row's tile, and of a machine's icon: whole pixels that leave
+/// the same whole margin on each side of it, so it sits in the middle at any scale.
+pub(super) const TILE_ICON_SIZE: Pixels = px(14.);
 /// The space before a row's tile, and before a machine's icon, which lines up with it.
 pub(super) const INSET: Pixels = px(10.);
 /// The space between a row's tile and its name.
@@ -58,12 +61,12 @@ fn tile(icon: Icon, color: Hsla, active: bool, background: Hsla) -> Div {
         true => (color, background),
         false => (color.opacity(0.16), color),
     };
-    div().size(TILE_SIZE).flex_none().flex().items_center().justify_center().rounded(px(7.)).bg(fill).child(icon.small().text_color(ink))
+    div().size(TILE_SIZE).flex_none().flex().items_center().justify_center().rounded(px(7.)).bg(fill).child(icon.with_size(TILE_ICON_SIZE).text_color(ink))
 }
 
 /// A short word at a row's end, in `color` on a tint of it, after `mark`.
 fn pill(mark: AnyElement, label: &'static str, color: Hsla) -> Div {
-    h_flex().flex_none().gap_1().h(px(18.)).px(px(6.)).rounded_full().bg(color.opacity(0.14)).text_color(color).text_xs().child(mark).child(label)
+    h_flex().flex_none().gap_1().h(px(18.)).px(px(6.)).rounded_full().bg(color.opacity(0.14)).text_color(color).text_sm().child(mark).child(label)
 }
 
 /// A dot in `color`, the mark of a [`pill`].
@@ -119,7 +122,7 @@ pub(super) fn project_row(row: Row, position: usize, list: &ProjectList, order: 
         h_flex()
             .gap_1()
             .min_w_0()
-            .text_xs()
+            .text_sm()
             .text_color(muted)
             .font_family(theme.mono_font_family.clone())
             .child(Icon::new(AssetIcon::GitBranch).xsmall().flex_none())
@@ -142,7 +145,7 @@ pub(super) fn project_row(row: Row, position: usize, list: &ProjectList, order: 
             v_flex()
                 .flex_1()
                 .min_w_0()
-                .child(div().text_sm().font_weight(FontWeight::MEDIUM).truncate().text_color(name_color).child(row.name.clone()))
+                .child(div().font_weight(FontWeight::MEDIUM).truncate().text_color(name_color).child(row.name.clone()))
                 .children(branch),
         )
         .children(activity(&row))
