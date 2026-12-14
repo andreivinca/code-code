@@ -16,8 +16,8 @@ JavaScript code intelligence from TypeScript's. Runs on Windows and Linux.
   any other folder as a folder project (**+** > Open Folder): its files, git, search and terminals.
 - **Projects** panel on the left: each opened solution or folder is a project with its own open files, terminals, running apps,
   Solution Explorer and run settings. Switching keeps everything alive in the
-  background; a running project's icon turns into a green play icon, and a dot shows
-  projects where a coding agent works (green) or that are building (orange). Projects
+  background; each row shows its kind's icon, its branch, and labels for a project
+  that is **Running**, **Building** or has an **Agent** at work. Projects
   load on first selection and are restored on start.
 - Right panel with these tabs:
   - **Solution Explorer**: solution folders, projects, files with file-type
