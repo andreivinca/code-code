@@ -16,7 +16,7 @@ use serde::{Deserialize, Serialize};
 use super::Workspace;
 use super::tab_list::TabList;
 use super::Focus;
-use crate::document::{self, TextFormat};
+use crate::document::{self, DiskVersion, TextFormat};
 use crate::events::{DocumentId, FrontendId};
 use crate::git::Change;
 use crate::paths::{self, same_path};
@@ -46,6 +46,20 @@ pub struct Document {
     /// Where its text runs, for a project whose plugin runs text (the database of a query).
     #[serde(default)]
     context: Option<String>,
+    /// How the tab shows a Markdown file; `None` for other files and for diffs.
+    markdown_view: Option<MarkdownView>,
+    /// The file as the text was last read from or written to it, so that saving does
+    /// not replace what something else wrote meanwhile; `None` for a diff, and in a
+    /// copy of a workspace.
+    #[serde(skip)]
+    disk: Option<DiskVersion>,
+}
+
+/// How the tab of a Markdown file shows it: its source in the editor, or rendered.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub enum MarkdownView {
+    Source,
+    Preview,
 }
 
 /// What a document tab shows: a file to edit, or a file's git changes (read-only).
@@ -60,6 +74,50 @@ pub enum Content {
     Diff { change: Change, root: PathBuf, patch: Option<String> },
     /// A grid or text of the project's plugin (a table's rows to edit, its design).
     View(View),
+}
+
+/// What closing a document does with its unsaved changes.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub enum Unsaved {
+    /// Keep them: a document with unsaved changes stays open.
+    Keep,
+    /// Throw away the text of version `version` as it was shown, with what the closing
+    /// frontend typed since; when anyone else changed the text since, it stays open.
+    Discard { version: u64 },
+}
+
+/// Why a document was not saved.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub enum SaveError {
+    /// Something else wrote the file since the document read or wrote it: saving would
+    /// replace that. Reload the document, or save again over it.
+    ChangedOnDisk,
+    /// The document cannot be saved, or writing it failed: why.
+    Failed(String),
+}
+
+impl std::fmt::Display for SaveError {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            SaveError::ChangedOnDisk => f.write_str("the file changed on disk since it was opened: reload it, or save over it"),
+            SaveError::Failed(why) => f.write_str(why),
+        }
+    }
+}
+
+impl std::error::Error for SaveError {}
+
+/// A document Save All did not save, and why.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct SaveFailure {
+    pub path: PathBuf,
+    pub error: SaveError,
+}
+
+impl std::fmt::Display for SaveFailure {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        write!(f, "{}: {}", self.path.display(), self.error)
+    }
 }
 
 /// Who changed a document's text.
@@ -117,6 +175,7 @@ impl TextChanges {
 impl Document {
     fn new(path: PathBuf, content: Content) -> Self {
         let title = paths::file_name(&path);
+        let markdown_view = markdown_view_for(&path, &content, None);
         Self {
             id: DocumentId::next(),
             path,
@@ -129,6 +188,8 @@ impl Document {
             cursor_revision: 0,
             scratch: false,
             context: None,
+            markdown_view,
+            disk: None,
         }
     }
 
@@ -156,6 +217,13 @@ impl Document {
 
     pub(super) fn set_context(&mut self, context: Option<String>) {
         self.context = context;
+    }
+
+    /// The document now shows the file at `path`, which it moved or was renamed to.
+    pub(super) fn move_to(&mut self, path: PathBuf) {
+        self.title = paths::file_name(&path);
+        self.markdown_view = markdown_view_for(&path, &self.content, self.markdown_view);
+        self.path = path;
     }
 
     /// Identifies the document for as long as it is open. Its tab may move and
@@ -228,6 +296,12 @@ impl Document {
         self.dirty
     }
 
+    /// In a copy of a workspace: an editor of the copy changed the text, which the
+    /// workspace has not taken yet, so the copy shows it unsaved meanwhile.
+    pub fn mark_edited(&mut self) {
+        self.dirty = true;
+    }
+
     pub fn cursor(&self) -> Position {
         self.cursor
     }
@@ -253,11 +327,23 @@ impl Document {
         self.cursor_revision
     }
 
+    /// How the tab shows the file, when it is a Markdown file.
+    pub fn markdown_view(&self) -> Option<MarkdownView> {
+        self.markdown_view
+    }
+
     /// Put the caret at `position`, as the engine moving it.
     fn move_cursor(&mut self, position: Position) {
         self.cursor = position;
         self.cursor_revision += 1;
     }
+}
+
+/// How a document of `content` showing the file `path` shows it: as it did
+/// (`current`) or rendered while it is a Markdown file, and `None` otherwise.
+fn markdown_view_for(path: &Path, content: &Content, current: Option<MarkdownView>) -> Option<MarkdownView> {
+    let markdown = matches!(content, Content::Text { .. }) && document::is_markdown(path);
+    markdown.then(|| current.unwrap_or(MarkdownView::Preview))
 }
 
 impl TabList<Document> {
@@ -276,20 +362,27 @@ impl Workspace {
         self.docs.iter_mut().find(|d| d.id == id)
     }
 
+    /// The tab of document `id`; an error when it was closed.
+    fn document_index(&self, id: DocumentId) -> anyhow::Result<usize> {
+        self.docs.position_of(id).ok_or_else(|| anyhow::anyhow!("The document was closed"))
+    }
+
     /// Open `path` in a tab, or show its tab when it is open already.
     pub fn open_file(&mut self, path: &Path, focus: bool) {
         if let Some(ix) = self.file_document(path) {
             self.activate_document(ix, focus);
             return;
         }
-        let (text, format) = match document::load(path) {
-            Ok(r) => r,
+        let loaded = match document::read(path) {
+            Ok(loaded) => loaded,
             Err(e) => {
                 self.report_error(format!("Cannot open {}: {e}", path.display()));
                 return;
             }
         };
-        let ix = self.docs.push(Document::new(path.to_path_buf(), Content::Text { text, format }));
+        let mut doc = Document::new(path.to_path_buf(), Content::Text { text: loaded.text, format: loaded.format });
+        doc.disk = Some(loaded.version);
+        let ix = self.docs.push(doc);
         self.server_doc_opened(path);
         self.activate_document(ix, focus);
         self.persist();
@@ -313,55 +406,90 @@ impl Workspace {
         self.changed();
     }
 
-    /// Save the document at `ix`; the error says why it was not saved, as the user is told.
-    pub fn save_document(&mut self, ix: usize) -> Result<(), String> {
-        let Some(doc) = self.docs.get_mut(ix) else {
-            return Err(format!("No document tab {ix}"));
+    /// Save document `id`. It is not saved over a file something else wrote since the
+    /// document read it, unless `overwrite` says to: [`SaveError::ChangedOnDisk`].
+    pub fn save_document(&mut self, id: DocumentId, overwrite: bool) -> Result<(), SaveError> {
+        let Some(doc) = self.docs.iter().find(|d| d.id == id) else {
+            return Err(SaveError::Failed("The document was closed".into()));
         };
         if doc.scratch {
-            return Err(format!("{} is never saved", doc.title));
+            return Err(SaveError::Failed(format!("{} is never saved", doc.title)));
         }
         let Content::Text { text, format } = &doc.content else {
-            return Err(format!("{} is not a file, which is saved", doc.title));
+            return Err(SaveError::Failed(format!("{} is not a file, which is saved", doc.title)));
         };
-        match document::save(&doc.path, text, *format) {
-            Ok(()) => {
-                doc.dirty = false;
+        let on_disk = document::disk_version(&doc.path).map_err(|e| SaveError::Failed(format!("Save failed: {e}")));
+        let written = on_disk.and_then(|on_disk| match overwrite || doc.disk.is_none() || on_disk == doc.disk {
+            true => document::save(&doc.path, text, *format).map_err(|e| SaveError::Failed(format!("Save failed: {e}"))),
+            false => Err(SaveError::ChangedOnDisk),
+        });
+        match written {
+            Ok(version) => {
                 let path = doc.path.clone();
+                if let Some(doc) = self.document_mut(id) {
+                    doc.dirty = false;
+                    doc.disk = Some(version);
+                }
                 self.server_doc_saved(&path);
                 self.changed();
                 Ok(())
             }
-            Err(e) => {
-                let message = format!("Save failed: {e}");
-                self.report_error(message.clone());
-                Err(message)
-            }
+            Err(error) => Err(error),
         }
     }
 
-    pub fn save_all(&mut self) {
-        for ix in 0..self.docs.len() {
-            if self.docs[ix].dirty {
-                let _ = self.save_document(ix);
-            }
+    /// Save every document with unsaved changes; the error lists those not saved, and why.
+    pub fn save_all(&mut self) -> Result<(), Vec<SaveFailure>> {
+        let dirty: Vec<(DocumentId, PathBuf)> = self.docs.iter().filter(|d| d.dirty).map(|d| (d.id, d.path.clone())).collect();
+        let failures: Vec<SaveFailure> = dirty.into_iter().filter_map(|(id, path)| self.save_document(id, false).err().map(|error| SaveFailure { path, error })).collect();
+        match failures.is_empty() {
+            true => Ok(()),
+            false => Err(failures),
         }
     }
 
-    /// Close the tab at `ix`, saved or not; frontends ask about unsaved changes first.
-    pub fn close_document(&mut self, ix: usize) {
+    /// Close document `id`; what happens to its unsaved changes is what `unsaved` says.
+    /// `origin` is the frontend closing it. Fails, and the document stays open, when
+    /// it has unsaved changes it is not to throw away.
+    pub fn close_document(&mut self, id: DocumentId, unsaved: Unsaved, origin: FrontendId) -> anyhow::Result<()> {
+        let ix = self.document_index(id)?;
+        let doc = &self.docs[ix];
+        if doc.dirty {
+            match unsaved {
+                Unsaved::Keep => anyhow::bail!("{} has unsaved changes, so it stays open", doc.title),
+                Unsaved::Discard { version } => anyhow::ensure!(
+                    !doc.changes.changed_by_others_since(version, TextSource::Frontend(origin)),
+                    "{} changed after it was asked to close, so it stays open",
+                    doc.title
+                ),
+            }
+        }
         self.remove_document(ix, true);
+        Ok(())
     }
 
-    /// Close the tab at `ix`; the tab shown next takes the keyboard when `focus` says so.
-    fn remove_document(&mut self, ix: usize, focus: bool) {
+    /// Read document `id`'s file again, throwing its unsaved changes away.
+    pub fn reload_document(&mut self, id: DocumentId) -> anyhow::Result<()> {
+        let ix = self.document_index(id)?;
+        let path = self.docs[ix].path.clone();
+        anyhow::ensure!(!self.docs[ix].is_diff(), "{} is a diff, which is read from git", self.docs[ix].title);
+        let loaded = document::read(&path).map_err(|e| anyhow::anyhow!("Cannot read {}: {e}", path.display()))?;
+        self.take_from_disk(ix, loaded);
+        Ok(())
+    }
+
+    /// Close the tab at `ix`, saved or not; the tab shown next takes the keyboard when
+    /// `focus` says so.
+    pub(super) fn remove_document(&mut self, ix: usize, focus: bool) {
         if self.docs.active_index() == Some(ix) {
             self.remember_location();
         }
         let Some(doc) = self.docs.remove(ix) else {
             return;
         };
-        self.server_doc_closed(&doc.path);
+        if !doc.is_diff() {
+            self.server_doc_closed(&doc.path);
+        }
         if let Some(a) = self.docs.active_index() {
             self.activate_document(a, focus);
         }
@@ -376,14 +504,11 @@ impl Workspace {
         self.changed();
     }
 
-    /// Close every tab but the one at `keep`; tabs with unsaved changes stay too.
-    pub fn close_others(&mut self, keep: usize) {
-        let Some(keep) = self.docs.get(keep).map(Document::id) else {
-            return;
-        };
+    /// Close every tab but document `keep`'s; tabs with unsaved changes stay too.
+    pub fn close_others(&mut self, keep: DocumentId) {
         let clean: Vec<usize> = (0..self.docs.len()).rev().filter(|&i| self.docs[i].id != keep && !self.docs[i].dirty).collect();
         for ix in clean {
-            if let Some(doc) = self.docs.remove(ix) {
+            if let Some(doc) = self.docs.remove(ix) && !doc.is_diff() {
                 self.server_doc_closed(&doc.path);
             }
         }
@@ -408,6 +533,15 @@ impl Workspace {
         let path = doc.path.clone();
         self.server_text_changed(&path);
         self.changed();
+    }
+
+    /// Show the Markdown document `id` as its source or rendered.
+    pub fn set_markdown_view(&mut self, id: DocumentId, view: MarkdownView) -> anyhow::Result<()> {
+        let doc = self.document_mut(id).ok_or_else(|| anyhow::anyhow!("The document was closed"))?;
+        anyhow::ensure!(doc.markdown_view.is_some(), "{} is not a Markdown file", doc.title);
+        doc.markdown_view = Some(view);
+        self.changed();
+        Ok(())
     }
 
     /// An editor's caret moved, or what it selects changed (`None`: nothing is selected).
@@ -454,7 +588,9 @@ impl Workspace {
         };
         let id = self.docs[ix].id;
         self.set_document_text(id, text, editor);
-        anyhow::ensure!(!save || self.save_document(ix).is_ok(), "Could not save {}", path.display());
+        if save {
+            self.save_document(id, false).map_err(|error| anyhow::anyhow!("Could not save {}: {error}", path.display()))?;
+        }
         Ok(created)
     }
 
@@ -517,7 +653,9 @@ impl Workspace {
 
     /// Bring the tabs in line with the disk after other tools changed files: diffs are
     /// read again, and so are the documents without unsaved changes. `structure` says
-    /// files were created, removed or renamed, which can concern any document.
+    /// files were created, removed or renamed, which can concern any document. A
+    /// document with unsaved changes keeps the version of the file it read, so saving
+    /// it does not replace what was written meanwhile.
     pub(super) fn reload_changed_docs(&mut self, structure: bool, modified: &HashSet<PathBuf>) {
         let concerns = |doc: &Document| structure || modified.iter().any(|p| same_path(p, &doc.path));
         for ix in 0..self.docs.len() {
@@ -531,26 +669,37 @@ impl Workspace {
             if doc.dirty || !doc.is_on_disk() || !concerns(doc) {
                 continue;
             }
-            let Ok((loaded, loaded_format)) = document::load(&doc.path) else {
-                continue;
-            };
-            let doc = &mut self.docs[ix];
-            let Content::Text { text, format } = &mut doc.content else {
-                continue;
-            };
-            if *text == loaded {
-                continue;
+            if let Ok(loaded) = document::read(&doc.path) {
+                self.take_from_disk(ix, loaded);
             }
-            *text = loaded;
-            *format = loaded_format;
-            doc.changes.record(TextSource::Engine);
-            // Keep the caret where it was, clamped to the new text.
-            doc.cursor = clamp(text, doc.cursor);
-            let path = doc.path.clone();
-            self.server_text_changed(&path);
-            self.server_doc_saved(&path);
-            self.changed();
         }
+    }
+
+    /// The document at `ix` shows the file as `loaded` read it, without unsaved changes.
+    /// Its text changes only when it differs, but the format and version always follow
+    /// the file (a BOM or line ends changed alone).
+    fn take_from_disk(&mut self, ix: usize, loaded: document::Loaded) {
+        let doc = &mut self.docs[ix];
+        let was_dirty = std::mem::replace(&mut doc.dirty, false);
+        doc.disk = Some(loaded.version);
+        let Content::Text { text, format } = &mut doc.content else {
+            return;
+        };
+        *format = loaded.format;
+        if *text == loaded.text {
+            if was_dirty {
+                self.changed();
+            }
+            return;
+        }
+        *text = loaded.text;
+        doc.changes.record(TextSource::Engine);
+        // Keep the caret where it was, clamped to the new text.
+        doc.cursor = clamp(text, doc.cursor);
+        let path = doc.path.clone();
+        self.server_text_changed(&path);
+        self.server_doc_saved(&path);
+        self.changed();
     }
 
     /// Put the caret of the document at `ix` on `position` (characters, or UTF-16
@@ -572,6 +721,12 @@ impl Workspace {
         doc.move_cursor(position);
         self.changed();
     }
+}
+
+/// What Save All did not save, for the user: how many files, and each with why.
+pub(super) fn describe_failures(failures: &[SaveFailure]) -> String {
+    let each: Vec<String> = failures.iter().map(SaveFailure::to_string).collect();
+    format!("{} file(s) could not be saved: {}", failures.len(), each.join("; "))
 }
 
 /// Where `position` (a line and a character column) is in `text`, in bytes; the end
@@ -602,8 +757,15 @@ mod tests {
 
     use lsp_types::Range;
 
-    use super::{Content, Document, clamp};
+    use std::collections::HashSet;
+    use std::fs;
+
+    use super::{Content, Document, MarkdownView, SaveError, Unsaved, clamp};
     use crate::document::TextFormat;
+    use crate::events::FrontendId;
+    use crate::git::{Change, ChangeKind};
+    use crate::workspace::WorkspaceState as _;
+    use crate::workspace::test_support::{scratch_dir, workspace};
 
     #[test]
     fn positions_stay_inside_the_text() {
@@ -621,5 +783,136 @@ mod tests {
         assert_eq!(doc.selected_text().as_deref(), Some("éllo\nwö"));
         doc.selection = Some(Range::new(Position::new(1, 3), Position::new(9, 0)));
         assert_eq!(doc.selected_text().as_deref(), Some("ld\n"));
+    }
+
+    #[test]
+    fn a_markdown_file_opens_rendered_and_keeps_its_view_while_it_stays_markdown() {
+        let text = || Content::Text { text: "# Title\n".into(), format: TextFormat::default() };
+        assert_eq!(Document::new("notes.txt".into(), text()).markdown_view(), None);
+        let mut doc = Document::new("README.md".into(), text());
+        assert_eq!(doc.markdown_view(), Some(MarkdownView::Preview));
+        doc.markdown_view = Some(MarkdownView::Source);
+        doc.move_to("docs/README.markdown".into());
+        assert_eq!(doc.markdown_view(), Some(MarkdownView::Source));
+        doc.move_to("docs/README.txt".into());
+        assert_eq!(doc.markdown_view(), None);
+        doc.move_to("docs/README.md".into());
+        assert_eq!(doc.markdown_view(), Some(MarkdownView::Preview));
+    }
+
+    #[test]
+    fn a_markdown_file_s_changes_are_not_rendered() {
+        let change = Change { path: "README.md".into(), rel: "README.md".into(), kind: ChangeKind::Modified };
+        let doc = Document::new("README.md".into(), Content::Diff { change, root: ".".into(), patch: None });
+        assert_eq!(doc.markdown_view(), None);
+    }
+
+    #[test]
+    fn a_close_asked_before_the_tabs_moved_closes_the_document_it_was_asked_for() {
+        let dir = scratch_dir("stale-close");
+        let (a, b) = (dir.join("a.txt"), dir.join("b.txt"));
+        fs::write(&a, "a\n").unwrap();
+        fs::write(&b, "original\n").unwrap();
+        workspace().update(|w| {
+            w.open_file(&a, false);
+            w.open_file(&b, false);
+            let close_a = w.docs()[0].id();
+            w.write_file(&b, "unsaved".into(), false, FrontendId::next()).unwrap();
+            w.move_document(1, 0);
+            w.close_document(close_a, Unsaved::Keep, FrontendId::next()).unwrap();
+            assert_eq!(w.docs().len(), 1);
+            assert_eq!(w.file_text(&b).unwrap(), ("unsaved".to_string(), true));
+            let b_id = w.docs()[0].id();
+            assert!(w.close_document(b_id, Unsaved::Keep, FrontendId::next()).is_err(), "unsaved changes were closed without being discarded");
+        });
+    }
+
+    #[test]
+    fn a_discard_does_not_throw_away_what_someone_else_typed_since() {
+        let dir = scratch_dir("stale-discard");
+        let path = dir.join("a.txt");
+        fs::write(&path, "original\n").unwrap();
+        let (user, agent) = (FrontendId::next(), FrontendId::next());
+        workspace().update(|w| {
+            w.write_file(&path, "typed".into(), false, user).unwrap();
+            let id = w.docs()[0].id();
+            let seen = w.docs()[0].changes().version();
+            w.write_file(&path, "typed, then the agent".into(), false, agent).unwrap();
+            assert!(w.close_document(id, Unsaved::Discard { version: seen }, user).is_err());
+            w.write_file(&path, "typed again".into(), false, user).unwrap();
+            let seen = w.docs()[0].changes().version();
+            w.write_file(&path, "and more".into(), false, user).unwrap();
+            w.close_document(id, Unsaved::Discard { version: seen }, user).unwrap();
+            assert!(w.docs().is_empty());
+        });
+    }
+
+    #[test]
+    fn saving_does_not_replace_what_another_program_wrote_unless_told_to() {
+        let dir = scratch_dir("external-change");
+        let path = dir.join("a.txt");
+        fs::write(&path, "original\n").unwrap();
+        workspace().update(|w| {
+            w.write_file(&path, "local".into(), false, FrontendId::next()).unwrap();
+            let id = w.docs()[0].id();
+            w.save_document(id, false).unwrap();
+            w.write_file(&path, "local again".into(), false, FrontendId::next()).unwrap();
+            fs::write(&path, "external").unwrap();
+            w.reload_changed_docs(false, &HashSet::from([path.clone()]));
+            assert_eq!(w.file_text(&path).unwrap(), ("local again".to_string(), true));
+            assert_eq!(w.save_document(id, false), Err(SaveError::ChangedOnDisk));
+            assert_eq!(fs::read_to_string(&path).unwrap(), "external");
+            w.save_document(id, true).unwrap();
+            assert_eq!(fs::read_to_string(&path).unwrap(), "local again");
+        });
+    }
+
+    #[test]
+    fn reloading_takes_the_disk_s_text_and_drops_the_unsaved_changes() {
+        let dir = scratch_dir("reload");
+        let path = dir.join("a.txt");
+        fs::write(&path, "original\n").unwrap();
+        workspace().update(|w| {
+            w.write_file(&path, "local".into(), false, FrontendId::next()).unwrap();
+            fs::write(&path, "external\n").unwrap();
+            let id = w.docs()[0].id();
+            w.reload_document(id).unwrap();
+            assert_eq!(w.file_text(&path).unwrap(), ("external\n".to_string(), false));
+            w.write_file(&path, "mine\n".into(), true, FrontendId::next()).unwrap();
+            assert_eq!(fs::read_to_string(&path).unwrap(), "mine\n");
+        });
+    }
+
+    #[test]
+    fn a_change_of_the_file_s_format_alone_is_kept() {
+        let dir = scratch_dir("format-only");
+        let path = dir.join("a.txt");
+        fs::write(&path, "original\n").unwrap();
+        workspace().update(|w| {
+            w.open_file(&path, false);
+            fs::write(&path, "\u{FEFF}original\r\n").unwrap();
+            w.reload_changed_docs(false, &HashSet::from([path.clone()]));
+            w.write_file(&path, "modified\n".into(), true, FrontendId::next()).unwrap();
+            assert_eq!(fs::read_to_string(&path).unwrap(), "\u{FEFF}modified\r\n");
+        });
+    }
+
+    #[test]
+    fn save_all_says_which_files_it_did_not_save() {
+        let dir = scratch_dir("save-all");
+        let (kept, gone) = (dir.join("kept.txt"), dir.join("folder").join("gone.txt"));
+        fs::create_dir_all(gone.parent().unwrap()).unwrap();
+        fs::write(&kept, "original\n").unwrap();
+        fs::write(&gone, "original\n").unwrap();
+        workspace().update(|w| {
+            w.write_file(&kept, "kept".into(), false, FrontendId::next()).unwrap();
+            w.write_file(&gone, "gone".into(), false, FrontendId::next()).unwrap();
+            fs::rename(gone.parent().unwrap(), dir.join("renamed")).unwrap();
+            let failures = w.save_all().unwrap_err();
+            assert_eq!(failures.len(), 1);
+            assert_eq!(failures[0].path, gone);
+            assert_eq!(fs::read_to_string(&kept).unwrap(), "kept");
+            assert_eq!(w.dirty_count(), 1);
+        });
     }
 }

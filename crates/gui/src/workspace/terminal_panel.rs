@@ -44,8 +44,9 @@ impl WorkspaceView {
                     this.send(Command::SelectTerminalTab { ix }, window, cx);
                 });
                 let weak = cx.weak_entity();
+                let id = terminal.id;
                 let close = move |window: &mut Window, cx: &mut App| {
-                    let _ = weak.update(cx, |this, cx| this.send(Command::CloseTerminal { ix }, window, cx));
+                    let _ = weak.update(cx, |this, cx| this.send(Command::CloseTerminal { id }, window, cx));
                 };
                 let weak = cx.weak_entity();
                 let move_tab = move |from: usize, to: usize, window: &mut Window, cx: &mut App| {

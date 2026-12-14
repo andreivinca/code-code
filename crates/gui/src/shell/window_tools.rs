@@ -1,13 +1,18 @@
 //! This window's MCP tools: its layout as agents change it, to show the user what is
 //! happening. Which panels show, the tab of the right panel, whose chat the Chat panel
 //! shows and how the Projects and Changes panels list things are the window's own; the
-//! server lists them as UI tools.
+//! server lists them as UI tools. So does opening a web page in this computer's browser.
+
+use std::path::{Path, PathBuf};
 
 use code_code_core::Ide;
 use code_code_core::runtime::WeakModel;
 use code_code_core::state::{ChangesLayout, RightPanelTab};
 use code_code_mcp::{ToolArgs, WindowTools};
 use serde_json::{Value, json};
+use smol::channel::Sender;
+
+use crate::workspace::web_page;
 
 const SET_LEAD_PANEL_VISIBILITY: &str = "set_lead_panel_visibility";
 const SET_PROJECTS_PANEL_VISIBILITY: &str = "set_projects_panel_visibility";
@@ -20,15 +25,18 @@ const SHOW_LEAD: &str = "show_lead";
 const SHOW_CHAT: &str = "show_chat";
 const OPEN_TERMINAL_THREAD: &str = "open_terminal_thread";
 const CLOSE_TERMINAL_THREAD: &str = "close_terminal_thread";
+const OPEN_IN_BROWSER: &str = "open_in_browser";
 
 /// The desktop window's tools, which change the layout the engine remembers for it.
 pub(super) struct DesktopWindowTools {
     ide: WeakModel<Ide>,
+    /// Where the files the browser is to open go, for the window to open them.
+    pages: Sender<PathBuf>,
 }
 
 impl DesktopWindowTools {
-    pub(super) fn new(ide: WeakModel<Ide>) -> Self {
-        Self { ide }
+    pub(super) fn new(ide: WeakModel<Ide>, pages: Sender<PathBuf>) -> Self {
+        Self { ide, pages }
     }
 }
 
@@ -145,7 +153,7 @@ impl WindowTools for DesktopWindowTools {
             json!({
                 "name": SHOW_LEAD,
                 "title": "Show a machine's Lead",
-                "description": "Show the Lead of this machine or of a machine added in the window's Lead panel, connecting to it and showing the panel when it is hidden, as the Lead button on a machine's row in the Projects panel does. When the project shown is not on that machine, its first project shows. Remembered. Returns the machine whose Lead shows.",
+                "description": "Show the Lead of this machine or of a machine added in the window's Lead panel, connecting to it and showing the panel when it is hidden, as the Lead button on a machine's row in the Projects panel does. When the project shown is neither on that machine nor on one reached through it, its first project shows. Remembered. Returns the machine whose Lead shows.",
                 "inputSchema": {
                     "type": "object",
                     "properties": {
@@ -154,6 +162,20 @@ impl WindowTools for DesktopWindowTools {
                     "required": ["machine"],
                 },
                 "annotations": annotations,
+            }),
+            json!({
+                "name": OPEN_IN_BROWSER,
+                "title": "Open a web page in the browser",
+                "description": "Show an HTML file (.html, .htm) in the default browser of the computer the window runs on, as the Open in Browser button above the file's tab does: a mockup or a report made for the user to look at. A page of this computer opens from where it is; a remote project's page must be open in the editor (open_file), and a copy of its text opens, without the files it links to. Returns the path.",
+                "inputSchema": {
+                    "type": "object",
+                    "properties": {
+                        "path": { "type": "string", "description": "Absolute path of the HTML file." },
+                        "project": { "type": "string", "description": "A project name, git branch or path, as list_projects gives it; needed for a remote project's page. Without it, the project on this computer holding the file, else the one shown." },
+                    },
+                    "required": ["path"],
+                },
+                "annotations": { "destructiveHint": false, "idempotentHint": true, "openWorldHint": false },
             }),
         ]
     }
@@ -211,9 +233,23 @@ impl WindowTools for DesktopWindowTools {
                 let shown = ide.read().lead_machine().map_or_else(|| "this_machine".to_string(), |machine| machine.name());
                 Ok(json!({ "machine": shown }))
             }
+            OPEN_IN_BROWSER => {
+                let path = PathBuf::from(args.required_text("path")?.trim());
+                let page = page_to_open(&ide.read(), &path, args.string("project")?)?;
+                self.pages.try_send(page).map_err(|_| anyhow::anyhow!("The window is closing"))?;
+                Ok(json!({ "path": path }))
+            }
             _ => anyhow::bail!("The window has no tool {name}"),
         }
     }
+}
+
+/// The file of this computer the browser opens to show the web page at `path`, of the
+/// project `project` names, else of the one on this computer holding it, else of the one shown.
+fn page_to_open(ide: &Ide, path: &Path, project: Option<&str>) -> anyhow::Result<PathBuf> {
+    let ix = ide.project_for_path(path, project)?;
+    let workspace = ide.projects()[ix].handle(ide.frontend()).ok_or_else(|| anyhow::anyhow!("{} is not connected", ide.projects()[ix].name()))?;
+    web_page::page_to_open(&workspace, path)
 }
 
 /// Show the Projects panel as `args` say (narrowed to a search, a machine expanded or

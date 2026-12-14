@@ -109,9 +109,9 @@ impl RemoteMachine for CodeCodeMachine {
         Box::new(OpenProject::new(&self.name, opening, &self.reach))
     }
 
-    fn close_project(&self, path: PathBuf) -> LocalFuture<anyhow::Result<()>> {
+    fn close_project(&self, path: PathBuf, discard: bool) -> LocalFuture<anyhow::Result<()>> {
         let host = self.reach.host(&self.name);
-        Box::pin(async move { host.close_project(path).await })
+        Box::pin(async move { host.close_project(path, discard).await })
     }
 
     fn call_tool(&self, name: String, args: Value) -> LocalFuture<anyhow::Result<Value>> {

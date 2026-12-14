@@ -4,7 +4,7 @@
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 
-use code_code_core::plugin::remote::Connection;
+use code_code_core::plugin::remote::{Connection, Opening};
 use code_code_core::state::ChatProject;
 use code_code_core::workspace::Command;
 use agent_chat_ui::panel::agent::AgentView;
@@ -12,6 +12,7 @@ use gpui_kit::*;
 
 use super::Shell;
 use super::chat_panel::ShownChat;
+use crate::ui::prompts;
 use crate::workspace::WorkspaceView;
 
 impl Shell {
@@ -36,22 +37,42 @@ impl Shell {
         }
     }
 
-    /// Open the file at `path` on `machine` (this one for `None`), which a chat names,
-    /// in the editor of the project there that holds it, else of the first project listed
-    /// there (a file outside the projects, like a temporary one), showing the project.
-    pub fn open_chat_file(&mut self, machine: Option<&str>, path: PathBuf, window: &mut Window, cx: &mut Context<Self>) {
-        let Some(ix) = self.ide.read().chat_project(machine, &path) else {
+    /// Open the file at `path` on `machine` (this one for `None`), which the chat of
+    /// folder `dir` names, in the editor of the project there that holds the file, else of
+    /// the chat's own project (a file outside the projects, like a temporary one), showing
+    /// the project.
+    pub fn open_chat_file(&mut self, machine: Option<&str>, dir: &Path, path: PathBuf, window: &mut Window, cx: &mut Context<Self>) {
+        let holding = {
+            let ide = self.ide.read();
+            ide.project_holding(machine, &path).or_else(|| ide.chat_project(machine, dir))
+        };
+        let Some(ix) = holding else {
             self.show_error("Could not open the file", &format!("No project is open on {}", machine.unwrap_or("this computer")), cx);
             return;
         };
         self.activate(ix, window, cx);
-        let workspace = {
-            let ide = self.ide.read();
-            ide.projects()[ix].handle(ide.frontend())
-        };
-        if let Some(workspace) = workspace {
-            drop(workspace.send(Command::OpenFile { path, focus: true }));
+        if let Some(view) = self.current_view() {
+            view.update(cx, |view, cx| view.open_file(path, window, cx));
         }
+    }
+
+    /// Ask the user for a folder of `machine` (this one for `None`), where a chat's new
+    /// thread is to work: in the system's dialog here, among the machine's folders in the
+    /// palette of the workspace shown for another machine. `None` when they pick none.
+    pub fn choose_folder(&mut self, machine: Option<&str>, window: &mut Window, cx: &mut Context<Self>) -> Task<Option<PathBuf>> {
+        let title = prompts::dialog_title(Opening::ChooseFolder.label());
+        let Some(machine) = machine else {
+            let picked = prompts::pick_paths(&title, true, false, cx);
+            return cx.spawn(async move |_, _| picked.await.into_iter().next());
+        };
+        if self.current_view().is_none() {
+            self.show_error("Could not choose a folder", &format!("Open a project first: {machine}'s folders show in its palette."), cx);
+            return Task::ready(None);
+        }
+        let (chosen, choice) = smol::channel::bounded(1);
+        self.folder_choice = Some(chosen);
+        self.start_open_flow(machine, Opening::ChooseFolder, window, cx);
+        cx.spawn(async move |_, _| choice.recv().await.ok())
     }
 
     /// Show the Changes tab of the project of `machine` (this one for `None`) that holds

@@ -26,6 +26,9 @@ pub const DEFAULT_MCP_PORT: u16 = 47811;
 
 #[derive(Debug, Default, Clone, Serialize, Deserialize)]
 pub struct AppState {
+    /// The file the state is saved to; `None` for a state kept in memory only.
+    #[serde(skip)]
+    file: Option<PathBuf>,
     #[serde(default)]
     pub recent: Vec<PathBuf>,
     /// The session of each project, by its path ([`path_key`]); called `solutions` in the
@@ -63,6 +66,10 @@ pub struct AppState {
     /// The chats' terminal threads, oldest first.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub terminal_threads: Vec<TerminalThread>,
+    /// The threads the chats started in other folders than their own, which they list
+    /// with their own.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub chat_threads_elsewhere: Vec<ChatThreadElsewhere>,
     /// Height of the bottom panel (a project's terminals), in pixels.
     pub bottom_panel_height: Option<f32>,
     /// Width of the right panel (Explorer, Search, Changes), in pixels.
@@ -102,6 +109,18 @@ pub struct ChatThread {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub machine: Option<String>,
     /// The folder they work in there.
+    pub dir: String,
+    /// The thread's id.
+    pub thread: String,
+}
+
+/// A thread a chat started in another folder than its own, whose agent works there.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ChatThreadElsewhere {
+    /// The machine the chat's agents work on; `None` for this one.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub machine: Option<String>,
+    /// The chat's own folder there.
     pub dir: String,
     /// The thread's id.
     pub thread: String,
@@ -291,8 +310,18 @@ pub struct ProjectState {
     pub settings: Settings,
 }
 
-/// How a path is spelled as a key of the state's maps (Windows paths differ in case only).
+/// How a path is spelled as a key of the state's maps: as it is, but without case on
+/// Windows, where paths that differ in case only name the same file.
 pub fn path_key(path: &Path) -> String {
+    match cfg!(windows) {
+        true => path.to_string_lossy().to_lowercase(),
+        false => path.to_string_lossy().into_owned(),
+    }
+}
+
+/// How code-code spelled `path` as a key before keys kept their case on every
+/// platform: in lowercase.
+pub fn legacy_path_key(path: &Path) -> String {
     path.to_string_lossy().to_lowercase()
 }
 
@@ -330,10 +359,16 @@ impl AppState {
         // Settings from before the rename to code-code (`%APPDATA%\vsmini`).
         let legacy = || dirs::config_dir().map(|d| d.join("vsmini").join("state.json"));
         let saved = state_path().filter(|path| path.exists()).or_else(|| legacy().filter(|path| path.exists()));
-        match saved {
-            Some(path) => Self::read(path),
-            None => Ok(Self::first()),
-        }
+        let state = match saved {
+            Some(path) => Self::read(path)?,
+            None => Self::first(),
+        };
+        Ok(Self { file: state_path(), ..state })
+    }
+
+    /// The state of a first start, saved to code-code's state file from now on.
+    pub fn first_start() -> Self {
+        Self { file: state_path(), ..Self::first() }
     }
 
     /// The state the file at `path` holds.
@@ -345,15 +380,16 @@ impl AppState {
         serde_json::from_str(&text).map_err(|error| Unreadable { path, error: error.to_string() })
     }
 
-    /// The state of a first start: what the fields' serde defaults make of nothing.
+    /// The state of a first start: what the fields' serde defaults make of nothing. It
+    /// is kept in memory only: saving it writes no file.
     pub fn first() -> Self {
         serde_json::from_str("{}").unwrap_or_default()
     }
 
     /// Write the state file.
     pub fn save(&self) -> anyhow::Result<()> {
-        match state_path() {
-            Some(path) => self.write(&path).with_context(|| format!("Could not write {}", path.display())),
+        match &self.file {
+            Some(path) => self.write(path).with_context(|| format!("Could not write {}", path.display())),
             None => Ok(()),
         }
     }
@@ -386,11 +422,23 @@ impl AppState {
     }
 
     pub fn project_mut(&mut self, path: &Path) -> &mut ProjectState {
-        self.sessions.entry(path_key(path)).or_default()
+        let key = path_key(path);
+        if !self.sessions.contains_key(&key) && let Some(legacy) = self.legacy_session_key(path) && let Some(session) = self.sessions.remove(&legacy) {
+            self.sessions.insert(key.clone(), session);
+        }
+        self.sessions.entry(key).or_default()
     }
 
     pub fn project(&self, path: &Path) -> Option<&ProjectState> {
-        self.sessions.get(&path_key(path))
+        self.sessions.get(&path_key(path)).or_else(|| self.sessions.get(&self.legacy_session_key(path)?))
+    }
+
+    /// The key of `path`'s session as an older code-code saved it, lowercased, when
+    /// it can only be that project's: no other file is spelled that way.
+    fn legacy_session_key(&self, path: &Path) -> Option<String> {
+        let legacy = legacy_path_key(path);
+        let theirs = legacy != path_key(path) && self.sessions.contains_key(&legacy) && !Path::new(&legacy).exists();
+        theirs.then_some(legacy)
     }
 }
 
@@ -439,6 +487,24 @@ impl AppState {
         self.chat_threads.retain(|shown| shown.machine.as_deref() != machine || shown.dir != dir);
         if let Some(thread) = thread {
             self.chat_threads.push(ChatThread { machine: machine.map(str::to_string), dir: dir.to_string(), thread });
+        }
+    }
+
+    /// The threads the chat of folder `dir` on `machine` (this one for `None`) started
+    /// in other folders.
+    pub fn chat_threads_elsewhere(&self, machine: Option<&str>, dir: &str) -> Vec<String> {
+        self.chat_threads_elsewhere
+            .iter()
+            .filter(|elsewhere| elsewhere.machine.as_deref() == machine && elsewhere.dir == dir)
+            .map(|elsewhere| elsewhere.thread.clone())
+            .collect()
+    }
+
+    /// Remember that the chat of folder `dir` on `machine` started `thread` in another folder.
+    pub fn add_chat_thread_elsewhere(&mut self, machine: Option<&str>, dir: &str, thread: String) {
+        let elsewhere = ChatThreadElsewhere { machine: machine.map(str::to_string), dir: dir.to_string(), thread };
+        if !self.chat_threads_elsewhere.contains(&elsewhere) {
+            self.chat_threads_elsewhere.push(elsewhere);
         }
     }
 
@@ -540,11 +606,11 @@ fn replace<T: PartialEq>(slot: &mut T, value: T) -> bool {
 
 #[cfg(test)]
 mod tests {
-    use std::path::PathBuf;
+    use std::path::{Path, PathBuf};
 
     use serde_json::json;
 
-    use super::{AppState, ProjectsView, SavedProject};
+    use super::{AppState, ProjectState, ProjectsView, SavedProject};
 
     /// An empty folder for the state file of the test `name`.
     fn folder(name: &str) -> PathBuf {
@@ -593,6 +659,17 @@ mod tests {
         state.set_chat_thread(None, "/src/api", None);
         assert_eq!(state.chat_thread(None, "/src/api"), None);
         assert_eq!(state.chat_threads.len(), 2);
+    }
+
+    #[test]
+    fn each_chat_lists_the_threads_it_started_elsewhere() {
+        let mut state = AppState::first();
+        state.add_chat_thread_elsewhere(None, "/home/me", "mockups".into());
+        state.add_chat_thread_elsewhere(None, "/home/me", "mockups".into());
+        state.add_chat_thread_elsewhere(Some("workpc"), "/home/me", "remote".into());
+        assert_eq!(state.chat_threads_elsewhere(None, "/home/me"), ["mockups"]);
+        assert_eq!(state.chat_threads_elsewhere(Some("workpc"), "/home/me"), ["remote"]);
+        assert!(state.chat_threads_elsewhere(None, "/src/api").is_empty());
     }
 
     #[test]
@@ -665,5 +742,30 @@ mod tests {
         assert_eq!(session.settings["configuration"], json!("Release"));
         let saved: serde_json::Value = serde_json::to_value(&state).unwrap();
         assert_eq!(saved["solutions"]["/src/app.slnx"]["startup"], json!("Api"));
+    }
+
+    #[test]
+    fn projects_whose_paths_differ_in_case_only_keep_sessions_of_their_own_where_case_matters() {
+        let (upper, lower) = (Path::new("/src/Api"), Path::new("/src/api"));
+        let mut state = AppState::first();
+        state.project_mut(upper).watches.push("upper".into());
+        state.project_mut(lower).watches.push("lower".into());
+        let expected: &[&str] = match cfg!(windows) {
+            true => &["upper", "lower"],
+            false => &["upper"],
+        };
+        assert_eq!(state.project(upper).unwrap().watches, expected);
+    }
+
+    #[cfg(not(windows))]
+    #[test]
+    fn a_session_saved_under_a_lowercased_key_is_found_again() {
+        let path = Path::new("/code-code-test-missing/Api");
+        let mut state = AppState::first();
+        state.sessions.insert("/code-code-test-missing/api".into(), ProjectState { watches: vec!["kept".into()], ..ProjectState::default() });
+        assert_eq!(state.project(path).unwrap().watches, ["kept"]);
+        state.project_mut(path).watches.push("added".into());
+        assert_eq!(state.sessions.len(), 1);
+        assert_eq!(state.sessions["/code-code-test-missing/Api"].watches, ["kept", "added"]);
     }
 }

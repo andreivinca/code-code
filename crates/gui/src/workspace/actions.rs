@@ -7,7 +7,7 @@ use code_code_core::agent_instructions;
 use code_code_core::plugin::BuildScope;
 use code_code_core::plugin::remote::Opening;
 use code_code_core::state::RightPanelTab;
-use code_code_core::workspace::{Command, Step};
+use code_code_core::workspace::{Command, Document, Step};
 use gpui_kit::component::input::{Escape, GoToDefinition, Search};
 use gpui_kit::*;
 
@@ -287,7 +287,7 @@ impl WorkspaceView {
             }
             QuickOpen::new(workspace.explorer(), &dir, recent)
         };
-        self.show_palette(files, |this, path, window, cx| this.send(Command::OpenFile { path: path.clone(), focus: true }, window, cx), window, cx);
+        self.show_palette(files, |this, path, window, cx| this.open_file(path.clone(), window, cx), window, cx);
     }
 
     fn on_open_file(&mut self, _: &OpenFile, window: &mut Window, cx: &mut Context<Self>) {
@@ -299,7 +299,7 @@ impl WorkspaceView {
             }
             let _ = this.update_in(cx, |this, window, cx| {
                 for path in paths {
-                    this.send(Command::OpenFile { path, focus: true }, window, cx);
+                    this.open_file(path, window, cx);
                 }
             });
         })
@@ -313,7 +313,7 @@ impl WorkspaceView {
     /// Open the suggestions the MCP server gives agents, a file of the code-code app.
     fn on_open_agent_instructions(&mut self, _: &OpenAgentInstructions, window: &mut Window, cx: &mut Context<Self>) {
         match agent_instructions::ensure() {
-            Ok(path) => self.send(Command::OpenFile { path, focus: true }, window, cx),
+            Ok(path) => self.open_file(path, window, cx),
             Err(error) => self.report(&error),
         }
     }
@@ -325,9 +325,9 @@ impl WorkspaceView {
     }
 
     fn on_save(&mut self, _: &Save, window: &mut Window, cx: &mut Context<Self>) {
-        let active = self.model.read().docs().active_index();
-        if let Some(ix) = active {
-            self.send(Command::SaveDocument { ix }, window, cx);
+        let active = self.model.read().docs().active().map(Document::id);
+        if let Some(id) = active {
+            self.save_doc_then(id, window, cx, |_, _, _| {});
         }
     }
 
@@ -336,9 +336,9 @@ impl WorkspaceView {
     }
 
     fn on_close_tab(&mut self, _: &CloseTab, window: &mut Window, cx: &mut Context<Self>) {
-        let active = self.model.read().docs().active_index();
-        if let Some(ix) = active {
-            self.close_doc(ix, window, cx);
+        let active = self.model.read().docs().active().map(Document::id);
+        if let Some(id) = active {
+            self.close_doc(id, window, cx);
         }
     }
 

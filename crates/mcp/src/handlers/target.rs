@@ -1,11 +1,11 @@
 //! What a call acts on: the project it names, the one that holds its `path`, or this
 //! machine's Lead.
 
-use std::path::{Path, PathBuf};
+use std::path::PathBuf;
 
 use code_code_core::runtime::Model;
 use code_code_core::workspace::Workspace;
-use code_code_core::{Ide, paths};
+use code_code_core::Ide;
 use serde_json::{Value, json};
 
 use crate::ToolArgs;
@@ -56,15 +56,18 @@ impl Target {
 }
 
 /// The project a call acts on: the one `project` names; else, for a call with a
-/// `path`, the project holding it, a remote one by its machine's spelling; else the
-/// active one. `None` for [`LEAD`].
-pub(super) fn project_of_call(ide: &Ide, args: &ToolArgs) -> Option<usize> {
-    if let (None, Some(path)) = (args.text("project"), args.text("path")) {
-        return ide.remote_project_for_path(path).or_else(|| ide.project_for_path(&paths::normalize(Path::new(path)), None).ok());
+/// `path`, the project holding it on the only machine with one (see
+/// [`Ide::project_holding_on_any_machine`]); else the active one. `None` for [`LEAD`],
+/// and when there is no such project.
+pub(super) fn project_of_call(ide: &Ide, args: &ToolArgs) -> anyhow::Result<Option<usize>> {
+    if let (None, Some(path)) = (args.text("project"), args.text("path"))
+        && let Some(holding) = ide.project_holding_on_any_machine(path)?
+    {
+        return Ok(Some(holding));
     }
-    match Target::named(ide, args).ok()? {
-        Target::Lead => None,
-        Target::Project(index) => Some(index),
+    match Target::named(ide, args) {
+        Ok(Target::Project(index)) => Ok(Some(index)),
+        Ok(Target::Lead) | Err(_) => Ok(None),
     }
 }
 

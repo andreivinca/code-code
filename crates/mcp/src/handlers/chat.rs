@@ -19,7 +19,8 @@ use crate::ToolArgs;
 
 pub(super) async fn list_chat_threads(ide: &Model<Ide>, args: &ToolArgs) -> anyhow::Result<Value> {
     let dir = chat_dir(ide, args)?;
-    threads::list(open_here()?, dir).await
+    let elsewhere = ide.read().chat_threads_elsewhere(None, &dir);
+    threads::list(open_here()?, dir, elsewhere).await
 }
 
 pub(super) async fn send_chat_message(ide: &Model<Ide>, args: &ToolArgs) -> anyhow::Result<Value> {
@@ -34,7 +35,14 @@ pub(super) async fn send_chat_message(ide: &Model<Ide>, args: &ToolArgs) -> anyh
     let attachments = strings(args, "attachments")?.iter().map(|path| control::attachment(&dir, path)).collect::<anyhow::Result<_>>()?;
     let message = Message { text, attachments, steer: args.boolean("steer", false)? };
     let settings = Settings { agent: None, ..settings(args)? };
-    threads::send(open_here()?, dir, thread, message, settings).await
+    let Some(folder) = args.string("folder")?.map(str::to_string) else {
+        return threads::send(open_here()?, dir, thread, message, settings).await;
+    };
+    anyhow::ensure!(matches!(thread, Thread::New { .. }), "`folder` is for a new thread: give new_thread=true and no thread");
+    let sent = threads::send(open_here()?, folder, thread, message, settings).await?;
+    let started = sent["thread_id"].as_str().ok_or_else(|| anyhow::anyhow!("The chat's host gave no thread_id"))?.to_string();
+    ide.update(|ide| ide.add_chat_thread_elsewhere(None, &dir, started));
+    Ok(sent)
 }
 
 pub(super) async fn get_chat_thread(ide: &Model<Ide>, args: &ToolArgs) -> anyhow::Result<Value> {

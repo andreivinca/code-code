@@ -6,6 +6,7 @@ use std::rc::Rc;
 use gpui_kit::assets::IconName as AssetIcon;
 use gpui_kit::component::button::{Button, ButtonVariants as _};
 use gpui_kit::component::menu::{ContextMenuExt as _, PopupMenuItem};
+use gpui_kit::component::tooltip::Tooltip;
 use gpui_kit::component::{ActiveTheme as _, Icon, Sizable as _, h_flex, v_flex};
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
@@ -80,8 +81,9 @@ impl Tree<'_> {
     }
 
     /// The row of `machine`, drawn as a band unlike a project's row: the computer it is,
-    /// lined up with the projects' tiles, its name, and whether this engine reaches it
-    /// (and through which machine, when it is not the root); then a button that connects
+    /// lined up with the projects' tiles, a green dot while this engine reaches it, its
+    /// name, and through which machine it is reached, when it is not the root (hovered,
+    /// it says how this engine reaches it); then a button that connects
     /// again once it is offline, the buttons that show its Lead, unless the Lead panel
     /// shows it, and open a project on it, and last the chevron saying whether it is
     /// expanded (`expanded`). Clicked, it expands or collapses. Right-clicked, the row of a
@@ -89,16 +91,13 @@ impl Tree<'_> {
     fn machine_row(&self, machine: &Machine, expanded: bool, cx: &App) -> AnyElement {
         let theme = cx.theme();
         let (fg, muted, hover, border) = (theme.foreground, theme.muted_foreground, theme.list_hover, theme.border);
-        let (state, state_color) = connection_state(&machine.connection, muted);
+        let state = connection_state(&machine.connection);
         let name_color = match machine.connection {
             Connection::Offline(_) => muted,
             _ => fg,
         };
-        let through = reached_through(&machine.name).filter(|through| Some(*through) != self.lead);
-        let status = match through {
-            Some(through) => format!("{state} · via {through}"),
-            None => state.to_string(),
-        };
+        let online = matches!(machine.connection, Connection::Online).then(|| div().size(px(6.)).flex_none().rounded_full().bg(rgb(theme::RUNNING)));
+        let via = reached_through(&machine.name).filter(|through| Some(*through) != self.lead).map(|through| format!("via {through}"));
         let name = machine.name.clone();
         let (panel, toggled) = (self.panel.clone(), name.clone());
         let toggle = move |_: &ClickEvent, _: &mut Window, cx: &mut App| {
@@ -112,17 +111,15 @@ impl Tree<'_> {
             .gap(rows::GAP)
             .cursor_pointer()
             .child(div().w(rows::TILE_SIZE).flex_none().flex().justify_center().child(Icon::new(AssetIcon::Monitor).with_size(rows::TILE_ICON_SIZE).text_color(name_color)))
-            .child(div().flex_none().text_sm().font_weight(FontWeight::SEMIBOLD).text_color(name_color).child(machine.label.clone()))
             .child(
                 h_flex()
-                    .flex_1()
-                    .min_w_0()
-                    .gap_1()
-                    .text_sm()
-                    .text_color(muted)
-                    .child(div().size(px(6.)).flex_none().rounded_full().bg(state_color))
-                    .child(div().truncate().child(status)),
+                    .flex_none()
+                    .gap_1p5()
+                    .children(online)
+                    .child(div().text_sm().font_weight(FontWeight::SEMIBOLD).text_color(name_color).child(machine.label.clone())),
             )
+            .child(div().flex_1().min_w_0().truncate().text_sm().text_color(muted).children(via))
+            .tooltip(move |window, cx| Tooltip::new(state).build(window, cx))
             .on_click(toggle.clone());
         let reconnect = matches!(machine.connection, Connection::Offline(_)).then(|| {
             let (shell, name) = (self.shell.clone(), name.clone());
@@ -172,14 +169,13 @@ fn branch(level: Vec<AnyElement>, cx: &App) -> AnyElement {
     v_flex().ml(rows::INSET + rows::TILE_SIZE / 2.).pl(px(8.)).border_l_1().border_color(cx.theme().border).children(level).into_any_element()
 }
 
-/// What a machine's row says of `connection`, and the color of its dot; `muted` for a
-/// machine not reached.
-fn connection_state(connection: &Connection, muted: Hsla) -> (&'static str, Hsla) {
+/// What a machine's row says of `connection` when hovered.
+fn connection_state(connection: &Connection) -> &'static str {
     match connection {
-        Connection::Idle => ("not connected", muted),
-        Connection::Connecting => ("connecting", rgb(theme::BUSY).into()),
-        Connection::Online => ("online", rgb(theme::RUNNING).into()),
-        Connection::Offline(_) => ("offline", muted),
+        Connection::Idle => "Not connected",
+        Connection::Connecting => "Connecting",
+        Connection::Online => "Online",
+        Connection::Offline(_) => "Offline",
     }
 }
 

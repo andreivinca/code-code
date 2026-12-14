@@ -158,9 +158,7 @@ impl Workspace {
         match terminal.kind.clone() {
             TerminalKind::Shell => {
                 // Closing the shell (`exit`) closes its tab.
-                if let Some(ix) = self.terminals.position(|t| t.id() == id) {
-                    self.close_terminal(ix);
-                }
+                self.close_terminal_tab(id);
             }
             kind => {
                 let diagnostics = self.diagnostics_of(terminal);
@@ -195,7 +193,14 @@ impl Workspace {
         self.add_terminal(TerminalKind::Shell, &title, None, self.base_dir())
     }
 
-    pub fn close_terminal(&mut self, ix: usize) {
+    /// Close terminal `id`'s tab, ending what runs in it.
+    pub fn close_terminal_tab(&mut self, id: TerminalId) {
+        if let Some(ix) = self.terminals.position(|t| t.id() == id) {
+            self.close_terminal(ix);
+        }
+    }
+
+    pub(super) fn close_terminal(&mut self, ix: usize) {
         let Some(mut terminal) = self.terminals.remove(ix) else {
             return;
         };

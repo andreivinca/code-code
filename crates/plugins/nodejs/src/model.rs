@@ -1,13 +1,14 @@
 //! An open Node.js package: its scripts are what F5 runs, its package manager
 //! installs and runs them, js-debug debugs them and TypeScript reads its code.
 
-use std::path::Path;
+use std::any::Any;
+use std::path::{Path, PathBuf};
 
 use code_code_core::explorer::dir_id;
 use code_code_core::language_server::LanguageServerSpec;
 use code_code_core::plugin::{
-    App, BuildPlan, BuildScope, CommandLine, DebugSetup, Diagnostic, ProjectFolder, ProjectModel, RowAction, RowCommand, RunChoice, RunMenu, RunSection, Scan,
-    Settings, StartPlan, save_text, saved_text, unknown_section,
+    App, BuildPlan, BuildScope, CommandLine, DebugSetup, Diagnostic, ProjectFolder, ProjectModel, Refresh, RowAction, RowCommand, RunChoice, RunMenu, RunSection,
+    Scan, Settings, StartPlan, save_text, saved_text, unknown_section,
 };
 use serde_json::{Value, json};
 
@@ -106,9 +107,17 @@ impl ProjectModel for NodeProject {
         &[NODE_MODULES]
     }
 
-    /// `package.json` may have new scripts; while it is half edited, the old ones stay.
-    fn files_changed(&mut self) {
-        if let Ok(package) = Package::read(&self.folder.dir) {
+    /// `package.json` may have new scripts.
+    fn refresh(&mut self, _changed: &[PathBuf]) -> Option<Refresh> {
+        let dir = self.folder.dir.clone();
+        Some(Box::new(move || Box::new(Package::read(&dir))))
+    }
+
+    /// While `package.json` is half edited, the old scripts stay.
+    fn take_refresh(&mut self, found: Box<dyn Any + Send>) {
+        if let Ok(read) = found.downcast::<anyhow::Result<Package>>()
+            && let Ok(package) = *read
+        {
             self.package = package;
         }
     }

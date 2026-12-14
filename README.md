@@ -170,6 +170,8 @@ MCP Server URL). The port is `mcp_port` in `%APPDATA%\code-code\state.json`.
 | `rename` / `move` / `copy_file` / `delete` | Rename, drag into a folder, Copy and Paste, Delete |
 | `read_file` / `edit_file` / `write_file` | Read a file as the editor has it; change it as typing does, live in every window |
 | `save_file` / `save_all` / `close_file` / `move_file_tab` | Ctrl+S, Save All, close a tab, move a tab |
+| `reload_file` | Read an open file again from disk, after `save_file` found it changed there |
+| `set_markdown_view` | Show a Markdown file's tab as its source or rendered |
 | `search_files` | The Search panel: text, whole word or regex in the project's files |
 | `get_file_outline` / `search_symbols` | A file's symbols with their lines / the project's symbols by name, from the language server |
 | `get_hover` | The signature, type and documentation of the symbol at a place, as the editor's hover shows it |
@@ -181,7 +183,7 @@ MCP Server URL). The port is `mcp_port` in `%APPDATA%\code-code\state.json`.
 | `wait_for_events` | Wait for builds, apps, the debugger, saves, branch switches and changes in the live errors instead of polling |
 | `get_editor_context` | The user's file, caret and selection, unsaved files, build and debugger state |
 | `get_agent_instructions` / `open_agent_instructions` | The user's suggestions for agents / show their file in a tab |
-| `list_chat_threads` / `send_chat_message` | A project's chat threads / send a coding agent a message, in the latest thread or a new one |
+| `list_chat_threads` / `send_chat_message` | A project's chat threads / send a coding agent a message, in the latest thread or a new one (in another folder with `folder`) |
 | `get_chat_thread` / `stop_chat` | How a thread stands, its latest reply and transcript, waiting until the agent is done / stop the agent |
 | `set_chat_thread` / `list_chat_models` | A thread's agent, model, effort, permission mode and title / the models and efforts an agent offers |
 | `answer_chat_request` / `manage_chat_queue` | Answer the approvals and questions an agent waits on / change its queued messages |
@@ -206,6 +208,7 @@ The window adds tools for its own layout:
 | `show_lead` | Show this machine's Lead, or another machine's, in the Lead panel, and its projects in the Projects panel |
 | `show_chat` | Show a project's chat in the Chat panel, at one of its threads, or hide it |
 | `open_terminal_thread` / `close_terminal_thread` | Add a terminal thread (a shell in the project's folder) to a project's chat and show it / close one |
+| `open_in_browser` | Show an HTML file in this computer's browser, as Open in Browser above its tab does |
 
 Those, and the tools that only change what a project shows (`open_file`, navigation,
 `reveal_in_explorer`, selecting and moving tabs, the bottom panel), are UI tools: they help the

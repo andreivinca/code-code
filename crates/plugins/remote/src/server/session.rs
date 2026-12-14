@@ -247,7 +247,7 @@ impl Session {
             }),
             Request::OpenTunnel { machine, hello } => Self::answer(this, id, |session| session.open_tunnel(machine, hello)),
             Request::OpenChat => Self::answer(this, id, Self::open_chat),
-            Request::CloseProject { path } => Self::answer(this, id, |session| session.close_project(&path)),
+            Request::CloseProject { path, discard } => Self::answer(this, id, |session| session.close_project(&path, discard)),
             Request::OpenProject { path } => Self::answer(this, id, |session| session.open_project(path)),
             Request::ListDirectory { path } => Self::answer(this, id, |session| session.list_directory(path)),
             Request::Attach { path } => Self::answer(this, id, |session| session.attach(path)),
@@ -306,11 +306,11 @@ impl Session {
         Ok(Response::Chat { chat })
     }
 
-    fn close_project(&self, path: &Path) -> anyhow::Result<Response> {
+    fn close_project(&self, path: &Path, discard: bool) -> anyhow::Result<Response> {
         let ide = self.ide()?;
         let ix = ide.read().projects().iter().position(|p| !p.is_remote() && same_path(p.path(), path));
         let ix = ix.ok_or_else(|| anyhow::anyhow!("No project {} is open there", path.display()))?;
-        ide.update(|ide| ide.close_project(ix))?;
+        ide.update(|ide| ide.close_local_project(ix, discard))?;
         Ok(Response::Reply(Reply::Done))
     }
 
@@ -485,5 +485,55 @@ impl Session {
             self.attached.remove(&workspace);
             self.send(ServerMessage::Closed { workspace });
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use std::rc::Rc;
+
+    use code_code_core::Ide;
+    use code_code_core::events::FrontendId;
+    use code_code_core::plugin::Plugins;
+    use code_code_core::plugin::remote::{AgentTools, LocalFuture};
+    use code_code_core::workspace::WorkspaceState as _;
+    use serde_json::Value;
+
+    use super::Session;
+    use crate::hosts::Hosts;
+
+    /// Agents' tools for a session whose client calls none.
+    struct NoTools;
+
+    impl AgentTools for NoTools {
+        fn call(&self, name: String, _: Value) -> LocalFuture<Result<Value, String>> {
+            Box::pin(async move { Err(format!("No tool {name} here")) })
+        }
+    }
+
+    #[test]
+    fn a_project_with_unsaved_changes_closes_only_when_the_client_discards_them() {
+        let dir = std::env::temp_dir().join(format!("code-code-host-close-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        let dir = dir.canonicalize().unwrap();
+        let file = dir.join("note.txt");
+        std::fs::write(&file, "original").unwrap();
+        let ide = Ide::in_memory(Plugins::new(Vec::new(), Vec::new()));
+        let index = ide.update(|ide| ide.open_project(dir.clone())).unwrap().index;
+        let workspace = ide.update(|ide| ide.loaded_workspace(index)).unwrap();
+        workspace.update(|w| w.write_file(&file, "unsaved".into(), false, FrontendId::next())).unwrap();
+        assert_eq!(workspace.read().dirty_count(), 1);
+        drop(workspace);
+        let (out, _client) = smol::channel::unbounded();
+        let session = Session::new(ide.downgrade(), out, Rc::new(NoTools), Hosts::default());
+        let listed = || ide.read().projects().iter().any(|project| project.path() == dir);
+        let refused = session.close_project(&dir, false).err().map(|error| error.to_string()).unwrap_or_default();
+        assert!(refused.contains("note.txt"), "the refusal does not name the unsaved file: {refused}");
+        assert!(listed());
+        session.close_project(&dir, true).unwrap();
+        assert!(!listed());
+        assert_eq!(std::fs::read_to_string(&file).unwrap(), "original");
+        let _ = std::fs::remove_dir_all(&dir);
     }
 }

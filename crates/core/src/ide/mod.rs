@@ -20,6 +20,7 @@ mod worktrees;
 
 use std::cell::RefCell;
 use std::collections::HashSet;
+use std::future::ready;
 use std::path::{Path, PathBuf};
 use std::rc::Rc;
 
@@ -32,11 +33,11 @@ pub use worktrees::WorktreeSwitch;
 use crate::events::{Event, Events, FrontendId};
 use crate::handle::WorkspaceHandle;
 use crate::paths::{self, same_path};
-use crate::plugin::remote::reached_through;
+use crate::plugin::remote::{LocalFuture, reached_through};
 use crate::plugin::view::FormValues;
 use crate::plugin::{FOLDER_KIND, Plugins};
 use crate::project;
-use crate::runtime::{self, Model, WeakModel};
+use crate::runtime::{Model, WeakModel};
 use crate::state::{AppState, SavedProject, SavedRemote, SharedState, Unreadable};
 use crate::workspace::{Focus, Workspace};
 use entries::describe;
@@ -124,7 +125,7 @@ fn kept<T>(restored: anyhow::Result<T>, title: &'static str, not_restored: &mut 
 fn last_session() -> (AppState, Vec<NotRestored>) {
     match AppState::load() {
         Ok(state) => (state, Vec::new()),
-        Err(unreadable) => (AppState::first(), vec![NotRestored::state(&unreadable)]),
+        Err(unreadable) => (AppState::first_start(), vec![NotRestored::state(&unreadable)]),
     }
 }
 
@@ -132,7 +133,18 @@ impl Ide {
     /// The engine, knowing the kinds of project `plugins` open, with the projects of
     /// the last session listed (none loaded yet).
     pub fn new(plugins: Plugins) -> Model<Ide> {
-        let (state, mut not_restored) = last_session();
+        let (state, not_restored) = last_session();
+        Self::with_state(plugins, state, not_restored)
+    }
+
+    /// The engine as at a first start, which keeps what it would save in memory: it
+    /// reads and writes no state file, for tests.
+    pub fn in_memory(plugins: Plugins) -> Model<Ide> {
+        Self::with_state(plugins, AppState::first(), Vec::new())
+    }
+
+    /// The engine, starting from `state`, with what of it could not be brought back.
+    fn with_state(plugins: Plugins, state: AppState, mut not_restored: Vec<NotRestored>) -> Model<Ide> {
         let state: SharedState = Rc::new(RefCell::new(state));
         let mut saved = {
             let s = state.borrow();
@@ -381,13 +393,49 @@ impl Ide {
         self.open_project(path)
     }
 
-    /// Close the project at `ix`, unsaved changes or not (frontends ask first), and
-    /// show its neighbour when it was shown. Fails when the neighbour cannot load.
-    pub fn close_project(&mut self, ix: usize) -> anyhow::Result<()> {
-        if ix >= self.projects.len() {
-            return Ok(());
+    /// Close the project at `ix`. One with unsaved changes closes only when `discard`
+    /// says to throw them away. A remote project closes on its machine, which decides
+    /// by what is unsaved there; it leaves this list once that machine closed it. The
+    /// neighbour of a project that was shown shows; fails when it cannot load.
+    pub fn close_project(&mut self, ix: usize, discard: bool) -> LocalFuture<anyhow::Result<()>> {
+        let Some(project) = self.projects.get(ix) else {
+            return Box::pin(ready(Ok(())));
+        };
+        let Some(remote) = project.remote() else {
+            return Box::pin(ready(self.close_local_project(ix, discard)));
+        };
+        let location = remote.location();
+        let Some(machine) = self.machine(&location) else {
+            return Box::pin(ready(self.remove_project(ix)));
+        };
+        let path = project.path.clone();
+        let closing = machine.close_project(path.clone(), discard);
+        let this = self.this.clone();
+        Box::pin(async move {
+            closing.await?;
+            this.update(|ide| match ide.project_at(Some(&location), &path) {
+                Some(ix) => ide.remove_project(ix),
+                None => Ok(()),
+            })?
+        })
+    }
+
+    /// Close the project of this machine at `ix`; one with unsaved changes only when
+    /// `discard` says to throw them away. The error lists the files they are in.
+    pub fn close_local_project(&mut self, ix: usize, discard: bool) -> anyhow::Result<()> {
+        let project = self.projects.get(ix).ok_or_else(|| anyhow::anyhow!("No project {ix}"))?;
+        anyhow::ensure!(!project.is_remote(), "{} is a project of another machine", project.name);
+        let unsaved = project.unsaved_files();
+        if !discard && !unsaved.is_empty() {
+            let files: Vec<String> = unsaved.iter().map(|path| path.display().to_string()).collect();
+            anyhow::bail!("{} file(s) of {} have unsaved changes: {}. Save them first, or discard them", files.len(), project.name, files.join(", "));
         }
-        self.close_there(ix);
+        self.remove_project(ix)
+    }
+
+    /// Take the project at `ix` off the list, and show its neighbour when it was shown.
+    /// Fails when the neighbour cannot load.
+    fn remove_project(&mut self, ix: usize) -> anyhow::Result<()> {
         let was_active = self.active == Some(ix);
         self.detach_project(ix);
         let shown = match was_active && !self.projects.is_empty() {
@@ -407,22 +455,6 @@ impl Ide {
         }
         self.persist();
         self.changed();
-    }
-
-    /// Close the project at `ix` on the machine it runs on, when that is another one:
-    /// the list follows that machine's.
-    fn close_there(&self, ix: usize) {
-        let project = &self.projects[ix];
-        let Some(machine) = project.remote().and_then(|remote| self.machine(&remote.location())) else {
-            return;
-        };
-        let (closing, events, name) = (machine.close_project(project.path.clone()), self.events.clone(), project.name.clone());
-        runtime::spawn(async move {
-            if let Err(error) = closing.await {
-                events.emit(Event::Error { workspace: None, title: format!("Could not close {name}"), message: format!("{error:#}") });
-            }
-        })
-        .detach();
     }
 
     /// Take the project at `ix` out of the list and shut its workspace down. `active`

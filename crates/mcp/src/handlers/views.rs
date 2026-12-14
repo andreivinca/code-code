@@ -9,10 +9,10 @@ use code_code_core::Ide;
 use code_code_core::events::DocumentId;
 use code_code_core::plugin::view::{Grid, ItemAction, TreeNode, View, ViewBody};
 use code_code_core::runtime::Model;
-use code_code_core::workspace::{GridEdit, ViewTarget, Workspace, WorkspaceState as _, view_tab_id};
+use code_code_core::workspace::{GridEdit, Unsaved, ViewTarget, Workspace, WorkspaceState as _, view_tab_id};
 use serde_json::{Value, json};
 
-use super::{resolve, timeout, wait_until};
+use super::{AGENTS, resolve, timeout, wait_until};
 use crate::ToolArgs;
 
 /// The rows of a grid an answer holds unless the call asks for others.
@@ -212,11 +212,7 @@ pub(super) fn close_view(ide: &Model<Ide>, args: &ToolArgs) -> anyhow::Result<Va
     let workspace = resolve(ide, args)?;
     let target = view_target(&workspace.read(), args.required_text("view")?)?;
     workspace.update(|w| match target {
-        ViewTarget::Document(id) => {
-            let ix = w.docs().position(|doc| doc.id() == id).ok_or_else(|| anyhow::anyhow!("The view closed"))?;
-            w.close_document(ix);
-            Ok::<(), anyhow::Error>(())
-        }
+        ViewTarget::Document(id) => w.close_document(id, Unsaved::Keep, *AGENTS),
         ViewTarget::Panel(id) => {
             let ix = w.panel_views().position(|panel| panel.id == id).ok_or_else(|| anyhow::anyhow!("The view closed"))?;
             w.close_panel_view(ix);

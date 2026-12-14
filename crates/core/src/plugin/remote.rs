@@ -159,8 +159,9 @@ pub trait RemoteMachine {
     /// The palette steps that open one of its project files, or one of its folders, there.
     fn open_flow(&self, opening: Opening) -> Box<dyn Flow>;
 
-    /// Close its project at `path` there.
-    fn close_project(&self, path: PathBuf) -> LocalFuture<anyhow::Result<()>>;
+    /// Close its project at `path` there. One with unsaved changes there closes only
+    /// when `discard` says to throw them away; the error lists the files they are in.
+    fn close_project(&self, path: PathBuf, discard: bool) -> LocalFuture<anyhow::Result<()>>;
 
     /// Run MCP tool `name` with `args` there.
     fn call_tool(&self, name: String, args: Value) -> LocalFuture<anyhow::Result<Value>>;
@@ -252,6 +253,9 @@ pub enum Opening {
     ProjectFile { kind: String, label: String },
     /// A folder.
     Folder,
+    /// A folder chosen rather than opened, for whoever started the flow (the folder a
+    /// chat's new thread works in).
+    ChooseFolder,
 }
 
 impl Opening {
@@ -260,7 +264,13 @@ impl Opening {
         match self {
             Opening::ProjectFile { label, .. } => label,
             Opening::Folder => "Open Folder...",
+            Opening::ChooseFolder => "Choose Folder...",
         }
+    }
+
+    /// Whether it is a folder, opened or chosen, rather than a project file.
+    pub fn is_folder(&self) -> bool {
+        matches!(self, Opening::Folder | Opening::ChooseFolder)
     }
 }
 
@@ -280,6 +290,8 @@ pub enum FlowStep {
     Pick(Pick),
     /// The flow found what it looked for.
     Done(Found),
+    /// The user chose this folder, for whoever started the flow ([`Opening::ChooseFolder`]).
+    Chosen(PathBuf),
 }
 
 /// A list to pick from.

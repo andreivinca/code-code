@@ -16,6 +16,7 @@ mod editors;
 mod explorer_edit;
 mod explorer_view;
 mod grid_view;
+mod markdown_preview;
 mod overlays;
 mod plugin_tree;
 mod query_bar;
@@ -26,6 +27,7 @@ mod terminal_panel;
 mod terminal_tabs;
 mod title_bar;
 mod view_tabs;
+pub(crate) mod web_page;
 
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
@@ -47,7 +49,7 @@ pub use actions::bind_keys;
 use crate::panels::changes::{ChangesEvent, ChangesPanel};
 use crate::panels::debug::DebugPanel;
 use crate::panels::search::{SearchEvent, SearchPanel};
-use crate::shell::{ChatPanel, LeadPanel, ProjectsPanel};
+use crate::shell::{ChatPanel, ColumnPanel, LeadPanel, ProjectsPanel};
 use crate::terminal::TerminalView;
 use crate::ui::status_bar::PopupAnchor;
 use crate::ui::tabs::StripScroll;
@@ -92,7 +94,14 @@ impl Panels {
 impl ColumnWidths {
     /// The width of the whole column; `None` while every panel of it is hidden.
     fn total(self) -> Option<Pixels> {
-        [self.lead, self.projects, self.chat].into_iter().flatten().reduce(|total, width| total + width)
+        self.shown().map(|(_, width)| width).reduce(|total, width| total + width)
+    }
+
+    /// The panels that show, in their order, with their widths.
+    fn shown(self) -> impl Iterator<Item = (ColumnPanel, Pixels)> {
+        [(ColumnPanel::Lead, self.lead), (ColumnPanel::Projects, self.projects), (ColumnPanel::Chat, self.chat)]
+            .into_iter()
+            .filter_map(|(panel, width)| Some((panel, width?)))
     }
 }
 
@@ -143,6 +152,8 @@ pub enum WorkspaceEvent {
     StartRemoteFlow(&'static str),
     /// Add what a remote plugin's flow found: a machine, or projects of one.
     AddFound { plugin: &'static str, found: Found },
+    /// The folder the user chose in a remote plugin's flow that chooses one.
+    FolderChosen(PathBuf),
     /// Lay out the changed files in the window's Changes panels this way.
     SetChangesLayout(ChangesLayout),
 }
@@ -220,6 +231,7 @@ impl WorkspaceView {
         let search_events = cx.subscribe_in(&search, window, |this, _, event: &SearchEvent, window, cx| match event {
             SearchEvent::OpenAt { path, line, column, len } => {
                 let (path, line, column, len) = (path.clone(), *line, *column, *len);
+                this.show_editor_area(cx);
                 this.send_then(Command::OpenAt { path, line, column }, window, cx, move |this, _, _, cx| this.select_from_cursor(len, cx));
             }
         });
@@ -228,7 +240,7 @@ impl WorkspaceView {
         let changes_events = cx.subscribe_in(&changes, window, |this, panel, event: &ChangesEvent, window, cx| match event {
             ChangesEvent::OpenDiff(change) => {
                 if let Some(root) = panel.read(cx).root() {
-                    this.send(Command::OpenDiff { change: change.clone(), root }, window, cx);
+                    this.show_file(Command::OpenDiff { change: change.clone(), root }, window, cx);
                 }
             }
             ChangesEvent::LayoutChosen(layout) => cx.emit(WorkspaceEvent::SetChangesLayout(*layout)),
@@ -278,6 +290,18 @@ impl WorkspaceView {
     /// The port the MCP server listens on, which the status bar and the menu show.
     fn mcp_port(&self) -> u16 {
         self.state.borrow().mcp_port()
+    }
+
+    /// Open the file at `path` for the user, with the keyboard in it.
+    pub fn open_file(&mut self, path: PathBuf, window: &mut Window, cx: &mut Context<Self>) {
+        self.show_file(Command::OpenFile { path, focus: true }, window, cx);
+    }
+
+    /// Pass on `command`, which shows the user a file, showing the editor area for it at
+    /// once rather than when the workspace answers (a remote one answers later).
+    fn show_file(&mut self, command: Command, window: &mut Window, cx: &mut Context<Self>) {
+        self.show_editor_area(cx);
+        self.send(command, window, cx);
     }
 
     /// Pass `command` on to the workspace, then show at once what it changed (a remote
@@ -493,23 +517,44 @@ impl WorkspaceView {
     /// of the status bar. When it is to `Fill`, its last panel takes the width the
     /// others leave.
     fn render_left_column(&self, widths: ColumnWidths, width: ColumnWidth) -> Div {
-        let shown: Vec<(Pixels, AnyView)> = [
-            (widths.lead, AnyView::from(self.panels.lead.clone())),
-            (widths.projects, AnyView::from(self.panels.projects.clone())),
-            (widths.chat, AnyView::from(self.panels.chat.clone())),
-        ]
-        .into_iter()
-        .filter_map(|(panel_width, panel)| Some((panel_width?, panel)))
-        .collect();
+        let shown: Vec<(ColumnPanel, Pixels)> = widths.shown().collect();
         let last = shown.len().saturating_sub(1);
-        let panels = shown.into_iter().enumerate().map(|(ix, (panel_width, panel))| {
+        let panels = shown.iter().enumerate().map(|(ix, &(panel, panel_width))| {
             let slot = match width {
                 ColumnWidth::Fill if ix == last => ColumnWidth::Fill,
                 _ => ColumnWidth::Panels(panel_width),
             };
-            slot.apply(div().h_full()).child(panel)
+            // The splitter on the edge before it, which the column's last panel has
+            // at its own edge: `render_column_splitter`.
+            let before = ix.checked_sub(1).map(|previous| shown[previous].0.splitter());
+            slot.apply(div().relative().h_full()).child(self.panel_view(panel)).children(before)
         });
         width.apply(h_flex().h_full()).children(panels)
+    }
+
+    /// The view of the column's panel `panel`.
+    fn panel_view(&self, panel: ColumnPanel) -> AnyView {
+        match panel {
+            ColumnPanel::Lead => self.panels.lead.clone().into(),
+            ColumnPanel::Projects => self.panels.projects.clone().into(),
+            ColumnPanel::Chat => self.panels.chat.clone().into(),
+        }
+    }
+
+    /// The splitter on the left column's edge, from the top of the window to the status
+    /// bar, over the title bar and the panels: it resizes the column's last panel, or,
+    /// while the column fills the window, the right panel beside it. `None` with nothing
+    /// beside the column.
+    fn render_column_splitter(&self, column: Option<ColumnWidth>, widths: ColumnWidths) -> Option<Div> {
+        let edge = div().absolute().top_0().bottom_0().w_0();
+        match column? {
+            ColumnWidth::Panels(total) => {
+                let (last, _) = widths.shown().last()?;
+                Some(edge.left(total).child(last.splitter()))
+            }
+            ColumnWidth::Fill if self.right_panel_visible() => Some(edge.right(self.right_panel_width()).child(side_panel::right_panel_splitter())),
+            ColumnWidth::Fill => None,
+        }
     }
 }
 
@@ -544,13 +589,20 @@ impl Render for WorkspaceView {
         };
         let root = v_flex().relative().size_full().key_context(KEY_CONTEXT).track_focus(&self.focus).bg(background).text_color(foreground);
         Self::handle_actions(root, cx)
-            .child(self.render_title_bar(cx))
             .child(
-                h_flex()
+                v_flex()
+                    .relative()
                     .flex_1()
                     .min_h_0()
-                    .when_some(column, |el, width| el.child(self.render_left_column(widths, width)))
-                    .children(main),
+                    .child(self.render_title_bar(cx))
+                    .child(
+                        h_flex()
+                            .flex_1()
+                            .min_h_0()
+                            .when_some(column, |el, width| el.child(self.render_left_column(widths, width)))
+                            .children(main),
+                    )
+                    .children(self.render_column_splitter(column, widths)),
             )
             .child(self.render_status_bar(cx))
             .children(self.render_status_popup(cx))

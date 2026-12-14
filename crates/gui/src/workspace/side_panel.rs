@@ -4,7 +4,7 @@
 use std::path::PathBuf;
 use std::rc::Rc;
 
-use gpui_kit::component::resizable::{HandleEdge, resize_handle};
+use gpui_kit::component::resizable::resize_handle;
 use gpui_kit::component::tooltip::Tooltip;
 use gpui_kit::component::{ActiveTheme as _, h_flex, v_flex};
 use gpui_kit::prelude::FluentBuilder as _;
@@ -15,9 +15,7 @@ use code_code_core::state::RightPanelTab;
 use super::WorkspaceView;
 use super::actions::{FindInFiles, ShowChanges, ShowExplorer};
 use crate::theme;
-
-/// Height of the row of tab labels.
-const TAB_ROW_HEIGHT: Pixels = px(38.);
+use crate::ui::tabs;
 
 /// How narrow and how wide the right panel can be dragged.
 pub(super) const RIGHT_PANEL_WIDTHS: std::ops::Range<Pixels> = px(180.)..px(900.);
@@ -108,7 +106,7 @@ impl WorkspaceView {
             .child(
                 h_flex()
                     .id("right-tabs")
-                    .h(TAB_ROW_HEIGHT)
+                    .h(tabs::STRIP_HEIGHT)
                     .flex_none()
                     .px_1()
                     .border_b_1()
@@ -172,11 +170,6 @@ impl WorkspaceView {
             .w(self.right_panel_width())
             .flex_none()
             .child(self.render_right_panel(cx))
-            .child(
-                resize_handle::<RightPanelResize, RightPanelResize>("right-panel-resize", Axis::Horizontal)
-                    .inside(HandleEdge::Leading)
-                    .on_drag(RightPanelResize, |_, _, _, cx| cx.new(|_| RightPanelResize)),
-            )
             .on_drag_move(cx.listener(|this, e: &DragMoveEvent<RightPanelResize>, _, cx| {
                 let width = (e.bounds.right() - e.event.position.x).clamp(RIGHT_PANEL_WIDTHS.start, RIGHT_PANEL_WIDTHS.end);
                 this.state.borrow_mut().right_panel_width = Some(f32::from(width));
@@ -207,6 +200,14 @@ impl WorkspaceView {
     pub(super) fn step_search_result(&mut self, forward: bool, cx: &mut Context<Self>) {
         self.search.update(cx, |s, cx| s.step(forward, cx));
     }
+}
+
+/// The splitter on the leading edge of the right panel beside a left column that fills
+/// the window, which the panel follows ([`WorkspaceView::render_right_panel_beside_column`]).
+/// It straddles the edge, so its parent is positioned with its leading edge on the panel's.
+pub(super) fn right_panel_splitter() -> impl IntoElement {
+    resize_handle::<RightPanelResize, RightPanelResize>("right-panel-resize", Axis::Horizontal)
+        .on_drag(RightPanelResize, |_, _, _, cx| cx.new(|_| RightPanelResize))
 }
 
 /// The number of changed files beside the Changes tab's label.

@@ -128,6 +128,10 @@ impl WorkspaceView {
                 self.close_palette(window, cx);
                 cx.emit(WorkspaceEvent::AddFound { plugin: kind, found });
             }
+            FlowStep::Chosen(folder) => {
+                self.close_palette(window, cx);
+                cx.emit(WorkspaceEvent::FolderChosen(folder));
+            }
         }
     }
 }

@@ -1,0 +1,61 @@
+# Checks every pull request and every push to main on Linux, Windows and macOS: the
+# workspace builds without warnings, its tests pass, Clippy finds nothing, and the
+# documentation builds. Releases are built by release.yml.
+name: Checks
+
+on:
+  pull_request:
+  push:
+    branches: [main]
+
+permissions:
+  contents: read
+
+env:
+  CARGO_TERM_COLOR: always
+  RUSTFLAGS: -D warnings
+  RUSTDOCFLAGS: -D warnings
+
+jobs:
+  check:
+    name: ${{ matrix.name }}
+    runs-on: ${{ matrix.os }}
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - name: Linux
+            os: ubuntu-latest
+          - name: Windows
+            os: windows-latest
+          - name: macOS
+            os: macos-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          components: clippy
+
+      - uses: Swatinem/rust-cache@v2
+
+      - name: Install Linux build dependencies
+        if: runner.os == 'Linux'
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends \
+            pkg-config libxkbcommon-dev libxkbcommon-x11-dev libwayland-dev \
+            libfontconfig-dev libfreetype-dev libvulkan-dev libx11-xcb-dev
+
+      - name: Check
+        run: cargo check --locked --workspace --all-targets
+
+      - name: Test
+        run: cargo test --locked --workspace --no-fail-fast
+
+      - name: Clippy
+        run: cargo clippy --locked --workspace --all-targets
+
+      # agent-chat-core is Agentloft's code as it is upstream (docs/agent-chat/decisions.md).
+      - name: Documentation
+        run: cargo doc --locked --workspace --no-deps --exclude agent-chat-core

@@ -61,7 +61,7 @@ impl Release {
 /// The latest release when it is newer than this build, else `None`. It waits
 /// for the network, so call it off the UI thread.
 pub fn newer_release() -> anyhow::Result<Option<Release>> {
-    let mut command = process::command(&system_tool("curl"));
+    let mut command = process::command(system_tool("curl"));
     command.args(["-fsSL", "--max-time", "20", "-H", "Accept: application/vnd.github+json", LATEST_RELEASE]);
     let json = process::output_of(command).context("Could not ask GitHub for the latest release")?;
     let release: Release = serde_json::from_str(&json).context("GitHub's answer has no release")?;

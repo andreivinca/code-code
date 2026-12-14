@@ -25,6 +25,31 @@ pub fn ask_to_save(message: &str, save: &'static str, window: &mut Window, cx: &
     }
 }
 
+/// What to do with a document whose file something else wrote since it was read.
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub enum DiskChoice {
+    /// Save over what was written.
+    Overwrite,
+    /// Take the file's text, throwing the unsaved changes away.
+    Reload,
+    Cancel,
+}
+
+/// Ask what to do as saving `title` would replace what something else wrote to its
+/// file since it was read; closing the dialog cancels.
+pub fn ask_about_disk_change(title: &str, window: &mut Window, cx: &mut App) -> impl Future<Output = DiskChoice> + use<> {
+    let message = format!("{title} changed on disk since it was opened.");
+    let detail = "Saving replaces what was written there. Reloading takes the file as it is now, and your unsaved changes are lost.";
+    let answer = window.prompt(PromptLevel::Warning, &message, Some(detail), &["Save Over It", "Reload", "Cancel"], cx);
+    async move {
+        match answer.await {
+            Ok(0) => DiskChoice::Overwrite,
+            Ok(1) => DiskChoice::Reload,
+            _ => DiskChoice::Cancel,
+        }
+    }
+}
+
 /// Ask before deleting `name` for good; `true` to delete.
 pub fn confirm_delete(name: &str, window: &mut Window, cx: &mut App) -> impl Future<Output = bool> + use<> {
     let message = format!("'{name}' will be deleted permanently.");

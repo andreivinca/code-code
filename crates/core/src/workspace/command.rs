@@ -9,7 +9,8 @@ use std::pin::Pin;
 use lsp_types::{LocationLink, Position, Range, Uri};
 use serde::{Deserialize, Serialize};
 
-use super::{DebugSection, GridEdit, Reference, Step, SymbolReferences, VariableTree, ViewTarget, Workspace, WorkspaceState as _};
+use super::documents::describe_failures;
+use super::{DebugSection, GridEdit, MarkdownView, Reference, SaveError, Step, SymbolReferences, Unsaved, VariableTree, ViewTarget, Workspace, WorkspaceState as _};
 use crate::debugger::LineEdit;
 use crate::events::{DocumentId, Event, FrontendId, TerminalId};
 use crate::explorer;
@@ -31,16 +32,25 @@ pub enum Command {
     /// of the workspace's machine, which may not be the frontend's.
     OpenUri { uri: Uri, position: Position },
     ActivateDocument { ix: usize, focus: bool },
-    /// Answers [`Reply::Saved`].
-    SaveDocument { ix: usize },
+    /// Answers [`Reply::Saved`]: save document `id`, over what something else wrote to
+    /// its file meanwhile only when `overwrite` says to.
+    SaveDocument { id: DocumentId, overwrite: bool },
+    /// Fails when a document was not saved, saying which and why.
     SaveAll,
-    CloseDocument { ix: usize },
-    CloseOthers { ix: usize },
+    /// Fails, and the document stays open, when it has unsaved changes that `unsaved`
+    /// does not throw away.
+    CloseDocument { id: DocumentId, unsaved: Unsaved },
+    /// Close every tab but document `id`'s, and those with unsaved changes.
+    CloseOthers { id: DocumentId },
+    /// Read document `id`'s file again, throwing its unsaved changes away.
+    ReloadDocument { id: DocumentId },
     /// Move the document tab at `from` to `to`.
     MoveDocument { from: usize, to: usize },
     /// The frontend's editor changed the text to `text`.
     SetDocumentText { id: DocumentId, text: String },
     SetCursor { id: DocumentId, position: Position, selection: Option<Range> },
+    /// Show the Markdown document `id` as its source or rendered.
+    SetMarkdownView { id: DocumentId, view: MarkdownView },
     /// Line edits of an editor, which breakpoints follow.
     FollowEdits { id: DocumentId, edits: Vec<LineEdit> },
     OpenDiff { change: Change, root: PathBuf },
@@ -63,7 +73,7 @@ pub enum Command {
     /// `command` in it.
     RunInNewTerminal { title: String, command: String },
     ShowDebugTab,
-    CloseTerminal { ix: usize },
+    CloseTerminal { id: TerminalId },
     SelectTerminalTab { ix: usize },
     /// Show the bottom panel's view tab at `ix` (a query's results).
     SelectPanelView { ix: usize },
@@ -162,7 +172,7 @@ pub enum TerminalAction {
 #[derive(Debug, Serialize, Deserialize)]
 pub enum Reply {
     Done,
-    Saved(bool),
+    Saved(Result<(), SaveError>),
     Path(PathBuf),
     Text(Option<String>),
     Definitions(Vec<LocationLink>),
@@ -229,13 +239,18 @@ impl Workspace {
             Command::OpenAt { path, line, column } => self.open_at(&path, line, column),
             Command::OpenUri { uri, position } => self.open_uri(&uri, position),
             Command::ActivateDocument { ix, focus } => self.activate_document(ix, focus),
-            Command::SaveDocument { ix } => return done(Ok(Reply::Saved(self.save_document(ix).is_ok()))),
-            Command::SaveAll => self.save_all(),
-            Command::CloseDocument { ix } => self.close_document(ix),
-            Command::CloseOthers { ix } => self.close_others(ix),
+            Command::SaveDocument { id, overwrite } => return done(Ok(Reply::Saved(self.save_document_for_user(id, overwrite)))),
+            Command::SaveAll => {
+                let saved = self.save_all().map_err(|failures| self.reported(describe_failures(&failures)));
+                return unit(saved);
+            }
+            Command::CloseDocument { id, unsaved } => return unit(self.close_document(id, unsaved, origin)),
+            Command::CloseOthers { id } => self.close_others(id),
+            Command::ReloadDocument { id } => return unit(self.reload_document(id)),
             Command::MoveDocument { from, to } => self.move_document(from, to),
             Command::SetDocumentText { id, text } => self.set_document_text(id, text, origin),
             Command::SetCursor { id, position, selection } => self.set_cursor(id, position, selection),
+            Command::SetMarkdownView { id, view } => return unit(self.set_markdown_view(id, view)),
             Command::FollowEdits { id, edits } => self.follow_edits(id, &edits),
             Command::OpenDiff { change, root } => self.open_diff(change, root),
             Command::NavigateHistory { backward } => {
@@ -257,7 +272,7 @@ impl Workspace {
             Command::NewTerminalTab => self.new_terminal_tab(),
             Command::RunInNewTerminal { title, command } => return unit(self.run_in_new_terminal(&title, &command)),
             Command::ShowDebugTab => self.show_debug_tab(),
-            Command::CloseTerminal { ix } => self.close_terminal(ix),
+            Command::CloseTerminal { id } => self.close_terminal_tab(id),
             Command::SelectTerminalTab { ix } => self.select_terminal_tab(ix),
             Command::SelectPanelView { ix } => self.select_panel_view(ix),
             Command::ClosePanelView { ix } => self.close_panel_view(ix),
@@ -320,6 +335,16 @@ impl Workspace {
             Command::WorktreeProject { worktree } => return path(self.worktree_project(worktree)),
         }
         done(Ok(Reply::Done))
+    }
+
+    /// Save document `id` as a frontend's user asked: a failure to write is reported to
+    /// them, while a file changed on disk is for the frontend to ask about.
+    fn save_document_for_user(&mut self, id: DocumentId, overwrite: bool) -> Result<(), SaveError> {
+        let saved = self.save_document(id, overwrite);
+        if let Err(SaveError::Failed(why)) = &saved {
+            self.report_error(why.clone());
+        }
+        saved
     }
 
     fn act_on_terminal(&mut self, id: TerminalId, action: TerminalAction) -> Pending {

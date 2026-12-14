@@ -157,14 +157,18 @@ impl OpenProject {
             Next::Open(path) => self.open(path, listing).await,
             Next::Typed(path) => match host.list_directory(Some(path.clone())).await {
                 Ok(listing) => self.show(listing, None),
-                Err(error) if self.opening == Opening::Folder => self.failed(error, listing),
+                Err(error) if self.opening.is_folder() => self.failed(error, listing),
                 Err(_) => self.open(path, listing).await,
             },
         }
     }
 
-    /// Open the project at `path`; a failure shows the folder `listing` again, saying why.
+    /// Open the project at `path`, or give the folder at `path` when the flow chooses
+    /// one; a failure shows the folder `listing` again, saying why.
     async fn open(&self, path: PathBuf, listing: Option<Listing>) -> FlowStep {
+        if self.opening == Opening::ChooseFolder {
+            return FlowStep::Chosen(path);
+        }
         let host = self.reach.host(&self.machine);
         match CodeCodeWorkspace::open(&host, path, &self.reach).await {
             Ok(project) => FlowStep::Done(Found::Projects(vec![project])),
@@ -184,7 +188,7 @@ impl OpenProject {
     /// Show the folder `listing`, its path in the query box to edit, with `problem` over
     /// it when the last step failed.
     fn show(&self, listing: Listing, problem: Option<String>) -> FlowStep {
-        let items = folder_rows(&listing, &self.opening).iter().map(|row| row.item(&listing)).collect();
+        let items = folder_rows(&listing, &self.opening).iter().map(|row| row.item(&listing, &self.opening)).collect();
         let query = folder_query(&listing.path);
         *self.listing.borrow_mut() = Some(listing);
         FlowStep::Pick(self.folder_pick(items, query, problem))
@@ -238,8 +242,10 @@ enum FolderRow {
 }
 
 impl FolderRow {
-    fn item(&self, listing: &Listing) -> PickItem {
+    /// The row as the flow for `opening` shows it.
+    fn item(&self, listing: &Listing, opening: &Opening) -> PickItem {
         match self {
+            FolderRow::OpenHere if *opening == Opening::ChooseFolder => PickItem::new("Choose this folder", listing.path.display().to_string()),
             FolderRow::OpenHere => PickItem::new("Open this folder", listing.path.display().to_string()),
             FolderRow::Enter(path) if Some(path) == listing.parent.as_ref() => PickItem::new("..", "the folder above"),
             FolderRow::Enter(path) => entry_item(listing, path, "/"),
@@ -261,10 +267,10 @@ fn entry_item(listing: &Listing, path: &Path, mark: &str) -> PickItem {
 /// itself, or the files of the plugin asked for), then the folders to go into, then the
 /// one above.
 fn folder_rows(listing: &Listing, opening: &Opening) -> Vec<FolderRow> {
-    let open_here = (*opening == Opening::Folder).then_some(FolderRow::OpenHere);
+    let open_here = opening.is_folder().then_some(FolderRow::OpenHere);
     let opens = |entry: &Entry| match opening {
         Opening::ProjectFile { kind, .. } => !entry.folder && entry.kind.as_ref() == Some(kind),
-        Opening::Folder => false,
+        Opening::Folder | Opening::ChooseFolder => false,
     };
     let files = listing.entries.iter().filter(|entry| opens(entry)).map(|entry| FolderRow::Open(entry.path.clone()));
     let folders = listing.entries.iter().filter(|entry| entry.folder).map(|entry| FolderRow::Enter(entry.path.clone()));
@@ -345,6 +351,7 @@ mod tests {
                 .collect::<Vec<_>>()
         };
         assert_eq!(shown(&Opening::Folder), ["open here", "enter /src/Api", "enter /"]);
+        assert_eq!(shown(&Opening::ChooseFolder), ["open here", "enter /src/Api", "enter /"]);
         let dotnet = Opening::ProjectFile { kind: "dotnet".into(), label: "Open Solution...".into() };
         assert_eq!(shown(&dotnet), ["open /src/Api.slnx", "enter /src/Api", "enter /"]);
     }

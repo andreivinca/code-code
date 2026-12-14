@@ -6,6 +6,7 @@
 
 mod agent_chat;
 mod chat;
+mod chat_folders;
 mod chat_panel;
 mod chat_terminal;
 mod close_guard;
@@ -33,6 +34,7 @@ use code_code_core::workspace::{Command, TerminalAction};
 use gpui_kit::*;
 
 pub use chat_panel::ChatPanel;
+pub use column::ColumnPanel;
 pub use lead_panel::LeadPanel;
 pub use projects_panel::ProjectsPanel;
 
@@ -61,6 +63,9 @@ pub struct Shell {
     remote_commands: Rc<[RemoteCommand]>,
     /// The dialog that adds a project made from a form (a SQL server), while it is open.
     form: Option<creation::OpenForm>,
+    /// Where the folder chosen in the palette goes, while a machine's flow that
+    /// chooses one runs.
+    folder_choice: Option<smol::channel::Sender<PathBuf>>,
 }
 
 impl Shell {
@@ -70,7 +75,8 @@ impl Shell {
             plugins.remotes().iter().map(|plugin| RemoteCommand { kind: plugin.kind(), label: plugin.add_label() }).collect();
         let ide = Ide::new(plugins);
         let port = ide.read().state().borrow().mcp_port();
-        let window_tools = Rc::new(DesktopWindowTools::new(ide.downgrade()));
+        let (pages, opened_pages) = smol::channel::unbounded();
+        let window_tools = Rc::new(DesktopWindowTools::new(ide.downgrade(), pages));
         let mcp_error = code_code_mcp::serve(&ide, port, Some(window_tools)).err();
         let remote_error = Ide::serve_remotes(&ide, code_code_mcp::agent_tools(&ide)).err().map(|error| format!("{error:#}"));
         let startup_error = mcp_error.into_iter().chain(remote_error).reduce(|first, second| format!("{first}; {second}"));
@@ -80,8 +86,9 @@ impl Shell {
         let toasts = cx.new(|_| Toasts::default());
         let lead = cx.new(|_| LeadPanel::new(weak.clone(), ide.clone(), opener.clone(), ide.read().state().clone()));
         let chat = cx.new(|_| ChatPanel::new(weak.clone(), ide.clone(), opener, ide.read().state().clone()));
-        let mut this = Self { ide, projects, lead, chat, views: HashMap::new(), shown: None, toasts, open_commands, remote_commands, form: None };
+        let mut this = Self { ide, projects, lead, chat, views: HashMap::new(), shown: None, toasts, open_commands, remote_commands, form: None, folder_choice: None };
         this.listen(window, cx);
+        Self::open_pages(opened_pages, cx);
         this.install_close_guard(window, cx);
         cx.observe_global_in::<updates::Updates>(window, |this, window, cx| {
             if updates::take_restart(cx) {
@@ -110,6 +117,16 @@ impl Shell {
 
     pub(crate) fn ide(&self) -> &Model<Ide> {
         &self.ide
+    }
+
+    /// Open in the browser the pages the window's MCP tools ask for.
+    fn open_pages(pages: smol::channel::Receiver<PathBuf>, cx: &mut Context<Self>) {
+        cx.spawn(async move |_, cx| {
+            while let Ok(page) = pages.recv().await {
+                cx.update(|cx| cx.open_with_system(&page));
+            }
+        })
+        .detach();
     }
 
     /// Hand the engine's events to the views they concern.
@@ -239,6 +256,11 @@ impl Shell {
                     self.report_open_error(&path, &error, cx);
                 }
                 self.sync(window, cx);
+            }
+            WorkspaceEvent::FolderChosen(folder) => {
+                if let Some(choice) = self.folder_choice.take() {
+                    let _ = choice.try_send(folder.clone());
+                }
             }
             WorkspaceEvent::SetChangesLayout(layout) => self.ide.update(|ide| ide.set_changes_layout(*layout)),
         }

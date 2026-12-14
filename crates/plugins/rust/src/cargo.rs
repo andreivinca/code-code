@@ -1,11 +1,12 @@
 //! A Cargo workspace as `cargo metadata` describes it: its packages and the
 //! programs they build (binaries and examples), and where Cargo puts what it builds.
 
+use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 use std::time::SystemTime;
 
 use anyhow::Context as _;
-use code_code_core::process;
+use code_code_core::{paths, process};
 use serde::Deserialize;
 
 use crate::toolchain;
@@ -18,6 +19,11 @@ pub struct Workspace {
     /// Where Cargo builds to (`target`).
     pub target_dir: PathBuf,
     pub packages: Vec<Package>,
+    /// Each package's index, by its folder's [`paths::key`]: the explorer asks about
+    /// every folder it shows.
+    packages_by_dir: HashMap<PathBuf, usize>,
+    /// Each program, as its package's index and its own, by its `main` file's [`paths::key`].
+    programs_by_source: HashMap<PathBuf, (usize, usize)>,
 }
 
 /// A package of the workspace.
@@ -113,12 +119,31 @@ impl Workspace {
                 Package { name: package.name, manifest: package.manifest_path, programs }
             })
             .collect();
-        Ok(Self { root: metadata.workspace_root, target_dir: metadata.target_directory, packages })
+        Ok(Self::new(metadata.workspace_root, metadata.target_directory, packages))
+    }
+
+    fn new(root: PathBuf, target_dir: PathBuf, packages: Vec<Package>) -> Self {
+        let mut packages_by_dir = HashMap::new();
+        let mut programs_by_source = HashMap::new();
+        for (package_ix, package) in packages.iter().enumerate() {
+            packages_by_dir.entry(paths::key(package.dir())).or_insert(package_ix);
+            for (program_ix, program) in package.programs.iter().enumerate() {
+                programs_by_source.entry(paths::key(&program.source)).or_insert((package_ix, program_ix));
+            }
+        }
+        Self { root, target_dir, packages, packages_by_dir, programs_by_source }
     }
 
     /// The package whose folder is `dir`.
     pub fn package_in(&self, dir: &Path) -> Option<&Package> {
-        self.packages.iter().find(|package| code_code_core::paths::same_path(package.dir(), dir))
+        self.packages_by_dir.get(&paths::key(dir)).map(|&ix| &self.packages[ix])
+    }
+
+    /// The program whose `main` file is `file`, with its package.
+    pub fn program_at(&self, file: &Path) -> Option<(&Package, &Program)> {
+        let &(package, program) = self.programs_by_source.get(&paths::key(file))?;
+        let package = &self.packages[package];
+        Some((package, &package.programs[program]))
     }
 
     /// The files whose changes can change what `cargo metadata` says: the manifests,
@@ -189,5 +214,10 @@ mod tests {
         assert_eq!(programs, [("app", ProgramKind::Binary), ("demo", ProgramKind::Example)]);
         assert!(workspace.packages[1].programs.is_empty());
         assert_eq!(workspace.package_in(Path::new("/w/util")).map(|p| p.name.as_str()), Some("util"));
+        assert_eq!(workspace.package_in(Path::new("/w/app/./src/..")).map(|p| p.name.as_str()), Some("app"));
+        assert_eq!(workspace.package_in(Path::new("/w")), None);
+        let demo = workspace.program_at(Path::new("/w/app/examples/demo.rs")).map(|(package, program)| (package.name.as_str(), program.name.as_str()));
+        assert_eq!(demo, Some(("app", "demo")));
+        assert!(workspace.program_at(Path::new("/w/app/src/lib.rs")).is_none());
     }
 }

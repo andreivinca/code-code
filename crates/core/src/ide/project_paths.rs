@@ -36,6 +36,12 @@ impl Ide {
             .ok_or_else(|| anyhow::anyhow!("No project is open"))
     }
 
+    /// The project at `path` of `machine` (this one for `None`): which project it is
+    /// stays the same however the list changes.
+    pub fn project_at(&self, machine: Option<&str>, path: &Path) -> Option<usize> {
+        self.projects.iter().position(|p| p.machine().as_deref() == machine && p.path() == path)
+    }
+
     /// The project of `machine` (this one for `None`) whose folder holds `path`, the
     /// innermost one if several do.
     pub fn project_holding(&self, machine: Option<&str>, path: &Path) -> Option<usize> {
@@ -60,15 +66,27 @@ impl Ide {
             .or_else(|| self.projects.iter().position(|project| project.remote().map(|remote| remote.location()).as_deref() == machine))
     }
 
-    /// The remote project whose folder holds `path` (the innermost one if several do).
-    /// `path` is spelled the way that project's machine spells its paths.
-    pub fn remote_project_for_path(&self, path: &str) -> Option<usize> {
-        self.projects
-            .iter()
-            .enumerate()
-            .filter(|(_, p)| p.is_remote() && paths::spelled_within(path, &p.dir().to_string_lossy()))
-            .max_by_key(|(_, p)| p.dir().as_os_str().len())
-            .map(|(ix, _)| ix)
+    /// The project whose folder holds `path`, for a call that names no project: the
+    /// innermost one of the only machine with a project holding it, `path` spelled as
+    /// that machine spells its paths; `None` when no project holds it. Fails when
+    /// projects of several machines hold it, naming them: the call is to say which.
+    pub fn project_holding_on_any_machine(&self, path: &str) -> anyhow::Result<Option<usize>> {
+        let mut machines: Vec<String> = self.projects.iter().filter_map(ProjectEntry::machine).collect();
+        machines.sort();
+        machines.dedup();
+        let here = self.project_holding(None, &paths::normalize(Path::new(path)));
+        let holders: Vec<usize> = here.into_iter().chain(machines.iter().filter_map(|machine| self.project_holding(Some(machine), Path::new(path)))).collect();
+        match holders.as_slice() {
+            [] => Ok(None),
+            [ix] => Ok(Some(*ix)),
+            several => {
+                let candidates: Vec<String> = several
+                    .iter()
+                    .map(|&ix| format!("{} on {}", self.projects[ix].path.display(), self.projects[ix].machine().unwrap_or_else(|| "this machine".into())))
+                    .collect();
+                anyhow::bail!("{path} is in projects of several machines: {}. Say which with `project` or `machine`", candidates.join(", "))
+            }
+        }
     }
 }
 

@@ -54,17 +54,32 @@ impl AgentWatch {
         self.hosts.values().map(|watched| watched.store.read(cx).workspace.threads.iter().filter(|thread| is_working(&thread.status)).count()).sum()
     }
 
-    /// Whether an agent works in folder `dir` of `machine` (this one for `None`): in a
-    /// turn, or waiting on an approval.
-    pub(super) fn is_working(&self, machine: Option<&str>, dir: &Path, cx: &App) -> bool {
-        let Some(watched) = self.hosts.get(&machine.map(str::to_string)) else {
-            return false;
-        };
+    /// What the agents in folder `dir` of `machine` (this one for `None`) do: one waits
+    /// for the user (an approval, an answer), else one works in a turn; `None` when none is
+    /// at work.
+    pub(super) fn activity(&self, machine: Option<&str>, dir: &Path, cx: &App) -> Option<AgentActivity> {
+        let watched = self.hosts.get(&machine.map(str::to_string))?;
         let workspace = &watched.store.read(cx).workspace;
-        workspace.threads.iter().filter(|thread| is_working(&thread.status)).any(|thread| {
-            workspace.projects.iter().any(|project| project.id == thread.project_id && same_path(Path::new(&project.root_path), dir))
-        })
+        let statuses: Vec<&ThreadStatus> = workspace
+            .threads
+            .iter()
+            .filter(|thread| workspace.projects.iter().any(|project| project.id == thread.project_id && same_path(Path::new(&project.root_path), dir)))
+            .map(|thread| &thread.status)
+            .collect();
+        if statuses.contains(&&ThreadStatus::WaitingApproval) {
+            return Some(AgentActivity::Waiting);
+        }
+        statuses.iter().any(|status| is_working(status)).then_some(AgentActivity::Working)
     }
+}
+
+/// What coding agents do in a project's folder.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(super) enum AgentActivity {
+    /// One works in a turn.
+    Working,
+    /// One waits for the user: an approval, or an answer to its question.
+    Waiting,
 }
 
 /// Whether a thread in `status` has its agent at work: in a turn, or waiting on an approval.

@@ -1542,6 +1542,60 @@ impl ChatView {
         }
     }
 
+    /// What an empty `thread` says over its composer: which agent works in which
+    /// folder. The folder is a link to choose another one when the program
+    /// showing the chat keeps threads of other folders.
+    fn render_working_folder(
+        &self,
+        thread: &loft_protocol::Thread,
+        p: &Palette,
+        cx: &Context<Self>,
+    ) -> AnyElement {
+        let line = h_flex()
+            .w_full()
+            .max_w(px(520.))
+            .flex_wrap()
+            .justify_center()
+            .gap_1()
+            .text_xs()
+            .text_color(p.faint_foreground)
+            .child(format!("{} works in", harness_name(&thread.harness)));
+        if self.store.read(cx).other_folders().is_none() {
+            return line.child(thread.cwd.clone()).into_any_element();
+        }
+        let (id, cwd) = (thread.id.clone(), thread.cwd.clone());
+        let folder = div()
+            .id("working-folder")
+            .text_color(p.info)
+            .underline()
+            .cursor_pointer()
+            .child(thread.cwd.clone())
+            .tooltip(|window, cx| gpui_kit::component::tooltip::Tooltip::new("Choose the folder the agent works in").build(window, cx))
+            .on_click(cx.listener(move |this, _, window, cx| {
+                this.choose_working_folder(id.clone(), &cwd, window, cx);
+            }));
+        line.child(folder).into_any_element()
+    }
+
+    /// Ask for another folder for the empty thread `thread_id`, which works in
+    /// `cwd`, and move it there once one is picked.
+    fn choose_working_folder(&mut self, thread_id: ThreadId, cwd: &str, window: &mut Window, cx: &mut Context<Self>) {
+        let Some(folders) = self.store.read(cx).other_folders() else {
+            return;
+        };
+        let choosing = folders.choose(window, cx);
+        let current = cwd.to_owned();
+        cx.spawn(async move |this, cx| {
+            let Some(dir) = choosing.await.filter(|dir| *dir != current) else {
+                return;
+            };
+            let _ = this.update(cx, |this, cx| {
+                this.store.update(cx, |store, cx| store.move_new_thread(thread_id, dir, cx));
+            });
+        })
+        .detach();
+    }
+
     fn render_thread(
         &mut self,
         thread: Entity<ThreadState>,
@@ -1746,19 +1800,7 @@ impl ChatView {
                         .text_color(p.foreground)
                         .child("What should we work on?"),
                 )
-                .child(
-                    div()
-                        .w_full()
-                        .max_w(px(520.))
-                        .text_center()
-                        .text_xs()
-                        .text_color(p.faint_foreground)
-                        .child(format!(
-                            "{} works in {}",
-                            harness_name(&model.thread.harness),
-                            model.thread.cwd
-                        )),
-                )
+                .child(self.render_working_folder(&model.thread, p, cx))
                 .into_any_element()
         } else {
             let thread = thread.clone();

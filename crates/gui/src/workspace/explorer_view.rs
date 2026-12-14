@@ -234,8 +234,7 @@ impl WorkspaceView {
             _ => (None, false),
         };
         if let Some(path) = path {
-            self.show_editor_area(cx);
-            self.send(Command::OpenFile { path, focus }, window, cx);
+            self.show_file(Command::OpenFile { path, focus }, window, cx);
         }
     }
 }
@@ -317,7 +316,7 @@ fn tree_context_menu(
             menu = menu
                 .item(PopupMenuItem::new("Open").on_click(move |_, window, cx| {
                     if let Some(p) = &p1 {
-                        let _ = w1.update(cx, |this, cx| this.send(Command::OpenFile { path: p.clone(), focus: true }, window, cx));
+                        let _ = w1.update(cx, |this, cx| this.open_file(p.clone(), window, cx));
                     }
                 }))
                 .separator()

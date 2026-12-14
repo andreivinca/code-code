@@ -1,6 +1,7 @@
 //! An open Go module: its main packages are what F5 builds and starts, `go build`
 //! builds it, Delve debugs it and gopls reads its code.
 
+use std::any::Any;
 use std::collections::hash_map::DefaultHasher;
 use std::hash::{Hash as _, Hasher as _};
 use std::path::{Path, PathBuf};
@@ -9,7 +10,7 @@ use code_code_core::explorer::dir_id;
 use code_code_core::language_server::LanguageServerSpec;
 use code_code_core::plugin::{
     App, BuildPlan, BuildScope, CommandLine, Configuration, DebugSetup, Diagnostic, ProjectFolder, ProjectModel, RowAction, RowCommand, RunChoice, RunMenu,
-    RunSection, STARTUP_TITLE, Scan, Settings, StartPlan, save_text, saved_text, unknown_section,
+    Refresh, RunSection, STARTUP_TITLE, Scan, Settings, StartPlan, save_text, saved_text, unknown_section,
 };
 use code_code_core::{explorer, paths};
 use serde_json::{Value, json};
@@ -68,8 +69,7 @@ impl GoProject {
 
     /// The main package an explorer row stands for: its folder.
     fn package_of_row(&self, row: &str) -> Option<&MainPackage> {
-        let dir = explorer::path_of(row)?;
-        self.packages.list.iter().find(|p| paths::same_path(&p.dir, &dir))
+        self.packages.package_in(&explorer::path_of(row)?)
     }
 
     /// Where F5 builds `package` to: a folder of the system's temporary files per
@@ -126,10 +126,26 @@ impl ProjectModel for GoProject {
         Box::new(move || Scan::of_folder(&dir, Vec::new()))
     }
 
-    /// Packages may have become, or stopped being, main packages.
-    fn files_changed(&mut self) {
-        self.packages.refresh(&self.folder.dir);
-        self.module = module_path(&self.folder.dir);
+    /// Packages may have become, or stopped being, main packages, when a Go file,
+    /// `go.mod` or a folder changed. The files read before go with the work, which
+    /// reads again only those that changed.
+    fn refresh(&mut self, changed: &[PathBuf]) -> Option<Refresh> {
+        if !changed.iter().any(|path| concerns_packages(path)) {
+            return None;
+        }
+        let dir = self.folder.dir.clone();
+        let mut packages = self.packages.take_files();
+        Some(Box::new(move || {
+            packages.refresh(&dir);
+            Box::new(Refreshed { packages, module: module_path(&dir) })
+        }))
+    }
+
+    fn take_refresh(&mut self, found: Box<dyn Any + Send>) {
+        if let Ok(found) = found.downcast::<Refreshed>() {
+            self.packages = found.packages;
+            self.module = found.module;
+        }
     }
 
     fn restore(&mut self, saved: &Settings) {
@@ -263,6 +279,18 @@ impl ProjectModel for GoProject {
             "go": toolchain::find_go(),
         })
     }
+}
+
+/// What reading a module's packages again found.
+struct Refreshed {
+    packages: MainPackages,
+    module: Option<String>,
+}
+
+/// Whether a change of `path` can change which packages are main packages: a Go
+/// file, `go.mod`, or a folder (a name without an extension, as one that is gone has).
+fn concerns_packages(path: &Path) -> bool {
+    path.file_name().is_some_and(|name| name == "go.mod") || path.extension().is_none_or(|extension| extension == "go")
 }
 
 /// The module path `go.mod` in `dir` declares.

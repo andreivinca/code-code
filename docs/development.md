@@ -42,12 +42,11 @@ crates/agent-chat/  the chat, taken from Agentloft (docs/agent-chat): core and h
 crates/plugins/dotnet/  the .NET plugin (solutions, dotnet, netcoredbg, Roslyn)
 crates/plugins/nodejs/  the Node.js plugin (package.json scripts, js-debug, TypeScript)
 src/          the code-code binary: window, `serve`, `--dump`, `--mcp-stdio`
-roslyn/       an earlier Roslyn helper prototype (.NET), superseded by the Roslyn language server (D-11)
 docs/         this documentation
 ```
 
-`target/`, `.tmp/` (local scratch: screenshots, sample solutions, scripts), `bin/`, `obj/` and the
-Roslyn project's `wwwroot/` are not committed.
+`target/`, `.tmp/` (local scratch: screenshots, sample solutions, scripts), `bin/` and `obj/`
+are not committed.
 
 ## Conventions
 

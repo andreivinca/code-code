@@ -487,13 +487,17 @@ impl Tool {
             Tool::SaveFile => json!({
                 "name": name,
                 "title": "Save file (Ctrl+S)",
-                "description": "Save the unsaved changes of a file open in the editor.",
-                "inputSchema": schema(json!({ "path": { "type": "string", "description": "Absolute path of an open file." }, "project": project() }), &["path"]),
+                "description": "Save the unsaved changes of a file open in the editor. When something else wrote the file since the editor read it, nothing is saved and the error says so (changed_on_disk): read the file with read_file and decide, then reload_file to take the disk's text, or save again with overwrite=true to replace it.",
+                "inputSchema": schema(json!({
+                    "path": { "type": "string", "description": "Absolute path of an open file." },
+                    "overwrite": { "type": "boolean", "description": "Save even over what something else wrote to the file since the editor read it. Default false." },
+                    "project": project(),
+                }), &["path"]),
             }),
             Tool::SaveAll => json!({
                 "name": name,
                 "title": "Save all",
-                "description": "Save every open file of a project that has unsaved changes. Returns how many were saved and how many could not be.",
+                "description": "Save every open file of a project that has unsaved changes. Returns how many were saved, and each file that could not be with why (changed_on_disk: something else wrote it since the editor read it; see save_file).",
                 "inputSchema": schema(json!({ "project": project() }), &[]),
             }),
             Tool::CloseFile => json!({
@@ -506,6 +510,16 @@ impl Tool {
                     "project": project(),
                 }), &["path"]),
             }),
+            Tool::ReloadFile => json!({
+                "name": name,
+                "title": "Reload file",
+                "description": "Read an open file again from disk into its editor tab, throwing its unsaved changes away: after save_file said the file changed on disk, to take that version.",
+                "inputSchema": schema(json!({
+                    "path": { "type": "string", "description": "Absolute path of an open file." },
+                    "project": project(),
+                }), &["path"]),
+                "annotations": { "destructiveHint": true },
+            }),
             Tool::MoveFileTab => json!({
                 "name": name,
                 "title": "Move file tab",
@@ -515,6 +529,17 @@ impl Tool {
                     "to": { "type": "integer", "minimum": 0, "description": "The zero-based tab index it moves to." },
                     "project": project(),
                 }), &["path", "to"]),
+                "annotations": { "destructiveHint": false, "idempotentHint": true },
+            }),
+            Tool::SetMarkdownView => json!({
+                "name": name,
+                "title": "Set Markdown view",
+                "description": "Show an open Markdown file's tab as its source or rendered, as the Source / Preview switch above it does. A Markdown file opens rendered; each tab keeps its view while it is open.",
+                "inputSchema": schema(json!({
+                    "path": { "type": "string", "description": "Absolute path of an open Markdown file." },
+                    "view": { "type": "string", "enum": ["source", "preview"], "description": "The source in the editor, or the rendered Markdown." },
+                    "project": project(),
+                }), &["path", "view"]),
                 "annotations": { "destructiveHint": false, "idempotentHint": true },
             }),
             Tool::SearchFiles => json!({
@@ -650,12 +675,13 @@ impl Tool {
             Tool::SendChatMessage => json!({
                 "name": name,
                 "title": "Send a chat message",
-                "description": "Send a message to a coding agent in the project's chat, as typing it in the Chat panel does: it is queued while the agent works on an earlier one, or with steer=true taken into the running turn (the panel's Ctrl+Enter). It goes to `thread`, else to the thread that changed last, else (or with new_thread) to a new thread of `agent` in the project's folder. model, effort and permission_mode set the thread's pickers first, as set_chat_thread does. Returns thread_id; get_chat_thread with wait=true gives the answer.",
+                "description": "Send a message to a coding agent in the project's chat, as typing it in the Chat panel does: it is queued while the agent works on an earlier one, or with steer=true taken into the running turn (the panel's Ctrl+Enter). It goes to `thread`, else to the thread that changed last, else (or with new_thread) to a new thread of `agent` in the project's folder, or in `folder`: the chat lists such a thread with its own, as when the user picks another folder over a new thread in the panel. model, effort and permission_mode set the thread's pickers first, as set_chat_thread does. Returns thread_id; get_chat_thread with wait=true gives the answer.",
                 "inputSchema": schema(json!({
                     "text": { "type": "string", "minLength": 1, "description": "The message; a /command of the agent works as typed in the panel." },
                     "thread": chat_thread(),
                     "new_thread": { "type": "boolean", "description": "Start a new thread for it (default false).", "default": false },
                     "agent": { "type": "string", "description": "The agent of a new thread: claude, codex, opencode, antigravity, kiro, copilot (default claude).", "default": "claude" },
+                    "folder": { "type": "string", "description": "With new_thread: the folder on the project's machine the new thread's agent works in, instead of the project's (the home folder for the Lead)." },
                     "model": chat_model(),
                     "effort": chat_effort(),
                     "permission_mode": chat_permission_mode(),

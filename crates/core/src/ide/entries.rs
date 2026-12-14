@@ -11,7 +11,7 @@ use crate::paths;
 use crate::plugin::remote::{RemoteMachine, RemoteProject, RemoteWorkspace, own_name};
 use crate::runtime::Model;
 use crate::state::{SavedProject, SavedRemote};
-use crate::workspace::Workspace;
+use crate::workspace::{Workspace, WorkspaceState as _};
 
 /// A project of the list, and its workspace once loaded.
 pub struct ProjectEntry {
@@ -94,6 +94,19 @@ impl ProjectEntry {
 
     pub fn is_remote(&self) -> bool {
         self.remote.is_some()
+    }
+
+    /// The machine it runs on, as it is added here; `None` for this machine.
+    pub fn machine(&self) -> Option<String> {
+        self.remote().map(|remote| remote.location())
+    }
+
+    /// The files with unsaved changes of a project of this machine, once loaded.
+    pub(super) fn unsaved_files(&self) -> Vec<PathBuf> {
+        let Some(workspace) = &self.workspace else {
+            return Vec::new();
+        };
+        workspace.read().docs().iter().filter(|doc| doc.is_dirty()).map(|doc| doc.path.clone()).collect()
     }
 
     /// The folder holding the project's files: the folder opened, or the project file's.

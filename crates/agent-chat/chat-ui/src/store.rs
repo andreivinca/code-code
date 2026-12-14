@@ -6,7 +6,7 @@
 use agent_chat_connect::Where;
 use gpui_kit::component::message_scroller::MessageScrollerState;
 use gpui_kit::component::text::TextViewState;
-use gpui_kit::{App, AppContext as _, AsyncApp, Context, Entity, WeakEntity};
+use gpui_kit::{App, AppContext as _, AsyncApp, Context, Entity, Task, WeakEntity, Window};
 use loft_client::model::{ThreadModel, WorkspaceModel};
 use loft_client::{Client, ClientEvent};
 use loft_protocol::{
@@ -14,6 +14,7 @@ use loft_protocol::{
     ProjectId, Request, RequestId, Response, Snapshot, ThreadId, Topic,
 };
 use std::collections::{HashMap, HashSet};
+use std::rc::Rc;
 use std::time::Duration;
 use tokio::sync::mpsc::UnboundedReceiver;
 
@@ -514,6 +515,23 @@ pub struct AppStore {
     /// The project of that folder, once the host said: the list shows only
     /// its threads.
     folder: Option<ProjectId>,
+    /// What keeps the threads started in other folders, which the list shows
+    /// with the folder's own; none when the program showing the chat keeps none.
+    other_folders: Option<Rc<dyn OtherFolders>>,
+}
+
+/// What the program showing the chat keeps of the threads a new thread of its
+/// folder moved to other folders, which the chat lists with its own.
+pub trait OtherFolders {
+    /// Whether the chat started `thread` in another folder.
+    fn has(&self, thread: &ThreadId) -> bool;
+
+    /// Remember that the chat started `thread` in another folder.
+    fn add(&self, thread: &ThreadId);
+
+    /// Ask the user for a folder of the host's computer for a new thread to work
+    /// in; `None` when they pick none.
+    fn choose(&self, window: &mut Window, cx: &mut App) -> Task<Option<String>>;
 }
 
 /// The thread a window shows.
@@ -572,6 +590,7 @@ impl AppStore {
             hidden_models: HashMap::new(),
             defaults,
             folder: None,
+            other_folders: None,
         };
         this.connect(cx);
         this
@@ -679,13 +698,26 @@ impl AppStore {
     }
 
     /// Whether the list shows `thread`: one of the window's folder, once the
-    /// host said which project that is; any, for a window with no folder.
+    /// host said which project that is, or one started in another folder; any,
+    /// for a window with no folder.
     pub fn lists(&self, thread: &loft_protocol::Thread) -> bool {
+        let elsewhere = self.other_folders.as_ref().is_some_and(|folders| folders.has(&thread.id));
         match (&self.defaults, &self.folder) {
             (None, _) => true,
-            (Some(_), Some(folder)) => thread.project_id == *folder,
-            (Some(_), None) => false,
+            (Some(_), Some(folder)) => thread.project_id == *folder || elsewhere,
+            (Some(_), None) => elsewhere,
         }
+    }
+
+    /// Have `folders` keep the threads started in other folders: a new thread
+    /// offers to move to another folder.
+    pub fn set_other_folders(&mut self, folders: Rc<dyn OtherFolders>) {
+        self.other_folders = Some(folders);
+    }
+
+    /// What keeps the threads started in other folders, when something does.
+    pub fn other_folders(&self) -> Option<Rc<dyn OtherFolders>> {
+        self.other_folders.clone()
     }
 
     /// Whether the window keeps to one folder, whose threads alone it lists.
@@ -1086,6 +1118,36 @@ impl AppStore {
         self.selected = None;
         cx.notify();
         self.open_thread(Open::New { dir, harness }, cx);
+    }
+
+    /// Start a thread in `dir` with the agent of `thread`, a new one with no
+    /// message yet, in its place: the chat lists the new one with its own
+    /// threads, and `thread` is deleted.
+    pub fn move_new_thread(&mut self, thread: ThreadId, dir: String, cx: &mut Context<Self>) {
+        let harness = self
+            .threads
+            .get(&thread)
+            .and_then(|state| Some(state.read(cx).model.as_ref()?.thread.harness.clone()));
+        let (Some(client), Some(harness)) = (self.client.clone(), harness) else {
+            return;
+        };
+        let starting = self.runtime.spawn(async move {
+            agent_chat_connect::start_thread(&client, dir, harness).await
+        });
+        cx.spawn(async move |this: WeakEntity<Self>, cx: &mut AsyncApp| {
+            let started = starting.await.map_err(anyhow::Error::from).flatten();
+            let _ = this.update(cx, |store, cx| match started {
+                Ok(id) => {
+                    if let Some(folders) = &store.other_folders {
+                        folders.add(&id);
+                    }
+                    store.select_thread(id, cx);
+                    store.request(Request::DeleteThread { thread_id: thread }, cx, |_, _, _| {});
+                }
+                Err(err) => store.fail(format!("Couldn't start the thread there: {err:#}"), cx),
+            });
+        })
+        .detach();
     }
 
     pub fn select_thread(&mut self, id: ThreadId, cx: &mut Context<Self>) {

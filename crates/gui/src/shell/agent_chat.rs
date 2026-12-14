@@ -20,6 +20,7 @@ use gpui_kit::*;
 use loft_protocol::{HarnessId, ThreadId, TurnId};
 
 use super::Shell;
+use super::chat_folders::ChatFolders;
 use super::chat_terminal::ChatTerminalThreads;
 use crate::theme;
 use crate::ui::rem_size::{WithRemSize, with_rem_size};
@@ -55,6 +56,8 @@ impl AgentChat {
         let open = Open::List { dir: dir.clone(), harness: HarnessId(DEFAULT_AGENT.to_string()) };
         let store = cx.new(|cx| AppStore::new(runtime::handle(), place, open, cx));
         let view = cx.new(|cx| ChatView::new(store.clone(), true, window, cx));
+        let folders = ChatFolders::new(shell.clone(), ide.clone(), machine.clone(), dir.clone());
+        store.update(cx, |store, _| store.set_other_folders(Rc::new(folders)));
         let terminal_threads = ChatTerminalThreads::new(shell.clone(), ide, machine.clone(), dir.clone());
         view.update(cx, |view, _| view.set_terminal_threads(Rc::new(terminal_threads)));
         if let Some(thread) = last {
@@ -94,7 +97,7 @@ impl AgentChat {
                 };
                 let path = Path::new(&cwd).join(rel_path);
                 window.defer(cx, move |window, cx| {
-                    let _ = shell.update(cx, |shell, cx| shell.open_chat_file(machine.as_deref(), path, window, cx));
+                    let _ = shell.update(cx, |shell, cx| shell.open_chat_file(machine.as_deref(), Path::new(&cwd), path, window, cx));
                 });
             }
             StoreEvent::OpenTurnDiff { thread_id, turn_id, path: None } => {
