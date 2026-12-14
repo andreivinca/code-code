@@ -120,6 +120,41 @@ code-code context [project]    # what you have in front of you, as JSON, for age
   whether to close it. Then its processes stop. When a file you chose to save cannot be
   saved, nothing closes, and the same holds for closing the window.
 
+### SQL servers
+
+- **+** in the Projects panel > **Add SQL Server...** adds a PostgreSQL or Microsoft SQL Server
+  server: its host, port (5432 or 1433 when empty), user, password, the database
+  to open by default, and encryption (when the server offers it, required, or off; **Trust the
+  server's certificate** for a self-signed one). **Test Connection** tries it first. The server
+  is listed with the projects. Its settings are kept in code-code's configuration folder, the
+  password in a file of its own only you can read.
+- Selecting a server shows its **Databases** in the right panel, in place of the Explorer: each
+  database's tables, views, procedures and functions, a table's columns, keys and indexes, read
+  when first opened. **+** opens a new query, the arrow reads the tree again.
+- Right-click an item for what it does: on a table, **Select Top 1000 Rows** (also a double
+  click), **Edit Top 200 Rows**, **Design**, **New Query**, **Script as CREATE / SELECT / INSERT /
+  UPDATE / DELETE**; on a view, Select Top, Design, New Query and Script as CREATE / SELECT; on a
+  procedure or function, **Modify** (its source, as `CREATE OR ALTER` on SQL Server) and Script as EXECUTE /
+  SELECT.
+- A query is a tab that is never saved; closing it drops it. The bar over it picks the database
+  it runs in. **Execute** (F5 or Ctrl+Enter, or Run at the top) runs the selection when there
+  is one, else all of it: PostgreSQL statement by statement, SQL Server batch by batch (split at
+  `GO` lines); the run stops at the first error. **Cancel** (or Stop at the top) asks the server
+  to stop it. Typing offers keywords, tables, views, functions and the columns of the tables the
+  query names; after a table's name or alias and a dot, that table's columns.
+- Results open as tabs of the bottom panel: a grid per result (its first 5000 rows) and
+  **Messages** (rows affected, the server's notices, the error). Running the query again
+  replaces them.
+- **Edit Top 200 Rows** opens a grid you edit in place: double-click, Enter or F2 types in a
+  cell, Ctrl+0 (or **Set to NULL**) makes it NULL, Delete deletes the row, **Add Row** adds one.
+  Changed cells are yellow, new rows green, deleted rows red until applied. **Apply** runs the
+  changes in one transaction, all or none, each finding its row by the primary key (a table
+  without one is read-only); the statements icon opens them as a query first; **Revert** drops
+  them. **Design** shows a table's columns the same way: change a name, type, nullability or
+  default, add or delete columns, then apply.
+- Agents do all of it with the MCP tools `create_project`, `get_tree`, `run_tree_action`,
+  `run_query`, `edit_view` and `apply_view_changes` (see the MCP reference).
+
 ### Other machines
 
 - **+** in the Projects panel's header > **Add Remote code-code Machine...** (while the panel
@@ -332,6 +367,8 @@ After a failed build, double-click an error line in the Build tab to jump to it.
 | Ctrl+Alt+B | Show or hide the right panel (Solution Explorer, Search, Changes) |
 | Ctrl+[ | Select the active file in Solution Explorer |
 | F2, Ctrl+C, Ctrl+V, Delete | In Solution Explorer: rename, copy a file, paste it, delete |
+| F5 / Ctrl+Enter | In a query: execute the selection, or all of it |
+| Enter or F2, Ctrl+0, Delete, Ctrl+C | In a grid: edit the cell, set it to NULL, delete the row, copy the cell |
 
 On macOS, Cmd replaces Ctrl for the Ctrl-letter shortcuts.
 

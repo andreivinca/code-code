@@ -13,7 +13,7 @@ use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
 
 use super::editors::DocView;
-use super::{TabKind, TabStrip, WorkspaceView};
+use super::{TabKind, TabStrip, WorkspaceView, query_bar};
 use crate::theme;
 use crate::ui::prompts::{self, SaveChoice};
 use crate::ui::tabs::{self, TabColors};
@@ -45,11 +45,12 @@ impl WorkspaceView {
     }
 
     pub(super) fn render_editor_area(&self, cx: &mut Context<Self>) -> AnyElement {
-        let theme = cx.theme();
         let active = self.model.read().docs().active().map(Document::id);
         let Some((id, doc)) = active.and_then(|id| Some((id, self.editors.get(id)?))) else {
             return self.render_empty(cx).into_any_element();
         };
+        let query_bar = self.render_query_bar(id, cx).filter(|_| self.runs_document(id));
+        let theme = cx.theme();
         div()
             .size_full()
             .bg(theme.background)
@@ -64,7 +65,11 @@ impl WorkspaceView {
                     let find_bar = doc.find_bar.clone();
                     let code_lens = self.render_code_lens(id, editor, cx);
                     let (open_find, open_replace, close_find) = (find_bar.clone(), find_bar.clone(), find_bar.clone());
-                    el.key_context(KEY_CONTEXT)
+                    let key_context = match query_bar.is_some() {
+                        true => format!("{KEY_CONTEXT} {}", query_bar::KEY_CONTEXT),
+                        false => KEY_CONTEXT.to_string(),
+                    };
+                    el.key_context(key_context.as_str())
                         .capture_any_mouse_down(gutter)
                         .on_action(move |_: &Search, window, cx| {
                             if let Some(bar) = &open_find {
@@ -80,8 +85,9 @@ impl WorkspaceView {
                             Some(bar) => bar.update(cx, |bar, cx| bar.close(window, cx)),
                             None => cx.propagate(),
                         })
+                        .when(query_bar.is_some(), |el| el.on_action(cx.listener(Self::on_execute_query)))
                         .child(
-                            v_flex().size_full().children(find_bar).child(
+                            v_flex().size_full().children(query_bar).children(find_bar).child(
                                 div()
                                     .relative()
                                     .flex_1()
@@ -92,6 +98,7 @@ impl WorkspaceView {
                         )
                 }
                 DocView::Diff(state) => el.child(with_rem_size(theme::DIFF_REM_SIZE, Diff::new(state).size_full().border_0())),
+                DocView::View(target) => el.child(self.render_view(*target, cx)),
             })
             .into_any_element()
     }

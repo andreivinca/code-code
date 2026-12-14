@@ -1,4 +1,5 @@
-//! The panel on the right: the Solution Explorer, Search and Changes, as tabs.
+//! The panel on the right: the Solution Explorer, Search and Changes, as tabs; or, for
+//! a project whose plugin shows a tree in place of files (a SQL server), that tree.
 
 use std::path::PathBuf;
 use std::rc::Rc;
@@ -44,9 +45,12 @@ struct RightTab {
 
 impl WorkspaceView {
     /// The right side: Solution Explorer, Search and (in a git repository) Changes, as tabs.
-    pub(super) fn render_right_panel(&self, cx: &mut Context<Self>) -> impl IntoElement {
+    pub(super) fn render_right_panel(&self, cx: &mut Context<Self>) -> AnyElement {
         let theme = cx.theme();
         let (sidebar, border, foreground, muted) = (theme.sidebar, theme.border, theme.foreground, theme.muted_foreground);
+        if self.shows_plugin_tree() {
+            return v_flex().size_full().bg(sidebar).border_l_1().border_color(border).child(self.render_plugin_tree(cx)).into_any_element();
+        }
         let changes = Some(self.changes.clone()).filter(|c| c.read(cx).is_repo());
         let change_count = changes.as_ref().map(|c| c.read(cx).count()).unwrap_or(0);
         let current = match self.right_tab() {
@@ -113,6 +117,7 @@ impl WorkspaceView {
                     .children(tab_row),
             )
             .child(div().flex_1().min_h_0().child(body))
+            .into_any_element()
     }
 
     /// The tab the right panel shows, which agents can choose too.

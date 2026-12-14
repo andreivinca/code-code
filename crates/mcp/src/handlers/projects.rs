@@ -1,5 +1,7 @@
-//! The projects open in code-code: listing, opening, closing and switching worktrees.
+//! The projects open in code-code: listing, opening, adding from a plugin's form (a SQL
+//! server), closing and switching worktrees.
 
+use code_code_core::plugin::view::{FieldKind, FormValues};
 use code_code_core::runtime::Model;
 use code_code_core::workspace::WorkspaceState as _;
 use code_code_core::{Ide, git, paths};
@@ -36,6 +38,79 @@ pub(super) fn open_project(ide: &Model<Ide>, args: &ToolArgs) -> anyhow::Result<
             "action": action,
             "hint": "Pass this path as `project` to build, start and the other tools.",
         }))
+    })
+}
+
+/// The kinds of project made from a form (a SQL server), with their forms' fields.
+pub(super) fn list_project_forms(ide: &Model<Ide>) -> Value {
+    let forms = ide.read().plugins().creation_forms();
+    let forms: Vec<Value> = forms
+        .into_iter()
+        .map(|(kind, form)| {
+            let fields: Vec<Value> = form
+                .fields
+                .iter()
+                .map(|field| {
+                    let (kind, choices) = match &field.kind {
+                        FieldKind::Choice(choices) => ("choice", choices.iter().map(|(value, label)| json!({ "value": value, "label": label })).collect()),
+                        FieldKind::Text => ("text", Vec::new()),
+                        FieldKind::Number => ("number", Vec::new()),
+                        FieldKind::Password => ("password", Vec::new()),
+                        FieldKind::Checkbox => ("checkbox", Vec::new()),
+                    };
+                    json!({
+                        "id": field.id,
+                        "label": field.label,
+                        "kind": kind,
+                        "default": field.value,
+                        "placeholder": field.placeholder,
+                        "required": field.required,
+                        "choices": choices,
+                        "shown_when": field.shown_when.as_ref().map(|(other, value)| json!({ other: value })),
+                    })
+                })
+                .collect();
+            json!({ "kind": kind, "title": form.title, "can_test": form.test.is_some(), "fields": fields })
+        })
+        .collect();
+    json!({ "forms": forms })
+}
+
+/// The `values` argument of the form tools: each field's value by its id.
+fn form_values(args: &ToolArgs) -> anyhow::Result<FormValues> {
+    let values = args.value("values").and_then(Value::as_object).ok_or_else(|| anyhow::anyhow!("`values` is required: the fields' values by their ids"))?;
+    Ok(values
+        .iter()
+        .map(|(id, value)| {
+            let text = match value {
+                Value::String(text) => text.clone(),
+                other => other.to_string(),
+            };
+            (id.clone(), text)
+        })
+        .collect())
+}
+
+/// Try the values of a form (connect to a SQL server) without adding the project.
+pub(super) async fn test_project_form(ide: &Model<Ide>, args: &ToolArgs) -> anyhow::Result<Value> {
+    let kind = args.required_text("kind")?;
+    let values = form_values(args)?;
+    let test = {
+        let ide = ide.read();
+        let plugin = ide.plugins().by_kind(kind).ok_or_else(|| anyhow::anyhow!("code-code has no plugin for {kind} projects"))?;
+        plugin.test_form(&values)
+    };
+    Ok(json!({ "ok": true, "message": test.await? }))
+}
+
+/// Add a project made from a form (a SQL server), and show it.
+pub(super) fn create_project(ide: &Model<Ide>, args: &ToolArgs) -> anyhow::Result<Value> {
+    let kind = args.required_text("kind")?;
+    let values = form_values(args)?;
+    ide.update(|ide| {
+        let opened = ide.create_project(kind, &values)?;
+        let project = &ide.projects()[opened.index];
+        Ok(json!({ "project": project.name(), "path": project.path(), "kind": kind, "hint": "Pass this path as `project` to get_tree, run_query and the other tools." }))
     })
 }
 

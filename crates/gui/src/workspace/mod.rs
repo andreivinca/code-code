@@ -15,13 +15,17 @@ mod editor_area;
 mod editors;
 mod explorer_edit;
 mod explorer_view;
+mod grid_view;
 mod overlays;
+mod plugin_tree;
+mod query_bar;
 mod remote;
 mod side_panel;
 mod status_bar;
 mod terminal_panel;
 mod terminal_tabs;
 mod title_bar;
+mod view_tabs;
 
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
@@ -49,7 +53,9 @@ use crate::ui::status_bar::PopupAnchor;
 use crate::ui::tabs::StripScroll;
 use editors::Editors;
 use explorer_view::ExplorerTree;
+use grid_view::GridUis;
 use overlays::{OpenPalette, StatusPopup};
+use plugin_tree::PluginTreeView;
 
 pub use remote::RemoteCommand;
 use remote::WaitingFlow;
@@ -153,6 +159,12 @@ pub struct WorkspaceView {
     /// threads.
     terminals: HashMap<TerminalId, Entity<TerminalView>>,
     explorer: ExplorerTree,
+    /// The tree the project's plugin shows in place of the explorer (a server's databases).
+    plugin_tree: PluginTreeView,
+    /// What the window keeps of the plugin's grids: the cell selected, the cell typed in.
+    grids: GridUis,
+    /// The contexts the plugin runs documents in (the databases), once asked for.
+    contexts: Option<Vec<String>>,
     doc_tabs_scroll: StripScroll<DocumentId>,
     terminal_tabs_scroll: StripScroll<TerminalId>,
     /// Call stack, locals and watches of the paused app.
@@ -230,6 +242,9 @@ impl WorkspaceView {
             editors: Editors::default(),
             terminals: HashMap::new(),
             explorer: ExplorerTree::new(cx),
+            plugin_tree: PluginTreeView::new(cx),
+            grids: GridUis::default(),
+            contexts: None,
             doc_tabs_scroll: StripScroll::new(),
             terminal_tabs_scroll: StripScroll::new(),
             debug_panel,
@@ -322,6 +337,10 @@ impl WorkspaceView {
         self.refresh_code_lens(cx);
         self.sync_terminals(cx);
         self.sync_explorer(cx);
+        self.sync_plugin_tree(cx);
+        let targets = self.view_targets();
+        self.grids.sync(&targets, cx);
+        self.sync_contexts(window, cx);
         let marks_revision = self.model.read().marks_revision();
         if marks_revision != self.marks_revision {
             self.marks_revision = marks_revision;

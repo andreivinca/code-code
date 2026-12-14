@@ -15,6 +15,7 @@ mod run;
 mod symbols;
 mod target;
 mod terminals;
+mod views;
 
 use std::rc::Rc;
 use std::sync::LazyLock;
@@ -167,6 +168,26 @@ async fn server_tool(ide: &Model<Ide>, tool: Tool, args: &ToolArgs) -> anyhow::R
         Tool::ManageChatQueue => chat::manage_chat_queue(ide, args).await,
         Tool::RetryChatTurn => chat::retry_chat_turn(ide, args).await,
         Tool::GetChatAgentInfo => chat::get_chat_agent_info(ide, args).await,
+        Tool::ListProjectForms => Ok(projects::list_project_forms(ide)),
+        Tool::TestProjectForm => projects::test_project_form(ide, args).await,
+        Tool::CreateProject => projects::create_project(ide, args),
+        Tool::GetTree => views::get_tree(ide, args).await,
+        Tool::RefreshTree => views::refresh_tree(ide, args).await,
+        Tool::RunTreeAction => views::run_tree_action(ide, args).await,
+        Tool::OpenQuery => views::open_query(ide, args),
+        Tool::RunQuery => views::run_query(ide, args).await,
+        Tool::CancelQuery => views::cancel_query(ide, args),
+        Tool::ListQueryContexts => views::list_query_contexts(ide, args).await,
+        Tool::SetQueryContext => views::set_query_context(ide, args),
+        Tool::GetQueryCompletions => views::get_query_completions(ide, args).await,
+        Tool::ListViews => views::list_views(ide, args),
+        Tool::GetView => views::get_view(ide, args),
+        Tool::EditView => views::edit_view(ide, args),
+        Tool::GetViewChanges => views::get_view_changes(ide, args),
+        Tool::ApplyViewChanges => views::apply_view_changes(ide, args).await,
+        Tool::RefreshView => views::refresh_view(ide, args).await,
+        Tool::SelectView => views::select_view(ide, args),
+        Tool::CloseView => views::close_view(ide, args),
     }
 }
 

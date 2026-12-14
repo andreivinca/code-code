@@ -186,6 +186,12 @@ MCP Server URL). The port is `mcp_port` in `%APPDATA%\code-code\state.json`.
 | `set_chat_thread` / `list_chat_models` | A thread's agent, model, effort, permission mode and title / the models and efforts an agent offers |
 | `answer_chat_request` / `manage_chat_queue` | Answer the approvals and questions an agent waits on / change its queued messages |
 | `retry_chat_turn` / `get_chat_agent_info` | Run a failed turn again / the agent's context, usage and status reports |
+| `list_project_forms` / `test_project_form` / `create_project` | The projects added from a form (a SQL server) / try a server's connection / add it |
+| `get_tree` / `refresh_tree` / `run_tree_action` | A SQL server's databases, tables, views, procedures, functions, columns, keys and indexes / read them again / Select Top 1000, Edit Top 200, Design, Script as... |
+| `open_query` / `run_query` / `cancel_query` | Open a query tab / run SQL (or a query's selection) and read its results / stop it |
+| `list_query_contexts` / `set_query_context` / `get_query_completions` | The databases a query runs in / choose one / what its autocomplete offers |
+| `list_views` / `get_view` / `select_view` / `close_view` | Results, a table's rows and its design as grids / read one / show or close one |
+| `edit_view` / `get_view_changes` / `apply_view_changes` / `refresh_view` | Edit a table's rows or design as the grid does / the statements it would run / apply them, all or none / read it again |
 | `add_machine` / `list_machines` / `remove_machine` | Add another machine's code-code over ssh, and show its projects and Lead / the machines added / remove one |
 | `list_remote_directory` / `open_remote_project` | A folder of a machine added / open a project there; tools given its path then run there |
 

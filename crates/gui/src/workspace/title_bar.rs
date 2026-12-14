@@ -168,14 +168,16 @@ impl WorkspaceView {
     }
 
     /// The run toolbar of a project its plugin can run: what runs and how in one chip,
-    /// then the buttons for what can be done now. Folder projects have none.
+    /// then the buttons for what can be done now; of a project whose plugin runs queries,
+    /// Run and Stop for the active query. Folder projects have none.
     fn render_toolbar(&self, cx: &mut Context<Self>) -> impl IntoElement {
         // Occlude the title bar's drag area: on Windows a press over it otherwise becomes a
         // window move and the buttons never get the click.
         let toolbar = h_flex().occlude().flex_none().h_full().items_center().gap_1().px_2();
         let workspace = self.model.read();
         let Some(menu) = workspace.run_menu() else {
-            return toolbar;
+            drop(workspace);
+            return toolbar.children(self.render_query_run_buttons(cx));
         };
         let target = self.render_run_target(menu, cx);
         let run_state = workspace.run_state();

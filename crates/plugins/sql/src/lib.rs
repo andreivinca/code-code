@@ -1,0 +1,93 @@
+//! The SQL Server plugin of code-code: a PostgreSQL or Microsoft SQL Server server is a
+//! project, added from a form. Its databases, their tables, views, procedures, functions,
+//! columns, keys and indexes are the right panel's tree; queries are scratch documents
+//! that run in one of its databases, their results tabs of the bottom panel; a table's
+//! rows and its design are grids that are edited, then applied.
+
+mod actions;
+mod completion;
+mod design;
+mod editing;
+mod model;
+mod results;
+mod session;
+mod settings;
+mod tree;
+mod view_key;
+
+use std::path::{Path, PathBuf};
+
+use code_code_core::plugin::view::{FieldKind, Form, FormField, FormValues, PluginFuture};
+use code_code_core::plugin::{ProjectModel, ProjectPlugin, ToolInstall};
+
+pub use model::SqlServer;
+use settings::{SETTINGS_FILE, ServerSettings};
+
+/// A database: a cylinder.
+const ICON: &str = r##"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><ellipse cx="12" cy="5" rx="8" ry="3"/><path d="M4 5v14c0 1.66 3.58 3 8 3s8-1.34 8-3V5"/><path d="M4 12c0 1.66 3.58 3 8 3s8-1.34 8-3"/></svg>"##;
+
+pub struct SqlPlugin;
+
+impl ProjectPlugin for SqlPlugin {
+    fn kind(&self) -> &'static str {
+        "sql"
+    }
+
+    /// Servers are added from a form, not opened.
+    fn open_label(&self) -> Option<&'static str> {
+        None
+    }
+
+    /// The folder code-code keeps a server's settings in.
+    fn claims(&self, path: &Path) -> bool {
+        path.is_dir() && path.join(SETTINGS_FILE).is_file()
+    }
+
+    fn open(&self, path: &Path) -> anyhow::Result<Box<dyn ProjectModel>> {
+        Ok(Box::new(SqlServer::open(path)?))
+    }
+
+    fn icon(&self) -> &'static str {
+        ICON
+    }
+
+    /// The drivers are part of code-code.
+    fn missing_tools(&self) -> Option<ToolInstall> {
+        None
+    }
+
+    fn creation_form(&self) -> Option<Form> {
+        let engines = vec![("postgres".to_string(), "PostgreSQL".to_string()), ("sql_server".to_string(), "Microsoft SQL Server".to_string())];
+        let encryptions = vec![
+            ("preferred".to_string(), "When the server offers it".to_string()),
+            ("required".to_string(), "Required".to_string()),
+            ("off".to_string(), "Off".to_string()),
+        ];
+        let fields = vec![
+            FormField::new("engine", "Server type", FieldKind::Choice(engines)).value("postgres"),
+            FormField::new("name", "Name", FieldKind::Text).placeholder("host:port"),
+            FormField::new("host", "Host", FieldKind::Text).placeholder("localhost").required(),
+            FormField::new("port", "Port", FieldKind::Number).placeholder("5432 or 1433"),
+            FormField::new("user", "User", FieldKind::Text).required(),
+            FormField::new("password", "Password", FieldKind::Password),
+            FormField::new("database", "Database", FieldKind::Text).placeholder("the server's default"),
+            FormField::new("encryption", "Encryption", FieldKind::Choice(encryptions)).value("preferred"),
+            FormField::new("trust_certificate", "Trust the server's certificate", FieldKind::Checkbox).value("false"),
+        ];
+        Some(Form { title: "Add SQL Server".into(), fields, submit: "Add".into(), test: Some("Test Connection".into()) })
+    }
+
+    /// Connect and list the databases.
+    fn test_form(&self, values: &FormValues) -> PluginFuture<String> {
+        let form = ServerSettings::from_form(values);
+        Box::pin(async move {
+            let (settings, password) = form?;
+            session::try_server(settings.config, password).await
+        })
+    }
+
+    fn create(&self, values: &FormValues) -> anyhow::Result<PathBuf> {
+        let (settings, password) = ServerSettings::from_form(values)?;
+        settings.create(&password)
+    }
+}

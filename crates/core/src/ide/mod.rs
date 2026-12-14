@@ -32,6 +32,7 @@ use crate::events::{Event, Events, FrontendId};
 use crate::handle::WorkspaceHandle;
 use crate::paths::{self, same_path};
 use crate::plugin::remote::reached_through;
+use crate::plugin::view::FormValues;
 use crate::plugin::{FOLDER_KIND, Plugins};
 use crate::project;
 use crate::runtime::{self, Model, WeakModel};
@@ -360,6 +361,19 @@ impl Ide {
         self.changed();
         self.install_missing_tools();
         Ok(Opened { index, added: true })
+    }
+
+    /// Make a project of plugin `kind` from the values of its creation form, add it and
+    /// show it.
+    pub fn create_project(&mut self, kind: &str, values: &FormValues) -> anyhow::Result<Opened> {
+        let plugin = self.plugins.by_kind(kind).ok_or_else(|| anyhow::anyhow!("code-code has no plugin for {kind} projects"))?;
+        let form = plugin.creation_form().ok_or_else(|| anyhow::anyhow!("{kind} projects are opened, not created"))?;
+        for field in form.fields.iter().filter(|field| field.required) {
+            let shown = field.shown_when.as_ref().is_none_or(|(other, value)| values.get(other) == Some(value));
+            anyhow::ensure!(!shown || values.get(&field.id).is_some_and(|value| !value.trim().is_empty()), "{} is required", field.label);
+        }
+        let path = plugin.create(values)?;
+        self.open_project(path)
     }
 
     /// Close the project at `ix`, unsaved changes or not (frontends ask first), and

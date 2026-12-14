@@ -11,7 +11,7 @@ use code_code_core::workspace::{Command, Step};
 use gpui_kit::component::input::GoToDefinition;
 use gpui_kit::*;
 
-use super::{KEY_CONTEXT, WorkspaceEvent, WorkspaceView, editor_area};
+use super::{KEY_CONTEXT, WorkspaceEvent, WorkspaceView, editor_area, query_bar};
 use crate::panels::command_palette::{CommandChoice, CommandPalette};
 use crate::panels::quick_open::QuickOpen;
 use crate::terminal;
@@ -64,6 +64,7 @@ gpui_kit::actions!(
         DeleteInExplorer,
         OpenAgentInstructions,
         FindAllReferences,
+        ExecuteQuery,
     ]
 );
 
@@ -113,6 +114,8 @@ pub fn bind_keys(cx: &mut App) {
         KeyBinding::new("f11", StepInto, None),
         KeyBinding::new("shift-f11", StepOut, None),
         KeyBinding::new("f9", ToggleBreakpoint, None),
+        KeyBinding::new("f5", ExecuteQuery, Some(query_bar::KEY_CONTEXT)),
+        KeyBinding::new(m!("enter"), ExecuteQuery, Some(query_bar::KEY_CONTEXT)),
         KeyBinding::new("f12", GoToDefinition, Some(EDITOR)),
         KeyBinding::new("shift-f12", FindAllReferences, Some(EDITOR)),
         KeyBinding::new(m!("shift-b"), BuildAll, None),

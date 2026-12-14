@@ -10,6 +10,8 @@ mod chat_panel;
 mod chat_terminal;
 mod close_guard;
 mod column;
+mod creation;
+mod form_dialog;
 mod lead_panel;
 mod machines;
 mod projects;
@@ -56,6 +58,8 @@ pub struct Shell {
     open_commands: Rc<[Opening]>,
     /// The remote plugins' entries that add a project of another machine.
     remote_commands: Rc<[RemoteCommand]>,
+    /// The dialog that adds a project made from a form (a SQL server), while it is open.
+    form: Option<creation::OpenForm>,
 }
 
 impl Shell {
@@ -75,7 +79,7 @@ impl Shell {
         let toasts = cx.new(|_| Toasts::default());
         let lead = cx.new(|_| LeadPanel::new(weak.clone(), opener.clone(), ide.read().state().clone()));
         let chat = cx.new(|_| ChatPanel::new(weak.clone(), opener, ide.read().state().clone()));
-        let mut this = Self { ide, projects, lead, chat, views: HashMap::new(), shown: None, toasts, open_commands, remote_commands };
+        let mut this = Self { ide, projects, lead, chat, views: HashMap::new(), shown: None, toasts, open_commands, remote_commands, form: None };
         this.listen(window, cx);
         this.install_close_guard(window, cx);
         let quit = this.ide.clone();
@@ -242,7 +246,7 @@ impl Shell {
 }
 
 impl Render for Shell {
-    fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
-        div().relative().size_full().children(self.current_view()).child(self.toasts.clone())
+    fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        div().relative().size_full().children(self.current_view()).children(self.render_form(cx)).child(self.toasts.clone())
     }
 }

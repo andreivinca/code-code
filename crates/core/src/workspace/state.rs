@@ -7,10 +7,11 @@ use std::path::{Path, PathBuf};
 
 use serde::{Deserialize, Serialize};
 
-use super::{Document, DebugView, Focus, RunState, ServerWork, TabList, Workspace};
+use super::{Document, DebugView, Focus, PanelView, PluginWork, RunState, Running, ServerWork, TabList, ViewTarget, Workspace};
 use crate::debugger::Breakpoints;
 use crate::events::{DocumentId, TerminalId};
 use crate::explorer::{self, Node, NodeKind};
+use crate::plugin::view::{PluginTree, TextRunner, View};
 use crate::plugin::{RowAction, RunMenu};
 use crate::project::Project;
 use crate::terminal::{Exit, Terminal, TerminalKind, TerminalScreen, TerminalSize};
@@ -164,8 +165,35 @@ pub trait WorkspaceState {
     /// What the project's plugin says about explorer row `row`.
     fn row_info(&self, row: &str) -> RowInfo;
 
+    /// The plugin's tree the right panel shows in place of the files; `None` for a
+    /// project of files.
+    fn plugin_tree(&self) -> Option<&PluginTree>;
+
+    /// The bottom panel's views (a query's results), as tabs after the terminals.
+    fn panel_views(&self) -> &TabList<PanelView>;
+
+    /// Whether the bottom panel shows one of its views rather than a terminal.
+    fn view_tab_shown(&self) -> bool;
+
+    /// How the project's plugin runs the text of its documents; `None` when it does not.
+    fn text_runner(&self) -> Option<TextRunner>;
+
+    /// The plugin's text that runs now (a query).
+    fn running(&self) -> Option<&Running>;
+
+    /// The plugin's work that still runs, and how the last of it ended.
+    fn plugin_work(&self) -> &PluginWork;
+
     fn document(&self, id: DocumentId) -> Option<&Document> {
         self.docs().iter().find(|doc| doc.id() == id)
+    }
+
+    /// The view `target` names: a document's, or a bottom panel tab's.
+    fn view_at(&self, target: ViewTarget) -> Option<&View> {
+        match target {
+            ViewTarget::Document(id) => self.document(id).and_then(Document::view),
+            ViewTarget::Panel(id) => self.panel_views().iter().find(|panel| panel.id == id).map(|panel| &panel.view),
+        }
     }
 
     /// How many documents have unsaved changes.
@@ -313,6 +341,30 @@ impl WorkspaceState for Workspace {
             _ => None,
         };
         RowInfo { actions: model.row_actions(row), file: model.file_of_row(row), folder }
+    }
+
+    fn plugin_tree(&self) -> Option<&PluginTree> {
+        self.plugin_tree.as_ref()
+    }
+
+    fn panel_views(&self) -> &TabList<PanelView> {
+        &self.panel_views
+    }
+
+    fn view_tab_shown(&self) -> bool {
+        !self.debug_tab_shown() && self.view_tab_active && !self.panel_views.is_empty()
+    }
+
+    fn text_runner(&self) -> Option<TextRunner> {
+        self.project.as_ref()?.model().text_runner()
+    }
+
+    fn running(&self) -> Option<&Running> {
+        self.running.as_ref()
+    }
+
+    fn plugin_work(&self) -> &PluginWork {
+        &self.plugin_work
     }
 }
 
