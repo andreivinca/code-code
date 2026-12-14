@@ -8,7 +8,7 @@ use code_code_core::plugin::BuildScope;
 use code_code_core::plugin::remote::Opening;
 use code_code_core::state::RightPanelTab;
 use code_code_core::workspace::{Command, Step};
-use gpui_kit::component::input::GoToDefinition;
+use gpui_kit::component::input::{Escape, GoToDefinition, Search};
 use gpui_kit::*;
 
 use super::{KEY_CONTEXT, WorkspaceEvent, WorkspaceView, editor_area, query_bar};
@@ -74,6 +74,9 @@ const TREE: &str = "Tree";
 /// The key context of a focused editor (gpui-kit's `Input`), for the actions it handles itself.
 const EDITOR: &str = "Input";
 
+/// The key context of a focused diff (gpui-kit's `Diff`), a file's changes.
+const DIFF: &str = "Diff";
+
 /// `m!("s")` is Cmd+S on macOS and Ctrl+S elsewhere (like Visual Studio).
 macro_rules! m {
     ($keys:literal) => {
@@ -87,6 +90,7 @@ macro_rules! m {
 
 pub fn bind_keys(cx: &mut App) {
     let document_editor = format!("{} > {EDITOR}", editor_area::KEY_CONTEXT);
+    let document_diff = format!("{} > {DIFF}", editor_area::KEY_CONTEXT);
     cx.bind_keys([
         KeyBinding::new(m!("shift-p"), ShowCommands, None),
         KeyBinding::new(m!("shift-o"), OpenProjectFile, None),
@@ -106,6 +110,8 @@ pub fn bind_keys(cx: &mut App) {
         KeyBinding::new("alt-right", NavigateForward, Some(KEY_CONTEXT)),
         KeyBinding::new("alt-left", NavigateBack, Some(document_editor.as_str())),
         KeyBinding::new("alt-right", NavigateForward, Some(document_editor.as_str())),
+        KeyBinding::new(m!("f"), Search, Some(document_diff.as_str())),
+        KeyBinding::new("escape", Escape, Some(document_diff.as_str())),
         KeyBinding::new("f5", Start, None),
         KeyBinding::new("ctrl-f5", StartWithoutDebugging, None),
         KeyBinding::new("shift-f5", Stop, None),

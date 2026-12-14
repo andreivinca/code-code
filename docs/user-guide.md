@@ -229,6 +229,8 @@ code-code context [project]    # what you have in front of you, as JSON, for age
   Shift+Enter go to the next and previous match, **Aa** matches case, Escape closes it.
   Ctrl+H (or its replace button) adds the replace row: Enter or **Replace** replaces the
   current match, **Replace All** every one.
+  A file's changes (a diff tab) have the same find bar, without replacing: it finds the text
+  in the lines the diff shows.
 - In C# files of a .NET project: F12, Ctrl+click or right-click > Go to Definition jumps to
   where a symbol is defined, in any file of the solution; framework types open as decompiled
   source. This comes from Microsoft's Roslyn language server (the `roslyn-language-server` .NET

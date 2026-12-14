@@ -14,6 +14,7 @@ use gpui_kit::*;
 
 use super::editors::DocView;
 use super::{TabKind, TabStrip, WorkspaceView, query_bar};
+use crate::panels::find_bar::FindBar;
 use crate::theme;
 use crate::ui::prompts::{self, SaveChoice};
 use crate::ui::tabs::{self, TabColors};
@@ -64,27 +65,11 @@ impl WorkspaceView {
                     });
                     let find_bar = doc.find_bar.clone();
                     let code_lens = self.render_code_lens(id, editor, cx);
-                    let (open_find, open_replace, close_find) = (find_bar.clone(), find_bar.clone(), find_bar.clone());
                     let key_context = match query_bar.is_some() {
                         true => format!("{KEY_CONTEXT} {}", query_bar::KEY_CONTEXT),
                         false => KEY_CONTEXT.to_string(),
                     };
-                    el.key_context(key_context.as_str())
-                        .capture_any_mouse_down(gutter)
-                        .on_action(move |_: &Search, window, cx| {
-                            if let Some(bar) = &open_find {
-                                bar.update(cx, |bar, cx| bar.open(false, window, cx));
-                            }
-                        })
-                        .on_action(move |_: &Replace, window, cx| {
-                            if let Some(bar) = &open_replace {
-                                bar.update(cx, |bar, cx| bar.open(true, window, cx));
-                            }
-                        })
-                        .on_action(move |_: &Escape, window, cx| match close_find.as_ref().filter(|bar| bar.read(cx).is_open()) {
-                            Some(bar) => bar.update(cx, |bar, cx| bar.close(window, cx)),
-                            None => cx.propagate(),
-                        })
+                    find_bar_actions(el.key_context(key_context.as_str()).capture_any_mouse_down(gutter), find_bar.clone())
                         .when(query_bar.is_some(), |el| el.on_action(cx.listener(Self::on_execute_query)))
                         .child(
                             v_flex().size_full().children(query_bar).children(find_bar).child(
@@ -97,7 +82,14 @@ impl WorkspaceView {
                             ),
                         )
                 }
-                DocView::Diff(state) => el.child(with_rem_size(theme::DIFF_REM_SIZE, Diff::new(state).size_full().border_0())),
+                DocView::Diff(state) => {
+                    let find_bar = doc.find_bar.clone();
+                    let highlights = find_bar.as_ref().map(|bar| bar.read(cx).diff_highlights(cx)).unwrap_or_default();
+                    let diff = Diff::new(state).span_highlights(highlights).size_full().border_0();
+                    find_bar_actions(el.key_context(KEY_CONTEXT), find_bar.clone()).child(
+                        v_flex().size_full().children(find_bar).child(div().flex_1().min_h_0().child(with_rem_size(theme::DIFF_REM_SIZE, diff))),
+                    )
+                }
                 DocView::View(target) => el.child(self.render_view(*target, cx)),
             })
             .into_any_element()
@@ -234,4 +226,21 @@ fn disambiguation(docs: &TabList<Document>, ix: usize) -> Option<String> {
         return None;
     }
     doc.path.parent().and_then(|p| p.file_name()).map(|n| n.to_string_lossy().into_owned())
+}
+
+/// Give `el` the keys of `find_bar`: Ctrl+F and Ctrl+H open it, Escape closes it.
+fn find_bar_actions(el: Div, find_bar: Option<Entity<FindBar>>) -> Div {
+    let Some(bar) = find_bar else {
+        return el;
+    };
+    let (open_find, open_replace, close_find) = (bar.clone(), bar.clone(), bar);
+    el.on_action(move |_: &Search, window, cx| open_find.update(cx, |bar, cx| bar.open(false, window, cx)))
+        .on_action(move |_: &Replace, window, cx| open_replace.update(cx, |bar, cx| bar.open(true, window, cx)))
+        .on_action(move |_: &Escape, window, cx| {
+            if close_find.read(cx).is_open() {
+                close_find.update(cx, |bar, cx| bar.close(window, cx));
+            } else {
+                cx.propagate();
+            }
+        })
 }

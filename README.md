@@ -123,7 +123,7 @@ JavaScript code intelligence from TypeScript's. Runs on Windows and Linux.
 | Ctrl+Shift+O / Ctrl+O | Open solution / file |
 | Ctrl+P | Go to File |
 | Ctrl+Shift+P | Command palette |
-| Ctrl+F | Find and replace in the current file |
+| Ctrl+F | Find and replace in the current file; find in a file's changes |
 | Ctrl+Shift+F | Search in all files |
 | F4 / Shift+F4 | Next / previous search result |
 | Ctrl+Shift+E / Ctrl+Shift+G | Show Solution Explorer / Changes |
