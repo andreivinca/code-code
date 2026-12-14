@@ -23,12 +23,6 @@ impl Shell {
         }
     }
 
-    /// Show the chat of the project at `ix`, or hide it while it shows.
-    pub fn toggle_chat(&mut self, ix: usize, cx: &mut Context<Self>) {
-        let shown = self.ide.read().chat_shown();
-        self.show_chat((shown != Some(ix)).then_some(ix), cx);
-    }
-
     /// Hide the Chat panel while it shows a chat, else show the chat of the project shown.
     pub fn toggle_chat_panel(&mut self, cx: &mut Context<Self>) {
         let (shown, active) = {
