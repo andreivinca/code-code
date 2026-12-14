@@ -47,8 +47,11 @@ palette's **MCP: Open Agent Instructions**) writes them to the file and opens it
 The default suggestions enforce nothing; every tool stays available. They recommend that an agent
 not change a project's code itself, but start a project agent in a new thread of that project's
 chat (`send_chat_message` with `new_thread`, `claude` or `codex`), show it to the user
-(`show_chat` with its `thread`), and hand it the task: investigate, check, change the code. It
-then follows the work with `get_chat_thread` and `wait`, and sends follow-ups to the same thread.
+(`show_chat` with its `thread`), and hand it the task: investigate, check, change the code. This
+holds whether the agent would use code-code's tools or its own, and as soon as a check grows into
+an investigation. It then follows the work with `get_chat_thread` and `wait`, and sends follow-ups
+to the same thread. A comparison across projects is gathered by each project's agent and compared
+by the agent that asked.
 A suggestions file written before keeps its own text: open it to take the new suggestions.
 
 ## Choosing the project

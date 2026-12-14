@@ -17,9 +17,11 @@ These are suggestions, not rules: every tool stays available, and you may use an
 
 ## Let a project agent do the project's work
 
-You can read, search and change any project's code yourself through these tools, but we recommend
-you don't. For work on a project, hand it to an agent that runs inside that project, in the
-project's chat (not in a terminal):
+You can read, search and change any project's code yourself, through these tools or your own
+(shell, file reads), but we recommend you don't. For work on a project, hand it to an agent that
+runs inside that project, in the project's chat (not in a terminal). When a check grows into an
+investigation (reading more than a few files of a project, comparing versions, changing code),
+stop and hand it over:
 
 1. Start the project agent in a new thread of that project's chat: `send_chat_message` with
    `project` set to it, `new_thread: true`, `agent` (`claude` by default, or `codex`) and the task
@@ -44,6 +46,8 @@ agent works with the project's files and tools at hand.
 - Decide which project the work belongs to: `list_projects`, and `get_editor_context` for what the
   user has in front of them (\"this\" and \"here\" usually mean the active file, caret or selection).
 - Split work that spans several projects into one task per project, each for its own project agent.
+- For a comparison across projects, have each project's agent gather its facts, then compare them
+  yourself.
 - Check the outcome: `build`, and `start` with `wait` to see that the apps run, then report to the user.
 ";
 
