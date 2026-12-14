@@ -495,3 +495,25 @@ Short records of choices that are not obvious from the code. Newest last.
   server on this machine only; one on another machine is not there yet, though its servers
   show and work as its other projects do. The password is not in the system's keyring yet.
 
+
+## D-28 The chat registers code-code's MCP server, which serves each agent its own project
+
+- **Context:** agents reached code-code only when the user had registered its MCP server in
+  each agent's own settings, on every machine. A project's chat runs its agents in the
+  project's folder, yet a call naming no `project` acted on the project shown in the IDE,
+  so an agent had to ask which project it was in, or act on another one.
+- **Decision:** `agent-chat-host` gives every agent session `code-code --mcp-stdio` of the
+  code-code installed beside it, as the `code-code` MCP server (`HostOptions::mcp_servers`).
+  The stdio bridge puts the folder it was started in, the agent's, into each tool call's
+  `_meta["code-code/folder"]`; a call naming no `project`, `path` or `machine` acts on the
+  project of this machine whose folder holds it. The bridge marks `initialize` and `tools/list`
+  the same way: the handshake names the project, with what its plugin says of it
+  (`ProjectModel::agent_brief`: a SQL server's engine, address and login), and the tool list
+  keeps the tools whose `Feature` the project has (files, a run menu, a tree, queries, views)
+  and its own plugin's tools. The Lead works in its home folder, in no project, so its calls
+  act on the project shown and it lists every tool, as before.
+- **Consequences:** chats need no registration, and a server registered by hand gets the
+  folder default as well. A project chat's agent does not see a tool its project lacks, but
+  can still call one by name. The database selected in a query tab changes while the agent
+  works, so it is not in the handshake; `run_query` takes the database as `context`. One registered by hand too may appear twice to the agent. Sessions
+  started before the host restarts keep what they had.

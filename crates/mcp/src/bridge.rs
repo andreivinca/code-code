@@ -3,14 +3,18 @@
 
 use std::io::{BufRead, Read, Write};
 use std::net::TcpStream;
+use std::path::Path;
 
 use serde_json::{Value, json};
 
+use super::caller::CALLER_FOLDER;
 use super::protocol::error_response;
 use crate::Tool;
 
-/// `code-code --mcp-stdio`: relay newline-delimited JSON-RPC between stdin/stdout and the running code-code.
+/// `code-code --mcp-stdio`: relay newline-delimited JSON-RPC between stdin/stdout and the running code-code,
+/// telling it in each request the folder the client works in.
 pub fn stdio_bridge(port: u16) -> anyhow::Result<()> {
+    let folder = std::env::current_dir()?;
     let stdin = std::io::stdin();
     let mut stdout = std::io::stdout();
     for line in stdin.lock().lines() {
@@ -18,7 +22,7 @@ pub fn stdio_bridge(port: u16) -> anyhow::Result<()> {
         if line.trim().is_empty() {
             continue;
         }
-        let reply = match post(port, &line) {
+        let reply = match post(port, &from_folder(&line, &folder)) {
             Ok(body) if body.trim().is_empty() => continue,
             Ok(body) => serde_json::from_str::<Value>(&body).map(|v| v.to_string()).unwrap_or(body),
             Err(e) => {
@@ -56,6 +60,35 @@ pub fn print_context(port: u16, project: Option<&str>) -> anyhow::Result<()> {
     Ok(())
 }
 
+/// `line` with each request in it saying that it comes from `folder` ([`CALLER_FOLDER`]);
+/// as it is when it is not JSON.
+fn from_folder(line: &str, folder: &Path) -> String {
+    let Ok(mut payload) = serde_json::from_str::<Value>(line) else {
+        return line.to_string();
+    };
+    match &mut payload {
+        Value::Array(messages) => {
+            for message in messages {
+                mark_folder(message, folder);
+            }
+        }
+        message => mark_folder(message, folder),
+    }
+    payload.to_string()
+}
+
+fn mark_folder(message: &mut Value, folder: &Path) {
+    let Some(request) = message.as_object_mut().filter(|message| message.contains_key("method") && message.contains_key("id")) else {
+        return;
+    };
+    let Some(params) = request.entry("params").or_insert_with(|| json!({})).as_object_mut() else {
+        return;
+    };
+    if let Some(meta) = params.entry("_meta").or_insert_with(|| json!({})).as_object_mut() {
+        meta.insert(CALLER_FOLDER.into(), folder.to_string_lossy().into());
+    }
+}
+
 fn post(port: u16, body: &str) -> std::io::Result<String> {
     let mut stream = TcpStream::connect(("127.0.0.1", port))?;
     write!(
@@ -66,4 +99,25 @@ fn post(port: u16, body: &str) -> std::io::Result<String> {
     let mut response = String::new();
     stream.read_to_string(&mut response)?;
     Ok(response.split_once("\r\n\r\n").map(|(_, b)| b.to_string()).unwrap_or_default())
+}
+
+#[cfg(test)]
+mod tests {
+    use std::path::Path;
+
+    use serde_json::{Value, json};
+
+    use super::from_folder;
+
+    #[test]
+    fn requests_say_the_folder_they_come_from() {
+        let call = json!({ "jsonrpc": "2.0", "id": 1, "method": "tools/call", "params": { "name": "build", "_meta": { "progressToken": 7 } } });
+        let list = json!({ "jsonrpc": "2.0", "id": 2, "method": "tools/list" });
+        let notification = json!({ "jsonrpc": "2.0", "method": "notifications/initialized" });
+        let sent: Value = serde_json::from_str(&from_folder(&json!([call, list, notification]).to_string(), Path::new("/src/app"))).unwrap();
+        assert_eq!(sent[0]["params"]["_meta"], json!({ "progressToken": 7, "code-code/folder": "/src/app" }));
+        assert_eq!(sent[1]["params"]["_meta"], json!({ "code-code/folder": "/src/app" }));
+        assert_eq!(sent[2], notification);
+        assert_eq!(from_folder("not json", Path::new("/src/app")), "not json");
+    }
 }

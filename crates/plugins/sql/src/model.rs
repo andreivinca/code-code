@@ -9,6 +9,7 @@ use code_code_core::explorer::{Node, ROOT_ID};
 use code_code_core::plugin::view::{Completion, Effect, Grid, ItemAction, PluginFuture, TextRunner, TreeItem, View};
 use code_code_core::plugin::{ProjectModel, Scan};
 use crate::drivers::schema::ObjectKind;
+use crate::drivers::{Auth, ServerConfig};
 
 use crate::actions;
 use crate::completion;
@@ -24,6 +25,8 @@ pub struct SqlServer {
     /// The folder of its settings.
     path: PathBuf,
     name: String,
+    /// What an agent of its chat is told of it.
+    brief: String,
     session: Arc<Session>,
 }
 
@@ -32,8 +35,24 @@ impl SqlServer {
     pub fn open(path: &Path) -> Result<Self> {
         let settings = ServerSettings::load(path)?;
         let password = settings::password(path);
-        Ok(Self { path: path.to_path_buf(), name: settings.name, session: Session::new(settings.config, password) })
+        Ok(Self { path: path.to_path_buf(), name: settings.name, brief: brief(&settings.config), session: Session::new(settings.config, password) })
     }
+}
+
+/// What an agent of the chat of the server `config` reaches is told of it.
+fn brief(config: &ServerConfig) -> String {
+    let Auth::Password { user } = &config.auth;
+    let database = match &config.database {
+        Some(database) => format!("`{database}`"),
+        None => "the login's default database".to_string(),
+    };
+    format!(
+        "It is a {} server at {}:{}, signed in as `{user}`. run_query runs SQL on it, in `context` (a database; \
+         list_query_contexts lists them), else in {database}; get_tree lists its databases and what they hold.",
+        config.engine.label(),
+        config.host,
+        config.port
+    )
 }
 
 impl ProjectModel for SqlServer {
@@ -61,6 +80,10 @@ impl ProjectModel for SqlServer {
     fn scanner(&self) -> Box<dyn FnOnce() -> Scan + Send> {
         let name = self.name.clone();
         Box::new(move || Scan { root: Node { id: ROOT_ID.to_string(), label: name, children: Vec::new() }, ignored: Vec::new() })
+    }
+
+    fn agent_brief(&self) -> Option<String> {
+        Some(self.brief.clone())
     }
 
     fn tree_title(&self) -> Option<&str> {

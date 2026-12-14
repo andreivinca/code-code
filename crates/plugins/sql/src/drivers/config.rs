@@ -23,6 +23,14 @@ impl Engine {
         }
     }
 
+    /// What people call the engine.
+    pub fn label(self) -> &'static str {
+        match self {
+            Engine::Postgres => "PostgreSQL",
+            Engine::SqlServer => "Microsoft SQL Server",
+        }
+    }
+
     /// How the engine's SQL quotes names and writes values.
     pub fn dialect(self) -> Dialect {
         match self {

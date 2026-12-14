@@ -22,6 +22,7 @@ use code_code_core::plugin::view::{FieldKind, Form, FormField, FormValues, Plugi
 use code_code_core::plugin::{ProjectModel, ProjectPlugin, ToolInstall};
 
 pub use model::SqlServer;
+use drivers::Engine;
 use settings::{SETTINGS_FILE, ServerSettings};
 
 /// A database: a cylinder.
@@ -58,25 +59,7 @@ impl ProjectPlugin for SqlPlugin {
     }
 
     fn creation_form(&self) -> Option<Form> {
-        let engines = vec![("postgres".to_string(), "PostgreSQL".to_string()), ("sql_server".to_string(), "Microsoft SQL Server".to_string())];
-        let encryptions = vec![
-            ("preferred".to_string(), "When the server offers it".to_string()),
-            ("required".to_string(), "Required".to_string()),
-            ("off".to_string(), "Off".to_string()),
-        ];
-        let fields = vec![
-            FormField::new("engine", "Server type", FieldKind::Dropdown(engines)).value("postgres"),
-            FormField::new("name", "Name", FieldKind::Text).placeholder("host:port"),
-            FormField::new("connection_string", "Connection string", FieldKind::Text).placeholder("postgres://user:password@host/database or Server=host;User Id=..."),
-            FormField::new("host", "Host", FieldKind::Text).placeholder("localhost").advanced(),
-            FormField::new("port", "Port", FieldKind::Number).placeholder("5432 or 1433").advanced(),
-            FormField::new("user", "User", FieldKind::Text).advanced(),
-            FormField::new("password", "Password", FieldKind::Password).advanced(),
-            FormField::new("database", "Database", FieldKind::Text).placeholder("the server's default").advanced(),
-            FormField::new("encryption", "Encryption", FieldKind::Choice(encryptions)).value("preferred").advanced(),
-            FormField::new("trust_certificate", "Trust the server's certificate", FieldKind::Checkbox).value("false").advanced(),
-        ];
-        Some(Form { title: "Add SQL Server".into(), fields, submit: "Add".into(), test: Some("Test Connection".into()) })
+        Some(server_form("Add SQL Server", "Add", &FormValues::new()))
     }
 
     /// Connect and list the databases.
@@ -92,4 +75,44 @@ impl ProjectPlugin for SqlPlugin {
         let (settings, password) = ServerSettings::from_form(values)?;
         settings.create(&password)
     }
+
+    /// The creation form, holding the server's connection string and password.
+    fn edit_form(&self, path: &Path) -> anyhow::Result<Form> {
+        let settings = ServerSettings::load(path)?;
+        Ok(server_form("Edit SQL Server", "Save", &settings.form_values(&settings::password(path))))
+    }
+
+    fn edit(&self, path: &Path, values: &FormValues) -> anyhow::Result<()> {
+        let (settings, password) = ServerSettings::from_form(values)?;
+        settings.save(path, &password)
+    }
+}
+
+/// The form of a server, titled `title`, its button `submit`, its fields holding `values`
+/// (else their defaults).
+fn server_form(title: &str, submit: &str, values: &FormValues) -> Form {
+    let engines = vec![("postgres".to_string(), Engine::Postgres.label().to_string()), ("sql_server".to_string(), Engine::SqlServer.label().to_string())];
+    let encryptions = vec![
+        ("preferred".to_string(), "When the server offers it".to_string()),
+        ("required".to_string(), "Required".to_string()),
+        ("off".to_string(), "Off".to_string()),
+    ];
+    let mut fields = vec![
+        FormField::new("engine", "Server type", FieldKind::Dropdown(engines)).value("postgres"),
+        FormField::new("name", "Name", FieldKind::Text).placeholder("host:port"),
+        FormField::new("connection_string", "Connection string", FieldKind::Text).placeholder("postgres://user:password@host/database or Server=host;User Id=..."),
+        FormField::new("host", "Host", FieldKind::Text).placeholder("localhost").advanced(),
+        FormField::new("port", "Port", FieldKind::Number).placeholder("5432 or 1433").advanced(),
+        FormField::new("user", "User", FieldKind::Text).advanced(),
+        FormField::new("password", "Password", FieldKind::Password).advanced(),
+        FormField::new("database", "Database", FieldKind::Text).placeholder("the server's default").advanced(),
+        FormField::new("encryption", "Encryption", FieldKind::Choice(encryptions)).value("preferred").advanced(),
+        FormField::new("trust_certificate", "Trust the server's certificate", FieldKind::Checkbox).value("false").advanced(),
+    ];
+    for field in &mut fields {
+        if let Some(value) = values.get(&field.id) {
+            field.value = value.clone();
+        }
+    }
+    Form { title: title.into(), fields, submit: submit.into(), test: Some("Test Connection".into()) }
 }

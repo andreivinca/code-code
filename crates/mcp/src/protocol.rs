@@ -1,12 +1,14 @@
 //! The JSON-RPC messages of MCP: the handshake and the tool list are answered here,
 //! tool calls are handed to the engine's thread.
 
+use std::path::PathBuf;
 use std::sync::Arc;
 
 use code_code_core::agent_instructions;
 use serde_json::{Value, json};
 use smol::channel::{Sender, bounded};
 
+use super::caller::{Caller, folder_of};
 use super::tools::{PluginTool, ToolArgs, ToolId, catalog};
 
 const PROTOCOL_VERSIONS: &[&str] = &["2025-06-18", "2025-03-26", "2024-11-05"];
@@ -27,10 +29,20 @@ change what the user sees in the code-code window (a panel, a tab, a highlight):
 happening or when the user asks to see something, never to get the work done; the other tools read and do everything \
 the work needs. The user's suggestions for agents follow; `get_agent_instructions` reads them again.";
 
+/// What the server thread asks the engine's thread.
+pub enum Request {
+    /// Run a tool.
+    Tool(ToolCall),
+    /// Say which project works in `folder` ([`Caller::of`]).
+    Caller { folder: PathBuf, reply: Sender<Option<Caller>> },
+}
+
 /// A `tools/call` for the engine's thread to run.
 pub struct ToolCall {
     pub tool: ToolId,
     pub args: ToolArgs,
+    /// The folder the caller works in, when its client says ([`folder_of`]).
+    pub folder: Option<PathBuf>,
     pub reply: Sender<Result<Value, String>>,
 }
 
@@ -38,14 +50,14 @@ pub struct ToolCall {
 /// window add.
 #[derive(Clone)]
 pub struct Router {
-    calls: Sender<ToolCall>,
+    calls: Sender<Request>,
     plugin_tools: Arc<[PluginTool]>,
     /// What `tools/list` says of the window's tools.
     window_tools: Arc<[Value]>,
 }
 
 impl Router {
-    pub fn new(calls: Sender<ToolCall>, plugin_tools: Vec<PluginTool>, window_tools: Vec<Value>) -> Self {
+    pub fn new(calls: Sender<Request>, plugin_tools: Vec<PluginTool>, window_tools: Vec<Value>) -> Self {
         Self { calls, plugin_tools: plugin_tools.into(), window_tools: window_tools.into() }
     }
 
@@ -54,6 +66,15 @@ impl Router {
             let listed = self.window_tools.iter().any(|tool| tool["name"] == name);
             listed.then(|| ToolId::Window(name.to_string()))
         })
+    }
+
+    /// The project the caller of a request with `params` works in, when its client says
+    /// where it works and a project of this machine holds that folder.
+    fn caller(&self, params: &Value) -> Option<Caller> {
+        let folder = folder_of(params)?;
+        let (reply, answer) = bounded(1);
+        self.calls.send_blocking(Request::Caller { folder, reply }).ok()?;
+        answer.recv_blocking().ok().flatten()
     }
 }
 
@@ -80,11 +101,11 @@ fn handle_message(message: Value, router: &Router) -> Option<Value> {
                 "protocolVersion": version,
                 "capabilities": { "tools": { "listChanged": false } },
                 "serverInfo": { "name": "code-code", "title": "code-code", "version": env!("CARGO_PKG_VERSION") },
-                "instructions": instructions(),
+                "instructions": instructions(router.caller(&params).as_ref()),
             }))
         }
         "ping" => Ok(json!({})),
-        "tools/list" => Ok(json!({ "tools": catalog(&router.plugin_tools, &router.window_tools) })),
+        "tools/list" => Ok(json!({ "tools": catalog(&router.plugin_tools, &router.window_tools, router.caller(&params).as_ref()) })),
         "tools/call" => call_tool(&params, router),
         _ => Err((-32601, format!("Method not found: {method}"))),
     };
@@ -94,10 +115,14 @@ fn handle_message(message: Value, router: &Router) -> Option<Value> {
     })
 }
 
-/// What the server tells agents at the handshake: how its tools fit together, then the
-/// user's suggestions, read again for each session so changes to the file count at once.
-fn instructions() -> String {
-    format!("{INSTRUCTIONS}\n\n{}", agent_instructions::read())
+/// What the server tells agents at the handshake: how its tools fit together, then, for
+/// an agent of a project's chat, its project, then the user's suggestions, read again for
+/// each session so changes to the file count at once.
+fn instructions(caller: Option<&Caller>) -> String {
+    match caller {
+        Some(caller) => format!("{INSTRUCTIONS}\n\n{}\n\n{}", caller.instructions(), agent_instructions::read()),
+        None => format!("{INSTRUCTIONS}\n\n{}", agent_instructions::read()),
+    }
 }
 
 pub(super) fn error_response(id: Value, code: i64, message: &str) -> Value {
@@ -110,10 +135,11 @@ fn call_tool(params: &Value, router: &Router) -> Result<Value, (i64, String)> {
         return Err((-32602, format!("Unknown tool: {name}")));
     };
     let args = ToolArgs::new(params.get("arguments").cloned().unwrap_or_else(|| json!({})));
+    let folder = folder_of(params);
     let (reply, answer) = bounded(1);
     router
         .calls
-        .send_blocking(ToolCall { tool, args, reply })
+        .send_blocking(Request::Tool(ToolCall { tool, args, folder, reply }))
         .map_err(|_| (-32603, "code-code is shutting down".to_string()))?;
     let outcome = answer.recv_blocking().map_err(|_| (-32603, "code-code dropped the request".to_string()))?;
     // Tool failures are results the model should see, not protocol errors.
@@ -132,8 +158,61 @@ fn call_tool(params: &Value, router: &Router) -> Result<Value, (i64, String)> {
 
 #[cfg(test)]
 mod tests {
-    use super::{PluginTool, Router, ToolId, handle_payload};
+    use std::path::PathBuf;
+
+    use super::{Caller, PluginTool, Request, Router, ToolCall, ToolId, handle_payload};
+    use crate::tools::Feature;
     use serde_json::json;
+    use smol::channel::Receiver;
+
+    /// The next tool call the router hands the engine.
+    fn next_call(rx: &Receiver<Request>) -> ToolCall {
+        match rx.recv_blocking().unwrap() {
+            Request::Tool(call) => call,
+            Request::Caller { folder, .. } => panic!("asked who works in {}", folder.display()),
+        }
+    }
+
+    #[test]
+    fn an_agent_of_a_projects_chat_hears_of_its_project_and_gets_its_tools() {
+        let (tx, rx) = smol::channel::unbounded::<Request>();
+        let plugin_tools = vec![
+            PluginTool::project("sql", json!({ "name": "explain_plan", "inputSchema": { "type": "object", "properties": {} } })),
+            PluginTool::project("dotnet", json!({ "name": "create_startup_configuration", "inputSchema": { "type": "object", "properties": {} } })),
+        ];
+        let router = Router::new(tx, plugin_tools, Vec::new());
+        let worker = std::thread::spawn(move || {
+            for _ in 0..2 {
+                let Ok(Request::Caller { folder, reply }) = rx.recv_blocking() else {
+                    panic!("expected to be asked who the caller is");
+                };
+                assert_eq!(folder, PathBuf::from("/servers/crm"));
+                reply
+                    .send_blocking(Some(Caller {
+                        name: "crm".into(),
+                        path: folder,
+                        kind: "sql".into(),
+                        noun: "SQL Server".into(),
+                        brief: Some("It is a PostgreSQL server.".into()),
+                        features: vec![Feature::Tree, Feature::Queries, Feature::Views],
+                    }))
+                    .unwrap();
+            }
+        });
+        let meta = json!({ "code-code/folder": "/servers/crm" });
+        let init = handle_payload(json!({ "jsonrpc": "2.0", "id": 1, "method": "initialize", "params": { "_meta": meta } }), &router).unwrap();
+        let instructions = init["result"]["instructions"].as_str().unwrap();
+        assert!(instructions.contains("You work in the project crm, a SQL Server (`sql`)") && instructions.contains("It is a PostgreSQL server."), "{instructions}");
+        let list = handle_payload(json!({ "jsonrpc": "2.0", "id": 2, "method": "tools/list", "params": { "_meta": meta } }), &router).unwrap();
+        let names: Vec<&str> = list["result"]["tools"].as_array().unwrap().iter().filter_map(|tool| tool["name"].as_str()).collect();
+        for listed in ["run_query", "get_tree", "get_view", "get_editor_context", "list_terminals", "explain_plan"] {
+            assert!(names.contains(&listed), "{listed} is not listed");
+        }
+        for hidden in ["build", "read_file", "get_git_changes", "create_startup_configuration"] {
+            assert!(!names.contains(&hidden), "{hidden} is listed");
+        }
+        worker.join().unwrap();
+    }
 
     #[test]
     fn answers_protocol_messages_without_the_engine() {
@@ -162,11 +241,11 @@ mod tests {
 
     #[test]
     fn navigation_tools_are_listed_and_routed_with_project_scope() {
-        let (tx, rx) = smol::channel::unbounded::<crate::ToolCall>();
+        let (tx, rx) = smol::channel::unbounded::<Request>();
         let router = Router::new(tx, Vec::new(), Vec::new());
         let worker = std::thread::spawn(move || {
             for expected in [crate::Tool::NavigateBack, crate::Tool::NavigateForward] {
-                let call = rx.recv_blocking().unwrap();
+                let call = next_call(&rx);
                 assert_eq!(call.tool, ToolId::Server(expected));
                 assert_eq!(call.args.text("project"), Some("sample"));
                 call.reply.send_blocking(Ok(json!({ "moved": false, "location": null, "can_go_back": false, "can_go_forward": false }))).unwrap();
@@ -187,7 +266,7 @@ mod tests {
 
     #[test]
     fn plugin_tools_and_run_options_publish_and_route_their_arguments() {
-        let (tx, rx) = smol::channel::unbounded::<crate::ToolCall>();
+        let (tx, rx) = smol::channel::unbounded::<Request>();
         let definition = json!({
             "name": "create_startup_configuration",
             "inputSchema": { "type": "object", "properties": { "name": { "type": "string" } }, "required": ["name"] },
@@ -203,12 +282,12 @@ mod tests {
             assert_eq!(definition["inputSchema"]["properties"]["options"]["type"], "object");
         }
         let worker = std::thread::spawn(move || {
-            let create = rx.recv_blocking().unwrap();
+            let create = next_call(&rx);
             assert_eq!(create.tool, ToolId::Plugin { kind: "dotnet".into(), name: "create_startup_configuration".into() });
             assert_eq!(create.args.text("name"), Some("Services"));
             create.reply.send_blocking(Ok(json!({ "created": "Services" }))).unwrap();
             for expected in [crate::Tool::Start, crate::Tool::Restart] {
-                let start = rx.recv_blocking().unwrap();
+                let start = next_call(&rx);
                 assert_eq!(start.tool, ToolId::Server(expected));
                 assert_eq!(start.args.text("project"), Some("App"));
                 let options = start.args.run_options().unwrap();
@@ -232,7 +311,7 @@ mod tests {
 
     #[test]
     fn worktree_switch_is_a_separate_tool_with_explicit_replacement_semantics() {
-        let (tx, rx) = smol::channel::unbounded::<crate::ToolCall>();
+        let (tx, rx) = smol::channel::unbounded::<Request>();
         let router = Router::new(tx, Vec::new(), Vec::new());
         let list = handle_payload(json!({ "jsonrpc": "2.0", "id": 1, "method": "tools/list" }), &router).unwrap();
         let tools = list["result"]["tools"].as_array().unwrap();
@@ -241,7 +320,7 @@ mod tests {
         assert_eq!(switch["inputSchema"]["properties"]["project"]["type"], "string");
         assert_eq!(switch["inputSchema"]["properties"]["worktree"]["type"], "string");
         let worker = std::thread::spawn(move || {
-            let call = rx.recv_blocking().unwrap();
+            let call = next_call(&rx);
             assert_eq!(call.tool, ToolId::Server(crate::Tool::SwitchWorktree));
             assert_eq!(call.args.text("project"), Some("E:/repo/src/App.slnx"));
             assert_eq!(call.args.text("worktree"), Some("E:/repo-feature"));
@@ -264,7 +343,7 @@ mod tests {
     fn terminal_tools_publish_their_contracts_and_preserve_project_ids_and_control_input() {
         use crate::Tool;
 
-        let (tx, rx) = smol::channel::unbounded::<crate::ToolCall>();
+        let (tx, rx) = smol::channel::unbounded::<Request>();
         let router = Router::new(tx, Vec::new(), Vec::new());
         let list = handle_payload(json!({ "jsonrpc": "2.0", "id": 1, "method": "tools/list" }), &router).unwrap();
         let tools = list["result"]["tools"].as_array().unwrap();
@@ -291,7 +370,7 @@ mod tests {
         let expected = requests.clone();
         let worker = std::thread::spawn(move || {
             for (tool, arguments) in expected {
-                let call = rx.recv_blocking().unwrap();
+                let call = next_call(&rx);
                 assert_eq!(call.tool, ToolId::Server(tool));
                 assert_eq!(call.args.text("project"), Some("App"));
                 for (key, value) in arguments.as_object().unwrap() {

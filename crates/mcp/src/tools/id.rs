@@ -27,6 +27,14 @@ impl ToolId {
         }
     }
 
+    /// Whether the tool is one projects of `kind` take: any but another kind's plugin tool.
+    pub(crate) fn is_for(&self, kind: &str) -> bool {
+        match self {
+            ToolId::Plugin { kind: of, .. } => of == kind,
+            ToolId::Server(_) | ToolId::Remote { .. } | ToolId::Window(_) => true,
+        }
+    }
+
     /// Whether the call acts on one project; see [`Tool::acts_on_project`].
     pub(crate) fn acts_on_project(&self) -> bool {
         match self {

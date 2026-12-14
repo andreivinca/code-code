@@ -56,6 +56,8 @@ pub(super) struct Row {
     pub(super) machine: Option<String>,
     /// What coding agents do in the project's folder; `None` while none is at work.
     pub(super) agents: Option<AgentActivity>,
+    /// Whether it was made from a form, which edits it.
+    pub(super) editable: bool,
 }
 
 /// The rounded square a project's row starts with: `icon` in the color of the project's
@@ -113,8 +115,8 @@ fn activity(row: &Row) -> Option<Div> {
 
 /// The row of a project at `position` of `list`, whose rows show the projects at `order`
 /// of the engine's list: the tile of its kind, its name over its branch, what it is doing,
-/// and a dot while it has unsaved files. A right click removes it. Dragged, it slides up
-/// and down its list.
+/// and a dot while it has unsaved files. A right click edits one made from a form, and
+/// removes it. Dragged, it slides up and down its list.
 pub(super) fn project_row(row: Row, position: usize, list: &ProjectList, order: &Rc<[usize]>, shell: &WeakEntity<Shell>, cx: &App) -> AnyElement {
     let theme = cx.theme();
     let (fg, muted, hover, active_bg) = (theme.foreground, theme.muted_foreground, theme.list_hover, theme.list_active);
@@ -127,7 +129,7 @@ pub(super) fn project_row(row: Row, position: usize, list: &ProjectList, order: 
         }
     };
     let unsaved = row.dirty.then(|| div().size(px(16.)).flex_none().flex().items_center().justify_center().child(div().size(px(6.)).rounded_full().bg(muted)));
-    let (path, remote) = (row.path.clone(), row.machine.is_some());
+    let (path, remote, editable) = (row.path.clone(), row.machine.is_some(), row.editable);
     let (icon, color): (Icon, Hsla) = match row.kind.as_str() {
         FOLDER_KIND => (Icon::new(IconName::Folder), rgb(theme::FOLDER).into()),
         kind => (Icon::default().path(icons::project_icon(kind)), rgb(icons::project_color(kind)).into()),
@@ -183,10 +185,16 @@ pub(super) fn project_row(row: Row, position: usize, list: &ProjectList, order: 
         });
     let row_element = sliding::reorderable(row_element, list.clone(), position, Axis::Vertical, move_row, cx)
         .context_menu(move |menu, _, _| {
-            let (s1, path) = (s_menu.clone(), path.clone());
-            let menu = menu.item(PopupMenuItem::new("Remove Project").on_click(move |_, window, cx| {
-                let _ = s1.update(cx, |s, cx| s.close_project_at(ix, window, cx));
-            }));
+            let (s1, s2, path) = (s_menu.clone(), s_menu.clone(), path.clone());
+            let menu = menu
+                .when(editable, |menu| {
+                    menu.item(PopupMenuItem::new("Edit...").on_click(move |_, window, cx| {
+                        let _ = s2.update(cx, |s, cx| s.open_edit_form(ix, window, cx));
+                    }))
+                })
+                .item(PopupMenuItem::new("Remove Project").on_click(move |_, window, cx| {
+                    let _ = s1.update(cx, |s, cx| s.close_project_at(ix, window, cx));
+                }));
             menus::path_items(menu, move |_| Some(path.clone()), !remote)
         });
     sliding::lifted(row_element, list, position, cx)

@@ -6,7 +6,7 @@ use agent_chat_host::{Host, HostOptions};
 use anyhow::Result;
 use clap::{Parser, Subcommand};
 use loft_config::Paths;
-use loft_harness::Harness;
+use loft_harness::{Harness, McpServer};
 use std::path::PathBuf;
 use std::sync::Arc;
 
@@ -81,6 +81,18 @@ fn default_home() -> Result<PathBuf> {
     Ok(home.join(".agent-chat"))
 }
 
+/// code-code's MCP server, for agents to work in the IDE: `code-code --mcp-stdio` of
+/// the code-code installed beside the host; `None` when there is none.
+fn code_code_server() -> Option<McpServer> {
+    let exe = std::env::current_exe().ok()?;
+    let code_code = exe.parent()?.join(format!("code-code{}", std::env::consts::EXE_SUFFIX));
+    code_code.is_file().then(|| McpServer {
+        name: "code-code".into(),
+        command: code_code.to_string_lossy().into_owned(),
+        args: vec!["--mcp-stdio".into()],
+    })
+}
+
 async fn run(paths: Paths) -> Result<()> {
     let mut harnesses: Vec<Arc<dyn Harness>> = vec![
         Arc::new(loft_harness_claude::ClaudeHarness),
@@ -124,6 +136,7 @@ async fn run(paths: Paths) -> Result<()> {
         paths,
         harnesses,
         capture_login_env: true,
+        mcp_servers: code_code_server().into_iter().collect(),
     })
     .await
     {

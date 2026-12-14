@@ -34,8 +34,8 @@ use crate::events::{Event, Events, FrontendId};
 use crate::handle::WorkspaceHandle;
 use crate::paths::{self, same_path};
 use crate::plugin::remote::{LocalFuture, reached_through};
-use crate::plugin::view::FormValues;
-use crate::plugin::{FOLDER_KIND, Plugins};
+use crate::plugin::view::{Form, FormValues};
+use crate::plugin::{FOLDER_KIND, Plugins, ProjectPlugin};
 use crate::project;
 use crate::runtime::{Model, WeakModel};
 use crate::state::{AppState, SavedProject, SavedRemote, SharedState, Unreadable};
@@ -385,12 +385,47 @@ impl Ide {
     pub fn create_project(&mut self, kind: &str, values: &FormValues) -> anyhow::Result<Opened> {
         let plugin = self.plugins.by_kind(kind).ok_or_else(|| anyhow::anyhow!("code-code has no plugin for {kind} projects"))?;
         let form = plugin.creation_form().ok_or_else(|| anyhow::anyhow!("{kind} projects are opened, not created"))?;
-        for field in form.fields.iter().filter(|field| field.required) {
-            let shown = field.shown_when.as_ref().is_none_or(|(other, value)| values.get(other) == Some(value));
-            anyhow::ensure!(!shown || values.get(&field.id).is_some_and(|value| !value.trim().is_empty()), "{} is required", field.label);
-        }
+        ensure_required(&form, values)?;
         let path = plugin.create(values)?;
         self.open_project(path)
+    }
+
+    /// Whether the project at `ix` is one of this machine made from a form, which the
+    /// same form changes ([`Self::edit_form`], [`Self::edit_project`]).
+    pub fn is_editable(&self, ix: usize) -> bool {
+        self.editable_project(ix).is_ok()
+    }
+
+    /// The form that changes the project at `ix`, filled in with what it was made from.
+    pub fn edit_form(&self, ix: usize) -> anyhow::Result<Form> {
+        let (plugin, path) = self.editable_project(ix)?;
+        plugin.edit_form(path)
+    }
+
+    /// Change the project at `ix` to the `values` of its edit form, and open it again
+    /// with them; its open tabs close.
+    pub fn edit_project(&mut self, ix: usize, values: &FormValues) -> anyhow::Result<()> {
+        let (plugin, path) = self.editable_project(ix)?;
+        ensure_required(&plugin.edit_form(path)?, values)?;
+        plugin.edit(path, values)?;
+        let opened = self.plugins.open(&self.projects[ix].path, &self.projects[ix].kind)?;
+        if let Some(workspace) = self.projects[ix].workspace.take() {
+            workspace.update(Workspace::shutdown);
+        }
+        self.attach(ix, opened);
+        self.persist();
+        self.changed();
+        Ok(())
+    }
+
+    /// The plugin and the path of the project at `ix`, when it is one of this machine
+    /// made from a form.
+    fn editable_project(&self, ix: usize) -> anyhow::Result<(&dyn ProjectPlugin, &Path)> {
+        let project = self.projects.get(ix).ok_or_else(|| anyhow::anyhow!("No project {ix}"))?;
+        anyhow::ensure!(!project.is_remote(), "{} is a project of another machine", project.name);
+        let plugin = self.plugins.by_kind(&project.kind).filter(|plugin| plugin.creation_form().is_some());
+        let plugin = plugin.ok_or_else(|| anyhow::anyhow!("{} is not made from a form, so it is not edited", project.name))?;
+        Ok((plugin, &project.path))
     }
 
     /// Close the project at `ix`. One with unsaved changes closes only when `discard`
@@ -519,6 +554,15 @@ fn move_item<T>(list: &mut Vec<T>, active: &mut Option<usize>, from: usize, to: 
         a => a,
     });
     true
+}
+
+/// Fail, naming the field, when a required field of `form` that `values` show is empty.
+fn ensure_required(form: &Form, values: &FormValues) -> anyhow::Result<()> {
+    for field in form.fields.iter().filter(|field| field.required) {
+        let shown = field.shown_when.as_ref().is_none_or(|(other, value)| values.get(other) == Some(value));
+        anyhow::ensure!(!shown || values.get(&field.id).is_some_and(|value| !value.trim().is_empty()), "{} is required", field.label);
+    }
+    Ok(())
 }
 
 #[cfg(test)]

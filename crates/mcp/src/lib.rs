@@ -8,6 +8,7 @@
 //! shows the engine or nothing does.
 
 mod bridge;
+mod caller;
 mod handlers;
 mod protocol;
 mod reports;
@@ -29,7 +30,8 @@ pub use window::WindowTools;
 pub(crate) use protocol::ToolCall;
 pub(crate) use tools::{Tool, ToolId};
 
-use protocol::Router;
+use caller::Caller;
+use protocol::{Request, Router};
 use tools::PluginTool;
 
 /// The address agents connect to.
@@ -42,16 +44,21 @@ pub fn local_url(port: u16) -> String {
 /// `window` adds the tools of the window that shows the engine, when one does.
 /// Fails when the port is taken (e.g. by another code-code).
 pub fn serve(ide: &Model<Ide>, port: u16, window: Option<Rc<dyn WindowTools>>) -> Result<(), String> {
-    let (calls, incoming) = unbounded::<ToolCall>();
+    let (calls, incoming) = unbounded::<Request>();
     let window_tools = window.as_ref().map(|window| window.definitions()).unwrap_or_default();
     server::serve(port, Router::new(calls, plugin_tools(ide), window_tools)).map_err(|e| format!("MCP server not started: port {port} is unavailable ({e})"))?;
     let ide = ide.downgrade();
     runtime::spawn(async move {
-        while let Ok(call) = incoming.recv().await {
+        while let Ok(request) = incoming.recv().await {
             let Some(ide) = ide.upgrade() else {
                 break;
             };
-            runtime::spawn(handlers::run(ide, window.clone(), call)).detach();
+            match request {
+                Request::Tool(call) => runtime::spawn(handlers::run(ide, window.clone(), call)).detach(),
+                Request::Caller { folder, reply } => {
+                    let _ = reply.try_send(ide.update(|ide| Caller::of(ide, &folder)));
+                }
+            }
         }
     })
     .detach();

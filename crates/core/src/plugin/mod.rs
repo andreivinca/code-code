@@ -85,6 +85,19 @@ pub trait ProjectPlugin {
         let _ = values;
         anyhow::bail!("This kind of project is opened, not created")
     }
+
+    /// The form that changes the project at `path`, filled in with what it was made from;
+    /// [`Self::edit`] takes its values. A plugin with a creation form edits its projects.
+    fn edit_form(&self, path: &Path) -> anyhow::Result<Form> {
+        let _ = path;
+        anyhow::bail!("This kind of project is not edited")
+    }
+
+    /// Change the project at `path` to what its edit form describes.
+    fn edit(&self, path: &Path, values: &FormValues) -> anyhow::Result<()> {
+        let _ = (path, values);
+        anyhow::bail!("This kind of project is not edited")
+    }
 }
 
 /// Tools to install off the UI thread.
@@ -271,6 +284,13 @@ pub trait ProjectModel {
     /// What agents see of the run choices beyond the run menu (project paths, profiles).
     fn agent_status(&self) -> Value {
         Value::Null
+    }
+
+    /// What an agent of the project's chat is told of the project when it connects,
+    /// besides its name, kind and folder (a server's engine and address); `None` when
+    /// there is nothing more to say.
+    fn agent_brief(&self) -> Option<String> {
+        None
     }
 
     /// Run the plugin's agent tool `name`. `unsaved` are the files with unsaved changes.

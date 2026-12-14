@@ -18,7 +18,18 @@ are printed instead.
   exits with the error.
 - **Stdio bridge:** `code-code --mcp-stdio` relays newline-delimited JSON-RPC from stdin to the
   running code-code, for clients that only launch servers as commands. When code-code is not
-  running, requests get a clear error instead of hanging.
+  running, requests get a clear error instead of hanging. It tells code-code the folder it was
+  started in (each request gets `_meta["code-code/folder"]`). When a project of this machine
+  holds that folder (the agent is one of that project's chat), calls act on that project (see
+  [Choosing the project](#choosing-the-project)), the handshake's instructions say which project
+  it is (with what its plugin adds: a SQL server's engine, address, login and default database),
+  and `tools/list` holds only the tools the project takes: file, git and symbol tools for projects
+  of files, build, run and debug tools for ones with a run menu, tree, query and view tools for
+  ones whose plugin has them, and only its own plugin's tools. The other tools still answer when
+  called by name. The Lead works in no project and gets everything.
+- **Chat:** every agent the chat starts gets the stdio bridge as its `code-code` MCP server,
+  from the `code-code` installed beside `agent-chat-host`; nothing needs registering. A
+  `code-code` registered in the agent's own settings as well may show up twice; remove it.
 
 ```sh
 # Claude Code
@@ -57,7 +68,9 @@ A suggestions file written before keeps its own text: open it to take the new su
 ## Choosing the project
 
 Most tools take an optional `project`: a project's **name**, its **git branch** or its
-**path** (solution file or folder). Without it, the tool acts on the project shown in the IDE. A name shared by
+**path** (solution file or folder). Without it, a call through the stdio bridge from a folder in a
+project of this machine (an agent of that project's chat) acts on that project; any other call acts on
+the project shown in the IDE. A call with a `path` or a `machine` chooses as described below. A name shared by
 several worktrees is rejected with the list of paths to use instead. Projects that are listed
 but not loaded yet are loaded on demand (without switching the UI).
 
@@ -161,6 +174,7 @@ work on workpc. Every tool that acts on a project takes it.
 | `list_project_forms` | none | The kinds of project added from a form rather than opened from files (`sql`: a PostgreSQL or Microsoft SQL Server server), with each form's fields: `id`, `label`, `kind` (`text`, `number`, `password`, `choice`, `checkbox`), `default`, `required`, `choices`, `shown_when` and `advanced` (behind the dialog's Advanced button; an agent may fill it like any other). |
 | `test_project_form` | `kind` (required), `values` (required: each field's value by its id) | Tries the values without adding the project: for a SQL server, connects and counts its databases. Fails with why it could not. |
 | `create_project` | `kind` (required), `values` (required) | Adds the project the form describes and shows it, as **Add SQL Server...** in the Projects panel's **+** menu does. A SQL server's settings are kept in code-code's configuration folder, its password apart and readable only by the user. Returns its `path`, for `project`. |
+| `edit_project` | `values` (required), `project` | Changes a project made from a form, as **Edit...** on its row in the Projects panel does: only the `values` given change (its `name`, `connection_string`, `password`...), and its connection string wins over `host`, `port`, `user` and `database`. The project opens again with them, its tabs closed. |
 | `get_tree` | `item`, `timeout_seconds` (default 30), `project` | The tree a project shows in place of files (a SQL server's databases; their tables, views, procedures and functions; a table's columns, keys and indexes): the children of `item`, or the top items, read from the server the first time. Each has an `id` to pass back, `label`, `detail`, `kind`, `expandable` and the `actions` `run_tree_action` takes. |
 | `refresh_tree` | `item`, `timeout_seconds` (default 30), `project` | Reads the children of `item` (the whole tree when omitted) from the server again, and returns them. |
 | `run_tree_action` | `item` (required), `action` (required: its id or label), `timeout_seconds` (default 120), `project` | Does an action of a tree item, as its context menu does, and waits until it is done: `select_top`, `edit_top`, `design`, `new_query`, `modify`, the `script_*` actions and `refresh`. Returns the views and documents it `opened`, and its `error`. |

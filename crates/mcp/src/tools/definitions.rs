@@ -944,6 +944,12 @@ impl Tool {
                 "description": "Close a view's tab; an edited grid's changes not applied are lost.",
                 "inputSchema": schema(json!({ "project": project(), "view": view() }), &["view"]),
             }),
+            Tool::EditProject => json!({
+                "name": name,
+                "title": "Edit project",
+                "description": "Change a project made from a form (a SQL server): its name, connection string, password and the other fields list_project_forms lists. Only the values given change; the others keep what the project has. Its connection string wins over host, port, user and database: to change those, give a new connection_string, or an empty one with the fields. The project opens again with the new values, its tabs closed. Returns its name and path.",
+                "inputSchema": schema(json!({ "project": project(), "values": form_values() }), &["values"]),
+            }),
             Tool::ExportView => json!({
                 "name": name,
                 "title": "Export view",

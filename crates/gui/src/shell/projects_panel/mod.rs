@@ -125,6 +125,7 @@ impl ProjectsPanel {
                     dirty: workspace.is_some_and(|w| w.dirty_count() > 0),
                     machine: p.remote().map(|remote| remote.location()),
                     agents: self.agents.activity(p.remote().map(|remote| remote.location()).as_deref(), p.dir(), cx),
+                    editable: ide.is_editable(ix),
                 }
             })
             .collect()

@@ -59,7 +59,8 @@ code-code context [project]    # what you have in front of you, as JSON, for age
   Ctrl+. stops it, Ctrl+F finds in the conversation. Approvals and questions come in the
   conversation. The agents run in agent-chat's host (`agent-chat-host`, beside code-code) on
   the project's machine, in its folder, and go on with the panel hidden or the window
-  closed. A file the agent names, or one in the changed files under a turn, opens in the editor;
+  closed. Each agent gets code-code's MCP server without registering it, and its calls act on
+  the chat's project unless they name another. A file the agent names, or one in the changed files under a turn, opens in the editor;
   that card's **Open diff** shows the project's Changes tab with the turn's first file
   selected and its diff open. A subagent's row opens it in a tab of the terminal panel: its prompt,
   the tools it ran, its messages and its report, live while it works; closing the tab
@@ -140,6 +141,9 @@ code-code context [project]    # what you have in front of you, as JSON, for age
   connection string names wins; the fields give the rest. **Test Connection** tries it first.
   The server is listed with the projects. Its settings are kept in code-code's configuration folder, the
   password in a file of its own only you can read.
+- Right-click a server in the Projects panel > **Edit...** changes its name, connection string
+  (shown without the password) or the fields under **Advanced**. **Save** opens the server again
+  with them; its open tabs close.
 - Selecting a server shows its **Databases** in the right panel, in place of the Explorer: each
   database's tables, views, procedures and functions, a table's columns, keys and indexes, read
   when first opened. **+** opens a new query, the arrow reads the tree again.

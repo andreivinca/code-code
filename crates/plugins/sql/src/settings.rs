@@ -67,6 +67,35 @@ impl ServerSettings {
         Ok((Self { name, config }, password))
     }
 
+    /// What the creation form holds for these settings and `password`, to edit them: the
+    /// connection string, and apart what it does not say.
+    pub(crate) fn form_values(&self, password: &str) -> FormValues {
+        let engine = match self.config.engine {
+            Engine::Postgres => "postgres",
+            Engine::SqlServer => "sql_server",
+        };
+        let encryption = match self.config.encryption {
+            Encryption::Off => "off",
+            Encryption::Preferred => "preferred",
+            Encryption::Required => "required",
+        };
+        let values = [
+            ("engine", engine.to_string()),
+            ("name", self.name.clone()),
+            ("connection_string", ConnectionString::write(&self.config)),
+            ("password", password.to_string()),
+            ("encryption", encryption.to_string()),
+            ("trust_certificate", self.config.trust_certificate.to_string()),
+        ];
+        values.into_iter().map(|(id, value)| (id.to_string(), value)).collect()
+    }
+
+    /// Keep the settings and `password` in the folder `dir`, over what it held.
+    pub(crate) fn save(&self, dir: &Path, password: &str) -> Result<()> {
+        fs::write(dir.join(SETTINGS_FILE), serde_json::to_string_pretty(self)?).with_context(|| format!("Cannot write {}", dir.display()))?;
+        write_private(&dir.join(PASSWORD_FILE), password)
+    }
+
     /// Keep the settings and `password` in a new folder; where it is.
     pub(crate) fn create(&self, password: &str) -> Result<PathBuf> {
         let root = paths::config_dir().context("code-code has no configuration folder here")?.join("sql-servers");
@@ -77,8 +106,7 @@ impl ServerSettings {
         });
         let dir = dir.into_iter().find(|dir| !dir.exists()).expect("some name is free");
         fs::create_dir_all(&dir).with_context(|| format!("Cannot create {}", dir.display()))?;
-        fs::write(dir.join(SETTINGS_FILE), serde_json::to_string_pretty(self)?)?;
-        write_private(&dir.join(PASSWORD_FILE), password)?;
+        self.save(&dir, password)?;
         Ok(dir)
     }
 }
@@ -150,6 +178,19 @@ mod tests {
         assert_eq!(settings.config.database.as_deref(), Some("crm"));
         assert_eq!(settings.config.encryption, Encryption::Off);
         assert_eq!(password, "secret");
+    }
+
+    #[test]
+    fn edited_settings_come_back_as_they_were() {
+        let values: FormValues = [("engine", "sql_server"), ("name", "CRM"), ("host", "sql01"), ("port", "14330"), ("user", "sa"), ("password", "pw"), ("database", "crm"), ("trust_certificate", "true")]
+            .into_iter()
+            .map(|(k, v)| (k.to_string(), v.to_string()))
+            .collect();
+        let (settings, password) = ServerSettings::from_form(&values).unwrap();
+        let (again, password_again) = ServerSettings::from_form(&settings.form_values(&password)).unwrap();
+        assert_eq!(again.name, "CRM");
+        assert_eq!(again.config, settings.config);
+        assert_eq!(password_again, "pw");
     }
 
     #[test]

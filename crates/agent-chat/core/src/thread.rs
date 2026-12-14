@@ -1973,7 +1973,10 @@ impl ThreadActor {
                         ],
                     }]
                 })
-                .unwrap_or_default(),
+                .unwrap_or_default()
+                .into_iter()
+                .chain(opts.mcp_servers.iter().cloned())
+                .collect(),
             // Our own tools (browser panel, thread reading) don't need prompts.
             allowed_tools: if opts.mcp_bridge.is_some() {
                 vec!["mcp__agentloft".into()]

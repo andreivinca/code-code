@@ -5,7 +5,7 @@
 
 use anyhow::{Context, Result, bail};
 
-use crate::drivers::config::Encryption;
+use crate::drivers::config::{Encryption, Engine, ServerConfig};
 
 /// What a connection string names; `None` for what it leaves out.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
@@ -33,6 +33,32 @@ impl ConnectionString {
                 Self::from_pairs(pairs)
             }
         }
+    }
+
+    /// `config` as a `Key=Value;` connection string, without the password: SqlClient's
+    /// keys for SQL Server, Npgsql's for PostgreSQL. [`Self::parse`] reads it back.
+    pub fn write(config: &ServerConfig) -> String {
+        let mut pairs: Vec<(&str, String)> = match config.engine {
+            Engine::SqlServer => vec![("Server", format!("{},{}", config.host, config.port))],
+            Engine::Postgres => vec![("Host", config.host.clone()), ("Port", config.port.to_string())],
+        };
+        if let Some(database) = &config.database {
+            pairs.push(("Database", database.clone()));
+        }
+        pairs.push(("User Id", config.user().to_string()));
+        let encryption = match (config.engine, config.encryption) {
+            (Engine::Postgres, Encryption::Off) => Some(("SSL Mode", "Disable")),
+            (Engine::Postgres, Encryption::Preferred) => Some(("SSL Mode", "Prefer")),
+            (Engine::Postgres, Encryption::Required) => Some(("SSL Mode", "Require")),
+            (Engine::SqlServer, Encryption::Off) => Some(("Encrypt", "false")),
+            (Engine::SqlServer, Encryption::Required) => Some(("Encrypt", "true")),
+            (Engine::SqlServer, Encryption::Preferred) => None,
+        };
+        pairs.extend(encryption.map(|(key, value)| (key, value.to_string())));
+        if config.trust_certificate {
+            pairs.push(("TrustServerCertificate", "true".to_string()));
+        }
+        pairs.iter().map(|(key, value)| format!("{key}={}", quoted(value))).collect::<Vec<_>>().join(";")
     }
 
     /// A URL after its scheme: `[user[:password]@]host[:port][/database][?parameters]`.
@@ -182,6 +208,18 @@ fn keyword_pairs(text: &str) -> Result<Vec<(String, String)>> {
     Ok(pairs)
 }
 
+/// `value` as a value of a `Key=Value;` list: in quotes when it holds a `;` or starts with
+/// a quote.
+fn quoted(value: &str) -> String {
+    if !value.contains(';') && !value.starts_with(['"', '\'']) {
+        return value.to_string();
+    }
+    match value.contains('"') {
+        true => format!("'{value}'"),
+        false => format!("\"{value}\""),
+    }
+}
+
 /// `%40` as `@`.
 fn percent_decode(text: &str) -> Result<String> {
     let mut bytes = Vec::with_capacity(text.len());
@@ -281,6 +319,28 @@ mod tests {
         assert_eq!(parsed.port, Some(5433));
         assert_eq!(parsed.user.as_deref(), Some("app"));
         assert_eq!(parsed.encryption, Some(Encryption::Preferred));
+    }
+
+    #[test]
+    fn a_written_connection_string_reads_back() {
+        let sql_server = ServerConfig {
+            engine: Engine::SqlServer,
+            host: "sql01".into(),
+            port: 1433,
+            auth: crate::drivers::config::Auth::Password { user: "sa".into() },
+            database: Some("C;RM".into()),
+            encryption: Encryption::Required,
+            trust_certificate: true,
+        };
+        let postgres = ServerConfig { engine: Engine::Postgres, host: "db".into(), port: 6432, database: None, encryption: Encryption::Preferred, trust_certificate: false, ..sql_server.clone() };
+        assert_eq!(ConnectionString::write(&sql_server), "Server=sql01,1433;Database=\"C;RM\";User Id=sa;Encrypt=true;TrustServerCertificate=true");
+        assert_eq!(ConnectionString::write(&postgres), "Host=db;Port=6432;User Id=sa;SSL Mode=Prefer");
+        for config in [sql_server, postgres] {
+            let parsed = ConnectionString::parse(&ConnectionString::write(&config)).unwrap();
+            assert_eq!((parsed.host.as_deref(), parsed.port, parsed.user.as_deref()), (Some(config.host.as_str()), Some(config.port), Some("sa")));
+            assert_eq!(parsed.database, config.database);
+            assert_eq!(parsed.password, None);
+        }
     }
 
     #[test]

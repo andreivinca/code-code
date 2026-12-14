@@ -17,6 +17,7 @@ mod target;
 mod terminals;
 mod views;
 
+use std::path::Path;
 use std::rc::Rc;
 use std::sync::LazyLock;
 use std::time::{Duration, Instant};
@@ -42,8 +43,26 @@ static AGENTS: LazyLock<FrontendId> = LazyLock::new(FrontendId::next);
 /// Run `call` and answer it; failures are answers too, for the model to read. `window`
 /// runs the tools of the window that shows the engine, when one does.
 pub(crate) async fn run(ide: Model<Ide>, window: Option<Rc<dyn WindowTools>>, call: ToolCall) {
-    let result = call_tool(&ide, window.as_deref(), call.tool, &call.args).await.map_err(|e| format!("{e:#}"));
+    let args = from_caller(&ide.read(), call.args, call.folder.as_deref());
+    let result = call_tool(&ide, window.as_deref(), call.tool, &args).await.map_err(|e| format!("{e:#}"));
     let _ = call.reply.send(result).await;
+}
+
+/// `args` of a call from `folder`, acting on the project of this machine whose folder
+/// holds it when they name no project, path or machine: an agent of a project's chat
+/// works in the project's folder, so its calls act on that project, not on the one shown.
+fn from_caller(ide: &Ide, args: ToolArgs, folder: Option<&Path>) -> ToolArgs {
+    if ["project", "path", "machine"].iter().any(|key| args.text(key).is_some()) {
+        return args;
+    }
+    let Some(ix) = folder.and_then(|folder| ide.project_holding(None, folder)) else {
+        return args;
+    };
+    let Some(mut named) = args.all().as_object().cloned() else {
+        return args;
+    };
+    named.insert("project".into(), ide.projects()[ix].path().to_string_lossy().into());
+    ToolArgs::new(Value::Object(named))
 }
 
 /// Runs the tools that code-codes of other machines call on this machine's projects.
@@ -173,6 +192,7 @@ async fn server_tool(ide: &Model<Ide>, tool: Tool, args: &ToolArgs) -> anyhow::R
         Tool::ListProjectForms => Ok(projects::list_project_forms(ide)),
         Tool::TestProjectForm => projects::test_project_form(ide, args).await,
         Tool::CreateProject => projects::create_project(ide, args),
+        Tool::EditProject => projects::edit_project(ide, args),
         Tool::GetTree => views::get_tree(ide, args).await,
         Tool::RefreshTree => views::refresh_tree(ide, args).await,
         Tool::RunTreeAction => views::run_tree_action(ide, args).await,
@@ -257,7 +277,7 @@ mod tests {
     use code_code_core::workspace::{Command, Pending, WorkspaceState};
     use serde_json::{Value, json};
 
-    use super::call_tool;
+    use super::{call_tool, from_caller};
     use crate::{Tool, ToolArgs, ToolId};
 
     /// A project's workspace on the machine `0`, which answers a tool call with that
@@ -331,5 +351,24 @@ mod tests {
         ide.update(|ide| ide.move_project(2, 0));
         assert!(write_file(&ide, "/src/project/main.rs").is_err());
         assert_eq!(write_file(&ide, "/src/beta-only/main.rs").unwrap(), json!({ "ran_on": "beta" }));
+    }
+
+    #[test]
+    fn a_call_from_a_projects_folder_acts_on_that_project() {
+        let root = std::env::temp_dir().join(format!("code-code-caller-{}", std::process::id()));
+        let (chat, shown) = (root.join("chat"), root.join("shown"));
+        std::fs::create_dir_all(chat.join("src")).unwrap();
+        std::fs::create_dir_all(&shown).unwrap();
+        let ide = Ide::in_memory(Plugins::new(Vec::new(), Vec::new()));
+        let chat = ide.update(|ide| ide.add_project(chat)).unwrap().index;
+        ide.update(|ide| ide.open_project(shown)).unwrap();
+        let chat = ide.read().projects()[chat].path().to_string_lossy().into_owned();
+        let project_of = |args: Value, folder: &PathBuf| from_caller(&ide.read(), ToolArgs::new(args), Some(folder)).text("project").map(str::to_string);
+        let in_chat = PathBuf::from(&chat).join("src");
+        assert_eq!(project_of(json!({}), &in_chat), Some(chat.clone()));
+        assert_eq!(project_of(json!({ "project": "@lead" }), &in_chat).as_deref(), Some("@lead"));
+        assert_eq!(project_of(json!({ "path": "/elsewhere/file.rs" }), &in_chat), None);
+        assert_eq!(project_of(json!({}), &root), None);
+        std::fs::remove_dir_all(&root).unwrap();
     }
 }

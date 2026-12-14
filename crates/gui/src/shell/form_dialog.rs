@@ -19,7 +19,7 @@ use crate::ui::{buttons, popup};
 
 /// What the dialog asks of the shell.
 pub enum FormEvent {
-    /// Add the project of these values.
+    /// Add the project of these values, or change it to them.
     Submit(FormValues),
     Dismissed,
 }

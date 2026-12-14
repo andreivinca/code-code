@@ -32,6 +32,8 @@ pub struct HostOptions {
     pub paths: Paths,
     pub harnesses: Vec<Arc<dyn Harness>>,
     pub capture_login_env: bool,
+    /// MCP servers every agent session gets.
+    pub mcp_servers: Vec<loft_harness::McpServer>,
 }
 
 /// A running host. Dropping it does not stop it; call [`Host::shutdown`].
@@ -77,6 +79,7 @@ impl Host {
                 config_file: Some(paths.config_file()),
                 attachments_dir: paths.attachments_dir(),
                 env_ready: env_ready_rx,
+                mcp_servers: opts.mcp_servers,
                 ..CoreOptions::default()
             },
         );

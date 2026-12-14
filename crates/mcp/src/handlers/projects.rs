@@ -114,6 +114,20 @@ pub(super) fn create_project(ide: &Model<Ide>, args: &ToolArgs) -> anyhow::Resul
     })
 }
 
+/// Change a project made from a form (a SQL server): the values given over those it has,
+/// then open it again with them.
+pub(super) fn edit_project(ide: &Model<Ide>, args: &ToolArgs) -> anyhow::Result<Value> {
+    let given = form_values(args)?;
+    ide.update(|ide| {
+        let ix = ide.project_index(args.text("project"))?;
+        let mut values: FormValues = ide.edit_form(ix)?.fields.into_iter().map(|field| (field.id, field.value)).collect();
+        values.extend(given);
+        ide.edit_project(ix, &values)?;
+        let project = &ide.projects()[ix];
+        Ok(json!({ "project": project.name(), "path": project.path() }))
+    })
+}
+
 pub(super) fn list_worktrees(ide: &Model<Ide>, args: &ToolArgs) -> anyhow::Result<Value> {
     let ide = ide.read();
     let ix = ide.project_index(args.text("project"))?;

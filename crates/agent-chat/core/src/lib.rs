@@ -84,6 +84,8 @@ pub struct CoreOptions {
     pub flush_interval: Duration,
     /// Attach an MCP server of the host's own to agent sessions.
     pub mcp_bridge: Option<McpBridge>,
+    /// MCP servers every agent session gets, besides the host's own.
+    pub mcp_servers: Vec<loft_harness::McpServer>,
     /// Where chats (threads without a project) work.
     pub chats_dir: PathBuf,
     /// `config.toml`; its folder keeps what the user allowed.
@@ -102,6 +104,7 @@ impl Default for CoreOptions {
             config: loft_config::Config::default(),
             flush_interval: Duration::from_millis(250),
             mcp_bridge: None,
+            mcp_servers: Vec::new(),
             chats_dir: std::env::temp_dir().join("agent-chat-chats"),
             config_file: None,
             attachments_dir: std::env::temp_dir().join("agent-chat-attachments"),

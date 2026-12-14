@@ -16,6 +16,8 @@ pub(crate) use plugin::PluginTool;
 
 use schema::machine;
 
+use crate::caller::Caller;
+
 /// Every tool of the server, in the order `tools/list` reports them; a tool's name is
 /// its variant's in snake_case. Adding a variant makes the compiler ask for its
 /// description in `definitions`, whether it acts on a project, and its handler in `handlers`.
@@ -126,6 +128,7 @@ pub enum Tool {
     SelectView,
     CloseView,
     ExportView,
+    EditProject,
 }
 
 impl Tool {
@@ -162,7 +165,34 @@ impl Tool {
             | Tool::GetChatAgentInfo | Tool::GetTree | Tool::RefreshTree | Tool::RunTreeAction | Tool::OpenQuery | Tool::RunQuery
             | Tool::CancelQuery | Tool::ListQueryContexts | Tool::SetQueryContext | Tool::GetQueryCompletions | Tool::ListViews
             | Tool::GetView | Tool::EditView | Tool::GetViewChanges | Tool::ApplyViewChanges | Tool::RefreshView | Tool::SelectView
-            | Tool::CloseView => true,
+            | Tool::CloseView | Tool::EditProject => true,
+        }
+    }
+
+    /// What a project needs for the tool to act on it; `None` when every project can.
+    pub fn needs(self) -> Option<Feature> {
+        match self {
+            Tool::Build | Tool::GetBuildErrors | Tool::Start | Tool::Stop | Tool::Restart | Tool::SetRunOptions | Tool::SetBreakpoints
+            | Tool::ListBreakpoints | Tool::GetDebugState | Tool::Continue | Tool::Step | Tool::Pause | Tool::Evaluate | Tool::AddWatch
+            | Tool::RemoveWatch | Tool::GetWatches => Some(Feature::Runs),
+            Tool::ListWorktrees | Tool::SwitchWorktree | Tool::OpenFile | Tool::NavigateBack | Tool::NavigateForward | Tool::RevealInExplorer
+            | Tool::CreateFile | Tool::CreateFolder | Tool::Rename | Tool::Move | Tool::CopyFile | Tool::Delete | Tool::GoToDefinition
+            | Tool::FindReferences | Tool::GetFileOutline | Tool::GetHover | Tool::SearchSymbols | Tool::GetDiagnostics | Tool::ReadFile
+            | Tool::EditFile | Tool::WriteFile | Tool::ReloadFile | Tool::MoveFileTab | Tool::SetMarkdownView | Tool::SearchFiles
+            | Tool::ListFiles | Tool::RunExplorerAction | Tool::GetGitChanges | Tool::ListBranches | Tool::SwitchBranch => Some(Feature::Files),
+            Tool::GetTree | Tool::RefreshTree | Tool::RunTreeAction => Some(Feature::Tree),
+            Tool::OpenQuery | Tool::RunQuery | Tool::CancelQuery | Tool::ListQueryContexts | Tool::SetQueryContext
+            | Tool::GetQueryCompletions => Some(Feature::Queries),
+            Tool::ListViews | Tool::GetView | Tool::EditView | Tool::GetViewChanges | Tool::ApplyViewChanges | Tool::RefreshView
+            | Tool::SelectView | Tool::CloseView | Tool::ExportView => Some(Feature::Views),
+            Tool::ListProjects | Tool::GetStatus | Tool::GetTerminalOutput | Tool::ListTerminals | Tool::OpenTerminal | Tool::SelectTerminal
+            | Tool::CloseTerminal | Tool::ExecuteTerminalCommand | Tool::SendTerminalInput | Tool::PasteTerminalImage | Tool::RenameTerminal
+            | Tool::MoveTerminal | Tool::SelectTerminalText | Tool::GetTerminalSelection | Tool::SetBottomPanelVisibility | Tool::OpenProject
+            | Tool::SaveFile | Tool::SaveAll | Tool::CloseFile | Tool::CloseProject | Tool::MoveProject | Tool::ListMachines
+            | Tool::RemoveMachine | Tool::WaitForEvents | Tool::GetEditorContext | Tool::GetAgentInstructions | Tool::OpenAgentInstructions
+            | Tool::ListChatThreads | Tool::SendChatMessage | Tool::GetChatThread | Tool::StopChat | Tool::SetChatThread
+            | Tool::ListChatModels | Tool::AnswerChatRequest | Tool::ManageChatQueue | Tool::RetryChatTurn | Tool::GetChatAgentInfo
+            | Tool::ListProjectForms | Tool::TestProjectForm | Tool::CreateProject | Tool::EditProject => None,
         }
     }
 
@@ -202,10 +232,28 @@ impl Tool {
     }
 }
 
+/// What a project has that some tools need ([`Tool::needs`]).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Feature {
+    /// Files, in the explorer.
+    Files,
+    /// A run menu: it builds, runs and debugs.
+    Runs,
+    /// A tree in place of the files (a server's databases).
+    Tree,
+    /// Texts that run (queries).
+    Queries,
+    /// Its plugin's grids and texts (rows, designs, results).
+    Views,
+}
+
 /// What `tools/list` answers: the server's tools, then the window's, then the plugins'.
-pub(super) fn catalog(plugin_tools: &[PluginTool], window_tools: &[Value]) -> Vec<Value> {
+/// For an agent of a project's chat ([`Caller`]), only the tools its project can take.
+pub(super) fn catalog(plugin_tools: &[PluginTool], window_tools: &[Value], caller: Option<&Caller>) -> Vec<Value> {
+    let tools = Tool::iter().filter(|tool| caller.is_none_or(|caller| tool.needs().is_none_or(|feature| caller.has(feature))));
     let window = window_tools.iter().cloned().map(ui_tool);
-    Tool::iter().map(Tool::listed).chain(window).chain(plugin_tools.iter().map(|tool| tool.definition.clone())).collect()
+    let plugins = plugin_tools.iter().filter(|tool| caller.is_none_or(|caller| tool.id.is_for(&caller.kind)));
+    tools.map(Tool::listed).chain(window).chain(plugins.map(|tool| tool.definition.clone())).collect()
 }
 
 /// What the description of a UI tool starts with.
@@ -230,7 +278,7 @@ mod tests {
 
     #[test]
     fn every_tool_is_listed_under_its_own_name() {
-        let listed: Vec<String> = super::catalog(&[], &[]).iter().map(|t| t["name"].as_str().unwrap_or_default().to_string()).collect();
+        let listed: Vec<String> = super::catalog(&[], &[], None).iter().map(|t| t["name"].as_str().unwrap_or_default().to_string()).collect();
         let names: Vec<&str> = Tool::iter().map(Tool::name).collect();
         assert_eq!(listed, names);
         for tool in Tool::iter() {
@@ -260,16 +308,16 @@ mod tests {
             "create_project", "get_tree", "refresh_tree", "run_tree_action", "open_query", "run_query", "cancel_query",
             "list_query_contexts", "set_query_context", "get_query_completions", "list_views", "get_view", "edit_view",
             "get_view_changes", "apply_view_changes", "refresh_view", "select_view", "close_view",
-            "export_view",
+            "export_view", "edit_project",
         ];
-        let listed: Vec<String> = super::catalog(&[], &[]).iter().map(|t| t["name"].as_str().unwrap_or_default().to_string()).collect();
+        let listed: Vec<String> = super::catalog(&[], &[], None).iter().map(|t| t["name"].as_str().unwrap_or_default().to_string()).collect();
         assert_eq!(listed, expected);
     }
 
     #[test]
     fn ui_tools_say_so_and_the_others_do_not() {
         let window_tool = json!({ "name": "select_right_panel_tab", "description": "Show a tab." });
-        let listed = super::catalog(&[], &[window_tool]);
+        let listed = super::catalog(&[], &[window_tool], None);
         let find = |name: &str| listed.iter().find(|t| t["name"] == name).cloned().unwrap_or_default();
         for name in ["select_right_panel_tab", "open_file", "reveal_in_explorer", "set_markdown_view"] {
             assert!(find(name)["description"].as_str().unwrap_or_default().starts_with("UI tool: "), "{name}");
