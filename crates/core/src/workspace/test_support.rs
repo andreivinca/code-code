@@ -1,0 +1,87 @@
+//! What the workspace's tests share: a workspace without a project, folders of
+//! their own, and a project that builds with a program that does nothing.
+
+use std::cell::RefCell;
+use std::path::{Path, PathBuf};
+use std::rc::Rc;
+use std::sync::atomic::{AtomicUsize, Ordering};
+use std::sync::mpsc::Receiver;
+use std::time::Duration;
+
+use super::Workspace;
+use crate::events::Events;
+use crate::explorer::Node;
+use crate::plugin::{BuildPlan, BuildScope, CommandLine, ProjectModel, RunMenu, Scan};
+use crate::runtime::Model;
+use crate::state::AppState;
+
+/// A workspace with no project, whose state is kept in memory only.
+pub(super) fn workspace() -> Model<Workspace> {
+    Model::new_cyclic(|this| Workspace::new(this, None, Events::default(), Rc::new(RefCell::new(AppState::first()))))
+}
+
+/// An empty folder for one test, named after `name`.
+pub(super) fn scratch_dir(name: &str) -> PathBuf {
+    static NEXT: AtomicUsize = AtomicUsize::new(0);
+    let dir = std::env::temp_dir().join(format!("code-code-test-{}-{}-{name}", std::process::id(), NEXT.fetch_add(1, Ordering::SeqCst)));
+    let _ = std::fs::remove_dir_all(&dir);
+    std::fs::create_dir_all(&dir).unwrap();
+    dir
+}
+
+/// A project of `dir` whose explorer root is labelled `new`. When `held` is given, the
+/// first scan waits for a message on it and is labelled `old`.
+pub(super) struct SampleProject {
+    dir: PathBuf,
+    held: RefCell<Option<Receiver<()>>>,
+}
+
+impl SampleProject {
+    pub(super) fn new(dir: &Path, held: Option<Receiver<()>>) -> Self {
+        Self { dir: dir.to_path_buf(), held: RefCell::new(held) }
+    }
+}
+
+impl ProjectModel for SampleProject {
+    fn path(&self) -> &Path {
+        &self.dir
+    }
+
+    fn dir(&self) -> &Path {
+        &self.dir
+    }
+
+    fn name(&self) -> &str {
+        "Sample"
+    }
+
+    fn noun(&self) -> &'static str {
+        "Project"
+    }
+
+    fn explorer_title(&self) -> &'static str {
+        "Sample"
+    }
+
+    fn scanner(&self) -> Box<dyn FnOnce() -> Scan + Send> {
+        let held = self.held.borrow_mut().take();
+        Box::new(move || {
+            let label = match held {
+                Some(release) => {
+                    let _ = release.recv_timeout(Duration::from_secs(5));
+                    "old"
+                }
+                None => "new",
+            };
+            Scan { root: Node { id: "root:".into(), label: label.into(), children: Vec::new() }, ignored: Vec::new() }
+        })
+    }
+
+    fn run_menu(&self) -> Option<RunMenu> {
+        Some(RunMenu { label: "Sample".into(), detail: String::new(), sections: Vec::new() })
+    }
+
+    fn build_plan(&self, _: &BuildScope, _: bool) -> anyhow::Result<BuildPlan> {
+        Ok(BuildPlan { command: CommandLine::new("true", Vec::new()), dir: self.dir.clone() })
+    }
+}

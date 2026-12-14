@@ -3,7 +3,7 @@
 //! user's clicks and keys into calls on it; the engine does the work.
 //!
 //! The engine runs on the UI thread: its tasks are driven from GPUI's foreground
-//! executor, and its events reach the views through the [`shell::Shell`].
+//! executor, and its events reach the views through the `shell::Shell`.
 
 mod panels;
 mod shell;

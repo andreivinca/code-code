@@ -27,6 +27,8 @@ mod state;
 mod symbols;
 mod tab_list;
 mod terminals;
+#[cfg(test)]
+mod test_support;
 mod watch;
 
 use std::path::{Path, PathBuf};
@@ -40,7 +42,7 @@ pub use command::{Command, Pending, RepoBranches, RepoChanges, Reply, SearchResu
 pub use debug_control::{DebugApp, DebugState, DebugStatus, FrameValues, PausedApp, Step};
 pub use debug_view::{DebugSection, DebugView, VariableRow, VariableTree};
 pub use debug_watches::{WatchValue, WatchesReport};
-pub use documents::{Content, Document, MarkdownView, TextChanges, TextSource};
+pub use documents::{Content, Document, MarkdownView, SaveError, SaveFailure, TextChanges, TextSource, Unsaved};
 pub use live_diagnostics::{LiveDiagnostic, LiveDiagnostics, LiveSeverity};
 pub use navigation::NavigationStatus;
 pub use run::{BuildReport, BuildState, RunState};
@@ -51,6 +53,7 @@ pub use tab_list::TabList;
 use crate::debugger::Breakpoints;
 use crate::events::{Event, Events, WorkspaceId};
 use crate::explorer::{self, Node};
+use crate::plugin::ProjectModel;
 use crate::project::Project;
 use crate::runtime::{Task, WeakModel};
 use crate::state::SharedState;
@@ -88,6 +91,15 @@ pub struct Workspace {
     /// The last scan of the project's files, and how many scans there have been.
     explorer: Option<Node>,
     explorer_revision: u64,
+    /// How many scans were asked for: only the last one asked shows, however late the
+    /// earlier ones arrive.
+    scans_asked: u64,
+    /// How many refreshes of the project's model were asked for: only the last one's
+    /// result is taken.
+    refreshes_asked: u64,
+    /// Grows whenever what the project's plugin says about the explorer's rows may
+    /// have changed: a scan arrived, or its model changed.
+    rows_revision: u64,
     docs: TabList<Document>,
     navigation: NavigationHistory,
     terminals: TabList<Terminal>,
@@ -144,6 +156,9 @@ impl Workspace {
             project_info: None,
             explorer: None,
             explorer_revision: 0,
+            scans_asked: 0,
+            refreshes_asked: 0,
+            rows_revision: 0,
             docs: TabList::default(),
             navigation: NavigationHistory::default(),
             terminals: TabList::default(),
@@ -240,6 +255,19 @@ impl Workspace {
 
     pub fn project(&self) -> Option<&Project> {
         self.project.as_ref()
+    }
+
+    /// The project's model, to change it; what it says about the explorer's rows
+    /// may change with it.
+    fn project_model_mut(&mut self) -> Option<&mut dyn ProjectModel> {
+        self.rows_revision += 1;
+        self.project.as_mut().map(Project::model_mut)
+    }
+
+    /// Grows whenever what the project's plugin says about the explorer's rows
+    /// ([`WorkspaceState::row_info`]) may have changed.
+    pub fn rows_revision(&self) -> u64 {
+        self.rows_revision
     }
 
     fn load_project(&mut self, mut project: Project) {

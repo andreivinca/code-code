@@ -25,8 +25,8 @@ impl Workspace {
     /// Run the plugin's agent tool `name` on this project.
     pub fn call_agent_tool(&mut self, name: &str, args: &Value) -> anyhow::Result<Value> {
         let unsaved: Vec<PathBuf> = self.docs.iter().filter(|d| d.is_dirty()).map(|d| d.path.clone()).collect();
-        let project = self.project.as_mut().ok_or_else(|| anyhow::anyhow!("No project is open"))?;
-        let result = project.model_mut().call_agent_tool(name, args, &unsaved)?;
+        let model = self.project_model_mut().ok_or_else(|| anyhow::anyhow!("No project is open"))?;
+        let result = model.call_agent_tool(name, args, &unsaved)?;
         self.persist();
         self.changed();
         Ok(result)

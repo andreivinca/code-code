@@ -9,7 +9,9 @@ use std::time::Duration;
 use smol::channel::{Sender, unbounded};
 
 use super::Workspace;
+use crate::document;
 use crate::events::Event;
+use crate::explorer;
 use crate::project::Project;
 use crate::runtime::{self, Task, WeakModel};
 
@@ -58,8 +60,11 @@ impl Workspace {
                 return;
             };
             let ignored_dirs = ignored_dirs.lock().unwrap_or_else(|e| e.into_inner());
-            let paths: Vec<PathBuf> =
-                event.paths.into_iter().filter(|p| !is_ignored(p, ignored_names) && !ignored_dirs.iter().any(|dir| p.starts_with(dir))).collect();
+            let paths: Vec<PathBuf> = event
+                .paths
+                .into_iter()
+                .filter(|p| !document::is_partial(p) && !is_ignored(p, ignored_names) && !ignored_dirs.iter().any(|dir| p.starts_with(dir)))
+                .collect();
             if paths.is_empty() {
                 return;
             }
@@ -92,14 +97,17 @@ impl Workspace {
         let mut modified: HashSet<PathBuf> = HashSet::new();
         for change in changes {
             match change {
-                FsChange::Structure(paths) => restructured.extend(paths),
+                FsChange::Structure(paths) => {
+                    let (replaced, moved): (Vec<PathBuf>, Vec<PathBuf>) = paths.into_iter().partition(|path| self.lists_file(path));
+                    modified.extend(replaced);
+                    restructured.extend(moved);
+                }
                 FsChange::Modified(paths) => modified.extend(paths),
             }
         }
         let structure = !restructured.is_empty();
-        if let Some(project) = &mut self.project {
-            project.model_mut().files_changed();
-        }
+        let changed: Vec<PathBuf> = modified.iter().chain(&restructured).cloned().collect();
+        self.refresh_project_model(&changed);
         if structure {
             self.rescan_tree();
         }
@@ -115,18 +123,54 @@ impl Workspace {
         self.fs_pending.load(Ordering::SeqCst) > 0
     }
 
+    /// Bring the project's model up to date after the `changed` files changed, off the
+    /// engine's thread; of several refreshes under way, only the last one asked for is taken.
+    fn refresh_project_model(&mut self, changed: &[PathBuf]) {
+        let Some(refresh) = self.project.as_mut().and_then(|project| project.model_mut().refresh(changed)) else {
+            return;
+        };
+        self.refreshes_asked += 1;
+        let refresh_number = self.refreshes_asked;
+        let this = self.this.clone();
+        runtime::spawn(async move {
+            let found = runtime::background(refresh).await;
+            let _ = this.update(|this| {
+                if refresh_number != this.refreshes_asked {
+                    return;
+                }
+                if let Some(model) = this.project_model_mut() {
+                    model.take_refresh(found);
+                }
+                this.changed();
+            });
+        })
+        .detach();
+    }
+
+    /// Whether `path` is a file the explorer lists and that is still there: a change
+    /// of its name is one of its contents, as when a save replaces the file.
+    fn lists_file(&self, path: &Path) -> bool {
+        path.is_file() && self.explorer.as_ref().is_some_and(|root| explorer::ancestors_of(root, &explorer::file_id(path), &mut Vec::new()))
+    }
+
     /// Scan the project's files again in the background; the explorer shows the
-    /// new scan once it arrives.
+    /// new scan once it arrives, unless a newer one was asked for meanwhile.
     pub fn rescan_tree(&mut self) {
         let Some(project) = &self.project else {
             return;
         };
         let task = runtime::background(project.model().scanner());
+        self.scans_asked += 1;
+        let scan_number = self.scans_asked;
         let this = self.this.clone();
         runtime::spawn(async move {
             let scan = task.await;
             let _ = this.update(|this| {
+                if scan_number != this.scans_asked {
+                    return;
+                }
                 *this.ignored_dirs.lock().unwrap_or_else(|e| e.into_inner()) = scan.ignored;
+                this.rows_revision += 1;
                 this.explorer = Some(scan.root);
                 this.explorer_revision += 1;
                 this.changed();
@@ -142,4 +186,37 @@ fn is_ignored(path: &Path, names: &[&str]) -> bool {
         let s = c.as_os_str().to_string_lossy();
         s == ".git" || names.iter().any(|name| s.eq_ignore_ascii_case(name))
     })
+}
+
+#[cfg(test)]
+mod tests {
+    use std::time::{Duration, Instant};
+
+    use crate::project::Project;
+    use crate::runtime;
+    use crate::workspace::WorkspaceState as _;
+    use crate::workspace::test_support::{SampleProject, scratch_dir, workspace};
+
+    #[test]
+    fn a_scan_that_arrives_late_does_not_replace_a_newer_one() {
+        let dir = scratch_dir("late-scan");
+        let (release, held) = std::sync::mpsc::channel();
+        let workspace = workspace();
+        workspace.update(|w| {
+            w.project = Some(Project::new("sample", Box::new(SampleProject::new(&dir, Some(held)))));
+            w.rescan_tree();
+            w.rescan_tree();
+        });
+        runtime::block_on(async {
+            let started = Instant::now();
+            while workspace.read().explorer().is_none() {
+                assert!(started.elapsed() < Duration::from_secs(4), "the newer scan did not arrive");
+                runtime::sleep(Duration::from_millis(1)).await;
+            }
+            assert_eq!(workspace.read().explorer().unwrap().label, "new");
+            release.send(()).unwrap();
+            runtime::sleep(Duration::from_millis(100)).await;
+            assert_eq!(workspace.read().explorer().unwrap().label, "new");
+        });
+    }
 }

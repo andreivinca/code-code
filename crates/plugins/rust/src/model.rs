@@ -2,13 +2,14 @@
 //! builds and starts, `cargo build` builds it, CodeLLDB debugs it and
 //! rust-analyzer reads its code.
 
+use std::any::Any;
 use std::path::{Path, PathBuf};
 
 use code_code_core::explorer::{dir_id, file_id};
 use code_code_core::language_server::LanguageServerSpec;
 use code_code_core::plugin::{
     App, BuildPlan, BuildScope, CommandLine, Configuration, DebugSetup, Diagnostic, ProjectFolder, ProjectModel, RowAction, RowCommand, RunChoice, RunMenu,
-    RunSection, STARTUP_TITLE, Scan, Settings, StartPlan, save_text, saved_text, unknown_section,
+    Refresh, RunSection, STARTUP_TITLE, Scan, Settings, StartPlan, save_text, saved_text, unknown_section,
 };
 use code_code_core::{explorer, paths};
 use serde_json::{Value, json};
@@ -104,8 +105,7 @@ impl RustProject {
 
     /// The program an explorer row stands for: its `main` file.
     fn program_of_row(&self, row: &str) -> Option<(&Package, &Program)> {
-        let file = explorer::path_of(row)?;
-        self.programs().all().find(|(_, program)| paths::same_path(&program.source, &file))
+        self.workspace.program_at(&explorer::path_of(row)?)
     }
 
     /// Where Cargo builds `program` to with the configuration's profile.
@@ -181,13 +181,21 @@ impl ProjectModel for RustProject {
         &[TARGET]
     }
 
-    /// The workspace is read again when a manifest, or a place Cargo finds programs
-    /// in, changed; while a `Cargo.toml` is half edited, the old one stays.
-    fn files_changed(&mut self) {
+    /// The workspace is read again (with `cargo metadata`) when a manifest, or a place
+    /// Cargo finds programs in, changed.
+    fn refresh(&mut self, _changed: &[PathBuf]) -> Option<Refresh> {
         if self.workspace.fingerprint() == self.fingerprint {
-            return;
+            return None;
         }
-        if let Ok(workspace) = Workspace::read(&self.folder.dir) {
+        let dir = self.folder.dir.clone();
+        Some(Box::new(move || Box::new(Workspace::read(&dir))))
+    }
+
+    /// While a `Cargo.toml` is half edited, the old workspace stays.
+    fn take_refresh(&mut self, found: Box<dyn Any + Send>) {
+        if let Ok(read) = found.downcast::<anyhow::Result<Workspace>>()
+            && let Ok(workspace) = *read
+        {
             self.workspace = workspace;
         }
         self.fingerprint = self.workspace.fingerprint();

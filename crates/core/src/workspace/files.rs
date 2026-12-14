@@ -101,7 +101,7 @@ impl Workspace {
         };
         deleted.map_err(|e| anyhow::anyhow!("Could not delete {}: {e}", path.display()))?;
         while let Some(ix) = self.docs.position(|d| !d.is_diff() && d.path.starts_with(path)) {
-            self.close_document(ix);
+            self.remove_document(ix, true);
         }
         if self.marks.breakpoints.remove(path) {
             self.refresh_debug_marks();

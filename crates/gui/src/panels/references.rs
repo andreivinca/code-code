@@ -90,7 +90,7 @@ impl PaletteDelegate for ReferencesPalette {
                         .w_full()
                         .min_w_0()
                         .gap_2()
-                        .child(Icon::new(icon.clone()).small().text_color(color))
+                        .child(Icon::new(icon).small().text_color(color))
                         .child(div().flex_none().text_color(fg).child(place.clone()))
                         .child(div().min_w_0().truncate().text_sm().text_color(muted).child(text.clone()))
                 });

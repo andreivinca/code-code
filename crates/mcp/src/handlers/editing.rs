@@ -1,8 +1,11 @@
 //! The text of files: reading it, changing it as an editor does, saving and
 //! closing its tab. Every window shows an agent's change as it happens.
 
+use std::path::Path;
+
+use code_code_core::events::DocumentId;
 use code_code_core::runtime::Model;
-use code_code_core::workspace::{MarkdownView, WorkspaceState as _};
+use code_code_core::workspace::{MarkdownView, SaveError, SaveFailure, Unsaved, Workspace, WorkspaceState as _};
 use code_code_core::Ide;
 use serde_json::{Value, json};
 
@@ -62,11 +65,20 @@ pub(super) fn write_file(ide: &Model<Ide>, args: &ToolArgs) -> anyhow::Result<Va
     Ok(json!({ "path": path, "created": created, "saved": save }))
 }
 
+/// Save an open file; over what something else wrote to it meanwhile only when the
+/// call says to overwrite.
 pub(super) fn save_file(ide: &Model<Ide>, args: &ToolArgs) -> anyhow::Result<Value> {
     let (path, workspace) = path_and_workspace(ide, args)?;
+    let overwrite = args.boolean("overwrite", false)?;
     workspace.update(|w| {
-        let ix = w.file_document(&path).ok_or_else(|| anyhow::anyhow!("{} is not open in the editor", path.display()))?;
-        w.save_document(ix).map_err(|error| anyhow::anyhow!("Could not save {}: {error}", path.display()))
+        let id = open_document(w, &path)?;
+        w.save_document(id, overwrite).map_err(|error| match error {
+            SaveError::ChangedOnDisk => anyhow::anyhow!(
+                "changed_on_disk: {} was written by something else since the editor read it, and was not saved. Read it with read_file, then reload_file to take the disk's text, or save_file with overwrite=true to replace it",
+                path.display()
+            ),
+            SaveError::Failed(why) => anyhow::anyhow!("Could not save {}: {why}", path.display()),
+        })
     })?;
     Ok(json!({ "saved": path }))
 }
@@ -74,9 +86,18 @@ pub(super) fn save_file(ide: &Model<Ide>, args: &ToolArgs) -> anyhow::Result<Val
 pub(super) fn save_all(ide: &Model<Ide>, args: &ToolArgs) -> anyhow::Result<Value> {
     let workspace = resolve(ide, args)?;
     let unsaved = workspace.read().dirty_count();
-    workspace.update(|w| w.save_all());
-    let left = workspace.read().dirty_count();
-    Ok(json!({ "saved": unsaved - left, "unsaved_left": left }))
+    let failures = workspace.update(|w| w.save_all()).err().unwrap_or_default();
+    let not_saved: Vec<Value> = failures.iter().map(failure_json).collect();
+    Ok(json!({ "saved": unsaved - failures.len(), "unsaved_left": failures.len(), "not_saved": not_saved }))
+}
+
+/// A file Save All did not save, and why, for an agent.
+fn failure_json(failure: &SaveFailure) -> Value {
+    let reason = match &failure.error {
+        SaveError::ChangedOnDisk => "changed_on_disk".to_string(),
+        SaveError::Failed(why) => why.clone(),
+    };
+    json!({ "path": failure.path, "reason": reason })
 }
 
 /// Close a file's tab; one with unsaved changes only when the call says to discard them.
@@ -84,16 +105,31 @@ pub(super) fn close_file(ide: &Model<Ide>, args: &ToolArgs) -> anyhow::Result<Va
     let (path, workspace) = path_and_workspace(ide, args)?;
     let discard = args.boolean("discard", false)?;
     workspace.update(|w| {
-        let ix = w.file_document(&path).ok_or_else(|| anyhow::anyhow!("{} is not open in the editor", path.display()))?;
-        anyhow::ensure!(
-            discard || !w.docs()[ix].is_dirty(),
-            "{} has unsaved changes: save_file it first, or set discard",
-            path.display()
-        );
-        w.close_document(ix);
-        anyhow::Ok(())
+        let id = open_document(w, &path)?;
+        let unsaved = match discard {
+            true => Unsaved::Discard { version: w.docs().iter().find(|doc| doc.id() == id).map_or(0, |doc| doc.changes().version()) },
+            false => Unsaved::Keep,
+        };
+        w.close_document(id, unsaved, *AGENTS)
+            .map_err(|error| anyhow::anyhow!("{error:#}: save_file it first, or set discard"))
     })?;
     Ok(json!({ "closed": path }))
+}
+
+/// Read an open file again from disk, throwing its unsaved changes away.
+pub(super) fn reload_file(ide: &Model<Ide>, args: &ToolArgs) -> anyhow::Result<Value> {
+    let (path, workspace) = path_and_workspace(ide, args)?;
+    workspace.update(|w| {
+        let id = open_document(w, &path)?;
+        w.reload_document(id)
+    })?;
+    Ok(json!({ "reloaded": path }))
+}
+
+/// The document of the file `path`, which is to be open in the editor.
+fn open_document(workspace: &Workspace, path: &Path) -> anyhow::Result<DocumentId> {
+    let ix = workspace.file_document(path).ok_or_else(|| anyhow::anyhow!("{} is not open in the editor", path.display()))?;
+    Ok(workspace.docs()[ix].id())
 }
 
 pub(super) fn move_file_tab(ide: &Model<Ide>, args: &ToolArgs) -> anyhow::Result<Value> {
@@ -120,8 +156,7 @@ pub(super) fn set_markdown_view(ide: &Model<Ide>, args: &ToolArgs) -> anyhow::Re
         other => anyhow::bail!("Unknown view '{other}': source or preview"),
     };
     workspace.update(|w| {
-        let ix = w.file_document(&path).ok_or_else(|| anyhow::anyhow!("{} is not open in the editor", path.display()))?;
-        let id = w.docs()[ix].id();
+        let id = open_document(w, &path)?;
         w.set_markdown_view(id, view)
     })?;
     Ok(json!({ "path": path, "view": name }))

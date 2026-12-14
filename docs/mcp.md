@@ -130,9 +130,10 @@ work on workpc. Every tool that acts on a project takes it.
 | `read_file` | `path` (required), `start_line` (default 1), `line_count` (default 2000), `project` | The file's text as the editor has it (an open file's unsaved changes included): `total_lines`, the lines asked for, and `unsaved`. |
 | `edit_file` | `path`, `old_text`, `new_text` (all required), `replace_all` (default false), `save` (default true), `project` | Replaces exact text, as typing it in the editor does; `old_text` must occur once unless `replace_all`. An open file changes in its tab, live in every window; one not open changes on disk, or with `save: false` in a tab opened to hold the unsaved change. Line endings and encoding are kept. Returns `replacements`. |
 | `write_file` | `path`, `text` (both required), `save` (default true), `project` | Gives a file all of its text, like `edit_file`; a file that does not exist is created as Add File does (its folder must exist). Returns `created`. |
-| `save_file` | `path` (required), `project` | Ctrl+S on an open file. |
-| `save_all` | `project` | Saves every open file with unsaved changes. Returns `saved` and `unsaved_left`. |
+| `save_file` | `path` (required), `overwrite` (default false), `project` | Ctrl+S on an open file. When something else wrote the file since the editor read it, nothing is saved and the error starts with `changed_on_disk`: read the file, then `reload_file` to take the disk's text, or `save_file` again with `overwrite: true` to replace it. |
+| `save_all` | `project` | Saves every open file with unsaved changes. Returns `saved`, `unsaved_left`, and `not_saved`: each file not saved with its `path` and `reason` (`changed_on_disk`, or why writing failed). |
 | `close_file` | `path` (required), `discard` (default false), `project` | Closes the file's tab; with unsaved changes only when `discard` (they are lost). |
+| `reload_file` | `path` (required), `project` | Reads an open file again from disk into its tab, throwing its unsaved changes away. |
 | `move_file_tab` | `path`, `to` (both required: a zero-based tab index), `project` | Moves the open file's tab there, as dragging it does; the same tab stays active and the project remembers the order. Returns `open_files` in their new order. |
 | `set_markdown_view` | `path`, `view` (both required; `view` is `source` or `preview`), `project` | Shows an open Markdown file's tab as its source in the editor or rendered, as the Source / Preview switch above it does. A Markdown file opens rendered, and each tab keeps its view while it is open. Returns `path` and `view`. |
 | `search_files` | `query` (required), `match_case`, `whole_word`, `regex` (all default false), `max_matches` (default 200), `project` | The Search panel: the matching lines of the project's files (those the explorer lists), each with 1-based `line`, `column` and `text`. Reads the saved files. Returns `total_matches` and `truncated`. |
@@ -141,7 +142,7 @@ work on workpc. Every tool that acts on a project takes it.
 | `get_git_changes` | `diff` (default false), `project` | The Source Control panel: `repository` and each change's `path`, `relative_path`, `kind` (`modified`, `added`, `deleted`, `renamed`, `untracked`, `conflicted`) and, with `diff`, its diff against HEAD. `repository: null` outside git. |
 | `list_branches` | `project` | The `current` branch, the local `branches` and the `worktrees` of the project's repository. |
 | `switch_branch` | `branch` (required), `project` | `git switch`, as the branch menu does; open files reload. Rejected while files have unsaved changes, or with git's message. Returns the `branch` now checked out. |
-| `close_project` | `project`, `discard` (default false) | Takes the project out of the list, as Remove Project on its row does: its terminals and apps end. With unsaved changes only when `discard`. A remote project closes on its machine too. Returns the projects left. |
+| `close_project` | `project`, `discard` (default false) | Takes the project out of the list, as Remove Project on its row does: its terminals and apps end. With unsaved changes only when `discard`; the error lists the unsaved files. A remote project closes on its machine, which checks what is unsaved there, and leaves the list once it has. Returns the projects left. |
 | `move_project` | `to` (required: a zero-based index in the list), `project` | Moves the project to that place in code-code's list, as dragging its row in the Projects panel does; the shown project stays shown. Remembered. Returns the projects in their new order. |
 | `wait_for_events` | `project`, `events` (names to wait for; default all), `since` (a seq), `timeout_seconds` (default 60) | Waits until something happens in the project, instead of polling, and returns `events` (each with `seq`, `event`, `project` and its details), `next` (pass it as `since` next time) and `missed_some`. See [Events](#events). |
 | `get_editor_context` | `project` | What the user has in front of them: `active_file` with the caret (`line`, `column`) and `selection` (`start`, `end`, `text`), `unsaved_files`, `branch`, `status`, `run` (state and last build counts), `debugger` (state, and where it `paused`), and `next_event`, the seq to wait from. |
@@ -288,9 +289,11 @@ Once listed, every tool given that `path` as `project` (or acting on the remote 
 is shown) runs on that machine: `build`, `start`, terminals, debugging and files. File paths
 are that machine's: a file tool given only a `path` runs on the remote project whose folder holds
 it (`C:\Users\me\Repo\src\App.cs` and `c:/users/me/repo/src/App.cs` alike for a Windows
-machine). Only `list_projects`, `open_project`, `close_project`, `move_project`, the machine
+machine). When projects of several machines (this one included) hold the path, the call fails
+and names them: give `project` or `machine`. Only `list_projects`, `open_project`, `close_project`, `move_project`, the machine
 tools and the [window's tools](#ui-tools) act on this code-code's own list and window;
-`close_project` on a remote project closes it there too, since the list follows that machine's.
+`close_project` on a remote project closes it there first, and only if that machine has no
+unsaved changes in it (or `discard` is set), since the list follows that machine's.
 
 ### Events
 

@@ -39,6 +39,16 @@ pub fn same_path(a: &Path, b: &Path) -> bool {
     same_text(normalize(a).as_os_str(), normalize(b).as_os_str())
 }
 
+/// A form of `path` that equals another's exactly when [`same_path`] says they name
+/// the same file, to look paths up in maps: normalized, and lowercased on Windows.
+pub fn key(path: &Path) -> PathBuf {
+    let normalized = normalize(path);
+    match cfg!(windows) {
+        true => PathBuf::from(normalized.to_string_lossy().to_ascii_lowercase()),
+        false => normalized,
+    }
+}
+
 /// Whether two path texts are equal under the platform's rules (without case on Windows).
 fn same_text(a: &OsStr, b: &OsStr) -> bool {
     if cfg!(windows) {
@@ -163,7 +173,7 @@ pub fn find_program(name: &str) -> Option<PathBuf> {
 mod tests {
     use std::path::{Path, PathBuf};
 
-    use super::{can_move_into, canonical, moved, normalize, relative_to, same_path, spelled_within};
+    use super::{can_move_into, canonical, key, moved, normalize, relative_to, same_path, spelled_within};
 
     #[test]
     fn normalizes_dot_segments_without_losing_relative_parents() {
@@ -220,5 +230,15 @@ mod tests {
         assert!(!can_move_into(folder, Path::new("/r/App/Models/Sales")));
         assert!(!can_move_into(folder, Path::new("/r/App")));
         assert!(can_move_into(folder, Path::new("/r/Other")));
+    }
+
+    #[test]
+    fn paths_have_the_same_key_exactly_when_they_name_the_same_file() {
+        let paths = ["/src/app", "/src/./app", "/src/lib/../app", "/src/App", "/src/app/main.rs"].map(Path::new);
+        for a in paths {
+            for b in paths {
+                assert_eq!(key(a) == key(b), same_path(a, b), "{} and {}", a.display(), b.display());
+            }
+        }
     }
 }

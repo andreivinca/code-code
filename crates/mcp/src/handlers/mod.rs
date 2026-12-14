@@ -73,7 +73,7 @@ async fn call_tool(ide: &Model<Ide>, window: Option<&dyn WindowTools>, tool: Too
     if let Some((machine, args)) = machine_call(ide, &tool, args)? {
         return machine.call_tool(tool.name().to_string(), args).await;
     }
-    if let Some((remote, args)) = remote_call(ide, &tool, args) {
+    if let Some((remote, args)) = remote_call(ide, &tool, args)? {
         return remote.call_tool(tool.name().to_string(), args).await;
     }
     match tool {
@@ -142,6 +142,7 @@ async fn server_tool(ide: &Model<Ide>, tool: Tool, args: &ToolArgs) -> anyhow::R
         Tool::SaveFile => editing::save_file(ide, args),
         Tool::SaveAll => editing::save_all(ide, args),
         Tool::CloseFile => editing::close_file(ide, args),
+        Tool::ReloadFile => editing::reload_file(ide, args),
         Tool::MoveFileTab => editing::move_file_tab(ide, args),
         Tool::SetMarkdownView => editing::set_markdown_view(ide, args),
         Tool::SearchFiles => explorer::search_files(ide, args).await,
@@ -150,7 +151,7 @@ async fn server_tool(ide: &Model<Ide>, tool: Tool, args: &ToolArgs) -> anyhow::R
         Tool::GetGitChanges => git::get_git_changes(ide, args).await,
         Tool::ListBranches => git::list_branches(ide, args).await,
         Tool::SwitchBranch => git::switch_branch(ide, args).await,
-        Tool::CloseProject => projects::close_project(ide, args),
+        Tool::CloseProject => projects::close_project(ide, args).await,
         Tool::MoveProject => projects::move_project(ide, args),
         Tool::ListMachines => Ok(projects::list_machines(ide)),
         Tool::RemoveMachine => projects::remove_machine(ide, args),
@@ -184,18 +185,23 @@ fn machine_call(ide: &Model<Ide>, tool: &ToolId, args: &ToolArgs) -> anyhow::Res
 }
 
 /// The workspace that runs a call for a remote project, and the call's arguments
-/// with `project` as it names the project; `None` for this machine's projects.
-fn remote_call(ide: &Model<Ide>, tool: &ToolId, args: &ToolArgs) -> Option<(Rc<dyn RemoteWorkspace>, Value)> {
+/// with `project` as it names the project; `None` for this machine's projects. Fails
+/// when the call's `path` is in projects of several machines.
+fn remote_call(ide: &Model<Ide>, tool: &ToolId, args: &ToolArgs) -> anyhow::Result<Option<(Rc<dyn RemoteWorkspace>, Value)>> {
     if !tool.acts_on_project() {
-        return None;
+        return Ok(None);
     }
     let ide = ide.read();
-    let ix = project_of_call(&ide, args)?;
+    let Some(ix) = project_of_call(&ide, args)? else {
+        return Ok(None);
+    };
     let project = &ide.projects()[ix];
-    let remote = project.remote()?.clone();
+    let Some(remote) = project.remote().cloned() else {
+        return Ok(None);
+    };
     let mut args = args.all().as_object().cloned().unwrap_or_default();
     args.insert("project".into(), project.path().to_string_lossy().into());
-    Some((remote, Value::Object(args)))
+    Ok(Some((remote, Value::Object(args))))
 }
 
 /// Wait until `done` says so or `timeout` passes, looking every [`POLL`]; whether it is done.
@@ -213,4 +219,95 @@ async fn wait_until(timeout: Duration, mut done: impl FnMut() -> bool) -> bool {
 /// The `timeout_seconds` argument, else `default` seconds.
 fn timeout(args: &ToolArgs, default: u64) -> Duration {
     Duration::from_secs(args.number("timeout_seconds").unwrap_or(default))
+}
+
+#[cfg(test)]
+mod tests {
+    use std::cell::Ref;
+    use std::path::PathBuf;
+    use std::rc::Rc;
+
+    use code_code_core::Ide;
+    use code_code_core::events::{FrontendId, WorkspaceId};
+    use code_code_core::plugin::Plugins;
+    use code_code_core::plugin::remote::{Connection, LocalFuture, RemoteProject, RemoteProjectInfo, RemoteWorkspace};
+    use code_code_core::runtime::{self, Model};
+    use code_code_core::workspace::{Command, Pending, WorkspaceState};
+    use serde_json::{Value, json};
+
+    use super::call_tool;
+    use crate::{Tool, ToolArgs, ToolId};
+
+    /// A project's workspace on the machine `0`, which answers a tool call with that
+    /// machine's name.
+    struct OnMachine(&'static str, WorkspaceId);
+
+    impl RemoteWorkspace for OnMachine {
+        fn id(&self) -> WorkspaceId {
+            self.1
+        }
+
+        fn location(&self) -> String {
+            self.0.to_string()
+        }
+
+        fn state(&self) -> Ref<'_, dyn WorkspaceState> {
+            unreachable!("the test reads no workspace")
+        }
+
+        fn send(&self, _: Command) -> Pending {
+            unreachable!("the test sends no command")
+        }
+
+        fn frontend(&self) -> Option<FrontendId> {
+            None
+        }
+
+        fn connection(&self) -> Connection {
+            Connection::Online
+        }
+
+        fn connect(&self) {}
+
+        fn disconnect(&self) {}
+
+        fn saved(&self) -> Value {
+            Value::Null
+        }
+
+        fn call_tool(&self, _: String, _: Value) -> LocalFuture<anyhow::Result<Value>> {
+            let machine = self.0;
+            Box::pin(async move { Ok(json!({ "ran_on": machine })) })
+        }
+
+        fn open_project(&self, _: PathBuf) -> LocalFuture<anyhow::Result<RemoteProject>> {
+            unreachable!("the test opens no project")
+        }
+    }
+
+    /// Project `path` of `machine`.
+    fn project(machine: &'static str, path: &str) -> RemoteProject {
+        let info = RemoteProjectInfo { name: "project".into(), path: path.into(), dir: path.into(), kind: "folder".into(), detail: String::new() };
+        RemoteProject { info, workspace: Rc::new(OnMachine(machine, WorkspaceId::next())) }
+    }
+
+    /// Where `write_file` of `path`, naming no project, runs.
+    fn write_file(ide: &Model<Ide>, path: &str) -> anyhow::Result<Value> {
+        let args = ToolArgs::new(json!({ "path": path, "text": "example" }));
+        runtime::block_on(call_tool(ide, None, ToolId::Server(Tool::WriteFile), &args))
+    }
+
+    #[test]
+    fn a_path_in_projects_of_several_machines_needs_the_call_to_say_which() {
+        let ide = Ide::in_memory(Plugins::new(Vec::new(), Vec::new()));
+        let projects = vec![project("alpha", "/src/project"), project("beta", "/src/project"), project("beta", "/src/beta-only")];
+        ide.update(|ide| ide.add_remote_projects("sample", projects)).unwrap();
+        assert_eq!(ide.read().active(), Some(0));
+        let ambiguous = write_file(&ide, "/src/project/main.rs").unwrap_err().to_string();
+        assert!(ambiguous.contains("alpha") && ambiguous.contains("beta"), "{ambiguous}");
+        assert_eq!(write_file(&ide, "/src/beta-only/main.rs").unwrap(), json!({ "ran_on": "beta" }));
+        ide.update(|ide| ide.move_project(2, 0));
+        assert!(write_file(&ide, "/src/project/main.rs").is_err());
+        assert_eq!(write_file(&ide, "/src/beta-only/main.rs").unwrap(), json!({ "ran_on": "beta" }));
+    }
 }

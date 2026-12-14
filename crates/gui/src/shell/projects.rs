@@ -6,9 +6,18 @@ use code_code_core::handle::WorkspaceHandle;
 use code_code_core::plugin::remote::Opening;
 use gpui_kit::*;
 
-use super::{Shell, close_guard};
+use super::close_guard::{self, Closing};
+use super::Shell;
 use crate::ui::prompts;
 use crate::workspace::WorkspaceView;
+
+/// Which project of the list a dialog is about, whatever happens to the list while it
+/// is open: its machine (`None` for this one) and its path there.
+#[derive(Clone)]
+struct ProjectKey {
+    machine: Option<String>,
+    path: PathBuf,
+}
 
 impl Shell {
     /// What the menu entries that open a project file (`Open Solution...`) of `machine`
@@ -75,21 +84,22 @@ impl Shell {
     }
 
     /// Close a project, asking first: whether to save its unsaved changes, or else
-    /// whether to close it at all.
+    /// whether to close it at all. The project asked about is the one closed, however
+    /// the list changes meanwhile.
     pub fn close_project_at(&mut self, ix: usize, window: &mut Window, cx: &mut Context<Self>) {
-        let (dirty, name, path) = {
+        let (dirty, name, project) = {
             let ide = self.ide.read();
             let Some(project) = ide.projects().get(ix) else {
                 return;
             };
             let dirty = project.handle(ide.frontend()).map_or(0, |w| w.read().dirty_count());
-            (dirty, project.name().to_string(), project.path().to_path_buf())
+            (dirty, project.name().to_string(), ProjectKey { machine: project.machine(), path: project.path().to_path_buf() })
         };
         if dirty == 0 {
             let confirmed = prompts::confirm_close_project(&name, window, cx);
             cx.spawn_in(window, async move |this, cx| {
                 if confirmed.await {
-                    let _ = this.update_in(cx, |this, window, cx| this.remove_project_at(&path, window, cx));
+                    let _ = this.update_in(cx, |this, window, cx| this.remove_project(&project, false, window, cx));
                 }
             })
             .detach();
@@ -99,42 +109,57 @@ impl Shell {
         let answer = prompts::ask_to_save(&message, "Save All", window, cx);
         let events = self.ide.read().events().clone();
         cx.spawn_in(window, async move |this, cx| {
-            let workspace = || this.update(cx, |this, _| this.handle_by_path(&path)).ok().flatten().into_iter().collect();
-            if close_guard::saved_or_discarded(answer, workspace, events).await {
-                let _ = this.update_in(cx, |this, window, cx| this.remove_project_at(&path, window, cx));
+            let workspace = || this.update(cx, |this, _| this.handle_of(&project)).ok().flatten().into_iter().collect();
+            if let Some(closing) = close_guard::saved_or_discarded(answer, workspace, events).await {
+                let discard = closing == Closing::Discarding;
+                let _ = this.update_in(cx, |this, window, cx| this.remove_project(&project, discard, window, cx));
             }
         })
         .detach();
     }
 
-    /// Remove the project at `path`, if it is still open: the list may have changed
-    /// while the user was asked.
-    fn remove_project_at(&mut self, path: &Path, window: &mut Window, cx: &mut Context<Self>) {
-        let ix = self.ide.read().projects().iter().position(|p| p.path() == path);
-        if let Some(ix) = ix {
-            self.remove_project(ix, window, cx);
-        }
-    }
-
-    /// The workspace of the project at `path`, as this window holds it.
-    fn handle_by_path(&self, path: &Path) -> Option<WorkspaceHandle> {
+    /// The workspace of `project`, as this window holds it.
+    fn handle_of(&self, project: &ProjectKey) -> Option<WorkspaceHandle> {
         let ide = self.ide.read();
-        ide.projects().iter().find(|p| p.path() == path).and_then(|p| p.handle(ide.frontend()))
+        let ix = ide.project_at(project.machine.as_deref(), &project.path)?;
+        ide.projects()[ix].handle(ide.frontend())
     }
 
-    fn remove_project(&mut self, ix: usize, window: &mut Window, cx: &mut Context<Self>) {
-        let neighbour = {
-            let ide = self.ide.read();
-            let shown_next = match ide.active() == Some(ix) {
-                true if ix + 1 < ide.projects().len() => Some(ix + 1),
-                true => ix.checked_sub(1),
-                false => None,
-            };
-            shown_next.map(|next| ide.projects()[next].path().to_path_buf())
+    /// Take `project` off the list, if it is still there, throwing its unsaved changes
+    /// away when `discard` says so. A remote project leaves once its machine closed it;
+    /// the user is told when it does not.
+    fn remove_project(&mut self, project: &ProjectKey, discard: bool, window: &mut Window, cx: &mut Context<Self>) {
+        let closing = self.ide.update(|ide| {
+            let ix = ide.project_at(project.machine.as_deref(), &project.path)?;
+            Some((ide.projects()[ix].name().to_string(), ide.close_project(ix, discard)))
+        });
+        let Some((name, closing)) = closing else {
+            return;
         };
-        if let Err(error) = self.ide.update(|ide| ide.close_project(ix)) && let Some(path) = neighbour {
-            self.report_open_error(&path, &error, cx);
-        }
+        let project = project.clone();
+        cx.spawn_in(window, async move |this, cx| {
+            let closed = closing.await;
+            let _ = this.update_in(cx, |this, window, cx| {
+                if let Err(error) = closed {
+                    this.report_close_error(&project, &name, &error, cx);
+                }
+                this.sync(window, cx);
+            });
+        })
+        .detach();
         self.sync(window, cx);
+    }
+
+    /// Tell the user closing `project` failed: it is still listed, or it closed but the
+    /// project shown after it could not open.
+    fn report_close_error(&self, project: &ProjectKey, name: &str, error: &anyhow::Error, cx: &mut App) {
+        let ide = self.ide.read();
+        match ide.project_at(project.machine.as_deref(), &project.path) {
+            Some(_) => self.show_error(&format!("Could not close {name}"), &format!("{error:#}"), cx),
+            None => {
+                let shown = ide.active().map(|ix| ide.projects()[ix].path().to_path_buf()).unwrap_or_default();
+                self.report_open_error(&shown, error, cx);
+            }
+        }
     }
 }

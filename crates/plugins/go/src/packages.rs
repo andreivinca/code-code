@@ -71,9 +71,18 @@ pub struct MainPackages {
     /// Each `.go` file seen, when it last changed, and whether it is `package main`.
     files: HashMap<PathBuf, SeenFile>,
     pub list: Vec<MainPackage>,
+    /// Each package's index in `list`, by its folder's [`paths::key`]: the explorer
+    /// asks about every folder it shows.
+    by_dir: HashMap<PathBuf, usize>,
 }
 
 impl MainPackages {
+    /// The files seen, for a refresh elsewhere, which reads again only those that
+    /// changed; the list of packages stays here meanwhile.
+    pub fn take_files(&mut self) -> MainPackages {
+        MainPackages { files: std::mem::take(&mut self.files), list: self.list.clone(), by_dir: self.by_dir.clone() }
+    }
+
     /// Look at the module's files again; a file read before is read again only when it changed.
     pub fn refresh(&mut self, root: &Path) {
         let mut seen = HashMap::new();
@@ -81,7 +90,13 @@ impl MainPackages {
         self.visit(root, root, &mut seen, &mut list);
         list.sort_by(|a: &MainPackage, b| (!a.is_module_root(), &a.rel).cmp(&(!b.is_module_root(), &b.rel)));
         self.files = seen;
+        self.by_dir = list.iter().enumerate().map(|(ix, package)| (paths::key(&package.dir), ix)).collect();
         self.list = list;
+    }
+
+    /// The main package whose folder is `dir`.
+    pub fn package_in(&self, dir: &Path) -> Option<&MainPackage> {
+        self.by_dir.get(&paths::key(dir)).map(|&ix| &self.list[ix])
     }
 
     fn visit(&self, root: &Path, dir: &Path, seen: &mut HashMap<PathBuf, SeenFile>, list: &mut Vec<MainPackage>) {
@@ -186,6 +201,8 @@ mod tests {
         assert_eq!(rels, [".", "cmd/api"]);
         assert_eq!(packages.list[1].pattern(), "./cmd/api");
         assert_eq!(packages.list[1].program_name(), "api");
+        assert_eq!(packages.package_in(&root.join("cmd/./api")).map(|p| p.rel.as_str()), Some("cmd/api"));
+        assert!(packages.package_in(&root.join("internal/store")).is_none());
 
         write(&root.join("cmd/api/main.go"), "package api\n");
         let file = root.join("cmd/api/main.go");

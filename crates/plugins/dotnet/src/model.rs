@@ -12,7 +12,7 @@ use code_code_core::plugin::{
     App, BuildPlan, BuildScope, Configuration, DebugSetup, Diagnostic, ProjectModel, RowAction, RowCommand, RunChoice, RunMenu, RunSection, STARTUP_TITLE, Scan,
     Settings, StartPlan, saved_text, unknown_section,
 };
-use code_code_core::state::path_key;
+use code_code_core::state::{legacy_path_key, path_key};
 use serde_json::{Value, json};
 
 use crate::agent_tools::{CREATE_STARTUP_CONFIGURATION, StartupConfiguration};
@@ -70,6 +70,7 @@ impl DotNetProject {
         let project = &self.solution.projects[ix];
         self.run_profiles
             .get(&path_key(&project.path))
+            .or_else(|| self.run_profiles.get(&legacy_path_key(&project.path)))
             .cloned()
             .or_else(|| project.active_profile.clone())
             .filter(|p| project.profiles.iter().any(|r| &r.name == p))

@@ -8,7 +8,7 @@ use code_code_core::runtime::{Model, WeakModel};
 use code_code_core::terminal::TerminalScreen;
 use code_code_core::workspace::{Reply, TextSource, Workspace, WorkspaceState as _};
 
-use crate::replica::{WorkspaceData, WorkspaceUpdate, shown_screens};
+use crate::replica::{RowInfos, WorkspaceData, WorkspaceUpdate, shown_screens};
 use crate::text::TextDelta;
 
 /// A workspace a client shows, and what it was sent of it.
@@ -25,6 +25,9 @@ pub(super) struct Attached {
     /// Whether the last update could not be sent, so the client shows the workspace
     /// as it was before.
     behind: bool,
+    /// What the plugin says about the explorer's rows, read again only when it may
+    /// have changed.
+    rows: RowInfos,
 }
 
 /// What changed in a workspace since its client was last sent it, not sent yet.
@@ -50,7 +53,7 @@ pub(super) fn project_closed() -> anyhow::Error {
 impl Attached {
     /// `workspace`, of which the client has nothing yet.
     pub(super) fn new(workspace: &Model<Workspace>) -> Self {
-        Self { workspace: workspace.downgrade(), sent: WorkspaceData::default(), resend: HashSet::new(), changed: true, screen_changed: false, behind: false }
+        Self { workspace: workspace.downgrade(), sent: WorkspaceData::default(), resend: HashSet::new(), changed: true, screen_changed: false, behind: false, rows: RowInfos::default() }
     }
 
     /// The workspace, while its project is open.
@@ -78,7 +81,7 @@ impl Attached {
         let whole = std::mem::take(&mut self.changed);
         self.screen_changed = false;
         let (update, now) = if whole {
-            let now = WorkspaceData::capture(&workspace.read());
+            let now = WorkspaceData::capture(&workspace.read(), &mut self.rows);
             (now.update_from(&self.sent, &self.resend), Captured::Workspace(Box::new(now)))
         } else {
             let screens = shown_screens(&workspace.read());

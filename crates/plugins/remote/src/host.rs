@@ -13,10 +13,10 @@ use std::rc::Rc;
 use std::time::Duration;
 
 use code_code_core::chat::ChatLink;
-use code_code_core::events::{Event, Events, FrontendId, WorkspaceId};
+use code_code_core::events::{DocumentId, Event, Events, FrontendId, WorkspaceId};
 use code_code_core::plugin::remote::{Connection, Opening, RemoteProjectInfo};
 use code_code_core::runtime::{self, Model, WeakModel};
-use code_code_core::workspace::{Command as WorkspaceCommand, Pending};
+use code_code_core::workspace::{Command as WorkspaceCommand, Pending, WorkspaceState as _};
 use serde_json::Value;
 use smol::channel::{Receiver, Sender, bounded, unbounded};
 
@@ -90,6 +90,9 @@ enum Then {
     OpenTunnel(Sender<Incoming>),
     /// A request that opens a chat: where the frames the host says go.
     OpenChat(Sender<String>),
+    /// An edit of a document's text: the copy that shows the document unsaved until
+    /// the edit is answered.
+    Edit(WeakModel<Replica>, DocumentId),
 }
 
 /// Where a list the machine sends each time it changes goes, while the connection
@@ -409,9 +412,10 @@ impl Host {
         Ok(link)
     }
 
-    /// Close the project at `path` there.
-    pub async fn close_project(&self, path: PathBuf) -> anyhow::Result<()> {
-        self.ask_in_time(self.request(Request::CloseProject { path })).await.map(|_| ())
+    /// Close the project at `path` there; one with unsaved changes only when `discard`
+    /// says to throw them away.
+    pub async fn close_project(&self, path: PathBuf, discard: bool) -> anyhow::Result<()> {
+        self.ask_in_time(self.request(Request::CloseProject { path, discard })).await.map(|_| ())
     }
 
     /// The project at `path` there, added to that machine's list if need be.
@@ -464,14 +468,13 @@ impl Host {
         let Some(workspace) = copy.read().remote_id() else {
             return Box::pin(std::future::ready(Err(anyhow::anyhow!("Not connected to {}", self.machine))));
         };
-        let request = match command {
+        let answer = match command {
             WorkspaceCommand::SetDocumentText { id, text } => {
                 let TextEdit { base, delta } = copy.update(|copy| copy.edit(id, text));
-                Request::EditDocument { workspace, id, base, delta }
+                self.request_then(Request::EditDocument { workspace, id, base, delta }, Then::Edit(copy.downgrade(), id))
             }
-            command => Request::Command { workspace, command },
+            command => self.request(Request::Command { workspace, command }),
         };
-        let answer = self.request(request);
         Box::pin(async move {
             match Self::ask(answer).await? {
                 Response::Reply(reply) => Ok(reply),
@@ -577,9 +580,26 @@ impl Host {
                     self.chats.borrow_mut().insert(*chat, to);
                 }
             }
+            Some(Then::Edit(copy, id)) => {
+                if let Some(copy) = copy.upgrade() {
+                    self.on_edit_answered(&copy, id, &result);
+                }
+            }
             None => {}
         }
         let _ = reply.try_send(result);
+    }
+
+    /// The other machine answered an edit of document `id` that `copy` shows. When it
+    /// refused it, the user is told: what they typed gives way to the text there.
+    fn on_edit_answered(&self, copy: &Model<Replica>, id: DocumentId, result: &Result<Response, String>) {
+        copy.update(|copy| copy.edit_answered(id));
+        if let Err(error) = result {
+            let copy = copy.read();
+            let title = copy.document(id).map_or_else(|| "A document".to_string(), |doc| doc.title.clone());
+            let message = format!("{error}. What was typed last in it on this machine was not kept.");
+            self.events.emit(Event::Error { workspace: Some(copy.id()), title: format!("{title} was not changed on {}", self.machine), message });
+        }
     }
 
     /// The other machine answered an attach: the copy shows that workspace from now on.
@@ -638,6 +658,11 @@ impl Host {
             match then {
                 Some(Then::Attach(copy)) => attaching.extend(copy.upgrade()),
                 Some(Then::OpenTunnel(to)) => opening.push(to),
+                Some(Then::Edit(copy, id)) => {
+                    if let Some(copy) = copy.upgrade() {
+                        copy.update(|copy| copy.edit_answered(id));
+                    }
+                }
                 Some(Then::OpenChat(_)) | None => {}
             }
         }

@@ -15,6 +15,7 @@ mod folder;
 pub mod remote;
 mod run;
 
+use std::any::Any;
 use std::path::{Path, PathBuf};
 
 use serde::{Deserialize, Serialize};
@@ -115,6 +116,10 @@ pub struct Scan {
     pub ignored: Vec<PathBuf>,
 }
 
+/// The work that brings a [`ProjectModel`] up to date after files of its project
+/// changed, off the engine's thread: what it finds goes to [`ProjectModel::take_refresh`].
+pub type Refresh = Box<dyn FnOnce() -> Box<dyn Any + Send> + Send>;
+
 /// An entry of an explorer row's context menu.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub struct RowAction {
@@ -165,8 +170,16 @@ pub trait ProjectModel {
         &[]
     }
 
-    /// Files of the project changed on disk: read again what the model keeps of them.
-    fn files_changed(&mut self) {}
+    /// Files of the project changed on disk (`changed`, files and folders): the work
+    /// that reads again what the model keeps of them, which runs off the engine's
+    /// thread; the model takes what it found with [`Self::take_refresh`]. `None` when
+    /// the change concerns nothing the model keeps.
+    fn refresh(&mut self, _changed: &[PathBuf]) -> Option<Refresh> {
+        None
+    }
+
+    /// Take what the work of the last [`Self::refresh`] found.
+    fn take_refresh(&mut self, _found: Box<dyn Any + Send>) {}
 
     /// The choices saved with the project last time.
     fn restore(&mut self, _saved: &Settings) {}

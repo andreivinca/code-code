@@ -3,7 +3,8 @@
 //! changes asks first.
 
 use code_code_core::document;
-use code_code_core::workspace::{Command, Document, Reply, TabList};
+use code_code_core::events::DocumentId;
+use code_code_core::workspace::{Command, Document, Reply, SaveError, TabList, Unsaved};
 use gpui_kit::component::diff::Diff;
 use gpui_kit::component::input::{Editor, Escape, Replace, Search};
 use gpui_kit::component::menu::{ContextMenuExt as _, PopupMenuItem};
@@ -16,7 +17,7 @@ use gpui_kit::*;
 use super::editors::DocView;
 use super::{TabKind, TabStrip, WorkspaceView};
 use crate::theme;
-use crate::ui::prompts::{self, SaveChoice};
+use crate::ui::prompts::{self, DiskChoice, SaveChoice};
 use crate::ui::tabs::{self, TabColors};
 use crate::ui::rem_size::with_rem_size;
 use crate::ui::{icons, menus, sliding};
@@ -118,6 +119,7 @@ impl WorkspaceView {
         let strip = TabStrip { workspace: self.model.id(), kind: TabKind::Documents };
         let here = self.model.location().is_none();
         let tabs: Vec<_> = docs.iter().enumerate().map(|(ix, doc)| {
+            let id = doc.id();
             let is_active = ix == active_ix;
             let group: SharedString = format!("doc-tab-{ix}").into();
             let weak = cx.weak_entity();
@@ -128,7 +130,7 @@ impl WorkspaceView {
             }
             .on_click(cx.listener(move |this, _, window, cx| {
                 cx.stop_propagation();
-                this.close_doc(ix, window, cx);
+                this.close_doc(id, window, cx);
             }));
             let (menu_weak, move_weak) = (weak.clone(), weak.clone());
             let move_tab = move |from: usize, to: usize, window: &mut Window, cx: &mut App| {
@@ -151,17 +153,17 @@ impl WorkspaceView {
                 .on_click(cx.listener(move |this, _, window, cx| this.send(Command::ActivateDocument { ix, focus: true }, window, cx)))
                 .on_mouse_down(
                     MouseButton::Middle,
-                    cx.listener(move |this, _, window, cx| this.close_doc(ix, window, cx)),
+                    cx.listener(move |this, _, window, cx| this.close_doc(id, window, cx)),
                 );
             let tab = tabs::reorderable(tab, strip, ix, is_active, colors, move_tab, cx)
                 .context_menu(move |menu, _, _| {
                     let (w1, w2, w3) = (menu_weak.clone(), menu_weak.clone(), menu_weak.clone());
                     let menu = menu
                         .item(PopupMenuItem::new("Close").on_click(move |_, window, cx| {
-                            let _ = w1.update(cx, |this, cx| this.close_doc(ix, window, cx));
+                            let _ = w1.update(cx, |this, cx| this.close_doc(id, window, cx));
                         }))
                         .item(PopupMenuItem::new("Close All But This").on_click(move |_, window, cx| {
-                            let _ = w2.update(cx, |this, cx| this.send(Command::CloseOthers { ix }, window, cx));
+                            let _ = w2.update(cx, |this, cx| this.send(Command::CloseOthers { id }, window, cx));
                         }));
                     let path = move |cx: &App| w3.read_with(cx, |this, _| this.document_path(ix)).ok().flatten();
                     // The folder of a remote project's file is on another machine.
@@ -193,34 +195,70 @@ impl WorkspaceView {
         self.model.read().docs().get(ix).map(|d| d.path.clone())
     }
 
-    /// Close the tab at `ix`, asking first when it has unsaved changes.
-    pub(super) fn close_doc(&mut self, ix: usize, window: &mut Window, cx: &mut Context<Self>) {
-        let Some((id, dirty, title)) = self.model.read().docs().get(ix).map(|doc| (doc.id(), doc.is_dirty(), doc.title.clone())) else {
+    /// Close document `id`'s tab, asking first when it has unsaved changes. Changes
+    /// made meanwhile by someone else keep it open.
+    pub(super) fn close_doc(&mut self, id: DocumentId, window: &mut Window, cx: &mut Context<Self>) {
+        let Some((dirty, title, version)) = self.model.read().document(id).map(|doc| (doc.is_dirty(), doc.title.clone(), doc.changes().version())) else {
             return;
         };
         if !dirty {
-            self.send(Command::CloseDocument { ix }, window, cx);
+            self.send(Command::CloseDocument { id, unsaved: Unsaved::Keep }, window, cx);
             return;
         }
         let answer = prompts::ask_to_save(&format!("Save changes to {title}?"), "Save", window, cx);
         cx.spawn_in(window, async move |this, cx| {
             let choice = answer.await;
-            let _ = this.update_in(cx, |this, window, cx| {
-                // Tabs may have closed or moved while the question was open.
-                let Some(ix) = this.model.read().docs().position(|doc| doc.id() == id) else {
-                    return;
-                };
-                match choice {
-                    SaveChoice::Save => this.send_then(Command::SaveDocument { ix }, window, cx, move |this, reply, window, cx| {
-                        let saved = matches!(reply, Reply::Saved(true));
-                        let ix = this.model.read().docs().position(|doc| doc.id() == id);
-                        if let (true, Some(ix)) = (saved, ix) {
-                            this.send(Command::CloseDocument { ix }, window, cx);
-                        }
-                    }),
-                    SaveChoice::Discard => this.send(Command::CloseDocument { ix }, window, cx),
-                    SaveChoice::Cancel => {}
-                }
+            let _ = this.update_in(cx, |this, window, cx| match choice {
+                SaveChoice::Save => this.save_doc_then(id, window, cx, move |this, window, cx| {
+                    this.send(Command::CloseDocument { id, unsaved: Unsaved::Keep }, window, cx);
+                }),
+                SaveChoice::Discard => this.send(Command::CloseDocument { id, unsaved: Unsaved::Discard { version } }, window, cx),
+                SaveChoice::Cancel => {}
+            });
+        })
+        .detach();
+    }
+
+    /// Save document `id`, then run `then` once it is saved. When something else wrote
+    /// its file since it was read, the user chooses: save over it, take the file's
+    /// text, or neither.
+    pub(super) fn save_doc_then(
+        &mut self,
+        id: DocumentId,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+        then: impl FnOnce(&mut Self, &mut Window, &mut Context<Self>) + 'static,
+    ) {
+        self.send_then(Command::SaveDocument { id, overwrite: false }, window, cx, move |this, reply, window, cx| match reply {
+            Reply::Saved(Ok(())) => then(this, window, cx),
+            Reply::Saved(Err(SaveError::ChangedOnDisk)) => this.resolve_disk_change(id, window, cx, then),
+            _ => {}
+        });
+    }
+
+    /// Ask what to do about document `id`, whose file something else wrote since it
+    /// was read: save over it (then run `then`), or read the file again.
+    fn resolve_disk_change(
+        &mut self,
+        id: DocumentId,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+        then: impl FnOnce(&mut Self, &mut Window, &mut Context<Self>) + 'static,
+    ) {
+        let Some(title) = self.model.read().document(id).map(|doc| doc.title.clone()) else {
+            return;
+        };
+        let answer = prompts::ask_about_disk_change(&title, window, cx);
+        cx.spawn_in(window, async move |this, cx| {
+            let choice = answer.await;
+            let _ = this.update_in(cx, |this, window, cx| match choice {
+                DiskChoice::Overwrite => this.send_then(Command::SaveDocument { id, overwrite: true }, window, cx, move |this, reply, window, cx| {
+                    if matches!(reply, Reply::Saved(Ok(()))) {
+                        then(this, window, cx);
+                    }
+                }),
+                DiskChoice::Reload => this.send(Command::ReloadDocument { id }, window, cx),
+                DiskChoice::Cancel => {}
             });
         })
         .detach();

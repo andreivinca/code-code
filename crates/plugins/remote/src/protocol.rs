@@ -46,8 +46,9 @@ pub(crate) enum Request {
     /// Answers [`Response::Projects`]: the projects of the server's list; a
     /// [`ServerMessage::Projects`] follows each change of it.
     WatchProjects,
-    /// Answers [`Response::Reply`]: close the project at `path` there.
-    CloseProject { path: PathBuf },
+    /// Answers [`Response::Reply`]: close the project at `path` there. One with unsaved
+    /// changes there closes only when `discard` says to throw them away.
+    CloseProject { path: PathBuf, discard: bool },
     /// Answers [`Response::Project`]: the project at `path`, added to the server's list if need be.
     OpenProject { path: PathBuf },
     /// Answers [`Response::Directory`]: what is in the folder at `path`, else in the home folder.
@@ -255,7 +256,7 @@ pub(crate) fn version() -> String {
 /// workspace's `Command` and `Reply`). Raise it whenever any of them changes shape:
 /// two code-codes that speak different ones refuse to connect, rather than misread
 /// each other. Versions of code-code that speak the same one connect.
-pub(crate) const PROTOCOL: u32 = 6;
+pub(crate) const PROTOCOL: u32 = 7;
 
 #[cfg(test)]
 mod tests {
@@ -295,6 +296,6 @@ mod tests {
         use std::path::PathBuf;
 
         let path = PathBuf::from(OsStr::from_bytes(b"/tmp/\xff"));
-        assert!(encode(&ClientMessage::Request { id: 1, request: Request::CloseProject { path } }).is_err());
+        assert!(encode(&ClientMessage::Request { id: 1, request: Request::CloseProject { path, discard: false } }).is_err());
     }
 }

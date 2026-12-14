@@ -486,13 +486,17 @@ impl Tool {
             Tool::SaveFile => json!({
                 "name": name,
                 "title": "Save file (Ctrl+S)",
-                "description": "Save the unsaved changes of a file open in the editor.",
-                "inputSchema": schema(json!({ "path": { "type": "string", "description": "Absolute path of an open file." }, "project": project() }), &["path"]),
+                "description": "Save the unsaved changes of a file open in the editor. When something else wrote the file since the editor read it, nothing is saved and the error says so (changed_on_disk): read the file with read_file and decide, then reload_file to take the disk's text, or save again with overwrite=true to replace it.",
+                "inputSchema": schema(json!({
+                    "path": { "type": "string", "description": "Absolute path of an open file." },
+                    "overwrite": { "type": "boolean", "description": "Save even over what something else wrote to the file since the editor read it. Default false." },
+                    "project": project(),
+                }), &["path"]),
             }),
             Tool::SaveAll => json!({
                 "name": name,
                 "title": "Save all",
-                "description": "Save every open file of a project that has unsaved changes. Returns how many were saved and how many could not be.",
+                "description": "Save every open file of a project that has unsaved changes. Returns how many were saved, and each file that could not be with why (changed_on_disk: something else wrote it since the editor read it; see save_file).",
                 "inputSchema": schema(json!({ "project": project() }), &[]),
             }),
             Tool::CloseFile => json!({
@@ -504,6 +508,16 @@ impl Tool {
                     "discard": discard(),
                     "project": project(),
                 }), &["path"]),
+            }),
+            Tool::ReloadFile => json!({
+                "name": name,
+                "title": "Reload file",
+                "description": "Read an open file again from disk into its editor tab, throwing its unsaved changes away: after save_file said the file changed on disk, to take that version.",
+                "inputSchema": schema(json!({
+                    "path": { "type": "string", "description": "Absolute path of an open file." },
+                    "project": project(),
+                }), &["path"]),
+                "annotations": { "destructiveHint": true },
             }),
             Tool::MoveFileTab => json!({
                 "name": name,

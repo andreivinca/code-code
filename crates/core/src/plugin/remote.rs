@@ -159,8 +159,9 @@ pub trait RemoteMachine {
     /// The palette steps that open one of its project files, or one of its folders, there.
     fn open_flow(&self, opening: Opening) -> Box<dyn Flow>;
 
-    /// Close its project at `path` there.
-    fn close_project(&self, path: PathBuf) -> LocalFuture<anyhow::Result<()>>;
+    /// Close its project at `path` there. One with unsaved changes there closes only
+    /// when `discard` says to throw them away; the error lists the files they are in.
+    fn close_project(&self, path: PathBuf, discard: bool) -> LocalFuture<anyhow::Result<()>>;
 
     /// Run MCP tool `name` with `args` there.
     fn call_tool(&self, name: String, args: Value) -> LocalFuture<anyhow::Result<Value>>;

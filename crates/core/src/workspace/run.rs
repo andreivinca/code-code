@@ -105,8 +105,8 @@ impl Workspace {
         if options.is_empty() {
             return Ok(());
         }
-        let project = self.project.as_mut().ok_or_else(|| anyhow::anyhow!("No project is open"))?;
-        project.model_mut().select(options)?;
+        let model = self.project_model_mut().ok_or_else(|| anyhow::anyhow!("No project is open"))?;
+        model.select(options)?;
         self.persist();
         self.changed();
         Ok(())
@@ -121,6 +121,8 @@ impl Workspace {
 
     /// F5 (under the debugger) or Ctrl+F5: build what starts, then start it.
     pub fn start(&mut self, debug: bool) -> anyhow::Result<()> {
+        self.ensure_idle()?;
+        self.save_before_running()?;
         let plan = self.ensure_idle()?.start_plan();
         let plan = match plan {
             Ok(plan) => plan,
@@ -128,7 +130,6 @@ impl Workspace {
                 return Err(self.reported(format!("{error:#}")));
             }
         };
-        self.save_all();
         self.run.debug = debug;
         match plan.build {
             Some(build) => {
@@ -144,8 +145,9 @@ impl Workspace {
     }
 
     pub fn build(&mut self, scope: BuildScope, rebuild: bool) -> anyhow::Result<()> {
+        self.ensure_idle()?;
+        self.save_before_running()?;
         let plan = self.ensure_idle()?.build_plan(&scope, rebuild);
-        self.save_all();
         self.run.pending = None;
         let plan = match plan {
             Ok(plan) => plan,
@@ -154,6 +156,12 @@ impl Workspace {
             }
         };
         self.begin_build(plan, rebuild)
+    }
+
+    /// Save the documents with unsaved changes, so what builds or starts is what the
+    /// editors show. When one is not saved, nothing starts and the user is told why.
+    fn save_before_running(&mut self) -> anyhow::Result<()> {
+        self.save_all().map_err(|failures| self.reported(format!("Nothing was started: {}", super::documents::describe_failures(&failures))))
     }
 
     /// Start the build of `plan` in a tab of its own; the user is told when it cannot start.
@@ -320,5 +328,35 @@ fn host_port(url: &str) -> Option<String> {
         Some(format!("{authority}:443"))
     } else {
         Some(format!("{authority}:80"))
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use std::fs;
+
+    use super::RunState;
+    use crate::events::FrontendId;
+    use crate::plugin::BuildScope;
+    use crate::project::Project;
+    use crate::workspace::WorkspaceState as _;
+    use crate::workspace::test_support::{SampleProject, scratch_dir, workspace};
+
+    #[test]
+    fn nothing_builds_when_a_file_could_not_be_saved() {
+        let dir = scratch_dir("build-after-failed-save");
+        let file = dir.join("folder").join("unsaved.txt");
+        fs::create_dir_all(file.parent().unwrap()).unwrap();
+        fs::write(&file, "original\n").unwrap();
+        workspace().update(|w| {
+            w.write_file(&file, "local".into(), false, FrontendId::next()).unwrap();
+            fs::rename(file.parent().unwrap(), dir.join("renamed")).unwrap();
+            w.project = Some(Project::new("sample", Box::new(SampleProject::new(&dir, None))));
+            let built = w.build(BuildScope::All, false);
+            assert!(built.is_err());
+            assert_eq!(w.run_state(), RunState::Idle);
+            assert!(w.build_terminal().is_none(), "a build started");
+            assert_eq!(w.dirty_count(), 1);
+        });
     }
 }

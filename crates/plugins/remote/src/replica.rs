@@ -33,10 +33,12 @@ macro_rules! workspace_data {
         }
 
         /// The fields of a workspace's [`WorkspaceData`] that changed, and how its
-        /// documents' texts and its terminals' screens changed (they travel apart).
+        /// documents' texts and its terminals' screens changed (they travel apart). A
+        /// field that did not change is not on the wire; one that did is, even when its
+        /// new value is `null` (a field that became `None`).
         #[derive(Default, Serialize, Deserialize)]
         pub struct WorkspaceUpdate {
-            $(#[serde(default, skip_serializing_if = "Option::is_none")]
+            $(#[serde(default, skip_serializing_if = "Option::is_none", deserialize_with = "present")]
             $field: Option<$ty>,)*
             #[serde(default, skip_serializing_if = "Vec::is_empty")]
             texts: Vec<TextUpdate>,
@@ -65,6 +67,12 @@ macro_rules! workspace_data {
             }
         }
     };
+}
+
+/// A field of a [`WorkspaceUpdate`] that is on the wire: it changed, to the value
+/// there, `null` included.
+fn present<'de, D: serde::Deserializer<'de>, T: Deserialize<'de>>(deserializer: D) -> Result<Option<T>, D::Error> {
+    T::deserialize(deserializer).map(Some)
 }
 
 workspace_data! {
@@ -182,8 +190,9 @@ impl ScreenChange {
 }
 
 impl WorkspaceData {
-    /// What `workspace` shows now.
-    pub(crate) fn capture(workspace: &Workspace) -> Self {
+    /// What `workspace` shows now; what its plugin says about the explorer's rows
+    /// comes from `rows`, read again only when it may have changed.
+    pub(crate) fn capture(workspace: &Workspace, rows: &mut RowInfos) -> Self {
         Self {
             project_info: workspace.project_info().cloned(),
             status: workspace.status().to_string(),
@@ -211,7 +220,7 @@ impl WorkspaceData {
             focus: workspace.focus_request(),
             reveal: reveal_request(workspace),
             emphasized_rows: workspace.emphasized_rows(),
-            rows: row_infos(workspace),
+            rows: rows.of(workspace).clone(),
         }
     }
 
@@ -237,15 +246,21 @@ impl WorkspaceData {
 
     /// Take what changed. Fails when a text or screen change does not fit what is here.
     pub(crate) fn apply(&mut self, mut update: WorkspaceUpdate) -> anyhow::Result<()> {
-        let texts: HashMap<DocumentId, String> =
-            self.docs.iter().filter_map(|doc| Some((doc.id(), doc.text()?.to_string()))).collect();
-        self.take_fields(&mut update);
-        for doc in self.docs.iter_mut() {
-            let known = texts.get(&doc.id());
-            if let (Some(text), Some(known)) = (doc.text_mut(), known) {
-                *text = known.clone();
+        if let Some(incoming) = &mut update.docs {
+            // Document metadata travels without text. Move each buffer to its new tab before applying deltas.
+            let mut texts: HashMap<DocumentId, String> = self
+                .docs
+                .iter_mut()
+                .filter_map(|doc| Some((doc.id(), std::mem::take(doc.text_mut()?))))
+                .collect();
+            for doc in incoming.iter_mut() {
+                let known = texts.remove(&doc.id());
+                if let (Some(text), Some(known)) = (doc.text_mut(), known) {
+                    *text = known;
+                }
             }
         }
+        self.take_fields(&mut update);
         for TextUpdate { id, change } in update.texts {
             let Some(text) = self.docs.iter_mut().find(|doc| doc.id() == id).and_then(Document::text_mut) else {
                 continue;
@@ -287,6 +302,28 @@ fn reveal_request(workspace: &Workspace) -> (Option<PathBuf>, u64) {
     (path.map(Path::to_path_buf), serial)
 }
 
+/// What a workspace's plugin says about the explorer's rows, as it was last read:
+/// reading it asks the plugin about every row, so it is read again only when the
+/// workspace says it may have changed ([`Workspace::rows_revision`]).
+#[derive(Default)]
+pub(crate) struct RowInfos {
+    /// The revision it was read at; `None` before it was.
+    revision: Option<u64>,
+    rows: HashMap<String, RowInfo>,
+}
+
+impl RowInfos {
+    /// What `workspace`'s plugin says about each explorer row that is not a file.
+    fn of(&mut self, workspace: &Workspace) -> &HashMap<String, RowInfo> {
+        let revision = workspace.rows_revision();
+        if self.revision != Some(revision) {
+            self.rows = row_infos(workspace);
+            self.revision = Some(revision);
+        }
+        &self.rows
+    }
+}
+
 /// What the plugin says about each explorer row that is not a file.
 fn row_infos(workspace: &Workspace) -> HashMap<String, RowInfo> {
     fn walk(node: &Node, workspace: &Workspace, rows: &mut HashMap<String, RowInfo>) {
@@ -326,6 +363,10 @@ pub struct Replica {
     data: WorkspaceData,
     /// What the terminals showed last, so a tab shows its text again at once.
     screens: HashMap<TerminalId, TerminalScreen>,
+    /// How many edits of each document's text this side sent that the other machine
+    /// has not answered yet: the document shows unsaved changes meanwhile, whatever
+    /// the last update said.
+    unanswered_edits: HashMap<DocumentId, usize>,
 }
 
 /// A change an editor of this side made to a document's text, as it travels.
@@ -348,6 +389,7 @@ impl Replica {
             connection: Connection::Idle,
             data,
             screens: HashMap::new(),
+            unanswered_edits: HashMap::new(),
         }
     }
 
@@ -385,25 +427,51 @@ impl Replica {
     }
 
     /// The other machine attached the workspace, which it knows as `remote_id`;
-    /// `frontend` is who this machine is to it.
+    /// `frontend` is who this machine is to it. What it sends next is all of the
+    /// workspace, as it is now: the copy starts again from nothing, so what closed
+    /// while it was away goes. The status stays until the workspace sends its own.
     pub(crate) fn attached(&mut self, remote_id: WorkspaceId, frontend: Option<FrontendId>) {
         self.remote_id = Some(remote_id);
         self.frontend = frontend;
         self.connection = Connection::Online;
+        let status = std::mem::take(&mut self.data.status);
+        self.data = WorkspaceData { status, ..WorkspaceData::default() };
     }
 
     /// An editor of this side made the text of document `id` into `text`: the copy
-    /// takes it at once, and the change it made is what travels.
+    /// takes it at once, shown unsaved until the other machine answers, and the change
+    /// it made is what travels.
     pub(crate) fn edit(&mut self, id: DocumentId, text: String) -> TextEdit {
         let base = self.document(id).map_or(0, |doc| doc.changes().version());
         let delta = TextDelta::between(self.data.text(id).unwrap_or_default(), &text);
         self.data.set_text(id, text);
+        *self.unanswered_edits.entry(id).or_default() += 1;
+        self.mark_unanswered_edits();
         TextEdit { base, delta }
+    }
+
+    /// The other machine answered an edit of document `id`'s text: it took it, or
+    /// refused it and sends the whole text again.
+    pub(crate) fn edit_answered(&mut self, id: DocumentId) {
+        if let Some(count) = self.unanswered_edits.get_mut(&id) {
+            *count -= 1;
+            if *count == 0 {
+                self.unanswered_edits.remove(&id);
+            }
+        }
+    }
+
+    /// Show the documents with unanswered edits unsaved.
+    fn mark_unanswered_edits(&mut self) {
+        for doc in self.data.docs.iter_mut().filter(|doc| self.unanswered_edits.contains_key(&doc.id())) {
+            doc.mark_edited();
+        }
     }
 
     /// Take what changed there; fails when the copy can no longer be trusted.
     pub(crate) fn apply(&mut self, update: WorkspaceUpdate) -> anyhow::Result<()> {
         self.data.apply(update)?;
+        self.mark_unanswered_edits();
         for (id, screen) in &self.data.screens {
             self.screens.insert(*id, screen.clone());
         }
@@ -544,10 +612,12 @@ impl WorkspaceState for Replica {
 mod tests {
     use std::collections::HashSet;
 
-    use code_code_core::events::TerminalId;
+    use code_code_core::events::{FrontendId, TerminalId, WorkspaceId};
     use code_code_core::terminal::{ScreenLine, TerminalScreen};
+    use code_code_core::workspace::WorkspaceState as _;
+    use serde_json::json;
 
-    use super::{WorkspaceData, WorkspaceUpdate};
+    use super::{Replica, WorkspaceData, WorkspaceUpdate};
 
     #[test]
     fn an_update_from_equal_data_is_empty() {
@@ -613,6 +683,61 @@ mod tests {
             assert_eq!(changed.len(), 1);
             sent = now;
         }
+    }
+
+    /// A copy of a workspace of another machine with one file open, attached.
+    fn one_open_file() -> Replica {
+        let mut copy = Replica::new("remote", "/project".into());
+        copy.attached(WorkspaceId::next(), Some(FrontendId::next()));
+        let docs = json!({
+            "items": [{
+                "id": 42, "path": "/project/main.rs", "title": "main.rs",
+                "content": { "Text": { "format": { "bom": false, "crlf": false } } },
+                "dirty": false, "cursor": { "line": 0, "character": 0 },
+                "changes": { "last": [0, "Engine"], "previous_other": null },
+                "cursor_revision": 0
+            }],
+            "active": 0
+        });
+        copy.data.docs = serde_json::from_value(docs).unwrap();
+        copy
+    }
+
+    #[test]
+    fn an_edit_shows_unsaved_until_the_other_machine_answers_it() {
+        let mut copy = one_open_file();
+        let id = copy.docs()[0].id();
+        copy.edit(id, "first edit".to_string());
+        assert_eq!(copy.docs()[0].text(), Some("first edit"));
+        assert!(copy.docs()[0].is_dirty(), "closing would not ask to save");
+        let saved_there = WorkspaceData { docs: one_open_file().data.docs, ..WorkspaceData::default() };
+        let update = || saved_there.update_from(&WorkspaceData::default(), &HashSet::new());
+        copy.apply(update()).unwrap();
+        assert!(copy.docs()[0].is_dirty(), "an update sent before the edit arrived made it look saved");
+        copy.edit_answered(id);
+        copy.apply(update()).unwrap();
+        assert!(!copy.docs()[0].is_dirty());
+    }
+
+    #[test]
+    fn a_field_cleared_there_is_cleared_here() {
+        let mut copy = WorkspaceData { branch: Some("main".into()), current_statement: Some(("main.rs".into(), 5)), ..WorkspaceData::default() };
+        let update = WorkspaceData::default().update_from(&copy, &HashSet::new());
+        let wire = serde_json::to_value(update).unwrap();
+        assert_eq!(wire, json!({ "branch": null, "current_statement": null }));
+        copy.apply(serde_json::from_value(wire).unwrap()).unwrap();
+        assert_eq!((copy.branch, copy.current_statement), (None, None));
+    }
+
+    #[test]
+    fn attaching_again_drops_what_closed_while_away() {
+        let mut copy = one_open_file();
+        copy.go_offline("connection ended".into());
+        let now = WorkspaceData { status: "Ready".into(), ..WorkspaceData::default() };
+        copy.attached(WorkspaceId::next(), Some(FrontendId::next()));
+        copy.apply(now.update_from(&WorkspaceData::default(), &HashSet::new())).unwrap();
+        assert_eq!(copy.status(), "Ready");
+        assert!(copy.docs().is_empty(), "the document closed there is still shown");
     }
 
     /// A screen of `texts`, a row each.
