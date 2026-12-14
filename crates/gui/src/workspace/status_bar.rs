@@ -14,7 +14,7 @@ use code_code_core::workspace::{Content, RunState, ServerWork};
 use super::WorkspaceView;
 use super::actions::{ToggleChat, ToggleEditorArea, ToggleLead, ToggleProjects, ToggleRightPanel};
 use crate::theme;
-use crate::updates::{self, Notice};
+use crate::updates::{self, Click, Notice};
 use crate::ui::status_bar;
 use crate::ui::status_details::{Dismissed, StatusDetails};
 
@@ -173,15 +173,19 @@ impl WorkspaceView {
     }
 }
 
-/// The status bar's notice about updates: a newer release opens its page, any other
-/// answer hides.
+/// The status bar's notice about updates: a newer release downloads its installer, or
+/// opens its page where there is none; a downloaded one restarts code-code into it; any
+/// other answer hides.
 fn update_button(notice: Notice, fg: Hsla) -> Stateful<Div> {
-    let Notice { label, tooltip, url } = notice;
+    let Notice { label, tooltip, click } = notice;
     status_bar::button("update-notice", Icon::new(gpui_kit::assets::IconName::CircleArrowUp), label, fg)
         .tooltip(move |window, cx| Tooltip::new(tooltip.clone()).build(window, cx))
-        .on_click(move |_, _, cx| match &url {
-            Some(url) => cx.open_url(url),
-            None => updates::dismiss(cx),
+        .on_click(move |_, _, cx| match &click {
+            Click::OpenPage(url) => cx.open_url(url),
+            Click::Download => updates::download(cx),
+            Click::Restart => updates::request_restart(cx),
+            Click::Dismiss => updates::dismiss(cx),
+            Click::Nothing => {}
         })
 }
 

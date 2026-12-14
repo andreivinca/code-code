@@ -5,12 +5,13 @@
 //! projects to the code-codes of other machines, which reach it through `ssh` and
 //! the remote plugin's relay (`--remote-stdio`, run by `ssh`, never by a person).
 //! `ssh` also runs it as its askpass helper, to ask for a password in the window.
+//! `code-code update` installs the latest release, as the status bar's update does.
 
 use std::path::{Path, PathBuf};
 
 use code_code_core::events::Event;
 use code_code_core::plugin::{Plugins, ProjectPlugin as _};
-use code_code_core::{Ide, explorer, runtime, state};
+use code_code_core::{Ide, explorer, runtime, state, update};
 use code_code_dotnet::DotNetPlugin;
 use code_code_dotnet::solution::Solution;
 use code_code_go::GoPlugin;
@@ -90,6 +91,40 @@ fn serve(open: Option<PathBuf>) -> anyhow::Result<()> {
     })
 }
 
+/// `code-code update`: download the latest release when it is newer than this code-code
+/// and start its installer, which replaces this code-code once this command has ended.
+/// Where there is no installer, it says where the release is.
+fn update() -> anyhow::Result<()> {
+    attach_console();
+    let Some(release) = update::newer_release()? else {
+        println!("code-code {} is up to date", update::CURRENT);
+        return Ok(());
+    };
+    if !update::CAN_INSTALL {
+        println!("code-code {} is out (this is {}): {}", release.tag, update::CURRENT, release.url);
+        return Ok(());
+    }
+    println!("Downloading code-code {}...", release.tag);
+    let installer = update::download_installer(&release)?;
+    update::start_installer(&installer, false)?;
+    println!("The installer of code-code {} is running", release.tag);
+    Ok(())
+}
+
+/// Print to the terminal that ran this command. code-code.exe is a windowed program, so
+/// Windows gives it no console of its own.
+#[cfg(windows)]
+fn attach_console() {
+    use windows_sys::Win32::System::Console::{ATTACH_PARENT_PROCESS, AttachConsole};
+    // SAFETY: AttachConsole takes no pointers; when there is no parent console it fails and nothing changes.
+    unsafe {
+        AttachConsole(ATTACH_PARENT_PROCESS);
+    }
+}
+
+#[cfg(not(windows))]
+fn attach_console() {}
+
 /// The port the app serves MCP on, as its settings have it; the usual one when the
 /// settings cannot be read.
 fn mcp_port() -> u16 {
@@ -108,6 +143,7 @@ fn main() {
         Some("context") => code_code_mcp::print_context(mcp_port(), args.get(2).map(String::as_str)),
         Some(code_code_remote::RELAY_ARG) => code_code_remote::attach_stdio(),
         Some("serve") => serve(path_arg(2)),
+        Some("update") => update(),
         _ => {
             code_code_gui::run(path_arg(1), plugins());
             Ok(())

@@ -81,7 +81,12 @@ code-code context [project]    # what you have in front of you, as JSON, for age
   while the panel shows) and the MCP server's port; the rest shows the cursor
   position, line endings and encoding of the active file, then the toggles of the editor
   area and the right panel, lit while they show. When a newer code-code has been released, it
-  shows **Update available** with the release's version; click it to open the release's page.
+  shows **Update available** with the release's version. On Windows a click downloads the
+  release's installer, then **Restart to update** closes code-code (asking to save unsaved
+  files first), installs the release and opens code-code again; nothing is downloaded or
+  installed until you click. Elsewhere, and for a release without an installer, a click opens
+  the release's page. From a terminal, `code-code update` does the same: it downloads the
+  installer and starts it.
 - **Errors** show in the bottom right corner until you dismiss them with their **×**: a file
   that cannot be opened or saved, a build or debugger that cannot start, a branch git refuses,
   a remote machine whose code-code speaks another protocol (an update changed what the two

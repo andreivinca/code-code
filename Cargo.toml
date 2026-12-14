@@ -5,7 +5,7 @@ default-members = [".", "crates/core", "crates/chat", "crates/mcp", "crates/gui"
 resolver = "3"
 
 [workspace.package]
-version = "0.0.17"
+version = "0.0.18"
 edition = "2024"
 license = "Apache-2.0"
 publish = false
@@ -75,6 +75,10 @@ code-code-remote.workspace = true
 anyhow.workspace = true
 smol.workspace = true
 ctrlc = "3"
+
+# Lets `code-code update` print to the terminal that ran it (code-code.exe is a windowed program).
+[target.'cfg(windows)'.dependencies]
+windows-sys = { version = "0.61", features = ["Win32_System_Console"] }
 
 # Puts the app's icon in code-code.exe (build.rs).
 [build-dependencies]

@@ -58,7 +58,7 @@
   finds wrong right after a change, without a build, and `wait_for_events` reports
   `diagnostics_changed` (BR-24, BR-52).
 
-- SQL servers (D-25, D-26): PostgreSQL and SQL Server servers as projects, their databases in
+- SQL servers (D-26, D-27): PostgreSQL and SQL Server servers as projects, their databases in
   the right panel, queries with autocomplete and results in the bottom panel, Select Top,
   Edit Top with inline editing, Design, Script as..., and MCP tools for all of it; plugins can
   show forms, trees, grids and runnable texts.

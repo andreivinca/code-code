@@ -425,7 +425,28 @@ Short records of choices that are not obvious from the code. Newest last.
   both listed. The editors do not draw the problems yet; the state they would read is the
   same.
 
-## D-25 SQL servers through each engine's own driver
+## D-25 Updates install with the Windows installer, when the user asks
+
+- **Context:** code-code said when a newer release was out and linked to its page; updating
+  meant downloading the package and unpacking it by hand. A program cannot replace its own
+  executable on Windows while it runs, and the user wants nothing installed without asking.
+- **Decision:** releases ship an MSI for Windows (`installer/code-code.wxs`, WiX 5), per
+  user in `%LOCALAPPDATA%\Programs\code-code`, so installing needs no administrator rights.
+  Its options (PATH, Start menu shortcut, desktop shortcut) are features, which a newer MSI
+  migrates, so it can run without its dialogs and keep them. The status bar's update notice
+  downloads the release's MSI when clicked, checks it is the release's own file (from the
+  repository's release downloads, with the SHA-256 GitHub keeps of it), and a second click
+  closes code-code the way closing the window does, starts `msiexec /passive RELAUNCH=1` and
+  quits; the installer replaces the files and opens code-code again. `code-code update` does
+  the same from a terminal, without reopening. A code-code unpacked from a package gets the
+  installer with its dialogs, and is installed beside the package. Linux and macOS keep
+  their packages; the notice opens the release's page there.
+- **Consequences:** the packages are not signed, so the digest is what vouches for the
+  download, and Windows SmartScreen may warn the first time the MSI is run by hand. A
+  release without an MSI (all before this one) still opens its page. Uninstalling is
+  Windows' Installed apps.
+
+## D-26 SQL servers through each engine's own driver
 
 - **Context:** a machine gets SQL servers besides its solutions and folders: browse their
   databases, open a table's rows and edit them, write queries with completion and run them.
@@ -449,7 +470,7 @@ Short records of choices that are not obvious from the code. Newest last.
   and dropped; tables open with a `LIMIT`. Windows (Kerberos) and Entra ID sign-ins are not
   there yet. aws-lc-rs is a C library built with the crate.
 
-## D-26 Plugins show more than files: forms, trees, views and runnable texts
+## D-27 Plugins show more than files: forms, trees, views and runnable texts
 
 - **Context:** a SQL server is a project with no files: it is added from a form, its
   databases replace the explorer, its queries are tabs never saved that run in a database,
