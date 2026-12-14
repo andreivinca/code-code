@@ -490,7 +490,7 @@ Short records of choices that are not obvious from the code. Newest last.
   tools (`get_tree`, `run_query`, `edit_view`...) are generic. The SQL plugin
   (`crates/plugins/sql`) is the first user; a server's settings are a folder of code-code's
   configuration folder, which the plugin claims, its password in a file only the user reads.
-- **Consequences:** the remote protocol changed (version 7). A view is drawn from the
+- **Consequences:** the remote protocol changed (version 8). A view is drawn from the
   workspace's state, not copied into the window. The dialog and `create_project` add a SQL
   server on this machine only; one on another machine is not there yet, though its servers
   show and work as its other projects do. The password is not in the system's keyring yet.
