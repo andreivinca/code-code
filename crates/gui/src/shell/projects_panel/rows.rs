@@ -1,16 +1,18 @@
-//! The rows of the Projects panel's projects: a tile of the project's kind, its name over
-//! its branch, and at its end what it is doing (running, building, an agent at work)
-//! and whether it has unsaved files.
+//! The rows of the Projects panel's projects: a tile of the project's kind with a dot
+//! while an agent is at work, its name over its branch, and at its end what it is doing
+//! (running, building) and whether it has unsaved files.
 
 use std::path::PathBuf;
 use std::rc::Rc;
 
 use gpui_kit::assets::IconName as AssetIcon;
 use gpui_kit::component::menu::{ContextMenuExt as _, PopupMenuItem};
+use gpui_kit::component::tooltip::Tooltip;
 use gpui_kit::component::{ActiveTheme as _, Icon, IconName, Sizable as _, h_flex, v_flex};
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
 
+use super::agents::AgentActivity;
 use super::super::Shell;
 use code_code_core::plugin::FOLDER_KIND;
 use code_code_core::workspace::RunState;
@@ -52,8 +54,8 @@ pub(super) struct Row {
     pub(super) dirty: bool,
     /// The machine the project runs on; `None` for this one.
     pub(super) machine: Option<String>,
-    /// Whether a coding agent works in the project's folder.
-    pub(super) agents_working: bool,
+    /// What coding agents do in the project's folder; `None` while none is at work.
+    pub(super) agents: Option<AgentActivity>,
 }
 
 /// The rounded square a project's row starts with: `icon` in the color of the project's
@@ -63,7 +65,28 @@ fn tile(icon: Icon, color: Hsla, active: bool, background: Hsla) -> Div {
         true => (color, background),
         false => (color.opacity(0.16), color),
     };
-    div().size(TILE_SIZE).flex_none().flex().items_center().justify_center().rounded(px(7.)).bg(fill).child(icon.with_size(TILE_ICON_SIZE).text_color(ink))
+    div().relative().size(TILE_SIZE).flex_none().flex().items_center().justify_center().rounded(px(7.)).bg(fill).child(icon.with_size(TILE_ICON_SIZE).text_color(ink))
+}
+
+/// The dot on the bottom right corner of row `ix`'s tile while agents are at work, as
+/// `activity` says: violet while one works, orange while one waits for the user; ringed
+/// with the row's background `ring` so it stands off the tile.
+fn agent_dot(ix: usize, activity: AgentActivity, ring: Hsla, cx: &App) -> Stateful<Div> {
+    let (color, says): (Hsla, &'static str) = match activity {
+        AgentActivity::Working => (rgb(theme::BADGE_TEXT).into(), "An agent is working"),
+        AgentActivity::Waiting => (cx.theme().warning, "An agent waits for you"),
+    };
+    div()
+        .id(("agent-dot", ix))
+        .absolute()
+        .bottom(px(-3.))
+        .right(px(-3.))
+        .size(px(10.))
+        .rounded_full()
+        .border_2()
+        .border_color(ring)
+        .bg(color)
+        .tooltip(move |window, cx| Tooltip::new(says).build(window, cx))
 }
 
 /// A short word at a row's end, in `color` on a tint of it, after `mark`.
@@ -76,18 +99,16 @@ fn dot(color: Hsla) -> AnyElement {
     div().size(px(6.)).flex_none().rounded_full().bg(color).into_any_element()
 }
 
-/// What `row` shows at its end of what its project is doing: an agent at work, and its
-/// program running or building.
-fn activity(row: &Row) -> Vec<Div> {
-    let agent: Hsla = rgb(theme::BADGE_TEXT).into();
+/// What `row` shows at its end of what its project is doing: its program running or
+/// building.
+fn activity(row: &Row) -> Option<Div> {
     let running: Hsla = rgb(theme::RUNNING).into();
     let building: Hsla = rgb(theme::BUSY).into();
-    let run = match row.run_state {
+    match row.run_state {
         Some(RunState::Running) => Some(pill(Icon::new(IconName::Play).xsmall().text_color(running).into_any_element(), "Running", running)),
         Some(RunState::Building) => Some(pill(dot(building), "Building", building)),
         _ => None,
-    };
-    row.agents_working.then(|| pill(dot(agent), "Agent", agent)).into_iter().chain(run).collect()
+    }
 }
 
 /// The row of a project at `position` of `list`, whose rows show the projects at `order`
@@ -116,6 +137,10 @@ pub(super) fn project_row(row: Row, position: usize, list: &ProjectList, order: 
         true => theme.sidebar.blend(active_bg),
         false => theme.sidebar.blend(hover),
     };
+    let ring = match row.active {
+        true => theme.sidebar.blend(active_bg),
+        false => theme.sidebar,
+    };
     let name_color = match row.active {
         true => rgb(theme::BRIGHT).into(),
         false => fg,
@@ -142,7 +167,7 @@ pub(super) fn project_row(row: Row, position: usize, list: &ProjectList, order: 
         .when(row.active, |el| el.bg(active_bg))
         .when(!row.active, |el| el.hover(|s| s.bg(hover)))
         .when(held, |el| el.bg(held_bg))
-        .child(tile(icon, color, row.active, theme.sidebar))
+        .child(tile(icon, color, row.active, theme.sidebar).children(row.agents.map(|activity| agent_dot(ix, activity, ring, cx))))
         .child(
             v_flex()
                 .flex_1()
