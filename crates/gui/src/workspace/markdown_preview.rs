@@ -52,7 +52,7 @@ impl WorkspaceView {
                     .on_link_click(move |url, _, window, cx| match link_target(url, &folder) {
                         LinkTarget::Outside => cx.open_url(url),
                         LinkTarget::File(path) => {
-                            let _ = weak.update(cx, |this, cx| this.send(Command::OpenFile { path, focus: true }, window, cx));
+                            let _ = weak.update(cx, |this, cx| this.open_file(path, window, cx));
                         }
                         LinkTarget::Nowhere => {}
                     }),

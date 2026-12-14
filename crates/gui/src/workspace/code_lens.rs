@@ -170,7 +170,7 @@ impl WorkspaceView {
             palette,
             |this, reference, window, cx| {
                 let command = Command::OpenAt { path: reference.path.clone(), line: reference.line as usize, column: reference.column as usize };
-                this.send(command, window, cx);
+                this.show_file(command, window, cx);
             },
             window,
             cx,

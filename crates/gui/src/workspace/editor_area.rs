@@ -2,6 +2,7 @@
 //! under them, and the start page when none is open. Closing a tab with unsaved
 //! changes asks first.
 
+use code_code_core::document;
 use code_code_core::workspace::{Command, Document, Reply, TabList};
 use gpui_kit::component::diff::Diff;
 use gpui_kit::component::input::{Editor, Escape, Replace, Search};
@@ -50,9 +51,13 @@ impl WorkspaceView {
         let Some((id, doc)) = active.and_then(|id| Some((id, self.editors.get(id)?))) else {
             return self.render_empty(cx).into_any_element();
         };
-        let header = doc.markdown_view().map(|shown| self.render_markdown_header(id, shown, cx));
+        let path = self.model.read().document(id).map(|d| d.path.clone()).unwrap_or_default();
+        let header = match doc.markdown_view() {
+            Some(shown) => Some(self.render_markdown_header(id, shown, cx)),
+            None if document::is_web_page(&path) => Some(self.render_web_page_header(path.clone(), cx)),
+            None => None,
+        };
         if let Some(preview) = doc.shown_preview() {
-            let path = self.model.read().document(id).map(|d| d.path.clone()).unwrap_or_default();
             return v_flex()
                 .size_full()
                 .bg(background)

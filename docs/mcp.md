@@ -188,6 +188,7 @@ whatever project a call names:
 | `show_chat` | `project` (required: a project, or `null` to hide), `thread` | Shows the project, with its chat in the Chat panel, right of the Projects panel: its list of threads, or the `thread` given (a `thread_id` of `send_chat_message` or `list_chat_threads`); or hides the panel. Remembered. Returns the `project` whose chat shows, or `null`. |
 | `open_terminal_thread` | `project` (required) | Adds a terminal thread to the project's chat and shows it in the Chat panel, as the terminal button beside **New thread** does: a shell in the project's folder, listed among the chat's threads, where the user runs an agent's own CLI (`claude --remote-control`, to go on from the phone). The shell starts once the thread shows and ends with code-code; the thread stays until closed. Returns the `thread` id and its `title`. |
 | `close_terminal_thread` | `thread` (required) | Ends the shell of a terminal thread and takes the thread out of its chat, as the close button in its header does. Returns the `thread` closed. |
+| `open_in_browser` | `path` (required: an `.html` or `.htm` file), `project` | Shows the page in the default browser of the computer the window runs on, as the **Open in Browser** button above an HTML file's tab does. A page of this computer opens from where it is, with the files it links to; a remote project's page must be open in the editor, and a copy of its text opens from a temporary folder here. Without `project`, the project on this computer holding the file, else the one shown. Returns `path`. |
 
 ### Chat
 

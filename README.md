@@ -201,6 +201,7 @@ The window adds tools for its own layout:
 | `show_lead` | Show this machine's Lead, or another machine's, in the Lead panel, and its projects in the Projects panel |
 | `show_chat` | Show a project's chat in the Chat panel, at one of its threads, or hide it |
 | `open_terminal_thread` / `close_terminal_thread` | Add a terminal thread (a shell in the project's folder) to a project's chat and show it / close one |
+| `open_in_browser` | Show an HTML file in this computer's browser, as Open in Browser above its tab does |
 
 Those, and the tools that only change what a project shows (`open_file`, navigation,
 `reveal_in_explorer`, selecting and moving tabs, the bottom panel), are UI tools: they help the

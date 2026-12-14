@@ -73,6 +73,11 @@ pub fn is_markdown(path: &Path) -> bool {
     language_for(path) == "markdown"
 }
 
+/// Whether `path` is a web page, which a browser can show.
+pub fn is_web_page(path: &Path) -> bool {
+    matches!(crate::paths::extension(path).as_str(), "html" | "htm")
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -87,5 +92,13 @@ mod tests {
         save(&path, &text, format).unwrap();
         assert_eq!(std::fs::read(&path).unwrap(), b"\xEF\xBB\xBFclass A\r\n{\r\n}\r\n");
         let _ = std::fs::remove_file(path);
+    }
+
+    #[test]
+    fn web_pages_are_html_files_only() {
+        assert!(is_web_page(Path::new("/tmp/mockup.html")));
+        assert!(is_web_page(Path::new("INDEX.HTM")));
+        assert!(!is_web_page(Path::new("App.csproj")));
+        assert!(!is_web_page(Path::new("page.cshtml")));
     }
 }

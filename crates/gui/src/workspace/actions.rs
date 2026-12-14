@@ -284,7 +284,7 @@ impl WorkspaceView {
             }
             QuickOpen::new(workspace.explorer(), &dir, recent)
         };
-        self.show_palette(files, |this, path, window, cx| this.send(Command::OpenFile { path: path.clone(), focus: true }, window, cx), window, cx);
+        self.show_palette(files, |this, path, window, cx| this.open_file(path.clone(), window, cx), window, cx);
     }
 
     fn on_open_file(&mut self, _: &OpenFile, window: &mut Window, cx: &mut Context<Self>) {
@@ -296,7 +296,7 @@ impl WorkspaceView {
             }
             let _ = this.update_in(cx, |this, window, cx| {
                 for path in paths {
-                    this.send(Command::OpenFile { path, focus: true }, window, cx);
+                    this.open_file(path, window, cx);
                 }
             });
         })
@@ -310,7 +310,7 @@ impl WorkspaceView {
     /// Open the suggestions the MCP server gives agents, a file of the code-code app.
     fn on_open_agent_instructions(&mut self, _: &OpenAgentInstructions, window: &mut Window, cx: &mut Context<Self>) {
         match agent_instructions::ensure() {
-            Ok(path) => self.send(Command::OpenFile { path, focus: true }, window, cx),
+            Ok(path) => self.open_file(path, window, cx),
             Err(error) => self.report(&error),
         }
     }

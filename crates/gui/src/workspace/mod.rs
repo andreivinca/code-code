@@ -23,6 +23,7 @@ mod status_bar;
 mod terminal_panel;
 mod terminal_tabs;
 mod title_bar;
+pub(crate) mod web_page;
 
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
@@ -216,6 +217,7 @@ impl WorkspaceView {
         let search_events = cx.subscribe_in(&search, window, |this, _, event: &SearchEvent, window, cx| match event {
             SearchEvent::OpenAt { path, line, column, len } => {
                 let (path, line, column, len) = (path.clone(), *line, *column, *len);
+                this.show_editor_area(cx);
                 this.send_then(Command::OpenAt { path, line, column }, window, cx, move |this, _, _, cx| this.select_from_cursor(len, cx));
             }
         });
@@ -224,7 +226,7 @@ impl WorkspaceView {
         let changes_events = cx.subscribe_in(&changes, window, |this, panel, event: &ChangesEvent, window, cx| match event {
             ChangesEvent::OpenDiff(change) => {
                 if let Some(root) = panel.read(cx).root() {
-                    this.send(Command::OpenDiff { change: change.clone(), root }, window, cx);
+                    this.show_file(Command::OpenDiff { change: change.clone(), root }, window, cx);
                 }
             }
             ChangesEvent::LayoutChosen(layout) => cx.emit(WorkspaceEvent::SetChangesLayout(*layout)),
@@ -271,6 +273,18 @@ impl WorkspaceView {
     /// The port the MCP server listens on, which the status bar and the menu show.
     fn mcp_port(&self) -> u16 {
         self.state.borrow().mcp_port()
+    }
+
+    /// Open the file at `path` for the user, with the keyboard in it.
+    pub fn open_file(&mut self, path: PathBuf, window: &mut Window, cx: &mut Context<Self>) {
+        self.show_file(Command::OpenFile { path, focus: true }, window, cx);
+    }
+
+    /// Pass on `command`, which shows the user a file, showing the editor area for it at
+    /// once rather than when the workspace answers (a remote one answers later).
+    fn show_file(&mut self, command: Command, window: &mut Window, cx: &mut Context<Self>) {
+        self.show_editor_area(cx);
+        self.send(command, window, cx);
     }
 
     /// Pass `command` on to the workspace, then show at once what it changed (a remote

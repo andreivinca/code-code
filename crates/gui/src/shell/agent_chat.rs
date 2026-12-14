@@ -94,7 +94,7 @@ impl AgentChat {
                 };
                 let path = Path::new(&cwd).join(rel_path);
                 window.defer(cx, move |window, cx| {
-                    let _ = shell.update(cx, |shell, cx| shell.open_chat_file(machine.as_deref(), path, window, cx));
+                    let _ = shell.update(cx, |shell, cx| shell.open_chat_file(machine.as_deref(), Path::new(&cwd), path, window, cx));
                 });
             }
             StoreEvent::OpenTurnDiff { thread_id, turn_id, path: None } => {

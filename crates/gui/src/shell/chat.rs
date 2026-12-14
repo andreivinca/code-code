@@ -36,21 +36,22 @@ impl Shell {
         }
     }
 
-    /// Open the file at `path` on `machine` (this one for `None`), which a chat names,
-    /// in the editor of the project there that holds it, else of the first project listed
-    /// there (a file outside the projects, like a temporary one), showing the project.
-    pub fn open_chat_file(&mut self, machine: Option<&str>, path: PathBuf, window: &mut Window, cx: &mut Context<Self>) {
-        let Some(ix) = self.ide.read().chat_project(machine, &path) else {
+    /// Open the file at `path` on `machine` (this one for `None`), which the chat of
+    /// folder `dir` names, in the editor of the project there that holds the file, else of
+    /// the chat's own project (a file outside the projects, like a temporary one), showing
+    /// the project.
+    pub fn open_chat_file(&mut self, machine: Option<&str>, dir: &Path, path: PathBuf, window: &mut Window, cx: &mut Context<Self>) {
+        let holding = {
+            let ide = self.ide.read();
+            ide.project_holding(machine, &path).or_else(|| ide.chat_project(machine, dir))
+        };
+        let Some(ix) = holding else {
             self.show_error("Could not open the file", &format!("No project is open on {}", machine.unwrap_or("this computer")), cx);
             return;
         };
         self.activate(ix, window, cx);
-        let workspace = {
-            let ide = self.ide.read();
-            ide.projects()[ix].handle(ide.frontend())
-        };
-        if let Some(workspace) = workspace {
-            drop(workspace.send(Command::OpenFile { path, focus: true }));
+        if let Some(view) = self.current_view() {
+            view.update(cx, |view, cx| view.open_file(path, window, cx));
         }
     }
 
