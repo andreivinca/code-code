@@ -41,9 +41,8 @@ code-code context [project]    # what you have in front of you, as JSON, for age
   added here removes it.
 - **Chat panel** (right of the Projects panel): the chat with coding agents of the project
   shown. It follows the project: switching projects switches chats, and coming back finds
-  the chat as it was left, like the project's tabs and terminals. The chat
-  button on a project's row (shown on hover, and lit while its chat shows) shows it or hides
-  it; the speech bubbles at the left of the status bar, ☰ > View > Chat or **View: Toggle Chat** do the same for the project shown. It opens
+  the chat as it was left, like the project's tabs and terminals. The speech bubbles at the left
+  of the status bar, ☰ > View > Chat or **View: Toggle Chat** show it or hide it for the project shown. It opens
   where you left it, even after a restart: on the thread you had open, or else on the list
   of threads (the first time, too): search them, click one to open its chat, or start a new one with
   the dashed **New thread** row at the top of the list; the Threads icon (speech bubbles) at the top left of a
