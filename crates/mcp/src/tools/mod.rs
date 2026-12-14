@@ -79,6 +79,7 @@ pub enum Tool {
     SaveAll,
     CloseFile,
     MoveFileTab,
+    SetMarkdownView,
     SearchFiles,
     ListFiles,
     RunExplorerAction,
@@ -131,7 +132,7 @@ impl Tool {
             | Tool::CreateFile | Tool::CreateFolder | Tool::Rename | Tool::Move | Tool::CopyFile | Tool::Delete
             | Tool::GoToDefinition | Tool::FindReferences | Tool::GetFileOutline | Tool::GetHover | Tool::SearchSymbols | Tool::GetDiagnostics | Tool::ReadFile
             | Tool::EditFile | Tool::WriteFile | Tool::SaveFile | Tool::SaveAll
-            | Tool::CloseFile | Tool::MoveFileTab | Tool::SearchFiles | Tool::ListFiles | Tool::RunExplorerAction
+            | Tool::CloseFile | Tool::MoveFileTab | Tool::SetMarkdownView | Tool::SearchFiles | Tool::ListFiles | Tool::RunExplorerAction
             | Tool::GetGitChanges | Tool::ListBranches | Tool::SwitchBranch | Tool::WaitForEvents | Tool::GetEditorContext
             | Tool::ListChatThreads | Tool::SendChatMessage | Tool::GetChatThread | Tool::StopChat | Tool::SetChatThread
             | Tool::ListChatModels | Tool::AnswerChatRequest | Tool::ManageChatQueue | Tool::RetryChatTurn
@@ -153,6 +154,7 @@ impl Tool {
                 | Tool::SelectTerminalText
                 | Tool::SetBottomPanelVisibility
                 | Tool::MoveFileTab
+                | Tool::SetMarkdownView
                 | Tool::MoveProject
                 | Tool::OpenAgentInstructions
         )
@@ -222,7 +224,7 @@ mod tests {
             "continue", "step", "pause", "evaluate", "add_watch", "remove_watch", "get_watches", "create_file",
             "create_folder", "rename", "move", "copy_file", "delete", "go_to_definition", "find_references", "get_file_outline", "get_hover",
             "search_symbols", "get_diagnostics", "read_file", "edit_file",
-            "write_file", "save_file", "save_all", "close_file", "move_file_tab", "search_files", "list_files",
+            "write_file", "save_file", "save_all", "close_file", "move_file_tab", "set_markdown_view", "search_files", "list_files",
             "run_explorer_action", "get_git_changes", "list_branches", "switch_branch", "close_project",
             "move_project", "list_machines", "remove_machine", "wait_for_events", "get_editor_context",
             "get_agent_instructions", "open_agent_instructions", "list_chat_threads", "send_chat_message",
@@ -238,7 +240,7 @@ mod tests {
         let window_tool = json!({ "name": "select_right_panel_tab", "description": "Show a tab." });
         let listed = super::catalog(&[], &[window_tool]);
         let find = |name: &str| listed.iter().find(|t| t["name"] == name).cloned().unwrap_or_default();
-        for name in ["select_right_panel_tab", "open_file", "reveal_in_explorer"] {
+        for name in ["select_right_panel_tab", "open_file", "reveal_in_explorer", "set_markdown_view"] {
             assert!(find(name)["description"].as_str().unwrap_or_default().starts_with("UI tool: "), "{name}");
             assert_eq!(find(name)["_meta"]["code-code/category"], "ui", "{name}");
         }

@@ -39,6 +39,15 @@ pub struct Document {
     changes: TextChanges,
     /// Grows when the engine moves the caret.
     cursor_revision: u64,
+    /// How the tab shows a Markdown file; `None` for other files and for diffs.
+    markdown_view: Option<MarkdownView>,
+}
+
+/// How the tab of a Markdown file shows it: its source in the editor, or rendered.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub enum MarkdownView {
+    Source,
+    Preview,
 }
 
 /// What a document tab shows: a file to edit, or a file's git changes (read-only).
@@ -108,7 +117,15 @@ impl TextChanges {
 impl Document {
     fn new(path: PathBuf, content: Content) -> Self {
         let title = paths::file_name(&path);
-        Self { id: DocumentId::next(), path, title, content, dirty: false, cursor: Position::default(), selection: None, changes: TextChanges::default(), cursor_revision: 0 }
+        let markdown_view = markdown_view_for(&path, &content, None);
+        Self { id: DocumentId::next(), path, title, content, dirty: false, cursor: Position::default(), selection: None, changes: TextChanges::default(), cursor_revision: 0, markdown_view }
+    }
+
+    /// The document now shows the file at `path`, which it moved or was renamed to.
+    pub(super) fn move_to(&mut self, path: PathBuf) {
+        self.title = paths::file_name(&path);
+        self.markdown_view = markdown_view_for(&path, &self.content, self.markdown_view);
+        self.path = path;
     }
 
     /// Identifies the document for as long as it is open. Its tab may move and
@@ -176,11 +193,23 @@ impl Document {
         self.cursor_revision
     }
 
+    /// How the tab shows the file, when it is a Markdown file.
+    pub fn markdown_view(&self) -> Option<MarkdownView> {
+        self.markdown_view
+    }
+
     /// Put the caret at `position`, as the engine moving it.
     fn move_cursor(&mut self, position: Position) {
         self.cursor = position;
         self.cursor_revision += 1;
     }
+}
+
+/// How a document of `content` showing the file `path` shows it: as it did
+/// (`current`) or rendered while it is a Markdown file, and `None` otherwise.
+fn markdown_view_for(path: &Path, content: &Content, current: Option<MarkdownView>) -> Option<MarkdownView> {
+    let markdown = matches!(content, Content::Text { .. }) && document::is_markdown(path);
+    markdown.then(|| current.unwrap_or(MarkdownView::Preview))
 }
 
 impl TabList<Document> {
@@ -328,6 +357,15 @@ impl Workspace {
         let path = doc.path.clone();
         self.server_text_changed(&path);
         self.changed();
+    }
+
+    /// Show the Markdown document `id` as its source or rendered.
+    pub fn set_markdown_view(&mut self, id: DocumentId, view: MarkdownView) -> anyhow::Result<()> {
+        let doc = self.document_mut(id).ok_or_else(|| anyhow::anyhow!("The document was closed"))?;
+        anyhow::ensure!(doc.markdown_view.is_some(), "{} is not a Markdown file", doc.title);
+        doc.markdown_view = Some(view);
+        self.changed();
+        Ok(())
     }
 
     /// An editor's caret moved, or what it selects changed (`None`: nothing is selected).
@@ -522,8 +560,9 @@ mod tests {
 
     use lsp_types::Range;
 
-    use super::{Content, Document, clamp};
+    use super::{Content, Document, MarkdownView, clamp};
     use crate::document::TextFormat;
+    use crate::git::{Change, ChangeKind};
 
     #[test]
     fn positions_stay_inside_the_text() {
@@ -541,5 +580,27 @@ mod tests {
         assert_eq!(doc.selected_text().as_deref(), Some("éllo\nwö"));
         doc.selection = Some(Range::new(Position::new(1, 3), Position::new(9, 0)));
         assert_eq!(doc.selected_text().as_deref(), Some("ld\n"));
+    }
+
+    #[test]
+    fn a_markdown_file_opens_rendered_and_keeps_its_view_while_it_stays_markdown() {
+        let text = || Content::Text { text: "# Title\n".into(), format: TextFormat::default() };
+        assert_eq!(Document::new("notes.txt".into(), text()).markdown_view(), None);
+        let mut doc = Document::new("README.md".into(), text());
+        assert_eq!(doc.markdown_view(), Some(MarkdownView::Preview));
+        doc.markdown_view = Some(MarkdownView::Source);
+        doc.move_to("docs/README.markdown".into());
+        assert_eq!(doc.markdown_view(), Some(MarkdownView::Source));
+        doc.move_to("docs/README.txt".into());
+        assert_eq!(doc.markdown_view(), None);
+        doc.move_to("docs/README.md".into());
+        assert_eq!(doc.markdown_view(), Some(MarkdownView::Preview));
+    }
+
+    #[test]
+    fn a_markdown_file_s_changes_are_not_rendered() {
+        let change = Change { path: "README.md".into(), rel: "README.md".into(), kind: ChangeKind::Modified };
+        let doc = Document::new("README.md".into(), Content::Diff { change, root: ".".into(), patch: None });
+        assert_eq!(doc.markdown_view(), None);
     }
 }

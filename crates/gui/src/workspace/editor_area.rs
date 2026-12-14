@@ -45,16 +45,26 @@ impl WorkspaceView {
     }
 
     pub(super) fn render_editor_area(&self, cx: &mut Context<Self>) -> AnyElement {
-        let theme = cx.theme();
+        let background = cx.theme().background;
         let active = self.model.read().docs().active().map(Document::id);
         let Some((id, doc)) = active.and_then(|id| Some((id, self.editors.get(id)?))) else {
             return self.render_empty(cx).into_any_element();
         };
+        let header = doc.markdown_view().map(|shown| self.render_markdown_header(id, shown, cx));
+        if let Some(preview) = doc.shown_preview() {
+            let path = self.model.read().document(id).map(|d| d.path.clone()).unwrap_or_default();
+            return v_flex()
+                .size_full()
+                .bg(background)
+                .children(header)
+                .child(self.render_markdown_preview(&path, preview, cx))
+                .into_any_element();
+        }
         let find_bar = doc.find_bar.clone();
         let (open_find, open_replace, close_find) = (find_bar.clone(), find_bar.clone(), find_bar.clone());
         div()
             .size_full()
-            .bg(theme.background)
+            .bg(background)
             .key_context(KEY_CONTEXT)
             .on_action(move |_: &Search, window, cx| open_find.update(cx, |bar, cx| bar.open(false, window, cx)))
             .on_action(move |_: &Replace, window, cx| open_replace.update(cx, |bar, cx| bar.open(true, window, cx)))
@@ -75,7 +85,7 @@ impl WorkspaceView {
                     });
                     let code_lens = self.render_code_lens(id, editor, cx);
                     el.capture_any_mouse_down(gutter).child(
-                        v_flex().size_full().child(find_bar).child(
+                        v_flex().size_full().children(header).child(find_bar).child(
                             div()
                                 .relative()
                                 .flex_1()

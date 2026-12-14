@@ -143,6 +143,7 @@ async fn server_tool(ide: &Model<Ide>, tool: Tool, args: &ToolArgs) -> anyhow::R
         Tool::SaveAll => editing::save_all(ide, args),
         Tool::CloseFile => editing::close_file(ide, args),
         Tool::MoveFileTab => editing::move_file_tab(ide, args),
+        Tool::SetMarkdownView => editing::set_markdown_view(ide, args),
         Tool::SearchFiles => explorer::search_files(ide, args).await,
         Tool::ListFiles => explorer::list_files(ide, args),
         Tool::RunExplorerAction => explorer::run_explorer_action(ide, args),

@@ -134,6 +134,7 @@ work on workpc. Every tool that acts on a project takes it.
 | `save_all` | `project` | Saves every open file with unsaved changes. Returns `saved` and `unsaved_left`. |
 | `close_file` | `path` (required), `discard` (default false), `project` | Closes the file's tab; with unsaved changes only when `discard` (they are lost). |
 | `move_file_tab` | `path`, `to` (both required: a zero-based tab index), `project` | Moves the open file's tab there, as dragging it does; the same tab stays active and the project remembers the order. Returns `open_files` in their new order. |
+| `set_markdown_view` | `path`, `view` (both required; `view` is `source` or `preview`), `project` | Shows an open Markdown file's tab as its source in the editor or rendered, as the Source / Preview switch above it does. A Markdown file opens rendered, and each tab keeps its view while it is open. Returns `path` and `view`. |
 | `search_files` | `query` (required), `match_case`, `whole_word`, `regex` (all default false), `max_matches` (default 200), `project` | The Search panel: the matching lines of the project's files (those the explorer lists), each with 1-based `line`, `column` and `text`. Reads the saved files. Returns `total_matches` and `truncated`. |
 | `list_files` | `path` (a row to start from), `depth` (default 3), `project` | The explorer's tree: each row's `row` id, `label`, `kind` (`root`, `group`, `project`, `folder`, `file`), `path` and the `actions` of its context menu; rows below `depth` give `children_count`. |
 | `run_explorer_action` | `row`, `action` (both required: an id and an action label from `list_files`), `project` | Does what that context menu entry does: build one project of a solution, Set as Startup Project, open its file. A build runs on; follow it with `get_status` and `get_build_errors`. |
@@ -167,7 +168,7 @@ agents to use them only to show the user something.
 
 What a project shows is the engine's, so every window of the project follows it, on any machine:
 `open_file`, `navigate_back` / `navigate_forward`, `reveal_in_explorer`, `select_terminal`,
-`move_terminal`, `select_terminal_text`, `set_bottom_panel_visibility`, `move_file_tab`,
+`move_terminal`, `select_terminal_text`, `set_bottom_panel_visibility`, `move_file_tab`, `set_markdown_view`,
 `move_project` and `open_agent_instructions`.
 
 How the window lays itself out is the window's own, so the window adds these tools when it starts

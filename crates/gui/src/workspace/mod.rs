@@ -15,6 +15,7 @@ mod editor_area;
 mod editors;
 mod explorer_edit;
 mod explorer_view;
+mod markdown_preview;
 mod overlays;
 mod remote;
 mod side_panel;

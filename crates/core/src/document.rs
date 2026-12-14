@@ -68,6 +68,11 @@ pub fn language_for(path: &Path) -> &'static str {
     }
 }
 
+/// Whether `path` is a Markdown file, which can be shown rendered.
+pub fn is_markdown(path: &Path) -> bool {
+    language_for(path) == "markdown"
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

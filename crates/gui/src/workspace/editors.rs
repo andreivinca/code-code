@@ -13,13 +13,14 @@ use code_code_core::debugger::LineEdit;
 use code_code_core::events::DocumentId;
 use code_code_core::language_server::utf16_column;
 use code_code_core::handle::{WeakWorkspaceHandle, WorkspaceHandle};
-use code_code_core::workspace::{Command, Content, Reply, TextSource};
+use code_code_core::workspace::{Command, Content, MarkdownView, Reply, TextSource};
 use code_code_core::{document, paths};
 use gpui_kit::component::diff::{DiffFile, DiffState};
 use gpui_kit::component::input::{
     DefinitionProvider, EditorState, GutterColumn, InputEditsEvent, InputEvent, InputHit, InputHitArea, LineDecoration,
     LineDecorationCollection, LineDecorationProvider, Position, Rope, RopeExt, ShowDocumentHandler, TabSize,
 };
+use gpui_kit::component::text::TextViewState;
 use gpui_kit::*;
 use lsp_types::{LocationLink, Uri};
 
@@ -48,16 +49,56 @@ pub(super) struct DocEditor {
     goes_to_definitions: bool,
     /// The reference counts above its symbols, while it goes to definitions.
     pub(super) code_lens: Option<CodeLens>,
+    /// How the tab shows a Markdown file, as the engine said last; `None` for other files.
+    markdown_view: Option<MarkdownView>,
+    /// The rendered Markdown, made the first time the tab shows it rendered.
+    preview: Option<Entity<TextViewState>>,
     /// The breakpoints and current statement its editor draws; none in a diff.
     _marks: Option<LineDecorationCollection>,
     _subscriptions: Vec<Subscription>,
 }
 
 impl DocEditor {
+    fn new(view: DocView, find_bar: Entity<FindBar>, text_revision: u64, marks: Option<LineDecorationCollection>, subscriptions: Vec<Subscription>) -> Self {
+        Self {
+            view,
+            find_bar,
+            text_revision,
+            cursor_revision: 0,
+            goes_to_definitions: false,
+            code_lens: None,
+            markdown_view: None,
+            preview: None,
+            _marks: marks,
+            _subscriptions: subscriptions,
+        }
+    }
+
     pub(super) fn editor(&self) -> Option<&Entity<EditorState>> {
         match &self.view {
             DocView::Editor(editor) => Some(editor),
             DocView::Diff(_) => None,
+        }
+    }
+
+    /// How the tab shows a Markdown file; `None` for other files.
+    pub(super) fn markdown_view(&self) -> Option<MarkdownView> {
+        self.markdown_view
+    }
+
+    /// The rendered Markdown, while the tab shows it.
+    pub(super) fn shown_preview(&self) -> Option<&Entity<TextViewState>> {
+        self.preview.as_ref().filter(|_| self.markdown_view == Some(MarkdownView::Preview))
+    }
+
+    /// Show a Markdown file as the engine says (`None` once it is no longer one), its text being `text`.
+    fn show_markdown(&mut self, markdown_view: Option<MarkdownView>, text: &str, cx: &mut App) {
+        self.markdown_view = markdown_view;
+        match (markdown_view, &self.preview) {
+            (None, _) => self.preview = None,
+            (Some(MarkdownView::Source), _) => {}
+            (Some(MarkdownView::Preview), Some(preview)) => preview.update(cx, |state, cx| state.set_text(text, cx)),
+            (Some(MarkdownView::Preview), None) => self.preview = Some(cx.new(|cx| TextViewState::markdown(text, cx))),
         }
     }
 }
@@ -82,10 +123,16 @@ impl Editors {
 
     /// Give document `id` the keyboard.
     pub(super) fn focus(&self, id: DocumentId, window: &mut Window, cx: &mut App) {
-        match self.0.get(&id).map(|doc| &doc.view) {
-            Some(DocView::Editor(editor)) => editor.update(cx, |e, cx| e.focus(window, cx)),
-            Some(DocView::Diff(state)) => state.read(cx).focus_handle(cx).focus(window, cx),
-            None => {}
+        let Some(doc) = self.0.get(&id) else {
+            return;
+        };
+        if let Some(preview) = doc.shown_preview() {
+            preview.read(cx).focus_handle().clone().focus(window, cx);
+            return;
+        }
+        match &doc.view {
+            DocView::Editor(editor) => editor.update(cx, |e, cx| e.focus(window, cx)),
+            DocView::Diff(state) => state.read(cx).focus_handle(cx).focus(window, cx),
         }
     }
 
@@ -109,14 +156,14 @@ impl Editors {
     }
 
     /// Apply what others changed in document `id`: its text (the engine, or another
-    /// window), its caret, and whether its language server goes to definitions (it
-    /// may have been renamed).
+    /// window), its caret, whether its language server goes to definitions (it
+    /// may have been renamed), and how it shows a Markdown file.
     fn take_changes(&mut self, model: &WorkspaceHandle, id: DocumentId, window: &mut Window, cx: &mut Context<WorkspaceView>) {
         let Some(view) = self.0.get_mut(&id) else {
             return;
         };
         let own = model.frontend().map(TextSource::Frontend);
-        let (text, cursor, goes_to_definitions) = {
+        let (text, cursor, goes_to_definitions, markdown) = {
             let workspace = model.read();
             let Some(doc) = workspace.document(id) else {
                 return;
@@ -124,12 +171,23 @@ impl Editors {
             let version = doc.changes().version();
             let text = (version != view.text_revision).then(|| (version, Some(doc.changes().source()) != own, Shown::of(doc.content())));
             let cursor = (doc.cursor_revision() != view.cursor_revision).then(|| (doc.cursor_revision(), doc.cursor()));
-            (text, cursor, workspace.goes_to_definitions(id))
+            let markdown = (doc.markdown_view() != view.markdown_view).then(|| (doc.markdown_view(), doc.text().unwrap_or_default().to_string()));
+            (text, cursor, workspace.goes_to_definitions(id), markdown)
         };
+        if let Some((markdown_view, text)) = markdown {
+            view.show_markdown(markdown_view, &text, cx);
+        }
         if let Some((revision, theirs, shown)) = text {
             view.text_revision = revision;
             match (&view.view, shown) {
-                (DocView::Editor(editor), Shown::Text(text)) if theirs => replace_text(editor, text, window, cx),
+                (DocView::Editor(editor), Shown::Text(text)) => {
+                    if let Some(preview) = view.shown_preview() {
+                        preview.update(cx, |state, cx| state.set_text(&text, cx));
+                    }
+                    if theirs {
+                        replace_text(editor, text, window, cx);
+                    }
+                }
                 (DocView::Diff(state), Shown::Diff(Some(patch))) => {
                     let files = DiffFile::parse(&patch).unwrap_or_default();
                     state.update(cx, |state, cx| state.set_files(files, cx));
@@ -199,16 +257,7 @@ fn open(model: &WorkspaceHandle, id: DocumentId, window: &mut Window, cx: &mut C
             let files = patch.as_deref().and_then(|patch| DiffFile::parse(patch).ok()).unwrap_or_default();
             let state = cx.new(|cx| DiffState::new(files, cx));
             let find_bar = cx.new(|cx| FindBar::for_diff(state.clone(), window, cx));
-            DocEditor {
-                view: DocView::Diff(state),
-                find_bar,
-                text_revision,
-                cursor_revision: 0,
-                goes_to_definitions: false,
-                code_lens: None,
-                _marks: None,
-                _subscriptions: Vec::new(),
-            }
+            DocEditor::new(DocView::Diff(state), find_bar, text_revision, None, Vec::new())
         }
     };
     Some(editor)
@@ -265,16 +314,7 @@ fn open_editor(
         }
     });
     let find_bar = cx.new(|cx| FindBar::for_editor(editor.clone(), window, cx));
-    DocEditor {
-        view: DocView::Editor(editor),
-        find_bar,
-        text_revision,
-        cursor_revision: 0,
-        goes_to_definitions: false,
-        code_lens: None,
-        _marks: Some(marks),
-        _subscriptions: vec![changes, edits, caret],
-    }
+    DocEditor::new(DocView::Editor(editor), find_bar, text_revision, Some(marks), vec![changes, edits, caret])
 }
 
 /// Give an editor with code intelligence Go to Definition, or take it away (`None`).

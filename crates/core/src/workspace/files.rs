@@ -21,8 +21,7 @@ impl Workspace {
             };
             let old = self.docs[ix].path.clone();
             let doc = &mut self.docs[ix];
-            doc.title = paths::file_name(&path);
-            doc.path = path.clone();
+            doc.move_to(path.clone());
             if !doc.is_diff() {
                 self.server_doc_moved(&old, &path);
             }

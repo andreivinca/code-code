@@ -2,7 +2,7 @@
 //! closing its tab. Every window shows an agent's change as it happens.
 
 use code_code_core::runtime::Model;
-use code_code_core::workspace::WorkspaceState as _;
+use code_code_core::workspace::{MarkdownView, WorkspaceState as _};
 use code_code_core::Ide;
 use serde_json::{Value, json};
 
@@ -108,6 +108,23 @@ pub(super) fn move_file_tab(ide: &Model<Ide>, args: &ToolArgs) -> anyhow::Result
     })?;
     let open: Vec<_> = workspace.read().docs().iter().map(|doc| doc.path.clone()).collect();
     Ok(json!({ "moved": path, "to": to, "open_files": open }))
+}
+
+/// Show an open Markdown file's tab as its source or rendered.
+pub(super) fn set_markdown_view(ide: &Model<Ide>, args: &ToolArgs) -> anyhow::Result<Value> {
+    let (path, workspace) = path_and_workspace(ide, args)?;
+    let name = args.required_string("view")?;
+    let view = match name {
+        "source" => MarkdownView::Source,
+        "preview" => MarkdownView::Preview,
+        other => anyhow::bail!("Unknown view '{other}': source or preview"),
+    };
+    workspace.update(|w| {
+        let ix = w.file_document(&path).ok_or_else(|| anyhow::anyhow!("{} is not open in the editor", path.display()))?;
+        let id = w.docs()[ix].id();
+        w.set_markdown_view(id, view)
+    })?;
+    Ok(json!({ "path": path, "view": name }))
 }
 
 /// `text` with `\n` line ends, as the engine holds every document's text.

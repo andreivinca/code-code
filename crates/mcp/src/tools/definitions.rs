@@ -516,6 +516,17 @@ impl Tool {
                 }), &["path", "to"]),
                 "annotations": { "destructiveHint": false, "idempotentHint": true },
             }),
+            Tool::SetMarkdownView => json!({
+                "name": name,
+                "title": "Set Markdown view",
+                "description": "Show an open Markdown file's tab as its source or rendered, as the Source / Preview switch above it does. A Markdown file opens rendered; each tab keeps its view while it is open.",
+                "inputSchema": schema(json!({
+                    "path": { "type": "string", "description": "Absolute path of an open Markdown file." },
+                    "view": { "type": "string", "enum": ["source", "preview"], "description": "The source in the editor, or the rendered Markdown." },
+                    "project": project(),
+                }), &["path", "view"]),
+                "annotations": { "destructiveHint": false, "idempotentHint": true },
+            }),
             Tool::SearchFiles => json!({
                 "name": name,
                 "title": "Search in files",

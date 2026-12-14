@@ -9,7 +9,7 @@ use std::pin::Pin;
 use lsp_types::{LocationLink, Position, Range, Uri};
 use serde::{Deserialize, Serialize};
 
-use super::{DebugSection, Reference, Step, SymbolReferences, VariableTree, Workspace, WorkspaceState as _};
+use super::{DebugSection, MarkdownView, Reference, Step, SymbolReferences, VariableTree, Workspace, WorkspaceState as _};
 use crate::debugger::LineEdit;
 use crate::events::{DocumentId, Event, FrontendId, TerminalId};
 use crate::explorer;
@@ -40,6 +40,8 @@ pub enum Command {
     /// The frontend's editor changed the text to `text`.
     SetDocumentText { id: DocumentId, text: String },
     SetCursor { id: DocumentId, position: Position, selection: Option<Range> },
+    /// Show the Markdown document `id` as its source or rendered.
+    SetMarkdownView { id: DocumentId, view: MarkdownView },
     /// Line edits of an editor, which breakpoints follow.
     FollowEdits { id: DocumentId, edits: Vec<LineEdit> },
     OpenDiff { change: Change, root: PathBuf },
@@ -207,6 +209,7 @@ impl Workspace {
             Command::MoveDocument { from, to } => self.move_document(from, to),
             Command::SetDocumentText { id, text } => self.set_document_text(id, text, origin),
             Command::SetCursor { id, position, selection } => self.set_cursor(id, position, selection),
+            Command::SetMarkdownView { id, view } => return unit(self.set_markdown_view(id, view)),
             Command::FollowEdits { id, edits } => self.follow_edits(id, &edits),
             Command::OpenDiff { change, root } => self.open_diff(change, root),
             Command::NavigateHistory { backward } => {
