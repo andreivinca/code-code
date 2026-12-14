@@ -44,7 +44,7 @@ pub use actions::bind_keys;
 use crate::panels::changes::{ChangesEvent, ChangesPanel};
 use crate::panels::debug::DebugPanel;
 use crate::panels::search::{SearchEvent, SearchPanel};
-use crate::shell::{ChatPanel, LeadPanel, ProjectsPanel};
+use crate::shell::{ChatPanel, ColumnPanel, LeadPanel, ProjectsPanel};
 use crate::terminal::TerminalView;
 use crate::ui::status_bar::PopupAnchor;
 use crate::ui::tabs::StripScroll;
@@ -87,7 +87,14 @@ impl Panels {
 impl ColumnWidths {
     /// The width of the whole column; `None` while every panel of it is hidden.
     fn total(self) -> Option<Pixels> {
-        [self.lead, self.projects, self.chat].into_iter().flatten().reduce(|total, width| total + width)
+        self.shown().map(|(_, width)| width).reduce(|total, width| total + width)
+    }
+
+    /// The panels that show, in their order, with their widths.
+    fn shown(self) -> impl Iterator<Item = (ColumnPanel, Pixels)> {
+        [(ColumnPanel::Lead, self.lead), (ColumnPanel::Projects, self.projects), (ColumnPanel::Chat, self.chat)]
+            .into_iter()
+            .filter_map(|(panel, width)| Some((panel, width?)))
     }
 }
 
@@ -475,23 +482,44 @@ impl WorkspaceView {
     /// of the status bar. When it is to `Fill`, its last panel takes the width the
     /// others leave.
     fn render_left_column(&self, widths: ColumnWidths, width: ColumnWidth) -> Div {
-        let shown: Vec<(Pixels, AnyView)> = [
-            (widths.lead, AnyView::from(self.panels.lead.clone())),
-            (widths.projects, AnyView::from(self.panels.projects.clone())),
-            (widths.chat, AnyView::from(self.panels.chat.clone())),
-        ]
-        .into_iter()
-        .filter_map(|(panel_width, panel)| Some((panel_width?, panel)))
-        .collect();
+        let shown: Vec<(ColumnPanel, Pixels)> = widths.shown().collect();
         let last = shown.len().saturating_sub(1);
-        let panels = shown.into_iter().enumerate().map(|(ix, (panel_width, panel))| {
+        let panels = shown.iter().enumerate().map(|(ix, &(panel, panel_width))| {
             let slot = match width {
                 ColumnWidth::Fill if ix == last => ColumnWidth::Fill,
                 _ => ColumnWidth::Panels(panel_width),
             };
-            slot.apply(div().h_full()).child(panel)
+            // The splitter on the edge before it, which the column's last panel has
+            // at its own edge: `render_column_splitter`.
+            let before = ix.checked_sub(1).map(|previous| shown[previous].0.splitter());
+            slot.apply(div().relative().h_full()).child(self.panel_view(panel)).children(before)
         });
         width.apply(h_flex().h_full()).children(panels)
+    }
+
+    /// The view of the column's panel `panel`.
+    fn panel_view(&self, panel: ColumnPanel) -> AnyView {
+        match panel {
+            ColumnPanel::Lead => self.panels.lead.clone().into(),
+            ColumnPanel::Projects => self.panels.projects.clone().into(),
+            ColumnPanel::Chat => self.panels.chat.clone().into(),
+        }
+    }
+
+    /// The splitter on the left column's edge, from the top of the window to the status
+    /// bar, over the title bar and the panels: it resizes the column's last panel, or,
+    /// while the column fills the window, the right panel beside it. `None` with nothing
+    /// beside the column.
+    fn render_column_splitter(&self, column: Option<ColumnWidth>, widths: ColumnWidths) -> Option<Div> {
+        let edge = div().absolute().top_0().bottom_0().w_0();
+        match column? {
+            ColumnWidth::Panels(total) => {
+                let (last, _) = widths.shown().last()?;
+                Some(edge.left(total).child(last.splitter()))
+            }
+            ColumnWidth::Fill if self.right_panel_visible() => Some(edge.right(self.right_panel_width()).child(side_panel::right_panel_splitter())),
+            ColumnWidth::Fill => None,
+        }
     }
 }
 
@@ -526,13 +554,20 @@ impl Render for WorkspaceView {
         };
         let root = v_flex().relative().size_full().key_context(KEY_CONTEXT).track_focus(&self.focus).bg(background).text_color(foreground);
         Self::handle_actions(root, cx)
-            .child(self.render_title_bar(cx))
             .child(
-                h_flex()
+                v_flex()
+                    .relative()
                     .flex_1()
                     .min_h_0()
-                    .when_some(column, |el, width| el.child(self.render_left_column(widths, width)))
-                    .children(main),
+                    .child(self.render_title_bar(cx))
+                    .child(
+                        h_flex()
+                            .flex_1()
+                            .min_h_0()
+                            .when_some(column, |el, width| el.child(self.render_left_column(widths, width)))
+                            .children(main),
+                    )
+                    .children(self.render_column_splitter(column, widths)),
             )
             .child(self.render_status_bar(cx))
             .children(self.render_status_popup(cx))

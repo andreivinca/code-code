@@ -102,7 +102,7 @@ impl Render for ChatPanel {
     fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let background: Hsla = rgb(theme::CHAT_BACKGROUND).into();
         let shown = self.shown.as_ref().and_then(|shown| self.chats.get(shown)).map(|shown| shown.element());
-        let panel = v_flex()
+        v_flex()
             .id("chat-panel")
             .relative()
             .size_full()
@@ -111,12 +111,7 @@ impl Render for ChatPanel {
                 this.width = column::dragged_width(e, MIN_PANEL_WIDTH, MAX_PANEL_WIDTH);
                 this.state.borrow_mut().chat_width = Some(f32::from(this.width));
                 cx.notify();
-            }));
-        let Some(view) = shown else {
-            return panel;
-        };
-        panel
-            .child(div().flex_1().min_h_0().child(view))
-            .child(column::divider::<Self>("chat-resize"))
+            }))
+            .children(shown.map(|view| div().flex_1().min_h_0().child(view)))
     }
 }

@@ -29,7 +29,7 @@ impl WorkspaceView {
         let menu = self.render_main_menu(cx);
         let column_width = self.column_width(self.panels.widths(cx));
         let (column, menu) = match column_width {
-            Some(width) => (Some(self.render_left_part(width, menu, cx)), None),
+            Some(width) => (Some(self.render_left_part(width, menu)), None),
             None => (None, Some(menu)),
         };
         let doc_tabs = self.editor_area_visible().then(|| self.render_doc_tabs(cx)).flatten();
@@ -57,15 +57,12 @@ impl WorkspaceView {
 
     /// The part of the title bar above the left column, as wide as it, holding the main
     /// menu and leaving room for the traffic lights on macOS.
-    fn render_left_part(&self, width: ColumnWidth, menu: AnyElement, cx: &App) -> Div {
+    fn render_left_part(&self, width: ColumnWidth, menu: AnyElement) -> Div {
         width
             .apply(h_flex())
             .h_full()
             .px_2()
             .when(cfg!(target_os = "macos"), |el| el.pl(TRAFFIC_LIGHTS))
-            // Continues the column's divider up to the top edge.
-            .border_r_1()
-            .border_color(cx.theme().border)
             .child(menu)
     }
 

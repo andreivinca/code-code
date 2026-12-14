@@ -31,6 +31,7 @@ use code_code_core::workspace::{Command, TerminalAction};
 use gpui_kit::*;
 
 pub use chat_panel::ChatPanel;
+pub use column::ColumnPanel;
 pub use lead_panel::LeadPanel;
 pub use projects_panel::ProjectsPanel;
 

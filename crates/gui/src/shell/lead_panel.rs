@@ -217,6 +217,5 @@ impl Render for LeadPanel {
             }))
             .child(self.render_header(cx))
             .child(div().flex_1().min_h_0().child(body))
-            .child(column::divider::<Self>("lead-resize"))
     }
 }

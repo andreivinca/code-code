@@ -216,6 +216,5 @@ impl Render for ProjectsPanel {
                     .child(Input::new(&self.search).appearance(false).flex_1().px_3().cleanable(true).prefix(Icon::new(AssetIcon::Search).xsmall().text_color(muted))),
             )
             .child(v_flex().id("projects-list").flex_1().min_h_0().overflow_y_scroll().px_2().py_1p5().children(items).children(nothing))
-            .child(column::divider::<Self>("projects-resize"))
     }
 }

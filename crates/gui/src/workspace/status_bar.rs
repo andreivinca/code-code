@@ -101,8 +101,6 @@ impl WorkspaceView {
             .items_center()
             // The same bar as the right part, divided from it where the column ends.
             .bg(bg)
-            .border_r_1()
-            .border_color(fg.opacity(0.25))
             .text_color(fg)
             .children(toggles)
             .child(div().w_2())
@@ -131,6 +129,9 @@ impl WorkspaceView {
             .gap_4()
             .overflow_hidden()
             .bg(bg)
+            // On the pixel where the column's splitter draws its line above.
+            .border_l_1()
+            .border_color(fg.opacity(0.25))
             .text_color(fg)
             .when_some(workspace.branch().map(str::to_string), |this, branch| {
                 // The branch / worktree picker opens above it.
