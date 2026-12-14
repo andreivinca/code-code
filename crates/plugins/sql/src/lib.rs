@@ -7,6 +7,7 @@
 mod actions;
 mod completion;
 mod design;
+mod drivers;
 mod editing;
 mod model;
 mod results;

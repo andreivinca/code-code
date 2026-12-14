@@ -175,6 +175,7 @@ work on workpc. Every tool that acts on a project takes it.
 | `get_view_changes` | `view` (required), `project` | The statements that would apply the grid's changes: UPDATE, INSERT and DELETE by primary key for rows, ALTER TABLE for a design. |
 | `apply_view_changes` | `view` (required), `timeout_seconds` (default 120), `project` | Applies the changes in one transaction, all or none (each row edit must change exactly one row), then reads the view again. Fails with the server's error when nothing was applied. |
 | `refresh_view` / `close_view` | `view` (required), `project` | Reads an editor view from the database again / closes a view's tab; changes not applied are lost. |
+| `export_view` | `view` (required), `format` (required: `csv`, `json` or `text`), `path`, `save_on` (`local` or `project`; default `local`), `project` | Writes a grid as CSV, as JSON (an object per row) or as text in columns underlined with dashes (Results to Text), to `path`, or returns the text without one. `path` is on this machine (a remote project's rows come from its copy here), or with `save_on` `project` on the machine the project runs on. |
 | `select_view` | `view` (required), `project` | Shows a view: its editor tab, or its tab of the bottom panel. |
 
 ### UI tools

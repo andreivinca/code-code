@@ -1,6 +1,6 @@
 //! Questions asked with the platform's dialogs.
 
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 
 use gpui_kit::*;
 
@@ -79,6 +79,18 @@ pub fn pick_paths(title: &str, folders: bool, multiple: bool, cx: &mut App) -> i
         match picked.await {
             Ok(Ok(Some(paths))) => paths,
             _ => Vec::new(),
+        }
+    }
+}
+
+/// Ask where to write a new file, in a dialog opened at `directory` with `name` offered.
+/// None when the dialog is closed without a choice.
+pub fn pick_new_path(directory: &Path, name: &str, cx: &mut App) -> impl Future<Output = Option<PathBuf>> + use<> {
+    let picked = cx.prompt_for_new_path(directory, Some(name));
+    async move {
+        match picked.await {
+            Ok(Ok(path)) => path,
+            _ => None,
         }
     }
 }

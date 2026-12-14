@@ -5,8 +5,8 @@ use std::fmt::Write;
 
 use anyhow::{Result, bail};
 
-use crate::schema::ObjectName;
-use crate::values::{Value, write_hex};
+use crate::drivers::schema::ObjectName;
+use crate::drivers::values::{Value, write_hex};
 
 /// The SQL of an engine.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]

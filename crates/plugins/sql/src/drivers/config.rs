@@ -1,10 +1,10 @@
 //! What it takes to reach a SQL server: its engine, where it listens, how to sign in and
 //! how the connection is protected. The password is not part of it: it is kept apart and
-//! handed to [`connect`](crate::connect) when connecting.
+//! handed to [`connect`](crate::drivers::connect) when connecting.
 
 use serde::{Deserialize, Serialize};
 
-use crate::dialect::Dialect;
+use crate::drivers::dialect::Dialect;
 
 /// The kind of SQL server.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -28,14 +28,6 @@ impl Engine {
         match self {
             Engine::Postgres => Dialect::Postgres,
             Engine::SqlServer => Dialect::SqlServer,
-        }
-    }
-
-    /// The engine's name as people know it.
-    pub fn label(self) -> &'static str {
-        match self {
-            Engine::Postgres => "PostgreSQL",
-            Engine::SqlServer => "SQL Server",
         }
     }
 }

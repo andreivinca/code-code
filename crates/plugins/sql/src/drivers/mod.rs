@@ -20,6 +20,9 @@ mod postgres;
 mod sqlserver;
 mod tls;
 
+#[cfg(test)]
+mod tests;
+
 pub use config::{Auth, Encryption, Engine, ServerConfig};
 pub use connection::{Canceller, Connection, connect};
 pub use connection_string::ConnectionString;

@@ -11,6 +11,7 @@
 //! Remote plugins ([`remote`]) give projects that run somewhere else.
 
 pub mod diagnostics;
+pub mod export;
 mod folder;
 pub mod remote;
 mod run;

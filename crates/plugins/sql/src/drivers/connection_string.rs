@@ -5,7 +5,7 @@
 
 use anyhow::{Context, Result, bail};
 
-use crate::config::Encryption;
+use crate::drivers::config::Encryption;
 
 /// What a connection string names; `None` for what it leaves out.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]

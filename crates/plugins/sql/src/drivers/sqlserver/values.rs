@@ -3,8 +3,8 @@
 use chrono::{DateTime, FixedOffset};
 use tiberius::{ColumnData, ColumnType, FromSql};
 
-use crate::results::Column;
-use crate::values::Value;
+use crate::drivers::results::Column;
+use crate::drivers::values::Value;
 
 pub(super) fn column(column: &tiberius::Column) -> Column {
     Column { name: column.name().to_string(), type_name: type_name(column.column_type()).to_string() }

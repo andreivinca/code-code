@@ -1,8 +1,8 @@
 //! What a run of a script shows: a grid per set of rows it returned, and its messages.
 
 use code_code_core::plugin::view::{Cell, Grid, GridColumn, GridRow, View, ViewBody};
-use code_code_sql::results::{Outcome, ResultSet, RunReport};
-use code_code_sql::values::Value;
+use crate::drivers::results::{Outcome, ResultSet, RunReport};
+use crate::drivers::values::Value;
 
 /// The most rows of one result a run keeps.
 pub(crate) const MAX_ROWS: usize = 5000;
@@ -106,7 +106,7 @@ fn messages(report: &RunReport) -> String {
 mod tests {
     use std::time::Duration;
 
-    use code_code_sql::results::{Column, RunError};
+    use crate::drivers::results::{Column, RunError};
 
     use super::*;
 

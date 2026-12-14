@@ -5,7 +5,7 @@ use std::time::Duration;
 
 use serde::{Deserialize, Serialize};
 
-use crate::values::Value;
+use crate::drivers::values::Value;
 
 /// A column of a result.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]

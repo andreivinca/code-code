@@ -1334,11 +1334,12 @@ dependencies = [
 ]
 
 [[package]]
-name = "code-code-sql"
+name = "code-code-sql-plugin"
 version = "0.0.20"
 dependencies = [
  "anyhow",
  "chrono",
+ "code-code-core",
  "futures",
  "rustls",
  "rustls-native-certs",
@@ -1351,19 +1352,6 @@ dependencies = [
  "tokio-postgres-rustls",
  "tokio-util",
  "uuid",
-]
-
-[[package]]
-name = "code-code-sql-plugin"
-version = "0.0.20"
-dependencies = [
- "anyhow",
- "code-code-core",
- "code-code-sql",
- "futures",
- "serde",
- "serde_json",
- "tokio",
 ]
 
 [[package]]

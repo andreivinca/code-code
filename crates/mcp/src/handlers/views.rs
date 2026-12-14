@@ -7,13 +7,14 @@ use std::time::Duration;
 
 use code_code_core::Ide;
 use code_code_core::events::DocumentId;
+use code_code_core::plugin::export::ExportFormat;
 use code_code_core::plugin::view::{Grid, ItemAction, TreeNode, View, ViewBody};
 use code_code_core::runtime::Model;
-use code_code_core::workspace::{GridEdit, Unsaved, ViewTarget, Workspace, WorkspaceState as _, view_tab_id};
+use code_code_core::workspace::{GridEdit, Unsaved, ViewTarget, Workspace, WorkspaceState, view_tab_id};
 use serde_json::{Value, json};
 
 use super::{AGENTS, resolve, timeout, wait_until};
-use crate::ToolArgs;
+use crate::{Tool, ToolArgs};
 
 /// The rows of a grid an answer holds unless the call asks for others.
 const DEFAULT_ROWS: usize = 100;
@@ -139,7 +140,7 @@ pub(super) fn list_views(ide: &Model<Ide>, args: &ToolArgs) -> anyhow::Result<Va
 pub(super) fn get_view(ide: &Model<Ide>, args: &ToolArgs) -> anyhow::Result<Value> {
     let workspace = resolve(ide, args)?;
     let w = workspace.read();
-    let target = view_target(&w, args.required_text("view")?)?;
+    let target = view_target(&*w, args.required_text("view")?)?;
     let view = w.view(target)?;
     Ok(view_json(view, target, args.count("offset").unwrap_or(0), args.count("limit").unwrap_or(DEFAULT_ROWS)))
 }
@@ -148,7 +149,7 @@ pub(super) fn get_view(ide: &Model<Ide>, args: &ToolArgs) -> anyhow::Result<Valu
 /// applied until apply_view_changes.
 pub(super) fn edit_view(ide: &Model<Ide>, args: &ToolArgs) -> anyhow::Result<Value> {
     let workspace = resolve(ide, args)?;
-    let target = view_target(&workspace.read(), args.required_text("view")?)?;
+    let target = view_target(&*workspace.read(), args.required_text("view")?)?;
     let edits = args.value("edits").and_then(Value::as_array).ok_or_else(|| anyhow::anyhow!("`edits` is required: a list of edits"))?;
     for edit in edits {
         workspace.update(|w| apply_edit(w, target, edit))?;
@@ -162,14 +163,14 @@ pub(super) fn edit_view(ide: &Model<Ide>, args: &ToolArgs) -> anyhow::Result<Val
 pub(super) fn get_view_changes(ide: &Model<Ide>, args: &ToolArgs) -> anyhow::Result<Value> {
     let workspace = resolve(ide, args)?;
     let w = workspace.read();
-    let target = view_target(&w, args.required_text("view")?)?;
+    let target = view_target(&*w, args.required_text("view")?)?;
     Ok(json!({ "statements": w.describe_changes(target)? }))
 }
 
 /// Apply a grid's changes, all or none, and answer the view as it is read again.
 pub(super) async fn apply_view_changes(ide: &Model<Ide>, args: &ToolArgs) -> anyhow::Result<Value> {
     let workspace = resolve(ide, args)?;
-    let target = view_target(&workspace.read(), args.required_text("view")?)?;
+    let target = view_target(&*workspace.read(), args.required_text("view")?)?;
     workspace.update(|w| w.apply_changes(target))?;
     let done = wait_for_plugin(&workspace, timeout(args, 120)).await;
     let w = workspace.read();
@@ -181,7 +182,7 @@ pub(super) async fn apply_view_changes(ide: &Model<Ide>, args: &ToolArgs) -> any
 
 pub(super) async fn refresh_view(ide: &Model<Ide>, args: &ToolArgs) -> anyhow::Result<Value> {
     let workspace = resolve(ide, args)?;
-    let target = view_target(&workspace.read(), args.required_text("view")?)?;
+    let target = view_target(&*workspace.read(), args.required_text("view")?)?;
     workspace.update(|w| w.refresh_view(target))?;
     let done = wait_for_plugin(&workspace, timeout(args, 120)).await;
     let w = workspace.read();
@@ -191,7 +192,7 @@ pub(super) async fn refresh_view(ide: &Model<Ide>, args: &ToolArgs) -> anyhow::R
 /// Show a view: its document's tab, or its tab of the bottom panel.
 pub(super) fn select_view(ide: &Model<Ide>, args: &ToolArgs) -> anyhow::Result<Value> {
     let workspace = resolve(ide, args)?;
-    let target = view_target(&workspace.read(), args.required_text("view")?)?;
+    let target = view_target(&*workspace.read(), args.required_text("view")?)?;
     workspace.update(|w| match target {
         ViewTarget::Document(id) => {
             let ix = w.docs().position(|doc| doc.id() == id).ok_or_else(|| anyhow::anyhow!("The view closed"))?;
@@ -210,7 +211,7 @@ pub(super) fn select_view(ide: &Model<Ide>, args: &ToolArgs) -> anyhow::Result<V
 /// Close a view; a grid's changes not applied are lost.
 pub(super) fn close_view(ide: &Model<Ide>, args: &ToolArgs) -> anyhow::Result<Value> {
     let workspace = resolve(ide, args)?;
-    let target = view_target(&workspace.read(), args.required_text("view")?)?;
+    let target = view_target(&*workspace.read(), args.required_text("view")?)?;
     workspace.update(|w| match target {
         ViewTarget::Document(id) => w.close_document(id, Unsaved::Keep, *AGENTS),
         ViewTarget::Panel(id) => {
@@ -220,6 +221,48 @@ pub(super) fn close_view(ide: &Model<Ide>, args: &ToolArgs) -> anyhow::Result<Va
         }
     })?;
     Ok(json!({ "closed": args.required_text("view")? }))
+}
+
+/// A grid written as csv, json or text in columns: to `path` when given, else returned.
+/// The file is this machine's, unless `save_on` is `project`: then a remote project's
+/// machine writes it. Else a remote project's grid is read from its copy here.
+pub(super) async fn export_view(ide: &Model<Ide>, args: &ToolArgs) -> anyhow::Result<Value> {
+    let name = args.required_text("format")?;
+    let format = ExportFormat::named(name).ok_or_else(|| anyhow::anyhow!("Unknown format {name}; use csv, json or text"))?;
+    let on_project_machine = match args.text("save_on").unwrap_or("local") {
+        "local" => false,
+        "project" => true,
+        other => anyhow::bail!("Unknown save_on {other}; use local or project"),
+    };
+    let view = args.required_text("view")?;
+    let (remote, ix) = ide.update(|ide| {
+        let ix = ide.project_index(args.text("project"))?;
+        anyhow::Ok((ide.projects()[ix].remote().cloned(), ix))
+    })?;
+    if let Some(remote) = remote.as_ref().filter(|_| on_project_machine) {
+        let mut forwarded = args.all().as_object().cloned().unwrap_or_default();
+        forwarded.insert("project".into(), ide.read().projects()[ix].path().to_string_lossy().into());
+        forwarded.insert("save_on".into(), "local".into());
+        return remote.call_tool(Tool::ExportView.name().to_string(), Value::Object(forwarded)).await;
+    }
+    let (text, rows) = match remote {
+        Some(remote) => export_grid(&*remote.state(), view, format)?,
+        None => ide.update(|ide| export_grid(&*ide.loaded_workspace(ix)?.read(), view, format))?,
+    };
+    match args.path("path") {
+        Some(path) => {
+            std::fs::write(&path, text).map_err(|error| anyhow::anyhow!("Could not write {}: {error}", path.display()))?;
+            Ok(json!({ "path": path, "rows": rows }))
+        }
+        None => Ok(json!({ "text": text, "rows": rows })),
+    }
+}
+
+/// The grid of the view named `name` in `format`, and how many rows it has.
+fn export_grid(w: &dyn WorkspaceState, name: &str, format: ExportFormat) -> anyhow::Result<(String, usize)> {
+    let target = view_target(w, name)?;
+    let grid = w.view_at(target).ok_or_else(|| anyhow::anyhow!("The view closed"))?.grid().ok_or_else(|| anyhow::anyhow!("The view shows text, not rows"))?;
+    Ok((format.write(grid), grid.rows.len()))
 }
 
 /// Wait until the plugin's work and the query that runs are done; whether they are.
@@ -328,7 +371,7 @@ fn view_name(w: &Workspace, target: ViewTarget) -> String {
 }
 
 /// The view a call names: a bottom panel tab's id (`view:3`), else a document's title.
-fn view_target(w: &Workspace, name: &str) -> anyhow::Result<ViewTarget> {
+fn view_target(w: &dyn WorkspaceState, name: &str) -> anyhow::Result<ViewTarget> {
     if let Some(panel) = w.panel_views().iter().find(|panel| view_tab_id(panel.id) == name) {
         return Ok(ViewTarget::Panel(panel.id));
     }

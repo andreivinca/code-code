@@ -3,7 +3,7 @@
 use anyhow::{Result, bail};
 use tokio_postgres::Client;
 
-use crate::schema::{ColumnInfo, IndexInfo, ObjectKind, ObjectName, Reference, SchemaObject};
+use crate::drivers::schema::{ColumnInfo, IndexInfo, ObjectKind, ObjectName, Reference, SchemaObject};
 
 /// The schemas that are the server's own: `pg_catalog`, the toast and temporary ones, and
 /// `information_schema`.
@@ -13,12 +13,6 @@ pub(super) async fn databases(client: &Client) -> Result<Vec<String>> {
     let rows = client
         .query("SELECT datname::text FROM pg_database WHERE datallowconn AND NOT datistemplate AND has_database_privilege(datname, 'CONNECT') ORDER BY datname", &[])
         .await?;
-    Ok(rows.iter().map(|row| row.get(0)).collect())
-}
-
-pub(super) async fn schemas(client: &Client) -> Result<Vec<String>> {
-    let sql = format!("SELECT n.nspname::text FROM pg_namespace n WHERE {USER_SCHEMA} ORDER BY n.nspname");
-    let rows = client.query(sql.as_str(), &[]).await?;
     Ok(rows.iter().map(|row| row.get(0)).collect())
 }
 

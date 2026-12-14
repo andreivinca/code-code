@@ -4,18 +4,13 @@ use anyhow::{Result, anyhow, bail};
 use tiberius::{Row, ToSql};
 
 use super::TdsClient;
-use crate::schema::{ColumnInfo, IndexInfo, ObjectKind, ObjectName, Reference, SchemaObject};
+use crate::drivers::schema::{ColumnInfo, IndexInfo, ObjectKind, ObjectName, Reference, SchemaObject};
 
 /// Separates the column names of an index in one string; no name holds it.
 const NAME_SEPARATOR: char = '\u{1f}';
 
 pub(super) async fn databases(client: &mut TdsClient) -> Result<Vec<String>> {
     let rows = query(client, "SELECT name FROM sys.databases WHERE state = 0 AND HAS_DBACCESS(name) = 1 ORDER BY name", &[]).await?;
-    Ok(rows.iter().map(|row| text(row, 0)).collect())
-}
-
-pub(super) async fn schemas(client: &mut TdsClient) -> Result<Vec<String>> {
-    let rows = query(client, "SELECT name FROM sys.schemas WHERE schema_id < 16384 AND name NOT IN ('sys', 'INFORMATION_SCHEMA', 'guest') ORDER BY name", &[]).await?;
     Ok(rows.iter().map(|row| text(row, 0)).collect())
 }
 

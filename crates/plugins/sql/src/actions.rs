@@ -5,8 +5,8 @@ use std::sync::Arc;
 
 use anyhow::{Result, bail};
 use code_code_core::plugin::view::{Effect, ItemAction};
-use code_code_sql::Dialect;
-use code_code_sql::schema::{ColumnInfo, ObjectKind, ObjectName};
+use crate::drivers::Dialect;
+use crate::drivers::schema::{ColumnInfo, ObjectKind, ObjectName};
 
 use crate::session::{Session, Use};
 use crate::tree::{self, Item};

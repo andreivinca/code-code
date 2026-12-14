@@ -4,7 +4,7 @@
 use std::fmt;
 
 use anyhow::{Result, bail};
-use code_code_sql::schema::{ObjectKind, ObjectName};
+use crate::drivers::schema::{ObjectKind, ObjectName};
 
 use crate::tree::{SEPARATOR, kind_name, kind_of};
 

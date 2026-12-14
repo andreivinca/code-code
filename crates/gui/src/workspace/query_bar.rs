@@ -1,7 +1,7 @@
-//! The bar over a document the project's plugin runs (a query): Execute, which runs the
-//! selection when there is one and else the whole text, Cancel while it runs, and the
-//! context it runs in (the database), picked from those the plugin offers. Also the run
-//! toolbar's Run and Stop for such a project.
+//! The bar over a document the project's plugin runs (a query): the context it runs in
+//! (the database), picked from those the plugin offers, and what runs. The run toolbar's
+//! Run executes the query (the selection when there is one, else the whole text), and
+//! its Stop cancels it.
 
 use code_code_core::events::DocumentId;
 use code_code_core::workspace::{Command, Reply};
@@ -47,19 +47,6 @@ impl WorkspaceView {
                 .gap_1()
                 .border_b_1()
                 .border_color(theme.border)
-                .child(
-                    buttons::ghost_button(Button::new("query-execute"))
-                        .icon(IconName::Play)
-                        .label("Execute")
-                        .disabled(running.is_some())
-                        .tooltip("Execute the selection, or all of it (F5, Ctrl+Enter)")
-                        .on_click(cx.listener(move |this, _, window, cx| this.execute_query(id, window, cx))),
-                )
-                .child(
-                    buttons::icon_button("query-cancel", IconName::CircleStop, "Cancel the Query")
-                        .disabled(running.is_none())
-                        .on_click(cx.listener(|this, _, window, cx| this.send(Command::CancelRun, window, cx))),
-                )
                 .child(
                     buttons::ghost_button(Button::new("query-context")).label(label).dropdown_menu(move |menu, _, _| {
                         contexts.iter().fold(menu, |menu, context| {

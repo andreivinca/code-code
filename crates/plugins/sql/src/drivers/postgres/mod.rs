@@ -16,13 +16,13 @@ use tokio_postgres::types::ToSql;
 use tokio_postgres::{AsyncMessage, Client};
 use tokio_postgres_rustls::MakeRustlsConnect;
 
-use crate::config::{Encryption, ServerConfig};
-use crate::connection::{Canceller, Connection, not_one_row};
-use crate::dialect::Dialect;
-use crate::results::{Column, Outcome, ResultSet, RunError, RunReport};
-use crate::schema::{ColumnInfo, IndexInfo, ObjectKind, ObjectName, SchemaObject};
-use crate::script;
-use crate::tls;
+use crate::drivers::config::{Encryption, ServerConfig};
+use crate::drivers::connection::{Canceller, Connection, not_one_row};
+use crate::drivers::dialect::Dialect;
+use crate::drivers::results::{Column, Outcome, ResultSet, RunError, RunReport};
+use crate::drivers::schema::{ColumnInfo, IndexInfo, ObjectKind, ObjectName, SchemaObject};
+use crate::drivers::script;
+use crate::drivers::tls;
 use values::Cell;
 
 /// The database a connection opens when neither it nor the server's settings name one.
@@ -105,10 +105,6 @@ impl PgConnection {
 }
 
 impl Connection for PgConnection {
-    fn dialect(&self) -> Dialect {
-        Dialect::Postgres
-    }
-
     fn server_version(&self) -> &str {
         &self.version
     }
@@ -119,10 +115,6 @@ impl Connection for PgConnection {
 
     fn databases(&mut self) -> BoxFuture<'_, Result<Vec<String>>> {
         Box::pin(schema::databases(&self.client))
-    }
-
-    fn schemas(&mut self) -> BoxFuture<'_, Result<Vec<String>>> {
-        Box::pin(schema::schemas(&self.client))
     }
 
     fn objects(&mut self) -> BoxFuture<'_, Result<Vec<SchemaObject>>> {

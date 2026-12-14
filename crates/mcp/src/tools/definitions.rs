@@ -944,6 +944,18 @@ impl Tool {
                 "description": "Close a view's tab; an edited grid's changes not applied are lost.",
                 "inputSchema": schema(json!({ "project": project(), "view": view() }), &["view"]),
             }),
+            Tool::ExportView => json!({
+                "name": name,
+                "title": "Export view",
+                "description": "Write a grid's columns and rows as csv (RFC 4180, NULL an empty cell), json (an array of objects by column name, NULL null, numeric columns as numbers) or text (Results to Text: the column names over dashes as wide as each column's longest value, the rows aligned, then the row count). To path when given, else returns the text. The file is written on this machine (the one whose code-code the call reached), or with save_on project on the project's machine.",
+                "inputSchema": schema(json!({
+                    "project": project(),
+                    "view": view(),
+                    "format": { "type": "string", "enum": ["csv", "json", "text"], "description": "How to write it." },
+                    "path": { "type": "string", "description": "The file to write, replaced when it exists. Without it the text is returned." },
+                    "save_on": { "type": "string", "enum": ["local", "project"], "description": "Where path is: local (default), this machine; project, the machine the project runs on (the same one for a project of this machine).", "default": "local" },
+                }), &["view", "format"]),
+            }),
         }
     }
 }

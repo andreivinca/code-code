@@ -16,12 +16,12 @@ use tokio::net::TcpStream;
 use tokio::sync::Notify;
 use tokio_util::compat::{Compat, TokioAsyncWriteCompatExt};
 
-use crate::config::{Encryption, ServerConfig};
-use crate::connection::{Canceller, Connection, not_one_row};
-use crate::dialect::Dialect;
-use crate::results::{Outcome, ResultSet, RunError, RunReport};
-use crate::schema::{ColumnInfo, IndexInfo, ObjectKind, ObjectName, SchemaObject};
-use crate::script;
+use crate::drivers::config::{Encryption, ServerConfig};
+use crate::drivers::connection::{Canceller, Connection, not_one_row};
+use crate::drivers::dialect::Dialect;
+use crate::drivers::results::{Outcome, ResultSet, RunError, RunReport};
+use crate::drivers::schema::{ColumnInfo, IndexInfo, ObjectKind, ObjectName, SchemaObject};
+use crate::drivers::script;
 
 /// How long connecting may take.
 const CONNECT_TIMEOUT: Duration = Duration::from_secs(15);
@@ -141,10 +141,6 @@ async fn collect(client: &mut TdsClient, sql: &str, max_rows: usize) -> Result<V
 }
 
 impl Connection for MsConnection {
-    fn dialect(&self) -> Dialect {
-        Dialect::SqlServer
-    }
-
     fn server_version(&self) -> &str {
         &self.version
     }
@@ -155,10 +151,6 @@ impl Connection for MsConnection {
 
     fn databases(&mut self) -> BoxFuture<'_, Result<Vec<String>>> {
         Box::pin(schema::databases(&mut self.client))
-    }
-
-    fn schemas(&mut self) -> BoxFuture<'_, Result<Vec<String>>> {
-        Box::pin(schema::schemas(&mut self.client))
     }
 
     fn objects(&mut self) -> BoxFuture<'_, Result<Vec<SchemaObject>>> {

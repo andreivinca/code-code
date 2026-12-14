@@ -6,17 +6,14 @@ use std::sync::Arc;
 use anyhow::Result;
 use futures::future::BoxFuture;
 
-use crate::config::{Engine, ServerConfig};
-use crate::dialect::Dialect;
-use crate::results::RunReport;
-use crate::schema::{ColumnInfo, IndexInfo, ObjectKind, ObjectName, SchemaObject};
-use crate::{postgres, sqlserver};
+use crate::drivers::config::{Engine, ServerConfig};
+use crate::drivers::results::RunReport;
+use crate::drivers::schema::{ColumnInfo, IndexInfo, ObjectKind, ObjectName, SchemaObject};
+use crate::drivers::{postgres, sqlserver};
 
 /// An open connection to one database. Its futures run on the SQL runtime
-/// ([`runtime::run`](crate::runtime::run)).
+/// ([`runtime::run`](crate::drivers::runtime::run)).
 pub trait Connection: Send {
-    fn dialect(&self) -> Dialect;
-
     /// The server's product and version, as it reports them.
     fn server_version(&self) -> &str;
 
@@ -25,9 +22,6 @@ pub trait Connection: Send {
 
     /// The databases of the server the user may open.
     fn databases(&mut self) -> BoxFuture<'_, Result<Vec<String>>>;
-
-    /// The database's schemas, without the server's own.
-    fn schemas(&mut self) -> BoxFuture<'_, Result<Vec<String>>>;
 
     /// The database's tables, views, procedures and functions, without the server's own.
     fn objects(&mut self) -> BoxFuture<'_, Result<Vec<SchemaObject>>>;
@@ -39,7 +33,7 @@ pub trait Connection: Send {
     fn indexes<'a>(&'a mut self, table: &'a ObjectName) -> BoxFuture<'a, Result<Vec<IndexInfo>>>;
 
     /// Run `script`, keeping at most `max_rows` rows of each result. It runs unit by unit
-    /// ([`script::units`](crate::script::units)) and stops at the first error.
+    /// ([`script::units`](crate::drivers::script::units)) and stops at the first error.
     fn run<'a>(&'a mut self, script: &'a str, max_rows: usize) -> BoxFuture<'a, RunReport>;
 
     /// The source of a view, procedure or function (`CREATE ...`), as the server keeps it.

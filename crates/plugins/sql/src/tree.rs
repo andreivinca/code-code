@@ -6,7 +6,7 @@ use std::sync::Arc;
 
 use anyhow::{Context, Result, bail};
 use code_code_core::plugin::view::TreeItem;
-use code_code_sql::schema::{ColumnInfo, IndexInfo, ObjectKind, ObjectName};
+use crate::drivers::schema::{ColumnInfo, IndexInfo, ObjectKind, ObjectName};
 
 use crate::session::{Session, Use};
 

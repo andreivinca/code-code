@@ -306,6 +306,14 @@ impl Grid {
         Ok(())
     }
 
+    /// The rows at `rows` as lines of text, their cells separated by tabs; the column
+    /// names first when `header` is set.
+    pub fn lines(&self, rows: impl IntoIterator<Item = usize>, header: bool) -> Vec<String> {
+        let names = header.then(|| self.columns.iter().map(|column| column.name.as_str()).collect::<Vec<_>>().join("\t"));
+        let rows = rows.into_iter().filter_map(|index| self.rows.get(index)).map(|row| row.cells.iter().map(Cell::shown).collect::<Vec<_>>().join("\t"));
+        names.into_iter().chain(rows).collect()
+    }
+
     /// Add an empty row at the end; its index.
     pub fn add_row(&mut self) -> anyhow::Result<usize> {
         anyhow::ensure!(self.editable, "Rows cannot be added here");
@@ -393,11 +401,7 @@ impl View {
     pub fn text_lines(&self) -> Vec<String> {
         let mut lines: Vec<String> = match &self.body {
             ViewBody::Text(text) => text.lines().map(str::to_string).collect(),
-            ViewBody::Grid(grid) => {
-                let header = grid.columns.iter().map(|column| column.name.as_str()).collect::<Vec<_>>().join("\t");
-                let rows = grid.rows.iter().map(|row| row.cells.iter().map(Cell::shown).collect::<Vec<_>>().join("\t"));
-                std::iter::once(header).chain(rows).collect()
-            }
+            ViewBody::Grid(grid) => grid.lines(0..grid.rows.len(), true),
         };
         match &self.error {
             Some(error) => lines.push(error.clone()),

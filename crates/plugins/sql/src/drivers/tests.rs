@@ -1,15 +1,15 @@
 //! Both drivers against real servers. They need one each, named by
 //! `CODE_CODE_TEST_POSTGRES` and `CODE_CODE_TEST_SQLSERVER` as `host:port:user:password`, and
-//! run with `cargo test -p code-code-sql -- --ignored`. Each works in a table of its own,
+//! run with `cargo test -p code-code-sql-plugin -- --ignored`. Each works in a table of its own,
 //! which it drops again.
 
 use std::time::Duration;
 
-use code_code_sql::edit::{self, RowChange};
-use code_code_sql::results::Outcome;
-use code_code_sql::schema::{ObjectKind, ObjectName};
-use code_code_sql::values::Value;
-use code_code_sql::{Auth, Connection, Dialect, Encryption, Engine, ServerConfig, connect, runtime};
+use crate::drivers::edit::{self, RowChange};
+use crate::drivers::results::Outcome;
+use crate::drivers::schema::{ObjectKind, ObjectName};
+use crate::drivers::values::Value;
+use crate::drivers::{Auth, Connection, Dialect, Encryption, Engine, ServerConfig, connect, runtime};
 
 /// The server named by `variable`, and its password.
 fn server(variable: &str, engine: Engine) -> (ServerConfig, String) {
@@ -32,9 +32,8 @@ fn rows(outcome: &Outcome) -> &Vec<Vec<Value>> {
 }
 
 /// Create a table, read it back through a script, the catalog and an edit, then drop it.
-async fn round_trip(mut connection: Box<dyn Connection>, schema: &str, create: &str, insert: &str) {
+async fn round_trip(mut connection: Box<dyn Connection>, dialect: Dialect, schema: &str, create: &str, insert: &str) {
     let table = ObjectName::new(schema, "code_code_test");
-    let dialect = connection.dialect();
     let qualified = dialect.qualified(&table);
     let _ = connection.run(&format!("DROP TABLE {qualified}"), 10).await;
 
@@ -93,6 +92,7 @@ fn postgres_round_trip() {
         assert!(connection.server_version().starts_with("PostgreSQL"));
         round_trip(
             connection,
+            config.engine.dialect(),
             "public",
             "CREATE TABLE public.code_code_test (id int PRIMARY KEY, name text NOT NULL, limit_amount numeric(12,2))",
             "INSERT INTO public.code_code_test VALUES (1, 'Northwind', 5), (2, 'Contoso', NULL)",
@@ -113,6 +113,7 @@ fn sql_server_round_trip() {
         assert!(connection.server_version().starts_with("Microsoft SQL Server"));
         round_trip(
             connection,
+            config.engine.dialect(),
             "dbo",
             "CREATE TABLE dbo.code_code_test (id int PRIMARY KEY, name nvarchar(200) NOT NULL, limit_amount decimal(12,2))",
             "INSERT INTO dbo.code_code_test VALUES (1, N'Northwind', 5), (2, N'Contoso', NULL)",

@@ -6,8 +6,8 @@ use std::sync::Arc;
 
 use anyhow::{Context, Result, bail};
 use code_code_core::plugin::view::{Cell, Grid, GridColumn, GridRow, RowState, View, ViewBody};
-use code_code_sql::Dialect;
-use code_code_sql::schema::{ColumnInfo, IndexInfo, ObjectKind, ObjectName};
+use crate::drivers::Dialect;
+use crate::drivers::schema::{ColumnInfo, IndexInfo, ObjectKind, ObjectName};
 
 use crate::session::{Session, Use};
 use crate::view_key::ViewKey;
@@ -249,7 +249,7 @@ pub(crate) fn create_table(dialect: Dialect, table: &ObjectName, columns: &[Colu
 
 #[cfg(test)]
 mod tests {
-    use code_code_sql::schema::Reference;
+    use crate::drivers::schema::Reference;
 
     use super::*;
 

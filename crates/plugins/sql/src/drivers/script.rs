@@ -1,11 +1,10 @@
 //! Splitting a script into what runs at once: PostgreSQL runs one statement at a time,
-//! SQL Server one batch at a time (the text between `GO` lines). Ctrl+Enter runs the
-//! statement under the caret, which for both ends at a `;`. Quotes, quoted names and
+//! SQL Server one batch at a time (the text between `GO` lines). Quotes, quoted names and
 //! comments are skipped, so a `;` or a `GO` inside them splits nothing.
 
 use std::ops::Range;
 
-use crate::dialect::Dialect;
+use crate::drivers::dialect::Dialect;
 
 /// The statements PostgreSQL runs one by one, or the batches SQL Server does, as ranges of
 /// `text`, without the blanks around them; pieces holding only comments are left out.
@@ -15,35 +14,6 @@ pub fn units(text: &str, dialect: Dialect) -> Vec<Range<usize>> {
         Dialect::SqlServer => Scanner::new(text, dialect).boundaries(false, true),
     };
     pieces(text, dialect, &ends)
-}
-
-/// Every statement, split at each `;` (and, for SQL Server, at each `GO` line).
-pub fn statements(text: &str, dialect: Dialect) -> Vec<Range<usize>> {
-    let ends = Scanner::new(text, dialect).boundaries(true, dialect == Dialect::SqlServer);
-    pieces(text, dialect, &ends)
-}
-
-/// The statement the caret at byte `offset` is in, or the one it just left: a caret past a
-/// statement's `;`, on the same line or the blank lines after it, still means that one.
-pub fn statement_at(text: &str, dialect: Dialect, offset: usize) -> Option<Range<usize>> {
-    let all = statements(text, dialect);
-    if let Some(inside) = all.iter().find(|range| range.start <= offset && offset <= range.end) {
-        return Some(inside.clone());
-    }
-    let before = all.iter().rev().find(|range| range.end <= offset);
-    let after = all.iter().find(|range| range.start >= offset);
-    match (before, after) {
-        (Some(before), Some(after)) => {
-            let gap_before = &text[before.end..offset];
-            if gap_before.contains("\n\n") || gap_before.contains("\r\n\r\n") {
-                Some(after.clone())
-            } else {
-                Some(before.clone())
-            }
-        }
-        (Some(only), None) | (None, Some(only)) => Some(only.clone()),
-        (None, None) => None,
-    }
 }
 
 /// The ranges between `ends`, trimmed, keeping those with more than comments.
@@ -267,19 +237,4 @@ mod tests {
         );
     }
 
-    #[test]
-    fn the_caret_picks_its_statement() {
-        let script = "SELECT 1;  \nSELECT 2\n  FROM t;\n\n\nSELECT 3;";
-        let at = |needle: &str| script.find(needle).unwrap();
-        assert_eq!(&script[statement_at(script, Dialect::Postgres, at("FROM")).unwrap()], "SELECT 2\n  FROM t;");
-        assert_eq!(&script[statement_at(script, Dialect::Postgres, at("SELECT 2") - 2).unwrap()], "SELECT 1;");
-        assert_eq!(&script[statement_at(script, Dialect::Postgres, at("SELECT 3") - 1).unwrap()], "SELECT 3;");
-        assert_eq!(statement_at("  -- nothing", Dialect::Postgres, 3), None);
-    }
-
-    #[test]
-    fn ctrl_enter_splits_sql_server_at_semicolons_too() {
-        let script = "SELECT 1; SELECT 2\nGO\nSELECT 3";
-        assert_eq!(texts(script, statements(script, Dialect::SqlServer)), ["SELECT 1;", "SELECT 2", "SELECT 3"]);
-    }
 }

@@ -469,6 +469,8 @@ Short records of choices that are not obvious from the code. Newest last.
   A result is kept to a number of rows, but PostgreSQL still sends the rest, which is read
   and dropped; tables open with a `LIMIT`. Windows (Kerberos) and Entra ID sign-ins are not
   there yet. aws-lc-rs is a C library built with the crate.
+- **Amended:** the drivers are the SQL plugin's `drivers` module (`crates/plugins/sql`), not a
+  crate of their own, so that code-code without the plugin holds nothing of SQL.
 
 ## D-27 Plugins show more than files: forms, trees, views and runnable texts
 

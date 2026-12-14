@@ -6,11 +6,11 @@ use std::sync::Arc;
 
 use anyhow::{Context, Result, bail};
 use code_code_core::plugin::view::{Cell, Grid, RowState, View, ViewBody};
-use code_code_sql::Dialect;
-use code_code_sql::edit::{self, Field, RowChange};
-use code_code_sql::results::Outcome;
-use code_code_sql::schema::{ColumnInfo, ObjectName};
-use code_code_sql::values::Value;
+use crate::drivers::Dialect;
+use crate::drivers::edit::{self, Field, RowChange};
+use crate::drivers::results::Outcome;
+use crate::drivers::schema::{ColumnInfo, ObjectName};
+use crate::drivers::values::Value;
 
 use crate::results;
 use crate::session::{Session, Use};

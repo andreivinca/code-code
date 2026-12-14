@@ -149,16 +149,22 @@ code-code context [project]    # what you have in front of you, as JSON, for age
   procedure or function, **Modify** (its source, as `CREATE OR ALTER` on SQL Server) and Script as EXECUTE /
   SELECT.
 - A query is a tab that is never saved; closing it drops it. The bar over it picks the database
-  it runs in. **Execute** (F5 or Ctrl+Enter, or Run at the top) runs the selection when there
-  is one, else all of it: PostgreSQL statement by statement, SQL Server batch by batch (split at
-  `GO` lines); the run stops at the first error. **Cancel** (or Stop at the top) asks the server
-  to stop it. Typing offers keywords, tables, views, functions and the columns of the tables the
-  query names; after a table's name or alias and a dot, that table's columns.
+  it runs in. **Run** at the top (F5 or Ctrl+Enter) runs the selection when there is one, else
+  all of it: PostgreSQL statement by statement, SQL Server batch by batch (split at `GO` lines);
+  the run stops at the first error. **Stop** at the top asks the server to stop it. Typing
+  offers keywords, tables, views, functions and the columns of the tables the query names;
+  after a table's name or alias and a dot, that table's columns.
 - Results open as tabs of the bottom panel: a grid per result (its first 5000 rows) and
   **Messages** (rows affected, the server's notices, the error). Running the query again
-  replaces them.
+  replaces them. **Export** over a grid saves its rows as **CSV**, **JSON** (an object per
+  row) or **Text**: the columns aligned, each name underlined with dashes as wide as its
+  longest value, then the row count, as SQL Server Management Studio's Results to Text.
+- In a grid, click a row's number to select the row; Shift+click (or Shift+Up/Down) selects
+  the rows in between, Ctrl+click adds a row or takes it out, Ctrl+A selects them all.
+  Ctrl+C (or **Copy**) copies the selected rows, their cells separated by tabs, or the cell
+  when no row is selected; **Copy with Headers** puts the column names first.
 - **Edit Top 200 Rows** opens a grid you edit in place: double-click, Enter or F2 types in a
-  cell, Ctrl+0 (or **Set to NULL**) makes it NULL, Delete deletes the row, **Add Row** adds one.
+  cell, Ctrl+0 (or **Set to NULL**) makes it NULL, Delete deletes the selected rows, **Add Row** adds one.
   Changed cells are yellow, new rows green, deleted rows red until applied. **Apply** runs the
   changes in one transaction, all or none, each finding its row by the primary key (a table
   without one is read-only); the statements icon opens them as a query first; **Revert** drops
@@ -382,7 +388,8 @@ After a failed build, double-click an error line in the Build tab to jump to it.
 | Ctrl+[ | Select the active file in Solution Explorer |
 | F2, Ctrl+C, Ctrl+V, Delete | In Solution Explorer: rename, copy a file, paste it, delete |
 | F5 / Ctrl+Enter | In a query: execute the selection, or all of it |
-| Enter or F2, Ctrl+0, Delete, Ctrl+C | In a grid: edit the cell, set it to NULL, delete the row, copy the cell |
+| Enter or F2, Ctrl+0, Delete, Ctrl+C | In a grid: edit the cell, set it to NULL, delete the selected rows, copy them (or the cell) |
+| Shift+click, Ctrl+click, Shift+Up/Down, Ctrl+A | In a grid: select rows from the last one clicked, add or take out a row, extend, select all |
 
 On macOS, Cmd replaces Ctrl for the Ctrl-letter shortcuts.
 

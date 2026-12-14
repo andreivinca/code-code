@@ -6,8 +6,8 @@ use std::sync::Arc;
 
 use anyhow::Result;
 use code_code_core::plugin::view::Completion;
-use code_code_sql::Dialect;
-use code_code_sql::schema::{ObjectKind, ObjectName, SchemaObject};
+use crate::drivers::Dialect;
+use crate::drivers::schema::{ObjectKind, ObjectName, SchemaObject};
 
 use crate::session::Session;
 

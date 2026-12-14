@@ -8,7 +8,7 @@ use anyhow::{Result, bail};
 use code_code_core::explorer::{Node, ROOT_ID};
 use code_code_core::plugin::view::{Completion, Effect, Grid, ItemAction, PluginFuture, TextRunner, TreeItem, View};
 use code_code_core::plugin::{ProjectModel, Scan};
-use code_code_sql::schema::ObjectKind;
+use crate::drivers::schema::ObjectKind;
 
 use crate::actions;
 use crate::completion;

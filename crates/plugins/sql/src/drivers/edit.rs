@@ -1,12 +1,12 @@
 //! The statements that apply edits of a table's rows: a changed cell, a new row, a
 //! deleted row. Each finds its row by its key and must change exactly that one row,
-//! which [`Connection::apply`](crate::Connection::apply) checks.
+//! which [`Connection::apply`](crate::drivers::Connection::apply) checks.
 
 use anyhow::{Result, bail};
 
-use crate::dialect::Dialect;
-use crate::schema::ObjectName;
-use crate::values::Value;
+use crate::drivers::dialect::Dialect;
+use crate::drivers::schema::ObjectName;
+use crate::drivers::values::Value;
 
 /// A column and its value.
 pub type Field = (String, Value);

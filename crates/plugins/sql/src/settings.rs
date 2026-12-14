@@ -10,7 +10,7 @@ use std::path::{Path, PathBuf};
 use anyhow::{Context, Result};
 use code_code_core::paths;
 use code_code_core::plugin::view::FormValues;
-use code_code_sql::{Auth, ConnectionString, Encryption, Engine, ServerConfig};
+use crate::drivers::{Auth, ConnectionString, Encryption, Engine, ServerConfig};
 use serde::{Deserialize, Serialize};
 
 /// The file that makes a folder a SQL server's.

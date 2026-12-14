@@ -10,7 +10,7 @@ use chrono::{DateTime, NaiveDate, NaiveDateTime, NaiveTime, Utc};
 use tokio_postgres::types::{FromSql, Kind, Type};
 use uuid::Uuid;
 
-use crate::values::Value;
+use crate::drivers::values::Value;
 
 type DecodeError = Box<dyn Error + Sync + Send>;
 

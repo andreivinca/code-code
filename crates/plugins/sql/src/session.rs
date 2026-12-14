@@ -7,8 +7,8 @@ use std::collections::HashMap;
 use std::sync::{Arc, Mutex, OnceLock};
 
 use anyhow::Result;
-use code_code_sql::schema::{ColumnInfo, ObjectName, SchemaObject};
-use code_code_sql::{Canceller, Connection, Dialect, ServerConfig, connect, runtime};
+use crate::drivers::schema::{ColumnInfo, ObjectName, SchemaObject};
+use crate::drivers::{Canceller, Connection, Dialect, ServerConfig, connect, runtime};
 use futures::future::BoxFuture;
 
 /// A connection, held while it is used.
@@ -83,7 +83,7 @@ impl Session {
     }
 
     /// Run `script` in `database` with the query connection, which [`Self::cancel`] stops.
-    pub(crate) async fn run(self: &Arc<Self>, database: Option<String>, script: String, max_rows: usize) -> Result<code_code_sql::results::RunReport> {
+    pub(crate) async fn run(self: &Arc<Self>, database: Option<String>, script: String, max_rows: usize) -> Result<crate::drivers::results::RunReport> {
         let session = self.clone();
         runtime::run(async move {
             let connection = session.connection(database, Use::Query).await?;

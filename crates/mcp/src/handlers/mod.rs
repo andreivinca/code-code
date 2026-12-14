@@ -190,6 +190,7 @@ async fn server_tool(ide: &Model<Ide>, tool: Tool, args: &ToolArgs) -> anyhow::R
         Tool::RefreshView => views::refresh_view(ide, args).await,
         Tool::SelectView => views::select_view(ide, args),
         Tool::CloseView => views::close_view(ide, args),
+        Tool::ExportView => views::export_view(ide, args).await,
     }
 }
 

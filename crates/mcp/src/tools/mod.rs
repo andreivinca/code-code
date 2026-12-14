@@ -125,6 +125,7 @@ pub enum Tool {
     RefreshView,
     SelectView,
     CloseView,
+    ExportView,
 }
 
 impl Tool {
@@ -143,7 +144,7 @@ impl Tool {
         match self {
             Tool::ListProjects | Tool::OpenProject | Tool::CloseProject | Tool::MoveProject | Tool::ListMachines
             | Tool::RemoveMachine | Tool::GetAgentInstructions | Tool::OpenAgentInstructions | Tool::ListProjectForms | Tool::TestProjectForm
-            | Tool::CreateProject => false,
+            | Tool::CreateProject | Tool::ExportView => false,
             Tool::GetStatus | Tool::Build | Tool::GetBuildErrors | Tool::Start | Tool::Stop | Tool::Restart
             | Tool::GetTerminalOutput | Tool::ListTerminals | Tool::OpenTerminal | Tool::SelectTerminal | Tool::CloseTerminal
             | Tool::ExecuteTerminalCommand | Tool::SendTerminalInput | Tool::PasteTerminalImage | Tool::RenameTerminal
@@ -259,6 +260,7 @@ mod tests {
             "create_project", "get_tree", "refresh_tree", "run_tree_action", "open_query", "run_query", "cancel_query",
             "list_query_contexts", "set_query_context", "get_query_completions", "list_views", "get_view", "edit_view",
             "get_view_changes", "apply_view_changes", "refresh_view", "select_view", "close_view",
+            "export_view",
         ];
         let listed: Vec<String> = super::catalog(&[], &[]).iter().map(|t| t["name"].as_str().unwrap_or_default().to_string()).collect();
         assert_eq!(listed, expected);
