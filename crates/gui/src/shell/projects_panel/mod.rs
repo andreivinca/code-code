@@ -150,63 +150,34 @@ impl ProjectsPanel {
         self.change_view(|view| view.toggle(name), cx);
     }
 
-    /// The panel's header, above the search: the heading of the tree's root, with the
-    /// button that opens a project on `root`, the machine whose Lead shows (`None` for
-    /// this one), and adds a machine while that is this one: machines are added from
-    /// here only.
+    /// The panel's header, above the search: the heading of the tree's root, with how
+    /// many agents work beside it, and the button that opens a project on `root`, the
+    /// machine whose Lead shows (`None` for this one), and adds a machine while that is
+    /// this one: machines are added from here only.
     fn render_header(&self, root: Option<String>, cx: &mut Context<Self>) -> Div {
         let remotes: &[RemoteCommand] = match root {
             None => &self.remote_commands,
             Some(_) => &[],
         };
+        let agents = self.agents.working(cx);
+        let working = (agents > 0).then(|| {
+            h_flex()
+                .flex_none()
+                .gap_1()
+                .text_color(rgb(theme::BADGE_TEXT))
+                .child(Icon::new(AssetIcon::Bot).xsmall())
+                .child(agents.to_string())
+        });
         panel_header::header(cx)
             .pl_3()
             .pr_2()
-            .gap_1()
+            .gap_2()
             .text_sm()
             .text_color(cx.theme().muted_foreground)
-            .child(div().flex_1().min_w_0().font_weight(FontWeight::SEMIBOLD).child("Projects"))
-            .child(open_button("add-project", root, remotes, &self.shell, cx))
-    }
-}
-
-impl ProjectsPanel {
-    /// The line at the panel's foot: how many agents are at work, how many projects are
-    /// open and how many of the `machines` added there are.
-    fn render_footer(&self, machines: usize, cx: &App) -> Div {
-        let theme = cx.theme();
-        let agents = self.agents.working(cx);
-        let projects = self.shell.upgrade().map_or(0, |shell| shell.read(cx).ide().read().projects().len());
-        let working = (agents > 0).then(|| {
-            h_flex()
-                .gap_1p5()
-                .child(div().size(px(6.)).rounded_full().bg(rgb(theme::BADGE_TEXT)))
-                .child(format!("{} working", counted(agents, "agent", "agents")))
-        });
-        let open = match machines {
-            0 => counted(projects, "project", "projects"),
-            machines => format!("{} · {}", counted(projects, "project", "projects"), counted(machines, "machine", "machines")),
-        };
-        h_flex()
-            .flex_none()
-            .gap_2()
-            .px_3()
-            .py_2()
-            .border_t_1()
-            .border_color(theme.border)
-            .text_sm()
-            .text_color(theme.muted_foreground)
+            .child(div().flex_none().font_weight(FontWeight::SEMIBOLD).child("Projects"))
             .children(working)
             .child(div().flex_1())
-            .child(open)
-    }
-}
-
-/// `count` followed by the noun that goes with it: `one` for 1, `many` otherwise.
-fn counted(count: usize, one: &str, many: &str) -> String {
-    match count {
-        1 => format!("1 {one}"),
-        count => format!("{count} {many}"),
+            .child(open_button("add-project", root, remotes, &self.shell, cx))
     }
 }
 
@@ -245,7 +216,6 @@ impl Render for ProjectsPanel {
                     .child(Input::new(&self.search).appearance(false).flex_1().px_3().cleanable(true).prefix(Icon::new(AssetIcon::Search).xsmall().text_color(muted))),
             )
             .child(v_flex().id("projects-list").flex_1().min_h_0().overflow_y_scroll().px_2().py_1p5().children(items).children(nothing))
-            .child(self.render_footer(machines.len(), cx))
             .child(column::divider::<Self>("projects-resize"))
     }
 }

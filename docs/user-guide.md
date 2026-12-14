@@ -41,8 +41,8 @@ code-code context [project]    # what you have in front of you, as JSON, for age
   shows on a machine gone offline. **+** (on the heading for the Lead's machine, on its row
   for another) opens a project there; the crown on a machine's row shows its Lead, and the
   list then starts at that machine, showing its first project unless one of its projects
-  shows already. A right click on the row of a machine added here removes it. The line at
-  the panel's foot counts the agents at work, the projects open and the machines added.
+  shows already. A right click on the row of a machine added here removes it. While agents
+  are at work, a bot beside the panel's heading counts them.
 - **Chat panel** (right of the Projects panel): the chat with coding agents of the project
   shown. It follows the project: switching projects switches chats, and coming back finds
   the chat as it was left, like the project's tabs and terminals. The speech bubbles at the left
