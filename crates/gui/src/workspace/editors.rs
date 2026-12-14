@@ -13,16 +13,16 @@ use code_code_core::debugger::LineEdit;
 use code_code_core::events::DocumentId;
 use code_code_core::language_server::utf16_column;
 use code_code_core::handle::{WeakWorkspaceHandle, WorkspaceHandle};
-use code_code_core::workspace::{Command, Content, MarkdownView, Reply, TextSource};
+use code_code_core::workspace::{Command, Content, MarkdownView, Reply, TextSource, ViewTarget};
 use code_code_core::{document, paths};
 use gpui_kit::component::diff::{DiffFile, DiffState};
 use gpui_kit::component::input::{
-    DefinitionProvider, EditorState, GutterColumn, InputEditsEvent, InputEvent, InputHit, InputHitArea, LineDecoration,
+    CompletionProvider, DefinitionProvider, EditorState, GutterColumn, InputEditsEvent, InputEvent, InputHit, InputHitArea, LineDecoration,
     LineDecorationCollection, LineDecorationProvider, Position, Rope, RopeExt, ShowDocumentHandler, TabSize,
 };
 use gpui_kit::component::text::TextViewState;
 use gpui_kit::*;
-use lsp_types::{LocationLink, Uri};
+use lsp_types::{CompletionContext, CompletionItem, CompletionItemKind, CompletionResponse, LocationLink, Uri};
 
 use super::WorkspaceView;
 use super::code_lens::CodeLens;
@@ -30,17 +30,19 @@ use crate::panels::find_bar::FindBar;
 use crate::theme;
 use crate::ui::icons;
 
-/// What a document's tab shows: a file to edit, or a file's git changes (read-only).
+/// What a document's tab shows: a file to edit, a file's git changes (read-only), or a
+/// plugin's view (a table's rows), which is drawn from the workspace's state.
 pub(super) enum DocView {
     Editor(Entity<EditorState>),
     Diff(Entity<DiffState>),
+    View(ViewTarget),
 }
 
 /// The view of one document.
 pub(super) struct DocEditor {
     pub(super) view: DocView,
-    /// Ctrl+F's find bar over the editor or the diff.
-    pub(super) find_bar: Entity<FindBar>,
+    /// Ctrl+F's find bar over the editor or the diff; a plugin's view has none.
+    pub(super) find_bar: Option<Entity<FindBar>>,
     /// The engine's text this view shows.
     text_revision: u64,
     /// The engine's caret move this view applied last.
@@ -59,7 +61,7 @@ pub(super) struct DocEditor {
 }
 
 impl DocEditor {
-    fn new(view: DocView, find_bar: Entity<FindBar>, text_revision: u64, marks: Option<LineDecorationCollection>, subscriptions: Vec<Subscription>) -> Self {
+    fn new(view: DocView, find_bar: Option<Entity<FindBar>>, text_revision: u64, marks: Option<LineDecorationCollection>, subscriptions: Vec<Subscription>) -> Self {
         Self {
             view,
             find_bar,
@@ -77,7 +79,7 @@ impl DocEditor {
     pub(super) fn editor(&self) -> Option<&Entity<EditorState>> {
         match &self.view {
             DocView::Editor(editor) => Some(editor),
-            DocView::Diff(_) => None,
+            DocView::Diff(_) | DocView::View(_) => None,
         }
     }
 
@@ -133,6 +135,7 @@ impl Editors {
         match &doc.view {
             DocView::Editor(editor) => editor.update(cx, |e, cx| e.focus(window, cx)),
             DocView::Diff(state) => state.read(cx).focus_handle(cx).focus(window, cx),
+            DocView::View(_) => {}
         }
     }
 
@@ -191,7 +194,9 @@ impl Editors {
                 (DocView::Diff(state), Shown::Diff(Some(patch))) => {
                     let files = DiffFile::parse(&patch).unwrap_or_default();
                     state.update(cx, |state, cx| state.set_files(files, cx));
-                    view.find_bar.update(cx, |bar, cx| bar.refresh(cx));
+                    if let Some(bar) = &view.find_bar {
+                        bar.update(cx, |bar, cx| bar.refresh(cx));
+                    }
                 }
                 _ => {}
             }
@@ -215,10 +220,11 @@ impl Editors {
     }
 }
 
-/// What a document shows, copied out of the engine.
+/// What a document shows, copied out of the engine; a view is read where it is drawn.
 enum Shown {
     Text(String),
     Diff(Option<String>),
+    View,
 }
 
 impl Shown {
@@ -226,6 +232,7 @@ impl Shown {
         match content {
             Content::Text { text, .. } => Shown::Text(text.clone()),
             Content::Diff { patch, .. } => Shown::Diff(patch.clone()),
+            Content::View(_) => Shown::View,
         }
     }
 }
@@ -246,18 +253,26 @@ fn replace_text(editor: &Entity<EditorState>, text: String, window: &mut Window,
 
 /// The view of document `id`, just opened; `None` when the workspace has no such document.
 fn open(model: &WorkspaceHandle, id: DocumentId, window: &mut Window, cx: &mut Context<WorkspaceView>) -> Option<DocEditor> {
-    let (path, shown, text_revision) = {
+    let (path, shown, text_revision, runs) = {
         let workspace = model.read();
         let doc = workspace.document(id)?;
-        (doc.path.clone(), Shown::of(doc.content()), doc.changes().version())
+        let runs = doc.is_scratch() && workspace.text_runner().is_some();
+        (doc.path.clone(), Shown::of(doc.content()), doc.changes().version(), runs)
     };
     let editor = match shown {
-        Shown::Text(text) => open_editor(model, id, &path, text, text_revision, window, cx),
+        Shown::Text(text) => {
+            let editor = open_editor(model, id, &path, text, text_revision, window, cx);
+            if let (true, Some(state)) = (runs, editor.editor()) {
+                set_completions(state, model.downgrade(), id, cx);
+            }
+            editor
+        }
+        Shown::View => DocEditor::new(DocView::View(ViewTarget::Document(id)), None, text_revision, None, Vec::new()),
         Shown::Diff(patch) => {
             let files = patch.as_deref().and_then(|patch| DiffFile::parse(patch).ok()).unwrap_or_default();
             let state = cx.new(|cx| DiffState::new(files, cx));
             let find_bar = cx.new(|cx| FindBar::for_diff(state.clone(), window, cx));
-            DocEditor::new(DocView::Diff(state), find_bar, text_revision, None, Vec::new())
+            DocEditor::new(DocView::Diff(state), Some(find_bar), text_revision, None, Vec::new())
         }
     };
     Some(editor)
@@ -314,7 +329,14 @@ fn open_editor(
         }
     });
     let find_bar = cx.new(|cx| FindBar::for_editor(editor.clone(), window, cx));
-    DocEditor::new(DocView::Editor(editor), find_bar, text_revision, Some(marks), vec![changes, edits, caret])
+    DocEditor::new(DocView::Editor(editor), Some(find_bar), text_revision, Some(marks), vec![changes, edits, caret])
+}
+
+/// Give the editor of a document its plugin runs (a query) the plugin's completions.
+fn set_completions(editor: &Entity<EditorState>, workspace: WeakWorkspaceHandle, id: DocumentId, cx: &mut App) {
+    editor.update(cx, |state, _| {
+        state.lsp_mut().completion_provider = Some(Rc::new(PluginCompletions { workspace, id }));
+    });
 }
 
 /// Give an editor with code intelligence Go to Definition, or take it away (`None`).
@@ -436,5 +458,55 @@ impl DefinitionProvider for Definitions {
             Reply::Definitions(links) => Ok(links),
             _ => Ok(Vec::new()),
         })
+    }
+}
+
+/// The completions of a document its project's plugin runs (a query): what the plugin
+/// offers at the caret.
+struct PluginCompletions {
+    workspace: WeakWorkspaceHandle,
+    id: DocumentId,
+}
+
+impl CompletionProvider for PluginCompletions {
+    fn completions(&self, _: &Rope, offset: usize, _: CompletionContext, _: &mut Window, cx: &mut App) -> Task<anyhow::Result<CompletionResponse>> {
+        let Some(handle) = self.workspace.upgrade() else {
+            return Task::ready(Ok(CompletionResponse::Array(Vec::new())));
+        };
+        let request = handle.send(Command::Completions { id: self.id, offset });
+        cx.spawn(async move |_| {
+            let completions = match request.await? {
+                Reply::Completions(completions) => completions,
+                _ => Vec::new(),
+            };
+            let items = completions
+                .into_iter()
+                .map(|completion| CompletionItem {
+                    kind: Some(completion_kind(&completion.kind)),
+                    detail: Some(completion.detail).filter(|detail| !detail.is_empty()),
+                    insert_text: completion.insert,
+                    label: completion.label,
+                    ..CompletionItem::default()
+                })
+                .collect();
+            Ok(CompletionResponse::Array(items))
+        })
+    }
+
+    /// A letter, a digit or a dot (a table's columns after its name).
+    fn is_completion_trigger(&self, _: usize, new_text: &str, _: &mut App) -> bool {
+        new_text.chars().last().is_some_and(|c| c.is_alphanumeric() || c == '_' || c == '.')
+    }
+}
+
+/// How the completion menu marks a plugin's kind of word.
+fn completion_kind(kind: &str) -> CompletionItemKind {
+    match kind {
+        "keyword" => CompletionItemKind::KEYWORD,
+        "table" | "view" => CompletionItemKind::CLASS,
+        "column" => CompletionItemKind::FIELD,
+        "function" | "procedure" => CompletionItemKind::FUNCTION,
+        "schema" | "database" => CompletionItemKind::MODULE,
+        _ => CompletionItemKind::TEXT,
     }
 }

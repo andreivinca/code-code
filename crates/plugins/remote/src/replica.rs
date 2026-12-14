@@ -10,9 +10,10 @@ use code_code_core::debugger::Breakpoints;
 use code_code_core::events::{DocumentId, FrontendId, TerminalId, WorkspaceId};
 use code_code_core::explorer::{Node, NodeKind, kind_of};
 use code_code_core::plugin::RunMenu;
+use code_code_core::plugin::view::{PluginTree, TextRunner};
 use code_code_core::plugin::remote::Connection;
 use code_code_core::terminal::TerminalScreen;
-use code_code_core::workspace::{ChatTerminalTab, DebugView, Document, Focus, ProjectInfo, RowInfo, RunState, ServerWork, TabList, TerminalTab, Workspace, WorkspaceState};
+use code_code_core::workspace::{ChatTerminalTab, DebugView, Document, Focus, PanelView, PluginWork, ProjectInfo, RowInfo, RunState, Running, ServerWork, TabList, TerminalTab, Workspace, WorkspaceState};
 use serde::{Deserialize, Serialize};
 
 use crate::host::Host;
@@ -104,6 +105,12 @@ workspace_data! {
     emphasized_rows: Vec<String>,
     /// What the plugin says about the explorer's rows, for those it says something about.
     rows: HashMap<String, RowInfo>,
+    plugin_tree: Option<PluginTree>,
+    panel_views: TabList<PanelView>,
+    view_tab_shown: bool,
+    text_runner: Option<TextRunner>,
+    running: Option<Running>,
+    plugin_work: PluginWork,
 }
 
 impl WorkspaceUpdate {
@@ -221,6 +228,12 @@ impl WorkspaceData {
             reveal: reveal_request(workspace),
             emphasized_rows: workspace.emphasized_rows(),
             rows: rows.of(workspace).clone(),
+            plugin_tree: workspace.plugin_tree().cloned(),
+            panel_views: workspace.panel_views().clone(),
+            view_tab_shown: workspace.view_tab_shown(),
+            text_runner: workspace.text_runner(),
+            running: workspace.running().cloned(),
+            plugin_work: workspace.plugin_work().clone(),
         }
     }
 
@@ -605,6 +618,30 @@ impl WorkspaceState for Replica {
 
     fn row_info(&self, row: &str) -> RowInfo {
         self.data.rows.get(row).cloned().unwrap_or_default()
+    }
+
+    fn plugin_tree(&self) -> Option<&PluginTree> {
+        self.data.plugin_tree.as_ref()
+    }
+
+    fn panel_views(&self) -> &TabList<PanelView> {
+        &self.data.panel_views
+    }
+
+    fn view_tab_shown(&self) -> bool {
+        self.data.view_tab_shown
+    }
+
+    fn text_runner(&self) -> Option<TextRunner> {
+        self.data.text_runner.clone()
+    }
+
+    fn running(&self) -> Option<&Running> {
+        self.data.running.as_ref()
+    }
+
+    fn plugin_work(&self) -> &PluginWork {
+        &self.data.plugin_work
     }
 }
 

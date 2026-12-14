@@ -20,6 +20,7 @@ use crate::document::{self, DiskVersion, TextFormat};
 use crate::events::{DocumentId, FrontendId};
 use crate::git::Change;
 use crate::paths::{self, same_path};
+use crate::plugin::view::View;
 use crate::runtime;
 
 /// An open document. Frontends of another process get it without the text of a
@@ -39,6 +40,12 @@ pub struct Document {
     changes: TextChanges,
     /// Grows when the engine moves the caret.
     cursor_revision: u64,
+    /// A text that is never saved (a query); it has no file and never has unsaved changes.
+    #[serde(default)]
+    scratch: bool,
+    /// Where its text runs, for a project whose plugin runs text (the database of a query).
+    #[serde(default)]
+    context: Option<String>,
     /// How the tab shows a Markdown file; `None` for other files and for diffs.
     markdown_view: Option<MarkdownView>,
     /// The file as the text was last read from or written to it, so that saving does
@@ -65,6 +72,8 @@ pub enum Content {
     },
     /// The change, the repository it is in, and its patch once `git diff` has answered.
     Diff { change: Change, root: PathBuf, patch: Option<String> },
+    /// A grid or text of the project's plugin (a table's rows to edit, its design).
+    View(View),
 }
 
 /// What closing a document does with its unsaved changes.
@@ -167,7 +176,47 @@ impl Document {
     fn new(path: PathBuf, content: Content) -> Self {
         let title = paths::file_name(&path);
         let markdown_view = markdown_view_for(&path, &content, None);
-        Self { id: DocumentId::next(), path, title, content, dirty: false, cursor: Position::default(), selection: None, changes: TextChanges::default(), cursor_revision: 0, markdown_view, disk: None }
+        Self {
+            id: DocumentId::next(),
+            path,
+            title,
+            content,
+            dirty: false,
+            cursor: Position::default(),
+            selection: None,
+            changes: TextChanges::default(),
+            cursor_revision: 0,
+            scratch: false,
+            context: None,
+            markdown_view,
+            disk: None,
+        }
+    }
+
+    /// A text that is never saved (a query), running in `context`.
+    pub(super) fn scratch(path: PathBuf, title: String, text: String, context: Option<String>) -> Self {
+        let mut doc = Self::new(path, Content::Text { text, format: TextFormat::default() });
+        doc.title = title;
+        doc.scratch = true;
+        doc.context = context;
+        doc
+    }
+
+    /// A tab showing the plugin's `view`.
+    pub(super) fn of_view(path: PathBuf, view: View) -> Self {
+        let mut doc = Self::new(path, Content::View(view));
+        if let Content::View(view) = &doc.content {
+            doc.title = view.title.clone();
+        }
+        doc
+    }
+
+    pub(super) fn content_mut(&mut self) -> &mut Content {
+        &mut self.content
+    }
+
+    pub(super) fn set_context(&mut self, context: Option<String>) {
+        self.context = context;
     }
 
     /// The document now shows the file at `path`, which it moved or was renamed to.
@@ -187,19 +236,19 @@ impl Document {
         &self.content
     }
 
-    /// The text of a file document; `None` for a diff.
+    /// The text of a text document; `None` for a diff or a view.
     pub fn text(&self) -> Option<&str> {
         match &self.content {
             Content::Text { text, .. } => Some(text),
-            Content::Diff { .. } => None,
+            Content::Diff { .. } | Content::View(_) => None,
         }
     }
 
-    /// The text of a file document, to change it in a copy of a workspace.
+    /// The text of a text document, to change it in a copy of a workspace.
     pub fn text_mut(&mut self) -> Option<&mut String> {
         match &mut self.content {
             Content::Text { text, .. } => Some(text),
-            Content::Diff { .. } => None,
+            Content::Diff { .. } | Content::View(_) => None,
         }
     }
 
@@ -207,9 +256,39 @@ impl Document {
         matches!(self.content, Content::Diff { .. })
     }
 
+    /// The plugin's view the tab shows, when it shows one.
+    pub fn view(&self) -> Option<&View> {
+        match &self.content {
+            Content::View(view) => Some(view),
+            Content::Text { .. } | Content::Diff { .. } => None,
+        }
+    }
+
+    pub(super) fn view_mut(&mut self) -> Option<&mut View> {
+        match &mut self.content {
+            Content::View(view) => Some(view),
+            Content::Text { .. } | Content::Diff { .. } => None,
+        }
+    }
+
+    /// Whether it is a text that is never saved (a query).
+    pub fn is_scratch(&self) -> bool {
+        self.scratch
+    }
+
+    /// Whether it is the text of a file on disk: not a diff, a view or a scratch text.
+    pub fn is_on_disk(&self) -> bool {
+        matches!(self.content, Content::Text { .. }) && !self.scratch
+    }
+
+    /// Where its text runs (the database of a query).
+    pub fn context(&self) -> Option<&str> {
+        self.context.as_deref()
+    }
+
     /// Whether this is the tab of the file `path`; a diff tab of that file is not.
     pub fn is_file(&self, path: &Path) -> bool {
-        !self.is_diff() && same_path(&self.path, path)
+        self.is_on_disk() && same_path(&self.path, path)
     }
 
     /// Whether it has changes not saved yet.
@@ -333,8 +412,11 @@ impl Workspace {
         let Some(doc) = self.docs.iter().find(|d| d.id == id) else {
             return Err(SaveError::Failed("The document was closed".into()));
         };
+        if doc.scratch {
+            return Err(SaveError::Failed(format!("{} is never saved", doc.title)));
+        }
         let Content::Text { text, format } = &doc.content else {
-            return Err(SaveError::Failed(format!("{} is a diff, which is not saved", doc.title)));
+            return Err(SaveError::Failed(format!("{} is not a file, which is saved", doc.title)));
         };
         let on_disk = document::disk_version(&doc.path).map_err(|e| SaveError::Failed(format!("Save failed: {e}")));
         let written = on_disk.and_then(|on_disk| match overwrite || doc.disk.is_none() || on_disk == doc.disk {
@@ -447,7 +529,7 @@ impl Workspace {
         };
         *text = new_text;
         doc.changes.record(TextSource::Frontend(editor));
-        doc.dirty = true;
+        doc.dirty = !doc.scratch;
         let path = doc.path.clone();
         self.server_text_changed(&path);
         self.changed();
@@ -584,7 +666,7 @@ impl Workspace {
         }
         for ix in 0..self.docs.len() {
             let doc = &self.docs[ix];
-            if doc.dirty || doc.is_diff() || !concerns(doc) {
+            if doc.dirty || !doc.is_on_disk() || !concerns(doc) {
                 continue;
             }
             if let Ok(loaded) = document::read(&doc.path) {

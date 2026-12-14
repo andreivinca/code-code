@@ -158,6 +158,25 @@ work on workpc. Every tool that acts on a project takes it.
 | `manage_chat_queue` | `action` (required: `remove`, `move`, `send_now`), `id` (required), `to`, `thread`, `project` | Changes the messages waiting in a thread's queue (`get_chat_thread` `queued`), as the panel's queue does. |
 | `retry_chat_turn` | `turn`, `thread`, `project` | Sends what was asked in a turn again as a new turn, the last by default, as Retry on a failed turn does. |
 | `get_chat_agent_info` | `kind` (`context`, `usage`, `status`; default `context`), `thread`, `project` | The agent's own report: what fills its context window, its plan limits and cost, or its status. |
+| `list_project_forms` | none | The kinds of project added from a form rather than opened from files (`sql`: a PostgreSQL or Microsoft SQL Server server), with each form's fields: `id`, `label`, `kind` (`text`, `number`, `password`, `choice`, `checkbox`), `default`, `required`, `choices`, `shown_when` and `advanced` (behind the dialog's Advanced button; an agent may fill it like any other). |
+| `test_project_form` | `kind` (required), `values` (required: each field's value by its id) | Tries the values without adding the project: for a SQL server, connects and counts its databases. Fails with why it could not. |
+| `create_project` | `kind` (required), `values` (required) | Adds the project the form describes and shows it, as **Add SQL Server...** in the Projects panel's **+** menu does. A SQL server's settings are kept in code-code's configuration folder, its password apart and readable only by the user. Returns its `path`, for `project`. |
+| `get_tree` | `item`, `timeout_seconds` (default 30), `project` | The tree a project shows in place of files (a SQL server's databases; their tables, views, procedures and functions; a table's columns, keys and indexes): the children of `item`, or the top items, read from the server the first time. Each has an `id` to pass back, `label`, `detail`, `kind`, `expandable` and the `actions` `run_tree_action` takes. |
+| `refresh_tree` | `item`, `timeout_seconds` (default 30), `project` | Reads the children of `item` (the whole tree when omitted) from the server again, and returns them. |
+| `run_tree_action` | `item` (required), `action` (required: its id or label), `timeout_seconds` (default 120), `project` | Does an action of a tree item, as its context menu does, and waits until it is done: `select_top`, `edit_top`, `design`, `new_query`, `modify`, the `script_*` actions and `refresh`. Returns the views and documents it `opened`, and its `error`. |
+| `open_query` | `text`, `context`, `project` | Opens a new query tab (never saved) in `context` (a database; the server's default when omitted). Returns its `document` title. |
+| `run_query` | `text`, `document`, `context`, `title`, `max_rows` (default 100), `timeout_seconds` (default 300), `project` | Runs `text` in `context`, or an open query `document` (all of it, or only `text`, like Execute on a selection), and waits for its `results`: a grid per result set (`columns`, the first `max_rows` `rows`, `null` for NULL) and the messages, also shown as tabs of the bottom panel. PostgreSQL runs statement by statement, SQL Server batch by batch (`GO` lines); the run stops at the first error. |
+| `cancel_query` | `project` | Asks the server to stop the query that runs. |
+| `list_query_contexts` / `set_query_context` | `document` and `context` (required, to set), `project` | The databases queries run in and the open queries with each one's / choose the database a query runs in. |
+| `get_query_completions` | `document` (required), `offset` (bytes; default the end), `limit` (default 100), `project` | What the query's autocomplete offers there: keywords, tables, views, functions, and the columns of the tables the query names (after `alias.`, that table's columns only). |
+| `list_views` | `project` | The grids and texts open: in the editor (a table's rows to edit, its design) and in the bottom panel (a query's results and messages), each with its `view` name, `editable` and `changed_rows`. |
+| `get_view` | `view` (required), `offset` (default 0), `limit` (default 100), `project` | A view's `columns` (name, type, key, editable) and `rows` (index, `state`: unchanged, changed, added or deleted, and `cells`), or its text. |
+| `edit_view` | `view` (required), `edits` (required), `project` | Edits an editable grid (Edit Top 200 Rows, Design), as typing in its cells does: `{"set": {"row", "column", "value"}}` (`value` null for NULL), `{"add_row": {column: value}}`, `{"delete_rows": [rows]}`, `{"revert": true}`. Nothing reaches the database until `apply_view_changes`. |
+| `get_view_changes` | `view` (required), `project` | The statements that would apply the grid's changes: UPDATE, INSERT and DELETE by primary key for rows, ALTER TABLE for a design. |
+| `apply_view_changes` | `view` (required), `timeout_seconds` (default 120), `project` | Applies the changes in one transaction, all or none (each row edit must change exactly one row), then reads the view again. Fails with the server's error when nothing was applied. |
+| `refresh_view` / `close_view` | `view` (required), `project` | Reads an editor view from the database again / closes a view's tab; changes not applied are lost. |
+| `export_view` | `view` (required), `format` (required: `csv`, `json` or `text`), `path`, `save_on` (`local` or `project`; default `local`), `project` | Writes a grid as CSV, as JSON (an object per row) or as text in columns underlined with dashes (Results to Text), to `path`, or returns the text without one. `path` is on this machine (a remote project's rows come from its copy here), or with `save_on` `project` on the machine the project runs on. |
+| `select_view` | `view` (required), `project` | Shows a view: its editor tab, or its tab of the bottom panel. |
 
 ### UI tools
 
@@ -170,7 +189,7 @@ agents to use them only to show the user something.
 What a project shows is the engine's, so every window of the project follows it, on any machine:
 `open_file`, `navigate_back` / `navigate_forward`, `reveal_in_explorer`, `select_terminal`,
 `move_terminal`, `select_terminal_text`, `set_bottom_panel_visibility`, `move_file_tab`, `set_markdown_view`,
-`move_project` and `open_agent_instructions`.
+`move_project`, `open_agent_instructions` and `select_view`.
 
 How the window lays itself out is the window's own, so the window adds these tools when it starts
 and `code-code serve`, which has no window, does not list them. They act on this machine's window

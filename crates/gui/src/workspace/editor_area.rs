@@ -15,7 +15,8 @@ use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
 
 use super::editors::DocView;
-use super::{TabKind, TabStrip, WorkspaceView};
+use super::{TabKind, TabStrip, WorkspaceView, query_bar};
+use crate::panels::find_bar::FindBar;
 use crate::theme;
 use crate::ui::prompts::{self, DiskChoice, SaveChoice};
 use crate::ui::tabs::{self, TabColors};
@@ -52,6 +53,7 @@ impl WorkspaceView {
         let Some((id, doc)) = active.and_then(|id| Some((id, self.editors.get(id)?))) else {
             return self.render_empty(cx).into_any_element();
         };
+        let query_bar = self.render_query_bar(id, cx).filter(|_| self.runs_document(id));
         let path = self.model.read().document(id).map(|d| d.path.clone()).unwrap_or_default();
         let header = match doc.markdown_view() {
             Some(shown) => Some(self.render_markdown_header(id, shown, cx)),
@@ -66,21 +68,9 @@ impl WorkspaceView {
                 .child(self.render_markdown_preview(&path, preview, cx))
                 .into_any_element();
         }
-        let find_bar = doc.find_bar.clone();
-        let (open_find, open_replace, close_find) = (find_bar.clone(), find_bar.clone(), find_bar.clone());
         div()
             .size_full()
             .bg(background)
-            .key_context(KEY_CONTEXT)
-            .on_action(move |_: &Search, window, cx| open_find.update(cx, |bar, cx| bar.open(false, window, cx)))
-            .on_action(move |_: &Replace, window, cx| open_replace.update(cx, |bar, cx| bar.open(true, window, cx)))
-            .on_action(move |_: &Escape, window, cx| {
-                if close_find.read(cx).is_open() {
-                    close_find.update(cx, |bar, cx| bar.close(window, cx));
-                } else {
-                    cx.propagate();
-                }
-            })
             .map(|el| match &doc.view {
                 DocView::Editor(editor) => {
                     // Before the editor sees the press: in the breakpoint column it must not move the caret.
@@ -89,23 +79,34 @@ impl WorkspaceView {
                             cx.stop_propagation();
                         }
                     });
+                    let find_bar = doc.find_bar.clone();
                     let code_lens = self.render_code_lens(id, editor, cx);
-                    el.capture_any_mouse_down(gutter).child(
-                        v_flex().size_full().children(header).child(find_bar).child(
-                            div()
-                                .relative()
-                                .flex_1()
-                                .min_h_0()
-                                .child(Editor::new(editor).bordered(false).size_full())
-                                .children(code_lens),
-                        ),
-                    )
+                    let key_context = match query_bar.is_some() {
+                        true => format!("{KEY_CONTEXT} {}", query_bar::KEY_CONTEXT),
+                        false => KEY_CONTEXT.to_string(),
+                    };
+                    find_bar_actions(el.key_context(key_context.as_str()).capture_any_mouse_down(gutter), find_bar.clone())
+                        .when(query_bar.is_some(), |el| el.on_action(cx.listener(Self::on_execute_query)))
+                        .child(
+                            v_flex().size_full().children(header).children(query_bar).children(find_bar).child(
+                                div()
+                                    .relative()
+                                    .flex_1()
+                                    .min_h_0()
+                                    .child(Editor::new(editor).bordered(false).size_full())
+                                    .children(code_lens),
+                            ),
+                        )
                 }
                 DocView::Diff(state) => {
-                    let highlights = find_bar.read(cx).diff_highlights(cx);
+                    let find_bar = doc.find_bar.clone();
+                    let highlights = find_bar.as_ref().map(|bar| bar.read(cx).diff_highlights(cx)).unwrap_or_default();
                     let diff = Diff::new(state).span_highlights(highlights).size_full().border_0();
-                    el.child(v_flex().size_full().child(find_bar).child(div().flex_1().min_h_0().child(with_rem_size(theme::DIFF_REM_SIZE, diff))))
+                    find_bar_actions(el.key_context(KEY_CONTEXT), find_bar.clone()).child(
+                        v_flex().size_full().children(find_bar).child(div().flex_1().min_h_0().child(with_rem_size(theme::DIFF_REM_SIZE, diff))),
+                    )
                 }
+                DocView::View(target) => el.child(self.render_view(*target, cx)),
             })
             .into_any_element()
     }
@@ -278,4 +279,21 @@ fn disambiguation(docs: &TabList<Document>, ix: usize) -> Option<String> {
         return None;
     }
     doc.path.parent().and_then(|p| p.file_name()).map(|n| n.to_string_lossy().into_owned())
+}
+
+/// Give `el` the keys of `find_bar`: Ctrl+F and Ctrl+H open it, Escape closes it.
+fn find_bar_actions(el: Div, find_bar: Option<Entity<FindBar>>) -> Div {
+    let Some(bar) = find_bar else {
+        return el;
+    };
+    let (open_find, open_replace, close_find) = (bar.clone(), bar.clone(), bar);
+    el.on_action(move |_: &Search, window, cx| open_find.update(cx, |bar, cx| bar.open(false, window, cx)))
+        .on_action(move |_: &Replace, window, cx| open_replace.update(cx, |bar, cx| bar.open(true, window, cx)))
+        .on_action(move |_: &Escape, window, cx| {
+            if close_find.read(cx).is_open() {
+                close_find.update(cx, |bar, cx| bar.close(window, cx));
+            } else {
+                cx.propagate();
+            }
+        })
 }

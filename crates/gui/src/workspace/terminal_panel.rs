@@ -22,6 +22,7 @@ impl WorkspaceView {
         let debugging = workspace.is_debugging();
         let agent_shown = self.shown_agent.is_some();
         let debug_shown = workspace.debug_tab_shown() && !agent_shown;
+        let view_shown = workspace.view_tab_shown() && !agent_shown;
         let debug_tab = debugging.then(|| {
             tabs::tab("debug-tab", "debug-tab".into(), debug_shown, colors)
                 .child(Icon::new(gpui_kit::assets::IconName::Bug).xsmall().text_color(muted))
@@ -37,7 +38,7 @@ impl WorkspaceView {
             .iter()
             .enumerate()
             .map(|(ix, terminal)| {
-                let is_active = !debug_shown && !agent_shown && Some(ix) == terminals.active_index();
+                let is_active = !debug_shown && !agent_shown && !view_shown && Some(ix) == terminals.active_index();
                 let select = cx.listener(move |this, _, window, cx| {
                     this.leave_agent_tab(cx);
                     this.send(Command::SelectTerminalTab { ix }, window, cx);
@@ -55,13 +56,18 @@ impl WorkspaceView {
                 terminal_tabs::terminal_tab(ix, strip, terminal, is_active, colors, handlers, cx)
             })
             .collect();
+        let shown_terminal = terminals.active().and_then(|t| self.terminals.get(&t.id)).map(|view| view.clone().into_any_element());
+        drop(workspace);
+        let view_tabs = self.render_view_tabs(colors, cx);
         let agent_tabs = self.render_agent_tabs(colors, cx);
         let body = if agent_shown {
             self.render_shown_agent()
         } else if debug_shown {
             Some(self.debug_panel.clone().into_any_element())
+        } else if view_shown {
+            self.render_shown_view(cx)
         } else {
-            terminals.active().and_then(|t| self.terminals.get(&t.id)).map(|view| view.clone().into_any_element())
+            shown_terminal
         };
         v_flex()
             .size_full()
@@ -72,7 +78,7 @@ impl WorkspaceView {
                     .flex_none()
                     .bg(colors.strip)
                     .child(
-                        tabs::strip("terminal-tabs", strip).flex_1().min_w_0().track_scroll(self.terminal_tabs_scroll.handle()).children(debug_tab).children(tabs).children(agent_tabs).child(
+                        tabs::strip("terminal-tabs", strip).flex_1().min_w_0().track_scroll(self.terminal_tabs_scroll.handle()).children(debug_tab).children(tabs).children(view_tabs).children(agent_tabs).child(
                             terminal_tabs::new_terminal_button(
                                 "new-terminal",
                                 "New Terminal (Ctrl+Shift+`)",

@@ -18,6 +18,7 @@ icon_assets!(FileIcons, [
     Container, GitBranch, Plug, Bug, Pause, RedoDot, ArrowDownToDot, ArrowUpFromDot, Locate,
     List, ListFilter, ListTree, Monitor, Crown, FolderTree, MessagesSquare,
     SquareCode, Files, SquareTerminal, CircleArrowUp,
+    Table, KeyRound, Key, Columns3, SquareFunction, Workflow, Link, ListOrdered, CircleStop, ListPlus, Trash, ScrollText,
 ]);
 
 /// The breakpoint dot in an editor's gutter.
@@ -116,6 +117,26 @@ pub fn file_icon(name: &str) -> (IconName, Hsla) {
     (icon, rgb(hex).into())
 }
 
+/// Icon and color of an item of a plugin's tree, by what it is (`table`, `column`...);
+/// a folder is open while `expanded`.
+pub fn tree_icon(kind: &str, expanded: bool) -> (IconName, Hsla) {
+    let (icon, hex) = match kind {
+        "server" | "database" => (IconName::Database, theme::ACCENT),
+        "schema" | "folder" if expanded => (IconName::FolderOpen, theme::FOLDER),
+        "schema" | "folder" => (IconName::Folder, theme::FOLDER),
+        "table" => (IconName::Table, theme::RENAMED),
+        "view" => (IconName::Eye, theme::ADDED),
+        "procedure" => (IconName::Workflow, 0xc586c0),
+        "function" => (IconName::SquareFunction, 0xc586c0),
+        "column" => (IconName::Columns3, theme::FILE),
+        "key" => (IconName::KeyRound, theme::MODIFIED),
+        "foreign_key" => (IconName::Link, theme::RENAMED),
+        "index" => (IconName::ListOrdered, theme::FILE),
+        _ => (IconName::File, theme::FILE),
+    };
+    (icon, rgb(hex).into())
+}
+
 #[cfg(test)]
 mod tests {
     use super::file_icon;
@@ -137,6 +158,19 @@ mod tests {
         for name in ["a.cs", "a.json", "a.cshtml", "a.csproj", "a.css", "a.sql", "a.sh", "a.png", "a.pem", ".env", "a.md", "x", "Dockerfile", ".gitignore"] {
             let path = file_icon(name).0.path();
             assert!(assets.load(&path).unwrap().is_some(), "{name}: {path} not embedded");
+        }
+    }
+
+    #[test]
+    fn every_icon_of_the_plugin_views_is_embedded() {
+        use gpui_kit::AssetSource as _;
+        let assets = super::AppAssets { project_icons: Vec::new() };
+        let kinds = ["server", "database", "schema", "folder", "table", "view", "procedure", "function", "column", "key", "foreign_key", "index", "other"];
+        let tree = kinds.into_iter().flat_map(|kind| [super::tree_icon(kind, false).0, super::tree_icon(kind, true).0]);
+        let views = [IconName::ListPlus, IconName::Trash, IconName::Undo2, IconName::ScrollText, IconName::Check, IconName::RefreshCw, IconName::Play, IconName::CircleStop, IconName::KeyRound, IconName::Plus];
+        for icon in tree.chain(views) {
+            let path = icon.path();
+            assert!(assets.load(&path).unwrap().is_some(), "{path} not embedded");
         }
     }
 }

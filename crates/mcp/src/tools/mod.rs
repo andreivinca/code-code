@@ -105,6 +105,27 @@ pub enum Tool {
     ManageChatQueue,
     RetryChatTurn,
     GetChatAgentInfo,
+    ListProjectForms,
+    TestProjectForm,
+    CreateProject,
+    GetTree,
+    RefreshTree,
+    RunTreeAction,
+    OpenQuery,
+    RunQuery,
+    CancelQuery,
+    ListQueryContexts,
+    SetQueryContext,
+    GetQueryCompletions,
+    ListViews,
+    GetView,
+    EditView,
+    GetViewChanges,
+    ApplyViewChanges,
+    RefreshView,
+    SelectView,
+    CloseView,
+    ExportView,
 }
 
 impl Tool {
@@ -122,7 +143,8 @@ impl Tool {
     pub fn acts_on_project(self) -> bool {
         match self {
             Tool::ListProjects | Tool::OpenProject | Tool::CloseProject | Tool::MoveProject | Tool::ListMachines
-            | Tool::RemoveMachine | Tool::GetAgentInstructions | Tool::OpenAgentInstructions => false,
+            | Tool::RemoveMachine | Tool::GetAgentInstructions | Tool::OpenAgentInstructions | Tool::ListProjectForms | Tool::TestProjectForm
+            | Tool::CreateProject | Tool::ExportView => false,
             Tool::GetStatus | Tool::Build | Tool::GetBuildErrors | Tool::Start | Tool::Stop | Tool::Restart
             | Tool::GetTerminalOutput | Tool::ListTerminals | Tool::OpenTerminal | Tool::SelectTerminal | Tool::CloseTerminal
             | Tool::ExecuteTerminalCommand | Tool::SendTerminalInput | Tool::PasteTerminalImage | Tool::RenameTerminal
@@ -137,7 +159,10 @@ impl Tool {
             | Tool::GetGitChanges | Tool::ListBranches | Tool::SwitchBranch | Tool::WaitForEvents | Tool::GetEditorContext
             | Tool::ListChatThreads | Tool::SendChatMessage | Tool::GetChatThread | Tool::StopChat | Tool::SetChatThread
             | Tool::ListChatModels | Tool::AnswerChatRequest | Tool::ManageChatQueue | Tool::RetryChatTurn
-            | Tool::GetChatAgentInfo => true,
+            | Tool::GetChatAgentInfo | Tool::GetTree | Tool::RefreshTree | Tool::RunTreeAction | Tool::OpenQuery | Tool::RunQuery
+            | Tool::CancelQuery | Tool::ListQueryContexts | Tool::SetQueryContext | Tool::GetQueryCompletions | Tool::ListViews
+            | Tool::GetView | Tool::EditView | Tool::GetViewChanges | Tool::ApplyViewChanges | Tool::RefreshView | Tool::SelectView
+            | Tool::CloseView => true,
         }
     }
 
@@ -158,6 +183,7 @@ impl Tool {
                 | Tool::SetMarkdownView
                 | Tool::MoveProject
                 | Tool::OpenAgentInstructions
+                | Tool::SelectView
         )
     }
 
@@ -230,7 +256,11 @@ mod tests {
             "move_project", "list_machines", "remove_machine", "wait_for_events", "get_editor_context",
             "get_agent_instructions", "open_agent_instructions", "list_chat_threads", "send_chat_message",
             "get_chat_thread", "stop_chat", "set_chat_thread", "list_chat_models", "answer_chat_request",
-            "manage_chat_queue", "retry_chat_turn", "get_chat_agent_info",
+            "manage_chat_queue", "retry_chat_turn", "get_chat_agent_info", "list_project_forms", "test_project_form",
+            "create_project", "get_tree", "refresh_tree", "run_tree_action", "open_query", "run_query", "cancel_query",
+            "list_query_contexts", "set_query_context", "get_query_completions", "list_views", "get_view", "edit_view",
+            "get_view_changes", "apply_view_changes", "refresh_view", "select_view", "close_view",
+            "export_view",
         ];
         let listed: Vec<String> = super::catalog(&[], &[]).iter().map(|t| t["name"].as_str().unwrap_or_default().to_string()).collect();
         assert_eq!(listed, expected);

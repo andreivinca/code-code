@@ -10,11 +10,12 @@ use lsp_types::{LocationLink, Position, Range, Uri};
 use serde::{Deserialize, Serialize};
 
 use super::documents::describe_failures;
-use super::{DebugSection, MarkdownView, Reference, SaveError, Step, SymbolReferences, Unsaved, VariableTree, Workspace, WorkspaceState as _};
+use super::{DebugSection, GridEdit, MarkdownView, Reference, SaveError, Step, SymbolReferences, Unsaved, VariableTree, ViewTarget, Workspace, WorkspaceState as _};
 use crate::debugger::LineEdit;
 use crate::events::{DocumentId, Event, FrontendId, TerminalId};
 use crate::explorer;
 use crate::git::{self, Change, Worktree};
+use crate::plugin::view::Completion;
 use crate::plugin::{BuildScope, RowCommand};
 use crate::runtime;
 use crate::search::{self, FileMatches, SearchOptions};
@@ -74,6 +75,9 @@ pub enum Command {
     ShowDebugTab,
     CloseTerminal { id: TerminalId },
     SelectTerminalTab { ix: usize },
+    /// Show the bottom panel's view tab at `ix` (a query's results).
+    SelectPanelView { ix: usize },
+    ClosePanelView { ix: usize },
     /// Move the terminal tab at `from` to `to`.
     MoveTerminal { from: usize, to: usize },
     Terminal { id: TerminalId, action: TerminalAction },
@@ -117,6 +121,28 @@ pub enum Command {
     GitBranches,
     /// Answers [`Reply::Path`]: what to open as the project of another worktree.
     WorktreeProject { worktree: PathBuf },
+    /// Read the children of the plugin's tree item `item` unless they have been.
+    ExpandTreeItem { item: String },
+    /// Read the children of tree item `item` again (the whole tree for `None`).
+    RefreshTreeItem { item: Option<String> },
+    /// Do the plugin's action `action` of tree item `item`.
+    RunItemAction { item: String, action: String },
+    /// Answers [`Reply::Document`]: open a scratch text (a query) holding `text`, in
+    /// `context` (the project's default when `None`), and run it when `run` is set.
+    NewText { text: String, context: Option<String>, run: bool },
+    SetDocumentContext { id: DocumentId, context: Option<String> },
+    /// Run document `id`'s text, or `only` (its selection) when given.
+    RunDocument { id: DocumentId, only: Option<String> },
+    CancelRun,
+    /// Answers [`Reply::Words`]: the contexts a document's text can run in.
+    Contexts,
+    /// Answers [`Reply::Completions`]: what may be typed at byte `offset` of document `id`.
+    Completions { id: DocumentId, offset: usize },
+    EditGrid { target: ViewTarget, edit: GridEdit },
+    /// Answers [`Reply::Text`]: what applying the grid's changes would do.
+    DescribeChanges { target: ViewTarget },
+    ApplyChanges { target: ViewTarget },
+    RefreshView { target: ViewTarget },
 }
 
 /// What a frontend does to one terminal.
@@ -157,6 +183,9 @@ pub enum Reply {
     Changes(Option<RepoChanges>),
     /// `None` outside a git repository.
     Branches(Option<RepoBranches>),
+    Document(DocumentId),
+    Words(Vec<String>),
+    Completions(Vec<Completion>),
 }
 
 /// The matches of a search, and whether it stopped at the most matches it collects.
@@ -245,6 +274,8 @@ impl Workspace {
             Command::ShowDebugTab => self.show_debug_tab(),
             Command::CloseTerminal { id } => self.close_terminal_tab(id),
             Command::SelectTerminalTab { ix } => self.select_terminal_tab(ix),
+            Command::SelectPanelView { ix } => self.select_panel_view(ix),
+            Command::ClosePanelView { ix } => self.close_panel_view(ix),
             Command::MoveTerminal { from, to } => self.move_terminal(from, to),
             Command::Terminal { id, action } => return self.act_on_terminal(id, action),
             Command::OpenChatTerminal { thread, cwd } => return unit(self.open_chat_terminal(&thread, cwd)),
@@ -273,6 +304,25 @@ impl Workspace {
                 return Box::pin(async move { request.await.map(Reply::Definitions) });
             }
             Command::References { path, position } => return self.references(&path, position),
+            Command::ExpandTreeItem { item } => return unit(self.expand_tree_item(&item)),
+            Command::RefreshTreeItem { item } => self.refresh_tree_item(item.as_deref()),
+            Command::RunItemAction { item, action } => return unit(self.run_item_action(&item, &action)),
+            Command::NewText { text, context, run } => return done(self.new_text(text, context, run).map(Reply::Document)),
+            Command::SetDocumentContext { id, context } => return unit(self.set_document_context(id, context)),
+            Command::RunDocument { id, only } => return unit(self.run_document(id, only)),
+            Command::CancelRun => return unit(self.cancel_run()),
+            Command::Contexts => {
+                let contexts = self.contexts();
+                return Box::pin(async move { contexts.await.map(Reply::Words) });
+            }
+            Command::Completions { id, offset } => {
+                let completions = self.completions(id, offset);
+                return Box::pin(async move { completions.await.map(Reply::Completions) });
+            }
+            Command::EditGrid { target, edit } => return unit(self.edit_grid(target, edit)),
+            Command::DescribeChanges { target } => return done(self.describe_changes(target).map(|text| Reply::Text(Some(text)))),
+            Command::ApplyChanges { target } => return unit(self.apply_changes(target)),
+            Command::RefreshView { target } => return unit(self.refresh_view(target)),
             Command::ReferenceCounts { path } => {
                 let Some(request) = self.reference_counts_request(&path) else {
                     return done(Ok(Reply::ReferenceCounts(Vec::new())));

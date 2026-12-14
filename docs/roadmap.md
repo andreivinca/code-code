@@ -58,6 +58,11 @@
   finds wrong right after a change, without a build, and `wait_for_events` reports
   `diagnostics_changed` (BR-24, BR-52).
 
+- SQL servers (D-26, D-27): PostgreSQL and SQL Server servers as projects, their databases in
+  the right panel, queries with autocomplete and results in the bottom panel, Select Top,
+  Edit Top with inline editing, Design, Script as..., and MCP tools for all of it; plugins can
+  show forms, trees, grids and runnable texts.
+
 ## Next
 
 1. **Roslyn code intelligence, next** (BR-24): go to implementation
@@ -90,5 +95,8 @@
   100-project solution).
 - Worktrees of the same solution share the ports in `launchSettings.json`, so only one can run at a time.
 - MCP calls that wait for long builds can exceed a client's tool timeout; use `wait: false`.
+- SQL servers: not yet tried against live PostgreSQL and SQL Server servers; a server can be
+  added only on this machine; the password is kept in a file only you can read, not in the
+  system keyring.
 - A document was once seen marked as unsaved without a visible edit; not reproduced or
   confirmed yet.

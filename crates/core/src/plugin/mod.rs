@@ -11,9 +11,11 @@
 //! Remote plugins ([`remote`]) give projects that run somewhere else.
 
 pub mod diagnostics;
+pub mod export;
 mod folder;
 pub mod remote;
 mod run;
+pub mod view;
 
 use std::any::Any;
 use std::path::{Path, PathBuf};
@@ -28,6 +30,7 @@ pub use run::{
 };
 
 use crate::explorer::Node;
+use view::{Completion, Effect, Form, FormValues, Grid, ItemAction, PluginFuture, TextRunner, TreeItem};
 use crate::language_server::LanguageServerSpec;
 use remote::{Opening, RemotePlugin, RemotePlugins};
 use crate::project::Project;
@@ -63,6 +66,24 @@ pub trait ProjectPlugin {
     /// [`ProjectModel::call_agent_tool`] runs them.
     fn agent_tools(&self) -> Vec<Value> {
         Vec::new()
+    }
+
+    /// The fields of its "Add" dialog, for projects that are not files or folders the user
+    /// picks (a SQL server); [`Self::create`] makes the project of what was typed.
+    fn creation_form(&self) -> Option<Form> {
+        None
+    }
+
+    /// Try what was typed in the creation form; the answer says what was found.
+    fn test_form(&self, values: &FormValues) -> PluginFuture<String> {
+        let _ = values;
+        Box::pin(async { anyhow::bail!("This kind of project cannot be tried first") })
+    }
+
+    /// Make the project the creation form describes, and say where it is, to open it.
+    fn create(&self, values: &FormValues) -> anyhow::Result<PathBuf> {
+        let _ = values;
+        anyhow::bail!("This kind of project is opened, not created")
     }
 }
 
@@ -256,6 +277,81 @@ pub trait ProjectModel {
     fn call_agent_tool(&mut self, name: &str, _args: &Value, _unsaved: &[PathBuf]) -> anyhow::Result<Value> {
         anyhow::bail!("{} has no tool {name}", self.name())
     }
+
+    /// The tree the right panel shows in place of the files (a server's databases), with
+    /// its title; `None` for a project of files.
+    fn tree_title(&self) -> Option<&str> {
+        None
+    }
+
+    /// The children of tree item `parent`, or the top items for `None`.
+    fn tree_children(&self, parent: Option<&str>) -> PluginFuture<Vec<TreeItem>> {
+        let _ = parent;
+        Box::pin(async { Ok(Vec::new()) })
+    }
+
+    /// The entries of tree item `item`'s context menu.
+    fn item_actions(&self, item: &TreeItem) -> Vec<ItemAction> {
+        let _ = item;
+        Vec::new()
+    }
+
+    /// Do action `action` of tree item `item`.
+    fn run_item_action(&self, item: &TreeItem, action: &str) -> PluginFuture<Vec<Effect>> {
+        let _ = (item, action);
+        Box::pin(async { anyhow::bail!("This project's tree has no actions") })
+    }
+
+    /// How the project runs the text of its documents; `None` when it does not.
+    fn text_runner(&self) -> Option<TextRunner> {
+        None
+    }
+
+    /// The contexts a document's text can run in (the server's databases).
+    fn contexts(&self) -> PluginFuture<Vec<String>> {
+        Box::pin(async { Ok(Vec::new()) })
+    }
+
+    /// The context a new document runs in, until the user picks another.
+    fn default_context(&self) -> Option<String> {
+        None
+    }
+
+    /// Run `text` in `context`; `source` names where it came from (a document's title).
+    fn run_text(&self, text: &str, context: Option<&str>, source: &str) -> PluginFuture<Vec<Effect>> {
+        let _ = (text, context, source);
+        Box::pin(async { anyhow::bail!("This project does not run text") })
+    }
+
+    /// Stop the text that runs.
+    fn cancel_run(&self) -> PluginFuture<()> {
+        Box::pin(async { Ok(()) })
+    }
+
+    /// What may be typed at byte `offset` of `text`, a document running in `context`.
+    fn completions(&self, text: &str, offset: usize, context: Option<&str>) -> PluginFuture<Vec<Completion>> {
+        let _ = (text, offset, context);
+        Box::pin(async { Ok(Vec::new()) })
+    }
+
+    /// What applying the changes of `grid`, the grid of view `key`, would do, as the user
+    /// reads it before applying (the statements that will run).
+    fn describe_changes(&self, key: &str, grid: &Grid) -> anyhow::Result<String> {
+        let _ = (key, grid);
+        anyhow::bail!("These rows cannot be changed")
+    }
+
+    /// Apply the changes of `grid`, the grid of view `key`; the effects show it again.
+    fn apply_changes(&self, key: &str, grid: &Grid) -> PluginFuture<Vec<Effect>> {
+        let _ = (key, grid);
+        Box::pin(async { anyhow::bail!("These rows cannot be changed") })
+    }
+
+    /// Read view `key` again.
+    fn refresh_view(&self, key: &str) -> PluginFuture<Vec<Effect>> {
+        let _ = key;
+        Box::pin(async { anyhow::bail!("This view cannot be read again") })
+    }
 }
 
 /// The plugins the app registered when it started.
@@ -299,6 +395,11 @@ impl Plugins {
         }
         let plugin = self.by_kind(kind).ok_or_else(|| anyhow::anyhow!("code-code has no plugin for {kind} projects ({})", path.display()))?;
         Ok(Project::new(plugin.kind(), plugin.open(path)?))
+    }
+
+    /// The plugins whose projects are made from a form, with their forms.
+    pub fn creation_forms(&self) -> Vec<(&'static str, Form)> {
+        self.iter().filter_map(|plugin| plugin.creation_form().map(|form| (plugin.kind(), form))).collect()
     }
 
     /// The agent tools of every plugin, with the kind of project each one is for.

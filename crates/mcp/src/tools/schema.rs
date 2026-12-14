@@ -107,6 +107,36 @@ pub(super) fn depth() -> Value {
     json!({ "type": "integer", "description": "Levels of object members to include (default 1).", "default": 1 })
 }
 
+/// The `kind` argument of the form tools.
+pub(super) fn form_kind() -> Value {
+    json!({ "type": "string", "description": "The kind of project, as list_project_forms lists it (sql for a SQL server)." })
+}
+
+/// The `values` argument of the form tools.
+pub(super) fn form_values() -> Value {
+    json!({ "type": "object", "description": "Each field's value by its id, e.g. {\"engine\": \"postgres\", \"host\": \"localhost\", \"user\": \"postgres\", \"password\": \"...\"}. A checkbox is true or false." })
+}
+
+/// The `item` argument of the tree tools.
+pub(super) fn tree_item() -> Value {
+    json!({ "type": "string", "description": "A tree item's id, as get_tree returns it." })
+}
+
+/// The `context` argument of the query tools.
+pub(super) fn query_context() -> Value {
+    json!({ "type": "string", "description": "Where the query runs: a database, as list_query_contexts lists them. Defaults to the server's default database." })
+}
+
+/// The `document` argument of the query tools.
+pub(super) fn query_document() -> Value {
+    json!({ "type": "string", "description": "An open query's title (Query 1.sql), as open_query and list_query_contexts return it." })
+}
+
+/// The `view` argument of the view tools.
+pub(super) fn view() -> Value {
+    json!({ "type": "string", "description": "A view's name as list_views returns it: an editor view's title (Customers (edit)), or a bottom panel tab's id (view:3)." })
+}
+
 pub(super) fn schema(properties: Value, required: &[&str]) -> Value {
     json!({ "type": "object", "properties": properties, "required": required })
 }

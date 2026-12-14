@@ -446,3 +446,52 @@ Short records of choices that are not obvious from the code. Newest last.
   release without an MSI (all before this one) still opens its page. Uninstalling is
   Windows' Installed apps.
 
+## D-26 SQL servers through each engine's own driver
+
+- **Context:** a machine gets SQL servers besides its solutions and folders: browse their
+  databases, open a table's rows and edit them, write queries with completion and run them.
+  PostgreSQL and Microsoft SQL Server are required, others may follow. A query tool runs
+  whatever the user writes, so it reads columns whose types it learns only from the answer,
+  cancels a statement that runs too long and reads the catalog of each engine. sqlx, the
+  common Rust toolkit, checks known queries at compile time, dropped SQL Server in 0.7 and
+  is awkward with columns of unknown types.
+- **Decision:** a crate of its own, `code-code-sql`, with one `Connection` trait and a driver
+  per engine behind it: tokio-postgres for PostgreSQL (statements one at a time through the
+  extended protocol, so each result has its columns' types; any type decoded from its binary
+  form, or kept as its text or bytes), tiberius-ng for SQL Server (the maintained
+  continuation of tiberius; a script runs batch by batch, split at `GO`). Values are one
+  `Value` for every engine. Both run on a small tokio runtime of the crate's, beside the
+  engine's executor, as the chat does. TLS is rustls with its default provider, aws-lc-rs.
+  The password is not part of a server's settings. Edits of rows are statements found by the
+  row's key, applied in one transaction, each of which must change exactly one row.
+- **Consequences:** another engine is another driver behind the same trait. SQL Server's
+  driver reports no row counts for a batch that returns no rows, and no `PRINT` messages.
+  A result is kept to a number of rows, but PostgreSQL still sends the rest, which is read
+  and dropped; tables open with a `LIMIT`. Windows (Kerberos) and Entra ID sign-ins are not
+  there yet. aws-lc-rs is a C library built with the crate.
+- **Amended:** the drivers are the SQL plugin's `drivers` module (`crates/plugins/sql`), not a
+  crate of their own, so that code-code without the plugin holds nothing of SQL.
+
+## D-27 Plugins show more than files: forms, trees, views and runnable texts
+
+- **Context:** a SQL server is a project with no files: it is added from a form, its
+  databases replace the explorer, its queries are tabs never saved that run in a database,
+  and its results, a table's rows and its design are grids, some of them edited and then
+  applied. All of it is the SQL plugin's, and other plugins should be able to show such
+  things too, in the window, to agents and on other machines alike.
+- **Decision:** the engine gets a general API with no SQL in it (`plugin/view.rs`). A plugin
+  describes a creation `Form` (which it can test first), answers a tree's children and each
+  item's actions, runs a text in a context and gives completions, and answers what the user
+  does with `Effect`s: open a view, open a text, show results, read a tree item again, say
+  something. The workspace keeps the tree, the views (as `Content::View` documents and as
+  tabs of the bottom panel), scratch documents with their context and the edits of a grid;
+  a grid's changes go back to the plugin only to describe and apply them. Everything is in
+  `WorkspaceState`, so the replica of a remote workspace shows it as it is, and the MCP
+  tools (`get_tree`, `run_query`, `edit_view`...) are generic. The SQL plugin
+  (`crates/plugins/sql`) is the first user; a server's settings are a folder of code-code's
+  configuration folder, which the plugin claims, its password in a file only the user reads.
+- **Consequences:** the remote protocol changed (version 7). A view is drawn from the
+  workspace's state, not copied into the window. The dialog and `create_project` add a SQL
+  server on this machine only; one on another machine is not there yet, though its servers
+  show and work as its other projects do. The password is not in the system's keyring yet.
+
