@@ -5,9 +5,11 @@
 use std::rc::Rc;
 
 use code_code_core::plugin::view::{FieldKind, Form, FormField, FormValues, PluginFuture};
+use gpui_kit::assets::IconName;
 use gpui_kit::component::button::{Button, ButtonVariants as _};
 use gpui_kit::component::checkbox::Checkbox;
 use gpui_kit::component::input::{Input, InputState};
+use gpui_kit::component::menu::{DropdownMenu as _, PopupMenuItem};
 use gpui_kit::component::{Disableable as _, Selectable as _, Sizable as _, h_flex, v_flex};
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
@@ -43,6 +45,8 @@ pub struct FormDialog {
     values: Vec<FieldValue>,
     test: FormTest,
     testing: bool,
+    /// Whether the fields the form keeps for advanced use are shown.
+    show_advanced: bool,
     outcome: Option<Outcome>,
     focus: FocusHandle,
 }
@@ -52,7 +56,7 @@ impl EventEmitter<FormEvent> for FormDialog {}
 impl FormDialog {
     pub fn new(form: Form, test: FormTest, window: &mut Window, cx: &mut Context<Self>) -> Self {
         let values = form.fields.iter().map(|field| field_value(field, window, cx)).collect();
-        Self { form, values, test, testing: false, outcome: None, focus: cx.focus_handle() }
+        Self { form, values, test, testing: false, show_advanced: false, outcome: None, focus: cx.focus_handle() }
     }
 
     /// Give the keyboard to the first field typed in.
@@ -91,7 +95,7 @@ impl FormDialog {
 
     /// Whether `field` is shown, for what the other fields hold now.
     fn is_shown(&self, field: &FormField, values: &FormValues) -> bool {
-        field.shown_when.as_ref().is_none_or(|(other, value)| values.get(other) == Some(value))
+        (self.show_advanced || !field.advanced) && field.shown_when.as_ref().is_none_or(|(other, value)| values.get(other) == Some(value))
     }
 
     fn run_test(&mut self, cx: &mut Context<Self>) {
@@ -113,7 +117,19 @@ impl FormDialog {
         cx.notify();
     }
 
+    /// A field with its label above it; a checkbox's label beside it.
     fn render_field(&self, index: usize, field: &FormField, cx: &mut Context<Self>) -> Div {
+        let label = match field.required {
+            true => format!("{} *", field.label),
+            false => field.label.clone(),
+        };
+        if let FieldValue::Checked(checked) = &self.values[index] {
+            let checkbox = Checkbox::new(("form-check", index)).checked(*checked).label(label).on_click(cx.listener(move |this, checked: &bool, _, cx| {
+                this.values[index] = FieldValue::Checked(*checked);
+                cx.notify();
+            }));
+            return div().text_sm().child(checkbox);
+        }
         let control = match (&self.values[index], &field.kind) {
             (FieldValue::Typed(input), _) => Input::new(input).small().into_any_element(),
             (FieldValue::Chosen(chosen), FieldKind::Choice(choices)) => h_flex()
@@ -132,27 +148,48 @@ impl FormDialog {
                         }))
                 }))
                 .into_any_element(),
-            (FieldValue::Checked(checked), _) => Checkbox::new(("form-check", index))
-                .checked(*checked)
-                .on_click(cx.listener(move |this, checked: &bool, _, cx| {
-                    this.values[index] = FieldValue::Checked(*checked);
-                    cx.notify();
+            (FieldValue::Chosen(chosen), FieldKind::Dropdown(choices)) => self.render_dropdown(index, chosen, choices, cx).into_any_element(),
+            (FieldValue::Chosen(_), _) | (FieldValue::Checked(_), _) => div().into_any_element(),
+        };
+        v_flex().gap_1().child(div().text_sm().child(label)).child(control)
+    }
+
+    /// The button that shows the chosen of `choices` and opens the list of all of them.
+    fn render_dropdown(&self, index: usize, chosen: &str, choices: &[(String, String)], cx: &mut Context<Self>) -> impl IntoElement {
+        let label = choices.iter().find(|(value, _)| value == chosen).map(|(_, label)| label.clone()).unwrap_or_default();
+        let (choices, chosen, dialog) = (choices.to_vec(), chosen.to_string(), cx.entity().downgrade());
+        buttons::filled_button(Button::new(("form-dropdown", index)), cx).label(label).small().w_full().dropdown_caret(true).dropdown_menu(move |menu, _, _| {
+            choices.iter().fold(menu, |menu, (value, label)| {
+                let (dialog, value) = (dialog.clone(), value.clone());
+                menu.item(PopupMenuItem::new(label.clone()).checked(*value == chosen).on_click(move |_, _, cx| {
+                    let _ = dialog.update(cx, |this, cx| {
+                        this.values[index] = FieldValue::Chosen(value.clone());
+                        cx.notify();
+                    });
                 }))
-                .into_any_element(),
-            (FieldValue::Chosen(_), _) => div().into_any_element(),
+            })
+        })
+    }
+
+    /// The button that shows or hides the advanced fields, when the form has some.
+    fn render_advanced_toggle(&self, cx: &mut Context<Self>) -> Option<Button> {
+        let icon = match self.show_advanced {
+            true => IconName::ChevronDown,
+            false => IconName::ChevronRight,
         };
-        let label = match field.required {
-            true => format!("{} *", field.label),
-            false => field.label.clone(),
-        };
-        h_flex().gap_2().child(div().w(px(150.)).flex_none().text_sm().child(label)).child(div().flex_1().min_w_0().child(control))
+        self.form.fields.iter().any(|field| field.advanced).then(|| {
+            buttons::ghost_button(Button::new("form-advanced")).icon(icon).label("Advanced").small().on_click(cx.listener(|this, _, _, cx| {
+                this.show_advanced = !this.show_advanced;
+                cx.notify();
+            }))
+        })
     }
 }
 
 /// The value a field starts with.
 fn field_value(field: &FormField, window: &mut Window, cx: &mut Context<FormDialog>) -> FieldValue {
     match &field.kind {
-        FieldKind::Choice(choices) => {
+        FieldKind::Choice(choices) | FieldKind::Dropdown(choices) => {
             let first = choices.first().map(|(value, _)| value.clone()).unwrap_or_default();
             FieldValue::Chosen(Some(field.value.clone()).filter(|value| !value.is_empty()).unwrap_or(first))
         }
@@ -169,7 +206,10 @@ impl Render for FormDialog {
     fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let values = self.form_values(cx);
         let fields: Vec<(usize, FormField)> = self.form.fields.iter().cloned().enumerate().filter(|(_, field)| self.is_shown(field, &values)).collect();
-        let rows: Vec<Div> = fields.iter().map(|(index, field)| self.render_field(*index, field, cx)).collect();
+        let (advanced, basic): (Vec<_>, Vec<_>) = fields.iter().partition(|(_, field)| field.advanced);
+        let basic: Vec<Div> = basic.into_iter().map(|(index, field)| self.render_field(*index, field, cx)).collect();
+        let advanced: Vec<Div> = advanced.into_iter().map(|(index, field)| self.render_field(*index, field, cx)).collect();
+        let advanced_toggle = self.render_advanced_toggle(cx);
         let outcome = self.outcome.as_ref().map(|outcome| {
             let color = match outcome.ok {
                 true => theme::ADDED,
@@ -191,7 +231,9 @@ impl Render for FormDialog {
                 }
             }))
             .child(div().text_lg().child(self.form.title.clone()))
-            .child(v_flex().gap_2().children(rows))
+            .child(v_flex().gap_2().children(basic))
+            .when_some(advanced_toggle, |el, toggle| el.child(div().child(toggle)))
+            .when(!advanced.is_empty(), |el| el.child(v_flex().gap_2().children(advanced)))
             .children(outcome)
             .child(
                 h_flex()

@@ -127,10 +127,14 @@ code-code context [project]    # what you have in front of you, as JSON, for age
 ### SQL servers
 
 - **+** in the Projects panel > **Add SQL Server...** adds a PostgreSQL or Microsoft SQL Server
-  server: its host, port (5432 or 1433 when empty), user, password, the database
-  to open by default, and encryption (when the server offers it, required, or off; **Trust the
-  server's certificate** for a self-signed one). **Test Connection** tries it first. The server
-  is listed with the projects. Its settings are kept in code-code's configuration folder, the
+  server from its connection string, as your application has it: a PostgreSQL URL
+  (`postgres://user:password@host:5432/database?sslmode=require`), libpq's `host=... user=...`,
+  or a `Key=Value;` list of ADO.NET, SqlClient or Npgsql (`Server=tcp:host,1433;User Id=sa;...`).
+  **Advanced** shows its parts as fields instead: host, port (5432 or 1433 when empty), user,
+  password, the database to open by default, and encryption (when the server offers it,
+  required, or off; **Trust the server's certificate** for a self-signed one). What the
+  connection string names wins; the fields give the rest. **Test Connection** tries it first.
+  The server is listed with the projects. Its settings are kept in code-code's configuration folder, the
   password in a file of its own only you can read.
 - Selecting a server shows its **Databases** in the right panel, in place of the Explorer: each
   database's tables, views, procedures and functions, a table's columns, keys and indexes, read

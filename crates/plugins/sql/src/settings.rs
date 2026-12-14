@@ -10,7 +10,7 @@ use std::path::{Path, PathBuf};
 use anyhow::{Context, Result};
 use code_code_core::paths;
 use code_code_core::plugin::view::FormValues;
-use code_code_sql::{Auth, Encryption, Engine, ServerConfig};
+use code_code_sql::{Auth, ConnectionString, Encryption, Engine, ServerConfig};
 use serde::{Deserialize, Serialize};
 
 /// The file that makes a folder a SQL server's.
@@ -34,33 +34,36 @@ impl ServerSettings {
         serde_json::from_str(&text).with_context(|| format!("{} is not a SQL server's settings", path.display()))
     }
 
-    /// The settings and password a creation form's values describe.
+    /// The settings and password a creation form's values describe: what its connection
+    /// string names, the other fields for the rest.
     pub(crate) fn from_form(values: &FormValues) -> Result<(Self, String)> {
         let text = |id: &str| values.get(id).map(|value| value.trim().to_string()).unwrap_or_default();
+        let field = |id: &str| Some(text(id)).filter(|value| !value.is_empty());
+        let parsed = match field("connection_string") {
+            Some(connection_string) => ConnectionString::parse(&connection_string)?,
+            None => ConnectionString::default(),
+        };
         let engine = match text("engine").as_str() {
             "sql_server" => Engine::SqlServer,
             _ => Engine::Postgres,
         };
-        let port = match text("port").as_str() {
-            "" => engine.default_port(),
-            port => port.parse().with_context(|| format!("{port} is not a port"))?,
+        let port = match (parsed.port, field("port")) {
+            (Some(port), _) => port,
+            (None, Some(port)) => port.parse().with_context(|| format!("{port} is not a port"))?,
+            (None, None) => engine.default_port(),
         };
-        let encryption = match text("encryption").as_str() {
+        let encryption = parsed.encryption.unwrap_or(match text("encryption").as_str() {
             "off" => Encryption::Off,
             "required" => Encryption::Required,
             _ => Encryption::Preferred,
-        };
-        let host = text("host");
-        anyhow::ensure!(!host.is_empty(), "Host is required");
-        let user = text("user");
-        anyhow::ensure!(!user.is_empty(), "User is required");
-        let name = match text("name").as_str() {
-            "" => format!("{host}:{port}"),
-            name => name.to_string(),
-        };
-        let database = Some(text("database")).filter(|database| !database.is_empty());
-        let config = ServerConfig { engine, host, port, auth: Auth::Password { user }, database, encryption, trust_certificate: text("trust_certificate") == "true" };
-        let password = values.get("password").cloned().unwrap_or_default();
+        });
+        let trust_certificate = parsed.trust_certificate.unwrap_or(text("trust_certificate") == "true");
+        let host = parsed.host.or_else(|| field("host")).context("Host is required: give a connection string, or the host under Advanced")?;
+        let user = parsed.user.or_else(|| field("user")).context("User is required: give a connection string, or the user under Advanced")?;
+        let name = field("name").unwrap_or_else(|| format!("{host}:{port}"));
+        let database = parsed.database.or_else(|| field("database"));
+        let config = ServerConfig { engine, host, port, auth: Auth::Password { user }, database, encryption, trust_certificate };
+        let password = parsed.password.or_else(|| values.get("password").cloned()).unwrap_or_default();
         Ok((Self { name, config }, password))
     }
 
@@ -132,6 +135,21 @@ mod tests {
         assert_eq!(settings.config.engine, Engine::SqlServer);
         assert_eq!(settings.config.encryption, Encryption::Required);
         assert_eq!(password, "pw");
+    }
+
+    #[test]
+    fn the_connection_string_wins_over_the_fields() {
+        let values: FormValues = [("engine", "postgres"), ("connection_string", "postgres://app:secret@db:6432/crm"), ("host", "other"), ("user", "sa"), ("password", "pw"), ("encryption", "off")]
+            .into_iter()
+            .map(|(k, v)| (k.to_string(), v.to_string()))
+            .collect();
+        let (settings, password) = ServerSettings::from_form(&values).unwrap();
+        assert_eq!(settings.name, "db:6432");
+        assert_eq!(settings.config.host, "db");
+        assert_eq!(settings.config.user(), "app");
+        assert_eq!(settings.config.database.as_deref(), Some("crm"));
+        assert_eq!(settings.config.encryption, Encryption::Off);
+        assert_eq!(password, "secret");
     }
 
     #[test]

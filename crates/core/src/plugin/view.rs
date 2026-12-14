@@ -39,6 +39,8 @@ pub struct FormField {
     pub required: bool,
     /// The values of other fields this one is shown for: `(field, value)`.
     pub shown_when: Option<(String, String)>,
+    /// Shown only once the user asks for the advanced fields.
+    pub advanced: bool,
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
@@ -49,13 +51,15 @@ pub enum FieldKind {
     Password,
     /// One of these `(value, label)`s.
     Choice(Vec<(String, String)>),
+    /// One of these `(value, label)`s, picked from a list that opens.
+    Dropdown(Vec<(String, String)>),
     Checkbox,
 }
 
 impl FormField {
     /// A field of `kind`, empty, optional and always shown.
     pub fn new(id: &str, label: &str, kind: FieldKind) -> Self {
-        Self { id: id.into(), label: label.into(), kind, value: String::new(), placeholder: String::new(), required: false, shown_when: None }
+        Self { id: id.into(), label: label.into(), kind, value: String::new(), placeholder: String::new(), required: false, shown_when: None, advanced: false }
     }
 
     pub fn value(mut self, value: &str) -> Self {
@@ -75,6 +79,11 @@ impl FormField {
 
     pub fn shown_when(mut self, field: &str, value: &str) -> Self {
         self.shown_when = Some((field.into(), value.into()));
+        self
+    }
+
+    pub fn advanced(mut self) -> Self {
+        self.advanced = true;
         self
     }
 }

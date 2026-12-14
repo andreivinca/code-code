@@ -52,7 +52,7 @@ pub(super) fn list_project_forms(ide: &Model<Ide>) -> Value {
                 .iter()
                 .map(|field| {
                     let (kind, choices) = match &field.kind {
-                        FieldKind::Choice(choices) => ("choice", choices.iter().map(|(value, label)| json!({ "value": value, "label": label })).collect()),
+                        FieldKind::Choice(choices) | FieldKind::Dropdown(choices) => ("choice", choices.iter().map(|(value, label)| json!({ "value": value, "label": label })).collect()),
                         FieldKind::Text => ("text", Vec::new()),
                         FieldKind::Number => ("number", Vec::new()),
                         FieldKind::Password => ("password", Vec::new()),
@@ -67,6 +67,7 @@ pub(super) fn list_project_forms(ide: &Model<Ide>) -> Value {
                         "required": field.required,
                         "choices": choices,
                         "shown_when": field.shown_when.as_ref().map(|(other, value)| json!({ other: value })),
+                        "advanced": field.advanced,
                     })
                 })
                 .collect();

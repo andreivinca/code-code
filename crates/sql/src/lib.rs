@@ -7,6 +7,7 @@
 
 pub mod config;
 pub mod connection;
+pub mod connection_string;
 pub mod dialect;
 pub mod edit;
 pub mod results;
@@ -21,4 +22,5 @@ mod tls;
 
 pub use config::{Auth, Encryption, Engine, ServerConfig};
 pub use connection::{Canceller, Connection, connect};
+pub use connection_string::ConnectionString;
 pub use dialect::Dialect;
