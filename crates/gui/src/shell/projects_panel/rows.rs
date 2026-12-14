@@ -29,6 +29,8 @@ pub(super) const TILE_ICON_SIZE: Pixels = px(14.);
 pub(super) const INSET: Pixels = px(10.);
 /// The space between a row's tile and its name.
 pub(super) const GAP: Pixels = px(10.);
+/// The line height of a project's name and its branch, a little tighter than the text's.
+const NAME_LINES_HEIGHT: f32 = 1.5;
 
 /// A list of projects whose rows are reordered by dragging: the projects of one machine
 /// (`None` for this one).
@@ -145,6 +147,7 @@ pub(super) fn project_row(row: Row, position: usize, list: &ProjectList, order: 
             v_flex()
                 .flex_1()
                 .min_w_0()
+                .line_height(relative(NAME_LINES_HEIGHT))
                 .child(div().font_weight(FontWeight::MEDIUM).truncate().text_color(name_color).child(row.name.clone()))
                 .children(branch),
         )
