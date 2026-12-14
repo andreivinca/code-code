@@ -38,8 +38,8 @@ pub(super) enum DocView {
 /// The view of one document.
 pub(super) struct DocEditor {
     pub(super) view: DocView,
-    /// Ctrl+F's find bar over the editor; a diff has none.
-    pub(super) find_bar: Option<Entity<FindBar>>,
+    /// Ctrl+F's find bar over the editor or the diff.
+    pub(super) find_bar: Entity<FindBar>,
     /// The engine's text this view shows.
     text_revision: u64,
     /// The engine's caret move this view applied last.
@@ -133,6 +133,7 @@ impl Editors {
                 (DocView::Diff(state), Shown::Diff(Some(patch))) => {
                     let files = DiffFile::parse(&patch).unwrap_or_default();
                     state.update(cx, |state, cx| state.set_files(files, cx));
+                    view.find_bar.update(cx, |bar, cx| bar.refresh(cx));
                 }
                 _ => {}
             }
@@ -197,9 +198,10 @@ fn open(model: &WorkspaceHandle, id: DocumentId, window: &mut Window, cx: &mut C
         Shown::Diff(patch) => {
             let files = patch.as_deref().and_then(|patch| DiffFile::parse(patch).ok()).unwrap_or_default();
             let state = cx.new(|cx| DiffState::new(files, cx));
+            let find_bar = cx.new(|cx| FindBar::for_diff(state.clone(), window, cx));
             DocEditor {
                 view: DocView::Diff(state),
-                find_bar: None,
+                find_bar,
                 text_revision,
                 cursor_revision: 0,
                 goes_to_definitions: false,
@@ -262,10 +264,10 @@ fn open_editor(
             drop(this.model.send(Command::SetCursor { id, position, selection }));
         }
     });
-    let find_bar = cx.new(|cx| FindBar::new(editor.clone(), window, cx));
+    let find_bar = cx.new(|cx| FindBar::for_editor(editor.clone(), window, cx));
     DocEditor {
         view: DocView::Editor(editor),
-        find_bar: Some(find_bar),
+        find_bar,
         text_revision,
         cursor_revision: 0,
         goes_to_definitions: false,

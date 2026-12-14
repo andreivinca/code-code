@@ -50,9 +50,21 @@ impl WorkspaceView {
         let Some((id, doc)) = active.and_then(|id| Some((id, self.editors.get(id)?))) else {
             return self.render_empty(cx).into_any_element();
         };
+        let find_bar = doc.find_bar.clone();
+        let (open_find, open_replace, close_find) = (find_bar.clone(), find_bar.clone(), find_bar.clone());
         div()
             .size_full()
             .bg(theme.background)
+            .key_context(KEY_CONTEXT)
+            .on_action(move |_: &Search, window, cx| open_find.update(cx, |bar, cx| bar.open(false, window, cx)))
+            .on_action(move |_: &Replace, window, cx| open_replace.update(cx, |bar, cx| bar.open(true, window, cx)))
+            .on_action(move |_: &Escape, window, cx| {
+                if close_find.read(cx).is_open() {
+                    close_find.update(cx, |bar, cx| bar.close(window, cx));
+                } else {
+                    cx.propagate();
+                }
+            })
             .map(|el| match &doc.view {
                 DocView::Editor(editor) => {
                     // Before the editor sees the press: in the breakpoint column it must not move the caret.
@@ -61,37 +73,23 @@ impl WorkspaceView {
                             cx.stop_propagation();
                         }
                     });
-                    let find_bar = doc.find_bar.clone();
                     let code_lens = self.render_code_lens(id, editor, cx);
-                    let (open_find, open_replace, close_find) = (find_bar.clone(), find_bar.clone(), find_bar.clone());
-                    el.key_context(KEY_CONTEXT)
-                        .capture_any_mouse_down(gutter)
-                        .on_action(move |_: &Search, window, cx| {
-                            if let Some(bar) = &open_find {
-                                bar.update(cx, |bar, cx| bar.open(false, window, cx));
-                            }
-                        })
-                        .on_action(move |_: &Replace, window, cx| {
-                            if let Some(bar) = &open_replace {
-                                bar.update(cx, |bar, cx| bar.open(true, window, cx));
-                            }
-                        })
-                        .on_action(move |_: &Escape, window, cx| match close_find.as_ref().filter(|bar| bar.read(cx).is_open()) {
-                            Some(bar) => bar.update(cx, |bar, cx| bar.close(window, cx)),
-                            None => cx.propagate(),
-                        })
-                        .child(
-                            v_flex().size_full().children(find_bar).child(
-                                div()
-                                    .relative()
-                                    .flex_1()
-                                    .min_h_0()
-                                    .child(Editor::new(editor).bordered(false).size_full())
-                                    .children(code_lens),
-                            ),
-                        )
+                    el.capture_any_mouse_down(gutter).child(
+                        v_flex().size_full().child(find_bar).child(
+                            div()
+                                .relative()
+                                .flex_1()
+                                .min_h_0()
+                                .child(Editor::new(editor).bordered(false).size_full())
+                                .children(code_lens),
+                        ),
+                    )
                 }
-                DocView::Diff(state) => el.child(with_rem_size(theme::DIFF_REM_SIZE, Diff::new(state).size_full().border_0())),
+                DocView::Diff(state) => {
+                    let highlights = find_bar.read(cx).diff_highlights(cx);
+                    let diff = Diff::new(state).span_highlights(highlights).size_full().border_0();
+                    el.child(v_flex().size_full().child(find_bar).child(div().flex_1().min_h_0().child(with_rem_size(theme::DIFF_REM_SIZE, diff))))
+                }
             })
             .into_any_element()
     }
