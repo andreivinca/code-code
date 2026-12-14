@@ -25,20 +25,25 @@ icon_assets!(FileIcons, [
 pub const BREAKPOINT: &str = "icons/code-code/breakpoint.svg";
 /// The arrow at the line where the debugger stopped.
 pub const CURRENT_STATEMENT: &str = "icons/code-code/current-statement.svg";
-/// Before the name of a project of another machine: two chevrons facing each other.
-pub const REMOTE: &str = "icons/code-code/remote.svg";
-/// Icons drawn for code-code, which Lucide does not have: the gutter marks (filled shapes) and the remote mark.
-const DRAWN: [(&str, &str); 3] = [
+/// Icons drawn for code-code, which Lucide does not have: the gutter marks (filled shapes).
+const DRAWN: [(&str, &str); 2] = [
     (BREAKPOINT, r##"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><circle cx="12" cy="12" r="8" fill="#000"/></svg>"##),
     (CURRENT_STATEMENT, r##"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M3 8h9V3l9 9-9 9v-5H3z" fill="#000"/></svg>"##),
-    (REMOTE, REMOTE_SVG),
 ];
-/// The [`REMOTE`] icon, which Lucide does not have (VS Code's remote mark).
-const REMOTE_SVG: &str = r##"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none" stroke="#000" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M5 11l4.5 4-4.5 4M19 5l-4.5 4 4.5 4"/></svg>"##;
 
 /// Where the icon of a plugin's projects is, by the plugin's kind.
 pub fn project_icon(kind: &str) -> String {
     format!("icons/plugins/{kind}.svg")
+}
+
+/// The color of a plugin's projects, by the plugin's kind: the language's own.
+pub fn project_color(kind: &str) -> u32 {
+    match kind {
+        "rust" => 0xe8936f,
+        "nodejs" => 0x8fcf6e,
+        "go" => 0x79c6e6,
+        _ => theme::ACCENT,
+    }
 }
 
 /// The default component icons plus [`FileIcons`], the drawn marks, the plugins' icons

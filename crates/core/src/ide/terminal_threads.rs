@@ -26,8 +26,22 @@ impl Ide {
             state.save_or_report(&self.events);
             thread
         };
+        self.added_terminal_threads.insert(thread.id.clone());
         self.changed();
         thread
+    }
+
+    /// Whether terminal thread `thread` is closed: its shell ended with an earlier run of
+    /// the engine, so there is nothing to show again. One added since runs, or starts
+    /// once shown.
+    pub fn is_terminal_thread_closed(&self, thread: &TerminalThread) -> bool {
+        !self.added_terminal_threads.contains(&thread.id) && !self.terminal_thread_runs(thread)
+    }
+
+    /// Whether the shell of terminal thread `thread` runs, in the project serving its chat.
+    fn terminal_thread_runs(&self, thread: &TerminalThread) -> bool {
+        let workspace = self.chat_project(thread.machine.as_deref(), Path::new(&thread.dir)).and_then(|ix| self.projects[ix].handle(self.frontend));
+        workspace.is_some_and(|workspace| workspace.read().chat_terminals().iter().any(|chat| chat.thread == thread.id))
     }
 
     /// Close terminal thread `id`: its shell ends and the thread leaves its chat.

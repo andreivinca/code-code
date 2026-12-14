@@ -386,9 +386,13 @@ impl ChatView {
     }
 
     /// A terminal thread's row: a terminal for the agent's logo, its title and
-    /// when it was made.
+    /// when it was made. A closed one is dimmed, says so, and does not open.
     fn terminal_row(&self, thread: &TerminalThread, p: &Palette, cx: &mut Context<Self>) -> AnyElement {
         let id = thread.id.clone();
+        let when = match thread.closed {
+            true => format!("Closed · {}", relative_time(thread.created_at_ms)),
+            false => relative_time(thread.created_at_ms),
+        };
         h_flex()
             .id(SharedString::from(format!("terminal-thread-{}", thread.id)))
             .gap_3()
@@ -396,8 +400,13 @@ impl ChatView {
             .px_3()
             .py_2()
             .rounded(px(8.))
-            .cursor_pointer()
-            .hover(|d| d.bg(p.hover))
+            .when(thread.closed, |row| row.opacity(0.5))
+            .when(!thread.closed, |row| {
+                row.cursor_pointer()
+                    .hover(|d| d.bg(p.hover))
+                    .claims_press()
+                    .on_click(cx.listener(move |this, _, _, cx| this.open_terminal_thread(&id, cx)))
+            })
             .child(
                 div()
                     .flex_none()
@@ -418,10 +427,8 @@ impl ChatView {
                     .flex_none()
                     .text_xs()
                     .text_color(p.faint_foreground)
-                    .child(relative_time(thread.created_at_ms)),
+                    .child(when),
             )
-            .claims_press()
-            .on_click(cx.listener(move |this, _, _, cx| this.open_terminal_thread(&id, cx)))
             .into_any_element()
     }
 

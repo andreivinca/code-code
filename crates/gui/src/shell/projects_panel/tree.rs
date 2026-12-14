@@ -4,6 +4,7 @@
 use std::rc::Rc;
 
 use gpui_kit::assets::IconName as AssetIcon;
+use gpui_kit::component::button::{Button, ButtonVariants as _};
 use gpui_kit::component::menu::{ContextMenuExt as _, PopupMenuItem};
 use gpui_kit::component::{ActiveTheme as _, Icon, Sizable as _, h_flex, v_flex};
 use gpui_kit::prelude::FluentBuilder as _;
@@ -11,14 +12,16 @@ use gpui_kit::*;
 
 use super::super::Shell;
 use super::ProjectsPanel;
-use super::guides::{self, Guide};
 use super::open::open_button;
 use super::rows::{self, ProjectList, Row};
 use code_code_core::plugin::remote::{Connection, reached_through};
 use code_code_core::state::{ProjectsView, is_under};
 
 use crate::theme;
-use crate::ui::{buttons, icons, sliding, tree_row};
+use crate::ui::{buttons, sliding, tree_row};
+
+/// The height of a machine's row.
+const MACHINE_HEIGHT: Pixels = px(34.);
 
 /// A machine added, here or by a machine added, as the panel shows it.
 pub(super) struct Machine {
@@ -41,11 +44,10 @@ pub(super) struct Tree<'a> {
 
 impl Tree<'_> {
     /// Add to `items` the level of `machine` (`None` for this one): its projects among
-    /// `shown`, then the machines it added, each with its own level under it while
-    /// expanded (or while searching finds projects in it). The rows of a machine's level
-    /// carry `guides`, those of the levels around it, then their own branch; the rows of
-    /// the root level (`guides` `None`) carry none.
-    pub(super) fn add_level(&self, machine: Option<&str>, guides: Option<&[Guide]>, shown: Vec<Row>, items: &mut Vec<AnyElement>, cx: &App) {
+    /// `shown`, then the machines it added, each followed by its own level while expanded
+    /// (or while searching finds projects in it), drawn further in, with a line down from
+    /// the machine's icon beside it.
+    pub(super) fn add_level(&self, machine: Option<&str>, shown: Vec<Row>, items: &mut Vec<AnyElement>, cx: &App) {
         let searching = !self.view.search.trim().is_empty();
         let (own, mut rest): (Vec<Row>, Vec<Row>) = shown.into_iter().partition(|row| row.machine.as_deref() == machine);
         let mut added = Vec::new();
@@ -56,77 +58,100 @@ impl Tree<'_> {
                 added.push((entry, inside));
             }
         }
-        let empty = own.is_empty() && !searching;
-        let count = own.len() + usize::from(empty) + added.len();
-        let guides_of = |position: usize| guides::branch(guides, position + 1 == count);
-        if empty {
-            let row_guides = guides_of(0);
+        if own.is_empty() && !searching {
             let muted = cx.theme().muted_foreground;
-            let message = div().relative().pl(guides::indent(row_guides.len()) + px(4.)).py_1().text_xs().text_color(muted).children(guides::lines(&row_guides, cx)).child("No projects open");
-            items.push(message.into_any_element());
+            items.push(div().pl(rows::INSET).py_1().text_xs().text_color(muted).child("No projects open").into_any_element());
         } else if !own.is_empty() {
             let list = ProjectList(machine.map(str::to_string));
             let order: Rc<[usize]> = own.iter().map(|row| row.ix).collect();
-            let rows: Vec<AnyElement> = own.into_iter().enumerate().map(|(position, row)| rows::project_row(row, position, &guides_of(position), &list, &order, self.shell, cx)).collect();
+            let rows: Vec<AnyElement> = own.into_iter().enumerate().map(|(position, row)| rows::project_row(row, position, &list, &order, self.shell, cx)).collect();
             let id: SharedString = format!("project-list-{}", machine.unwrap_or_default()).into();
             items.push(sliding::confine(v_flex().id(id), list, px(0.)).children(rows).into_any_element());
         }
-        let first = count - added.len();
-        for (offset, (entry, inside)) in added.into_iter().enumerate() {
-            let row_guides = guides_of(first + offset);
+        for (entry, inside) in added {
             let expanded = searching || self.view.is_expanded(&entry.name);
-            items.push(self.machine_row(entry, &row_guides, expanded, cx));
+            items.push(self.machine_row(entry, expanded, cx));
             if expanded {
-                let around: Vec<Guide> = row_guides.iter().map(|guide| guide.below()).collect();
-                self.add_level(Some(&entry.name), Some(&around), inside, items, cx);
+                let mut level = Vec::new();
+                self.add_level(Some(&entry.name), inside, &mut level, cx);
+                items.push(branch(level, cx));
             }
         }
     }
 
-    /// The row of `machine`, with the tree's `guides` beside it, drawn as a project's: the
-    /// remote mark in a ring where a project has its avatar, the computer it is with a chevron saying whether it is expanded
-    /// (`expanded`), and under it the machine and how it is reached; then the buttons that
-    /// show its Lead, unless the Lead panel shows it, and open a project on it, last so
-    /// that it stays put. Clicked, it expands or collapses. Right-clicked, the row of a
+    /// The row of `machine`, drawn as a band unlike a project's row: the computer it is,
+    /// lined up with the projects' tiles, its name, and whether this engine reaches it
+    /// (and through which machine, when it is not the root); then a button that connects
+    /// again once it is offline, the buttons that show its Lead, unless the Lead panel
+    /// shows it, and open a project on it, and last the chevron saying whether it is
+    /// expanded (`expanded`). Clicked, it expands or collapses. Right-clicked, the row of a
     /// machine added here removes it.
-    fn machine_row(&self, machine: &Machine, guides: &[Guide], expanded: bool, cx: &App) -> AnyElement {
+    fn machine_row(&self, machine: &Machine, expanded: bool, cx: &App) -> AnyElement {
         let theme = cx.theme();
-        let (muted, hover) = (theme.muted_foreground, theme.list_hover);
-        let detail = match rows::reach(&machine.connection) {
-            Some(reach) => format!("{} · {reach}", machine.name),
-            None => machine.name.clone(),
+        let (fg, muted, hover, border) = (theme.foreground, theme.muted_foreground, theme.list_hover, theme.border);
+        let (state, state_color) = connection_state(&machine.connection, muted);
+        let name_color = match machine.connection {
+            Connection::Offline(_) => muted,
+            _ => fg,
         };
-        let chevron = Icon::new(tree_row::chevron_icon(expanded)).xsmall().flex_none().text_color(muted);
-        let accent: Hsla = rgb(theme::ACCENT).into();
-        let avatar = rows::avatar(Icon::default().path(icons::REMOTE), accent).border_1().border_color(accent.opacity(0.45));
+        let through = reached_through(&machine.name).filter(|through| Some(*through) != self.lead);
+        let status = match through {
+            Some(through) => format!("{state} · via {through}"),
+            None => state.to_string(),
+        };
         let name = machine.name.clone();
         let (panel, toggled) = (self.panel.clone(), name.clone());
-        let toggle = h_flex()
+        let toggle = move |_: &ClickEvent, _: &mut Window, cx: &mut App| {
+            let _ = panel.read_with(cx, |panel, cx| panel.toggle_machine(&toggled, cx));
+        };
+        let label = h_flex()
             .id(SharedString::from(format!("expand-{name}")))
             .flex_1()
             .min_w_0()
-            .gap_2()
+            .h_full()
+            .gap(rows::GAP)
             .cursor_pointer()
-            .child(avatar)
-            .child(rows::title_column(machine.label.clone().into(), muted, Some(chevron), Some(detail.into()), muted))
-            .on_click(move |_, _, cx| {
-                let _ = panel.read_with(cx, |panel, cx| panel.toggle_machine(&toggled, cx));
-            });
+            .child(div().w(rows::TILE_SIZE).flex_none().flex().justify_center().child(Icon::new(AssetIcon::Monitor).small().text_color(name_color)))
+            .child(div().flex_none().text_xs().font_weight(FontWeight::SEMIBOLD).text_color(name_color).child(machine.label.clone()))
+            .child(
+                h_flex()
+                    .flex_1()
+                    .min_w_0()
+                    .gap_1()
+                    .text_xs()
+                    .text_color(muted)
+                    .child(div().size(px(6.)).flex_none().rounded_full().bg(state_color))
+                    .child(div().truncate().child(status)),
+            )
+            .on_click(toggle.clone());
+        let reconnect = matches!(machine.connection, Connection::Offline(_)).then(|| {
+            let (shell, name) = (self.shell.clone(), name.clone());
+            Button::new(SharedString::from(format!("reconnect-{name}"))).label("Reconnect").xsmall().ghost().on_click(move |_, window, cx| {
+                let _ = shell.update(cx, |s, cx| s.connect_machine(Some(&name), window, cx));
+            })
+        });
+        let chevron = buttons::icon_button(SharedString::from(format!("chevron-{name}")), tree_row::chevron_icon(expanded), "Expand or Collapse").on_click(toggle);
         let removable = reached_through(&name).is_none().then(|| (name.clone(), machine.label.clone()));
         let remover = self.shell.clone();
         h_flex()
             .id(SharedString::from(format!("machine-{name}")))
-            .relative()
-            .min_h(rows::MIN_HEIGHT)
-            .pl(guides::indent(guides.len()))
+            .h(MACHINE_HEIGHT)
+            .flex_none()
+            .mt_2()
+            .mb_0p5()
+            .pl(rows::INSET)
             .pr_1()
-            .py_1()
             .gap_1()
-            .hover(|row| row.bg(hover))
-            .children(guides::lines(guides, cx))
-            .child(toggle)
+            .rounded(px(8.))
+            .border_1()
+            .border_color(border)
+            .bg(theme.sidebar.blend(hover.opacity(0.5)))
+            .hover(|row| row.bg(theme.sidebar.blend(hover)))
+            .child(label)
+            .children(reconnect)
             .children((self.lead != Some(name.as_str())).then(|| lead_button(SharedString::from(format!("lead-of-{name}")), Some(name.clone()), self.shell)))
             .child(open_button(SharedString::from(format!("open-on-{name}")), Some(name.clone()), &[], self.shell, cx))
+            .child(chevron)
             .map(|row| match removable {
                 Some((name, label)) => row
                     .context_menu(move |menu, _, _| {
@@ -138,6 +163,23 @@ impl Tree<'_> {
                     .into_any_element(),
                 None => row.into_any_element(),
             })
+    }
+}
+
+/// The rows of a machine's `level`, under the machine's row: further in, with a line
+/// beside them down from the middle of the machine's icon.
+fn branch(level: Vec<AnyElement>, cx: &App) -> AnyElement {
+    v_flex().ml(rows::INSET + rows::TILE_SIZE / 2.).pl(px(8.)).border_l_1().border_color(cx.theme().border).children(level).into_any_element()
+}
+
+/// What a machine's row says of `connection`, and the color of its dot; `muted` for a
+/// machine not reached.
+fn connection_state(connection: &Connection, muted: Hsla) -> (&'static str, Hsla) {
+    match connection {
+        Connection::Idle => ("not connected", muted),
+        Connection::Connecting => ("connecting", rgb(theme::BUSY).into()),
+        Connection::Online => ("online", rgb(theme::RUNNING).into()),
+        Connection::Offline(_) => ("offline", muted),
     }
 }
 

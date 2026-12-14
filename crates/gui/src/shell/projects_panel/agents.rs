@@ -48,6 +48,12 @@ impl AgentWatch {
         }
     }
 
+    /// How many agents work now, on all the machines watched: in a turn, or waiting on an
+    /// approval.
+    pub(super) fn working(&self, cx: &App) -> usize {
+        self.hosts.values().map(|watched| watched.store.read(cx).workspace.threads.iter().filter(|thread| is_working(&thread.status)).count()).sum()
+    }
+
     /// Whether an agent works in folder `dir` of `machine` (this one for `None`): in a
     /// turn, or waiting on an approval.
     pub(super) fn is_working(&self, machine: Option<&str>, dir: &Path, cx: &App) -> bool {
@@ -55,8 +61,13 @@ impl AgentWatch {
             return false;
         };
         let workspace = &watched.store.read(cx).workspace;
-        workspace.threads.iter().filter(|thread| matches!(thread.status, ThreadStatus::Running | ThreadStatus::WaitingApproval)).any(|thread| {
+        workspace.threads.iter().filter(|thread| is_working(&thread.status)).any(|thread| {
             workspace.projects.iter().any(|project| project.id == thread.project_id && same_path(Path::new(&project.root_path), dir))
         })
     }
+}
+
+/// Whether a thread in `status` has its agent at work: in a turn, or waiting on an approval.
+fn is_working(status: &ThreadStatus) -> bool {
+    matches!(status, ThreadStatus::Running | ThreadStatus::WaitingApproval)
 }

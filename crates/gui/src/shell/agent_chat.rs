@@ -13,6 +13,8 @@ use agent_chat_ui::windows;
 use code_code_chat::link::Opener;
 use code_code_chat::runtime;
 use code_code_chat::threads::DEFAULT_AGENT;
+use code_code_core::Ide;
+use code_code_core::runtime::Model;
 use code_code_core::state::SharedState;
 use gpui_kit::*;
 use loft_protocol::{HarnessId, ThreadId, TurnId};
@@ -34,25 +36,26 @@ pub(super) struct AgentChat {
 
 impl AgentChat {
     /// The chat of folder `dir` on `machine` (this one for `None`), shown in `window`
-    /// on the thread it showed last as `state` remembers it, else on its list of
+    /// on the thread it showed last as `ide` remembers it, else on its list of
     /// threads, where a new thread starts in `dir`; the files it names, those its turns
     /// changed, the turns' changes and its subagents open in the projects of that machine
     /// through `shell`.
     pub(super) fn open<T: 'static>(
         opener: &Opener,
         shell: WeakEntity<Shell>,
-        state: SharedState,
+        ide: Model<Ide>,
         machine: Option<String>,
         dir: String,
         window: &mut Window,
         cx: &mut Context<T>,
     ) -> Self {
+        let state = ide.read().state().clone();
         let place = opener.place(machine.clone());
         let last = state.borrow().chat_thread(machine.as_deref(), &dir);
         let open = Open::List { dir: dir.clone(), harness: HarnessId(DEFAULT_AGENT.to_string()) };
         let store = cx.new(|cx| AppStore::new(runtime::handle(), place, open, cx));
         let view = cx.new(|cx| ChatView::new(store.clone(), true, window, cx));
-        let terminal_threads = ChatTerminalThreads::new(shell.clone(), state.clone(), machine.clone(), dir.clone());
+        let terminal_threads = ChatTerminalThreads::new(shell.clone(), ide, machine.clone(), dir.clone());
         view.update(cx, |view, _| view.set_terminal_threads(Rc::new(terminal_threads)));
         if let Some(thread) = last {
             Self::open_in(&view, &state, thread, cx);

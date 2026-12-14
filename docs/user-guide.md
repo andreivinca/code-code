@@ -31,14 +31,18 @@ code-code context [project]    # what you have in front of you, as JSON, for age
   at its top narrows the list to the projects with the typed text in their name, path or
   branch, in every machine of the list. The list is a tree that follows the Lead: the
   projects of the machine whose Lead the Lead panel shows come first, under the
-  **Projects** heading below the search, then each machine it added, with the remote icon
-  and its computer's name (`user@host`), joined to it by dashed lines. A machine starts
-  collapsed; click it to expand it, which connects to it and shows its projects, then the
-  machines it added, as deep as they go. **+** (on the heading for the Lead's machine, on
-  its row for another) opens a project there; the terminal button on a machine's row shows
-  its Lead, and the list then starts at that machine, showing its first project unless one of
-  its projects shows already. A right click on the row of a machine
-  added here removes it.
+  **Projects** heading below the search, then each machine it added. A project's row shows
+  its kind's icon, its name over its branch, and **Running**, **Building** or **Agent**
+  while its program runs or builds or an agent works in it. A machine's row is a band with a
+  computer icon, its name and whether it is online (and through which machine it is
+  reached); its projects and the machines it added hang below it, further in, with a line
+  down from its icon. A machine starts collapsed; click it to expand it, which connects to it
+  and shows its projects, then the machines it added, as deep as they go; **Reconnect**
+  shows on a machine gone offline. **+** (on the heading for the Lead's machine, on its row
+  for another) opens a project there; the crown on a machine's row shows its Lead, and the
+  list then starts at that machine, showing its first project unless one of its projects
+  shows already. A right click on the row of a machine added here removes it. The line at
+  the panel's foot counts the agents at work, the projects open and the machines added.
 - **Chat panel** (right of the Projects panel): the chat with coding agents of the project
   shown. It follows the project: switching projects switches chats, and coming back finds
   the chat as it was left, like the project's tabs and terminals. The speech bubbles at the left

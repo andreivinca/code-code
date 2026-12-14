@@ -7,7 +7,9 @@ use std::collections::HashMap;
 use std::path::Path;
 
 use agent_chat_ui::chat::{TerminalThread, TerminalThreads};
-use code_code_core::state::{self, SharedState};
+use code_code_core::Ide;
+use code_code_core::runtime::Model;
+use code_code_core::state;
 use code_code_core::workspace::Command;
 use gpui_kit::component::button::{Button, ButtonVariants as _};
 use gpui_kit::component::{ActiveTheme as _, Sizable as _, v_flex};
@@ -19,8 +21,8 @@ use crate::workspace::WorkspaceView;
 /// The terminal threads of the chat of a folder of a machine.
 pub(super) struct ChatTerminalThreads {
     shell: WeakEntity<Shell>,
-    /// What the engine remembers, the terminal threads among it.
-    state: SharedState,
+    /// The engine, which keeps the terminal threads and knows which are closed.
+    ide: Model<Ide>,
     /// The machine the chat's agents work on; `None` for this one.
     machine: Option<String>,
     /// The chat's folder there.
@@ -31,26 +33,34 @@ pub(super) struct ChatTerminalThreads {
 
 impl ChatTerminalThreads {
     /// The terminal threads of the chat of folder `dir` on `machine` (this one for
-    /// `None`), as `state` remembers them, whose shells are terminals of the projects
-    /// `shell` shows.
-    pub(super) fn new(shell: WeakEntity<Shell>, state: SharedState, machine: Option<String>, dir: String) -> Self {
-        Self { shell, state, machine, dir, shells: RefCell::new(HashMap::new()) }
+    /// `None`), as `ide` keeps them, whose shells are terminals of the projects `shell`
+    /// shows.
+    pub(super) fn new(shell: WeakEntity<Shell>, ide: Model<Ide>, machine: Option<String>, dir: String) -> Self {
+        Self { shell, ide, machine, dir, shells: RefCell::new(HashMap::new()) }
     }
 }
 
-/// A terminal thread the engine keeps, as the chat lists it.
-fn listed(thread: state::TerminalThread) -> TerminalThread {
-    TerminalThread { id: thread.id, title: thread.title, created_at_ms: thread.created_at_ms }
+/// A terminal thread the engine keeps, as the chat lists it; `closed` when its shell
+/// ended with an earlier run.
+fn listed(thread: state::TerminalThread, closed: bool) -> TerminalThread {
+    TerminalThread { id: thread.id, title: thread.title, created_at_ms: thread.created_at_ms, closed }
 }
 
 impl TerminalThreads for ChatTerminalThreads {
     fn list(&self, _: &App) -> Vec<TerminalThread> {
-        self.state.borrow().terminal_threads(self.machine.as_deref(), &self.dir).into_iter().map(listed).collect()
+        let ide = self.ide.read();
+        ide.terminal_threads(self.machine.as_deref(), &self.dir)
+            .into_iter()
+            .map(|thread| {
+                let closed = ide.is_terminal_thread_closed(&thread);
+                listed(thread, closed)
+            })
+            .collect()
     }
 
     fn add(&self, cx: &mut App) -> Option<TerminalThread> {
         let (machine, dir) = (self.machine.as_deref(), self.dir.as_str());
-        self.shell.update(cx, |shell, _| shell.ide().update(|ide| ide.add_terminal_thread(machine, dir))).ok().map(listed)
+        self.shell.update(cx, |shell, _| shell.ide().update(|ide| ide.add_terminal_thread(machine, dir))).ok().map(|thread| listed(thread, false))
     }
 
     fn view(&self, id: &str, _: &mut Window, cx: &mut App) -> AnyElement {

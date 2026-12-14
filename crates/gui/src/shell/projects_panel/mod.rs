@@ -6,14 +6,13 @@
 //! there and shows its Lead.
 
 mod agents;
-mod guides;
 mod open;
 mod rows;
 mod tree;
 
 use gpui_kit::assets::IconName as AssetIcon;
 use gpui_kit::component::input::{Input, InputEvent, InputState};
-use gpui_kit::component::{ActiveTheme as _, Icon, Sizable as _, v_flex};
+use gpui_kit::component::{ActiveTheme as _, Icon, Sizable as _, h_flex, v_flex};
 use gpui_kit::*;
 
 use std::collections::HashMap;
@@ -25,6 +24,7 @@ use agents::AgentWatch;
 use code_code_chat::link::Opener;
 use code_code_core::state::{ProjectsView, SharedState};
 
+use crate::theme;
 use crate::ui::panel_header;
 use crate::workspace::RemoteCommand;
 use open::open_button;
@@ -118,7 +118,7 @@ impl ProjectsPanel {
                     ix,
                     name: p.name().to_string().into(),
                     kind: p.kind().to_string(),
-                    detail: rows::detail(p.detail(), p.remote().map(|remote| (remote.location(), remote.connection()))).into(),
+                    branch: p.detail().to_string().into(),
                     path: p.path().to_path_buf(),
                     active: ide.active() == Some(ix),
                     run_state: workspace.as_ref().map(|w| w.run_state()),
@@ -170,6 +170,46 @@ impl ProjectsPanel {
     }
 }
 
+impl ProjectsPanel {
+    /// The line at the panel's foot: how many agents are at work, how many projects are
+    /// open and how many of the `machines` added there are.
+    fn render_footer(&self, machines: usize, cx: &App) -> Div {
+        let theme = cx.theme();
+        let agents = self.agents.working(cx);
+        let projects = self.shell.upgrade().map_or(0, |shell| shell.read(cx).ide().read().projects().len());
+        let working = (agents > 0).then(|| {
+            h_flex()
+                .gap_1p5()
+                .child(div().size(px(6.)).rounded_full().bg(rgb(theme::BADGE_TEXT)))
+                .child(format!("{} working", counted(agents, "agent", "agents")))
+        });
+        let open = match machines {
+            0 => counted(projects, "project", "projects"),
+            machines => format!("{} · {}", counted(projects, "project", "projects"), counted(machines, "machine", "machines")),
+        };
+        h_flex()
+            .flex_none()
+            .gap_2()
+            .px_3()
+            .py_2()
+            .border_t_1()
+            .border_color(theme.border)
+            .text_xs()
+            .text_color(theme.muted_foreground)
+            .children(working)
+            .child(div().flex_1())
+            .child(open)
+    }
+}
+
+/// `count` followed by the noun that goes with it: `one` for 1, `many` otherwise.
+fn counted(count: usize, one: &str, many: &str) -> String {
+    match count {
+        1 => format!("1 {one}"),
+        count => format!("{count} {many}"),
+    }
+}
+
 impl Render for ProjectsPanel {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let background = cx.theme().sidebar;
@@ -185,7 +225,7 @@ impl Render for ProjectsPanel {
         let muted = cx.theme().muted_foreground;
         let tree = Tree { view: &view, machines: &machines, lead: lead.as_deref(), shell: &self.shell, panel: cx.entity().downgrade() };
         let mut items = Vec::new();
-        tree.add_level(lead.as_deref(), None, shown, &mut items, cx);
+        tree.add_level(lead.as_deref(), shown, &mut items, cx);
         let nothing = (!view.search.trim().is_empty() && items.is_empty()).then(|| div().px_3().py_2().text_xs().text_color(muted).child("No projects match"));
 
         v_flex()
@@ -204,7 +244,8 @@ impl Render for ProjectsPanel {
                 panel_header::header(cx)
                     .child(Input::new(&self.search).appearance(false).flex_1().px_3().cleanable(true).prefix(Icon::new(AssetIcon::Search).xsmall().text_color(muted))),
             )
-            .child(v_flex().id("projects-list").flex_1().min_h_0().overflow_y_scroll().children(items).children(nothing))
+            .child(v_flex().id("projects-list").flex_1().min_h_0().overflow_y_scroll().px_2().py_1p5().children(items).children(nothing))
+            .child(self.render_footer(machines.len(), cx))
             .child(column::divider::<Self>("projects-resize"))
     }
 }

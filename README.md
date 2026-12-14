@@ -16,8 +16,8 @@ JavaScript code intelligence from TypeScript's. Runs on Windows and Linux.
   any other folder as a folder project (**+** > Open Folder): its files, git, search and terminals.
 - **Projects** panel on the left: each opened solution or folder is a project with its own open files, terminals, running apps,
   Solution Explorer and run settings. Switching keeps everything alive in the
-  background; a running project's icon turns into a green play icon, and a dot shows
-  projects where a coding agent works (green) or that are building (orange). Projects
+  background; each row shows its kind's icon, its branch, and labels for a project
+  that is **Running**, **Building** or has an **Agent** at work. Projects
   load on first selection and are restored on start.
 - Right panel with these tabs:
   - **Solution Explorer**: solution folders, projects, files with file-type
@@ -49,8 +49,8 @@ JavaScript code intelligence from TypeScript's. Runs on Windows and Linux.
   each thread's agent, title and state), with only the threads of the project's folder; the dashed **New thread** row at its top starts one, a row opens its chat,
   and the chat's Threads icon goes back to the list. The square terminal button beside **New thread** starts a
   terminal thread: a shell in the project's folder, listed among the threads and shown in the chat, where an agent's
-  own CLI runs (`claude --remote-control`, to go on from the phone); it ends with code-code, and its close button
-  takes it out of the list. The agents run in agent-chat's host on the project's machine, so for a project
+  own CLI runs (`claude --remote-control`, to go on from the phone); it ends with code-code, after which the list
+  shows it dimmed as **Closed** and it no longer opens; an open one's close button takes it out of the list. The agents run in agent-chat's host on the project's machine, so for a project
   of another machine only messages and events cross the network and typing never waits for
   it. The chat comes from agent-chat, which takes it from
   [Agentloft](https://github.com/agentloft/agentloft) (Apache-2.0).

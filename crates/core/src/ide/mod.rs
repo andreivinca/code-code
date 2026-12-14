@@ -19,6 +19,7 @@ mod window;
 mod worktrees;
 
 use std::cell::RefCell;
+use std::collections::HashSet;
 use std::path::{Path, PathBuf};
 use std::rc::Rc;
 
@@ -76,6 +77,9 @@ pub struct Ide {
     /// The thread of the chat shown that the window's Chat panel is asked to open,
     /// until the window takes it.
     chat_thread: Option<String>,
+    /// The terminal threads added since the engine started: the others' shells ended
+    /// with an earlier run.
+    added_terminal_threads: HashSet<String>,
 }
 
 /// A part of the last session that could not be brought back.
@@ -176,6 +180,7 @@ impl Ide {
             activity: activity.clone(),
             not_restored,
             chat_thread: None,
+            added_terminal_threads: HashSet::new(),
         });
         activity::watch(&ide, &activity);
         let machines: Vec<_> = ide.read().machines.iter().map(|entry| entry.machine.clone()).collect();
