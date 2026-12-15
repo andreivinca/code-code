@@ -17,6 +17,7 @@ mod explorer_edit;
 mod explorer_view;
 mod grid_view;
 mod image_tab;
+mod implementations;
 mod markdown_preview;
 mod overlays;
 mod plugin_tree;

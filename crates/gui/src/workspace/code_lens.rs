@@ -13,7 +13,6 @@ use std::rc::Rc;
 use std::time::Duration;
 
 use code_code_core::events::DocumentId;
-use code_code_core::language_server::utf16_column;
 use code_code_core::workspace::{Command, Reply, SymbolReferences};
 use gpui_kit::component::input::{EditorState, Position, RopeExt as _, Spacer, SpacerProvider};
 use gpui_kit::component::tooltip::Tooltip;
@@ -179,20 +178,8 @@ impl WorkspaceView {
 
     /// Shift+F12: list the places that use the symbol at the active editor's caret.
     pub(super) fn find_all_references(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        let Some((id, path)) = self.model.read().docs().active().map(|doc| (doc.id(), doc.path.clone())) else {
+        let Some((path, position)) = self.caret_symbol(cx) else {
             return;
-        };
-        if !self.model.read().goes_to_definitions(id) {
-            return;
-        }
-        let Some(editor) = self.editors.editor(id) else {
-            return;
-        };
-        let position = {
-            let state = editor.read(cx);
-            let point = state.text().offset_to_point(state.cursor());
-            let line = state.text().slice_line(point.row).to_string();
-            Position::new(point.row as u32, utf16_column(&line, point.column))
         };
         self.show_references(path, position, None, window, cx);
     }

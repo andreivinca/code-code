@@ -49,6 +49,8 @@ pub struct LanguageServer {
     last_handed: Cell<Option<Instant>>,
     /// Whether the server wants to hear that a file was saved (`textDocument/didSave`).
     hears_saves: Cell<bool>,
+    /// Whether the server fills in a code action's changes only when asked (`codeAction/resolve`).
+    pub(super) resolves_code_actions: Cell<bool>,
 }
 
 /// The text of an open document as the server was last handed it.
@@ -66,7 +68,7 @@ impl LanguageServer {
     /// reports by itself and closes when it exits.
     pub fn start(program: &Path, spec: &LanguageServerSpec) -> anyhow::Result<(Self, Receiver<Notification>)> {
         let (client, notifications) = LspClient::start(program, spec.args)?;
-        Ok((Self { client, language_id: spec.language_id, open: RefCell::new(HashMap::new()), answers_diagnostics: Cell::new(false), last_handed: Cell::new(None), hears_saves: Cell::new(false) }, notifications))
+        Ok((Self { client, language_id: spec.language_id, open: RefCell::new(HashMap::new()), answers_diagnostics: Cell::new(false), last_handed: Cell::new(None), hears_saves: Cell::new(false), resolves_code_actions: Cell::new(false) }, notifications))
     }
 
     /// The handshake in `root`, then the notifications that open the project.
@@ -89,11 +91,21 @@ impl LanguageServer {
                         "publishDiagnostics": { "relatedInformation": false, "versionSupport": true },
                         "diagnostic": { "dynamicRegistration": false, "relatedDocumentSupport": false },
                         "definition": { "dynamicRegistration": false, "linkSupport": true },
+                        "implementation": { "dynamicRegistration": false, "linkSupport": true },
                         "references": { "dynamicRegistration": false },
                         "documentSymbol": { "dynamicRegistration": false, "hierarchicalDocumentSymbolSupport": true },
                         "hover": { "dynamicRegistration": false, "contentFormat": ["plaintext", "markdown"] },
+                        "rename": { "dynamicRegistration": false, "prepareSupport": false },
+                        "codeAction": {
+                            "dynamicRegistration": false,
+                            "codeActionLiteralSupport": { "codeActionKind": { "valueSet": CODE_ACTION_KINDS } },
+                            "isPreferredSupport": true,
+                            "dataSupport": true,
+                            "resolveSupport": { "properties": ["edit"] },
+                        },
                     },
                     "workspace": {
+                        "workspaceEdit": { "documentChanges": true },
                         "symbol": { "dynamicRegistration": false },
                         "didChangeWatchedFiles": { "dynamicRegistration": false },
                     },
@@ -103,6 +115,7 @@ impl LanguageServer {
             server.answers_diagnostics.set(!answer["capabilities"]["diagnosticProvider"].is_null());
             let save = &answer["capabilities"]["textDocumentSync"]["save"];
             server.hears_saves.set(save.is_object() || save.as_bool() == Some(true));
+            server.resolves_code_actions.set(answer["capabilities"]["codeActionProvider"]["resolveProvider"].as_bool() == Some(true));
             server.client.notify("initialized", json!({}));
             for (method, params) in open {
                 server.client.notify(method, params);
@@ -236,6 +249,16 @@ impl LanguageServer {
         async move { Ok(location_links(request?.await?)) }
     }
 
+    /// What implements the symbol at `position` of `path`: the types that implement an
+    /// interface or derive from a class, the members that implement or override a member.
+    pub fn implementations(&self, path: &Path, position: Position) -> impl Future<Output = anyhow::Result<Vec<LocationLink>>> + use<> {
+        let request = uri_from_path(path).map(|uri| {
+            let params = json!({ "textDocument": { "uri": uri.as_str() }, "position": position });
+            self.client.request("textDocument/implementation", params)
+        });
+        async move { Ok(location_links(request?.await?)) }
+    }
+
     /// Where the symbol at `position` of `path` is used, its declaration too when
     /// `include_declaration` is set.
     pub fn references(&self, path: &Path, position: Position, include_declaration: bool) -> impl Future<Output = anyhow::Result<Vec<Location>>> + use<> {
@@ -250,6 +273,9 @@ impl LanguageServer {
         async move { Ok(serde_json::from_value::<Option<Vec<Location>>>(request?.await?).ok().flatten().unwrap_or_default()) }
     }
 }
+
+/// The kinds of code actions the IDE takes: every quick fix, refactoring and source action.
+const CODE_ACTION_KINDS: [&str; 8] = ["", "quickfix", "refactor", "refactor.extract", "refactor.inline", "refactor.rewrite", "source", "source.organizeImports"];
 
 /// What happened to a file on the disk, as `workspace/didChangeWatchedFiles` numbers it.
 const FILE_CREATED: u8 = 1;

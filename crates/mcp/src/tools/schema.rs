@@ -67,6 +67,16 @@ pub(super) fn debug() -> Value {
     json!({ "type": "boolean", "description": "Run under the debugger, so breakpoints stop the apps (default false).", "default": false })
 }
 
+/// The `symbol` argument of the tools that find a declaration by its name.
+pub(super) fn symbol_name() -> Value {
+    json!({ "type": "string", "minLength": 1, "description": "The declaration's name, after the names of those it is declared in when that tells it apart (`OrderService.PlaceOrder`, `Order::total`). Parameters and generic parameters may be left out; get_file_outline lists the names." })
+}
+
+/// The `line` argument that picks one of the declarations a name names.
+pub(super) fn symbol_line() -> Value {
+    json!({ "type": "integer", "minimum": 1, "description": "Any 1-based line of the declaration meant, when its name names several (overloads); the innermost one spanning it is taken." })
+}
+
 /// The `save` argument of the tools that change a file's text.
 pub(super) fn save() -> Value {
     json!({ "type": "boolean", "description": "Save the file (default true); false leaves the change unsaved in its editor tab.", "default": true })

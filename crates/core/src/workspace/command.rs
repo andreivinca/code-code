@@ -10,7 +10,7 @@ use lsp_types::{LocationLink, Position, Range, Uri};
 use serde::{Deserialize, Serialize};
 
 use super::documents::describe_failures;
-use super::{DebugSection, FileView, GridEdit, Reference, SaveError, Step, SymbolReferences, Unsaved, VariableTree, ViewTarget, Workspace, WorkspaceState as _};
+use super::{DebugSection, Definition, FileView, GridEdit, Reference, SaveError, Step, SymbolReferences, Unsaved, VariableTree, ViewTarget, Workspace, WorkspaceState as _};
 use crate::debugger::LineEdit;
 use crate::events::{DocumentId, Event, FrontendId, TerminalId};
 use crate::explorer;
@@ -101,6 +101,8 @@ pub enum Command {
     SelectDebugSection { section: DebugSection },
     /// Answers [`Reply::Definitions`]: where the symbol at a protocol `position` is defined.
     Definitions { path: PathBuf, position: Position },
+    /// Answers [`Reply::Implementations`]: what implements the symbol at a protocol `position`.
+    Implementations { path: PathBuf, position: Position },
     /// Answers [`Reply::References`]: where the symbol at a protocol `position` is used.
     References { path: PathBuf, position: Position },
     /// Answers [`Reply::ReferenceCounts`]: the symbols of `path` whose references
@@ -178,6 +180,7 @@ pub enum Reply {
     Text(Option<String>),
     Bytes(Vec<u8>),
     Definitions(Vec<LocationLink>),
+    Implementations(Vec<Definition>),
     References(Vec<Reference>),
     ReferenceCounts(Vec<SymbolReferences>),
     Search(SearchResults),
@@ -305,6 +308,7 @@ impl Workspace {
                 };
                 return Box::pin(async move { request.await.map(Reply::Definitions) });
             }
+            Command::Implementations { path, position } => return self.implementations(&path, position),
             Command::References { path, position } => return self.references(&path, position),
             Command::ExpandTreeItem { item } => return unit(self.expand_tree_item(&item)),
             Command::RefreshTreeItem { item } => self.refresh_tree_item(item.as_deref()),
@@ -448,6 +452,17 @@ impl Workspace {
     }
 
     /// Where the symbol at a protocol `position` of `path` is used, with the text of each line.
+    fn implementations(&self, path: &std::path::Path, position: Position) -> Pending {
+        let Some(request) = self.implementation_request(path, position) else {
+            return done(Ok(Reply::Implementations(Vec::new())));
+        };
+        let this = self.this.clone();
+        Box::pin(async move {
+            let links = request.await?;
+            this.read_with(|workspace| Reply::Implementations(workspace.describe_definitions(&links)))
+        })
+    }
+
     fn references(&self, path: &std::path::Path, position: Position) -> Pending {
         let Some(request) = self.references_request(path, position) else {
             return done(Ok(Reply::References(Vec::new())));

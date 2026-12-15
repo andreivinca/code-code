@@ -115,6 +115,17 @@ pub(super) async fn go_to_definition(ide: &Model<Ide>, args: &ToolArgs) -> anyho
     Ok(reports::definitions_json(&workspace.read().describe_definitions(&links)))
 }
 
+/// What implements a symbol, once the language server has loaded the project (or
+/// the timeout passed: then it answers with what it knows).
+pub(super) async fn go_to_implementation(ide: &Model<Ide>, args: &ToolArgs) -> anyhow::Result<Value> {
+    let line = args.count("line").ok_or_else(|| anyhow::anyhow!("`line` is required"))?;
+    let column = args.count("column").ok_or_else(|| anyhow::anyhow!("`column` is required"))?;
+    let (path, workspace) = path_with_language_server(ide, args).await?;
+    let request = workspace.read().implementations_at(&path, line, column)?;
+    let links = request.await?;
+    Ok(reports::implementations_json(&workspace.read().describe_definitions(&links)))
+}
+
 /// Where a symbol is used, once the language server has loaded the project (or the
 /// timeout passed: then it answers with what it knows).
 pub(super) async fn find_references(ide: &Model<Ide>, args: &ToolArgs) -> anyhow::Result<Value> {

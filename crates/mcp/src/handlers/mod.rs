@@ -13,6 +13,7 @@ mod files;
 mod git;
 mod instructions;
 mod projects;
+mod refactoring;
 mod run;
 mod symbols;
 mod target;
@@ -167,10 +168,16 @@ async fn server_tool(ide: &Model<Ide>, tool: Tool, args: &ToolArgs) -> anyhow::R
         Tool::CopyFile => files::copy_file(ide, args),
         Tool::Delete => files::delete(ide, args),
         Tool::GoToDefinition => files::go_to_definition(ide, args).await,
+        Tool::GoToImplementation => files::go_to_implementation(ide, args).await,
         Tool::FindReferences => files::find_references(ide, args).await,
         Tool::GetFileOutline => symbols::get_file_outline(ide, args).await,
         Tool::GetHover => symbols::get_hover(ide, args).await,
         Tool::SearchSymbols => symbols::search_symbols(ide, args).await,
+        Tool::GetSymbol => symbols::get_symbol(ide, args).await,
+        Tool::EditSymbol => symbols::edit_symbol(ide, args).await,
+        Tool::RenameSymbol => refactoring::rename_symbol(ide, args).await,
+        Tool::GetCodeActions => refactoring::get_code_actions(ide, args).await,
+        Tool::ApplyCodeAction => refactoring::apply_code_action(ide, args).await,
         Tool::GetDiagnostics => diagnostics::get_diagnostics(ide, args).await,
         Tool::ReadFile => editing::read_file(ide, args),
         Tool::EditFile => editing::edit_file(ide, args),

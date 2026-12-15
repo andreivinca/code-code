@@ -69,6 +69,7 @@ const PROGRESS: &str = "$/progress";
 
 /// A definition as callers read it: file, one-based line and column (in characters),
 /// and the text of that line.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub struct Definition {
     pub path: std::path::PathBuf,
     pub line: u32,
@@ -352,6 +353,15 @@ impl Workspace {
         Some(self.code_intelligence.server()?.definitions(path, position))
     }
 
+    /// What implements the symbol at a protocol `position` of the document `path`, as
+    /// an editor asks; `None` while the server is not running.
+    pub fn implementation_request(&self, path: &Path, position: Position) -> Option<impl Future<Output = anyhow::Result<Vec<LocationLink>>> + use<>> {
+        if !self.has_code_intelligence(path) {
+            return None;
+        }
+        Some(self.code_intelligence.server()?.implementations(path, position))
+    }
+
     /// Where the symbol at a protocol `position` of the document `path` is used, its
     /// declaration aside, as an editor asks; `None` while the server is not running.
     pub fn references_request(&self, path: &Path, position: Position) -> Option<impl Future<Output = anyhow::Result<Vec<Location>>> + use<>> {
@@ -420,6 +430,13 @@ impl Workspace {
     pub fn definitions_at(&self, path: &Path, line: usize, column: usize) -> anyhow::Result<impl Future<Output = anyhow::Result<Vec<LocationLink>>> + use<>> {
         let position = self.protocol_position(path, line, column)?;
         Ok(self.running_server()?.definitions(path, position))
+    }
+
+    /// For agents: what implements the symbol at `line` and `column` (one-based, the
+    /// column in characters) of `path`. Answers what the server knows now.
+    pub fn implementations_at(&self, path: &Path, line: usize, column: usize) -> anyhow::Result<impl Future<Output = anyhow::Result<Vec<LocationLink>>> + use<>> {
+        let position = self.protocol_position(path, line, column)?;
+        Ok(self.running_server()?.implementations(path, position))
     }
 
     /// The running language server, for agents; an error says why it does not run.

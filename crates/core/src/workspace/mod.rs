@@ -23,8 +23,10 @@ mod live_diagnostics;
 mod navigation;
 mod plugin_views;
 mod project_actions;
+mod refactoring;
 mod run;
 mod state;
+mod symbol_edits;
 mod symbols;
 mod tab_list;
 mod terminals;
@@ -47,8 +49,10 @@ pub use documents::{Content, Document, FileView, ResultView, SaveError, SaveFail
 pub use live_diagnostics::{LiveDiagnostic, LiveDiagnostics, LiveSeverity};
 pub use navigation::NavigationStatus;
 pub use plugin_views::{GridEdit, PluginWork, Running, ViewTarget, result_view_id};
+pub use refactoring::EditedFile;
 pub use run::{BuildReport, BuildState, RunState};
 pub use state::{ProjectInfo, RowInfo, TerminalTab, WorkspaceState};
+pub use symbol_edits::{SymbolEdit, SymbolSpan, find_symbol};
 pub use symbols::{FoundSymbol, OutlineSymbol};
 pub use tab_list::TabList;
 

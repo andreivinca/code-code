@@ -325,12 +325,26 @@ runs it the same way for every kind. For .NET, each workspace runs Microsoft's R
    has stayed the same for half a second. Clicking a count (or Shift+F12) sends
    `Command::References`, answered with each place and the text of its line, which agents get
    from `find_references`.
-7. While the server starts, loads the project or reports work of its own (`$/progress`, which
+7. Ctrl+F12 in an editor that goes to definitions sends `Command::Implementations`
+   (`textDocument/implementation`), answered with each implementation and the text of its
+   line: one opens at once, several are listed in a palette, as Visual Studio does. Agents get
+   the same from `go_to_implementation`.
+8. Agents change code through the server too. `rename_symbol` asks `textDocument/rename`
+   and `apply_code_action` the code action of its title (`textDocument/codeAction`, told the
+   file's diagnostics, then `codeAction/resolve` when the server fills its changes in only
+   then); `Workspace::apply_workspace_edit` works out every file's new text from the
+   `WorkspaceEdit` before writing the first one through the editor (`write_file`). The IDE
+   declares no resource operations, so servers send text edits only. `get_symbol` and
+   `edit_symbol` find a declaration by its name in the file's outline
+   (`textDocument/documentSymbol`, `workspace::find_symbol`) and read or replace its whole
+   lines. Before each of these, the server is handed the file's text as the editor has it
+   (`hand_current_text`), after the disk changes the watcher saw, so its places are of that text.
+9. While the server starts, loads the project or reports work of its own (`$/progress`, which
    `language_server/progress.rs` keeps: rust-analyzer's `Indexing 45% · 12/30 (serde)`), the
    workspace says so in `WorkspaceState::server_work`: the status bar of the project's window
    shows it, and `get_status` answers it as `language_server`. When all the work has ended,
    `references_revision` grows.
-8. The workspace keeps the problems the server finds in the code (D-24), per file, in
+10. The workspace keeps the problems the server finds in the code (D-24), per file, in
    `language_server/diagnostics.rs`: those it reports by itself
    (`textDocument/publishDiagnostics`: gopls, and rust-analyzer for `cargo check`'s) and those
    it answers when asked (`textDocument/diagnostic`: Roslyn, TypeScript's server, and

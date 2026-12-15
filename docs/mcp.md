@@ -138,10 +138,16 @@ work on workpc. Every tool that acts on a project takes it.
 | `copy_file` | `path`, `to_folder` (both required), `project` | Copies a file into a folder, like Copy and Paste; a name in use becomes `Name - Copy.ext`. Returns the new path. |
 | `delete` | `path` (required), `project` | Deletes a file or folder permanently, without asking; its editors close, unsaved changes included. |
 | `go_to_definition` | `path`, `line`, `column` (all required, 1-based; the column in characters), `project`, `timeout_seconds` (default 120) | Where the symbol there is defined, from the project's language server (Roslyn for C#, TypeScript's for TypeScript and JavaScript, gopls for Go, rust-analyzer for Rust): each definition's path, line, column and line text. Framework symbols point to decompiled source in a temporary file. Unsaved editor changes count. The first call starts the server and waits for the project to load. |
+| `go_to_implementation` | `path`, `line`, `column` (all required, 1-based; the column in characters), `project`, `timeout_seconds` (default 120) | What implements the symbol there (the types that implement an interface or derive from a class, the members that implement or override a member), from the same language server as `go_to_definition`: `count`, then each implementation's path, line, column and line text. Unsaved editor changes count. The first call starts the server and waits for the project to load. |
 | `find_references` | `path`, `line`, `column` (all required, 1-based; the column in characters), `project`, `timeout_seconds` (default 120) | Where the symbol there is used, its declaration aside, from the same language server as `go_to_definition`: `count`, then each reference's path, line, column and line text. Unsaved editor changes count. The first call starts the server and waits for the project to load. |
 | `get_file_outline` | `path` (required), `max_depth` (default all levels), `project`, `timeout_seconds` (default 120) | The symbols the file declares, from the project's language server, nested in `children`: each one's `name`, `kind` (`class`, `method`, `field`...), 1-based `line` and `column` of its name, `end_line` of its whole declaration, and `detail` (a signature or type) when the server gives one. Read only the lines of the member you need with `read_file`. Unsaved editor changes count. The first call starts the server and waits for the project to load. |
 | `get_hover` | `path`, `line`, `column` (all required, 1-based; the column in characters), `project`, `timeout_seconds` (default 120) | What the symbol there is, as the editor's hover shows it: `contents`, its signature or type and documentation as text, or null where there is no symbol. |
 | `search_symbols` | `query` (required), `max_results` (default 50), `project`, `timeout_seconds` (default 120) | The project's symbols whose name matches, as the language server matches it (usually fuzzy; rust-analyzer finds only types unless the query ends with `#`): each one's `name`, `kind`, `container`, `path`, 1-based `line` and `column` (null when the server gives only the file). Returns `total` and `truncated`. Finds declarations, where `search_files` finds text. |
+| `get_symbol` | `path`, `symbol` (required; `Type.Member`, `Module::item`, parameters may be left out), `line` (picks one of several, such as overloads), `project`, `timeout_seconds` (default 120) | The whole lines of one declaration found by its name, body included, as the language server places it in the file now: `path`, `name`, `kind`, `start_line`, `end_line`, `text`. |
+| `edit_symbol` | `path`, `symbol` (required), `line`, `action` (`replace`, `insert_before`, `insert_after` or `delete`; default `replace`), `new_text` (whole lines with their indentation; required unless `delete`), `save` (default true), `project`, `timeout_seconds` (default 120) | Changes the lines of the declaration `get_symbol` returns, through the editor, without an `old_text` to match. Returns the `start_line` and `end_line` of the new text. |
+| `rename_symbol` | `path`, `line`, `column` (all required, 1-based; the column in characters), `new_name` (required), `save` (default true), `project`, `timeout_seconds` (default 120) | Renames the symbol there wherever it is declared and used, in every file, as the language server works it out (`textDocument/rename`): the `files` changed with their number of `edits`. Changes that create, rename or delete files are refused. |
+| `get_code_actions` | `path`, `line`, `column` (all required), `end_line`, `end_column` (a range, for refactorings such as extracting a method; default the place), `project`, `timeout_seconds` (default 120) | The quick fixes and refactorings the language server offers there, as Ctrl+. lists them: each one's `title`, `kind`, `preferred` and the problems it `fixes`. The server is first asked for the file's problems, which its quick fixes need. |
+| `apply_code_action` | `path`, `line`, `column`, `end_line`, `end_column` (as given to `get_code_actions`), `title` (required, exactly as listed), `save` (default true), `project`, `timeout_seconds` (default 120) | Applies that code action: the server works out its changes (`codeAction/resolve` when it fills them in only then), which go through the editor in every file they touch. An action that only runs a command of the server is refused. |
 | `get_diagnostics` | `path` (a file, or a folder; default the whole project), `severity` (`problems`, `all`, `error`, `warning`, `information` or `hint`; default `problems`: errors and warnings), `max_diagnostics` (default 100), `project`, `timeout_seconds` (default 120) | The errors and warnings the project's language server finds in the code as it is now, without a build: what a change broke, a second or so after it. See [Live diagnostics](#live-diagnostics). The first call starts the server and waits for the project to load. |
 | `read_file` | `path` (required), `start_line` (default 1), `line_count` (default 2000), `project` | The file's text as the editor has it (an open file's unsaved changes included): `total_lines`, the lines asked for, and `unsaved`. |
 | `edit_file` | `path`, `old_text`, `new_text` (all required), `replace_all` (default false), `save` (default true), `project` | Replaces exact text, as typing it in the editor does; `old_text` must occur once unless `replace_all`. An open file changes in its tab, live in every window; one not open changes on disk, or with `save: false` in a tab opened to hold the unsaved change. Line endings and encoding are kept. Returns `replacements`. |
@@ -380,6 +386,23 @@ A remote project's events come from its machine.
 `code-code context [project]` prints `get_editor_context` of the running code-code as JSON.
 Agents whose hooks run a command before each prompt can hand it to the model, so "this" and
 "here" mean what the user has selected.
+
+`code-code hook post-edit` is a Claude Code `PostToolUse` hook for the tools that write a
+file: when the running code-code's language server finds errors in the file written, the
+agent reads them with the tool's result (`additionalContext`), without a build or a
+`get_diagnostics` call. It prints nothing when there are none, when code-code is not running,
+or for a file no language server reads, and waits 20 seconds at most for the server. In
+`~/.claude/settings.json` (or a project's `.claude/settings.json`):
+
+```json
+{
+  "hooks": {
+    "PostToolUse": [
+      { "matcher": "Edit|MultiEdit|Write", "hooks": [{ "type": "command", "command": "code-code hook post-edit" }] }
+    ]
+  }
+}
+```
 
 ### Startup examples
 

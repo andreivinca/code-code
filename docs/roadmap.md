@@ -54,6 +54,12 @@
 - Drag tabs to reorder them: documents and the bottom panel's terminals.
 - References (D-23): a row above each type and member with how many places use it, an eye
   (or Shift+F12) that lists them, and MCP `find_references` (BR-24, BR-52).
+- Go to implementation (Ctrl+F12, MCP `go_to_implementation`): one implementation opens,
+  several are listed to choose from (BR-24).
+- Semantic edits for agents, through the language server: rename a symbol everywhere
+  (`rename_symbol`), read and change a declaration by its name (`get_symbol`, `edit_symbol`),
+  quick fixes and refactorings (`get_code_actions`, `apply_code_action`), and
+  `code-code hook post-edit`, which hands an agent the errors its own edit made (BR-24).
 - Live diagnostics for agents (D-24): MCP `get_diagnostics` answers what the language server
   finds wrong right after a change, without a build, and `wait_for_events` reports
   `diagnostics_changed` (BR-24, BR-52).
@@ -65,8 +71,8 @@
 
 ## Next
 
-1. **Roslyn code intelligence, next** (BR-24): go to implementation
-   (Ctrl+F12), hover, completion and the diagnostics in the editor (agents have them, D-24),
+1. **Roslyn code intelligence, next** (BR-24): hover, completion and the diagnostics in the
+   editor (agents have them, D-24),
    through the same language server as go to definition.
 2. **Terminal performance** (TR-34): keep the UI responsive while a large build streams output.
 3. **Terminal mouse reporting** for programs that ask for clicks.

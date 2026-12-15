@@ -163,6 +163,6 @@ pub(super) fn set_file_view(ide: &Model<Ide>, args: &ToolArgs) -> anyhow::Result
 }
 
 /// `text` with `\n` line ends, as the engine holds every document's text.
-fn line_feeds(text: &str) -> String {
+pub(super) fn line_feeds(text: &str) -> String {
     text.replace("\r\n", "\n")
 }

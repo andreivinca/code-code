@@ -6,7 +6,7 @@
 use std::cell::Cell;
 use std::collections::HashMap;
 use std::ops::Range;
-use std::path::Path;
+use std::path::{Path, PathBuf};
 use std::rc::Rc;
 use std::sync::Arc;
 
@@ -434,6 +434,19 @@ fn show_document_handler(cx: &mut Context<WorkspaceView>) -> ShowDocumentHandler
 }
 
 impl WorkspaceView {
+    /// The file of the active editor and its caret as a protocol position, when the
+    /// project's language server reads that file.
+    pub(super) fn caret_symbol(&self, cx: &App) -> Option<(PathBuf, Position)> {
+        let (id, path) = self.model.read().docs().active().map(|doc| (doc.id(), doc.path.clone()))?;
+        if !self.model.read().goes_to_definitions(id) {
+            return None;
+        }
+        let state = self.editors.editor(id)?.read(cx);
+        let point = state.text().offset_to_point(state.cursor());
+        let line = state.text().slice_line(point.row).to_string();
+        Some((path, Position::new(point.row as u32, utf16_column(&line, point.column))))
+    }
+
     /// Open the file `uri` names with the caret at `position`, a protocol position (UTF-16 columns).
     fn show_definition(&mut self, uri: Uri, position: Position, window: &mut Window, cx: &mut Context<Self>) {
         self.send(Command::OpenUri { uri, position }, window, cx);

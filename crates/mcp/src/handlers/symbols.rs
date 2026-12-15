@@ -5,10 +5,11 @@ use std::path::PathBuf;
 
 use code_code_core::Ide;
 use code_code_core::runtime::Model;
-use code_code_core::workspace::Workspace;
+use code_code_core::workspace::{SymbolEdit, SymbolSpan, Workspace, find_symbol};
 use serde_json::{Value, json};
 
-use super::{path_and_workspace, resolve, timeout, wait_until};
+use super::editing::line_feeds;
+use super::{AGENTS, path_and_workspace, resolve, timeout, wait_until};
 use crate::ToolArgs;
 use crate::reports;
 
@@ -42,6 +43,60 @@ pub(super) async fn search_symbols(ide: &Model<Ide>, args: &ToolArgs) -> anyhow:
     let max_results = args.count("max_results").unwrap_or(50);
     symbols.truncate(max_results);
     Ok(reports::found_symbols_json(&workspace.read().describe_found_symbols(symbols), total, total > max_results))
+}
+
+/// The text of a declaration found by its name, its whole lines, body included.
+pub(super) async fn get_symbol(ide: &Model<Ide>, args: &ToolArgs) -> anyhow::Result<Value> {
+    let (path, workspace, span) = symbol_of_call(ide, args).await?;
+    let text = workspace.read().symbol_text(&path, &span)?;
+    Ok(reports::symbol_json(&path, &span, &text))
+}
+
+/// Replace a declaration found by its name, put lines before or after it, or delete it.
+pub(super) async fn edit_symbol(ide: &Model<Ide>, args: &ToolArgs) -> anyhow::Result<Value> {
+    let (action, edit) = symbol_edit(args)?;
+    let save = args.boolean("save", true)?;
+    let (path, workspace, span) = symbol_of_call(ide, args).await?;
+    let placed = workspace.update(|w| w.edit_symbol(&path, &span, edit, save, *AGENTS))?;
+    let mut answer = json!({ "path": path, "symbol": span.name, "action": action, "saved": save });
+    if let Some((start_line, end_line)) = placed {
+        answer["start_line"] = json!(start_line);
+        answer["end_line"] = json!(end_line);
+    }
+    Ok(answer)
+}
+
+/// What the call's `action` does, by its name, with its `new_text`.
+fn symbol_edit(args: &ToolArgs) -> anyhow::Result<(&str, SymbolEdit)> {
+    let action = args.text("action").unwrap_or("replace");
+    let new_text = || args.required_string("new_text").map(line_feeds);
+    let edit = match action {
+        "replace" => SymbolEdit::Replace(new_text()?),
+        "insert_before" => SymbolEdit::InsertBefore(new_text()?),
+        "insert_after" => SymbolEdit::InsertAfter(new_text()?),
+        "delete" => SymbolEdit::Delete,
+        other => anyhow::bail!("`action` is replace, insert_before, insert_after or delete, not `{other}`"),
+    };
+    Ok((action, edit))
+}
+
+/// The call's `path`, the workspace of its project and the declaration its `symbol`
+/// (and `line`) names, as the language server places it in the file's text now.
+async fn symbol_of_call(ide: &Model<Ide>, args: &ToolArgs) -> anyhow::Result<(PathBuf, Model<Workspace>, SymbolSpan)> {
+    let name = args.required_text("symbol")?;
+    let (path, workspace) = path_with_current_text(ide, args).await?;
+    let request = workspace.read().outline_of(&path)?;
+    let span = find_symbol(request.await?, name, args.count("line"))?;
+    Ok((path, workspace, span))
+}
+
+/// Like [`path_with_language_server`], once the server holds the file's text as the
+/// editor has it now, the changes on the disk taken: the places it answers are of that text.
+pub(super) async fn path_with_current_text(ide: &Model<Ide>, args: &ToolArgs) -> anyhow::Result<(PathBuf, Model<Workspace>)> {
+    let (path, workspace) = path_with_language_server(ide, args).await?;
+    wait_until(timeout(args, 120), || !workspace.read().disk_changes_pending()).await;
+    workspace.read().hand_current_text(&path)?;
+    Ok((path, workspace))
 }
 
 /// The call's `path` and the workspace of its project, once the language server

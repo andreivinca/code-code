@@ -64,6 +64,7 @@ gpui_kit::actions!(
         DeleteInExplorer,
         OpenAgentInstructions,
         FindAllReferences,
+        GoToImplementation,
         ExecuteQuery,
     ]
 );
@@ -124,6 +125,7 @@ pub fn bind_keys(cx: &mut App) {
         KeyBinding::new(m!("enter"), ExecuteQuery, Some(query_bar::KEY_CONTEXT)),
         KeyBinding::new("f12", GoToDefinition, Some(EDITOR)),
         KeyBinding::new("shift-f12", FindAllReferences, Some(EDITOR)),
+        KeyBinding::new("ctrl-f12", GoToImplementation, Some(EDITOR)),
         KeyBinding::new(m!("shift-b"), BuildAll, None),
         KeyBinding::new("ctrl-`", ToggleTerminal, None),
         KeyBinding::new("ctrl-shift-`", NewTerminal, None),
@@ -227,6 +229,7 @@ impl WorkspaceView {
             .on_action(cx.listener(Self::on_reveal))
             .on_action(cx.listener(Self::on_open_agent_instructions))
             .on_action(cx.listener(Self::on_find_all_references))
+            .on_action(cx.listener(Self::on_go_to_implementation))
     }
 
     /// Open the command palette. A command chosen there runs as its key would in the
@@ -308,6 +311,10 @@ impl WorkspaceView {
 
     fn on_find_all_references(&mut self, _: &FindAllReferences, window: &mut Window, cx: &mut Context<Self>) {
         self.find_all_references(window, cx);
+    }
+
+    fn on_go_to_implementation(&mut self, _: &GoToImplementation, window: &mut Window, cx: &mut Context<Self>) {
+        self.go_to_implementation(window, cx);
     }
 
     /// Open the suggestions the MCP server gives agents, a file of the code-code app.

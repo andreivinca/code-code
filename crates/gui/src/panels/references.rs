@@ -1,7 +1,7 @@
 //! Find All References (Shift+F12, or a symbol's reference count): the places that
 //! use a symbol, each with the text of its line; choosing one opens it there.
 
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 
 use gpui_kit::component::command::CommandItem;
 use gpui_kit::component::input::Position;
@@ -76,27 +76,7 @@ impl PaletteDelegate for ReferencesPalette {
     }
 
     fn rows(&self, _query: &str, cx: &App) -> Vec<PaletteRow<Reference>> {
-        let theme = cx.theme();
-        let (fg, muted) = (theme.foreground, theme.muted_foreground);
-        self.references
-            .iter()
-            .map(|reference| {
-                let name = paths::file_name(&reference.path);
-                let (icon, color) = icons::file_icon(&name);
-                let place = format!("{name}:{}:{}", reference.line, reference.column);
-                let (text, folder) = (reference.text.clone(), reference.path.display().to_string());
-                let item = CommandItem::new().label(place.clone()).keywords(vec![text.clone(), folder]).child(move |_, _| {
-                    h_flex()
-                        .w_full()
-                        .min_w_0()
-                        .gap_2()
-                        .child(Icon::new(icon).small().text_color(color))
-                        .child(div().flex_none().text_color(fg).child(place.clone()))
-                        .child(div().min_w_0().truncate().text_sm().text_color(muted).child(text.clone()))
-                });
-                PaletteRow { item, choice: reference.clone() }
-            })
-            .collect()
+        self.references.iter().map(|reference| place_row(&reference.path, reference.line, reference.column, &reference.text, reference.clone(), cx)).collect()
     }
 
     fn empty_text(&self) -> &'static str {
@@ -106,4 +86,25 @@ impl PaletteDelegate for ReferencesPalette {
             "Finding references..."
         }
     }
+}
+
+/// A row of a place in the code, `File.cs:12:5` and the text of its line, found by
+/// its file, folder or text; choosing it yields `choice`.
+pub(crate) fn place_row<C>(path: &Path, line: u32, column: u32, text: &str, choice: C, cx: &App) -> PaletteRow<C> {
+    let theme = cx.theme();
+    let (fg, muted) = (theme.foreground, theme.muted_foreground);
+    let name = paths::file_name(path);
+    let (icon, color) = icons::file_icon(&name);
+    let place = format!("{name}:{line}:{column}");
+    let (text, folder) = (text.to_string(), path.display().to_string());
+    let item = CommandItem::new().label(place.clone()).keywords(vec![text.clone(), folder]).child(move |_, _| {
+        h_flex()
+            .w_full()
+            .min_w_0()
+            .gap_2()
+            .child(Icon::new(icon).small().text_color(color))
+            .child(div().flex_none().text_color(fg).child(place.clone()))
+            .child(div().min_w_0().truncate().text_sm().text_color(muted).child(text.clone()))
+    });
+    PaletteRow { item, choice }
 }

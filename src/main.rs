@@ -147,6 +147,10 @@ fn main() {
         Some("--dump") => dump(args.get(2).map(String::as_str).unwrap_or(".")),
         Some("--mcp-stdio") => code_code_mcp::stdio_bridge(mcp_port(), option_value(&args, "--thread")),
         Some("context") => code_code_mcp::print_context(mcp_port(), args.get(2).map(String::as_str)),
+        Some("hook") => match args.get(2).map(String::as_str) {
+            Some("post-edit") => code_code_mcp::post_edit_hook(mcp_port()),
+            _ => Err(anyhow::anyhow!("Usage: code-code hook post-edit")),
+        },
         Some(code_code_remote::RELAY_ARG) => code_code_remote::attach_stdio(),
         Some("serve") => serve(path_arg(2)),
         Some("update") => update(),

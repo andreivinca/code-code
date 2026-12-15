@@ -1,6 +1,8 @@
 //! A workspace as agents see it: the JSON the MCP tools return, read from the
 //! engine's state.
 
+use std::path::Path;
+
 use code_code_core::Ide;
 use code_code_core::explorer::NodeKind;
 use code_code_core::git::ChangeKind;
@@ -8,10 +10,10 @@ use code_code_core::ide::{Happening, What};
 use code_code_core::plugin::remote::{Connection, Opening, reached_through, this_computer};
 use code_code_core::terminal::{Exit, TerminalKind};
 use code_code_core::workspace::{
-    BuildReport, BuildState, DEBUG_TAB_ID, DebugApp, DebugSection, DebugStatus, Definition, FoundSymbol, FrameValues, LiveDiagnostic, LiveDiagnostics,
-    LiveSeverity, NavigationStatus, OutlineSymbol, PanelTab, Reference, ServerWork, VariableTree, WatchesReport, Workspace, WorkspaceState as _, terminal_tab_id,
+    BuildReport, BuildState, DEBUG_TAB_ID, DebugApp, DebugSection, DebugStatus, Definition, EditedFile, FoundSymbol, FrameValues, LiveDiagnostic, LiveDiagnostics,
+    LiveSeverity, NavigationStatus, OutlineSymbol, PanelTab, Reference, ServerWork, SymbolSpan, VariableTree, WatchesReport, Workspace, WorkspaceState as _, terminal_tab_id,
 };
-use lsp_types::SymbolKind;
+use lsp_types::{CodeAction, NumberOrString, SymbolKind};
 use serde_json::{Value, json};
 
 pub fn status_json(workspace: &Workspace) -> Value {
@@ -383,6 +385,14 @@ pub fn definitions_json(definitions: &[Definition]) -> Value {
     json!({ "definitions": definitions })
 }
 
+pub fn implementations_json(implementations: &[Definition]) -> Value {
+    let implementations: Vec<Value> = implementations
+        .iter()
+        .map(|i| json!({ "path": i.path, "line": i.line, "column": i.column, "text": i.text }))
+        .collect();
+    json!({ "count": implementations.len(), "implementations": implementations })
+}
+
 /// A file's outline, `max_depth` levels of it at most.
 pub fn outline_json(symbols: &[OutlineSymbol], max_depth: Option<usize>) -> Value {
     json!({ "symbols": outline_symbols_json(symbols, max_depth.unwrap_or(usize::MAX)) })
@@ -548,6 +558,49 @@ pub fn symbol_kind_name(kind: SymbolKind) -> &'static str {
         SymbolKind::OPERATOR => "operator",
         SymbolKind::TYPE_PARAMETER => "type parameter",
         _ => "other",
+    }
+}
+
+/// A declaration found by its name in `path`: where it is and the `text` of its lines.
+pub fn symbol_json(path: &Path, span: &SymbolSpan, text: &str) -> Value {
+    json!({
+        "path": path,
+        "name": span.name,
+        "kind": symbol_kind_name(span.kind),
+        "start_line": span.start_line,
+        "end_line": span.end_line,
+        "text": text,
+    })
+}
+
+/// The files a change of the language server changed, each with its number of edits.
+pub fn edited_files_json(edited: &[EditedFile], saved: bool) -> Value {
+    let files: Vec<Value> = edited.iter().map(|file| json!({ "path": file.path, "edits": file.edits })).collect();
+    json!({ "files": files, "edits": edited.iter().map(|file| file.edits).sum::<usize>(), "saved": saved })
+}
+
+/// The code actions offered at a place: each one's title, kind, whether the server
+/// prefers it, and the problems it fixes.
+pub fn code_actions_json(actions: &[CodeAction]) -> Value {
+    let actions: Vec<Value> = actions
+        .iter()
+        .map(|action| {
+            let fixes: Vec<Value> = action.diagnostics.iter().flatten().map(|d| json!({ "message": d.message.trim(), "code": d.code.as_ref().map(code_name) })).collect();
+            json!({
+                "title": action.title,
+                "kind": action.kind.as_ref().map(|kind| kind.as_str()),
+                "preferred": action.is_preferred.unwrap_or(false),
+                "fixes": fixes,
+            })
+        })
+        .collect();
+    json!({ "count": actions.len(), "actions": actions })
+}
+
+fn code_name(code: &NumberOrString) -> String {
+    match code {
+        NumberOrString::Number(number) => number.to_string(),
+        NumberOrString::String(text) => text.clone(),
     }
 }
 

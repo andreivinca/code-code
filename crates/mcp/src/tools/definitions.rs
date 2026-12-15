@@ -6,7 +6,7 @@ use serde_json::{Value, json};
 use super::Tool;
 use super::schema::{
     chat_effort, chat_model, chat_permission_mode, chat_thread, debug, depth, discard, frame, live_severity, max_diagnostics, max_live_diagnostics, project, run_options, save,
-    schema, severity, terminal, timeout, wait,
+    schema, severity, symbol_line, symbol_name, terminal, timeout, wait,
 };
 use super::schema::{form_kind, form_values, query_context, query_document, tree_item, view};
 
@@ -383,6 +383,19 @@ impl Tool {
                 }), &["path", "line", "column"]),
                 "annotations": { "readOnlyHint": true },
             }),
+            Tool::GoToImplementation => json!({
+                "name": name,
+                "title": "Go to implementation (Ctrl+F12)",
+                "description": "What implements the symbol at a line and column of a file, from the project's language server (Roslyn for C# in a .NET solution, TypeScript for TypeScript and JavaScript in a Node.js package, gopls for Go, rust-analyzer for Rust): the types that implement an interface or derive from a class, the members that implement or override a member. Gives count, then each implementation's file, line, column and the text of that line. Unsaved editor changes count. The first call starts the language server and waits for it to load the project.",
+                "inputSchema": schema(json!({
+                    "path": { "type": "string", "description": "Absolute path of a file the language server reads (a .cs file in a .NET solution, a .ts/.tsx/.js/.jsx file in a Node.js package, a .go or .rs file)." },
+                    "line": { "type": "integer", "description": "1-based line." },
+                    "column": { "type": "integer", "description": "1-based column of any character of the symbol." },
+                    "project": project(),
+                    "timeout_seconds": timeout(120),
+                }), &["path", "line", "column"]),
+                "annotations": { "readOnlyHint": true },
+            }),
             Tool::FindReferences => json!({
                 "name": name,
                 "title": "Find all references (Shift+F12)",
@@ -432,6 +445,82 @@ impl Tool {
                     "timeout_seconds": timeout(120),
                 }), &["query"]),
                 "annotations": { "readOnlyHint": true },
+            }),
+            Tool::GetSymbol => json!({
+                "name": name,
+                "title": "Get symbol (a declaration's text)",
+                "description": "The text of one declaration (a type, a method, a property...) found by its name, from the line it starts on to the last line of its body, as the project's language server places it in the file now (unsaved editor changes count): path, name, kind, 1-based start_line and end_line, and text. Reads only what is needed instead of the whole file; edit_symbol changes the same lines. The first call starts the language server and waits for it to load the project.",
+                "inputSchema": schema(json!({
+                    "path": { "type": "string", "description": "Absolute path of a file the language server reads." },
+                    "symbol": symbol_name(),
+                    "line": symbol_line(),
+                    "project": project(),
+                    "timeout_seconds": timeout(120),
+                }), &["path", "symbol"]),
+                "annotations": { "readOnlyHint": true },
+            }),
+            Tool::EditSymbol => json!({
+                "name": name,
+                "title": "Edit symbol (replace a declaration)",
+                "description": "Change one declaration (a type, a method, a property...) found by its name, without old_text to match: replace its whole lines (from the line it starts on to the last line of its body, as get_symbol returns them) with new_text, put new_text on lines of its own before or after them (a new member next to it), or delete them. new_text is whole lines with their indentation. Changes the file as typing in the editor does, live in every window; saved unless save=false. Returns the 1-based start_line and end_line of the new text. Then get_diagnostics says what the change broke.",
+                "inputSchema": schema(json!({
+                    "path": { "type": "string", "description": "Absolute path of a file the language server reads." },
+                    "symbol": symbol_name(),
+                    "line": symbol_line(),
+                    "action": { "type": "string", "enum": ["replace", "insert_before", "insert_after", "delete"], "description": "What to do with the declaration's lines (default replace).", "default": "replace" },
+                    "new_text": { "type": "string", "description": "The lines to put in, with their indentation; required unless action is delete." },
+                    "save": save(),
+                    "project": project(),
+                    "timeout_seconds": timeout(120),
+                }), &["path", "symbol"]),
+                "annotations": { "destructiveHint": true },
+            }),
+            Tool::RenameSymbol => json!({
+                "name": name,
+                "title": "Rename symbol (F2)",
+                "description": "Rename the symbol at a line and column of a file wherever it is declared and used, in every file of the project, as the project's language server works it out (Roslyn for C#, TypeScript's for TypeScript and JavaScript, gopls for Go, rust-analyzer for Rust): one call instead of finding and editing each use, and only the uses of that symbol, not other things of the same name. Files change as typing in the editor does, live in every window; saved unless save=false. Returns the files changed with their number of edits. To rename a file, use rename.",
+                "inputSchema": schema(json!({
+                    "path": { "type": "string", "description": "Absolute path of a file the language server reads." },
+                    "line": { "type": "integer", "description": "1-based line." },
+                    "column": { "type": "integer", "description": "1-based column of any character of the symbol." },
+                    "new_name": { "type": "string", "minLength": 1, "description": "The symbol's new name." },
+                    "save": save(),
+                    "project": project(),
+                    "timeout_seconds": timeout(120),
+                }), &["path", "line", "column", "new_name"]),
+                "annotations": { "destructiveHint": true },
+            }),
+            Tool::GetCodeActions => json!({
+                "name": name,
+                "title": "Get code actions (Ctrl+.)",
+                "description": "The quick fixes and refactorings the project's language server offers at a place or for a range of a file, as the editor's light bulb (Ctrl+.) lists them: add a missing using or import, implement an interface, generate a constructor, extract a method, and the like. Each has its title, kind, whether the server prefers it, and the problems it fixes. apply_code_action applies one by its title. The first call starts the language server and waits for it to load the project.",
+                "inputSchema": schema(json!({
+                    "path": { "type": "string", "description": "Absolute path of a file the language server reads." },
+                    "line": { "type": "integer", "description": "1-based line of the place (the start of the range)." },
+                    "column": { "type": "integer", "description": "1-based column of the place (the start of the range)." },
+                    "end_line": { "type": "integer", "description": "1-based line where the range ends (default: line). A range is what refactorings such as extracting a method act on." },
+                    "end_column": { "type": "integer", "description": "1-based column where the range ends (default: column)." },
+                    "project": project(),
+                    "timeout_seconds": timeout(120),
+                }), &["path", "line", "column"]),
+                "annotations": { "readOnlyHint": true },
+            }),
+            Tool::ApplyCodeAction => json!({
+                "name": name,
+                "title": "Apply code action",
+                "description": "Apply one of the code actions get_code_actions lists, by its title, at the same place or range: the language server works out the changes, in every file they touch. Files change as typing in the editor does, live in every window; saved unless save=false. Returns the files changed with their number of edits. An action that only runs a command of the server is refused.",
+                "inputSchema": schema(json!({
+                    "path": { "type": "string", "description": "Absolute path of a file the language server reads." },
+                    "line": { "type": "integer", "description": "1-based line, as given to get_code_actions." },
+                    "column": { "type": "integer", "description": "1-based column, as given to get_code_actions." },
+                    "end_line": { "type": "integer", "description": "As given to get_code_actions." },
+                    "end_column": { "type": "integer", "description": "As given to get_code_actions." },
+                    "title": { "type": "string", "minLength": 1, "description": "The action's title, exactly as get_code_actions gave it." },
+                    "save": save(),
+                    "project": project(),
+                    "timeout_seconds": timeout(120),
+                }), &["path", "line", "column", "title"]),
+                "annotations": { "destructiveHint": true },
             }),
             Tool::GetDiagnostics => json!({
                 "name": name,

@@ -47,18 +47,62 @@ pub fn stdio_bridge(port: u16, thread: Option<&str>) -> anyhow::Result<()> {
 /// code-code (`get_editor_context`) as JSON, for an agent's hook to hand to the agent.
 pub fn print_context(port: u16, project: Option<&str>) -> anyhow::Result<()> {
     let arguments = project.map_or_else(|| json!({}), |project| json!({ "project": project }));
+    println!("{}", call_tool(port, Tool::GetEditorContext, arguments)?);
+    Ok(())
+}
+
+/// Seconds `code-code hook post-edit` lets the language server take to catch up with a change.
+const POST_EDIT_TIMEOUT: u64 = 20;
+
+/// `code-code hook post-edit`: a Claude Code `PostToolUse` hook for the tools that write
+/// a file (`Edit`, `Write`, `MultiEdit`). It reads the hook's input on stdin and, when the
+/// running code-code's language server finds errors in the file written, prints them for
+/// the agent to read with the tool's result. It prints nothing otherwise, also when
+/// code-code is not running or reads no such file: a hook must not stand in the agent's way.
+pub fn post_edit_hook(port: u16) -> anyhow::Result<()> {
+    let mut input = String::new();
+    std::io::stdin().read_to_string(&mut input)?;
+    let Some(path) = serde_json::from_str::<Value>(&input).ok().and_then(|hook| hook.pointer("/tool_input/file_path")?.as_str().map(str::to_string)) else {
+        return Ok(());
+    };
+    let arguments = json!({ "path": path, "severity": "error", "timeout_seconds": POST_EDIT_TIMEOUT });
+    let Ok(report) = call_tool(port, Tool::GetDiagnostics, arguments) else {
+        return Ok(());
+    };
+    if let Some(answer) = serde_json::from_str::<Value>(&report).ok().and_then(|report| errors_for_agent(&path, &report)) {
+        println!("{answer}");
+    }
+    Ok(())
+}
+
+/// What the post-edit hook hands the agent of `get_diagnostics`'s `report` on `path`;
+/// `None` when it finds no error.
+fn errors_for_agent(path: &str, report: &Value) -> Option<Value> {
+    let errors = report["errors"].as_u64().filter(|errors| *errors > 0)?;
+    let listed = report["files"].as_array().into_iter().flatten().flat_map(|file| file["diagnostics"].as_array().into_iter().flatten());
+    let lines: Vec<String> = listed
+        .map(|d| {
+            let code = d["code"].as_str().map(|code| format!(" [{code}]")).unwrap_or_default();
+            format!("{}:{} {}{code}", d["line"], d["column"], d["message"].as_str().unwrap_or_default())
+        })
+        .collect();
+    let context = format!("code-code: the language server finds {errors} error(s) in {path} after this change:\n{}", lines.join("\n"));
+    Some(json!({ "hookSpecificOutput": { "hookEventName": "PostToolUse", "additionalContext": context } }))
+}
+
+/// Call `tool` of the running code-code with `arguments`; its answer's text.
+fn call_tool(port: u16, tool: Tool, arguments: Value) -> anyhow::Result<String> {
     let request = json!({
         "jsonrpc": "2.0",
         "id": 1,
         "method": "tools/call",
-        "params": { "name": Tool::GetEditorContext.name(), "arguments": arguments },
+        "params": { "name": tool.name(), "arguments": arguments },
     });
     let body = post(port, &request.to_string()).map_err(|e| anyhow::anyhow!("code-code is not running (nothing on 127.0.0.1:{port}): {e}"))?;
     let reply: Value = serde_json::from_str(&body)?;
     let text = reply.pointer("/result/content/0/text").and_then(Value::as_str).ok_or_else(|| anyhow::anyhow!("Unexpected answer: {body}"))?;
     anyhow::ensure!(reply.pointer("/result/isError") != Some(&Value::Bool(true)), "{text}");
-    println!("{text}");
-    Ok(())
+    Ok(text.to_string())
 }
 
 /// `line` with each request in it saying that it comes from `folder` ([`CALLER_FOLDER`])
@@ -112,7 +156,18 @@ mod tests {
 
     use serde_json::{Value, json};
 
-    use super::from_caller;
+    use super::{errors_for_agent, from_caller};
+
+    #[test]
+    fn the_post_edit_hook_hands_the_agent_the_errors_only() {
+        let diagnostic = json!({ "line": 4, "column": 9, "severity": "error", "message": "Cannot find type 'Ordr'", "code": "CS0246" });
+        let report = json!({ "errors": 1, "warnings": 0, "files": [{ "path": "/src/A.cs", "diagnostics": [diagnostic] }] });
+        let answer = errors_for_agent("/src/A.cs", &report).unwrap();
+        assert_eq!(answer["hookSpecificOutput"]["hookEventName"], "PostToolUse");
+        let context = answer["hookSpecificOutput"]["additionalContext"].as_str().unwrap();
+        assert!(context.ends_with("4:9 Cannot find type 'Ordr' [CS0246]"), "{context}");
+        assert!(errors_for_agent("/src/A.cs", &json!({ "errors": 0, "files": [] })).is_none());
+    }
 
     #[test]
     fn requests_say_the_folder_and_thread_they_come_from() {
