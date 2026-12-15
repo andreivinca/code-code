@@ -1085,6 +1085,7 @@ impl Core {
                 self.thread_call(&thread_id, |reply| ThreadCmd::Rename { title, reply })
                     .await
             }
+            Request::DeleteThread { thread_id } => self.delete_thread(&thread_id).await,
             other => Err(ErrorBody::new(
                 ErrorCode::Unsupported,
                 format!("the chat doesn't serve `{}`", request_op(&other)),
@@ -1277,6 +1278,38 @@ impl Core {
         let handle = thread::spawn(self.clone(), thread);
         threads.insert(thread_id.clone(), handle.clone());
         Ok(handle)
+    }
+
+    /// Delete a thread: stop its agent, remove its uploaded images and, for
+    /// a chat, its own folder, then erase it from the store. Agentloft also
+    /// removes the thread's worktree; the chat makes none.
+    async fn delete_thread(&self, id: &ThreadId) -> CoreResult<Response> {
+        let thread = self
+            .with_store(|s| s.thread(id))?
+            .ok_or_else(|| ErrorBody::new(ErrorCode::NotFound, "thread not found"))?;
+        let handle = lock(&self.threads).remove(id);
+        if let Some(handle) = handle {
+            let (tx, rx) = oneshot::channel();
+            if handle.send(ThreadCmd::Shutdown { done: tx }).is_ok() {
+                let _ = tokio::time::timeout(Duration::from_secs(10), rx).await;
+            }
+        }
+        let attachments = self.opts().attachments_dir.join(id.as_str());
+        let chats = self.opts().chats_dir.clone();
+        let cwd = PathBuf::from(&thread.cwd);
+        let own_chat_dir = cwd.file_name().is_some_and(|n| n == id.as_str())
+            && cwd.parent().is_some_and(|parent| same_dir(parent, &chats));
+        let _ = tokio::task::spawn_blocking(move || {
+            let _ = std::fs::remove_dir_all(&attachments);
+            if own_chat_dir {
+                let _ = std::fs::remove_dir_all(&cwd);
+            }
+        })
+        .await;
+        self.commit(vec![Event::ThreadDeleted {
+            thread_id: id.clone(),
+        }])?;
+        Ok(Response::Ok)
     }
 
     /// Stop all harness sessions (host shutdown).
@@ -1650,6 +1683,12 @@ fn request_op(req: &Request) -> String {
         .unwrap_or_else(|| "?".into())
 }
 
+/// Whether `a` and `b` are the same folder, links and `..` resolved.
+fn same_dir(a: &std::path::Path, b: &std::path::Path) -> bool {
+    let canon = |p: &std::path::Path| std::fs::canonicalize(p).unwrap_or_else(|_| p.to_path_buf());
+    canon(a) == canon(b)
+}
+
 /// Best-effort, fast local authentication check for an installed agent CLI.
 fn probe_harness_auth(
     id: &str,
@@ -1841,5 +1880,42 @@ fn quick_cli_output(
             }
             Err(_) => return None,
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use crate::{Core, CoreOptions};
+    use loft_harness::fake::FakeHarness;
+    use loft_protocol::{HarnessId, Request, Response};
+    use std::sync::Arc;
+
+    #[tokio::test]
+    async fn delete_thread_erases_a_chat_and_its_folder() {
+        let dir = tempfile::tempdir().unwrap();
+        let store = loft_store::Store::open_in_memory().unwrap();
+        let opts = CoreOptions {
+            chats_dir: dir.path().join("chats"),
+            attachments_dir: dir.path().join("attachments"),
+            ..CoreOptions::default()
+        };
+        let core = Core::new(store, vec![Arc::new(FakeHarness)], opts);
+        let created = core
+            .handle(Request::CreateChat {
+                harness: HarnessId(HarnessId::FAKE.into()),
+            })
+            .await;
+        let Ok(Response::Thread { thread }) = created else {
+            panic!("no chat");
+        };
+        assert!(std::path::Path::new(&thread.cwd).is_dir());
+        let deleted = core
+            .handle(Request::DeleteThread {
+                thread_id: thread.id.clone(),
+            })
+            .await;
+        assert!(matches!(deleted, Ok(Response::Ok)));
+        assert!(core.with_store(|s| s.thread(&thread.id)).unwrap().is_none());
+        assert!(!std::path::Path::new(&thread.cwd).exists());
     }
 }
