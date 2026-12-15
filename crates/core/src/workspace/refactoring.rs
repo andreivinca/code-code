@@ -149,6 +149,7 @@ mod tests {
     use serde_json::json;
 
     use super::{apply_text_edits, text_edits_by_file};
+    use crate::language_server::uri_from_path;
 
     fn edit(from: (u32, u32), to: (u32, u32), text: &str) -> TextEdit {
         TextEdit::new(Range::new(Position::new(from.0, from.1), Position::new(to.0, to.1)), text.to_string())
@@ -169,17 +170,18 @@ mod tests {
         assert!(apply_text_edits("xxxxx", overlapping).is_err());
     }
 
-    #[cfg(unix)]
     #[test]
     fn changes_and_document_changes_read_as_edits_by_file() {
+        let uri = uri_from_path(&std::env::temp_dir().join("a.rs")).unwrap();
+        let (file, created) = (uri.as_str(), uri_from_path(&std::env::temp_dir().join("new.rs")).unwrap());
         let range = json!({ "start": { "line": 0, "character": 0 }, "end": { "line": 0, "character": 1 } });
-        let changes: WorkspaceEdit = serde_json::from_value(json!({ "changes": { "file:///src/a.rs": [{ "range": range, "newText": "b" }] } })).unwrap();
+        let changes: WorkspaceEdit = serde_json::from_value(json!({ "changes": { file: [{ "range": range, "newText": "b" }] } })).unwrap();
         assert_eq!(text_edits_by_file(changes).unwrap()[0].1.len(), 1);
-        let document = json!({ "textDocument": { "uri": "file:///src/a.rs", "version": 3 }, "edits": [{ "range": range, "newText": "b" }] });
+        let document = json!({ "textDocument": { "uri": file, "version": 3 }, "edits": [{ "range": range, "newText": "b" }] });
         let documents: WorkspaceEdit = serde_json::from_value(json!({ "documentChanges": [document.clone(), document] })).unwrap();
         let by_file = text_edits_by_file(documents).unwrap();
         assert_eq!((by_file.len(), by_file[0].1.len()), (1, 2));
-        let created: WorkspaceEdit = serde_json::from_value(json!({ "documentChanges": [{ "kind": "create", "uri": "file:///src/new.rs" }] })).unwrap();
-        assert!(text_edits_by_file(created).is_err());
+        let create: WorkspaceEdit = serde_json::from_value(json!({ "documentChanges": [{ "kind": "create", "uri": created.as_str() }] })).unwrap();
+        assert!(text_edits_by_file(create).is_err());
     }
 }

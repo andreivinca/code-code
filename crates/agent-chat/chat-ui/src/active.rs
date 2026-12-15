@@ -97,7 +97,7 @@ impl ActiveDot {
     }
 }
 
-/// Which of `states` show a dot, in their order: at most [`MOST_DOTS`], the idle ones
+/// Which of `states` show a dot, in their order: at most `MOST_DOTS`, the idle ones
 /// left out first.
 pub fn shown_dots(states: &[DotState]) -> Vec<usize> {
     let busy = states.iter().filter(|state| **state != DotState::Idle).count();

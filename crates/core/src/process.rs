@@ -125,11 +125,10 @@ impl ProcessTree {
     }
 }
 
-#[cfg(test)]
+#[cfg(all(test, unix))]
 mod tests {
     use super::*;
 
-    #[cfg(unix)]
     #[test]
     fn kill_tree_reaches_grandchildren() {
         // A process two levels down, like an app started from a terminal's shell.

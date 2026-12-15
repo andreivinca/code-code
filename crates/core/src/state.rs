@@ -663,7 +663,7 @@ mod tests {
 
     use serde_json::json;
 
-    use super::{ActiveChatThread, AppState, ChatAgentChoice, ProjectState, ProjectsView, SavedProject};
+    use super::{ActiveChatThread, AppState, ChatAgentChoice, ProjectsView, SavedProject};
 
     /// An empty folder for the state file of the test `name`.
     fn folder(name: &str) -> PathBuf {
@@ -861,7 +861,7 @@ mod tests {
     fn a_session_saved_under_a_lowercased_key_is_found_again() {
         let path = Path::new("/code-code-test-missing/Api");
         let mut state = AppState::first();
-        state.sessions.insert("/code-code-test-missing/api".into(), ProjectState { watches: vec!["kept".into()], ..ProjectState::default() });
+        state.sessions.insert("/code-code-test-missing/api".into(), super::ProjectState { watches: vec!["kept".into()], ..Default::default() });
         assert_eq!(state.project(path).unwrap().watches, ["kept"]);
         state.project_mut(path).watches.push("added".into());
         assert_eq!(state.sessions.len(), 1);
