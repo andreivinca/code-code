@@ -45,6 +45,10 @@ pub trait Connection: Send {
 
     /// What stops the script this connection runs, from elsewhere while it runs.
     fn canceller(&self) -> Canceller;
+
+    /// Ask the server something trivial: an error says the connection can't be used
+    /// any more (the server dropped it, or a cancelled request left it mid-message).
+    fn ping(&mut self) -> BoxFuture<'_, Result<()>>;
 }
 
 /// Stops what a connection runs.

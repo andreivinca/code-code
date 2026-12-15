@@ -42,10 +42,11 @@ impl WorkspaceView {
         // No bottom border: the left part joins the panels below, the active tab the editor.
         TitleBar::new().pl_0().border_b_0().child(
             h_flex()
-                .w_0()
-                .flex_1()
-                .min_w_0()
-                .h_full()
+                // Laid over the bar rather than in it: the bar grows to hold all its content,
+                // so in it, tabs that don't fit would push the toolbar and the window's buttons
+                // out of the window.
+                .absolute()
+                .inset_0()
                 .items_center()
                 // Never over the window's buttons, after it.
                 .overflow_hidden()
@@ -172,7 +173,7 @@ impl WorkspaceView {
     fn render_toolbar(&self, cx: &mut Context<Self>) -> impl IntoElement {
         // Occlude the title bar's drag area: on Windows a press over it otherwise becomes a
         // window move and the buttons never get the click.
-        let toolbar = h_flex().occlude().min_w_0().overflow_hidden().h_full().items_center().gap_1().px_2();
+        let toolbar = h_flex().occlude().flex_none().h_full().items_center().gap_1().px_2();
         let workspace = self.model.read();
         let Some(menu) = workspace.run_menu() else {
             drop(workspace);
@@ -186,9 +187,7 @@ impl WorkspaceView {
             RunState::Idle if !debugging => self.render_start_buttons(cx).into_any_element(),
             _ => self.render_run_controls(run_state, debugging, paused, cx).into_any_element(),
         };
-        // The run target gives way to the buttons when the title bar is narrow.
-        let target = h_flex().min_w_0().overflow_hidden().child(target);
-        toolbar.child(target).child(div().flex_none().w_1()).child(div().flex_none().child(actions))
+        toolbar.child(target).child(div().w_1()).child(actions)
     }
 
     /// The chip saying what runs (the startup) and how (launch profile, configuration);

@@ -171,6 +171,13 @@ impl Connection for PgConnection {
     fn canceller(&self) -> Canceller {
         self.canceller.clone()
     }
+
+    fn ping(&mut self) -> BoxFuture<'_, Result<()>> {
+        Box::pin(async move {
+            self.client.simple_query("SELECT 1").await?;
+            Ok(())
+        })
+    }
 }
 
 /// The server's words for an error, with its detail, hint and where in the statement it is.

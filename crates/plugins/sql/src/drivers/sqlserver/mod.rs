@@ -210,6 +210,13 @@ impl Connection for MsConnection {
             Box::pin(async { Ok(()) })
         })
     }
+
+    fn ping(&mut self) -> BoxFuture<'_, Result<()>> {
+        Box::pin(async move {
+            self.client.simple_query("SELECT 1").await?.into_results().await?;
+            Ok(())
+        })
+    }
 }
 
 /// The server's words for an error, with where it is, as SQL Server's tools show it.

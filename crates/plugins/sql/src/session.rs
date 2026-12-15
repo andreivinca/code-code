@@ -12,7 +12,14 @@ use crate::drivers::{Canceller, Connection, Dialect, ServerConfig, connect, runt
 use futures::future::BoxFuture;
 
 /// A connection, held while it is used.
-type Shared = Arc<tokio::sync::Mutex<Box<dyn Connection>>>;
+type Shared = Arc<tokio::sync::Mutex<Held>>;
+
+/// A connection, and whether to make sure it still works before it is used again.
+struct Held {
+    connection: Box<dyn Connection>,
+    /// Its last use failed or never finished, which may have left it broken.
+    suspect: bool,
+}
 
 /// What was read of the databases, by what it is of.
 type Cache<K, T> = Mutex<HashMap<K, Arc<Vec<T>>>>;
@@ -75,9 +82,10 @@ impl Session {
     ) -> Result<T> {
         let session = self.clone();
         runtime::run(async move {
-            let connection = session.connection(database, purpose).await?;
-            let mut connection = connection.lock().await;
-            work(&mut connection).await
+            let mut held = session.usable(database, purpose).await?;
+            let result = work(&mut held.connection).await;
+            held.suspect = result.is_err();
+            result
         })
         .await
     }
@@ -86,11 +94,11 @@ impl Session {
     pub(crate) async fn run(self: &Arc<Self>, database: Option<String>, script: String, max_rows: usize) -> Result<crate::drivers::results::RunReport> {
         let session = self.clone();
         runtime::run(async move {
-            let connection = session.connection(database, Use::Query).await?;
-            let mut connection = connection.lock().await;
-            *session.running.lock().expect("running") = Some(connection.canceller());
-            let report = connection.run(&script, max_rows).await;
+            let mut held = session.usable(database, Use::Query).await?;
+            *session.running.lock().expect("running") = Some(held.connection.canceller());
+            let report = held.connection.run(&script, max_rows).await;
             *session.running.lock().expect("running") = None;
+            held.suspect = report.error.is_some();
             Ok(report)
         })
         .await
@@ -149,6 +157,19 @@ impl Session {
         self.columns.lock().expect("columns").remove(&(database.to_string(), object.clone()));
     }
 
+    /// The connection for `purpose` to `database`, held for a use: opened again first
+    /// when its last use left it broken, so a dropped or cancelled connection mends itself.
+    async fn usable(&self, database: Option<String>, purpose: Use) -> Result<tokio::sync::OwnedMutexGuard<Held>> {
+        let shared = self.connection(database, purpose).await?;
+        let mut held = shared.lock_owned().await;
+        if held.suspect && held.connection.ping().await.is_err() {
+            let database = held.connection.database().to_string();
+            held.connection = connect(&self.config, &self.password, Some(&database)).await?;
+        }
+        held.suspect = true;
+        Ok(held)
+    }
+
     /// The connection for `purpose` to `database`, opened the first time.
     async fn connection(&self, database: Option<String>, purpose: Use) -> Result<Shared> {
         let database = database.or_else(|| self.default_database());
@@ -160,7 +181,7 @@ impl Session {
         let connection = connect(&self.config, &self.password, database.as_deref()).await?;
         let name = connection.database().to_string();
         let _ = self.default_database.set(name.clone());
-        let shared: Shared = Arc::new(tokio::sync::Mutex::new(connection));
+        let shared: Shared = Arc::new(tokio::sync::Mutex::new(Held { connection, suspect: false }));
         let mut connections = self.connections.lock().expect("connections");
         Ok(connections.entry((name, purpose)).or_insert(shared).clone())
     }
