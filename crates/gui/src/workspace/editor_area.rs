@@ -10,7 +10,7 @@ use gpui_kit::component::input::{Editor, Escape, Replace, Search};
 use gpui_kit::component::menu::{ContextMenuExt as _, PopupMenuItem};
 use gpui_kit::component::scroll::ScrollableMask;
 use gpui_kit::component::tooltip::Tooltip;
-use gpui_kit::component::{ActiveTheme as _, Icon, InteractiveElementExt as _, Sizable as _, h_flex, v_flex};
+use gpui_kit::component::{ActiveTheme as _, Icon, InteractiveElementExt as _, Sizable as _, h_flex, resizable_panel, v_flex, v_resizable};
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
 
@@ -68,7 +68,7 @@ impl WorkspaceView {
                 .child(self.render_markdown_preview(&path, preview, cx))
                 .into_any_element();
         }
-        div()
+        let shown = div()
             .size_full()
             .bg(background)
             .map(|el| match &doc.view {
@@ -108,6 +108,21 @@ impl WorkspaceView {
                 }
                 DocView::View(target) => el.child(self.render_view(*target, cx)),
             })
+            .into_any_element();
+        match self.render_query_results(id, cx) {
+            Some(results) => self.split_off_results(shown, results),
+            None => shown,
+        }
+    }
+
+    /// The document `shown` over the `results` of its run, the line between them dragged
+    /// to resize them; their height is remembered.
+    fn split_off_results(&self, shown: AnyElement, results: AnyElement) -> AnyElement {
+        let height = self.state.borrow().results_height.map_or(px(240.), px);
+        v_resizable("query-results")
+            .on_resize(self.remember_size(|state, height| state.results_height = Some(height)))
+            .child(resizable_panel().child(shown))
+            .child(resizable_panel().size(height).child(results))
             .into_any_element()
     }
 

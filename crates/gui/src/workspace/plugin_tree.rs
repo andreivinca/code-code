@@ -9,6 +9,7 @@ use std::rc::Rc;
 use code_code_core::plugin::view::{PluginTree, TreeNode};
 use code_code_core::workspace::Command;
 use gpui_kit::component::menu::{PopupMenu, PopupMenuItem};
+use gpui_kit::component::input::{Input, InputState};
 use gpui_kit::component::tree::{TreeItem, TreeState, tree};
 use gpui_kit::assets::IconName;
 use gpui_kit::component::{ActiveTheme as _, Icon, Sizable as _, h_flex, v_flex};
@@ -28,32 +29,52 @@ pub(super) struct PluginTreeView {
     items: Vec<TreeItem>,
     /// The tree the rows were made from, which they are drawn from.
     shown: Option<Rc<PluginTree>>,
+    /// The search over the tree, in its header.
+    search: Entity<InputState>,
+    /// What the rows were filtered by: the search's text, trimmed.
+    query: String,
 }
 
 impl PluginTreeView {
-    pub(super) fn new(cx: &mut App) -> Self {
-        Self { state: cx.new(|cx| TreeState::new(cx)), items: Vec::new(), shown: None }
+    pub(super) fn new(window: &mut Window, cx: &mut App) -> Self {
+        let search = cx.new(|cx| InputState::new(window, cx).placeholder("Search"));
+        Self { state: cx.new(|cx| TreeState::new(cx)), items: Vec::new(), shown: None, search, query: String::new() }
     }
 
-    /// Make the rows again from `tree` when it changed, keeping open rows open.
-    fn show(&mut self, tree: Option<&PluginTree>, cx: &mut App) {
-        if self.shown.as_deref() == tree {
+    /// The search over the tree, whose changes the workspace view hears.
+    pub(super) fn search(&self) -> &Entity<InputState> {
+        &self.search
+    }
+
+    /// Make the rows again from `tree` when it or the search changed, keeping open rows
+    /// open. While searching, only the rows read so far that match show, and the rows over
+    /// them, opened.
+    fn show(&mut self, tree: Option<&PluginTree>, window: &mut Window, cx: &mut App) {
+        let query = self.search.read(cx).value().trim().to_lowercase();
+        if self.shown.as_deref() == tree && self.query == query {
             return;
+        }
+        let title = tree.map(|tree| tree.title.clone());
+        if title != self.shown.as_ref().map(|shown| shown.title.clone()) {
+            let placeholder = title.map_or_else(|| "Search".to_string(), |title| format!("Search {}", title.to_lowercase()));
+            self.search.update(cx, |search, cx| search.set_placeholder(placeholder, window, cx));
         }
         let mut expanded = HashSet::new();
         expanded_ids(&self.items, &mut expanded);
-        let items: Vec<TreeItem> = tree.and_then(|tree| tree.roots.as_deref()).unwrap_or_default().iter().map(|node| to_tree_item(node, &expanded)).collect();
+        let nodes = tree.and_then(|tree| tree.roots.as_deref()).unwrap_or_default();
+        let items: Vec<TreeItem> = nodes.iter().filter_map(|node| to_tree_item(node, &expanded, &query)).collect();
         self.items = items.clone();
         self.shown = tree.cloned().map(Rc::new);
+        self.query = query;
         self.state.update(cx, |state, cx| state.set_items(items, cx));
     }
 }
 
 impl WorkspaceView {
-    /// Show the workspace's plugin tree when it changed.
-    pub(super) fn sync_plugin_tree(&mut self, cx: &mut Context<Self>) {
+    /// Show the workspace's plugin tree when it or its search changed.
+    pub(super) fn sync_plugin_tree(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let workspace = self.model.read();
-        self.plugin_tree.show(workspace.plugin_tree(), cx);
+        self.plugin_tree.show(workspace.plugin_tree(), window, cx);
     }
 
     /// Whether the project's plugin shows a tree in place of the files.
@@ -61,12 +82,12 @@ impl WorkspaceView {
         self.plugin_tree.shown.is_some()
     }
 
-    /// The plugin's tree under its title, with buttons to open a new query and to read
+    /// The plugin's tree under its search, with buttons to open a new query and to read
     /// the tree again.
     pub(super) fn render_plugin_tree(&self, cx: &mut Context<Self>) -> impl IntoElement {
         let shown = self.plugin_tree.shown.clone().unwrap_or_default();
         let theme = cx.theme();
-        let (muted, foreground) = (theme.muted_foreground, theme.foreground);
+        let muted = theme.muted_foreground;
         let runs_text = self.model.read().text_runner().is_some();
         let message = match (&shown.error, shown.loading, shown.roots.is_none()) {
             (Some(error), _, _) => Some(div().text_color(rgb(theme::ERROR)).child(error.clone())),
@@ -75,14 +96,13 @@ impl WorkspaceView {
         };
         let weak = cx.weak_entity();
         let menu_weak = cx.weak_entity();
-        let title = shown.title.clone();
         v_flex()
             .size_full()
             .child(
                 panel_header::header(cx)
-                    .px_2()
+                    .pr_2()
                     .gap_0p5()
-                    .child(div().flex_1().text_sm().text_color(foreground).child(title))
+                    .child(Input::new(&self.plugin_tree.search).appearance(false).flex_1().px_3().cleanable(true).prefix(Icon::new(IconName::Search).xsmall().text_color(muted)))
                     .when(runs_text, |el| {
                         el.child(
                             buttons::icon_button("plugin-tree-new-text", IconName::Plus, "New Query")
@@ -187,13 +207,20 @@ fn placeholder_text(nodes: &[TreeNode], parent: &str) -> String {
 
 /// The row of `node` and those of its children, with the items in `expanded` open. An
 /// item whose children are not read yet has a placeholder row, so it can be opened.
-fn to_tree_item(node: &TreeNode, expanded: &HashSet<String>) -> TreeItem {
+fn to_tree_item(node: &TreeNode, expanded: &HashSet<String>, query: &str) -> Option<TreeItem> {
+    if !query.is_empty() && node.item.label.to_lowercase().contains(query) {
+        return to_tree_item(node, expanded, "");
+    }
     let children: Vec<TreeItem> = match &node.children {
-        Some(children) if node.error.is_none() => children.iter().map(|child| to_tree_item(child, expanded)).collect(),
-        _ if node.item.expandable => vec![TreeItem::new(format!("{}{PLACEHOLDER}", node.item.id), "")],
+        Some(children) if node.error.is_none() => children.iter().filter_map(|child| to_tree_item(child, expanded, query)).collect(),
+        _ if node.item.expandable && query.is_empty() => vec![TreeItem::new(format!("{}{PLACEHOLDER}", node.item.id), "")],
         _ => Vec::new(),
     };
-    TreeItem::new(node.item.id.clone(), node.item.label.clone()).children(children).expanded(expanded.contains(&node.item.id))
+    if !query.is_empty() && children.is_empty() {
+        return None;
+    }
+    let open = !query.is_empty() || expanded.contains(&node.item.id);
+    Some(TreeItem::new(node.item.id.clone(), node.item.label.clone()).children(children).expanded(open))
 }
 
 /// The ids of the open rows among `items`.

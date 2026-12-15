@@ -86,6 +86,10 @@ impl ProjectModel for SqlServer {
         Some(self.brief.clone())
     }
 
+    fn has_terminals(&self) -> bool {
+        false
+    }
+
     fn tree_title(&self) -> Option<&str> {
         Some("Databases")
     }

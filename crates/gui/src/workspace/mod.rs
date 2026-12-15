@@ -20,13 +20,13 @@ mod markdown_preview;
 mod overlays;
 mod plugin_tree;
 mod query_bar;
+mod query_results;
 mod remote;
 mod side_panel;
 mod status_bar;
 mod terminal_panel;
 mod terminal_tabs;
 mod title_bar;
-mod view_tabs;
 pub(crate) mod web_page;
 
 use std::collections::HashMap;
@@ -39,6 +39,7 @@ use code_code_core::handle::WorkspaceHandle;
 use code_code_core::plugin::remote::{Found, Opening};
 use code_code_core::state::{AppState, ChangesLayout, SharedState};
 use code_code_core::workspace::{Command, Focus, Pending, Reply, TerminalTab};
+use gpui_kit::component::input::InputEvent;
 use gpui_kit::component::resizable::ResizableState;
 use gpui_kit::component::{ActiveTheme as _, h_flex, h_resizable, resizable_panel, v_flex, v_resizable};
 use gpui_kit::prelude::FluentBuilder as _;
@@ -140,6 +141,7 @@ struct TabStrip {
 enum TabKind {
     Documents,
     Terminals,
+    Results,
 }
 
 /// What a workspace asks of the shell, which owns the list of projects.
@@ -254,7 +256,7 @@ impl WorkspaceView {
             editors: Editors::default(),
             terminals: HashMap::new(),
             explorer: ExplorerTree::new(cx),
-            plugin_tree: PluginTreeView::new(cx),
+            plugin_tree: PluginTreeView::new(window, cx),
             grids: GridUis::default(),
             contexts: None,
             doc_tabs_scroll: StripScroll::new(),
@@ -278,6 +280,13 @@ impl WorkspaceView {
             marks_revision: 0,
             _subscriptions: subscriptions,
         };
+        let tree_search = cx.subscribe_in(this.plugin_tree.search(), window, |this, _, event: &InputEvent, window, cx| {
+            if matches!(event, InputEvent::Change) {
+                this.sync_plugin_tree(window, cx);
+                cx.notify();
+            }
+        });
+        this._subscriptions.push(tree_search);
         this.reconcile(window, cx);
         this
     }
@@ -361,7 +370,7 @@ impl WorkspaceView {
         self.refresh_code_lens(cx);
         self.sync_terminals(cx);
         self.sync_explorer(cx);
-        self.sync_plugin_tree(cx);
+        self.sync_plugin_tree(window, cx);
         let targets = self.view_targets();
         self.grids.sync(&targets, cx);
         self.sync_contexts(window, cx);

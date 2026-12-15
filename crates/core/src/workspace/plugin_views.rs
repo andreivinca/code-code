@@ -1,31 +1,28 @@
 //! What a plugin shows besides files ([`crate::plugin::view`]), as the workspace keeps it:
 //! the tree in place of the explorer, its items' actions, the views of the editor's tabs
-//! and of the bottom panel, scratch texts that run in a context (queries in a database),
-//! editing a grid's rows and applying them. The plugin answers with [`Effect`]s; this
+//! and the results shown under a document that ran, scratch texts that run in a context
+//! (queries in a database), editing a grid's rows and applying them. The plugin answers with [`Effect`]s; this
 //! applies them, so that every frontend reads the same state.
 
 use serde::{Deserialize, Serialize};
 
-use super::documents::Document;
-use super::{Content, Focus, Workspace, WorkspaceState as _};
+use super::documents::{Document, ResultView};
+use super::{Content, Workspace, WorkspaceState as _};
 use crate::events::DocumentId;
 use crate::plugin::view::{Completion, Effect, Grid, PluginTree, TreeItem, TreeNode, View};
 use crate::runtime;
 
-/// A view of the bottom panel (a query's results), and the document whose run made it.
-#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
-pub struct PanelView {
-    /// Identifies the tab while it is open.
-    pub id: u64,
-    pub source: Option<DocumentId>,
-    pub view: View,
-}
-
-/// The grid a command acts on: a view of the editor's tabs, or of the bottom panel.
+/// The grid a command acts on: a view of the editor's tabs, or a result of a document's
+/// run, by its [`ResultView::id`].
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Serialize, Deserialize)]
 pub enum ViewTarget {
     Document(DocumentId),
-    Panel(u64),
+    Result(u64),
+}
+
+/// The stable name callers use for the result `id` of a document's run.
+pub fn result_view_id(id: u64) -> String {
+    format!("view:{id}")
 }
 
 /// A text that runs now, and the document it came from.
@@ -153,9 +150,14 @@ impl Workspace {
     pub fn run_item_action(&mut self, item: &str, action: &str) -> anyhow::Result<()> {
         let node = self.tree_node(item)?;
         let (tree_item, actions) = (node.item.clone(), node.actions.clone());
-        let project = self.project.as_ref().ok_or_else(|| anyhow::anyhow!("No project is open"))?;
         let entry = actions.iter().find(|entry| entry.id == action || entry.label.eq_ignore_ascii_case(action));
         let entry = entry.ok_or_else(|| anyhow::anyhow!("{} has no action {action}; it has: {}", tree_item.label, labels(&actions)))?;
+        if let Some(ix) = entry.opens.as_deref().and_then(|key| self.docs.position(|doc| doc.plugin_key() == Some(key))) {
+            self.activate_document(ix, true);
+            self.changed();
+            return Ok(());
+        }
+        let project = self.project.as_ref().ok_or_else(|| anyhow::anyhow!("No project is open"))?;
         let work = project.model().run_item_action(&tree_item, &entry.id);
         self.set_status(format!("{}: {}...", entry.label, tree_item.label));
         self.spawn_effects(work, None);
@@ -165,17 +167,18 @@ impl Workspace {
     /// Open a new scratch text (a query) in `context`, or the project's default one,
     /// holding `text`; run it at once when `run` is set.
     pub fn new_text(&mut self, text: String, context: Option<String>, run: bool) -> anyhow::Result<DocumentId> {
-        self.open_scratch(None, text, context, run)
+        self.open_scratch(None, None, text, context, run)
     }
 
-    /// Open a scratch text titled `title`, else numbered, as [`Self::new_text`] does.
-    fn open_scratch(&mut self, title: Option<String>, text: String, context: Option<String>, run: bool) -> anyhow::Result<DocumentId> {
+    /// Open a scratch text titled `title`, else numbered, and known by `key`, as
+    /// [`Self::new_text`] does.
+    pub fn open_scratch(&mut self, title: Option<String>, key: Option<String>, text: String, context: Option<String>, run: bool) -> anyhow::Result<DocumentId> {
         let project = self.project.as_ref().ok_or_else(|| anyhow::anyhow!("No project is open"))?;
         let runner = project.model().text_runner().ok_or_else(|| anyhow::anyhow!("{} does not run text", project.name()))?;
         let context = context.or_else(|| project.model().default_context());
         let title = title.unwrap_or_else(|| self.next_scratch_title(&runner.extension));
         let path = project.dir().join(&title);
-        let id = self.push_scratch(path, title, text, context);
+        let id = self.push_scratch(path, title, key, text, context);
         if run {
             self.run_document(id, None)?;
         }
@@ -186,8 +189,8 @@ impl Workspace {
         (1..).map(|number| format!("Query {number}.{extension}")).find(|title| !self.docs.iter().any(|doc| &doc.title == title)).expect("some number is free")
     }
 
-    fn push_scratch(&mut self, path: std::path::PathBuf, title: String, text: String, context: Option<String>) -> DocumentId {
-        let doc = Document::scratch(path, title, text, context);
+    fn push_scratch(&mut self, path: std::path::PathBuf, title: String, key: Option<String>, text: String, context: Option<String>) -> DocumentId {
+        let doc = Document::scratch(path, title, key, text, context);
         let id = doc.id();
         let ix = self.docs.push(doc);
         self.activate_document(ix, true);
@@ -210,18 +213,13 @@ impl Workspace {
             None => doc.text().ok_or_else(|| anyhow::anyhow!("{} has no text to run", doc.title))?.to_string(),
         };
         anyhow::ensure!(!text.trim().is_empty(), "There is nothing to run");
-        let (title, context) = (doc.title.clone(), doc.context().map(str::to_string));
-        self.run_text(&text, context.as_deref(), &title, Some(id))
-    }
-
-    /// Run `text` in `context`; its results replace those of the same `source` document.
-    pub fn run_text(&mut self, text: &str, context: Option<&str>, title: &str, source: Option<DocumentId>) -> anyhow::Result<()> {
         anyhow::ensure!(self.running.is_none(), "{} is still running; cancel it first", self.running.as_ref().map_or("A query", |running| running.what.as_str()));
         let project = self.project.as_ref().ok_or_else(|| anyhow::anyhow!("No project is open"))?;
-        let work = project.model().run_text(text, context, title);
-        self.running = Some(Running { source, what: title.to_string() });
+        let work = project.model().run_text(&text, doc.context(), &doc.title);
+        let title = doc.title.clone();
+        self.running = Some(Running { source: Some(id), what: title.clone() });
         self.set_status(format!("Running {title}..."));
-        self.spawn_effects(work, source);
+        self.spawn_effects(work, Some(id));
         Ok(())
     }
 
@@ -265,7 +263,7 @@ impl Workspace {
     fn view_mut(&mut self, target: ViewTarget) -> anyhow::Result<&mut View> {
         match target {
             ViewTarget::Document(id) => self.docs.iter_mut().find(|doc| doc.id() == id).and_then(Document::view_mut),
-            ViewTarget::Panel(id) => self.panel_views.iter_mut().find(|panel| panel.id == id).map(|panel| &mut panel.view),
+            ViewTarget::Result(id) => self.docs.iter_mut().flat_map(|doc| doc.results_mut().iter_mut()).find(|result| result.id == id).map(|result| &mut result.view),
         }
         .ok_or_else(|| anyhow::anyhow!("No such view; it was closed"))
     }
@@ -319,22 +317,25 @@ impl Workspace {
         Ok(())
     }
 
-    /// Show the view tab at `ix` of the bottom panel.
-    pub fn select_panel_view(&mut self, ix: usize) {
-        self.panel_views.activate(ix);
-        self.view_tab_active = true;
-        self.debug_tab_active = false;
-        self.bottom_panel_visible = true;
-        self.request_focus(Focus::Workspace);
+    /// Show the result at `ix` of document `id`'s run.
+    pub fn select_result(&mut self, id: DocumentId, ix: usize) -> anyhow::Result<()> {
+        let results = self.results_of(id)?;
+        anyhow::ensure!(ix < results.len(), "The run has no result {ix}");
+        results.activate(ix);
         self.changed();
+        Ok(())
     }
 
-    pub fn close_panel_view(&mut self, ix: usize) {
-        self.panel_views.remove(ix);
-        if self.panel_views.is_empty() {
-            self.view_tab_active = false;
-        }
+    /// Close the results of document `id`'s run, and the half of its tab they took.
+    pub fn close_results(&mut self, id: DocumentId) -> anyhow::Result<()> {
+        *self.results_of(id)? = Default::default();
         self.changed();
+        Ok(())
+    }
+
+    fn results_of(&mut self, id: DocumentId) -> anyhow::Result<&mut super::TabList<ResultView>> {
+        let doc = self.docs.iter_mut().find(|doc| doc.id() == id).ok_or_else(|| anyhow::anyhow!("The document was closed"))?;
+        Ok(doc.results_mut())
     }
 
     /// Wait for the plugin's `work`, then apply its effects; `source` is the document a run
@@ -369,8 +370,8 @@ impl Workspace {
         for effect in effects {
             match effect {
                 Effect::OpenView(view) => self.open_view(view),
-                Effect::OpenText { title, text, context, run } => {
-                    if let Err(error) = self.open_scratch(title, text, context, run) {
+                Effect::OpenText { title, key, text, context, run } => {
+                    if let Err(error) = self.open_scratch(title, key, text, context, run) {
                         self.report_error(format!("{error:#}"));
                     }
                 }
@@ -396,32 +397,70 @@ impl Workspace {
         self.activate_document(ix, true);
     }
 
-    /// Show the results of a run in the bottom panel, in place of the earlier results of
-    /// the same document, the first of them shown.
+    /// Show the results of a run under the document `source` it ran, in place of its
+    /// earlier ones, the first of them shown. A run of no document, or of one closed
+    /// meanwhile, has nowhere to show them.
     fn show_results(&mut self, views: Vec<View>, source: Option<DocumentId>) {
-        let mut ix = 0;
-        while ix < self.panel_views.len() {
-            if self.panel_views[ix].source == source {
-                self.panel_views.remove(ix);
-            } else {
-                ix += 1;
-            }
-        }
-        let mut first = None;
+        let Some(doc) = source.and_then(|id| self.docs.iter_mut().find(|doc| doc.id() == id)) else {
+            return;
+        };
+        let results = doc.results_mut();
+        *results = Default::default();
         for view in views {
-            self.next_panel_view += 1;
-            let index = self.panel_views.push(PanelView { id: self.next_panel_view, source, view });
-            first.get_or_insert(index);
+            self.next_result_view += 1;
+            results.push(ResultView { id: self.next_result_view, view });
         }
-        if let Some(first) = first {
-            self.panel_views.activate(first);
-            self.view_tab_active = true;
-            self.debug_tab_active = false;
-            self.bottom_panel_visible = true;
+        if !results.is_empty() {
+            results.activate(0);
         }
     }
 }
 
 fn labels(actions: &[crate::plugin::view::ItemAction]) -> String {
     actions.iter().map(|action| action.label.as_str()).collect::<Vec<_>>().join(", ")
+}
+
+#[cfg(test)]
+mod tests {
+    use super::ViewTarget;
+    use crate::plugin::view::{Effect, View, ViewBody};
+    use crate::workspace::WorkspaceState as _;
+    use crate::workspace::test_support::workspace;
+
+    fn messages(text: &str) -> View {
+        View { key: "messages".into(), title: "Messages".into(), body: ViewBody::Text(text.into()), status: String::new(), error: None }
+    }
+
+    #[test]
+    fn a_run_shows_its_results_under_its_document_in_place_of_the_earlier_ones() {
+        let workspace = workspace();
+        let (query, other) = workspace.update(|w| {
+            let query = w.push_scratch("Query 1.sql".into(), "Query 1.sql".into(), None, "select 1".into(), None);
+            let other = w.push_scratch("Query 2.sql".into(), "Query 2.sql".into(), None, "select 2".into(), None);
+            w.apply_effects(vec![Effect::Results(vec![messages("first"), messages("second")])], Some(query));
+            w.apply_effects(vec![Effect::Results(vec![messages("third")])], Some(query));
+            (query, other)
+        });
+        let w = workspace.read();
+        let results = w.document(query).unwrap().results();
+        assert_eq!(results.len(), 1);
+        assert_eq!(results.active().map(|result| &result.view.body), Some(&ViewBody::Text("third".into())));
+        assert!(w.view_at(ViewTarget::Result(results[0].id)).is_some());
+        assert!(w.document(other).unwrap().results().is_empty());
+    }
+
+    #[test]
+    fn closing_the_results_leaves_the_document_open_and_a_run_of_no_document_shows_none() {
+        let workspace = workspace();
+        let query = workspace.update(|w| {
+            let query = w.push_scratch("Query 1.sql".into(), "Query 1.sql".into(), None, "select 1".into(), None);
+            w.apply_effects(vec![Effect::Results(vec![messages("done")])], Some(query));
+            w.close_results(query).unwrap();
+            w.apply_effects(vec![Effect::Results(vec![messages("lost")])], None);
+            query
+        });
+        let w = workspace.read();
+        assert!(w.document(query).unwrap().results().is_empty());
+        assert!(w.has_terminals());
+    }
 }

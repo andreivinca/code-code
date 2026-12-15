@@ -13,7 +13,7 @@ use code_code_core::plugin::RunMenu;
 use code_code_core::plugin::view::{PluginTree, TextRunner};
 use code_code_core::plugin::remote::Connection;
 use code_code_core::terminal::TerminalScreen;
-use code_code_core::workspace::{ChatTerminalTab, DebugView, Document, Focus, PanelView, PluginWork, ProjectInfo, RowInfo, RunState, Running, ServerWork, TabList, TerminalTab, Workspace, WorkspaceState};
+use code_code_core::workspace::{ChatTerminalTab, DebugView, Document, Focus, PluginWork, ProjectInfo, RowInfo, RunState, Running, ServerWork, TabList, TerminalTab, Workspace, WorkspaceState};
 use serde::{Deserialize, Serialize};
 
 use crate::host::Host;
@@ -106,8 +106,7 @@ workspace_data! {
     /// What the plugin says about the explorer's rows, for those it says something about.
     rows: HashMap<String, RowInfo>,
     plugin_tree: Option<PluginTree>,
-    panel_views: TabList<PanelView>,
-    view_tab_shown: bool,
+    has_terminals: bool,
     text_runner: Option<TextRunner>,
     running: Option<Running>,
     plugin_work: PluginWork,
@@ -229,8 +228,7 @@ impl WorkspaceData {
             emphasized_rows: workspace.emphasized_rows(),
             rows: rows.of(workspace).clone(),
             plugin_tree: workspace.plugin_tree().cloned(),
-            panel_views: workspace.panel_views().clone(),
-            view_tab_shown: workspace.view_tab_shown(),
+            has_terminals: workspace.has_terminals(),
             text_runner: workspace.text_runner(),
             running: workspace.running().cloned(),
             plugin_work: workspace.plugin_work().clone(),
@@ -624,12 +622,8 @@ impl WorkspaceState for Replica {
         self.data.plugin_tree.as_ref()
     }
 
-    fn panel_views(&self) -> &TabList<PanelView> {
-        &self.data.panel_views
-    }
-
-    fn view_tab_shown(&self) -> bool {
-        self.data.view_tab_shown
+    fn has_terminals(&self) -> bool {
+        self.data.has_terminals
     }
 
     fn text_runner(&self) -> Option<TextRunner> {

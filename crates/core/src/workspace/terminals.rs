@@ -7,7 +7,7 @@ use std::path::PathBuf;
 use alacritty_terminal::event::Event as TermEvent;
 use smol::channel::Receiver;
 
-use super::Workspace;
+use super::{Workspace, WorkspaceState as _};
 use crate::plugin::{CommandLine, Diagnostic};
 use crate::events::{Event, TerminalId};
 use crate::runtime;
@@ -63,6 +63,7 @@ impl Workspace {
     /// Open a terminal tab running `command` (the default shell when `None`).
     /// The user is told when it cannot start. [`Self::reveal_terminal`] shows the tab.
     pub(super) fn add_terminal(&mut self, kind: TerminalKind, title: &str, command: Option<CommandLine>, cwd: PathBuf) -> anyhow::Result<TerminalId> {
+        anyhow::ensure!(self.has_terminals(), "This project has no terminals");
         let env = self.project.as_ref().map_or(&[][..], |p| p.model().terminal_env());
         let (terminal, events) = match Terminal::spawn(kind, title, command, cwd, env) {
             Ok(spawned) => spawned,

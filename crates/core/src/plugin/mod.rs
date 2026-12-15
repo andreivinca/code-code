@@ -298,6 +298,12 @@ pub trait ProjectModel {
         anyhow::bail!("{} has no tool {name}", self.name())
     }
 
+    /// Whether the project has terminals and the bottom panel that shows them; a SQL
+    /// server, which has no folder to work in, has none.
+    fn has_terminals(&self) -> bool {
+        true
+    }
+
     /// The tree the right panel shows in place of the files (a server's databases), with
     /// its title; `None` for a project of files.
     fn tree_title(&self) -> Option<&str> {

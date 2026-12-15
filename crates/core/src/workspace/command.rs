@@ -75,9 +75,6 @@ pub enum Command {
     ShowDebugTab,
     CloseTerminal { id: TerminalId },
     SelectTerminalTab { ix: usize },
-    /// Show the bottom panel's view tab at `ix` (a query's results).
-    SelectPanelView { ix: usize },
-    ClosePanelView { ix: usize },
     /// Move the terminal tab at `from` to `to`.
     MoveTerminal { from: usize, to: usize },
     Terminal { id: TerminalId, action: TerminalAction },
@@ -138,6 +135,10 @@ pub enum Command {
     Contexts,
     /// Answers [`Reply::Completions`]: what may be typed at byte `offset` of document `id`.
     Completions { id: DocumentId, offset: usize },
+    /// Show the result at `ix` of document `id`'s run.
+    SelectResult { id: DocumentId, ix: usize },
+    /// Close the results of document `id`'s run.
+    CloseResults { id: DocumentId },
     EditGrid { target: ViewTarget, edit: GridEdit },
     /// Answers [`Reply::Text`]: what applying the grid's changes would do.
     DescribeChanges { target: ViewTarget },
@@ -274,8 +275,6 @@ impl Workspace {
             Command::ShowDebugTab => self.show_debug_tab(),
             Command::CloseTerminal { id } => self.close_terminal_tab(id),
             Command::SelectTerminalTab { ix } => self.select_terminal_tab(ix),
-            Command::SelectPanelView { ix } => self.select_panel_view(ix),
-            Command::ClosePanelView { ix } => self.close_panel_view(ix),
             Command::MoveTerminal { from, to } => self.move_terminal(from, to),
             Command::Terminal { id, action } => return self.act_on_terminal(id, action),
             Command::OpenChatTerminal { thread, cwd } => return unit(self.open_chat_terminal(&thread, cwd)),
@@ -319,6 +318,8 @@ impl Workspace {
                 let completions = self.completions(id, offset);
                 return Box::pin(async move { completions.await.map(Reply::Completions) });
             }
+            Command::SelectResult { id, ix } => return unit(self.select_result(id, ix)),
+            Command::CloseResults { id } => return unit(self.close_results(id)),
             Command::EditGrid { target, edit } => return unit(self.edit_grid(target, edit)),
             Command::DescribeChanges { target } => return done(self.describe_changes(target).map(|text| Reply::Text(Some(text)))),
             Command::ApplyChanges { target } => return unit(self.apply_changes(target)),

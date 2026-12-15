@@ -7,7 +7,7 @@ use std::path::{Path, PathBuf};
 
 use serde::{Deserialize, Serialize};
 
-use super::{Document, DebugView, Focus, PanelView, PluginWork, RunState, Running, ServerWork, TabList, ViewTarget, Workspace};
+use super::{Document, DebugView, Focus, PluginWork, RunState, Running, ServerWork, TabList, ViewTarget, Workspace};
 use crate::debugger::Breakpoints;
 use crate::events::{DocumentId, TerminalId};
 use crate::explorer::{self, Node, NodeKind};
@@ -169,11 +169,8 @@ pub trait WorkspaceState {
     /// project of files.
     fn plugin_tree(&self) -> Option<&PluginTree>;
 
-    /// The bottom panel's views (a query's results), as tabs after the terminals.
-    fn panel_views(&self) -> &TabList<PanelView>;
-
-    /// Whether the bottom panel shows one of its views rather than a terminal.
-    fn view_tab_shown(&self) -> bool;
+    /// Whether the project has terminals: a SQL server's has none.
+    fn has_terminals(&self) -> bool;
 
     /// How the project's plugin runs the text of its documents; `None` when it does not.
     fn text_runner(&self) -> Option<TextRunner>;
@@ -188,11 +185,11 @@ pub trait WorkspaceState {
         self.docs().iter().find(|doc| doc.id() == id)
     }
 
-    /// The view `target` names: a document's, or a bottom panel tab's.
+    /// The view `target` names: a document's, or a result of a document's run.
     fn view_at(&self, target: ViewTarget) -> Option<&View> {
         match target {
             ViewTarget::Document(id) => self.document(id).and_then(Document::view),
-            ViewTarget::Panel(id) => self.panel_views().iter().find(|panel| panel.id == id).map(|panel| &panel.view),
+            ViewTarget::Result(id) => self.docs().iter().flat_map(|doc| doc.results().iter()).find(|result| result.id == id).map(|result| &result.view),
         }
     }
 
@@ -277,7 +274,7 @@ impl WorkspaceState for Workspace {
     }
 
     fn bottom_panel_visible(&self) -> bool {
-        self.bottom_panel_visible
+        self.bottom_panel_visible && self.has_terminals()
     }
 
     fn debug_tab_shown(&self) -> bool {
@@ -347,12 +344,8 @@ impl WorkspaceState for Workspace {
         self.plugin_tree.as_ref()
     }
 
-    fn panel_views(&self) -> &TabList<PanelView> {
-        &self.panel_views
-    }
-
-    fn view_tab_shown(&self) -> bool {
-        !self.debug_tab_shown() && self.view_tab_active && !self.panel_views.is_empty()
+    fn has_terminals(&self) -> bool {
+        self.project.as_ref().is_none_or(|project| project.model().has_terminals())
     }
 
     fn text_runner(&self) -> Option<TextRunner> {

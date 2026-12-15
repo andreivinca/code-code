@@ -77,6 +77,7 @@ impl WorkspaceView {
         // What the project is called in the menus (Close Solution), and its explorer.
         let noun = self.model.read().project_info().map_or_else(|| SharedString::from("Project"), |project| SharedString::from(project.noun.clone()));
         let explorer_title = SharedString::from(self.explorer_title());
+        let has_terminals = self.model.read().has_terminals();
         h_flex()
             .h_full()
             .items_center()
@@ -128,8 +129,7 @@ impl WorkspaceView {
                                     .menu("Open Agent Instructions", Box::new(OpenAgentInstructions))
                             })
                             .submenu("View", window, cx, move |menu, _, _| {
-                                menu.menu("Terminal", Box::new(ToggleTerminal))
-                                    .menu("New Terminal", Box::new(NewTerminal))
+                                menu.when(has_terminals, |menu| menu.menu("Terminal", Box::new(ToggleTerminal)).menu("New Terminal", Box::new(NewTerminal)))
                                     .menu("Lead", Box::new(ToggleLead))
                                     .menu("Projects", Box::new(ToggleProjects))
                                     .menu("Chat", Box::new(ToggleChat))

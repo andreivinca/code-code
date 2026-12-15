@@ -49,6 +49,7 @@ impl Caller {
             (Feature::Tree, workspace.plugin_tree().is_some()),
             (Feature::Queries, workspace.text_runner().is_some()),
             (Feature::Views, workspace.plugin_tree().is_some() || workspace.text_runner().is_some()),
+            (Feature::Terminals, workspace.has_terminals()),
         ];
         Some(Caller {
             name: project.name().to_string(),
@@ -98,7 +99,7 @@ mod tests {
         let path = ide.update(|ide| ide.open_project(project)).map(|opened| ide.read().projects()[opened.index].path().to_path_buf()).unwrap();
         let caller = ide.update(|ide| Caller::of(ide, &path.join("src"))).unwrap();
         assert_eq!((caller.name.as_str(), caller.kind.as_str(), caller.path.as_path()), ("app", "folder", path.as_path()));
-        assert!(caller.has(Feature::Files) && !caller.has(Feature::Tree) && !caller.has(Feature::Queries));
+        assert!(caller.has(Feature::Files) && caller.has(Feature::Terminals) && !caller.has(Feature::Tree) && !caller.has(Feature::Queries));
         assert!(caller.instructions().starts_with("You work in the project app"));
         assert_eq!(ide.update(|ide| Caller::of(ide, &root)), None);
         let _ = std::fs::remove_dir_all(&root);

@@ -10,6 +10,7 @@ use crate::drivers::schema::{ColumnInfo, ObjectKind, ObjectName};
 
 use crate::session::{Session, Use};
 use crate::tree::{self, Item};
+use crate::view_key::ViewKey;
 use crate::{design, editing};
 
 /// How many rows Select Top reads.
@@ -33,9 +34,9 @@ pub(crate) fn item_actions(item: &Item) -> Vec<ItemAction> {
     let refresh = ItemAction::new(REFRESH, "Refresh");
     match item {
         Item::Database { .. } => vec![ItemAction::new(NEW_QUERY, "New Query"), refresh],
-        Item::Object { kind: ObjectKind::Table, .. } => vec![
-            ItemAction::new(SELECT_TOP, "Select Top 1000 Rows").by_default(),
-            ItemAction::new(EDIT_TOP, "Edit Top 200 Rows"),
+        Item::Object { kind: ObjectKind::Table, database, object } => vec![
+            ItemAction::new(SELECT_TOP, "Select Top 1000 Rows").by_default().opening(select_top_key(item)),
+            ItemAction::new(EDIT_TOP, "Edit Top 200 Rows").opening(ViewKey::Data { database: database.clone(), object: object.clone() }.to_string()),
             ItemAction::new(DESIGN, "Design"),
             ItemAction::new(NEW_QUERY, "New Query"),
             ItemAction::new(SCRIPT_CREATE, "Script as CREATE"),
@@ -46,7 +47,7 @@ pub(crate) fn item_actions(item: &Item) -> Vec<ItemAction> {
             refresh,
         ],
         Item::Object { kind: ObjectKind::View, .. } => vec![
-            ItemAction::new(SELECT_TOP, "Select Top 1000 Rows").by_default(),
+            ItemAction::new(SELECT_TOP, "Select Top 1000 Rows").by_default().opening(select_top_key(item)),
             ItemAction::new(DESIGN, "Design"),
             ItemAction::new(NEW_QUERY, "New Query"),
             ItemAction::new(SCRIPT_CREATE, "Script as CREATE"),
@@ -67,6 +68,11 @@ pub(crate) fn item_actions(item: &Item) -> Vec<ItemAction> {
 }
 
 /// Do `action` of `item`.
+/// What the query of Select Top on `item` is known by, so that doing it again shows it.
+fn select_top_key(item: &Item) -> String {
+    format!("{}{}{SELECT_TOP}", item.id(), tree::SEPARATOR)
+}
+
 pub(crate) async fn run(session: &Arc<Session>, item: Item, action: &str) -> Result<Vec<Effect>> {
     let database = item.database().to_string();
     let dialect = session.dialect();
@@ -77,11 +83,16 @@ pub(crate) async fn run(session: &Arc<Session>, item: Item, action: &str) -> Res
     if action == NEW_QUERY {
         return Ok(vec![query(String::new(), &database, false)]);
     }
+    let key = select_top_key(&item);
     let Item::Object { kind, object, .. } = item else {
         bail!("{action} is not an action of this item");
     };
     let effect = match action {
-        SELECT_TOP => query(select(dialect, &object, &session.columns(&database, &object).await?, Some(SELECT_ROWS)), &database, true),
+        SELECT_TOP => {
+            let text = select(dialect, &object, &session.columns(&database, &object).await?, Some(SELECT_ROWS));
+            let title = format!("{}.{} · Top {SELECT_ROWS}.sql", object.schema, object.name);
+            Effect::OpenText { title: Some(title), key: Some(key), text, context: Some(database), run: true }
+        }
         EDIT_TOP => Effect::OpenView(editing::data_view(session, &database, &object).await?),
         DESIGN => Effect::OpenView(design::design_view(session, &database, kind, &object).await?),
         MODIFY => query(modify(dialect, &definition(session, &database, kind, &object).await?), &database, false),
@@ -98,7 +109,7 @@ pub(crate) async fn run(session: &Arc<Session>, item: Item, action: &str) -> Res
 
 /// A new query of `text` in `database`, run at once when `run` is set.
 fn query(text: String, database: &str, run: bool) -> Effect {
-    Effect::OpenText { title: None, text, context: Some(database.to_string()), run }
+    Effect::OpenText { title: None, key: None, text, context: Some(database.to_string()), run }
 }
 
 async fn definition(session: &Arc<Session>, database: &str, kind: ObjectKind, object: &ObjectName) -> Result<String> {
@@ -240,6 +251,18 @@ mod tests {
         assert_eq!(insert(dialect, &table, &columns()), "INSERT INTO [dbo].[People] ([Name])\nVALUES (\n    NULL /* Name nvarchar(50) */\n)");
         assert_eq!(update(dialect, &table, &columns()), "UPDATE [dbo].[People]\nSET\n    [Name] = NULL /* Name nvarchar(50) */\nWHERE [Id] = NULL /* Id int */");
         assert_eq!(delete(dialect, &table, &columns()), "DELETE FROM [dbo].[People]\nWHERE [Id] = NULL /* Id int */");
+    }
+
+    #[test]
+    fn select_top_and_edit_top_say_which_tab_they_open_for_each_table() {
+        let table = |database: &str, name: &str| Item::Object { database: database.into(), kind: ObjectKind::Table, object: ObjectName::new("dbo", name) };
+        let opens = |item: &Item, action: &str| item_actions(item).into_iter().find(|entry| entry.id == action).and_then(|entry| entry.opens);
+        let people = table("CRM", "People");
+        assert_eq!(opens(&people, EDIT_TOP), Some(ViewKey::Data { database: "CRM".into(), object: ObjectName::new("dbo", "People") }.to_string()));
+        assert_eq!(opens(&people, SELECT_TOP), opens(&table("CRM", "People"), SELECT_TOP));
+        assert_ne!(opens(&people, SELECT_TOP), opens(&table("HR", "People"), SELECT_TOP));
+        assert_ne!(opens(&people, SELECT_TOP), opens(&people, EDIT_TOP));
+        assert_eq!(opens(&people, NEW_QUERY), None);
     }
 
     #[test]

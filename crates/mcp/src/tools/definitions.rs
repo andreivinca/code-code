@@ -840,13 +840,13 @@ impl Tool {
             Tool::RunQuery => json!({
                 "name": name,
                 "title": "Run query",
-                "description": "Run SQL on a SQL server project and wait for its results: text in context, or an open query document (all of it, or only text when given, like Execute on a selection). PostgreSQL runs statement by statement, SQL Server batch by batch (GO lines); the run stops at the first error. Returns one grid per result set (columns, the first max_rows rows; null for NULL) and the messages, also shown as tabs of the bottom panel.",
+                "description": "Run SQL on a SQL server project and wait for its results: text in context, or an open query document (all of it, or only text when given, like Execute on a selection). PostgreSQL runs statement by statement, SQL Server batch by batch (GO lines); the run stops at the first error. Returns one grid per result set (columns, the first max_rows rows; null for NULL) and the messages, also shown under the query's text. Text without document opens a new query tab for it.",
                 "inputSchema": schema(json!({
                     "project": project(),
                     "text": { "type": "string", "description": "The SQL to run; with document, the part of it to run." },
                     "document": query_document(),
                     "context": query_context(),
-                    "title": { "type": "string", "description": "What the run is called while it runs (default Agent query)." },
+                    "title": { "type": "string", "description": "Without document: the title of the query tab it opens (default Query N)." },
                     "max_rows": { "type": "integer", "description": "Rows of each result to return (default 100); get_view reads more.", "default": 100 },
                     "timeout_seconds": timeout(300),
                 }), &[]),
@@ -886,7 +886,7 @@ impl Tool {
             Tool::ListViews => json!({
                 "name": name,
                 "title": "List views",
-                "description": "The grids and texts a project's plugin shows: in the editor (a table's rows to edit, its design) and in the bottom panel (a query's results and messages). Each has the view name the view tools take, whether it is editable and how many rows changed without being applied.",
+                "description": "The grids and texts a project's plugin shows: in the editor (a table's rows to edit, its design) and under a query that ran (its results and messages). Each has the view name the view tools take, whether it is editable and how many rows changed without being applied.",
                 "inputSchema": schema(json!({ "project": project() }), &[]),
                 "annotations": { "readOnlyHint": true },
             }),
@@ -935,13 +935,13 @@ impl Tool {
             Tool::SelectView => json!({
                 "name": name,
                 "title": "Select view",
-                "description": "Show a view: its editor tab, or its tab of the bottom panel.",
+                "description": "Show a view: its editor tab, or a result under the query that ran.",
                 "inputSchema": schema(json!({ "project": project(), "view": view() }), &["view"]),
             }),
             Tool::CloseView => json!({
                 "name": name,
                 "title": "Close view",
-                "description": "Close a view's tab; an edited grid's changes not applied are lost.",
+                "description": "Close a view's tab, or the results under a query (all of them, for one of its results); an edited grid's changes not applied are lost.",
                 "inputSchema": schema(json!({ "project": project(), "view": view() }), &["view"]),
             }),
             Tool::EditProject => json!({

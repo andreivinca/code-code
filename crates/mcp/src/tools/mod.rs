@@ -185,9 +185,10 @@ impl Tool {
             | Tool::GetQueryCompletions => Some(Feature::Queries),
             Tool::ListViews | Tool::GetView | Tool::EditView | Tool::GetViewChanges | Tool::ApplyViewChanges | Tool::RefreshView
             | Tool::SelectView | Tool::CloseView | Tool::ExportView => Some(Feature::Views),
-            Tool::ListProjects | Tool::GetStatus | Tool::GetTerminalOutput | Tool::ListTerminals | Tool::OpenTerminal | Tool::SelectTerminal
-            | Tool::CloseTerminal | Tool::ExecuteTerminalCommand | Tool::SendTerminalInput | Tool::PasteTerminalImage | Tool::RenameTerminal
-            | Tool::MoveTerminal | Tool::SelectTerminalText | Tool::GetTerminalSelection | Tool::SetBottomPanelVisibility | Tool::OpenProject
+            Tool::GetTerminalOutput | Tool::ListTerminals | Tool::OpenTerminal | Tool::SelectTerminal | Tool::CloseTerminal
+            | Tool::ExecuteTerminalCommand | Tool::SendTerminalInput | Tool::PasteTerminalImage | Tool::RenameTerminal | Tool::MoveTerminal
+            | Tool::SelectTerminalText | Tool::GetTerminalSelection | Tool::SetBottomPanelVisibility => Some(Feature::Terminals),
+            Tool::ListProjects | Tool::GetStatus | Tool::OpenProject
             | Tool::SaveFile | Tool::SaveAll | Tool::CloseFile | Tool::CloseProject | Tool::MoveProject | Tool::ListMachines
             | Tool::RemoveMachine | Tool::WaitForEvents | Tool::GetEditorContext | Tool::GetAgentInstructions | Tool::OpenAgentInstructions
             | Tool::ListChatThreads | Tool::SendChatMessage | Tool::GetChatThread | Tool::StopChat | Tool::SetChatThread
@@ -245,6 +246,8 @@ pub enum Feature {
     Queries,
     /// Its plugin's grids and texts (rows, designs, results).
     Views,
+    /// Terminals, in the bottom panel.
+    Terminals,
 }
 
 /// What `tools/list` answers: the server's tools, then the window's, then the plugins'.

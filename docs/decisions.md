@@ -517,3 +517,19 @@ Short records of choices that are not obvious from the code. Newest last.
   can still call one by name. The database selected in a query tab changes while the agent
   works, so it is not in the handshake; `run_query` takes the database as `context`. One registered by hand too may appear twice to the agent. Sessions
   started before the host restarts keep what they had.
+
+## D-29 A query's results show under it, and a SQL server has no terminals
+
+- **Context:** a query's results were tabs of the bottom panel, among the terminals, so
+  the results of several queries mixed there and the bottom panel was open for a SQL server
+  only to show them; a server has no folder for a shell to work in.
+- **Decision:** the results of a run belong to the document that ran
+  (`Document::results`, a `ResultView` per result and the messages): its tab shows them under
+  its text, the line between them dragged to resize them (`results_height`, one height for
+  every query), and closing them leaves the query open. A run is always of a document:
+  `run_query` with text only opens a query tab for it. `ViewTarget::Result` names a result
+  by its id (`view:3`). A project model says whether it has terminals
+  (`ProjectModel::has_terminals`); a SQL server's has none, so no bottom panel, no Terminal
+  in the View menu, and agents of its chat are not offered the terminal tools.
+- **Consequences:** the remote protocol changed (version 9). Closing a query drops its
+  results. A subagent's tab, which shows in the bottom panel, does not show over a SQL server.

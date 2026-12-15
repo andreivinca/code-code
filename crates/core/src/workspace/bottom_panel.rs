@@ -3,7 +3,7 @@
 
 use std::path::Path;
 
-use super::{DebugSection, Focus, Workspace};
+use super::{DebugSection, Focus, Workspace, WorkspaceState as _};
 use crate::events::{Event, TerminalId};
 use crate::paths;
 use crate::terminal::{Terminal, TerminalKind};
@@ -20,8 +20,6 @@ pub enum PanelTab {
     /// The terminal at this index.
     Terminal(usize),
     Debug,
-    /// The plugin's view at this index (a query's results).
-    View(usize),
 }
 
 /// How a caller names a tab of the bottom panel.
@@ -51,7 +49,7 @@ fn resolve_tab(which: TabSelector, active: Option<PanelTab>, tabs: &[PanelTabInf
             if let Some(tab) = tabs.iter().find(|tab| tab.id == *query) {
                 return Ok(tab.tab);
             }
-            anyhow::ensure!(!query.starts_with("terminal:") && !query.starts_with("view:") && query != DEBUG_TAB_ID, "No tab with id '{query}' in this project; use list_terminals");
+            anyhow::ensure!(!query.starts_with("terminal:") && query != DEBUG_TAB_ID, "No tab with id '{query}' in this project; use list_terminals");
             let matches: Vec<_> = tabs.iter().filter(|tab| tab.title.eq_ignore_ascii_case(query)).collect();
             match matches.as_slice() {
                 [tab] => Ok(tab.tab),
@@ -68,11 +66,6 @@ fn validate_title(title: &str) -> anyhow::Result<()> {
     Ok(())
 }
 
-/// The stable id callers use for a results tab.
-pub fn view_tab_id(id: u64) -> String {
-    format!("view:{id}")
-}
-
 /// The stable id callers use for a terminal tab.
 pub fn terminal_tab_id(id: TerminalId) -> String {
     format!("terminal:{}", id.as_u64())
@@ -83,9 +76,6 @@ impl Workspace {
     pub fn active_panel_tab(&self) -> Option<PanelTab> {
         if self.debug.is_active() && self.debug_tab_active {
             return Some(PanelTab::Debug);
-        }
-        if self.view_tab_active && let Some(ix) = self.panel_views.active_index() {
-            return Some(PanelTab::View(ix));
         }
         self.terminals.active_index().map(PanelTab::Terminal)
     }
@@ -101,11 +91,6 @@ impl Workspace {
             id: terminal_tab_id(terminal.id()),
             title: terminal.title.clone(),
         }));
-        tabs.extend(self.panel_views.iter().enumerate().map(|(index, panel)| PanelTabInfo {
-            tab: PanelTab::View(index),
-            id: view_tab_id(panel.id),
-            title: panel.view.title.clone(),
-        }));
         tabs
     }
 
@@ -119,7 +104,6 @@ impl Workspace {
         let index = match tab {
             PanelTab::Terminal(index) => index,
             PanelTab::Debug => anyhow::bail!("{debug_tab}"),
-            PanelTab::View(_) => anyhow::bail!("That tab shows results, not a terminal; read it with get_view"),
         };
         anyhow::ensure!(index < self.terminals.len(), "No terminal tab {index}; use list_terminals");
         Ok(index)
@@ -136,7 +120,6 @@ impl Workspace {
         match tab {
             PanelTab::Terminal(index) => self.terminals.get(index).map(Terminal::text_lines).unwrap_or_default(),
             PanelTab::Debug => self.debug_view.text_lines(),
-            PanelTab::View(index) => self.panel_views.get(index).map(|panel| panel.view.text_lines()).unwrap_or_default(),
         }
     }
 
@@ -156,7 +139,6 @@ impl Workspace {
             self.terminals.activate(ix);
         }
         self.debug_tab_active = false;
-        self.view_tab_active = false;
         self.bottom_panel_visible = true;
     }
 
@@ -170,13 +152,15 @@ impl Workspace {
     pub fn select_terminal_tab(&mut self, ix: usize) {
         self.terminals.activate(ix);
         self.debug_tab_active = false;
-        self.view_tab_active = false;
         self.focus_terminal();
         self.changed();
     }
 
     /// Show or hide the panel; showing it focuses a terminal, starting one if there is none.
     pub fn toggle_terminal_panel(&mut self) {
+        if !self.has_terminals() {
+            return;
+        }
         self.bottom_panel_visible = !self.bottom_panel_visible;
         if self.bottom_panel_visible {
             if self.terminals.is_empty() {
@@ -224,11 +208,6 @@ impl Workspace {
                 anyhow::ensure!(section.is_none(), "section is only available for the Debug tab");
                 self.bottom_panel_visible = true;
                 self.select_terminal_tab(index);
-            }
-            PanelTab::View(index) => {
-                anyhow::ensure!(section.is_none(), "section is only available for the Debug tab");
-                anyhow::ensure!(index < self.panel_views.len(), "No results tab {index}; use list_terminals");
-                self.select_panel_view(index);
             }
         }
         Ok(())
@@ -282,13 +261,8 @@ impl Workspace {
         unreachable!()
     }
 
-    /// Close a terminal or results tab; the Debug tab goes when debugging stops.
+    /// Close a terminal tab; the Debug tab goes when debugging stops.
     pub fn close_panel_tab(&mut self, tab: PanelTab) -> anyhow::Result<()> {
-        if let PanelTab::View(index) = tab {
-            anyhow::ensure!(index < self.panel_views.len(), "No results tab {index}; use list_terminals");
-            self.close_panel_view(index);
-            return Ok(());
-        }
         let index = self.panel_terminal_index(tab, "The Debug tab is not a terminal; use stop to end the debugging session")?;
         self.close_terminal(index);
         Ok(())

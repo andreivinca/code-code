@@ -46,13 +46,29 @@ pub struct Document {
     /// Where its text runs, for a project whose plugin runs text (the database of a query).
     #[serde(default)]
     context: Option<String>,
+    /// What the plugin's actions that open a scratch text know it by (the first rows of a
+    /// table); `None` for others.
+    #[serde(default)]
+    scratch_key: Option<String>,
     /// How the tab shows a Markdown file; `None` for other files and for diffs.
     markdown_view: Option<MarkdownView>,
+    /// The results of its last run (a query's), shown under its text: a view per result
+    /// and its messages; empty before it runs.
+    #[serde(default)]
+    results: TabList<ResultView>,
     /// The file as the text was last read from or written to it, so that saving does
     /// not replace what something else wrote meanwhile; `None` for a diff, and in a
     /// copy of a workspace.
     #[serde(skip)]
     disk: Option<DiskVersion>,
+}
+
+/// A result of a document's run (a query's): a grid of rows, or its messages.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct ResultView {
+    /// Identifies the result while it is shown, among every document's.
+    pub id: u64,
+    pub view: View,
 }
 
 /// How the tab of a Markdown file shows it: its source in the editor, or rendered.
@@ -188,16 +204,19 @@ impl Document {
             cursor_revision: 0,
             scratch: false,
             context: None,
+            scratch_key: None,
             markdown_view,
+            results: TabList::default(),
             disk: None,
         }
     }
 
-    /// A text that is never saved (a query), running in `context`.
-    pub(super) fn scratch(path: PathBuf, title: String, text: String, context: Option<String>) -> Self {
+    /// A text that is never saved (a query), running in `context`, known by `key`.
+    pub(super) fn scratch(path: PathBuf, title: String, key: Option<String>, text: String, context: Option<String>) -> Self {
         let mut doc = Self::new(path, Content::Text { text, format: TextFormat::default() });
         doc.title = title;
         doc.scratch = true;
+        doc.scratch_key = key;
         doc.context = context;
         doc
     }
@@ -271,6 +290,15 @@ impl Document {
         }
     }
 
+    /// The results of its last run, shown under its text.
+    pub fn results(&self) -> &TabList<ResultView> {
+        &self.results
+    }
+
+    pub(super) fn results_mut(&mut self) -> &mut TabList<ResultView> {
+        &mut self.results
+    }
+
     /// Whether it is a text that is never saved (a query).
     pub fn is_scratch(&self) -> bool {
         self.scratch
@@ -284,6 +312,14 @@ impl Document {
     /// Where its text runs (the database of a query).
     pub fn context(&self) -> Option<&str> {
         self.context.as_deref()
+    }
+
+    /// What the plugin knows the tab by: its view's key, or its scratch text's.
+    pub fn plugin_key(&self) -> Option<&str> {
+        match self.view() {
+            Some(view) => Some(&view.key),
+            None => self.scratch_key.as_deref(),
+        }
     }
 
     /// Whether this is the tab of the file `path`; a diff tab of that file is not.

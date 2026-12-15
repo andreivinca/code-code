@@ -37,16 +37,16 @@ use std::path::{Path, PathBuf};
 use serde::{Deserialize, Serialize};
 use smol::channel::Sender;
 
-pub use bottom_panel::{DEBUG_TAB_ID, PanelTab, PanelTabInfo, TabSelector, terminal_tab_id, view_tab_id};
+pub use bottom_panel::{DEBUG_TAB_ID, PanelTab, PanelTabInfo, TabSelector, terminal_tab_id};
 pub use code_intelligence::{Definition, Reference, ServerWork, SymbolReferences};
 pub use command::{Command, Pending, RepoBranches, RepoChanges, Reply, SearchResults, TerminalAction};
 pub use debug_control::{DebugApp, DebugState, DebugStatus, FrameValues, PausedApp, Step};
 pub use debug_view::{DebugSection, DebugView, VariableRow, VariableTree};
 pub use debug_watches::{WatchValue, WatchesReport};
-pub use documents::{Content, Document, MarkdownView, SaveError, SaveFailure, TextChanges, TextSource, Unsaved};
+pub use documents::{Content, Document, MarkdownView, ResultView, SaveError, SaveFailure, TextChanges, TextSource, Unsaved};
 pub use live_diagnostics::{LiveDiagnostic, LiveDiagnostics, LiveSeverity};
 pub use navigation::NavigationStatus;
-pub use plugin_views::{GridEdit, PanelView, PluginWork, Running, ViewTarget};
+pub use plugin_views::{GridEdit, PluginWork, Running, ViewTarget, result_view_id};
 pub use run::{BuildReport, BuildState, RunState};
 pub use state::{ChatTerminalTab, ProjectInfo, RowInfo, TerminalTab, WorkspaceState};
 pub use symbols::{FoundSymbol, OutlineSymbol};
@@ -113,12 +113,8 @@ pub struct Workspace {
     debug_tab_active: bool,
     /// The plugin's tree, for a project that shows one in place of its files.
     plugin_tree: Option<PluginTree>,
-    /// The bottom panel's views (a query's results).
-    panel_views: TabList<PanelView>,
-    /// The id the next view of the bottom panel gets.
-    next_panel_view: u64,
-    /// The terminal panel shows one of its views, rather than a terminal.
-    view_tab_active: bool,
+    /// The id the next result of a document's run gets.
+    next_result_view: u64,
     /// The text of the plugin that runs now (a query).
     running: Option<Running>,
     plugin_work: PluginWork,
@@ -180,9 +176,7 @@ impl Workspace {
             bottom_panel_visible: true,
             debug_tab_active: false,
             plugin_tree: None,
-            panel_views: TabList::default(),
-            next_panel_view: 0,
-            view_tab_active: false,
+            next_result_view: 0,
             running: None,
             plugin_work: PluginWork::default(),
             run: RunSession::default(),

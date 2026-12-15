@@ -59,7 +59,7 @@
   `diagnostics_changed` (BR-24, BR-52).
 
 - SQL servers (D-26, D-27): PostgreSQL and SQL Server servers as projects, their databases in
-  the right panel, queries with autocomplete and results in the bottom panel, Select Top,
+  the right panel, queries with autocomplete and results under each query, Select Top,
   Edit Top with inline editing, Design, Script as..., and MCP tools for all of it; plugins can
   show forms, trees, grids and runnable texts.
 

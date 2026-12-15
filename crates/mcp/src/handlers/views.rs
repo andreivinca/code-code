@@ -10,7 +10,7 @@ use code_code_core::events::DocumentId;
 use code_code_core::plugin::export::ExportFormat;
 use code_code_core::plugin::view::{Grid, ItemAction, TreeNode, View, ViewBody};
 use code_code_core::runtime::Model;
-use code_code_core::workspace::{GridEdit, Unsaved, ViewTarget, Workspace, WorkspaceState, view_tab_id};
+use code_code_core::workspace::{GridEdit, Unsaved, ViewTarget, Workspace, WorkspaceState, result_view_id};
 use serde_json::{Value, json};
 
 use super::{AGENTS, resolve, timeout, wait_until};
@@ -61,19 +61,20 @@ pub(super) async fn run_query(ide: &Model<Ide>, args: &ToolArgs) -> anyhow::Resu
                 workspace.update(|w| w.set_document_context(id, Some(context.to_string())))?;
             }
             workspace.update(|w| w.run_document(id, args.text("text").map(str::to_string)))?;
-            Some(id)
+            id
         }
         None => {
-            let text = args.required_text("text")?;
-            workspace.update(|w| w.run_text(text, args.text("context"), args.text("title").unwrap_or("Agent query"), None))?;
-            None
+            let text = args.required_text("text")?.to_string();
+            let (title, context) = (args.text("title").map(str::to_string), args.text("context").map(str::to_string));
+            workspace.update(|w| w.open_scratch(title, None, text, context, true))?
         }
     };
     let done = wait_for_plugin(&workspace, timeout(args, 300)).await;
     let w = workspace.read();
     let (offset, limit) = (0, args.count("max_rows").unwrap_or(DEFAULT_ROWS));
-    let results: Vec<Value> = w.panel_views().iter().filter(|panel| panel.source == source).map(|panel| view_json(&panel.view, ViewTarget::Panel(panel.id), offset, limit)).collect();
-    Ok(json!({ "done": done, "error": w.plugin_work().error, "results": results }))
+    let doc = w.document(source).ok_or_else(|| anyhow::anyhow!("The query was closed"))?;
+    let results: Vec<Value> = doc.results().iter().map(|result| view_json(&result.view, ViewTarget::Result(result.id), offset, limit)).collect();
+    Ok(json!({ "done": done, "error": w.plugin_work().error, "document": doc.title, "results": results }))
 }
 
 /// Open a new query, in `context` or the project's default one.
@@ -189,7 +190,7 @@ pub(super) async fn refresh_view(ide: &Model<Ide>, args: &ToolArgs) -> anyhow::R
     Ok(json!({ "done": done, "error": w.plugin_work().error, "view": view_summary(&w, target) }))
 }
 
-/// Show a view: its document's tab, or its tab of the bottom panel.
+/// Show a view: its document's tab, or a result under the query that ran.
 pub(super) fn select_view(ide: &Model<Ide>, args: &ToolArgs) -> anyhow::Result<Value> {
     let workspace = resolve(ide, args)?;
     let target = view_target(&*workspace.read(), args.required_text("view")?)?;
@@ -199,10 +200,11 @@ pub(super) fn select_view(ide: &Model<Ide>, args: &ToolArgs) -> anyhow::Result<V
             w.activate_document(ix, true);
             Ok::<(), anyhow::Error>(())
         }
-        ViewTarget::Panel(id) => {
-            let ix = w.panel_views().position(|panel| panel.id == id).ok_or_else(|| anyhow::anyhow!("The view closed"))?;
-            w.select_panel_view(ix);
-            Ok(())
+        ViewTarget::Result(id) => {
+            let (doc, ix) = result_place(w, id)?;
+            let doc_ix = w.docs().position(|open| open.id() == doc).ok_or_else(|| anyhow::anyhow!("The view closed"))?;
+            w.activate_document(doc_ix, true);
+            w.select_result(doc, ix)
         }
     })?;
     Ok(json!({ "selected": args.required_text("view")? }))
@@ -214,11 +216,7 @@ pub(super) fn close_view(ide: &Model<Ide>, args: &ToolArgs) -> anyhow::Result<Va
     let target = view_target(&*workspace.read(), args.required_text("view")?)?;
     workspace.update(|w| match target {
         ViewTarget::Document(id) => w.close_document(id, Unsaved::Keep, *AGENTS),
-        ViewTarget::Panel(id) => {
-            let ix = w.panel_views().position(|panel| panel.id == id).ok_or_else(|| anyhow::anyhow!("The view closed"))?;
-            w.close_panel_view(ix);
-            Ok(())
-        }
+        ViewTarget::Result(id) => w.close_results(result_place(w, id)?.0),
     })?;
     Ok(json!({ "closed": args.required_text("view")? }))
 }
@@ -356,24 +354,30 @@ fn column_index(view: &View, column: Option<&Value>) -> anyhow::Result<usize> {
     }
 }
 
-/// The views open: the documents' first, then the bottom panel's.
+/// The views open: the documents' first, then the results of the queries that ran.
 fn view_targets(w: &Workspace) -> Vec<ViewTarget> {
     let documents = w.docs().iter().filter(|doc| doc.view().is_some()).map(|doc| ViewTarget::Document(doc.id()));
-    documents.chain(w.panel_views().iter().map(|panel| ViewTarget::Panel(panel.id))).collect()
+    let results = w.docs().iter().flat_map(|doc| doc.results().iter()).map(|result| ViewTarget::Result(result.id));
+    documents.chain(results).collect()
 }
 
-/// What a call names a view by: a document's title, or the bottom panel tab's id.
+/// The query whose run made result `id`, and the result's index among its results.
+fn result_place(w: &Workspace, id: u64) -> anyhow::Result<(DocumentId, usize)> {
+    w.docs().iter().find_map(|doc| Some((doc.id(), doc.results().position(|result| result.id == id)?))).ok_or_else(|| anyhow::anyhow!("The view closed"))
+}
+
+/// What a call names a view by: a document's title, or a result's id.
 fn view_name(w: &Workspace, target: ViewTarget) -> String {
     match target {
         ViewTarget::Document(id) => w.document(id).map(|doc| doc.title.clone()).unwrap_or_default(),
-        ViewTarget::Panel(id) => view_tab_id(id),
+        ViewTarget::Result(id) => result_view_id(id),
     }
 }
 
-/// The view a call names: a bottom panel tab's id (`view:3`), else a document's title.
+/// The view a call names: a result's id (`view:3`), else a document's title.
 fn view_target(w: &dyn WorkspaceState, name: &str) -> anyhow::Result<ViewTarget> {
-    if let Some(panel) = w.panel_views().iter().find(|panel| view_tab_id(panel.id) == name) {
-        return Ok(ViewTarget::Panel(panel.id));
+    if let Some(result) = w.docs().iter().flat_map(|doc| doc.results().iter()).find(|result| result_view_id(result.id) == name) {
+        return Ok(ViewTarget::Result(result.id));
     }
     let doc = w.docs().iter().filter(|doc| doc.view().is_some()).find(|doc| doc.title.eq_ignore_ascii_case(name));
     doc.map(|doc| ViewTarget::Document(doc.id())).ok_or_else(|| anyhow::anyhow!("No view {name}; list_views lists them"))
@@ -390,7 +394,7 @@ fn view_summary(w: &Workspace, target: ViewTarget) -> Option<Value> {
     let view = w.view_at(target)?;
     let place = match target {
         ViewTarget::Document(_) => "editor",
-        ViewTarget::Panel(_) => "bottom_panel",
+        ViewTarget::Result(_) => "results",
     };
     let grid = view.grid();
     Some(json!({
@@ -410,7 +414,7 @@ fn view_summary(w: &Workspace, target: ViewTarget) -> Option<Value> {
 fn view_json(view: &View, target: ViewTarget, offset: usize, limit: usize) -> Value {
     let name = match target {
         ViewTarget::Document(_) => view.title.clone(),
-        ViewTarget::Panel(id) => view_tab_id(id),
+        ViewTarget::Result(id) => result_view_id(id),
     };
     match &view.body {
         ViewBody::Text(text) => json!({ "view": name, "title": view.title, "text": text, "status": view.status, "error": view.error }),

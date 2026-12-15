@@ -168,15 +168,24 @@ pub struct ItemAction {
     pub label: String,
     /// Whether double-clicking the item does it.
     pub default: bool,
+    /// The key of the tab it opens (a view's, or a text's); while that tab is open, the
+    /// action shows it again rather than opening another.
+    pub opens: Option<String>,
 }
 
 impl ItemAction {
     pub fn new(id: &str, label: &str) -> Self {
-        Self { id: id.into(), label: label.into(), default: false }
+        Self { id: id.into(), label: label.into(), default: false, opens: None }
     }
 
     pub fn by_default(mut self) -> Self {
         self.default = true;
+        self
+    }
+
+    /// The action opens the tab with `key`.
+    pub fn opening(mut self, key: impl Into<String>) -> Self {
+        self.opens = Some(key.into());
         self
     }
 }
@@ -438,10 +447,11 @@ pub enum Effect {
     /// Show `view` in a tab of the editor, replacing an open one with its key.
     OpenView(View),
     /// Open a new text tab that is never saved (a query), with its context; run its text
-    /// at once when `run` is set. Untitled, it is numbered (`Query 3.sql`).
-    OpenText { title: Option<String>, text: String, context: Option<String>, run: bool },
-    /// Show these views in the bottom panel, in place of the results of the same run's
-    /// document.
+    /// at once when `run` is set. Untitled, it is numbered (`Query 3.sql`). Its `key`, when
+    /// it has one, is what an [`ItemAction`] that opens it says.
+    OpenText { title: Option<String>, key: Option<String>, text: String, context: Option<String>, run: bool },
+    /// Show these views under the document whose run made them, in place of its earlier
+    /// results.
     Results(Vec<View>),
     /// Read the children of the tree item again (the whole tree for `None`).
     RefreshItem(Option<String>),

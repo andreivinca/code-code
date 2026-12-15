@@ -146,21 +146,24 @@ code-code context [project]    # what you have in front of you, as JSON, for age
   with them; its open tabs close.
 - Selecting a server shows its **Databases** in the right panel, in place of the Explorer: each
   database's tables, views, procedures and functions, a table's columns, keys and indexes, read
-  when first opened. **+** opens a new query, the arrow reads the tree again.
+  when first opened. **+** opens a new query, the arrow reads the tree again. The search over
+  it shows the items read so far whose name holds what you type, and the items over them.
 - Right-click an item for what it does: on a table, **Select Top 1000 Rows** (also a double
   click), **Edit Top 200 Rows**, **Design**, **New Query**, **Script as CREATE / SELECT / INSERT /
   UPDATE / DELETE**; on a view, Select Top, Design, New Query and Script as CREATE / SELECT; on a
   procedure or function, **Modify** (its source, as `CREATE OR ALTER` on SQL Server) and Script as EXECUTE /
-  SELECT.
+  SELECT. Select Top opens a query named after the table (`dbo.Customers · Top 1000.sql`), Edit Top a
+  grid (`dbo.Customers · Edit Top 200`); doing either again while its tab is open shows that tab.
 - A query is a tab that is never saved; closing it drops it. The bar over it picks the database
   it runs in. **Run** at the top (F5 or Ctrl+Enter) runs the selection when there is one, else
   all of it: PostgreSQL statement by statement, SQL Server batch by batch (split at `GO` lines);
   the run stops at the first error. **Stop** at the top asks the server to stop it. Typing
   offers keywords, tables, views, functions and the columns of the tables the query names;
   after a table's name or alias and a dot, that table's columns.
-- Results open as tabs of the bottom panel: a grid per result (its first 5000 rows) and
-  **Messages** (rows affected, the server's notices, the error). Running the query again
-  replaces them. **Export** over a grid saves its rows as **CSV**, **JSON** (an object per
+- Results open under the query, in its own tab: a grid per result (its first 5000 rows) and
+  **Messages** (rows affected, the server's notices, the error), as tabs. Drag the line between
+  the query and its results to resize them; the X at the end of their tabs closes them. Running
+  the query again replaces them. A SQL server has no terminals, so no bottom panel. **Export** over a grid saves its rows as **CSV**, **JSON** (an object per
   row) or **Text**: the columns aligned, each name underlined with dashes as wide as its
   longest value, then the row count, as SQL Server Management Studio's Results to Text.
 - In a grid, click a row's number to select the row; Shift+click (or Shift+Up/Down) selects

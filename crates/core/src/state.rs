@@ -72,6 +72,8 @@ pub struct AppState {
     pub chat_threads_elsewhere: Vec<ChatThreadElsewhere>,
     /// Height of the bottom panel (a project's terminals), in pixels.
     pub bottom_panel_height: Option<f32>,
+    /// Height of the results under a query that ran, in pixels.
+    pub results_height: Option<f32>,
     /// Width of the right panel (Explorer, Search, Changes), in pixels.
     pub right_panel_width: Option<f32>,
     /// The right panel's tab shown; the Explorer when `None`.

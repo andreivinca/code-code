@@ -15,7 +15,7 @@ use gpui_kit::*;
 use super::WorkspaceView;
 use super::actions::ExecuteQuery;
 use crate::theme;
-use crate::ui::buttons;
+use crate::ui::{buttons, panel_header};
 
 /// The key context of a query's editor, where F5 runs the query rather than the project.
 pub(super) const KEY_CONTEXT: &str = "QueryEditor";
@@ -38,15 +38,12 @@ impl WorkspaceView {
         let contexts = self.contexts.clone().unwrap_or_default();
         let weak = cx.weak_entity();
         let label = format!("{}: {}", runner.context_label, context.as_deref().unwrap_or("default"));
-        let theme = cx.theme();
+        let muted = cx.theme().muted_foreground;
+        // As high as the headers of the panels beside it, in line with them.
         Some(
-            h_flex()
-                .flex_none()
-                .h(px(32.))
+            panel_header::header(cx)
                 .px_1()
                 .gap_1()
-                .border_b_1()
-                .border_color(theme.border)
                 .child(
                     buttons::ghost_button(Button::new("query-context")).label(label).dropdown_menu(move |menu, _, _| {
                         contexts.iter().fold(menu, |menu, context| {
@@ -58,7 +55,7 @@ impl WorkspaceView {
                         })
                     }),
                 )
-                .when_some(running, |el, running| el.child(div().text_xs().text_color(theme.muted_foreground).child(format!("Running {running}...")))),
+                .when_some(running, |el, running| el.child(div().text_xs().text_color(muted).child(format!("Running {running}...")))),
         )
     }
 

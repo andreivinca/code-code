@@ -205,10 +205,10 @@ mod tests {
         assert!(instructions.contains("You work in the project crm, a SQL Server (`sql`)") && instructions.contains("It is a PostgreSQL server."), "{instructions}");
         let list = handle_payload(json!({ "jsonrpc": "2.0", "id": 2, "method": "tools/list", "params": { "_meta": meta } }), &router).unwrap();
         let names: Vec<&str> = list["result"]["tools"].as_array().unwrap().iter().filter_map(|tool| tool["name"].as_str()).collect();
-        for listed in ["run_query", "get_tree", "get_view", "get_editor_context", "list_terminals", "explain_plan"] {
+        for listed in ["run_query", "get_tree", "get_view", "get_editor_context", "explain_plan"] {
             assert!(names.contains(&listed), "{listed} is not listed");
         }
-        for hidden in ["build", "read_file", "get_git_changes", "create_startup_configuration"] {
+        for hidden in ["build", "read_file", "get_git_changes", "create_startup_configuration", "list_terminals"] {
             assert!(!names.contains(&hidden), "{hidden} is listed");
         }
         worker.join().unwrap();

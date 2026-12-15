@@ -150,12 +150,12 @@ impl GridUis {
 }
 
 impl WorkspaceView {
-    /// The views open in the editor and the bottom panel.
+    /// The views open in the editor, and the results under the queries that ran.
     pub(super) fn view_targets(&self) -> Vec<ViewTarget> {
         let workspace = self.model.read();
         let documents = workspace.docs().iter().filter(|doc| doc.view().is_some()).map(|doc| ViewTarget::Document(doc.id()));
-        let panels = workspace.panel_views().iter().map(|panel| ViewTarget::Panel(panel.id));
-        documents.chain(panels).collect()
+        let results = workspace.docs().iter().flat_map(|doc| doc.results().iter()).map(|result| ViewTarget::Result(result.id));
+        documents.chain(results).collect()
     }
 
     /// Draw the view `target`: its toolbar when its grid is edited or it can be read
@@ -708,7 +708,7 @@ fn file_stem(title: &str) -> String {
 fn element_id(name: &str, target: ViewTarget) -> ElementId {
     let id = match target {
         ViewTarget::Document(id) => format!("{name}-doc-{id:?}"),
-        ViewTarget::Panel(id) => format!("{name}-panel-{id}"),
+        ViewTarget::Result(id) => format!("{name}-result-{id}"),
     };
     ElementId::Name(id.into())
 }

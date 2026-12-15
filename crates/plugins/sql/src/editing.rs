@@ -48,7 +48,7 @@ pub(crate) async fn data_view(session: &Arc<Session>, database: &str, table: &Ob
         false => format!("{} rows · read-only: the table has no primary key", grid.rows.len()),
     };
     let key = ViewKey::Data { database: database.to_string(), object: table.clone() };
-    Ok(View { key: key.to_string(), title: format!("{} (edit)", table.name), body: ViewBody::Grid(grid), status, error: None })
+    Ok(View { key: key.to_string(), title: format!("{}.{} · Edit Top {EDIT_ROWS}", table.schema, table.name), body: ViewBody::Grid(grid), status, error: None })
 }
 
 /// Whether the cells of `column` can be typed in: the server does not fill it in itself,

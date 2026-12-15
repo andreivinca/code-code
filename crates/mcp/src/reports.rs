@@ -9,7 +9,7 @@ use code_code_core::plugin::remote::{Connection, Opening, reached_through, this_
 use code_code_core::terminal::{Exit, TerminalKind};
 use code_code_core::workspace::{
     BuildReport, BuildState, DEBUG_TAB_ID, DebugApp, DebugSection, DebugStatus, Definition, FoundSymbol, FrameValues, LiveDiagnostic, LiveDiagnostics,
-    LiveSeverity, NavigationStatus, OutlineSymbol, PanelTab, Reference, ServerWork, VariableTree, WatchesReport, Workspace, WorkspaceState as _, terminal_tab_id, view_tab_id,
+    LiveSeverity, NavigationStatus, OutlineSymbol, PanelTab, Reference, ServerWork, VariableTree, WatchesReport, Workspace, WorkspaceState as _, terminal_tab_id,
 };
 use lsp_types::SymbolKind;
 use serde_json::{Value, json};
@@ -239,14 +239,6 @@ pub fn panel_tab_json(workspace: &Workspace, tab: PanelTab) -> Value {
                 "id": terminal_tab_id(terminal.id()), "index": index, "title": terminal.title, "kind": terminal_kind_name(&terminal.kind), "selected": selected,
                 "running": terminal.is_running(), "exit_code": terminal.exit().and_then(Exit::code),
                 "accepts_input": terminal.accepts_input(), "closable": true, "initial_cwd": terminal.initial_cwd(),
-            })
-        }
-        PanelTab::View(index) => {
-            let panel = &workspace.panel_views()[index];
-            json!({
-                "id": view_tab_id(panel.id), "index": index, "title": panel.view.title, "kind": "results", "selected": selected,
-                "running": false, "exit_code": null, "accepts_input": false, "closable": true,
-                "view": { "target": "panel", "id": panel.id },
             })
         }
     }
