@@ -1560,16 +1560,17 @@ impl ChatView {
             .text_xs()
             .text_color(p.faint_foreground)
             .child(format!("{} works in", harness_name(&thread.harness)));
+        // A long folder ends in an ellipsis, on a line of its own.
+        let folder = div().min_w_0().max_w_full().truncate().child(thread.cwd.clone());
         if self.store.read(cx).other_folders().is_none() {
-            return line.child(thread.cwd.clone()).into_any_element();
+            return line.child(folder).into_any_element();
         }
         let (id, cwd) = (thread.id.clone(), thread.cwd.clone());
-        let folder = div()
+        let folder = folder
             .id("working-folder")
             .text_color(p.info)
             .underline()
             .cursor_pointer()
-            .child(thread.cwd.clone())
             .tooltip(|window, cx| gpui_kit::component::tooltip::Tooltip::new("Choose the folder the agent works in").build(window, cx))
             .on_click(cx.listener(move |this, _, window, cx| {
                 this.choose_working_folder(id.clone(), &cwd, window, cx);

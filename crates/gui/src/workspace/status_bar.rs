@@ -122,17 +122,13 @@ impl WorkspaceView {
                     .tooltip(move |window, cx| Tooltip::new(toggle_label(right_visible, "Right Panel")).action(&ToggleRightPanel, None).build(window, cx))
                     .on_click(cx.listener(|this, _, _, cx| this.toggle_right_panel(cx))),
             );
-        let right = self
-            .size_beside_column(column_width, h_flex())
+        // Everything before the toggles gives way to them when the bar is narrow.
+        let details = h_flex()
+            .flex_1()
+            .min_w_0()
             .h_full()
-            .px_3()
             .gap_4()
             .overflow_hidden()
-            .bg(bg)
-            // On the pixel where the column's splitter draws its line above.
-            .border_l_1()
-            .border_color(fg.opacity(0.25))
-            .text_color(fg)
             .when_some(workspace.branch().map(str::to_string), |this, branch| {
                 // The branch / worktree picker opens above it.
                 let (anchor, icon) = (&self.branch_anchor, Icon::new(gpui_kit::assets::IconName::GitBranch));
@@ -151,11 +147,23 @@ impl WorkspaceView {
             .when(errors + warnings > 0, |this| this.child(format!("{errors} errors, {warnings} warnings")))
             .child(div().flex_1())
             .when_some(workspace.server_work(), |this, work| {
-                let label = div().max_w(px(420.)).truncate().child(server_work_label(&work));
-                this.child(h_flex().flex_none().gap_1().child(Icon::new(IconName::LoaderCircle).xsmall()).child(label))
+                let label = div().min_w_0().max_w(px(420.)).truncate().child(server_work_label(&work));
+                this.child(h_flex().min_w_0().gap_1().child(Icon::new(IconName::LoaderCircle).xsmall().flex_none()).child(label))
             })
             .children(updates::notice(cx).map(|notice| update_button(notice, fg)))
-            .children(position)
+            .children(position);
+        let right = self
+            .size_beside_column(column_width, h_flex())
+            .h_full()
+            .px_3()
+            .gap_4()
+            .overflow_hidden()
+            .bg(bg)
+            // On the pixel where the column's splitter draws its line above.
+            .border_l_1()
+            .border_color(fg.opacity(0.25))
+            .text_color(fg)
+            .child(details)
             .child(ide_toggles);
         h_flex().h(px(24.)).flex_none().text_xs().child(column).child(right)
     }

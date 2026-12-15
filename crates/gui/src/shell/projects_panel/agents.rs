@@ -11,7 +11,7 @@ use code_code_chat::runtime;
 use code_code_chat::threads::DEFAULT_AGENT;
 use code_code_core::paths::same_path;
 use gpui_kit::*;
-use loft_protocol::{HarnessId, ThreadStatus};
+use loft_protocol::{HarnessId, Thread, ThreadStatus};
 
 /// The hosts watched, one per machine (this one under `None`).
 pub(super) struct AgentWatch {
@@ -54,16 +54,18 @@ impl AgentWatch {
         self.hosts.values().map(|watched| watched.store.read(cx).workspace.threads.iter().filter(|thread| is_working(&thread.status)).count()).sum()
     }
 
-    /// What the agents in folder `dir` of `machine` (this one for `None`) do: one waits
-    /// for the user (an approval, an answer), else one works in a turn; `None` when none is
-    /// at work.
-    pub(super) fn activity(&self, machine: Option<&str>, dir: &Path, cx: &App) -> Option<AgentActivity> {
+    /// What the agents of the chat of folder `dir` of `machine` (this one for `None`) do,
+    /// those in `dir` and those it started `elsewhere` (the ids of its threads in other
+    /// folders): one waits for the user (an approval, an answer), else one works in a turn;
+    /// `None` when none is at work.
+    pub(super) fn activity(&self, machine: Option<&str>, dir: &Path, elsewhere: &[String], cx: &App) -> Option<AgentActivity> {
         let watched = self.hosts.get(&machine.map(str::to_string))?;
         let workspace = &watched.store.read(cx).workspace;
+        let in_dir = |thread: &Thread| workspace.projects.iter().any(|project| project.id == thread.project_id && same_path(Path::new(&project.root_path), dir));
         let statuses: Vec<&ThreadStatus> = workspace
             .threads
             .iter()
-            .filter(|thread| workspace.projects.iter().any(|project| project.id == thread.project_id && same_path(Path::new(&project.root_path), dir)))
+            .filter(|thread| in_dir(thread) || elsewhere.contains(&thread.id.0))
             .map(|thread| &thread.status)
             .collect();
         if statuses.contains(&&ThreadStatus::WaitingApproval) {

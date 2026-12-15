@@ -114,6 +114,8 @@ impl ProjectsPanel {
             .map(|(ix, p)| {
                 let handle = p.handle(ide.frontend());
                 let workspace = handle.as_ref().map(|w| w.read());
+                let machine = p.remote().map(|remote| remote.location());
+                let elsewhere = ide.chat_threads_elsewhere(machine.as_deref(), &p.dir().to_string_lossy());
                 Row {
                     ix,
                     name: p.name().to_string().into(),
@@ -123,8 +125,8 @@ impl ProjectsPanel {
                     active: ide.active() == Some(ix),
                     run_state: workspace.as_ref().map(|w| w.run_state()),
                     dirty: workspace.is_some_and(|w| w.dirty_count() > 0),
-                    machine: p.remote().map(|remote| remote.location()),
-                    agents: self.agents.activity(p.remote().map(|remote| remote.location()).as_deref(), p.dir(), cx),
+                    agents: self.agents.activity(machine.as_deref(), p.dir(), &elsewhere, cx),
+                    machine,
                     editable: ide.is_editable(ix),
                 }
             })
