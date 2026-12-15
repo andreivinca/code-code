@@ -24,8 +24,9 @@ use gpui_kit::component::message_scroller::MessageScroller;
 use gpui_kit::component::{Icon, Sizable as _, h_flex, v_flex};
 use gpui_kit::{
     AnyElement, AppContext as _, Context, ElementId, Entity, FontWeight, InteractiveElement as _,
-    IntoElement, ParentElement as _, Render, SharedString, StatefulInteractiveElement as _,
-    Styled as _, Subscription, Window, div, prelude::FluentBuilder as _, px,
+    IntoElement, MouseButton, MouseDownEvent, MouseUpEvent, ParentElement as _, Render,
+    SharedString, StatefulInteractiveElement as _, Styled as _, Subscription, Window, div,
+    prelude::FluentBuilder as _, px,
 };
 use loft_protocol::{DecisionKind, HarnessId, RequestId, RuntimeRequest, ThreadId};
 use std::collections::HashMap;
@@ -71,6 +72,10 @@ pub struct ChatView {
     peek: Option<(ThreadId, usize)>,
     /// Each pane's conversation width (the turn map needs a margin).
     timeline_widths: HashMap<ThreadId, std::rc::Rc<std::cell::Cell<f32>>>,
+    /// The left button went down on the conversation and is not up yet: its
+    /// scrollbar stays while held, as one dragged to the end would otherwise
+    /// go before the drag ends and leave the list sized as at its start.
+    timeline_pressed: bool,
     /// The find bar, while open (`chat/find.rs`).
     finding: Option<find::Find>,
     /// The last thing the store asked to tell the user, and whether it is
@@ -128,6 +133,7 @@ impl ChatView {
             drafts_restored: Default::default(),
             finding: None,
             timeline_widths: Default::default(),
+            timeline_pressed: false,
             peek: None,
             notice: None,
             progress: None,
@@ -1542,6 +1548,13 @@ impl ChatView {
         }
     }
 
+    /// The left button is up again: the conversation's scrollbar may go.
+    fn release_timeline(&mut self, cx: &mut Context<Self>) {
+        if std::mem::replace(&mut self.timeline_pressed, false) {
+            cx.notify();
+        }
+    }
+
     /// What an empty `thread` says over its composer: which agent works in which
     /// folder. The folder is a link to choose another one when the program
     /// showing the chat keeps threads of other folders.
@@ -1810,13 +1823,28 @@ impl ChatView {
             v_flex()
                 .flex_1()
                 .min_h_0()
+                .capture_any_mouse_down(cx.listener(|this, event: &MouseDownEvent, _, cx| {
+                    if event.button == MouseButton::Left {
+                        this.timeline_pressed = true;
+                        cx.notify();
+                    }
+                }))
+                .capture_any_mouse_up(cx.listener(|this, event: &MouseUpEvent, _, cx| {
+                    if event.button == MouseButton::Left {
+                        this.release_timeline(cx);
+                    }
+                }))
+                .on_mouse_up_out(
+                    MouseButton::Left,
+                    cx.listener(|this, _, _, cx| this.release_timeline(cx)),
+                )
                 .child(
                     MessageScroller::new("timeline", scroller_state, move |ix, window, cx| {
                         render_row(&thread, &store, &palette, ix, window, cx)
                     })
                     // It shows on every move, and following a working agent
                     // moves it all the time: only once you scroll away.
-                    .scrollbar(!following)
+                    .scrollbar(!following || self.timeline_pressed)
                     .with_bottom_fade(p.background)
                     // Rows space themselves (`Palette::row_gap`); the
                     // scroller's own 32px gap under each row is too much.

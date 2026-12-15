@@ -2334,15 +2334,31 @@ impl ThreadState {
     /// Merge fetched items in. Reports sit before a given item (by index),
     /// so they are pinned to that item's place again after.
     fn merge_keeping_cards(&mut self, items: Vec<loft_protocol::Item>) {
+        let pins = self.card_pins();
         let Some(model) = self.model.as_mut() else {
             return;
         };
-        let pins: Vec<Option<u64>> = self
-            .cards
+        model.merge(items);
+        self.repin_cards(pins);
+    }
+
+    /// The ordinal of the item each report sits before (none: at the end).
+    fn card_pins(&self) -> Vec<Option<u64>> {
+        let Some(model) = self.model.as_ref() else {
+            return vec![None; self.cards.len()];
+        };
+        self.cards
             .iter()
             .map(|card| model.items.get(card.after).map(|i| i.ordinal))
-            .collect();
-        model.merge(items);
+            .collect()
+    }
+
+    /// Put each report back before the item it was pinned to by
+    /// [`Self::card_pins`], wherever that item now is.
+    fn repin_cards(&mut self, pins: Vec<Option<u64>>) {
+        let Some(model) = self.model.as_ref() else {
+            return;
+        };
         for (card, pin) in self.cards.iter_mut().zip(pins) {
             card.after = match pin {
                 Some(ordinal) => model.items.partition_point(|i| i.ordinal < ordinal),
@@ -2575,13 +2591,20 @@ impl ThreadState {
         let old = self.rebuild_rows();
         self.ensure_ticker(cx);
         self.fetch_turn_diffs(cx);
+        let changed_row = changed_item.and_then(|id| self.row_of_item(id));
+        self.splice_rows(&old, changed_row, cx);
+    }
+
+    /// Tell the virtual list which rows differ from `old`, the rows before
+    /// the last rebuild, so the rows that stay keep their heights and the
+    /// reader stays where they are.
+    fn splice_rows(&mut self, old: &[Row], changed_row: Option<usize>, cx: &mut Context<Self>) {
         let new_len = self.rows.len();
         let common = old
             .iter()
             .zip(&self.rows)
             .take_while(|(a, b)| a == b)
             .count();
-        let changed_row = changed_item.and_then(|id| self.row_of_item(id));
         self.scroller.update(cx, |s, cx| {
             if common == old.len() {
                 // Pure append (the common streaming case).
@@ -2609,11 +2632,16 @@ impl ThreadState {
         // Markdown documents are built lazily when rows
         // scroll into view (`ensure_markdown_for_row`) so opening long threads
         // never blocks the UI thread parsing hundreds of off-screen replies.
-        self.model = Some(model);
-        self.rebuild_rows();
+        let pins = self.card_pins();
+        let shown = self.model.replace(model);
+        let resent = shown.is_some();
+        if let Some(shown) = shown {
+            self.keep_earlier_turns(shown);
+            self.repin_cards(pins);
+        }
+        let old = self.rebuild_rows();
         self.ensure_ticker(cx);
         self.fetch_turn_diffs(cx);
-        let count = self.rows.len();
         let wanted = self.reveal.take();
         let reveal = wanted.as_ref().and_then(|id| self.row_of_item(id));
         if let Some(id) = wanted.filter(|_| reveal.is_none() && self.has_older()) {
@@ -2621,16 +2649,49 @@ impl ThreadState {
             self.reveal = Some(id);
             self.load_older(cx);
         }
+        // Sent again (the connection came back, or the host fell behind):
+        // the reader stays where they were.
+        if resent {
+            self.splice_rows(&old, None, cx);
+        }
+        let count = self.rows.len();
         self.scroller.update(cx, |s, cx| {
-            s.reset(count, cx);
+            if !resent {
+                s.reset(count, cx);
+            }
             match reveal {
                 Some(row) => {
                     s.scroll_to_item(row, cx);
                 }
-                None => s.scroll_to_end(cx),
+                None if !resent => s.scroll_to_end(cx),
+                None => {}
             }
         });
         cx.notify();
+    }
+
+    /// Keep the turns brought in before the thread's snapshot came again:
+    /// it carries only the latest ones, and the earlier ones don't change.
+    fn keep_earlier_turns(&mut self, shown: ThreadModel) {
+        let Some(model) = self.model.as_mut() else {
+            return;
+        };
+        let Some(first) = model.first_ordinal() else {
+            return;
+        };
+        if shown
+            .first_ordinal()
+            .is_none_or(|shown_first| shown_first >= first)
+        {
+            return;
+        }
+        let earlier: Vec<loft_protocol::Item> = shown
+            .items
+            .into_iter()
+            .filter(|item| item.ordinal < first)
+            .collect();
+        model.merge(earlier);
+        model.older = shown.older;
     }
 
     fn apply_event(&mut self, env: &loft_protocol::EventEnvelope, cx: &mut Context<Self>) {
