@@ -5,13 +5,14 @@
 use std::collections::HashMap;
 use std::path::Path;
 
+use agent_chat_ui::active::{ActiveDot, ActiveThread};
 use agent_chat_ui::store::{AppStore, Open};
 use code_code_chat::link::Opener;
 use code_code_chat::runtime;
 use code_code_chat::threads::DEFAULT_AGENT;
 use code_code_core::paths::same_path;
 use gpui_kit::*;
-use loft_protocol::{HarnessId, Thread, ThreadStatus};
+use loft_protocol::{HarnessId, Thread, ThreadId, ThreadStatus};
 
 /// The hosts watched, one per machine (this one under `None`).
 pub(super) struct AgentWatch {
@@ -54,34 +55,26 @@ impl AgentWatch {
         self.hosts.values().map(|watched| watched.store.read(cx).workspace.threads.iter().filter(|thread| is_working(&thread.status)).count()).sum()
     }
 
-    /// What the agents of the chat of folder `dir` of `machine` (this one for `None`) do,
-    /// those in `dir` and those it started `elsewhere` (the ids of its threads in other
-    /// folders): one waits for the user (an approval, an answer), else one works in a turn;
-    /// `None` when none is at work.
-    pub(super) fn activity(&self, machine: Option<&str>, dir: &Path, elsewhere: &[String], cx: &App) -> Option<AgentActivity> {
-        let watched = self.hosts.get(&machine.map(str::to_string))?;
+    /// The dots of the chat of folder `dir` of `machine` (this one for `None`), which
+    /// shows `shown`: one for each of its `active` threads, in their order, then one for
+    /// each other thread at work that it lists, those in `dir` and those it started
+    /// `elsewhere` (the ids of its threads in other folders).
+    pub(super) fn dots(&self, machine: Option<&str>, dir: &Path, active: &[ActiveThread], elsewhere: &[String], shown: Option<&ThreadId>, cx: &App) -> Vec<ActiveDot> {
+        let Some(watched) = self.hosts.get(&machine.map(str::to_string)) else {
+            return Vec::new();
+        };
         let workspace = &watched.store.read(cx).workspace;
+        let thread = |id: &ThreadId| workspace.threads.iter().find(|thread| &thread.id == id && thread.status != ThreadStatus::Archived);
         let in_dir = |thread: &Thread| workspace.projects.iter().any(|project| project.id == thread.project_id && same_path(Path::new(&project.root_path), dir));
-        let statuses: Vec<&ThreadStatus> = workspace
+        let held = active.iter().filter_map(|active| Some(ActiveDot::of(active, thread(&active.id)?, shown)));
+        let at_work = workspace
             .threads
             .iter()
+            .filter(|thread| is_working(&thread.status) && !active.iter().any(|active| active.id == thread.id))
             .filter(|thread| in_dir(thread) || elsewhere.contains(&thread.id.0))
-            .map(|thread| &thread.status)
-            .collect();
-        if statuses.contains(&&ThreadStatus::WaitingApproval) {
-            return Some(AgentActivity::Waiting);
-        }
-        statuses.iter().any(|status| is_working(status)).then_some(AgentActivity::Working)
+            .map(|thread| ActiveDot::of(&ActiveThread { id: thread.id.clone(), unread: false, touched_at_ms: thread.updated_at_ms }, thread, shown));
+        held.chain(at_work).collect()
     }
-}
-
-/// What coding agents do in a project's folder.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub(super) enum AgentActivity {
-    /// One works in a turn.
-    Working,
-    /// One waits for the user: an approval, or an answer to its question.
-    Waiting,
 }
 
 /// Whether a thread in `status` has its agent at work: in a turn, or waiting on an approval.

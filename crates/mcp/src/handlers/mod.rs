@@ -4,6 +4,7 @@
 mod activity;
 mod artifacts;
 mod chat;
+mod clipboard;
 mod debugging;
 mod diagnostics;
 mod editing;
@@ -179,7 +180,7 @@ async fn server_tool(ide: &Model<Ide>, tool: Tool, args: &ToolArgs) -> anyhow::R
         Tool::CloseFile => editing::close_file(ide, args),
         Tool::ReloadFile => editing::reload_file(ide, args),
         Tool::MoveFileTab => editing::move_file_tab(ide, args),
-        Tool::SetMarkdownView => editing::set_markdown_view(ide, args),
+        Tool::SetFileView => editing::set_file_view(ide, args),
         Tool::SearchFiles => explorer::search_files(ide, args).await,
         Tool::ListFiles => explorer::list_files(ide, args),
         Tool::RunExplorerAction => explorer::run_explorer_action(ide, args),
@@ -230,6 +231,7 @@ async fn server_tool(ide: &Model<Ide>, tool: Tool, args: &ToolArgs) -> anyhow::R
         Tool::PublishArtifact => artifacts::publish_artifact(ide, args),
         Tool::ListArtifacts => artifacts::list_artifacts(ide, args),
         Tool::GetArtifact => artifacts::get_artifact(ide, args),
+        Tool::CopyToClipboard => clipboard::copy_to_clipboard(ide, args),
     }
 }
 

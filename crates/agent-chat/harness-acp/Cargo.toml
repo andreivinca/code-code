@@ -1,0 +1,21 @@
+[package]
+name = "agent-chat-harness-acp"
+description = "ACP harnesses (OpenCode, Antigravity, Kiro, Copilot, …): Agentloft's loft-harness-acp, changed so a thread's model is applied or its turn fails"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[dependencies]
+base64 = "0.22"
+loft-protocol.workspace = true
+loft-harness.workspace = true
+loft-config.workspace = true
+tokio.workspace = true
+serde_json.workspace = true
+anyhow.workspace = true
+tracing.workspace = true
+
+# Unsafe code is denied, as in Agentloft's crates.
+[lints.rust]
+unsafe_code = "deny"

@@ -23,6 +23,13 @@ impl Shell {
         }
     }
 
+    /// Show the project at `ix` with its chat in the Chat panel, open at `thread`; remembered.
+    pub fn show_chat_thread(&mut self, ix: usize, thread: String, cx: &mut Context<Self>) {
+        if let Err(error) = self.ide.update(|ide| ide.show_chat(Some(ix), Some(thread))) {
+            self.show_error("Could not show the thread", &format!("{error:#}"), cx);
+        }
+    }
+
     /// Hide the Chat panel while it shows a chat, else show the chat of the project shown.
     pub fn toggle_chat_panel(&mut self, cx: &mut Context<Self>) {
         let (shown, active) = {

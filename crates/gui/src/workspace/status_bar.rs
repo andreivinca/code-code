@@ -58,7 +58,7 @@ impl WorkspaceView {
                 };
                 Some(format!("Ln: {}   Ch: {}   {eol}   {encoding}", pos.line + 1, pos.character + 1))
             }
-            Content::Diff { .. } | Content::View(_) => None,
+            Content::Diff { .. } | Content::View(_) | Content::Image => None,
         });
         let port = self.mcp_port();
         let mcp_url = code_code_mcp::local_url(port);

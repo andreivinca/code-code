@@ -151,7 +151,7 @@ work on workpc. Every tool that acts on a project takes it.
 | `close_file` | `path` (required), `discard` (default false), `project` | Closes the file's tab; with unsaved changes only when `discard` (they are lost). |
 | `reload_file` | `path` (required), `project` | Reads an open file again from disk into its tab, throwing its unsaved changes away. |
 | `move_file_tab` | `path`, `to` (both required: a zero-based tab index), `project` | Moves the open file's tab there, as dragging it does; the same tab stays active and the project remembers the order. Returns `open_files` in their new order. |
-| `set_markdown_view` | `path`, `view` (both required; `view` is `source` or `preview`), `project` | Shows an open Markdown file's tab as its source in the editor or rendered, as the Source / Preview switch above it does. A Markdown file opens rendered, and each tab keeps its view while it is open. Returns `path` and `view`. |
+| `set_file_view` | `path`, `view` (both required; `view` is `source` or `preview`), `project` | Shows an open Markdown or SVG file's tab as its source in the editor or rendered (an SVG as its picture), as the Source / Preview switch above it does. Such a file opens rendered, and each tab keeps its view while it is open. Returns `path` and `view`. |
 | `search_files` | `query` (required), `match_case`, `whole_word`, `regex` (all default false), `max_matches` (default 200), `project` | The Search panel: the matching lines of the project's files (those the explorer lists), each with 1-based `line`, `column` and `text`. Reads the saved files. Returns `total_matches` and `truncated`. |
 | `list_files` | `path` (a row to start from), `depth` (default 3), `project` | The explorer's tree: each row's `row` id, `label`, `kind` (`root`, `group`, `project`, `folder`, `file`), `path` and the `actions` of its context menu; rows below `depth` give `children_count`. |
 | `run_explorer_action` | `row`, `action` (both required: an id and an action label from `list_files`), `project` | Does what that context menu entry does: build one project of a solution, Set as Startup Project, open its file. A build runs on; follow it with `get_status` and `get_build_errors`. |
@@ -198,6 +198,7 @@ work on workpc. Every tool that acts on a project takes it.
 | `publish_artifact` | `title` (required), `html` or `path` (an `.html` file), `thread`, `machine` | Shows the user a web page the agent made (a diagram, a chart, a report): the chat shows it as a card that opens it in the system's browser. Publishing the same title again makes a new version of the same artifact, which the open page loads by itself, keeping its scroll. See [Artifacts](#artifacts). Returns its `thread`, `name`, `version` and `url`. |
 | `list_artifacts` | `thread`, `machine` | A thread's artifacts (every thread's without one), newest first: `thread`, `name`, `title`, `version`, `updated_at_ms` and `url`. |
 | `get_artifact` | `thread` (required), `name` (required), `version`, `content` (default true), `machine` | An artifact as `list_artifacts` gives it, with the page of its newest version (or of `version`) as `html`. |
+| `copy_to_clipboard` | `text` (required) | Puts `text` on the user's clipboard, as a terminal program's copy (OSC 52) does: the window of this machine's code-code takes it, and from a machine added to another code-code it goes on to that one's window, machine by machine, when it shows a project or a chat of the machine. For an agent asked to copy something, whose shell's `pbcopy`, `xclip` or `wl-copy` reach only its own machine. Returns `copied_characters`. |
 
 ### UI tools
 
@@ -209,7 +210,7 @@ agents to use them only to show the user something.
 
 What a project shows is the engine's, so every window of the project follows it, on any machine:
 `open_file`, `navigate_back` / `navigate_forward`, `reveal_in_explorer`, `select_terminal`,
-`move_terminal`, `select_terminal_text`, `set_bottom_panel_visibility`, `move_file_tab`, `set_markdown_view`,
+`move_terminal`, `select_terminal_text`, `set_bottom_panel_visibility`, `move_file_tab`, `set_file_view`,
 `move_project`, `open_agent_instructions` and `select_view`.
 
 How the window lays itself out is the window's own, so the window adds these tools when it starts

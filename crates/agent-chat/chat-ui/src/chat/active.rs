@@ -1,6 +1,11 @@
 //! The thread switch at the start of a thread's header: one grouped button whose parts
 //! go back to the list of threads, show the active threads (one dot each, opening a
-//! drop-down of them to switch to or close) and start a new thread.
+//! drop-down of them to switch to or close) and start a new thread. The drop-down opens
+//! while the pointer is over the dots or over it, and stays open once the dots are
+//! clicked, until a click elsewhere.
+
+use std::time::Duration;
+
 
 use gpui_kit::assets::IconName;
 use gpui_kit::component::button::{Button, ButtonVariants as _};
@@ -11,132 +16,60 @@ use gpui_kit::{
     AnyElement, Context, FontWeight, InteractiveElement as _, IntoElement, ParentElement as _, SharedString,
     StatefulInteractiveElement as _, Styled as _, div, prelude::FluentBuilder as _, px,
 };
-use loft_protocol::{Thread, ThreadId, ThreadStatus};
+use loft_protocol::ThreadId;
 
 use super::ChatView;
-use super::threads::row_title;
-use crate::active::ActiveThread;
+use crate::active::{ActiveDot, DotState, dot, shown_dots};
 use crate::brand::agent_logo;
 use crate::press::ClaimsPress as _;
 use crate::theme::{GHOST_HOVER_OPACITY, Palette};
 
-/// The most dots the switch shows; the others are counted after them.
-const MOST_DOTS: usize = 6;
-
 /// The height of the switch, as the header's other buttons.
 const SWITCH_HEIGHT: gpui_kit::Pixels = px(28.);
 
-/// What the dot of an active thread says.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-enum DotState {
-    /// It is the thread shown.
-    Shown,
-    /// It waits for the user (an approval, an answer).
-    Waiting,
-    Working,
-    /// It finished working while another thread showed.
-    Unread,
-    Idle,
+/// How long the drop-down opened by the pointer waits once the pointer leaves, so it
+/// can cross from the dots to the drop-down.
+const HOVER_CLOSE_DELAY: Duration = Duration::from_millis(250);
+
+/// How the drop-down of the active threads is open.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+enum ListOpen {
+    #[default]
+    Closed,
+    /// While the pointer is over the dots or the drop-down.
+    Hovered,
+    /// Clicked open: until a click elsewhere.
+    Pinned,
 }
 
-impl DotState {
-    fn of(active: &ActiveThread, thread: &Thread, shown: Option<&ThreadId>) -> Self {
-        if shown == Some(&thread.id) {
-            return DotState::Shown;
-        }
-        match thread.status {
-            ThreadStatus::WaitingApproval => DotState::Waiting,
-            ThreadStatus::Running => DotState::Working,
-            _ if active.unread => DotState::Unread,
-            _ => DotState::Idle,
-        }
-    }
-
-    /// What the drop-down says of it after its title.
-    fn word(self) -> Option<&'static str> {
-        match self {
-            DotState::Shown | DotState::Idle => None,
-            DotState::Waiting => Some("Approve"),
-            DotState::Working => Some("working"),
-            DotState::Unread => Some("unread"),
-        }
-    }
+/// The drop-down of the active threads: how it is open, and where the pointer is.
+#[derive(Default)]
+pub(super) struct ActiveList {
+    open: ListOpen,
+    over_dots: bool,
+    over_list: bool,
+    /// Closes the drop-down the pointer left, once [`HOVER_CLOSE_DELAY`] has passed.
+    closing: Option<gpui_kit::Task<()>>,
 }
 
-/// An active thread as the switch shows it.
-struct Dot {
-    id: ThreadId,
-    harness: String,
-    title: String,
-    state: DotState,
-}
+impl ActiveList {
+    fn is_open(&self) -> bool {
+        self.open != ListOpen::Closed
+    }
 
-/// Which of `states` show a dot, in their order: at most [`MOST_DOTS`], the idle ones
-/// left out first.
-fn shown_dots(states: &[DotState]) -> Vec<usize> {
-    let busy = states.iter().filter(|state| **state != DotState::Idle).count();
-    let mut idle_room = MOST_DOTS.saturating_sub(busy);
-    let mut shown = Vec::new();
-    for (ix, state) in states.iter().enumerate() {
-        if *state != DotState::Idle {
-            shown.push(ix);
-        } else if idle_room > 0 {
-            idle_room -= 1;
-            shown.push(ix);
-        }
-    }
-    shown.truncate(MOST_DOTS);
-    shown
-}
-
-/// "4 active threads · 1 waits for you · 2 working": what the dots stand for.
-fn summary(states: &[DotState]) -> String {
-    let count = |wanted: DotState| states.iter().filter(|state| **state == wanted).count();
-    let mut parts = vec![match states.len() {
-        1 => "1 active thread".to_string(),
-        n => format!("{n} active threads"),
-    }];
-    match count(DotState::Waiting) {
-        0 => {}
-        1 => parts.push("1 waits for you".to_string()),
-        n => parts.push(format!("{n} wait for you")),
-    }
-    if count(DotState::Working) > 0 {
-        parts.push(format!("{} working", count(DotState::Working)));
-    }
-    if count(DotState::Unread) > 0 {
-        parts.push(format!("{} unread", count(DotState::Unread)));
-    }
-    parts.join(" · ")
-}
-
-/// The dot of a thread in `state`.
-fn dot(state: DotState, p: &Palette) -> AnyElement {
-    let dot = div().flex_none().size(px(8.)).rounded_full();
-    match state {
-        DotState::Shown => dot.bg(p.foreground).into_any_element(),
-        DotState::Waiting => dot.bg(p.warning).into_any_element(),
-        DotState::Working => crate::items::pulsing_dot(8., p),
-        DotState::Unread => dot.bg(p.info).into_any_element(),
-        DotState::Idle => dot.border_1().border_color(p.muted_foreground).into_any_element(),
+    fn close(&mut self) {
+        self.open = ListOpen::Closed;
+        self.over_list = false;
+        self.closing = None;
     }
 }
 
 impl ChatView {
     /// The active threads as the switch shows them, in the order they became active.
-    fn dots(&self, cx: &gpui_kit::App) -> Vec<Dot> {
+    fn dots(&self, cx: &gpui_kit::App) -> Vec<ActiveDot> {
         let store = self.store.read(cx);
         let shown = store.selected.as_ref();
-        store
-            .active_threads()
-            .into_iter()
-            .map(|(active, thread)| Dot {
-                id: thread.id.clone(),
-                harness: thread.harness.as_str().to_string(),
-                title: row_title(thread),
-                state: DotState::of(&active, thread, shown),
-            })
-            .collect()
+        store.active_threads().into_iter().map(|(active, thread)| ActiveDot::of(&active, thread, shown)).collect()
     }
 
     /// The thread switch: back to the list, the active threads' dots, a new thread.
@@ -186,7 +119,7 @@ impl ChatView {
     }
 
     /// The dots of the active threads, which open the drop-down of them.
-    fn render_dots(&self, dots: Vec<Dot>, p: &Palette, cx: &mut Context<Self>) -> AnyElement {
+    fn render_dots(&self, dots: Vec<ActiveDot>, p: &Palette, cx: &mut Context<Self>) -> AnyElement {
         let states: Vec<DotState> = dots.iter().map(|dot| dot.state).collect();
         let shown = shown_dots(&states);
         let hidden = dots.len() - shown.len();
@@ -196,7 +129,6 @@ impl ChatView {
             .rounded(px(0.))
             .h(SWITCH_HEIGHT)
             .px(px(9.))
-            .tooltip(summary(&states))
             .child(
                 h_flex()
                     .gap(px(5.))
@@ -205,14 +137,11 @@ impl ChatView {
                     .when(hidden > 0, |d| d.child(div().text_xs().child(format!("+{hidden}")))),
             );
         let view = cx.entity().downgrade();
-        Popover::new("active-threads-popover")
+        let popover = Popover::new("active-threads-popover")
             .anchor(gpui_kit::Anchor::TopLeft)
             .p_0()
-            .open(self.active_open)
-            .on_open_change(cx.listener(|this, open: &bool, _, cx| {
-                this.active_open = *open;
-                cx.notify();
-            }))
+            .open(self.active_list.is_open())
+            .on_open_change(cx.listener(|this, open: &bool, _, cx| this.on_list_open_change(*open, cx)))
             .trigger(trigger)
             .content(move |_, _, cx| {
                 let p = Palette::of(cx);
@@ -220,12 +149,64 @@ impl ChatView {
                     Some(view) => view.update(cx, |view, cx| view.render_active_list(&p, cx)),
                     None => div().into_any_element(),
                 }
-            })
+            });
+        div()
+            .id("active-threads-dots")
+            .h_full()
+            .on_hover(cx.listener(|this, hovered: &bool, _, cx| {
+                this.active_list.over_dots = *hovered;
+                this.follow_pointer(cx);
+            }))
+            .child(popover)
             .into_any_element()
     }
 
+    /// The pointer came over the dots or the drop-down, or left them: it opens the
+    /// drop-down, which closes a moment after it left both, unless it was clicked open.
+    fn follow_pointer(&mut self, cx: &mut Context<Self>) {
+        let list = &mut self.active_list;
+        let over = list.over_dots || list.over_list;
+        match (list.open, over) {
+            (ListOpen::Closed, true) => {
+                list.open = ListOpen::Hovered;
+                list.closing = None;
+            }
+            (ListOpen::Hovered, true) => list.closing = None,
+            (ListOpen::Hovered, false) => {
+                list.closing = Some(cx.spawn(async move |this, cx| {
+                    cx.background_executor().timer(HOVER_CLOSE_DELAY).await;
+                    let _ = this.update(cx, |this, cx| {
+                        let list = &this.active_list;
+                        if list.open == ListOpen::Hovered && !list.over_dots && !list.over_list {
+                            this.active_list.close();
+                            cx.notify();
+                        }
+                    });
+                }));
+            }
+            (ListOpen::Pinned, _) | (ListOpen::Closed, false) => {}
+        }
+        cx.notify();
+    }
+
+    /// The drop-down asks to open (the dots were clicked) or to close (a click elsewhere,
+    /// or on the dots again). A click on the dots of a drop-down the pointer opened keeps
+    /// it open.
+    fn on_list_open_change(&mut self, open: bool, cx: &mut Context<Self>) {
+        let list = &mut self.active_list;
+        match (open, list.open) {
+            (true, _) => {
+                list.open = ListOpen::Pinned;
+                list.closing = None;
+            }
+            (false, ListOpen::Hovered) if list.over_dots => list.open = ListOpen::Pinned,
+            (false, _) => list.close(),
+        }
+        cx.notify();
+    }
+
     /// The drop-down of the active threads: each with its dot, agent, title and state,
-    /// opened by a click and closed by its ×.
+    /// a click on one opens it and its × closes it.
     fn render_active_list(&self, p: &Palette, cx: &mut Context<Self>) -> AnyElement {
         let dots = self.dots(cx);
         let header = h_flex()
@@ -249,15 +230,20 @@ impl ChatView {
                     .child("Close idle"),
             );
         v_flex()
+            .id("active-threads-list")
             .w(px(400.))
             .pb_1p5()
+            .on_hover(cx.listener(|this, hovered: &bool, _, cx| {
+                this.active_list.over_list = *hovered;
+                this.follow_pointer(cx);
+            }))
             .child(header)
             .children(dots.into_iter().map(|dot| self.render_active_row(dot, p, cx)))
             .into_any_element()
     }
 
     /// The row of an active thread in the drop-down.
-    fn render_active_row(&self, dot_of: Dot, p: &Palette, cx: &mut Context<Self>) -> AnyElement {
+    fn render_active_row(&self, dot_of: ActiveDot, p: &Palette, cx: &mut Context<Self>) -> AnyElement {
         let (open_id, close_id) = (dot_of.id.clone(), dot_of.id.clone());
         let word = dot_of.state.word().map(|word| match dot_of.state {
             DotState::Waiting => div()
@@ -314,7 +300,7 @@ impl ChatView {
             .child(close)
             .claims_press()
             .on_click(cx.listener(move |this, _, _, cx| {
-                this.active_open = false;
+                this.active_list.close();
                 this.open_listed(open_id.clone(), cx);
             }))
             .into_any_element()
@@ -332,28 +318,9 @@ impl ChatView {
         match next {
             Some(next) => self.open_listed(next, cx),
             None => {
-                self.active_open = false;
+                self.active_list.close();
                 self.show_threads(cx);
             }
         }
-    }
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn the_idle_dots_are_left_out_first() {
-        use DotState::*;
-        let states = [Idle, Shown, Idle, Working, Idle, Waiting, Idle, Unread, Idle];
-        assert_eq!(shown_dots(&states), vec![0, 1, 2, 3, 5, 7]);
-    }
-
-    #[test]
-    fn the_summary_counts_what_matters() {
-        use DotState::*;
-        assert_eq!(summary(&[Shown, Waiting, Working, Idle]), "4 active threads · 1 waits for you · 1 working");
-        assert_eq!(summary(&[Shown]), "1 active thread");
     }
 }

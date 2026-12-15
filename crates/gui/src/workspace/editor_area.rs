@@ -14,7 +14,7 @@ use gpui_kit::component::{ActiveTheme as _, Icon, InteractiveElementExt as _, Si
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
 
-use super::editors::DocView;
+use super::editors::{DocView, Preview};
 use super::{TabKind, TabStrip, WorkspaceView, query_bar};
 use crate::panels::find_bar::FindBar;
 use crate::theme;
@@ -69,18 +69,17 @@ impl WorkspaceView {
         };
         let query_bar = self.render_query_bar(id, cx).filter(|_| self.runs_document(id));
         let path = self.model.read().document(id).map(|d| d.path.clone()).unwrap_or_default();
-        let header = match doc.markdown_view() {
-            Some(shown) => Some(self.render_markdown_header(id, shown, cx)),
+        let header = match doc.file_view() {
+            Some(shown) => Some(self.render_file_view_header(id, shown, cx)),
             None if document::is_web_page(&path) => Some(self.render_web_page_header(path.clone(), cx)),
             None => None,
         };
         if let Some(preview) = doc.shown_preview() {
-            return v_flex()
-                .size_full()
-                .bg(background)
-                .children(header)
-                .child(self.render_markdown_preview(&path, preview, cx))
-                .into_any_element();
+            let rendered = match preview {
+                Preview::Markdown(state) => self.render_markdown_preview(&path, state, cx),
+                Preview::Svg(picture) => div().flex_1().min_h_0().child(self.render_picture(&path, picture, cx)).into_any_element(),
+            };
+            return v_flex().size_full().bg(background).children(header).child(rendered).into_any_element();
         }
         let shown = div()
             .size_full()
@@ -121,6 +120,7 @@ impl WorkspaceView {
                     )
                 }
                 DocView::View(target) => el.child(self.render_view(*target, cx)),
+                DocView::Image(picture) => el.child(self.render_picture(&path, picture, cx)),
             })
             .into_any_element();
         match self.render_query_results(id, cx) {

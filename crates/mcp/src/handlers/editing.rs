@@ -5,7 +5,7 @@ use std::path::Path;
 
 use code_code_core::events::DocumentId;
 use code_code_core::runtime::Model;
-use code_code_core::workspace::{MarkdownView, SaveError, SaveFailure, Unsaved, Workspace, WorkspaceState as _};
+use code_code_core::workspace::{FileView, SaveError, SaveFailure, Unsaved, Workspace, WorkspaceState as _};
 use code_code_core::Ide;
 use serde_json::{Value, json};
 
@@ -146,18 +146,18 @@ pub(super) fn move_file_tab(ide: &Model<Ide>, args: &ToolArgs) -> anyhow::Result
     Ok(json!({ "moved": path, "to": to, "open_files": open }))
 }
 
-/// Show an open Markdown file's tab as its source or rendered.
-pub(super) fn set_markdown_view(ide: &Model<Ide>, args: &ToolArgs) -> anyhow::Result<Value> {
+/// Show an open Markdown or SVG file's tab as its source or rendered.
+pub(super) fn set_file_view(ide: &Model<Ide>, args: &ToolArgs) -> anyhow::Result<Value> {
     let (path, workspace) = path_and_workspace(ide, args)?;
     let name = args.required_string("view")?;
     let view = match name {
-        "source" => MarkdownView::Source,
-        "preview" => MarkdownView::Preview,
+        "source" => FileView::Source,
+        "preview" => FileView::Preview,
         other => anyhow::bail!("Unknown view '{other}': source or preview"),
     };
     workspace.update(|w| {
         let id = open_document(w, &path)?;
-        w.set_markdown_view(id, view)
+        w.set_file_view(id, view)
     })?;
     Ok(json!({ "path": path, "view": name }))
 }

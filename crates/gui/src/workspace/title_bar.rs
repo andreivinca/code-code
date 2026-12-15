@@ -2,6 +2,12 @@
 //! chip for the project plugin's run menu, such as the startup, launch profile
 //! and configuration; Run and Debug, and while something runs, stepping,
 //! Restart and Stop).
+//!
+//! The toolbar keeps its buttons in the window: when it does not fit beside the
+//! tabs, its chip shrinks to its icon, the menu still under it.
+
+use std::cell::{Cell, RefCell};
+use std::rc::Rc;
 
 use gpui_kit::component::button::Button;
 use gpui_kit::component::menu::{DropdownMenu as _, PopupMenu, PopupMenuItem};
@@ -35,10 +41,12 @@ impl WorkspaceView {
         let doc_tabs = self.editor_area_visible().then(|| self.render_doc_tabs(cx)).flatten();
         let rest = self
             .size_beside_column(column_width, h_flex())
+            .relative()
             .h_full()
             .items_center()
             .child(div().flex_1().min_w_0().h_full().overflow_hidden().children(doc_tabs))
-            .child(self.render_toolbar(cx));
+            .child(self.render_toolbar(cx))
+            .child(self.toolbar_fit.measure(|fit| &fit.rest));
         // No bottom border: the left part joins the panels below, the active tab the editor.
         TitleBar::new().pl_0().border_b_0().child(
             h_flex()
@@ -50,6 +58,7 @@ impl WorkspaceView {
                 .items_center()
                 // Never over the window's buttons, after it.
                 .overflow_hidden()
+                .child(self.toolbar_fit.measure(|fit| &fit.bar))
                 .children(column)
                 .children(menu.map(|menu| {
                     h_flex().h_full().flex_none().px_2().when(cfg!(target_os = "macos"), |el| el.pl(TRAFFIC_LIGHTS)).child(menu)
@@ -173,7 +182,7 @@ impl WorkspaceView {
     fn render_toolbar(&self, cx: &mut Context<Self>) -> impl IntoElement {
         // Occlude the title bar's drag area: on Windows a press over it otherwise becomes a
         // window move and the buttons never get the click.
-        let toolbar = h_flex().occlude().flex_none().h_full().items_center().gap_1().px_2();
+        let toolbar = h_flex().occlude().relative().flex_none().h_full().items_center().gap_1().px_2().child(self.toolbar_fit.measure(|fit| &fit.toolbar));
         let workspace = self.model.read();
         let Some(menu) = workspace.run_menu() else {
             drop(workspace);
@@ -191,15 +200,23 @@ impl WorkspaceView {
     }
 
     /// The chip saying what runs (the startup) and how (launch profile, configuration);
-    /// its menu, the plugin's run menu, chooses them.
+    /// its menu, the plugin's run menu, chooses them. Only its icon shows, with the rest
+    /// in its tooltip, while the toolbar does not fit.
     fn render_run_target(&self, menu: RunMenu, cx: &mut Context<Self>) -> AnyElement {
         let (muted, border) = (cx.theme().muted_foreground, cx.theme().border);
         let weak = cx.weak_entity();
         let RunMenu { label, detail, sections } = menu;
-        buttons::filled_button(Button::new("run-target"), cx)
-            .icon(Icon::new(IconName::Frame).text_color(rgb(theme::ACCENT)))
-            .label(label)
-            .child(div().pl_1p5().border_l_1().border_color(border).text_color(muted).child(detail))
+        let says = format!("{label} · {detail}");
+        let compact = self.toolbar_fit.compact(&says);
+        let icon = Icon::new(IconName::Frame).text_color(rgb(theme::ACCENT));
+        let chip = buttons::filled_button(Button::new("run-target"), cx);
+        let chip = match compact {
+            // A child rather than the button's icon: a button with only an icon is a small
+            // square, too narrow for the icon and the dropdown's caret.
+            true => chip.child(icon).tooltip(says.clone()),
+            false => chip.icon(icon).label(label).child(div().pl_1p5().border_l_1().border_color(border).text_color(muted).child(detail)),
+        };
+        let chip = chip
             .small()
             .dropdown_caret(true)
             .dropdown_menu(move |menu, _, _| {
@@ -219,8 +236,9 @@ impl WorkspaceView {
                     }
                 }
                 menu
-            })
-            .into_any_element()
+            });
+        let fit = self.toolbar_fit.measure_chip(says, compact);
+        div().relative().child(chip).child(fit).into_any_element()
     }
 
     /// Run (Ctrl+F5) and Debug (F5), while nothing runs.
@@ -280,6 +298,77 @@ impl WorkspaceView {
     }
 }
 
+/// What the title bar measured last, to tell whether the run toolbar fits beside the
+/// document tabs with its chip whole.
+#[derive(Default)]
+pub(super) struct ToolbarFit(Rc<Measures>);
+
+#[derive(Default)]
+struct Measures {
+    /// The title bar's content, which ends where the window's buttons begin.
+    bar: Cell<Bounds<Pixels>>,
+    /// The part the document tabs and the toolbar share.
+    rest: Cell<Bounds<Pixels>>,
+    toolbar: Cell<Bounds<Pixels>>,
+    chip: Cell<Bounds<Pixels>>,
+    /// The width of the whole chip and what it said, measured while it showed whole.
+    whole_chip: RefCell<Option<(String, Pixels)>>,
+}
+
+impl Measures {
+    /// The width the document tabs and the toolbar have: of their part, what the bar shows.
+    fn room(&self) -> Pixels {
+        let (bar, rest) = (self.bar.get(), self.rest.get());
+        rest.right().min(bar.right()) - rest.left()
+    }
+}
+
+impl ToolbarFit {
+    /// Whether the chip saying `says` is to show only its icon: the toolbar, with the
+    /// chip whole, is wider than its room. Until the whole chip has been measured, it shows whole.
+    fn compact(&self, says: &str) -> bool {
+        let measures = &self.0;
+        match &*measures.whole_chip.borrow() {
+            Some((said, whole)) if said == says => measures.toolbar.get().size.width - measures.chip.get().size.width + *whole > measures.room(),
+            _ => false,
+        }
+    }
+
+    /// An element over its parent that measures the parent into `field`; the title bar
+    /// is drawn again when it changed.
+    fn measure(&self, field: fn(&Measures) -> &Cell<Bounds<Pixels>>) -> impl IntoElement {
+        let measures = self.0.clone();
+        canvas(
+            move |bounds, window, _| {
+                if field(&measures).replace(bounds) != bounds {
+                    window.request_animation_frame();
+                }
+            },
+            |_, _, _, _| {},
+        )
+        .absolute()
+        .inset_0()
+    }
+
+    /// An element over the chip saying `says` that measures it, and remembers its whole
+    /// width while it is not `compact`.
+    fn measure_chip(&self, says: String, compact: bool) -> impl IntoElement {
+        let measures = self.0.clone();
+        canvas(
+            move |bounds, window, _| {
+                if measures.chip.replace(bounds) != bounds {
+                    window.request_animation_frame();
+                }
+                if !compact {
+                    *measures.whole_chip.borrow_mut() = Some((says, bounds.size.width));
+                }
+            },
+            |_, _, _, _| {},
+        )
+        .absolute()
+        .inset_0()
+    }
+}
 
 /// A checkable entry of the run target menu; choosing it selects it in `section`.
 fn choice_item(menu: PopupMenu, section: &str, choice: &RunChoice, weak: &WeakEntity<WorkspaceView>) -> PopupMenu {

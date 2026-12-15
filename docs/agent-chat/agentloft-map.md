@@ -28,7 +28,7 @@ The same shape fits code-code: the agent runs where the engine runs, possibly on
 | `loft-harness` | 1,123 | protocol, view | **Yes.** The `Harness` / `SessionHandle` / `SessionCommand` / `HarnessEvent` abstraction, plus a fake harness for tests. |
 | `loft-harness-claude` | 3,480 | harness, protocol, view, config | **Yes.** |
 | `loft-harness-codex` | 3,681 | harness, protocol, config | **Yes.** |
-| `loft-harness-acp` | 9,233 | harness, protocol, config | **Yes.** |
+| `loft-harness-acp` | 9,233 | harness, protocol, config | **Yes**, copied to `crates/agent-chat/harness-acp` and changed (D-08). |
 | `loft-config` | 2,810 | none | **Only the parts the harnesses read** (agent binaries, arguments). |
 | `loft-core` | 61,855 | almost everything | **Only `thread.rs`** and what it needs; the rest is the app (worktrees, browser, devices, automations…). |
 | `loft-client` | 1,708 | protocol, config | **`model.rs`** (thread model). The transports (`local`, `ssh`, `web`, `native`) are replaced by code-code's own engine and remote plugin. |

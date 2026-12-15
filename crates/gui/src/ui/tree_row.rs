@@ -33,9 +33,9 @@ pub fn chevron(entry: &TreeEntry, color: Hsla) -> AnyElement {
 /// take in a row that has none (`None`).
 pub fn disclosure(expanded: Option<bool>, color: Hsla) -> AnyElement {
     let Some(expanded) = expanded else {
-        return div().w(ARROW_WIDTH).into_any_element();
+        return div().w(ARROW_WIDTH).flex_none().into_any_element();
     };
-    Icon::new(chevron_icon(expanded)).xsmall().text_color(color).into_any_element()
+    Icon::new(chevron_icon(expanded)).xsmall().flex_none().text_color(color).into_any_element()
 }
 
 /// The arrow of a row whose children show (`expanded`) or not.

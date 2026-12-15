@@ -1,6 +1,7 @@
 //! A Markdown file's tab: a header with a Source / Preview switch over the file,
 //! which shows rendered (the default) or in the editor. The engine keeps which one
-//! each tab shows ([`Command::SetMarkdownView`]), so every window follows it.
+//! each tab shows ([`Command::SetFileView`]), so every window follows it. An SVG
+//! file's tab has the same switch over its picture (see `image_tab`).
 //!
 //! A link in the rendered text opens in the browser when it is a web or mail
 //! link, and in a tab when it names a file, from the Markdown file's folder.
@@ -8,7 +9,7 @@
 use std::path::{Path, PathBuf};
 
 use code_code_core::events::DocumentId;
-use code_code_core::workspace::{Command, MarkdownView};
+use code_code_core::workspace::{Command, FileView};
 use gpui_kit::assets::IconName as AssetIcon;
 use gpui_kit::component::button::ButtonGroup;
 use gpui_kit::component::text::{TextView, TextViewState};
@@ -18,19 +19,20 @@ use super::WorkspaceView;
 use crate::ui::{buttons, panel_header};
 
 impl WorkspaceView {
-    /// The header of Markdown document `id`'s tab, showing it as `shown`.
-    pub(super) fn render_markdown_header(&self, id: DocumentId, shown: MarkdownView, cx: &mut Context<Self>) -> AnyElement {
-        let source = shown == MarkdownView::Source;
+    /// The header of document `id`'s tab, a file that can be shown rendered (Markdown,
+    /// SVG), showing it as `shown`.
+    pub(super) fn render_file_view_header(&self, id: DocumentId, shown: FileView, cx: &mut Context<Self>) -> AnyElement {
+        let source = shown == FileView::Source;
         let switch = ButtonGroup::new("markdown-view")
             .child(buttons::switch_button("markdown-source", AssetIcon::CodeXml, "Source", source, cx))
             .child(buttons::switch_button("markdown-preview", AssetIcon::Eye, "Preview", !source, cx))
             .on_click(cx.listener(move |this, clicked: &Vec<usize>, window, cx| {
                 let view = if clicked.contains(&0) {
-                    MarkdownView::Source
+                    FileView::Source
                 } else {
-                    MarkdownView::Preview
+                    FileView::Preview
                 };
-                this.send(Command::SetMarkdownView { id, view }, window, cx);
+                this.send(Command::SetFileView { id, view }, window, cx);
             }));
         panel_header::header(cx).px_1().gap_1().child(switch).into_any_element()
     }

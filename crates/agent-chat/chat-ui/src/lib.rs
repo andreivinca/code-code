@@ -4,6 +4,7 @@
 //! `agent-chat-host` through [`store::AppStore`].
 
 pub mod active;
+pub mod agent_choice;
 mod artifacts;
 mod ask;
 pub mod assets;

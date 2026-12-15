@@ -82,7 +82,7 @@ pub enum Tool {
     CloseFile,
     ReloadFile,
     MoveFileTab,
-    SetMarkdownView,
+    SetFileView,
     SearchFiles,
     ListFiles,
     RunExplorerAction,
@@ -133,6 +133,7 @@ pub enum Tool {
     PublishArtifact,
     ListArtifacts,
     GetArtifact,
+    CopyToClipboard,
 }
 
 impl Tool {
@@ -151,7 +152,8 @@ impl Tool {
         match self {
             Tool::ListProjects | Tool::OpenProject | Tool::CloseProject | Tool::MoveProject | Tool::ListMachines
             | Tool::RemoveMachine | Tool::GetAgentInstructions | Tool::OpenAgentInstructions | Tool::ListProjectForms | Tool::TestProjectForm
-            | Tool::CreateProject | Tool::ExportView | Tool::PublishArtifact | Tool::ListArtifacts | Tool::GetArtifact => false,
+            | Tool::CreateProject | Tool::ExportView | Tool::PublishArtifact | Tool::ListArtifacts | Tool::GetArtifact
+            | Tool::CopyToClipboard => false,
             Tool::GetStatus | Tool::Build | Tool::GetBuildErrors | Tool::Start | Tool::Stop | Tool::Restart
             | Tool::GetTerminalOutput | Tool::ListTerminals | Tool::OpenTerminal | Tool::SelectTerminal | Tool::CloseTerminal
             | Tool::ExecuteTerminalCommand | Tool::SendTerminalInput | Tool::PasteTerminalImage | Tool::RenameTerminal
@@ -162,7 +164,7 @@ impl Tool {
             | Tool::CreateFile | Tool::CreateFolder | Tool::Rename | Tool::Move | Tool::CopyFile | Tool::Delete
             | Tool::GoToDefinition | Tool::FindReferences | Tool::GetFileOutline | Tool::GetHover | Tool::SearchSymbols | Tool::GetDiagnostics | Tool::ReadFile
             | Tool::EditFile | Tool::WriteFile | Tool::SaveFile | Tool::SaveAll
-            | Tool::CloseFile | Tool::ReloadFile | Tool::MoveFileTab | Tool::SetMarkdownView | Tool::SearchFiles | Tool::ListFiles | Tool::RunExplorerAction
+            | Tool::CloseFile | Tool::ReloadFile | Tool::MoveFileTab | Tool::SetFileView | Tool::SearchFiles | Tool::ListFiles | Tool::RunExplorerAction
             | Tool::GetGitChanges | Tool::RevertGitChanges | Tool::ListBranches | Tool::SwitchBranch | Tool::WaitForEvents | Tool::GetEditorContext
             | Tool::ListChatThreads | Tool::SendChatMessage | Tool::GetChatThread | Tool::StopChat | Tool::SetChatThread
             | Tool::ListChatModels | Tool::AnswerChatRequest | Tool::ManageChatQueue | Tool::RetryChatTurn
@@ -194,7 +196,7 @@ impl Tool {
             Tool::ListWorktrees | Tool::SwitchWorktree | Tool::OpenFile | Tool::NavigateBack | Tool::NavigateForward | Tool::RevealInExplorer
             | Tool::CreateFile | Tool::CreateFolder | Tool::Rename | Tool::Move | Tool::CopyFile | Tool::Delete | Tool::GoToDefinition
             | Tool::FindReferences | Tool::GetFileOutline | Tool::GetHover | Tool::SearchSymbols | Tool::GetDiagnostics | Tool::ReadFile
-            | Tool::EditFile | Tool::WriteFile | Tool::ReloadFile | Tool::MoveFileTab | Tool::SetMarkdownView | Tool::SearchFiles
+            | Tool::EditFile | Tool::WriteFile | Tool::ReloadFile | Tool::MoveFileTab | Tool::SetFileView | Tool::SearchFiles
             | Tool::ListFiles | Tool::RunExplorerAction | Tool::GetGitChanges | Tool::RevertGitChanges | Tool::ListBranches | Tool::SwitchBranch => Some(Feature::Files),
             Tool::GetTree | Tool::RefreshTree | Tool::RunTreeAction => Some(Feature::Tree),
             Tool::OpenQuery | Tool::RunQuery | Tool::CancelQuery | Tool::ListQueryContexts | Tool::SetQueryContext
@@ -210,7 +212,7 @@ impl Tool {
             | Tool::ListChatThreads | Tool::SendChatMessage | Tool::GetChatThread | Tool::StopChat | Tool::SetChatThread
             | Tool::ListChatModels | Tool::AnswerChatRequest | Tool::ManageChatQueue | Tool::RetryChatTurn | Tool::GetChatAgentInfo
             | Tool::ListProjectForms | Tool::TestProjectForm | Tool::CreateProject | Tool::EditProject | Tool::PublishArtifact
-            | Tool::ListArtifacts | Tool::GetArtifact => None,
+            | Tool::ListArtifacts | Tool::GetArtifact | Tool::CopyToClipboard => None,
         }
     }
 
@@ -228,7 +230,7 @@ impl Tool {
                 | Tool::SelectTerminalText
                 | Tool::SetBottomPanelVisibility
                 | Tool::MoveFileTab
-                | Tool::SetMarkdownView
+                | Tool::SetFileView
                 | Tool::MoveProject
                 | Tool::OpenAgentInstructions
                 | Tool::SelectView
@@ -319,7 +321,7 @@ mod tests {
             "continue", "step", "pause", "evaluate", "add_watch", "remove_watch", "get_watches", "create_file",
             "create_folder", "rename", "move", "copy_file", "delete", "go_to_definition", "find_references", "get_file_outline", "get_hover",
             "search_symbols", "get_diagnostics", "read_file", "edit_file",
-            "write_file", "save_file", "save_all", "close_file", "reload_file", "move_file_tab", "set_markdown_view", "search_files", "list_files",
+            "write_file", "save_file", "save_all", "close_file", "reload_file", "move_file_tab", "set_file_view", "search_files", "list_files",
             "run_explorer_action", "get_git_changes", "revert_git_changes", "list_branches", "switch_branch", "close_project",
             "move_project", "list_machines", "remove_machine", "wait_for_events", "get_editor_context",
             "get_agent_instructions", "open_agent_instructions", "list_chat_threads", "send_chat_message",
@@ -329,6 +331,7 @@ mod tests {
             "list_query_contexts", "set_query_context", "get_query_completions", "list_views", "get_view", "edit_view",
             "get_view_changes", "apply_view_changes", "refresh_view", "select_view", "close_view",
             "export_view", "edit_project", "publish_artifact", "list_artifacts", "get_artifact",
+            "copy_to_clipboard",
         ];
         let listed: Vec<String> = super::catalog(&[], &[], None).iter().map(|t| t["name"].as_str().unwrap_or_default().to_string()).collect();
         assert_eq!(listed, expected);
@@ -339,7 +342,7 @@ mod tests {
         let window_tool = json!({ "name": "select_right_panel_tab", "description": "Show a tab." });
         let listed = super::catalog(&[], &[window_tool], None);
         let find = |name: &str| listed.iter().find(|t| t["name"] == name).cloned().unwrap_or_default();
-        for name in ["select_right_panel_tab", "open_file", "reveal_in_explorer", "set_markdown_view"] {
+        for name in ["select_right_panel_tab", "open_file", "reveal_in_explorer", "set_file_view"] {
             assert!(find(name)["description"].as_str().unwrap_or_default().starts_with("UI tool: "), "{name}");
             assert_eq!(find(name)["_meta"]["code-code/category"], "ui", "{name}");
         }

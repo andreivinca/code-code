@@ -8,12 +8,13 @@ use std::collections::HashMap;
 use std::ops::Range;
 use std::path::Path;
 use std::rc::Rc;
+use std::sync::Arc;
 
 use code_code_core::debugger::LineEdit;
 use code_code_core::events::DocumentId;
 use code_code_core::language_server::utf16_column;
 use code_code_core::handle::{WeakWorkspaceHandle, WorkspaceHandle};
-use code_code_core::workspace::{Command, Content, MarkdownView, Reply, TextSource, ViewTarget};
+use code_code_core::workspace::{Command, Content, FileView, Reply, TextSource, ViewTarget};
 use code_code_core::{document, paths};
 use gpui_kit::component::diff::{DiffFile, DiffState};
 use gpui_kit::component::input::{
@@ -26,16 +27,18 @@ use lsp_types::{CompletionContext, CompletionItem, CompletionItemKind, Completio
 
 use super::WorkspaceView;
 use super::code_lens::CodeLens;
+use super::image_tab::{self, Picture};
 use crate::panels::find_bar::FindBar;
 use crate::theme;
 use crate::ui::icons;
 
-/// What a document's tab shows: a file to edit, a file's git changes (read-only), or a
-/// plugin's view (a table's rows), which is drawn from the workspace's state.
+/// What a document's tab shows: a file to edit, a file's git changes (read-only), a
+/// plugin's view (a table's rows), which is drawn from the workspace's state, or an image.
 pub(super) enum DocView {
     Editor(Entity<EditorState>),
     Diff(Entity<DiffState>),
     View(ViewTarget),
+    Image(Picture),
 }
 
 /// The view of one document.
@@ -51,10 +54,11 @@ pub(super) struct DocEditor {
     goes_to_definitions: bool,
     /// The reference counts above its symbols, while it goes to definitions.
     pub(super) code_lens: Option<CodeLens>,
-    /// How the tab shows a Markdown file, as the engine said last; `None` for other files.
-    markdown_view: Option<MarkdownView>,
-    /// The rendered Markdown, made the first time the tab shows it rendered.
-    preview: Option<Entity<TextViewState>>,
+    /// How the tab shows a file that can be shown rendered (Markdown, SVG), as the engine
+    /// said last; `None` for other files.
+    file_view: Option<FileView>,
+    /// The rendered file, made the first time the tab shows it rendered.
+    preview: Option<Preview>,
     /// The breakpoints and current statement its editor draws; none in a diff.
     _marks: Option<LineDecorationCollection>,
     _subscriptions: Vec<Subscription>,
@@ -69,7 +73,7 @@ impl DocEditor {
             cursor_revision: 0,
             goes_to_definitions: false,
             code_lens: None,
-            markdown_view: None,
+            file_view: None,
             preview: None,
             _marks: marks,
             _subscriptions: subscriptions,
@@ -79,30 +83,71 @@ impl DocEditor {
     pub(super) fn editor(&self) -> Option<&Entity<EditorState>> {
         match &self.view {
             DocView::Editor(editor) => Some(editor),
-            DocView::Diff(_) | DocView::View(_) => None,
+            DocView::Diff(_) | DocView::View(_) | DocView::Image(_) => None,
         }
     }
 
-    /// How the tab shows a Markdown file; `None` for other files.
-    pub(super) fn markdown_view(&self) -> Option<MarkdownView> {
-        self.markdown_view
+    /// How the tab shows a file that can be shown rendered; `None` for other files.
+    pub(super) fn file_view(&self) -> Option<FileView> {
+        self.file_view
     }
 
-    /// The rendered Markdown, while the tab shows it.
-    pub(super) fn shown_preview(&self) -> Option<&Entity<TextViewState>> {
-        self.preview.as_ref().filter(|_| self.markdown_view == Some(MarkdownView::Preview))
+    /// The rendered file, while the tab shows it.
+    pub(super) fn shown_preview(&self) -> Option<&Preview> {
+        self.preview.as_ref().filter(|_| self.file_view == Some(FileView::Preview))
     }
 
-    /// Show a Markdown file as the engine says (`None` once it is no longer one), its text being `text`.
-    fn show_markdown(&mut self, markdown_view: Option<MarkdownView>, text: &str, cx: &mut App) {
-        self.markdown_view = markdown_view;
-        match (markdown_view, &self.preview) {
+    fn shown_preview_mut(&mut self) -> Option<&mut Preview> {
+        self.preview.as_mut().filter(|_| self.file_view == Some(FileView::Preview))
+    }
+
+    /// Show the file `path` as the engine says (`None` once it can no longer be shown
+    /// rendered), its text being `text`.
+    fn show_file_view(&mut self, file_view: Option<FileView>, path: &Path, text: &str, cx: &mut App) {
+        self.file_view = file_view;
+        match (file_view, &mut self.preview) {
             (None, _) => self.preview = None,
-            (Some(MarkdownView::Source), _) => {}
-            (Some(MarkdownView::Preview), Some(preview)) => preview.update(cx, |state, cx| state.set_text(text, cx)),
-            (Some(MarkdownView::Preview), None) => self.preview = Some(cx.new(|cx| TextViewState::markdown(text, cx))),
+            (Some(FileView::Source), _) => {}
+            (Some(FileView::Preview), Some(preview)) => preview.set_text(text, cx),
+            (Some(FileView::Preview), None) => self.preview = Some(Preview::new(path, text, cx)),
         }
     }
+}
+
+/// A file shown rendered: Markdown as formatted text, an SVG image as its picture.
+pub(super) enum Preview {
+    Markdown(Entity<TextViewState>),
+    Svg(Picture),
+}
+
+impl Preview {
+    fn new(path: &Path, text: &str, cx: &mut App) -> Self {
+        match document::is_svg(path) {
+            true => Preview::Svg(svg_picture(text)),
+            false => Preview::Markdown(cx.new(|cx| TextViewState::markdown(text, cx))),
+        }
+    }
+
+    /// Render `text`, the file's text now.
+    fn set_text(&mut self, text: &str, cx: &mut App) {
+        match self {
+            Preview::Markdown(state) => state.update(cx, |state, cx| state.set_text(text, cx)),
+            Preview::Svg(picture) => *picture = svg_picture(text),
+        }
+    }
+
+    /// What takes the keyboard while the preview shows; a picture takes none.
+    fn focus_handle(&self, cx: &App) -> Option<FocusHandle> {
+        match self {
+            Preview::Markdown(state) => Some(state.read(cx).focus_handle().clone()),
+            Preview::Svg(_) => None,
+        }
+    }
+}
+
+/// The picture of an SVG image whose text is `text`.
+fn svg_picture(text: &str) -> Picture {
+    Picture::Shown(Arc::new(Image::from_bytes(ImageFormat::Svg, text.as_bytes().to_vec())))
 }
 
 #[derive(Default)]
@@ -129,14 +174,29 @@ impl Editors {
             return;
         };
         if let Some(preview) = doc.shown_preview() {
-            preview.read(cx).focus_handle().clone().focus(window, cx);
+            if let Some(handle) = preview.focus_handle(cx) {
+                handle.focus(window, cx);
+            }
             return;
         }
         match &doc.view {
             DocView::Editor(editor) => editor.update(cx, |e, cx| e.focus(window, cx)),
             DocView::Diff(state) => state.read(cx).focus_handle(cx).focus(window, cx),
-            DocView::View(_) => {}
+            DocView::View(_) | DocView::Image(_) => {}
         }
+    }
+
+    /// Show `picture` in image document `id`'s tab, unless the file changed since
+    /// `revision`, whose picture it is; returns whether it did.
+    pub(super) fn show_picture(&mut self, id: DocumentId, revision: u64, picture: Picture) -> bool {
+        let Some(doc) = self.0.get_mut(&id).filter(|doc| doc.text_revision == revision) else {
+            return false;
+        };
+        let DocView::Image(shown) = &mut doc.view else {
+            return false;
+        };
+        *shown = picture;
+        true
     }
 
     /// Make the editors draw the marks again after they changed.
@@ -160,13 +220,13 @@ impl Editors {
 
     /// Apply what others changed in document `id`: its text (the engine, or another
     /// window), its caret, whether its language server goes to definitions (it
-    /// may have been renamed), and how it shows a Markdown file.
+    /// may have been renamed), and how it shows a file that can be shown rendered.
     fn take_changes(&mut self, model: &WorkspaceHandle, id: DocumentId, window: &mut Window, cx: &mut Context<WorkspaceView>) {
         let Some(view) = self.0.get_mut(&id) else {
             return;
         };
         let own = model.frontend().map(TextSource::Frontend);
-        let (text, cursor, goes_to_definitions, markdown) = {
+        let (path, text, cursor, goes_to_definitions, file_view) = {
             let workspace = model.read();
             let Some(doc) = workspace.document(id) else {
                 return;
@@ -174,23 +234,25 @@ impl Editors {
             let version = doc.changes().version();
             let text = (version != view.text_revision).then(|| (version, Some(doc.changes().source()) != own, Shown::of(doc.content())));
             let cursor = (doc.cursor_revision() != view.cursor_revision).then(|| (doc.cursor_revision(), doc.cursor()));
-            let markdown = (doc.markdown_view() != view.markdown_view).then(|| (doc.markdown_view(), doc.text().unwrap_or_default().to_string()));
-            (text, cursor, workspace.goes_to_definitions(id), markdown)
+            let file_view = (doc.file_view() != view.file_view).then(|| (doc.file_view(), doc.text().unwrap_or_default().to_string()));
+            (doc.path.clone(), text, cursor, workspace.goes_to_definitions(id), file_view)
         };
-        if let Some((markdown_view, text)) = markdown {
-            view.show_markdown(markdown_view, &text, cx);
+        if let Some((file_view, text)) = file_view {
+            view.show_file_view(file_view, &path, &text, cx);
         }
         if let Some((revision, theirs, shown)) = text {
             view.text_revision = revision;
             match (&view.view, shown) {
                 (DocView::Editor(editor), Shown::Text(text)) => {
-                    if let Some(preview) = view.shown_preview() {
-                        preview.update(cx, |state, cx| state.set_text(&text, cx));
+                    let editor = editor.clone();
+                    if let Some(preview) = view.shown_preview_mut() {
+                        preview.set_text(&text, cx);
                     }
                     if theirs {
-                        replace_text(editor, text, window, cx);
+                        replace_text(&editor, text, window, cx);
                     }
                 }
+                (DocView::Image(_), Shown::Image) => image_tab::load(model, id, &path, revision, cx),
                 (DocView::Diff(state), Shown::Diff(Some(patch))) => {
                     let files = DiffFile::parse(&patch).unwrap_or_default();
                     state.update(cx, |state, cx| state.set_files(files, cx));
@@ -225,6 +287,7 @@ enum Shown {
     Text(String),
     Diff(Option<String>),
     View,
+    Image,
 }
 
 impl Shown {
@@ -233,6 +296,7 @@ impl Shown {
             Content::Text { text, .. } => Shown::Text(text.clone()),
             Content::Diff { patch, .. } => Shown::Diff(patch.clone()),
             Content::View(_) => Shown::View,
+            Content::Image => Shown::Image,
         }
     }
 }
@@ -268,6 +332,10 @@ fn open(model: &WorkspaceHandle, id: DocumentId, window: &mut Window, cx: &mut C
             editor
         }
         Shown::View => DocEditor::new(DocView::View(ViewTarget::Document(id)), None, text_revision, None, Vec::new()),
+        Shown::Image => {
+            image_tab::load(model, id, &path, text_revision, cx);
+            DocEditor::new(DocView::Image(Picture::Loading), None, text_revision, None, Vec::new())
+        }
         Shown::Diff(patch) => {
             let files = patch.as_deref().and_then(|patch| DiffFile::parse(patch).ok()).unwrap_or_default();
             let state = cx.new(|cx| DiffState::new(files, cx));

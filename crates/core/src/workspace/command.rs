@@ -10,7 +10,7 @@ use lsp_types::{LocationLink, Position, Range, Uri};
 use serde::{Deserialize, Serialize};
 
 use super::documents::describe_failures;
-use super::{DebugSection, GridEdit, MarkdownView, Reference, SaveError, Step, SymbolReferences, Unsaved, VariableTree, ViewTarget, Workspace, WorkspaceState as _};
+use super::{DebugSection, FileView, GridEdit, Reference, SaveError, Step, SymbolReferences, Unsaved, VariableTree, ViewTarget, Workspace, WorkspaceState as _};
 use crate::debugger::LineEdit;
 use crate::events::{DocumentId, Event, FrontendId, TerminalId};
 use crate::explorer;
@@ -49,8 +49,10 @@ pub enum Command {
     /// The frontend's editor changed the text to `text`.
     SetDocumentText { id: DocumentId, text: String },
     SetCursor { id: DocumentId, position: Position, selection: Option<Range> },
-    /// Show the Markdown document `id` as its source or rendered.
-    SetMarkdownView { id: DocumentId, view: MarkdownView },
+    /// Show document `id`, a file that can be shown rendered (Markdown, SVG), as its source or rendered.
+    SetFileView { id: DocumentId, view: FileView },
+    /// Answers [`Reply::Bytes`]: the bytes of image document `id`'s file.
+    ImageBytes { id: DocumentId },
     /// Line edits of an editor, which breakpoints follow.
     FollowEdits { id: DocumentId, edits: Vec<LineEdit> },
     OpenDiff { change: Change, root: PathBuf },
@@ -174,6 +176,7 @@ pub enum Reply {
     Saved(Result<(), SaveError>),
     Path(PathBuf),
     Text(Option<String>),
+    Bytes(Vec<u8>),
     Definitions(Vec<LocationLink>),
     References(Vec<Reference>),
     ReferenceCounts(Vec<SymbolReferences>),
@@ -249,7 +252,11 @@ impl Workspace {
             Command::MoveDocument { from, to } => self.move_document(from, to),
             Command::SetDocumentText { id, text } => self.set_document_text(id, text, origin),
             Command::SetCursor { id, position, selection } => self.set_cursor(id, position, selection),
-            Command::SetMarkdownView { id, view } => return unit(self.set_markdown_view(id, view)),
+            Command::SetFileView { id, view } => return unit(self.set_file_view(id, view)),
+            Command::ImageBytes { id } => {
+                let bytes = self.image_bytes(id);
+                return Box::pin(async move { bytes.await.map(Reply::Bytes) });
+            }
             Command::FollowEdits { id, edits } => self.follow_edits(id, &edits),
             Command::OpenDiff { change, root } => self.open_diff(change, root),
             Command::NavigateHistory { backward } => {

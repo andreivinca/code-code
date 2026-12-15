@@ -10,6 +10,7 @@ mod open;
 mod rows;
 mod tree;
 
+use agent_chat_ui::active::ActiveThreads as _;
 use gpui_kit::assets::IconName as AssetIcon;
 use gpui_kit::component::input::{Input, InputEvent, InputState};
 use gpui_kit::component::{ActiveTheme as _, Icon, Sizable as _, h_flex, v_flex};
@@ -19,10 +20,12 @@ use std::collections::HashMap;
 use std::rc::Rc;
 
 use super::Shell;
+use super::chat_active::ChatActiveThreads;
 use super::column::{self, ResizeDrag};
 use agents::AgentWatch;
 use code_code_chat::link::Opener;
 use code_code_core::state::{ProjectsView, SharedState};
+use loft_protocol::ThreadId;
 
 use crate::theme;
 use crate::ui::panel_header;
@@ -106,7 +109,9 @@ impl ProjectsPanel {
         let Some(shell) = self.shell.upgrade() else {
             return Vec::new();
         };
-        let ide = shell.read(cx).ide().read();
+        let engine = shell.read(cx).ide().clone();
+        let ide = engine.read();
+        let state = ide.state().borrow();
         ide.projects()
             .iter()
             .enumerate()
@@ -115,17 +120,19 @@ impl ProjectsPanel {
                 let handle = p.handle(ide.frontend());
                 let workspace = handle.as_ref().map(|w| w.read());
                 let machine = p.remote().map(|remote| remote.location());
-                let elsewhere = ide.chat_threads_elsewhere(machine.as_deref(), &p.dir().to_string_lossy());
+                let dir = p.dir().to_string_lossy().to_string();
+                let elsewhere = ide.chat_threads_elsewhere(machine.as_deref(), &dir);
+                let active = ChatActiveThreads::new(engine.clone(), machine.clone(), dir.clone()).list();
+                let shown = state.chat_thread(machine.as_deref(), &dir).map(ThreadId);
                 Row {
                     ix,
                     name: p.name().to_string().into(),
                     kind: p.kind().to_string(),
-                    branch: p.detail().to_string().into(),
                     path: p.path().to_path_buf(),
                     active: ide.active() == Some(ix),
                     run_state: workspace.as_ref().map(|w| w.run_state()),
                     dirty: workspace.is_some_and(|w| w.dirty_count() > 0),
-                    agents: self.agents.activity(machine.as_deref(), p.dir(), &elsewhere, cx),
+                    threads: self.agents.dots(machine.as_deref(), p.dir(), &active, &elsewhere, shown.as_ref(), cx),
                     machine,
                     editable: ide.is_editable(ix),
                 }

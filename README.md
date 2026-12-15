@@ -47,7 +47,7 @@ JavaScript code intelligence from TypeScript's. Runs on Windows and Linux.
   Codex or another agent working in its folder: streaming answers, tool calls, approvals and
   questions, a composer with files, images, `/` commands and `@` mentions, the model picker
   and find (Ctrl+F). It opens where it was left: the thread that was open, or the list of threads, as Agentloft's sidebar has it (search,
-  each thread's agent, title and state), with only the threads of the project's folder; the dashed **New thread** row at its top starts one, a row opens its chat,
+  each thread's agent, title and state), with only the threads of the project's folder; the purple **New thread** row at its top starts one, a row opens its chat,
   and the chat's Threads button goes back to the list. Beside it, one dot for each active thread (one that showed or
   worked, until it is closed or sits idle for a day; the list shows them first) opens a drop-down to switch to one or
   close it, and **+** starts a new thread. The agents run in agent-chat's host on the project's machine, so for a project
@@ -171,7 +171,7 @@ MCP Server URL). The port is `mcp_port` in `%APPDATA%\code-code\state.json`.
 | `read_file` / `edit_file` / `write_file` | Read a file as the editor has it; change it as typing does, live in every window |
 | `save_file` / `save_all` / `close_file` / `move_file_tab` | Ctrl+S, Save All, close a tab, move a tab |
 | `reload_file` | Read an open file again from disk, after `save_file` found it changed there |
-| `set_markdown_view` | Show a Markdown file's tab as its source or rendered |
+| `set_file_view` | Show a Markdown or SVG file's tab as its source or rendered |
 | `search_files` | The Search panel: text, whole word or regex in the project's files |
 | `get_file_outline` / `search_symbols` | A file's symbols with their lines / the project's symbols by name, from the language server |
 | `get_hover` | The signature, type and documentation of the symbol at a place, as the editor's hover shows it |
@@ -198,6 +198,7 @@ MCP Server URL). The port is `mcp_port` in `%APPDATA%\code-code\state.json`.
 | `add_machine` / `list_machines` / `remove_machine` | Add another machine's code-code over ssh, and show its projects and Lead / the machines added / remove one |
 | `list_remote_directory` / `open_remote_project` | A folder of a machine added / open a project there; tools given its path then run there |
 | `publish_artifact` / `list_artifacts` / `get_artifact` | Show the user a page the agent made, opened in their browser and reloaded with each new version / a thread's pages / read one |
+| `copy_to_clipboard` | Put text on the user's clipboard, from any machine, as a terminal program's copy does |
 
 The window adds tools for its own layout:
 

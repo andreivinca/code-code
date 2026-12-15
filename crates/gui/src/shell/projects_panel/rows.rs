@@ -1,18 +1,18 @@
-//! The rows of the Projects panel's projects: a tile of the project's kind with a dot
-//! while an agent is at work, its name over its branch, and at its end what it is doing
-//! (running, building) and whether it has unsaved files.
+//! The rows of the Projects panel's projects: a tile of the project's kind, its name over
+//! the dots of its chat's threads (as the chat's header shows them), and at its end what
+//! it is doing (running, building) and whether it has unsaved files.
 
 use std::path::PathBuf;
 use std::rc::Rc;
 
-use gpui_kit::assets::IconName as AssetIcon;
+use agent_chat_ui::active::{ActiveDot, dot as thread_dot, shown_dots};
+use agent_chat_ui::theme::Palette;
 use gpui_kit::component::menu::{ContextMenuExt as _, PopupMenuItem};
 use gpui_kit::component::tooltip::Tooltip;
 use gpui_kit::component::{ActiveTheme as _, Icon, IconName, Sizable as _, h_flex, v_flex};
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
 
-use super::agents::AgentActivity;
 use super::super::Shell;
 use code_code_core::plugin::FOLDER_KIND;
 use code_code_core::workspace::RunState;
@@ -31,7 +31,7 @@ pub(super) const TILE_ICON_SIZE: Pixels = px(14.);
 pub(super) const INSET: Pixels = px(10.);
 /// The space between a row's tile and its name.
 pub(super) const GAP: Pixels = px(10.);
-/// The line height of a project's name and its branch, a little tighter than the text's.
+/// The line height of a project's name and its dots, a little tighter than the text's.
 const NAME_LINES_HEIGHT: f32 = 1.5;
 
 /// A list of projects whose rows are reordered by dragging: the projects of one machine
@@ -46,16 +46,14 @@ pub(super) struct Row {
     pub(super) name: SharedString,
     /// The kind of project: a plugin's, or a folder.
     pub(super) kind: String,
-    /// The git branch of its folder; empty when it has none.
-    pub(super) branch: SharedString,
     pub(super) path: PathBuf,
     pub(super) active: bool,
     pub(super) run_state: Option<RunState>,
     pub(super) dirty: bool,
     /// The machine the project runs on; `None` for this one.
     pub(super) machine: Option<String>,
-    /// What coding agents do in the project's folder; `None` while none is at work.
-    pub(super) agents: Option<AgentActivity>,
+    /// The dots of its chat's threads: those active, then the others at work.
+    pub(super) threads: Vec<ActiveDot>,
     /// Whether it was made from a form, which edits it.
     pub(super) editable: bool,
 }
@@ -70,25 +68,37 @@ fn tile(icon: Icon, color: Hsla, active: bool, background: Hsla) -> Div {
     div().relative().size(TILE_SIZE).flex_none().flex().items_center().justify_center().rounded(px(7.)).bg(fill).child(icon.with_size(TILE_ICON_SIZE).text_color(ink))
 }
 
-/// The dot on the bottom right corner of row `ix`'s tile while agents are at work, as
-/// `activity` says: violet while one works, orange while one waits for the user; ringed
-/// with the row's background `ring` so it stands off the tile.
-fn agent_dot(ix: usize, activity: AgentActivity, ring: Hsla, cx: &App) -> Stateful<Div> {
-    let (color, says): (Hsla, &'static str) = match activity {
-        AgentActivity::Working => (rgb(theme::BADGE_TEXT).into(), "An agent is working"),
-        AgentActivity::Waiting => (cx.theme().warning, "An agent waits for you"),
-    };
-    div()
-        .id(("agent-dot", ix))
-        .absolute()
-        .bottom(px(-3.))
-        .right(px(-3.))
-        .size(px(10.))
-        .rounded_full()
-        .border_2()
-        .border_color(ring)
-        .bg(color)
-        .tooltip(move |window, cx| Tooltip::new(says).build(window, cx))
+/// The dots of the threads of row `ix`'s chat, as many as the chat's header shows, the
+/// idle ones left out first and the others counted after them. Hovering one names its
+/// thread; clicking it opens the thread in the project's chat.
+fn thread_dots(ix: usize, threads: Vec<ActiveDot>, shell: &WeakEntity<Shell>, cx: &App) -> Div {
+    let palette = Palette::of(cx);
+    let states: Vec<_> = threads.iter().map(|thread| thread.state).collect();
+    let shown = shown_dots(&states);
+    let hidden = threads.len() - shown.len();
+    let dots = threads.into_iter().enumerate().filter(|(at, _)| shown.contains(at)).map(|(_, thread)| {
+        let says: SharedString = match thread.state.word() {
+            Some(word) => format!("{} · {word}", thread.title).into(),
+            None => thread.title.clone().into(),
+        };
+        let shell = shell.clone();
+        let id = thread.id.0.clone();
+        div()
+            .id(SharedString::from(format!("thread-dot-{ix}-{id}")))
+            .p(px(2.))
+            .cursor_pointer()
+            .child(thread_dot(thread.state, &palette))
+            .tooltip(move |window, cx| Tooltip::new(says.clone()).build(window, cx))
+            .on_click(move |_, _, cx| {
+                cx.stop_propagation();
+                let _ = shell.update(cx, |shell, cx| shell.show_chat_thread(ix, id.clone(), cx));
+            })
+    });
+    h_flex()
+        .gap(px(2.))
+        .ml(px(-2.))
+        .children(dots)
+        .when(hidden > 0, |row| row.child(div().pl_1().text_xs().text_color(cx.theme().muted_foreground).child(format!("+{hidden}"))))
 }
 
 /// A short word at a row's end, in `color` on a tint of it, after `mark`.
@@ -114,10 +124,10 @@ fn activity(row: &Row) -> Option<Div> {
 }
 
 /// The row of a project at `position` of `list`, whose rows show the projects at `order`
-/// of the engine's list: the tile of its kind, its name over its branch, what it is doing,
+/// of the engine's list: the tile of its kind, its name over its chat's dots, what it is doing,
 /// and a dot while it has unsaved files. A right click edits one made from a form, and
 /// removes it. Dragged, it slides up and down its list.
-pub(super) fn project_row(row: Row, position: usize, list: &ProjectList, order: &Rc<[usize]>, shell: &WeakEntity<Shell>, cx: &App) -> AnyElement {
+pub(super) fn project_row(mut row: Row, position: usize, list: &ProjectList, order: &Rc<[usize]>, shell: &WeakEntity<Shell>, cx: &App) -> AnyElement {
     let theme = cx.theme();
     let (fg, muted, hover, active_bg) = (theme.foreground, theme.muted_foreground, theme.list_hover, theme.list_active);
     let ix = row.ix;
@@ -139,24 +149,11 @@ pub(super) fn project_row(row: Row, position: usize, list: &ProjectList, order: 
         true => theme.sidebar.blend(active_bg),
         false => theme.sidebar.blend(hover),
     };
-    let ring = match row.active {
-        true => theme.sidebar.blend(active_bg),
-        false => theme.sidebar,
-    };
     let name_color = match row.active {
         true => rgb(theme::BRIGHT).into(),
         false => fg,
     };
-    let branch = (!row.branch.is_empty()).then(|| {
-        h_flex()
-            .gap_1()
-            .min_w_0()
-            .text_sm()
-            .text_color(muted)
-            .font_family(theme.mono_font_family.clone())
-            .child(Icon::new(AssetIcon::GitBranch).xsmall().flex_none())
-            .child(div().truncate().child(row.branch.clone()))
-    });
+    let dots = (!row.threads.is_empty()).then(|| thread_dots(ix, std::mem::take(&mut row.threads), shell, cx));
     let row_element = h_flex()
         .id(("project", ix))
         .h(HEIGHT)
@@ -169,14 +166,14 @@ pub(super) fn project_row(row: Row, position: usize, list: &ProjectList, order: 
         .when(row.active, |el| el.bg(active_bg))
         .when(!row.active, |el| el.hover(|s| s.bg(hover)))
         .when(held, |el| el.bg(held_bg))
-        .child(tile(icon, color, row.active, theme.sidebar).children(row.agents.map(|activity| agent_dot(ix, activity, ring, cx))))
+        .child(tile(icon, color, row.active, theme.sidebar))
         .child(
             v_flex()
                 .flex_1()
                 .min_w_0()
                 .line_height(relative(NAME_LINES_HEIGHT))
                 .child(div().font_weight(FontWeight::MEDIUM).truncate().text_color(name_color).child(row.name.clone()))
-                .children(branch),
+                .children(dots),
         )
         .children(activity(&row))
         .children(unsaved)

@@ -43,7 +43,7 @@ pub use command::{Command, Pending, RepoBranches, RepoChanges, Reply, SearchResu
 pub use debug_control::{DebugApp, DebugState, DebugStatus, FrameValues, PausedApp, Step};
 pub use debug_view::{DebugSection, DebugView, VariableRow, VariableTree};
 pub use debug_watches::{WatchValue, WatchesReport};
-pub use documents::{Content, Document, MarkdownView, ResultView, SaveError, SaveFailure, TextChanges, TextSource, Unsaved};
+pub use documents::{Content, Document, FileView, ResultView, SaveError, SaveFailure, TextChanges, TextSource, Unsaved};
 pub use live_diagnostics::{LiveDiagnostic, LiveDiagnostics, LiveSeverity};
 pub use navigation::NavigationStatus;
 pub use plugin_views::{GridEdit, PluginWork, Running, ViewTarget, result_view_id};

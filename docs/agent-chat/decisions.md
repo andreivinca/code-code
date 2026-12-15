@@ -29,7 +29,7 @@
 
 ## D-04: Agentloft's crates as they are (2026-12-13)
 
-**Decision.** The crates the chat takes whole (`loft-protocol`, `loft-view`, `loft-config`, `loft-store`, `loft-git`, `loft-harness*`, `loft-client`) are git dependencies at a fixed commit (`Cargo.toml`), never copied. Files that must be copied stay byte for byte as in Agentloft, with one line on top saying where they come from.
+**Decision.** The crates the chat takes whole (`loft-protocol`, `loft-view`, `loft-config`, `loft-store`, `loft-git`, `loft-harness*` but `loft-harness-acp` (D-08), `loft-client`) are git dependencies at a fixed commit (`Cargo.toml`), never copied. Files that must be copied stay byte for byte as in Agentloft, with one line on top saying where they come from.
 
 **Why.** An update is then a new `rev`, and a diff of the few copied files against the same files upstream. Every change of ours to their code would be merged again by hand at each update.
 
@@ -55,3 +55,10 @@
 
 **Cost.** Agentloft's crates name a `workspace-hack` crate (cargo-hakari) that pins gpui 0.9; the workspace patches it with an empty one (`crates/workspace-hack`), or two GPUIs would be in the build.
 
+## D-08: the ACP harness copied, so a thread's model is applied or its turn fails (2026-12-15)
+
+**Decision.** `crates/harness-acp` copies `loft-harness-acp` and changes `translate.rs`. The thread's model is asked for even when the agent advertises no model selector (GitHub Copilot CLI advertises none on a plan with one model, nor always on `session/load`, yet takes `session/set_config_option` for `model`). A switch counts only once the agent answers it, and is then told to the core with a second `SessionReady`, which is where the core reads the model a session runs. A model the agent doesn't offer, or refuses, fails the turns that wait for it. Copilot's own error messages (no `messageId`, `Error:`, a prompt with no usage) fail the turn instead of showing as its answer. A turn's cost is told only when the agent told it. The model picker asks for the picked model by its id, the default one too.
+
+**Why.** With Copilot the chat showed one model and another ran: Agentloft's harness sent the prompt on the agent's current model when the switch was missing, refused or still in flight, and the turn's footer kept the model the session started on. Quota errors showed as a finished turn costing $0.000. None of this can be fixed from outside the harness, and `HarnessEvent` (in `loft-harness`, shared with the Claude and Codex harnesses) stays as it is.
+
+**Cost.** An update of Agentloft needs a diff of `translate.rs` against upstream, as `thread.rs` does (D-05).

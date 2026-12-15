@@ -18,6 +18,8 @@ use std::rc::Rc;
 use std::time::Duration;
 use tokio::sync::mpsc::UnboundedReceiver;
 
+use crate::agent_choice::Pick;
+
 pub const BUILD: &str = env!("CARGO_PKG_VERSION");
 
 /// A message on its way out of the composer: what was typed, and the
@@ -525,6 +527,11 @@ pub struct AppStore {
     other_folders: Option<Rc<dyn OtherFolders>>,
     /// What keeps the active threads (`active.rs`).
     pub(crate) active: Rc<dyn crate::active::ActiveThreads>,
+    /// What keeps the user's last choice of agent, model, effort and permission
+    /// mode (`agent_choice.rs`).
+    pub(crate) agent_choices: Rc<dyn crate::agent_choice::AgentChoices>,
+    /// The thread the user's last choice was picked in.
+    pub(crate) picked_in: Option<ThreadId>,
 }
 
 /// What the program showing the chat keeps of the threads a new thread of its
@@ -599,6 +606,8 @@ impl AppStore {
             folder: None,
             other_folders: None,
             active: Rc::new(crate::active::KeptInMemory::default()),
+            agent_choices: Rc::new(crate::agent_choice::KeptInMemory::default()),
+            picked_in: None,
         };
         this.connect(cx);
         this
@@ -738,24 +747,37 @@ impl AppStore {
         let Some(client) = self.client.clone() else {
             return;
         };
-        let starting = match open {
+        let (starting, new_with) = match open {
             Open::Thread(id) => {
                 self.select_thread(id, cx);
                 return;
             }
-            Open::New { dir, harness } => self.runtime.spawn(async move {
-                agent_chat_connect::start_thread(&client, dir, harness).await
-            }),
-            Open::Latest { dir, harness } => self.runtime.spawn(async move {
-                agent_chat_connect::latest_thread(&client, dir, harness).await
-            }),
+            Open::New { dir, harness } => {
+                let harness = self.agent_for_new_thread(harness);
+                let agent = harness.clone();
+                let starting = self.runtime.spawn(async move {
+                    agent_chat_connect::start_thread(&client, dir, harness).await
+                });
+                (starting, Some(agent))
+            }
+            Open::Latest { dir, harness } => {
+                let starting = self.runtime.spawn(async move {
+                    agent_chat_connect::latest_thread(&client, dir, harness).await
+                });
+                (starting, None)
+            }
             // Nothing to open: the window shows its list.
             Open::List { .. } => return,
         };
         cx.spawn(async move |this: WeakEntity<Self>, cx: &mut AsyncApp| {
             let started = starting.await.map_err(anyhow::Error::from).flatten();
             let _ = this.update(cx, |store, cx| match started {
-                Ok(id) => store.select_thread(id, cx),
+                Ok(id) => {
+                    if let Some(agent) = &new_with {
+                        store.apply_choice(&id, agent, cx);
+                    }
+                    store.select_thread(id, cx);
+                }
                 Err(err) => store.fail(format!("Couldn't start the thread: {err:#}"), cx),
             });
         })
@@ -1142,6 +1164,7 @@ impl AppStore {
         let (Some(client), Some(harness)) = (self.client.clone(), harness) else {
             return;
         };
+        let agent = harness.clone();
         let starting = self.runtime.spawn(async move {
             agent_chat_connect::start_thread(&client, dir, harness).await
         });
@@ -1149,6 +1172,7 @@ impl AppStore {
             let started = starting.await.map_err(anyhow::Error::from).flatten();
             let _ = this.update(cx, |store, cx| match started {
                 Ok(id) => {
+                    store.apply_choice(&id, &agent, cx);
                     if let Some(folders) = &store.other_folders {
                         folders.add(&id);
                     }
@@ -1643,6 +1667,7 @@ impl AppStore {
         mode: Option<loft_protocol::PermissionMode>,
         cx: &mut Context<Self>,
     ) {
+        self.remember_pick(&thread_id, Pick::PermissionMode(mode), cx);
         self.request(
             Request::SetPermissionMode { thread_id, mode },
             cx,
@@ -1658,6 +1683,7 @@ impl AppStore {
         harness: HarnessId,
         cx: &mut Context<Self>,
     ) {
+        self.remember_pick(&thread_id, Pick::Agent(harness.clone()), cx);
         self.request(
             Request::SetThreadHarness {
                 thread_id,
@@ -1676,6 +1702,7 @@ impl AppStore {
         model: Option<String>,
         cx: &mut Context<Self>,
     ) {
+        self.remember_pick(&thread_id, Pick::Model(model.clone()), cx);
         self.request(Request::SetModel { thread_id, model }, cx, |_, _, _| {});
     }
 
@@ -1685,6 +1712,7 @@ impl AppStore {
         effort: Option<String>,
         cx: &mut Context<Self>,
     ) {
+        self.remember_pick(&thread_id, Pick::Effort(effort.clone()), cx);
         self.request(Request::SetEffort { thread_id, effort }, cx, |_, _, _| {});
     }
 

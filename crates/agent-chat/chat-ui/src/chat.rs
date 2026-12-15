@@ -5,7 +5,7 @@
 mod active;
 mod compose;
 mod find;
-mod threads;
+pub(crate) mod threads;
 mod work;
 
 use self::threads::Screen;
@@ -95,8 +95,8 @@ pub struct ChatView {
     /// (the list's search row, a thread's header): a button that hides its
     /// panel, say. `None` in a window of the chat's own.
     header_end: Option<HeaderEnd>,
-    /// The drop-down of the active threads is open (`chat/active.rs`).
-    active_open: bool,
+    /// How the drop-down of the active threads is open (`chat/active.rs`).
+    active_list: active::ActiveList,
     _subs: Vec<Subscription>,
 }
 
@@ -145,7 +145,7 @@ impl ChatView {
             screen: if on_list { Screen::Threads } else { Screen::Chat },
             search,
             header_end: None,
-            active_open: false,
+            active_list: Default::default(),
             _subs: subs,
         }
     }

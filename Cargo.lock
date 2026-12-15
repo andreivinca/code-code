@@ -220,10 +220,25 @@ dependencies = [
 ]
 
 [[package]]
+name = "agent-chat-harness-acp"
+version = "0.0.24"
+dependencies = [
+ "anyhow",
+ "base64 0.22.1",
+ "loft-config",
+ "loft-harness",
+ "loft-protocol",
+ "serde_json",
+ "tokio",
+ "tracing",
+]
+
+[[package]]
 name = "agent-chat-host"
 version = "0.0.24"
 dependencies = [
  "agent-chat-core",
+ "agent-chat-harness-acp",
  "anyhow",
  "bytes",
  "clap",
@@ -231,7 +246,6 @@ dependencies = [
  "loft-client",
  "loft-config",
  "loft-harness",
- "loft-harness-acp",
  "loft-harness-claude",
  "loft-harness-codex",
  "loft-protocol",
@@ -4617,22 +4631,6 @@ dependencies = [
  "libc",
  "loft-protocol",
  "loft-view",
- "serde_json",
- "tokio",
- "tracing",
- "workspace-hack",
-]
-
-[[package]]
-name = "loft-harness-acp"
-version = "0.0.11"
-source = "git+https://github.com/agentloft/agentloft?rev=3a35dcf#3a35dcf4766e8c8abdc642863b479cfb3519b432"
-dependencies = [
- "anyhow",
- "base64 0.22.1",
- "loft-config",
- "loft-harness",
- "loft-protocol",
  "serde_json",
  "tokio",
  "tracing",

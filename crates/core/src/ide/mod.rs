@@ -11,6 +11,7 @@
 mod active_chat_threads;
 mod activity;
 mod chat;
+mod chat_agent_choices;
 mod dependencies;
 mod entries;
 mod machines;

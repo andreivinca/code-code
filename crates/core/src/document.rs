@@ -191,6 +191,22 @@ pub fn is_markdown(path: &Path) -> bool {
     language_for(path) == "markdown"
 }
 
+/// Whether `path` is an SVG image: text, which can be shown as its picture.
+pub fn is_svg(path: &Path) -> bool {
+    crate::paths::extension(path) == "svg"
+}
+
+/// Whether the text of the file `path` can be shown rendered: a Markdown file, or an SVG image.
+pub fn has_preview(path: &Path) -> bool {
+    is_markdown(path) || is_svg(path)
+}
+
+/// Whether `path` is an image, which a tab shows as a picture. An SVG file is not:
+/// it is text, which its tab shows rendered or as its source ([`has_preview`]).
+pub fn is_image(path: &Path) -> bool {
+    matches!(crate::paths::extension(path).as_str(), "png" | "jpg" | "jpeg" | "gif" | "webp" | "bmp" | "ico" | "tif" | "tiff")
+}
+
 /// Whether `path` is a web page, which a browser can show.
 pub fn is_web_page(path: &Path) -> bool {
     matches!(crate::paths::extension(path).as_str(), "html" | "htm")
@@ -210,6 +226,14 @@ mod tests {
         save(&path, &text, format).unwrap();
         assert_eq!(std::fs::read(&path).unwrap(), b"\xEF\xBB\xBFclass A\r\n{\r\n}\r\n");
         let _ = std::fs::remove_file(path);
+    }
+
+    #[test]
+    fn pictures_are_images_and_svg_is_text() {
+        assert!(is_image(Path::new("backgrounds/dusk-wires.png")));
+        assert!(is_image(Path::new("PHOTO.JPG")));
+        assert!(!is_image(Path::new("logo.svg")));
+        assert!(!is_image(Path::new("README.md")));
     }
 
     #[test]

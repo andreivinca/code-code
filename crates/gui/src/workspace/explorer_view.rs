@@ -196,11 +196,11 @@ impl WorkspaceView {
                                     .child(Input::new(&input).focus_bordered(false).h(px(20.)).px(px(2.)).py_0().rounded(px(2.)).text_sm())
                                     .into_any_element()
                             }
-                            None => div().when(bold, |d| d.font_weight(FontWeight::BOLD)).child(item.label.clone()).into_any_element(),
+                            None => div().min_w_0().truncate().when(bold, |d| d.font_weight(FontWeight::BOLD)).child(item.label.clone()).into_any_element(),
                         };
                         let row = tree_row::row(ix, entry)
                             .selected(selected || is_active)
-                            .child(h_flex().w_full().gap_1().child(chevron).child(icon.small()).child(name));
+                            .child(h_flex().w_full().min_w_0().gap_1().child(chevron).child(icon.small().flex_none()).child(name));
                         // The row being named takes clicks into its text box.
                         if naming.as_ref().is_some_and(|(naming_id, _)| *naming_id == id) {
                             return row;

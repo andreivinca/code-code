@@ -21,6 +21,7 @@ use loft_protocol::{HarnessId, ThreadId, TurnId};
 
 use super::Shell;
 use super::chat_active::ChatActiveThreads;
+use super::chat_choice::ChatAgentChoices;
 use super::chat_folders::ChatFolders;
 use crate::theme;
 use crate::ui::rem_size::{WithRemSize, with_rem_size};
@@ -56,6 +57,8 @@ impl AgentChat {
         let view = cx.new(|cx| ChatView::new(store.clone(), true, window, cx));
         let folders = ChatFolders::new(shell.clone(), ide.clone(), machine.clone(), dir.clone());
         store.update(cx, |store, _| store.set_other_folders(Rc::new(folders)));
+        let choices = ChatAgentChoices::new(ide.clone(), machine.clone(), dir.clone());
+        store.update(cx, |store, _| store.set_agent_choices(Rc::new(choices)));
         let active = ChatActiveThreads::new(ide, machine.clone(), dir.clone());
         store.update(cx, |store, _| store.set_active_threads(Rc::new(active)));
         if let Some(thread) = last {

@@ -61,6 +61,9 @@ pub struct AppState {
     /// The chats' active threads, each chat's in the order they became active.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub active_chat_threads: Vec<ActiveChatThread>,
+    /// What the user last picked in each chat for its threads, which its new threads start with.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub chat_agent_choices: Vec<ChatAgentChoice>,
     /// The threads the chats started in other folders than their own, which they list
     /// with their own.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
@@ -144,6 +147,28 @@ pub struct ActiveChatThread {
     pub unread: bool,
     /// When it last showed or worked, in milliseconds since the Unix epoch.
     pub touched_at_ms: i64,
+}
+
+/// What the user last picked in a chat for a thread's agent, which the chat's new
+/// threads start with.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ChatAgentChoice {
+    /// The machine the chat's agents work on; `None` for this one.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub machine: Option<String>,
+    /// The chat's folder there.
+    pub dir: String,
+    /// The agent (`claude`, `codex`, ...).
+    pub agent: String,
+    /// Its model; the agent's default when `None`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub model: Option<String>,
+    /// Its reasoning effort; the model's default when `None`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub effort: Option<String>,
+    /// Its permission mode (`auto`, `full-access`, ...); the agent's default when `None`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub permission_mode: Option<String>,
 }
 
 /// How the Changes panel lays out the changed files.
@@ -534,6 +559,18 @@ impl AppState {
         self.active_chat_threads.extend(threads);
     }
 
+    /// What the user last picked in the chat of folder `dir` on `machine` (this one for
+    /// `None`), if they picked anything there.
+    pub fn chat_agent_choice(&self, machine: Option<&str>, dir: &str) -> Option<ChatAgentChoice> {
+        self.chat_agent_choices.iter().find(|choice| choice.machine.as_deref() == machine && choice.dir == dir).cloned()
+    }
+
+    /// Remember `choice` for its chat, in place of what was picked there before.
+    pub fn set_chat_agent_choice(&mut self, choice: ChatAgentChoice) {
+        self.chat_agent_choices.retain(|had| had.machine != choice.machine || had.dir != choice.dir);
+        self.chat_agent_choices.push(choice);
+    }
+
     /// Show the window's Chat panel, or hide it.
     pub fn show_chat(&mut self, shown: bool) -> bool {
         replace(&mut self.chat_shown, shown)
@@ -626,7 +663,7 @@ mod tests {
 
     use serde_json::json;
 
-    use super::{ActiveChatThread, AppState, ProjectState, ProjectsView, SavedProject};
+    use super::{ActiveChatThread, AppState, ChatAgentChoice, ProjectState, ProjectsView, SavedProject};
 
     /// An empty folder for the state file of the test `name`.
     fn folder(name: &str) -> PathBuf {
@@ -664,6 +701,26 @@ mod tests {
         assert_eq!(state.active_chat_threads(None, "/src/api"), vec![active(None, "second")]);
         assert_eq!(state.active_chat_threads(Some("workpc"), "/src/api"), vec![active(Some("workpc"), "remote")]);
         assert_eq!(state.active_chat_threads(None, "/elsewhere"), vec![]);
+    }
+
+    #[test]
+    fn each_chat_remembers_only_its_last_agent_choice() {
+        let choice = |machine: Option<&str>, model: &str| ChatAgentChoice {
+            machine: machine.map(str::to_string),
+            dir: "/src/api".into(),
+            agent: "claude".into(),
+            model: Some(model.into()),
+            effort: None,
+            permission_mode: Some("auto".into()),
+        };
+        let mut state = AppState::first();
+        state.set_chat_agent_choice(choice(None, "opus"));
+        state.set_chat_agent_choice(choice(Some("workpc"), "sonnet"));
+        state.set_chat_agent_choice(choice(None, "haiku"));
+        assert_eq!(state.chat_agent_choice(None, "/src/api"), Some(choice(None, "haiku")));
+        assert_eq!(state.chat_agent_choice(Some("workpc"), "/src/api"), Some(choice(Some("workpc"), "sonnet")));
+        assert_eq!(state.chat_agent_choice(None, "/elsewhere"), None);
+        assert_eq!(state.chat_agent_choices.len(), 2);
     }
 
     #[test]

@@ -1,4 +1,4 @@
-// Written for agent-chat, after the thread list of Agentloft's sidebar (crates/loft-ui/src/workspace.rs: `render_sidebar`, `thread_row`), Apache-2.0, at 3a35dcf: a search row like the panels' headers of the program it is in, a dashed row that starts a new thread, then the threads of the window's folder with the newest first, each row with its agent, title, state and (for a window with no folder) project, and the connection at the foot only while it is not up.
+// Written for agent-chat, after the thread list of Agentloft's sidebar (crates/loft-ui/src/workspace.rs: `render_sidebar`, `thread_row`), Apache-2.0, at 3a35dcf: a search row like the panels' headers of the program it is in, a row that starts a new thread, then the threads of the window's folder with the newest first, each row with its agent, title, state and (for a window with no folder) project, and the connection at the foot only while it is not up.
 //! The window's list of threads. It is shown when the window opens and
 //! from the chat's Threads button; a new thread or a row opens the chat.
 
@@ -27,7 +27,7 @@ pub(super) enum Screen {
 
 /// The title a thread's row shows: an unsent draft names a new thread until it has a
 /// real title.
-pub(super) fn row_title(thread: &Thread) -> String {
+pub(crate) fn row_title(thread: &Thread) -> String {
     match thread.draft_text() {
         Some(draft) if !thread.is_started() && thread.title == "New thread" => {
             draft.lines().next().unwrap_or(draft).trim().to_owned()
@@ -394,9 +394,10 @@ impl ChatView {
             .into_any_element()
     }
 
-    /// The row at the top of the list that starts a new thread: dashed, so it
-    /// isn't taken for one of the threads.
+    /// The row at the top of the list that starts a new thread: shaped as a thread's
+    /// row, filled with the accent so it stands out as the list's action.
     fn new_thread_row(&self, p: &Palette, cx: &mut Context<Self>) -> AnyElement {
+        let fill = p.accent.opacity(crate::theme::GHOST_HOVER_OPACITY);
         h_flex()
             .id("new-thread")
             .mb_1()
@@ -405,14 +406,13 @@ impl ChatView {
             .px_3()
             .py_2()
             .rounded(px(8.))
-            .border_1()
-            .border_dashed()
-            .border_color(p.border)
+            .bg(p.accent_soft)
             .cursor_pointer()
             .text_sm()
-            .text_color(p.muted_foreground)
-            .hover(|d| d.bg(p.hover).text_color(p.foreground))
-            .child(div().flex_none().child(Icon::new(IconName::SquarePen).small()))
+            .font_weight(FontWeight::MEDIUM)
+            .text_color(p.foreground)
+            .hover(move |d| d.bg(fill))
+            .child(div().flex_none().text_color(p.accent).child(Icon::new(IconName::Plus).small()))
             .child("New thread")
             .claims_press()
             .on_click(cx.listener(|this, _, _, cx| this.start_new(cx)))

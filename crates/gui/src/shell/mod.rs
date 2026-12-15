@@ -7,6 +7,7 @@
 mod agent_chat;
 mod chat;
 mod chat_active;
+mod chat_choice;
 mod chat_folders;
 mod chat_panel;
 mod close_guard;

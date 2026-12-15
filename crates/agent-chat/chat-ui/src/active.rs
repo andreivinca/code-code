@@ -7,10 +7,12 @@
 use std::cell::RefCell;
 use std::rc::Rc;
 
-use gpui_kit::Context;
+use gpui_kit::{AnyElement, Context, IntoElement as _, Styled as _, div, px};
 use loft_protocol::{Thread, ThreadId, ThreadStatus};
 
+use crate::chat::threads::row_title;
 use crate::store::AppStore;
+use crate::theme::Palette;
 
 /// How long a thread that doesn't work, doesn't wait for the user and doesn't show
 /// stays active, in milliseconds.
@@ -33,6 +35,96 @@ pub trait ActiveThreads {
 
     /// Make `threads` the active threads.
     fn set(&self, threads: Vec<ActiveThread>);
+}
+
+/// The most dots shown for the active threads; the others are counted after them.
+const MOST_DOTS: usize = 6;
+
+/// What the dot of an active thread says.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum DotState {
+    /// It is the thread shown.
+    Shown,
+    /// It waits for the user (an approval, an answer).
+    Waiting,
+    Working,
+    /// It finished working while another thread showed.
+    Unread,
+    Idle,
+}
+
+impl DotState {
+    fn of(active: &ActiveThread, thread: &Thread, shown: Option<&ThreadId>) -> Self {
+        if shown == Some(&thread.id) {
+            return DotState::Shown;
+        }
+        match thread.status {
+            ThreadStatus::WaitingApproval => DotState::Waiting,
+            ThreadStatus::Running => DotState::Working,
+            _ if active.unread => DotState::Unread,
+            _ => DotState::Idle,
+        }
+    }
+
+    /// What is said of it after its title.
+    pub fn word(self) -> Option<&'static str> {
+        match self {
+            DotState::Shown | DotState::Idle => None,
+            DotState::Waiting => Some("Approve"),
+            DotState::Working => Some("working"),
+            DotState::Unread => Some("unread"),
+        }
+    }
+}
+
+/// An active thread as its dot shows it.
+pub struct ActiveDot {
+    pub id: ThreadId,
+    pub harness: String,
+    pub title: String,
+    pub state: DotState,
+}
+
+impl ActiveDot {
+    /// The dot of `thread`, held `active`, when the chat shows `shown`.
+    pub fn of(active: &ActiveThread, thread: &Thread, shown: Option<&ThreadId>) -> Self {
+        Self {
+            id: thread.id.clone(),
+            harness: thread.harness.as_str().to_string(),
+            title: row_title(thread),
+            state: DotState::of(active, thread, shown),
+        }
+    }
+}
+
+/// Which of `states` show a dot, in their order: at most [`MOST_DOTS`], the idle ones
+/// left out first.
+pub fn shown_dots(states: &[DotState]) -> Vec<usize> {
+    let busy = states.iter().filter(|state| **state != DotState::Idle).count();
+    let mut idle_room = MOST_DOTS.saturating_sub(busy);
+    let mut shown = Vec::new();
+    for (ix, state) in states.iter().enumerate() {
+        if *state != DotState::Idle {
+            shown.push(ix);
+        } else if idle_room > 0 {
+            idle_room -= 1;
+            shown.push(ix);
+        }
+    }
+    shown.truncate(MOST_DOTS);
+    shown
+}
+
+/// The dot of a thread in `state`.
+pub fn dot(state: DotState, p: &Palette) -> AnyElement {
+    let dot = div().flex_none().size(px(8.)).rounded_full();
+    match state {
+        DotState::Shown => dot.bg(p.foreground).into_any_element(),
+        DotState::Waiting => dot.bg(p.warning).into_any_element(),
+        DotState::Working => crate::items::pulsing_dot(8., p),
+        DotState::Unread => dot.bg(p.info).into_any_element(),
+        DotState::Idle => dot.border_1().border_color(p.muted_foreground).into_any_element(),
+    }
 }
 
 /// Active threads kept for as long as the chat is open: for a program that keeps none.
@@ -219,6 +311,13 @@ mod tests {
         let list = opened(list, &ThreadId("b".into()), 5);
         let list = opened(list, &ThreadId("c".into()), 6);
         assert_eq!(list, vec![active("a", false, 1), active("b", false, 5), active("c", false, 6)]);
+    }
+
+    #[test]
+    fn the_idle_dots_are_left_out_first() {
+        use DotState::*;
+        let states = [Idle, Shown, Idle, Working, Idle, Waiting, Idle, Unread, Idle];
+        assert_eq!(shown_dots(&states), vec![0, 1, 2, 3, 5, 7]);
     }
 
     #[test]

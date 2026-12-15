@@ -32,8 +32,8 @@ code-code context [project]    # what you have in front of you, as JSON, for age
   branch, in every machine of the list. The list is a tree that follows the Lead: the
   projects of the machine whose Lead the Lead panel shows come first, under the
   **Projects** heading below the search, then each machine it added. A project's row shows
-  its kind's icon, its name over its branch, and **Running**, **Building** or **Agent**
-  while its program runs or builds or an agent works in it. A machine's row is a band with a
+  its kind's icon, its name over the dots of its chat's threads, and **Running** or
+  **Building** while its program runs or builds. A machine's row is a band with a
   computer icon, its name and whether it is online (and through which machine it is
   reached); its projects and the machines it added hang below it, further in, with a line
   down from its icon. A machine starts collapsed; click it to expand it, which connects to it
@@ -49,17 +49,19 @@ code-code context [project]    # what you have in front of you, as JSON, for age
   of the status bar, ☰ > View > Chat or **View: Toggle Chat** show it or hide it for the project shown. It opens
   where you left it, even after a restart: on the thread you had open, or else on the list
   of threads (the first time, too): search them, click one to open its chat, or start a new one with
-  the dashed **New thread** row at the top of the list; the **Threads** button at the top left of a
+  the purple **New thread** row at the top of the list; the **Threads** button at the top left of a
   chat goes back to the list. Attached to it, one dot stands for each active thread: one you opened or that
   started working, until you close it or it sits idle for a day. White is the thread shown, yellow one waiting
-  for you, a pulsing dot one working, blue one that finished while you were elsewhere, a hollow one idle. Click
-  the dots for a drop-down of the active threads: click one to switch to it, its × to close it (it stays in the
+  for you, a pulsing dot one working, blue one that finished while you were elsewhere, a hollow one idle. Hover
+  the dots for a drop-down of the active threads (it closes when the mouse leaves; click the dots to keep it open
+  until you click elsewhere): click one to switch to it, its × to close it (it stays in the
   list), or **Close idle** for every one not working or waiting. The **+** after them starts a new thread. The
   list shows the active threads first, each with its ×, then the closed ones. Its search row is like the other panels'. It lists only the threads of the project's folder: another project's chat lists its
   own, even on the same machine. Each row shows the thread's agent, title, and how long ago it
   changed, or that it is working, waiting for an approval, a draft or failed. The host's
   connection shows only while it is being made or made again. Pick the agent and model
-  below the composer, attach files and images, type `/` for the agent's commands and `@` for
+  below the composer; a new thread of the chat starts with the agent, model, effort and
+  permission mode you last picked in that chat, even after a restart. Attach files and images, type `/` for the agent's commands and `@` for
   files; Enter sends, queued while the agent works, Ctrl+Enter steers the running turn,
   Ctrl+. stops it, Ctrl+F finds in the conversation. Approvals and questions come in the
   conversation. The agents run in agent-chat's host (`agent-chat-host`, beside code-code) on
@@ -127,11 +129,11 @@ code-code context [project]    # what you have in front of you, as JSON, for age
   .NET SDK (`dotnet` on the `PATH`).
 - Click a project to switch to it. Everything is per project: open files, terminals, running
   apps, Solution Explorer, configuration and startup selection. Switching never stops anything.
-- Under each name: the git branch (or the parent folder when there is no repository).
-- The project's icon turns into a green **▶** while its apps run. A dot on the icon: **green**
-  while a coding agent works in its folder (in a turn, or waiting for an approval), in any
-  of its chat's threads; else **orange** while it builds. A dot on the right means unsaved
-  changes. Right-click for Remove Project, Copy Full Path, Open Containing Folder.
+- Under each name: one dot per active thread of the project's chat, as its header shows
+  them (pulsing while it works, orange while it waits for you, blue when it finished unread,
+  white for the thread the chat shows, hollow when idle), then a dot for each other thread
+  working in the project's folder. Hover a dot for its thread's title; click it to open the
+  thread in the project's chat. A dot on the right means unsaved changes. Right-click for Remove Project, Copy Full Path, Open Containing Folder.
 - Closing a project asks first: about its unsaved files when it has any, otherwise
   whether to close it. Then its processes stop. When a file you chose to save cannot be
   saved, nothing closes, and the same holds for closing the window.
@@ -252,6 +254,11 @@ code-code context [project]    # what you have in front of you, as JSON, for age
   Close, Close All But This, Copy Full Path, Open Containing Folder.
 - Drag a tab onto another tab to move it there; the project remembers the order.
 - Files changed on disk reload automatically unless you have unsaved edits in them.
+- An image (PNG, JPEG, GIF, WebP, BMP, ICO, TIFF) opens as a picture in its tab, centered and
+  made smaller to fit; it is shown again when the file changes. Double-click it to open it in
+  the system's default image viewer (not for a remote project's images). An SVG file opens
+  as its picture too, with a Source / Preview switch above it, as a Markdown file has:
+  **Source** edits its text in the editor, and the picture follows the edits.
 - Ctrl+F opens the find bar above the file, with the selection as the query: Enter and
   Shift+Enter go to the next and previous match, **Aa** matches case, Escape closes it.
   Ctrl+H (or its replace button) adds the replace row: Enter or **Replace** replaces the

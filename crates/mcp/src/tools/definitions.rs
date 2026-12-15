@@ -195,7 +195,7 @@ impl Tool {
             Tool::OpenFile => json!({
                 "name": name,
                 "title": "Open file",
-                "description": "Show a file in the editor, optionally at a line and column, switching to its project.",
+                "description": "Show a file in the editor, optionally at a line and column, switching to its project. An image file (PNG, JPEG, GIF, WebP, BMP, ICO, TIFF) shows as a picture.",
                 "inputSchema": schema(json!({
                     "path": { "type": "string", "description": "Absolute file path." },
                     "line": { "type": "integer", "description": "1-based line." },
@@ -531,13 +531,13 @@ impl Tool {
                 }), &["path", "to"]),
                 "annotations": { "destructiveHint": false, "idempotentHint": true },
             }),
-            Tool::SetMarkdownView => json!({
+            Tool::SetFileView => json!({
                 "name": name,
-                "title": "Set Markdown view",
-                "description": "Show an open Markdown file's tab as its source or rendered, as the Source / Preview switch above it does. A Markdown file opens rendered; each tab keeps its view while it is open.",
+                "title": "Set file view",
+                "description": "Show an open Markdown or SVG file's tab as its source or rendered, as the Source / Preview switch above it does. Such a file opens rendered; each tab keeps its view while it is open.",
                 "inputSchema": schema(json!({
-                    "path": { "type": "string", "description": "Absolute path of an open Markdown file." },
-                    "view": { "type": "string", "enum": ["source", "preview"], "description": "The source in the editor, or the rendered Markdown." },
+                    "path": { "type": "string", "description": "Absolute path of an open Markdown or SVG file." },
+                    "view": { "type": "string", "enum": ["source", "preview"], "description": "The source in the editor, or the rendered Markdown or picture." },
                     "project": project(),
                 }), &["path", "view"]),
                 "annotations": { "destructiveHint": false, "idempotentHint": true },
@@ -1001,6 +1001,12 @@ impl Tool {
                     "content": { "type": "boolean", "description": "Whether to give the page; false gives only where the artifact stands.", "default": true },
                 }), &["thread", "name"]),
                 "annotations": { "readOnlyHint": true },
+            }),
+            Tool::CopyToClipboard => json!({
+                "name": name,
+                "title": "Copy to clipboard",
+                "description": "Put text on the user's clipboard, as a program in a terminal copying it does: it goes to the code-code window of this machine and, from a machine added to another code-code, on to that code-code's window, machine by machine. Use it when the user asks you to copy something; a shell's clipboard commands (pbcopy, xclip, wl-copy) reach only the clipboard of the machine you run on. Returns how many characters were copied.",
+                "inputSchema": schema(json!({ "text": { "type": "string", "minLength": 1, "description": "The text to copy, exactly as it should be pasted." } }), &["text"]),
             }),
         }
     }

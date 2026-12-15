@@ -1,4 +1,4 @@
-// Taken from Agentloft (https://github.com/agentloft/agentloft, Apache-2.0) at 3a35dcf: crates/loft-ui/src/model_picker.rs, and changed: without the compact-when-idle switch (a setting of the host's).
+// Taken from Agentloft (https://github.com/agentloft/agentloft, Apache-2.0) at 3a35dcf: crates/loft-ui/src/model_picker.rs, and changed: without the compact-when-idle switch (a setting of the host's); a model picked is always asked for by its id, the agent's default too.
 //! The model picker: one popover for the agent, its model and how hard it
 //! thinks. Search on top with the agents as tabs, the models on the left,
 //! a reasoning-effort ladder for the highlighted model on the right.
@@ -221,7 +221,9 @@ impl ModelPicker {
     }
 
     /// Switch to `model`, and to `effort` when given (`Some(None)` = Auto).
-    /// An effort the new model doesn't offer falls back to Auto.
+    /// An effort the new model doesn't offer falls back to Auto. The model
+    /// goes by its id even when it is the default: an ACP agent's default is
+    /// only the model its session was on, which a thread may have left.
     fn apply(
         &mut self,
         model: &ModelInfo,
@@ -230,7 +232,6 @@ impl ModelPicker {
         cx: &mut Context<Self>,
     ) {
         let thread_id = self.thread_id.clone();
-        let target = (!model.is_default).then(|| model.id.clone());
         let current = is_current(model, snap.current_model.as_deref());
         let effort = effort.unwrap_or_else(|| {
             snap.current_effort
@@ -240,7 +241,7 @@ impl ModelPicker {
         let effort_changed = effort != snap.current_effort;
         self.store.update(cx, |s, cx| {
             if !current {
-                s.set_model(thread_id.clone(), target, cx);
+                s.set_model(thread_id.clone(), Some(model.id.clone()), cx);
             }
             if effort_changed {
                 s.set_effort(thread_id, effort, cx);

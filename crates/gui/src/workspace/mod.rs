@@ -16,6 +16,7 @@ mod editors;
 mod explorer_edit;
 mod explorer_view;
 mod grid_view;
+mod image_tab;
 mod markdown_preview;
 mod overlays;
 mod plugin_tree;
@@ -180,6 +181,8 @@ pub struct WorkspaceView {
     /// The contexts the plugin runs documents in (the databases), once asked for.
     contexts: Option<Vec<String>>,
     doc_tabs_scroll: StripScroll<DocumentId>,
+    /// What the title bar measured, to shrink the run target to an icon when the toolbar does not fit.
+    toolbar_fit: title_bar::ToolbarFit,
     terminal_tabs_scroll: StripScroll<TerminalId>,
     /// Call stack, locals and watches of the paused app.
     debug_panel: Entity<DebugPanel>,
@@ -265,6 +268,7 @@ impl WorkspaceView {
             grids: GridUis::default(),
             contexts: None,
             doc_tabs_scroll: StripScroll::new(),
+            toolbar_fit: title_bar::ToolbarFit::default(),
             terminal_tabs_scroll: StripScroll::new(),
             debug_panel,
             panels,

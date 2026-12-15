@@ -98,10 +98,10 @@ async fn run(paths: Paths) -> Result<()> {
     let mut harnesses: Vec<Arc<dyn Harness>> = vec![
         Arc::new(loft_harness_claude::ClaudeHarness),
         Arc::new(loft_harness_codex::CodexHarness),
-        Arc::new(loft_harness_acp::AcpHarness::opencode()),
-        Arc::new(loft_harness_acp::AcpHarness::antigravity()),
-        Arc::new(loft_harness_acp::AcpHarness::kiro()),
-        Arc::new(loft_harness_acp::AcpHarness::new(
+        Arc::new(agent_chat_harness_acp::AcpHarness::opencode()),
+        Arc::new(agent_chat_harness_acp::AcpHarness::antigravity()),
+        Arc::new(agent_chat_harness_acp::AcpHarness::kiro()),
+        Arc::new(agent_chat_harness_acp::AcpHarness::new(
             copilot::ID,
             "GitHub Copilot",
             copilot::BINARY,
@@ -122,7 +122,7 @@ async fn run(paths: Paths) -> Result<()> {
                 custom.name.trim().to_owned()
             };
             tracing::info!(%id, %name, %cmd, "registering custom ACP harness");
-            harnesses.push(Arc::new(loft_harness_acp::AcpHarness::new(
+            harnesses.push(Arc::new(agent_chat_harness_acp::AcpHarness::new(
                 id,
                 name,
                 cmd,

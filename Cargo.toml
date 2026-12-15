@@ -1,7 +1,7 @@
 [workspace]
-members = ["crates/core", "crates/chat", "crates/mcp", "crates/gui", "crates/plugins/dotnet", "crates/plugins/nodejs", "crates/plugins/go", "crates/plugins/rust", "crates/plugins/remote", "crates/plugins/sql", "crates/agent-chat/core", "crates/agent-chat/connect", "crates/agent-chat/chat-ui", "crates/agent-chat/host", "crates/agent-chat/workspace-hack"]
+members = ["crates/core", "crates/chat", "crates/mcp", "crates/gui", "crates/plugins/dotnet", "crates/plugins/nodejs", "crates/plugins/go", "crates/plugins/rust", "crates/plugins/remote", "crates/plugins/sql", "crates/agent-chat/core", "crates/agent-chat/harness-acp", "crates/agent-chat/connect", "crates/agent-chat/chat-ui", "crates/agent-chat/host", "crates/agent-chat/workspace-hack"]
 # Plain `cargo build` and `cargo test` cover the engine, the MCP server and the UI too.
-default-members = [".", "crates/core", "crates/chat", "crates/mcp", "crates/gui", "crates/plugins/dotnet", "crates/plugins/nodejs", "crates/plugins/go", "crates/plugins/rust", "crates/plugins/remote", "crates/plugins/sql", "crates/agent-chat/core", "crates/agent-chat/connect", "crates/agent-chat/chat-ui", "crates/agent-chat/host"]
+default-members = [".", "crates/core", "crates/chat", "crates/mcp", "crates/gui", "crates/plugins/dotnet", "crates/plugins/nodejs", "crates/plugins/go", "crates/plugins/rust", "crates/plugins/remote", "crates/plugins/sql", "crates/agent-chat/core", "crates/agent-chat/harness-acp", "crates/agent-chat/connect", "crates/agent-chat/chat-ui", "crates/agent-chat/host"]
 resolver = "3"
 
 [workspace.package]
@@ -30,6 +30,8 @@ lsp-types = "0.97"
 # The chat with coding agents, taken from Agentloft (docs/agent-chat): its host, which
 # runs the agents, the host's connections, and the chat's view.
 agent-chat-core = { path = "crates/agent-chat/core" }
+# Agentloft's ACP harness, copied to apply a thread's model or fail its turn (docs/agent-chat/decisions.md, D-08).
+agent-chat-harness-acp = { path = "crates/agent-chat/harness-acp" }
 agent-chat-connect = { path = "crates/agent-chat/connect" }
 agent-chat-ui = { path = "crates/agent-chat/chat-ui" }
 # Agentloft's crates, used as they are: an update is a new `rev` (docs/agent-chat/decisions.md, D-04).
@@ -41,7 +43,6 @@ loft-git = { git = "https://github.com/agentloft/agentloft", rev = "3a35dcf" }
 loft-harness = { git = "https://github.com/agentloft/agentloft", rev = "3a35dcf" }
 loft-harness-claude = { git = "https://github.com/agentloft/agentloft", rev = "3a35dcf" }
 loft-harness-codex = { git = "https://github.com/agentloft/agentloft", rev = "3a35dcf" }
-loft-harness-acp = { git = "https://github.com/agentloft/agentloft", rev = "3a35dcf" }
 loft-client = { git = "https://github.com/agentloft/agentloft", rev = "3a35dcf" }
 # The chat and its host run on tokio; the engine stays on smol.
 tokio = { version = "1", features = ["rt-multi-thread", "macros", "net", "io-util", "io-std", "process", "sync", "time", "signal", "fs"] }

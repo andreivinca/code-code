@@ -50,8 +50,9 @@ pub struct Document {
     /// table); `None` for others.
     #[serde(default)]
     scratch_key: Option<String>,
-    /// How the tab shows a Markdown file; `None` for other files and for diffs.
-    markdown_view: Option<MarkdownView>,
+    /// How the tab shows a file that can be shown rendered (Markdown, SVG); `None` for
+    /// other files and for diffs.
+    file_view: Option<FileView>,
     /// The results of its last run (a query's), shown under its text: a view per result
     /// and its messages; empty before it runs.
     #[serde(default)]
@@ -71,14 +72,15 @@ pub struct ResultView {
     pub view: View,
 }
 
-/// How the tab of a Markdown file shows it: its source in the editor, or rendered.
+/// How the tab of a file that can be shown rendered (Markdown, SVG) shows it: its
+/// source in the editor, or rendered.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
-pub enum MarkdownView {
+pub enum FileView {
     Source,
     Preview,
 }
 
-/// What a document tab shows: a file to edit, or a file's git changes (read-only).
+/// What a document tab shows: a file to edit, an image, or a file's git changes (read-only).
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub enum Content {
     Text {
@@ -90,6 +92,8 @@ pub enum Content {
     Diff { change: Change, root: PathBuf, patch: Option<String> },
     /// A grid or text of the project's plugin (a table's rows to edit, its design).
     View(View),
+    /// An image file, shown as a picture; frontends read its bytes ([`Workspace::image_bytes`]).
+    Image,
 }
 
 /// What closing a document does with its unsaved changes.
@@ -191,7 +195,7 @@ impl TextChanges {
 impl Document {
     fn new(path: PathBuf, content: Content) -> Self {
         let title = paths::file_name(&path);
-        let markdown_view = markdown_view_for(&path, &content, None);
+        let file_view = file_view_for(&path, &content, None);
         Self {
             id: DocumentId::next(),
             path,
@@ -205,7 +209,7 @@ impl Document {
             scratch: false,
             context: None,
             scratch_key: None,
-            markdown_view,
+            file_view,
             results: TabList::default(),
             disk: None,
         }
@@ -241,7 +245,7 @@ impl Document {
     /// The document now shows the file at `path`, which it moved or was renamed to.
     pub(super) fn move_to(&mut self, path: PathBuf) {
         self.title = paths::file_name(&path);
-        self.markdown_view = markdown_view_for(&path, &self.content, self.markdown_view);
+        self.file_view = file_view_for(&path, &self.content, self.file_view);
         self.path = path;
     }
 
@@ -259,7 +263,7 @@ impl Document {
     pub fn text(&self) -> Option<&str> {
         match &self.content {
             Content::Text { text, .. } => Some(text),
-            Content::Diff { .. } | Content::View(_) => None,
+            Content::Diff { .. } | Content::View(_) | Content::Image => None,
         }
     }
 
@@ -267,7 +271,7 @@ impl Document {
     pub fn text_mut(&mut self) -> Option<&mut String> {
         match &mut self.content {
             Content::Text { text, .. } => Some(text),
-            Content::Diff { .. } | Content::View(_) => None,
+            Content::Diff { .. } | Content::View(_) | Content::Image => None,
         }
     }
 
@@ -279,14 +283,14 @@ impl Document {
     pub fn view(&self) -> Option<&View> {
         match &self.content {
             Content::View(view) => Some(view),
-            Content::Text { .. } | Content::Diff { .. } => None,
+            Content::Text { .. } | Content::Diff { .. } | Content::Image => None,
         }
     }
 
     pub(super) fn view_mut(&mut self) -> Option<&mut View> {
         match &mut self.content {
             Content::View(view) => Some(view),
-            Content::Text { .. } | Content::Diff { .. } => None,
+            Content::Text { .. } | Content::Diff { .. } | Content::Image => None,
         }
     }
 
@@ -304,9 +308,13 @@ impl Document {
         self.scratch
     }
 
-    /// Whether it is the text of a file on disk: not a diff, a view or a scratch text.
+    /// Whether it shows a file on disk, as text or as an image: not a diff, a view or a scratch text.
     pub fn is_on_disk(&self) -> bool {
-        matches!(self.content, Content::Text { .. }) && !self.scratch
+        match self.content {
+            Content::Text { .. } => !self.scratch,
+            Content::Image => true,
+            Content::Diff { .. } | Content::View(_) => false,
+        }
     }
 
     /// Where its text runs (the database of a query).
@@ -363,9 +371,9 @@ impl Document {
         self.cursor_revision
     }
 
-    /// How the tab shows the file, when it is a Markdown file.
-    pub fn markdown_view(&self) -> Option<MarkdownView> {
-        self.markdown_view
+    /// How the tab shows the file, when it can be shown rendered (Markdown, SVG).
+    pub fn file_view(&self) -> Option<FileView> {
+        self.file_view
     }
 
     /// Put the caret at `position`, as the engine moving it.
@@ -376,10 +384,10 @@ impl Document {
 }
 
 /// How a document of `content` showing the file `path` shows it: as it did
-/// (`current`) or rendered while it is a Markdown file, and `None` otherwise.
-fn markdown_view_for(path: &Path, content: &Content, current: Option<MarkdownView>) -> Option<MarkdownView> {
-    let markdown = matches!(content, Content::Text { .. }) && document::is_markdown(path);
-    markdown.then(|| current.unwrap_or(MarkdownView::Preview))
+/// (`current`) or rendered while it can be shown rendered, and `None` otherwise.
+fn file_view_for(path: &Path, content: &Content, current: Option<FileView>) -> Option<FileView> {
+    let rendered = matches!(content, Content::Text { .. }) && document::has_preview(path);
+    rendered.then(|| current.unwrap_or(FileView::Preview))
 }
 
 impl TabList<Document> {
@@ -407,6 +415,12 @@ impl Workspace {
     pub fn open_file(&mut self, path: &Path, focus: bool) {
         if let Some(ix) = self.file_document(path) {
             self.activate_document(ix, focus);
+            return;
+        }
+        if document::is_image(path) {
+            let ix = self.docs.push(Document::new(path.to_path_buf(), Content::Image));
+            self.activate_document(ix, focus);
+            self.persist();
             return;
         }
         let loaded = match document::read(path) {
@@ -509,6 +523,10 @@ impl Workspace {
         let ix = self.document_index(id)?;
         let path = self.docs[ix].path.clone();
         anyhow::ensure!(!self.docs[ix].is_diff(), "{} is a diff, which is read from git", self.docs[ix].title);
+        if matches!(self.docs[ix].content, Content::Image) {
+            self.image_changed(ix);
+            return Ok(());
+        }
         let loaded = document::read(&path).map_err(|e| anyhow::anyhow!("Cannot read {}: {e}", path.display()))?;
         self.take_from_disk(ix, loaded);
         Ok(())
@@ -571,11 +589,11 @@ impl Workspace {
         self.changed();
     }
 
-    /// Show the Markdown document `id` as its source or rendered.
-    pub fn set_markdown_view(&mut self, id: DocumentId, view: MarkdownView) -> anyhow::Result<()> {
+    /// Show document `id`, a file that can be shown rendered, as its source or rendered.
+    pub fn set_file_view(&mut self, id: DocumentId, view: FileView) -> anyhow::Result<()> {
         let doc = self.document_mut(id).ok_or_else(|| anyhow::anyhow!("The document was closed"))?;
-        anyhow::ensure!(doc.markdown_view.is_some(), "{} is not a Markdown file", doc.title);
-        doc.markdown_view = Some(view);
+        anyhow::ensure!(doc.file_view.is_some(), "{} is not a Markdown or SVG file", doc.title);
+        doc.file_view = Some(view);
         self.changed();
         Ok(())
     }
@@ -696,18 +714,40 @@ impl Workspace {
         let concerns = |doc: &Document| structure || modified.iter().any(|p| same_path(p, &doc.path));
         for ix in 0..self.docs.len() {
             let doc = &self.docs[ix];
-            if doc.is_diff() && concerns(doc) {
-                self.reload_diff(ix);
+            if !concerns(doc) {
+                continue;
+            }
+            match doc.content {
+                Content::Diff { .. } => self.reload_diff(ix),
+                Content::Image => self.image_changed(ix),
+                Content::Text { .. } | Content::View(_) => {}
             }
         }
         for ix in 0..self.docs.len() {
             let doc = &self.docs[ix];
-            if doc.dirty || !doc.is_on_disk() || !concerns(doc) {
+            if doc.dirty || doc.text().is_none() || !doc.is_on_disk() || !concerns(doc) {
                 continue;
             }
             if let Ok(loaded) = document::read(&doc.path) {
                 self.take_from_disk(ix, loaded);
             }
+        }
+    }
+
+    /// The image file of the document at `ix` may have changed: its version grows, so
+    /// that frontends read its bytes again.
+    fn image_changed(&mut self, ix: usize) {
+        self.docs[ix].changes.record(TextSource::Engine);
+        self.changed();
+    }
+
+    /// The bytes of image document `id`'s file, read in the background.
+    pub fn image_bytes(&self, id: DocumentId) -> impl Future<Output = anyhow::Result<Vec<u8>>> + use<> {
+        let path = self.docs.iter().find(|d| d.id == id && matches!(d.content, Content::Image)).map(|d| d.path.clone());
+        async move {
+            let path = path.ok_or_else(|| anyhow::anyhow!("The image was closed"))?;
+            let read = path.clone();
+            runtime::background(move || std::fs::read(read)).await.map_err(|e| anyhow::anyhow!("Cannot read {}: {e}", path.display()))
         }
     }
 
@@ -796,7 +836,7 @@ mod tests {
     use std::collections::HashSet;
     use std::fs;
 
-    use super::{Content, Document, MarkdownView, SaveError, Unsaved, clamp};
+    use super::{Content, Document, FileView, SaveError, Unsaved, clamp};
     use crate::document::TextFormat;
     use crate::events::FrontendId;
     use crate::git::{Change, ChangeKind};
@@ -824,23 +864,29 @@ mod tests {
     #[test]
     fn a_markdown_file_opens_rendered_and_keeps_its_view_while_it_stays_markdown() {
         let text = || Content::Text { text: "# Title\n".into(), format: TextFormat::default() };
-        assert_eq!(Document::new("notes.txt".into(), text()).markdown_view(), None);
+        assert_eq!(Document::new("notes.txt".into(), text()).file_view(), None);
         let mut doc = Document::new("README.md".into(), text());
-        assert_eq!(doc.markdown_view(), Some(MarkdownView::Preview));
-        doc.markdown_view = Some(MarkdownView::Source);
+        assert_eq!(doc.file_view(), Some(FileView::Preview));
+        doc.file_view = Some(FileView::Source);
         doc.move_to("docs/README.markdown".into());
-        assert_eq!(doc.markdown_view(), Some(MarkdownView::Source));
+        assert_eq!(doc.file_view(), Some(FileView::Source));
         doc.move_to("docs/README.txt".into());
-        assert_eq!(doc.markdown_view(), None);
+        assert_eq!(doc.file_view(), None);
         doc.move_to("docs/README.md".into());
-        assert_eq!(doc.markdown_view(), Some(MarkdownView::Preview));
+        assert_eq!(doc.file_view(), Some(FileView::Preview));
+    }
+
+    #[test]
+    fn an_svg_file_opens_rendered() {
+        let svg = Content::Text { text: "<svg/>".into(), format: TextFormat::default() };
+        assert_eq!(Document::new("logo.svg".into(), svg).file_view(), Some(FileView::Preview));
     }
 
     #[test]
     fn a_markdown_file_s_changes_are_not_rendered() {
         let change = Change { path: "README.md".into(), rel: "README.md".into(), kind: ChangeKind::Modified, original: None };
         let doc = Document::new("README.md".into(), Content::Diff { change, root: ".".into(), patch: None });
-        assert_eq!(doc.markdown_view(), None);
+        assert_eq!(doc.file_view(), None);
     }
 
     #[test]
@@ -930,6 +976,23 @@ mod tests {
             w.reload_changed_docs(false, &HashSet::from([path.clone()]));
             w.write_file(&path, "modified\n".into(), true, FrontendId::next()).unwrap();
             assert_eq!(fs::read_to_string(&path).unwrap(), "\u{FEFF}modified\r\n");
+        });
+    }
+
+    #[test]
+    fn an_image_opens_as_a_picture_whose_bytes_are_read_again_when_it_changes() {
+        let dir = scratch_dir("image");
+        let path = dir.join("dusk.png");
+        fs::write(&path, b"\x89PNG\r\n\x1a\n\0\0").unwrap();
+        workspace().update(|w| {
+            w.open_file(&path, false);
+            let doc = &w.docs()[0];
+            assert_eq!(doc.content(), &Content::Image);
+            assert!(doc.is_file(&path));
+            let (id, version) = (doc.id(), doc.changes().version());
+            assert_eq!(smol::block_on(w.image_bytes(id)).unwrap(), b"\x89PNG\r\n\x1a\n\0\0");
+            w.reload_changed_docs(false, &HashSet::from([path.clone()]));
+            assert!(w.docs()[0].changes().version() > version);
         });
     }
 
