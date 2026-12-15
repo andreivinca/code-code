@@ -580,3 +580,22 @@ Short records of choices that are not obvious from the code. Newest last.
   deleted yet. A subagent that publishes publishes for its main thread, whose id its bridge
   has. The browser reaches another machine's pages only while that machine is connected.
   A subagent's tab hides the document shown until a document is selected or opened.
+
+## D-32 A chat keeps its active threads at hand; it has no terminal threads
+
+- **Context:** the list of threads and a thread's chat were two screens: going to another
+  thread took the Threads button, finding the thread and opening it, which was slow and
+  confusing, and the panels left no room for a list beside the chat. Terminal threads (a shell
+  in the chat's folder for an agent's own CLI) were not used.
+- **Decision:** the Threads button becomes a grouped button: Threads (the list), one dot for
+  each active thread, and **+** for a new thread. A thread is active once it shows or starts
+  working, until the user closes it or it sits a day without showing, working or waiting for
+  them; it is unread when it finishes while another thread shows. The dots open a drop-down of
+  the active threads, to switch to one or close it; the list shows them first. The chat
+  decides what is active; the engine remembers each chat's active threads in the saved state,
+  and `close_chat_thread` (a UI tool) closes one, `list_chat_threads` says which are.
+  Terminal threads, their shells and `open_terminal_thread` / `close_terminal_thread` are gone.
+- **Consequences:** a thread an agent starts working on becomes active, so it shows up by the
+  Threads button. A new thread left without a message closes. How long an idle thread stays
+  active is fixed (a day): code-code has no settings screen. The remote replica keeps carrying
+  a list of terminal screens, though only the panel's shows now.

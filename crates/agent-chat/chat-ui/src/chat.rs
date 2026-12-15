@@ -2,13 +2,12 @@
 //! The chat window: the thread's timeline, the approvals and questions
 //! waiting for you, and the composer under them, below a line.
 
+mod active;
 mod compose;
 mod find;
-mod terminal;
 mod threads;
 mod work;
 
-pub use self::terminal::{TerminalThread, TerminalThreads};
 use self::threads::Screen;
 use crate::items::render_row;
 use crate::press::ClaimsPress as _;
@@ -81,6 +80,8 @@ pub struct ChatView {
     finding: Option<find::Find>,
     /// The subagents and artifacts of each thread the user has seen (`chat/work.rs`).
     work_seen: HashMap<ThreadId, work::Seen>,
+    /// What the Artifacts menu lists while it is open, which is seen once it closes.
+    work_shown: Option<(ThreadId, work::Seen)>,
     /// The last thing the store asked to tell the user, and whether it is
     /// an error.
     notice: Option<(String, bool)>,
@@ -94,9 +95,8 @@ pub struct ChatView {
     /// (the list's search row, a thread's header): a button that hides its
     /// panel, say. `None` in a window of the chat's own.
     header_end: Option<HeaderEnd>,
-    /// What keeps the chat's terminal threads; `None` in a window of the chat's own,
-    /// which has none.
-    terminal_threads: Option<std::rc::Rc<dyn TerminalThreads>>,
+    /// The drop-down of the active threads is open (`chat/active.rs`).
+    active_open: bool,
     _subs: Vec<Subscription>,
 }
 
@@ -140,11 +140,12 @@ impl ChatView {
             peek: None,
             notice: None,
             work_seen: HashMap::new(),
+            work_shown: None,
             progress: None,
             screen: if on_list { Screen::Threads } else { Screen::Chat },
             search,
             header_end: None,
-            terminal_threads: None,
+            active_open: false,
             _subs: subs,
         }
     }
@@ -2179,34 +2180,12 @@ impl ChatView {
             .into_any_element()
     }
 
-    /// The thread's title above the conversation, and the host being reached
-    /// while it isn't.
-    /// `title` is the thread's; `action`, what the thread offers, goes at the end.
-    fn render_header(
-        &self,
-        title: String,
-        action: Option<AnyElement>,
-        p: &Palette,
-        cx: &mut Context<Self>,
-    ) -> AnyElement {
+    /// The thread's title above the conversation, after the thread switch, and the
+    /// host being reached while it isn't.
+    fn render_header(&self, title: String, p: &Palette, cx: &mut Context<Self>) -> AnyElement {
         let work = self.render_work_menu(p, cx);
+        let switch = self.render_thread_switch(p, cx);
         let store = self.store.read(cx);
-        let working: Vec<&loft_protocol::Thread> = store
-            .workspace
-            .threads
-            .iter()
-            .filter(|t| store.lists(t) && is_working(t))
-            .collect();
-        // Counted only while another thread works too: the one shown alone says nothing.
-        let others_work = working.iter().any(|t| store.selected.as_ref() != Some(&t.id));
-        let badge = others_work.then_some(working.len());
-        let others_waiting = working
-            .iter()
-            .filter(|t| {
-                store.selected.as_ref() != Some(&t.id)
-                    && t.status == loft_protocol::ThreadStatus::WaitingApproval
-            })
-            .count();
         let trouble = match (&store.conn, store.remote()) {
             (ConnState::Connected, _) => None,
             (ConnState::Connecting, None) => Some((p.warning, "Connecting…".to_owned())),
@@ -2236,53 +2215,7 @@ impl ChatView {
                     .min_w_0()
                     .gap_3()
                     .items_center()
-                    // Labelled and filled as a ghost button is while hovered, so it
-                    // stands out as the way back to the list; hovered, it fills more.
-                    .child({
-                        use gpui_kit::component::button::{Button, ButtonVariants as _};
-                        div()
-                            .relative()
-                            .flex_none()
-                            .rounded(px(8.))
-                            .bg(p.accent.opacity(crate::theme::GHOST_HOVER_OPACITY))
-                            .child(
-                                Button::new("show-threads")
-                                    .icon(IconName::ChevronLeft)
-                                    .label("Threads")
-                                    .custom(p.ghost.foreground(p.accent_foreground))
-                                    .small()
-                                    .rounded(px(8.))
-                                    .h(px(28.))
-                                    .pl(px(8.))
-                                    .pr(px(10.))
-                                    .tooltip(match badge {
-                                        Some(count) if others_waiting > 0 => format!(
-                                            "Threads ({count} working, {others_waiting} waiting for you)"
-                                        ),
-                                        Some(count) => format!("Threads ({count} working)"),
-                                        None => "Threads".to_owned(),
-                                    })
-                                    .on_click(cx.listener(|this, _, _, cx| this.show_threads(cx))),
-                            )
-                            .children(badge.map(|count| {
-                                div()
-                                    .absolute()
-                                    .top(px(-2.))
-                                    .right(px(-2.))
-                                    .min_w(px(14.))
-                                    .h(px(14.))
-                                    .px(px(3.))
-                                    .flex()
-                                    .items_center()
-                                    .justify_center()
-                                    .rounded_full()
-                                    .bg(if others_waiting > 0 { p.warning } else { p.accent })
-                                    .text_color(p.accent_foreground)
-                                    .text_size(px(9.))
-                                    .font_weight(FontWeight::SEMIBOLD)
-                                    .child(count.to_string())
-                            }))
-                    })
+                    .child(switch)
                     .child(
                         div()
                             .min_w_0()
@@ -2309,7 +2242,6 @@ impl ChatView {
                             .child(status)
                     }))
                     .children(work)
-                    .children(action)
                     .children(end),
             )
             .into_any_element()
@@ -2400,13 +2332,9 @@ impl Render for ChatView {
         let p = Palette::of(cx);
         let (header, body) = match self.screen.clone() {
             Screen::Threads => (None, self.render_threads(&p, window, cx)),
-            Screen::Terminal(id) => {
-                let (header, body) = self.render_terminal(&id, &p, window, cx);
-                (Some(header), body)
-            }
             Screen::Chat => {
                 self.see_work_first_shown(cx);
-                let header = self.render_header(self.selected_title(cx), None, &p, cx);
+                let header = self.render_header(self.selected_title(cx), &p, cx);
                 let body = match self.store.read(cx).selected_thread() {
                     Some(thread) => self.render_thread(thread, &p, window, cx),
                     None => self.render_waiting(&p, cx),
@@ -2790,12 +2718,4 @@ fn peek_text(item: &loft_protocol::Item, reply: Option<&str>) -> (String, String
         })
         .unwrap_or_default();
     (title, reply)
-}
-
-/// Whether `thread`'s agent is in a turn: working, or waiting on an approval.
-fn is_working(thread: &loft_protocol::Thread) -> bool {
-    matches!(
-        thread.status,
-        loft_protocol::ThreadStatus::Running | loft_protocol::ThreadStatus::WaitingApproval
-    )
 }

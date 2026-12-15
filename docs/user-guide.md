@@ -49,8 +49,13 @@ code-code context [project]    # what you have in front of you, as JSON, for age
   of the status bar, ☰ > View > Chat or **View: Toggle Chat** show it or hide it for the project shown. It opens
   where you left it, even after a restart: on the thread you had open, or else on the list
   of threads (the first time, too): search them, click one to open its chat, or start a new one with
-  the dashed **New thread** row at the top of the list; the Threads icon (speech bubbles) at the top left of a
-  chat goes back to the list. Its search row is like the other panels'. It lists only the threads of the project's folder: another project's chat lists its
+  the dashed **New thread** row at the top of the list; the **Threads** button at the top left of a
+  chat goes back to the list. Attached to it, one dot stands for each active thread: one you opened or that
+  started working, until you close it or it sits idle for a day. White is the thread shown, yellow one waiting
+  for you, a pulsing dot one working, blue one that finished while you were elsewhere, a hollow one idle. Click
+  the dots for a drop-down of the active threads: click one to switch to it, its × to close it (it stays in the
+  list), or **Close idle** for every one not working or waiting. The **+** after them starts a new thread. The
+  list shows the active threads first, each with its ×, then the closed ones. Its search row is like the other panels'. It lists only the threads of the project's folder: another project's chat lists its
   own, even on the same machine. Each row shows the thread's agent, title, and how long ago it
   changed, or that it is working, waiting for an approval, a draft or failed. The host's
   connection shows only while it is being made or made again. Pick the agent and model
@@ -77,7 +82,9 @@ code-code context [project]    # what you have in front of you, as JSON, for age
   (Ctrl+Shift+E, Ctrl+Shift+F, Ctrl+Shift+G) shows it too.
 - **Changes** lists the files git sees changed; its tab shows how many. The List / Tree
   switcher beside Refresh shows them in their folders or one after the other, each with its
-  folder beside its name; the choice is remembered. Click a file for its diff.
+  folder beside its name; the choice is remembered. Click a file for its diff. Right-click
+  a file, or a folder for every file in it, and **Revert** to undo its changes once you
+  confirm: it goes back to its last commit, and a new file is deleted.
 - The layout is remembered: which panels are shown or hidden (the editor area too), their
   widths and heights, and the right panel's tab. Each project remembers whether its bottom panel was shown.
 - **Status bar:** purple when idle, orange while building or running. Its left part, under

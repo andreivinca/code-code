@@ -1,6 +1,7 @@
 //! The Changes panel: the git working tree's changed files as a folder tree or a list.
 //! Clicking a file asks the workspace to show its diff; so does showing one from
-//! elsewhere (a chat's changed files), which selects it.
+//! elsewhere (a chat's changed files), which selects it. A row's context menu reverts
+//! its file, or every file in its folder.
 
 use std::collections::BTreeMap;
 use std::path::PathBuf;
@@ -8,6 +9,7 @@ use std::time::Duration;
 
 use gpui_kit::assets::IconName as AssetIcon;
 use gpui_kit::component::button::ButtonGroup;
+use gpui_kit::component::menu::PopupMenuItem;
 use gpui_kit::component::tree::{TreeItem, TreeState, tree};
 use gpui_kit::component::{ActiveTheme as _, Icon, IconName, Sizable as _, h_flex, v_flex};
 use gpui_kit::prelude::FluentBuilder as _;
@@ -24,8 +26,13 @@ use crate::ui::{buttons, icons, panel_header, tree_row};
 /// What the id of a changed file's row starts with; its index into the changes follows.
 const FILE_ID_PREFIX: &str = "cf:";
 
+/// What the id of a folder's row starts with; its path in the repository follows.
+const FOLDER_ID_PREFIX: &str = "cd:";
+
 pub enum ChangesEvent {
     OpenDiff(Change),
+    /// The user asked to revert these changes.
+    Revert(Vec<Change>),
     /// The user chose this layout; the panel shows it once the window remembers it.
     LayoutChosen(ChangesLayout),
 }
@@ -193,6 +200,17 @@ impl ChangesPanel {
             }))
     }
 
+    /// The changes the row `id` stands for: its file's, or those of every file in its folder.
+    fn changes_of_row(&self, id: &str) -> Vec<Change> {
+        if let Some(change) = change_index(id).and_then(|ix| self.changes.get(ix)) {
+            return vec![change.clone()];
+        }
+        let Some(folder) = id.strip_prefix(FOLDER_ID_PREFIX) else {
+            return Vec::new();
+        };
+        self.changes.iter().filter(|change| change.rel.starts_with(folder)).cloned().collect()
+    }
+
     fn on_click(&mut self, id: &str, cx: &mut Context<Self>) {
         if let Some(change) = change_index(id).and_then(|i| self.changes.get(i)) {
             cx.emit(ChangesEvent::OpenDiff(change.clone()));
@@ -218,6 +236,7 @@ impl Render for ChangesPanel {
         let folders: Option<Vec<SharedString>> = (self.layout == ChangesLayout::List)
             .then(|| self.changes.iter().map(|c| c.rel.rsplit_once('/').map_or("", |(folder, _)| folder).to_string().into()).collect());
         let weak = cx.weak_entity();
+        let menu_weak = weak.clone();
         v_flex()
             .size_full()
             .child(
@@ -274,6 +293,14 @@ impl Render for ChangesPanel {
                             let id = id.clone();
                             let _ = weak.update(cx, |this, cx| this.on_click(&id, cx));
                         })
+                })
+                .context_menu(move |_, entry, menu, _, cx| {
+                    let changes = menu_weak.read_with(cx, |this, _| this.changes_of_row(&entry.item().id)).unwrap_or_default();
+                    let weak = menu_weak.clone();
+                    menu.item(PopupMenuItem::new("Revert").disabled(changes.is_empty()).on_click(move |_, _, cx| {
+                        let changes = changes.clone();
+                        let _ = weak.update(cx, |_, cx| cx.emit(ChangesEvent::Revert(changes)));
+                    }))
                 })))
             })
     }
@@ -302,7 +329,7 @@ fn file_id(ix: usize) -> String {
 
 /// The id of the row of the folder at `path` of the repository ("src/Api/").
 fn folder_id(path: &str) -> String {
-    format!("cd:{path}")
+    format!("{FOLDER_ID_PREFIX}{path}")
 }
 
 /// The changed files one after the other, as git lists them.
@@ -363,7 +390,7 @@ mod tests {
 
     #[test]
     fn compacts_single_child_folders() {
-        let change = |rel: &str| Change { path: rel.into(), rel: rel.into(), kind: ChangeKind::Modified };
+        let change = |rel: &str| Change { path: rel.into(), rel: rel.into(), kind: ChangeKind::Modified, original: None };
         let items = build_tree(&[change("src/Api/Controllers/A.cs"), change("src/Api/Controllers/B.cs"), change("README.md")]);
         assert_eq!(items.len(), 2);
         assert_eq!(items[0].label.as_ref(), "src/Api/Controllers");
@@ -373,7 +400,7 @@ mod tests {
 
     #[test]
     fn lists_files_by_name_in_git_order() {
-        let change = |rel: &str| Change { path: rel.into(), rel: rel.into(), kind: ChangeKind::Modified };
+        let change = |rel: &str| Change { path: rel.into(), rel: rel.into(), kind: ChangeKind::Modified, original: None };
         let items = build_list(&[change("src/Api/A.cs"), change("README.md")]);
         let labels: Vec<&str> = items.iter().map(|item| item.label.as_ref()).collect();
         assert_eq!(labels, ["A.cs", "README.md"]);

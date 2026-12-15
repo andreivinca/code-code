@@ -13,7 +13,7 @@ use code_code_core::plugin::RunMenu;
 use code_code_core::plugin::view::{PluginTree, TextRunner};
 use code_code_core::plugin::remote::Connection;
 use code_code_core::terminal::TerminalScreen;
-use code_code_core::workspace::{ChatTerminalTab, DebugView, Document, Focus, PluginWork, ProjectInfo, RowInfo, RunState, Running, ServerWork, TabList, TerminalTab, Workspace, WorkspaceState};
+use code_code_core::workspace::{DebugView, Document, Focus, PluginWork, ProjectInfo, RowInfo, RunState, Running, ServerWork, TabList, TerminalTab, Workspace, WorkspaceState};
 use serde::{Deserialize, Serialize};
 
 use crate::host::Host;
@@ -28,8 +28,7 @@ macro_rules! workspace_data {
         #[derive(Clone, Default)]
         pub(crate) struct WorkspaceData {
             $($(#[$doc])* pub(crate) $field: $ty,)*
-            /// What the terminals shown show: the one shown in the panel, then the
-            /// shells of the chats' terminal threads.
+            /// What the terminal shown in the panel shows.
             pub(crate) screens: Vec<(TerminalId, TerminalScreen)>,
         }
 
@@ -88,7 +87,6 @@ workspace_data! {
     references_revision: u64,
     server_work: Option<ServerWork>,
     terminals: TabList<TerminalTab>,
-    chat_terminals: Vec<ChatTerminalTab>,
     bottom_panel_visible: bool,
     debug_tab_shown: bool,
     run_menu: Option<RunMenu>,
@@ -210,7 +208,6 @@ impl WorkspaceData {
             references_revision: workspace.references_revision(),
             server_work: workspace.server_work(),
             terminals: workspace.terminal_tabs(),
-            chat_terminals: workspace.chat_terminals(),
             screens: shown_screens(workspace),
             bottom_panel_visible: workspace.bottom_panel_visible(),
             debug_tab_shown: workspace.debug_tab_shown(),
@@ -299,12 +296,10 @@ impl WorkspaceData {
     }
 }
 
-/// The terminals of `workspace` that show, and what they show: the one shown in its
-/// panel, then the shells of the chats' terminal threads.
+/// The terminal of `workspace` that shows, the one shown in its panel, and what it shows.
 pub(crate) fn shown_screens(workspace: &Workspace) -> Vec<(TerminalId, TerminalScreen)> {
     let panel = workspace.terminals().active().map(|terminal| terminal.id());
-    let chats = workspace.chat_terminals().into_iter().map(|chat| chat.tab.id);
-    panel.into_iter().chain(chats).filter_map(|id| Some((id, workspace.terminal(id)?.screen()))).collect()
+    panel.into_iter().filter_map(|id| Some((id, workspace.terminal(id)?.screen()))).collect()
 }
 
 /// The file `workspace` asked its frontends to show in the explorer, and how many times it asked.
@@ -486,7 +481,7 @@ impl Replica {
         for (id, screen) in &self.data.screens {
             self.screens.insert(*id, screen.clone());
         }
-        let open: Vec<TerminalId> = self.data.terminals.iter().map(|tab| tab.id).chain(self.data.chat_terminals.iter().map(|chat| chat.tab.id)).collect();
+        let open: Vec<TerminalId> = self.data.terminals.iter().map(|tab| tab.id).collect();
         self.screens.retain(|id, _| open.contains(id));
         Ok(())
     }
@@ -548,10 +543,6 @@ impl WorkspaceState for Replica {
 
     fn terminal_tabs(&self) -> TabList<TerminalTab> {
         self.data.terminals.clone()
-    }
-
-    fn chat_terminals(&self) -> Vec<ChatTerminalTab> {
-        self.data.chat_terminals.clone()
     }
 
     fn terminal_screen(&self, id: TerminalId) -> Option<TerminalScreen> {

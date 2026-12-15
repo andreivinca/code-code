@@ -20,16 +20,14 @@ use gpui_kit::*;
 use loft_protocol::{HarnessId, ThreadId, TurnId};
 
 use super::Shell;
+use super::chat_active::ChatActiveThreads;
 use super::chat_folders::ChatFolders;
-use super::chat_terminal::ChatTerminalThreads;
 use crate::theme;
 use crate::ui::rem_size::{WithRemSize, with_rem_size};
 
 /// A chat whose agents work in a folder of a machine.
 pub(super) struct AgentChat {
     view: Entity<ChatView>,
-    /// What the engine remembers, the chat's terminal threads among it.
-    state: SharedState,
     _events: Subscription,
     /// Remembers the thread shown whenever it changes.
     _shown: Subscription,
@@ -58,30 +56,17 @@ impl AgentChat {
         let view = cx.new(|cx| ChatView::new(store.clone(), true, window, cx));
         let folders = ChatFolders::new(shell.clone(), ide.clone(), machine.clone(), dir.clone());
         store.update(cx, |store, _| store.set_other_folders(Rc::new(folders)));
-        let terminal_threads = ChatTerminalThreads::new(shell.clone(), ide, machine.clone(), dir.clone());
-        view.update(cx, |view, _| view.set_terminal_threads(Rc::new(terminal_threads)));
+        let active = ChatActiveThreads::new(ide, machine.clone(), dir.clone());
+        store.update(cx, |store, _| store.set_active_threads(Rc::new(active)));
         if let Some(thread) = last {
-            Self::open_in(&view, &state, thread, cx);
+            view.update(cx, |view, cx| view.open_listed(ThreadId(thread), cx));
         }
-        let shown = Self::remember_shown(&view, state.clone(), machine.clone(), dir, cx);
+        let shown = Self::remember_shown(&view, state, machine.clone(), dir, cx);
         windows::embed(window.window_handle(), &store, cx);
         let events = cx.subscribe_in(&store, window, move |_, store, event: &StoreEvent, window, cx| {
             Self::follow(event, store, &shell, machine.as_deref(), window, cx);
         });
-        Self { view, state, _events: events, _shown: shown }
-    }
-
-    /// Open in `view` the thread `thread`: a terminal thread, if `state` has one of
-    /// that id, else an agent's.
-    fn open_in(view: &Entity<ChatView>, state: &SharedState, thread: String, cx: &mut App) {
-        let is_terminal = state.borrow().terminal_thread(&thread).is_some();
-        view.update(cx, |view, cx| {
-            if is_terminal {
-                view.open_terminal_thread(&thread, cx);
-            } else {
-                view.open_listed(ThreadId(thread), cx);
-            }
-        });
+        Self { view, _events: events, _shown: shown }
     }
 
     /// Do in the window what `event` of the chat's `store` asks, through `shell`: open a
@@ -148,21 +133,14 @@ impl AgentChat {
     /// Keep in `state` the thread `view` shows, the chat of folder `dir` on `machine`,
     /// each time it changes; saved with the next state write.
     fn remember_shown<T: 'static>(view: &Entity<ChatView>, state: SharedState, machine: Option<String>, dir: String, cx: &mut Context<T>) -> Subscription {
-        let mut remembered = Self::shown(view, cx);
+        let mut remembered = view.read(cx).shown_thread(cx);
         cx.observe(view, move |_, view, cx| {
-            let shown = Self::shown(&view, cx);
+            let shown = view.read(cx).shown_thread(cx);
             if shown != remembered {
-                state.borrow_mut().set_chat_thread(machine.as_deref(), &dir, shown.clone());
+                state.borrow_mut().set_chat_thread(machine.as_deref(), &dir, shown.as_ref().map(|thread| thread.0.clone()));
                 remembered = shown;
             }
         })
-    }
-
-    /// The id of the thread `view` shows, an agent's or a terminal thread; `None`
-    /// while it shows its list of threads.
-    fn shown(view: &Entity<ChatView>, cx: &App) -> Option<String> {
-        let view = view.read(cx);
-        view.shown_thread(cx).map(|thread| thread.0).or_else(|| view.shown_terminal_thread())
     }
 
     /// The chat as the panels show it, at the chats' size.
@@ -177,6 +155,6 @@ impl AgentChat {
 
     /// Open the thread `thread` of its folder, leaving the list.
     pub(super) fn open_thread(&self, thread: String, cx: &mut App) {
-        Self::open_in(&self.view, &self.state, thread, cx);
+        self.view.update(cx, |view, cx| view.open_listed(ThreadId(thread), cx));
     }
 }

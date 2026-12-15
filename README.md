@@ -27,7 +27,8 @@ JavaScript code intelligence from TypeScript's. Runs on Windows and Linux.
     with match case, whole word and regex; results grouped by file; F4 /
     Shift+F4 step through them.
   - **Changes** (git repositories only): the changed files as a folder tree
-    with their status; click one to see its diff against HEAD.
+    with their status; click one to see its diff against HEAD, or right-click it (or a folder)
+    and **Revert** to undo its changes (a new file is deleted).
 - **Go to File** (Ctrl+P): fuzzy file finder, like VS Code's.
 - **Command palette** (Ctrl+Shift+P): every command by name, with its key.
 - **The Lead** (far left): one chat per machine with the coding agents leading the work on
@@ -47,10 +48,9 @@ JavaScript code intelligence from TypeScript's. Runs on Windows and Linux.
   questions, a composer with files, images, `/` commands and `@` mentions, the model picker
   and find (Ctrl+F). It opens where it was left: the thread that was open, or the list of threads, as Agentloft's sidebar has it (search,
   each thread's agent, title and state), with only the threads of the project's folder; the dashed **New thread** row at its top starts one, a row opens its chat,
-  and the chat's Threads icon goes back to the list. The square terminal button beside **New thread** starts a
-  terminal thread: a shell in the project's folder, listed among the threads and shown in the chat, where an agent's
-  own CLI runs (`claude --remote-control`, to go on from the phone); it ends with code-code, after which the list
-  shows it dimmed as **Closed** and it no longer opens; an open one's close button takes it out of the list. The agents run in agent-chat's host on the project's machine, so for a project
+  and the chat's Threads button goes back to the list. Beside it, one dot for each active thread (one that showed or
+  worked, until it is closed or sits idle for a day; the list shows them first) opens a drop-down to switch to one or
+  close it, and **+** starts a new thread. The agents run in agent-chat's host on the project's machine, so for a project
   of another machine only messages and events cross the network and typing never waits for
   it. The chat comes from agent-chat, which takes it from
   [Agentloft](https://github.com/agentloft/agentloft) (Apache-2.0).
@@ -178,6 +178,7 @@ MCP Server URL). The port is `mcp_port` in `%APPDATA%\code-code\state.json`.
 | `get_diagnostics` | The errors and warnings the language server finds in the code now, without a build: what a change broke |
 | `list_files` / `run_explorer_action` | The explorer tree with each row's menu / run a menu entry (build one project, Set as Startup) |
 | `get_git_changes` | The Source Control panel's changes, optionally with diffs |
+| `revert_git_changes` | Undo the changes of some files, as Revert in the Changes panel does (new files are deleted) |
 | `list_branches` / `switch_branch` | The branch menu |
 | `close_project` | Close a project, as Remove Project on its row does |
 | `wait_for_events` | Wait for builds, apps, the debugger, saves, branch switches and changes in the live errors instead of polling |
@@ -208,7 +209,7 @@ The window adds tools for its own layout:
 | `set_projects_view` | Search the Projects panel, and expand or collapse its machines |
 | `show_lead` | Show this machine's Lead, or another machine's, in the Lead panel, and its projects in the Projects panel |
 | `show_chat` | Show a project's chat in the Chat panel, at one of its threads, or hide it |
-| `open_terminal_thread` / `close_terminal_thread` | Add a terminal thread (a shell in the project's folder) to a project's chat and show it / close one |
+| `close_chat_thread` | Close an active thread of a project's chat (it loses its dot by the Threads button) |
 | `open_in_browser` | Show an HTML file in this computer's browser, as Open in Browser above its tab does |
 
 Those, and the tools that only change what a project shows (`open_file`, navigation,

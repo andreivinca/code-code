@@ -482,7 +482,7 @@ pub struct AppStore {
     ws_sub: Option<u64>,
     /// The daemon's thread list has arrived on this connection. Threads are
     /// only watched from then on: one remembered from last time may be gone.
-    ws_ready: bool,
+    pub(crate) ws_ready: bool,
     /// Open thread views (subscribed).
     pub threads: HashMap<ThreadId, Entity<ThreadState>>,
     subs: HashMap<u64, ThreadId>,
@@ -523,6 +523,8 @@ pub struct AppStore {
     /// What keeps the threads started in other folders, which the list shows
     /// with the folder's own; none when the program showing the chat keeps none.
     other_folders: Option<Rc<dyn OtherFolders>>,
+    /// What keeps the active threads (`active.rs`).
+    pub(crate) active: Rc<dyn crate::active::ActiveThreads>,
 }
 
 /// What the program showing the chat keeps of the threads a new thread of its
@@ -596,6 +598,7 @@ impl AppStore {
             defaults,
             folder: None,
             other_folders: None,
+            active: Rc::new(crate::active::KeptInMemory::default()),
         };
         this.connect(cx);
         this
@@ -982,6 +985,7 @@ impl AppStore {
                     if self.workspace.apply_event(&event) {
                         if let Event::ThreadUpdated { thread } = &event.event {
                             self.refresh_parent(&thread.id, cx);
+                            self.follow_status(thread, before);
                             // A first session may have told the daemon which
                             // models this agent offers (ACP).
                             let session_started =
@@ -1103,6 +1107,7 @@ impl AppStore {
             self.forget_thread(&id, cx);
         }
         self.ws_ready = true;
+        self.close_gone_and_idle();
         let Some(client) = &self.client else {
             return;
         };
@@ -1120,7 +1125,8 @@ impl AppStore {
         let Some((dir, harness)) = self.defaults.clone() else {
             return;
         };
-        self.selected = None;
+        let left = self.selected.take();
+        self.follow_selection(left);
         cx.notify();
         self.open_thread(Open::New { dir, harness }, cx);
     }
@@ -1157,7 +1163,8 @@ impl AppStore {
 
     pub fn select_thread(&mut self, id: ThreadId, cx: &mut Context<Self>) {
         self.ensure_thread(&id, cx);
-        self.selected = Some(id);
+        let left = self.selected.replace(id);
+        self.follow_selection(left);
         cx.notify();
     }
 

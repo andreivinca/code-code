@@ -6,9 +6,9 @@
 
 mod agent_chat;
 mod chat;
+mod chat_active;
 mod chat_folders;
 mod chat_panel;
-mod chat_terminal;
 mod close_guard;
 mod column;
 mod creation;

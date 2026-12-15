@@ -4,7 +4,7 @@
 //! opens in the program showing the chat, an artifact in the browser. When something
 //! comes the user has not seen (after they last opened its menu, or after the thread
 //! first showed), the button flashes twice as it fills while hovered, then a dot
-//! pulses on it until they open its menu.
+//! pulses on it until they open its menu, where what is new is marked until it closes.
 
 use std::collections::HashSet;
 use std::hash::{DefaultHasher, Hash as _, Hasher as _};
@@ -15,7 +15,8 @@ use gpui_kit::component::button::{Button, ButtonVariants as _};
 use gpui_kit::component::menu::{DropdownMenu as _, PopupMenu, PopupMenuItem};
 use gpui_kit::component::{Icon, Sizable as _, h_flex};
 use gpui_kit::{
-    Animation, AnimationExt as _, AnyElement, Context, ElementId, Entity, IntoElement, ParentElement as _, Styled as _, div, px,
+    Animation, AnimationExt as _, AnyElement, Context, ElementId, Entity, FontWeight, IntoElement, ParentElement as _, Styled as _, div,
+    prelude::FluentBuilder as _, px,
 };
 use loft_client::model::ThreadModel;
 use loft_protocol::{ItemBody, ItemId, ThreadId, ToolKind};
@@ -73,7 +74,8 @@ impl ChatView {
         }
         let running = subagents.iter().any(|subagent| subagent.running);
         let work = work_of(&subagents, &artifacts);
-        let unseen = self.work_seen.get(&model.thread.id).is_none_or(|seen| !work.is_subset(seen));
+        let seen = self.work_seen.get(&model.thread.id).cloned().unwrap_or_default();
+        let unseen = !work.is_subset(&seen);
         let summary = h_flex()
             .gap_1()
             .items_center()
@@ -92,15 +94,15 @@ impl ChatView {
             .dropdown_caret(true)
             .tooltip("Artifacts")
             .dropdown_menu_with_anchor(gpui_kit::Anchor::TopRight, move |menu, _, _| {
-                work_menu(menu, &store, &thread_id, &subagents, &artifacts, &palette)
+                work_menu(menu, &store, &thread_id, &subagents, &artifacts, &seen, &palette)
             })
             .on_open_change(move |open, _, cx| {
-                if !*open {
-                    return;
-                }
-                let (thread_id, work) = (seen_thread.clone(), work.clone());
+                let shown = open.then(|| (seen_thread.clone(), work.clone()));
                 let _ = view.update(cx, |view, cx| {
-                    view.work_seen.insert(thread_id, work);
+                    // Seen once the menu closes: open, it marks what is new.
+                    if let Some((thread_id, work)) = std::mem::replace(&mut view.work_shown, shown) {
+                        view.work_seen.entry(thread_id).or_default().extend(work);
+                    }
                     cx.notify();
                 });
             });
@@ -147,9 +149,19 @@ fn subagents(model: &ThreadModel) -> Vec<Subagent> {
 /// What `subagents` and `artifacts` are, for telling what the user has not seen: each
 /// subagent, and each artifact at its version.
 fn work_of(subagents: &[Subagent], artifacts: &[Published]) -> Seen {
-    let subagents = subagents.iter().map(|subagent| format!("subagent {}", subagent.item));
-    let artifacts = artifacts.iter().map(|artifact| format!("artifact {} {:?}", artifact.key(), artifact.version));
+    let subagents = subagents.iter().map(subagent_key);
+    let artifacts = artifacts.iter().map(artifact_key);
     subagents.chain(artifacts).collect()
+}
+
+/// How the user's [`Seen`] names `subagent`.
+fn subagent_key(subagent: &Subagent) -> String {
+    format!("subagent {}", subagent.item)
+}
+
+/// How the user's [`Seen`] names `artifact`, at its version: a new version is new.
+fn artifact_key(artifact: &Published) -> String {
+    format!("artifact {} {:?}", artifact.key(), artifact.version)
 }
 
 /// The id of the button's flash for `work`: a new one whenever something comes, so the
@@ -169,13 +181,15 @@ fn flashed(at: f32) -> f32 {
     1. - (2. * phase - 1.).abs()
 }
 
-/// `menu` with the thread's `artifacts`, then its `subagents`, each under its heading.
+/// `menu` with the thread's `artifacts`, then its `subagents`, each under its heading;
+/// those not `seen` are marked new.
 fn work_menu(
     mut menu: PopupMenu,
     store: &Entity<AppStore>,
     thread_id: &ThreadId,
     subagents: &[Subagent],
     artifacts: &[Published],
+    seen: &Seen,
     p: &Palette,
 ) -> PopupMenu {
     menu = menu.min_w(px(280.)).max_w(px(420.));
@@ -185,11 +199,12 @@ fn work_menu(
     for artifact in artifacts {
         let (store, thread_id, title) = (store.clone(), thread_id.clone(), artifact.title.clone());
         let (shown, p) = (artifact.clone(), p.clone());
+        let new = !seen.contains(&artifact_key(artifact));
         menu = menu.item(
             PopupMenuItem::element(move |_, _| {
                 let mark = Icon::new(IconName::LayoutDashboard).xsmall().text_color(p.accent).into_any_element();
                 let version = shown.version.map(|version| format!("v{version} ↗")).unwrap_or_else(|| "↗".to_string());
-                row(mark, shown.title.clone(), Some(version), &p)
+                row(mark, shown.title.clone(), new, Some(version), &p)
             })
             .on_click(move |_, _, cx| {
                 let (thread_id, title) = (thread_id.clone(), title.clone());
@@ -206,13 +221,14 @@ fn work_menu(
     for subagent in subagents {
         let (store, thread_id, item) = (store.clone(), thread_id.clone(), subagent.item.clone());
         let (shown, p) = (subagent.clone(), p.clone());
+        let new = !seen.contains(&subagent_key(subagent));
         menu = menu.item(
             PopupMenuItem::element(move |_, _| {
                 let mark = match shown.running {
                     true => Spinner::new().xsmall().color(p.accent).into_any_element(),
                     false => Icon::new(IconName::Bot).xsmall().text_color(p.muted_foreground).into_any_element(),
                 };
-                row(mark, shown.title.clone(), shown.elapsed.clone(), &p)
+                row(mark, shown.title.clone(), new, shown.elapsed.clone(), &p)
             })
             .on_click(move |_, _, cx| {
                 let (thread_id, item) = (thread_id.clone(), item.clone());
@@ -223,14 +239,24 @@ fn work_menu(
     menu
 }
 
-/// A row of the menu: `mark`, `title`, and `detail` at its end.
-fn row(mark: AnyElement, title: String, detail: Option<String>, p: &Palette) -> AnyElement {
+/// A row of the menu: `mark`, `title` (marked when `new`), and `detail` at its end.
+fn row(mark: AnyElement, title: String, new: bool, detail: Option<String>, p: &Palette) -> AnyElement {
+    let new_mark = div()
+        .flex_none()
+        .px_1p5()
+        .rounded(px(5.))
+        .bg(p.accent_soft)
+        .text_xs()
+        .text_color(p.accent)
+        .font_weight(FontWeight::MEDIUM)
+        .child("New");
     h_flex()
         .w_full()
         .gap_2()
         .items_center()
         .child(div().flex_none().child(mark))
-        .child(div().flex_1().min_w_0().truncate().child(title))
+        .child(div().flex_1().min_w_0().truncate().when(new, |title| title.font_weight(FontWeight::SEMIBOLD)).child(title))
+        .when(new, |row| row.child(new_mark))
         .children(detail.map(|detail| div().flex_none().text_xs().text_color(p.muted_foreground).child(detail)))
         .into_any_element()
 }

@@ -1,0 +1,238 @@
+//! The chat's active threads: the ones the user works with, one dot each beside the
+//! Threads button, until closed. A thread becomes active when it shows or starts
+//! working; it is unread when it finishes working while another thread shows; it
+//! closes when the user closes it, or by itself after it sits idle for a day. The
+//! program that shows the chat may keep them between sessions ([`ActiveThreads`]).
+
+use std::cell::RefCell;
+use std::rc::Rc;
+
+use gpui_kit::Context;
+use loft_protocol::{Thread, ThreadId, ThreadStatus};
+
+use crate::store::AppStore;
+
+/// How long a thread that doesn't work, doesn't wait for the user and doesn't show
+/// stays active, in milliseconds.
+const IDLE_CLOSE_MS: i64 = 24 * 60 * 60 * 1000;
+
+/// A thread the chat holds active.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct ActiveThread {
+    pub id: ThreadId,
+    /// It finished working while another thread showed, and has not shown since.
+    pub unread: bool,
+    /// When it last showed or worked, in milliseconds since the Unix epoch.
+    pub touched_at_ms: i64,
+}
+
+/// What keeps the chat's active threads, in the order they became active.
+pub trait ActiveThreads {
+    /// The active threads.
+    fn list(&self) -> Vec<ActiveThread>;
+
+    /// Make `threads` the active threads.
+    fn set(&self, threads: Vec<ActiveThread>);
+}
+
+/// Active threads kept for as long as the chat is open: for a program that keeps none.
+#[derive(Default)]
+pub struct KeptInMemory(RefCell<Vec<ActiveThread>>);
+
+impl ActiveThreads for KeptInMemory {
+    fn list(&self) -> Vec<ActiveThread> {
+        self.0.borrow().clone()
+    }
+
+    fn set(&self, threads: Vec<ActiveThread>) {
+        *self.0.borrow_mut() = threads;
+    }
+}
+
+/// Whether a thread in `status` works or waits for the user: it never closes by itself.
+fn is_busy(status: ThreadStatus) -> bool {
+    matches!(status, ThreadStatus::Running | ThreadStatus::WaitingApproval)
+}
+
+/// `active` with `id` at its end, unless it is there already, touched at `now_ms`
+/// and read.
+fn opened(mut active: Vec<ActiveThread>, id: &ThreadId, now_ms: i64) -> Vec<ActiveThread> {
+    match active.iter_mut().find(|thread| &thread.id == id) {
+        Some(thread) => {
+            thread.unread = false;
+            thread.touched_at_ms = now_ms;
+        }
+        None => active.push(ActiveThread { id: id.clone(), unread: false, touched_at_ms: now_ms }),
+    }
+    active
+}
+
+/// `active` with `id` touched at `now_ms`, unread when `unread`; `id` is added at the
+/// end when it is not there.
+fn touched(active: Vec<ActiveThread>, id: &ThreadId, unread: bool, now_ms: i64) -> Vec<ActiveThread> {
+    let mut active = opened(active, id, now_ms);
+    if let Some(thread) = active.iter_mut().find(|thread| &thread.id == id) {
+        thread.unread = unread;
+    }
+    active
+}
+
+/// `active` without the threads that are gone from `threads`, and without those that
+/// sat idle longer than [`IDLE_CLOSE_MS`] at `now_ms` and don't show (`shown`).
+fn without_idle(active: Vec<ActiveThread>, threads: &[Thread], shown: Option<&ThreadId>, now_ms: i64) -> Vec<ActiveThread> {
+    active
+        .into_iter()
+        .filter(|active| {
+            let Some(thread) = threads.iter().find(|thread| thread.id == active.id) else {
+                return false;
+            };
+            if thread.status == ThreadStatus::Archived {
+                return false;
+            }
+            let last = active.touched_at_ms.max(thread.updated_at_ms);
+            shown == Some(&active.id) || is_busy(thread.status) || now_ms - last < IDLE_CLOSE_MS
+        })
+        .collect()
+}
+
+fn now_ms() -> i64 {
+    web_time::SystemTime::now().duration_since(web_time::UNIX_EPOCH).map(|since| since.as_millis() as i64).unwrap_or(0)
+}
+
+impl AppStore {
+    /// Have `threads` keep the chat's active threads, in place of keeping them only
+    /// while the chat is open.
+    pub fn set_active_threads(&mut self, threads: Rc<dyn ActiveThreads>) {
+        self.active = threads;
+    }
+
+    /// The active threads the chat lists, in the order they became active.
+    pub fn active_threads(&self) -> Vec<(ActiveThread, &Thread)> {
+        self.active
+            .list()
+            .into_iter()
+            .filter_map(|active| {
+                let thread = self.workspace.threads.iter().find(|thread| thread.id == active.id)?;
+                self.lists(thread).then_some((active, thread))
+            })
+            .collect()
+    }
+
+    /// Close the active thread `id`: it stays in the list of threads.
+    pub fn close_active(&mut self, id: &ThreadId, cx: &mut Context<Self>) {
+        let mut active = self.active.list();
+        active.retain(|thread| &thread.id != id);
+        self.active.set(active);
+        cx.notify();
+    }
+
+    /// Close every active thread that neither shows, works nor waits for the user.
+    pub fn close_idle(&mut self, cx: &mut Context<Self>) {
+        let active = self.active_threads();
+        let busy: Vec<ThreadId> = active
+            .iter()
+            .filter(|(active, thread)| self.selected.as_ref() == Some(&active.id) || is_busy(thread.status))
+            .map(|(active, _)| active.id.clone())
+            .collect();
+        let mut kept = self.active.list();
+        kept.retain(|thread| busy.contains(&thread.id) || !active.iter().any(|(listed, _)| listed.id == thread.id));
+        self.active.set(kept);
+        cx.notify();
+    }
+
+    /// The selection moved from `left` to the thread selected now: the one left was
+    /// seen till now, unless it was a new thread left with nothing in it, which closes;
+    /// the one selected becomes active and read.
+    pub(crate) fn follow_selection(&mut self, left: Option<ThreadId>) {
+        let now = now_ms();
+        let mut active = self.active.list();
+        if let Some(left) = left.filter(|left| Some(left) != self.selected.as_ref()) {
+            let empty = self.workspace.threads.iter().find(|thread| thread.id == left).is_some_and(|thread| !thread.is_started() && thread.draft_text().is_none());
+            match empty {
+                true => active.retain(|thread| thread.id != left),
+                false => {
+                    if let Some(thread) = active.iter_mut().find(|thread| thread.id == left) {
+                        thread.touched_at_ms = now;
+                    }
+                }
+            }
+        }
+        if let Some(selected) = &self.selected {
+            active = opened(active, selected, now);
+        }
+        // Until the host's threads come, none can be told gone or idle.
+        if self.ws_ready {
+            active = without_idle(active, &self.workspace.threads, self.selected.as_ref(), now);
+        }
+        self.active.set(active);
+    }
+
+    /// `thread` went from `before` to its status now: one the chat lists that starts
+    /// working becomes active, and one that finishes while it doesn't show is unread.
+    pub(crate) fn follow_status(&mut self, thread: &Thread, before: Option<ThreadStatus>) {
+        if !self.lists(thread) {
+            return;
+        }
+        let (id, status) = (&thread.id, thread.status);
+        let was_busy = before.is_some_and(is_busy);
+        let shown = self.selected.as_ref() == Some(id);
+        let active = self.active.list();
+        let changed = match (was_busy, is_busy(status)) {
+            (false, true) => touched(active, id, false, now_ms()),
+            (true, false) if status != ThreadStatus::Archived => touched(active, id, !shown, now_ms()),
+            _ => return,
+        };
+        self.active.set(changed);
+    }
+
+    /// The host's threads came: let go of the active threads gone from them, and of
+    /// those idle for too long.
+    pub(crate) fn close_gone_and_idle(&mut self) {
+        let active = without_idle(self.active.list(), &self.workspace.threads, self.selected.as_ref(), now_ms());
+        self.active.set(active);
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn active(id: &str, unread: bool, touched_at_ms: i64) -> ActiveThread {
+        ActiveThread { id: ThreadId(id.into()), unread, touched_at_ms }
+    }
+
+    fn thread(id: &str, status: ThreadStatus, updated_at_ms: i64) -> Thread {
+        let mut thread: Thread = serde_json::from_value(serde_json::json!({
+            "id": id, "project_id": "p", "title": id, "harness": "claude", "cwd": "/src",
+            "model": null, "permission_mode": null, "native_session_id": null,
+            "status": "idle", "created_at_ms": 0, "updated_at_ms": 0,
+        }))
+        .unwrap();
+        thread.status = status;
+        thread.updated_at_ms = updated_at_ms;
+        thread
+    }
+
+    #[test]
+    fn opening_adds_a_thread_at_the_end_and_reads_it() {
+        let list = vec![active("a", false, 1), active("b", true, 1)];
+        let list = opened(list, &ThreadId("b".into()), 5);
+        let list = opened(list, &ThreadId("c".into()), 6);
+        assert_eq!(list, vec![active("a", false, 1), active("b", false, 5), active("c", false, 6)]);
+    }
+
+    #[test]
+    fn a_thread_idle_for_a_day_closes_unless_it_shows_or_works() {
+        let day = IDLE_CLOSE_MS;
+        let list = vec![active("old", false, 0), active("shown", false, 0), active("working", false, 0), active("recent", false, day), active("gone", false, day)];
+        let threads = [
+            thread("old", ThreadStatus::Idle, 0),
+            thread("shown", ThreadStatus::Idle, 0),
+            thread("working", ThreadStatus::Running, 0),
+            thread("recent", ThreadStatus::Idle, 0),
+        ];
+        let kept = without_idle(list, &threads, Some(&ThreadId("shown".into())), day + 1);
+        let ids: Vec<&str> = kept.iter().map(|thread| thread.id.0.as_str()).collect();
+        assert_eq!(ids, ["shown", "working", "recent"]);
+    }
+}

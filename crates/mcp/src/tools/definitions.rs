@@ -587,6 +587,16 @@ impl Tool {
                 }), &[]),
                 "annotations": { "readOnlyHint": true },
             }),
+            Tool::RevertGitChanges => json!({
+                "name": name,
+                "title": "Revert git changes",
+                "description": "Undo changes of the project's git working tree, as Revert in the Changes panel's context menu does: each file goes back to what HEAD has, staged and unstaged changes alike; a file HEAD doesn't have (added, untracked, a rename's new name) is deleted, and a rename's original comes back. The changes are lost. Returns the changes left.",
+                "inputSchema": schema(json!({
+                    "paths": { "type": "array", "items": { "type": "string" }, "minItems": 1, "description": "Changed files, as get_git_changes gives them: absolute paths or paths relative to the repository." },
+                    "project": project(),
+                }), &["paths"]),
+                "annotations": { "destructiveHint": true },
+            }),
             Tool::ListBranches => json!({
                 "name": name,
                 "title": "List git branches",
@@ -668,7 +678,7 @@ impl Tool {
             Tool::ListChatThreads => json!({
                 "name": name,
                 "title": "List chat threads",
-                "description": "The project's chat threads with coding agents, as its Chat panel shows them, the one that changed last first: thread_id, title, harness (the agent), status and updated_at_ms. The agents run in agent-chat's host on the machine the project is on, in the project's folder.",
+                "description": "The project's chat threads with coding agents, as its Chat panel shows them, the one that changed last first: thread_id, title, harness (the agent), status, updated_at_ms and active (a thread the user works with, one dot by the panel's Threads button, until closed: close_chat_thread). The agents run in agent-chat's host on the machine the project is on, in the project's folder.",
                 "inputSchema": schema(json!({ "project": project() }), &[]),
                 "annotations": { "readOnlyHint": true },
             }),

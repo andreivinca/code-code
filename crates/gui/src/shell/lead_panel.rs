@@ -32,7 +32,7 @@ const MAX_PANEL_WIDTH: Pixels = px(1200.);
 /// while it is visible.
 pub struct LeadPanel {
     shell: WeakEntity<Shell>,
-    /// The engine, which keeps the chats' terminal threads.
+    /// The engine, which keeps the chats' active threads.
     ide: Model<Ide>,
     /// How the chats reach the host of each machine: through the engine.
     opener: Opener,

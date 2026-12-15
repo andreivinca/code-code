@@ -184,6 +184,7 @@ async fn server_tool(ide: &Model<Ide>, tool: Tool, args: &ToolArgs) -> anyhow::R
         Tool::ListFiles => explorer::list_files(ide, args),
         Tool::RunExplorerAction => explorer::run_explorer_action(ide, args),
         Tool::GetGitChanges => git::get_git_changes(ide, args).await,
+        Tool::RevertGitChanges => git::revert_git_changes(ide, args).await,
         Tool::ListBranches => git::list_branches(ide, args).await,
         Tool::SwitchBranch => git::switch_branch(ide, args).await,
         Tool::CloseProject => projects::close_project(ide, args).await,

@@ -19,8 +19,16 @@ use crate::ToolArgs;
 
 pub(super) async fn list_chat_threads(ide: &Model<Ide>, args: &ToolArgs) -> anyhow::Result<Value> {
     let dir = chat_dir(ide, args)?;
-    let elsewhere = ide.read().chat_threads_elsewhere(None, &dir);
-    threads::list(open_here()?, dir, elsewhere).await
+    let (elsewhere, active) = {
+        let ide = ide.read();
+        (ide.chat_threads_elsewhere(None, &dir), ide.active_chat_threads(None, &dir))
+    };
+    let mut listed = threads::list(open_here()?, dir, elsewhere).await?;
+    for row in listed.as_array_mut().into_iter().flatten() {
+        let id = row["thread_id"].as_str().unwrap_or_default();
+        row["active"] = Value::Bool(active.iter().any(|thread| thread.thread == id));
+    }
+    Ok(listed)
 }
 
 pub(super) async fn send_chat_message(ide: &Model<Ide>, args: &ToolArgs) -> anyhow::Result<Value> {

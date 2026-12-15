@@ -13,7 +13,6 @@ use gpui_kit::*;
 use super::Shell;
 use super::chat_panel::ShownChat;
 use crate::ui::prompts;
-use crate::workspace::WorkspaceView;
 
 impl Shell {
     /// Show the project at `ix` with its chat in the Chat panel, or hide the panel for
@@ -132,24 +131,6 @@ impl Shell {
         };
         if let Some(workspace) = workspace {
             drop(workspace.send(Command::RunInNewTerminal { title, command }));
-        }
-    }
-
-    /// The view of the workspace whose terminals serve the chat of folder `dir` on
-    /// `machine` (this one for `None`), while it is loaded.
-    pub(super) fn chat_workspace_view(&self, machine: Option<&str>, dir: &Path) -> Option<Entity<WorkspaceView>> {
-        let ide = self.ide.read();
-        let ix = ide.chat_project(machine, dir)?;
-        let id = ide.projects()[ix].handle(ide.frontend())?.id();
-        self.views.get(&id).cloned()
-    }
-
-    /// Show the project whose terminals serve the chat of folder `dir` on `machine`:
-    /// once it is loaded, the chat's terminal threads can start their shells.
-    pub(super) fn show_chat_project(&mut self, machine: Option<&str>, dir: &Path, window: &mut Window, cx: &mut Context<Self>) {
-        let ix = self.ide.read().chat_project(machine, dir);
-        if let Some(ix) = ix {
-            self.activate(ix, window, cx);
         }
     }
 

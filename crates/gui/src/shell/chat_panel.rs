@@ -33,7 +33,7 @@ pub struct ShownChat {
 /// while it shows a project's chat.
 pub struct ChatPanel {
     shell: WeakEntity<Shell>,
-    /// The engine, which keeps the chats' terminal threads.
+    /// The engine, which keeps the chats' active threads.
     ide: Model<Ide>,
     state: SharedState,
     width: Pixels,

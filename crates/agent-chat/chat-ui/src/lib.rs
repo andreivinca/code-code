@@ -3,6 +3,7 @@
 //! they need, in a window of their own (`chat.rs`). All state comes from
 //! `agent-chat-host` through [`store::AppStore`].
 
+pub mod active;
 mod artifacts;
 mod ask;
 pub mod assets;

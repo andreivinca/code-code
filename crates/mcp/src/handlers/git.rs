@@ -1,5 +1,9 @@
-//! The project's git repository: its changes, its branches and switching them.
+//! The project's git repository: its changes and reverting them, its branches and
+//! switching them.
 
+use std::path::Path;
+
+use code_code_core::paths::same_path;
 use code_code_core::runtime::{self, Model};
 use code_code_core::workspace::{Command, Reply, WorkspaceState as _};
 use code_code_core::{Ide, git};
@@ -40,6 +44,33 @@ pub(super) async fn get_git_changes(ide: &Model<Ide>, args: &ToolArgs) -> anyhow
         })
         .collect();
     Ok(json!({ "repository": repo.root, "changes": changes }))
+}
+
+/// Undo the changes of the files `paths` names, as Revert in the Changes panel does;
+/// returns the changes left.
+pub(super) async fn revert_git_changes(ide: &Model<Ide>, args: &ToolArgs) -> anyhow::Result<Value> {
+    let workspace = resolve(ide, args)?;
+    let paths: Vec<String> = match args.value("paths") {
+        Some(Value::Array(paths)) => paths.iter().filter_map(Value::as_str).map(str::to_string).collect(),
+        _ => anyhow::bail!("paths must be a list of changed files"),
+    };
+    let request = workspace.update(|w| w.apply(*AGENTS, Command::GitChanges));
+    let Reply::Changes(Some(repo)) = request.await? else {
+        anyhow::bail!("The project is not in a git repository");
+    };
+    let changes = paths
+        .iter()
+        .map(|path| {
+            repo.changes
+                .iter()
+                .find(|change| change.rel == path.replace('\\', "/") || same_path(&change.path, Path::new(path)))
+                .cloned()
+                .ok_or_else(|| anyhow::anyhow!("{path} has no change; get_git_changes lists the changed files"))
+        })
+        .collect::<anyhow::Result<Vec<_>>>()?;
+    let revert = workspace.update(|w| w.apply(*AGENTS, Command::RevertGitChanges { changes }));
+    revert.await?;
+    get_git_changes(ide, args).await
 }
 
 pub(super) async fn list_branches(ide: &Model<Ide>, args: &ToolArgs) -> anyhow::Result<Value> {

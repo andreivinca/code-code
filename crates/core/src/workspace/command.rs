@@ -78,11 +78,6 @@ pub enum Command {
     /// Move the terminal tab at `from` to `to`.
     MoveTerminal { from: usize, to: usize },
     Terminal { id: TerminalId, action: TerminalAction },
-    /// Start the shell of a chat's terminal thread `thread` in `cwd`, a folder of the
-    /// workspace's machine, unless it runs already.
-    OpenChatTerminal { thread: String, cwd: PathBuf },
-    /// End the shell of a chat's terminal thread `thread`.
-    CloseChatTerminal { thread: String },
     RescanTree,
     /// Answers [`Reply::Path`]: where it is now.
     RenamePath { from: PathBuf, name: String },
@@ -114,6 +109,9 @@ pub enum Command {
     /// Answers [`Reply::Changes`]: the working tree's changes.
     /// The diff tabs of files no longer changed close.
     GitChanges,
+    /// Undo `changes` of the working tree, staged and unstaged: each file goes back to
+    /// what HEAD has, and one HEAD doesn't have is deleted.
+    RevertGitChanges { changes: Vec<Change> },
     /// Answers [`Reply::Branches`]: the repository's worktrees and branches.
     GitBranches,
     /// Answers [`Reply::Path`]: what to open as the project of another worktree.
@@ -277,8 +275,6 @@ impl Workspace {
             Command::SelectTerminalTab { ix } => self.select_terminal_tab(ix),
             Command::MoveTerminal { from, to } => self.move_terminal(from, to),
             Command::Terminal { id, action } => return self.act_on_terminal(id, action),
-            Command::OpenChatTerminal { thread, cwd } => return unit(self.open_chat_terminal(&thread, cwd)),
-            Command::CloseChatTerminal { thread } => self.close_chat_terminal(&thread),
             Command::RescanTree => self.rescan_tree(),
             Command::RenamePath { from, name } => return path(self.rename_path(&from, &name)),
             Command::CreatePath { dir, name, folder } => return path(self.create_path(&dir, &name, folder)),
@@ -332,6 +328,7 @@ impl Workspace {
             }
             Command::Search { query, options } => return self.search(query, options),
             Command::GitChanges => return self.git_changes(),
+            Command::RevertGitChanges { changes } => return self.revert_git_changes(changes),
             Command::GitBranches => return self.git_branches(),
             Command::WorktreeProject { worktree } => return path(self.worktree_project(worktree)),
         }
@@ -471,6 +468,21 @@ impl Workspace {
                 let _ = this.update(|this| this.close_settled_diffs(&repo.root, &repo.changes));
             }
             Ok(Reply::Changes(changes))
+        })
+    }
+
+    fn revert_git_changes(&self, changes: Vec<Change>) -> Pending {
+        let Some(dir) = self.project_info().map(|p| p.dir.clone()) else {
+            return done(Err(anyhow::anyhow!("No project is open")));
+        };
+        Box::pin(async move {
+            runtime::background(move || {
+                let root = git::repo_root(&dir).ok_or_else(|| "Not a git repository".to_string())?;
+                changes.iter().try_for_each(|change| git::revert(&root, change))
+            })
+            .await
+            .map_err(anyhow::Error::msg)?;
+            Ok(Reply::Done)
         })
     }
 

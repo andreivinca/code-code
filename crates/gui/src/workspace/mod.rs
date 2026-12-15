@@ -35,10 +35,11 @@ use std::rc::Rc;
 
 use agent_chat_ui::panel::agent::AgentView;
 use code_code_core::events::{DocumentId, TerminalId, WorkspaceId};
+use code_code_core::git::{Change, ChangeKind};
 use code_code_core::handle::WorkspaceHandle;
 use code_code_core::plugin::remote::{Found, Opening};
 use code_code_core::state::{AppState, ChangesLayout, SharedState};
-use code_code_core::workspace::{Command, Focus, Pending, Reply, TerminalTab};
+use code_code_core::workspace::{Command, Focus, Pending, Reply};
 use gpui_kit::component::input::InputEvent;
 use gpui_kit::component::resizable::ResizableState;
 use gpui_kit::component::{ActiveTheme as _, h_flex, h_resizable, resizable_panel, v_flex, v_resizable};
@@ -52,6 +53,7 @@ use crate::panels::debug::DebugPanel;
 use crate::panels::search::{SearchEvent, SearchPanel};
 use crate::shell::{ChatPanel, ColumnPanel, LeadPanel, ProjectsPanel};
 use crate::terminal::TerminalView;
+use crate::ui::prompts;
 use crate::ui::status_bar::PopupAnchor;
 use crate::ui::tabs::StripScroll;
 use editors::Editors;
@@ -168,8 +170,7 @@ pub struct WorkspaceView {
     shown: bool,
     /// The editors of the open documents.
     editors: Editors,
-    /// The views of the terminals: the panel's, and the shells of the chats' terminal
-    /// threads.
+    /// The views of the terminals.
     terminals: HashMap<TerminalId, Entity<TerminalView>>,
     explorer: ExplorerTree,
     /// The tree the project's plugin shows in place of the explorer (a server's databases).
@@ -248,6 +249,7 @@ impl WorkspaceView {
                     this.show_file(Command::OpenDiff { change: change.clone(), root }, window, cx);
                 }
             }
+            ChangesEvent::Revert(changes) => this.revert_changes(changes.clone(), window, cx),
             ChangesEvent::LayoutChosen(layout) => cx.emit(WorkspaceEvent::SetChangesLayout(*layout)),
         });
         // Its badge and tab follow the panel's state.
@@ -355,6 +357,27 @@ impl WorkspaceView {
         .detach();
     }
 
+    /// Revert `changes` once the user says so, then read the changes again.
+    fn revert_changes(&mut self, changes: Vec<Change>, window: &mut Window, cx: &mut Context<Self>) {
+        let name = match changes.as_slice() {
+            [change] => format!("'{}'", change.rel.rsplit('/').next().unwrap_or(&change.rel)),
+            changes => format!("{} files", changes.len()),
+        };
+        let deletes = changes.iter().any(|change| matches!(change.kind, ChangeKind::Added | ChangeKind::Untracked | ChangeKind::Renamed));
+        let answer = prompts::confirm_revert(&name, deletes, window, cx);
+        cx.spawn_in(window, async move |this, cx| {
+            if !answer.await {
+                return;
+            }
+            let _ = this.update_in(cx, |this, window, cx| {
+                this.send_then(Command::RevertGitChanges { changes }, window, cx, |this, _, _, cx| {
+                    this.changes.update(cx, |changes, cx| changes.refresh(cx));
+                });
+            });
+        })
+        .detach();
+    }
+
     /// Say in the status bar why something failed.
     fn report(&self, error: &anyhow::Error) {
         drop(self.model.send(Command::SetStatus { status: format!("{error:#}") }));
@@ -420,27 +443,17 @@ impl WorkspaceView {
         self.terminal_tabs_scroll.follow(active.map(|tab| tab.id).zip(terminals.active_index().map(|ix| before + ix)));
     }
 
-    /// A view for each new terminal, of the panel or of a chat's terminal thread; the
-    /// views of closed ones go.
+    /// A view for each new terminal; the views of closed ones go.
     fn sync_terminals(&mut self, cx: &mut Context<Self>) {
-        let tabs: Vec<TerminalTab> = {
-            let workspace = self.model.read();
-            workspace.terminal_tabs().iter().cloned().chain(workspace.chat_terminals().into_iter().map(|chat| chat.tab)).collect()
-        };
+        let tabs = self.model.read().terminal_tabs();
         self.terminals.retain(|id, _| tabs.iter().any(|tab| tab.id == *id));
-        for tab in &tabs {
+        for tab in tabs.iter() {
             if !self.terminals.contains_key(&tab.id) {
                 let weak = self.model.downgrade();
                 let view = cx.new(|cx| TerminalView::new(weak, tab, cx));
                 self.terminals.insert(tab.id, view);
             }
         }
-    }
-
-    /// The view of the shell of a chat's terminal thread `thread`, while it runs.
-    pub fn chat_terminal(&self, thread: &str) -> Option<Entity<TerminalView>> {
-        let id = self.model.read().chat_terminals().into_iter().find(|chat| chat.thread == thread)?.tab.id;
-        self.terminals.get(&id).cloned()
     }
 
     /// Terminal `id` has new output, or its process ended.

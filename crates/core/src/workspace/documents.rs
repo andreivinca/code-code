@@ -838,7 +838,7 @@ mod tests {
 
     #[test]
     fn a_markdown_file_s_changes_are_not_rendered() {
-        let change = Change { path: "README.md".into(), rel: "README.md".into(), kind: ChangeKind::Modified };
+        let change = Change { path: "README.md".into(), rel: "README.md".into(), kind: ChangeKind::Modified, original: None };
         let doc = Document::new("README.md".into(), Content::Diff { change, root: ".".into(), patch: None });
         assert_eq!(doc.markdown_view(), None);
     }

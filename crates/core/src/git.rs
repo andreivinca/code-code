@@ -1,5 +1,6 @@
 //! The little of git the IDE needs, through the `git` CLI: the working tree's
-//! changes, a file's diff against HEAD, and the branches and worktrees.
+//! changes, a file's diff against HEAD, reverting a change, and the branches and
+//! worktrees.
 
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
@@ -40,6 +41,9 @@ pub struct Change {
     /// Path relative to the repository root, with `/` separators.
     pub rel: String,
     pub kind: ChangeKind,
+    /// The path before a rename, relative to the repository root, with `/` separators.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub original: Option<String>,
 }
 
 /// A git command to run in `dir`, without input and without a console window.
@@ -200,9 +204,14 @@ fn parse_status(root: &Path, out: &str) -> Vec<Change> {
         }
         let (code, rel) = entry.split_at(3);
         let (x, y) = (code.as_bytes()[0], code.as_bytes()[1]);
-        if x == b'R' || x == b'C' {
-            entries.next(); // the original path of a rename or copy
-        }
+        let original = match x {
+            b'R' => entries.next().map(|original| original.trim_end_matches('/').to_string()),
+            b'C' => {
+                entries.next(); // the original of a copy, which stays as it is
+                None
+            }
+            _ => None,
+        };
         let kind = match (x, y) {
             (b'?', b'?') => ChangeKind::Untracked,
             (b'U', _) | (_, b'U') | (b'A', b'A') | (b'D', b'D') => ChangeKind::Conflicted,
@@ -212,10 +221,35 @@ fn parse_status(root: &Path, out: &str) -> Vec<Change> {
             _ => ChangeKind::Modified,
         };
         let rel = rel.trim_end_matches('/').to_string();
-        changes.push(Change { path: root.join(native(&rel)), rel, kind });
+        changes.push(Change { path: root.join(native(&rel)), rel, kind, original });
     }
     changes.sort_by_key(|change| change.rel.to_lowercase());
     changes
+}
+
+/// Undo `change` of the working tree at `root`, staged and unstaged alike: the file goes
+/// back to what HEAD has, and one HEAD doesn't have (new, untracked, a rename's new
+/// name) is deleted. A rename's original comes back.
+pub fn revert(root: &Path, change: &Change) -> Result<(), String> {
+    for rel in change.original.iter().chain([&change.rel]) {
+        revert_path(root, rel)?;
+    }
+    Ok(())
+}
+
+/// Put the file at `rel` back as HEAD has it, or delete it when HEAD has none.
+fn revert_path(root: &Path, rel: &str) -> Result<(), String> {
+    let in_head = command(root, &["cat-file", "-e", &format!("HEAD:{rel}")]).stderr(Stdio::null()).status().is_ok_and(|status| status.success());
+    if in_head {
+        return git_checked(root, &["restore", "--source=HEAD", "--staged", "--worktree", "--", rel]).map(|_| ());
+    }
+    git_checked(root, &["rm", "--cached", "--quiet", "--ignore-unmatch", "--", rel])?;
+    let file = root.join(native(rel));
+    match std::fs::remove_file(&file) {
+        Ok(()) => Ok(()),
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => Ok(()),
+        Err(error) => Err(format!("Could not delete {rel}: {error}")),
+    }
 }
 
 /// The unified diff of one file against HEAD (staged and unstaged together).
@@ -265,12 +299,13 @@ mod tests {
             ]
         );
         assert_eq!(changes[5].path, root.join("src/a.cs"));
+        assert_eq!(changes[1].original.as_deref(), Some("b.cs"));
     }
 }
 
 #[cfg(test)]
 mod repo_tests {
-    use super::{branches, current_branch, repo_root, same_file_in_worktree, switch, worktrees};
+    use super::{ChangeKind, branches, current_branch, repo_root, revert, same_file_in_worktree, status, switch, worktrees};
     use std::path::Path;
     use std::process::Command;
 
@@ -309,6 +344,36 @@ mod repo_tests {
         let error = switch(&root, "feature").unwrap_err();
         assert!(error.contains("feature"), "{error}");
         let _ = std::fs::remove_dir_all(&base);
+    }
+
+    #[test]
+    fn reverting_brings_back_what_head_has_and_deletes_what_it_has_not() {
+        let repo = std::env::temp_dir().join(format!("code-code-revert-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&repo);
+        std::fs::create_dir_all(&repo).unwrap();
+        for name in ["changed.txt", "gone.txt", "moved.txt"] {
+            std::fs::write(repo.join(name), name).unwrap();
+        }
+        run(&repo, &["init", "-q", "-b", "main"]);
+        run(&repo, &["add", "."]);
+        run(&repo, &["-c", "user.name=t", "-c", "user.email=t@t", "commit", "-q", "-m", "init"]);
+        std::fs::write(repo.join("changed.txt"), "edited").unwrap();
+        std::fs::remove_file(repo.join("gone.txt")).unwrap();
+        run(&repo, &["mv", "moved.txt", "renamed.txt"]);
+        std::fs::write(repo.join("added.txt"), "added").unwrap();
+        run(&repo, &["add", "added.txt"]);
+        std::fs::write(repo.join("untracked.txt"), "new").unwrap();
+
+        let changes = status(&repo).unwrap();
+        assert_eq!(changes.iter().find(|change| change.rel == "renamed.txt").map(|change| change.kind), Some(ChangeKind::Renamed));
+        for change in &changes {
+            revert(&repo, change).unwrap();
+        }
+        assert_eq!(status(&repo).unwrap(), vec![]);
+        assert_eq!(std::fs::read_to_string(repo.join("changed.txt")).unwrap(), "changed.txt");
+        assert!(repo.join("gone.txt").exists() && repo.join("moved.txt").exists());
+        assert!(!repo.join("renamed.txt").exists() && !repo.join("added.txt").exists() && !repo.join("untracked.txt").exists());
+        let _ = std::fs::remove_dir_all(&repo);
     }
 
     #[test]

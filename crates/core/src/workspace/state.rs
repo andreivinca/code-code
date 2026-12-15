@@ -74,14 +74,6 @@ pub struct TerminalTab {
     pub size: TerminalSize,
 }
 
-/// The shell of a chat's terminal thread, as frontends read it.
-#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
-pub struct ChatTerminalTab {
-    /// The terminal thread whose shell it is.
-    pub thread: String,
-    pub tab: TerminalTab,
-}
-
 /// A workspace as frontends read it.
 pub trait WorkspaceState {
     /// The project open; `None` for the start page.
@@ -115,9 +107,6 @@ pub trait WorkspaceState {
 
     /// The terminal panel's terminals, as tabs.
     fn terminal_tabs(&self) -> TabList<TerminalTab>;
-
-    /// The shells of the chats' terminal threads, outside the terminal panel.
-    fn chat_terminals(&self) -> Vec<ChatTerminalTab>;
 
     /// What terminal `id` shows now.
     fn terminal_screen(&self, id: TerminalId) -> Option<TerminalScreen>;
@@ -265,9 +254,6 @@ impl WorkspaceState for Workspace {
         self.terminals.map(terminal_tab)
     }
 
-    fn chat_terminals(&self) -> Vec<ChatTerminalTab> {
-        self.chat_terminals.iter().map(|chat| ChatTerminalTab { thread: chat.thread.clone(), tab: terminal_tab(&chat.terminal) }).collect()
-    }
 
     fn terminal_screen(&self, id: TerminalId) -> Option<TerminalScreen> {
         self.terminal(id).map(|terminal| terminal.screen())

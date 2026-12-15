@@ -87,6 +87,7 @@ pub enum Tool {
     ListFiles,
     RunExplorerAction,
     GetGitChanges,
+    RevertGitChanges,
     ListBranches,
     SwitchBranch,
     CloseProject,
@@ -162,7 +163,7 @@ impl Tool {
             | Tool::GoToDefinition | Tool::FindReferences | Tool::GetFileOutline | Tool::GetHover | Tool::SearchSymbols | Tool::GetDiagnostics | Tool::ReadFile
             | Tool::EditFile | Tool::WriteFile | Tool::SaveFile | Tool::SaveAll
             | Tool::CloseFile | Tool::ReloadFile | Tool::MoveFileTab | Tool::SetMarkdownView | Tool::SearchFiles | Tool::ListFiles | Tool::RunExplorerAction
-            | Tool::GetGitChanges | Tool::ListBranches | Tool::SwitchBranch | Tool::WaitForEvents | Tool::GetEditorContext
+            | Tool::GetGitChanges | Tool::RevertGitChanges | Tool::ListBranches | Tool::SwitchBranch | Tool::WaitForEvents | Tool::GetEditorContext
             | Tool::ListChatThreads | Tool::SendChatMessage | Tool::GetChatThread | Tool::StopChat | Tool::SetChatThread
             | Tool::ListChatModels | Tool::AnswerChatRequest | Tool::ManageChatQueue | Tool::RetryChatTurn
             | Tool::GetChatAgentInfo | Tool::GetTree | Tool::RefreshTree | Tool::RunTreeAction | Tool::OpenQuery | Tool::RunQuery
@@ -194,7 +195,7 @@ impl Tool {
             | Tool::CreateFile | Tool::CreateFolder | Tool::Rename | Tool::Move | Tool::CopyFile | Tool::Delete | Tool::GoToDefinition
             | Tool::FindReferences | Tool::GetFileOutline | Tool::GetHover | Tool::SearchSymbols | Tool::GetDiagnostics | Tool::ReadFile
             | Tool::EditFile | Tool::WriteFile | Tool::ReloadFile | Tool::MoveFileTab | Tool::SetMarkdownView | Tool::SearchFiles
-            | Tool::ListFiles | Tool::RunExplorerAction | Tool::GetGitChanges | Tool::ListBranches | Tool::SwitchBranch => Some(Feature::Files),
+            | Tool::ListFiles | Tool::RunExplorerAction | Tool::GetGitChanges | Tool::RevertGitChanges | Tool::ListBranches | Tool::SwitchBranch => Some(Feature::Files),
             Tool::GetTree | Tool::RefreshTree | Tool::RunTreeAction => Some(Feature::Tree),
             Tool::OpenQuery | Tool::RunQuery | Tool::CancelQuery | Tool::ListQueryContexts | Tool::SetQueryContext
             | Tool::GetQueryCompletions => Some(Feature::Queries),
@@ -319,7 +320,7 @@ mod tests {
             "create_folder", "rename", "move", "copy_file", "delete", "go_to_definition", "find_references", "get_file_outline", "get_hover",
             "search_symbols", "get_diagnostics", "read_file", "edit_file",
             "write_file", "save_file", "save_all", "close_file", "reload_file", "move_file_tab", "set_markdown_view", "search_files", "list_files",
-            "run_explorer_action", "get_git_changes", "list_branches", "switch_branch", "close_project",
+            "run_explorer_action", "get_git_changes", "revert_git_changes", "list_branches", "switch_branch", "close_project",
             "move_project", "list_machines", "remove_machine", "wait_for_events", "get_editor_context",
             "get_agent_instructions", "open_agent_instructions", "list_chat_threads", "send_chat_message",
             "get_chat_thread", "stop_chat", "set_chat_thread", "list_chat_models", "answer_chat_request",

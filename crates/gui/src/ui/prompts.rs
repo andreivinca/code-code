@@ -57,6 +57,18 @@ pub fn confirm_delete(name: &str, window: &mut Window, cx: &mut App) -> impl Fut
     async move { matches!(answer.await, Ok(0)) }
 }
 
+/// Ask before reverting the changes to `name` (a file, or "3 files"), which deletes it
+/// (or some of them) when `deletes`: they are new; `true` to revert.
+pub fn confirm_revert(name: &str, deletes: bool, window: &mut Window, cx: &mut App) -> impl Future<Output = bool> + use<> {
+    let message = format!("Revert the changes to {name}?");
+    let detail = match deletes {
+        true => "They are lost. New files are deleted permanently.",
+        false => "They are lost: the files go back to their last commit.",
+    };
+    let answer = window.prompt(PromptLevel::Warning, &message, Some(detail), &["Revert", "Cancel"], cx);
+    async move { matches!(answer.await, Ok(0)) }
+}
+
 /// Ask before closing project `name`, which takes it off the Projects list; `true` to close.
 pub fn confirm_close_project(name: &str, window: &mut Window, cx: &mut App) -> impl Future<Output = bool> + use<> {
     let message = format!("Remove '{name}'?");
