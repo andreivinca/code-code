@@ -369,6 +369,6 @@ mod tests {
         assert_eq!(project_of(json!({ "project": "@lead" }), &in_chat).as_deref(), Some("@lead"));
         assert_eq!(project_of(json!({ "path": "/elsewhere/file.rs" }), &in_chat), None);
         assert_eq!(project_of(json!({}), &root), None);
-        std::fs::remove_dir_all(&root).unwrap();
+        let _ = std::fs::remove_dir_all(&root);
     }
 }

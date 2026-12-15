@@ -494,6 +494,7 @@ mod tests {
 
     use code_code_core::Ide;
     use code_code_core::events::FrontendId;
+    use code_code_core::paths;
     use code_code_core::plugin::Plugins;
     use code_code_core::plugin::remote::{AgentTools, LocalFuture};
     use code_code_core::workspace::WorkspaceState as _;
@@ -516,7 +517,7 @@ mod tests {
         let dir = std::env::temp_dir().join(format!("code-code-host-close-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&dir);
         std::fs::create_dir_all(&dir).unwrap();
-        let dir = dir.canonicalize().unwrap();
+        let dir = paths::canonical(&dir).unwrap();
         let file = dir.join("note.txt");
         std::fs::write(&file, "original").unwrap();
         let ide = Ide::in_memory(Plugins::new(Vec::new(), Vec::new()));

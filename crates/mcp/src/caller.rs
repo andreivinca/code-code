@@ -101,6 +101,6 @@ mod tests {
         assert!(caller.has(Feature::Files) && !caller.has(Feature::Tree) && !caller.has(Feature::Queries));
         assert!(caller.instructions().starts_with("You work in the project app"));
         assert_eq!(ide.update(|ide| Caller::of(ide, &root)), None);
-        std::fs::remove_dir_all(&root).unwrap();
+        let _ = std::fs::remove_dir_all(&root);
     }
 }
