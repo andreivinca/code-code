@@ -207,12 +207,12 @@ impl WorkspaceView {
             .border_b_1()
             .border_color(border)
             .when(editable, |el| {
-                el.child(buttons::icon_button("grid-add-row", IconName::ListPlus, "Add Row").on_click(cx.listener(edit(GridEdit::AddRow))))
-                    .child(buttons::icon_button("grid-delete-row", IconName::Trash, "Delete the Selected Rows (Delete)").on_click(cx.listener(move |this, _, window, cx| this.delete_selected_rows(target, window, cx))))
-                    .child(buttons::icon_button("grid-revert", IconName::Undo2, "Revert All Changes").on_click(cx.listener(edit(GridEdit::Revert))))
-                    .child(buttons::icon_button("grid-preview", IconName::ScrollText, "Show the Statements That Apply the Changes").on_click(cx.listener(move |this, _, window, cx| this.preview_changes(target, window, cx))))
+                el.child(buttons::icon_button("grid-add-row", IconName::ListPlus, "Add Row", cx).on_click(cx.listener(edit(GridEdit::AddRow))))
+                    .child(buttons::icon_button("grid-delete-row", IconName::Trash, "Delete the Selected Rows (Delete)", cx).on_click(cx.listener(move |this, _, window, cx| this.delete_selected_rows(target, window, cx))))
+                    .child(buttons::icon_button("grid-revert", IconName::Undo2, "Revert All Changes", cx).on_click(cx.listener(edit(GridEdit::Revert))))
+                    .child(buttons::icon_button("grid-preview", IconName::ScrollText, "Show the Statements That Apply the Changes", cx).on_click(cx.listener(move |this, _, window, cx| this.preview_changes(target, window, cx))))
                     .child(
-                        buttons::ghost_button(Button::new("grid-apply"))
+                        buttons::ghost_button(Button::new("grid-apply"), cx)
                             .icon(IconName::Check)
                             .label(format!("Apply ({pending})"))
                             .disabled(pending == 0)
@@ -223,14 +223,14 @@ impl WorkspaceView {
             .child(div().flex_1())
             .when(grid, |el| {
                 let export = |format: ExportFormat, label: &'static str, tooltip: &'static str| {
-                    buttons::ghost_button(Button::new(label)).label(label).tooltip(tooltip).on_click(cx.listener(move |this, _, window, cx| this.export_view(target, format, window, cx)))
+                    buttons::ghost_button(Button::new(label), cx).label(label).tooltip(tooltip).on_click(cx.listener(move |this, _, window, cx| this.export_view(target, format, window, cx)))
                 };
                 el.child(div().text_xs().text_color(muted).child("Export"))
                     .child(export(ExportFormat::Csv, "CSV", "Save the Rows as CSV..."))
                     .child(export(ExportFormat::Json, "JSON", "Save the Rows as JSON..."))
                     .child(export(ExportFormat::Text, "Text", "Save the Rows as Text in Columns, Each Underlined with Dashes..."))
             })
-            .when(refreshable, |el| el.child(buttons::icon_button("grid-refresh", IconName::RefreshCw, "Refresh").on_click(cx.listener(move |this, _, window, cx| this.send(Command::RefreshView { target }, window, cx)))));
+            .when(refreshable, |el| el.child(buttons::icon_button("grid-refresh", IconName::RefreshCw, "Refresh", cx).on_click(cx.listener(move |this, _, window, cx| this.send(Command::RefreshView { target }, window, cx)))));
         Some(toolbar)
     }
 

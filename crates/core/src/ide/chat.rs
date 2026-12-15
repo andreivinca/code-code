@@ -39,6 +39,12 @@ impl Ide {
         self.state.borrow().chat_threads_elsewhere(machine, dir)
     }
 
+    /// The folder of the chat on `machine` (this one for `None`) that started `thread` in
+    /// another folder than its own, if one did.
+    pub fn chat_of_thread_elsewhere(&self, machine: Option<&str>, thread: &str) -> Option<PathBuf> {
+        self.state.borrow().chat_of_thread_elsewhere(machine, thread).map(PathBuf::from)
+    }
+
     /// Remember that the chat of folder `dir` on `machine` started `thread` in another
     /// folder; saved.
     pub fn add_chat_thread_elsewhere(&mut self, machine: Option<&str>, dir: &str, thread: String) {

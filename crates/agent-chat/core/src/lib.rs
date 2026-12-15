@@ -4,13 +4,15 @@
 //! The core of the chat: Agentloft's core (`loft-core`) cut down to threads.
 //! It handles the clients' requests about projects and threads, runs one
 //! actor per active thread that drives its harness session (`thread.rs`,
-//! copied unchanged), persists domain events and fans them out on a
-//! broadcast bus together with ephemeral streaming deltas.
+//! copied, with its MCP servers and checkpoints changed), persists domain
+//! events and fans them out on a broadcast bus together with ephemeral
+//! streaming deltas.
 //!
 //! Worktrees, pull requests, the browser, devices, terminals, voice and
 //! automations are left out. `thread.rs` still calls into two of them
 //! (`pull_requests`, `cleanup`): those modules are kept to what it calls.
 
+mod checkpoints;
 mod cleanup;
 pub mod copilot;
 // Copied whole: some of it serves forks, which the chat doesn't offer yet.
@@ -84,7 +86,8 @@ pub struct CoreOptions {
     pub flush_interval: Duration,
     /// Attach an MCP server of the host's own to agent sessions.
     pub mcp_bridge: Option<McpBridge>,
-    /// MCP servers every agent session gets, besides the host's own.
+    /// MCP servers every agent session gets, besides the host's own; each is
+    /// told the session's thread ([`CoreOptions::mcp_servers_for`]).
     pub mcp_servers: Vec<loft_harness::McpServer>,
     /// Where chats (threads without a project) work.
     pub chats_dir: PathBuf,
@@ -95,6 +98,21 @@ pub struct CoreOptions {
     /// Signals when background login-shell env capture has populated `Core`'s
     /// live env (`None` when env is already ready at construction time).
     pub env_ready: Option<tokio::sync::watch::Receiver<bool>>,
+}
+
+impl CoreOptions {
+    /// [`CoreOptions::mcp_servers`] for the agent of `thread`: each started with
+    /// `--thread <id>` after its own arguments, so it knows whose calls it serves.
+    pub(crate) fn mcp_servers_for<'a>(
+        &'a self,
+        thread: &'a ThreadId,
+    ) -> impl Iterator<Item = loft_harness::McpServer> + 'a {
+        self.mcp_servers.iter().map(move |server| {
+            let mut server = server.clone();
+            server.args.extend(["--thread".to_owned(), thread.to_string()]);
+            server
+        })
+    }
 }
 
 impl Default for CoreOptions {

@@ -83,7 +83,7 @@ impl WorkspaceView {
             .h_full()
             .items_center()
             .gap_1()
-            .child(div().occlude().child(buttons::ghost_button(Button::new("main-menu"))
+            .child(div().occlude().child(buttons::ghost_button(Button::new("main-menu"), cx)
                         .icon(IconName::Menu)
                         .small()
                         .tooltip("Menu")
@@ -228,12 +228,12 @@ impl WorkspaceView {
         h_flex()
             .gap_0p5()
             .child(
-                buttons::icon_button("run", Icon::new(IconName::Play).text_color(rgb(theme::RUNNING)), "Start Without Debugging (Ctrl+F5)").on_click(
+                buttons::icon_button("run", Icon::new(IconName::Play).text_color(rgb(theme::RUNNING)), "Start Without Debugging (Ctrl+F5)", cx).on_click(
                     cx.listener(|this, _, window, cx| this.on_start_without_debugging(&StartWithoutDebugging, window, cx)),
                 ),
             )
             .child(
-                buttons::icon_button("debug", Icon::new(gpui_kit::assets::IconName::Bug).text_color(rgb(theme::RUNNING)), "Start Debugging (F5)")
+                buttons::icon_button("debug", Icon::new(gpui_kit::assets::IconName::Bug).text_color(rgb(theme::RUNNING)), "Start Debugging (F5)", cx)
                     .on_click(cx.listener(|this, _, window, cx| this.on_start(&Start, window, cx))),
             )
     }
@@ -247,11 +247,11 @@ impl WorkspaceView {
             .when(debugging, |el| el.child(self.render_debug_controls(paused, cx)).child(div().mx_1().w_px().h(px(16.)).bg(border)))
             .when(run_state == RunState::Building, |el| el.child(div().px_1().text_sm().text_color(rgb(theme::BUSY)).child("Building…")))
             .child(
-                buttons::icon_button("restart", IconName::RotateCw, "Restart (Ctrl+Shift+F5)")
+                buttons::icon_button("restart", IconName::RotateCw, "Restart (Ctrl+Shift+F5)", cx)
                     .on_click(cx.listener(|this, _, window, cx| this.on_restart(&Restart, window, cx))),
             )
             .child(
-                buttons::icon_button("stop", Icon::new(IconName::Square).text_color(rgb(theme::ERROR)), "Stop (Shift+F5)")
+                buttons::icon_button("stop", Icon::new(IconName::Square).text_color(rgb(theme::ERROR)), "Stop (Shift+F5)", cx)
                     .on_click(cx.listener(|this, _, window, cx| this.on_stop(&Stop, window, cx))),
             )
     }
@@ -259,15 +259,15 @@ impl WorkspaceView {
     /// Break All, or Continue while paused, and the steps, while apps run under the debugger.
     fn render_debug_controls(&self, paused: bool, cx: &mut Context<Self>) -> impl IntoElement {
         let step = |id: &'static str, icon: gpui_kit::assets::IconName, tooltip: &'static str, step: Step| {
-            buttons::icon_button(id, icon, tooltip)
+            buttons::icon_button(id, icon, tooltip, cx)
                 .disabled(!paused)
                 .on_click(cx.listener(move |this, _, window, cx| this.step(step, window, cx)))
         };
         let pause_or_continue = if paused {
-            buttons::icon_button("continue", Icon::new(IconName::Play).text_color(rgb(theme::RUNNING)), "Continue (F5)")
+            buttons::icon_button("continue", Icon::new(IconName::Play).text_color(rgb(theme::RUNNING)), "Continue (F5)", cx)
                 .on_click(cx.listener(|this, _, window, cx| this.on_start(&Start, window, cx)))
         } else {
-            buttons::icon_button("break-all", IconName::Pause, "Break All")
+            buttons::icon_button("break-all", IconName::Pause, "Break All", cx)
                 .on_click(cx.listener(|this, _, window, cx| this.on_break_all(&BreakAll, window, cx)))
         };
         h_flex()

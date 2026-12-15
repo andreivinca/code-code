@@ -1,0 +1,247 @@
+//! What a thread's work leaves besides its conversation: the artifacts it published
+//! and its subagents, which the Artifacts button at the end of its header lists, the
+//! subagents as a category of its menu. A subagent
+//! opens in the program showing the chat, an artifact in the browser. When something
+//! comes the user has not seen (after they last opened its menu, or after the thread
+//! first showed), the button flashes twice as it fills while hovered, then a dot
+//! pulses on it until they open its menu.
+
+use std::collections::HashSet;
+use std::hash::{DefaultHasher, Hash as _, Hasher as _};
+use std::time::Duration;
+
+use gpui_kit::assets::IconName;
+use gpui_kit::component::button::{Button, ButtonVariants as _};
+use gpui_kit::component::menu::{DropdownMenu as _, PopupMenu, PopupMenuItem};
+use gpui_kit::component::{Icon, Sizable as _, h_flex};
+use gpui_kit::{
+    Animation, AnimationExt as _, AnyElement, Context, ElementId, Entity, IntoElement, ParentElement as _, Styled as _, div, px,
+};
+use loft_client::model::ThreadModel;
+use loft_protocol::{ItemBody, ItemId, ThreadId, ToolKind};
+
+use super::ChatView;
+use crate::artifacts::Published;
+use crate::items::subagent_status;
+use crate::spinner::Spinner;
+use crate::store::AppStore;
+use crate::theme::Palette;
+
+/// How long the button flashes for what is new, and how many times.
+const FLASH: Duration = Duration::from_millis(1200);
+const FLASHES: f32 = 2.;
+
+/// What of a thread's work the user has seen: its subagents, and its artifacts each at
+/// one version.
+pub(super) type Seen = HashSet<String>;
+
+/// A subagent of a thread, as its menu lists it.
+#[derive(Clone)]
+struct Subagent {
+    item: ItemId,
+    title: String,
+    running: bool,
+    /// How long it ran, or has run so far.
+    elapsed: Option<String>,
+}
+
+impl ChatView {
+    /// Take what the thread shown has done so far as seen, the first time it shows.
+    pub(super) fn see_work_first_shown(&mut self, cx: &mut Context<Self>) {
+        let Some(thread) = self.store.read(cx).selected_thread() else {
+            return;
+        };
+        let Some(model) = thread.read(cx).model.as_ref() else {
+            return;
+        };
+        if !self.work_seen.contains_key(&model.thread.id) {
+            let seen = work_of(&subagents(model), &crate::artifacts::of_thread(model));
+            self.work_seen.insert(model.thread.id.clone(), seen);
+        }
+    }
+
+    /// The Artifacts button, listing the artifacts and subagents of the thread shown, with
+    /// how many they are; `None` while it has neither.
+    pub(super) fn render_work_menu(&self, p: &Palette, cx: &mut Context<Self>) -> Option<AnyElement> {
+        let thread = self.store.read(cx).selected_thread()?;
+        let state = thread.read(cx);
+        let model = state.model.as_ref()?;
+        let subagents = subagents(model);
+        let artifacts = crate::artifacts::of_thread(model);
+        if subagents.is_empty() && artifacts.is_empty() {
+            return None;
+        }
+        let running = subagents.iter().any(|subagent| subagent.running);
+        let work = work_of(&subagents, &artifacts);
+        let unseen = self.work_seen.get(&model.thread.id).is_none_or(|seen| !work.is_subset(seen));
+        let summary = h_flex()
+            .gap_1()
+            .items_center()
+            .text_xs()
+            .children(running.then(|| Spinner::new().xsmall().color(p.accent)))
+            .child(Icon::new(IconName::LayoutDashboard).xsmall())
+            .child((artifacts.len() + subagents.len()).to_string());
+        let (store, thread_id, palette) = (self.store.clone(), model.thread.id.clone(), p.clone());
+        let (view, seen_thread) = (cx.entity().downgrade(), thread_id.clone());
+        let flash = flash_id(&work);
+        let button = Button::new("thread-work")
+            .custom(p.ghost)
+            .small()
+            .rounded(px(8.))
+            .child(summary)
+            .dropdown_caret(true)
+            .tooltip("Artifacts")
+            .dropdown_menu_with_anchor(gpui_kit::Anchor::TopRight, move |menu, _, _| {
+                work_menu(menu, &store, &thread_id, &subagents, &artifacts, &palette)
+            })
+            .on_open_change(move |open, _, cx| {
+                if !*open {
+                    return;
+                }
+                let (thread_id, work) = (seen_thread.clone(), work.clone());
+                let _ = view.update(cx, |view, cx| {
+                    view.work_seen.insert(thread_id, work);
+                    cx.notify();
+                });
+            });
+        // The flash and the dot are the button's siblings, never around it: the
+        // menu keeps its state by the button's place, which must not change as
+        // they come and go, or the click that opens it would close it again.
+        let shown = div().relative().flex_none();
+        if !unseen {
+            return Some(shown.child(button).into_any_element());
+        }
+        let dot = div().absolute().top(px(2.)).right(px(2.)).child(crate::items::pulsing_dot(7., p));
+        if cx.reduce_motion() {
+            return Some(shown.child(button).child(dot).into_any_element());
+        }
+        let fill = p.accent;
+        let flashing = div().absolute().inset_0().rounded(px(8.)).with_animation(
+            ElementId::NamedChild(flash.clone().into(), "fill".into()),
+            Animation::new(FLASH),
+            move |layer, at| layer.bg(fill.opacity(crate::theme::GHOST_HOVER_OPACITY * flashed(at))),
+        );
+        let dot = dot.with_animation(ElementId::NamedChild(flash.into(), "dot".into()), Animation::new(FLASH), |dot, at| {
+            dot.opacity(if at < 1. { 0. } else { 1. })
+        });
+        Some(shown.child(flashing).child(button).child(dot).into_any_element())
+    }
+}
+
+/// The subagents of `model`'s thread, in the order it started them.
+fn subagents(model: &ThreadModel) -> Vec<Subagent> {
+    model
+        .items
+        .iter()
+        .filter(|item| item.parent_id.is_none())
+        .filter_map(|item| {
+            let ItemBody::ToolCall { tool_kind: ToolKind::Subagent, title, .. } = &item.body else {
+                return None;
+            };
+            let status = subagent_status(model, item);
+            Some(Subagent { item: item.id.clone(), title: title.clone(), running: status.running, elapsed: status.elapsed })
+        })
+        .collect()
+}
+
+/// What `subagents` and `artifacts` are, for telling what the user has not seen: each
+/// subagent, and each artifact at its version.
+fn work_of(subagents: &[Subagent], artifacts: &[Published]) -> Seen {
+    let subagents = subagents.iter().map(|subagent| format!("subagent {}", subagent.item));
+    let artifacts = artifacts.iter().map(|artifact| format!("artifact {} {:?}", artifact.key(), artifact.version));
+    subagents.chain(artifacts).collect()
+}
+
+/// The id of the button's flash for `work`: a new one whenever something comes, so the
+/// flash plays once for it.
+fn flash_id(work: &Seen) -> ElementId {
+    let mut keys: Vec<&String> = work.iter().collect();
+    keys.sort();
+    let mut hasher = DefaultHasher::new();
+    keys.hash(&mut hasher);
+    ElementId::Name(format!("thread-work-flash-{:x}", hasher.finish()).into())
+}
+
+/// How much the button fills at point `at` (0 to 1) of its flash: up and down
+/// [`FLASHES`] times, empty at the end.
+fn flashed(at: f32) -> f32 {
+    let phase = (at * FLASHES).fract();
+    1. - (2. * phase - 1.).abs()
+}
+
+/// `menu` with the thread's `artifacts`, then its `subagents`, each under its heading.
+fn work_menu(
+    mut menu: PopupMenu,
+    store: &Entity<AppStore>,
+    thread_id: &ThreadId,
+    subagents: &[Subagent],
+    artifacts: &[Published],
+    p: &Palette,
+) -> PopupMenu {
+    menu = menu.min_w(px(280.)).max_w(px(420.));
+    if !artifacts.is_empty() {
+        menu = menu.label("Artifacts");
+    }
+    for artifact in artifacts {
+        let (store, thread_id, title) = (store.clone(), thread_id.clone(), artifact.title.clone());
+        let (shown, p) = (artifact.clone(), p.clone());
+        menu = menu.item(
+            PopupMenuItem::element(move |_, _| {
+                let mark = Icon::new(IconName::LayoutDashboard).xsmall().text_color(p.accent).into_any_element();
+                let version = shown.version.map(|version| format!("v{version} ↗")).unwrap_or_else(|| "↗".to_string());
+                row(mark, shown.title.clone(), Some(version), &p)
+            })
+            .on_click(move |_, _, cx| {
+                let (thread_id, title) = (thread_id.clone(), title.clone());
+                store.update(cx, |store, cx| store.open_artifact(thread_id, title, cx));
+            }),
+        );
+    }
+    if !subagents.is_empty() && !artifacts.is_empty() {
+        menu = menu.separator();
+    }
+    if !subagents.is_empty() {
+        menu = menu.label("Subagents");
+    }
+    for subagent in subagents {
+        let (store, thread_id, item) = (store.clone(), thread_id.clone(), subagent.item.clone());
+        let (shown, p) = (subagent.clone(), p.clone());
+        menu = menu.item(
+            PopupMenuItem::element(move |_, _| {
+                let mark = match shown.running {
+                    true => Spinner::new().xsmall().color(p.accent).into_any_element(),
+                    false => Icon::new(IconName::Bot).xsmall().text_color(p.muted_foreground).into_any_element(),
+                };
+                row(mark, shown.title.clone(), shown.elapsed.clone(), &p)
+            })
+            .on_click(move |_, _, cx| {
+                let (thread_id, item) = (thread_id.clone(), item.clone());
+                store.update(cx, |store, cx| store.open_agent(thread_id, item, cx));
+            }),
+        );
+    }
+    menu
+}
+
+/// A row of the menu: `mark`, `title`, and `detail` at its end.
+fn row(mark: AnyElement, title: String, detail: Option<String>, p: &Palette) -> AnyElement {
+    h_flex()
+        .w_full()
+        .gap_2()
+        .items_center()
+        .child(div().flex_none().child(mark))
+        .child(div().flex_1().min_w_0().truncate().child(title))
+        .children(detail.map(|detail| div().flex_none().text_xs().text_color(p.muted_foreground).child(detail)))
+        .into_any_element()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::flashed;
+
+    #[test]
+    fn the_button_fills_twice_and_ends_empty() {
+        let fills: Vec<f32> = [0., 0.25, 0.5, 0.75, 1.].into_iter().map(flashed).collect();
+        assert_eq!(fills, [0., 1., 0., 1., 0.]);
+    }
+}

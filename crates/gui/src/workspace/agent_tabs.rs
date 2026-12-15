@@ -1,9 +1,8 @@
-//! The chats' subagents as tabs of the terminal panel, after its terminals: each shows
+//! The chats' subagents as tabs of the editor area, after its documents: each shows
 //! one subagent's prompt, the tools it ran, its messages and its report, in
 //! agent-chat's subagent view.
 
 use agent_chat_ui::panel::agent::AgentView;
-use code_code_core::workspace::Command;
 use gpui_kit::component::tooltip::Tooltip;
 use gpui_kit::component::{Icon, IconName, Sizable as _};
 use gpui_kit::*;
@@ -14,9 +13,9 @@ use crate::ui::rem_size::with_rem_size;
 use crate::ui::tabs::{self, TabColors};
 
 impl WorkspaceView {
-    /// Show `subagent` in its tab of the terminal panel, opening the tab the first time,
-    /// and the panel and the editor area with it.
-    pub fn show_subagent(&mut self, subagent: Entity<AgentView>, window: &mut Window, cx: &mut Context<Self>) {
+    /// Show `subagent` in its tab of the editor area, opening the tab the first time,
+    /// and the editor area with it.
+    pub fn show_subagent(&mut self, subagent: Entity<AgentView>, cx: &mut Context<Self>) {
         let (thread_id, item_id) = {
             let shown = subagent.read(cx);
             (shown.thread_id.clone(), shown.item_id.clone())
@@ -34,13 +33,11 @@ impl WorkspaceView {
         };
         self.shown_agent = Some(ix);
         self.show_editor_area(cx);
-        if !self.model.read().bottom_panel_visible() {
-            self.send(Command::SetBottomPanelVisible { visible: true }, window, cx);
-        }
+        self.track_open_tabs(cx);
         cx.notify();
     }
 
-    /// Show the terminal or Debug tab the workspace selected, rather than a subagent's.
+    /// Show the document the workspace selected, rather than a subagent.
     pub(super) fn leave_agent_tab(&mut self, cx: &mut Context<Self>) {
         if self.shown_agent.take().is_some() {
             cx.notify();
@@ -55,10 +52,11 @@ impl WorkspaceView {
             Some(shown) if shown > ix => Some(shown - 1),
             shown => shown,
         };
+        self.track_open_tabs(cx);
         cx.notify();
     }
 
-    /// The subagents' tabs, for the terminal panel's strip: a bot, the subagent's title
+    /// The subagents' tabs, for the documents' strip: a bot, the subagent's title
     /// (whole in its tooltip) and a close button, which the middle button does too.
     pub(super) fn render_agent_tabs(&self, colors: TabColors, cx: &mut Context<Self>) -> Vec<AnyElement> {
         self.agent_tabs
@@ -88,8 +86,8 @@ impl WorkspaceView {
             .collect()
     }
 
-    /// The subagent shown in the terminal panel, at the chats' size; `None` while a
-    /// terminal or the Debug tab shows.
+    /// The subagent shown in the editor area, at the chats' size; `None` while a
+    /// document shows.
     pub(super) fn render_shown_agent(&self) -> Option<AnyElement> {
         let view = self.agent_tabs.get(self.shown_agent?)?.clone();
         Some(with_rem_size(theme::CHAT_REM_SIZE, view).into_any_element())

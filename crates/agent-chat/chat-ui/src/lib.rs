@@ -3,6 +3,7 @@
 //! they need, in a window of their own (`chat.rs`). All state comes from
 //! `agent-chat-host` through [`store::AppStore`].
 
+mod artifacts;
 mod ask;
 pub mod assets;
 // Copied from Agentloft with little or no change: the parts only its full app

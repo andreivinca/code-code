@@ -105,12 +105,12 @@ impl WorkspaceView {
                     .child(Input::new(&self.plugin_tree.search).appearance(false).flex_1().px_3().cleanable(true).prefix(Icon::new(IconName::Search).xsmall().text_color(muted)))
                     .when(runs_text, |el| {
                         el.child(
-                            buttons::icon_button("plugin-tree-new-text", IconName::Plus, "New Query")
+                            buttons::icon_button("plugin-tree-new-text", IconName::Plus, "New Query", cx)
                                 .on_click(cx.listener(|this, _, window, cx| this.send(Command::NewText { text: String::new(), context: None, run: false }, window, cx))),
                         )
                     })
                     .child(
-                        buttons::icon_button("plugin-tree-refresh", IconName::RefreshCw, "Refresh")
+                        buttons::icon_button("plugin-tree-refresh", IconName::RefreshCw, "Refresh", cx)
                             .on_click(cx.listener(|this, _, window, cx| {
                                 this.contexts = None;
                                 this.send(Command::RefreshTreeItem { item: None }, window, cx);

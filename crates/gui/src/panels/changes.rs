@@ -228,7 +228,7 @@ impl Render for ChangesPanel {
                     .child(layout_switch)
                     .child(div().flex_1().min_w_0().truncate().text_color(muted).children(status))
                     .child(
-                        buttons::icon_button("refresh-changes", IconName::RefreshCw, "Refresh")
+                        buttons::icon_button("refresh-changes", IconName::RefreshCw, "Refresh", cx)
                             .on_click(cx.listener(|this, _, _, cx| this.refresh(cx))),
                     ),
             )

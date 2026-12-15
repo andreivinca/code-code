@@ -110,7 +110,7 @@ impl ChatView {
             let id = id.to_owned();
             Button::new("close-terminal-thread")
                 .icon(IconName::Archive)
-                .ghost()
+                .custom(p.ghost)
                 .small()
                 .rounded(px(8.))
                 .w(px(28.))

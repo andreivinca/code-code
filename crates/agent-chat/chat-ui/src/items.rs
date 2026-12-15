@@ -1,4 +1,4 @@
-// Taken from Agentloft (https://github.com/agentloft/agentloft, Apache-2.0) at 3a35dcf: crates/loft-ui/src/items.rs, and changed: no agent views or in-place video, a spawned thread opens in the same window, and a row finds the store of its thread, among the chats of its window.
+// Taken from Agentloft (https://github.com/agentloft/agentloft, Apache-2.0) at 3a35dcf: crates/loft-ui/src/items.rs, and changed: no agent views or in-place video, a spawned thread opens in the same window, and a row finds the store of its thread, among the chats of its window, and code-code's artifacts show as cards (`crate::artifacts`).
 //! Timeline rows: user bubbles, assistant prose, collapsible reasoning,
 //! grouped tool activity with first-class approval prompts, turn footers.
 
@@ -1248,7 +1248,7 @@ fn now_ms() -> i64 {
 }
 
 /// A small pulsing accent dot for live work indicators.
-fn pulsing_dot(size: f32, p: &Palette) -> AnyElement {
+pub(crate) fn pulsing_dot(size: f32, p: &Palette) -> AnyElement {
     let accent = p.accent;
     crate::spinner::looping(std::time::Duration::from_millis(1500), move |at| {
         div()
@@ -2444,6 +2444,9 @@ pub(crate) fn tool_line(
     if *tool_kind == ToolKind::Subagent {
         return agent_card(store, model, item, title, p);
     }
+    if let Some(published) = crate::artifacts::published(item) {
+        return crate::artifacts::card(store, &model.thread.id, item, published, p);
+    }
     // An agent this one started in its own thread (orchestration).
     if crate::store::is_spawn_thread(tool, title) && !*is_error && item.status != ItemStatus::Failed
     {
@@ -3131,7 +3134,7 @@ pub(crate) fn approval_card(
         let button = match decision {
             DecisionKind::AllowOnce => button.primary(),
             DecisionKind::AllowSession => button.outline(),
-            DecisionKind::Deny => button.ghost(),
+            DecisionKind::Deny => button.custom(p.ghost),
             DecisionKind::DenyAndStop => button.ghost().danger(),
         };
         buttons = buttons.child(button.on_click(move |_, _, cx| {
@@ -3260,7 +3263,7 @@ fn render_turn_changes(
                 .cursor_pointer()
                 .icon(IconName::FileDiff)
                 .label("Open diff")
-                .ghost()
+                .custom(p.ghost)
                 .xsmall()
                 .on_click(open_diff(None)),
         );
@@ -3410,7 +3413,7 @@ fn render_turn_footer(
         Button::new(SharedString::from(format!("fork-turn-{}", turn.id)))
             .cursor_pointer()
             .icon(IconName::GitFork)
-            .ghost()
+            .custom(p.ghost)
             .xsmall()
             .tooltip("Fork from here")
             .dropdown_menu(move |mut menu, _, _| {
@@ -3440,7 +3443,7 @@ fn render_turn_footer(
             .cursor_pointer()
             .icon(IconName::RotateCcw)
             .label("Retry")
-            .ghost()
+            .custom(p.ghost)
             .xsmall()
             .tooltip("Send this turn's message again")
             .on_click(move |_, _, cx| {
@@ -3458,7 +3461,7 @@ fn render_turn_footer(
         Button::new(SharedString::from(format!("undo-{}", turn.id)))
             .cursor_pointer()
             .icon(IconName::RotateCw)
-            .ghost()
+            .custom(p.ghost)
             .xsmall()
             .tooltip("Undo this turn's changes")
             .on_click(move |_, window, cx| {
@@ -3537,7 +3540,7 @@ fn copy_button(
         } else {
             IconName::Copy
         })
-        .ghost()
+        .custom(p.ghost)
         .xsmall()
         .when(copied, |b| b.text_color(p.success))
         .tooltip(if copied { "Copied" } else { tooltip })

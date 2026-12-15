@@ -1,4 +1,4 @@
-// Taken from Agentloft (https://github.com/agentloft/agentloft, Apache-2.0) at 3a35dcf: crates/loft-ui/src/store.rs, and changed: one thread from agent-chat-host (one named, a new one, or the latest of a folder), the threads of the window's folder only, without panes, sidebar, terminals, browser, devices, cards and views.
+// Taken from Agentloft (https://github.com/agentloft/agentloft, Apache-2.0) at 3a35dcf: crates/loft-ui/src/store.rs, and changed: one thread from agent-chat-host (one named, a new one, or the latest of a folder), the threads of the window's folder only, without panes, sidebar, terminals, browser, devices, cards and views, and with code-code's artifacts opened in the browser (`StoreEvent::OpenArtifact`).
 //! UI-side state: the daemon connection, the mirrored workspace, and one
 //! [`ThreadState`] entity per open thread (ADR-0010: client I/O on tokio,
 //! state applied on the GPUI main thread).
@@ -372,6 +372,11 @@ pub enum StoreEvent {
     OpenAgent {
         thread_id: ThreadId,
         item_id: ItemId,
+    },
+    /// Open in the browser the artifact titled `title` that `thread_id` published.
+    OpenArtifact {
+        thread_id: ThreadId,
+        title: String,
     },
     /// Show what one turn changed in the Changes panel (at `path`, if set).
     OpenTurnDiff {
@@ -1238,6 +1243,11 @@ impl AppStore {
 
     pub fn open_agent(&mut self, thread_id: ThreadId, item_id: ItemId, cx: &mut Context<Self>) {
         cx.emit(StoreEvent::OpenAgent { thread_id, item_id });
+    }
+
+    /// Ask for the artifact titled `title` that `thread_id` published, in the browser.
+    pub fn open_artifact(&mut self, thread_id: ThreadId, title: String, cx: &mut Context<Self>) {
+        cx.emit(StoreEvent::OpenArtifact { thread_id, title });
     }
 
     pub fn open_turn_diff(
@@ -3071,6 +3081,7 @@ fn is_step_tool(item: &loft_protocol::Item) -> bool {
         && !is_agent(item)
         && !crate::ask::is_record(item)
         && !crate::view::is_view(item)
+        && crate::artifacts::published(item).is_none()
 }
 
 fn has_open_approval(model: &ThreadModel, item: &loft_protocol::Item) -> bool {
@@ -3080,7 +3091,7 @@ fn has_open_approval(model: &ThreadModel, item: &loft_protocol::Item) -> bool {
 }
 
 /// Pair each thought with the tool calls it immediately triggers; leave steers,
-/// interim notes, subagents, views and questions as standalone rows.
+/// interim notes, subagents, artifacts, views and questions as standalone rows.
 fn build_work_units(items: &[loft_protocol::Item], work: &[usize]) -> Vec<WorkUnit> {
     let mut units = Vec::new();
     let mut k = 0;
@@ -3114,6 +3125,9 @@ fn build_work_units(items: &[loft_protocol::Item], work: &[usize]) -> Vec<WorkUn
                 k += 1;
             }
             units.push(WorkUnit::Other(Row::ToolGroup { members }));
+        } else if crate::artifacts::published(&items[ix]).is_some() {
+            units.push(WorkUnit::Other(Row::ToolGroup { members: vec![ix] }));
+            k += 1;
         } else {
             units.push(WorkUnit::Other(Row::Item(ix)));
             k += 1;

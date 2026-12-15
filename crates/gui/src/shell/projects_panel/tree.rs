@@ -4,7 +4,7 @@
 use std::rc::Rc;
 
 use gpui_kit::assets::IconName as AssetIcon;
-use gpui_kit::component::button::{Button, ButtonVariants as _};
+use gpui_kit::component::button::Button;
 use gpui_kit::component::menu::{ContextMenuExt as _, PopupMenuItem};
 use gpui_kit::component::tooltip::Tooltip;
 use gpui_kit::component::{ActiveTheme as _, Icon, Sizable as _, h_flex, v_flex};
@@ -123,11 +123,11 @@ impl Tree<'_> {
             .on_click(toggle.clone());
         let reconnect = matches!(machine.connection, Connection::Offline(_)).then(|| {
             let (shell, name) = (self.shell.clone(), name.clone());
-            Button::new(SharedString::from(format!("reconnect-{name}"))).label("Reconnect").xsmall().ghost().on_click(move |_, window, cx| {
+            buttons::ghost_button(Button::new(SharedString::from(format!("reconnect-{name}"))), cx).label("Reconnect").xsmall().on_click(move |_, window, cx| {
                 let _ = shell.update(cx, |s, cx| s.connect_machine(Some(&name), window, cx));
             })
         });
-        let chevron = buttons::icon_button(SharedString::from(format!("chevron-{name}")), tree_row::chevron_icon(expanded), "Expand or Collapse").on_click(toggle);
+        let chevron = buttons::icon_button(SharedString::from(format!("chevron-{name}")), tree_row::chevron_icon(expanded), "Expand or Collapse", cx).on_click(toggle);
         let removable = reached_through(&name).is_none().then(|| (name.clone(), machine.label.clone()));
         let remover = self.shell.clone();
         h_flex()
@@ -146,7 +146,7 @@ impl Tree<'_> {
             .hover(|row| row.bg(theme.sidebar.blend(hover)))
             .child(label)
             .children(reconnect)
-            .children((self.lead != Some(name.as_str())).then(|| lead_button(SharedString::from(format!("lead-of-{name}")), Some(name.clone()), self.shell)))
+            .children((self.lead != Some(name.as_str())).then(|| lead_button(SharedString::from(format!("lead-of-{name}")), Some(name.clone()), self.shell, cx)))
             .child(open_button(SharedString::from(format!("open-on-{name}")), Some(name.clone()), &[], self.shell, cx))
             .child(chevron)
             .map(|row| match removable {
@@ -180,9 +180,9 @@ fn connection_state(connection: &Connection) -> &'static str {
 }
 
 /// The button that shows the Lead of `machine` (`None` for this one).
-fn lead_button(id: impl Into<ElementId>, machine: Option<String>, shell: &WeakEntity<Shell>) -> impl IntoElement {
+fn lead_button(id: impl Into<ElementId>, machine: Option<String>, shell: &WeakEntity<Shell>, cx: &App) -> impl IntoElement {
     let shell = shell.clone();
-    buttons::icon_button(id, AssetIcon::Crown, "Show Lead").on_click(move |_, window, cx| {
+    buttons::icon_button(id, AssetIcon::Crown, "Show Lead", cx).on_click(move |_, window, cx| {
         let _ = shell.update(cx, |s, cx| s.show_lead(machine.as_deref(), window, cx));
     })
 }

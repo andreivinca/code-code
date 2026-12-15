@@ -1,10 +1,10 @@
 //! A bounded, scrollable view of a complete status message or debugger exception.
 
-use gpui_kit::component::button::{Button, ButtonVariants as _};
+use gpui_kit::component::button::Button;
 use gpui_kit::component::{ActiveTheme as _, IconName, Sizable as _, h_flex};
 use gpui_kit::*;
 
-use super::popup;
+use super::{buttons, popup};
 
 pub struct Dismissed;
 
@@ -53,12 +53,12 @@ impl Render for StatusDetails {
                     .gap_1()
                     .child(div().flex_1().min_w_0().truncate().text_sm().font_weight(FontWeight::SEMIBOLD).child("Status details"))
                     .child(
-                        Button::new("copy-status-details").ghost().xsmall().label("Copy").tooltip("Copy full message").on_click(cx.listener(|this, _, _, cx| {
+                        buttons::ghost_button(Button::new("copy-status-details"), cx).xsmall().label("Copy").tooltip("Copy full message").on_click(cx.listener(|this, _, _, cx| {
                             cx.write_to_clipboard(ClipboardItem::new_string(this.message.to_string()));
                         })),
                     )
                     .child(
-                        Button::new("close-status-details").ghost().xsmall().icon(IconName::Close).tooltip("Close (Escape)")
+                        buttons::ghost_button(Button::new("close-status-details"), cx).xsmall().icon(IconName::Close).tooltip("Close (Escape)")
                             .on_click(cx.listener(|_, _, _, cx| cx.emit(Dismissed))),
                     ),
             )

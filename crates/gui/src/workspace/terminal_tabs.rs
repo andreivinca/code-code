@@ -60,12 +60,12 @@ where
 }
 
 /// The button after the last tab that opens a new shell.
-pub(super) fn new_terminal_button(id: &'static str, tooltip: &'static str, on_click: impl Fn(&ClickEvent, &mut Window, &mut App) + 'static) -> Div {
+pub(super) fn new_terminal_button(id: &'static str, tooltip: &'static str, on_click: impl Fn(&ClickEvent, &mut Window, &mut App) + 'static, cx: &App) -> Div {
     // Right after the last tab, centered on the tabs' height.
     h_flex()
         .flex_none()
         .h(tabs::TAB_HEIGHT)
         .ml_1()
         .items_center()
-        .child(buttons::icon_button(id, IconName::Plus, tooltip).on_click(on_click))
+        .child(buttons::icon_button(id, IconName::Plus, tooltip, cx).on_click(on_click))
 }

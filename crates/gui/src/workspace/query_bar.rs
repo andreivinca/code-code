@@ -45,7 +45,7 @@ impl WorkspaceView {
                 .px_1()
                 .gap_1()
                 .child(
-                    buttons::ghost_button(Button::new("query-context")).label(label).dropdown_menu(move |menu, _, _| {
+                    buttons::ghost_button(Button::new("query-context"), cx).label(label).dropdown_menu(move |menu, _, _| {
                         contexts.iter().fold(menu, |menu, context| {
                             let (weak, context) = (weak.clone(), context.clone());
                             menu.item(PopupMenuItem::new(context.clone()).on_click(move |_, window, cx| {
@@ -70,11 +70,11 @@ impl WorkspaceView {
         drop(workspace);
         let query = active.filter(|id| self.runs_document(*id));
         let button = match (running, query) {
-            (true, _) => buttons::icon_button("stop-query", Icon::new(IconName::Square).text_color(rgb(theme::ERROR)), "Cancel the Query")
+            (true, _) => buttons::icon_button("stop-query", Icon::new(IconName::Square).text_color(rgb(theme::ERROR)), "Cancel the Query", cx)
                 .on_click(cx.listener(|this, _, window, cx| this.send(Command::CancelRun, window, cx))),
-            (false, Some(id)) => buttons::icon_button("run-query", Icon::new(IconName::Play).text_color(rgb(theme::RUNNING)), "Execute the Selection, or All of the Query (F5)")
+            (false, Some(id)) => buttons::icon_button("run-query", Icon::new(IconName::Play).text_color(rgb(theme::RUNNING)), "Execute the Selection, or All of the Query (F5)", cx)
                 .on_click(cx.listener(move |this, _, window, cx| this.execute_query(id, window, cx))),
-            (false, None) => buttons::icon_button("run-query", Icon::new(IconName::Play), "Execute (open a query first)").disabled(true),
+            (false, None) => buttons::icon_button("run-query", Icon::new(IconName::Play), "Execute (open a query first)", cx).disabled(true),
         };
         Some(h_flex().gap_0p5().child(button))
     }

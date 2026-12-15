@@ -1,4 +1,4 @@
-// Taken from Agentloft (https://github.com/agentloft/agentloft, Apache-2.0) at 3a35dcf: crates/loft-ui/src/workspace.rs (`render_thread`, `composer_for`, `submit`, `steer_or_approve`, `ask_forms_for`, `answer`, `round_button`, `composer_placeholder`, the composer's attachments, pastes, completion, model picker and context ring), and changed: one thread in its own window, without sidebar, panels, dictation, notes, the Prompt Library or the app's own commands, and its shortcuts in a key context of their own (`AgentChat`), and a header with a Threads button that counts the folder's threads at work while another than the one shown is, and the composer flat across the bottom below a line, as Zed's, rather than a floating card.
+// Taken from Agentloft (https://github.com/agentloft/agentloft, Apache-2.0) at 3a35dcf: crates/loft-ui/src/workspace.rs (`render_thread`, `composer_for`, `submit`, `steer_or_approve`, `ask_forms_for`, `answer`, `round_button`, `composer_placeholder`, the composer's attachments, pastes, completion, model picker and context ring), and changed: one thread in its own window, without sidebar, panels, dictation, notes, the Prompt Library or the app's own commands, and its shortcuts in a key context of their own (`AgentChat`), and a header with a labelled Threads button that counts the folder's threads at work while another than the one shown is, and an Artifacts menu of the thread's artifacts and subagents (`work.rs`), and the composer flat across the bottom below a line, as Zed's, rather than a floating card.
 //! The chat window: the thread's timeline, the approvals and questions
 //! waiting for you, and the composer under them, below a line.
 
@@ -6,6 +6,7 @@ mod compose;
 mod find;
 mod terminal;
 mod threads;
+mod work;
 
 pub use self::terminal::{TerminalThread, TerminalThreads};
 use self::threads::Screen;
@@ -78,6 +79,8 @@ pub struct ChatView {
     timeline_pressed: bool,
     /// The find bar, while open (`chat/find.rs`).
     finding: Option<find::Find>,
+    /// The subagents and artifacts of each thread the user has seen (`chat/work.rs`).
+    work_seen: HashMap<ThreadId, work::Seen>,
     /// The last thing the store asked to tell the user, and whether it is
     /// an error.
     notice: Option<(String, bool)>,
@@ -136,6 +139,7 @@ impl ChatView {
             timeline_pressed: false,
             peek: None,
             notice: None,
+            work_seen: HashMap::new(),
             progress: None,
             screen: if on_list { Screen::Threads } else { Screen::Chat },
             search,
@@ -523,7 +527,7 @@ impl ChatView {
         let open = self.picker_open;
         let trigger = Button::new("model-picker")
             .cursor_pointer()
-            .ghost()
+            .custom(p.ghost)
             .xsmall()
             .child(
                 h_flex()
@@ -603,7 +607,7 @@ impl ChatView {
         };
         let trigger = Button::new("context-ring")
             .cursor_pointer()
-            .ghost()
+            .custom(p.ghost)
             .xsmall()
             .compact()
             .tooltip(tip)
@@ -2185,6 +2189,7 @@ impl ChatView {
         p: &Palette,
         cx: &mut Context<Self>,
     ) -> AnyElement {
+        let work = self.render_work_menu(p, cx);
         let store = self.store.read(cx);
         let working: Vec<&loft_protocol::Thread> = store
             .workspace
@@ -2219,7 +2224,7 @@ impl ChatView {
         h_flex()
             .flex_none()
             .h(px(36.))
-            .pl_1()
+            .pl(px(5.))
             .map(|d| if end.is_some() { d.pr_1() } else { d.pr_3() })
             .gap_3()
             .items_center()
@@ -2229,22 +2234,27 @@ impl ChatView {
             .child(
                 h_flex()
                     .min_w_0()
-                    .gap_1()
+                    .gap_3()
                     .items_center()
-                    // Square and borderless, as the host program's panel buttons are.
+                    // Labelled and filled as a ghost button is while hovered, so it
+                    // stands out as the way back to the list; hovered, it fills more.
                     .child({
                         use gpui_kit::component::button::{Button, ButtonVariants as _};
                         div()
                             .relative()
                             .flex_none()
+                            .rounded(px(8.))
+                            .bg(p.accent.opacity(crate::theme::GHOST_HOVER_OPACITY))
                             .child(
                                 Button::new("show-threads")
-                                    .icon(IconName::MessagesSquare)
-                                    .ghost()
+                                    .icon(IconName::ChevronLeft)
+                                    .label("Threads")
+                                    .custom(p.ghost.foreground(p.accent_foreground))
                                     .small()
                                     .rounded(px(8.))
-                                    .w(px(28.))
                                     .h(px(28.))
+                                    .pl(px(8.))
+                                    .pr(px(10.))
                                     .tooltip(match badge {
                                         Some(count) if others_waiting > 0 => format!(
                                             "Threads ({count} working, {others_waiting} waiting for you)"
@@ -2298,6 +2308,7 @@ impl ChatView {
                             .child(div().size(px(7.)).rounded_full().bg(dot))
                             .child(status)
                     }))
+                    .children(work)
                     .children(action)
                     .children(end),
             )
@@ -2394,6 +2405,7 @@ impl Render for ChatView {
                 (Some(header), body)
             }
             Screen::Chat => {
+                self.see_work_first_shown(cx);
                 let header = self.render_header(self.selected_title(cx), None, &p, cx);
                 let body = match self.store.read(cx).selected_thread() {
                     Some(thread) => self.render_thread(thread, &p, window, cx),
@@ -2671,7 +2683,7 @@ fn show_pasted(text: String, window: &mut Window, cx: &mut gpui_kit::App) {
                                 .cursor_pointer()
                                 .label("Copy")
                                 .icon(IconName::Copy)
-                                .ghost()
+                                .custom(p.ghost)
                                 .on_click(move |_, _, cx| {
                                     cx.write_to_clipboard(gpui_kit::ClipboardItem::new_string(
                                         copy_text.clone(),

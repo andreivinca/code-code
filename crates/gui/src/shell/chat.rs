@@ -1,5 +1,5 @@
-//! The chats: which project's the Chat panel shows, and the files, changes and
-//! subagents they and the Lead's open.
+//! The chats: which project's the Chat panel shows, and the files, changes,
+//! subagents and artifacts they and the Lead's open.
 
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
@@ -91,7 +91,7 @@ impl Shell {
     }
 
     /// Show `subagent`, of a chat's thread working in folder `dir` on `machine` (this one
-    /// for `None`), in a tab of the terminal panel of the project there that holds the
+    /// for `None`), in a tab of the editor area of the project there that holds the
     /// folder, showing the project; of the project shown when none holds it (the Lead's
     /// home folder).
     pub fn open_chat_subagent(&mut self, machine: Option<&str>, dir: &Path, subagent: Entity<AgentView>, window: &mut Window, cx: &mut Context<Self>) {
@@ -100,8 +100,19 @@ impl Shell {
             self.activate(ix, window, cx);
         }
         match self.current_view() {
-            Some(view) => view.update(cx, |view, cx| view.show_subagent(subagent, window, cx)),
-            None => self.show_error("Could not show the subagent", "Open a project first: its terminal panel shows subagents.", cx),
+            Some(view) => view.update(cx, |view, cx| view.show_subagent(subagent, cx)),
+            None => self.show_error("Could not show the subagent", "Open a project first: its editor area shows subagents.", cx),
+        }
+    }
+
+    /// Open the artifact titled `title` that thread `thread` of a chat on `machine` (this
+    /// one for `None`) published, in the system's browser, from code-code's MCP server
+    /// here, which follows its newer versions.
+    pub fn open_chat_artifact(&mut self, machine: Option<&str>, thread: &str, title: &str, cx: &mut Context<Self>) {
+        let port = self.ide.read().state().borrow().mcp_port();
+        match code_code_core::artifacts::name_of(title) {
+            Ok(name) => cx.open_url(&code_code_mcp::artifact_url(port, machine, thread, &name)),
+            Err(error) => self.show_error("Could not open the artifact", &format!("{error:#}"), cx),
         }
     }
 

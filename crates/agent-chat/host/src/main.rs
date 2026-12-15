@@ -82,7 +82,8 @@ fn default_home() -> Result<PathBuf> {
 }
 
 /// code-code's MCP server, for agents to work in the IDE: `code-code --mcp-stdio` of
-/// the code-code installed beside the host; `None` when there is none.
+/// the code-code installed beside the host, which each thread's agent starts with
+/// `--thread <id>`; `None` when there is none.
 fn code_code_server() -> Option<McpServer> {
     let exe = std::env::current_exe().ok()?;
     let code_code = exe.parent()?.join(format!("code-code{}", std::env::consts::EXE_SUFFIX));

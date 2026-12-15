@@ -196,6 +196,7 @@ MCP Server URL). The port is `mcp_port` in `%APPDATA%\code-code\state.json`.
 | `edit_view` / `get_view_changes` / `apply_view_changes` / `refresh_view` | Edit a table's rows or design as the grid does / the statements it would run / apply them, all or none / read it again |
 | `add_machine` / `list_machines` / `remove_machine` | Add another machine's code-code over ssh, and show its projects and Lead / the machines added / remove one |
 | `list_remote_directory` / `open_remote_project` | A folder of a machine added / open a project there; tools given its path then run there |
+| `publish_artifact` / `list_artifacts` / `get_artifact` | Show the user a page the agent made, opened in their browser and reloaded with each new version / a thread's pages / read one |
 
 The window adds tools for its own layout:
 

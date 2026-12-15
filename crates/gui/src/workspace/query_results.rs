@@ -26,7 +26,7 @@ impl WorkspaceView {
         };
         let colors = TabColors::new(cx);
         let strip = TabStrip { workspace: self.model.id(), kind: TabKind::Results };
-        let close = buttons::icon_button("close-results", gpui_kit::component::IconName::Close, "Close the Results")
+        let close = buttons::icon_button("close-results", gpui_kit::component::IconName::Close, "Close the Results", cx)
             .on_click(cx.listener(move |this, _, window, cx| this.send(Command::CloseResults { id }, window, cx)));
         Some(
             v_flex()

@@ -1,5 +1,5 @@
-//! The editor area: the document tabs in the title bar, the document shown
-//! under them, and the start page when none is open. Closing a tab with unsaved
+//! The editor area: the document tabs in the title bar, then the chats' subagents',
+//! the document or subagent shown under them, and the start page when none is open. Closing a tab with unsaved
 //! changes asks first.
 
 use code_code_core::document;
@@ -39,16 +39,30 @@ impl WorkspaceView {
         cx.notify();
     }
 
-    /// Show the editor area when it is hidden, for a file or terminal it is to show;
-    /// saved with the next state write.
+    /// Show the editor area when it is hidden, for a file or terminal it is to show, to
+    /// hide it again once its last tab closes; saved with the next state write.
     pub(super) fn show_editor_area(&mut self, cx: &mut Context<Self>) {
-        if self.state.borrow_mut().set_editor_area_visible(true) {
+        if self.state.borrow_mut().show_editor_area_for_tabs() {
+            cx.notify();
+        }
+    }
+
+    /// Note whether the workspace has document or subagent tabs open, and hide the
+    /// editor area again when the last one of the workspace shown closed, and the area
+    /// showed only for its tabs.
+    pub(super) fn track_open_tabs(&mut self, cx: &mut Context<Self>) {
+        let has_tabs = !self.model.read().docs().is_empty() || !self.agent_tabs.is_empty();
+        let had_tabs = std::mem::replace(&mut self.had_tabs, has_tabs);
+        if self.shown && had_tabs && !has_tabs && self.state.borrow_mut().hide_editor_area_left_empty() {
             cx.notify();
         }
     }
 
     pub(super) fn render_editor_area(&self, cx: &mut Context<Self>) -> AnyElement {
         let background = cx.theme().background;
+        if let Some(agent) = self.render_shown_agent() {
+            return div().size_full().bg(background).child(agent).into_any_element();
+        }
         let active = self.model.read().docs().active().map(Document::id);
         let Some((id, doc)) = active.and_then(|id| Some((id, self.editors.get(id)?))) else {
             return self.render_empty(cx).into_any_element();
@@ -126,17 +140,22 @@ impl WorkspaceView {
             .into_any_element()
     }
 
-    /// Open documents, shown in the title bar as browser-style tabs (see `tabs`).
+    /// Open documents, then the subagents shown, in the title bar as browser-style tabs
+    /// (see `tabs`); `None` when there are neither.
     pub(super) fn render_doc_tabs(&self, cx: &mut Context<Self>) -> Option<AnyElement> {
+        let colors = TabColors::new(cx);
+        let agent_tabs = self.render_agent_tabs(colors, cx);
         let workspace = self.model.read();
         let docs = workspace.docs();
-        let active_ix = docs.active_index()?;
-        let colors = TabColors::new(cx);
+        if docs.is_empty() && agent_tabs.is_empty() {
+            return None;
+        }
+        let active_ix = docs.active_index().filter(|_| self.shown_agent.is_none());
         let strip = TabStrip { workspace: self.model.id(), kind: TabKind::Documents };
         let here = self.model.location().is_none();
         let tabs: Vec<_> = docs.iter().enumerate().map(|(ix, doc)| {
             let id = doc.id();
-            let is_active = ix == active_ix;
+            let is_active = Some(ix) == active_ix;
             let group: SharedString = format!("doc-tab-{ix}").into();
             let weak = cx.weak_entity();
             let close = if doc.is_dirty() {
@@ -166,7 +185,10 @@ impl WorkspaceView {
                 .when(doc.is_diff(), |el| el.child(div().text_xs().text_color(rgb(theme::MODIFIED)).child("changes")))
                 .child(close)
                 .tooltip(move |window, cx| Tooltip::new(title.clone()).build(window, cx))
-                .on_click(cx.listener(move |this, _, window, cx| this.send(Command::ActivateDocument { ix, focus: true }, window, cx)))
+                .on_click(cx.listener(move |this, _, window, cx| {
+                    this.leave_agent_tab(cx);
+                    this.send(Command::ActivateDocument { ix, focus: true }, window, cx);
+                }))
                 .on_mouse_down(
                     MouseButton::Middle,
                     cx.listener(move |this, _, window, cx| this.close_doc(id, window, cx)),
@@ -199,7 +221,8 @@ impl WorkspaceView {
                         .min_w_0()
                         .lock_scroll_axis()
                         .track_scroll(self.doc_tabs_scroll.handle())
-                        .children(tabs),
+                        .children(tabs)
+                        .children(agent_tabs),
                 )
                 .child(ScrollableMask::vertical_wheel(self.doc_tabs_scroll.handle()))
                 .into_any_element(),

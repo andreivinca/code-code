@@ -374,7 +374,7 @@ impl ChatView {
         let none = find.hits.is_empty();
         let button = |id: &'static str, icon: IconName, tip: &'static str| {
             Button::new(id)
-                .ghost()
+                .custom(p.ghost)
                 .xsmall()
                 .icon(icon)
                 .cursor_pointer()

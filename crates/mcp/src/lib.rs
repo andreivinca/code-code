@@ -10,6 +10,7 @@
 mod bridge;
 mod caller;
 mod handlers;
+mod pages;
 mod protocol;
 mod reports;
 mod server;
@@ -39,6 +40,15 @@ pub fn local_url(port: u16) -> String {
     format!("http://127.0.0.1:{port}/mcp")
 }
 
+/// Where the code-code serving MCP on `port` shows the user the artifact `name` of chat
+/// thread `thread`: one of its own machine's, or of `machine`, which it fetches from there.
+pub fn artifact_url(port: u16, machine: Option<&str>, thread: &str, name: &str) -> String {
+    match machine {
+        Some(machine) => format!("http://127.0.0.1:{port}/artifacts/@{}/{thread}/{name}", pages::path_segment(machine)),
+        None => format!("http://127.0.0.1:{port}/artifacts/{thread}/{name}"),
+    }
+}
+
 /// Serve MCP on localhost; tool calls run against `ide` on the engine's thread, each
 /// as a task of its own so a call that waits (for a build, say) holds up no other.
 /// `window` adds the tools of the window that shows the engine, when one does.
@@ -55,8 +65,8 @@ pub fn serve(ide: &Model<Ide>, port: u16, window: Option<Rc<dyn WindowTools>>) -
             };
             match request {
                 Request::Tool(call) => runtime::spawn(handlers::run(ide, window.clone(), call)).detach(),
-                Request::Caller { folder, reply } => {
-                    let _ = reply.try_send(ide.update(|ide| Caller::of(ide, &folder)));
+                Request::Caller { origin, reply } => {
+                    let _ = reply.try_send(ide.update(|ide| Caller::of(ide, &origin)));
                 }
             }
         }

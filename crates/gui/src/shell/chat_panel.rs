@@ -74,9 +74,9 @@ impl ChatPanel {
         {
             let chat = AgentChat::open(&self.opener, self.shell.clone(), self.ide.clone(), project.machine.clone(), dir, window, cx);
             let close_shell = self.shell.clone();
-            chat.set_header_end(cx, move |_| {
+            chat.set_header_end(cx, move |cx| {
                 let close_shell = close_shell.clone();
-                buttons::icon_button("chat-close", IconName::Close, "Hide Chat")
+                buttons::icon_button("chat-close", IconName::Close, "Hide Chat", cx)
                     .on_click(move |_, _, cx| {
                         let _ = close_shell.update(cx, |shell, cx| shell.show_chat(None, cx));
                     })

@@ -2,6 +2,7 @@
 //! `Tool` lists them; each has its handler here, grouped by what it acts on.
 
 mod activity;
+mod artifacts;
 mod chat;
 mod debugging;
 mod diagnostics;
@@ -17,7 +18,6 @@ mod target;
 mod terminals;
 mod views;
 
-use std::path::Path;
 use std::rc::Rc;
 use std::sync::LazyLock;
 use std::time::{Duration, Instant};
@@ -28,6 +28,7 @@ use code_code_core::plugin::remote::{AgentTools, LocalFuture, RemoteMachine, Rem
 use code_code_core::runtime::{self, Model, WeakModel};
 use serde_json::Value;
 
+use crate::caller::Origin;
 use crate::tools::PluginTool;
 use crate::{Tool, ToolArgs, ToolCall, ToolId, WindowTools};
 
@@ -43,25 +44,39 @@ static AGENTS: LazyLock<FrontendId> = LazyLock::new(FrontendId::next);
 /// Run `call` and answer it; failures are answers too, for the model to read. `window`
 /// runs the tools of the window that shows the engine, when one does.
 pub(crate) async fn run(ide: Model<Ide>, window: Option<Rc<dyn WindowTools>>, call: ToolCall) {
-    let args = from_caller(&ide.read(), call.args, call.folder.as_deref());
+    let args = from_caller(&ide.read(), &call.tool, call.args, &call.origin);
     let result = call_tool(&ide, window.as_deref(), call.tool, &args).await.map_err(|e| format!("{e:#}"));
     let _ = call.reply.send(result).await;
 }
 
-/// `args` of a call from `folder`, acting on the project of this machine whose folder
-/// holds it when they name no project, path or machine: an agent of a project's chat
-/// works in the project's folder, so its calls act on that project, not on the one shown.
-fn from_caller(ide: &Ide, args: ToolArgs, folder: Option<&Path>) -> ToolArgs {
+/// `args` of a call of `tool` from `origin`, acting on the project of this machine its
+/// caller works for ([`Origin::project`]) when they name no project, path or machine: an
+/// agent of a project's chat works for that project, so its calls act on it, not on the
+/// one shown. A tool that defaults to the caller's thread gets it when they name none.
+fn from_caller(ide: &Ide, tool: &ToolId, args: ToolArgs, origin: &Origin) -> ToolArgs {
+    let args = with_callers_thread(tool, args, origin);
     if ["project", "path", "machine"].iter().any(|key| args.text(key).is_some()) {
         return args;
     }
-    let Some(ix) = folder.and_then(|folder| ide.project_holding(None, folder)) else {
+    let Some(ix) = origin.project(ide) else {
         return args;
     };
     let Some(mut named) = args.all().as_object().cloned() else {
         return args;
     };
     named.insert("project".into(), ide.projects()[ix].path().to_string_lossy().into());
+    ToolArgs::new(Value::Object(named))
+}
+
+/// `args` of a call of `tool` with `thread` the caller's, when the tool defaults to it
+/// ([`Tool::defaults_to_callers_thread`]) and they name none.
+fn with_callers_thread(tool: &ToolId, args: ToolArgs, origin: &Origin) -> ToolArgs {
+    let defaults = matches!(tool, ToolId::Server(tool) if tool.defaults_to_callers_thread());
+    let Some(thread) = origin.thread.as_ref().filter(|_| defaults && args.text("thread").is_none()) else {
+        return args;
+    };
+    let mut named = args.all().as_object().cloned().unwrap_or_default();
+    named.insert("thread".into(), thread.clone().into());
     ToolArgs::new(Value::Object(named))
 }
 
@@ -211,13 +226,16 @@ async fn server_tool(ide: &Model<Ide>, tool: Tool, args: &ToolArgs) -> anyhow::R
         Tool::SelectView => views::select_view(ide, args),
         Tool::CloseView => views::close_view(ide, args),
         Tool::ExportView => views::export_view(ide, args).await,
+        Tool::PublishArtifact => artifacts::publish_artifact(ide, args),
+        Tool::ListArtifacts => artifacts::list_artifacts(ide, args),
+        Tool::GetArtifact => artifacts::get_artifact(ide, args),
     }
 }
 
 /// The machine a call names with `machine`, and the call's arguments as that machine
 /// takes them; `None` for a call that names none.
 fn machine_call(ide: &Model<Ide>, tool: &ToolId, args: &ToolArgs) -> anyhow::Result<Option<(Rc<dyn RemoteMachine>, Value)>> {
-    let Some(name) = args.text("machine").filter(|_| tool.acts_on_project()) else {
+    let Some(name) = args.text("machine").filter(|_| tool.runs_on_machine()) else {
         return Ok(None);
     };
     let machine = ide.read().machine(name).cloned().ok_or_else(|| anyhow::anyhow!("No machine {name} is added; list_machines lists them"))?;
@@ -278,6 +296,7 @@ mod tests {
     use serde_json::{Value, json};
 
     use super::{call_tool, from_caller};
+    use crate::caller::Origin;
     use crate::{Tool, ToolArgs, ToolId};
 
     /// A project's workspace on the machine `0`, which answers a tool call with that
@@ -363,7 +382,7 @@ mod tests {
         let chat = ide.update(|ide| ide.add_project(chat)).unwrap().index;
         ide.update(|ide| ide.open_project(shown)).unwrap();
         let chat = ide.read().projects()[chat].path().to_string_lossy().into_owned();
-        let project_of = |args: Value, folder: &PathBuf| from_caller(&ide.read(), ToolArgs::new(args), Some(folder)).text("project").map(str::to_string);
+        let project_of = |args: Value, folder: &PathBuf| from_caller(&ide.read(), &ToolId::Server(Tool::Build), ToolArgs::new(args), &Origin { thread: None, folder: Some(folder.clone()) }).text("project").map(str::to_string);
         let in_chat = PathBuf::from(&chat).join("src");
         assert_eq!(project_of(json!({}), &in_chat), Some(chat.clone()));
         assert_eq!(project_of(json!({ "project": "@lead" }), &in_chat).as_deref(), Some("@lead"));

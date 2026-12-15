@@ -501,7 +501,7 @@ impl AskForm {
             right = right.child(
                 Button::new(SharedString::from(format!("{id}-back")))
                     .label("Back")
-                    .ghost()
+                    .custom(p.ghost)
                     .small()
                     .cursor_pointer()
                     .on_click(cx.listener(|this, _, _, cx| {
@@ -543,7 +543,7 @@ impl AskForm {
                         d.child(
                             Button::new(SharedString::from(format!("{id}-skip")))
                                 .label("Skip")
-                                .ghost()
+                                .custom(p.ghost)
                                 .small()
                                 .cursor_pointer()
                                 .on_click(cx.listener(|this, _, _, cx| {
@@ -604,7 +604,7 @@ impl AskForm {
                     } else {
                         IconName::ChevronsUpDown
                     })
-                    .ghost()
+                    .custom(p.ghost)
                     .xsmall()
                     .cursor_pointer()
                     .tooltip(if expanded { "Collapse" } else { "Expand" })
@@ -655,7 +655,7 @@ impl AskForm {
             let button = match decision {
                 DecisionKind::AllowOnce => button.primary(),
                 DecisionKind::Deny if feedback => button.outline(),
-                _ => button.ghost(),
+                _ => button.custom(p.ghost),
             };
             buttons = buttons.child(
                 button.on_click(cx.listener(move |this, _, _, cx| this.decide(decision, cx))),

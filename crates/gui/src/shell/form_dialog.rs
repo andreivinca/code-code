@@ -178,7 +178,7 @@ impl FormDialog {
             false => IconName::ChevronRight,
         };
         self.form.fields.iter().any(|field| field.advanced).then(|| {
-            buttons::ghost_button(Button::new("form-advanced")).icon(icon).label("Advanced").small().on_click(cx.listener(|this, _, _, cx| {
+            buttons::ghost_button(Button::new("form-advanced"), cx).icon(icon).label("Advanced").small().on_click(cx.listener(|this, _, _, cx| {
                 this.show_advanced = !this.show_advanced;
                 cx.notify();
             }))
@@ -240,7 +240,7 @@ impl Render for FormDialog {
                     .gap_2()
                     .when_some(test_label, |el, label| {
                         el.child(
-                            buttons::ghost_button(Button::new("form-test"))
+                            buttons::ghost_button(Button::new("form-test"), cx)
                                 .label(match testing {
                                     true => "Trying...".to_string(),
                                     false => label,
@@ -250,7 +250,7 @@ impl Render for FormDialog {
                         )
                     })
                     .child(div().flex_1())
-                    .child(buttons::ghost_button(Button::new("form-cancel")).label("Cancel").on_click(cx.listener(|_, _, _, cx| cx.emit(FormEvent::Dismissed))))
+                    .child(buttons::ghost_button(Button::new("form-cancel"), cx).label("Cancel").on_click(cx.listener(|_, _, _, cx| cx.emit(FormEvent::Dismissed))))
                     .child(
                         Button::new("form-submit")
                             .primary()

@@ -37,7 +37,7 @@
 
 ## D-05: a core of our own around Agentloft's thread actor
 
-**Decision.** `crates/core` copies `loft-core/src/thread.rs` and the modules it uses (`handoff`, `titles`, `suggestions`, `limits`, `item_pages`) unchanged. Its `lib.rs` keeps the methods of Agentloft's `Core` that those call, copied, and serves only the requests about projects and threads (and, since phase 3, what the composer asks: models, commands, agents installed, files). `pull_requests.rs` and `cleanup.rs` keep only the functions `thread.rs` calls: the chat makes no worktrees or branches, so they do nothing.
+**Decision.** `crates/core` copies `loft-core/src/thread.rs` and the modules it uses (`handoff`, `titles`, `suggestions`, `limits`, `item_pages`) unchanged, but for two changes in `thread.rs` (code-code's D-30): each thread's MCP servers are told its thread (`CoreOptions::mcp_servers_for`), and the checkpoints are code-code's (`checkpoints.rs`). Its `lib.rs` keeps the methods of Agentloft's `Core` that those call, copied, and serves only the requests about projects and threads (and, since phase 3, what the composer asks: models, commands, agents installed, files). `pull_requests.rs` and `cleanup.rs` keep only the functions `thread.rs` calls: the chat makes no worktrees or branches, so they do nothing.
 
 **Why.** `loft-core` is 62,000 lines and depends on the browser, devices, voice and the rest: it can't be taken whole. Its thread actor (3,000 lines) is where events from the agents become the thread's items, and is the part most worth keeping identical.
 

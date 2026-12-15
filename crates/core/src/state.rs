@@ -84,6 +84,11 @@ pub struct AppState {
     /// Whether the editor area (the open files and the terminal panel) is hidden.
     #[serde(default)]
     pub editor_area_hidden: bool,
+    /// Whether the editor area shows only because a tab opened while it was hidden (a
+    /// file, a diff, a subagent), not because the user showed it: it hides again once
+    /// its last tab closes.
+    #[serde(default)]
+    pub editor_area_shown_for_tabs: bool,
     /// How the Changes panel lays out the changed files.
     #[serde(default)]
     pub changes_layout: ChangesLayout,
@@ -502,6 +507,15 @@ impl AppState {
             .collect()
     }
 
+    /// The folder of the chat on `machine` (this one for `None`) that started `thread` in
+    /// another folder, if one did.
+    pub fn chat_of_thread_elsewhere(&self, machine: Option<&str>, thread: &str) -> Option<&str> {
+        self.chat_threads_elsewhere
+            .iter()
+            .find(|elsewhere| elsewhere.machine.as_deref() == machine && elsewhere.thread == thread)
+            .map(|elsewhere| elsewhere.dir.as_str())
+    }
+
     /// Remember that the chat of folder `dir` on `machine` started `thread` in another folder.
     pub fn add_chat_thread_elsewhere(&mut self, machine: Option<&str>, dir: &str, thread: String) {
         let elsewhere = ChatThreadElsewhere { machine: machine.map(str::to_string), dir: dir.to_string(), thread };
@@ -569,14 +583,38 @@ impl AppState {
         !self.editor_area_hidden
     }
 
-    /// Show the window's editor area, or hide it.
+    /// Show the window's editor area, or hide it, as the user asks: it stays as it is
+    /// when its tabs close. Whether it was hidden.
     pub fn set_editor_area_visible(&mut self, visible: bool) -> bool {
+        self.editor_area_shown_for_tabs = false;
         replace(&mut self.editor_area_hidden, !visible)
     }
 
-    /// Show the window's editor area when it is hidden, else hide it.
+    /// Show the window's editor area when it is hidden, else hide it, as the user asks.
     pub fn toggle_editor_area(&mut self) {
+        self.editor_area_shown_for_tabs = false;
         self.editor_area_hidden = !self.editor_area_hidden;
+    }
+
+    /// Show the window's editor area for a tab opening in it, to hide it again once its
+    /// last tab closes when it was hidden. Whether it was hidden.
+    pub fn show_editor_area_for_tabs(&mut self) -> bool {
+        if !self.editor_area_hidden {
+            return false;
+        }
+        self.editor_area_hidden = false;
+        self.editor_area_shown_for_tabs = true;
+        true
+    }
+
+    /// Hide the window's editor area, its last tab closed, when it shows only for its
+    /// tabs. Whether it hid.
+    pub fn hide_editor_area_left_empty(&mut self) -> bool {
+        if !replace(&mut self.editor_area_shown_for_tabs, false) {
+            return false;
+        }
+        self.editor_area_hidden = true;
+        true
     }
 
     /// The tab the window's right panel shows.
@@ -672,6 +710,8 @@ mod tests {
         assert_eq!(state.chat_threads_elsewhere(None, "/home/me"), ["mockups"]);
         assert_eq!(state.chat_threads_elsewhere(Some("workpc"), "/home/me"), ["remote"]);
         assert!(state.chat_threads_elsewhere(None, "/src/api").is_empty());
+        assert_eq!(state.chat_of_thread_elsewhere(None, "mockups"), Some("/home/me"));
+        assert_eq!(state.chat_of_thread_elsewhere(None, "remote"), None);
     }
 
     #[test]
@@ -682,6 +722,26 @@ mod tests {
         let saved: AppState = serde_json::from_str(&serde_json::to_string(&state).unwrap()).unwrap();
         assert!(!saved.editor_area_visible());
         assert!(state.set_editor_area_visible(true));
+        assert!(state.editor_area_visible());
+    }
+
+    #[test]
+    fn the_editor_area_shown_for_a_tab_hides_with_its_last_tab_unless_the_user_showed_it() {
+        let mut state: AppState = serde_json::from_str("{}").unwrap();
+        assert!(!state.show_editor_area_for_tabs());
+        assert!(!state.hide_editor_area_left_empty());
+        assert!(state.editor_area_visible());
+
+        state.toggle_editor_area();
+        assert!(state.show_editor_area_for_tabs());
+        assert!(state.editor_area_visible());
+        assert!(state.hide_editor_area_left_empty());
+        assert!(!state.editor_area_visible());
+
+        assert!(state.show_editor_area_for_tabs());
+        state.toggle_editor_area();
+        state.toggle_editor_area();
+        assert!(!state.hide_editor_area_left_empty());
         assert!(state.editor_area_visible());
     }
 

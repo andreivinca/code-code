@@ -148,11 +148,11 @@ impl WorkspaceView {
                     .px_1()
                     .gap_0p5()
                     .child(
-                        buttons::icon_button("sync-explorer", gpui_kit::assets::IconName::Locate, "Sync with Active Document (Ctrl+[)")
+                        buttons::icon_button("sync-explorer", gpui_kit::assets::IconName::Locate, "Sync with Active Document (Ctrl+[)", cx)
                             .on_click(cx.listener(|this, _, window, cx| this.on_reveal(&RevealInExplorer, window, cx))),
                     )
                     .child(
-                        buttons::icon_button("refresh-explorer", IconName::RefreshCw, "Refresh")
+                        buttons::icon_button("refresh-explorer", IconName::RefreshCw, "Refresh", cx)
                             .on_click(cx.listener(|this, _, window, cx| this.send(Command::RescanTree, window, cx))),
                     ),
             )

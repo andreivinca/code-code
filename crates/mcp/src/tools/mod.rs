@@ -129,6 +129,9 @@ pub enum Tool {
     CloseView,
     ExportView,
     EditProject,
+    PublishArtifact,
+    ListArtifacts,
+    GetArtifact,
 }
 
 impl Tool {
@@ -147,7 +150,7 @@ impl Tool {
         match self {
             Tool::ListProjects | Tool::OpenProject | Tool::CloseProject | Tool::MoveProject | Tool::ListMachines
             | Tool::RemoveMachine | Tool::GetAgentInstructions | Tool::OpenAgentInstructions | Tool::ListProjectForms | Tool::TestProjectForm
-            | Tool::CreateProject | Tool::ExportView => false,
+            | Tool::CreateProject | Tool::ExportView | Tool::PublishArtifact | Tool::ListArtifacts | Tool::GetArtifact => false,
             Tool::GetStatus | Tool::Build | Tool::GetBuildErrors | Tool::Start | Tool::Stop | Tool::Restart
             | Tool::GetTerminalOutput | Tool::ListTerminals | Tool::OpenTerminal | Tool::SelectTerminal | Tool::CloseTerminal
             | Tool::ExecuteTerminalCommand | Tool::SendTerminalInput | Tool::PasteTerminalImage | Tool::RenameTerminal
@@ -167,6 +170,18 @@ impl Tool {
             | Tool::GetView | Tool::EditView | Tool::GetViewChanges | Tool::ApplyViewChanges | Tool::RefreshView | Tool::SelectView
             | Tool::CloseView | Tool::EditProject => true,
         }
+    }
+
+    /// Whether a call naming a `machine` runs there: a tool that acts on a project, or
+    /// one that acts on what a machine keeps (its artifacts).
+    pub fn runs_on_machine(self) -> bool {
+        self.acts_on_project() || matches!(self, Tool::PublishArtifact | Tool::ListArtifacts | Tool::GetArtifact)
+    }
+
+    /// Whether the tool's `thread`, when the call gives none, is the chat thread of the
+    /// agent calling it.
+    pub fn defaults_to_callers_thread(self) -> bool {
+        matches!(self, Tool::PublishArtifact | Tool::ListArtifacts)
     }
 
     /// What a project needs for the tool to act on it; `None` when every project can.
@@ -193,7 +208,8 @@ impl Tool {
             | Tool::RemoveMachine | Tool::WaitForEvents | Tool::GetEditorContext | Tool::GetAgentInstructions | Tool::OpenAgentInstructions
             | Tool::ListChatThreads | Tool::SendChatMessage | Tool::GetChatThread | Tool::StopChat | Tool::SetChatThread
             | Tool::ListChatModels | Tool::AnswerChatRequest | Tool::ManageChatQueue | Tool::RetryChatTurn | Tool::GetChatAgentInfo
-            | Tool::ListProjectForms | Tool::TestProjectForm | Tool::CreateProject | Tool::EditProject => None,
+            | Tool::ListProjectForms | Tool::TestProjectForm | Tool::CreateProject | Tool::EditProject | Tool::PublishArtifact
+            | Tool::ListArtifacts | Tool::GetArtifact => None,
         }
     }
 
@@ -219,10 +235,10 @@ impl Tool {
     }
 
     /// What `tools/list` says of the tool: its definition, with the `machine` argument
-    /// when it acts on a project, marked when it is a UI tool.
+    /// when it runs on a machine, marked when it is a UI tool.
     fn listed(self) -> Value {
         let mut definition = self.definition();
-        if self.acts_on_project() {
+        if self.runs_on_machine() {
             definition["inputSchema"]["properties"]["machine"] = machine();
         }
         if self.is_ui() {
@@ -311,7 +327,7 @@ mod tests {
             "create_project", "get_tree", "refresh_tree", "run_tree_action", "open_query", "run_query", "cancel_query",
             "list_query_contexts", "set_query_context", "get_query_completions", "list_views", "get_view", "edit_view",
             "get_view_changes", "apply_view_changes", "refresh_view", "select_view", "close_view",
-            "export_view", "edit_project",
+            "export_view", "edit_project", "publish_artifact", "list_artifacts", "get_artifact",
         ];
         let listed: Vec<String> = super::catalog(&[], &[], None).iter().map(|t| t["name"].as_str().unwrap_or_default().to_string()).collect();
         assert_eq!(listed, expected);

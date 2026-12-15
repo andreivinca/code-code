@@ -159,7 +159,7 @@ impl LeadPanel {
         };
         let back = lead.as_deref().map(|name| {
             let (shell, up) = (self.shell.clone(), reached_through(name).map(str::to_string));
-            buttons::icon_button("lead-back", IconName::ChevronLeft, "Back").rounded(px(14.)).on_click(move |_, window, cx| {
+            buttons::icon_button("lead-back", IconName::ChevronLeft, "Back", cx).rounded(px(14.)).on_click(move |_, window, cx| {
                 let _ = shell.update(cx, |s, cx| s.show_lead(up.as_deref(), window, cx));
             })
         });

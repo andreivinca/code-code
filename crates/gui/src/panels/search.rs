@@ -276,7 +276,7 @@ impl Render for SearchPanel {
         let (muted, danger) = (theme.muted_foreground, theme.danger);
         let options = self.options;
         let toggle = |id: &'static str, label: &'static str, tip: &'static str, on: bool| {
-            buttons::label_button(id, label, tip).selected(on)
+            buttons::label_button(id, label, tip, cx).selected(on)
         };
         let summary: Option<SharedString> = if let Some(error) = &self.error {
             Some(error.clone())

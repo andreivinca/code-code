@@ -1,4 +1,4 @@
-// Taken from Agentloft (https://github.com/agentloft/agentloft, Apache-2.0) at 3a35dcf: crates/loft-core/src/thread.rs, unchanged.
+// Taken from Agentloft (https://github.com/agentloft/agentloft, Apache-2.0) at 3a35dcf: crates/loft-core/src/thread.rs, and changed: the agent also gets the MCP servers of `CoreOptions::mcp_servers`, told its thread (`CoreOptions::mcp_servers_for`), and the checkpoints are code-code's (`crate::checkpoints`).
 //! One actor per active thread. It owns the harness session, maps native ids
 //! to app ids, turns harness events into domain events, and coalesces
 //! streaming deltas into periodic item snapshots.
@@ -1595,13 +1595,13 @@ impl ThreadActor {
         let dir = std::path::PathBuf::from(&self.thread.cwd);
         let ref_name = format!(
             "{}/{}/{}-{}",
-            loft_git::REF_PREFIX,
+            crate::checkpoints::REF_PREFIX,
             self.thread.id,
             turn.ordinal,
             if before { "before" } else { "after" }
         );
         let message = format!(
-            "agentloft checkpoint: thread {} turn {} ({})",
+            "code-code checkpoint: thread {} turn {} ({})",
             self.thread.id,
             turn.ordinal,
             if before { "before" } else { "after" }
@@ -1612,7 +1612,7 @@ impl ThreadActor {
         tokio::spawn(async move {
             let (sha, changes) = tokio::task::spawn_blocking(move || {
                 loft_git::repo_root(&dir)?;
-                let sha = match loft_git::checkpoint(&dir, &ref_name, &message) {
+                let sha = match crate::checkpoints::checkpoint(&dir, &ref_name, &message) {
                     Ok(sha) => sha,
                     Err(err) => {
                         tracing::warn!(%err, "checkpoint failed");
@@ -1975,7 +1975,7 @@ impl ThreadActor {
                 })
                 .unwrap_or_default()
                 .into_iter()
-                .chain(opts.mcp_servers.iter().cloned())
+                .chain(opts.mcp_servers_for(&self.thread.id))
                 .collect(),
             // Our own tools (browser panel, thread reading) don't need prompts.
             allowed_tools: if opts.mcp_bridge.is_some() {

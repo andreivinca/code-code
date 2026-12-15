@@ -15,4 +15,5 @@ serde_json.workspace = true
 smol.workspace = true
 lsp-types.workspace = true
 base64 = "0.22"
+percent-encoding = "2"
 strum = { version = "0.28", features = ["derive"] }

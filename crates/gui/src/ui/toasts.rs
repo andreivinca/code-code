@@ -70,7 +70,7 @@ impl Render for Toasts {
                             .child(div().font_weight(FontWeight::SEMIBOLD).child(toast.title.clone()))
                             .when(!toast.message.is_empty(), |el| el.child(div().text_color(muted).child(toast.message.clone()))),
                     )
-                    .child(buttons::icon_button(("dismiss-toast", id), IconName::Close, "Dismiss").on_click(cx.listener(move |this, _, _, cx| this.dismiss(id, cx))))
+                    .child(buttons::icon_button(("dismiss-toast", id), IconName::Close, "Dismiss", cx).on_click(cx.listener(move |this, _, _, cx| this.dismiss(id, cx))))
             })
             .collect();
         v_flex().absolute().bottom_3().right_3().w(px(420.)).gap_2().children(toasts)

@@ -182,11 +182,14 @@ pub struct WorkspaceView {
     terminal_tabs_scroll: StripScroll<TerminalId>,
     /// Call stack, locals and watches of the paused app.
     debug_panel: Entity<DebugPanel>,
-    /// The chats' subagents shown as tabs of the terminal panel, after its terminals.
+    /// The chats' subagents shown as tabs of the editor area, after its documents.
     agent_tabs: Vec<Entity<AgentView>>,
-    /// The subagent tab shown in place of the terminal or Debug tab the workspace
-    /// selected; `None` while that one shows.
+    /// The subagent tab shown in place of the document the workspace selected; `None`
+    /// while that one shows.
     shown_agent: Option<usize>,
+    /// Whether a document or subagent tab was open when the tabs were last looked at, to
+    /// tell when the last one closes.
+    had_tabs: bool,
     /// The panels of the left column.
     panels: Panels,
     /// What the window remembers between sessions: the panels' sizes, the right panel's tab.
@@ -268,6 +271,7 @@ impl WorkspaceView {
             remote_commands,
             agent_tabs: Vec::new(),
             shown_agent: None,
+            had_tabs: false,
             branch_anchor: PopupAnchor::default(),
             status_details_anchor: PopupAnchor::default(),
             palette: None,
@@ -310,6 +314,7 @@ impl WorkspaceView {
     /// once rather than when the workspace answers (a remote one answers later).
     fn show_file(&mut self, command: Command, window: &mut Window, cx: &mut Context<Self>) {
         self.show_editor_area(cx);
+        self.leave_agent_tab(cx);
         self.send(command, window, cx);
     }
 
@@ -380,6 +385,7 @@ impl WorkspaceView {
             self.editors.redraw(cx);
         }
         self.follow_active_tabs();
+        self.track_open_tabs(cx);
         let (focus, serial) = self.model.read().focus_request();
         if serial != self.focus_serial {
             self.focus_serial = serial;
@@ -459,11 +465,11 @@ impl WorkspaceView {
             Focus::Default => self.focus_default(window, cx),
             Focus::Document(id) => {
                 self.show_editor_area(cx);
+                self.leave_agent_tab(cx);
                 self.editors.focus(id, window, cx);
             }
             Focus::Terminal(id) => {
                 self.show_editor_area(cx);
-                self.leave_agent_tab(cx);
                 if let Some(view) = self.terminals.get(&id) {
                     let handle = view.read(cx).focus_handle(cx);
                     handle.focus(window, cx);

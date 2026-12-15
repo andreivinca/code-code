@@ -35,6 +35,15 @@ impl ToolId {
         }
     }
 
+    /// Whether a call naming a `machine` runs there; see [`Tool::runs_on_machine`].
+    pub(crate) fn runs_on_machine(&self) -> bool {
+        match self {
+            ToolId::Server(tool) => tool.runs_on_machine(),
+            ToolId::Plugin { .. } => true,
+            ToolId::Remote { .. } | ToolId::Window(_) => false,
+        }
+    }
+
     /// Whether the call acts on one project; see [`Tool::acts_on_project`].
     pub(crate) fn acts_on_project(&self) -> bool {
         match self {

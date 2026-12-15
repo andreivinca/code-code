@@ -131,6 +131,12 @@ fn mcp_port() -> u16 {
     state::AppState::load().unwrap_or_else(|_| state::AppState::first()).mcp_port()
 }
 
+/// The value after option `name` in `args`, if it is there.
+fn option_value<'a>(args: &'a [String], name: &str) -> Option<&'a str> {
+    let at = args.iter().position(|arg| arg == name)?;
+    args.get(at + 1).map(String::as_str)
+}
+
 fn main() {
     let args: Vec<String> = std::env::args().collect();
     if code_code_remote::askpass_requested() {
@@ -139,7 +145,7 @@ fn main() {
     let path_arg = |ix: usize| args.get(ix).filter(|a| !a.starts_with('-')).map(PathBuf::from);
     let result = match args.get(1).map(String::as_str) {
         Some("--dump") => dump(args.get(2).map(String::as_str).unwrap_or(".")),
-        Some("--mcp-stdio") => code_code_mcp::stdio_bridge(mcp_port()),
+        Some("--mcp-stdio") => code_code_mcp::stdio_bridge(mcp_port(), option_value(&args, "--thread")),
         Some("context") => code_code_mcp::print_context(mcp_port(), args.get(2).map(String::as_str)),
         Some(code_code_remote::RELAY_ARG) => code_code_remote::attach_stdio(),
         Some("serve") => serve(path_arg(2)),

@@ -1,12 +1,28 @@
-// Taken from Agentloft (https://github.com/agentloft/agentloft, Apache-2.0) at 3a35dcf: crates/loft-ui/src/theme.rs, and changed: the program the chat is in may give it a background of its own.
+// Taken from Agentloft (https://github.com/agentloft/agentloft, Apache-2.0) at 3a35dcf: crates/loft-ui/src/theme.rs, and changed: the program the chat is in may give it a background of its own, and its ghost buttons fill plainer with the accent while hovered (`Palette::ghost`).
 //! Agentloft's look: a refined neutral palette for light and dark mode,
 //! appearance settings from `config.toml` (`[ui]`, reloaded live), and a
 //! small `Copy` palette views read once per render (no per-row theme clones).
 
+use gpui_kit::component::button::ButtonCustomVariant;
 use gpui_kit::component::{ActiveTheme as _, Theme, ThemeMode};
 use gpui_kit::{App, Hsla, Pixels, SharedString, px, rgb};
 use loft_config::{Paths, UiConfig};
 use std::time::SystemTime;
+
+/// How much of the accent fills a [`ghost`] button while hovered, and while pressed.
+pub(crate) const GHOST_HOVER_OPACITY: f32 = 0.3;
+const GHOST_ACTIVE_OPACITY: f32 = 0.4;
+
+/// The look of a borderless button that only shows a fill while hovered: the accent,
+/// plainer than the faint one of the toolkit's ghost buttons.
+fn ghost(cx: &App) -> ButtonCustomVariant {
+    let theme = cx.theme();
+    ButtonCustomVariant::new(cx)
+        .foreground(theme.secondary_foreground)
+        .hover(theme.primary.opacity(GHOST_HOVER_OPACITY))
+        .hover_foreground(theme.accent_foreground)
+        .active(theme.primary.opacity(GHOST_ACTIVE_OPACITY))
+}
 
 /// Colors and metrics a view needs for one frame. Built once per render.
 #[derive(Clone)]
@@ -26,6 +42,8 @@ pub struct Palette {
     pub accent: Hsla,
     pub accent_foreground: Hsla,
     pub accent_soft: Hsla,
+    /// The look of the borderless buttons, which show a fill only while hovered.
+    pub ghost: ButtonCustomVariant,
     pub info: Hsla,
     pub success: Hsla,
     pub warning: Hsla,
@@ -72,6 +90,7 @@ impl Palette {
             accent: c.primary,
             accent_foreground: c.primary_foreground,
             accent_soft: c.primary.opacity(0.14),
+            ghost: ghost(cx),
             info: c.info,
             success: c.success,
             warning: c.warning,

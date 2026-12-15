@@ -1,14 +1,13 @@
 //! The JSON-RPC messages of MCP: the handshake and the tool list are answered here,
 //! tool calls are handed to the engine's thread.
 
-use std::path::PathBuf;
 use std::sync::Arc;
 
 use code_code_core::agent_instructions;
 use serde_json::{Value, json};
 use smol::channel::{Sender, bounded};
 
-use super::caller::{Caller, folder_of};
+use super::caller::{Caller, Origin};
 use super::tools::{PluginTool, ToolArgs, ToolId, catalog};
 
 const PROTOCOL_VERSIONS: &[&str] = &["2025-06-18", "2025-03-26", "2024-11-05"];
@@ -33,16 +32,16 @@ the work needs. The user's suggestions for agents follow; `get_agent_instruction
 pub enum Request {
     /// Run a tool.
     Tool(ToolCall),
-    /// Say which project works in `folder` ([`Caller::of`]).
-    Caller { folder: PathBuf, reply: Sender<Option<Caller>> },
+    /// Say which project a caller from `origin` works for ([`Caller::of`]).
+    Caller { origin: Origin, reply: Sender<Option<Caller>> },
 }
 
 /// A `tools/call` for the engine's thread to run.
 pub struct ToolCall {
     pub tool: ToolId,
     pub args: ToolArgs,
-    /// The folder the caller works in, when its client says ([`folder_of`]).
-    pub folder: Option<PathBuf>,
+    /// Where the caller works, as its client says ([`Origin::of`]).
+    pub origin: Origin,
     pub reply: Sender<Result<Value, String>>,
 }
 
@@ -68,12 +67,24 @@ impl Router {
         })
     }
 
-    /// The project the caller of a request with `params` works in, when its client says
-    /// where it works and a project of this machine holds that folder.
-    fn caller(&self, params: &Value) -> Option<Caller> {
-        let folder = folder_of(params)?;
+    /// Run `tool` with `arguments` for a caller from `origin` on the engine's thread, and
+    /// wait for its answer; fails when the engine is gone.
+    pub(super) fn run(&self, tool: ToolId, arguments: Value, origin: Origin) -> Result<Result<Value, String>, String> {
         let (reply, answer) = bounded(1);
-        self.calls.send_blocking(Request::Caller { folder, reply }).ok()?;
+        let call = ToolCall { tool, args: ToolArgs::new(arguments), origin, reply };
+        self.calls.send_blocking(Request::Tool(call)).map_err(|_| "code-code is shutting down".to_string())?;
+        answer.recv_blocking().map_err(|_| "code-code dropped the request".to_string())
+    }
+
+    /// The project the caller of a request with `params` works for, when its client says
+    /// where it works and that is a project of this machine ([`Origin::project`]).
+    fn caller(&self, params: &Value) -> Option<Caller> {
+        let origin = Origin::of(params);
+        if origin.is_unknown() {
+            return None;
+        }
+        let (reply, answer) = bounded(1);
+        self.calls.send_blocking(Request::Caller { origin, reply }).ok()?;
         answer.recv_blocking().ok().flatten()
     }
 }
@@ -134,14 +145,8 @@ fn call_tool(params: &Value, router: &Router) -> Result<Value, (i64, String)> {
     let Some(tool) = router.tool(name) else {
         return Err((-32602, format!("Unknown tool: {name}")));
     };
-    let args = ToolArgs::new(params.get("arguments").cloned().unwrap_or_else(|| json!({})));
-    let folder = folder_of(params);
-    let (reply, answer) = bounded(1);
-    router
-        .calls
-        .send_blocking(Request::Tool(ToolCall { tool, args, folder, reply }))
-        .map_err(|_| (-32603, "code-code is shutting down".to_string()))?;
-    let outcome = answer.recv_blocking().map_err(|_| (-32603, "code-code dropped the request".to_string()))?;
+    let arguments = params.get("arguments").cloned().unwrap_or_else(|| json!({}));
+    let outcome = router.run(tool, arguments, Origin::of(params)).map_err(|message| (-32603, message))?;
     // Tool failures are results the model should see, not protocol errors.
     Ok(match outcome {
         Ok(value) => {
@@ -160,7 +165,7 @@ fn call_tool(params: &Value, router: &Router) -> Result<Value, (i64, String)> {
 mod tests {
     use std::path::PathBuf;
 
-    use super::{Caller, PluginTool, Request, Router, ToolCall, ToolId, handle_payload};
+    use super::{Caller, Origin, PluginTool, Request, Router, ToolCall, ToolId, handle_payload};
     use crate::tools::Feature;
     use serde_json::json;
     use smol::channel::Receiver;
@@ -169,7 +174,7 @@ mod tests {
     fn next_call(rx: &Receiver<Request>) -> ToolCall {
         match rx.recv_blocking().unwrap() {
             Request::Tool(call) => call,
-            Request::Caller { folder, .. } => panic!("asked who works in {}", folder.display()),
+            Request::Caller { origin, .. } => panic!("asked who works from {origin:?}"),
         }
     }
 
@@ -183,14 +188,14 @@ mod tests {
         let router = Router::new(tx, plugin_tools, Vec::new());
         let worker = std::thread::spawn(move || {
             for _ in 0..2 {
-                let Ok(Request::Caller { folder, reply }) = rx.recv_blocking() else {
+                let Ok(Request::Caller { origin, reply }) = rx.recv_blocking() else {
                     panic!("expected to be asked who the caller is");
                 };
-                assert_eq!(folder, PathBuf::from("/servers/crm"));
+                assert_eq!(origin, Origin { thread: Some("t1".into()), folder: Some(PathBuf::from("/servers/crm")) });
                 reply
                     .send_blocking(Some(Caller {
                         name: "crm".into(),
-                        path: folder,
+                        path: PathBuf::from("/servers/crm"),
                         kind: "sql".into(),
                         noun: "SQL Server".into(),
                         brief: Some("It is a PostgreSQL server.".into()),
@@ -199,7 +204,7 @@ mod tests {
                     .unwrap();
             }
         });
-        let meta = json!({ "code-code/folder": "/servers/crm" });
+        let meta = json!({ "code-code/folder": "/servers/crm", "code-code/thread": "t1" });
         let init = handle_payload(json!({ "jsonrpc": "2.0", "id": 1, "method": "initialize", "params": { "_meta": meta } }), &router).unwrap();
         let instructions = init["result"]["instructions"].as_str().unwrap();
         assert!(instructions.contains("You work in the project crm, a SQL Server (`sql`)") && instructions.contains("It is a PostgreSQL server."), "{instructions}");

@@ -19,8 +19,10 @@ are printed instead.
 - **Stdio bridge:** `code-code --mcp-stdio` relays newline-delimited JSON-RPC from stdin to the
   running code-code, for clients that only launch servers as commands. When code-code is not
   running, requests get a clear error instead of hanging. It tells code-code the folder it was
-  started in (each request gets `_meta["code-code/folder"]`). When a project of this machine
-  holds that folder (the agent is one of that project's chat), calls act on that project (see
+  started in (each request gets `_meta["code-code/folder"]`) and, started with `--thread <id>` as
+  the chat starts it for each thread, the thread (`_meta["code-code/thread"]`). When the thread is
+  one a project's chat started in another folder, or else a project of this machine holds that
+  folder (the agent is one of that project's chat), calls act on that project (see
   [Choosing the project](#choosing-the-project)), the handshake's instructions say which project
   it is (with what its plugin adds: a SQL server's engine, address, login and default database),
   and `tools/list` holds only the tools the project takes: file, git and symbol tools for projects
@@ -68,8 +70,9 @@ A suggestions file written before keeps its own text: open it to take the new su
 ## Choosing the project
 
 Most tools take an optional `project`: a project's **name**, its **git branch** or its
-**path** (solution file or folder). Without it, a call through the stdio bridge from a folder in a
-project of this machine (an agent of that project's chat) acts on that project; any other call acts on
+**path** (solution file or folder). Without it, a call through the stdio bridge from an agent of a
+project's chat (a thread the chat started in another folder, or one working in a folder of a project
+of this machine) acts on that project; any other call acts on
 the project shown in the IDE. A call with a `path` or a `machine` chooses as described below. A name shared by
 several worktrees is rejected with the list of paths to use instead. Projects that are listed
 but not loaded yet are loaded on demand (without switching the UI).
@@ -191,6 +194,9 @@ work on workpc. Every tool that acts on a project takes it.
 | `refresh_view` / `close_view` | `view` (required), `project` | Reads an editor view from the database again / closes a view's tab, or the results under a query (all of them, for one of its results); changes not applied are lost. |
 | `export_view` | `view` (required), `format` (required: `csv`, `json` or `text`), `path`, `save_on` (`local` or `project`; default `local`), `project` | Writes a grid as CSV, as JSON (an object per row) or as text in columns underlined with dashes (Results to Text), to `path`, or returns the text without one. `path` is on this machine (a remote project's rows come from its copy here), or with `save_on` `project` on the machine the project runs on. |
 | `select_view` | `view` (required), `project` | Shows a view: its editor tab, or a result under the query that ran. |
+| `publish_artifact` | `title` (required), `html` or `path` (an `.html` file), `thread`, `machine` | Shows the user a web page the agent made (a diagram, a chart, a report): the chat shows it as a card that opens it in the system's browser. Publishing the same title again makes a new version of the same artifact, which the open page loads by itself, keeping its scroll. See [Artifacts](#artifacts). Returns its `thread`, `name`, `version` and `url`. |
+| `list_artifacts` | `thread`, `machine` | A thread's artifacts (every thread's without one), newest first: `thread`, `name`, `title`, `version`, `updated_at_ms` and `url`. |
+| `get_artifact` | `thread` (required), `name` (required), `version`, `content` (default true), `machine` | An artifact as `list_artifacts` gives it, with the page of its newest version (or of `version`) as `html`. |
 
 ### UI tools
 
@@ -214,7 +220,7 @@ whatever project a call names:
 | `set_lead_panel_visibility` | `visible` (required) | Shows or hides the Lead panel, as **View: Toggle Lead** does; its agents go on. Remembered. Returns `visible`. |
 | `set_projects_panel_visibility` | `visible` (required) | Shows or hides the Projects panel, as **View: Toggle Projects** does. Remembered. Returns `visible`. |
 | `set_right_panel_visibility` | `visible` (required) | Shows or hides the right panel (Solution Explorer, Search, Changes), as the toggle at the end of the status bar does. Remembered. Returns `visible`. |
-| `set_editor_area_visibility` | `visible` (required) | Shows or hides the editor area (the open files and the terminal panel), as the toggle at the right end of the status bar does; while it is hidden, the left column takes its width, and opening a file shows it again. Remembered. Returns `visible`. |
+| `set_editor_area_visibility` | `visible` (required) | Shows or hides the editor area (the open files and the terminal panel), as the toggle at the right end of the status bar does; while it is hidden, the left column takes its width, and opening a file shows it again, and closing that file's tab (the last tab) hides it again; shown by this tool, it stays when its tabs close. Remembered. Returns `visible`. |
 | `select_right_panel_tab` | `tab` (required: `explorer`, `search` or `changes`) | Shows that tab of the right panel, and the panel, as clicking the tab does; Changes only in a git repository. Remembered. Returns `tab`. |
 | `set_changes_layout` | `layout` (required: `tree` or `list`) | Lays out the changed files in the Changes panel as a tree of their folders or as a list, as the panel's List / Tree switcher does. Remembered. Returns `layout`. |
 | `set_projects_view` | `search`, `expand`, `collapse` | What the Projects panel shows, as its search box and machine rows do. The panel is a tree rooted at the machine whose Lead the Lead panel shows (`show_lead` picks it): its projects, then each machine it added, whose projects and machines show under it once expanded (`expand`, a host; expanding connects to it). A search shows the matching projects in every machine of the tree. What is not given stays; nothing is remembered. Returns the `search`, the machines `expanded` and the projects `shown`. |
@@ -327,6 +333,22 @@ and names them: give `project` or `machine`. Only `list_projects`, `open_project
 tools and the [window's tools](#ui-tools) act on this code-code's own list and window;
 `close_project` on a remote project closes it there first, and only if that machine has no
 unsaved changes in it (or `discard` is set), since the list follows that machine's.
+
+### Artifacts
+
+An artifact is a page a chat's agent publishes with `publish_artifact`; `thread` defaults to
+the agent's own thread (the bridge's `--thread`). Its versions are kept in code-code's
+configuration folder (`artifacts/<thread>/<name>/<version>.html`) on the machine the chat
+runs on, and the MCP server serves them on its port: `/artifacts/<thread>/<name>` the newest
+version, `/artifact-versions/<thread>/<name>` its version number, which the page polls each
+second to reload when a newer one is published. Another machine's artifact is served here
+through `get_artifact` with `machine`, at `/artifacts/@<machine>/<thread>/<name>`. The chat's
+card and its header's menu open that URL in the system's browser.
+
+The page is sandboxed by its Content-Security-Policy: it has an opaque origin, so its
+requests to `/mcp` carry `Origin: null` and are refused; it reaches nothing but its versions,
+and scripts, styles and fonts only from cdnjs, jsDelivr, unpkg, Tailwind's CDN, Plotly's,
+jQuery's and Google Fonts. Pages are served only to requests whose `Host` is local.
 
 ### Events
 

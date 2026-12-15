@@ -194,7 +194,7 @@ pub fn open(pic: Pic, window: &mut Window, cx: &mut App) {
                                 } else {
                                     IconName::Copy
                                 })
-                                .ghost()
+                                .custom(p.ghost)
                                 .on_click(move |_, window, cx| {
                                     copy(&copy_pic, cx);
                                     crate::items::mark_copied("image-copy".into(), window, cx);
@@ -206,7 +206,7 @@ pub fn open(pic: Pic, window: &mut Window, cx: &mut App) {
                                 .small()
                                 .label("Save As…")
                                 .icon(IconName::Download)
-                                .ghost()
+                                .custom(p.ghost)
                                 .on_click(move |_, _, cx| save_as(save_pic.clone(), cx)),
                         )
                         .child(div().flex_1())

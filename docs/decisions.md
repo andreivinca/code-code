@@ -319,7 +319,8 @@ Short records of choices that are not obvious from the code. Newest last.
   project holding the thread's folder. A turn's **Open diff** shows its Changes tab with the
   turn's first file selected and its diff open (the working tree's changes, not the turn's
   own); a subagent is a tab of its terminal panel showing Agentloft's subagent view, a tab of
-  the window's own, as the Debug tab, not one the engine keeps. The window acts once the
+  the window's own, as the Debug tab, not one the engine keeps (since D-31, a tab of the
+  editor area). The window acts once the
   chat's update is over, since showing a project updates the panels holding the chat.
 - **Consequences:** releases ship `agent-chat-host` beside code-code, and each machine needs
   it beside its code-code. code-code builds with agent-chat checked out beside it. The
@@ -533,3 +534,49 @@ Short records of choices that are not obvious from the code. Newest last.
   in the View menu, and agents of its chat are not offered the terminal tools.
 - **Consequences:** the remote protocol changed (version 9). Closing a query drops its
   results. A subagent's tab, which shows in the bottom panel, does not show over a SQL server.
+
+## D-30 A chat's agent works for its chat's project, wherever its thread works
+
+- **Context:** the MCP server knew a project chat's agent only by the folder it works in
+  (D-28). A chat may start a thread in another folder (the panel's folder picker,
+  `send_chat_message` with `folder`): its agent then acted on whatever project held that
+  folder, or on the project shown in the IDE, which changes as the user moves between
+  projects. The chat's checkpoints around each turn were Agentloft's, which the user's git
+  tools show as commits by Agentloft under `refs/agentloft/checkpoints`.
+- **Decision:** the host starts each thread's `code-code --mcp-stdio` with `--thread <id>`
+  (`CoreOptions::mcp_servers_for`), and the bridge puts the thread into each request's
+  `_meta["code-code/thread"]` besides the folder. The server takes the project from the
+  thread first: a thread a chat started in another folder (`chat_threads_elsewhere`) works
+  for that chat's project, none for the Lead's; any other works for the project holding its
+  folder, as before (`Origin::project`). The checkpoints are made by code-code
+  (`checkpoints@code-code.local`) under `refs/code-code/checkpoints`, with the work tree
+  snapshot still `loft-git`'s.
+- **Consequences:** `thread.rs` is no longer an unchanged copy: its MCP servers and
+  checkpoints differ from Agentloft's, which an update merges again. Checkpoints taken
+  before stay under `refs/agentloft/checkpoints`; neither kind is deleted yet. A thread
+  started elsewhere from the panel of a remote machine's project is remembered by this
+  machine, not by the one its agent runs on, so there its agent still goes by its folder.
+  Sessions started before the host restarts keep the bridge without `--thread`.
+
+## D-31 Agents publish pages to the browser; subagents open in the editor area
+
+- **Context:** agents explain with diagrams, charts and reports better than with text, as
+  Claude's artifacts do, but GPUI has no web view, and a page that runs scripts needs a
+  browser. The chat showed subagents as tabs of the terminal panel, which the user keeps
+  closed with the editor, and nothing in the chat listed a thread's subagents; its Threads
+  button was an icon that did not read as a button.
+- **Decision:** an agent publishes a self-contained HTML page with `publish_artifact`; the
+  same title makes a new version. code-code keeps the versions on the chat's machine and its
+  MCP server serves them over HTTP; the page polls its version and reloads itself, so the
+  user's own browser follows the agent's updates. The page is sandboxed by its
+  Content-Security-Policy (an opaque origin, no requests but its versions, scripts from a few
+  CDNs only), so it cannot call `/mcp`. The chat shows a publish as a card that opens the page
+  in the system's browser; another machine's page is proxied through `get_artifact`. The
+  chat's header has an Artifacts button whose menu lists the thread's artifacts, then its
+  subagents as a category of their own, and a labelled Threads
+  button back to the list. A subagent opens as a tab of the editor area, after the
+  documents, rather than of the terminal panel.
+- **Consequences:** a page cannot fetch data: what it shows is in it. Artifacts are never
+  deleted yet. A subagent that publishes publishes for its main thread, whose id its bridge
+  has. The browser reaches another machine's pages only while that machine is connected.
+  A subagent's tab hides the document shown until a document is selected or opened.

@@ -321,7 +321,7 @@ impl Render for FindBar {
         let (border, muted) = (cx.theme().border, cx.theme().muted_foreground);
         let replaceable = self.is_replaceable(cx);
         let row = || h_flex().flex_none().h(tabs::STRIP_HEIGHT).pr_2().gap_0p5();
-        let match_case = buttons::label_button("find-match-case", "Aa", "Match Case")
+        let match_case = buttons::label_button("find-match-case", "Aa", "Match Case", cx)
             .selected(self.match_case)
             .on_click(cx.listener(|this, _, _, cx| this.toggle_match_case(cx)));
         v_flex()
@@ -334,16 +334,16 @@ impl Render for FindBar {
                 row()
                     .child(Input::new(&self.query).appearance(false).flex_1().px_3().suffix(match_case))
                     .when_some(self.count(cx), |el, count| el.child(div().px_2().text_sm().text_color(muted).child(count)))
-                    .child(buttons::icon_button("find-previous", IconName::ChevronLeft, "Previous Match (Shift+Enter)").on_click(cx.listener(|this, _, _, cx| this.step(false, cx))))
-                    .child(buttons::icon_button("find-next", IconName::ChevronRight, "Next Match (Enter)").on_click(cx.listener(|this, _, _, cx| this.step(true, cx))))
+                    .child(buttons::icon_button("find-previous", IconName::ChevronLeft, "Previous Match (Shift+Enter)", cx).on_click(cx.listener(|this, _, _, cx| this.step(false, cx))))
+                    .child(buttons::icon_button("find-next", IconName::ChevronRight, "Next Match (Enter)", cx).on_click(cx.listener(|this, _, _, cx| this.step(true, cx))))
                     .when(replaceable, |el| {
                         el.child(
-                            buttons::icon_button("find-replace", IconName::Replace, "Replace (Ctrl+H)")
+                            buttons::icon_button("find-replace", IconName::Replace, "Replace (Ctrl+H)", cx)
                                 .selected(self.replacing)
                                 .on_click(cx.listener(|this, _, window, cx| this.toggle_replacing(window, cx))),
                         )
                     })
-                    .child(buttons::icon_button("find-close", IconName::Close, "Close (Escape)").on_click(cx.listener(|this, _, window, cx| this.close(window, cx)))),
+                    .child(buttons::icon_button("find-close", IconName::Close, "Close (Escape)", cx).on_click(cx.listener(|this, _, window, cx| this.close(window, cx)))),
             )
             .when(self.replacing && replaceable, |el| {
                 el.child(
@@ -352,13 +352,13 @@ impl Render for FindBar {
                         .border_color(border)
                         .child(Input::new(&self.replacement).appearance(false).flex_1().px_3())
                         .child(
-                            buttons::ghost_button(Button::new("replace-next"))
+                            buttons::ghost_button(Button::new("replace-next"), cx)
                                 .label("Replace")
                                 .small()
                                 .on_click(cx.listener(|this, _, window, cx| this.replace(false, window, cx))),
                         )
                         .child(
-                            buttons::ghost_button(Button::new("replace-all"))
+                            buttons::ghost_button(Button::new("replace-all"), cx)
                                 .label("Replace All")
                                 .small()
                                 .on_click(cx.listener(|this, _, window, cx| this.replace(true, window, cx))),

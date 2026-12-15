@@ -962,6 +962,41 @@ impl Tool {
                     "save_on": { "type": "string", "enum": ["local", "project"], "description": "Where path is: local (default), this machine; project, the machine the project runs on (the same one for a project of this machine).", "default": "local" },
                 }), &["view", "format"]),
             }),
+            Tool::PublishArtifact => json!({
+                "name": name,
+                "title": "Publish artifact",
+                "description": "Show the user a web page you made: a diagram, a chart, a table to explore, a report. The chat shows it as a card the user opens in their browser, where it follows each new version by itself. Publishing again with the same title makes a new version of the same artifact: use that to update it rather than a new title. The page is one self-contained HTML file (HTML, CSS and inline JavaScript; SVG for pictures). It runs sandboxed: scripts load only from cdnjs.cloudflare.com, cdn.jsdelivr.net, unpkg.com, cdn.tailwindcss.com, cdn.plot.ly and code.jquery.com, fonts from fonts.googleapis.com, images only as data: URIs or inline SVG, and it can't fetch anything, so put its data in the page. Give the page as html, or as the path of an .html file. Returns its thread, name, version and url.",
+                "inputSchema": schema(json!({
+                    "title": { "type": "string", "minLength": 1, "description": "What the page shows; the same title updates the same artifact." },
+                    "html": { "type": "string", "description": "The page." },
+                    "path": { "type": "string", "description": "An absolute path of an .html file holding the page, instead of html." },
+                    "thread": artifact_thread(),
+                }), &["title"]),
+            }),
+            Tool::ListArtifacts => json!({
+                "name": name,
+                "title": "List artifacts",
+                "description": "The artifacts of a chat thread, newest first: each one's thread, name, title, version, when it changed (updated_at_ms) and url.",
+                "inputSchema": schema(json!({ "thread": artifact_thread() }), &[]),
+                "annotations": { "readOnlyHint": true },
+            }),
+            Tool::GetArtifact => json!({
+                "name": name,
+                "title": "Get artifact",
+                "description": "An artifact as list_artifacts gives it, with the page of its newest version, or of `version`, as html.",
+                "inputSchema": schema(json!({
+                    "thread": { "type": "string", "minLength": 1, "description": "The thread that published it." },
+                    "name": { "type": "string", "minLength": 1, "description": "Its name, as publish_artifact or list_artifacts gave it." },
+                    "version": { "type": "integer", "minimum": 1, "description": "Which version's page (default the newest)." },
+                    "content": { "type": "boolean", "description": "Whether to give the page; false gives only where the artifact stands.", "default": true },
+                }), &["thread", "name"]),
+                "annotations": { "readOnlyHint": true },
+            }),
         }
     }
+}
+
+/// The `thread` argument of the artifact tools.
+fn artifact_thread() -> Value {
+    json!({ "type": "string", "minLength": 1, "description": "The chat thread the artifact belongs to. Default: your own, for an agent of code-code's chat; list_artifacts without one lists every thread's." })
 }
