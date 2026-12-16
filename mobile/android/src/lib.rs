@@ -1,5 +1,5 @@
 //! code-code on Android: the native library the activity loads. Its
-//! [`android_main`] starts the phone's app (`code-code-mobile`) on GPUI's
+//! `android_main` starts the phone's app (`code-code-mobile`) on GPUI's
 //! Android platform (`gpui-mobile`), its machines and key kept in the app's
 //! private storage.
 

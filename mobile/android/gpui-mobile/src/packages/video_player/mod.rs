@@ -43,7 +43,7 @@ pub struct VideoInfo {
 /// integer ID. Resources are released automatically on [`Drop`].
 ///
 /// The video surface is embedded via the platform view system. Call
-/// [`show_surface`] to create the native view, or use [`platform_view_handle`]
+/// [`show_surface`](VideoPlayer::show_surface) to create the native view, or use [`platform_view_handle`](VideoPlayer::platform_view_handle)
 /// to embed it in a GPUI element via `platform_view_element()`.
 pub struct VideoPlayer {
     id: u32,
@@ -321,7 +321,7 @@ impl VideoPlayer {
     /// platform view registry. On subsequent calls, updates the bounds of the
     /// existing view without recreating it.
     ///
-    /// Use [`platform_view_handle`] to get an `Arc<PlatformViewHandle>` for
+    /// Use [`platform_view_handle`](VideoPlayer::platform_view_handle) to get an `Arc<PlatformViewHandle>` for
     /// embedding in a GPUI element via `platform_view_element()`.
     pub fn show_surface(&mut self, x: f32, y: f32, width: f32, height: f32) -> Result<(), String> {
         let bounds = PlatformViewBounds {

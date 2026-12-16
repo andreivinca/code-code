@@ -296,7 +296,7 @@ impl Machine {
     }
 
     /// Run `work`, which reads what is there, with the session where
-    /// connections run, once there is one (waiting [`SESSION_WAIT`] at most):
+    /// connections run, once there is one (waiting `SESSION_WAIT` at most):
     /// what it gives, or why there was none. Dropping what is returned stops it.
     pub fn with_session<T, F>(&self, work: impl FnOnce(Session) -> F + Send + 'static) -> impl Future<Output = Result<T>> + 'static
     where
@@ -405,7 +405,7 @@ impl Link for MachineLink {
     }
 }
 
-/// The session `current` holds, once it holds one, waiting [`SESSION_WAIT`]
+/// The session `current` holds, once it holds one, waiting `SESSION_WAIT`
 /// at most. Must run within a tokio runtime.
 async fn connected(current: &mut watch::Receiver<Option<Session>>) -> Result<Session> {
     let session = tokio::time::timeout(SESSION_WAIT, current.wait_for(|session| session.as_ref().is_some_and(|session| !session.has_ended())))

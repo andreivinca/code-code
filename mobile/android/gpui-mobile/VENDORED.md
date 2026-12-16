@@ -94,4 +94,9 @@ Changed so that its doctests pass in code-code's workspace tests:
   usage examples define, in hidden lines, the factory and the imports they
   use.
 
+Local documentation fixes for the workspace rustdoc check cover the glass,
+material and shared component catalogs, the scaffold, video player and
+momentum tracker. Links distinguish modules from functions and refer to
+public items.
+
 The example app and the screenshots are left out.

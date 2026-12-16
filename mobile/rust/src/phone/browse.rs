@@ -1,4 +1,4 @@
-//! "Open on <machine>": the machine's folders, to open one as a project
+//! `Open on <machine>`: the machine's folders, to open one as a project
 //! there. Only that machine's folders: the phone has no projects of its own.
 
 use std::path::PathBuf;

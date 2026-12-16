@@ -21,7 +21,7 @@ fn icon_path(kind: &str) -> String {
     format!("icons/plugins/{kind}.svg")
 }
 
-/// The chat's assets, [`PhoneIcons`] and the icons of the kinds of project.
+/// The chat's assets, `PhoneIcons` and the icons of the kinds of project.
 #[derive(Clone, Copy, Debug, Default)]
 pub struct Assets;
 
