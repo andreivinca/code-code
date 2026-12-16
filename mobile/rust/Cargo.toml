@@ -15,39 +15,48 @@ path = "src/bin/app.rs"
 [[bin]]
 name = "code-code-mobile-preview"
 path = "src/bin/preview.rs"
+required-features = ["preview"]
+
+[features]
+# The scripted machine, which plays a computer with an agent inside the app,
+# and the preview on it; the app on a phone goes without them.
+preview = ["dep:agent-chat-host", "dep:loft-client", "dep:loft-config", "dep:loft-harness", "dep:bytes", "dep:tokio-util", "dep:tempfile"]
 
 [dependencies]
 agent-chat-ui.workspace = true
 agent-chat-connect.workspace = true
-agent-chat-host.workspace = true
+agent-chat-host = { workspace = true, optional = true }
 loft-protocol.workspace = true
-loft-client.workspace = true
-loft-config.workspace = true
-loft-harness.workspace = true
+loft-client = { workspace = true, optional = true }
+loft-config = { workspace = true, optional = true }
+loft-harness = { workspace = true, optional = true }
 code-code-core.workspace = true
 code-code-remote-client.workspace = true
 code-code-remote-protocol.workspace = true
-# The kinds of project whose icons the phone draws, as the desktop does. The
-# SQL plugin stays out: its database drivers would come with it.
-code-code-dotnet.workspace = true
-code-code-nodejs.workspace = true
-code-code-go.workspace = true
-code-code-rust.workspace = true
+code-code-touch-kit.workspace = true
 gpui-kit = "0.13"
 tokio.workspace = true
 anyhow.workspace = true
 serde.workspace = true
 serde_json.workspace = true
 futures.workspace = true
-bytes.workspace = true
-tokio-util.workspace = true
+bytes = { workspace = true, optional = true }
+tokio-util = { workspace = true, optional = true }
 getrandom = "0.3"
 tracing.workspace = true
 tracing-subscriber.workspace = true
-tempfile.workspace = true
+tempfile = { workspace = true, optional = true }
 
+# The tests tap through the phone on the scripted machine.
 [dev-dependencies]
 gpui-kit = { version = "0.13", features = ["test-support"] }
+agent-chat-host.workspace = true
+loft-client.workspace = true
+loft-config.workspace = true
+loft-harness.workspace = true
+bytes.workspace = true
+tokio-util.workspace = true
+tempfile.workspace = true
 
 # GPUI's iOS platform, for the app's entry on iPhones (gpui-kit leaves the
 # platform out on phones).

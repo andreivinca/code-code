@@ -55,6 +55,31 @@ Changed to fix what code-code's app ran into:
   vibrated only on its first press (keyboards give that feedback only while
   there is text to delete), and its suggestions and capitals had no context.
   `host::ime_event` became `ime_state` and `ime_done`.
+- `src/lib.rs`, `GpuiInputActivity.java`, `src/android/jni.rs`,
+  `src/android/host.rs` and `src/android/text_input.rs`: the app says what the
+  focused field is for (`set_text_field`: lines of text, a line, a search, a
+  password), and the keyboard follows: Enter breaks the line only in lines of
+  text; Search and Go, and Enter in a field of one line, reach GPUI as Enter
+  (`nativeImeAction`); Done hides the keyboard; a password field asks for
+  password input, without suggestions or learning, and takes no images. Every
+  field was lines of text before, so Search inserted a line break and a
+  password was typed as ordinary text.
+- `GpuiInputActivity.java`, `src/android/jni.rs` and `src/android/text_input.rs`:
+  what the keyboard pastes is read up to 20 MiB (a chat's attachment limit),
+  telling the user when it is larger instead of holding it whole first, and
+  it carries the input session it was pasted in: it is dropped when the
+  keyboard has moved to another field meanwhile, rather than landing there.
+- `GpuiInputActivity.java`, `src/android/jni.rs` and `src/android/platform.rs`:
+  `open_url` opens the link with an `ACTION_VIEW` Intent (`gpuiOpenUrl`),
+  logging only its scheme when it fails. It only logged the whole link before.
+
+Changed so that the app carries only what it uses:
+
+- `Cargo.toml` and `src/lib.rs`: the Material and Cupertino widgets
+  (`components`) are behind a feature of that name, a default one; the app
+  draws GPUI Kit's.
+- `Cargo.toml`: the crate is built as a Rust library only, not also as a
+  `cdylib` and a `staticlib`: the APK carried a second, unused native library.
 
 Changed so that clippy passes in code-code's workspace, which the crate joins
 as a path dependency:

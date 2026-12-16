@@ -191,6 +191,12 @@ pub fn request_id(message: &Value) -> Option<u64> {
     message.get("Request")?.get("id")?.as_u64()
 }
 
+/// The id of the request `message` answers, when it is an answer, read without the
+/// rest of it: an answer this code-code cannot read still fails its request.
+pub fn response_id(message: &Value) -> Option<u64> {
+    message.get("Response")?.get("id")?.as_u64()
+}
+
 /// A message read off the wire, on the engine's thread.
 pub fn decode<T: DeserializeOwned>(message: Value) -> io::Result<T> {
     Ok(serde_json::from_value(message)?)

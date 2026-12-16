@@ -69,10 +69,7 @@ impl Fleet {
         let profile = self.profiles.machine(id)?.clone();
         let (dial, runtime) = (self.dial.clone(), cx.global::<AppEnv>().runtime.clone());
         let machine = cx.new(|cx| Machine::new(profile, dial, runtime, cx));
-        let pinned = cx.subscribe(&machine, |fleet, machine, Pinned(fingerprint), cx| {
-            let id = machine.read(cx).profile().id.clone();
-            fleet.pin(&id, fingerprint, cx);
-        });
+        let pinned = cx.subscribe(&machine, |fleet, machine, Pinned(fingerprint), cx| fleet.pin(&machine, fingerprint, cx));
         let changed = cx.observe(&machine, |_, _, cx| cx.notify());
         self.machines.insert(id.to_owned(), Joined { machine: machine.clone(), _pinned: pinned, _changed: changed });
         Some(machine)
@@ -92,16 +89,19 @@ impl Fleet {
         Ok(())
     }
 
-    /// Keep `fingerprint` as machine `id`'s host key, which its first
-    /// connection showed; the connection goes on.
-    fn pin(&mut self, id: &str, fingerprint: &str, cx: &mut Context<Self>) {
-        let Some(profile) = self.profiles.machine(id) else {
+    /// Keep `fingerprint` as `machine`'s host key, which it showed first; the
+    /// connection goes on once it is kept, and stops when it can't be.
+    fn pin(&mut self, machine: &Entity<Machine>, fingerprint: &str, cx: &mut Context<Self>) {
+        let id = machine.read(cx).profile().id.clone();
+        let Some(profile) = self.profiles.machine(&id) else {
             return;
         };
         let pinned = Profile { fingerprint: Some(fingerprint.to_owned()), ..profile.clone() };
-        if let Err(err) = self.profiles.put(pinned) {
-            tracing::warn!("couldn't keep the host key of {id}: {err:#}");
-        }
+        let kept = self.profiles.put(pinned);
+        machine.update(cx, |machine, cx| match kept {
+            Ok(()) => machine.kept(fingerprint.to_owned()),
+            Err(err) => machine.not_kept(format!("{err:#}"), cx),
+        });
         cx.notify();
     }
 
@@ -114,10 +114,13 @@ impl Fleet {
         self.put(trusted, cx)
     }
 
-    /// Forget machine `id`, its chats' threads too, and drop its connection;
-    /// nothing changes on it.
+    /// Forget machine `id`, its chats' threads too, and end its connection,
+    /// the chats and watches through it with it; nothing changes on it.
     pub fn forget(&mut self, id: &str, cx: &mut Context<Self>) -> Result<()> {
-        self.machines.remove(id);
+        if let Some(joined) = self.machines.remove(id) {
+            joined.machine.update(cx, |machine, cx| machine.close(cx));
+        }
+        agent_chat_ui::host::forget_remote(id);
         self.profiles.remove(id)?;
         self.chats.borrow_mut().forget(id)?;
         cx.notify();

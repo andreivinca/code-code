@@ -14,6 +14,7 @@ use std::time::Duration;
 use anyhow::{Context as _, Result, anyhow, bail};
 use bytes::Bytes;
 use code_code_core::events::FrontendId;
+use code_code_core::plugin::FOLDER_KIND;
 use code_code_core::plugin::remote::RemoteProjectInfo;
 use code_code_core::workspace::Reply;
 use code_code_remote_client::ssh::{PasswordNeeded, Reached, Untrusted};
@@ -36,6 +37,9 @@ const COMPUTER: &str = "me@scripted";
 
 /// The fingerprint of the machine's host key, trusted on the first connection.
 pub const FINGERPRINT: &str = "SHA256:c2NyaXB0ZWQgbWFjaGluZSBob3N0IGtleQ";
+
+/// The kind of the project the agent works in, which runs.
+const API_KIND: &str = "rust";
 
 /// The file the agent changes, in the project's folder.
 const CHANGED: &str = "src/session.rs";
@@ -82,6 +86,10 @@ struct State {
     /// The account's password while the machine doesn't know the phone's key;
     /// signing in with it adds the key.
     password: Option<String>,
+    /// The fingerprint of the host key it shows.
+    host_key: String,
+    /// How many times each tool was run, by its name.
+    calls: HashMap<String, usize>,
 }
 
 impl ScriptedMachine {
@@ -97,7 +105,7 @@ impl ScriptedMachine {
         }
         std::fs::write(home.join("web").join("package.json"), "{ \"name\": \"web\" }\n")?;
         let api = project(&host.dir);
-        let state = State { projects: vec![api], watchers: Vec::new(), running: false, connections: JoinSet::new(), password: None };
+        let state = State { projects: vec![api], watchers: Vec::new(), running: false, connections: JoinSet::new(), password: None, host_key: FINGERPRINT.to_owned(), calls: HashMap::new() };
         Ok(Self { inner: Arc::new(Inner { host, home: home.to_path_buf(), state: Mutex::new(state) }) })
     }
 
@@ -124,17 +132,41 @@ impl ScriptedMachine {
         self.inner.lock().password = Some(password.to_owned());
     }
 
-    /// Let the phone in: at once when the machine knows its key, else with
-    /// the account's password (`given`), which adds the key.
-    fn sign_in(&self, given: Option<&str>) -> Result<()> {
+    /// The machine was reinstalled, or someone is in between: it shows the
+    /// host key `fingerprint` from now on.
+    pub fn change_host_key(&self, fingerprint: &str) {
+        self.inner.lock().host_key = fingerprint.to_owned();
+    }
+
+    /// How many connections watch its projects now.
+    pub fn watching(&self) -> usize {
+        self.inner.lock().watchers.iter().filter(|watcher| !watcher.is_closed()).count()
+    }
+
+    /// How many times the tool `name` was run.
+    pub fn calls(&self, name: &str) -> usize {
+        self.inner.lock().calls.get(name).copied().unwrap_or_default()
+    }
+
+    /// Let the phone in, the host key it trusts being `pinned`: at once when
+    /// the machine knows its key, else with the account's password (`given`),
+    /// which adds the key. Fails with [`Untrusted`] when the machine shows
+    /// another key, before any password goes to it.
+    fn sign_in(&self, pinned: Option<String>, given: Option<&str>) -> Result<()> {
         let mut state = self.inner.lock();
+        let fingerprint = state.host_key.clone();
+        if let Some(pinned) = pinned
+            && pinned != fingerprint
+        {
+            return Err(Untrusted { fingerprint, pinned }.into());
+        }
         match (state.password.as_deref(), given) {
             (None, _) => Ok(()),
             (Some(password), Some(given)) if password == given => {
                 state.password = None;
                 Ok(())
             }
-            (Some(_), given) => Err(PasswordNeeded { refused: given.is_some() }.into()),
+            (Some(_), given) => Err(PasswordNeeded { refused: given.is_some(), fingerprint }.into()),
         }
     }
 
@@ -265,27 +297,53 @@ impl ScriptedMachine {
     }
 
     /// The changes of the project, as `get_git_changes` lists them: its
-    /// changed file while it differs from the file before the agent's edit.
+    /// changed file while it differs from the file before the agent's edit,
+    /// then each file added to the project since, untracked.
     fn git_changes(&self) -> Result<Value> {
         let dir = &self.inner.host.dir;
+        let mut changes = Vec::new();
         let changed = dir.join(CHANGED);
-        let changes = match std::fs::read_to_string(&changed)? == agent::SESSION_RS {
-            true => json!([]),
-            false => json!([{ "path": text(&changed), "relative_path": CHANGED, "kind": "modified" }]),
-        };
+        if std::fs::read_to_string(&changed)? != agent::SESSION_RS {
+            changes.push(json!({ "path": text(&changed), "relative_path": CHANGED, "kind": "modified" }));
+        }
+        let mut files = Vec::new();
+        files_under(dir, &mut files)?;
+        for file in files {
+            let relative = file.strip_prefix(dir)?.to_string_lossy().replace('\\', "/");
+            if relative != CHANGED {
+                changes.push(json!({ "path": text(&file), "relative_path": relative, "kind": "untracked" }));
+            }
+        }
         Ok(json!({ "repository": text(dir), "changes": changes }))
+    }
+
+    /// Undo the changes of the files at `paths`, as `revert_git_changes`
+    /// does: the changed file goes back to before the agent's edit, an added
+    /// file is deleted; then the changes left.
+    fn revert_git_changes(&self, paths: &Value) -> Result<Value> {
+        let dir = &self.inner.host.dir;
+        let paths = paths.as_array().context("paths must be a list of changed files")?;
+        for path in paths.iter().filter_map(Value::as_str) {
+            let file = dir.join(path);
+            if !file.is_file() {
+                bail!("{path} has no change; get_git_changes lists the changed files");
+            }
+            match file == dir.join(CHANGED) {
+                true => std::fs::write(&file, agent::SESSION_RS)?,
+                false => std::fs::remove_file(&file)?,
+            }
+        }
+        self.git_changes()
     }
 
     /// What tool `name` answers for `args`: those the phone uses, as code-code's do.
     fn tool(&self, state: &mut State, name: &str, args: &Value) -> Result<Value> {
+        *state.calls.entry(name.to_owned()).or_default() += 1;
         let project = args["project"].as_str().unwrap_or_default();
         let api = text(&self.inner.host.dir) == project;
         match name {
             "get_git_changes" if api => self.git_changes(),
-            "revert_git_changes" if api => {
-                std::fs::write(self.inner.host.dir.join(CHANGED), agent::SESSION_RS)?;
-                self.git_changes()
-            }
+            "revert_git_changes" if api => self.revert_git_changes(&args["paths"]),
             "get_git_changes" => Ok(json!({ "repository": null })),
             "read_file" => {
                 let path = args["path"].as_str().context("read_file takes a path")?;
@@ -306,7 +364,11 @@ impl ScriptedMachine {
                 let total: usize = files.iter().map(|file: &Value| file["matches"].as_array().map_or(0, Vec::len)).sum();
                 Ok(json!({ "files": files, "total_matches": total, "truncated": false }))
             }
-            "get_status" => Ok(json!({ "status": "Ready", "run": { "state": if state.running { "running" } else { "idle" } } })),
+            "get_status" if api => {
+                let run = json!({ "state": if state.running { "running" } else { "idle" }, "starts": PROJECT, "how": "cargo run" });
+                Ok(json!({ "project": project, "kind": API_KIND, "status": "Ready", "run": run }))
+            }
+            "get_status" => Ok(json!({ "project": project, "kind": FOLDER_KIND, "status": "Ready" })),
             "start" => {
                 state.running = true;
                 Ok(json!({ "state": "running" }))
@@ -338,19 +400,16 @@ impl State {
 
 impl Dial for ScriptedMachine {
     /// The scripted machine, whatever the profile's address; its host key is
-    /// [`FINGERPRINT`], trusted on the first connection as a real machine's is.
+    /// [`FINGERPRINT`] until it changes, trusted on the first connection as a
+    /// real machine's is.
     fn dial(&self, profile: &Profile, password: Option<String>) -> Pin<Box<dyn Future<Output = Result<Reached>> + Send>> {
         let this = self.clone();
         let pinned = profile.fingerprint.clone();
         Box::pin(async move {
-            if let Some(pinned) = pinned
-                && pinned != FINGERPRINT
-            {
-                return Err(Untrusted { fingerprint: FINGERPRINT.into(), pinned }.into());
-            }
-            this.sign_in(password.as_deref())?;
+            this.sign_in(pinned, password.as_deref())?;
+            let fingerprint = this.inner.lock().host_key.clone();
             let (session, events) = this.connect().await?;
-            Ok(Reached { session, events, fingerprint: FINGERPRINT.into() })
+            Ok(Reached { session, events, fingerprint })
         })
     }
 }
@@ -360,10 +419,12 @@ fn say(out: &mpsc::UnboundedSender<Value>, message: &ServerMessage) {
     let _ = out.send(json!(message));
 }
 
-/// The folder `dir` as a project of the list.
+/// The folder `dir` as a project of the list: the agent's, which runs, is a
+/// Rust project; the others are plain folders, which don't.
 fn project(dir: &Path) -> RemoteProjectInfo {
     let name = dir.file_name().map(|name| name.to_string_lossy().into_owned()).unwrap_or_default();
-    RemoteProjectInfo { name, path: dir.to_path_buf(), dir: dir.to_path_buf(), kind: "folder".into(), detail: "main".into() }
+    let kind = if name == PROJECT { API_KIND } else { FOLDER_KIND };
+    RemoteProjectInfo { name, path: dir.to_path_buf(), dir: dir.to_path_buf(), kind: kind.into(), detail: "main".into() }
 }
 
 /// What is in the folder `path`, hidden entries left out, folders first.
@@ -399,6 +460,20 @@ fn tree_row(path: &Path, with_children: bool) -> Result<Value> {
     inside.sort_by(|a, b| b.is_dir().cmp(&a.is_dir()).then_with(|| a.file_name().cmp(&b.file_name())));
     let children = inside.iter().map(|child| tree_row(child, false)).collect::<Result<Vec<_>>>()?;
     Ok(json!({ "label": label, "kind": "folder", "path": text(path), "children": children }))
+}
+
+/// Add to `files` each file under `dir`, in the order of their paths.
+fn files_under(dir: &Path, files: &mut Vec<PathBuf>) -> Result<()> {
+    let read = std::fs::read_dir(dir).with_context(|| format!("No folder {} here", dir.display()))?;
+    let mut inside: Vec<PathBuf> = read.filter_map(|entry| entry.ok()).map(|entry| entry.path()).collect();
+    inside.sort();
+    for path in inside {
+        match path.is_dir() {
+            true => files_under(&path, files)?,
+            false => files.push(path),
+        }
+    }
+    Ok(())
 }
 
 /// Add to `files` each file under `dir` with the lines holding `query`, which

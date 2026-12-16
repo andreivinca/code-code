@@ -34,13 +34,15 @@ impl Session {
                 let Ok(frame) = String::from_utf8(frame.to_vec()) else {
                     break;
                 };
-                session.send(protocol::chat(chat, frame));
+                if session.send(protocol::chat(chat, frame)).await.is_err() {
+                    break;
+                }
             }
-            session.close_chat(chat);
+            session.close_chat(chat).await;
         });
         let mut heard = FramedWrite::new(to_client, codec());
         tokio::spawn(async move {
-            while let Some(frame) = frames.recv().await {
+            while let Some(frame) = frames.next().await {
                 if heard.send(Bytes::from(frame)).await.is_err() {
                     return;
                 }

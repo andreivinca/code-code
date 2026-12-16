@@ -62,13 +62,16 @@ impl ChatView {
     }
 
     /// The Artifacts button, listing the artifacts and subagents of the thread shown, with
-    /// how many they are; `None` while it has neither.
+    /// how many they are, each as far as the program showing the chat opens it; `None`
+    /// while it lists nothing.
     pub(super) fn render_work_menu(&self, p: &Palette, cx: &mut Context<Self>) -> Option<AnyElement> {
-        let thread = self.store.read(cx).selected_thread()?;
+        let store = self.store.read(cx);
+        let actions = store.host_actions();
+        let thread = store.selected_thread()?;
         let state = thread.read(cx);
         let model = state.model.as_ref()?;
-        let subagents = subagents(model);
-        let artifacts = crate::artifacts::of_thread(model);
+        let subagents = if actions.open_agent { subagents(model) } else { Vec::new() };
+        let artifacts = if actions.open_artifact { crate::artifacts::of_thread(model) } else { Vec::new() };
         if subagents.is_empty() && artifacts.is_empty() {
             return None;
         }

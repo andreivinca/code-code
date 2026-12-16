@@ -491,11 +491,8 @@ impl ChatView {
             }
         };
         if pasted.is_empty() && typed == "/model" {
-            let picker = self.model_picker_for(thread_id, window, cx);
-            picker.update(cx, |p, cx| p.reset(window, cx));
-            self.picker_open = true;
             composer.update(cx, |c, cx| c.set_value("", window, cx));
-            cx.notify();
+            self.open_model_picker(thread_id, window, cx);
             return;
         }
         if let Some(kind) = report.filter(|_| pasted.is_empty())
@@ -571,6 +568,19 @@ impl ChatView {
         picker
     }
 
+    /// Open the picker of `thread_id`'s agent, model and settings, as its chip
+    /// in the composer does: in a sheet on a phone, else over the composer.
+    fn open_model_picker(&mut self, thread_id: &ThreadId, window: &mut Window, cx: &mut Context<Self>) {
+        let picker = self.model_picker_for(thread_id, window, cx);
+        if Palette::of(cx).phone {
+            self.open_picker_sheet(&picker, window, cx);
+            return;
+        }
+        picker.update(cx, |picker, cx| picker.reset(window, cx));
+        self.picker_open = true;
+        cx.notify();
+    }
+
     /// Show `picker` in a sheet that rises from the bottom of a phone's screen,
     /// rather than in a popover over the composer.
     fn open_picker_sheet(
@@ -639,7 +649,10 @@ impl ChatView {
                 .cursor_pointer()
                 .active(|d| d.bg(p.hover))
                 .child(div().truncate().child(label))
-                .on_click(cx.listener(move |this, _, window, cx| this.open_picker_sheet(&picker, window, cx)))
+                .on_click(cx.listener({
+                    let thread_id = thread_id.clone();
+                    move |this, _, window, cx| this.open_model_picker(&thread_id, window, cx)
+                }))
                 .test_support()
                 .into_any_element();
         }

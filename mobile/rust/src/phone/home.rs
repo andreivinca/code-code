@@ -22,7 +22,7 @@ use gpui_kit::{
 use loft_protocol::ThreadId;
 
 use self::agents::AgentWatch;
-use super::{Ask, ui};
+use super::{Ask, PhoneScreen, ui};
 use crate::fleet::Fleet;
 use crate::machine::Connection;
 use crate::profiles::Profile;
@@ -60,6 +60,8 @@ pub(super) struct HomeScreen {
 }
 
 impl EventEmitter<Ask> for HomeScreen {}
+
+impl PhoneScreen for HomeScreen {}
 
 impl HomeScreen {
     pub(super) fn new(fleet: Entity<Fleet>, cx: &mut Context<Self>) -> Self {

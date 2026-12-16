@@ -97,7 +97,15 @@ static BACK_DOWN_CONSUMED: AtomicBool = AtomicBool::new(false);
 
 /// What the soft keyboard pasted from its own clipboard, its MIME type and bytes
 /// (images it offered), for the main loop to deliver to the platform.
-static KEYBOARD_CONTENT: std::sync::Mutex<Vec<(String, Vec<u8>)>> = std::sync::Mutex::new(Vec::new());
+static KEYBOARD_CONTENT: std::sync::Mutex<Vec<Pasted>> = std::sync::Mutex::new(Vec::new());
+
+/// What the keyboard pasted from its own clipboard: `bytes` of type `mime`, in
+/// input session `session`.
+struct Pasted {
+    session: u64,
+    mime: String,
+    bytes: Vec<u8>,
+}
 
 /// Back came to `GpuiInputActivity` as a callback (Android 13 and later, where it
 /// no longer comes as a key): pressed in GPUI by the main loop, which answers the
@@ -135,6 +143,25 @@ fn press_back(win: &super::window::AndroidWindow) -> bool {
     let taken = super::window::LAST_KEY_CONSUMED.load(Ordering::Acquire);
     win.handle_key_event(press(1));
     taken
+}
+
+/// Have `GpuiInputActivity` open `url` in the app the user has for it. Only its
+/// scheme is logged: a link may carry a token.
+pub(crate) fn open_url(url: &str) {
+    if let Err(error) = with_env(|env| {
+        let activity = activity(env)?;
+        let url = env.new_string(url).map_err(|e| e.to_string())?;
+        env.call_method(&activity, jni::jni_str!("gpuiOpenUrl"), jni::jni_sig!("(Ljava/lang/String;)V"), &[JValue::Object(&url)])
+            .map_err(|e| e.to_string())?;
+        Ok(())
+    }) {
+        let scheme = url.split_once(':').map_or("", |(scheme, _)| scheme);
+        log::warn!("a link of scheme {scheme} not opened: {error}");
+        let _ = with_env(|env| {
+            env.exception_clear();
+            Ok(())
+        });
+    }
 }
 
 /// Tell `GpuiInputActivity` that nothing in the app took the Back it handed in,
@@ -901,9 +928,13 @@ pub fn run_event_loop(app: &AndroidApp) {
         }
 
         // 7. What the keyboard pasted from its clipboard
-        let pasted: Vec<(String, Vec<u8>)> = KEYBOARD_CONTENT.lock().expect("poisoned").drain(..).collect();
+        let pasted: Vec<Pasted> = KEYBOARD_CONTENT.lock().expect("poisoned").drain(..).collect();
         if let Some(platform) = PLATFORM.get() {
-            for (mime, bytes) in pasted {
+            for Pasted { session, mime, bytes } in pasted {
+                if !super::text_input::is_current(session) {
+                    log::info!("keyboard content pasted into a field no longer focused: dropped");
+                    continue;
+                }
                 match gpui::ImageFormat::from_mime_type(&mime) {
                     Some(format) => {
                         let image = gpui::Image::from_bytes(format, bytes);
@@ -1800,6 +1831,40 @@ fn set_system_bar_appearance(
 /// the IME back; see [`restore_keyboard`].
 static SHOWN_KEYBOARD: std::sync::Mutex<Option<crate::KeyboardType>> = std::sync::Mutex::new(None);
 
+/// What the focused text field is for, as the app said last ([`set_text_field`]).
+static TEXT_FIELD: std::sync::Mutex<crate::TextField> = std::sync::Mutex::new(crate::TextField::MultiLine);
+
+/// How `GpuiInputActivity` names `field`.
+fn text_field_code(field: crate::TextField) -> i32 {
+    match field {
+        crate::TextField::MultiLine => 0,
+        crate::TextField::SingleLine => 1,
+        crate::TextField::Search => 2,
+        crate::TextField::Password => 3,
+    }
+}
+
+/// The focused text field is for `field`: a keyboard shown for another kind
+/// of field starts over for this one, and the next one shown is for it.
+pub fn set_text_field(field: crate::TextField) {
+    let changed = std::mem::replace(&mut *TEXT_FIELD.lock().expect("poisoned"), field) != field;
+    if !changed || SHOWN_KEYBOARD.lock().expect("poisoned").is_none() {
+        return;
+    }
+    if let Err(error) = with_env(|env| {
+        let activity = activity(env)?;
+        env.call_method(&activity, jni::jni_str!("gpuiSetTextField"), jni::jni_sig!("(I)V"), &[JValue::Int(text_field_code(field))])
+            .map_err(|e| e.to_string())?;
+        Ok(())
+    }) {
+        log::warn!("the keyboard didn't follow the field: {error}");
+        let _ = with_env(|env| {
+            env.exception_clear();
+            Ok(())
+        });
+    }
+}
+
 /// Re-request the keyboard on the current Activity if one was showing.
 ///
 /// Called by [`super::host`] once a recreated Activity's surface is attached. A fresh
@@ -1826,14 +1891,15 @@ pub fn show_keyboard_android(keyboard_type: crate::KeyboardType) {
         crate::KeyboardType::URL => 4,
         crate::KeyboardType::Decimal => 5,
     };
+    let field = text_field_code(*TEXT_FIELD.lock().expect("poisoned"));
     let session = super::text_input::begin();
     if let Err(error) = with_env(|env| {
         let activity = activity(env)?;
         env.call_method(
             &activity,
             jni::jni_str!("gpuiShowKeyboard"),
-            jni::jni_sig!("(IJ)V"),
-            &[JValue::Int(kind), JValue::Long(session as i64)],
+            jni::jni_sig!("(IIJ)V"),
+            &[JValue::Int(kind), JValue::Int(field), JValue::Long(session as i64)],
         )
         .map_err(|e| e.to_string())?;
         Ok(())
@@ -1934,6 +2000,19 @@ pub unsafe extern "C" fn Java_dev_gpui_mobile_GpuiInputActivity_nativeImeDone(
     super::host::ime_done(session as u64);
 }
 
+/// Receive the keyboard's action key (Search, Go), or Enter in a field of one line.
+///
+/// # Safety
+/// Called by JNI.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn Java_dev_gpui_mobile_GpuiInputActivity_nativeImeAction(
+    _env: *mut c_void,
+    _class: *mut c_void,
+    session: i64,
+) {
+    super::host::ime_action(session as u64);
+}
+
 /// `GpuiInputActivity`'s window insets listener: the soft keyboard covers
 /// `height` physical pixels of the window's bottom now. Kept for the main
 /// loop, which hands it to the window as it does the other insets.
@@ -1953,7 +2032,8 @@ pub unsafe extern "C" fn Java_dev_gpui_mobile_GpuiInputActivity_nativeKeyboardHe
 }
 
 /// `GpuiInputActivity`'s keyboard connection: the keyboard pasted `bytes` of
-/// type `mime` from its own clipboard. Kept for the main loop.
+/// type `mime` from its own clipboard, in input session `session`. Kept for the
+/// main loop.
 ///
 /// # Safety
 /// Called by JNI with a valid Java string and byte array.
@@ -1961,6 +2041,7 @@ pub unsafe extern "C" fn Java_dev_gpui_mobile_GpuiInputActivity_nativeKeyboardHe
 pub unsafe extern "C" fn Java_dev_gpui_mobile_GpuiInputActivity_nativeKeyboardContent(
     _env: *mut c_void,
     _class: *mut c_void,
+    session: i64,
     mime: *mut c_void,
     bytes: *mut c_void,
 ) {
@@ -1968,7 +2049,7 @@ pub unsafe extern "C" fn Java_dev_gpui_mobile_GpuiInputActivity_nativeKeyboardCo
         let mime = unsafe { JObject::from_raw(env, mime as jni::sys::jobject) };
         let bytes = unsafe { jni::objects::JByteArray::from_raw(env, bytes as jni::sys::jbyteArray) };
         let bytes = env.convert_byte_array(&bytes).map_err(|e| e.to_string())?;
-        Ok((get_string(env, &mime), bytes))
+        Ok(Pasted { session: session as u64, mime: get_string(env, &mime), bytes })
     });
     match read {
         Ok(content) => {

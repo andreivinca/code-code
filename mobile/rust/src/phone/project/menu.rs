@@ -8,7 +8,7 @@ use gpui_kit::{AppContext as _, Context, Entity, EventEmitter, IntoElement, Pare
 use super::{Page, ProjectScreen};
 use crate::chats::SharedChats;
 use crate::machine::Machine;
-use crate::phone::{Ask, ui};
+use crate::phone::{Ask, PhoneScreen, ui};
 
 /// A project's list of pages.
 pub struct ProjectMenu {
@@ -18,6 +18,8 @@ pub struct ProjectMenu {
 }
 
 impl EventEmitter<Ask> for ProjectMenu {}
+
+impl PhoneScreen for ProjectMenu {}
 
 impl ProjectMenu {
     /// The pages of `project` of `machine`, its chat's threads kept in `chats`.

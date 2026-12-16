@@ -2,12 +2,17 @@
 //! file viewer. Only their names come at first; a file comes when opened.
 //! As the desktop's Changes panel shows them: in a list or a tree of their
 //! folders, each with the letter of its change, a long press reverting a
-//! file or all of a folder's; and here filtered by a part of their paths.
+//! file or all of a folder's; and here filtered by a part of their paths. A
+//! folder's revert takes only the files the filter shows; the confirmation
+//! says how many and which, and the revert goes only through the connection
+//! the changes were read through.
 
-use std::collections::{BTreeMap, HashSet};
+use std::collections::HashSet;
 
 use agent_chat_ui::theme::Palette;
+use code_code_core::git::{ChangeNode, change_tree};
 use code_code_core::plugin::remote::RemoteProjectInfo;
+use code_code_remote_client::Session;
 use gpui_kit::assets::IconName;
 use gpui_kit::component::button::ButtonVariant;
 use gpui_kit::component::input::{Input, InputEvent, InputState};
@@ -16,9 +21,10 @@ use gpui_kit::component::{Icon, Sizable as _, WindowExt as _, h_flex, v_flex};
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::{
     AnyElement, App, AppContext as _, Context, Entity, EventEmitter, Hsla, IntoElement, ParentElement as _, Render, SharedString, StatefulInteractiveElement as _, Styled as _,
-    Subscription, TestSupportExt as _, Window, div, rgb,
+    Subscription, Task, TestSupportExt as _, Window, div, rgb,
 };
 
+use crate::keyboard::{self, Field, Followed};
 use crate::machine::Machine;
 use crate::phone::{Ask, ui};
 use crate::tools::{self, Change, Changes};
@@ -30,11 +36,16 @@ const DELETED: u32 = 0xc74e39;
 const RENAMED: u32 = 0x6fa8dc;
 const CONFLICTED: u32 = 0xe51400;
 
+/// The most paths the confirmation of a revert names; it counts the others.
+const NAMED_PATHS: usize = 5;
+
 /// The project's changes.
 pub(super) struct ChangesView {
     machine: Entity<Machine>,
     project: RemoteProjectInfo,
     shown: Shown,
+    /// The connection the changes shown were read through, which a revert goes through.
+    seen: Option<Session>,
     /// What the paths of the changes shown hold.
     filter: Entity<InputState>,
     layout: Layout,
@@ -42,7 +53,12 @@ pub(super) struct ChangesView {
     collapsed: HashSet<String>,
     /// Why the last revert failed.
     error: Option<String>,
+    /// The read of the changes on its way; a new one replaces it.
+    loading: Option<Task<()>>,
+    /// The revert on its way, while no other may start.
+    reverting: Option<Task<()>>,
     _filter: Subscription,
+    _keyboard: Followed,
 }
 
 /// What the tab shows.
@@ -59,14 +75,14 @@ enum Layout {
     Tree,
 }
 
-/// A row of the tree of the changes.
-#[derive(Debug, PartialEq, Eq)]
-enum Node {
-    /// A folder: its path in the repository ("src/Api/"), what its row says
-    /// ("src/Api", a chain of folders of one child each), and what is in it.
-    Folder { path: String, label: String, children: Vec<Node> },
-    /// A changed file: where it is in the changes, and its name.
-    File { ix: usize, name: String },
+/// What a long press offers to revert, found among the changes when the
+/// user picks it: a file, or what the filter shows of a folder of the tree.
+#[derive(Clone)]
+enum Picked {
+    /// The file at this path in the repository.
+    File(String),
+    /// The folder at this path in the repository ("src/Api/").
+    Folder(String),
 }
 
 impl EventEmitter<Ask> for ChangesView {}
@@ -79,65 +95,98 @@ impl ChangesView {
                 cx.notify();
             }
         });
-        Self { machine, project, shown: Shown::Loading, filter, layout: Layout::Tree, collapsed: HashSet::new(), error: None, _filter: filtered }
+        let keyboard = keyboard::follow(&filter, Field::Line, window, cx);
+        Self {
+            machine,
+            project,
+            shown: Shown::Loading,
+            seen: None,
+            filter,
+            layout: Layout::Tree,
+            collapsed: HashSet::new(),
+            error: None,
+            loading: None,
+            reverting: None,
+            _filter: filtered,
+            _keyboard: keyboard,
+        }
     }
 
     /// Ask the machine for the changes again.
     pub(super) fn load(&mut self, cx: &mut Context<Self>) {
+        self.error = None;
         let path = self.project.path.clone();
-        let loading = self.machine.read(cx).with_session(move |session| tools::git_changes(session, path));
-        cx.spawn(async move |this, cx| {
+        let loading = self.machine.read(cx).with_session(move |session| async move { Ok((tools::git_changes(session.clone(), path).await?, session)) });
+        self.loading = Some(cx.spawn(async move |this, cx| {
             let loaded = loading.await;
             let _ = this.update(cx, |this, cx| {
-                this.error = None;
-                this.shown = match loaded {
-                    Ok(changes) => Shown::Changes(changes),
-                    Err(err) => Shown::Failed(format!("{err:#}")),
-                };
+                match loaded {
+                    Ok((changes, session)) => {
+                        this.shown = Shown::Changes(changes);
+                        this.seen = Some(session);
+                    }
+                    Err(err) => this.shown = Shown::Failed(format!("{err:#}")),
+                }
                 cx.notify();
             });
-        })
-        .detach();
+        }));
     }
 
-    /// Ask before reverting the `picked` changes, of what `name` names, as the
-    /// desktop asks; then revert them.
-    fn confirm_revert(&mut self, name: &str, picked: &[Change], window: &mut Window, cx: &mut Context<Self>) {
-        let deletes = picked.iter().any(|change| matches!(change.kind.as_str(), "added" | "untracked" | "renamed"));
-        let detail = match deletes {
-            true => "They are lost. New files are deleted permanently.",
-            false => "They are lost: the files go back to their last commit.",
+    /// The changes the filter keeps, each with where it is in `changes`.
+    fn kept<'a>(&self, changes: &'a Changes, cx: &Context<Self>) -> Vec<(usize, &'a Change)> {
+        let filter = self.filter.read(cx).value().trim().to_lowercase();
+        changes.changes.iter().enumerate().filter(|(_, change)| change.relative_path.to_lowercase().contains(&filter)).collect()
+    }
+
+    /// Ask before reverting what `picked` names, which `name` names to the
+    /// user, as the desktop asks; then revert it, through the connection the
+    /// changes shown were read through.
+    fn confirm_revert(&mut self, name: &str, picked: &Picked, window: &mut Window, cx: &mut Context<Self>) {
+        let (Shown::Changes(changes), Some(seen), None) = (&self.shown, self.seen.clone(), &self.reverting) else {
+            return;
         };
+        let targets: Vec<Change> = self.kept(changes, cx).into_iter().map(|(_, change)| change).filter(|change| picked.holds(change)).cloned().collect();
+        if targets.is_empty() {
+            return;
+        }
         let title = SharedString::from(format!("Revert the changes to {name}?"));
-        let paths: Vec<String> = picked.iter().map(|change| change.path.clone()).collect();
+        let detail = SharedString::from(revert_detail(&targets));
+        let paths: Vec<String> = targets.into_iter().map(|change| change.path).collect();
         let view = cx.entity().downgrade();
         window.open_alert_dialog(cx, move |alert, _, _| {
-            let (view, paths) = (view.clone(), paths.clone());
-            alert.title(title.clone()).description(detail).show_cancel(true).ok_text("Revert").ok_variant(ButtonVariant::Danger).on_ok(move |_, _, cx| {
-                let _ = view.update(cx, |this, cx| this.revert(paths.clone(), cx));
+            let (view, paths, seen) = (view.clone(), paths.clone(), seen.clone());
+            alert.title(title.clone()).description(detail.clone()).show_cancel(true).ok_text("Revert").ok_variant(ButtonVariant::Danger).on_ok(move |_, _, cx| {
+                let _ = view.update(cx, |this, cx| this.revert(paths.clone(), &seen, cx));
                 true
             })
         });
     }
 
-    /// Revert the changes of the files at `paths`; the changes left are shown.
-    fn revert(&mut self, paths: Vec<String>, cx: &mut Context<Self>) {
+    /// Revert the changes of the files at `paths` through `seen`, the
+    /// connection they were read through; the changes left are shown. When it
+    /// fails, the changes are read again, to show what it did.
+    fn revert(&mut self, paths: Vec<String>, seen: &Session, cx: &mut Context<Self>) {
+        if self.reverting.is_some() {
+            return;
+        }
         let project = self.project.path.clone();
-        let reverting = self.machine.read(cx).with_session(move |session| tools::revert_git_changes(session, project, paths));
-        cx.spawn(async move |this, cx| {
+        let reverting = self.machine.read(cx).change(seen, move |session| tools::revert_git_changes(session, project, paths));
+        self.error = None;
+        self.reverting = Some(cx.spawn(async move |this, cx| {
             let reverted = reverting.await;
             let _ = this.update(cx, |this, cx| {
+                this.reverting = None;
                 match reverted {
-                    Ok(changes) => {
-                        this.error = None;
-                        this.shown = Shown::Changes(changes);
+                    Ok(changes) => this.shown = Shown::Changes(changes),
+                    Err(err) => {
+                        this.load(cx);
+                        this.error = Some(format!("{err:#}"));
                     }
-                    Err(err) => this.error = Some(format!("{err:#}")),
                 }
                 cx.notify();
             });
-        })
-        .detach();
+        }));
+        cx.notify();
     }
 
     /// Hide the rows of the folder at `path`, or show them again.
@@ -168,7 +217,7 @@ impl ChangesView {
     }
 
     /// The rows of `changes` the filter keeps, in the chosen layout, under
-    /// why the last revert failed.
+    /// the revert on its way or why the last one failed.
     fn rows(&self, changes: &Changes, p: &Palette, cx: &mut Context<Self>) -> Vec<AnyElement> {
         if changes.repository.is_none() {
             return vec![ui::note("The project isn't in git.", p.muted_foreground, p).into_any_element()];
@@ -176,8 +225,7 @@ impl ChangesView {
         if changes.changes.is_empty() {
             return vec![ui::note("No changes.", p.muted_foreground, p).into_any_element()];
         }
-        let filter = self.filter.read(cx).value().trim().to_lowercase();
-        let kept: Vec<(usize, &Change)> = changes.changes.iter().enumerate().filter(|(_, change)| change.relative_path.to_lowercase().contains(&filter)).collect();
+        let kept = self.kept(changes, cx);
         if kept.is_empty() {
             return vec![ui::note("No change matches the filter.", p.muted_foreground, p).into_any_element()];
         }
@@ -188,34 +236,37 @@ impl ChangesView {
                     rows.push(self.file_row(ix, change, None, p, cx));
                 }
             }
-            Layout::Tree => self.tree_rows(&build_tree(kept), 0, &changes.changes, p, cx, &mut rows),
+            Layout::Tree => {
+                let tree = change_tree(kept.into_iter().map(|(ix, change)| (ix, change.relative_path.as_str())));
+                self.tree_rows(&tree, 0, &changes.changes, p, cx, &mut rows);
+            }
         }
+        let reverting = self.reverting.is_some().then(|| ui::note("Reverting…", p.muted_foreground, p).into_any_element());
         let error = self.error.clone().map(|why| ui::note(why, p.danger, p).into_any_element());
-        error.into_iter().chain([ui::tree(rows, p).into_any_element()]).collect()
+        reverting.into_iter().chain(error).chain([ui::tree(rows, p).into_any_element()]).collect()
     }
 
     /// The rows of `nodes`, `depth` folders in, and of what is in those of
     /// their folders not collapsed, into `rows`.
-    fn tree_rows(&self, nodes: &[Node], depth: usize, changes: &[Change], p: &Palette, cx: &mut Context<Self>, rows: &mut Vec<AnyElement>) {
+    fn tree_rows(&self, nodes: &[ChangeNode], depth: usize, changes: &[Change], p: &Palette, cx: &mut Context<Self>, rows: &mut Vec<AnyElement>) {
         for node in nodes {
             match node {
-                Node::Folder { path, label, children } => {
-                    rows.push(self.folder_row(path, label, depth, changes, p, cx));
+                ChangeNode::Folder { path, label, children } => {
+                    rows.push(self.folder_row(path, label, depth, p, cx));
                     if !self.collapsed.contains(path) {
                         self.tree_rows(children, depth + 1, changes, p, cx, rows);
                     }
                 }
-                Node::File { ix, .. } => rows.push(self.file_row(*ix, &changes[*ix], Some(depth), p, cx)),
+                ChangeNode::File { ix, .. } => rows.push(self.file_row(*ix, &changes[*ix], Some(depth), p, cx)),
             }
         }
     }
 
     /// The row of the folder at `path`, saying `label`, `depth` folders in:
-    /// tapped, its rows hide or show; long pressed, it offers to revert all
-    /// of its `changes`.
-    fn folder_row(&self, path: &str, label: &str, depth: usize, changes: &[Change], p: &Palette, cx: &mut Context<Self>) -> AnyElement {
+    /// tapped, its rows hide or show; long pressed, it offers to revert the
+    /// changes in it that the filter shows.
+    fn folder_row(&self, path: &str, label: &str, depth: usize, p: &Palette, cx: &mut Context<Self>) -> AnyElement {
         let expanded = !self.collapsed.contains(path);
-        let inside: Vec<Change> = changes.iter().filter(|change| change.relative_path.starts_with(path)).cloned().collect();
         let toggled = path.to_owned();
         ui::tree_row(SharedString::from(format!("change-folder-{path}")), depth, p)
             .child(ui::disclosure(Some(expanded), p))
@@ -223,7 +274,7 @@ impl ChangesView {
             .child(div().flex_1().min_w_0().truncate().child(label.to_owned()))
             .on_click(cx.listener(move |this, _, _, cx| this.toggle(&toggled, cx)))
             .test_support()
-            .context_menu(self.revert_menu(label.to_owned(), inside, cx))
+            .context_menu(self.revert_menu(label.to_owned(), Picked::Folder(path.to_owned()), cx))
             .into_any_element()
     }
 
@@ -244,13 +295,13 @@ impl ChangesView {
             .child(ui::detail(kind_letter(&change.kind), kind_color(&change.kind)).flex_none())
             .on_click(cx.listener(move |_, _, _, cx| cx.emit(ask.clone())))
             .test_support()
-            .context_menu(self.revert_menu(name.to_owned(), vec![change.clone()], cx))
+            .context_menu(self.revert_menu(name.to_owned(), Picked::File(change.relative_path.clone()), cx))
             .into_any_element()
     }
 
-    /// The menu a long press opens on a row: Revert, of the `picked` changes,
-    /// of what `name` names.
-    fn revert_menu(&self, name: String, picked: Vec<Change>, cx: &mut Context<Self>) -> impl Fn(PopupMenu, &mut Window, &mut Context<PopupMenu>) -> PopupMenu + 'static {
+    /// The menu a long press opens on a row: Revert, of what `picked` names,
+    /// which `name` names to the user.
+    fn revert_menu(&self, name: String, picked: Picked, cx: &mut Context<Self>) -> impl Fn(PopupMenu, &mut Window, &mut Context<PopupMenu>) -> PopupMenu + 'static {
         let view = cx.entity().downgrade();
         move |menu, _, _| {
             let (view, name, picked) = (view.clone(), name.clone(), picked.clone());
@@ -261,42 +312,34 @@ impl ChangesView {
     }
 }
 
-/// The folders and files of the changes `kept`, each with where it is in
-/// the changes; a chain of folders of one child each is one row
-/// ("src/Api/Controllers"), as the desktop's `build_tree` makes them.
-fn build_tree<'a>(kept: impl IntoIterator<Item = (usize, &'a Change)>) -> Vec<Node> {
-    #[derive(Default)]
-    struct Dir {
-        dirs: BTreeMap<String, Dir>,
-        files: Vec<(String, usize)>,
-    }
-    let mut top = Dir::default();
-    for (ix, change) in kept {
-        let mut parts: Vec<&str> = change.relative_path.split('/').collect();
-        let name = parts.pop().unwrap_or_default().to_owned();
-        let mut dir = &mut top;
-        for part in parts {
-            dir = dir.dirs.entry(part.to_owned()).or_default();
+impl Picked {
+    /// Whether `change` is what it names, or in it.
+    fn holds(&self, change: &Change) -> bool {
+        match self {
+            Picked::File(path) => change.relative_path == *path,
+            Picked::Folder(path) => change.relative_path.starts_with(path.as_str()),
         }
-        dir.files.push((name, ix));
     }
-    fn nodes(dir: Dir, prefix: &str) -> Vec<Node> {
-        let mut out = Vec::new();
-        for (name, mut sub) in dir.dirs {
-            let mut label = name;
-            while sub.files.is_empty() && sub.dirs.len() == 1 {
-                let (next, inner) = sub.dirs.into_iter().next().unwrap_or_default();
-                label = format!("{label}/{next}");
-                sub = inner;
-            }
-            let path = format!("{prefix}{label}/");
-            let children = nodes(sub, &path);
-            out.push(Node::Folder { path, label, children });
-        }
-        out.extend(dir.files.into_iter().map(|(name, ix)| Node::File { ix, name }));
-        out
+}
+
+/// What the confirmation of reverting `targets` says: how many files,
+/// which, and what is lost.
+fn revert_detail(targets: &[Change]) -> String {
+    let deletes = targets.iter().any(|change| matches!(change.kind.as_str(), "added" | "untracked" | "renamed"));
+    let lost = match deletes {
+        true => "They are lost. New files are deleted permanently.",
+        false => "They are lost: the files go back to their last commit.",
+    };
+    let count = match targets.len() {
+        1 => "1 file".to_owned(),
+        count => format!("{count} files"),
+    };
+    let mut named = targets.iter().take(NAMED_PATHS).map(|change| change.relative_path.as_str()).collect::<Vec<_>>().join(", ");
+    let more = targets.len().saturating_sub(NAMED_PATHS);
+    if more > 0 {
+        named.push_str(&format!(" and {more} more"));
     }
-    nodes(top, "")
+    format!("{count}: {named}. {lost}")
 }
 
 /// The letter the desktop's Changes panel shows for a change of `kind`.
@@ -339,16 +382,14 @@ impl Render for ChangesView {
 
 #[cfg(test)]
 mod tests {
-    use super::{Node, build_tree};
+    use super::{NAMED_PATHS, revert_detail};
     use crate::tools::Change;
 
     #[test]
-    fn a_chain_of_single_folders_is_one_row_and_folders_come_first() {
-        let change = |path: &str| Change { path: format!("/repo/{path}"), relative_path: path.to_owned(), kind: "modified".to_owned() };
-        let changes = [change("README.md"), change("src/Api/Controllers/A.cs"), change("src/Api/Controllers/B.cs")];
-        let tree = build_tree(changes.iter().enumerate());
-        let file = |ix: usize, name: &str| Node::File { ix, name: name.to_owned() };
-        let folder = Node::Folder { path: "src/Api/Controllers/".to_owned(), label: "src/Api/Controllers".to_owned(), children: vec![file(1, "A.cs"), file(2, "B.cs")] };
-        assert_eq!(tree, vec![folder, file(0, "README.md")]);
+    fn the_confirmation_of_a_revert_counts_and_names_what_it_reverts() {
+        let change = |path: &str, kind: &str| Change { path: format!("/repo/{path}"), relative_path: path.to_owned(), kind: kind.to_owned() };
+        assert_eq!(revert_detail(&[change("src/a.rs", "modified")]), "1 file: src/a.rs. They are lost: the files go back to their last commit.");
+        let many: Vec<Change> = (0..NAMED_PATHS + 2).map(|ix| change(&format!("f{ix}"), if ix == 0 { "untracked" } else { "modified" })).collect();
+        assert_eq!(revert_detail(&many), "7 files: f0, f1, f2, f3, f4 and 2 more. They are lost. New files are deleted permanently.");
     }
 }

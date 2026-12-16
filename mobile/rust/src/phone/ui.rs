@@ -4,6 +4,7 @@
 
 use agent_chat_ui::theme::Palette;
 use code_code_core::plugin::FOLDER_KIND;
+use code_code_touch_kit::GROUP_RADIUS;
 use gpui_kit::assets::IconName;
 use gpui_kit::component::button::{Button, ButtonVariants as _};
 use gpui_kit::component::input::{Input, InputState};
@@ -36,10 +37,9 @@ const TITLE_SIZE: Pixels = px(18.);
 const ROW_TITLE_SIZE: Pixels = px(15.);
 const ROW_DETAIL_SIZE: Pixels = px(13.);
 
-/// The rounding of the small surfaces (a switch, a block of code), and of a
-/// group of rows (Sabra2's grouped list) and a card of fields alike.
+/// The rounding of the small surfaces (a switch, a block of code); a group of
+/// rows (Sabra2's grouped list) and a card of fields take touch-kit's.
 const CARD_RADIUS: Pixels = px(12.);
-const GROUP_RADIUS: Pixels = px(20.);
 
 /// The tinted circle a row starts with, and the icon in it.
 const ROW_ICON_CIRCLE: Pixels = px(36.);
@@ -215,14 +215,7 @@ pub(super) fn switch_button(id: impl Into<ElementId>, icon: IconName, chosen: bo
 /// `rows` on one rounded surface, a line between each two, as Sabra2's
 /// grouped lists show them.
 pub(super) fn group(rows: impl IntoIterator<Item = AnyElement>, p: &Palette) -> Div {
-    let mut lined = Vec::new();
-    for row in rows {
-        if !lined.is_empty() {
-            lined.push(div().ml(HAIRLINE_INSET).h_px().bg(p.border).into_any_element());
-        }
-        lined.push(row);
-    }
-    v_flex().rounded(GROUP_RADIUS).bg(p.elevated).overflow_hidden().children(lined)
+    code_code_touch_kit::group(rows, p.elevated, p.border, HAIRLINE_INSET)
 }
 
 /// A page of groups, one under the other, clear of the screen's sides.

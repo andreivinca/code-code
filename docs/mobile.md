@@ -32,8 +32,9 @@ MCP listener or local project picker belongs on the phone.
    the host's own. The agent thinks, reads, searches, edits, runs tests with
    streamed output, answers in Markdown and waits for a commit approval. Tests
    cover the conversation over the Link and the phone clicking the approval.
-   `cargo run -p code-code-mobile --bin code-code-mobile-preview` shows it in
-   a 390×844 window. The fixture needs no agent or SSH.
+   `cargo run -p code-code-mobile --features preview --bin code-code-mobile-preview`
+   shows it in a 390×844 window. The fixture needs no agent or SSH, and only
+   the tests and the `preview` feature build it: the app goes without it.
 2. Add a phone layout to the shared view. **Done**: the global
    [Layout](../crates/agent-chat/chat-ui/src/layout.rs) (`Desktop`, `Phone`)
    gives the [palette](../crates/agent-chat/chat-ui/src/theme.rs) a narrower
@@ -45,7 +46,8 @@ MCP listener or local project picker belongs on the phone.
 3. Isolate desktop services in [host.rs](../crates/agent-chat/chat-ui/src/host.rs)
    and the connector. **Checked**: `code-code-mobile` type-checks for
    `aarch64-linux-android` and `aarch64-apple-ios` as it is (shared chat,
-   GPUI Kit with its tree-sitter grammars, russh with ring, the scripted host).
+   GPUI Kit with its tree-sitter grammars, russh with ring). The kinds'
+   icons come from the core's catalog (`plugin::icons`), not their plugins.
    The phone never builds `Where::Here` or `Where::Ssh`, so the process
    launchers stay compiled in. A remote thread's images already come through
    its host (`ReadPath`). The phone opens the files a chat names, and a
@@ -67,7 +69,7 @@ MCP listener or local project picker belongs on the phone.
    Docker (SDK, NDK, Gradle and cargo-ndk stay in the image) into
    `mobile/android/dist`. The device key is a 0600 file in the app's private
    storage until the Keystore is behind [Secrets](../mobile/rust/src/secrets.rs);
-   gpui-mobile doesn't open links yet (`open_url` only logs). A phone has
+   gpui-mobile opens links with an `ACTION_VIEW` Intent. A phone has
    none of the fonts GPUI falls back to by name, so the app carries
    [its own](../mobile/rust/src/fonts.rs): IBM Plex Sans as that fallback,
    JetBrains Mono for code. The process ends with the app, since
@@ -91,18 +93,66 @@ and [crates/remote-client](../crates/remote-client/src); the Android host in
 | Recovery | Reconnect after 1 s doubling to 30 s, watches restored on each connection, the chat's store reconnecting through the Link; a send that fails goes back to the composer, never replayed; `Phone::resume` on foreground | A machine that hangs up |
 | Review and run | Typed, bounded tools: `list_files` (one level at a time), `search_files` (200 matches), `get_git_changes` (names only), `revert_git_changes`, `read_file` (2000 lines), `get_status`, `start` (not waiting for the build), `stop`, `get_terminal_output` (200 lines, every 2 s while shown) | The scripted machine's tools |
 
-`cargo run -p code-code-mobile --bin code-code-mobile-preview` shows it all
+`cargo run -p code-code-mobile --features preview --bin code-code-mobile-preview` shows it all
 in a 390×844 window on the scripted machine, which asks for its password
 the first time. `cargo run -p code-code-mobile --bin code-code-mobile -- <folder>`
 runs the app on a desktop against real machines over SSH.
 
-Left: running it on an Android phone, the Keystore and opening links there
-(above), building and running on an iPhone, the device checks
-of step 1, the desktop → phone → desktop scenario on real machines, a diff
+Left: running it on an Android phone, the Keystore there (above), building and running on an iPhone, the device checks
+of step 1 and of the review below, the desktop → phone → desktop scenario on real machines, a diff
 view in Changes (the per-file diff request is still to add on the desktop),
 toasts for the chat's notices, and Back on iOS (Android's Back arrives as
 Escape, bound to `GoBack`: an open sheet closes, else the screen below, and on Projects a second Back
 within two seconds, announced by a toast, closes the app).
+
+### Review of 16 December 2026
+
+[The review](mobile-review/README.md) is implemented in its order:
+
+1. The entry points are tracked (`.gitignore` hid `mobile/rust/src/bin/`), and
+   [tests/phone_client.rs](../tests/phone_client.rs) keeps the server's and the
+   relay's state in its temporary home, on Linux and macOS alike (it is a
+   Unix-only test).
+2. A password goes only to the host key the machine showed first: the phone
+   pins the key it sees before asking for the password, and says so when it
+   can't keep it. A changed key names the machine's address. Revert takes its
+   files from what the filter shows, says how many and which, goes only
+   through the connection the changes were read through, and reads them again
+   when it fails.
+3. A session ends one way, whichever side fails: a lost writer or an
+   unreadable message ends it, failing what waits; an unreadable answer fails
+   only its request. Requests have deadlines (30 s, 120 s for the slow tools),
+   at most 32 are in flight, a request given up leaves nothing behind, and a
+   chat's route is in place before its opener hears of it.
+4. The keyboard follows the focused field ([keyboard.rs](../mobile/rust/src/keyboard.rs)):
+   lines, a line, a search (and a Search button), a password.
+5. Chats and their images are routed by the profile's id, not its name;
+   Forget ends the machine's session and its chat client. Run polls one read
+   at a time while it is the screen on top and the app is active, offers
+   nothing for a folder, says what starts and how, and keeps its action's
+   error apart from the refresh's. Every read is a task its screen owns.
+6. A paste is read up to 20 MiB and lands only in the field it was pasted in;
+   the phone hides Open on agents and artifacts, which it can't show; `/model`
+   and the model chip open the same picker; links open in the browser.
+7. The phone's grouped rows and the model sheet's are
+   [touch-kit](../crates/touch-kit/src/lib.rs)'s; the desktop's Changes panel
+   and the phone's build their tree with `git::change_tree`. The scripted
+   machine and the preview need the `preview` feature, the phone takes the
+   kinds' icons from `plugin::icons` instead of four plugins, gpui-mobile's
+   widgets are behind its `components` feature, and the APK carries one
+   native library, which `build.sh` checks.
+
+Tested on Linux only: `cargo clippy --workspace --all-targets` (and the phone
+with `--features preview`) without warnings; the review's `cargo test` list
+with core, gui and the plugins; the OpenSSH tests (`--ignored`); the APK built
+with `mobile/android/build.sh`, holding only `lib/arm64-v8a/libcode_code_android.so`
+(92 MB). No phone ran it, nor Windows, macOS or iOS, and the preview's window
+wasn't opened (no display). Before distribution, still: the device checks the
+review lists (first sign-in, Search, multiline chat, attachment import, Back,
+rotation, backgrounding and Activity recreation with a draft, one answer to an
+approval across a reconnection), the lifecycle prototype in place of exiting
+the process, the decision on the Keystore, outline summaries instead of whole
+tool calls in `item_pages`, and an Android build and smoke test in CI.
 
 ### GPUI compatibility
 

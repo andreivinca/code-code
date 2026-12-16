@@ -1,14 +1,15 @@
 //! A project's Search page: text in its files, as the desktop's Search panel
-//! finds it, sought when the keyboard's Enter is pressed. A match opens its
-//! file in the file viewer.
+//! finds it, sought with the Search button beside the query, the keyboard's
+//! Search key or Enter. A match opens its file in the file viewer.
 
 use agent_chat_ui::theme::Palette;
 use code_code_core::plugin::remote::RemoteProjectInfo;
 use gpui_kit::assets::IconName;
 use gpui_kit::component::input::{Input, InputEvent, InputState};
-use gpui_kit::component::v_flex;
-use gpui_kit::{AnyElement, AppContext as _, Context, Entity, EventEmitter, IntoElement, ParentElement as _, Render, SharedString, Styled as _, Subscription, Window, div};
+use gpui_kit::component::{h_flex, v_flex};
+use gpui_kit::{AnyElement, AppContext as _, Context, Entity, EventEmitter, IntoElement, ParentElement as _, Render, SharedString, Styled as _, Subscription, Task, Window, div};
 
+use crate::keyboard::{self, Field, Followed};
 use crate::machine::Machine;
 use crate::phone::{Ask, ui};
 use crate::tools::{self, Found};
@@ -19,7 +20,10 @@ pub(super) struct SearchView {
     project: RemoteProjectInfo,
     query: Entity<InputState>,
     shown: Shown,
+    /// The search on its way; a new one replaces it.
+    searching: Option<Task<()>>,
     _enter: Subscription,
+    _keyboard: Followed,
 }
 
 /// What the page shows under the query.
@@ -40,7 +44,8 @@ impl SearchView {
                 this.search(cx);
             }
         });
-        Self { machine, project, query, shown: Shown::Nothing, _enter: enter }
+        let keyboard = keyboard::follow(&query, Field::Search, window, cx);
+        Self { machine, project, query, shown: Shown::Nothing, searching: None, _enter: enter, _keyboard: keyboard }
     }
 
     /// The page is shown: the keyboard comes up in the query, the first time.
@@ -59,7 +64,7 @@ impl SearchView {
         self.shown = Shown::Searching;
         let project = self.project.path.clone();
         let searching = self.machine.read(cx).with_session(move |session| tools::search_files(session, project, query));
-        cx.spawn(async move |this, cx| {
+        self.searching = Some(cx.spawn(async move |this, cx| {
             let found = searching.await;
             let _ = this.update(cx, |this, cx| {
                 this.shown = match found {
@@ -68,8 +73,7 @@ impl SearchView {
                 };
                 cx.notify();
             });
-        })
-        .detach();
+        }));
         cx.notify();
     }
 
@@ -129,7 +133,8 @@ impl Render for SearchView {
             Shown::Found(found) => self.groups(found, &p, cx),
             Shown::Failed(why) => vec![ui::note(why.clone(), p.danger, &p).into_any_element()],
         };
-        let query = div().px(p.gutter).pb_2().child(Input::new(&self.query));
+        let search = ui::action("search-go", "Search", true, &p).icon(IconName::Search).on_click(cx.listener(|this, _, _, cx| this.search(cx)));
+        let query = h_flex().px(p.gutter).pb_2().gap_2().items_center().child(div().flex_1().min_w_0().child(Input::new(&self.query))).child(search);
         let header = ui::header(Some(ui::back(cx)), format!("{} · Search", self.project.name), None, &p);
         ui::screen("search", v_flex().child(header).child(query), ui::page().children(shown))
     }

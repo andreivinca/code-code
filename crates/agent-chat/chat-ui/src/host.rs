@@ -223,6 +223,12 @@ mod imp {
         elsewhere::note(host, threads);
     }
 
+    /// `host` is no longer reached: its connection goes, and its threads' images
+    /// are no longer asked for.
+    pub fn forget_remote(host: &str) {
+        elsewhere::forget(host);
+    }
+
     /// Images from other computers' daemons (windows on SSH hosts), by
     /// whose they are.
     mod elsewhere {
@@ -268,6 +274,13 @@ mod imp {
                 e.clients.insert(host.to_owned(), client);
                 // What failed while it was away may load now.
                 e.images.retain(|_, p| !matches!(p, Picture::Missing));
+            });
+        }
+
+        pub fn forget(host: &str) {
+            with(|e| {
+                e.clients.remove(host);
+                e.threads.retain(|_, of| of != host);
             });
         }
 

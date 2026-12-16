@@ -2,6 +2,9 @@
 //! SSH would run it on a computer: `code-code --remote-stdio`, relaying to a
 //! `code-code serve`. Both run in a home of the test's own, with folders and a
 //! port of their own, so they never meet the code-code of the user running it.
+//! Only where the environment moves those folders: on Windows they are the
+//! user's own, whatever the environment says.
+#![cfg(unix)]
 
 use std::path::{Path, PathBuf};
 use std::process::Stdio;
@@ -25,7 +28,7 @@ impl Computer {
     /// code-code serving the folder project `work/api` of its home.
     async fn start() -> Self {
         let root = tempfile::tempdir().unwrap();
-        for dir in ["home/work/api", "home/work/web", "config/code-code", "data", "run", "state", "cache"] {
+        for dir in ["home/work/api", "home/work/web", "config", "data", "run", "state", "cache"] {
             std::fs::create_dir_all(root.path().join(dir)).unwrap();
         }
         #[cfg(unix)]
@@ -34,10 +37,12 @@ impl Computer {
             std::fs::set_permissions(root.path().join("run"), std::fs::Permissions::from_mode(0o700)).unwrap();
         }
         let port = std::net::TcpListener::bind("127.0.0.1:0").unwrap().local_addr().unwrap().port();
-        std::fs::write(root.path().join("config/code-code/state.json"), format!("{{\"mcp_port\":{port}}}")).unwrap();
+        let config = app_dir(root.path(), "config");
+        std::fs::create_dir_all(&config).unwrap();
+        std::fs::write(config.join("state.json"), format!("{{\"mcp_port\":{port}}}")).unwrap();
         let server = code_code(root.path()).arg("serve").arg(root.path().join("home/work/api")).spawn().unwrap();
         let computer = Self { root, _server: server };
-        let endpoint = computer.root.path().join("run/code-code/remote.json");
+        let endpoint = app_dir(computer.root.path(), "run").join("remote.json");
         let started = tokio::time::Instant::now();
         while !endpoint.exists() {
             assert!(started.elapsed() < PATIENCE, "code-code serve didn't start");
@@ -56,6 +61,16 @@ impl Computer {
         let stream = tokio::io::join(relay.stdout.take().unwrap(), relay.stdin.take().unwrap());
         let (session, events) = tokio::time::timeout(PATIENCE, Session::connect(stream)).await.unwrap().unwrap();
         (session, events, relay)
+    }
+}
+
+/// code-code's folder that the XDG variable of `xdg` (`config`, `run`) moves
+/// into the computer in `root`. macOS keeps both in the home's Application Support.
+fn app_dir(root: &Path, xdg: &str) -> PathBuf {
+    if cfg!(target_os = "macos") {
+        root.join("home/Library/Application Support/code-code")
+    } else {
+        root.join(xdg).join("code-code")
     }
 }
 

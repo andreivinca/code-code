@@ -453,6 +453,12 @@ pub fn ime_done(session: u64) {
     super::text_input::enqueue(super::text_input::ImeEvent::Done { session });
 }
 
+/// Forward the keyboard's action key (Search, Go), or Enter in a field of one
+/// line, from a host-owned proxy.
+pub fn ime_action(session: u64) {
+    super::text_input::enqueue(super::text_input::ImeEvent::Action { session });
+}
+
 pub fn resumed() {
     post(Command::Resumed);
 }

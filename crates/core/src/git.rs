@@ -2,6 +2,7 @@
 //! changes, a file's diff against HEAD, reverting a change, and the branches and
 //! worktrees.
 
+use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
 
@@ -266,9 +267,67 @@ pub fn diff(root: &Path, change: &Change) -> String {
     patch.unwrap_or_default()
 }
 
+/// A row of the tree of a repository's changes.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum ChangeNode {
+    /// A folder: its path in the repository ("src/Api/"), what its row says
+    /// ("src/Api", a chain of folders of one child each), and what is in it.
+    Folder { path: String, label: String, children: Vec<ChangeNode> },
+    /// A changed file: the index it came with, and its name.
+    File { ix: usize, name: String },
+}
+
+/// The folders and files of the changed files at `paths` (relative to the
+/// repository, with `/` separators), each with an index of its caller's:
+/// folders first, by name, then files in the order given; a chain of folders
+/// with one child each is one row ("src/Api/Controllers"), as in VS Code.
+pub fn change_tree<'a>(paths: impl IntoIterator<Item = (usize, &'a str)>) -> Vec<ChangeNode> {
+    #[derive(Default)]
+    struct Dir {
+        dirs: BTreeMap<String, Dir>,
+        files: Vec<(String, usize)>,
+    }
+    let mut top = Dir::default();
+    for (ix, path) in paths {
+        let mut parts: Vec<&str> = path.split('/').collect();
+        let name = parts.pop().unwrap_or_default().to_owned();
+        let mut dir = &mut top;
+        for part in parts {
+            dir = dir.dirs.entry(part.to_owned()).or_default();
+        }
+        dir.files.push((name, ix));
+    }
+    fn nodes(dir: Dir, prefix: &str) -> Vec<ChangeNode> {
+        let mut out = Vec::new();
+        for (name, mut sub) in dir.dirs {
+            let mut label = name;
+            while sub.files.is_empty() && sub.dirs.len() == 1 {
+                let (next, inner) = sub.dirs.into_iter().next().unwrap_or_default();
+                label = format!("{label}/{next}");
+                sub = inner;
+            }
+            let path = format!("{prefix}{label}/");
+            let children = nodes(sub, &path);
+            out.push(ChangeNode::Folder { path, label, children });
+        }
+        out.extend(dir.files.into_iter().map(|(name, ix)| ChangeNode::File { ix, name }));
+        out
+    }
+    nodes(top, "")
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_chain_of_single_folders_is_one_row_and_folders_come_first() {
+        let paths = ["README.md", "src/Api/Controllers/A.cs", "src/Api/Controllers/B.cs"];
+        let tree = change_tree(paths.into_iter().enumerate());
+        let file = |ix: usize, name: &str| ChangeNode::File { ix, name: name.to_owned() };
+        let folder = ChangeNode::Folder { path: "src/Api/Controllers/".to_owned(), label: "src/Api/Controllers".to_owned(), children: vec![file(1, "A.cs"), file(2, "B.cs")] };
+        assert_eq!(tree, vec![folder, file(0, "README.md")]);
+    }
 
     #[test]
     fn parses_worktree_list() {

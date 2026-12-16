@@ -1,18 +1,22 @@
 //! A project's Run tab: how it runs, Start and Stop, and the last lines its
-//! program wrote, read again every few seconds while the tab is shown.
+//! program wrote, read again every few seconds while the tab is shown. A
+//! project with nothing to run (a plain folder) says so, and offers neither.
 
 use std::time::Duration;
 
 use agent_chat_ui::theme::Palette;
+use anyhow::Result;
 use code_code_core::plugin::remote::RemoteProjectInfo;
+use code_code_remote_client::Session;
 use gpui_kit::assets::IconName;
-use gpui_kit::component::{StyledExt as _, h_flex, v_flex};
+use gpui_kit::component::button::Button;
+use gpui_kit::component::{Disableable as _, StyledExt as _, h_flex, v_flex};
 use gpui_kit::prelude::FluentBuilder as _;
-use gpui_kit::{Context, Entity, EventEmitter, IntoElement, ParentElement as _, Render, Styled as _, Task, Window, div};
+use gpui_kit::{AnyElement, Context, Entity, EventEmitter, InteractiveElement as _, IntoElement, ParentElement as _, Render, Styled as _, Task, TestSupportExt as _, Window, div};
 
 use crate::machine::Machine;
 use crate::phone::{Ask, ui};
-use crate::tools::{self, Output, RunStatus};
+use crate::tools::{self, Output, Run, RunState, RunStatus};
 
 /// How often the shown tab reads the run again.
 const POLL: Duration = Duration::from_secs(2);
@@ -21,114 +25,161 @@ const POLL: Duration = Duration::from_secs(2);
 pub(super) struct RunView {
     machine: Entity<Machine>,
     project: RemoteProjectInfo,
+    /// The run as last read; `None` before the first read.
     status: Option<RunStatus>,
     output: Output,
-    /// Why the run couldn't be read or changed.
-    error: Option<String>,
-    /// What reads the run again while the tab is shown.
+    /// The connection the run was last read through, which Start and Stop go through.
+    seen: Option<Session>,
+    /// Why the run couldn't be read the last time.
+    read_error: Option<String>,
+    /// Why the last Start or Stop failed.
+    action_error: Option<String>,
+    /// Whether the user sees the tab.
+    shown: bool,
+    /// What reads the run, at once and every [`POLL`] after, one read at a
+    /// time, while the tab is shown.
     polling: Option<Task<()>>,
+    /// The Start or Stop on its way.
+    changing: Option<Task<()>>,
 }
 
 impl EventEmitter<Ask> for RunView {}
 
 impl RunView {
     pub(super) fn new(machine: Entity<Machine>, project: RemoteProjectInfo) -> Self {
-        Self { machine, project, status: None, output: Output::default(), error: None, polling: None }
+        Self { machine, project, status: None, output: Output::default(), seen: None, read_error: None, action_error: None, shown: false, polling: None, changing: None }
     }
 
-    /// The tab is shown, or no longer: read the run while it is.
+    /// The user sees the tab, or no longer: read the run while they do.
     pub(super) fn set_shown(&mut self, shown: bool, cx: &mut Context<Self>) {
-        if !shown {
-            self.polling = None;
-            return;
+        self.shown = shown;
+        match shown {
+            true if self.polling.is_none() => self.poll(cx),
+            true => {}
+            false => self.polling = None,
         }
-        if self.polling.is_none() {
-            self.polling = Some(cx.spawn(async move |this, cx| {
-                loop {
-                    cx.background_executor().timer(POLL).await;
-                    if this.update(cx, |run, cx| run.load(cx)).is_err() {
-                        return;
-                    }
-                }
-            }));
+    }
+
+    /// Read the run now and every [`POLL`] after, each read once the one before has ended.
+    fn poll(&mut self, cx: &mut Context<Self>) {
+        self.polling = Some(cx.spawn(async move |this, cx| {
+            loop {
+                let Ok(reading) = this.update(cx, |run, cx| run.read(cx)) else {
+                    return;
+                };
+                reading.await;
+                cx.background_executor().timer(POLL).await;
+            }
+        }));
+    }
+
+    /// Read the run again now, as the user asks.
+    fn refresh(&mut self, cx: &mut Context<Self>) {
+        if self.shown {
+            self.poll(cx);
         }
     }
 
     /// Read how the project runs and what it wrote.
-    pub(super) fn load(&mut self, cx: &mut Context<Self>) {
+    fn read(&self, cx: &mut Context<Self>) -> Task<()> {
         let path = self.project.path.clone();
         let reading = self.machine.read(cx).with_session(move |session| async move {
             let status = tools::run_status(session.clone(), path.clone()).await?;
-            let output = tools::output(session, path).await?;
-            Ok((status, output))
+            let output = tools::output(session.clone(), path).await?;
+            Ok((status, output, session))
         });
         cx.spawn(async move |this, cx| {
             let read = reading.await;
-            let _ = this.update(cx, |this, cx| {
-                match read {
-                    Ok((status, output)) => {
-                        this.status = Some(status);
-                        this.output = output;
-                        this.error = None;
-                    }
-                    Err(err) => this.error = Some(format!("{err:#}")),
-                }
-                cx.notify();
-            });
+            let _ = this.update(cx, |this, cx| this.read_done(read, cx));
         })
-        .detach();
     }
 
-    /// Start the project's program when `start`, else stop it, then read the run again.
+    /// A read ended with `read`.
+    fn read_done(&mut self, read: Result<(RunStatus, Output, Session)>, cx: &mut Context<Self>) {
+        match read {
+            Ok((status, output, session)) => {
+                self.status = Some(status);
+                self.output = output;
+                self.seen = Some(session);
+                self.read_error = None;
+            }
+            Err(err) => self.read_error = Some(format!("{err:#}")),
+        }
+        cx.notify();
+    }
+
+    /// Start the project's program when `start`, else stop it, through the
+    /// connection the run was read through; then read the run again, which
+    /// says how it went even when the answer was lost.
     fn change(&mut self, start: bool, cx: &mut Context<Self>) {
+        let Some(seen) = self.seen.clone() else {
+            return;
+        };
+        if self.changing.is_some() {
+            return;
+        }
         let path = self.project.path.clone();
-        let changing = self.machine.read(cx).with_session(move |session| async move {
+        let changing = self.machine.read(cx).change(&seen, move |session| async move {
             match start {
                 true => tools::start(session, path).await,
                 false => tools::stop(session, path).await,
             }
         });
-        cx.spawn(async move |this, cx| {
+        self.action_error = None;
+        self.changing = Some(cx.spawn(async move |this, cx| {
             let changed = changing.await;
             let _ = this.update(cx, |this, cx| {
-                this.error = changed.err().map(|err| format!("{err:#}"));
-                this.load(cx);
+                this.changing = None;
+                this.action_error = changed.err().map(|err| format!("{err:#}"));
+                this.refresh(cx);
+                cx.notify();
             });
-        })
-        .detach();
+        }));
+        cx.notify();
+    }
+
+    /// What the project's `run` is, and the button that changes it, when its
+    /// state is one the app knows.
+    fn run(&self, run: &Run, p: &Palette, cx: &mut Context<Self>) -> Vec<AnyElement> {
+        let (label, color) = match run.state {
+            RunState::Running => ("Running", p.success),
+            RunState::Building => ("Building", p.warning),
+            RunState::Idle => ("Not running", p.muted_foreground),
+            RunState::Unknown => ("…", p.muted_foreground),
+        };
+        let summary = h_flex()
+            .gap_2()
+            .child(div().text_color(color).font_semibold().child(label))
+            .children(self.status.as_ref().map(|status| div().text_sm().text_color(p.muted_foreground).child(status.status.clone())));
+        let starts = [run.starts.as_str(), run.how.as_str()].into_iter().filter(|part| !part.is_empty()).collect::<Vec<_>>().join(" · ");
+        let button: Option<Button> = match run.state {
+            RunState::Idle => Some(ui::action("start", "Start", true, p).icon(IconName::Play).on_click(cx.listener(|this, _, _, cx| this.change(true, cx)))),
+            RunState::Building | RunState::Running => Some(ui::action("stop", "Stop", false, p).icon(IconName::Square).on_click(cx.listener(|this, _, _, cx| this.change(false, cx)))),
+            RunState::Unknown => None,
+        };
+        let about = v_flex().gap_1().child(summary).when(!starts.is_empty(), |d| d.child(ui::detail(starts, p.muted_foreground)));
+        let button = button.map(|button| ui::actions().child(button.disabled(self.changing.is_some())));
+        vec![v_flex().gap_3().child(about).children(button).into_any_element()]
     }
 }
 
 impl Render for RunView {
     fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let p = Palette::of(cx);
-        let state = self.status.as_ref().map_or("…", |status| status.run.state.as_str());
-        let idle = state == "idle";
-        let (label, color) = match state {
-            "running" => ("Running", p.success),
-            "building" => ("Building", p.warning),
-            "idle" => ("Not running", p.muted_foreground),
-            _ => ("…", p.muted_foreground),
+        let state: Vec<AnyElement> = match self.status.as_ref().map(|status| status.run.clone()) {
+            None => vec![ui::note("Loading…", p.muted_foreground, &p).into_any_element()],
+            Some(None) => vec![ui::note(format!("{} has nothing to run.", self.project.name), p.muted_foreground, &p).id("nothing-to-run").test_support().into_any_element()],
+            Some(Some(run)) => self.run(&run, &p, cx),
         };
-        let button = match idle {
-            true => ui::action("start", "Start", true, &p).icon(IconName::Play).on_click(cx.listener(|this, _, _, cx| this.change(true, cx))),
-            false => ui::action("stop", "Stop", false, &p).icon(IconName::Square).on_click(cx.listener(|this, _, _, cx| this.change(false, cx))),
-        };
-        let summary = h_flex()
-            .gap_2()
-            .child(div().text_color(color).font_semibold().child(label))
-            .children(self.status.as_ref().map(|status| div().text_sm().text_color(p.muted_foreground).child(status.status.clone())));
         let shown_lines = self.output.text.lines().count();
         let more = self.output.total_lines.saturating_sub(shown_lines);
         let output = v_flex()
             .when(!self.output.title.is_empty(), |d| d.child(ui::section(self.output.title.to_uppercase(), &p)))
             .when(more > 0, |d| d.child(ui::note(format!("The last {shown_lines} lines of {}.", self.output.total_lines), p.muted_foreground, &p)))
             .when(!self.output.text.is_empty(), |d| d.child(ui::code(self.output.text.clone(), &p)));
-        let body = ui::page()
-            .child(v_flex().gap_3().child(summary).child(ui::actions().child(button)))
-            .children(self.error.clone().map(|error| ui::note(error, p.danger, &p)))
-            .child(output);
-        let refresh = ui::header_button("refresh-run", IconName::RefreshCw, &p).on_click(cx.listener(|this, _, _, cx| this.load(cx)));
+        let errors = [self.action_error.clone(), self.read_error.clone()].into_iter().flatten().map(|error| ui::note(error, p.danger, &p));
+        let body = ui::page().children(state).children(errors).child(output);
+        let refresh = ui::header_button("refresh-run", IconName::RefreshCw, &p).on_click(cx.listener(|this, _, _, cx| this.refresh(cx)));
         let header = ui::header(Some(ui::back(cx)), format!("{} · Run", self.project.name), Some(refresh.into_any_element()), &p);
         ui::screen("run", header, body)
     }

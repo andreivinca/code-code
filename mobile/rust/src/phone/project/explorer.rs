@@ -5,7 +5,7 @@
 use agent_chat_ui::theme::Palette;
 use code_code_core::plugin::remote::RemoteProjectInfo;
 use gpui_kit::assets::IconName;
-use gpui_kit::{AnyElement, Context, Entity, EventEmitter, IntoElement, ParentElement as _, Render, SharedString, Window};
+use gpui_kit::{AnyElement, Context, Entity, EventEmitter, IntoElement, ParentElement as _, Render, SharedString, Task, Window};
 
 use crate::machine::Machine;
 use crate::phone::{Ask, ui};
@@ -20,13 +20,15 @@ pub(super) struct ExplorerView {
     trail: Vec<TreeRow>,
     /// Why the last row asked for couldn't be listed.
     error: Option<String>,
+    /// The listing on its way; a new one replaces it.
+    listing: Option<Task<()>>,
 }
 
 impl EventEmitter<Ask> for ExplorerView {}
 
 impl ExplorerView {
     pub(super) fn new(machine: Entity<Machine>, project: RemoteProjectInfo) -> Self {
-        Self { machine, project, trail: Vec::new(), error: None }
+        Self { machine, project, trail: Vec::new(), error: None, listing: None }
     }
 
     /// The page is shown: list the project's top, the first time.
@@ -41,7 +43,7 @@ impl ExplorerView {
     fn list(&mut self, path: Option<String>, again: bool, cx: &mut Context<Self>) {
         let project = self.project.path.clone();
         let listing = self.machine.read(cx).with_session(move |session| tools::list_files(session, project, path));
-        cx.spawn(async move |this, cx| {
+        self.listing = Some(cx.spawn(async move |this, cx| {
             let listed = listing.await;
             let _ = this.update(cx, |this, cx| {
                 match listed {
@@ -56,8 +58,7 @@ impl ExplorerView {
                 }
                 cx.notify();
             });
-        })
-        .detach();
+        }));
     }
 
     /// Open `row`: a file in the file viewer, else the rows below it.
@@ -76,6 +77,7 @@ impl ExplorerView {
     /// Go back: up to the row above the one shown, or off the page from the
     /// project's top.
     fn back(&mut self, cx: &mut Context<Self>) {
+        self.listing = None;
         if self.trail.len() > 1 {
             self.trail.pop();
             self.error = None;

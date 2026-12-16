@@ -1,0 +1,10 @@
+[package]
+name = "code-code-touch-kit"
+description = "The controls a phone's screens share, on gpui-kit: the phone app's and the chat's sheets alike"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[dependencies]
+gpui-kit = "0.13"

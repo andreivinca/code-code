@@ -95,6 +95,9 @@ impl std::error::Error for Untrusted {}
 pub struct PasswordNeeded {
     /// A password was given, and the machine refused it.
     pub refused: bool,
+    /// The fingerprint of the host key the machine showed while asking: the
+    /// password goes only to a machine showing this key.
+    pub fingerprint: String,
 }
 
 impl fmt::Display for PasswordNeeded {
@@ -326,11 +329,11 @@ async fn sign_in(target: &Target, credentials: Credentials<'_>, pinned: Option<&
     }
     let Some(password) = credentials.password else {
         let _ = handle.disconnect(Disconnect::ByApplication, "", "en").await;
-        return Err(PasswordNeeded { refused: false }.into());
+        return Err(PasswordNeeded { refused: false, fingerprint }.into());
     };
     if !handle.authenticate_password(target.user.clone(), password).await?.success() {
         let _ = handle.disconnect(Disconnect::ByApplication, "", "en").await;
-        return Err(PasswordNeeded { refused: true }.into());
+        return Err(PasswordNeeded { refused: true, fingerprint }.into());
     }
     if let Err(err) = add_key(&handle, credentials).await {
         tracing::warn!("couldn't add this device's key to {target}, which asks for the password again next time: {err:#}");

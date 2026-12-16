@@ -52,14 +52,33 @@ pub struct RunStatus {
     /// The project's status text.
     #[serde(default)]
     pub status: String,
-    pub run: Run,
+    /// How it runs; `None` for a project with nothing to run, such as a plain folder.
+    #[serde(default)]
+    pub run: Option<Run>,
 }
 
 /// The project's run.
-#[derive(Clone, Debug, Default, PartialEq, Eq, Deserialize)]
+#[derive(Clone, Debug, PartialEq, Eq, Deserialize)]
 pub struct Run {
-    /// `idle`, `building` or `running`.
-    pub state: String,
+    pub state: RunState,
+    /// What it starts (`Api`, a startup profile's name).
+    #[serde(default)]
+    pub starts: String,
+    /// How it starts it (`https · Debug`).
+    #[serde(default)]
+    pub how: String,
+}
+
+/// Whether the project's program runs.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum RunState {
+    Idle,
+    Building,
+    Running,
+    /// A state this app doesn't know, from a newer code-code.
+    #[serde(other)]
+    Unknown,
 }
 
 /// The last lines a program wrote, in the selected tab of the project's panel.
@@ -193,4 +212,19 @@ pub async fn output(session: Session, project: PathBuf) -> Result<Output> {
 /// Run tool `name` with `args` there, reading its answer as `T`.
 async fn call<T: DeserializeOwned>(session: &Session, name: &str, args: Value) -> Result<T> {
     Ok(serde_json::from_value(session.tool(name, args).await?)?)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_folder_has_nothing_to_run_and_a_project_says_what_it_starts() {
+        let folder: RunStatus = serde_json::from_value(json!({ "project": "/home/me/notes", "kind": "folder", "status": "Ready" })).unwrap();
+        assert_eq!(folder.run, None);
+        let project: RunStatus = serde_json::from_value(json!({ "status": "Ready", "run": { "state": "building", "starts": "Api", "how": "https · Debug", "options": [] } })).unwrap();
+        assert_eq!(project.run, Some(Run { state: RunState::Building, starts: "Api".into(), how: "https · Debug".into() }));
+        let newer: Run = serde_json::from_value(json!({ "state": "paused" })).unwrap();
+        assert_eq!(newer.state, RunState::Unknown);
+    }
 }

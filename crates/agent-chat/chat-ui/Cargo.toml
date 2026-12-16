@@ -12,6 +12,7 @@ loft-view.workspace = true
 loft-client.workspace = true
 loft-config.workspace = true
 agent-chat-connect.workspace = true
+code-code-touch-kit.workspace = true
 gpui-kit = { version = "0.13", features = ["tree-sitter-languages"] }
 tokio.workspace = true
 anyhow.workspace = true

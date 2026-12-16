@@ -315,6 +315,7 @@ dependencies = [
  "agent-chat-connect",
  "anyhow",
  "chrono",
+ "code-code-touch-kit",
  "futures",
  "gpui-kit",
  "imagesize 0.14.0",
@@ -1557,12 +1558,9 @@ dependencies = [
  "anyhow",
  "bytes",
  "code-code-core",
- "code-code-dotnet",
- "code-code-go",
- "code-code-nodejs",
  "code-code-remote-client",
  "code-code-remote-protocol",
- "code-code-rust",
+ "code-code-touch-kit",
  "futures",
  "getrandom 0.3.4",
  "gpui-kit",
@@ -1667,6 +1665,13 @@ dependencies = [
  "tokio-postgres-rustls",
  "tokio-util",
  "uuid",
+]
+
+[[package]]
+name = "code-code-touch-kit"
+version = "0.0.25"
+dependencies = [
+ "gpui-kit",
 ]
 
 [[package]]

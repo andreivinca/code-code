@@ -13,6 +13,7 @@
 pub mod diagnostics;
 pub mod export;
 mod folder;
+pub mod icons;
 pub mod remote;
 mod run;
 pub mod view;

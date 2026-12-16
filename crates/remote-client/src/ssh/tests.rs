@@ -114,8 +114,8 @@ async fn a_device_the_machine_does_not_list_needs_the_password() {
     let listed = DeviceKey::generate().unwrap();
     let sshd = Sshd::start(&[&listed]);
     let other = DeviceKey::generate().unwrap();
-    let err = exec(&sshd.target, as_device(&other), Some(&sshd.fingerprint()), "cat").await.err().unwrap();
-    assert_eq!(err.downcast_ref::<PasswordNeeded>(), Some(&PasswordNeeded { refused: false }), "{err:#}");
+    let err = exec(&sshd.target, as_device(&other), None, "cat").await.err().unwrap();
+    assert_eq!(err.downcast_ref::<PasswordNeeded>(), Some(&PasswordNeeded { refused: false, fingerprint: sshd.fingerprint() }), "{err:#}");
 }
 
 #[tokio::test]

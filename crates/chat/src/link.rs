@@ -59,7 +59,7 @@ impl Opener {
     /// Where agent-chat's client finds the host of `machine` (this machine's for `None`).
     pub fn place(&self, machine: Option<String>) -> Where {
         let link = EngineLink { machine: machine.clone(), requests: self.requests.clone() };
-        Where::Linked { machine, link: Linked(Arc::new(link)) }
+        Where::Linked { machine, id: None, link: Linked(Arc::new(link)) }
     }
 }
 

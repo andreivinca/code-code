@@ -4,9 +4,9 @@
 use agent_chat_ui::theme::Palette;
 use code_code_core::plugin::remote::RemoteProjectInfo;
 use gpui_kit::component::{h_flex, v_flex};
-use gpui_kit::{Context, Entity, EventEmitter, InteractiveElement as _, IntoElement, ParentElement as _, Render, Styled as _, TestSupportExt as _, Window, div};
+use gpui_kit::{Context, Entity, EventEmitter, InteractiveElement as _, IntoElement, ParentElement as _, Render, Styled as _, Task, TestSupportExt as _, Window, div};
 
-use super::{Ask, ui};
+use super::{Ask, PhoneScreen, ui};
 use crate::machine::Machine;
 use crate::tools::{self, FileText};
 
@@ -16,6 +16,8 @@ pub(super) struct FileScreen {
     project: Option<RemoteProjectInfo>,
     path: String,
     shown: Shown,
+    /// The read of the file, on its way; it stops when the screen goes.
+    _reading: Task<()>,
 }
 
 /// What the screen shows.
@@ -27,12 +29,14 @@ enum Shown {
 
 impl EventEmitter<Ask> for FileScreen {}
 
+impl PhoneScreen for FileScreen {}
+
 impl FileScreen {
     /// The file at `path` of `machine`, opened from `project`, read now.
     pub(super) fn new(machine: Entity<Machine>, project: Option<RemoteProjectInfo>, path: String, cx: &mut Context<Self>) -> Self {
         let (from, file) = (project.as_ref().map(|project| project.path.clone()), path.clone());
         let reading = machine.read(cx).with_session(move |session| tools::read_file(session, from, file));
-        cx.spawn(async move |this, cx| {
+        let reading = cx.spawn(async move |this, cx| {
             let read = reading.await;
             let _ = this.update(cx, |this, cx| {
                 this.shown = match read {
@@ -41,9 +45,8 @@ impl FileScreen {
                 };
                 cx.notify();
             });
-        })
-        .detach();
-        Self { project, path, shown: Shown::Loading }
+        });
+        Self { project, path, shown: Shown::Loading, _reading: reading }
     }
 
     /// The file's name, after the project's folder when it is in it.

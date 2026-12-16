@@ -16,6 +16,7 @@ use code_code_remote_client::{Event, Incompatible, Session};
 use code_code_remote_protocol::DEFAULT_PROGRAM;
 use gpui_kit::{AsyncApp, Context, EventEmitter, Task, WeakEntity};
 use tokio::sync::{mpsc, watch};
+use tokio::task::JoinHandle;
 
 use crate::profiles::Profile;
 
@@ -99,6 +100,10 @@ pub struct Machine {
     connection: Connection,
     /// The session chats open through, while connected.
     current: watch::Sender<Option<Session>>,
+    /// The host key the machine showed first, while the profile keeps none:
+    /// the connections that follow, the password's too, go only to a machine
+    /// showing it.
+    seen: Option<String>,
     /// The failed tries since the last connection, which make the wait longer.
     failures: u32,
     /// What connects or follows the connection; dropping it stops that.
@@ -114,6 +119,7 @@ impl Machine {
             runtime,
             connection: Connection::Connecting,
             current: watch::Sender::new(None),
+            seen: None,
             failures: 0,
             task: None,
         };
@@ -129,19 +135,56 @@ impl Machine {
         &self.connection
     }
 
+    /// The session the machine is connected through now, if it is.
+    pub fn session(&self) -> Option<Session> {
+        self.current.borrow().clone()
+    }
+
     /// Where chats find the agents' host of this machine: through whichever
     /// connection is up when they open.
     pub fn place(&self) -> Where {
         let link = MachineLink { current: self.current.subscribe() };
-        Where::Linked { machine: Some(self.profile.name.clone()), link: Linked(Arc::new(link)) }
+        Where::Linked { machine: Some(self.profile.name.clone()), id: Some(self.profile.id.clone()), link: Linked(Arc::new(link)) }
     }
 
     /// The profile changed (a host key trusted, the address edited): connect
     /// with it.
     pub fn set_profile(&mut self, profile: Profile, cx: &mut Context<Self>) {
         self.profile = profile;
+        self.seen = None;
         self.failures = 0;
         self.connect(cx);
+    }
+
+    /// The phone kept `fingerprint`, the host key the machine showed first, as its profile's.
+    pub fn kept(&mut self, fingerprint: String) {
+        self.profile.fingerprint = Some(fingerprint);
+        self.seen = None;
+    }
+
+    /// The phone couldn't keep the host key the machine showed first, for
+    /// `why`: the connection stops until the user tries again, which tries to
+    /// keep the key again. Until then the key stays the one the machine must show.
+    pub fn not_kept(&mut self, why: String, cx: &mut Context<Self>) {
+        self.end_connection();
+        self.connection = Connection::Unreachable { reason: format!("the phone couldn't keep its host key: {why}"), retrying: false };
+        cx.notify();
+    }
+
+    /// The machine is forgotten: its connection ends now, and the chats and
+    /// requests going through it with it.
+    pub fn close(&mut self, cx: &mut Context<Self>) {
+        self.end_connection();
+        self.connection = Connection::Unreachable { reason: "the machine was forgotten".to_owned(), retrying: false };
+        cx.notify();
+    }
+
+    /// Stop connecting or following the connection, and end the connection there is.
+    fn end_connection(&mut self) {
+        self.task = None;
+        if let Some(session) = self.current.send_replace(None) {
+            session.close();
+        }
     }
 
     /// The app came back to the foreground, or the network changed: a machine
@@ -166,9 +209,10 @@ impl Machine {
 
     /// Connect now with `password`, if any, dropping the connection there is.
     fn dial_with(&mut self, password: Option<String>, cx: &mut Context<Self>) {
-        self.current.send_replace(None);
+        self.end_connection();
         self.connection = Connection::Connecting;
-        let dialing = self.runtime.spawn(self.dial.dial(&self.profile, password));
+        let profile = Profile { fingerprint: self.profile.fingerprint.clone().or_else(|| self.seen.clone()), ..self.profile.clone() };
+        let dialing = self.runtime.spawn(self.dial.dial(&profile, password));
         self.task = Some(cx.spawn(async move |this: WeakEntity<Self>, cx: &mut AsyncApp| {
             let dialed = dialing.await.map_err(anyhow::Error::from).and_then(|dialed| dialed);
             let Ok(Some(reached)) = this.update(cx, |machine, cx| machine.dialed(dialed, cx)) else {
@@ -180,21 +224,20 @@ impl Machine {
     }
 
     /// The dial ended with `dialed`: the connection to follow, if it was made.
-    /// The first one's host key is the machine's from now on.
+    /// The first host key the machine shows, connected or asking for the
+    /// password, is the machine's from now on.
     fn dialed(&mut self, dialed: Result<Reached>, cx: &mut Context<Self>) -> Option<Reached> {
         cx.notify();
         match dialed {
             Ok(reached) => {
-                if self.profile.fingerprint.is_none() {
-                    self.profile.fingerprint = Some(reached.fingerprint.clone());
-                    cx.emit(Pinned(reached.fingerprint.clone()));
-                }
+                self.showed(&reached.fingerprint, cx);
                 Some(reached)
             }
             Err(err) => {
                 if let Some(untrusted) = err.downcast_ref::<Untrusted>() {
                     self.connection = Connection::Untrusted(untrusted.clone());
                 } else if let Some(needed) = err.downcast_ref::<PasswordNeeded>() {
+                    self.showed(&needed.fingerprint, cx);
                     self.connection = Connection::PasswordNeeded { refused: needed.refused };
                 } else if err.is::<Incompatible>() {
                     self.connection = Connection::Incompatible(err.to_string());
@@ -203,6 +246,15 @@ impl Machine {
                 }
                 None
             }
+        }
+    }
+
+    /// The machine showed the host key `fingerprint`: while the profile keeps
+    /// none, the one to keep ([`Pinned`]), and to bind the next connections to.
+    fn showed(&mut self, fingerprint: &str, cx: &mut Context<Self>) {
+        if self.profile.fingerprint.is_none() {
+            self.seen = Some(fingerprint.to_owned());
+            cx.emit(Pinned(fingerprint.to_owned()));
         }
     }
 
@@ -236,16 +288,43 @@ impl Machine {
         cx.notify();
     }
 
-    /// Run `work` with the session where connections run, once there is one
-    /// (waiting [`SESSION_WAIT`] at most): what it gives, or why there was none.
+    /// Run `work`, which reads what is there, with the session where
+    /// connections run, once there is one (waiting [`SESSION_WAIT`] at most):
+    /// what it gives, or why there was none. Dropping what is returned stops it.
     pub fn with_session<T, F>(&self, work: impl FnOnce(Session) -> F + Send + 'static) -> impl Future<Output = Result<T>> + 'static
     where
         T: Send + 'static,
         F: Future<Output = Result<T>> + Send + 'static,
     {
         let mut current = self.current.subscribe();
-        let running = self.runtime.spawn(async move { work(connected(&mut current).await?).await });
-        async move { running.await? }
+        let mut running = Stopped(self.runtime.spawn(async move { work(connected(&mut current).await?).await }));
+        async move { (&mut running.0).await? }
+    }
+
+    /// Run `work`, which changes something there, through `seen`, the session
+    /// the user saw what they change through: refused at once unless the
+    /// machine is still connected through it, so that what the user confirmed
+    /// applies only to what they saw. Once started, it goes on to its end.
+    pub fn change<T, F>(&self, seen: &Session, work: impl FnOnce(Session) -> F + Send + 'static) -> impl Future<Output = Result<T>> + 'static
+    where
+        T: Send + 'static,
+        F: Future<Output = Result<T>> + Send + 'static,
+    {
+        let running = match self.session() {
+            Some(session) if session == *seen => Ok(self.runtime.spawn(async move { work(session).await })),
+            Some(_) => Err(anyhow!("the machine was connected again since: look again before changing it")),
+            None => Err(anyhow!("the machine isn't connected")),
+        };
+        async move { running?.await? }
+    }
+}
+
+/// Work on the connections' runtime, stopped when dropped.
+struct Stopped<T>(JoinHandle<T>);
+
+impl<T> Drop for Stopped<T> {
+    fn drop(&mut self) {
+        self.0.abort();
     }
 }
 

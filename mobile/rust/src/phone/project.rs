@@ -14,7 +14,7 @@ mod search;
 use std::rc::Rc;
 
 use agent_chat_ui::chat::ChatView;
-use agent_chat_ui::store::{AppStore, Open, StoreEvent};
+use agent_chat_ui::store::{AppStore, HostActions, Open, StoreEvent};
 use agent_chat_ui::theme::Palette;
 use agent_chat_ui::windows::{self, AppEnv};
 use code_code_core::plugin::remote::RemoteProjectInfo;
@@ -24,7 +24,7 @@ use gpui_kit::{AnyElement, AppContext as _, Context, Entity, EventEmitter, IntoE
 use loft_protocol::HarnessId;
 
 use super::rem_size::with_rem_size;
-use super::{Ask, ui};
+use super::{Ask, PhoneScreen, ui};
 use crate::chats::{KeptActiveThreads, SharedChats};
 use crate::machine::Machine;
 
@@ -99,6 +99,8 @@ pub struct ProjectScreen {
     /// The project's pages besides the chat; `None` for the Lead, which has none.
     review: Option<Review>,
     page: Page,
+    /// Whether the user sees the screen.
+    visible: bool,
     /// Keeps the thread the chat shows whenever it changes.
     _shown: Subscription,
 }
@@ -112,6 +114,13 @@ struct Review {
 }
 
 impl EventEmitter<Ask> for ProjectScreen {}
+
+impl PhoneScreen for ProjectScreen {
+    fn set_visible(&mut self, visible: bool, cx: &mut Context<Self>) {
+        self.visible = visible;
+        self.follow_run(cx);
+    }
+}
 
 impl ProjectScreen {
     /// The chat of `machine`'s Lead, in its home folder `home`, its threads kept in `chats`.
@@ -149,7 +158,7 @@ impl ProjectScreen {
             Review { explorer, search, changes, run }
         });
         let machine = machine.read(cx).profile().id.clone();
-        Self { machine, project, chat, review, page: Page::Chat, _shown: shown }
+        Self { machine, project, chat, review, page: Page::Chat, visible: false, _shown: shown }
     }
 
     /// Do what the chat's `event` asks of the phone: show a file of the
@@ -177,11 +186,19 @@ impl ProjectScreen {
                 Page::Explorer => review.explorer.update(cx, |explorer, cx| explorer.load(cx)),
                 Page::Search => review.search.update(cx, |search, cx| search.load(window, cx)),
                 Page::Changes => review.changes.update(cx, |changes, cx| changes.load(cx)),
-                Page::Run => review.run.update(cx, |run, cx| run.load(cx)),
+                Page::Run => {}
             }
-            review.run.update(cx, |run, cx| run.set_shown(page == Page::Run, cx));
         }
+        self.follow_run(cx);
         cx.notify();
+    }
+
+    /// Tell the Run page whether the user sees it: while the screen is seen, on that page.
+    fn follow_run(&self, cx: &mut Context<Self>) {
+        if let Some(review) = &self.review {
+            let shown = self.visible && self.page == Page::Run;
+            review.run.update(cx, |run, cx| run.set_shown(shown, cx));
+        }
     }
 
     /// The bottom bar of a project's page other than the chat: the other pages,
@@ -205,7 +222,11 @@ fn chat(machine: &Entity<Machine>, dir: String, window: &mut Window, cx: &mut Co
     let runtime = cx.global::<AppEnv>().runtime.clone();
     let place = machine.read(cx).place();
     let open = Open::List { dir, harness: HarnessId(HarnessId::CLAUDE.to_owned()) };
-    let store = cx.new(|cx| AppStore::new(runtime, place, open, cx));
+    let store = cx.new(|cx| {
+        let mut store = AppStore::new(runtime, place, open, cx);
+        store.set_host_actions(HostActions { open_agent: false, open_artifact: false }, cx);
+        store
+    });
     let chat = cx.new(|cx| ChatView::new(store.clone(), true, window, cx));
     windows::embed(window.window_handle(), &store, cx);
     let screen = cx.entity().downgrade();

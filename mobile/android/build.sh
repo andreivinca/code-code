@@ -27,8 +27,15 @@ docker run --rm \
     -e CARGO_TARGET_DIR=/target \
     "$image" bash -euo pipefail -c '
         cd /work/mobile/android
+        rm -rf gradle/app/build/jniLibs
         cargo ndk -t arm64-v8a -P 26 -o gradle/app/build/jniLibs build -p code-code-android --release
         gradle -p gradle --no-daemon assembleDebug
+        libs="$(unzip -Z1 gradle/app/build/outputs/apk/debug/app-debug.apk | grep "^lib/")"
+        if [ "$libs" != "lib/arm64-v8a/libcode_code_android.so" ]; then
+            echo "The APK carries native libraries besides the activity'"'"'s:" >&2
+            echo "$libs" >&2
+            exit 1
+        fi
         mkdir -p dist
         cp gradle/app/build/outputs/apk/debug/app-debug.apk dist/code-code.apk
     '

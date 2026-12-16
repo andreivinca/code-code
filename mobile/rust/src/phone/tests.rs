@@ -10,6 +10,7 @@ use loft_protocol::{HarnessId, PermissionMode, TurnStatus};
 
 use super::*;
 use crate::chats::Chats;
+use crate::keyboard::Field;
 use crate::machine::Connection;
 use crate::profiles::{Profile, new_id};
 use crate::scripted::machine::{FINGERPRINT, ScriptedMachine};
@@ -41,6 +42,19 @@ impl Fixture {
     /// `profile`, its host key trusted as `fingerprint`, and where the user
     /// was (`last`); the machine asks for `password` until it knows the phone.
     fn start(cx: &mut TestAppContext, layout: Layout, fingerprint: Option<&str>, password: Option<&str>, last: impl FnOnce(&Profile) -> Option<Place>) -> Self {
+        Self::launch(cx, layout, fingerprint, password, last, |_| {})
+    }
+
+    /// As [`Fixture::start`], `prepare` having its way with the phone's folder
+    /// before the app starts.
+    fn launch(
+        cx: &mut TestAppContext,
+        layout: Layout,
+        fingerprint: Option<&str>,
+        password: Option<&str>,
+        last: impl FnOnce(&Profile) -> Option<Place>,
+        prepare: impl FnOnce(&std::path::Path),
+    ) -> Self {
         cx.executor().allow_parking();
         let runtime = tokio::runtime::Runtime::new().unwrap();
         let home = tempfile::tempdir().unwrap();
@@ -52,6 +66,7 @@ impl Fixture {
         let profile = Profile { id: new_id(), name: "Scripted".into(), host: "scripted.lan".into(), port: 22, user: "me".into(), fingerprint: fingerprint.map(str::to_owned) };
         profiles.put(profile.clone()).unwrap();
         profiles.visit(last(&profile)).unwrap();
+        prepare(&home.path().join("phone"));
         cx.update(|cx| {
             gpui_kit::init(cx);
             init(runtime.handle().clone(), cx);
@@ -69,6 +84,8 @@ impl Fixture {
             }
         });
         let phone = opened.borrow_mut().take().expect("the window was built");
+        cx.update_window(window.into(), |_, window, _| window.activate_window()).unwrap();
+        cx.run_until_parked();
         Self { _home: home, runtime, machine, profile, window: window.into(), phone }
     }
 
@@ -418,6 +435,21 @@ fn back_closes_the_model_sheet_and_stays_in_the_chat(cx: &mut TestAppContext) {
     assert!(fixture.shows(&"model-picker".into(), cx), "Back left the chat");
 }
 
+/// `/model` opens the same sheet as the composer's pill.
+#[gpui_kit::test]
+fn the_model_command_opens_the_model_sheet(cx: &mut TestAppContext) {
+    let fixture = Fixture::start(cx, Layout::Phone, Some(FINGERPRINT), None, |_| None);
+    let watcher = fixture.runtime.block_on(Watcher::of(fixture.machine.host()));
+    let api = fixture.the_project_named(PROJECT);
+    let machine = fixture.profile.id.clone();
+    fixture.ask(Ask::Chat { machine, project: api }, cx);
+    fixture.tap(SharedString::from(format!("thread-{}", watcher.thread_id())), cx);
+    fixture.tap("input-state", cx);
+    fixture.type_text("/model", cx);
+    fixture.tap("send", cx);
+    fixture.wait("sheet-permissions", false, cx);
+}
+
 #[gpui_kit::test]
 fn a_change_opens_its_file_and_run_starts_the_project(cx: &mut TestAppContext) {
     let fixture = Fixture::start(cx, Layout::Phone, Some(FINGERPRINT), None, |_| None);
@@ -560,4 +592,201 @@ fn the_phone_comes_back_to_the_project_the_user_was_in(cx: &mut TestAppContext) 
     fixture.tap("chat-back", cx);
     fixture.wait(fixture.of_machine("machine-{id}"), false, cx);
     assert_eq!(fixture.last(cx), None);
+}
+
+impl Fixture {
+    /// Wait until `done` holds, the app running meanwhile; `what` says what it waits for.
+    fn wait_until(&self, what: &str, done: impl Fn() -> bool, cx: &mut TestAppContext) {
+        let deadline = Instant::now() + PATIENCE;
+        while !done() {
+            assert!(Instant::now() < deadline, "{what} didn't happen in time");
+            std::thread::sleep(Duration::from_millis(10));
+            cx.run_until_parked();
+        }
+    }
+}
+
+/// A machine first met asks for the password showing the host key it showed:
+/// the phone keeps it at once, and the password goes only to a machine showing it.
+#[gpui_kit::test]
+fn the_password_goes_only_to_the_host_key_seen_first(cx: &mut TestAppContext) {
+    let fixture = Fixture::start(cx, Layout::Phone, None, Some("secret"), |_| None);
+    fixture.tap(fixture.of_machine("machine-{id}"), cx);
+    fixture.wait("sign-in", false, cx);
+    let kept = fixture.phone.read_with(cx, |phone, cx| phone.fleet().read(cx).profiles().machine(&fixture.profile.id).unwrap().fingerprint.clone());
+    assert_eq!(kept.as_deref(), Some(FINGERPRINT));
+
+    fixture.machine.change_host_key("SHA256:someone-in-between");
+    fixture.type_text("secret", cx);
+    fixture.tap("sign-in", cx);
+    fixture.wait_connection("refused for its key", |connection| matches!(connection, Connection::Untrusted(_)), cx);
+    fixture.machine.change_host_key(FINGERPRINT);
+    fixture.phone.update(cx, |phone, cx| {
+        let machine = phone.fleet().read(cx).connected(&fixture.profile.id).unwrap().clone();
+        machine.update(cx, |machine, cx| machine.connect(cx));
+    });
+    fixture.wait_connection("asking for the password still", |connection| matches!(connection, Connection::PasswordNeeded { refused: false }), cx);
+}
+
+/// A host key the phone can't keep stops the connection and says why, rather
+/// than trusting the machine again blindly next time.
+#[cfg(unix)]
+#[gpui_kit::test]
+fn a_host_key_that_cannot_be_kept_stops_the_connection(cx: &mut TestAppContext) {
+    use std::os::unix::fs::PermissionsExt as _;
+    let read_only = |dir: &std::path::Path| std::fs::set_permissions(dir, std::fs::Permissions::from_mode(0o500)).unwrap();
+    let fixture = Fixture::launch(cx, Layout::Phone, None, None, |_| None, read_only);
+    let phone_dir = fixture._home.path().join("phone");
+    fixture.wait_connection("stopped", |connection| matches!(connection, Connection::Unreachable { retrying: false, reason } if reason.contains("host key")), cx);
+    std::fs::set_permissions(&phone_dir, std::fs::Permissions::from_mode(0o700)).unwrap();
+    assert!(!fixture.shows(&fixture.of_machine("{id}-project-0").into(), cx), "the projects showed through a key not kept");
+}
+
+/// Reverting a folder while the filter hides some of its files reverts only
+/// those shown, and the confirmation says which.
+#[gpui_kit::test]
+fn reverting_a_filtered_folder_leaves_its_hidden_files(cx: &mut TestAppContext) {
+    let fixture = Fixture::start(cx, Layout::Phone, Some(FINGERPRINT), None, |_| None);
+    let api = fixture.the_project_named(PROJECT);
+    let hidden = api.dir.join("src/notes.txt");
+    std::fs::write(&hidden, "mine").unwrap();
+    let machine = fixture.profile.id.clone();
+    fixture.ask(Ask::Project { machine, project: api }, cx);
+    fixture.tap("menu-changes", cx);
+    fixture.wait("change-1", false, cx);
+    fixture.tap_label("Filter changes", cx);
+    fixture.type_text("session", cx);
+    fixture.wait("change-1", true, cx);
+
+    fixture.long_press("change-folder-src/", cx);
+    fixture.tap_label("Revert", cx);
+    fixture.tap_label("Revert", cx);
+    fixture.wait("change-0", true, cx);
+    assert_eq!(std::fs::read_to_string(&hidden).unwrap(), "mine");
+}
+
+/// A revert confirmed while the machine is away is refused, rather than
+/// waiting for the next connection to undo what was written since.
+#[gpui_kit::test]
+fn a_revert_goes_only_through_the_connection_it_was_seen_through(cx: &mut TestAppContext) {
+    let fixture = Fixture::start(cx, Layout::Phone, Some(FINGERPRINT), None, |_| None);
+    let api = fixture.the_project_named(PROJECT);
+    let file = api.dir.join("src/session.rs");
+    let machine = fixture.profile.id.clone();
+    fixture.ask(Ask::Project { machine, project: api }, cx);
+    fixture.tap("menu-changes", cx);
+    fixture.wait("change-0", false, cx);
+    fixture.machine.hang_up();
+    fixture.wait_connection("unreachable", |connection| matches!(connection, Connection::Unreachable { .. }), cx);
+    fixture.long_press("change-0", cx);
+    fixture.tap_label("Revert", cx);
+    fixture.tap_label("Revert", cx);
+    fixture.tap("back", cx);
+    fixture.wait("menu-run", false, cx);
+    std::fs::write(&file, "new work").unwrap();
+    cx.executor().advance_clock(Duration::from_secs(2));
+    fixture.wait_connection("connected", |connection| matches!(connection, Connection::Connected { .. }), cx);
+    fixture.wait_until("the changes read again", || fixture.machine.calls("get_git_changes") >= 2, cx);
+    assert_eq!(fixture.machine.calls("revert_git_changes"), 0);
+    assert_eq!(std::fs::read_to_string(&file).unwrap(), "new work");
+}
+
+/// Forgetting a machine ends its connection: nothing of the phone watches it any more.
+#[gpui_kit::test]
+fn forgetting_a_machine_ends_its_connection(cx: &mut TestAppContext) {
+    let fixture = Fixture::start(cx, Layout::Phone, Some(FINGERPRINT), None, |_| None);
+    fixture.wait(fixture.of_machine("{id}-project-0"), false, cx);
+    assert_eq!(fixture.machine.watching(), 1);
+    fixture.long_press(fixture.of_machine("machine-{id}"), cx);
+    fixture.tap_label("Remove Scripted", cx);
+    fixture.wait("add-first-machine", false, cx);
+    fixture.wait_until("the watch ended", || fixture.machine.watching() == 0, cx);
+}
+
+/// Back from the Run page stops reading the run.
+#[gpui_kit::test]
+fn back_from_run_stops_reading_it(cx: &mut TestAppContext) {
+    let fixture = Fixture::start(cx, Layout::Phone, Some(FINGERPRINT), None, |_| None);
+    let api = fixture.the_project_named(PROJECT);
+    let machine = fixture.profile.id.clone();
+    fixture.ask(Ask::Project { machine, project: api }, cx);
+    fixture.tap("menu-run", cx);
+    fixture.wait("start", false, cx);
+    fixture.tap("back", cx);
+    fixture.wait("menu-run", false, cx);
+    let read = fixture.machine.calls("get_status");
+    for _ in 0..3 {
+        cx.executor().advance_clock(POLL_WAIT);
+        cx.run_until_parked();
+    }
+    assert_eq!(fixture.machine.calls("get_status"), read);
+}
+
+/// How long the Run page waits between its reads, and a little more.
+const POLL_WAIT: Duration = Duration::from_millis(2100);
+
+/// A plain folder has nothing to run: its Run page says so and offers neither Start nor Stop.
+#[gpui_kit::test]
+fn a_folder_offers_nothing_to_run(cx: &mut TestAppContext) {
+    let fixture = Fixture::start(cx, Layout::Phone, Some(FINGERPRINT), None, |_| None);
+    fixture.tap(fixture.of_machine("open-on-{id}"), cx);
+    fixture.tap("entry-2", cx);
+    fixture.wait("entry-2", true, cx);
+    fixture.tap("open-folder", cx);
+    fixture.tap("menu-run", cx);
+    fixture.wait("nothing-to-run", false, cx);
+    assert!(!fixture.shows(&"start".into(), cx) && !fixture.shows(&"stop".into(), cx));
+}
+
+/// The Search button seeks as the keyboard's Search key does.
+#[gpui_kit::test]
+fn the_search_button_finds_the_lines(cx: &mut TestAppContext) {
+    let fixture = Fixture::start(cx, Layout::Phone, Some(FINGERPRINT), None, |_| None);
+    let api = fixture.the_project_named(PROJECT);
+    let machine = fixture.profile.id.clone();
+    fixture.ask(Ask::Project { machine, project: api }, cx);
+    fixture.tap("menu-search", cx);
+    fixture.type_text("LAST_USED", cx);
+    fixture.tap("search-go", cx);
+    fixture.wait("found-0-0", false, cx);
+    assert_eq!(fixture.machine.calls("search_files"), 1);
+}
+
+/// The platform's keyboard hears what the focused field is for: a search, a
+/// line, and the chat's lines.
+#[gpui_kit::test]
+fn the_keyboard_follows_what_the_focused_field_is_for(cx: &mut TestAppContext) {
+    let fixture = Fixture::start(cx, Layout::Phone, Some(FINGERPRINT), None, |_| None);
+    let told = Rc::new(RefCell::new(Vec::new()));
+    cx.update({
+        let told = told.clone();
+        move |cx| crate::keyboard::init(Rc::new(move |field| told.borrow_mut().push(field)), cx)
+    });
+    let watcher = fixture.runtime.block_on(Watcher::of(fixture.machine.host()));
+    let api = fixture.the_project_named(PROJECT);
+    let machine = fixture.profile.id.clone();
+    fixture.ask(Ask::Project { machine, project: api }, cx);
+    fixture.tap("menu-search", cx);
+    fixture.wait_until("the search's keyboard", || told.borrow().last() == Some(&Field::Search), cx);
+    fixture.tap("page-changes", cx);
+    fixture.tap_label("Filter changes", cx);
+    fixture.wait_until("the filter's keyboard", || told.borrow().last() == Some(&Field::Line), cx);
+    fixture.tap("page-chat", cx);
+    fixture.tap(SharedString::from(format!("thread-{}", watcher.thread_id())), cx);
+    fixture.tap("input-state", cx);
+    fixture.wait_until("the composer's keyboard", || told.borrow().last() == Some(&Field::Lines), cx);
+}
+
+/// Two machines of the same name are told apart by what goes to their hosts.
+#[gpui_kit::test]
+fn machines_of_the_same_name_are_routed_apart(cx: &mut TestAppContext) {
+    let fixture = Fixture::start(cx, Layout::Phone, Some(FINGERPRINT), None, |_| None);
+    let twin = Profile { id: new_id(), ..fixture.profile.clone() };
+    let routes = fixture.phone.update(cx, |phone, cx| {
+        phone.fleet().update(cx, |fleet, cx| {
+            fleet.put(twin.clone(), cx).unwrap();
+            [&fixture.profile.id, &twin.id].map(|id| fleet.machine(id, cx).unwrap().read(cx).place().route().map(str::to_owned))
+        })
+    });
+    assert_eq!(routes, [Some(fixture.profile.id.clone()), Some(twin.id.clone())]);
 }

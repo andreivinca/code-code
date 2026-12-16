@@ -14,14 +14,11 @@ mod toolchain;
 
 use std::path::Path;
 
-use code_code_core::plugin::{InstallStep, ProjectModel, ProjectPlugin, ToolInstall};
+use code_code_core::plugin::{icons, InstallStep, ProjectModel, ProjectPlugin, ToolInstall};
 use serde_json::Value;
 
 pub use model::DotNetProject;
 use solution::SolutionFile;
-
-/// A solution: its projects, stacked.
-const ICON: &str = r##"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none" stroke="#000" stroke-width="2" stroke-linejoin="round"><path d="M12 3 21 7.5 12 12 3 7.5z"/><path d="m3 12 9 4.5 9-4.5" opacity=".75"/><path d="m3 16.5 9 4.5 9-4.5" opacity=".5"/></svg>"##;
 
 pub struct DotNetPlugin;
 
@@ -44,7 +41,7 @@ impl ProjectPlugin for DotNetPlugin {
     }
 
     fn icon(&self) -> &'static str {
-        ICON
+        icons::DOTNET
     }
 
     /// netcoredbg to debug, and the Roslyn language server for C# code intelligence.

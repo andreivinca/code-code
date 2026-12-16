@@ -532,6 +532,24 @@ pub struct AppStore {
     pub(crate) agent_choices: Rc<dyn crate::agent_choice::AgentChoices>,
     /// The thread the user's last choice was picked in.
     pub(crate) picked_in: Option<ThreadId>,
+    /// What the program showing the chat opens for it.
+    host_actions: HostActions,
+}
+
+/// What the program showing the chat opens for it, which the chat can't show
+/// itself. The chat offers only what it opens.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct HostActions {
+    /// A subagent's conversation ([`StoreEvent::OpenAgent`]).
+    pub open_agent: bool,
+    /// A published artifact ([`StoreEvent::OpenArtifact`]).
+    pub open_artifact: bool,
+}
+
+impl Default for HostActions {
+    fn default() -> Self {
+        Self { open_agent: true, open_artifact: true }
+    }
 }
 
 /// What the program showing the chat keeps of the threads a new thread of its
@@ -608,6 +626,7 @@ impl AppStore {
             active: Rc::new(crate::active::KeptInMemory::default()),
             agent_choices: Rc::new(crate::agent_choice::KeptInMemory::default()),
             picked_in: None,
+            host_actions: HostActions::default(),
         };
         this.connect(cx);
         this
@@ -665,7 +684,7 @@ impl AppStore {
         self.subs.clear();
         self.ws_ready = false;
         self.ws_sub = Some(client.subscribe(Topic::Workspace));
-        if let Some(host) = self.remote() {
+        if let Some(host) = self.place.route() {
             crate::host::set_remote_client(host, client.clone());
         }
         self.client = Some(client);
@@ -1094,7 +1113,7 @@ impl AppStore {
         }
         let store = cx.entity().downgrade();
         let elsewhere = self.is_elsewhere();
-        if let Some(host) = self.remote() {
+        if let Some(host) = self.place.route() {
             crate::host::note_remote(host, [id.clone()]);
         }
         let entity = cx.new(|cx| {
@@ -1212,6 +1231,18 @@ impl AppStore {
                 cx.notify();
             }
         });
+    }
+
+    /// What the program showing the chat opens for it.
+    pub fn host_actions(&self) -> HostActions {
+        self.host_actions
+    }
+
+    /// The program showing the chat opens only `actions` for it: the chat
+    /// offers no other.
+    pub fn set_host_actions(&mut self, actions: HostActions, cx: &mut Context<Self>) {
+        self.host_actions = actions;
+        cx.notify();
     }
 
     /// The SSH host the agents run on, if not this computer.

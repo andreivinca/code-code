@@ -40,12 +40,15 @@ pub(super) enum ImeEvent {
     State { session: u64, mirror: Mirror },
     /// The keyboard's Done, or Back while it was up.
     Done { session: u64 },
+    /// The keyboard's action key (Search, Go), or Enter in a field of one
+    /// line: GPUI's field hears Enter, as from a hardware keyboard.
+    Action { session: u64 },
 }
 
 impl ImeEvent {
     fn session(&self) -> u64 {
         match self {
-            ImeEvent::State { session, .. } | ImeEvent::Done { session } => *session,
+            ImeEvent::State { session, .. } | ImeEvent::Done { session } | ImeEvent::Action { session } => *session,
         }
     }
 }
@@ -84,6 +87,12 @@ pub(super) fn end() -> u64 {
     new_session()
 }
 
+/// Whether `session` is the keyboard's session now: it still edits the field it
+/// was in.
+pub(super) fn is_current(session: u64) -> bool {
+    session == SESSION.load(Ordering::Acquire)
+}
+
 pub(super) fn enqueue(event: ImeEvent) {
     if event.session() == SESSION.load(Ordering::Acquire) {
         EVENTS.lock().push_back(event);
@@ -103,15 +112,12 @@ pub(super) fn drain(
         let mirror = match event {
             ImeEvent::Done { .. } => {
                 finish_composition(slot);
-                input(PlatformInput::KeyDown(KeyDownEvent {
-                    keystroke: Keystroke {
-                        key: "escape".into(),
-                        key_char: None,
-                        modifiers: Modifiers::default(),
-                    },
-                    is_held: false,
-                    prefer_character_input: false,
-                }));
+                input(key_down("escape"));
+                continue;
+            }
+            ImeEvent::Action { .. } => {
+                finish_composition(slot);
+                input(key_down("enter"));
                 continue;
             }
             ImeEvent::State { mirror, .. } => mirror,
@@ -129,6 +135,19 @@ pub(super) fn drain(
         }
         put_back(slot, handler);
     }
+}
+
+/// `key` pressed, as a hardware keyboard presses it.
+fn key_down(key: &str) -> PlatformInput {
+    PlatformInput::KeyDown(KeyDownEvent {
+        keystroke: Keystroke {
+            key: key.into(),
+            key_char: None,
+            modifiers: Modifiers::default(),
+        },
+        is_held: false,
+        prefer_character_input: false,
+    })
 }
 
 /// End what the keyboard is composing: GPUI keeps it as typed, and [`sync`] then

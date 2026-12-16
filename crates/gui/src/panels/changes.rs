@@ -3,7 +3,6 @@
 //! elsewhere (a chat's changed files), which selects it. A row's context menu reverts
 //! its file, or every file in its folder.
 
-use std::collections::BTreeMap;
 use std::path::PathBuf;
 use std::time::Duration;
 
@@ -15,7 +14,7 @@ use gpui_kit::component::{ActiveTheme as _, Icon, IconName, Sizable as _, h_flex
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
 
-use code_code_core::git::{Change, ChangeKind};
+use code_code_core::git::{Change, ChangeKind, ChangeNode, change_tree};
 use code_code_core::handle::WeakWorkspaceHandle;
 use code_code_core::paths::same_path;
 use code_code_core::state::{ChangesLayout, SharedState};
@@ -347,40 +346,16 @@ fn build_list(changes: &[Change]) -> Vec<TreeItem> {
 /// Folders and files of the changes, every folder expanded; a chain of folders with
 /// one child each collapses into one row ("src/Api/Controllers"), as in VS Code.
 fn build_tree(changes: &[Change]) -> Vec<TreeItem> {
-    #[derive(Default)]
-    struct Dir {
-        dirs: BTreeMap<String, Dir>,
-        files: Vec<(String, usize)>,
+    fn items(nodes: Vec<ChangeNode>) -> Vec<TreeItem> {
+        nodes
+            .into_iter()
+            .map(|node| match node {
+                ChangeNode::Folder { path, label, children } => TreeItem::new(folder_id(&path), label).children(items(children)).expanded(true),
+                ChangeNode::File { ix, name } => TreeItem::new(file_id(ix), name),
+            })
+            .collect()
     }
-    let mut top = Dir::default();
-    for (ix, change) in changes.iter().enumerate() {
-        let mut parts: Vec<&str> = change.rel.split('/').collect();
-        let name = parts.pop().unwrap_or_default().to_string();
-        let mut dir = &mut top;
-        for part in parts {
-            dir = dir.dirs.entry(part.to_string()).or_default();
-        }
-        dir.files.push((name, ix));
-    }
-    fn items(dir: Dir, prefix: &str) -> Vec<TreeItem> {
-        let mut out = Vec::new();
-        for (name, mut sub) in dir.dirs {
-            let mut label = name;
-            while sub.files.is_empty() && sub.dirs.len() == 1 {
-                let (next, inner) = sub.dirs.into_iter().next().unwrap_or_default();
-                label = format!("{label}/{next}");
-                sub = inner;
-            }
-            let path = format!("{prefix}{label}/");
-            let children = items(sub, &path);
-            out.push(TreeItem::new(folder_id(&path), label).children(children).expanded(true));
-        }
-        for (name, ix) in dir.files {
-            out.push(TreeItem::new(file_id(ix), name));
-        }
-        out
-    }
-    items(top, "")
+    items(change_tree(changes.iter().map(|change| change.rel.as_str()).enumerate()))
 }
 
 #[cfg(test)]

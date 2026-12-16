@@ -15,9 +15,6 @@ use gpui_kit::{
 };
 use loft_protocol::PermissionMode;
 
-/// The rounding of a group of rows.
-const GROUP_RADIUS: Pixels = px(20.);
-
 /// The room between groups.
 const GROUP_GAP: Pixels = px(16.);
 
@@ -220,16 +217,9 @@ impl ModelPicker {
     }
 }
 
-/// `rows` on one rounded surface, a line between each two.
+/// `rows` on one rounded surface, a line the width of the rows between each two.
 fn group(rows: Vec<AnyElement>, p: &Palette) -> AnyElement {
-    let mut lined = Vec::new();
-    for row in rows {
-        if !lined.is_empty() {
-            lined.push(div().h_px().bg(p.border).into_any_element());
-        }
-        lined.push(row);
-    }
-    v_flex().rounded(GROUP_RADIUS).bg(p.elevated).overflow_hidden().children(lined).into_any_element()
+    code_code_touch_kit::group(rows, p.elevated, p.border, px(0.)).into_any_element()
 }
 
 /// A choice, `id`, saying `title` over `detail`, in the accent and checked

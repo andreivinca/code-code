@@ -1,7 +1,10 @@
 package dev.gpui.mobile;
 
 import android.app.NativeActivity;
+import android.content.ActivityNotFoundException;
+import android.content.Intent;
 import android.content.pm.PackageManager;
+import android.net.Uri;
 import android.os.Build;
 import android.os.Bundle;
 import android.text.Editable;
@@ -21,6 +24,7 @@ import android.view.inputmethod.InputConnectionWrapper;
 import android.view.inputmethod.InputContentInfo;
 import android.view.inputmethod.InputMethodManager;
 import android.widget.EditText;
+import android.widget.Toast;
 import android.window.OnBackInvokedDispatcher;
 import java.io.ByteArrayOutputStream;
 import java.io.IOException;
@@ -38,7 +42,29 @@ public class GpuiInputActivity extends NativeActivity {
      */
     private static final String[] CONTENT_TYPES = {"image/*"};
 
+    /**
+     * The most the keyboard may paste at once: what a chat attaches. Larger content stops
+     * being read once it passes this, rather than being held whole first.
+     */
+    private static final int MAX_PASTED_BYTES = 20 * 1024 * 1024;
+
+    /**
+     * What the focused field is for, as Rust's {@code TextField} names it: lines of text
+     * (Enter breaks the line), a line (Done hides the keyboard), a line that seeks (Search
+     * presses Enter in it), and a secret (Go presses Enter in it).
+     */
+    private static final int FIELD_MULTI_LINE = 0;
+    private static final int FIELD_SINGLE_LINE = 1;
+    private static final int FIELD_SEARCH = 2;
+    private static final int FIELD_PASSWORD = 3;
+
     private InputProxy input;
+
+    /** What the focused field is for: one of the {@code FIELD_} kinds. */
+    private int field = FIELD_MULTI_LINE;
+
+    /** The keyboard type Rust asked for last, which a field's kind refines when it is the default. */
+    private int keyboardType;
 
     /**
      * Tells Rust whether an accessibility client (a screen reader, or UiAutomation, which
@@ -85,6 +111,18 @@ public class GpuiInputActivity extends NativeActivity {
         runOnUiThread(() -> moveTaskToBack(true));
     }
 
+    /** Opens {@code url} in the app the user has for it, a browser for a web page. */
+    public void gpuiOpenUrl(String url) {
+        Uri uri = Uri.parse(url);
+        runOnUiThread(() -> {
+            try {
+                startActivity(new Intent(Intent.ACTION_VIEW, uri));
+            } catch (ActivityNotFoundException error) {
+                Log.w(TAG, "no app opens links of scheme " + uri.getScheme());
+            }
+        });
+    }
+
     /**
      * Tells Rust how much of the window the soft keyboard covers. Since Android 15 an app
      * targeting it is drawn edge to edge, and adjustResize no longer shrinks its window
@@ -121,7 +159,7 @@ public class GpuiInputActivity extends NativeActivity {
         return view;
     }
 
-    public void gpuiShowKeyboard(int keyboardType, long session) {
+    public void gpuiShowKeyboard(int keyboardType, int field, long session) {
         runOnUiThread(() -> {
             if (input == null) {
                 input = new InputProxy();
@@ -130,21 +168,64 @@ public class GpuiInputActivity extends NativeActivity {
                 addContentView(input, new ViewGroup.LayoutParams(1, 1));
             }
             input.reset(session);
-            int type = InputType.TYPE_CLASS_TEXT | InputType.TYPE_TEXT_FLAG_MULTI_LINE;
-            switch (keyboardType) {
-                case 1: type = InputType.TYPE_CLASS_TEXT | InputType.TYPE_TEXT_VARIATION_EMAIL_ADDRESS; break;
-                case 2: type = InputType.TYPE_CLASS_PHONE; break;
-                case 3: type = InputType.TYPE_CLASS_NUMBER; break;
-                case 4: type = InputType.TYPE_CLASS_TEXT | InputType.TYPE_TEXT_VARIATION_URI; break;
-                case 5: type = InputType.TYPE_CLASS_NUMBER | InputType.TYPE_NUMBER_FLAG_DECIMAL; break;
-            }
-            input.setInputType(type);
-            input.setImeOptions(EditorInfo.IME_FLAG_NO_EXTRACT_UI);
+            this.keyboardType = keyboardType;
+            this.field = field;
+            applyField();
             input.requestFocus();
             InputMethodManager imm = (InputMethodManager) getSystemService(INPUT_METHOD_SERVICE);
             imm.restartInput(input);
             imm.showSoftInput(input, InputMethodManager.SHOW_IMPLICIT);
         });
+    }
+
+    /**
+     * The focused field is for {@code field} now: the keyboard up starts over for it, in the
+     * same session, keeping what the proxy holds.
+     */
+    public void gpuiSetTextField(int field) {
+        runOnUiThread(() -> {
+            this.field = field;
+            if (input == null || !input.hasFocus()) return;
+            input.restartFor(this::applyField);
+        });
+    }
+
+    /** Has the proxy take the input type and the action key of the focused field. */
+    private void applyField() {
+        int type;
+        int options = EditorInfo.IME_FLAG_NO_EXTRACT_UI;
+        switch (field) {
+            case FIELD_SINGLE_LINE:
+                type = InputType.TYPE_CLASS_TEXT;
+                options |= EditorInfo.IME_ACTION_DONE;
+                break;
+            case FIELD_SEARCH:
+                type = InputType.TYPE_CLASS_TEXT;
+                options |= EditorInfo.IME_ACTION_SEARCH;
+                break;
+            case FIELD_PASSWORD:
+                type = InputType.TYPE_CLASS_TEXT | InputType.TYPE_TEXT_VARIATION_PASSWORD;
+                options |= EditorInfo.IME_ACTION_GO | EditorInfo.IME_FLAG_NO_PERSONALIZED_LEARNING;
+                break;
+            default:
+                type = InputType.TYPE_CLASS_TEXT | InputType.TYPE_TEXT_FLAG_MULTI_LINE | InputType.TYPE_TEXT_FLAG_CAP_SENTENCES;
+                break;
+        }
+        switch (keyboardType) {
+            case 1: type = InputType.TYPE_CLASS_TEXT | InputType.TYPE_TEXT_VARIATION_EMAIL_ADDRESS; break;
+            case 2: type = InputType.TYPE_CLASS_PHONE; break;
+            case 3: type = InputType.TYPE_CLASS_NUMBER; break;
+            case 4: type = InputType.TYPE_CLASS_TEXT | InputType.TYPE_TEXT_VARIATION_URI; break;
+            case 5: type = InputType.TYPE_CLASS_NUMBER | InputType.TYPE_NUMBER_FLAG_DECIMAL; break;
+        }
+        input.setInputType(type);
+        input.setImeOptions(options);
+    }
+
+    /** Hides the keyboard, leaving the field focused in GPUI: a tap on it brings the keyboard back. */
+    private void hideKeyboard() {
+        InputMethodManager imm = (InputMethodManager) getSystemService(INPUT_METHOD_SERVICE);
+        imm.hideSoftInputFromWindow(input.getWindowToken(), 0);
     }
 
     public void gpuiHideKeyboard(long session) {
@@ -201,6 +282,18 @@ public class GpuiInputActivity extends NativeActivity {
         }
 
         /**
+         * Changes the proxy with {@code change} (its input type, its action key) without
+         * the edit reaching Rust, then has the keyboard start over on it.
+         */
+        void restartFor(Runnable change) {
+            depth++;
+            change.run();
+            depth = 0;
+            generation++;
+            ((InputMethodManager) getSystemService(INPUT_METHOD_SERVICE)).restartInput(this);
+        }
+
+        /**
          * Hold {@code next} with the selection from {@code start} to {@code end}, in
          * session {@code nextSession}. The keyboard starts over when the text changed or
          * it was composing, as it does when a native field's text is set.
@@ -241,7 +334,8 @@ public class GpuiInputActivity extends NativeActivity {
         @Override public InputConnection onCreateInputConnection(EditorInfo info) {
             InputConnection connection = super.onCreateInputConnection(info);
             if (connection == null) return null;
-            info.contentMimeTypes = CONTENT_TYPES;
+            // Only a composer takes images: never a password, whose keyboard keeps no clipboard.
+            if (field == FIELD_MULTI_LINE) info.contentMimeTypes = CONTENT_TYPES;
             final int connectionGeneration = generation;
             return new InputConnectionWrapper(connection, false) {
                 @Override public boolean beginBatchEdit() {
@@ -304,10 +398,19 @@ public class GpuiInputActivity extends NativeActivity {
                         return true;
                     }
                     if (event.getKeyCode() == KeyEvent.KEYCODE_ENTER) {
-                        if (event.getAction() == KeyEvent.ACTION_DOWN) commitText("\n", 1);
+                        if (event.getAction() == KeyEvent.ACTION_DOWN) enter();
                         return true;
                     }
                     return super.sendKeyEvent(event);
+                }
+                /** Enter: a new line in lines of text, else Enter pressed in the field. */
+                private void enter() {
+                    if (field == FIELD_MULTI_LINE) {
+                        commitText("\n", 1);
+                        return;
+                    }
+                    finishComposingText();
+                    nativeImeAction(session);
                 }
                 /** The keyboard's Delete key: the selection, else the character before the cursor. */
                 private void deleteBack() {
@@ -329,27 +432,31 @@ public class GpuiInputActivity extends NativeActivity {
                         }
                     }
                     String type = content.getDescription().getMimeType(0);
-                    new Thread(() -> pasteContent(content, type)).start();
+                    long pastedIn = session;
+                    new Thread(() -> pasteContent(content, type, pastedIn)).start();
                     return true;
                 }
                 @Override public boolean performEditorAction(int action) {
                     if (connectionGeneration != generation) return false;
                     if (action == EditorInfo.IME_ACTION_DONE) {
                         finishComposingText();
-                        nativeImeDone(session);
+                        hideKeyboard();
                         return true;
                     }
-                    return commitText("\n", 1);
+                    enter();
+                    if (action == EditorInfo.IME_ACTION_SEARCH) hideKeyboard();
+                    return true;
                 }
             };
         }
     }
 
     /**
-     * Reads what the keyboard pasted and hands it to Rust, off the UI thread: a content
-     * provider may take a while to give up an image.
+     * Reads what the keyboard pasted in input session {@code session} and hands it to Rust,
+     * off the UI thread: a content provider may take a while to give up an image. Rust
+     * drops it if the keyboard has moved to another field meanwhile.
      */
-    private void pasteContent(InputContentInfo content, String type) {
+    private void pasteContent(InputContentInfo content, String type, long session) {
         try (InputStream in = getContentResolver().openInputStream(content.getContentUri())) {
             if (in == null) {
                 return;
@@ -357,9 +464,13 @@ public class GpuiInputActivity extends NativeActivity {
             ByteArrayOutputStream bytes = new ByteArrayOutputStream();
             byte[] chunk = new byte[64 * 1024];
             for (int read = in.read(chunk); read > 0; read = in.read(chunk)) {
+                if (bytes.size() + read > MAX_PASTED_BYTES) {
+                    runOnUiThread(() -> Toast.makeText(this, "That is larger than " + MAX_PASTED_BYTES / (1024 * 1024) + " MB: it can't be attached.", Toast.LENGTH_LONG).show());
+                    return;
+                }
                 bytes.write(chunk, 0, read);
             }
-            nativeKeyboardContent(type, bytes.toByteArray());
+            nativeKeyboardContent(session, type, bytes.toByteArray());
         } catch (IOException | SecurityException error) {
             Log.w(TAG, "couldn't read what the keyboard pasted", error);
         } finally {
@@ -372,11 +483,13 @@ public class GpuiInputActivity extends NativeActivity {
 
     private static native void nativeImeDone(long session);
 
+    private static native void nativeImeAction(long session);
+
     private static native void nativeA11yClients(boolean connected);
 
     private static native void nativeKeyboardHeight(int height);
 
     private static native void nativeBack();
 
-    private static native void nativeKeyboardContent(String type, byte[] bytes);
+    private static native void nativeKeyboardContent(long session, String type, byte[] bytes);
 }

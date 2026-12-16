@@ -107,11 +107,20 @@ pub struct Setup {
     pub dial: Arc<dyn Dial>,
 }
 
+/// A screen of the phone, which asks the phone what to show next.
+trait PhoneScreen: Render + EventEmitter<Ask> {
+    /// The user sees the screen now, or no longer: another went above it, or
+    /// the app went to the background.
+    fn set_visible(&mut self, _visible: bool, _cx: &mut Context<Self>) {}
+}
+
 /// What fills the phone's screen.
 pub struct Phone {
     fleet: Entity<Fleet>,
     /// The screens, the one shown last.
     screens: Vec<Screen>,
+    /// Whether the app is in the foreground.
+    active: bool,
     /// Holds the keys while no field of a screen does, so that Back reaches the phone.
     focus: FocusHandle,
     /// Runs for [`LEAVING`] after a Back on the first screen: meanwhile a
@@ -125,11 +134,17 @@ pub struct Phone {
     _sheet_back: Subscription,
 }
 
+/// Tells a screen whether the user sees it ([`PhoneScreen::set_visible`]).
+type TellVisible = Box<dyn Fn(bool, &mut App)>;
+
 /// A screen on the stack.
 struct Screen {
     view: AnyView,
     /// Where the user is on it, to come back to next time.
     place: Option<Place>,
+    /// Whether the user sees it, as it was last told.
+    visible: bool,
+    tell_visible: TellVisible,
     _asks: Subscription,
 }
 
@@ -144,15 +159,26 @@ impl Phone {
             fleet
         });
         let foreground = cx.observe_window_activation(window, |phone, window, cx| {
-            if window.is_window_active() {
+            phone.active = window.is_window_active();
+            if phone.active {
                 phone.resume(cx);
             }
+            phone.tell_visible(cx);
         });
         let focus = cx.focus_handle();
         focus.focus(window, cx);
         let focus_lost = cx.on_focus_lost(window, |phone, window, cx| phone.focus.focus(window, cx));
         let sheet_back = cx.intercept_keystrokes(close_sheet_on_back);
-        let mut phone = Self { fleet: fleet.clone(), screens: Vec::new(), focus, leaving: None, _foreground: foreground, _focus_lost: focus_lost, _sheet_back: sheet_back };
+        let mut phone = Self {
+            fleet: fleet.clone(),
+            screens: Vec::new(),
+            active: window.is_window_active(),
+            focus,
+            leaving: None,
+            _foreground: foreground,
+            _focus_lost: focus_lost,
+            _sheet_back: sheet_back,
+        };
         phone.push(cx.new(|cx| home::HomeScreen::new(fleet, cx)), None, window, cx);
         if let Some(last) = last {
             phone.restore(last, window, cx);
@@ -225,7 +251,7 @@ impl Phone {
                 self.push(cx.new(|cx| machine::MachineScreen::new(fleet, machine, window, cx)), Some(place), window, cx);
             }
             Ask::Forgotten | Ask::Reached => {
-                self.screens.truncate(1);
+                self.keep_screens(1, cx);
                 self.visited(cx);
             }
             Ask::Browse(id) => {
@@ -288,17 +314,44 @@ impl Phone {
     }
 
     /// Show `screen` above the others, the user at `place` on it.
-    fn push<S: Render + EventEmitter<Ask>>(&mut self, screen: Entity<S>, place: Option<Place>, window: &mut Window, cx: &mut Context<Self>) {
+    fn push<S: PhoneScreen>(&mut self, screen: Entity<S>, place: Option<Place>, window: &mut Window, cx: &mut Context<Self>) {
         let asks = cx.subscribe_in(&screen, window, |phone, _, ask: &Ask, window, cx| phone.ask(ask, window, cx));
-        self.screens.push(Screen { view: screen.into(), place, _asks: asks });
+        let told = screen.downgrade();
+        let tell_visible = Box::new(move |visible: bool, cx: &mut App| {
+            let _ = told.update(cx, |screen, cx| screen.set_visible(visible, cx));
+        });
+        self.screens.push(Screen { view: screen.into(), place, visible: false, tell_visible, _asks: asks });
         self.visited(cx);
     }
 
     /// Leave the screen shown for the one below; the first one stays.
     fn pop(&mut self, cx: &mut Context<Self>) {
         if self.screens.len() > 1 {
-            self.screens.pop();
+            self.keep_screens(self.screens.len() - 1, cx);
             self.visited(cx);
+        }
+    }
+
+    /// Leave the screens above the first `count`, each told the user no longer sees it.
+    fn keep_screens(&mut self, count: usize, cx: &mut Context<Self>) {
+        for screen in self.screens.drain(count..) {
+            if screen.visible {
+                (screen.tell_visible)(false, cx);
+            }
+        }
+    }
+
+    /// Tell each screen whether the user sees it: the one shown, while the app
+    /// is in the foreground.
+    fn tell_visible(&mut self, cx: &mut Context<Self>) {
+        let shown = self.screens.len().saturating_sub(1);
+        let active = self.active;
+        for (ix, screen) in self.screens.iter_mut().enumerate() {
+            let visible = active && ix == shown;
+            if screen.visible != visible {
+                screen.visible = visible;
+                (screen.tell_visible)(visible, cx);
+            }
         }
     }
 
@@ -307,10 +360,11 @@ impl Phone {
         self.screens.last().and_then(|screen| screen.place.clone())
     }
 
-    /// The screen shown changed: kept for next time, and drawn.
+    /// The screen shown changed: kept for next time, told the user sees it, and drawn.
     fn visited(&mut self, cx: &mut Context<Self>) {
         let place = self.place();
         self.fleet.update(cx, |fleet, _| fleet.visit(place));
+        self.tell_visible(cx);
         cx.notify();
     }
 }

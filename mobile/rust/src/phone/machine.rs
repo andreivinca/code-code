@@ -4,13 +4,14 @@
 //! shows its Lead and projects.
 
 use agent_chat_ui::theme::Palette;
-use code_code_remote_client::ssh::Untrusted;
+use code_code_remote_client::ssh::{Target, Untrusted};
 use gpui_kit::assets::IconName;
-use gpui_kit::component::input::InputState;
+use gpui_kit::component::input::{InputEvent, InputState};
 use gpui_kit::{AnyElement, AppContext as _, Context, Entity, EventEmitter, IntoElement, ParentElement as _, Render, Window, div};
 
-use super::{Ask, ui};
+use super::{Ask, PhoneScreen, ui};
 use crate::fleet::Fleet;
+use crate::keyboard::{self, Field, Followed};
 use crate::machine::{Connection, Machine};
 
 /// A machine's screen.
@@ -21,9 +22,12 @@ pub(super) struct MachineScreen {
     password: Entity<InputState>,
     /// Why what the user asked didn't happen.
     error: Option<String>,
+    _keyboard: Followed,
 }
 
 impl EventEmitter<Ask> for MachineScreen {}
+
+impl PhoneScreen for MachineScreen {}
 
 impl MachineScreen {
     pub(super) fn new(fleet: Entity<Fleet>, machine: Entity<Machine>, window: &mut Window, cx: &mut Context<Self>) -> Self {
@@ -36,7 +40,14 @@ impl MachineScreen {
         })
         .detach();
         let password = cx.new(|cx| InputState::new(window, cx).masked(true));
-        let screen = Self { fleet, machine, password, error: None };
+        cx.subscribe_in(&password, window, |this, _, event: &InputEvent, window, cx| {
+            if let InputEvent::PressEnter { .. } = event {
+                this.sign_in(window, cx);
+            }
+        })
+        .detach();
+        let keyboard = keyboard::follow(&password, Field::Password, window, cx);
+        let screen = Self { fleet, machine, password, error: None, _keyboard: keyboard };
         screen.focus_password(window, cx);
         screen
     }
@@ -94,11 +105,11 @@ impl MachineScreen {
         shown
     }
 
-    /// The screen when the machine showed another host key than the one
-    /// trusted for it.
-    fn untrusted(&self, untrusted: &Untrusted, name: &str, p: &Palette, cx: &mut Context<Self>) -> Vec<AnyElement> {
+    /// The screen when the machine named `name` at `target` showed another
+    /// host key than the one trusted for it.
+    fn untrusted(&self, untrusted: &Untrusted, name: &str, target: &Target, p: &Palette, cx: &mut Context<Self>) -> Vec<AnyElement> {
         let fingerprint = untrusted.fingerprint.clone();
-        let said = format!("{name} shows another host key than before. Someone may be in between: trust the new key only once you know why it changed (the machine was reinstalled, its SSH keys were made again).");
+        let said = format!("{name} ({target}) shows another host key than before. Someone may be in between: trust the new key only once you know why it changed (the machine was reinstalled, its SSH keys were made again).");
         let trust = ui::action("trust", "Trust the new key", false, p).on_click(cx.listener(move |this, _, _, cx| this.trust(fingerprint.clone(), cx)));
         vec![ui::note(said, p.danger, p).into_any_element(), ui::actions().child(trust).into_any_element()]
     }
@@ -120,7 +131,7 @@ impl Render for MachineScreen {
         let shown = match &connection {
             Connection::Connecting => vec![ui::note(format!("Connecting to {}…", profile.target()), p.muted_foreground, &p).into_any_element()],
             Connection::Connected { .. } => Vec::new(),
-            Connection::Untrusted(untrusted) => self.untrusted(untrusted, &profile.name, &p, cx),
+            Connection::Untrusted(untrusted) => self.untrusted(untrusted, &profile.name, &profile.target(), &p, cx),
             Connection::PasswordNeeded { refused } => self.password_needed(*refused, &profile.user, &p, cx),
             Connection::Incompatible(why) => self.retry(why.clone(), p.danger, &p),
             Connection::Unreachable { reason, retrying } => {

@@ -76,7 +76,7 @@ impl ScriptedHost {
 
     /// Where the chat finds the host.
     pub fn place(&self) -> Where {
-        Where::Linked { machine: Some(MACHINE.to_owned()), link: Linked(Arc::new(self.link())) }
+        Where::Linked { machine: Some(MACHINE.to_owned()), id: None, link: Linked(Arc::new(self.link())) }
     }
 
     /// A thread in the folder, sent the first message.

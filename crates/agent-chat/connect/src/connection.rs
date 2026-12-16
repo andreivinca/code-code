@@ -36,6 +36,10 @@ pub enum Where {
     /// `link`, which opens each connection to its host.
     Linked {
         machine: Option<String>,
+        /// What tells the computer from the others reached the same way, for
+        /// what is asked of its host besides the chat (its images); `machine`
+        /// when `None`. Two computers may share a name, never this.
+        id: Option<String>,
         link: Linked,
     },
 }
@@ -91,6 +95,16 @@ impl Where {
             Where::Here { .. } => None,
             Where::Ssh { destination, .. } => Some(destination),
             Where::Linked { machine, .. } => machine.as_deref(),
+        }
+    }
+
+    /// What tells the computer the host runs on from the others the app
+    /// reaches, for what is asked of its host besides the chat; `None` for this one.
+    pub fn route(&self) -> Option<&str> {
+        match self {
+            Where::Here { .. } => None,
+            Where::Ssh { destination, .. } => Some(destination),
+            Where::Linked { machine, id, .. } => id.as_deref().or(machine.as_deref()),
         }
     }
 }

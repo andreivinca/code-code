@@ -2441,11 +2441,12 @@ pub(crate) fn tool_line(
     else {
         return div().into_any_element();
     };
+    let actions = store.read(cx).host_actions();
     if *tool_kind == ToolKind::Subagent {
-        return agent_card(store, model, item, title, p);
+        return agent_card(store, model, item, title, actions.open_agent, p);
     }
     if let Some(published) = crate::artifacts::published(item) {
-        return crate::artifacts::card(store, &model.thread.id, item, published, p);
+        return crate::artifacts::card(store, &model.thread.id, item, published, actions.open_artifact, p);
     }
     // An agent this one started in its own thread (orchestration).
     if crate::store::is_spawn_thread(tool, title) && !*is_error && item.status != ItemStatus::Failed
@@ -2828,11 +2829,14 @@ pub(crate) fn subagent_status(model: &ThreadModel, item: &Item) -> SubagentStatu
     }
 }
 
+/// The card of the subagent `item`, titled `title`: its status, and when the
+/// program showing the chat `opens` subagents, its conversation on a click.
 fn agent_card(
     store: &Entity<AppStore>,
     model: &ThreadModel,
     item: &Item,
     title: &str,
+    opens: bool,
     p: &Palette,
 ) -> AnyElement {
     let SubagentStatus {
@@ -2858,8 +2862,7 @@ fn agent_card(
         .py_1p5()
         .ml(px(-8.))
         .rounded(px(10.))
-        .cursor_pointer()
-        .hover(|d| d.bg(p.hover))
+        .when(opens, |d| d.cursor_pointer().hover(|d| d.bg(p.hover)))
         .child(agent_avatar(
             model.thread.harness.as_str(),
             30.,
@@ -2894,14 +2897,16 @@ fn agent_card(
                 .text_color(p.faint_foreground)
                 .child(e)
         }))
-        .child(
-            Icon::new(IconName::ChevronRight)
-                .xsmall()
-                .text_color(p.faint_foreground),
-        )
-        .on_click(move |_, _, cx| {
-            let (thread_id, item_id) = (thread_id.clone(), item_id.clone());
-            store.update(cx, |s, cx| s.open_agent(thread_id, item_id, cx));
+        .when(opens, |d| {
+            d.child(
+                Icon::new(IconName::ChevronRight)
+                    .xsmall()
+                    .text_color(p.faint_foreground),
+            )
+            .on_click(move |_, _, cx| {
+                let (thread_id, item_id) = (thread_id.clone(), item_id.clone());
+                store.update(cx, |s, cx| s.open_agent(thread_id, item_id, cx));
+            })
         })
         .into_any_element()
 }

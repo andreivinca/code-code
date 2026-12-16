@@ -19,14 +19,11 @@ mod view_key;
 use std::path::{Path, PathBuf};
 
 use code_code_core::plugin::view::{FieldKind, Form, FormField, FormValues, PluginFuture};
-use code_code_core::plugin::{ProjectModel, ProjectPlugin, ToolInstall};
+use code_code_core::plugin::{icons, ProjectModel, ProjectPlugin, ToolInstall};
 
 pub use model::SqlServer;
 use drivers::Engine;
 use settings::{SETTINGS_FILE, ServerSettings};
-
-/// A database: a cylinder.
-const ICON: &str = r##"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><ellipse cx="12" cy="5" rx="8" ry="3"/><path d="M4 5v14c0 1.66 3.58 3 8 3s8-1.34 8-3V5"/><path d="M4 12c0 1.66 3.58 3 8 3s8-1.34 8-3"/></svg>"##;
 
 pub struct SqlPlugin;
 
@@ -50,7 +47,7 @@ impl ProjectPlugin for SqlPlugin {
     }
 
     fn icon(&self) -> &'static str {
-        ICON
+        icons::SQL
     }
 
     /// The drivers are part of code-code.
