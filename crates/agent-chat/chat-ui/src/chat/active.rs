@@ -65,7 +65,7 @@ impl ActiveList {
 }
 
 impl ChatView {
-    /// The active threads as the switch shows them, in the order they became active.
+    /// The active threads as the switch shows them, the latest to become active first.
     fn dots(&self, cx: &gpui_kit::App) -> Vec<ActiveDot> {
         let store = self.store.read(cx);
         let shown = store.selected.as_ref();

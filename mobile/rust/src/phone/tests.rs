@@ -502,6 +502,47 @@ fn an_image_the_keyboard_pastes_is_attached_to_the_message(cx: &mut TestAppConte
     fixture.wait("attachment-x-0", false, cx);
 }
 
+/// An image pasted with nothing typed is a message: send takes it to the
+/// machine, where it waits for the agent's turn to end.
+#[gpui_kit::test]
+fn an_image_pasted_alone_is_sent(cx: &mut TestAppContext) {
+    let (fixture, mut watcher) = paste_an_image_alone(cx);
+    fixture.tap("send", cx);
+    let model = fixture.runtime.block_on(watcher.until(|model| !model.queue.is_empty()));
+    assert_eq!(model.queue[0].attachments.len(), 1);
+    assert!(!fixture.shows(&ElementId::from(SharedString::from("attachment-x-0")), cx), "the image stayed in the composer");
+}
+
+/// An image sent alone that doesn't reach the machine goes back into the
+/// composer, as a message's text does.
+#[gpui_kit::test]
+fn an_image_sent_alone_while_the_machine_is_gone_stays_in_the_composer(cx: &mut TestAppContext) {
+    let (fixture, _watcher) = paste_an_image_alone(cx);
+    fixture.machine.hang_up();
+    fixture.wait_connection("unreachable", |connection| matches!(connection, Connection::Unreachable { .. }), cx);
+    fixture.tap("send", cx);
+    fixture.wait("attachment-x-0", false, cx);
+}
+
+/// Open the conversation, its agent waiting for an approval, and paste an
+/// image into its empty composer.
+fn paste_an_image_alone(cx: &mut TestAppContext) -> (Fixture, Watcher) {
+    let fixture = Fixture::start(cx, Layout::Phone, Some(FINGERPRINT), None, |_| None);
+    let mut watcher = fixture.runtime.block_on(Watcher::of(fixture.machine.host()));
+    let api = fixture.the_project_named(PROJECT);
+    let machine = fixture.profile.id.clone();
+    fixture.ask(Ask::Project { machine, project: api }, cx);
+    fixture.tap(SharedString::from(format!("thread-{}", watcher.thread_id())), cx);
+    fixture.runtime.block_on(watcher.until(|model| open_request(model).is_some()));
+    fixture.wait("stop", false, cx);
+    fixture.tap("input-state", cx);
+    let image = gpui_kit::Image::from_bytes(gpui_kit::ImageFormat::Png, IMAGE.to_vec());
+    let paste = agent_chat_ui::chat::PasteContent(gpui_kit::ClipboardItem::new_image(&image));
+    cx.update_window(fixture.window, |_, window, cx| window.dispatch_action(Box::new(paste), cx)).unwrap();
+    fixture.wait("send", false, cx);
+    (fixture, watcher)
+}
+
 /// While the agent works the composer's button stops it, and once a message
 /// is typed it sends it to the queue: a phone's Enter only breaks the line.
 #[gpui_kit::test]

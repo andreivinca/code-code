@@ -359,11 +359,19 @@ impl ChatView {
             return;
         }
         let typed = composer.read(cx).value().to_string();
-        let mut parts: Vec<String> = unsent.into_iter().map(|m| m.text).collect();
+        let mut parts = Vec::new();
+        let mut images = Vec::new();
+        for message in unsent {
+            if !message.text.is_empty() {
+                parts.push(message.text);
+            }
+            images.extend(message.images);
+        }
         if !typed.trim().is_empty() {
             parts.push(typed);
         }
         composer.update(cx, |c, cx| c.set_value(parts.join("\n\n"), window, cx));
+        self.add_images(thread_id, images, cx);
     }
 
     fn composer_for(

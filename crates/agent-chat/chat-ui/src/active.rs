@@ -28,7 +28,7 @@ pub struct ActiveThread {
     pub touched_at_ms: i64,
 }
 
-/// What keeps the chat's active threads, in the order they became active.
+/// What keeps the chat's active threads, the latest to become active first.
 pub trait ActiveThreads {
     /// The active threads.
     fn list(&self) -> Vec<ActiveThread>;
@@ -146,7 +146,7 @@ fn is_busy(status: ThreadStatus) -> bool {
     matches!(status, ThreadStatus::Running | ThreadStatus::WaitingApproval)
 }
 
-/// `active` with `id` at its end, unless it is there already, touched at `now_ms`
+/// `active` with `id` at its start, unless it is there already, touched at `now_ms`
 /// and read.
 fn opened(mut active: Vec<ActiveThread>, id: &ThreadId, now_ms: i64) -> Vec<ActiveThread> {
     match active.iter_mut().find(|thread| &thread.id == id) {
@@ -154,13 +154,13 @@ fn opened(mut active: Vec<ActiveThread>, id: &ThreadId, now_ms: i64) -> Vec<Acti
             thread.unread = false;
             thread.touched_at_ms = now_ms;
         }
-        None => active.push(ActiveThread { id: id.clone(), unread: false, touched_at_ms: now_ms }),
+        None => active.insert(0, ActiveThread { id: id.clone(), unread: false, touched_at_ms: now_ms }),
     }
     active
 }
 
 /// `active` with `id` touched at `now_ms`, unread when `unread`; `id` is added at the
-/// end when it is not there.
+/// start when it is not there.
 fn touched(active: Vec<ActiveThread>, id: &ThreadId, unread: bool, now_ms: i64) -> Vec<ActiveThread> {
     let mut active = opened(active, id, now_ms);
     if let Some(thread) = active.iter_mut().find(|thread| &thread.id == id) {
@@ -198,7 +198,7 @@ impl AppStore {
         self.active = threads;
     }
 
-    /// The active threads the chat lists, in the order they became active.
+    /// The active threads the chat lists, the latest to become active first.
     pub fn active_threads(&self) -> Vec<(ActiveThread, &Thread)> {
         self.active
             .list()
@@ -306,11 +306,11 @@ mod tests {
     }
 
     #[test]
-    fn opening_adds_a_thread_at_the_end_and_reads_it() {
-        let list = vec![active("a", false, 1), active("b", true, 1)];
+    fn opening_adds_a_thread_at_the_start_and_reads_it() {
+        let list = vec![active("b", true, 1), active("a", false, 1)];
         let list = opened(list, &ThreadId("b".into()), 5);
         let list = opened(list, &ThreadId("c".into()), 6);
-        assert_eq!(list, vec![active("a", false, 1), active("b", false, 5), active("c", false, 6)]);
+        assert_eq!(list, vec![active("c", false, 6), active("b", false, 5), active("a", false, 1)]);
     }
 
     #[test]

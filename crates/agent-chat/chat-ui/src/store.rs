@@ -1917,6 +1917,103 @@ pub enum Row {
     Queued(u64),
 }
 
+impl Row {
+    /// Whether `other` is this row, what it shows maybe changed since: the
+    /// same item, run of tools, turn header, step or footer. A step whose
+    /// tools grew, a header whose counts went up, a step no longer active
+    /// once the agent is thinking again: each is still the row the reader
+    /// may be in.
+    fn is_same_as(&self, other: &Row) -> bool {
+        match (self, other) {
+            (Row::ToolGroup { members: a }, Row::ToolGroup { members: b }) => a.first() == b.first(),
+            (Row::Work { turn_ix: a, .. }, Row::Work { turn_ix: b, .. }) => a == b,
+            (Row::WorkRollup { key: a, .. }, Row::WorkRollup { key: b, .. }) => a == b,
+            (
+                Row::WorkStep { reasoning: a, tools: a_tools, .. },
+                Row::WorkStep { reasoning: b, tools: b_tools, .. },
+            ) => a == b && a_tools.first() == b_tools.first(),
+            _ => self == other,
+        }
+    }
+}
+
+/// How the rows changed from one rebuild to the next, as the virtual list
+/// takes it: rows put in place of others, and rows kept but changed.
+#[derive(Debug, Default, PartialEq)]
+struct RowChanges {
+    /// The old rows that went, and how many new rows took their place.
+    spliced: Option<(std::ops::Range<usize>, usize)>,
+    /// The rows kept whose content changed, at their new index: measured
+    /// again where they are, so a reader inside one stays where they read.
+    changed: Vec<usize>,
+}
+
+/// What changed from the rows `old` to the rows `new`: the rows both start
+/// and end with stay, measured again where they changed, and the rows
+/// between them are replaced.
+fn row_changes(old: &[Row], new: &[Row]) -> RowChanges {
+    let same = |(a, b): &(&Row, &Row)| a.is_same_as(b);
+    let prefix = old.iter().zip(new).take_while(same).count();
+    let room = old.len().min(new.len()) - prefix;
+    let suffix = old.iter().rev().zip(new.iter().rev()).take(room).take_while(same).count();
+    let replaced = prefix..old.len() - suffix;
+    let added = new.len() - suffix - prefix;
+    let spliced = (!replaced.is_empty() || added > 0).then_some((replaced, added));
+    let kept = (0..prefix).chain(new.len() - suffix..new.len());
+    let shift = new.len() as isize - old.len() as isize;
+    let changed = kept
+        .filter(|&ix| {
+            let old_ix = if ix < prefix { ix } else { (ix as isize - shift) as usize };
+            old[old_ix] != new[ix]
+        })
+        .collect();
+    RowChanges { spliced, changed }
+}
+
+#[cfg(test)]
+mod row_changes_tests {
+    use super::*;
+
+    fn step(reasoning: usize, tools: &[usize], active: bool) -> Row {
+        Row::WorkStep { reasoning: Some(reasoning), tools: tools.to_vec(), active, first: false, last: false }
+    }
+
+    #[test]
+    fn rows_that_stay_alike_change_nothing() {
+        let rows = vec![Row::Item(0), step(1, &[2], true)];
+        assert_eq!(row_changes(&rows, &rows), RowChanges::default());
+    }
+
+    #[test]
+    fn thinking_again_measures_the_last_step_again_and_adds_its_row() {
+        let old = vec![Row::Item(0), step(1, &[2], true)];
+        let new = vec![Row::Item(0), step(1, &[2], false), Row::Pending];
+        assert_eq!(row_changes(&old, &new), RowChanges { spliced: Some((2..2, 1)), changed: vec![1] });
+    }
+
+    #[test]
+    fn a_header_whose_counts_went_up_keeps_the_steps_under_it() {
+        let header = |steps| Row::Work { turn_ix: 0, open: true, stats: WorkStats { steps, ..WorkStats::default() } };
+        let old = vec![header(1), step(1, &[2], true)];
+        let new = vec![header(2), step(1, &[2], false), step(3, &[], true)];
+        assert_eq!(row_changes(&old, &new), RowChanges { spliced: Some((2..2, 1)), changed: vec![0, 1] });
+    }
+
+    #[test]
+    fn rows_after_a_replaced_one_are_kept_at_their_new_index() {
+        let old = vec![Row::Item(0), Row::Pending, Row::Item(5), Row::Queued(1)];
+        let new = vec![Row::Item(0), step(1, &[2], true), step(3, &[4], true), Row::Item(5), Row::Queued(1)];
+        assert_eq!(row_changes(&old, &new), RowChanges { spliced: Some((1..2, 2)), changed: vec![] });
+    }
+
+    #[test]
+    fn a_row_that_went_is_spliced_out() {
+        let old = vec![Row::Item(0), step(1, &[2], false), Row::Pending];
+        let new = vec![Row::Item(0), step(1, &[2], true)];
+        assert_eq!(row_changes(&old, &new), RowChanges { spliced: Some((2..3, 0)), changed: vec![1] });
+    }
+}
+
 /// How long a running turn must sit with nothing in progress before the
 /// timeline says "Thinking…".
 const PENDING_AFTER: Duration = Duration::from_millis(700);
@@ -2679,23 +2776,12 @@ impl ThreadState {
     /// the last rebuild, so the rows that stay keep their heights and the
     /// reader stays where they are.
     fn splice_rows(&mut self, old: &[Row], changed_row: Option<usize>, cx: &mut Context<Self>) {
-        let new_len = self.rows.len();
-        let common = old
-            .iter()
-            .zip(&self.rows)
-            .take_while(|(a, b)| a == b)
-            .count();
+        let changes = row_changes(old, &self.rows);
         self.scroller.update(cx, |s, cx| {
-            if common == old.len() {
-                // Pure append (the common streaming case).
-                if new_len > old.len() {
-                    s.append(new_len - old.len(), cx);
-                }
-            } else {
-                // Rows from `common` changed shape (e.g. a tool group grew).
-                s.splice(common..old.len(), new_len - common, cx);
+            if let Some((replaced, added)) = changes.spliced {
+                s.splice(replaced, added, cx);
             }
-            if let Some(row) = changed_row {
+            for row in changes.changed.into_iter().chain(changed_row) {
                 s.remeasure_items(row..row + 1, cx);
             }
         });

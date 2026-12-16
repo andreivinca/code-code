@@ -72,6 +72,12 @@ Changed to fix what code-code's app ran into:
   waits for the main loop: a paste that would pass it is dropped. It carries
   the input session it was pasted in: it is dropped when the keyboard has
   moved to another field meanwhile, rather than landing there.
+- `GpuiInputActivity.java`: the keyboard's Delete key is taken as a native
+  field's key listener takes it (`TextKeyListener.backspace`): the selection,
+  else what is before the cursor, inside the word being composed too. Samsung's
+  keyboard sends it while a word is still composed, and the connection's
+  deletions start before that word: Delete removed the space before the word,
+  or nothing when the word began the text.
 - `GpuiInputActivity.java`, `src/android/jni.rs` and `src/android/platform.rs`:
   `open_url` opens the link with an `ACTION_VIEW` Intent (`gpuiOpenUrl`),
   logging only its scheme when it fails. It only logged the whole link before.

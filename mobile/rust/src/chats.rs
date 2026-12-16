@@ -61,7 +61,7 @@ impl Chats {
         Ok(Self { path, saved })
     }
 
-    /// The active threads of the chat of folder `dir` of `machine`, in the order they became active.
+    /// The active threads of the chat of folder `dir` of `machine`, the latest to become active first.
     pub fn active(&self, machine: &str, dir: &str) -> Vec<ActiveThread> {
         self.saved
             .active

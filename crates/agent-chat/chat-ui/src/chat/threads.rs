@@ -321,7 +321,7 @@ impl ChatView {
         }
         let none_match = searching && rows.is_empty();
         // Searching, the threads found are one list; else the active ones come
-        // first, in the order they became active, then the closed ones.
+        // first, the latest to become active first, then the closed ones.
         let (on_top, rest): (Vec<&Thread>, Vec<&Thread>) = match searching {
             true => (Vec::new(), rows),
             false => {

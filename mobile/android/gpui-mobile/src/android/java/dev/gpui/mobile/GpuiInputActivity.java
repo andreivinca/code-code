@@ -11,6 +11,7 @@ import android.text.Editable;
 import android.text.InputType;
 import android.text.Selection;
 import android.text.TextWatcher;
+import android.text.method.TextKeyListener;
 import android.util.Log;
 import android.view.KeyEvent;
 import android.view.View;
@@ -388,7 +389,7 @@ public class GpuiInputActivity extends NativeActivity {
                 @Override public boolean sendKeyEvent(KeyEvent event) {
                     if (connectionGeneration != generation) return false;
                     if (event.getKeyCode() == KeyEvent.KEYCODE_DEL) {
-                        if (event.getAction() == KeyEvent.ACTION_DOWN) deleteBack();
+                        if (event.getAction() == KeyEvent.ACTION_DOWN) deleteBack(event);
                         return true;
                     }
                     if (event.getKeyCode() == KeyEvent.KEYCODE_ENTER) {
@@ -406,14 +407,17 @@ public class GpuiInputActivity extends NativeActivity {
                     finishComposingText();
                     nativeImeAction(session);
                 }
-                /** The keyboard's Delete key: the selection, else the character before the cursor. */
-                private void deleteBack() {
-                    Editable text = getText();
-                    if (Selection.getSelectionStart(text) != Selection.getSelectionEnd(text)) {
-                        commitText("", 1);
-                    } else {
-                        deleteSurroundingTextInCodePoints(1, 0);
-                    }
+                /**
+                 * The keyboard's Delete key, as a native field's key listener takes it: the
+                 * selection, else what is before the cursor, also inside the word being
+                 * composed. Samsung's keyboard sends it while a word is still composed; the
+                 * connection's deletions start before that word instead, so they deleted
+                 * the space before it, or nothing when it began the text.
+                 */
+                private void deleteBack(KeyEvent event) {
+                    depth++;
+                    try { TextKeyListener.getInstance().backspace(InputProxy.this, getText(), event.getKeyCode(), event); }
+                    finally { endEdit(); }
                 }
                 @Override public boolean commitContent(InputContentInfo content, int flags, Bundle options) {
                     if (connectionGeneration != generation) return false;
