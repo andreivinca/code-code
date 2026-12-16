@@ -5,11 +5,11 @@ use std::path::PathBuf;
 
 use agent_chat_ui::theme::Palette;
 use code_code_core::plugin::remote::RemoteProjectInfo;
-use code_code_remote_client::Session;
+use code_code_remote_client::{OutcomeUnknown, Session};
 use code_code_remote_protocol::Listing;
 use gpui_kit::assets::IconName;
 use gpui_kit::component::v_flex;
-use gpui_kit::{Context, Entity, EventEmitter, IntoElement, ParentElement as _, Render, SharedString, Styled as _, Task, Window};
+use gpui_kit::{Context, Entity, EventEmitter, InteractiveElement as _, IntoElement, ParentElement as _, Render, SharedString, Styled as _, Task, TestSupportExt as _, Window};
 
 use super::{Ask, PhoneScreen, ui};
 use crate::machine::Machine;
@@ -18,8 +18,12 @@ use crate::machine::Machine;
 pub(super) struct BrowseScreen {
     machine: Entity<Machine>,
     shown: Shown,
-    /// The listing on its way, or the folder opening; a new one replaces it.
-    asking: Option<Task<()>>,
+    /// Why the last opening failed, over the folder listed again.
+    error: Option<String>,
+    /// The listing on its way; a new one replaces it.
+    listing: Option<Task<()>>,
+    /// The project opening, while nothing else may be listed or opened.
+    opening: Option<Task<()>>,
 }
 
 /// What the screen shows.
@@ -27,6 +31,9 @@ enum Shown {
     Loading,
     /// A folder, as listed through the connection that opens it.
     Folder(Listing, Session),
+    /// The folder or project file at `path` opening as a project, from the
+    /// folder `listing`.
+    Opening { path: PathBuf, listing: Listing },
     Failed(String),
 }
 
@@ -37,16 +44,42 @@ impl PhoneScreen for BrowseScreen {}
 impl BrowseScreen {
     /// The machine's home folder.
     pub(super) fn new(machine: Entity<Machine>, cx: &mut Context<Self>) -> Self {
-        let mut screen = Self { machine, shown: Shown::Loading, asking: None };
+        cx.observe(&machine, |this, machine, cx| this.follow(&machine, cx)).detach();
+        let mut screen = Self { machine, shown: Shown::Loading, error: None, listing: None, opening: None };
         screen.list(None, cx);
         screen
+    }
+
+    /// List the folder shown again once `machine` is connected again since
+    /// it was listed, so that what it opens goes through the new connection.
+    fn follow(&mut self, machine: &Entity<Machine>, cx: &mut Context<Self>) {
+        let Shown::Folder(listing, seen) = &self.shown else {
+            return;
+        };
+        let Some(session) = machine.read(cx).session() else {
+            return;
+        };
+        if session == *seen {
+            return;
+        }
+        let path = listing.path.clone();
+        self.list(Some(path), cx);
+    }
+
+    /// Go to the folder at `path`, unless a project is opening.
+    fn visit(&mut self, path: PathBuf, cx: &mut Context<Self>) {
+        if self.opening.is_some() {
+            return;
+        }
+        self.error = None;
+        self.list(Some(path), cx);
     }
 
     /// Show the folder at `path` there, else its home folder.
     fn list(&mut self, path: Option<PathBuf>, cx: &mut Context<Self>) {
         self.shown = Shown::Loading;
         let listing = self.machine.read(cx).with_session(move |session| async move { Ok((session.list_directory(path).await?, session)) });
-        self.asking = Some(cx.spawn(async move |this, cx| {
+        self.listing = Some(cx.spawn(async move |this, cx| {
             let listed = listing.await;
             let _ = this.update(cx, |this, cx| {
                 this.shown = match listed {
@@ -60,45 +93,80 @@ impl BrowseScreen {
     }
 
     /// Open the folder or project file at `path` as a project there, through
-    /// `seen`, the connection its folder was listed through, and show it.
-    fn open(&mut self, path: PathBuf, seen: &Session, cx: &mut Context<Self>) {
-        let machine = self.machine.read(cx);
-        let id = machine.profile().id.clone();
-        let opening = machine.change(seen, move |session| async move { session.open_project(path).await });
-        self.asking = Some(cx.spawn(async move |this, cx| {
-            let opened: anyhow::Result<RemoteProjectInfo> = opening.await;
+    /// the connection its folder was listed through, and show it; one at a
+    /// time. When it fails, the folder is listed again, under why; when its
+    /// answer was lost, the project is shown if the machine lists it once
+    /// connected again.
+    fn open(&mut self, path: PathBuf, cx: &mut Context<Self>) {
+        let (Shown::Folder(listing, seen), None) = (&self.shown, &self.opening) else {
+            return;
+        };
+        let (listing, seen) = (listing.clone(), seen.clone());
+        self.error = None;
+        self.listing = None;
+        self.shown = Shown::Opening { path: path.clone(), listing };
+        cx.notify();
+        let opening = self.machine.read(cx).change(&seen, {
+            let path = path.clone();
+            move |session| async move { session.open_project(path).await }
+        });
+        self.opening = Some(cx.spawn(async move |this, cx| {
+            let opened = opening.await;
             let _ = this.update(cx, |this, cx| match opened {
-                Ok(project) => cx.emit(Ask::Opened { machine: id, project }),
-                Err(err) => {
-                    this.shown = Shown::Failed(format!("{err:#}"));
-                    cx.notify();
-                }
+                Err(unanswered) if unanswered.is::<OutcomeUnknown>() => this.look_for(path, unanswered, cx),
+                opened => this.opened(opened, cx),
             });
         }));
     }
 
-    /// What the folder `listing` holds, listed through `seen`, each to go into or open.
-    fn folder(&self, listing: &Listing, seen: &Session, name: &str, p: &Palette, cx: &mut Context<Self>) -> Vec<gpui_kit::AnyElement> {
+    /// Look for the project at `path` in the machine's list, read once it is
+    /// connected, its opening having gone `unanswered`: shown when listed,
+    /// else why it went unanswered is.
+    fn look_for(&mut self, path: PathBuf, unanswered: anyhow::Error, cx: &mut Context<Self>) {
+        let projects = self.machine.read(cx).with_session(|session| async move { session.list_projects().await });
+        self.opening = Some(cx.spawn(async move |this, cx| {
+            let listed = projects.await.ok().and_then(|projects| projects.into_iter().find(|project| project.path == path || project.dir == path));
+            let _ = this.update(cx, |this, cx| this.opened(listed.ok_or(unanswered), cx));
+        }));
+    }
+
+    /// Show the project `opened`, else why it didn't open over its folder
+    /// listed again.
+    fn opened(&mut self, opened: anyhow::Result<RemoteProjectInfo>, cx: &mut Context<Self>) {
+        self.opening = None;
+        match opened {
+            Ok(project) => cx.emit(Ask::Opened { machine: self.machine.read(cx).profile().id.clone(), project }),
+            Err(err) => {
+                let folder = match &self.shown {
+                    Shown::Opening { listing, .. } => Some(listing.path.clone()),
+                    _ => None,
+                };
+                self.error = Some(format!("{err:#}"));
+                self.list(folder, cx);
+            }
+        }
+    }
+
+    /// What the folder `listing` holds, each to go into or open.
+    fn folder(&self, listing: &Listing, name: &str, p: &Palette, cx: &mut Context<Self>) -> Vec<gpui_kit::AnyElement> {
         let here = listing.path.clone();
-        let through = seen.clone();
-        let open_here = ui::action("open-folder", "Open this folder", true, p).on_click(cx.listener(move |this, _, _, cx| this.open(here.clone(), &through, cx)));
+        let open_here = ui::action("open-folder", "Open this folder", true, p).on_click(cx.listener(move |this, _, _, cx| this.open(here.clone(), cx)));
         let about = v_flex()
             .gap_2()
             .child(ui::code(listing.path.to_string_lossy().into_owned(), p))
             .child(ui::footnote(format!("Opening a folder adds it to {name}'s projects, where the desktop sees it too."), p));
         let mut rows = Vec::new();
         if let Some(parent) = listing.parent.clone() {
-            rows.push(ui::row("up", IconName::ArrowUp, "..", ("", p.muted_foreground), p, cx.listener(move |this, _, _, cx| this.list(Some(parent.clone()), cx))));
+            rows.push(ui::row("up", IconName::ArrowUp, "..", ("", p.muted_foreground), p, cx.listener(move |this, _, _, cx| this.visit(parent.clone(), cx))));
         }
         for (ix, entry) in listing.entries.iter().enumerate() {
             let path = entry.path.clone();
             let id = SharedString::from(format!("entry-{ix}"));
             let row = match entry.folder {
-                true => ui::row(id, IconName::Folder, entry.name.clone(), (String::new(), p.muted_foreground), p, cx.listener(move |this, _, _, cx| this.list(Some(path.clone()), cx))).into_any_element(),
+                true => ui::row(id, IconName::Folder, entry.name.clone(), (String::new(), p.muted_foreground), p, cx.listener(move |this, _, _, cx| this.visit(path.clone(), cx))).into_any_element(),
                 false => {
                     let kind = (format!("Open as {}", entry.kind.clone().unwrap_or_default()), p.muted_foreground);
-                    let through = seen.clone();
-                    ui::row(id, IconName::File, entry.name.clone(), kind, p, cx.listener(move |this, _, _, cx| this.open(path.clone(), &through, cx))).into_any_element()
+                    ui::row(id, IconName::File, entry.name.clone(), kind, p, cx.listener(move |this, _, _, cx| this.open(path.clone(), cx))).into_any_element()
                 }
             };
             rows.push(row);
@@ -115,12 +183,16 @@ impl Render for BrowseScreen {
     fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let p = Palette::of(cx);
         let name = self.machine.read(cx).profile().name.clone();
+        let error = self.error.clone().map(|why| ui::note(why, p.danger, &p).id("open-error").test_support().into_any_element());
         let shown = match &self.shown {
             Shown::Loading => vec![ui::note("Loading…", p.muted_foreground, &p).into_any_element()],
-            Shown::Folder(listing, seen) => self.folder(listing, seen, &name, &p, cx),
+            Shown::Folder(listing, _) => self.folder(listing, &name, &p, cx),
+            Shown::Opening { path, .. } => {
+                vec![ui::note(format!("Opening {}…", path.to_string_lossy()), p.muted_foreground, &p).id("opening").test_support().into_any_element()]
+            }
             Shown::Failed(why) => vec![ui::note(why.clone(), p.danger, &p).into_any_element()],
         };
         let header = ui::header(Some(ui::back(cx)), format!("Open on {name}"), None, &p);
-        ui::screen("browse", header, ui::page().children(shown))
+        ui::screen("browse", header, ui::page().children(error).children(shown))
     }
 }

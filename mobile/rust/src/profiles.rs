@@ -84,38 +84,47 @@ impl Profiles {
 
     /// Add a machine, or change the one with its id.
     pub fn put(&mut self, profile: Profile) -> Result<()> {
-        match self.saved.machines.iter_mut().find(|kept| kept.id == profile.id) {
+        self.change(|saved| match saved.machines.iter_mut().find(|kept| kept.id == profile.id) {
             Some(kept) => *kept = profile,
-            None => self.saved.machines.push(profile),
-        }
-        self.save()
+            None => saved.machines.push(profile),
+        })
     }
 
     /// Forget machine `id`: only how to reach it, nothing on it changes.
     pub fn remove(&mut self, id: &str) -> Result<()> {
-        self.saved.machines.retain(|profile| profile.id != id);
-        if self.saved.last.as_ref().is_some_and(|place| place.machine() == id) {
-            self.saved.last = None;
-        }
-        self.save()
+        self.change(|saved| {
+            saved.machines.retain(|profile| profile.id != id);
+            if saved.last.as_ref().is_some_and(|place| place.machine() == id) {
+                saved.last = None;
+            }
+        })
     }
 
     /// The user is at `place` now.
     pub fn visit(&mut self, place: Option<Place>) -> Result<()> {
         if self.saved.last != place {
-            self.saved.last = place;
-            self.save()?;
+            self.change(|saved| saved.last = place)?;
         }
         Ok(())
     }
 
+    /// Make `change` and write it: kept only once written, so that what the
+    /// phone goes by is what it finds again after a restart.
+    fn change(&mut self, change: impl FnOnce(&mut Saved)) -> Result<()> {
+        let mut saved = self.saved.clone();
+        change(&mut saved);
+        self.save(&saved)?;
+        self.saved = saved;
+        Ok(())
+    }
+
     /// Write the file whole, so that a crash leaves the old one or the new one.
-    fn save(&self) -> Result<()> {
+    fn save(&self, saved: &Saved) -> Result<()> {
         if let Some(dir) = self.path.parent() {
             std::fs::create_dir_all(dir)?;
         }
         let written = self.path.with_extension("json.new");
-        std::fs::write(&written, serde_json::to_vec_pretty(&self.saved)?)?;
+        std::fs::write(&written, serde_json::to_vec_pretty(saved)?)?;
         std::fs::rename(&written, &self.path).with_context(|| format!("couldn't write {}", self.path.display()))
     }
 }
@@ -172,6 +181,23 @@ mod tests {
         profiles.remove(&profile.id).unwrap();
         assert!(profiles.machines().is_empty());
         assert_eq!(profiles.last(), None);
+    }
+
+    /// A host key that can't be written isn't kept: the phone doesn't go by
+    /// a key it won't find after a restart.
+    #[cfg(unix)]
+    #[test]
+    fn a_change_that_cannot_be_written_is_not_kept() {
+        use std::os::unix::fs::PermissionsExt as _;
+        let dir = tempfile::tempdir().unwrap();
+        let mut profiles = Profiles::load(dir.path()).unwrap();
+        let profile = work_pc();
+        profiles.put(profile.clone()).unwrap();
+        std::fs::set_permissions(dir.path(), std::fs::Permissions::from_mode(0o500)).unwrap();
+        let pinned = profiles.put(Profile { fingerprint: Some("SHA256:abc".into()), ..profile.clone() });
+        std::fs::set_permissions(dir.path(), std::fs::Permissions::from_mode(0o700)).unwrap();
+        assert!(pinned.is_err());
+        assert_eq!(profiles.machine(&profile.id), Some(&profile));
     }
 
     #[test]

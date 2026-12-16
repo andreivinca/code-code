@@ -108,6 +108,10 @@ pub struct Machine {
     failures: u32,
     /// What connects or follows the connection; dropping it stops that.
     task: Option<Task<()>>,
+    /// The connections ended so far: what follows one changes the machine
+    /// only while no other ended since it was dialed, as dropping `task`
+    /// stops it only at its next wait.
+    ended: u64,
 }
 
 impl Machine {
@@ -122,6 +126,7 @@ impl Machine {
             seen: None,
             failures: 0,
             task: None,
+            ended: 0,
         };
         machine.connect(cx);
         machine
@@ -182,6 +187,7 @@ impl Machine {
     /// Stop connecting or following the connection, and end the connection there is.
     fn end_connection(&mut self) {
         self.task = None;
+        self.ended += 1;
         if let Some(session) = self.current.send_replace(None) {
             session.close();
         }
@@ -213,12 +219,13 @@ impl Machine {
         self.connection = Connection::Connecting;
         let profile = Profile { fingerprint: self.profile.fingerprint.clone().or_else(|| self.seen.clone()), ..self.profile.clone() };
         let dialing = self.runtime.spawn(self.dial.dial(&profile, password));
+        let ended = self.ended;
         self.task = Some(cx.spawn(async move |this: WeakEntity<Self>, cx: &mut AsyncApp| {
             let dialed = dialing.await.map_err(anyhow::Error::from).and_then(|dialed| dialed);
             let Ok(Some(reached)) = this.update(cx, |machine, cx| machine.dialed(dialed, cx)) else {
                 return;
             };
-            follow(this, reached.session, reached.events, cx).await;
+            follow(Followed { this, ended }, reached.session, reached.events, cx).await;
         }));
         cx.notify();
     }
@@ -332,10 +339,10 @@ impl EventEmitter<Pinned> for Machine {}
 
 /// Watch the projects of the machine's new connection `session`, and follow
 /// what it says until it ends.
-async fn follow(this: WeakEntity<Machine>, session: Session, mut events: mpsc::UnboundedReceiver<Event>, cx: &mut AsyncApp) {
+async fn follow(dialed: Followed, session: Session, mut events: mpsc::UnboundedReceiver<Event>, cx: &mut AsyncApp) {
     let watching = {
         let session = session.clone();
-        this.read_with(cx, |machine, _| machine.runtime.spawn(async move { session.watch_projects().await }))
+        dialed.this.read_with(cx, |machine, _| machine.runtime.spawn(async move { session.watch_projects().await }))
     };
     let Ok(watching) = watching else {
         return;
@@ -343,21 +350,45 @@ async fn follow(this: WeakEntity<Machine>, session: Session, mut events: mpsc::U
     let projects = match watching.await.map_err(anyhow::Error::from).and_then(|projects| projects) {
         Ok(projects) => projects,
         Err(err) => {
-            let _ = this.update(cx, |machine, cx| machine.lost(format!("{err:#}"), cx));
+            dialed.update(cx, |machine, cx| machine.lost(format!("{err:#}"), cx));
             return;
         }
     };
-    if this.update(cx, |machine, cx| machine.connected(session, projects, cx)).is_err() {
+    if !dialed.update(cx, |machine, cx| machine.connected(session.clone(), projects, cx)) {
+        session.close();
         return;
     }
     while let Some(event) = events.recv().await {
         let followed = match event {
-            Event::Projects(projects) => this.update(cx, |machine, cx| machine.projects_changed(projects, cx)),
-            Event::Ended(reason) => this.update(cx, |machine, cx| machine.lost(reason, cx)),
+            Event::Projects(projects) => dialed.update(cx, |machine, cx| machine.projects_changed(projects, cx)),
+            Event::Ended(reason) => dialed.update(cx, |machine, cx| machine.lost(reason, cx)),
         };
-        if followed.is_err() {
+        if !followed {
             return;
         }
+    }
+}
+
+/// The machine a connection was dialed for, while no connection ended since.
+struct Followed {
+    this: WeakEntity<Machine>,
+    /// The machine's [`Machine::ended`] when it was dialed.
+    ended: u64,
+}
+
+impl Followed {
+    /// Make `change` to the machine: whether it was made, which it isn't
+    /// once the machine is gone or a connection ended since the dial.
+    fn update(&self, cx: &mut AsyncApp, change: impl FnOnce(&mut Machine, &mut Context<Machine>)) -> bool {
+        let ended = self.ended;
+        let changed = self.this.update(cx, |machine, cx| {
+            if machine.ended != ended {
+                return false;
+            }
+            change(machine, cx);
+            true
+        });
+        changed.unwrap_or(false)
     }
 }
 
@@ -377,7 +408,7 @@ impl Link for MachineLink {
 /// The session `current` holds, once it holds one, waiting [`SESSION_WAIT`]
 /// at most. Must run within a tokio runtime.
 async fn connected(current: &mut watch::Receiver<Option<Session>>) -> Result<Session> {
-    let session = tokio::time::timeout(SESSION_WAIT, current.wait_for(Option::is_some))
+    let session = tokio::time::timeout(SESSION_WAIT, current.wait_for(|session| session.as_ref().is_some_and(|session| !session.has_ended())))
         .await
         .map_err(|_| anyhow!("the machine isn't connected"))?
         .map_err(|_| anyhow!("the machine was forgotten"))?;

@@ -11,6 +11,10 @@ use serde::{Deserialize, Serialize};
 use crate::paths::canonical;
 use crate::process;
 
+mod revert;
+
+pub use revert::{Reviewed, revert, revert_reviewed, revert_versions};
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 pub enum ChangeKind {
     Modified,
@@ -226,31 +230,6 @@ fn parse_status(root: &Path, out: &str) -> Vec<Change> {
     }
     changes.sort_by_key(|change| change.rel.to_lowercase());
     changes
-}
-
-/// Undo `change` of the working tree at `root`, staged and unstaged alike: the file goes
-/// back to what HEAD has, and one HEAD doesn't have (new, untracked, a rename's new
-/// name) is deleted. A rename's original comes back.
-pub fn revert(root: &Path, change: &Change) -> Result<(), String> {
-    for rel in change.original.iter().chain([&change.rel]) {
-        revert_path(root, rel)?;
-    }
-    Ok(())
-}
-
-/// Put the file at `rel` back as HEAD has it, or delete it when HEAD has none.
-fn revert_path(root: &Path, rel: &str) -> Result<(), String> {
-    let in_head = command(root, &["cat-file", "-e", &format!("HEAD:{rel}")]).stderr(Stdio::null()).status().is_ok_and(|status| status.success());
-    if in_head {
-        return git_checked(root, &["restore", "--source=HEAD", "--staged", "--worktree", "--", rel]).map(|_| ());
-    }
-    git_checked(root, &["rm", "--cached", "--quiet", "--ignore-unmatch", "--", rel])?;
-    let file = root.join(native(rel));
-    match std::fs::remove_file(&file) {
-        Ok(()) => Ok(()),
-        Err(error) if error.kind() == std::io::ErrorKind::NotFound => Ok(()),
-        Err(error) => Err(format!("Could not delete {rel}: {error}")),
-    }
 }
 
 /// The unified diff of one file against HEAD (staged and unstaged together).

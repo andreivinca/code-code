@@ -1,5 +1,7 @@
 # Mobile branch review and implementation handoff
 
+**Start with the [implementation guide for all seven fixes](implementation.md).** The [follow-up review](follow-up.md) records the evidence for `55d52ad`. The report and two patches below describe the earlier `beab77c` baseline. Leave authentication out of this pass.
+
 **Recommendation** — Hold the merge until findings 1–5 are addressed. The most urgent risks are losing edits through Revert and sending a password to a different SSH host on retry. The Android dependency graph is consistent. Start sharing UI with the two existing grouped-row implementations once the behavior is covered by tests.
 
 Reviewed `mobile` at `beab77c` against `main` at `745d0f4` on Linux. Line numbers refer to that snapshot. Recheck each finding against the current branch before editing. The [mobile plan](../mobile.md) describes the intended architecture. Keep the shared chat, the remote protocol and client split, and the scripted machine for tests and previews.

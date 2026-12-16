@@ -5,7 +5,7 @@ use std::path::Path;
 
 use code_code_core::paths::same_path;
 use code_code_core::runtime::{self, Model};
-use code_code_core::workspace::{Command, Reply, WorkspaceState as _};
+use code_code_core::workspace::{Command, Reply, Workspace, WorkspaceState as _};
 use code_code_core::{Ide, git};
 use serde_json::{Value, json};
 
@@ -13,10 +13,18 @@ use super::{AGENTS, resolve};
 use crate::ToolArgs;
 use crate::reports;
 
-/// The working tree's changes, as the Source Control panel lists them, with their diffs when asked.
+/// The working tree's changes, as the Source Control panel lists them, with their diffs
+/// and the versions to revert them by when asked.
 pub(super) async fn get_git_changes(ide: &Model<Ide>, args: &ToolArgs) -> anyhow::Result<Value> {
     let workspace = resolve(ide, args)?;
     let with_diffs = args.boolean("diff", false)?;
+    let with_versions = args.boolean("include_revert_versions", false)?;
+    changes_of(&workspace, with_diffs, with_versions).await
+}
+
+/// The working tree's changes of `workspace`, with each one's diff and the version
+/// to revert it by ([`git::revert_versions`]) when asked.
+async fn changes_of(workspace: &Model<Workspace>, with_diffs: bool, with_versions: bool) -> anyhow::Result<Value> {
     let request = workspace.update(|w| w.apply(*AGENTS, Command::GitChanges));
     let Reply::Changes(changes) = request.await? else {
         anyhow::bail!("Git changes answered something else");
@@ -31,14 +39,29 @@ pub(super) async fn get_git_changes(ide: &Model<Ide>, args: &ToolArgs) -> anyhow
         }
         false => Vec::new(),
     };
+    let versions = match with_versions {
+        true => {
+            let (root, changes) = (repo.root.clone(), repo.changes.clone());
+            runtime::background(move || git::revert_versions(&root, &changes)).await.map_err(anyhow::Error::msg)?
+        }
+        false => Vec::new(),
+    };
     let changes: Vec<Value> = repo
         .changes
         .iter()
         .enumerate()
         .map(|(ix, change)| {
             let mut entry = json!({ "path": change.path, "relative_path": change.rel, "kind": reports::change_kind_name(change.kind) });
+            if let Some(original) = &change.original {
+                entry["original_relative_path"] = json!(original);
+            }
             if let Some(diff) = diffs.get(ix) {
                 entry["diff"] = json!(diff);
+            }
+            match versions.get(ix) {
+                Some(Ok(version)) => entry["revert_version"] = json!(version),
+                Some(Err(why)) => entry["revert_unavailable"] = json!(why),
+                None => {}
             }
             entry
         })
@@ -46,14 +69,61 @@ pub(super) async fn get_git_changes(ide: &Model<Ide>, args: &ToolArgs) -> anyhow
     Ok(json!({ "repository": repo.root, "changes": changes }))
 }
 
-/// Undo the changes of the files `paths` names, as Revert in the Changes panel does;
-/// returns the changes left.
+/// Undo the changes of the files `paths` names, as Revert in the Changes panel does,
+/// or those of `reviewed_changes` as long as none changed since their versions were
+/// given; returns the changes left, with their versions for `reviewed_changes`.
 pub(super) async fn revert_git_changes(ide: &Model<Ide>, args: &ToolArgs) -> anyhow::Result<Value> {
     let workspace = resolve(ide, args)?;
-    let paths: Vec<String> = match args.value("paths") {
-        Some(Value::Array(paths)) => paths.iter().filter_map(Value::as_str).map(str::to_string).collect(),
-        _ => anyhow::bail!("paths must be a list of changed files"),
+    match (args.value("paths"), args.value("reviewed_changes")) {
+        (Some(paths), None) => {
+            revert_paths(&workspace, text_list(paths)?).await?;
+            get_git_changes(ide, args).await
+        }
+        (None, Some(reviewed)) => {
+            let reviewed = reviewed_list(reviewed)?;
+            let revert = workspace.update(|w| w.revert_reviewed(reviewed));
+            revert.await?;
+            changes_of(&workspace, false, true).await
+        }
+        _ => anyhow::bail!("Give either paths or reviewed_changes"),
+    }
+}
+
+/// `value` as the list of `paths` it must be: changed files, each named once.
+fn text_list(value: &Value) -> anyhow::Result<Vec<String>> {
+    let Some(items) = value.as_array().filter(|items| !items.is_empty()) else {
+        anyhow::bail!("paths must be a list of changed files");
     };
+    let mut paths: Vec<String> = Vec::new();
+    for item in items {
+        let path = item.as_str().ok_or_else(|| anyhow::anyhow!("paths must be a list of changed files"))?;
+        anyhow::ensure!(!paths.iter().any(|seen| seen == path), "{path} is in paths twice");
+        paths.push(path.to_string());
+    }
+    Ok(paths)
+}
+
+/// `value` as the list of `reviewed_changes` it must be: each change's
+/// `relative_path` and `revert_version`, as `get_git_changes` gave them, each
+/// path once.
+fn reviewed_list(value: &Value) -> anyhow::Result<Vec<git::Reviewed>> {
+    const SHAPE: &str = "reviewed_changes must be a list of { relative_path, revert_version }, as get_git_changes gives them with include_revert_versions";
+    let Some(items) = value.as_array().filter(|items| !items.is_empty()) else {
+        anyhow::bail!(SHAPE);
+    };
+    let mut reviewed: Vec<(String, String)> = Vec::new();
+    for item in items {
+        let fields = item.as_object().filter(|fields| fields.len() == 2).ok_or_else(|| anyhow::anyhow!(SHAPE))?;
+        let text = |key: &str| fields.get(key).and_then(Value::as_str).filter(|text| !text.is_empty()).map(str::to_string).ok_or_else(|| anyhow::anyhow!(SHAPE));
+        let (rel, version) = (text("relative_path")?, text("revert_version")?);
+        anyhow::ensure!(!reviewed.iter().any(|(seen, _)| *seen == rel), "{rel} is in reviewed_changes twice");
+        reviewed.push((rel, version));
+    }
+    Ok(reviewed.into_iter().map(|(rel, version)| git::Reviewed::Version { rel, version }).collect())
+}
+
+/// Undo the changes of the files `paths` names, found among the changes as they are now.
+async fn revert_paths(workspace: &Model<Workspace>, paths: Vec<String>) -> anyhow::Result<()> {
     let request = workspace.update(|w| w.apply(*AGENTS, Command::GitChanges));
     let Reply::Changes(Some(repo)) = request.await? else {
         anyhow::bail!("The project is not in a git repository");
@@ -70,7 +140,7 @@ pub(super) async fn revert_git_changes(ide: &Model<Ide>, args: &ToolArgs) -> any
         .collect::<anyhow::Result<Vec<_>>>()?;
     let revert = workspace.update(|w| w.apply(*AGENTS, Command::RevertGitChanges { changes }));
     revert.await?;
-    get_git_changes(ide, args).await
+    Ok(())
 }
 
 pub(super) async fn list_branches(ide: &Model<Ide>, args: &ToolArgs) -> anyhow::Result<Value> {

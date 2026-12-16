@@ -107,7 +107,7 @@ within two seconds, announced by a toast, closes the app).
 
 ### Review of 16 December 2026
 
-[The review](mobile-review/README.md) is implemented in its order:
+The review (in `docs/mobile-review` while it is worked through) is implemented in its order:
 
 1. The entry points are tracked (`.gitignore` hid `mobile/rust/src/bin/`), and
    [tests/phone_client.rs](../tests/phone_client.rs) keeps the server's and the
@@ -122,8 +122,8 @@ within two seconds, announced by a toast, closes the app).
 3. A session ends one way, whichever side fails: a lost writer or an
    unreadable message ends it, failing what waits; an unreadable answer fails
    only its request. Requests have deadlines (30 s, 120 s for the slow tools),
-   at most 32 are in flight, a request given up leaves nothing behind, and a
-   chat's route is in place before its opener hears of it.
+   at most 32 are in flight, and a chat's route is in place before its opener
+   hears of it. What a request leaves behind is in the follow-up below.
 4. The keyboard follows the focused field ([keyboard.rs](../mobile/rust/src/keyboard.rs)):
    lines, a line, a search (and a Search button), a password.
 5. Chats and their images are routed by the profile's id, not its name;
@@ -142,17 +142,104 @@ within two seconds, announced by a toast, closes the app).
    widgets are behind its `components` feature, and the APK carries one
    native library, which `build.sh` checks.
 
+A second look the same day reproduced seven failures of that work; each is
+fixed, and the tests named keep it so:
+
+1. Git takes a revert's paths literally (`git --literal-pathspecs`): `[ab].txt`
+   or `*.rs` reverts that one file, a name starting with `-` is a path, and a
+   new file's revert leaves the others' staged entries. Core's
+   `git::revert::tests`: `a_path_with_brackets_reverts_that_file_alone`,
+   `a_new_file_with_brackets_leaves_the_index_of_the_others`,
+   `names_that_look_like_options_or_plain_ones_revert`.
+2. A rename reverts only while its original path is free, in the index and on
+   disk (a dangling link holds it); otherwise the whole revert is refused before
+   anything is written, and the confirmation names both paths.
+   `a_rename_whose_original_holds_new_work_is_refused_untouched`,
+   `a_rename_reverts_to_its_original`,
+   `a_dangling_link_in_a_rename_s_original_place_counts_as_taken`, and the
+   phone's `the_confirmation_of_a_rename_names_both_its_paths`.
+3. A revert goes by version: `get_git_changes` with `include_revert_versions`
+   gives each change one (a hash of HEAD, the change, its index entries and
+   what is on disk), and `revert_git_changes` with `reviewed_changes` checks
+   them all, under one lock, before writing anything. A change that moved on
+   since it was shown (an edit of the same size, a staged change, a new commit,
+   a rewritten untracked file) refuses the revert; an unrelated edit doesn't.
+   The phone reverts only by version: a change without one, or a code-code too
+   old to give them, says why instead. Without commits a new file is removed; a
+   HEAD that doesn't read deletes nothing. Core's
+   `a_change_reverted_by_its_version_is_refused_once_it_moved_on`,
+   `a_change_named_twice_is_refused`, `without_commits_a_new_file_is_removed`,
+   `a_head_that_does_not_read_deletes_nothing`; against `code-code serve`,
+   `tests/phone_client.rs`'s `a_revert_takes_only_the_changes_as_the_phone_was_given_them`;
+   the phone's `a_revert_of_a_file_edited_since_it_was_shown_is_refused` and
+   `a_change_without_a_version_is_not_reverted_from_the_phone`.
+4. A request's deadline counts from when it is asked, and a request given up
+   or out of time before it is written is never written. Once written, it goes
+   out whole; unanswered, it fails as `OutcomeUnknown`, since the machine may
+   have done it. `a_request_out_of_time_before_it_was_written_is_never_written`,
+   `a_request_given_up_before_it_was_written_is_never_written`,
+   `a_request_written_and_never_answered_has_an_unknown_outcome`,
+   `a_request_given_up_while_it_is_written_is_written_whole`.
+5. A writer the connection no longer takes from ends the session after 3
+   minutes of one write, and closing stops it at once, without a last flush.
+   `closing_while_a_write_waits_stops_everything_at_once`, with
+   `a_connection_that_takes_nothing_more_ends_the_session`.
+6. A chat the machine opened that no one takes (its opener left, or its answer
+   was never read) is closed there, ahead of the queued messages; more such
+   closings than the control queue holds (64) end the session.
+   `a_chat_opened_after_its_opener_left_is_closed_there`,
+   `a_chat_answered_and_never_taken_is_closed_there`,
+   `the_closing_of_a_chat_no_one_took_goes_ahead_of_a_full_queue`,
+   `too_many_chats_to_close_end_the_session`.
+7. "Open on" opens one project at a time: the screen shows "Opening…" before it
+   asks, so a second tap, Up or a row, even one landing before the screen is
+   drawn again, does nothing; Back stays available, and a late answer after it
+   changes nothing. A failure lists the folder again under why; a folder listed
+   before a reconnection is listed again through the new connection; an
+   unanswered opening shows the project if the machine, once connected, lists
+   it. The phone's `a_double_tap_opens_a_folder_once`,
+   `a_double_tap_opens_a_project_file_once`,
+   `what_is_tapped_while_a_folder_opens_does_nothing`,
+   `back_while_a_folder_opens_stays_back`,
+   `after_a_failed_opening_the_folder_opens_when_asked_again`,
+   `a_folder_listed_before_a_reconnection_opens_through_the_new_one`,
+   `an_opening_that_went_unanswered_shows_the_project_the_machine_lists`.
+
+Running these alongside the whole suite found three more races, fixed too. A
+connection whose host key couldn't be kept could still come up: dropping its
+work stopped it only at its next wait, and what follows a connection now
+changes the machine only while no connection ended since its dial. The phone
+also went by a profile change whose write had failed; it keeps one only once
+written now. And a read could go through a session that had just ended, before
+the machine heard of it; the machine hands out only a session that goes on.
+`a_host_key_that_cannot_be_kept_stops_the_connection` and the profiles'
+`a_change_that_cannot_be_written_is_not_kept` keep the first two;
+`an_opening_that_went_unanswered_shows_the_project_the_machine_lists` the third.
+
 Tested on Linux only: `cargo clippy --workspace --all-targets` (and the phone
 with `--features preview`) without warnings; the review's `cargo test` list
 with core, gui and the plugins; the OpenSSH tests (`--ignored`); the APK built
 with `mobile/android/build.sh`, holding only `lib/arm64-v8a/libcode_code_android.so`
 (92 MB). No phone ran it, nor Windows, macOS or iOS, and the preview's window
-wasn't opened (no display). Before distribution, still: the device checks the
-review lists (first sign-in, Search, multiline chat, attachment import, Back,
-rotation, backgrounding and Activity recreation with a draft, one answer to an
-approval across a reconnection), the lifecycle prototype in place of exiting
-the process, the decision on the Keystore, outline summaries instead of whole
-tool calls in `item_pages`, and an Android build and smoke test in CI.
+wasn't opened (no display). The follow-up's fixes were tested the same way,
+on Linux, with the review's `cargo test` list, `tests/phone_client.rs`, the
+whole workspace's tests and clippy; no phone ran them.
+
+Before distribution, still:
+
+- The device checks the review lists: first sign-in, Search, multiline chat,
+  attachment import, Back, rotation, backgrounding and Activity recreation
+  with a draft, one answer to an approval across a reconnection.
+- The Android lifecycle: the Activity still ends the process
+  (`std::process::exit(0)` in `mobile/android/src/lib.rs`), even on failure.
+  The checks above come before the lifecycle prototype replaces it.
+- An Android build and smoke test in CI.
+- The memory limits: a chat's route drops a single frame above 64 MiB, even
+  without a backlog, while the host's protocol allows 256 MiB; the outgoing
+  limit counts messages, not bytes; `item_pages`' outline still clones whole
+  work items. Page large content, budget queued bytes, say when something is
+  too large, and test a large snapshot with a second chat active.
+- The decision on the Keystore.
 
 ### GPUI compatibility
 

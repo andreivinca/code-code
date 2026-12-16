@@ -5,7 +5,8 @@
 //! file or all of a folder's; and here filtered by a part of their paths. A
 //! folder's revert takes only the files the filter shows; the confirmation
 //! says how many and which, and the revert goes only through the connection
-//! the changes were read through.
+//! the changes were read through, with the machine's versions of them as they
+//! were shown: the machine refuses it when one changed since.
 
 use std::collections::HashSet;
 
@@ -20,14 +21,14 @@ use gpui_kit::component::menu::{ContextMenuExt as _, PopupMenu, PopupMenuItem};
 use gpui_kit::component::{Icon, Sizable as _, WindowExt as _, h_flex, v_flex};
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::{
-    AnyElement, App, AppContext as _, Context, Entity, EventEmitter, Hsla, IntoElement, ParentElement as _, Render, SharedString, StatefulInteractiveElement as _, Styled as _,
-    Subscription, Task, TestSupportExt as _, Window, div, rgb,
+    AnyElement, App, AppContext as _, Context, Entity, EventEmitter, Hsla, InteractiveElement as _, IntoElement, ParentElement as _, Render, SharedString, StatefulInteractiveElement as _, Styled as _,
+    Subscription, Task, TestSupportExt as _, Window, div, px, rgb,
 };
 
 use crate::keyboard::{self, Field, Followed};
 use crate::machine::Machine;
 use crate::phone::{Ask, ui};
-use crate::tools::{self, Change, Changes};
+use crate::tools::{self, Change, Changes, Reviewed};
 
 /// The desktop's colors of the kinds of change (`code-code-gui`'s `theme`).
 const MODIFIED: u32 = 0xe2c08d;
@@ -36,8 +37,12 @@ const DELETED: u32 = 0xc74e39;
 const RENAMED: u32 = 0x6fa8dc;
 const CONFLICTED: u32 = 0xe51400;
 
-/// The most paths the confirmation of a revert names; it counts the others.
+/// The most paths the confirmation of a revert names in its sentence; it
+/// counts the others, and lists them all under it.
 const NAMED_PATHS: usize = 5;
+
+/// The height of the list of all a revert does, under its confirmation.
+const EFFECTS_HEIGHT: f32 = 160.;
 
 /// The project's changes.
 pub(super) struct ChangesView {
@@ -140,7 +145,8 @@ impl ChangesView {
 
     /// Ask before reverting what `picked` names, which `name` names to the
     /// user, as the desktop asks; then revert it, through the connection the
-    /// changes shown were read through.
+    /// changes shown were read through, with their versions as shown. What
+    /// the question names is what is reverted, whatever is read meanwhile.
     fn confirm_revert(&mut self, name: &str, picked: &Picked, window: &mut Window, cx: &mut Context<Self>) {
         let (Shown::Changes(changes), Some(seen), None) = (&self.shown, self.seen.clone(), &self.reverting) else {
             return;
@@ -149,29 +155,43 @@ impl ChangesView {
         if targets.is_empty() {
             return;
         }
+        let reviewed = match reviewed(&targets) {
+            Ok(reviewed) => reviewed,
+            Err(why) => {
+                self.error = Some(why);
+                cx.notify();
+                return;
+            }
+        };
         let title = SharedString::from(format!("Revert the changes to {name}?"));
         let detail = SharedString::from(revert_detail(&targets));
-        let paths: Vec<String> = targets.into_iter().map(|change| change.path).collect();
+        let listed = targets.len() > NAMED_PATHS;
+        let effects: Vec<SharedString> = targets.iter().map(|change| SharedString::from(effect(change))).collect();
         let view = cx.entity().downgrade();
         window.open_alert_dialog(cx, move |alert, _, _| {
-            let (view, paths, seen) = (view.clone(), paths.clone(), seen.clone());
-            alert.title(title.clone()).description(detail.clone()).show_cancel(true).ok_text("Revert").ok_variant(ButtonVariant::Danger).on_ok(move |_, _, cx| {
-                let _ = view.update(cx, |this, cx| this.revert(paths.clone(), &seen, cx));
+            let (view, reviewed, seen) = (view.clone(), reviewed.clone(), seen.clone());
+            let description = v_flex().gap_2().child(detail.clone()).when(listed, |d| {
+                d.child(div().id("revert-effects").max_h(px(EFFECTS_HEIGHT)).overflow_y_scroll().children(effects.iter().map(|effect| div().child(effect.clone()))))
+            });
+            alert.title(title.clone()).description(description).show_cancel(true).ok_text("Revert").ok_variant(ButtonVariant::Danger).on_ok(move |_, _, cx| {
+                let _ = view.update(cx, |this, cx| this.revert(reviewed.clone(), &seen, cx));
                 true
             })
         });
     }
 
-    /// Revert the changes of the files at `paths` through `seen`, the
-    /// connection they were read through; the changes left are shown. When it
-    /// fails, the changes are read again, to show what it did.
-    fn revert(&mut self, paths: Vec<String>, seen: &Session, cx: &mut Context<Self>) {
+    /// Revert the `reviewed` changes through `seen`, the connection they were
+    /// read through; the changes left are shown. A read on its way is dropped:
+    /// it could show the changes from before. When the revert fails, the
+    /// changes are read again, under why it failed.
+    fn revert(&mut self, reviewed: Vec<Reviewed>, seen: &Session, cx: &mut Context<Self>) {
         if self.reverting.is_some() {
             return;
         }
         let project = self.project.path.clone();
-        let reverting = self.machine.read(cx).change(seen, move |session| tools::revert_git_changes(session, project, paths));
+        let reverting = self.machine.read(cx).change(seen, move |session| tools::revert_git_changes(session, project, reviewed));
         self.error = None;
+        self.loading = None;
         self.reverting = Some(cx.spawn(async move |this, cx| {
             let reverted = reverting.await;
             let _ = this.update(cx, |this, cx| {
@@ -219,15 +239,18 @@ impl ChangesView {
     /// The rows of `changes` the filter keeps, in the chosen layout, under
     /// the revert on its way or why the last one failed.
     fn rows(&self, changes: &Changes, p: &Palette, cx: &mut Context<Self>) -> Vec<AnyElement> {
+        let reverting = self.reverting.is_some().then(|| ui::note("Reverting…", p.muted_foreground, p).into_any_element());
+        let error = self.error.clone().map(|why| ui::note(why, p.danger, p).id("changes-error").test_support().into_any_element());
+        let notes = reverting.into_iter().chain(error);
         if changes.repository.is_none() {
-            return vec![ui::note("The project isn't in git.", p.muted_foreground, p).into_any_element()];
+            return notes.chain([ui::note("The project isn't in git.", p.muted_foreground, p).into_any_element()]).collect();
         }
         if changes.changes.is_empty() {
-            return vec![ui::note("No changes.", p.muted_foreground, p).into_any_element()];
+            return notes.chain([ui::note("No changes.", p.muted_foreground, p).into_any_element()]).collect();
         }
         let kept = self.kept(changes, cx);
         if kept.is_empty() {
-            return vec![ui::note("No change matches the filter.", p.muted_foreground, p).into_any_element()];
+            return notes.chain([ui::note("No change matches the filter.", p.muted_foreground, p).into_any_element()]).collect();
         }
         let mut rows = Vec::new();
         match self.layout {
@@ -241,9 +264,7 @@ impl ChangesView {
                 self.tree_rows(&tree, 0, &changes.changes, p, cx, &mut rows);
             }
         }
-        let reverting = self.reverting.is_some().then(|| ui::note("Reverting…", p.muted_foreground, p).into_any_element());
-        let error = self.error.clone().map(|why| ui::note(why, p.danger, p).into_any_element());
-        reverting.into_iter().chain(error).chain([ui::tree(rows, p).into_any_element()]).collect()
+        notes.chain([ui::tree(rows, p).into_any_element()]).collect()
     }
 
     /// The rows of `nodes`, `depth` folders in, and of what is in those of
@@ -322,22 +343,45 @@ impl Picked {
     }
 }
 
-/// What the confirmation of reverting `targets` says: how many files,
-/// which, and what is lost.
+/// `targets` as the machine is to revert them, each with the version it gave;
+/// else why they can't be reverted from the phone.
+fn reviewed(targets: &[Change]) -> Result<Vec<Reviewed>, String> {
+    targets
+        .iter()
+        .map(|change| match (&change.revert_version, &change.revert_unavailable) {
+            (Some(version), _) => Ok(Reviewed { relative_path: change.relative_path.clone(), revert_version: version.clone() }),
+            (None, Some(why)) => Err(format!("{} can't be reverted from the phone: {why}. Nothing was reverted.", change.relative_path)),
+            (None, None) => Err("The machine's code-code doesn't say which version of the changes it would revert: update it to revert from the phone. Nothing was reverted.".to_owned()),
+        })
+        .collect()
+}
+
+/// What reverting `change` does to its files.
+fn effect(change: &Change) -> String {
+    let rel = &change.relative_path;
+    match (change.kind.as_str(), &change.original_relative_path) {
+        ("renamed", Some(original)) => format!("restore {original} and remove {rel}"),
+        ("added" | "untracked" | "renamed", _) => format!("remove {rel}"),
+        _ => format!("restore {rel}"),
+    }
+}
+
+/// What the confirmation of reverting `targets` says: how many files, what
+/// happens to which, and what is lost.
 fn revert_detail(targets: &[Change]) -> String {
-    let deletes = targets.iter().any(|change| matches!(change.kind.as_str(), "added" | "untracked" | "renamed"));
-    let lost = match deletes {
-        true => "They are lost. New files are deleted permanently.",
-        false => "They are lost: the files go back to their last commit.",
+    let removes = targets.iter().any(|change| matches!(change.kind.as_str(), "added" | "untracked" | "renamed"));
+    let lost = match removes {
+        true => "Their changes are lost; removed files are deleted permanently.",
+        false => "Their changes are lost: the files go back to their last commit.",
     };
     let count = match targets.len() {
         1 => "1 file".to_owned(),
         count => format!("{count} files"),
     };
-    let mut named = targets.iter().take(NAMED_PATHS).map(|change| change.relative_path.as_str()).collect::<Vec<_>>().join(", ");
+    let mut named = targets.iter().take(NAMED_PATHS).map(effect).collect::<Vec<_>>().join(", ");
     let more = targets.len().saturating_sub(NAMED_PATHS);
     if more > 0 {
-        named.push_str(&format!(" and {more} more"));
+        named.push_str(&format!(" and {more} more, all listed below"));
     }
     format!("{count}: {named}. {lost}")
 }
@@ -382,14 +426,34 @@ impl Render for ChangesView {
 
 #[cfg(test)]
 mod tests {
-    use super::{NAMED_PATHS, revert_detail};
+    use super::{NAMED_PATHS, revert_detail, reviewed};
     use crate::tools::Change;
+
+    fn change(path: &str, kind: &str) -> Change {
+        Change { path: format!("/repo/{path}"), relative_path: path.to_owned(), original_relative_path: None, kind: kind.to_owned(), revert_version: Some(format!("v1:{path}")), revert_unavailable: None }
+    }
 
     #[test]
     fn the_confirmation_of_a_revert_counts_and_names_what_it_reverts() {
-        let change = |path: &str, kind: &str| Change { path: format!("/repo/{path}"), relative_path: path.to_owned(), kind: kind.to_owned() };
-        assert_eq!(revert_detail(&[change("src/a.rs", "modified")]), "1 file: src/a.rs. They are lost: the files go back to their last commit.");
+        assert_eq!(revert_detail(&[change("src/a.rs", "modified")]), "1 file: restore src/a.rs. Their changes are lost: the files go back to their last commit.");
         let many: Vec<Change> = (0..NAMED_PATHS + 2).map(|ix| change(&format!("f{ix}"), if ix == 0 { "untracked" } else { "modified" })).collect();
-        assert_eq!(revert_detail(&many), "7 files: f0, f1, f2, f3, f4 and 2 more. They are lost. New files are deleted permanently.");
+        assert_eq!(
+            revert_detail(&many),
+            "7 files: remove f0, restore f1, restore f2, restore f3, restore f4 and 2 more, all listed below. Their changes are lost; removed files are deleted permanently."
+        );
+    }
+
+    #[test]
+    fn the_confirmation_of_a_rename_names_both_its_paths() {
+        let moved = Change { original_relative_path: Some("src/old.txt".to_owned()), ..change("src/moved.txt", "renamed") };
+        assert_eq!(revert_detail(&[moved]), "1 file: restore src/old.txt and remove src/moved.txt. Their changes are lost; removed files are deleted permanently.");
+    }
+
+    #[test]
+    fn a_change_without_a_version_is_not_reverted_from_the_phone() {
+        let unversioned = Change { revert_version: None, ..change("b.rs", "modified") };
+        assert!(reviewed(&[change("a.rs", "modified"), unversioned]).is_err());
+        let refused = Change { revert_version: None, revert_unavailable: Some("b.rs can't be read".to_owned()), ..change("b.rs", "modified") };
+        assert!(reviewed(&[refused]).unwrap_err().contains("can't be read"));
     }
 }

@@ -5,7 +5,7 @@ use std::rc::Rc;
 use std::time::{Duration, Instant};
 
 use gpui_kit::test::{TestQueryExt as _, TestWindowExt as _};
-use gpui_kit::{AnyWindowHandle, ElementId, Keystroke, LongPressEvent, PlatformInput, SharedString, TestAppContext, TouchPhase};
+use gpui_kit::{AnyWindowHandle, ElementId, Keystroke, LongPressEvent, Modifiers, MouseButton, MouseDownEvent, MouseMoveEvent, MouseUpEvent, PlatformInput, SharedString, TestAppContext, TouchPhase};
 use loft_protocol::{HarnessId, PermissionMode, TurnStatus};
 
 use super::*;
@@ -563,6 +563,142 @@ fn opening_a_folder_adds_a_project_and_shows_its_pages(cx: &mut TestAppContext) 
     fixture.wait(fixture.of_machine("{id}-project-1"), false, cx);
 }
 
+/// Open on the scripted machine, in its folder `web`, which holds only its
+/// `package.json`.
+fn browse_web(fixture: &Fixture, cx: &mut TestAppContext) {
+    fixture.tap(fixture.of_machine("open-on-{id}"), cx);
+    // The home folder holds api, notes and web, folders in that order.
+    fixture.tap("entry-2", cx);
+    fixture.wait("entry-2", true, cx);
+    fixture.wait("open-folder", false, cx);
+}
+
+/// A double tap on "Open this folder" asks the machine once and shows the
+/// project once, though both taps land before the screen changes.
+#[gpui_kit::test]
+fn a_double_tap_opens_a_folder_once(cx: &mut TestAppContext) {
+    let fixture = Fixture::start(cx, Layout::Phone, Some(FINGERPRINT), None, |_| None);
+    browse_web(&fixture, cx);
+    let gate = fixture.machine.hold_next_open();
+    fixture.tap_at_once(&["open-folder", "open-folder"], cx);
+    fixture.wait("opening", false, cx);
+    gate.notify_one();
+    fixture.wait("menu-chat", false, cx);
+    fixture.settle(cx);
+    assert_eq!(fixture.machine.calls("OpenProject"), 1);
+    assert_eq!(fixture.screens(cx), 2, "the project showed more than once");
+}
+
+/// A double tap on a project file opens it once, as a double tap on a folder does.
+#[gpui_kit::test]
+fn a_double_tap_opens_a_project_file_once(cx: &mut TestAppContext) {
+    let fixture = Fixture::start(cx, Layout::Phone, Some(FINGERPRINT), None, |_| None);
+    browse_web(&fixture, cx);
+    let gate = fixture.machine.hold_next_open();
+    fixture.tap_at_once(&["entry-0", "entry-0"], cx);
+    fixture.wait("opening", false, cx);
+    gate.notify_one();
+    fixture.wait("menu-chat", false, cx);
+    fixture.settle(cx);
+    assert_eq!(fixture.machine.calls("OpenProject"), 1);
+    assert_eq!(fixture.screens(cx), 2, "the project showed more than once");
+    let Some(Place::Project { project, .. }) = fixture.last(cx) else {
+        panic!("the phone doesn't keep that the user is in the project");
+    };
+    assert!(project.path.ends_with("web/package.json"), "{} opened instead", project.path.display());
+}
+
+/// Up and the other rows, tapped while a folder opens, do nothing: the
+/// folder that opens is the one asked first.
+#[gpui_kit::test]
+fn what_is_tapped_while_a_folder_opens_does_nothing(cx: &mut TestAppContext) {
+    let fixture = Fixture::start(cx, Layout::Phone, Some(FINGERPRINT), None, |_| None);
+    browse_web(&fixture, cx);
+    let gate = fixture.machine.hold_next_open();
+    fixture.tap_at_once(&["open-folder", "up", "entry-0"], cx);
+    fixture.wait("opening", false, cx);
+    assert!(!fixture.shows(&"up".into(), cx), "Up shows while the folder opens");
+    gate.notify_one();
+    fixture.wait("menu-chat", false, cx);
+    fixture.settle(cx);
+    assert_eq!(fixture.machine.calls("OpenProject"), 1);
+    let Some(Place::Project { project, .. }) = fixture.last(cx) else {
+        panic!("the phone doesn't keep that the user is in the project");
+    };
+    assert_eq!(project.path, project.dir, "the project file opened instead of the folder");
+    assert_eq!(project.name, "web");
+}
+
+/// Back while a folder opens stays back: the opening, done later, doesn't
+/// bring the user to the project.
+#[gpui_kit::test]
+fn back_while_a_folder_opens_stays_back(cx: &mut TestAppContext) {
+    let fixture = Fixture::start(cx, Layout::Phone, Some(FINGERPRINT), None, |_| None);
+    browse_web(&fixture, cx);
+    let gate = fixture.machine.hold_next_open();
+    fixture.tap("open-folder", cx);
+    fixture.wait("opening", false, cx);
+    fixture.tap("back", cx);
+    fixture.wait("opening", true, cx);
+    gate.notify_one();
+    fixture.settle(cx);
+    assert_eq!(fixture.machine.calls("OpenProject"), 1);
+    assert_eq!(fixture.screens(cx), 1, "the late opening changed the screen");
+    assert!(!fixture.shows(&"menu-chat".into(), cx));
+}
+
+/// A project file that fails to open says why over its folder listed again,
+/// from where the folder opens when asked again.
+#[gpui_kit::test]
+fn after_a_failed_opening_the_folder_opens_when_asked_again(cx: &mut TestAppContext) {
+    let fixture = Fixture::start(cx, Layout::Phone, Some(FINGERPRINT), None, |_| None);
+    let web = fixture.machine.home().join("web");
+    browse_web(&fixture, cx);
+    std::fs::remove_file(web.join("package.json")).unwrap();
+    fixture.tap("entry-0", cx);
+    fixture.wait("open-error", false, cx);
+    fixture.wait("entry-0", true, cx);
+    fixture.tap("open-folder", cx);
+    fixture.wait("menu-chat", false, cx);
+    assert_eq!(fixture.machine.calls("OpenProject"), 2);
+    assert_eq!(fixture.screens(cx), 2);
+}
+
+/// A folder listed before the machine was connected again is listed again
+/// through the new connection, which then opens it.
+#[gpui_kit::test]
+fn a_folder_listed_before_a_reconnection_opens_through_the_new_one(cx: &mut TestAppContext) {
+    let fixture = Fixture::start(cx, Layout::Phone, Some(FINGERPRINT), None, |_| None);
+    browse_web(&fixture, cx);
+    fixture.machine.hang_up();
+    fixture.wait_connection("unreachable", |connection| matches!(connection, Connection::Unreachable { .. }), cx);
+    cx.executor().advance_clock(Duration::from_secs(2));
+    fixture.wait_connection("connected", |connection| matches!(connection, Connection::Connected { .. }), cx);
+    fixture.tap("open-folder", cx);
+    fixture.wait("menu-chat", false, cx);
+    assert_eq!(fixture.machine.calls("OpenProject"), 1);
+    assert!(!fixture.shows(&"open-error".into(), cx));
+}
+
+/// An opening whose answer was lost with the connection shows the project
+/// when the machine, connected again, lists it.
+#[gpui_kit::test]
+fn an_opening_that_went_unanswered_shows_the_project_the_machine_lists(cx: &mut TestAppContext) {
+    let fixture = Fixture::start(cx, Layout::Phone, Some(FINGERPRINT), None, |_| None);
+    let web = fixture.machine.home().join("web");
+    fixture.runtime.block_on(async { fixture.machine.connect().await.unwrap().0.open_project(web).await.unwrap() });
+    browse_web(&fixture, cx);
+    let _held = fixture.machine.hold_next_open();
+    fixture.tap("open-folder", cx);
+    fixture.wait_until("the machine was asked", || fixture.machine.calls("OpenProject") == 2, cx);
+    fixture.machine.hang_up();
+    fixture.wait_connection("unreachable", |connection| matches!(connection, Connection::Unreachable { .. }), cx);
+    cx.executor().advance_clock(Duration::from_secs(2));
+    fixture.wait("menu-chat", false, cx);
+    assert_eq!(fixture.machine.calls("OpenProject"), 2);
+    assert_eq!(fixture.screens(cx), 2);
+}
+
 #[gpui_kit::test]
 fn a_machine_that_hangs_up_is_reached_again(cx: &mut TestAppContext) {
     let fixture = Fixture::start(cx, Layout::Phone, Some(FINGERPRINT), None, |_| None);
@@ -595,6 +731,39 @@ fn the_phone_comes_back_to_the_project_the_user_was_in(cx: &mut TestAppContext) 
 }
 
 impl Fixture {
+    /// Tap each of `ids` in turn on the screen as it shows now, not drawn
+    /// again between the taps, as quick taps land before it changes.
+    fn tap_at_once(&self, ids: &[&'static str], cx: &mut TestAppContext) {
+        for id in ids {
+            self.wait(*id, false, cx);
+        }
+        cx.update_window(self.window, |_, window, cx| {
+            let places: Vec<_> = ids.iter().map(|id| window.find(*id).bounds().center()).collect();
+            for position in places {
+                window.dispatch_event(PlatformInput::MouseMove(MouseMoveEvent { position, pressed_button: None, modifiers: Modifiers::default() }), cx);
+                window.dispatch_event(PlatformInput::MouseDown(MouseDownEvent { button: MouseButton::Left, position, modifiers: Modifiers::default(), click_count: 1, first_mouse: false }), cx);
+                window.dispatch_event(PlatformInput::MouseUp(MouseUpEvent { button: MouseButton::Left, position, modifiers: Modifiers::default(), click_count: 1 }), cx);
+            }
+        })
+        .unwrap();
+        cx.run_until_parked();
+    }
+
+    /// How many screens are on the phone's stack.
+    fn screens(&self, cx: &mut TestAppContext) -> usize {
+        self.phone.read_with(cx, |phone, _| phone.screens.len())
+    }
+
+    /// Wait until the machine answered what the phone asked it so far, as it
+    /// answers what is asked through a connection in turn.
+    fn settle(&self, cx: &mut TestAppContext) {
+        let Connection::Connected { session, .. } = self.connection(cx) else {
+            panic!("the phone isn't connected");
+        };
+        self.runtime.block_on(session.list_directory(None)).unwrap();
+        cx.run_until_parked();
+    }
+
     /// Wait until `done` holds, the app running meanwhile; `what` says what it waits for.
     fn wait_until(&self, what: &str, done: impl Fn() -> bool, cx: &mut TestAppContext) {
         let deadline = Instant::now() + PATIENCE;
@@ -689,6 +858,28 @@ fn a_revert_goes_only_through_the_connection_it_was_seen_through(cx: &mut TestAp
     fixture.wait_until("the changes read again", || fixture.machine.calls("get_git_changes") >= 2, cx);
     assert_eq!(fixture.machine.calls("revert_git_changes"), 0);
     assert_eq!(std::fs::read_to_string(&file).unwrap(), "new work");
+}
+
+/// A file edited on the computer while the question of its revert is open
+/// keeps the edit: the machine refuses the revert, as the file isn't what the
+/// phone showed any more, and the phone says so over the changes read again.
+#[gpui_kit::test]
+fn a_revert_of_a_file_edited_since_it_was_shown_is_refused(cx: &mut TestAppContext) {
+    let fixture = Fixture::start(cx, Layout::Phone, Some(FINGERPRINT), None, |_| None);
+    let api = fixture.the_project_named(PROJECT);
+    let file = api.dir.join("src/session.rs");
+    let machine = fixture.profile.id.clone();
+    fixture.ask(Ask::Project { machine, project: api }, cx);
+    fixture.tap("menu-changes", cx);
+    fixture.wait("change-0", false, cx);
+    fixture.long_press("change-0", cx);
+    fixture.tap_label("Revert", cx);
+    std::fs::write(&file, "new work from the desktop").unwrap();
+    fixture.tap_label("Revert", cx);
+    fixture.wait("changes-error", false, cx);
+    fixture.wait_until("the changes read again", || fixture.machine.calls("get_git_changes") >= 2, cx);
+    assert_eq!(fixture.machine.calls("revert_git_changes"), 1);
+    assert_eq!(std::fs::read_to_string(&file).unwrap(), "new work from the desktop");
 }
 
 /// Forgetting a machine ends its connection: nothing of the phone watches it any more.

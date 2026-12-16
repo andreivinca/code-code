@@ -23,3 +23,5 @@ getrandom = "0.3"
 
 [dev-dependencies]
 tempfile.workspace = true
+# A paused clock, to wait out a request's deadline at once.
+tokio = { workspace = true, features = ["test-util"] }

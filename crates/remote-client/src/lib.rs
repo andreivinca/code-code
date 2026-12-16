@@ -7,4 +7,4 @@ mod chat;
 mod session;
 pub mod ssh;
 
-pub use session::{Event, Incompatible, Session, Welcome};
+pub use session::{Event, Incompatible, OutcomeUnknown, Session, Welcome};

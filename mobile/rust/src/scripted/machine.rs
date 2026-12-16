@@ -24,7 +24,7 @@ use code_code_remote_protocol::{ClientMessage, Entry, Listing, PROTOCOL, Request
 use futures::{SinkExt as _, StreamExt as _};
 use serde_json::{Value, json};
 use tokio::io::DuplexStream;
-use tokio::sync::mpsc;
+use tokio::sync::{Notify, mpsc};
 use tokio::task::JoinSet;
 use tokio_util::codec::{FramedRead, FramedWrite, LengthDelimitedCodec};
 
@@ -88,8 +88,11 @@ struct State {
     password: Option<String>,
     /// The fingerprint of the host key it shows.
     host_key: String,
-    /// How many times each tool was run, by its name.
+    /// How many times each tool was run, by its name, and a project was
+    /// asked to open (`OpenProject`), held or not.
     calls: HashMap<String, usize>,
+    /// While set, the next project opened waits for it before it opens.
+    held_open: Option<Arc<Notify>>,
 }
 
 impl ScriptedMachine {
@@ -105,7 +108,7 @@ impl ScriptedMachine {
         }
         std::fs::write(home.join("web").join("package.json"), "{ \"name\": \"web\" }\n")?;
         let api = project(&host.dir);
-        let state = State { projects: vec![api], watchers: Vec::new(), running: false, connections: JoinSet::new(), password: None, host_key: FINGERPRINT.to_owned(), calls: HashMap::new() };
+        let state = State { projects: vec![api], watchers: Vec::new(), running: false, connections: JoinSet::new(), password: None, host_key: FINGERPRINT.to_owned(), calls: HashMap::new(), held_open: None };
         Ok(Self { inner: Arc::new(Inner { host, home: home.to_path_buf(), state: Mutex::new(state) }) })
     }
 
@@ -143,7 +146,15 @@ impl ScriptedMachine {
         self.inner.lock().watchers.iter().filter(|watcher| !watcher.is_closed()).count()
     }
 
-    /// How many times the tool `name` was run.
+    /// Hold the next project opened until what is returned is notified: the
+    /// connection asking for it waits meanwhile.
+    pub fn hold_next_open(&self) -> Arc<Notify> {
+        let gate = Arc::new(Notify::new());
+        self.inner.lock().held_open = Some(gate.clone());
+        gate
+    }
+
+    /// How many times the tool `name` was run, or a project asked to open (`OpenProject`).
     pub fn calls(&self, name: &str) -> usize {
         self.inner.lock().calls.get(name).copied().unwrap_or_default()
     }
@@ -217,6 +228,16 @@ impl ScriptedMachine {
                     chats.insert(chat, self.open_chat(chat, out.clone(), &mut work).await);
                 }
                 ClientMessage::Request { id, request } => {
+                    if let Request::OpenProject { .. } = request {
+                        let held = {
+                            let mut state = self.inner.lock();
+                            *state.calls.entry("OpenProject".to_owned()).or_default() += 1;
+                            state.held_open.take()
+                        };
+                        if let Some(gate) = held {
+                            gate.notified().await;
+                        }
+                    }
                     let result = self.answer(request, &out).map_err(|err| format!("{err:#}"));
                     say(&out, &ServerMessage::Response { id, result });
                 }
@@ -273,10 +294,7 @@ impl ScriptedMachine {
             }
             Request::ListDirectory { path } => listing(path.unwrap_or_else(|| self.inner.home.clone())).map(Response::Directory),
             Request::OpenProject { path } => {
-                if !path.is_dir() {
-                    bail!("No folder {} here", path.display());
-                }
-                let opened = project(&path);
+                let opened = opened(&path)?;
                 if !state.projects.contains(&opened) {
                     state.projects.push(opened.clone());
                     state.tell_watchers();
@@ -296,38 +314,50 @@ impl ScriptedMachine {
         }
     }
 
-    /// The changes of the project, as `get_git_changes` lists them: its
-    /// changed file while it differs from the file before the agent's edit,
-    /// then each file added to the project since, untracked.
+    /// The changes of the project, as `get_git_changes` lists them with
+    /// `include_revert_versions`: its changed file while it differs from the
+    /// file before the agent's edit, then each file added to the project
+    /// since, untracked; each with the version of its contents.
     fn git_changes(&self) -> Result<Value> {
         let dir = &self.inner.host.dir;
         let mut changes = Vec::new();
         let changed = dir.join(CHANGED);
         if std::fs::read_to_string(&changed)? != agent::SESSION_RS {
-            changes.push(json!({ "path": text(&changed), "relative_path": CHANGED, "kind": "modified" }));
+            changes.push(json!({ "path": text(&changed), "relative_path": CHANGED, "kind": "modified", "revert_version": version(&changed)? }));
         }
         let mut files = Vec::new();
         files_under(dir, &mut files)?;
         for file in files {
             let relative = file.strip_prefix(dir)?.to_string_lossy().replace('\\', "/");
             if relative != CHANGED {
-                changes.push(json!({ "path": text(&file), "relative_path": relative, "kind": "untracked" }));
+                changes.push(json!({ "path": text(&file), "relative_path": relative, "kind": "untracked", "revert_version": version(&file)? }));
             }
         }
         Ok(json!({ "repository": text(dir), "changes": changes }))
     }
 
-    /// Undo the changes of the files at `paths`, as `revert_git_changes`
-    /// does: the changed file goes back to before the agent's edit, an added
-    /// file is deleted; then the changes left.
-    fn revert_git_changes(&self, paths: &Value) -> Result<Value> {
+    /// Undo the `reviewed` changes, as `revert_git_changes` does with
+    /// `reviewed_changes`: none when one changed since its version was given;
+    /// else the changed file goes back to before the agent's edit, and an
+    /// added file is deleted. Then the changes left.
+    fn revert_git_changes(&self, reviewed: &Value) -> Result<Value> {
         let dir = &self.inner.host.dir;
-        let paths = paths.as_array().context("paths must be a list of changed files")?;
-        for path in paths.iter().filter_map(Value::as_str) {
+        let reviewed = reviewed.as_array().context("reviewed_changes must be a list of changes")?;
+        let mut files = Vec::new();
+        for change in reviewed {
+            let (Some(path), Some(seen)) = (change["relative_path"].as_str(), change["revert_version"].as_str()) else {
+                bail!("reviewed_changes must be a list of {{ relative_path, revert_version }}");
+            };
             let file = dir.join(path);
             if !file.is_file() {
-                bail!("{path} has no change; get_git_changes lists the changed files");
+                bail!("{path} has no change any more: nothing was reverted. Look at the changes again.");
             }
+            if version(&file)? != seen {
+                bail!("{path} changed since it was looked at: nothing was reverted. Look at the changes again.");
+            }
+            files.push(file);
+        }
+        for file in files {
             match file == dir.join(CHANGED) {
                 true => std::fs::write(&file, agent::SESSION_RS)?,
                 false => std::fs::remove_file(&file)?,
@@ -343,7 +373,7 @@ impl ScriptedMachine {
         let api = text(&self.inner.host.dir) == project;
         match name {
             "get_git_changes" if api => self.git_changes(),
-            "revert_git_changes" if api => self.revert_git_changes(&args["paths"]),
+            "revert_git_changes" if api => self.revert_git_changes(&args["reviewed_changes"]),
             "get_git_changes" => Ok(json!({ "repository": null })),
             "read_file" => {
                 let path = args["path"].as_str().context("read_file takes a path")?;
@@ -427,6 +457,18 @@ fn project(dir: &Path) -> RemoteProjectInfo {
     RemoteProjectInfo { name, path: dir.to_path_buf(), dir: dir.to_path_buf(), kind: kind.into(), detail: "main".into() }
 }
 
+/// The project the folder or `package.json` at `path` opens as.
+fn opened(path: &Path) -> Result<RemoteProjectInfo> {
+    if path.is_dir() {
+        return Ok(project(path));
+    }
+    let project_file = path.is_file() && path.file_name().is_some_and(|name| name == "package.json");
+    let Some(dir) = path.parent().filter(|_| project_file) else {
+        bail!("No folder or project file {} here", path.display());
+    };
+    Ok(RemoteProjectInfo { path: path.to_path_buf(), kind: "node".into(), ..project(dir) })
+}
+
 /// What is in the folder `path`, hidden entries left out, folders first.
 fn listing(path: PathBuf) -> Result<Listing> {
     let read = std::fs::read_dir(&path).with_context(|| format!("No folder {} here", path.display()))?;
@@ -460,6 +502,13 @@ fn tree_row(path: &Path, with_children: bool) -> Result<Value> {
     inside.sort_by(|a, b| b.is_dir().cmp(&a.is_dir()).then_with(|| a.file_name().cmp(&b.file_name())));
     let children = inside.iter().map(|child| tree_row(child, false)).collect::<Result<Vec<_>>>()?;
     Ok(json!({ "label": label, "kind": "folder", "path": text(path), "children": children }))
+}
+
+/// The version of the file at `path` to revert it by: its contents' hash.
+fn version(path: &Path) -> Result<String> {
+    let mut hasher = std::hash::DefaultHasher::new();
+    std::hash::Hash::hash(&std::fs::read(path)?, &mut hasher);
+    Ok(format!("v1:{:x}", std::hash::Hasher::finish(&hasher)))
 }
 
 /// Add to `files` each file under `dir`, in the order of their paths.

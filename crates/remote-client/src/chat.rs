@@ -23,7 +23,8 @@ impl Session {
     /// runs, as a byte stream of its frames. It ends when the client drops it,
     /// the host hangs up or the session ends; the session lasts while it is open.
     pub async fn open_chat(&self) -> Result<DuplexStream> {
-        let (chat, mut frames) = self.open_chat_route().await?;
+        let (claim, mut frames) = self.open_chat_route().await?;
+        let chat = claim.chat();
         let (client, ours) = tokio::io::duplex(BUFFER);
         let (from_client, to_client) = tokio::io::split(ours);
         let codec = || LengthDelimitedCodec::builder().max_frame_length(MAX_FRAME).new_codec();
@@ -38,7 +39,7 @@ impl Session {
                     break;
                 }
             }
-            session.close_chat(chat).await;
+            session.close_chat(claim).await;
         });
         let mut heard = FramedWrite::new(to_client, codec());
         tokio::spawn(async move {

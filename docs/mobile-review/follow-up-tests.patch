@@ -1,0 +1,180 @@
+--- a/crates/remote-client/src/session.rs
++++ b/crates/remote-client/src/session.rs
+@@ -712,4 +712,43 @@
+         assert!(session.tool("get_status", json!({})).await.is_err());
+         assert!(server.heard.next().await.is_none(), "the connection stayed open");
+     }
+-}
++
++    #[tokio::test]
++    async fn probe_review_late_open_chat() {
++        let (session, _events, mut server) = connected().await;
++        let s = session.clone();
++        let opening = tokio::spawn(async move { s.open_chat().await });
++        let id = server.asked(json!("OpenChat")).await;
++        opening.abort();
++        assert!(opening.await.unwrap_err().is_cancelled());
++        server.say(json!({ "Response": { "id": id, "result": { "Ok": { "Chat": { "chat": 31 } } } } })).await;
++        let close = tokio::time::timeout(Duration::from_millis(500), server.next()).await;
++        assert_eq!(close.ok(), Some(json!({ "CloseChat": { "chat": 31 } })), "remote chat not released after canceled open");
++    }
++
++    #[tokio::test]
++    async fn probe_review_timed_out_before_dispatch() {
++        let (session, _, mut server) = connected().await;
++        session.send(protocol::chat(1, "a".repeat(200_000))).await.unwrap();
++        tokio::task::yield_now().await;
++        let mutation = session.tool("revert_git_changes", json!({"paths": ["example.rs"]}));
++        let elapsed = tokio::time::timeout(Duration::from_millis(100), mutation).await;
++        assert!(elapsed.is_err());
++        assert!(lock(&session.inner.shared.routes).answers.is_empty());
++        assert!(server.next().await.get("Chat").is_some());
++        let next = tokio::time::timeout(Duration::from_millis(500), server.next()).await;
++        assert!(next.is_err(), "canceled mutation delivered after timeout: {:?}", next);
++    }
++
++    #[tokio::test]
++    async fn probe_review_close_during_stalled_write() {
++        let (session, mut events, _server) = connected().await;
++        session.send(protocol::chat(1, "a".repeat(200_000))).await.unwrap();
++        tokio::task::yield_now().await;
++        session.close();
++        assert!(matches!(events.recv().await, Some(Event::Ended(_))));
++        tokio::task::yield_now().await;
++        let closed = tokio::time::timeout(Duration::from_millis(500), session.inner.outgoing.closed()).await;
++        assert!(closed.is_ok(), "writer did not stop");
++    }
++}
+--- a/mobile/rust/src/phone/tests.rs
++++ b/mobile/rust/src/phone/tests.rs
+@@ -790,3 +790,106 @@
+     });
+     assert_eq!(routes, [Some(fixture.profile.id.clone()), Some(twin.id.clone())]);
+ }
++
++#[gpui_kit::test]
++fn probe_review_same_connection_change(cx: &mut TestAppContext) {
++    let fixture = Fixture::start(cx, Layout::Phone, Some(FINGERPRINT), None, |_| None);
++    let api = fixture.the_project_named(PROJECT);
++    let file = api.dir.join("src/session.rs");
++    let machine = fixture.profile.id.clone();
++    fixture.ask(Ask::Project { machine, project: api }, cx);
++    fixture.tap("menu-changes", cx);
++    fixture.wait("change-0", false, cx);
++    fixture.long_press("change-0", cx);
++    fixture.tap_label("Revert", cx);
++    std::fs::write(&file, "new work from the desktop").unwrap();
++    fixture.tap_label("Revert", cx);
++    fixture.wait_until("revert attempted", || fixture.machine.calls("revert_git_changes") >= 1, cx);
++    assert!(std::fs::read_to_string(&file).unwrap() == "new work from the desktop", "revert erased a newer edit over the same connection");
++}
++
++#[gpui_kit::test]
++fn probe_review_password_to_chat(cx: &mut TestAppContext) {
++    let fixture = Fixture::start(cx, Layout::Phone, None, Some("secret"), |_| None);
++    let told = Rc::new(RefCell::new(Vec::new()));
++    cx.update({
++        let told = told.clone();
++        move |cx| crate::keyboard::init(Rc::new(move |field| told.borrow_mut().push(field)), cx)
++    });
++    fixture.tap(fixture.of_machine("machine-{id}"), cx);
++    fixture.wait("sign-in", false, cx);
++    assert_eq!(told.borrow().last(), Some(&Field::Password));
++    fixture.type_text("secret", cx);
++    fixture.tap("sign-in", cx);
++    fixture.wait(fixture.of_machine("{id}-project-0"), false, cx);
++    let watcher = fixture.runtime.block_on(Watcher::of(fixture.machine.host()));
++    let api = fixture.the_project_named(PROJECT);
++    let machine = fixture.profile.id.clone();
++    fixture.ask(Ask::Project { machine, project: api }, cx);
++    fixture.tap("menu-chat", cx);
++    fixture.tap(SharedString::from(format!("thread-{}", watcher.thread_id())), cx);
++    fixture.tap("input-state", cx);
++    cx.run_until_parked();
++    assert_eq!(told.borrow().last(), Some(&Field::Lines), "keyboard history {:?}", told.borrow());
++}
++
++/// A disposable Git repository. The scripted machine implements its own Revert.
++fn review_repo(files: &[&str]) -> tempfile::TempDir {
++    let dir = tempfile::tempdir().unwrap();
++    let repo = dir.path();
++    review_git(repo, &["init", "-q"]);
++    for name in files {
++        std::fs::write(repo.join(name), "original").unwrap();
++    }
++    review_git(repo, &["add", "."]);
++    review_git(repo, &["-c", "user.name=Review", "-c", "user.email=t@example.invalid", "commit", "-qm", "base"]);
++    dir
++}
++
++fn review_git(repo: &std::path::Path, args: &[&str]) {
++    let status = std::process::Command::new("git").arg("-C").arg(repo).args(args).status().unwrap();
++    assert!(status.success());
++}
++
++#[test]
++fn probe_review_literal_path() {
++    use code_code_core::git;
++    let dir = review_repo(&["[id].tsx", "i.tsx"]);
++    let repo = dir.path();
++    for name in ["[id].tsx", "i.tsx"] {
++        std::fs::write(repo.join(name), "mine").unwrap();
++    }
++    let changes = git::status(repo).unwrap();
++    let picked = changes.iter().find(|c| c.rel == "[id].tsx").unwrap();
++    git::revert(repo, picked).unwrap();
++    assert_eq!(std::fs::read_to_string(repo.join("[id].tsx")).unwrap(), "original");
++    assert_eq!(std::fs::read_to_string(repo.join("i.tsx")).unwrap(), "mine");
++}
++
++#[test]
++fn probe_review_rename_does_not_overwrite_new_work() {
++    use code_code_core::git;
++    let dir = review_repo(&["old.txt"]);
++    let repo = dir.path();
++    review_git(repo, &["mv", "old.txt", "moved.txt"]);
++    std::fs::write(repo.join("old.txt"), "new work").unwrap();
++    let changes = git::status(repo).unwrap();
++    let moved = changes.iter().find(|c| c.rel == "moved.txt").unwrap();
++    assert_eq!(moved.original.as_deref(), Some("old.txt"));
++    let result = git::revert(repo, moved);
++    assert_eq!(std::fs::read_to_string(repo.join("old.txt")).unwrap(), "new work");
++    assert!(result.is_err());
++    assert!(repo.join("moved.txt").exists());
++}
++
++#[gpui_kit::test]
++fn probe_review_double_open(cx: &mut TestAppContext) {
++    let fixture = Fixture::start(cx, Layout::Phone, Some(FINGERPRINT), None, |_| None);
++    fixture.tap(fixture.of_machine("open-on-{id}"), cx);
++    fixture.tap("entry-2", cx);
++    fixture.wait("entry-2", true, cx);
++    fixture.tap("open-folder", cx);
++    fixture.tap("open-folder", cx);
++    fixture.wait("menu-chat", false, cx);
++    assert_eq!(fixture.machine.calls("OpenProject"), 1);
++}
+--- a/mobile/rust/src/scripted/machine.rs
++++ b/mobile/rust/src/scripted/machine.rs
+@@ -217,6 +217,10 @@
+                     chats.insert(chat, self.open_chat(chat, out.clone(), &mut work).await);
+                 }
+                 ClientMessage::Request { id, request } => {
++                    #[cfg(test)]
++                    if matches!(&request, Request::OpenProject { .. }) {
++                        tokio::time::sleep(Duration::from_millis(300)).await;
++                    }
+                     let result = self.answer(request, &out).map_err(|err| format!("{err:#}"));
+                     say(&out, &ServerMessage::Response { id, result });
+                 }
+@@ -273,6 +277,10 @@
+             }
+             Request::ListDirectory { path } => listing(path.unwrap_or_else(|| self.inner.home.clone())).map(Response::Directory),
+             Request::OpenProject { path } => {
++                #[cfg(test)]
++                {
++                    *state.calls.entry("OpenProject".to_string()).or_default() += 1;
++                }
+                 if !path.is_dir() {
+                     bail!("No folder {} here", path.display());
+                 }

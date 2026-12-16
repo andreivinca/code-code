@@ -127,3 +127,72 @@ async fn the_phone_runs_the_tools_of_a_computer() {
     assert!(listed.to_string().contains("api"), "{listed}");
     assert!(session.tool("no_such_tool", serde_json::json!({})).await.is_err());
 }
+
+/// A revert by the versions the phone was given reverts only what is still as
+/// it was given: an edit of the same size, a staged edit, a new commit, a new
+/// file rewritten, and a stale last change of a batch each refuse the whole
+/// revert; an edit of another file doesn't.
+#[tokio::test]
+async fn a_revert_takes_only_the_changes_as_the_phone_was_given_them() {
+    let computer = Computer::start().await;
+    let api = computer.home().join("work/api");
+    let git = |args: &[&str]| {
+        let status = std::process::Command::new("git").arg("-C").arg(&api).args(["-c", "user.name=t", "-c", "user.email=t@t"]).args(args).stdout(Stdio::null()).status().unwrap();
+        assert!(status.success(), "git {args:?}");
+    };
+    let put = |file: &str, text: &str| std::fs::write(api.join(file), text).unwrap();
+    let read = |file: &str| std::fs::read_to_string(api.join(file)).unwrap();
+    git(&["init", "-q", "-b", "main"]);
+    for file in ["a.txt", "b.txt", "c.txt", "d.txt", "e.txt"] {
+        put(file, "committed");
+    }
+    git(&["add", "."]);
+    git(&["commit", "-q", "-m", "base"]);
+    for file in ["a.txt", "b.txt", "c.txt", "d.txt"] {
+        put(file, "edit-1");
+    }
+    put("new.txt", "new-1");
+    let (session, _, _relay) = computer.connect().await;
+    let project = api.to_string_lossy().into_owned();
+    let versions = || async {
+        let listed = session.tool("get_git_changes", serde_json::json!({ "project": project, "include_revert_versions": true })).await.unwrap();
+        let changes = listed["changes"].as_array().unwrap().clone();
+        move |rel: &str| {
+            let change = changes.iter().find(|change| change["relative_path"] == rel).unwrap();
+            serde_json::json!({ "relative_path": rel, "revert_version": change["revert_version"].as_str().unwrap() })
+        }
+    };
+    let revert = |reviewed: Vec<serde_json::Value>| session.tool("revert_git_changes", serde_json::json!({ "project": project, "reviewed_changes": reviewed }));
+
+    let seen = versions().await;
+    put("a.txt", "edit-2");
+    assert!(revert(vec![seen("a.txt")]).await.is_err(), "an edit of the same size wasn't seen");
+    assert_eq!(read("a.txt"), "edit-2");
+
+    git(&["add", "b.txt"]);
+    assert!(revert(vec![seen("b.txt")]).await.is_err(), "a staged edit wasn't seen");
+    assert_eq!(read("b.txt"), "edit-1");
+
+    put("new.txt", "new-2");
+    assert!(revert(vec![seen("new.txt")]).await.is_err(), "a rewritten new file wasn't seen");
+    assert_eq!(read("new.txt"), "new-2");
+
+    let seen = versions().await;
+    put("d.txt", "edit-2");
+    assert!(revert(vec![seen("c.txt"), seen("d.txt")]).await.is_err(), "a stale last change of a batch wasn't seen");
+    assert_eq!((read("c.txt"), read("d.txt")), ("edit-1".to_owned(), "edit-2".to_owned()));
+
+    let seen = versions().await;
+    git(&["commit", "-q", "-m", "more", "--", "b.txt"]);
+    assert!(revert(vec![seen("c.txt")]).await.is_err(), "a new commit wasn't seen");
+    assert_eq!(read("c.txt"), "edit-1");
+
+    let seen = versions().await;
+    put("e.txt", "elsewhere");
+    let left = revert(vec![seen("c.txt")]).await.unwrap();
+    assert_eq!(read("c.txt"), "committed");
+    assert_eq!(read("e.txt"), "elsewhere");
+    let changes = left["changes"].as_array().unwrap();
+    assert!(changes.iter().all(|change| change["revert_version"].is_string()), "{left}");
+    assert!(!changes.iter().any(|change| change["relative_path"] == "c.txt"));
+}

@@ -5,19 +5,21 @@
 use std::collections::HashMap;
 use std::fmt;
 use std::path::PathBuf;
-use std::sync::atomic::{AtomicU64, AtomicUsize, Ordering};
-use std::sync::{Arc, Mutex};
+use std::sync::atomic::{AtomicU8, AtomicU64, AtomicUsize, Ordering};
+use std::sync::{Arc, Mutex, Weak};
 use std::time::Duration;
 
 use anyhow::{Context as _, Result, anyhow, bail};
 use code_code_core::plugin::remote::RemoteProjectInfo;
 use code_code_remote_protocol::codec::Codec;
 use code_code_remote_protocol::{self as protocol, ClientMessage, Listing, PROTOCOL, Request, Response, ServerMessage};
+use bytes::BytesMut;
 use futures::{SinkExt as _, StreamExt as _};
 use serde_json::Value;
-use tokio::io::{AsyncRead, AsyncWrite};
+use tokio::io::{AsyncRead, AsyncWrite, AsyncWriteExt as _};
 use tokio::sync::{Semaphore, mpsc, oneshot};
-use tokio_util::codec::{FramedRead, FramedWrite};
+use tokio::time::Instant;
+use tokio_util::codec::{Encoder as _, FramedRead, FramedWrite};
 use tokio_util::sync::CancellationToken;
 
 /// How long the other code-code has to answer the handshake.
@@ -34,6 +36,14 @@ const IN_FLIGHT: usize = 32;
 
 /// How many messages wait to go to the other side; more wait their turn.
 const OUTGOING: usize = 256;
+
+/// How many closings of chats no one took wait to go; the connection ends
+/// rather than let more wait.
+const CONTROL: usize = 64;
+
+/// How long writing may go without the other side taking a byte before the
+/// connection is taken for lost: longer than any request waits for its answer.
+const STALL: Duration = Duration::from_secs(180);
 
 /// How many bytes of a chat's frames may wait for its client: a chat whose
 /// client falls further behind is closed, rather than holding up the others.
@@ -101,11 +111,9 @@ impl Eq for Session {}
 
 struct Inner {
     welcome: Welcome,
-    /// What goes to the other side, as it goes on the wire.
-    outgoing: mpsc::Sender<Value>,
+    /// What goes to the other side.
+    outgoing: mpsc::Sender<Outgoing>,
     next_id: AtomicU64,
-    /// Keeps the requests waiting for their answers to [`IN_FLIGHT`].
-    in_flight: Semaphore,
     shared: Arc<Shared>,
 }
 
@@ -120,6 +128,11 @@ impl Drop for Inner {
 struct Shared {
     routes: Mutex<Routes>,
     events: mpsc::UnboundedSender<Event>,
+    /// Keeps the requests waiting for their answers to [`IN_FLIGHT`].
+    in_flight: Semaphore,
+    /// The closings of chats no one took, which go ahead of what waits in
+    /// the outgoing queue.
+    control: mpsc::Sender<Value>,
     /// Stops the reading and the writing once the connection has ended.
     stop: CancellationToken,
 }
@@ -137,10 +150,106 @@ struct Routes {
 
 /// A request waiting for its answer.
 struct Waiter {
-    answer: oneshot::Sender<Result<Response, String>>,
+    answer: oneshot::Sender<Answer>,
     /// For a chat being opened: where its frames go, routed as its answer
     /// comes, before the frames that follow the answer.
     chat: Option<ChatRoute>,
+}
+
+/// What comes back for a request.
+type Answer = Result<Answered, Failure>;
+
+/// An answer of the other side.
+enum Answered {
+    Response(Response),
+    /// The chat a request opened there, routed already.
+    Chat(ChatClaim),
+}
+
+/// Why a request failed, for an answer that came.
+enum Failure {
+    /// Code-code there said why it failed there.
+    Refused(String),
+    /// The answer doesn't read: whether the request was done is unknown.
+    Unreadable(String),
+}
+
+/// A request went to code-code there, and no answer that reads came back:
+/// it may have been done there or not. Look at how things are there before
+/// asking again.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct OutcomeUnknown {
+    /// Why no answer came.
+    pub why: String,
+}
+
+impl fmt::Display for OutcomeUnknown {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        write!(f, "{}: code-code there may have done it or not", self.why)
+    }
+}
+
+impl std::error::Error for OutcomeUnknown {}
+
+/// What waits to go to the other side.
+enum Outgoing {
+    /// Request `id`, as it goes on the wire: written only once claimed from
+    /// `dispatch`, so never after its caller gave it up or its deadline passed.
+    Request { id: u64, message: Value, dispatch: Arc<Dispatch> },
+    /// A chat's frame, or a chat's end, as it goes on the wire.
+    Message(Value),
+}
+
+/// Where a request is on its way to the other side.
+struct Dispatch {
+    /// [`QUEUED`], [`GIVEN_UP`] or [`WRITING`].
+    phase: AtomicU8,
+    /// When the request's caller stops waiting for its answer.
+    deadline: Instant,
+}
+
+/// A request not written yet, which may still be given up.
+const QUEUED: u8 = 0;
+/// A request given up before it was written: it never will be.
+const GIVEN_UP: u8 = 1;
+/// A request the writer took: it may have reached the other side.
+const WRITING: u8 = 2;
+
+impl Dispatch {
+    fn new(deadline: Instant) -> Self {
+        Self { phase: AtomicU8::new(QUEUED), deadline }
+    }
+
+    /// Give the request up unless the writer took it: whether it is never written.
+    fn give_up(&self) -> bool {
+        match self.phase.compare_exchange(QUEUED, GIVEN_UP, Ordering::AcqRel, Ordering::Acquire) {
+            Ok(_) => true,
+            Err(phase) => phase == GIVEN_UP,
+        }
+    }
+
+    /// Take the request to write it now, unless it was given up or its deadline passed.
+    fn claim(&self) -> bool {
+        if Instant::now() >= self.deadline {
+            self.give_up();
+            return false;
+        }
+        self.phase.compare_exchange(QUEUED, WRITING, Ordering::AcqRel, Ordering::Acquire).is_ok()
+    }
+
+    /// Whether the request is no longer to be written.
+    fn given_up(&self) -> bool {
+        self.phase.load(Ordering::Acquire) == GIVEN_UP || Instant::now() >= self.deadline
+    }
+
+    /// The error of a request that got no answer, for `why`: not sent when it
+    /// could still be given up, else of an unknown outcome.
+    fn failure(&self, why: &str) -> anyhow::Error {
+        if self.give_up() {
+            return anyhow!("{why}, so the request wasn't sent");
+        }
+        OutcomeUnknown { why: why.to_owned() }.into()
+    }
 }
 
 /// Where a chat's frames go, and how many of their bytes wait there.
@@ -171,16 +280,45 @@ fn chat_route() -> (ChatRoute, ChatFrames) {
     (ChatRoute { frames, backlog: backlog.clone() }, ChatFrames { frames: heard, backlog })
 }
 
+/// A chat opened there, held by whoever opened it. Dropped without being
+/// closed ([`Session::close_chat`]), as when its opener stopped waiting for
+/// it, its route goes and code-code there is told to close it.
+pub(crate) struct ChatClaim {
+    chat: u64,
+    shared: Weak<Shared>,
+    /// Whether dropping it closes the chat.
+    owned: bool,
+}
+
+impl ChatClaim {
+    pub(crate) fn chat(&self) -> u64 {
+        self.chat
+    }
+}
+
+impl Drop for ChatClaim {
+    fn drop(&mut self) {
+        if self.owned
+            && let Some(shared) = self.shared.upgrade()
+        {
+            shared.abandon_chat(self.chat);
+        }
+    }
+}
+
 /// A request's place among those waiting for their answers, given up when
 /// it stops waiting: answered, out of time, or dropped by its caller.
 struct Waiting<'a> {
     shared: &'a Shared,
     id: u64,
+    dispatch: Arc<Dispatch>,
 }
 
 impl Drop for Waiting<'_> {
     fn drop(&mut self) {
-        lock(&self.shared.routes).answers.remove(&self.id);
+        self.dispatch.give_up();
+        let waiter = lock(&self.shared.routes).answers.remove(&self.id);
+        drop(waiter);
     }
 }
 
@@ -198,12 +336,13 @@ impl Session {
         frames_out.send(protocol::hello()).await.context("couldn't say hello")?;
         let welcome = tokio::time::timeout(HANDSHAKE, welcome(&mut frames_in)).await.map_err(|_| anyhow!("code-code there didn't answer in time"))??;
 
-        let (outgoing, to_send) = mpsc::channel::<Value>(OUTGOING);
+        let (outgoing, to_send) = mpsc::channel(OUTGOING);
+        let (control, to_control) = mpsc::channel(CONTROL);
         let (events, heard) = mpsc::unbounded_channel();
-        let shared = Arc::new(Shared { routes: Mutex::default(), events, stop: CancellationToken::new() });
-        tokio::spawn(write(frames_out, to_send, shared.clone()));
-        tokio::spawn(read(frames_in, shared.clone(), outgoing.downgrade()));
-        let inner = Inner { welcome, outgoing, next_id: AtomicU64::new(1), in_flight: Semaphore::new(IN_FLIGHT), shared };
+        let shared = Arc::new(Shared { routes: Mutex::default(), events, in_flight: Semaphore::new(IN_FLIGHT), control, stop: CancellationToken::new() });
+        tokio::spawn(write(frames_out.into_inner(), to_send, to_control, shared.clone()));
+        tokio::spawn(read(frames_in, shared.clone()));
+        let inner = Inner { welcome, outgoing, next_id: AtomicU64::new(1), shared };
         Ok((Session { inner: Arc::new(inner) }, heard))
     }
 
@@ -212,32 +351,65 @@ impl Session {
         &self.inner.welcome
     }
 
+    /// Whether the connection ended, whichever side ended it: what is asked
+    /// through it from now on fails.
+    pub fn has_ended(&self) -> bool {
+        lock(&self.inner.shared.routes).ended.is_some()
+    }
+
     /// End the connection now, for every clone: what waits fails, the chats
     /// end and [`Event::Ended`] follows.
     pub fn close(&self) {
         self.inner.shared.end("the connection was closed".to_owned());
     }
 
-    /// Ask `request`, and wait for its answer, as long as such a request may take.
+    /// Ask `request`, and wait for its answer, as long as such a request may
+    /// take. A request that got no answer fails as not sent when it never
+    /// left, else with [`OutcomeUnknown`].
     pub async fn request(&self, request: Request) -> Result<Response> {
-        self.ask(request, None).await
+        match self.ask(request, None).await? {
+            Answered::Response(response) => Ok(response),
+            Answered::Chat(claim) => Err(unexpected(&Response::Chat { chat: claim.chat })),
+        }
     }
 
     /// Ask `request`, a chat's to open when `chat` routes its frames, and wait
-    /// for its answer as long as such a request may take.
-    async fn ask(&self, request: Request, chat: Option<ChatRoute>) -> Result<Response> {
-        let deadline = deadline(&request);
-        tokio::time::timeout(deadline, self.ask_now(request, chat)).await.map_err(|_| anyhow!("code-code there didn't answer in time"))?
+    /// for its answer until its deadline, which holds from now on: through
+    /// its turn among the requests, the queue and the writing.
+    async fn ask(&self, request: Request, chat: Option<ChatRoute>) -> Result<Answered> {
+        let dispatch = Arc::new(Dispatch::new(Instant::now() + deadline(&request)));
+        match tokio::time::timeout_at(dispatch.deadline, self.ask_now(request, chat, dispatch.clone())).await {
+            Ok(answered) => answered,
+            Err(_) => Err(dispatch.failure("code-code there didn't answer in time")),
+        }
     }
 
-    async fn ask_now(&self, request: Request, chat: Option<ChatRoute>) -> Result<Response> {
-        let _turn = self.inner.in_flight.acquire().await.context("the connection ended")?;
+    async fn ask_now(&self, request: Request, chat: Option<ChatRoute>, dispatch: Arc<Dispatch>) -> Result<Answered> {
+        let shared = &self.inner.shared;
+        let Ok(_turn) = shared.in_flight.acquire().await else {
+            return Err(dispatch.failure(&shared.why_ended()));
+        };
         let id = self.inner.next_id.fetch_add(1, Ordering::Relaxed);
         let message = protocol::encode(&ClientMessage::Request { id, request }).context("couldn't say the request")?;
         let (answer, answered) = oneshot::channel();
-        let _waiting = self.inner.shared.wait(id, Waiter { answer, chat })?;
-        self.send(message).await?;
-        answered.await.map_err(|_| anyhow!("the connection ended"))?.map_err(|why| anyhow!(why))
+        let _waiting = shared.wait(id, Waiter { answer, chat }, dispatch.clone()).map_err(|why| dispatch.failure(&why))?;
+        if self.inner.outgoing.send(Outgoing::Request { id, message, dispatch: dispatch.clone() }).await.is_err() {
+            return Err(dispatch.failure(&shared.why_ended()));
+        }
+        match answered.await {
+            Ok(Ok(answered)) => Ok(answered),
+            Ok(Err(Failure::Refused(why))) => Err(anyhow!(why)),
+            Ok(Err(Failure::Unreadable(why))) => Err(OutcomeUnknown { why }.into()),
+            Err(_) => Err(dispatch.failure(&shared.why_ended())),
+        }
+    }
+
+    /// The projects of the other machine's list, as it is now.
+    pub async fn list_projects(&self) -> Result<Vec<RemoteProjectInfo>> {
+        match self.request(Request::ListProjects).await? {
+            Response::Projects(projects) => Ok(projects),
+            other => Err(unexpected(&other)),
+        }
     }
 
     /// The projects of the other machine's list; an [`Event::Projects`] follows each change.
@@ -272,72 +444,104 @@ impl Session {
         }
     }
 
-    /// Connect to the agent-chat host there, starting it when none runs: chat
-    /// `id`, whose frames come through what is returned from now on.
-    pub(crate) async fn open_chat_route(&self) -> Result<(u64, ChatFrames)> {
+    /// Connect to the agent-chat host there, starting it when none runs: the
+    /// chat opened, whose frames come through what is returned from now on.
+    pub(crate) async fn open_chat_route(&self) -> Result<(ChatClaim, ChatFrames)> {
         let (route, frames) = chat_route();
         match self.ask(Request::OpenChat, Some(route)).await? {
-            Response::Chat { chat } => Ok((chat, frames)),
-            other => Err(unexpected(&other)),
+            Answered::Chat(claim) => Ok((claim, frames)),
+            Answered::Response(other) => Err(unexpected(&other)),
         }
     }
 
     /// Say `message`, as it goes on the wire, to the other side, once there is
     /// room for it; fails once the connection has ended.
     pub(crate) async fn send(&self, message: Value) -> Result<()> {
-        self.inner.outgoing.send(message).await.map_err(|_| anyhow!("the connection ended"))
+        self.inner.outgoing.send(Outgoing::Message(message)).await.map_err(|_| anyhow!("the connection ended"))
     }
 
-    /// Done with chat `chat`: the host's connection ends.
-    pub(crate) async fn close_chat(&self, chat: u64) {
-        lock(&self.inner.shared.routes).chats.remove(&chat);
-        let _ = self.send(protocol::close_chat(chat)).await;
+    /// Done with the chat `claim` holds: the host's connection ends, after
+    /// what was said in the chat before.
+    pub(crate) async fn close_chat(&self, mut claim: ChatClaim) {
+        claim.owned = false;
+        let route = lock(&self.inner.shared.routes).chats.remove(&claim.chat);
+        drop(route);
+        let _ = self.send(protocol::close_chat(claim.chat)).await;
     }
 }
 
 impl Shared {
     /// Wait for the answer to request `id` with `waiter`, unless the
     /// connection has ended; the place is given up when what is returned goes.
-    fn wait(&self, id: u64, waiter: Waiter) -> Result<Waiting<'_>> {
+    fn wait(&self, id: u64, waiter: Waiter, dispatch: Arc<Dispatch>) -> Result<Waiting<'_>, String> {
         let mut routes = lock(&self.routes);
         if let Some(why) = &routes.ended {
-            bail!("{why}");
+            return Err(why.clone());
         }
         routes.answers.insert(id, waiter);
-        Ok(Waiting { shared: self, id })
+        Ok(Waiting { shared: self, id, dispatch })
+    }
+
+    /// Why the connection ended, once it has.
+    fn why_ended(&self) -> String {
+        lock(&self.routes).ended.clone().unwrap_or_else(|| "the connection ended".to_owned())
     }
 
     /// Answer request `id` with `result`. A chat it opened is routed first,
-    /// so that the frames that follow the answer reach the chat.
-    fn answer(&self, id: u64, result: Result<Response, String>) {
+    /// so that the frames that follow the answer reach the chat, and closed
+    /// again when no one takes it.
+    fn answer(self: &Arc<Self>, id: u64, result: Result<Response, Failure>) {
         let mut routes = lock(&self.routes);
         let Some(waiter) = routes.answers.remove(&id) else {
+            drop(routes);
+            if let Ok(Response::Chat { chat }) = result {
+                self.abandon_chat(chat);
+            }
             return;
         };
-        if let (Ok(Response::Chat { chat }), Some(route)) = (&result, waiter.chat) {
-            routes.chats.insert(*chat, route);
-        }
+        let opened = match (&result, waiter.chat) {
+            (Ok(Response::Chat { chat }), Some(route)) => {
+                routes.chats.insert(*chat, route);
+                Some(*chat)
+            }
+            _ => None,
+        };
         drop(routes);
-        let _ = waiter.answer.send(result);
+        let answer = match opened {
+            Some(chat) => Ok(Answered::Chat(ChatClaim { chat, shared: Arc::downgrade(self), owned: true })),
+            None => result.map(Answered::Response),
+        };
+        let _ = waiter.answer.send(answer);
     }
 
-    /// Hand `frame` to chat `chat`: false when no chat takes it, or when the
-    /// chat's client fell [`CHAT_BACKLOG`] behind, which ends the chat.
-    fn deliver(&self, chat: u64, frame: String) -> bool {
-        let mut routes = lock(&self.routes);
+    /// Hand `frame` to chat `chat`, unless no chat takes it. A chat whose
+    /// client is gone, or fell [`CHAT_BACKLOG`] behind, ends.
+    fn deliver(&self, chat: u64, frame: String) {
+        let routes = lock(&self.routes);
         let Some(route) = routes.chats.get(&chat) else {
-            return false;
+            return;
         };
         let size = frame.len();
         let behind = route.backlog.fetch_add(size, Ordering::AcqRel) + size > CHAT_BACKLOG;
         if behind {
             tracing::warn!(chat, "a chat's client fell too far behind its frames, so the chat ends");
         }
-        if behind || route.frames.send(frame).is_err() {
-            routes.chats.remove(&chat);
-            return false;
+        if !behind && route.frames.send(frame).is_ok() {
+            return;
         }
-        true
+        drop(routes);
+        self.abandon_chat(chat);
+    }
+
+    /// No one holds chat `chat` any more: its route goes, and code-code there
+    /// is told to close it, ahead of what waits to go. When even that can't
+    /// wait, the connection ends, which closes every chat there.
+    fn abandon_chat(&self, chat: u64) {
+        let route = lock(&self.routes).chats.remove(&chat);
+        drop(route);
+        if let Err(mpsc::error::TrySendError::Full(_)) = self.control.try_send(protocol::close_chat(chat)) {
+            self.end("too many chats to close at once".to_owned());
+        }
     }
 
     /// The connection ended, for `why`: what waits fails, the chats end, the
@@ -348,11 +552,11 @@ impl Shared {
             return;
         }
         routes.ended = Some(why.clone());
-        for (_, waiter) in routes.answers.drain() {
-            let _ = waiter.answer.send(Err(why.clone()));
-        }
-        routes.chats.clear();
+        let answers: Vec<Waiter> = routes.answers.drain().map(|(_, waiter)| waiter).collect();
+        let chats: Vec<ChatRoute> = routes.chats.drain().map(|(_, route)| route).collect();
         drop(routes);
+        drop((answers, chats));
+        self.in_flight.close();
         self.stop.cancel();
         let _ = self.events.send(Event::Ended(why));
     }
@@ -387,36 +591,87 @@ where
     Ok(Welcome { version, computer, home })
 }
 
-/// Say what `to_send` brings to the other side until the connection ends,
-/// ending it when the other side can't be written to.
-async fn write<W>(mut frames: FramedWrite<W, Codec>, mut to_send: mpsc::Receiver<Value>, shared: Arc<Shared>)
+/// Say what `control` and `outgoing` bring to the other side until the
+/// connection ends, `control` first, ending it when the other side can't be
+/// written to. A request is written only when claimed; a message is written
+/// whole or the connection ends: nothing follows a message cut short. Once the
+/// connection has ended, nothing more is written, not even what was cut short.
+async fn write<W>(mut output: W, mut outgoing: mpsc::Receiver<Outgoing>, mut control: mpsc::Receiver<Value>, shared: Arc<Shared>)
 where
     W: AsyncWrite + Unpin,
 {
+    let mut codec = Codec::default();
+    let mut bytes = BytesMut::new();
     loop {
-        let message = tokio::select! {
-            () = shared.stop.cancelled() => break,
-            message = to_send.recv() => message,
+        let next = tokio::select! {
+            biased;
+            () = shared.stop.cancelled() => return,
+            Some(message) = control.recv() => Outgoing::Message(message),
+            next = outgoing.recv() => match next {
+                Some(next) => next,
+                None => return,
+            },
         };
-        let Some(message) = message else {
-            break;
+        bytes.clear();
+        match next {
+            Outgoing::Message(message) => {
+                if let Err(err) = codec.encode(message, &mut bytes) {
+                    shared.end(format!("couldn't say a message: {err}"));
+                    return;
+                }
+            }
+            Outgoing::Request { id, message, dispatch } => {
+                if dispatch.given_up() {
+                    continue;
+                }
+                if let Err(err) = codec.encode(message, &mut bytes) {
+                    dispatch.give_up();
+                    shared.answer(id, Err(Failure::Refused(format!("couldn't say the request: {err}"))));
+                    continue;
+                }
+                if !dispatch.claim() {
+                    continue;
+                }
+            }
+        }
+        let written = tokio::select! {
+            biased;
+            () = shared.stop.cancelled() => return,
+            written = write_all(&mut output, &bytes) => written,
         };
-        let sent = tokio::select! {
-            () = shared.stop.cancelled() => break,
-            sent = frames.send(message) => sent,
-        };
-        if let Err(err) = sent {
-            shared.end(format!("the connection failed: {err}"));
-            break;
+        if let Err(why) = written {
+            shared.end(why);
+            return;
         }
     }
-    let _ = frames.close().await;
+}
+
+/// Write all of `bytes` to `output`, failing when the other side takes none
+/// of them for [`STALL`].
+async fn write_all<W>(output: &mut W, mut bytes: &[u8]) -> Result<(), String>
+where
+    W: AsyncWrite + Unpin,
+{
+    let stalled = || "the connection stalled: code-code there takes nothing".to_owned();
+    while !bytes.is_empty() {
+        match tokio::time::timeout(STALL, output.write(bytes)).await {
+            Err(_) => return Err(stalled()),
+            Ok(Err(err)) => return Err(format!("the connection failed: {err}")),
+            Ok(Ok(0)) => return Err("the connection was closed".to_owned()),
+            Ok(Ok(written)) => bytes = &bytes[written..],
+        }
+    }
+    match tokio::time::timeout(STALL, output.flush()).await {
+        Err(_) => Err(stalled()),
+        Ok(Err(err)) => Err(format!("the connection failed: {err}")),
+        Ok(Ok(())) => Ok(()),
+    }
 }
 
 /// Route what comes from the other side until the connection ends, then end
 /// it for why it did. An answer that doesn't read fails its request; anything
 /// else that doesn't read ends the connection, which no longer says what it means.
-async fn read<R>(mut frames: FramedRead<R, Codec>, shared: Arc<Shared>, outgoing: mpsc::WeakSender<Value>)
+async fn read<R>(mut frames: FramedRead<R, Codec>, shared: Arc<Shared>)
 where
     R: AsyncRead + Unpin,
 {
@@ -434,25 +689,20 @@ where
         let message = match (protocol::decode::<ServerMessage>(message), answering) {
             (Ok(message), _) => message,
             (Err(err), Some(id)) => {
-                shared.answer(id, Err(format!("code-code there answered something unreadable: {err}")));
+                shared.answer(id, Err(Failure::Unreadable(format!("code-code there answered something unreadable: {err}"))));
                 continue;
             }
             (Err(err), None) => break format!("code-code there said something unreadable: {err}"),
         };
         match message {
-            ServerMessage::Response { id, result } => shared.answer(id, result),
+            ServerMessage::Response { id, result } => shared.answer(id, result.map_err(Failure::Refused)),
             ServerMessage::Projects(projects) => {
                 let _ = shared.events.send(Event::Projects(projects));
             }
-            ServerMessage::ChatFrame { chat, frame } => {
-                // The reader never waits for the writer: a closing lost to a full queue
-                // comes again with the chat's next frame.
-                if !shared.deliver(chat, frame) && let Some(outgoing) = outgoing.upgrade() {
-                    let _ = outgoing.try_send(protocol::close_chat(chat));
-                }
-            }
+            ServerMessage::ChatFrame { chat, frame } => shared.deliver(chat, frame),
             ServerMessage::ChatEnded { chat } => {
-                lock(&shared.routes).chats.remove(&chat);
+                let route = lock(&shared.routes).chats.remove(&chat);
+                drop(route);
             }
             ServerMessage::Welcome { .. }
             | ServerMessage::Update { .. }
@@ -483,7 +733,7 @@ mod tests {
     use super::*;
     use serde_json::json;
     use std::path::Path;
-    use tokio::io::{AsyncReadExt as _, AsyncWriteExt as _, DuplexStream};
+    use tokio::io::{AsyncReadExt as _, DuplexStream};
 
     /// The other side of a session, saying what a test tells it to.
     struct Server {
@@ -682,6 +932,7 @@ mod tests {
         drop(heard);
         let watched = tokio::time::timeout(SOON, session.watch_projects()).await.expect("the request still waits");
         assert!(watched.is_err());
+        assert!(session.has_ended(), "a request failed by the end found the session going on");
         assert!(matches!(events.recv().await, Some(Event::Ended(_))));
     }
 
@@ -711,5 +962,200 @@ mod tests {
         assert!(matches!(events.recv().await, Some(Event::Ended(_))));
         assert!(session.tool("get_status", json!({})).await.is_err());
         assert!(server.heard.next().await.is_none(), "the connection stayed open");
+    }
+
+    /// A chat frame larger than the stream holds: the writer waits in it
+    /// until the server reads.
+    fn blocking_frame() -> Value {
+        protocol::chat(1, "a".repeat(200_000))
+    }
+
+    /// Whether the server hears nothing more for a while.
+    async fn hears_nothing(server: &mut Server) -> bool {
+        tokio::time::timeout(SOON, server.next()).await.is_err()
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn a_request_out_of_time_before_it_was_written_is_never_written() {
+        let (session, _, mut server) = connected().await;
+        session.send(blocking_frame()).await.unwrap();
+        let reverting = tokio::spawn({
+            let session = session.clone();
+            async move { session.tool("revert_git_changes", json!({ "paths": ["a.rs"] })).await }
+        });
+        let failed = reverting.await.unwrap().unwrap_err();
+        assert!(failed.downcast_ref::<OutcomeUnknown>().is_none(), "{failed}");
+        assert!(failed.to_string().contains("wasn't sent"), "{failed}");
+        assert!(lock(&session.inner.shared.routes).answers.is_empty());
+
+        assert!(server.next().await.get("Chat").is_some());
+        let listing = tokio::spawn(async move { session.list_directory(None).await });
+        let id = server.asked(json!({ "ListDirectory": { "path": null } })).await;
+        server.say(json!({ "Response": { "id": id, "result": { "Err": "no home" } } })).await;
+        assert_eq!(listing.await.unwrap().unwrap_err().to_string(), "no home");
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn a_request_given_up_before_it_was_written_is_never_written() {
+        let (session, _, mut server) = connected().await;
+        session.send(blocking_frame()).await.unwrap();
+        let reverting = tokio::spawn({
+            let session = session.clone();
+            async move { session.tool("revert_git_changes", json!({ "paths": ["a.rs"] })).await }
+        });
+        tokio::task::yield_now().await;
+        assert_eq!(lock(&session.inner.shared.routes).answers.len(), 1, "the request isn't waiting yet");
+        reverting.abort();
+        assert!(reverting.await.unwrap_err().is_cancelled());
+        assert!(server.next().await.get("Chat").is_some());
+        let listing = tokio::spawn(async move { session.list_directory(None).await });
+        server.asked(json!({ "ListDirectory": { "path": null } })).await;
+        drop(listing);
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn a_request_written_and_never_answered_has_an_unknown_outcome() {
+        let (session, _, mut server) = connected().await;
+        let reverting = tokio::spawn({
+            let session = session.clone();
+            async move { session.tool("revert_git_changes", json!({ "paths": ["a.rs"] })).await }
+        });
+        server.asked(json!({ "Tool": { "name": "revert_git_changes", "args": { "paths": ["a.rs"] } } })).await;
+        let failed = reverting.await.unwrap().unwrap_err();
+        assert!(failed.downcast_ref::<OutcomeUnknown>().is_some(), "{failed}");
+        assert!(hears_nothing(&mut server).await, "the request was asked again");
+        let listing = tokio::spawn(async move { session.list_directory(None).await });
+        server.asked(json!({ "ListDirectory": { "path": null } })).await;
+        drop(listing);
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn a_request_given_up_while_it_is_written_is_written_whole() {
+        let (session, _, mut server) = connected().await;
+        let large = json!({ "text": "a".repeat(200_000) });
+        let reverting = tokio::spawn({
+            let (session, large) = (session.clone(), large.clone());
+            async move { session.tool("edit_file", large).await }
+        });
+        tokio::task::yield_now().await;
+        reverting.abort();
+        assert!(reverting.await.unwrap_err().is_cancelled());
+        server.asked(json!({ "Tool": { "name": "edit_file", "args": large } })).await;
+        let listing = tokio::spawn(async move { session.list_directory(None).await });
+        server.asked(json!({ "ListDirectory": { "path": null } })).await;
+        drop(listing);
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn closing_while_a_write_waits_stops_everything_at_once() {
+        let (session, mut events, mut server) = connected().await;
+        let opening = tokio::spawn({
+            let session = session.clone();
+            async move { session.open_chat().await }
+        });
+        let id = server.asked(json!("OpenChat")).await;
+        server.say(json!({ "Response": { "id": id, "result": { "Ok": { "Chat": { "chat": 4 } } } } })).await;
+        let mut chat = opening.await.unwrap().unwrap();
+        session.send(blocking_frame()).await.unwrap();
+        let flooding = tokio::spawn({
+            let session = session.clone();
+            async move {
+                loop {
+                    if session.send(protocol::chat(1, "b".into())).await.is_err() {
+                        return;
+                    }
+                }
+            }
+        });
+        let waiting = tokio::spawn({
+            let session = session.clone();
+            async move { session.tool("get_status", json!({})).await }
+        });
+        tokio::task::yield_now().await;
+        session.close();
+        session.close();
+        assert!(matches!(events.recv().await, Some(Event::Ended(_))));
+        tokio::time::timeout(SOON, session.inner.outgoing.closed()).await.expect("the writer goes on");
+        tokio::time::timeout(SOON, flooding).await.expect("a sender still waits for room").unwrap();
+        assert!(waiting.await.unwrap().is_err());
+        let mut rest = Vec::new();
+        tokio::time::timeout(SOON, chat.read_to_end(&mut rest)).await.expect("the chat didn't end").unwrap();
+        assert!(events.try_recv().is_err(), "the end was said twice");
+        assert!(!matches!(server.heard.next().await, Some(Ok(_))), "the cut frame was finished");
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn a_chat_opened_after_its_opener_left_is_closed_there() {
+        let (session, _, mut server) = connected().await;
+        let opening = tokio::spawn({
+            let session = session.clone();
+            async move { session.open_chat().await }
+        });
+        let id = server.asked(json!("OpenChat")).await;
+        opening.abort();
+        assert!(opening.await.unwrap_err().is_cancelled());
+        server.say(json!({ "Response": { "id": id, "result": { "Ok": { "Chat": { "chat": 31 } } } } })).await;
+        assert_eq!(server.next().await, json!({ "CloseChat": { "chat": 31 } }));
+
+        let opening = tokio::spawn(async move { session.open_chat().await });
+        let id = server.asked(json!("OpenChat")).await;
+        server.say(json!({ "Response": { "id": id, "result": { "Ok": { "Chat": { "chat": 32 } } } } })).await;
+        let mut chat = opening.await.unwrap().unwrap();
+        server.say(json!({ "ChatFrame": { "chat": 32, "frame": "{}" } })).await;
+        let mut length = [0u8; 4];
+        chat.read_exact(&mut length).await.unwrap();
+        assert_eq!(u32::from_be_bytes(length), 2);
+    }
+
+    /// A chat answered to request `id`, which waits for it from now on, and
+    /// the answer, delivered.
+    fn opened(session: &Session, id: u64, chat: u64) -> (Waiting<'_>, oneshot::Receiver<Answer>) {
+        let (route, _frames) = chat_route();
+        let (answer, answered) = oneshot::channel();
+        let dispatch = Arc::new(Dispatch::new(Instant::now() + SOON));
+        let waiting = session.inner.shared.wait(id, Waiter { answer, chat: Some(route) }, dispatch).unwrap();
+        session.inner.shared.answer(id, Ok(Response::Chat { chat }));
+        (waiting, answered)
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn a_chat_answered_and_never_taken_is_closed_there() {
+        let (session, _, mut server) = connected().await;
+        let (waiting, answered) = opened(&session, 77, 9);
+        assert!(lock(&session.inner.shared.routes).chats.contains_key(&9));
+        drop(waiting);
+        drop(answered);
+        assert_eq!(server.next().await, json!({ "CloseChat": { "chat": 9 } }));
+        assert!(!lock(&session.inner.shared.routes).chats.contains_key(&9));
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn the_closing_of_a_chat_no_one_took_goes_ahead_of_a_full_queue() {
+        let (session, _, mut server) = connected().await;
+        session.send(blocking_frame()).await.unwrap();
+        let flooding = tokio::spawn({
+            let session = session.clone();
+            async move {
+                for _ in 0..OUTGOING + 8 {
+                    let _ = session.send(protocol::chat(1, "b".into())).await;
+                }
+            }
+        });
+        tokio::task::yield_now().await;
+        session.inner.shared.answer(99, Ok(Response::Chat { chat: 5 }));
+        assert!(server.next().await.get("Chat").is_some());
+        assert_eq!(server.next().await, json!({ "CloseChat": { "chat": 5 } }));
+        flooding.abort();
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn too_many_chats_to_close_end_the_session() {
+        let (session, mut events, _server) = connected().await;
+        session.send(blocking_frame()).await.unwrap();
+        tokio::task::yield_now().await;
+        for chat in 0..=CONTROL as u64 {
+            session.inner.shared.answer(1000 + chat, Ok(Response::Chat { chat }));
+        }
+        assert!(matches!(events.recv().await, Some(Event::Ended(why)) if why.contains("too many chats")));
     }
 }

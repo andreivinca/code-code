@@ -5,7 +5,7 @@ use std::path::PathBuf;
 
 use anyhow::Result;
 use code_code_remote_client::Session;
-use serde::Deserialize;
+use serde::{Deserialize, Serialize};
 use serde::de::DeserializeOwned;
 use serde_json::{Value, json};
 
@@ -29,8 +29,27 @@ pub struct Changes {
 pub struct Change {
     pub path: String,
     pub relative_path: String,
+    /// Where a renamed file was, relative to the repository: reverting the
+    /// rename brings it back there.
+    #[serde(default)]
+    pub original_relative_path: Option<String>,
     /// `modified`, `added`, `deleted`, `renamed`, `untracked` or `conflicted`.
     pub kind: String,
+    /// The machine's version of the change as the phone was given it, which
+    /// a revert of it checks; `None` from a machine that gives none.
+    #[serde(default)]
+    pub revert_version: Option<String>,
+    /// Why the machine gave the change no version, when it says.
+    #[serde(default)]
+    pub revert_unavailable: Option<String>,
+}
+
+/// A change as the phone showed it before reverting it.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize)]
+pub struct Reviewed {
+    pub relative_path: String,
+    /// The version the machine gave it then ([`Change::revert_version`]).
+    pub revert_version: String,
 }
 
 /// Some lines of a file, as the machine's editor has them.
@@ -170,13 +189,14 @@ pub async fn search_files(session: Session, project: PathBuf, query: String) -> 
 
 /// The changes of the project at `project` there.
 pub async fn git_changes(session: Session, project: PathBuf) -> Result<Changes> {
-    call(&session, "get_git_changes", json!({ "project": project })).await
+    call(&session, "get_git_changes", json!({ "project": project, "include_revert_versions": true })).await
 }
 
-/// Undo the changes of the files at `paths` there, in the project at
-/// `project`, as the desktop's Revert does; the changes left come back.
-pub async fn revert_git_changes(session: Session, project: PathBuf, paths: Vec<String>) -> Result<Changes> {
-    call(&session, "revert_git_changes", json!({ "project": project, "paths": paths })).await
+/// Undo the `reviewed` changes there, in the project at `project`, as the
+/// desktop's Revert does, unless one changed since the phone showed it; the
+/// changes left come back.
+pub async fn revert_git_changes(session: Session, project: PathBuf, reviewed: Vec<Reviewed>) -> Result<Changes> {
+    call(&session, "revert_git_changes", json!({ "project": project, "reviewed_changes": reviewed })).await
 }
 
 /// The first [`FILE_LINES`] lines of the file at `path` there, as the

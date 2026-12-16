@@ -26,6 +26,16 @@
 //!
 //! ```rust,no_run
 //! use gpui_mobile::platform_view::{PlatformViewRegistry, PlatformViewParams};
+//! # use gpui_mobile::platform_view::{PlatformView, PlatformViewFactory};
+//! # struct MyVideoFactory;
+//! # impl PlatformViewFactory for MyVideoFactory {
+//! #     fn create(&self, _: &PlatformViewParams) -> Result<Box<dyn PlatformView>, String> {
+//! #         Err("an example".into())
+//! #     }
+//! #     fn view_type(&self) -> &str {
+//! #         "video_player"
+//! #     }
+//! # }
 //!
 //! // Register a factory (typically in package init)
 //! PlatformViewRegistry::global().register("video_player", Box::new(MyVideoFactory));

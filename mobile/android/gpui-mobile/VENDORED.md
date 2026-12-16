@@ -88,4 +88,10 @@ as a path dependency:
 - `src/target_platform.rs`: each platform's value is the block's value, as
   Android's and iOS's already were, not a `return`.
 
+Changed so that its doctests pass in code-code's workspace tests:
+
+- `src/platform_view.rs` and `src/components/platform_view_element.rs`: the
+  usage examples define, in hidden lines, the factory and the imports they
+  use.
+
 The example app and the screenshots are left out.

@@ -494,13 +494,19 @@ impl Workspace {
     }
 
     fn revert_git_changes(&self, changes: Vec<Change>) -> Pending {
+        self.revert_reviewed(changes.into_iter().map(git::Reviewed::Change).collect())
+    }
+
+    /// Undo the `reviewed` changes of the working tree, once all of them are
+    /// checked against the changes as they are now ([`git::revert_reviewed`]).
+    pub fn revert_reviewed(&self, reviewed: Vec<git::Reviewed>) -> Pending {
         let Some(dir) = self.project_info().map(|p| p.dir.clone()) else {
             return done(Err(anyhow::anyhow!("No project is open")));
         };
         Box::pin(async move {
             runtime::background(move || {
                 let root = git::repo_root(&dir).ok_or_else(|| "Not a git repository".to_string())?;
-                changes.iter().try_for_each(|change| git::revert(&root, change))
+                git::revert_reviewed(&root, &reviewed)
             })
             .await
             .map_err(anyhow::Error::msg)?;

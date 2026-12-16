@@ -669,9 +669,10 @@ impl Tool {
             Tool::GetGitChanges => json!({
                 "name": name,
                 "title": "Get git changes",
-                "description": "The changes of the project's git working tree, as the Source Control panel lists them: path, relative path and kind (modified, added, deleted, renamed, untracked, conflicted), and with diff=true each file's diff against HEAD.",
+                "description": "The changes of the project's git working tree, as the Source Control panel lists them: path, relative path, a rename's original_relative_path and kind (modified, added, deleted, renamed, untracked, conflicted), with diff=true each file's diff against HEAD, and with include_revert_versions=true each change's revert_version (or revert_unavailable, why it has none) for revert_git_changes' reviewed_changes.",
                 "inputSchema": schema(json!({
                     "diff": { "type": "boolean", "description": "Include each file's unified diff (default false).", "default": false },
+                    "include_revert_versions": { "type": "boolean", "description": "Include each change's revert_version, which reverting by reviewed_changes checks (default false).", "default": false },
                     "project": project(),
                 }), &[]),
                 "annotations": { "readOnlyHint": true },
@@ -679,11 +680,17 @@ impl Tool {
             Tool::RevertGitChanges => json!({
                 "name": name,
                 "title": "Revert git changes",
-                "description": "Undo changes of the project's git working tree, as Revert in the Changes panel's context menu does: each file goes back to what HEAD has, staged and unstaged changes alike; a file HEAD doesn't have (added, untracked, a rename's new name) is deleted, and a rename's original comes back. The changes are lost. Returns the changes left.",
+                "description": "Undo changes of the project's git working tree, as Revert in the Changes panel's context menu does: each file goes back to what HEAD has, staged and unstaged changes alike; a file HEAD doesn't have (added, untracked, a rename's new name) is deleted, and a rename's original comes back. The changes are lost. Give either paths, or reviewed_changes to revert only what was looked at: nothing is reverted when one of them changed since get_git_changes gave its revert_version. Nothing is reverted either when a file is named twice or a rename's original holds a file again. Returns the changes left, with their versions for reviewed_changes.",
                 "inputSchema": schema(json!({
                     "paths": { "type": "array", "items": { "type": "string" }, "minItems": 1, "description": "Changed files, as get_git_changes gives them: absolute paths or paths relative to the repository." },
+                    "reviewed_changes": { "type": "array", "minItems": 1, "description": "Changes as get_git_changes gave them with include_revert_versions.", "items": {
+                        "type": "object",
+                        "properties": { "relative_path": { "type": "string" }, "revert_version": { "type": "string" } },
+                        "required": ["relative_path", "revert_version"],
+                        "additionalProperties": false,
+                    } },
                     "project": project(),
-                }), &["paths"]),
+                }), &[]),
                 "annotations": { "destructiveHint": true },
             }),
             Tool::ListBranches => json!({
