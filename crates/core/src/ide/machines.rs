@@ -65,7 +65,7 @@ impl Ide {
     }
 
     /// The entry of the machine added as `name`.
-    fn machine_entry(&self, name: &str) -> Option<&MachineEntry> {
+    pub(super) fn machine_entry(&self, name: &str) -> Option<&MachineEntry> {
         self.machines.iter().find(|entry| entry.name() == name)
     }
 

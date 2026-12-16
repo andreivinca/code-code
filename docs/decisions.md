@@ -495,6 +495,10 @@ Short records of choices that are not obvious from the code. Newest last.
   workspace's state, not copied into the window. The dialog and `create_project` add a SQL
   server on this machine only; one on another machine is not there yet, though its servers
   show and work as its other projects do. The password is not in the system's keyring yet.
+- **Amended:** a machine added here makes such projects too, as if they were added there. Its
+  `Welcome` lists its plugins' forms, and the dialog asks it to try, make and change one
+  (`TestForm`, `CreateProject`, `EditForm`, `EditProject`; protocol 11), so the server
+  connects from that machine and its settings and password stay there.
 
 
 ## D-28 The chat registers code-code's MCP server, which serves each agent its own project

@@ -1,6 +1,6 @@
 //! Opening a project from the Projects panel: the button whose menu lists what a machine
-//! opens (and, on this machine, the projects made from a form, such as a SQL server, and
-//! the machines it adds), and the system's dialog that picks it on this machine.
+//! opens and the projects made from a form there, such as a SQL server (and, on this
+//! machine, the machines it adds), and the system's dialog that picks it on this machine.
 
 use gpui_kit::component::IconName;
 use gpui_kit::component::menu::{DropdownMenu as _, PopupMenuItem};
@@ -13,15 +13,13 @@ use crate::ui::{buttons, prompts};
 use crate::workspace::RemoteCommand;
 
 /// The button whose menu opens a project file or a folder of `machine` (`None` for this
-/// one); on this one, adds the projects made from a form; then, below a separator, adds a
+/// one), and adds the projects made from a form there; then, below a separator, adds a
 /// machine with each of `remotes`.
 pub(super) fn open_button(id: impl Into<ElementId>, machine: Option<String>, remotes: &[RemoteCommand], shell: &WeakEntity<Shell>, cx: &App) -> AnyElement {
     let shell = shell.clone();
     let project_files = shell.upgrade().map(|s| s.read(cx).project_file_openings(machine.as_deref())).unwrap_or_default();
-    let forms: Vec<(&'static str, String)> = match machine {
-        Some(_) => Vec::new(),
-        None => shell.upgrade().map(|s| s.read(cx).creation_forms()).unwrap_or_default().into_iter().map(|(kind, form)| (kind, format!("{}...", form.title))).collect(),
-    };
+    let forms: Vec<(String, String)> =
+        shell.upgrade().map(|s| s.read(cx).creation_forms(machine.as_deref())).unwrap_or_default().into_iter().map(|(kind, form)| (kind, format!("{}...", form.title))).collect();
     let remotes = remotes.to_vec();
     buttons::icon_button(id, IconName::Plus, "Add Project", cx).dropdown_menu(move |menu, _, _| {
         let menu = project_files.iter().cloned().chain([Opening::Folder]).fold(menu, |menu, opening| {
@@ -34,9 +32,9 @@ pub(super) fn open_button(id: impl Into<ElementId>, machine: Option<String>, rem
             }))
         });
         let menu = forms.iter().fold(menu, |menu, (kind, label)| {
-            let (shell, kind) = (shell.clone(), *kind);
+            let (shell, machine, kind) = (shell.clone(), machine.clone(), kind.clone());
             menu.item(PopupMenuItem::new(label.clone()).on_click(move |_, window, cx| {
-                let _ = shell.update(cx, |s, cx| s.open_creation_form(kind, window, cx));
+                let _ = shell.update(cx, |s, cx| s.open_creation_form(machine.clone(), kind.clone(), window, cx));
             }))
         });
         let menu = if remotes.is_empty() {

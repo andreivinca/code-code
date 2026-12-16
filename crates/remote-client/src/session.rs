@@ -575,8 +575,17 @@ impl Shared {
 /// How long `request` waits for its answer.
 fn deadline(request: &Request) -> Duration {
     match request {
-        Request::Tool { .. } | Request::OpenChat | Request::OpenProject { .. } | Request::Attach { .. } | Request::Command { .. } | Request::OpenTunnel { .. } => SLOW_ANSWER,
+        Request::Tool { .. }
+        | Request::OpenChat
+        | Request::OpenProject { .. }
+        | Request::Attach { .. }
+        | Request::Command { .. }
+        | Request::OpenTunnel { .. }
+        | Request::TestForm { .. }
+        | Request::CreateProject { .. }
+        | Request::EditProject { .. } => SLOW_ANSWER,
         Request::ListProjects
+        | Request::EditForm { .. }
         | Request::WatchProjects
         | Request::CloseProject { .. }
         | Request::ListDirectory { .. }

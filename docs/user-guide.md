@@ -206,6 +206,9 @@ code-code hook post-edit       # Claude Code PostToolUse hook: the errors a file
   remote Open Folder does: the box holds the folder's path, typing after it narrows its
   entries, and an edited path (`/tmp`, `E:`) goes to that folder, or opens the file. The
   plugin's project files (a solution) come first, or **Open this folder**; `..` is last.
+  Its **Add SQL Server...** adds a server to that machine as if added there: **Test
+  Connection** connects from that machine, and the server's settings and password are kept
+  there. **Edit...** on such a server changes it there.
 - code-code reaches the machine with `ssh`, like VS Code's Remote-SSH. When code-code runs
   there (its window, or `code-code serve`), it connects to that one; nothing needs to be on
   the machine's `PATH`. When none runs, it starts one without a window, which keeps running:

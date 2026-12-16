@@ -14,9 +14,9 @@ use crate::workspace::WorkspaceView;
 /// Which project of the list a dialog is about, whatever happens to the list while it
 /// is open: its machine (`None` for this one) and its path there.
 #[derive(Clone)]
-struct ProjectKey {
-    machine: Option<String>,
-    path: PathBuf,
+pub(super) struct ProjectKey {
+    pub(super) machine: Option<String>,
+    pub(super) path: PathBuf,
 }
 
 impl Shell {

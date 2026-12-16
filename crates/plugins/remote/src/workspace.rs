@@ -8,6 +8,7 @@ use std::rc::Rc;
 
 use code_code_core::events::{Event, FrontendId, WorkspaceId};
 use code_code_core::plugin::remote::{Connection, LocalFuture, RemoteProject, RemoteProjectInfo, RemoteWorkspace};
+use code_code_core::plugin::view::{Form, FormValues};
 use code_code_core::runtime::{self, Model};
 use code_code_core::workspace::{Command, Pending, WorkspaceState};
 use serde::{Deserialize, Serialize};
@@ -120,5 +121,17 @@ impl RemoteWorkspace for CodeCodeWorkspace {
         let host = self.reach.host(&self.machine);
         let reach = self.reach.clone();
         Box::pin(async move { Self::open(&host, path, &reach).await })
+    }
+
+    fn edit_form(&self) -> LocalFuture<anyhow::Result<Form>> {
+        let host = self.reach.host(&self.machine);
+        let path = self.project.path.clone();
+        Box::pin(async move { host.edit_form(path).await })
+    }
+
+    fn edit(&self, values: FormValues) -> LocalFuture<anyhow::Result<()>> {
+        let host = self.reach.host(&self.machine);
+        let path = self.project.path.clone();
+        Box::pin(async move { host.edit_project(path, values).await })
     }
 }

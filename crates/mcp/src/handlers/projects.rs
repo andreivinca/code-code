@@ -108,7 +108,7 @@ pub(super) fn create_project(ide: &Model<Ide>, args: &ToolArgs) -> anyhow::Resul
     let kind = args.required_text("kind")?;
     let values = form_values(args)?;
     ide.update(|ide| {
-        let opened = ide.create_project(kind, &values)?;
+        let opened = ide.create_local_project(kind, &values)?;
         let project = &ide.projects()[opened.index];
         Ok(json!({ "project": project.name(), "path": project.path(), "kind": kind, "hint": "Pass this path as `project` to get_tree, run_query and the other tools." }))
     })
@@ -120,9 +120,9 @@ pub(super) fn edit_project(ide: &Model<Ide>, args: &ToolArgs) -> anyhow::Result<
     let given = form_values(args)?;
     ide.update(|ide| {
         let ix = ide.project_index(args.text("project"))?;
-        let mut values: FormValues = ide.edit_form(ix)?.fields.into_iter().map(|field| (field.id, field.value)).collect();
+        let mut values: FormValues = ide.local_edit_form(ix)?.fields.into_iter().map(|field| (field.id, field.value)).collect();
         values.extend(given);
-        ide.edit_project(ix, &values)?;
+        ide.edit_local_project(ix, &values)?;
         let project = &ide.projects()[ix];
         Ok(json!({ "project": project.name(), "path": project.path() }))
     })

@@ -23,6 +23,7 @@ use std::path::PathBuf;
 use code_code_core::events::{DocumentId, FrontendId, WorkspaceId};
 use code_code_core::framing;
 use code_code_core::plugin::remote::{Opening, RemoteProjectInfo};
+use code_code_core::plugin::view::{Form, FormValues};
 use code_code_core::workspace::{Command, Reply};
 use serde::de::DeserializeOwned;
 use serde::{Deserialize, Serialize};
@@ -65,6 +66,19 @@ pub enum Request {
     CloseProject { path: PathBuf, discard: bool },
     /// Answers [`Response::Project`]: the project at `path`, added to the server's list if need be.
     OpenProject { path: PathBuf },
+    /// Answers [`Response::Tested`]: try `values` of the creation form of the plugin of
+    /// `kind` there (connect to a SQL server from there), saying what was found.
+    TestForm { kind: String, values: FormValues },
+    /// Answers [`Response::Project`]: make a project of `kind` there from `values` of its
+    /// creation form, added to the server's list.
+    CreateProject { kind: String, values: FormValues },
+    /// Answers [`Response::Form`]: the form that changes the project at `path` there,
+    /// made from a form, filled in with what it was made from.
+    EditForm { path: PathBuf },
+    /// Answers [`Response::Reply`]: change the project at `path` there to `values` of its
+    /// edit form. It opens again with them: its workspace, attached, is
+    /// [`ServerMessage::Closed`] before the answer.
+    EditProject { path: PathBuf, values: FormValues },
     /// Answers [`Response::Directory`]: what is in the folder at `path`, else in the home folder.
     ListDirectory { path: Option<PathBuf> },
     /// Answers [`Response::Attached`]: show the workspace of the project at `path` from
@@ -111,6 +125,9 @@ pub enum ServerMessage {
         /// What its plugins' menu entries that open a project file open.
         #[serde(default)]
         openings: Vec<Opening>,
+        /// The forms its plugins make projects from (a SQL server's), by the kind of project.
+        #[serde(default)]
+        forms: Vec<(String, Form)>,
     },
     Response { id: u64, result: Result<Response, String> },
     /// What changed in an attached workspace.
@@ -144,6 +161,9 @@ pub enum ServerMessage {
 pub enum Response {
     Projects(Vec<RemoteProjectInfo>),
     Project(RemoteProjectInfo),
+    /// What trying a form's values found.
+    Tested(String),
+    Form(Form),
     Directory(Listing),
     Attached { workspace: WorkspaceId },
     Reply(Reply),
@@ -284,7 +304,7 @@ pub fn version() -> String {
 /// workspace's `Command` and `Reply`). Raise it whenever any of them changes shape:
 /// two code-codes that speak different ones refuse to connect, rather than misread
 /// each other. Versions of code-code that speak the same one connect.
-pub const PROTOCOL: u32 = 10;
+pub const PROTOCOL: u32 = 11;
 
 #[cfg(test)]
 mod tests {

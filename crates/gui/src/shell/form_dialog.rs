@@ -45,6 +45,8 @@ pub struct FormDialog {
     values: Vec<FieldValue>,
     test: FormTest,
     testing: bool,
+    /// Whether the values were submitted, and the answer has not come yet.
+    submitting: bool,
     /// Whether the fields the form keeps for advanced use are shown.
     show_advanced: bool,
     outcome: Option<Outcome>,
@@ -56,7 +58,7 @@ impl EventEmitter<FormEvent> for FormDialog {}
 impl FormDialog {
     pub fn new(form: Form, test: FormTest, window: &mut Window, cx: &mut Context<Self>) -> Self {
         let values = form.fields.iter().map(|field| field_value(field, window, cx)).collect();
-        Self { form, values, test, testing: false, show_advanced: false, outcome: None, focus: cx.focus_handle() }
+        Self { form, values, test, testing: false, submitting: false, show_advanced: false, outcome: None, focus: cx.focus_handle() }
     }
 
     /// Give the keyboard to the first field typed in.
@@ -72,6 +74,7 @@ impl FormDialog {
 
     /// Say why the project could not be added.
     pub fn show_error(&mut self, message: String, cx: &mut Context<Self>) {
+        self.submitting = false;
         self.outcome = Some(Outcome { ok: false, message });
         cx.notify();
     }
@@ -96,6 +99,17 @@ impl FormDialog {
     /// Whether `field` is shown, for what the other fields hold now.
     fn is_shown(&self, field: &FormField, values: &FormValues) -> bool {
         (self.show_advanced || !field.advanced) && field.shown_when.as_ref().is_none_or(|(other, value)| values.get(other) == Some(value))
+    }
+
+    /// Ask for the project of the values typed, unless asked already and not answered yet.
+    fn submit(&mut self, cx: &mut Context<Self>) {
+        if self.submitting {
+            return;
+        }
+        self.submitting = true;
+        self.outcome = None;
+        cx.emit(FormEvent::Submit(self.form_values(cx)));
+        cx.notify();
     }
 
     fn run_test(&mut self, cx: &mut Context<Self>) {
@@ -255,7 +269,8 @@ impl Render for FormDialog {
                         Button::new("form-submit")
                             .primary()
                             .label(self.form.submit.clone())
-                            .on_click(cx.listener(|this, _, _, cx| cx.emit(FormEvent::Submit(this.form_values(cx))))),
+                            .disabled(self.submitting)
+                            .on_click(cx.listener(|this, _, _, cx| this.submit(cx))),
                     ),
             )
     }

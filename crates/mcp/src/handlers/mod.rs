@@ -301,6 +301,7 @@ mod tests {
     use code_code_core::events::{FrontendId, WorkspaceId};
     use code_code_core::plugin::Plugins;
     use code_code_core::plugin::remote::{Connection, LocalFuture, RemoteProject, RemoteProjectInfo, RemoteWorkspace};
+    use code_code_core::plugin::view::{Form, FormValues};
     use code_code_core::runtime::{self, Model};
     use code_code_core::workspace::{Command, Pending, WorkspaceState};
     use serde_json::{Value, json};
@@ -353,6 +354,14 @@ mod tests {
 
         fn open_project(&self, _: PathBuf) -> LocalFuture<anyhow::Result<RemoteProject>> {
             unreachable!("the test opens no project")
+        }
+
+        fn edit_form(&self) -> LocalFuture<anyhow::Result<Form>> {
+            unreachable!("the test edits no project")
+        }
+
+        fn edit(&self, _: FormValues) -> LocalFuture<anyhow::Result<()>> {
+            unreachable!("the test edits no project")
         }
     }
 

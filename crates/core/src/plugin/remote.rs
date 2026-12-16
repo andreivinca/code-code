@@ -22,6 +22,7 @@ use smol::channel::Receiver;
 use crate::Ide;
 use crate::chat::ChatLink;
 use crate::events::{Events, FrontendId, WorkspaceId};
+use crate::plugin::view::{Form, FormValues};
 use crate::runtime::Model;
 use crate::workspace::{Command, Pending, WorkspaceState};
 
@@ -163,6 +164,17 @@ pub trait RemoteMachine {
     /// when `discard` says to throw them away; the error lists the files they are in.
     fn close_project(&self, path: PathBuf, discard: bool) -> LocalFuture<anyhow::Result<()>>;
 
+    /// The forms its plugins make projects from (a SQL server's), by the kind of
+    /// project, once it said; empty until then.
+    fn creation_forms(&self) -> Vec<(String, Form)>;
+
+    /// Try `values` of the creation form of `kind` there (connect to a SQL server from
+    /// there), answering what was found.
+    fn test_form(&self, kind: String, values: FormValues) -> LocalFuture<anyhow::Result<String>>;
+
+    /// Make a project of `kind` there from `values` of its creation form, added to its list.
+    fn create_project(&self, kind: String, values: FormValues) -> LocalFuture<anyhow::Result<RemoteProject>>;
+
     /// Run MCP tool `name` with `args` there.
     fn call_tool(&self, name: String, args: Value) -> LocalFuture<anyhow::Result<Value>>;
 
@@ -242,6 +254,14 @@ pub trait RemoteWorkspace {
 
     /// Open the project at `path` of the same machine (a worktree of this one, say).
     fn open_project(&self, path: PathBuf) -> LocalFuture<anyhow::Result<RemoteProject>>;
+
+    /// The form that changes its project, made from a form there, filled in with what
+    /// it was made from.
+    fn edit_form(&self) -> LocalFuture<anyhow::Result<Form>>;
+
+    /// Change its project there to `values` of its edit form. The project opens again
+    /// there with them, so this copy goes offline until it connects again.
+    fn edit(&self, values: FormValues) -> LocalFuture<anyhow::Result<()>>;
 }
 
 /// What a machine's [`RemoteMachine::open_flow`] opens, as the entry of the menu that

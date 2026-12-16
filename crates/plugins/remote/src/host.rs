@@ -15,6 +15,7 @@ use std::time::Duration;
 use code_code_core::chat::ChatLink;
 use code_code_core::events::{DocumentId, Event, Events, FrontendId, WorkspaceId};
 use code_code_core::plugin::remote::{Connection, Opening, RemoteProjectInfo};
+use code_code_core::plugin::view::{Form, FormValues};
 use code_code_core::runtime::{self, Model, WeakModel};
 use code_code_core::workspace::{Command as WorkspaceCommand, Pending, WorkspaceState as _};
 use code_code_remote_protocol::{self as protocol, ClientMessage, Listing, Request, Response, ServerMessage};
@@ -56,6 +57,8 @@ pub struct Host {
     home: RefCell<Option<PathBuf>>,
     /// What its plugins open, once it said.
     openings: RefCell<Vec<Opening>>,
+    /// The forms its plugins make projects from, by the kind of project, once it said.
+    forms: RefCell<Vec<(String, Form)>>,
     /// Where the machine's list of projects goes each time it changes, while this
     /// connection follows it.
     projects: Followed<Vec<RemoteProjectInfo>>,
@@ -162,6 +165,7 @@ impl Host {
             computer: RefCell::new(None),
             home: RefCell::new(None),
             openings: RefCell::new(Vec::new()),
+            forms: RefCell::new(Vec::new()),
             projects: Followed::new(),
             machines: Followed::new(),
             tunnels: RefCell::new(HashMap::new()),
@@ -236,6 +240,11 @@ impl Host {
     /// What its plugins open, once it said.
     pub(crate) fn openings(&self) -> Vec<Opening> {
         self.openings.borrow().clone()
+    }
+
+    /// The forms its plugins make projects from, by the kind of project, once it said.
+    pub(crate) fn creation_forms(&self) -> Vec<(String, Form)> {
+        self.forms.borrow().clone()
     }
 
     /// Whether the connection ended because the other machine has no code-code where
@@ -426,6 +435,37 @@ impl Host {
         }
     }
 
+    /// Try `values` of the creation form of `kind` there, saying what was found. Trying
+    /// may take as long as reaching what the form names, so it waits for no deadline.
+    pub async fn test_form(&self, kind: String, values: FormValues) -> anyhow::Result<String> {
+        match Self::ask(self.request(Request::TestForm { kind, values })).await? {
+            Response::Tested(found) => Ok(found),
+            _ => anyhow::bail!("Unexpected answer to trying a form"),
+        }
+    }
+
+    /// Make a project of `kind` there from `values` of its creation form, added to that
+    /// machine's list.
+    pub async fn create_project(&self, kind: String, values: FormValues) -> anyhow::Result<RemoteProjectInfo> {
+        match self.ask_in_time(self.request(Request::CreateProject { kind, values })).await? {
+            Response::Project(project) => Ok(project),
+            _ => anyhow::bail!("Unexpected answer to making a project"),
+        }
+    }
+
+    /// The form that changes the project at `path` there, filled in with what it was made from.
+    pub async fn edit_form(&self, path: PathBuf) -> anyhow::Result<Form> {
+        match self.ask_in_time(self.request(Request::EditForm { path })).await? {
+            Response::Form(form) => Ok(form),
+            _ => anyhow::bail!("Unexpected answer to asking for a project's form"),
+        }
+    }
+
+    /// Change the project at `path` there to `values` of its edit form; it opens again there.
+    pub async fn edit_project(&self, path: PathBuf, values: FormValues) -> anyhow::Result<()> {
+        self.ask_in_time(self.request(Request::EditProject { path, values })).await.map(|_| ())
+    }
+
     /// What is in the folder at `path` there, else in the home folder.
     pub async fn list_directory(&self, path: Option<PathBuf>) -> anyhow::Result<Listing> {
         match self.ask_in_time(self.request(Request::ListDirectory { path })).await? {
@@ -485,7 +525,7 @@ impl Host {
 
     fn on_message(&self, message: ServerMessage) {
         match message {
-            ServerMessage::Welcome { version, frontend, computer, home, protocol, openings } => {
+            ServerMessage::Welcome { version, frontend, computer, home, protocol, openings, forms } => {
                 if let Some(theirs) = protocol.filter(|&theirs| theirs != protocol::PROTOCOL) {
                     self.end(Ending::because(format!(
                         "{} has code-code {version}, which speaks protocol {theirs}; this machine has code-code {}, which speaks {}: update the older one",
@@ -499,6 +539,7 @@ impl Host {
                 *self.computer.borrow_mut() = Some(computer).filter(|computer| !computer.is_empty());
                 *self.home.borrow_mut() = home;
                 *self.openings.borrow_mut() = openings;
+                *self.forms.borrow_mut() = forms;
                 self.events.emit(Event::ProjectsChanged);
             }
             ServerMessage::Response { id, result } => self.on_response(id, result),

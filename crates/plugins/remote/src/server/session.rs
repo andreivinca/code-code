@@ -11,6 +11,7 @@ use code_code_core::Ide;
 use code_code_core::events::{DocumentId, Event, FrontendId, WorkspaceId};
 use code_code_core::paths::same_path;
 use code_code_core::plugin::remote::{AgentTools, RemoteProjectInfo, reached_through, this_computer};
+use code_code_core::plugin::view::FormValues;
 use code_code_core::runtime::{self, Model, WeakModel};
 use code_code_core::workspace::{Reply, Workspace};
 use code_code_remote_protocol::text::TextDelta;
@@ -186,6 +187,7 @@ impl Session {
                     home: dirs::home_dir(),
                     protocol: Some(protocol::PROTOCOL),
                     openings: session.ide().map(|ide| ide.read().plugins().project_file_openings()).unwrap_or_default(),
+                    forms: session.ide().map(|ide| ide.read().creation_forms(None)).unwrap_or_default(),
                 });
             }
             ClientMessage::Request { id, request } => Self::on_request(this, id, request),
@@ -236,6 +238,21 @@ impl Session {
                 })
                 .detach();
             }
+            Request::TestForm { kind, values } => {
+                let test = this.borrow().ide().map(|ide| ide.read().test_form(None, &kind, &values));
+                let this = this.clone();
+                runtime::spawn(async move {
+                    let result = match test {
+                        Ok(test) => test.await.map(Response::Tested),
+                        Err(error) => Err(error),
+                    };
+                    this.borrow().respond(id, result);
+                })
+                .detach();
+            }
+            Request::CreateProject { kind, values } => Self::answer(this, id, |session| session.create_project(&kind, &values)),
+            Request::EditForm { path } => Self::answer(this, id, |session| session.edit_form(&path)),
+            Request::EditProject { path, values } => Self::answer(this, id, |session| session.edit_project(&path, &values)),
             Request::ListProjects => Self::answer(this, id, |session| Ok(Response::Projects(session.projects()?))),
             Request::WatchProjects => Self::answer(this, id, |session| {
                 let projects = session.projects()?;
@@ -308,8 +325,7 @@ impl Session {
 
     fn close_project(&self, path: &Path, discard: bool) -> anyhow::Result<Response> {
         let ide = self.ide()?;
-        let ix = ide.read().projects().iter().position(|p| !p.is_remote() && same_path(p.path(), path));
-        let ix = ix.ok_or_else(|| anyhow::anyhow!("No project {} is open there", path.display()))?;
+        let ix = self.project_index(&ide, path)?;
         ide.update(|ide| ide.close_local_project(ix, discard))?;
         Ok(Response::Reply(Reply::Done))
     }
@@ -318,6 +334,35 @@ impl Session {
         let ide = self.ide()?;
         let opened = ide.update(|ide| ide.add_project(path))?;
         Ok(Response::Project(info_of(&ide.read().projects()[opened.index])))
+    }
+
+    fn create_project(&self, kind: &str, values: &FormValues) -> anyhow::Result<Response> {
+        let ide = self.ide()?;
+        let opened = ide.update(|ide| ide.add_created_project(kind, values))?;
+        Ok(Response::Project(info_of(&ide.read().projects()[opened.index])))
+    }
+
+    fn edit_form(&self, path: &Path) -> anyhow::Result<Response> {
+        let ide = self.ide()?;
+        let ix = self.project_index(&ide, path)?;
+        let form = ide.read().local_edit_form(ix)?;
+        Ok(Response::Form(form))
+    }
+
+    /// Change the project at `path` to `values`; it opens again with them, so the client
+    /// is told its workspace closed before it hears the answer.
+    fn edit_project(&mut self, path: &Path, values: &FormValues) -> anyhow::Result<Response> {
+        let ide = self.ide()?;
+        let ix = self.project_index(&ide, path)?;
+        ide.update(|ide| ide.edit_local_project(ix, values))?;
+        self.drop_closed();
+        Ok(Response::Reply(Reply::Done))
+    }
+
+    /// Where the project of this machine at `path` is in the list.
+    fn project_index(&self, ide: &Model<Ide>, path: &Path) -> anyhow::Result<usize> {
+        let ix = ide.read().projects().iter().position(|p| !p.is_remote() && same_path(p.path(), path));
+        ix.ok_or_else(|| anyhow::anyhow!("No project {} is open there", path.display()))
     }
 
     fn list_directory(&self, path: Option<PathBuf>) -> anyhow::Result<Response> {
@@ -492,16 +537,81 @@ impl Session {
 mod tests {
     use std::rc::Rc;
 
+    use std::path::{Path, PathBuf};
+
     use code_code_core::Ide;
     use code_code_core::events::FrontendId;
     use code_code_core::paths;
-    use code_code_core::plugin::Plugins;
     use code_code_core::plugin::remote::{AgentTools, LocalFuture};
+    use code_code_core::plugin::view::{FieldKind, Form, FormField, FormValues};
+    use code_code_core::plugin::{FolderProject, Plugins, ProjectModel, ProjectPlugin, ToolInstall};
     use code_code_core::workspace::WorkspaceState as _;
+    use code_code_remote_protocol::{Response, ServerMessage};
     use serde_json::Value;
 
     use super::Session;
     use crate::hosts::Hosts;
+
+    /// The file a note project keeps its text in.
+    const NOTE_FILE: &str = "note.form";
+
+    /// Projects made from a form of one field, `text`: a folder in `0` holding the text.
+    struct NotePlugin(PathBuf);
+
+    impl NotePlugin {
+        fn form(text: &str) -> Form {
+            Form { title: "Add Note".into(), fields: vec![FormField::new("text", "Text", FieldKind::Text).value(text)], submit: "Add".into(), test: None }
+        }
+    }
+
+    impl ProjectPlugin for NotePlugin {
+        fn kind(&self) -> &'static str {
+            "note"
+        }
+
+        fn open_label(&self) -> Option<&'static str> {
+            None
+        }
+
+        fn claims(&self, path: &Path) -> bool {
+            path.join(NOTE_FILE).is_file()
+        }
+
+        fn open(&self, path: &Path) -> anyhow::Result<Box<dyn ProjectModel>> {
+            Ok(Box::new(FolderProject::open(path)?))
+        }
+
+        fn icon(&self) -> &'static str {
+            ""
+        }
+
+        fn missing_tools(&self) -> Option<ToolInstall> {
+            None
+        }
+
+        fn creation_form(&self) -> Option<Form> {
+            Some(Self::form(""))
+        }
+
+        fn create(&self, values: &FormValues) -> anyhow::Result<PathBuf> {
+            let dir = self.0.join("note");
+            std::fs::create_dir_all(&dir)?;
+            self.edit(&dir, values)?;
+            Ok(dir)
+        }
+
+        fn edit_form(&self, path: &Path) -> anyhow::Result<Form> {
+            Ok(Self::form(&std::fs::read_to_string(path.join(NOTE_FILE))?))
+        }
+
+        fn edit(&self, path: &Path, values: &FormValues) -> anyhow::Result<()> {
+            Ok(std::fs::write(path.join(NOTE_FILE), values.get("text").cloned().unwrap_or_default())?)
+        }
+    }
+
+    fn note(text: &str) -> FormValues {
+        FormValues::from([("text".to_string(), text.to_string())])
+    }
 
     /// Agents' tools for a session whose client calls none.
     struct NoTools;
@@ -535,6 +645,43 @@ mod tests {
         session.close_project(&dir, true).unwrap();
         assert!(!listed());
         assert_eq!(std::fs::read_to_string(&file).unwrap(), "original");
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn a_project_made_from_a_form_is_made_and_changed_there() {
+        let dir = std::env::temp_dir().join(format!("code-code-host-form-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        let dir = paths::canonical(&dir).unwrap();
+        let ide = Ide::in_memory(Plugins::new(vec![Box::new(NotePlugin(dir.clone()))], Vec::new()));
+        let (out, client) = smol::channel::unbounded();
+        let mut session = Session::new(ide.downgrade(), out, Rc::new(NoTools), Hosts::default());
+
+        let Ok(Response::Project(made)) = session.create_project("note", &note("first")) else {
+            panic!("the note was not made");
+        };
+        assert_eq!(made.kind, "note");
+        assert_eq!(ide.read().active(), None, "making a project for a client showed it there");
+        let Ok(Response::Form(form)) = session.edit_form(&made.path) else {
+            panic!("the note's form was not given");
+        };
+        assert_eq!(form.fields[0].value, "first");
+
+        let Ok(Response::Attached { workspace }) = session.attach(made.path.clone()) else {
+            panic!("the note was not attached");
+        };
+        session.edit_project(&made.path, &note("second")).unwrap();
+        let heard: Vec<ServerMessage> = std::iter::from_fn(|| client.try_recv().ok()).filter_map(|message| code_code_remote_protocol::decode(message).ok()).collect();
+        assert!(
+            heard.iter().any(|message| matches!(message, ServerMessage::Closed { workspace: closed } if *closed == workspace)),
+            "the client was not told its workspace of the note closed"
+        );
+        assert!(ide.read().projects().iter().any(|project| project.path() == made.path), "the changed note left the list");
+        let Ok(Response::Form(form)) = session.edit_form(&made.path) else {
+            panic!("the changed note's form was not given");
+        };
+        assert_eq!(form.fields[0].value, "second");
         let _ = std::fs::remove_dir_all(&dir);
     }
 }

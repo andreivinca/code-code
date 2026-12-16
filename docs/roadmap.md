@@ -101,8 +101,7 @@
   100-project solution).
 - Worktrees of the same solution share the ports in `launchSettings.json`, so only one can run at a time.
 - MCP calls that wait for long builds can exceed a client's tool timeout; use `wait: false`.
-- SQL servers: not yet tried against live PostgreSQL and SQL Server servers; a server can be
-  added only on this machine; the password is kept in a file only you can read, not in the
-  system keyring.
+- SQL servers: not yet tried against live PostgreSQL and SQL Server servers; the password is
+  kept in a file only you can read, not in the system keyring.
 - A document was once seen marked as unsaved without a visible edit; not reproduced or
   confirmed yet.

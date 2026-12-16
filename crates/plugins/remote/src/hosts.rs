@@ -8,6 +8,7 @@ use std::rc::{Rc, Weak};
 
 use code_code_core::events::Events;
 use code_code_core::plugin::remote::{Connection, Opening, RemoteMachine as _, own_name, reached_through};
+use code_code_core::plugin::view::Form;
 use code_code_remote_protocol::DEFAULT_PROGRAM;
 
 use crate::host::Host;
@@ -85,6 +86,11 @@ impl Hosts {
     /// What the plugins of `machine` open, as it said when last connected.
     pub(crate) fn openings(&self, machine: &str) -> Vec<Opening> {
         self.connections.borrow().get(machine).map(|host| host.openings()).unwrap_or_default()
+    }
+
+    /// The forms the plugins of `machine` make projects from, as it said when last connected.
+    pub(crate) fn creation_forms(&self, machine: &str) -> Vec<(String, Form)> {
+        self.connections.borrow().get(machine).map(|host| host.creation_forms()).unwrap_or_default()
     }
 
     /// Where code-code is on `machine`, when it was given; `None` for the `PATH`.

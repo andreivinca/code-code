@@ -7,6 +7,7 @@ use std::rc::Rc;
 
 use code_code_core::chat::ChatLink;
 use code_code_core::plugin::remote::{Connection, Flow, LocalFuture, Opening, RemoteMachine, RemoteProject, RemoteProjectInfo, joined};
+use code_code_core::plugin::view::{Form, FormValues};
 use code_code_core::runtime;
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
@@ -112,6 +113,24 @@ impl RemoteMachine for CodeCodeMachine {
     fn close_project(&self, path: PathBuf, discard: bool) -> LocalFuture<anyhow::Result<()>> {
         let host = self.reach.host(&self.name);
         Box::pin(async move { host.close_project(path, discard).await })
+    }
+
+    fn creation_forms(&self) -> Vec<(String, Form)> {
+        self.reach.hosts.creation_forms(&self.name)
+    }
+
+    fn test_form(&self, kind: String, values: FormValues) -> LocalFuture<anyhow::Result<String>> {
+        let host = self.reach.host(&self.name);
+        Box::pin(async move { host.test_form(kind, values).await })
+    }
+
+    fn create_project(&self, kind: String, values: FormValues) -> LocalFuture<anyhow::Result<RemoteProject>> {
+        let host = self.reach.host(&self.name);
+        let reach = self.reach.clone();
+        Box::pin(async move {
+            let info = host.create_project(kind, values).await?;
+            Ok(CodeCodeWorkspace::project(host.machine(), info, &reach))
+        })
     }
 
     fn call_tool(&self, name: String, args: Value) -> LocalFuture<anyhow::Result<Value>> {

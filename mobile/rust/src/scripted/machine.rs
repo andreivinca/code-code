@@ -249,6 +249,7 @@ impl ScriptedMachine {
                         home: Some(self.inner.home.clone()),
                         protocol: Some(PROTOCOL),
                         openings: Vec::new(),
+                        forms: Vec::new(),
                     };
                     say(&out, &welcome);
                 }
@@ -342,6 +343,7 @@ impl ScriptedMachine {
             Request::Tool { name, args } => self.tool(&mut state, &name, &args).map(Response::Tool),
             Request::WatchMachines => Ok(Response::Machines(Vec::new())),
             Request::OpenTunnel { machine, .. } => bail!("No machine {machine} added here"),
+            Request::TestForm { .. } | Request::CreateProject { .. } | Request::EditForm { .. } | Request::EditProject { .. } => bail!("The scripted machine makes no projects from forms"),
             Request::Attach { .. } | Request::Detach { .. } | Request::Command { .. } | Request::EditDocument { .. } => bail!("The scripted machine has no workspaces to attach"),
             Request::OpenChat => unreachable!("chats open in serve"),
         }
