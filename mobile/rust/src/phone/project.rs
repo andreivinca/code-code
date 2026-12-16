@@ -1,13 +1,11 @@
 //! A project of a machine, or its Lead: the chat shared with the desktop,
 //! and for a project its explorer, search, changes and run. A project opens
-//! on the list of them ([`ProjectMenu`]), each a page above it; a page other
-//! than the chat has a bar at the bottom, as Sabra2's, that switches to the
-//! others, and the chat's own round button at its end. The Lead has only its
-//! chat.
+//! on its chat's list of threads; that list and the pages other than the chat
+//! have a bar at the bottom, as Sabra2's, that switches to the others, and the
+//! chat's own round button at its end. The Lead has only its chat.
 
 mod changes;
 mod explorer;
-mod menu;
 mod run;
 mod search;
 
@@ -31,7 +29,6 @@ use crate::phone::colors::Palette;
 
 use self::changes::ChangesView;
 use self::explorer::ExplorerView;
-pub(super) use self::menu::ProjectMenu;
 use self::run::RunView;
 use self::search::SearchView;
 
@@ -49,22 +46,20 @@ pub enum Page {
     Run,
 }
 
-/// How a page shows, in the project's list and in the bar of the pages.
+/// How a page shows in the bar of the pages.
 #[derive(Clone, Copy)]
 struct Described {
-    /// How its row and its place in the bar are named (`menu-…`, `page-…`).
+    /// How its place in the bar is named (`page-…`).
     name: &'static str,
-    /// What its row and its place in the bar say.
+    /// What its place in the bar says.
     label: &'static str,
-    /// The icon of its row and of its place in the bar.
+    /// The icon of its place in the bar.
     icon: IconName,
-    /// Whether the bar has a place for it; the chat has its own button.
-    in_bar: bool,
 }
 
 impl Page {
-    /// Every page, in the order the project's list shows them.
-    const ALL: [Page; 5] = [Page::Chat, Page::Explorer, Page::Search, Page::Changes, Page::Run];
+    /// The pages with a place in the bar, in its order; the chat has its own button.
+    const IN_BAR: [Page; 4] = [Page::Explorer, Page::Search, Page::Changes, Page::Run];
 
     /// How the page shows.
     fn described(self) -> Described {
@@ -75,7 +70,7 @@ impl Page {
             Page::Changes => ("changes", "Changes", IconName::GitCompare),
             Page::Run => ("run", "Run", IconName::Play),
         };
-        Described { name, label, icon, in_bar: self != Page::Chat }
+        Described { name, label, icon }
     }
 }
 
@@ -114,10 +109,24 @@ impl PhoneScreen for ProjectScreen {
         self.follow_run(cx);
     }
 
-    /// The Explorer goes up to the folder above the one it shows.
-    fn go_back(&mut self, _: &mut Window, cx: &mut Context<Self>) -> bool {
-        match (&self.explorer, self.page) {
-            (Some(explorer), Page::Explorer) => explorer.update(cx, |explorer, cx| explorer.go_up(cx)),
+    /// The Explorer goes up to the folder above the one it shows; from its
+    /// top, and from the other pages, Back goes to the chat. A thread of the
+    /// chat goes back to its list of threads.
+    fn go_back(&mut self, window: &mut Window, cx: &mut Context<Self>) -> bool {
+        if let (Some(explorer), Page::Explorer) = (&self.explorer, self.page)
+            && explorer.update(cx, |explorer, cx| explorer.go_up(cx))
+        {
+            return true;
+        }
+        if self.page != Page::Chat {
+            self.show(Page::Chat, window, cx);
+            return true;
+        }
+        match &self.chat {
+            Some(chat) if !self.chat_lists_threads(cx) => {
+                chat.view.update(cx, |view, cx| view.show_threads(cx));
+                true
+            }
             _ => false,
         }
     }
@@ -131,10 +140,13 @@ impl ProjectScreen {
         screen
     }
 
-    /// `project` of `machine`: its chat, where its agents work in its folder,
-    /// its threads kept in `chats`, its explorer, search, changes and run.
-    pub(super) fn project(machine: Entity<Machine>, project: RemoteProjectInfo, chats: SharedChats) -> Self {
-        Self::new(machine, project.dir.to_string_lossy().into_owned(), Some(project), chats)
+    /// `project` of `machine`, on its chat, where its agents work in its
+    /// folder, its threads kept in `chats`; its explorer, search, changes and
+    /// run in the bar.
+    pub(super) fn project(machine: Entity<Machine>, project: RemoteProjectInfo, chats: SharedChats, window: &mut Window, cx: &mut Context<Self>) -> Self {
+        let mut screen = Self::new(machine, project.dir.to_string_lossy().into_owned(), Some(project), chats);
+        screen.show(Page::Chat, window, cx);
+        screen
     }
 
     /// The pages of folder `dir` of `machine`, `project`'s when it is one,
@@ -180,7 +192,7 @@ impl ProjectScreen {
 
     /// Show `page`, made the first time, its view loading what it shows. The
     /// Lead shows only its chat.
-    pub(super) fn show(&mut self, page: Page, window: &mut Window, cx: &mut Context<Self>) {
+    fn show(&mut self, page: Page, window: &mut Window, cx: &mut Context<Self>) {
         let (machine, project) = (self.machine.clone(), self.project.clone());
         self.page = match project {
             Some(_) => page,
@@ -216,19 +228,25 @@ impl ProjectScreen {
         }
     }
 
-    /// The bottom bar of a project's page other than the chat: the other pages,
-    /// and the chat's round button at its end.
+    /// The bottom bar of a project's page other than the chat, and of the
+    /// chat's list of threads: the other pages, and the chat's round button at
+    /// its end.
     fn bar(&self, p: &Palette, cx: &mut Context<Self>) -> Option<AnyElement> {
-        if self.project.is_none() || self.page == Page::Chat {
+        if self.project.is_none() || self.page == Page::Chat && !self.chat_lists_threads(cx) {
             return None;
         }
-        let pages = Page::ALL.into_iter().filter(|page| page.described().in_bar).map(|page| {
+        let pages = Page::IN_BAR.into_iter().map(|page| {
             let described = page.described();
             let id = format!("page-{}", described.name);
             ui::bar_item(id, described.icon, described.label, self.page == page, p, cx.listener(move |this, _, window, cx| this.show(page, window, cx)))
         });
         let chat = ui::bar_button("page-chat", Page::Chat.described().icon, p, cx.listener(|this, _, window, cx| this.show(Page::Chat, window, cx)));
         Some(ui::bar(pages, chat, p).into_any_element())
+    }
+
+    /// Whether the chat shows its list of threads rather than a thread.
+    fn chat_lists_threads(&self, cx: &Context<Self>) -> bool {
+        self.chat.as_ref().is_some_and(|chat| chat.view.read(cx).shown_thread(cx).is_none())
     }
 }
 
@@ -272,7 +290,8 @@ fn chat(machine: &Entity<Machine>, dir: String, window: &mut Window, cx: &mut Co
 }
 
 /// Keep in `chats` the thread `chat` shows, the chat of folder `dir` of
-/// `machine`, each time it changes.
+/// `machine`, each time it changes, and redraw the screen, whose bottom bar
+/// shows only over the list of threads.
 fn remember_shown(chat: &Entity<ChatView>, chats: SharedChats, machine: String, dir: String, cx: &mut Context<ProjectScreen>) -> Subscription {
     let mut remembered = chat.read(cx).shown_thread(cx);
     cx.observe(chat, move |_, chat, cx| {
@@ -282,6 +301,7 @@ fn remember_shown(chat: &Entity<ChatView>, chats: SharedChats, machine: String, 
                 tracing::warn!("couldn't keep the thread the chat of {dir} shows: {err:#}");
             }
             remembered = shown;
+            cx.notify();
         }
     })
 }

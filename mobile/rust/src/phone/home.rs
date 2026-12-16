@@ -101,7 +101,7 @@ impl HomeScreen {
         if let Err(err) = self.fleet.read(cx).chats().borrow_mut().set_shown(id, &dir, Some(thread)) {
             tracing::warn!("couldn't keep the thread to show in the chat of {dir}: {err:#}");
         }
-        cx.emit(Ask::Chat { machine: id.to_owned(), project });
+        cx.emit(Ask::Project { machine: id.to_owned(), project });
     }
 
     /// Show or hide the projects of machine `id`.

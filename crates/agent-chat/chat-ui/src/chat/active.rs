@@ -1,5 +1,5 @@
 //! The thread switch at the start of a thread's header: one grouped button whose parts
-//! go back to the list of threads, show the active threads (one dot each, opening a
+//! go back to the list of threads (not on a phone, whose Back goes there), show the active threads (one dot each, opening a
 //! drop-down of them to switch to or close) and start a new thread. The drop-down opens
 //! while the pointer is over the dots or over it, and stays open once the dots are
 //! clicked, until a click elsewhere.
@@ -14,7 +14,7 @@ use gpui_kit::component::tooltip::Tooltip;
 use gpui_kit::component::{Icon, Sizable as _, h_flex, v_flex};
 use gpui_kit::{
     AnyElement, Context, FontWeight, InteractiveElement as _, IntoElement, ParentElement as _, SharedString,
-    StatefulInteractiveElement as _, Styled as _, div, prelude::FluentBuilder as _, px,
+    StatefulInteractiveElement as _, Styled as _, TestSupportExt as _, div, prelude::FluentBuilder as _, px,
 };
 use loft_protocol::ThreadId;
 
@@ -72,7 +72,8 @@ impl ChatView {
         store.active_threads().into_iter().map(|(active, thread)| ActiveDot::of(&active, thread, shown)).collect()
     }
 
-    /// The thread switch: back to the list, the active threads' dots, a new thread.
+    /// The thread switch: back to the list, except on a phone, whose Back goes
+    /// there; the active threads' dots; a new thread.
     pub(super) fn render_thread_switch(&self, p: &Palette, cx: &mut Context<Self>) -> AnyElement {
         let fill = p.accent.opacity(GHOST_HOVER_OPACITY);
         let segment = |id: &'static str| {
@@ -86,6 +87,7 @@ impl ChatView {
         };
         let divider = || div().flex_none().w_px().h(px(16.)).bg(p.foreground.opacity(0.15));
         let dots = self.dots(cx);
+        let phone = crate::layout::Layout::of(cx).is_phone();
         h_flex()
             .flex_none()
             .h(SWITCH_HEIGHT)
@@ -93,19 +95,23 @@ impl ChatView {
             .rounded(px(8.))
             .bg(fill)
             .text_color(p.foreground)
-            .child(
-                segment("show-threads")
-                    .rounded_l(px(8.))
-                    .pl(px(8.))
-                    .pr(px(10.))
-                    .gap_1()
-                    .text_sm()
-                    .child(Icon::new(IconName::ChevronLeft).small())
-                    .child("Threads")
-                    .tooltip(|window, cx| Tooltip::new("All threads").build(window, cx))
-                    .on_click(cx.listener(|this, _, _, cx| this.show_threads(cx))),
-            )
-            .child(divider())
+            .when(!phone, |switch| {
+                switch
+                    .child(
+                        segment("show-threads")
+                            .rounded_l(px(8.))
+                            .pl(px(8.))
+                            .pr(px(10.))
+                            .gap_1()
+                            .text_sm()
+                            .child(Icon::new(IconName::ChevronLeft).small())
+                            .child("Threads")
+                            .tooltip(|window, cx| Tooltip::new("All threads").build(window, cx))
+                            .on_click(cx.listener(|this, _, _, cx| this.show_threads(cx)))
+                            .test_support(),
+                    )
+                    .child(divider())
+            })
             .when(!dots.is_empty(), |switch| switch.child(self.render_dots(dots, p, cx)).child(divider()))
             .child(
                 segment("new-thread-button")

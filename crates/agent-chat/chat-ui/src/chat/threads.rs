@@ -145,8 +145,9 @@ impl ChatView {
         }
     }
 
-    /// Back to the list, from the chat's Threads button.
-    pub(super) fn show_threads(&mut self, cx: &mut Context<Self>) {
+    /// Back to the list: from the chat's Threads button, or from the program
+    /// that shows the chat (a phone's Back).
+    pub fn show_threads(&mut self, cx: &mut Context<Self>) {
         self.screen = Screen::Threads;
         cx.notify();
     }

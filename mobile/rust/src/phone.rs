@@ -1,7 +1,7 @@
 //! The phone's screens, one above the other: the machines with their
 //! projects, as the desktop's Projects panel shows them; a machine's own
-//! screen, a folder of it to open, a project's list of pages, a page of it
-//! (its chat, explorer, search, changes or run), a Lead's chat, a file. Back returns to the one below; going back never closes
+//! screen, a folder of it to open, a project (its chat, explorer, search,
+//! changes and run), a Lead's chat, a file. Back returns to the one below; going back never closes
 //! anything on the machine. On the first screen, Back pressed twice closes the
 //! app, the first time saying so.
 
@@ -81,12 +81,8 @@ pub enum Ask {
     Browse(String),
     /// The chat of the machine's Lead, in its home folder `home`.
     Lead { machine: String, home: String },
-    /// The list of a project's pages.
+    /// A project, on its chat.
     Project { machine: String, project: RemoteProjectInfo },
-    /// A project's chat, above the list of its pages.
-    Chat { machine: String, project: RemoteProjectInfo },
-    /// The project's `page` of its `pages`, above their list.
-    Page { pages: Entity<project::ProjectScreen>, page: project::Page },
     /// A project opened from the folders: its screen, in place of them.
     Opened { machine: String, project: RemoteProjectInfo },
     /// A file of the machine, at `path` there, from a project's changes or
@@ -281,20 +277,13 @@ impl Phone {
                 let chats = self.fleet.read(cx).chats().clone();
                 self.push(cx.new(|cx| project::ProjectScreen::lead(machine, home, chats, window, cx)), Some(place), window, cx);
             }
-            Ask::Project { machine, project } => {
-                self.project(machine, project, window, cx);
-            }
-            Ask::Chat { machine, project } => {
-                let Some(menu) = self.project(machine, project, window, cx) else {
+            Ask::Project { machine: id, project } => {
+                let Some(machine) = self.machine(&id, cx) else {
                     return;
                 };
-                let pages = menu.read(cx).pages();
-                self.ask(&Ask::Page { pages, page: project::Page::Chat }, window, cx);
-            }
-            Ask::Page { pages, page } => {
-                let place = self.place();
-                self.push(pages.clone(), place, window, cx);
-                pages.update(cx, |pages, cx| pages.show(page, window, cx));
+                let place = Place::Project { machine: id, project: project.clone() };
+                let chats = self.fleet.read(cx).chats().clone();
+                self.push(cx.new(|cx| project::ProjectScreen::project(machine, project, chats, window, cx)), Some(place), window, cx);
             }
             Ask::Opened { machine, project } => {
                 self.pop(cx);
@@ -308,16 +297,6 @@ impl Phone {
                 self.push(cx.new(|cx| file::FileScreen::new(machine, project, path, cx)), place, window, cx);
             }
         }
-    }
-
-    /// Show the list of the pages of `project` of machine `id`.
-    fn project(&mut self, id: String, project: RemoteProjectInfo, window: &mut Window, cx: &mut Context<Self>) -> Option<Entity<project::ProjectMenu>> {
-        let machine = self.machine(&id, cx)?;
-        let place = Place::Project { machine: id, project: project.clone() };
-        let chats = self.fleet.read(cx).chats().clone();
-        let menu = cx.new(|cx| project::ProjectMenu::new(machine, project, chats, cx));
-        self.push(menu.clone(), Some(place), window, cx);
-        Some(menu)
     }
 
     /// Machine `id`, connecting to it the first time.

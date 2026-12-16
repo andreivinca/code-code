@@ -6,7 +6,7 @@ use std::rc::Rc;
 use std::time::{Duration, Instant};
 
 use gpui_kit::test::{TestQueryExt as _, TestWindowExt as _};
-use gpui_kit::{AnyWindowHandle, ElementId, Keystroke, LongPressEvent, Modifiers, MouseButton, MouseDownEvent, MouseMoveEvent, MouseUpEvent, PlatformInput, SharedString, TestAppContext, TouchPhase};
+use gpui_kit::{AnyWindowHandle, ElementId, Keystroke, LongPressEvent, Modifiers, MouseButton, MouseDownEvent, MouseMoveEvent, MouseUpEvent, Pixels, PlatformInput, Point, SharedString, TestAppContext, TouchPhase};
 use loft_protocol::{HarnessId, PermissionMode, TurnStatus};
 
 use super::*;
@@ -136,11 +136,18 @@ impl Fixture {
         }
     }
 
-    /// Tap `id`, once it shows.
+    /// Tap `id`, once it shows. Each of the tap's events comes in an update
+    /// of its own, and the screen is drawn after them, as the platform does:
+    /// what the tap defers, such as a new field's focus listener, is done
+    /// before the next frame.
     fn tap(&self, id: impl Into<ElementId>, cx: &mut TestAppContext) {
         let id = id.into();
         self.wait(id.clone(), false, cx);
-        cx.update_window(self.window, |_, window, cx| window.click(id, cx)).unwrap();
+        let position = cx.update_window(self.window, |_, window, _| window.find(id).bounds().center()).unwrap();
+        for event in tap_events(position) {
+            cx.update_window(self.window, |_, window, cx| window.dispatch_event(event, cx)).unwrap();
+        }
+        cx.update_window(self.window, |_, window, cx| window.render_frame(cx)).unwrap();
     }
 
     /// Long press `id`, once it shows, the finger on it first.
@@ -230,28 +237,24 @@ fn without_machines_the_home_offers_to_add_one(cx: &mut TestAppContext) {
     .unwrap();
 }
 
-/// A project's list of pages and its files open no chat of their own: only
-/// its chat does, when it shows.
+/// A project opens on its chat's list of threads, the bar of its other pages
+/// under it, and its pages and files open no chat of their own.
 #[gpui_kit::test]
-fn a_project_s_list_of_pages_opens_no_chat_until_its_chat_shows(cx: &mut TestAppContext) {
+fn a_project_opens_on_its_chat_s_threads_with_the_bar(cx: &mut TestAppContext) {
     let fixture = Fixture::start(cx, Layout::Phone, Some(FINGERPRINT), None, |_| None);
     fixture.wait(fixture.of_machine("{id}-project-0"), false, cx);
     fixture.wait_until("the home agent watch", || fixture.machine.calls("OpenChat") > 0, cx);
     let at_home = fixture.machine.calls("OpenChat");
     fixture.tap(fixture.of_machine("{id}-project-0"), cx);
-    fixture.wait("menu-chat", false, cx);
-    fixture.settle(cx);
-    let at_menu = fixture.machine.calls("OpenChat");
-    fixture.tap("menu-explorer", cx);
-    fixture.wait("explorer-src", false, cx);
-    fixture.settle(cx);
-    let at_explorer = fixture.machine.calls("OpenChat");
-    fixture.tap("page-chat", cx);
     fixture.wait("chat-back", false, cx);
-    fixture.settle(cx);
+    assert!(fixture.shows(&"page-explorer".into(), cx), "the chat's list of threads hides the bar");
     fixture.wait_until("the project chat", || fixture.machine.calls("OpenChat") > at_home, cx);
-    let at_chat = fixture.machine.calls("OpenChat");
-    assert_eq!((at_menu, at_explorer, at_chat), (at_home, at_home, at_home + 1));
+    fixture.tap("page-explorer", cx);
+    fixture.tap("explorer-src", cx);
+    fixture.tap("explorer-session.rs", cx);
+    fixture.wait("file-lines", false, cx);
+    fixture.settle(cx);
+    assert_eq!(fixture.machine.calls("OpenChat"), at_home + 1);
 }
 
 /// Back, the system's or the header's, goes up to the folder above in the Explorer.
@@ -259,7 +262,7 @@ fn a_project_s_list_of_pages_opens_no_chat_until_its_chat_shows(cx: &mut TestApp
 fn the_system_s_back_goes_up_the_explorer_as_its_header_s_does(cx: &mut TestAppContext) {
     let fixture = Fixture::start(cx, Layout::Phone, Some(FINGERPRINT), None, |_| None);
     fixture.tap(fixture.of_machine("{id}-project-0"), cx);
-    fixture.tap("menu-explorer", cx);
+    fixture.tap("page-explorer", cx);
     fixture.tap("explorer-src", cx);
     fixture.wait("explorer-session.rs", false, cx);
     fixture.tap("back", cx);
@@ -270,16 +273,17 @@ fn the_system_s_back_goes_up_the_explorer_as_its_header_s_does(cx: &mut TestAppC
     fixture.wait("explorer-session.rs", true, cx);
     assert!(
         fixture.shows(&"explorer-src".into(), cx),
-        "system Back skipped the parent folder, project menu visible = {}",
-        fixture.shows(&"menu-chat".into(), cx),
+        "system Back skipped the parent folder, project chat visible = {}",
+        fixture.shows(&"chat-back".into(), cx),
     );
 }
 
-/// A project's chat is made once, as its list of pages is: the list back
-/// and the chat again, or another page and the chat again, show the same
-/// chat, its draft kept; leaving the project closes it there.
+/// A project's chat is made once, as the project's screen is: another page
+/// and the chat again show the same chat, its draft kept; Back from a thread
+/// shows the list of threads, and from there leaves the project, which closes
+/// the chat there.
 #[gpui_kit::test]
-fn a_project_s_chat_lives_as_long_as_its_list_of_pages(cx: &mut TestAppContext) {
+fn a_project_s_chat_lives_as_long_as_its_screen(cx: &mut TestAppContext) {
     let fixture = Fixture::start(cx, Layout::Phone, Some(FINGERPRINT), None, |_| None);
     let mut watcher = fixture.runtime.block_on(Watcher::of(fixture.machine.host()));
     fixture.wait_until("the home agent watch", || fixture.machine.calls("OpenChat") > 0, cx);
@@ -287,27 +291,27 @@ fn a_project_s_chat_lives_as_long_as_its_list_of_pages(cx: &mut TestAppContext) 
     let api = fixture.the_project_named(PROJECT);
     let machine = fixture.profile.id.clone();
     fixture.ask(Ask::Project { machine, project: api }, cx);
-    fixture.tap("menu-chat", cx);
     fixture.wait_until("the project chat", || fixture.machine.calls("OpenChat") == at_home + 1, cx);
-    fixture.tap("chat-back", cx);
-    fixture.tap("menu-chat", cx);
-    fixture.tap(SharedString::from(format!("thread-{}", watcher.thread_id())), cx);
+    let thread = SharedString::from(format!("thread-{}", watcher.thread_id()));
+    fixture.tap(thread.clone(), cx);
     fixture.runtime.block_on(watcher.until(|model| open_request(model).is_some()));
     fixture.wait("stop", false, cx);
     fixture.tap("input-state", cx);
     fixture.type_text("Then push it", cx);
     fixture.wait("stop", true, cx);
     fixture.tap("chat-back", cx);
-    fixture.tap("menu-explorer", cx);
+    fixture.tap("page-explorer", cx);
     fixture.tap("page-chat", cx);
+    fixture.tap(thread, cx);
     fixture.wait("send", false, cx);
     assert!(!fixture.shows(&"stop".into(), cx), "the draft was lost");
     fixture.settle(cx);
     assert_eq!(fixture.machine.calls("OpenChat"), at_home + 1, "the chat was opened again");
     let closed = fixture.machine.calls("CloseChat");
     fixture.tap("chat-back", cx);
-    fixture.tap("back", cx);
-    fixture.wait("menu-chat", true, cx);
+    fixture.wait("page-explorer", false, cx);
+    fixture.tap("chat-back", cx);
+    fixture.wait("chat-back", true, cx);
     fixture.wait_until("the chat closed there", || fixture.machine.calls("CloseChat") > closed, cx);
 }
 
@@ -318,7 +322,7 @@ fn back_closes_a_dialog_and_stays_on_its_page(cx: &mut TestAppContext) {
     let api = fixture.the_project_named(PROJECT);
     let machine = fixture.profile.id.clone();
     fixture.ask(Ask::Project { machine, project: api }, cx);
-    fixture.tap("menu-changes", cx);
+    fixture.tap("page-changes", cx);
     fixture.long_press("change-0", cx);
     fixture.tap_label("Revert", cx);
     assert!(fixture.dialog_open(cx));
@@ -326,7 +330,7 @@ fn back_closes_a_dialog_and_stays_on_its_page(cx: &mut TestAppContext) {
     assert!(!fixture.dialog_open(cx), "Back left the dialog open");
     assert!(fixture.shows(&"change-0".into(), cx), "Back left the page too");
     assert!(fixture.back(cx));
-    fixture.wait("menu-chat", false, cx);
+    fixture.wait("chat-back", false, cx);
     assert_eq!(fixture.machine.calls("revert_git_changes"), 0);
 }
 
@@ -336,15 +340,15 @@ fn back_closes_a_dialog_and_stays_on_its_page(cx: &mut TestAppContext) {
 fn back_while_a_folder_lists_leaves_it_unlisted(cx: &mut TestAppContext) {
     let fixture = Fixture::start(cx, Layout::Phone, Some(FINGERPRINT), None, |_| None);
     fixture.tap(fixture.of_machine("{id}-project-0"), cx);
-    fixture.tap("menu-explorer", cx);
+    fixture.tap("page-explorer", cx);
     fixture.wait("explorer-src", false, cx);
     let gate = fixture.machine.hold_next("list_files");
     fixture.tap("explorer-src", cx);
     assert!(fixture.back(cx));
-    fixture.wait("menu-chat", false, cx);
+    fixture.wait("chat-back", false, cx);
     gate.notify_one();
     fixture.settle(cx);
-    fixture.tap("menu-explorer", cx);
+    fixture.tap("page-explorer", cx);
     fixture.wait("explorer-src", false, cx);
     assert!(!fixture.shows(&"explorer-session.rs".into(), cx), "the dropped listing showed");
 }
@@ -358,7 +362,7 @@ fn the_first_connection_trusts_the_machine_and_the_home_shows_its_projects(cx: &
     fixture.tap(fixture.of_machine("lead-of-{id}"), cx);
     fixture.tap("chat-back", cx);
     fixture.tap(fixture.of_machine("{id}-project-0"), cx);
-    fixture.wait("menu-chat", false, cx);
+    fixture.wait("chat-back", false, cx);
 }
 
 #[gpui_kit::test]
@@ -376,12 +380,12 @@ fn a_project_shows_the_dots_of_its_threads_and_a_dot_opens_its_thread(cx: &mut T
 
     fixture.tap(dot.clone(), cx);
     fixture.wait(SharedString::from(format!("{}-AllowOnce", open_request(&request).unwrap())), false, cx);
-    fixture.tap("chat-back", cx);
-    fixture.tap("back", cx);
-    fixture.wait(dot, false, cx);
     let dir = projects[ix].dir.to_string_lossy().into_owned();
     let shown = fixture.phone.read_with(cx, |phone, cx| phone.fleet().read(cx).chats().borrow().shown(&fixture.profile.id, &dir));
     assert_eq!(shown, Some(thread));
+    fixture.tap("chat-back", cx);
+    fixture.tap("chat-back", cx);
+    fixture.wait(dot, false, cx);
 }
 
 #[gpui_kit::test]
@@ -398,7 +402,7 @@ fn a_long_press_on_a_machine_offers_to_remove_it(cx: &mut TestAppContext) {
 fn back_returns_to_the_projects_where_pressed_twice_it_closes_the_app(cx: &mut TestAppContext) {
     let fixture = Fixture::start(cx, Layout::Phone, Some(FINGERPRINT), None, |_| None);
     fixture.tap(fixture.of_machine("{id}-project-0"), cx);
-    fixture.wait("menu-chat", false, cx);
+    fixture.wait("chat-back", false, cx);
     assert!(fixture.back(cx), "Back closed the app from a project");
     fixture.wait(fixture.of_machine("machine-{id}"), false, cx);
     assert!(!fixture.shows(&"leaving".into(), cx), "coming back to the projects said the app closes");
@@ -466,7 +470,6 @@ fn answer_the_approval(layout: Layout, cx: &mut TestAppContext) {
     let api = fixture.the_project_named(PROJECT);
     let machine = fixture.profile.id.clone();
     fixture.ask(Ask::Project { machine, project: api }, cx);
-    fixture.tap("menu-chat", cx);
     fixture.tap(SharedString::from(format!("thread-{}", watcher.thread_id())), cx);
 
     let request = fixture.runtime.block_on(watcher.until(|model| open_request(model).is_some())).clone();
@@ -487,7 +490,6 @@ fn an_image_the_keyboard_pastes_is_attached_to_the_message(cx: &mut TestAppConte
     let api = fixture.the_project_named(PROJECT);
     let machine = fixture.profile.id.clone();
     fixture.ask(Ask::Project { machine, project: api }, cx);
-    fixture.tap("menu-chat", cx);
     fixture.tap(SharedString::from(format!("thread-{}", watcher.thread_id())), cx);
     let request = fixture.runtime.block_on(watcher.until(|model| open_request(model).is_some())).clone();
     fixture.wait(SharedString::from(format!("{}-AllowOnce", open_request(&request).unwrap())), false, cx);
@@ -509,7 +511,6 @@ fn typing_while_the_agent_works_turns_stop_into_send(cx: &mut TestAppContext) {
     let api = fixture.the_project_named(PROJECT);
     let machine = fixture.profile.id.clone();
     fixture.ask(Ask::Project { machine, project: api }, cx);
-    fixture.tap("menu-chat", cx);
     fixture.tap(SharedString::from(format!("thread-{}", watcher.thread_id())), cx);
     fixture.runtime.block_on(watcher.until(|model| open_request(model).is_some()));
     fixture.wait("stop", false, cx);
@@ -529,7 +530,7 @@ fn the_model_sheet_sets_the_thread_s_permissions(cx: &mut TestAppContext) {
     let mut watcher = fixture.runtime.block_on(Watcher::of(fixture.machine.host()));
     let api = fixture.the_project_named(PROJECT);
     let machine = fixture.profile.id.clone();
-    fixture.ask(Ask::Chat { machine, project: api }, cx);
+    fixture.ask(Ask::Project { machine, project: api }, cx);
     fixture.tap(SharedString::from(format!("thread-{}", watcher.thread_id())), cx);
     fixture.tap("model-picker", cx);
     fixture.wait(SharedString::from(format!("sheet-agent-{}", HarnessId::CODEX)), false, cx);
@@ -547,7 +548,7 @@ fn back_closes_the_model_sheet_and_stays_in_the_chat(cx: &mut TestAppContext) {
     let watcher = fixture.runtime.block_on(Watcher::of(fixture.machine.host()));
     let api = fixture.the_project_named(PROJECT);
     let machine = fixture.profile.id.clone();
-    fixture.ask(Ask::Chat { machine, project: api }, cx);
+    fixture.ask(Ask::Project { machine, project: api }, cx);
     fixture.tap(SharedString::from(format!("thread-{}", watcher.thread_id())), cx);
     fixture.tap("model-picker", cx);
     fixture.wait("sheet-permissions", false, cx);
@@ -556,22 +557,20 @@ fn back_closes_the_model_sheet_and_stays_in_the_chat(cx: &mut TestAppContext) {
     assert!(fixture.shows(&"model-picker".into(), cx), "Back left the chat");
 }
 
-/// Back while the composer holds the keys leaves the chat for the project's
-/// list of pages, and only it, as Back without them does.
+/// Back while the composer holds the keys leaves the thread for the chat's
+/// list of threads, and only it, as Back without them does.
 #[gpui_kit::test]
-fn back_from_a_focused_field_leaves_only_its_page(cx: &mut TestAppContext) {
+fn back_from_a_focused_field_leaves_only_its_thread(cx: &mut TestAppContext) {
     let fixture = Fixture::start(cx, Layout::Phone, Some(FINGERPRINT), None, |_| None);
     let watcher = fixture.runtime.block_on(Watcher::of(fixture.machine.host()));
     fixture.tap(fixture.of_machine("{id}-project-0"), cx);
-    fixture.tap("menu-chat", cx);
     fixture.tap(SharedString::from(format!("thread-{}", watcher.thread_id())), cx);
     fixture.tap("input-state", cx);
     fixture.type_text("Then push it", cx);
     assert!(fixture.back(cx), "Back from the field closed the app");
-    fixture.wait("menu-chat", false, cx);
-    assert!(!fixture.shows(&"input-state".into(), cx), "Back stayed in the chat");
-    assert!(fixture.back(cx));
-    fixture.wait(fixture.of_machine("{id}-project-0"), false, cx);
+    fixture.wait("page-explorer", false, cx);
+    assert!(!fixture.shows(&"send".into(), cx), "Back stayed in the thread");
+    assert_eq!(fixture.screens(cx), 2, "Back left the project");
 }
 
 /// `/model` opens the same sheet as the composer's pill.
@@ -581,7 +580,7 @@ fn the_model_command_opens_the_model_sheet(cx: &mut TestAppContext) {
     let watcher = fixture.runtime.block_on(Watcher::of(fixture.machine.host()));
     let api = fixture.the_project_named(PROJECT);
     let machine = fixture.profile.id.clone();
-    fixture.ask(Ask::Chat { machine, project: api }, cx);
+    fixture.ask(Ask::Project { machine, project: api }, cx);
     fixture.tap(SharedString::from(format!("thread-{}", watcher.thread_id())), cx);
     fixture.tap("input-state", cx);
     fixture.type_text("/model", cx);
@@ -595,7 +594,7 @@ fn a_change_opens_its_file_and_run_starts_the_project(cx: &mut TestAppContext) {
     let api = fixture.the_project_named(PROJECT);
     let machine = fixture.profile.id.clone();
     fixture.ask(Ask::Project { machine, project: api }, cx);
-    fixture.tap("menu-changes", cx);
+    fixture.tap("page-changes", cx);
     fixture.tap("change-0", cx);
     fixture.wait("file-lines", false, cx);
     fixture.tap("back", cx);
@@ -614,7 +613,7 @@ fn the_changes_show_as_a_tree_or_a_list_filter_and_revert(cx: &mut TestAppContex
     let api = fixture.the_project_named(PROJECT);
     let machine = fixture.profile.id.clone();
     fixture.ask(Ask::Project { machine, project: api }, cx);
-    fixture.tap("menu-changes", cx);
+    fixture.tap("page-changes", cx);
     fixture.tap("change-folder-src/", cx);
     fixture.wait("change-0", true, cx);
     fixture.tap("changes-as-list", cx);
@@ -636,16 +635,18 @@ fn the_changes_show_as_a_tree_or_a_list_filter_and_revert(cx: &mut TestAppContex
     fixture.wait("change-0", true, cx);
 }
 
-/// From a project's list: the explorer, a file opened from it, back up its
-/// folders, the chat from the bar, without the bar, Back from the chat to the
-/// list, and back from the explorer's top to the list.
+/// From a project's chat: the explorer, a file opened from it, back up its
+/// folders, the chat from the bar, with the bar over its list of threads and
+/// without it over a thread, which has no Threads button of its own: Back
+/// goes to the list. Back from the explorer's top goes to the chat.
 #[gpui_kit::test]
-fn the_pages_of_a_project_open_from_its_list_and_its_bar(cx: &mut TestAppContext) {
+fn the_pages_of_a_project_open_from_its_bar(cx: &mut TestAppContext) {
     let fixture = Fixture::start(cx, Layout::Phone, Some(FINGERPRINT), None, |_| None);
+    let watcher = fixture.runtime.block_on(Watcher::of(fixture.machine.host()));
     let api = fixture.the_project_named(PROJECT);
     let machine = fixture.profile.id.clone();
     fixture.ask(Ask::Project { machine, project: api }, cx);
-    fixture.tap("menu-explorer", cx);
+    fixture.tap("page-explorer", cx);
     // The project's folder holds src, which holds session.rs.
     fixture.tap("explorer-src", cx);
     fixture.tap("explorer-session.rs", cx);
@@ -658,14 +659,16 @@ fn the_pages_of_a_project_open_from_its_list_and_its_bar(cx: &mut TestAppContext
 
     fixture.tap("page-chat", cx);
     fixture.wait("chat-back", false, cx);
-    assert!(!fixture.shows(&"page-run".into(), cx), "the chat shows the bar");
-    fixture.tap("chat-back", cx);
-    fixture.wait("menu-chat", false, cx);
-    fixture.tap("menu-explorer", cx);
+    assert!(fixture.shows(&"page-run".into(), cx), "the chat's list of threads hides the bar");
+    fixture.tap(SharedString::from(format!("thread-{}", watcher.thread_id())), cx);
+    fixture.wait("page-run", true, cx);
+    assert!(!fixture.shows(&"show-threads".into(), cx), "a phone's thread shows a Threads button");
+    assert!(fixture.back(cx));
+    fixture.tap("page-explorer", cx);
     fixture.wait("explorer-src", false, cx);
     fixture.tap("back", cx);
     fixture.wait("explorer-src", true, cx);
-    fixture.wait("menu-chat", false, cx);
+    fixture.wait("chat-back", false, cx);
 }
 
 /// A search in a project lists the lines that hold the text, and a line opens its file.
@@ -675,7 +678,7 @@ fn a_search_finds_the_lines_and_opens_their_file(cx: &mut TestAppContext) {
     let api = fixture.the_project_named(PROJECT);
     let machine = fixture.profile.id.clone();
     fixture.ask(Ask::Project { machine, project: api }, cx);
-    fixture.tap("menu-search", cx);
+    fixture.tap("page-search", cx);
     fixture.wait("page-search", false, cx);
     fixture.type_text("LAST_USED", cx);
     cx.update_window(fixture.window, |_, window, cx| window.dispatch_keystroke(Keystroke::parse("enter").unwrap(), cx)).unwrap();
@@ -693,12 +696,12 @@ fn opening_a_folder_adds_a_project_and_shows_its_pages(cx: &mut TestAppContext) 
     fixture.tap("entry-2", cx);
     fixture.wait("entry-2", true, cx);
     fixture.tap("open-folder", cx);
-    fixture.wait("menu-chat", false, cx);
+    fixture.wait("chat-back", false, cx);
     let Some(Place::Project { project, .. }) = fixture.last(cx) else {
         panic!("the phone doesn't keep that the user is in the project");
     };
     assert_eq!(project.name, "web");
-    fixture.tap("back", cx);
+    fixture.tap("chat-back", cx);
     fixture.wait(fixture.of_machine("{id}-project-1"), false, cx);
 }
 
@@ -722,7 +725,7 @@ fn a_double_tap_opens_a_folder_once(cx: &mut TestAppContext) {
     fixture.tap_at_once(&["open-folder", "open-folder"], cx);
     fixture.wait("opening", false, cx);
     gate.notify_one();
-    fixture.wait("menu-chat", false, cx);
+    fixture.wait("chat-back", false, cx);
     fixture.settle(cx);
     assert_eq!(fixture.machine.calls("OpenProject"), 1);
     assert_eq!(fixture.screens(cx), 2, "the project showed more than once");
@@ -737,7 +740,7 @@ fn a_double_tap_opens_a_project_file_once(cx: &mut TestAppContext) {
     fixture.tap_at_once(&["entry-0", "entry-0"], cx);
     fixture.wait("opening", false, cx);
     gate.notify_one();
-    fixture.wait("menu-chat", false, cx);
+    fixture.wait("chat-back", false, cx);
     fixture.settle(cx);
     assert_eq!(fixture.machine.calls("OpenProject"), 1);
     assert_eq!(fixture.screens(cx), 2, "the project showed more than once");
@@ -758,7 +761,7 @@ fn what_is_tapped_while_a_folder_opens_does_nothing(cx: &mut TestAppContext) {
     fixture.wait("opening", false, cx);
     assert!(!fixture.shows(&"up".into(), cx), "Up shows while the folder opens");
     gate.notify_one();
-    fixture.wait("menu-chat", false, cx);
+    fixture.wait("chat-back", false, cx);
     fixture.settle(cx);
     assert_eq!(fixture.machine.calls("OpenProject"), 1);
     let Some(Place::Project { project, .. }) = fixture.last(cx) else {
@@ -783,7 +786,7 @@ fn back_while_a_folder_opens_stays_back(cx: &mut TestAppContext) {
     fixture.settle(cx);
     assert_eq!(fixture.machine.calls("OpenProject"), 1);
     assert_eq!(fixture.screens(cx), 1, "the late opening changed the screen");
-    assert!(!fixture.shows(&"menu-chat".into(), cx));
+    assert!(!fixture.shows(&"chat-back".into(), cx));
 }
 
 /// A project file that fails to open says why over its folder listed again,
@@ -798,7 +801,7 @@ fn after_a_failed_opening_the_folder_opens_when_asked_again(cx: &mut TestAppCont
     fixture.wait("open-error", false, cx);
     fixture.wait("entry-0", true, cx);
     fixture.tap("open-folder", cx);
-    fixture.wait("menu-chat", false, cx);
+    fixture.wait("chat-back", false, cx);
     assert_eq!(fixture.machine.calls("OpenProject"), 2);
     assert_eq!(fixture.screens(cx), 2);
 }
@@ -814,7 +817,7 @@ fn a_folder_listed_before_a_reconnection_opens_through_the_new_one(cx: &mut Test
     cx.executor().advance_clock(Duration::from_secs(2));
     fixture.wait_connection("connected", |connection| matches!(connection, Connection::Connected { .. }), cx);
     fixture.tap("open-folder", cx);
-    fixture.wait("menu-chat", false, cx);
+    fixture.wait("chat-back", false, cx);
     assert_eq!(fixture.machine.calls("OpenProject"), 1);
     assert!(!fixture.shows(&"open-error".into(), cx));
 }
@@ -853,7 +856,7 @@ fn an_opening_that_went_unanswered_shows_the_project_the_machine_lists(cx: &mut 
     let fixture = Fixture::start(cx, Layout::Phone, Some(FINGERPRINT), None, |_| None);
     let web = fixture.machine.home().join("web");
     open_web_unanswered(&fixture, std::slice::from_ref(&web), cx);
-    fixture.wait("menu-chat", false, cx);
+    fixture.wait("chat-back", false, cx);
     assert_eq!(fixture.screens(cx), 2);
     assert_eq!(project_in(&fixture, cx).path, web);
 }
@@ -865,7 +868,7 @@ fn an_unanswered_folder_opening_shows_the_folder_listed_after_its_solution(cx: &
     let fixture = Fixture::start(cx, Layout::Phone, Some(FINGERPRINT), None, |_| None);
     let web = fixture.machine.home().join("web");
     open_web_unanswered(&fixture, &[web.join("Web.sln"), web.clone()], cx);
-    fixture.wait("menu-chat", false, cx);
+    fixture.wait("chat-back", false, cx);
     assert_eq!(project_in(&fixture, cx).path, web);
 }
 
@@ -876,7 +879,7 @@ fn an_unanswered_folder_opening_shows_the_folder_listed_before_its_solution(cx: 
     let fixture = Fixture::start(cx, Layout::Phone, Some(FINGERPRINT), None, |_| None);
     let web = fixture.machine.home().join("web");
     open_web_unanswered(&fixture, &[web.clone(), web.join("Web.sln")], cx);
-    fixture.wait("menu-chat", false, cx);
+    fixture.wait("chat-back", false, cx);
     assert_eq!(project_in(&fixture, cx).path, web);
 }
 
@@ -891,7 +894,7 @@ fn an_unanswered_folder_opening_never_shows_its_solution_for_it(cx: &mut TestApp
     fixture.wait("open-error", false, cx);
     assert_eq!(fixture.screens(cx), 2, "the phone left the folders");
     fixture.tap("open-folder", cx);
-    fixture.wait("menu-chat", false, cx);
+    fixture.wait("chat-back", false, cx);
     assert_eq!(project_in(&fixture, cx).path, web);
 }
 
@@ -935,10 +938,8 @@ impl Fixture {
         }
         cx.update_window(self.window, |_, window, cx| {
             let places: Vec<_> = ids.iter().map(|id| window.find(*id).bounds().center()).collect();
-            for position in places {
-                window.dispatch_event(PlatformInput::MouseMove(MouseMoveEvent { position, pressed_button: None, modifiers: Modifiers::default() }), cx);
-                window.dispatch_event(PlatformInput::MouseDown(MouseDownEvent { button: MouseButton::Left, position, modifiers: Modifiers::default(), click_count: 1, first_mouse: false }), cx);
-                window.dispatch_event(PlatformInput::MouseUp(MouseUpEvent { button: MouseButton::Left, position, modifiers: Modifiers::default(), click_count: 1 }), cx);
+            for event in places.into_iter().flat_map(tap_events) {
+                window.dispatch_event(event, cx);
             }
         })
         .unwrap();
@@ -975,6 +976,15 @@ impl Fixture {
             cx.run_until_parked();
         }
     }
+}
+
+/// The events of a finger tapping at `position`: it comes over it, presses and lifts.
+fn tap_events(position: Point<Pixels>) -> [PlatformInput; 3] {
+    [
+        PlatformInput::MouseMove(MouseMoveEvent { position, pressed_button: None, modifiers: Modifiers::default() }),
+        PlatformInput::MouseDown(MouseDownEvent { button: MouseButton::Left, position, modifiers: Modifiers::default(), click_count: 1, first_mouse: false }),
+        PlatformInput::MouseUp(MouseUpEvent { button: MouseButton::Left, position, modifiers: Modifiers::default(), click_count: 1 }),
+    ]
 }
 
 /// A machine first met asks for the password showing the host key it showed:
@@ -1023,7 +1033,7 @@ fn reverting_a_filtered_folder_leaves_its_hidden_files(cx: &mut TestAppContext) 
     std::fs::write(&hidden, "mine").unwrap();
     let machine = fixture.profile.id.clone();
     fixture.ask(Ask::Project { machine, project: api }, cx);
-    fixture.tap("menu-changes", cx);
+    fixture.tap("page-changes", cx);
     fixture.wait("change-1", false, cx);
     fixture.tap_label("Filter changes", cx);
     fixture.type_text("session", cx);
@@ -1045,7 +1055,7 @@ fn a_revert_goes_only_through_the_connection_it_was_seen_through(cx: &mut TestAp
     let file = api.dir.join("src/session.rs");
     let machine = fixture.profile.id.clone();
     fixture.ask(Ask::Project { machine, project: api }, cx);
-    fixture.tap("menu-changes", cx);
+    fixture.tap("page-changes", cx);
     fixture.wait("change-0", false, cx);
     fixture.machine.hang_up();
     fixture.wait_connection("unreachable", |connection| matches!(connection, Connection::Unreachable { .. }), cx);
@@ -1053,7 +1063,7 @@ fn a_revert_goes_only_through_the_connection_it_was_seen_through(cx: &mut TestAp
     fixture.tap_label("Revert", cx);
     fixture.tap_label("Revert", cx);
     fixture.tap("back", cx);
-    fixture.wait("menu-run", false, cx);
+    fixture.wait("chat-back", false, cx);
     std::fs::write(&file, "new work").unwrap();
     cx.executor().advance_clock(Duration::from_secs(2));
     fixture.wait_connection("connected", |connection| matches!(connection, Connection::Connected { .. }), cx);
@@ -1072,7 +1082,7 @@ fn a_revert_of_a_file_edited_since_it_was_shown_is_refused(cx: &mut TestAppConte
     let file = api.dir.join("src/session.rs");
     let machine = fixture.profile.id.clone();
     fixture.ask(Ask::Project { machine, project: api }, cx);
-    fixture.tap("menu-changes", cx);
+    fixture.tap("page-changes", cx);
     fixture.wait("change-0", false, cx);
     fixture.long_press("change-0", cx);
     fixture.tap_label("Revert", cx);
@@ -1092,7 +1102,7 @@ fn changes_shown_again_while_a_revert_runs_are_what_it_left(cx: &mut TestAppCont
     let api = fixture.the_project_named(PROJECT);
     let machine = fixture.profile.id.clone();
     fixture.ask(Ask::Project { machine, project: api }, cx);
-    fixture.tap("menu-changes", cx);
+    fixture.tap("page-changes", cx);
     fixture.wait("change-0", false, cx);
     let read = fixture.machine.calls("get_git_changes");
     let gate = fixture.machine.hold_next("revert_git_changes");
@@ -1147,10 +1157,10 @@ fn back_from_run_stops_reading_it(cx: &mut TestAppContext) {
     let api = fixture.the_project_named(PROJECT);
     let machine = fixture.profile.id.clone();
     fixture.ask(Ask::Project { machine, project: api }, cx);
-    fixture.tap("menu-run", cx);
+    fixture.tap("page-run", cx);
     fixture.wait("start", false, cx);
     fixture.tap("back", cx);
-    fixture.wait("menu-run", false, cx);
+    fixture.wait("chat-back", false, cx);
     let read = fixture.machine.calls("get_status");
     for _ in 0..3 {
         cx.executor().advance_clock(POLL_WAIT);
@@ -1170,7 +1180,7 @@ fn a_folder_offers_nothing_to_run(cx: &mut TestAppContext) {
     fixture.tap("entry-2", cx);
     fixture.wait("entry-2", true, cx);
     fixture.tap("open-folder", cx);
-    fixture.tap("menu-run", cx);
+    fixture.tap("page-run", cx);
     fixture.wait("nothing-to-run", false, cx);
     assert!(!fixture.shows(&"start".into(), cx) && !fixture.shows(&"stop".into(), cx));
 }
@@ -1182,7 +1192,7 @@ fn the_search_button_finds_the_lines(cx: &mut TestAppContext) {
     let api = fixture.the_project_named(PROJECT);
     let machine = fixture.profile.id.clone();
     fixture.ask(Ask::Project { machine, project: api }, cx);
-    fixture.tap("menu-search", cx);
+    fixture.tap("page-search", cx);
     fixture.type_text("LAST_USED", cx);
     fixture.tap("search-go", cx);
     fixture.wait("found-0-0", false, cx);
@@ -1203,7 +1213,7 @@ fn the_keyboard_follows_what_the_focused_field_is_for(cx: &mut TestAppContext) {
     let api = fixture.the_project_named(PROJECT);
     let machine = fixture.profile.id.clone();
     fixture.ask(Ask::Project { machine, project: api }, cx);
-    fixture.tap("menu-search", cx);
+    fixture.tap("page-search", cx);
     fixture.wait_until("the search's keyboard", || told.borrow().last() == Some(&Field::Search), cx);
     fixture.tap("page-changes", cx);
     fixture.tap_label("Filter changes", cx);
@@ -1236,7 +1246,7 @@ fn a_machine_without_revert_versions_gets_no_revert(cx: &mut TestAppContext) {
     fixture.machine.omit_versions();
     let api = fixture.the_project_named(PROJECT);
     fixture.ask(Ask::Project { machine: fixture.profile.id.clone(), project: api }, cx);
-    fixture.tap("menu-changes", cx);
+    fixture.tap("page-changes", cx);
     fixture.long_press("change-0", cx);
     fixture.tap_label("Revert", cx);
     fixture.wait("changes-error", false, cx);
