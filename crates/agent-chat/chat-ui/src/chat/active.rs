@@ -84,7 +84,7 @@ impl ChatView {
                 .hover(move |d| d.bg(fill))
                 .claims_press()
         };
-        let divider = || div().flex_none().w_px().h(px(16.)).bg(p.accent_foreground.opacity(0.15));
+        let divider = || div().flex_none().w_px().h(px(16.)).bg(p.foreground.opacity(0.15));
         let dots = self.dots(cx);
         h_flex()
             .flex_none()
@@ -92,7 +92,7 @@ impl ChatView {
             .items_center()
             .rounded(px(8.))
             .bg(fill)
-            .text_color(p.accent_foreground)
+            .text_color(p.foreground)
             .child(
                 segment("show-threads")
                     .rounded_l(px(8.))
@@ -124,7 +124,7 @@ impl ChatView {
         let shown = shown_dots(&states);
         let hidden = dots.len() - shown.len();
         let trigger = Button::new("active-threads")
-            .custom(p.ghost.foreground(p.accent_foreground))
+            .custom(p.ghost.foreground(p.foreground))
             .small()
             .rounded(px(0.))
             .h(SWITCH_HEIGHT)

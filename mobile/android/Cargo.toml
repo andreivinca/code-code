@@ -1,0 +1,25 @@
+[package]
+name = "code-code-android"
+description = "code-code on Android: the activity's native library, starting the phone's app on GPUI's Android platform"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+publish.workspace = true
+
+# The library the activity loads (`android.app.lib_name`).
+[lib]
+crate-type = ["cdylib"]
+
+[target.'cfg(target_os = "android")'.dependencies]
+code-code-mobile = { path = "../rust" }
+# GPUI's Android platform, vendored (gpui-mobile/VENDORED.md); the clipboard
+# for copying the device's key.
+gpui-mobile = { path = "gpui-mobile", default-features = false, features = ["clipboard"] }
+# The version gpui-mobile drives the activity with.
+android-activity = { version = "0.6.1", features = ["native-activity"] }
+android_logger = "0.15"
+log = "0.4"
+anyhow.workspace = true
+# Carries what the soft keyboard pastes to the app.
+futures.workspace = true
+gpui-kit = "0.13"

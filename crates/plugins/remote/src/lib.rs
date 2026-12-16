@@ -15,18 +15,14 @@
 
 mod askpass;
 mod connect;
-mod endpoint;
 mod flow;
 mod forward;
 mod host;
 mod hosts;
 mod machine;
-mod protocol;
 mod relay;
 mod replica;
-mod screen;
 mod server;
-mod text;
 mod tools;
 mod transport;
 mod workspace;
@@ -40,7 +36,8 @@ use code_code_core::runtime::Model;
 use serde_json::Value;
 
 pub use askpass::{askpass, askpass_requested};
-pub use relay::{RELAY_ARG, attach_stdio};
+pub use code_code_remote_protocol::RELAY_ARG;
+pub use relay::attach_stdio;
 
 use flow::AddMachine;
 use hosts::{Hosts, Reach};

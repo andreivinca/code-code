@@ -1,7 +1,7 @@
 [workspace]
-members = ["crates/core", "crates/chat", "crates/mcp", "crates/gui", "crates/plugins/dotnet", "crates/plugins/nodejs", "crates/plugins/go", "crates/plugins/rust", "crates/plugins/remote", "crates/plugins/sql", "crates/agent-chat/core", "crates/agent-chat/harness-acp", "crates/agent-chat/connect", "crates/agent-chat/chat-ui", "crates/agent-chat/host", "crates/agent-chat/workspace-hack"]
+members = ["crates/core", "crates/chat", "crates/mcp", "crates/gui", "crates/plugins/dotnet", "crates/plugins/nodejs", "crates/plugins/go", "crates/plugins/rust", "crates/plugins/remote", "crates/remote-protocol", "crates/remote-client", "crates/plugins/sql", "crates/agent-chat/core", "crates/agent-chat/protocol", "crates/agent-chat/harness-acp", "crates/agent-chat/connect", "crates/agent-chat/chat-ui", "crates/agent-chat/host", "crates/agent-chat/workspace-hack", "mobile/rust", "mobile/android"]
 # Plain `cargo build` and `cargo test` cover the engine, the MCP server and the UI too.
-default-members = [".", "crates/core", "crates/chat", "crates/mcp", "crates/gui", "crates/plugins/dotnet", "crates/plugins/nodejs", "crates/plugins/go", "crates/plugins/rust", "crates/plugins/remote", "crates/plugins/sql", "crates/agent-chat/core", "crates/agent-chat/harness-acp", "crates/agent-chat/connect", "crates/agent-chat/chat-ui", "crates/agent-chat/host"]
+default-members = [".", "crates/core", "crates/chat", "crates/mcp", "crates/gui", "crates/plugins/dotnet", "crates/plugins/nodejs", "crates/plugins/go", "crates/plugins/rust", "crates/plugins/remote", "crates/remote-protocol", "crates/remote-client", "crates/plugins/sql", "crates/agent-chat/core", "crates/agent-chat/protocol", "crates/agent-chat/harness-acp", "crates/agent-chat/connect", "crates/agent-chat/chat-ui", "crates/agent-chat/host"]
 resolver = "3"
 
 [workspace.package]
@@ -20,6 +20,8 @@ code-code-nodejs = { path = "crates/plugins/nodejs" }
 code-code-go = { path = "crates/plugins/go" }
 code-code-rust = { path = "crates/plugins/rust" }
 code-code-remote = { path = "crates/plugins/remote" }
+code-code-remote-protocol = { path = "crates/remote-protocol" }
+code-code-remote-client = { path = "crates/remote-client" }
 code-code-sql-plugin = { path = "crates/plugins/sql" }
 anyhow = "1"
 serde = { version = "1", features = ["derive"] }
@@ -32,10 +34,14 @@ lsp-types = "0.97"
 agent-chat-core = { path = "crates/agent-chat/core" }
 # Agentloft's ACP harness, copied to apply a thread's model or fail its turn (docs/agent-chat/decisions.md, D-08).
 agent-chat-harness-acp = { path = "crates/agent-chat/harness-acp" }
+# Agentloft's protocol, copied so a long thread's outline carries the work of the turns it
+# leaves out (docs/agent-chat/decisions.md, D-09). Agentloft's crates take it too (the patch below).
+loft-protocol = { path = "crates/agent-chat/protocol" }
 agent-chat-connect = { path = "crates/agent-chat/connect" }
 agent-chat-ui = { path = "crates/agent-chat/chat-ui" }
+# The host, run inside the phone app to play a scripted conversation (docs/mobile.md).
+agent-chat-host = { path = "crates/agent-chat/host" }
 # Agentloft's crates, used as they are: an update is a new `rev` (docs/agent-chat/decisions.md, D-04).
-loft-protocol = { git = "https://github.com/agentloft/agentloft", rev = "3a35dcf" }
 loft-view = { git = "https://github.com/agentloft/agentloft", rev = "3a35dcf" }
 loft-config = { git = "https://github.com/agentloft/agentloft", rev = "3a35dcf" }
 loft-store = { git = "https://github.com/agentloft/agentloft", rev = "3a35dcf" }
@@ -76,6 +82,13 @@ anyhow.workspace = true
 smol.workspace = true
 ctrlc = "3"
 
+# The phone's client, tried against this code-code (tests/phone_client.rs).
+[dev-dependencies]
+code-code-remote-client.workspace = true
+tokio.workspace = true
+serde_json.workspace = true
+tempfile.workspace = true
+
 # Lets `code-code update` print to the terminal that ran it (code-code.exe is a windowed program).
 [target.'cfg(windows)'.dependencies]
 windows-sys = { version = "0.61", features = ["Win32_System_Console"] }
@@ -89,6 +102,8 @@ embed-resource = "3"
 # only from the root workspace.
 [patch."https://github.com/agentloft/agentloft"]
 workspace-hack = { path = "crates/agent-chat/workspace-hack" }
+# They take the chat's copy of their protocol too (D-09).
+loft-protocol = { path = "crates/agent-chat/protocol" }
 
 [profile.dev]
 # gpui is heavy; optimise dependencies so the debug app stays responsive.

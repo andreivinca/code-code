@@ -2,11 +2,11 @@
 //! client talks through as if it had made the connection itself.
 
 use code_code_core::runtime;
+use code_code_remote_protocol as protocol;
 use serde_json::Value;
 use smol::channel::Sender;
 
 use crate::connect::{Ending, Ssh};
-use crate::protocol;
 use crate::transport::{Incoming, SshConnection, SshProcess, spawn_connection};
 
 /// A tunnel a client opened to a machine added here.

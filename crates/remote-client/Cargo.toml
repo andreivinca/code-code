@@ -1,0 +1,25 @@
+[package]
+name = "code-code-remote-client"
+description = "A client of another machine's code-code that runs no engine of its own, over SSH or any byte stream: its projects, folders, tools and agents (the phone's)"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[dependencies]
+code-code-core.workspace = true
+code-code-remote-protocol.workspace = true
+tokio.workspace = true
+tokio-util.workspace = true
+futures.workspace = true
+bytes.workspace = true
+serde_json.workspace = true
+anyhow.workspace = true
+tracing.workspace = true
+# SSH in the app itself: a phone has no ssh to run. ring rather than aws-lc: it
+# builds for Android and iOS with the platform's C compiler alone.
+russh = { version = "0.66", default-features = false, features = ["ring", "flate2", "kex-ecdh", "key-ecdsa", "key-rsa"] }
+getrandom = "0.3"
+
+[dev-dependencies]
+tempfile.workspace = true

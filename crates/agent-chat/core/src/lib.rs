@@ -884,9 +884,10 @@ impl Core {
         })?;
         let mut snap =
             snap.ok_or_else(|| ErrorBody::new(ErrorCode::NotFound, "thread not found"))?;
-        if let Snapshot::Thread { items, .. } = &mut snap {
+        if let Snapshot::Thread { items, outline, .. } = &mut snap {
             let live = self.live();
-            for item in items.iter_mut() {
+            let work = outline.iter_mut().flat_map(|turn| turn.work.iter_mut());
+            for item in items.iter_mut().chain(work) {
                 if let Some(l) = live.get(&item.id) {
                     *item = l.clone();
                 }

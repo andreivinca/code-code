@@ -512,10 +512,7 @@ impl AskForm {
         }
         let primary = if ready || last {
             Button::new(SharedString::from(format!("{id}-submit")))
-                .label(format!(
-                    "Submit  {}",
-                    crate::keymap::display("secondary-enter")
-                ))
+                .label(crate::keymap::with_keys("Submit", "secondary-enter", cx))
                 .primary()
                 .small()
                 .disabled(!ready || self.sent)
@@ -639,9 +636,7 @@ impl AskForm {
         let mut buttons = h_flex().gap_1().items_center();
         for decision in options {
             let label = match decision {
-                DecisionKind::AllowOnce => {
-                    format!("Approve  {}", crate::keymap::display("secondary-enter"))
-                }
+                DecisionKind::AllowOnce => crate::keymap::with_keys("Approve", "secondary-enter", cx),
                 DecisionKind::AllowSession => "Approve & accept edits".to_owned(),
                 DecisionKind::Deny if feedback => "Send feedback".to_owned(),
                 DecisionKind::Deny => "Keep planning".to_owned(),

@@ -1,0 +1,473 @@
+//! A computer without the computer: a code-code inside the app that speaks
+//! the remote protocol as `code-code --remote-stdio` does, with a few
+//! folders, a project list, the tools the phone uses and, behind `OpenChat`,
+//! the [`ScriptedHost`]. The phone dials it as it dials a machine over SSH, so
+//! all of the phone runs as it will with one, without SSH or a computer.
+
+use std::collections::HashMap;
+use std::future::Future;
+use std::path::{Path, PathBuf};
+use std::pin::Pin;
+use std::sync::{Arc, Mutex};
+use std::time::Duration;
+
+use anyhow::{Context as _, Result, anyhow, bail};
+use bytes::Bytes;
+use code_code_core::events::FrontendId;
+use code_code_core::plugin::remote::RemoteProjectInfo;
+use code_code_core::workspace::Reply;
+use code_code_remote_client::ssh::{PasswordNeeded, Reached, Untrusted};
+use code_code_remote_client::{Event, Session};
+use code_code_remote_protocol::codec::Codec;
+use code_code_remote_protocol::{ClientMessage, Entry, Listing, PROTOCOL, Request, Response, ServerMessage};
+use futures::{SinkExt as _, StreamExt as _};
+use serde_json::{Value, json};
+use tokio::io::DuplexStream;
+use tokio::sync::mpsc;
+use tokio::task::JoinSet;
+use tokio_util::codec::{FramedRead, FramedWrite, LengthDelimitedCodec};
+
+use super::{PROJECT, ScriptedHost, agent};
+use crate::machine::Dial;
+use crate::profiles::Profile;
+
+/// The computer, as its code-code names it.
+const COMPUTER: &str = "me@scripted";
+
+/// The fingerprint of the machine's host key, trusted on the first connection.
+pub const FINGERPRINT: &str = "SHA256:c2NyaXB0ZWQgbWFjaGluZSBob3N0IGtleQ";
+
+/// The file the agent changes, in the project's folder.
+const CHANGED: &str = "src/session.rs";
+
+/// The other folders of the machine's home; one of them is a project the
+/// phone can open.
+const FOLDERS: [&str; 2] = ["web", "notes"];
+
+/// What the project prints while it runs.
+const RUN_OUTPUT: &str = "   Compiling api v0.1.0
+    Finished `dev` profile in 2.41s
+     Running `target/debug/api`
+Listening on http://127.0.0.1:8080
+GET /login 200 3ms
+GET /sessions/42 200 1ms";
+
+/// The bytes a connection holds on its way, each way.
+const BUFFER: usize = 256 * 1024;
+
+/// The largest chat frame, as the host's clients take them.
+const MAX_FRAME: usize = 256 * 1024 * 1024;
+
+/// The code-code of a scripted machine; clones share it.
+#[derive(Clone)]
+pub struct ScriptedMachine {
+    inner: Arc<Inner>,
+}
+
+struct Inner {
+    host: ScriptedHost,
+    home: PathBuf,
+    state: Mutex<State>,
+}
+
+/// What the machine's code-code holds.
+struct State {
+    projects: Vec<RemoteProjectInfo>,
+    /// The connections watching the projects, each by what goes to it.
+    watchers: Vec<mpsc::UnboundedSender<Value>>,
+    /// Whether the project runs.
+    running: bool,
+    /// The connections' work; dropping it hangs them up.
+    connections: JoinSet<()>,
+    /// The account's password while the machine doesn't know the phone's key;
+    /// signing in with it adds the key.
+    password: Option<String>,
+}
+
+impl ScriptedMachine {
+    /// A machine whose home is `home`, its agent taking steps `pace` apart.
+    /// Must be called within a tokio runtime.
+    pub async fn start(home: &Path, pace: Duration) -> Result<Self> {
+        let host = ScriptedHost::start(home, pace).await?;
+        let changed = host.dir.join(CHANGED);
+        std::fs::create_dir_all(changed.parent().expect("a file in a folder"))?;
+        std::fs::write(&changed, agent::SESSION_RS.replace(agent::BEFORE, agent::AFTER))?;
+        for folder in FOLDERS {
+            std::fs::create_dir_all(home.join(folder))?;
+        }
+        std::fs::write(home.join("web").join("package.json"), "{ \"name\": \"web\" }\n")?;
+        let api = project(&host.dir);
+        let state = State { projects: vec![api], watchers: Vec::new(), running: false, connections: JoinSet::new(), password: None };
+        Ok(Self { inner: Arc::new(Inner { host, home: home.to_path_buf(), state: Mutex::new(state) }) })
+    }
+
+    /// Its home folder.
+    pub fn home(&self) -> &Path {
+        &self.inner.home
+    }
+
+    /// The scripted agents' host behind it.
+    pub fn host(&self) -> &ScriptedHost {
+        &self.inner.host
+    }
+
+    /// The machine went away: every connection to it ends.
+    pub fn hang_up(&self) {
+        let mut state = self.inner.lock();
+        state.connections.abort_all();
+        state.watchers.clear();
+    }
+
+    /// The machine doesn't know the phone's key: it lets the phone in once
+    /// with the account's `password`, which adds the key.
+    pub fn ask_password(&self, password: &str) {
+        self.inner.lock().password = Some(password.to_owned());
+    }
+
+    /// Let the phone in: at once when the machine knows its key, else with
+    /// the account's password (`given`), which adds the key.
+    fn sign_in(&self, given: Option<&str>) -> Result<()> {
+        let mut state = self.inner.lock();
+        match (state.password.as_deref(), given) {
+            (None, _) => Ok(()),
+            (Some(password), Some(given)) if password == given => {
+                state.password = None;
+                Ok(())
+            }
+            (Some(_), given) => Err(PasswordNeeded { refused: given.is_some() }.into()),
+        }
+    }
+
+    /// A connection to its code-code, without SSH.
+    pub async fn connect(&self) -> Result<(Session, mpsc::UnboundedReceiver<Event>)> {
+        let (ours, theirs) = tokio::io::duplex(BUFFER);
+        let this = self.clone();
+        self.inner.lock().connections.spawn(async move { this.serve(theirs).await });
+        Session::connect(ours).await
+    }
+
+    /// Speak the remote protocol over `stream`, as `code-code --remote-stdio` does.
+    async fn serve(self, stream: DuplexStream) {
+        let (input, output) = tokio::io::split(stream);
+        let mut heard = FramedRead::new(input, Codec::default());
+        let (out, mut to_send) = mpsc::unbounded_channel::<Value>();
+        let mut work = JoinSet::new();
+        work.spawn(async move {
+            let mut said = FramedWrite::new(output, Codec::default());
+            while let Some(message) = to_send.recv().await {
+                if said.send(message).await.is_err() {
+                    break;
+                }
+            }
+        });
+        let mut chats: HashMap<u64, mpsc::UnboundedSender<String>> = HashMap::new();
+        let mut next_chat = 1;
+        while let Some(Ok(message)) = heard.next().await {
+            let Ok(message) = serde_json::from_value::<ClientMessage>(message) else {
+                continue;
+            };
+            match message {
+                ClientMessage::Hello { .. } => {
+                    let welcome = ServerMessage::Welcome {
+                        version: code_code_remote_protocol::version(),
+                        frontend: FrontendId::next(),
+                        computer: COMPUTER.into(),
+                        home: Some(self.inner.home.clone()),
+                        protocol: Some(PROTOCOL),
+                        openings: Vec::new(),
+                    };
+                    say(&out, &welcome);
+                }
+                ClientMessage::Request { id, request: Request::OpenChat } => {
+                    let chat = next_chat;
+                    next_chat += 1;
+                    say(&out, &ServerMessage::Response { id, result: Ok(Response::Chat { chat }) });
+                    chats.insert(chat, self.open_chat(chat, out.clone(), &mut work).await);
+                }
+                ClientMessage::Request { id, request } => {
+                    let result = self.answer(request, &out).map_err(|err| format!("{err:#}"));
+                    say(&out, &ServerMessage::Response { id, result });
+                }
+                ClientMessage::Chat { chat, frame } => {
+                    if let Some(chat) = chats.get(&chat) {
+                        let _ = chat.send(frame);
+                    }
+                }
+                ClientMessage::CloseChat { chat } => {
+                    chats.remove(&chat);
+                }
+                ClientMessage::Tunnel { .. } | ClientMessage::CloseTunnel { .. } => {}
+            }
+        }
+    }
+
+    /// A connection to the agents' host as chat `chat`: the host's frames go
+    /// out as `ChatFrame`s, and the frames sent to the returned sender go to it.
+    async fn open_chat(&self, chat: u64, out: mpsc::UnboundedSender<Value>, work: &mut JoinSet<()>) -> mpsc::UnboundedSender<String> {
+        let (to_host, mut frames) = mpsc::unbounded_channel::<String>();
+        let Ok(stream) = agent_chat_connect::Link::open(&self.inner.host.link()).await else {
+            say(&out, &ServerMessage::ChatEnded { chat });
+            return to_host;
+        };
+        let (from_host, into_host) = tokio::io::split(stream);
+        let codec = || LengthDelimitedCodec::builder().max_frame_length(MAX_FRAME).new_codec();
+        let mut host_said = FramedRead::new(from_host, codec());
+        work.spawn(async move {
+            while let Some(Ok(frame)) = host_said.next().await {
+                let frame = String::from_utf8_lossy(&frame).into_owned();
+                say(&out, &ServerMessage::ChatFrame { chat, frame });
+            }
+            say(&out, &ServerMessage::ChatEnded { chat });
+        });
+        let mut to_say = FramedWrite::new(into_host, codec());
+        work.spawn(async move {
+            while let Some(frame) = frames.recv().await {
+                if to_say.send(Bytes::from(frame)).await.is_err() {
+                    break;
+                }
+            }
+        });
+        to_host
+    }
+
+    /// The answer to `request`, from the connection whose messages go to `out`.
+    fn answer(&self, request: Request, out: &mpsc::UnboundedSender<Value>) -> Result<Response> {
+        let mut state = self.inner.lock();
+        match request {
+            Request::ListProjects => Ok(Response::Projects(state.projects.clone())),
+            Request::WatchProjects => {
+                state.watchers.push(out.clone());
+                Ok(Response::Projects(state.projects.clone()))
+            }
+            Request::ListDirectory { path } => listing(path.unwrap_or_else(|| self.inner.home.clone())).map(Response::Directory),
+            Request::OpenProject { path } => {
+                if !path.is_dir() {
+                    bail!("No folder {} here", path.display());
+                }
+                let opened = project(&path);
+                if !state.projects.contains(&opened) {
+                    state.projects.push(opened.clone());
+                    state.tell_watchers();
+                }
+                Ok(Response::Project(opened))
+            }
+            Request::CloseProject { path, .. } => {
+                state.projects.retain(|project| project.path != path);
+                state.tell_watchers();
+                Ok(Response::Reply(Reply::Done))
+            }
+            Request::Tool { name, args } => self.tool(&mut state, &name, &args).map(Response::Tool),
+            Request::WatchMachines => Ok(Response::Machines(Vec::new())),
+            Request::OpenTunnel { machine, .. } => bail!("No machine {machine} added here"),
+            Request::Attach { .. } | Request::Detach { .. } | Request::Command { .. } | Request::EditDocument { .. } => bail!("The scripted machine has no workspaces to attach"),
+            Request::OpenChat => unreachable!("chats open in serve"),
+        }
+    }
+
+    /// The changes of the project, as `get_git_changes` lists them: its
+    /// changed file while it differs from the file before the agent's edit.
+    fn git_changes(&self) -> Result<Value> {
+        let dir = &self.inner.host.dir;
+        let changed = dir.join(CHANGED);
+        let changes = match std::fs::read_to_string(&changed)? == agent::SESSION_RS {
+            true => json!([]),
+            false => json!([{ "path": text(&changed), "relative_path": CHANGED, "kind": "modified" }]),
+        };
+        Ok(json!({ "repository": text(dir), "changes": changes }))
+    }
+
+    /// What tool `name` answers for `args`: those the phone uses, as code-code's do.
+    fn tool(&self, state: &mut State, name: &str, args: &Value) -> Result<Value> {
+        let project = args["project"].as_str().unwrap_or_default();
+        let api = text(&self.inner.host.dir) == project;
+        match name {
+            "get_git_changes" if api => self.git_changes(),
+            "revert_git_changes" if api => {
+                std::fs::write(self.inner.host.dir.join(CHANGED), agent::SESSION_RS)?;
+                self.git_changes()
+            }
+            "get_git_changes" => Ok(json!({ "repository": null })),
+            "read_file" => {
+                let path = args["path"].as_str().context("read_file takes a path")?;
+                let content = std::fs::read_to_string(path).with_context(|| format!("No file {path} here"))?;
+                let lines: Vec<&str> = content.lines().collect();
+                let count = args["line_count"].as_u64().map_or(lines.len(), |count| count as usize);
+                let shown = &lines[..count.min(lines.len())];
+                Ok(json!({ "path": path, "total_lines": lines.len(), "start_line": 1, "line_count": shown.len(), "unsaved": false, "text": shown.join("\n") }))
+            }
+            "list_files" => {
+                let path = args["path"].as_str().map_or_else(|| PathBuf::from(project), PathBuf::from);
+                Ok(json!({ "tree": tree_row(&path, true)? }))
+            }
+            "search_files" => {
+                let query = args["query"].as_str().context("search_files takes a query")?;
+                let mut files = Vec::new();
+                search(Path::new(project), &query.to_lowercase(), &mut files)?;
+                let total: usize = files.iter().map(|file: &Value| file["matches"].as_array().map_or(0, Vec::len)).sum();
+                Ok(json!({ "files": files, "total_matches": total, "truncated": false }))
+            }
+            "get_status" => Ok(json!({ "status": "Ready", "run": { "state": if state.running { "running" } else { "idle" } } })),
+            "start" => {
+                state.running = true;
+                Ok(json!({ "state": "running" }))
+            }
+            "stop" => {
+                state.running = false;
+                Ok(json!({ "state": "idle" }))
+            }
+            "get_terminal_output" if state.running => Ok(json!({ "title": PROJECT, "total_lines": RUN_OUTPUT.lines().count(), "text": RUN_OUTPUT })),
+            "get_terminal_output" => Ok(json!({ "title": PROJECT, "total_lines": 0, "text": "" })),
+            _ => Err(anyhow!("No tool {name} here")),
+        }
+    }
+}
+
+impl Inner {
+    fn lock(&self) -> std::sync::MutexGuard<'_, State> {
+        self.state.lock().unwrap_or_else(|poisoned| poisoned.into_inner())
+    }
+}
+
+impl State {
+    /// Tell the connections watching the projects what they are now.
+    fn tell_watchers(&mut self) {
+        let projects = ServerMessage::Projects(self.projects.clone());
+        self.watchers.retain(|watcher| watcher.send(json!(projects)).is_ok());
+    }
+}
+
+impl Dial for ScriptedMachine {
+    /// The scripted machine, whatever the profile's address; its host key is
+    /// [`FINGERPRINT`], trusted on the first connection as a real machine's is.
+    fn dial(&self, profile: &Profile, password: Option<String>) -> Pin<Box<dyn Future<Output = Result<Reached>> + Send>> {
+        let this = self.clone();
+        let pinned = profile.fingerprint.clone();
+        Box::pin(async move {
+            if let Some(pinned) = pinned
+                && pinned != FINGERPRINT
+            {
+                return Err(Untrusted { fingerprint: FINGERPRINT.into(), pinned }.into());
+            }
+            this.sign_in(password.as_deref())?;
+            let (session, events) = this.connect().await?;
+            Ok(Reached { session, events, fingerprint: FINGERPRINT.into() })
+        })
+    }
+}
+
+/// Send `message` to the connection.
+fn say(out: &mpsc::UnboundedSender<Value>, message: &ServerMessage) {
+    let _ = out.send(json!(message));
+}
+
+/// The folder `dir` as a project of the list.
+fn project(dir: &Path) -> RemoteProjectInfo {
+    let name = dir.file_name().map(|name| name.to_string_lossy().into_owned()).unwrap_or_default();
+    RemoteProjectInfo { name, path: dir.to_path_buf(), dir: dir.to_path_buf(), kind: "folder".into(), detail: "main".into() }
+}
+
+/// What is in the folder `path`, hidden entries left out, folders first.
+fn listing(path: PathBuf) -> Result<Listing> {
+    let read = std::fs::read_dir(&path).with_context(|| format!("No folder {} here", path.display()))?;
+    let mut entries: Vec<Entry> = read
+        .filter_map(|entry| entry.ok())
+        .filter(|entry| !entry.file_name().to_string_lossy().starts_with('.'))
+        .map(|entry| {
+            let folder = entry.path().is_dir();
+            let name = entry.file_name().to_string_lossy().into_owned();
+            let kind = (name == "package.json").then(|| "node".to_owned());
+            Entry { name, path: entry.path(), folder, kind }
+        })
+        .filter(|entry| entry.folder || entry.kind.is_some())
+        .collect();
+    entries.sort_by(|a, b| b.folder.cmp(&a.folder).then_with(|| a.name.cmp(&b.name)));
+    Ok(Listing { parent: path.parent().map(Path::to_path_buf), path, entries })
+}
+
+/// `path` as a row of `list_files`' tree, with the rows of what is in it when
+/// `with_children`, else only how many there are.
+fn tree_row(path: &Path, with_children: bool) -> Result<Value> {
+    let label = path.file_name().map(|name| name.to_string_lossy().into_owned()).unwrap_or_default();
+    if !path.is_dir() {
+        return Ok(json!({ "label": label, "kind": "file", "path": text(path) }));
+    }
+    let read = std::fs::read_dir(path).with_context(|| format!("No folder {} here", path.display()))?;
+    let mut inside: Vec<PathBuf> = read.filter_map(|entry| entry.ok()).map(|entry| entry.path()).collect();
+    if !with_children {
+        return Ok(json!({ "label": label, "kind": "folder", "path": text(path), "children_count": inside.len() }));
+    }
+    inside.sort_by(|a, b| b.is_dir().cmp(&a.is_dir()).then_with(|| a.file_name().cmp(&b.file_name())));
+    let children = inside.iter().map(|child| tree_row(child, false)).collect::<Result<Vec<_>>>()?;
+    Ok(json!({ "label": label, "kind": "folder", "path": text(path), "children": children }))
+}
+
+/// Add to `files` each file under `dir` with the lines holding `query`, which
+/// is lowercase, as `search_files` answers them.
+fn search(dir: &Path, query: &str, files: &mut Vec<Value>) -> Result<()> {
+    let read = std::fs::read_dir(dir).with_context(|| format!("No folder {} here", dir.display()))?;
+    let mut inside: Vec<PathBuf> = read.filter_map(|entry| entry.ok()).map(|entry| entry.path()).collect();
+    inside.sort();
+    for path in inside {
+        if path.is_dir() {
+            search(&path, query, files)?;
+            continue;
+        }
+        let Ok(content) = std::fs::read_to_string(&path) else {
+            continue;
+        };
+        let matches: Vec<Value> = content
+            .lines()
+            .enumerate()
+            .filter_map(|(ix, line)| {
+                let column = line.to_lowercase().find(query)?;
+                Some(json!({ "line": ix + 1, "column": column + 1, "text": line }))
+            })
+            .collect();
+        if !matches.is_empty() {
+            files.push(json!({ "path": text(&path), "matches": matches }));
+        }
+    }
+    Ok(())
+}
+
+/// A path as code-code's messages carry it.
+fn text(path: &Path) -> String {
+    path.to_string_lossy().into_owned()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// The machine's steps, short for a test.
+    const PACE: Duration = Duration::from_millis(20);
+
+    #[tokio::test(flavor = "multi_thread")]
+    async fn the_machine_lists_opens_and_tells_its_watchers() {
+        let home = tempfile::tempdir().unwrap();
+        let machine = ScriptedMachine::start(home.path(), PACE).await.unwrap();
+        let (session, mut events) = machine.connect().await.unwrap();
+        assert_eq!(session.welcome().home.as_deref(), Some(machine.home()));
+        let projects = session.watch_projects().await.unwrap();
+        assert_eq!(projects.iter().map(|project| project.name.as_str()).collect::<Vec<_>>(), [PROJECT]);
+
+        let home_listing = session.list_directory(None).await.unwrap();
+        let names: Vec<&str> = home_listing.entries.iter().map(|entry| entry.name.as_str()).collect();
+        assert_eq!(names, [PROJECT, "notes", "web"]);
+        let web = home_listing.entries.iter().find(|entry| entry.name == "web").unwrap();
+        session.open_project(web.path.clone()).await.unwrap();
+        let Some(Event::Projects(now)) = events.recv().await else {
+            panic!("the watcher wasn't told");
+        };
+        assert_eq!(now.len(), 2);
+    }
+
+    #[tokio::test(flavor = "multi_thread")]
+    async fn a_hang_up_ends_the_session() {
+        let home = tempfile::tempdir().unwrap();
+        let machine = ScriptedMachine::start(home.path(), PACE).await.unwrap();
+        let (_session, mut events) = machine.connect().await.unwrap();
+        machine.hang_up();
+        assert!(matches!(events.recv().await, Some(Event::Ended(_))));
+    }
+}

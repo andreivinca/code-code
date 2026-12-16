@@ -3,3 +3,7 @@
 bin/
 obj/
 # Unused Monaco copy from the old Photino prototype (kept locally, not committed).
+/mobile/android/dist
+/mobile/android/gradle/.gradle
+/mobile/android/gradle/build
+/mobile/android/gradle/app/build

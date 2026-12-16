@@ -1,4 +1,4 @@
-// Taken from Agentloft (https://github.com/agentloft/agentloft, Apache-2.0) at 3a35dcf: crates/loft-ui/src/panel/agent.rs, unchanged.
+// Taken from Agentloft (https://github.com/agentloft/agentloft, Apache-2.0) at 3a35dcf: crates/loft-ui/src/panel/agent.rs, and changed: the subagent may be one of a turn not loaded yet (`TurnOutline::work`).
 //! Subagent view: one Task/Agent tool call's own activity — its prompt, the
 //! tools it ran, its messages, and the report it returned.
 
@@ -59,7 +59,7 @@ impl AgentView {
             .threads
             .get(&self.thread_id)
             .and_then(|t| t.read(cx).model.as_ref())
-            .and_then(|m| m.items.iter().find(|i| i.id == self.item_id))
+            .and_then(|m| crate::artifacts::work_items(m).into_iter().find(|i| i.id == self.item_id))
             .and_then(|i| match &i.body {
                 ItemBody::ToolCall { title, .. } => Some(title.clone()),
                 _ => None,
@@ -84,7 +84,7 @@ impl Render for AgentView {
             let Some(model) = state.model.as_ref() else {
                 return div().into_any_element();
             };
-            let Some(agent) = model.items.iter().find(|i| i.id == self.item_id).cloned() else {
+            let Some(agent) = crate::artifacts::work_items(model).into_iter().find(|i| i.id == self.item_id).cloned() else {
                 return div().into_any_element();
             };
             let report = match &agent.body {

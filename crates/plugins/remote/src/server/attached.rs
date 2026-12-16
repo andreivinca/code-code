@@ -7,9 +7,8 @@ use code_code_core::events::{DocumentId, FrontendId, TerminalId};
 use code_code_core::runtime::{Model, WeakModel};
 use code_code_core::terminal::TerminalScreen;
 use code_code_core::workspace::{Reply, TextSource, Workspace, WorkspaceState as _};
-
-use crate::replica::{RowInfos, WorkspaceData, WorkspaceUpdate, shown_screens};
-use crate::text::TextDelta;
+use code_code_remote_protocol::text::TextDelta;
+use code_code_remote_protocol::{RowInfos, WorkspaceData, WorkspaceUpdate, shown_screens};
 
 /// A workspace a client shows, and what it was sent of it.
 pub(super) struct Attached {

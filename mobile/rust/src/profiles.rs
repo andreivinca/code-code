@@ -1,0 +1,183 @@
+//! The machines the phone knows: how to reach each one and the host key
+//! trusted for it, and where the user was last. Kept as JSON in the app's
+//! folder; no secrets go in it (the device's key is in [`crate::secrets`]).
+
+use std::path::{Path, PathBuf};
+
+use anyhow::{Context as _, Result};
+use code_code_core::plugin::remote::RemoteProjectInfo;
+use code_code_remote_client::ssh::Target;
+use serde::{Deserialize, Serialize};
+
+/// The file the profiles are kept in, in the app's folder.
+const FILE: &str = "machines.json";
+
+/// A machine the user added.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Profile {
+    /// Names it among the profiles, for good: its name may change.
+    pub id: String,
+    /// What the user calls it (`Work PC`).
+    pub name: String,
+    pub host: String,
+    pub port: u16,
+    pub user: String,
+    /// The fingerprint of the host key the user trusted for it, once they have.
+    pub fingerprint: Option<String>,
+}
+
+impl Profile {
+    /// The account SSH signs in to.
+    pub fn target(&self) -> Target {
+        Target { host: self.host.clone(), port: self.port, user: self.user.clone() }
+    }
+}
+
+/// Where the user was, to come back to when the app starts again.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub enum Place {
+    /// A machine's Lead and projects.
+    Machine { machine: String },
+    /// The chat of a machine's Lead, in its home folder `home`.
+    Lead { machine: String, home: String },
+    /// A project of a machine.
+    Project { machine: String, project: RemoteProjectInfo },
+}
+
+/// What the file holds.
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+struct Saved {
+    machines: Vec<Profile>,
+    last: Option<Place>,
+}
+
+/// The profiles, as kept in the app's folder.
+pub struct Profiles {
+    path: PathBuf,
+    saved: Saved,
+}
+
+impl Profiles {
+    /// The profiles kept in the folder `dir`, none on a first start.
+    pub fn load(dir: &Path) -> Result<Self> {
+        let path = dir.join(FILE);
+        let saved = match std::fs::read_to_string(&path) {
+            Ok(text) => serde_json::from_str(&text).with_context(|| format!("{} is damaged", path.display()))?,
+            Err(err) if err.kind() == std::io::ErrorKind::NotFound => Saved::default(),
+            Err(err) => return Err(err).with_context(|| format!("couldn't read {}", path.display())),
+        };
+        Ok(Self { path, saved })
+    }
+
+    pub fn machines(&self) -> &[Profile] {
+        &self.saved.machines
+    }
+
+    pub fn machine(&self, id: &str) -> Option<&Profile> {
+        self.saved.machines.iter().find(|profile| profile.id == id)
+    }
+
+    /// Where the user was last.
+    pub fn last(&self) -> Option<&Place> {
+        self.saved.last.as_ref()
+    }
+
+    /// Add a machine, or change the one with its id.
+    pub fn put(&mut self, profile: Profile) -> Result<()> {
+        match self.saved.machines.iter_mut().find(|kept| kept.id == profile.id) {
+            Some(kept) => *kept = profile,
+            None => self.saved.machines.push(profile),
+        }
+        self.save()
+    }
+
+    /// Forget machine `id`: only how to reach it, nothing on it changes.
+    pub fn remove(&mut self, id: &str) -> Result<()> {
+        self.saved.machines.retain(|profile| profile.id != id);
+        if self.saved.last.as_ref().is_some_and(|place| place.machine() == id) {
+            self.saved.last = None;
+        }
+        self.save()
+    }
+
+    /// The user is at `place` now.
+    pub fn visit(&mut self, place: Option<Place>) -> Result<()> {
+        if self.saved.last != place {
+            self.saved.last = place;
+            self.save()?;
+        }
+        Ok(())
+    }
+
+    /// Write the file whole, so that a crash leaves the old one or the new one.
+    fn save(&self) -> Result<()> {
+        if let Some(dir) = self.path.parent() {
+            std::fs::create_dir_all(dir)?;
+        }
+        let written = self.path.with_extension("json.new");
+        std::fs::write(&written, serde_json::to_vec_pretty(&self.saved)?)?;
+        std::fs::rename(&written, &self.path).with_context(|| format!("couldn't write {}", self.path.display()))
+    }
+}
+
+impl Place {
+    /// The machine it is on.
+    pub fn machine(&self) -> &str {
+        match self {
+            Place::Machine { machine } | Place::Lead { machine, .. } | Place::Project { machine, .. } => machine,
+        }
+    }
+}
+
+/// A new profile id.
+pub fn new_id() -> String {
+    let mut bytes = [0u8; 8];
+    getrandom::fill(&mut bytes).expect("the system gives no randomness");
+    bytes.iter().map(|byte| format!("{byte:02x}")).collect()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn work_pc() -> Profile {
+        Profile { id: new_id(), name: "Work PC".into(), host: "workpc.lan".into(), port: 22, user: "me".into(), fingerprint: None }
+    }
+
+    /// A project of a Windows machine.
+    fn api() -> RemoteProjectInfo {
+        RemoteProjectInfo { name: "api".into(), path: "C:\\work\\api\\api.sln".into(), dir: "C:\\work\\api".into(), kind: "dotnet".into(), detail: "main".into() }
+    }
+
+    #[test]
+    fn profiles_come_back_after_a_restart() {
+        let dir = tempfile::tempdir().unwrap();
+        let mut profiles = Profiles::load(dir.path()).unwrap();
+        let profile = Profile { fingerprint: Some("SHA256:abc".into()), ..work_pc() };
+        profiles.put(profile.clone()).unwrap();
+        profiles.visit(Some(Place::Project { machine: profile.id.clone(), project: api() })).unwrap();
+
+        let again = Profiles::load(dir.path()).unwrap();
+        assert_eq!(again.machine(&profile.id).and_then(|kept| kept.fingerprint.as_deref()), Some("SHA256:abc"));
+        assert_eq!(again.last(), Some(&Place::Project { machine: profile.id, project: api() }));
+    }
+
+    #[test]
+    fn forgetting_a_machine_forgets_being_there() {
+        let dir = tempfile::tempdir().unwrap();
+        let mut profiles = Profiles::load(dir.path()).unwrap();
+        let profile = work_pc();
+        profiles.put(profile.clone()).unwrap();
+        profiles.visit(Some(Place::Machine { machine: profile.id.clone() })).unwrap();
+        profiles.remove(&profile.id).unwrap();
+        assert!(profiles.machines().is_empty());
+        assert_eq!(profiles.last(), None);
+    }
+
+    #[test]
+    fn a_damaged_file_is_not_taken_for_a_first_start() {
+        let dir = tempfile::tempdir().unwrap();
+        std::fs::write(dir.path().join(FILE), "{ not json").unwrap();
+        assert!(Profiles::load(dir.path()).is_err());
+    }
+}

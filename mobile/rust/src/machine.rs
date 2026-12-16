@@ -1,0 +1,306 @@
+//! A machine the phone reaches: its connection, kept up while the app runs
+//! and made again when it breaks, what its code-code says (its projects),
+//! and the [`Link`] its chats open through.
+
+use std::future::Future;
+use std::pin::Pin;
+use std::sync::Arc;
+use std::time::Duration;
+
+use agent_chat_connect::{Link, Linked, Stream, Where};
+use agent_chat_ui::host::Runtime;
+use anyhow::{Result, anyhow};
+use code_code_core::plugin::remote::RemoteProjectInfo;
+use code_code_remote_client::ssh::{self, Credentials, DeviceKey, PasswordNeeded, Reached, Untrusted};
+use code_code_remote_client::{Event, Incompatible, Session};
+use code_code_remote_protocol::DEFAULT_PROGRAM;
+use gpui_kit::{AsyncApp, Context, EventEmitter, Task, WeakEntity};
+use tokio::sync::{mpsc, watch};
+
+use crate::profiles::Profile;
+
+/// The name the device's key carries in a machine's `authorized_keys`.
+const KEY_NAME: &str = "code-code phone";
+
+/// The wait before trying again after the first failure, doubled after each
+/// one that follows, up to [`MOST_BACKOFF`].
+const FIRST_BACKOFF: Duration = Duration::from_secs(1);
+
+/// The longest wait between tries.
+const MOST_BACKOFF: Duration = Duration::from_secs(30);
+
+/// How long a chat, or a request, waits for the machine's connection.
+const SESSION_WAIT: Duration = Duration::from_secs(30);
+
+/// How the phone reaches a machine's code-code.
+pub trait Dial: Send + Sync {
+    /// A new connection to the code-code of `profile`'s machine, signed in
+    /// with the account's `password` when the machine doesn't know the phone
+    /// yet. Fails with [`Untrusted`] when the machine shows another host key
+    /// than the one trusted for it, with [`PasswordNeeded`] when it doesn't
+    /// let the phone in, with [`Incompatible`] when its code-code speaks
+    /// another protocol.
+    fn dial(&self, profile: &Profile, password: Option<String>) -> Pin<Box<dyn Future<Output = Result<Reached>> + Send>>;
+}
+
+/// Machines reached over SSH as this device, as the desktop reaches them
+/// ([`ssh::connect`]), code-code being on the PATH there ([`DEFAULT_PROGRAM`]).
+pub struct SshDial {
+    key: Arc<DeviceKey>,
+}
+
+impl SshDial {
+    pub fn new(key: DeviceKey) -> Self {
+        Self { key: Arc::new(key) }
+    }
+}
+
+impl Dial for SshDial {
+    fn dial(&self, profile: &Profile, password: Option<String>) -> Pin<Box<dyn Future<Output = Result<Reached>> + Send>> {
+        let (key, target, pinned) = (self.key.clone(), profile.target(), profile.fingerprint.clone());
+        Box::pin(async move {
+            let credentials = Credentials { key: &key, name: KEY_NAME, password: password.as_deref() };
+            ssh::connect(&target, credentials, pinned.as_deref(), DEFAULT_PROGRAM).await
+        })
+    }
+}
+
+/// Where a machine's connection is.
+#[derive(Clone)]
+pub enum Connection {
+    Connecting,
+    Connected {
+        session: Session,
+        /// Its code-code's projects, as it last said.
+        projects: Vec<RemoteProjectInfo>,
+    },
+    /// The machine showed another host key than the one trusted for it: the
+    /// user trusts the new one only once they know why it changed.
+    Untrusted(Untrusted),
+    /// The machine doesn't know the phone yet: the account's password, once,
+    /// signs it in and adds its key there. `refused` when the last one given was wrong.
+    PasswordNeeded { refused: bool },
+    /// Its code-code speaks another protocol; tried again only when the user asks.
+    Incompatible(String),
+    /// Not reached, for `reason`; tried again by itself when `retrying`.
+    Unreachable { reason: String, retrying: bool },
+}
+
+/// The machine's host key was trusted on the first connection: the
+/// fingerprint to keep for it.
+pub struct Pinned(pub String);
+
+/// A machine the phone reaches, as long as the app runs.
+pub struct Machine {
+    profile: Profile,
+    dial: Arc<dyn Dial>,
+    /// Where connections run, off the screen's thread.
+    runtime: Runtime,
+    connection: Connection,
+    /// The session chats open through, while connected.
+    current: watch::Sender<Option<Session>>,
+    /// The failed tries since the last connection, which make the wait longer.
+    failures: u32,
+    /// What connects or follows the connection; dropping it stops that.
+    task: Option<Task<()>>,
+}
+
+impl Machine {
+    /// The machine of `profile`, reached through `dial`, connecting now.
+    pub fn new(profile: Profile, dial: Arc<dyn Dial>, runtime: Runtime, cx: &mut Context<Self>) -> Self {
+        let mut machine = Self {
+            profile,
+            dial,
+            runtime,
+            connection: Connection::Connecting,
+            current: watch::Sender::new(None),
+            failures: 0,
+            task: None,
+        };
+        machine.connect(cx);
+        machine
+    }
+
+    pub fn profile(&self) -> &Profile {
+        &self.profile
+    }
+
+    pub fn connection(&self) -> &Connection {
+        &self.connection
+    }
+
+    /// Where chats find the agents' host of this machine: through whichever
+    /// connection is up when they open.
+    pub fn place(&self) -> Where {
+        let link = MachineLink { current: self.current.subscribe() };
+        Where::Linked { machine: Some(self.profile.name.clone()), link: Linked(Arc::new(link)) }
+    }
+
+    /// The profile changed (a host key trusted, the address edited): connect
+    /// with it.
+    pub fn set_profile(&mut self, profile: Profile, cx: &mut Context<Self>) {
+        self.profile = profile;
+        self.failures = 0;
+        self.connect(cx);
+    }
+
+    /// The app came back to the foreground, or the network changed: a machine
+    /// that wasn't reached is tried now.
+    pub fn resume(&mut self, cx: &mut Context<Self>) {
+        if matches!(self.connection, Connection::Unreachable { .. }) {
+            self.failures = 0;
+            self.connect(cx);
+        }
+    }
+
+    /// Connect now, dropping the connection there is.
+    pub fn connect(&mut self, cx: &mut Context<Self>) {
+        self.dial_with(None, cx);
+    }
+
+    /// Connect signed in with the account's `password`, which the phone uses
+    /// once, to add its key there, and doesn't keep.
+    pub fn sign_in(&mut self, password: String, cx: &mut Context<Self>) {
+        self.dial_with(Some(password), cx);
+    }
+
+    /// Connect now with `password`, if any, dropping the connection there is.
+    fn dial_with(&mut self, password: Option<String>, cx: &mut Context<Self>) {
+        self.current.send_replace(None);
+        self.connection = Connection::Connecting;
+        let dialing = self.runtime.spawn(self.dial.dial(&self.profile, password));
+        self.task = Some(cx.spawn(async move |this: WeakEntity<Self>, cx: &mut AsyncApp| {
+            let dialed = dialing.await.map_err(anyhow::Error::from).and_then(|dialed| dialed);
+            let Ok(Some(reached)) = this.update(cx, |machine, cx| machine.dialed(dialed, cx)) else {
+                return;
+            };
+            follow(this, reached.session, reached.events, cx).await;
+        }));
+        cx.notify();
+    }
+
+    /// The dial ended with `dialed`: the connection to follow, if it was made.
+    /// The first one's host key is the machine's from now on.
+    fn dialed(&mut self, dialed: Result<Reached>, cx: &mut Context<Self>) -> Option<Reached> {
+        cx.notify();
+        match dialed {
+            Ok(reached) => {
+                if self.profile.fingerprint.is_none() {
+                    self.profile.fingerprint = Some(reached.fingerprint.clone());
+                    cx.emit(Pinned(reached.fingerprint.clone()));
+                }
+                Some(reached)
+            }
+            Err(err) => {
+                if let Some(untrusted) = err.downcast_ref::<Untrusted>() {
+                    self.connection = Connection::Untrusted(untrusted.clone());
+                } else if let Some(needed) = err.downcast_ref::<PasswordNeeded>() {
+                    self.connection = Connection::PasswordNeeded { refused: needed.refused };
+                } else if err.is::<Incompatible>() {
+                    self.connection = Connection::Incompatible(err.to_string());
+                } else {
+                    self.lost(format!("{err:#}"), cx);
+                }
+                None
+            }
+        }
+    }
+
+    /// The connection came up and its code-code listed `projects`.
+    fn connected(&mut self, session: Session, projects: Vec<RemoteProjectInfo>, cx: &mut Context<Self>) {
+        self.failures = 0;
+        self.current.send_replace(Some(session.clone()));
+        self.connection = Connection::Connected { session, projects };
+        cx.notify();
+    }
+
+    /// The machine's list of projects changed.
+    fn projects_changed(&mut self, changed: Vec<RemoteProjectInfo>, cx: &mut Context<Self>) {
+        if let Connection::Connected { projects, .. } = &mut self.connection {
+            *projects = changed;
+            cx.notify();
+        }
+    }
+
+    /// The machine wasn't reached, or the connection ended, for `reason`: try
+    /// again after a wait that grows with each failure, up to [`MOST_BACKOFF`].
+    fn lost(&mut self, reason: String, cx: &mut Context<Self>) {
+        self.current.send_replace(None);
+        self.connection = Connection::Unreachable { reason, retrying: true };
+        let wait = FIRST_BACKOFF.saturating_mul(1 << self.failures.min(5)).min(MOST_BACKOFF);
+        self.failures += 1;
+        self.task = Some(cx.spawn(async move |this: WeakEntity<Self>, cx: &mut AsyncApp| {
+            cx.background_executor().timer(wait).await;
+            let _ = this.update(cx, |machine, cx| machine.connect(cx));
+        }));
+        cx.notify();
+    }
+
+    /// Run `work` with the session where connections run, once there is one
+    /// (waiting [`SESSION_WAIT`] at most): what it gives, or why there was none.
+    pub fn with_session<T, F>(&self, work: impl FnOnce(Session) -> F + Send + 'static) -> impl Future<Output = Result<T>> + 'static
+    where
+        T: Send + 'static,
+        F: Future<Output = Result<T>> + Send + 'static,
+    {
+        let mut current = self.current.subscribe();
+        let running = self.runtime.spawn(async move { work(connected(&mut current).await?).await });
+        async move { running.await? }
+    }
+}
+
+impl EventEmitter<Pinned> for Machine {}
+
+/// Watch the projects of the machine's new connection `session`, and follow
+/// what it says until it ends.
+async fn follow(this: WeakEntity<Machine>, session: Session, mut events: mpsc::UnboundedReceiver<Event>, cx: &mut AsyncApp) {
+    let watching = {
+        let session = session.clone();
+        this.read_with(cx, |machine, _| machine.runtime.spawn(async move { session.watch_projects().await }))
+    };
+    let Ok(watching) = watching else {
+        return;
+    };
+    let projects = match watching.await.map_err(anyhow::Error::from).and_then(|projects| projects) {
+        Ok(projects) => projects,
+        Err(err) => {
+            let _ = this.update(cx, |machine, cx| machine.lost(format!("{err:#}"), cx));
+            return;
+        }
+    };
+    if this.update(cx, |machine, cx| machine.connected(session, projects, cx)).is_err() {
+        return;
+    }
+    while let Some(event) = events.recv().await {
+        let followed = match event {
+            Event::Projects(projects) => this.update(cx, |machine, cx| machine.projects_changed(projects, cx)),
+            Event::Ended(reason) => this.update(cx, |machine, cx| machine.lost(reason, cx)),
+        };
+        if followed.is_err() {
+            return;
+        }
+    }
+}
+
+/// Connections to the agents' host of a machine, through its code-code.
+struct MachineLink {
+    /// The machine's session, while connected.
+    current: watch::Receiver<Option<Session>>,
+}
+
+impl Link for MachineLink {
+    fn open(&self) -> Pin<Box<dyn Future<Output = Result<Stream>> + Send>> {
+        let mut current = self.current.clone();
+        Box::pin(async move { Ok(Box::new(connected(&mut current).await?.open_chat().await?) as Stream) })
+    }
+}
+
+/// The session `current` holds, once it holds one, waiting [`SESSION_WAIT`]
+/// at most. Must run within a tokio runtime.
+async fn connected(current: &mut watch::Receiver<Option<Session>>) -> Result<Session> {
+    let session = tokio::time::timeout(SESSION_WAIT, current.wait_for(Option::is_some))
+        .await
+        .map_err(|_| anyhow!("the machine isn't connected"))?
+        .map_err(|_| anyhow!("the machine was forgotten"))?;
+    Ok(session.clone().expect("waited for a session"))
+}

@@ -1,7 +1,7 @@
 //! Serving this machine's projects and chats to code-codes of other machines. Each
 //! connection is a session: a frontend of this engine, like the window, that
 //! shows the workspaces it attached to and sends them commands. What changes in
-//! them is sent back as [`WorkspaceUpdate`](crate::replica::WorkspaceUpdate)s, a few at a time; the lists of projects
+//! them is sent back as [`WorkspaceUpdate`](code_code_remote_protocol::WorkspaceUpdate)s, a few at a time; the lists of projects
 //! and of machines, when the session watches them, as a whole. A session also
 //! reaches the machines added here through tunnels: this machine connects to them,
 //! and passes the messages on; and the agent-chat host here through chats.
@@ -20,12 +20,12 @@ use std::rc::Rc;
 use code_code_core::Ide;
 use code_code_core::plugin::remote::AgentTools;
 use code_code_core::runtime::{self, Model};
+use code_code_remote_protocol as protocol;
+use code_code_remote_protocol::endpoint::Endpoint;
 use serde_json::Value;
 use smol::channel::{Receiver, Sender, unbounded};
 
-use crate::endpoint::Endpoint;
 use crate::hosts::Hosts;
-use crate::protocol;
 
 use session::Session;
 

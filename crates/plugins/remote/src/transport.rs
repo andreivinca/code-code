@@ -9,6 +9,7 @@ use std::process::Child;
 use std::rc::Rc;
 use std::sync::{Arc, Mutex, PoisonError};
 
+use code_code_remote_protocol as protocol;
 use serde_json::Value;
 use smol::channel::{Receiver, Sender, unbounded};
 
@@ -16,7 +17,6 @@ use crate::askpass::{Askpass, Passwords};
 use crate::connect::{self, Connected, Ending, Ssh, last_line};
 use crate::forward::Forwards;
 use crate::host::Host;
-use crate::protocol;
 
 /// What the reader of the connection hands the engine's thread.
 pub(crate) enum Incoming {

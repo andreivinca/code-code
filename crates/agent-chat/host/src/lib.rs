@@ -17,6 +17,7 @@ use loft_harness::Harness;
 use std::fs::File;
 use std::sync::Arc;
 use std::time::Duration;
+use tokio::io::{AsyncRead, AsyncWrite};
 use tokio::sync::watch;
 
 pub const BUILD: &str = concat!(env!("CARGO_PKG_VERSION"), "+", env!("CARGO_PKG_NAME"));
@@ -40,7 +41,9 @@ pub struct HostOptions {
 pub struct Host {
     pub core: Arc<Core>,
     shutdown_tx: watch::Sender<bool>,
-    task: tokio::task::JoinHandle<()>,
+    /// Accepts clients on the local socket; `None` for a host [`Host::open`]
+    /// made, whose clients come through [`Host::serve`].
+    task: Option<tokio::task::JoinHandle<()>>,
     limits_task: tokio::task::JoinHandle<()>,
     _lock: File,
 }
@@ -48,6 +51,23 @@ pub struct Host {
 impl Host {
     /// Acquire the single-instance lock, recover state and start listening.
     pub async fn start(opts: HostOptions) -> Result<Self> {
+        let paths = opts.paths.clone();
+        let mut host = Self::open(opts)?;
+        let socket = paths.socket_file();
+        let listener = Listener::bind(&socket)
+            .await
+            .with_context(|| format!("bind {}", socket.display()))?;
+        tracing::info!(socket = %socket.display(), pid = std::process::id(), "agent-chat-host listening");
+        let shutdown_rx = host.shutdown_tx.subscribe();
+        // Accept clients immediately, without waiting on the login shell.
+        host.task = Some(tokio::spawn(accept_loop(listener, host.hub(), shutdown_rx, paths)));
+        Ok(host)
+    }
+
+    /// Acquire the single-instance lock and recover state, without listening
+    /// on the local socket: clients come through [`Host::serve`], from within
+    /// this process. Must be called within a tokio runtime.
+    pub fn open(opts: HostOptions) -> Result<Self> {
         let paths = opts.paths;
         paths.ensure_dirs()?;
         let lock = acquire_lock(&paths)?;
@@ -88,19 +108,7 @@ impl Host {
             tracing::warn!(recovered, "marked turns interrupted after unclean shutdown");
         }
 
-        let socket = paths.socket_file();
-        let listener = Listener::bind(&socket)
-            .await
-            .with_context(|| format!("bind {}", socket.display()))?;
-        tracing::info!(socket = %socket.display(), pid = std::process::id(), "agent-chat-host listening");
-
-        let (shutdown_tx, shutdown_rx) = watch::channel(false);
-        let hub = conn::Hub {
-            core: core.clone(),
-            shutdown: shutdown_tx.clone(),
-        };
-        // Accept clients immediately, without waiting on the login shell.
-        let task = tokio::spawn(accept_loop(listener, hub, shutdown_rx, paths.clone()));
+        let (shutdown_tx, _) = watch::channel(false);
         if opts.capture_login_env {
             let core_env = core.clone();
             tokio::spawn(async move {
@@ -121,10 +129,27 @@ impl Host {
         Ok(Self {
             core,
             shutdown_tx,
-            task,
+            task: None,
             limits_task,
             _lock: lock,
         })
+    }
+
+    /// Serve a client of this process over `stream`, which carries the same
+    /// frames as the local socket. Must be called within a tokio runtime.
+    pub fn serve<S>(&self, stream: S)
+    where
+        S: AsyncRead + AsyncWrite + Send + 'static,
+    {
+        tokio::spawn(conn::serve(stream, self.hub()));
+    }
+
+    /// What each of the host's connections needs.
+    fn hub(&self) -> conn::Hub {
+        conn::Hub {
+            core: self.core.clone(),
+            shutdown: self.shutdown_tx.clone(),
+        }
     }
 
     /// Resolves when a client requested shutdown.
@@ -137,7 +162,9 @@ impl Host {
         let _ = self.shutdown_tx.send(true);
         self.limits_task.abort();
         self.core.shutdown().await;
-        let _ = self.task.await;
+        if let Some(task) = self.task {
+            let _ = task.await;
+        }
         tracing::info!("agent-chat-host stopped");
     }
 }
@@ -156,7 +183,7 @@ async fn accept_loop(
                         tracing::warn!("rejected connection from another user");
                         continue;
                     }
-                    tokio::spawn(conn::serve_local(stream, hub.clone()));
+                    tokio::spawn(conn::serve(stream, hub.clone()));
                 }
                 Err(err) => {
                     tracing::error!(%err, "accept failed");

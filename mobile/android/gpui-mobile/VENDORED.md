@@ -1,0 +1,66 @@
+# gpui-mobile, vendored
+
+GPUI's Android (and iOS) platform, from
+[itsbalamurali/gpui-mobile](https://github.com/itsbalamurali/gpui-mobile) at
+`391d8b5bf9803020cf6eba09c5d0758d21fd17f5` (10 December 2026), used under its
+Apache-2.0 option. code-code's phone app runs on it on Android
+([docs/mobile.md](../../../docs/mobile.md)); upstream is on GPUI 0.3.12, code-code on 0.3.16.
+
+Changed from upstream, to build on GPUI 0.3.16:
+
+- `Cargo.toml`: `gpui-pre` and `gpui-pre-wgpu` 0.3.16, `wgpu` 30.0.1 and
+  `accesskit_android` 0.10.0 (accesskit 0.25, as gpui-pre 0.3.16); the
+  `[profile.*]` sections removed (only a workspace root's apply), and
+  `homepage`, the same as `repository`.
+- `src/android/window.rs`: the fallback atlas implements `remove_where` and
+  `texture_bytes`, which GPUI's `PlatformAtlas` gained.
+- `src/android/a11y.rs`: attaching the AccessKit adapter uses jni 0.22, as
+  `accesskit_android` 0.10 does.
+
+Changed to fix what code-code's app ran into:
+
+- `src/android/window.rs`: the window answers GPUI's requests for the software
+  keyboard (`show_soft_keyboard`, `hide_soft_keyboard`), as GPUI's iOS window
+  does. A text field asks for it when tapped; without them, a keyboard the user
+  hid never came back while a field kept focus, or when another field took it.
+- `src/android/java/dev/gpui/mobile/GpuiInputActivity.java`, `src/android/jni.rs`
+  and `src/android/window.rs`: the window tells GPUI how much the soft keyboard
+  covers, as `WindowInsets::ime` (`WindowInsets.Type.ime()`, which GPUI's docs
+  name for Android). Since Android 15 an app targeting it is drawn edge to edge
+  and `adjustResize` no longer shrinks its window, so the keyboard hid the
+  bottom of the screen, a chat's composer with it.
+- `src/android/window.rs`: the surface coming and going (`init_window`,
+  `term_window`) goes through `set_active`, so GPUI hears of it. They flipped
+  the window's active flag silently, and the `set_active(true)` that followed a
+  return found nothing changed: GPUI kept the window inactive, and a focused
+  text input showed no cursor.
+- `GpuiInputActivity.java` and `src/android/jni.rs`: from Android 13 on Back
+  comes as an `OnBackInvokedCallback` (opted into by the app's manifest, and
+  always so for an app targeting Android 16), no longer as a key. The callback
+  hands it to Rust, which presses Back in GPUI and, when nothing took it, has
+  the Activity leave the app (`gpuiBackNotTaken`). Before, the app closed at the
+  first Back.
+- `GpuiInputActivity.java`, `src/android/jni.rs` and `src/android/platform.rs`:
+  the keyboard may paste images (`EditorInfo.contentMimeTypes`), so it offers
+  the one on its clipboard as a suggestion, as in other chat apps. What it
+  commits (`commitContent`) is read off the UI thread and reaches the app as a
+  `ClipboardItem` through `AndroidPlatform::on_keyboard_content`.
+- `GpuiInputActivity.java`, `src/android/text_input.rs`, `src/android/jni.rs`,
+  `src/android/host.rs` and `src/android/window.rs`: the keyboard's proxy holds
+  the focused field's text, selection and composing part, as a native
+  `EditText` does, instead of only the word being composed. It sends its state
+  after each edit (`nativeImeState`), applied in GPUI as the difference from the
+  state before; what GPUI changes itself goes back after the frame
+  (`gpuiMirrorKeyboard`). The keyboard saw an empty field before: a held delete
+  vibrated only on its first press (keyboards give that feedback only while
+  there is text to delete), and its suggestions and capitals had no context.
+  `host::ime_event` became `ime_state` and `ime_done`.
+
+Changed so that clippy passes in code-code's workspace, which the crate joins
+as a path dependency:
+
+- `src/momentum.rs`: samples sorted with `sort_by_key`.
+- `src/target_platform.rs`: each platform's value is the block's value, as
+  Android's and iOS's already were, not a `return`.
+
+The example app and the screenshots are left out.

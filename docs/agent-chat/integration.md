@@ -13,7 +13,7 @@ What an agent putting this chat into code-code (`~/Projects/code-code`) needs to
 | `crates/app`, `crates/cli` | A window and a terminal chat around the above, to try it. | Not taken. They show how to start it (`crates/app/src/main.rs`). |
 | `crates/workspace-hack` | An empty crate, see below. | Taken, with the `[patch]`. |
 
-Agentloft's own crates (`loft-protocol`, `loft-client`, `loft-config`, the harnesses, …) are git dependencies at rev `3a35dcf`, used unchanged. Keep them so: an update is a new `rev` plus copying the changed files again (D-04).
+Agentloft's own crates (`loft-client`, `loft-config`, the harnesses, …) are git dependencies at rev `3a35dcf`, used unchanged. Keep them so: an update is a new `rev` plus copying the changed files again (D-04). `loft-protocol` is the exception: the chat's copy in `crates/agent-chat/protocol` takes its place (D-09).
 
 ## Things that break if missed
 

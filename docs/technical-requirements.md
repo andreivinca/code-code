@@ -7,6 +7,7 @@
 | TR-01 | Windows 10/11 x64. | Done (primary) |
 | TR-02 | macOS and Linux. The code avoids Windows-only paths where it can (shell choice, macOS title bar padding, Cmd keys), but neither is built or tested yet. | Planned |
 | TR-03 | Users need only the .NET SDK (the `dotnet` CLI on `PATH`) to build and run solutions. | Done |
+| TR-04 | Android and iOS phones use GPUI Kit and share `agent-chat-ui` with desktop. Projects run exclusively on remote machines ([D-33](decisions.md#d-33-gpui-on-phones)). | Planned |
 
 ## Stack
 

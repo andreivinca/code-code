@@ -62,3 +62,11 @@
 **Why.** With Copilot the chat showed one model and another ran: Agentloft's harness sent the prompt on the agent's current model when the switch was missing, refused or still in flight, and the turn's footer kept the model the session started on. Quota errors showed as a finished turn costing $0.000. None of this can be fixed from outside the harness, and `HarnessEvent` (in `loft-harness`, shared with the Claude and Codex harnesses) stays as it is.
 
 **Cost.** An update of Agentloft needs a diff of `translate.rs` against upstream, as `thread.rs` does (D-05).
+
+## D-09: the protocol copied, so a long thread's outline carries its work (2026-12-16)
+
+**Decision.** `crates/agent-chat/protocol` copies `loft-protocol` and takes its place for Agentloft's crates too (a `[patch]` in the root `Cargo.toml`, at Agentloft's version so it applies). `TurnOutline` gains `work`: what a turn the first page leaves out did besides talking, its subagents' calls and its calls of code-code's `publish_artifact` (`work.rs`, which says what counts, for the host and the chat alike). The host's `item_pages.rs` fills it, and the chat's Artifacts button and subagent view read it beside the items loaded. A subagent's own publishes still come with its steps.
+
+**Why.** A thread over 1,500 items comes as its last turns and an outline of the earlier ones (D-05), so the Artifacts button missed the subagents and artifacts of those turns, and showed nothing at all when only they had any. Loading every earlier page to find them would cost a long thread's whole history; the outline carries only the few items the button lists. The field is optional on the wire, so a client or host without it still works with one that has it.
+
+**Cost.** An update of Agentloft needs a diff of `model.rs` and `lib.rs` against upstream, and a new version in the copy's `Cargo.toml`. D-04 no longer holds for `loft-protocol`.

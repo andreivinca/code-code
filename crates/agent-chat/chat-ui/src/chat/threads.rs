@@ -13,7 +13,7 @@ use gpui_kit::component::input::Input;
 use gpui_kit::component::{Icon, Sizable as _, h_flex, v_flex};
 use gpui_kit::{
     AnyElement, Context, FontWeight, InteractiveElement as _, IntoElement, ParentElement as _,
-    SharedString, StatefulInteractiveElement as _, Styled as _, Window, div,
+    SharedString, StatefulInteractiveElement as _, Styled as _, TestSupportExt as _, Window, div,
     prelude::FluentBuilder as _, px,
 };
 use loft_protocol::{Project, Thread, ThreadId, ThreadStatus};
@@ -80,10 +80,6 @@ fn listed<'a>(threads: &'a [Thread], projects: &[Project], query: &str) -> Vec<&
     rows.sort_by_key(|t| std::cmp::Reverse(t.updated_at_ms));
     rows
 }
-
-/// The height of the search row, as the panels of the program the chat is in
-/// have their headers.
-const SEARCH_ROW_HEIGHT: gpui_kit::Pixels = px(36.);
 
 /// A line saying the host is being reached, or reached again; nothing while
 /// connected, which goes without saying.
@@ -275,6 +271,7 @@ impl ChatView {
             .children(close)
             .claims_press()
             .on_click(cx.listener(move |this, _, _, cx| this.open_listed(id.clone(), cx)))
+            .test_support()
             .into_any_element()
     }
 
@@ -306,6 +303,7 @@ impl ChatView {
                 store.has_folder(),
             )
         };
+        let start = self.header_start(cx);
         let end = self.header_end(cx);
         let active: Vec<ThreadId> = self
             .store
@@ -364,10 +362,11 @@ impl ChatView {
             .child(
                 h_flex()
                     .flex_none()
-                    .h(SEARCH_ROW_HEIGHT)
+                    .h(p.header_height)
                     .when(end.is_some(), |d| d.pr_1())
                     .border_b_1()
                     .border_color(p.border)
+                    .children(start)
                     .child(
                         Input::new(&self.search)
                             .appearance(false)

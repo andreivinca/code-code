@@ -3,10 +3,9 @@
 
 use code_code_core::chat::{self, ChatLink};
 use code_code_core::runtime;
+use code_code_remote_protocol as protocol;
 use serde_json::Value;
 use smol::channel::Sender;
-
-use crate::protocol;
 
 /// A chat a client opened with the agent-chat host here. The host's connection ends
 /// with it.

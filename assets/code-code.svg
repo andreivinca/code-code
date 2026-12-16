@@ -1,18 +1,12 @@
 <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512">
-<defs>
-<linearGradient id="bg" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#231a42"/><stop offset="1" stop-color="#100c1c"/></linearGradient>
-<linearGradient id="t" gradientUnits="userSpaceOnUse" x1="236" y1="0" x2="416" y2="0"><stop offset="0" stop-color="#a98cf0"/><stop offset="1" stop-color="#d9c4f8"/></linearGradient>
-<linearGradient id="m" gradientUnits="userSpaceOnUse" x1="236" y1="0" x2="416" y2="0"><stop offset="0" stop-color="#8f7fe5"/><stop offset="1" stop-color="#9c95fa"/></linearGradient>
-<linearGradient id="b" gradientUnits="userSpaceOnUse" x1="236" y1="0" x2="416" y2="0"><stop offset="0" stop-color="#7c4ce6"/><stop offset="1" stop-color="#8d4ff5"/></linearGradient>
-</defs>
-<rect width="512" height="512" rx="112" fill="url(#bg)"/>
+<rect width="512" height="512" rx="112" fill="#18181b"/>
 <g fill="none" stroke-linecap="round" stroke-width="20">
-<path d="M236 248 C282 248 300 236 314 206 C328 176 340 164 372 164 L416 164" stroke="url(#t)"/>
-<path d="M236 248 C282 248 300 260 314 290 C328 320 340 332 372 332 L416 332" stroke="url(#b)"/>
-<path d="M236 248 L416 248" stroke="url(#m)"/>
+<path d="M236 248 C282 248 300 260 314 290 C328 320 340 332 372 332 L416 332" stroke="#895eff"/>
+<path d="M236 248 L416 248" stroke="#a78bff"/>
+<path d="M236 248 C282 248 300 236 314 206 C328 176 340 164 372 164 L416 164" stroke="#c7b5ff"/>
 </g>
-<circle cx="416" cy="164" r="27" fill="#d9c4f8"/>
-<circle cx="416" cy="248" r="27" fill="#9c95fa"/>
-<circle cx="416" cy="332" r="27" fill="#8d4ff5"/>
-<path d="M104 144 L210 248 L104 352" fill="none" stroke="#f3f0fb" stroke-width="58" stroke-linecap="round" stroke-linejoin="round"/>
+<circle cx="416" cy="164" r="27" fill="#c7b5ff"/>
+<circle cx="416" cy="248" r="27" fill="#a78bff"/>
+<circle cx="416" cy="332" r="27" fill="#895eff"/>
+<path d="M104 144 L210 248 L104 352" fill="none" stroke="#faf9ff" stroke-width="58" stroke-linecap="round" stroke-linejoin="round"/>
 </svg>

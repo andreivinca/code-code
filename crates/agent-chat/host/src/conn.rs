@@ -17,6 +17,7 @@ use loft_protocol::{
 };
 use std::collections::HashMap;
 use std::sync::Arc;
+use tokio::io::{AsyncRead, AsyncWrite};
 use tokio::sync::{broadcast, mpsc, watch};
 use tokio_util::codec::{Framed, LengthDelimitedCodec};
 
@@ -112,8 +113,12 @@ fn msg_kind(msg: &ServerMsg) -> &'static str {
     }
 }
 
-/// Serve a local client on the daemon's socket (`loft_client::local`).
-pub(crate) async fn serve_local(stream: loft_client::local::ServerStream, hub: Hub) {
+/// Serve a client over `stream`: a local client on the daemon's socket
+/// (`loft_client::local`), or one within this process ([`crate::Host::serve`]).
+pub(crate) async fn serve<S>(stream: S, hub: Hub)
+where
+    S: AsyncRead + AsyncWrite + Send + 'static,
+{
     let (mut sink, source): (SplitSink<_, Bytes>, _) = Framed::new(stream, codec()).split();
     let (out_tx, mut out_rx) = mpsc::unbounded_channel::<ServerMsg>();
 

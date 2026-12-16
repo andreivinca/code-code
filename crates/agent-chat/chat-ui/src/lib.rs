@@ -31,6 +31,7 @@ mod info_cards;
 #[allow(dead_code)]
 mod items;
 pub mod keymap;
+pub mod layout;
 mod model_picker;
 pub mod panel;
 // Copied from Agentloft with little or no change: the parts only its full app

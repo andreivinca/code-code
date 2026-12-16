@@ -1,4 +1,4 @@
-// Taken from Agentloft (https://github.com/agentloft/agentloft, Apache-2.0) at 3a35dcf: crates/loft-ui/src/workspace.rs (`render_thread`, `composer_for`, `submit`, `steer_or_approve`, `ask_forms_for`, `answer`, `round_button`, `composer_placeholder`, the composer's attachments, pastes, completion, model picker and context ring), and changed: one thread in its own window, without sidebar, panels, dictation, notes, the Prompt Library or the app's own commands, and its shortcuts in a key context of their own (`AgentChat`), and a header with a labelled Threads button that counts the folder's threads at work while another than the one shown is, and an Artifacts menu of the thread's artifacts and subagents (`work.rs`), and the composer flat across the bottom below a line, as Zed's, rather than a floating card.
+// Taken from Agentloft (https://github.com/agentloft/agentloft, Apache-2.0) at 3a35dcf: crates/loft-ui/src/workspace.rs (`render_thread`, `composer_for`, `submit`, `steer_or_approve`, `ask_forms_for`, `answer`, `round_button`, `composer_placeholder`, the composer's attachments, pastes, completion, model picker and context ring), and changed: one thread in its own window, without sidebar, panels, dictation, notes, the Prompt Library or the app's own commands, and its shortcuts in a key context of their own (`AgentChat`), and a header with a labelled Threads button that counts the folder's threads at work while another than the one shown is, and an Artifacts menu of the thread's artifacts and subagents (`work.rs`), and the composer flat across the bottom below a line, as Zed's, rather than a floating card, and the turn map's ticks within the conversation's height, and on a phone a composer row of only a round attach button, a pill of the model that opens its sheet, and send, which takes stop's place while the agent works once a message is typed, to queue it.
 //! The chat window: the thread's timeline, the approvals and questions
 //! waiting for you, and the composer under them, below a line.
 
@@ -25,8 +25,8 @@ use gpui_kit::component::{Icon, Sizable as _, h_flex, v_flex};
 use gpui_kit::{
     AnyElement, AppContext as _, Context, ElementId, Entity, FontWeight, InteractiveElement as _,
     IntoElement, MouseButton, MouseDownEvent, MouseUpEvent, ParentElement as _, Render,
-    SharedString, StatefulInteractiveElement as _, Styled as _, Subscription, Window, div,
-    prelude::FluentBuilder as _, px,
+    SharedString, StatefulInteractiveElement as _, Styled as _, Subscription, TestSupportExt as _,
+    Window, div, prelude::FluentBuilder as _, px,
 };
 use loft_protocol::{DecisionKind, HarnessId, RequestId, RuntimeRequest, ThreadId};
 use std::collections::HashMap;
@@ -36,8 +36,39 @@ type ClickHandler = Box<dyn Fn(&gpui_kit::ClickEvent, &mut Window, &mut gpui_kit
 /// What the program that shows the chat puts at the end of the chat's top row.
 type HeaderEnd = Box<dyn Fn(&mut gpui_kit::App) -> AnyElement + 'static>;
 
+/// What the program that shows the chat puts at the start of the chat's top row.
+type HeaderStart = Box<dyn Fn(&mut gpui_kit::App) -> AnyElement + 'static>;
+
 /// The key context the conversation's shortcuts are bound in.
 const CONTEXT: &str = "AgentChat";
+
+/// How far the model picker's sheet rises on a phone's screen.
+const PICKER_SHEET_HEIGHT: f32 = 600.;
+
+/// The room at the sides of the model's pill in a phone's composer.
+const MODEL_PILL_PADDING: f32 = 16.;
+
+/// The rounding of the top corners of the model picker's sheet.
+const PICKER_SHEET_RADIUS: f32 = 28.;
+
+/// The room between the turn map's `ticks`: less the more they are, and no more than
+/// the conversation's `height` holds, so they never reach over the header or the
+/// composer.
+fn tick_spacing(ticks: usize, height: f32) -> f32 {
+    let spacing: f32 = match ticks {
+        0..=40 => 14.,
+        41..=80 => 8.,
+        _ => 5.,
+    };
+    spacing.min(height / ticks.max(1) as f32)
+}
+
+/// What a phone's keyboard pastes from its own clipboard, an image it offers: the
+/// program showing the chat dispatches it to the focused composer, which takes it as
+/// it takes a paste (an image is attached).
+#[derive(Clone, Debug, PartialEq, gpui_kit::Action)]
+#[action(namespace = agent_chat, no_json)]
+pub struct PasteContent(pub gpui_kit::ClipboardItem);
 
 /// The window's one view: the selected thread, or why there is none yet.
 pub struct ChatView {
@@ -46,6 +77,9 @@ pub struct ChatView {
     composers: HashMap<ThreadId, Entity<TextareaState>>,
     /// The placeholder each composer shows now.
     composer_placeholder: HashMap<ThreadId, String>,
+    /// Whether the composer shown held a message at the last render: typing
+    /// that changes it redraws, a phone's stop button turning into send.
+    draft_shown: bool,
     /// Forms for open questions and plans, by request.
     ask_forms: HashMap<RequestId, Entity<crate::ask::AskForm>>,
     /// Threads whose changes redraw this view.
@@ -70,8 +104,8 @@ pub struct ChatView {
     drafts_restored: std::collections::HashSet<ThreadId>,
     /// The turn-map tick being hovered (its peek card shows).
     peek: Option<(ThreadId, usize)>,
-    /// Each pane's conversation width (the turn map needs a margin).
-    timeline_widths: HashMap<ThreadId, std::rc::Rc<std::cell::Cell<f32>>>,
+    /// Each pane's conversation size (the turn map needs a margin, and fits its height).
+    timeline_sizes: HashMap<ThreadId, std::rc::Rc<std::cell::Cell<gpui_kit::Size<gpui_kit::Pixels>>>>,
     /// The left button went down on the conversation and is not up yet: its
     /// scrollbar stays while held, as one dragged to the end would otherwise
     /// go before the drag ends and leave the list sized as at its start.
@@ -95,6 +129,9 @@ pub struct ChatView {
     /// (the list's search row, a thread's header): a button that hides its
     /// panel, say. `None` in a window of the chat's own.
     header_end: Option<HeaderEnd>,
+    /// What the program that shows the chat puts at the start of the top row:
+    /// a button back to its own screens, say. `None` in a window of the chat's own.
+    header_start: Option<HeaderStart>,
     /// How the drop-down of the active threads is open (`chat/active.rs`).
     active_list: active::ActiveList,
     _subs: Vec<Subscription>,
@@ -123,6 +160,7 @@ impl ChatView {
             store,
             composers: HashMap::new(),
             composer_placeholder: HashMap::new(),
+            draft_shown: false,
             ask_forms: HashMap::new(),
             observed: HashMap::new(),
             attachments: HashMap::new(),
@@ -135,7 +173,7 @@ impl ChatView {
             draft_saves: HashMap::new(),
             drafts_restored: Default::default(),
             finding: None,
-            timeline_widths: Default::default(),
+            timeline_sizes: Default::default(),
             timeline_pressed: false,
             peek: None,
             notice: None,
@@ -145,6 +183,7 @@ impl ChatView {
             screen: if on_list { Screen::Threads } else { Screen::Chat },
             search,
             header_end: None,
+            header_start: None,
             active_list: Default::default(),
             _subs: subs,
         }
@@ -160,6 +199,18 @@ impl ChatView {
     /// if it puts anything.
     fn header_end(&self, cx: &mut gpui_kit::App) -> Option<AnyElement> {
         self.header_end.as_ref().map(|end| end(cx))
+    }
+
+    /// Put what `start` makes at the start of the top row from now on: the
+    /// list's search row and a thread's header.
+    pub fn set_header_start(&mut self, start: impl Fn(&mut gpui_kit::App) -> AnyElement + 'static) {
+        self.header_start = Some(Box::new(start));
+    }
+
+    /// What the program that shows the chat puts at the start of the top row,
+    /// if it puts anything.
+    fn header_start(&self, cx: &mut gpui_kit::App) -> Option<AnyElement> {
+        self.header_start.as_ref().map(|start| start(cx))
     }
 
     fn on_store_event(
@@ -365,6 +416,9 @@ impl ChatView {
                             this.refresh_completion(&thread_id, state, cx);
                         }
                         this.queue_draft_save(&thread_id, state, cx);
+                        if this.has_draft(&thread_id, state, cx) != this.draft_shown {
+                            cx.notify();
+                        }
                     }
                     InputEvent::Blur if this.completion.take().is_some() => cx.notify(),
                     _ => {}
@@ -384,14 +438,19 @@ impl ChatView {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        let empty = composer.read(cx).value().trim().is_empty()
-            && self.attachments.get(thread_id).is_none_or(|a| a.is_empty())
-            && self.pasted.get(thread_id).is_none_or(|p| p.is_empty());
-        if empty && self.open_request(cx).is_some() {
+        if !self.has_draft(thread_id, composer, cx) && self.open_request(cx).is_some() {
             self.answer(DecisionKind::AllowOnce, cx);
             return;
         }
         self.submit(thread_id, composer, window, cx, true);
+    }
+
+    /// Whether `thread_id`'s `composer` holds a message to send: text, images
+    /// or pasted blocks.
+    fn has_draft(&self, thread_id: &ThreadId, composer: &Entity<TextareaState>, cx: &gpui_kit::App) -> bool {
+        !composer.read(cx).value().trim().is_empty()
+            || self.attachments.get(thread_id).is_some_and(|a| !a.is_empty())
+            || self.pasted.get(thread_id).is_some_and(|p| !p.is_empty())
     }
 
     /// Send what's typed. While the agent works it waits in the queue, or
@@ -494,6 +553,10 @@ impl ChatView {
         let picker = cx.new(|cx| crate::model_picker::ModelPicker::new(store, id, window, cx));
         let sub = cx.subscribe_in(&picker, window, |this, _, event, window, cx| match event {
             crate::model_picker::PickerEvent::Close => {
+                if crate::layout::Layout::of(cx).is_phone() {
+                    use gpui_kit::component::WindowExt as _;
+                    window.close_sheet(cx);
+                }
                 this.picker_open = false;
                 if let Some(id) = this.store.read(cx).selected.clone()
                     && let Some(composer) = this.composers.get(&id)
@@ -506,6 +569,38 @@ impl ChatView {
         self.model_pickers
             .insert(thread_id.clone(), (picker.clone(), sub));
         picker
+    }
+
+    /// Show `picker` in a sheet that rises from the bottom of a phone's screen,
+    /// rather than in a popover over the composer.
+    fn open_picker_sheet(
+        &mut self,
+        picker: &Entity<crate::model_picker::ModelPicker>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        use gpui_kit::component::WindowExt as _;
+        self.picker_open = true;
+        picker.update(cx, |picker, cx| picker.reset(window, cx));
+        let (picker, view) = (picker.clone(), cx.entity().downgrade());
+        window.open_sheet_at(gpui_kit::component::Placement::Bottom, cx, move |sheet, _, cx| {
+            let view = view.clone();
+            let p = Palette::of(cx);
+            let title = picker.update(cx, |picker, cx| picker.sheet_title(cx));
+            sheet
+                .title(title)
+                .bg(p.sidebar)
+                .rounded_t(px(PICKER_SHEET_RADIUS))
+                .size(px(PICKER_SHEET_HEIGHT))
+                .on_close(move |_, _, cx| {
+                    let _ = view.update(cx, |this, cx| {
+                        this.picker_open = false;
+                        cx.notify();
+                    });
+                })
+                .child(picker.clone())
+        });
+        cx.notify();
     }
 
     /// Composer chip showing the agent, model and effort; opens the picker.
@@ -524,6 +619,30 @@ impl ChatView {
         use gpui_kit::component::button::{Button, ButtonVariants as _};
         use gpui_kit::component::popover::Popover;
         let picker = self.model_picker_for(thread_id, window, cx);
+        if p.phone {
+            let label = match effort_name {
+                Some(effort) => format!("{model_name} {effort}"),
+                None => model_name,
+            };
+            return div()
+                .id("model-picker")
+                .flex_shrink_1()
+                .min_w_0()
+                .h(p.composer_button)
+                .px(px(MODEL_PILL_PADDING))
+                .flex()
+                .items_center()
+                .rounded_full()
+                .bg(p.muted)
+                .text_sm()
+                .text_color(p.foreground)
+                .cursor_pointer()
+                .active(|d| d.bg(p.hover))
+                .child(div().truncate().child(label))
+                .on_click(cx.listener(move |this, _, window, cx| this.open_picker_sheet(&picker, window, cx)))
+                .test_support()
+                .into_any_element();
+        }
         let focus = picker.read(cx).search_focus(cx);
         let open = self.picker_open;
         let trigger = Button::new("model-picker")
@@ -1293,7 +1412,8 @@ impl ChatView {
         }
         // Only in the margin beside the text, never over it: rows keep at
         // least 24 pt clear, so a narrow pane gets a slimmer rail.
-        let width = self.timeline_widths.get(&tid).map_or(0., |w| w.get());
+        let size = self.timeline_sizes.get(&tid).map(|size| size.get()).unwrap_or_default();
+        let (width, height) = (f32::from(size.width), f32::from(size.height));
         let content = f32::from(p.content_width).min(width);
         let margin = (width - content) / 2. + 24.;
         if width <= 0. || margin < 20. {
@@ -1324,11 +1444,7 @@ impl ChatView {
                 .map(|(ix, _)| ix)
                 .collect()
         };
-        let spacing = match marks.len() {
-            0..=40 => 14.,
-            41..=80 => 8.,
-            _ => 5.,
-        };
+        let spacing = tick_spacing(marks.len(), height);
         let scroller = state.scroller.clone();
         let mut rail = v_flex()
             .w(px(if compact { 22. } else { 34. }))
@@ -1649,8 +1765,8 @@ impl ChatView {
             composer.update(cx, |c, cx| c.set_value(draft, window, cx));
         }
         let ask_forms = self.ask_forms_for(&thread, window, cx);
-        let tl_width = self
-            .timeline_widths
+        let tl_size = self
+            .timeline_sizes
             .entry(thread.read(cx).id.clone())
             .or_default()
             .clone();
@@ -1805,7 +1921,7 @@ impl ChatView {
                 // a line wraps onto the next.
                 .w_full()
                 .min_w_0()
-                .px_6()
+                .px(p.gutter)
                 .items_center()
                 .justify_center()
                 .gap_2()
@@ -1860,10 +1976,15 @@ impl ChatView {
         };
 
         let drop_accent = p.accent;
-        let action = if running {
+        self.draft_shown = self.has_draft(&thread_id, &composer, cx);
+        // A phone has no key to queue a message (its Enter breaks the line):
+        // while the agent works, stop turns into send once there is one.
+        let stops = running && !(p.phone && self.draft_shown);
+        let action = if stops {
             let id = thread_id.clone();
             round_button(
                 "stop",
+                p.composer_button,
                 IconName::Square,
                 p.danger,
                 gpui_kit::white(),
@@ -1877,6 +1998,7 @@ impl ChatView {
             let composer_h = composer.clone();
             round_button(
                 "send",
+                p.composer_button,
                 IconName::ArrowUp,
                 p.accent,
                 p.accent_foreground,
@@ -1901,16 +2023,15 @@ impl ChatView {
                     .children(turn_map)
                     .children(find_bar)
                     .child({
-                        let width = tl_width.clone();
+                        let size = tl_size.clone();
                         let (drawn, visible) = {
                             let t = thread.read(cx);
                             (t.drawn_messages.clone(), t.visible_messages.clone())
                         };
                         gpui_kit::canvas(
                             move |bounds, window, _| {
-                                let w = f32::from(bounds.size.width);
-                                if (width.get() - w).abs() > 0.5 {
-                                    width.set(w);
+                                if size.get() != bounds.size {
+                                    size.set(bounds.size);
                                     window.refresh();
                                 }
                                 // Your messages drawn this frame that are in
@@ -1938,7 +2059,7 @@ impl ChatView {
             .child(
                 v_flex()
                     .child(
-                        div().px_6().pt_1().flex().justify_center().child(
+                        div().px(p.gutter).pt_1().flex().justify_center().child(
                             v_flex()
                                 .w_full()
                                 .min_w_0()
@@ -2066,6 +2187,12 @@ impl ChatView {
                                     },
                                 )
                             })
+                            .on_action({
+                                let id = thread_id.clone();
+                                cx.listener(move |this, paste: &PasteContent, _, cx| {
+                                    this.take_paste(&id, &paste.0, cx);
+                                })
+                            })
                             .drag_over::<gpui_kit::ExternalPaths>(move |d, _, _, _| {
                                 d.border_color(drop_accent)
                             })
@@ -2104,7 +2231,7 @@ impl ChatView {
                                                     },
                                                 )
                                             })
-                                            .child(Textarea::new(&composer).appearance(false).small()),
+                                            .child(Textarea::new(&composer).appearance(false).when(!p.phone, |t| t.small())),
                                     )
                                     .child(
                                         h_flex()
@@ -2114,6 +2241,7 @@ impl ChatView {
                                             .child(
                                                 h_flex()
                                                     .gap_1()
+                                                    .when(p.phone, |d| d.gap_2())
                                                     // In a narrow column the
                                                     // model's name gives way,
                                                     // never the send button.
@@ -2122,14 +2250,14 @@ impl ChatView {
                                                     .overflow_hidden()
                                                     .child({
                                                         let id = thread_id.clone();
-                                                        icon_button(
-                                                            "attach",
-                                                            IconName::Paperclip,
-                                                            p,
-                                                            cx.listener(move |this, _, _, cx| {
-                                                                this.pick_images(id.clone(), cx)
-                                                            }),
-                                                        )
+                                                        let attach = cx.listener(move |this, _, _, cx| {
+                                                            this.pick_images(id.clone(), cx)
+                                                        });
+                                                        if p.phone {
+                                                            round_button("attach", p.composer_button, IconName::Plus, p.muted, p.foreground, attach)
+                                                        } else {
+                                                            icon_button("attach", IconName::Paperclip, p, attach)
+                                                        }
                                                     })
                                                     .child(self.model_picker_button(
                                                         &thread_id,
@@ -2141,18 +2269,18 @@ impl ChatView {
                                                         window,
                                                         cx,
                                                     ))
-                                                    .children(
-                                                        self.context_button(
-                                                            &thread_id, &harness, p, cx,
-                                                        ),
-                                                    ),
+                                                    .children(if p.phone {
+                                                        None
+                                                    } else {
+                                                        self.context_button(&thread_id, &harness, p, cx)
+                                                    }),
                                             )
                                             .child(
                                                 h_flex()
                                                     .flex_none()
                                                     .gap_2()
                                                     .items_center()
-                                                    .when(offers_suggestion, |d| {
+                                                    .when(offers_suggestion && !p.phone, |d| {
                                                         d.child(
                                                             div()
                                                                 .text_xs()
@@ -2180,11 +2308,22 @@ impl ChatView {
             .into_any_element()
     }
 
-    /// The thread's title above the conversation, after the thread switch, and the
-    /// host being reached while it isn't.
+    /// The thread's title above the conversation, after the thread switch (on a phone on
+    /// a row of its own below, where the header's buttons leave it room), and the host
+    /// being reached while it isn't.
     fn render_header(&self, title: String, p: &Palette, cx: &mut Context<Self>) -> AnyElement {
         let work = self.render_work_menu(p, cx);
         let switch = self.render_thread_switch(p, cx);
+        let title = div()
+            .min_w_0()
+            .truncate()
+            .text_sm()
+            .font_weight(FontWeight::MEDIUM)
+            .child(title);
+        let (beside, below) = match crate::layout::Layout::of(cx).is_phone() {
+            true => (None, Some(title)),
+            false => (Some(title), None),
+        };
         let store = self.store.read(cx);
         let trouble = match (&store.conn, store.remote()) {
             (ConnState::Connected, _) => None,
@@ -2199,31 +2338,24 @@ impl ChatView {
         };
         // As tall as the host program's panel headers, its button as far from
         // the left edge as from the top and the bottom.
+        let start = self.header_start(cx);
         let end = self.header_end(cx);
-        h_flex()
+        let buttons = h_flex()
             .flex_none()
-            .h(px(36.))
+            .h(p.header_height)
             .pl(px(5.))
             .map(|d| if end.is_some() { d.pr_1() } else { d.pr_3() })
             .gap_3()
             .items_center()
             .justify_between()
-            .border_b_1()
-            .border_color(p.border)
             .child(
                 h_flex()
                     .min_w_0()
                     .gap_3()
                     .items_center()
+                    .children(start)
                     .child(switch)
-                    .child(
-                        div()
-                            .min_w_0()
-                            .truncate()
-                            .text_sm()
-                            .font_weight(FontWeight::MEDIUM)
-                            .child(title),
-                    ),
+                    .children(beside),
             )
             .child(
                 h_flex()
@@ -2243,7 +2375,13 @@ impl ChatView {
                     }))
                     .children(work)
                     .children(end),
-            )
+            );
+        v_flex()
+            .flex_none()
+            .border_b_1()
+            .border_color(p.border)
+            .child(buttons)
+            .children(below.map(|title| div().px_3().pb_2().child(title)))
             .into_any_element()
     }
 
@@ -2367,6 +2505,7 @@ impl Render for ChatView {
 
 fn round_button(
     id: &'static str,
+    size: gpui_kit::Pixels,
     icon: IconName,
     bg: gpui_kit::Hsla,
     fg: gpui_kit::Hsla,
@@ -2374,7 +2513,7 @@ fn round_button(
 ) -> AnyElement {
     div()
         .id(id)
-        .size(px(30.))
+        .size(size)
         .rounded_full()
         .bg(bg)
         .text_color(fg)
@@ -2386,6 +2525,7 @@ fn round_button(
         .child(Icon::new(icon).small())
         .claims_press()
         .on_click(on_click)
+        .test_support()
         .into_any_element()
 }
 
@@ -2414,15 +2554,15 @@ fn placeholder_for(h: &HarnessId) -> String {
 /// A thread's numbers over all its turns: how full the context is now,
 /// the tokens it has used, and what it has cost (when the agent says).
 #[derive(Default)]
-struct ThreadStats {
-    context: Option<loft_protocol::ContextUse>,
+pub(crate) struct ThreadStats {
+    pub(crate) context: Option<loft_protocol::ContextUse>,
     input: u64,
     cache_read: u64,
     cache_write: u64,
     output: u64,
-    cost: Option<f64>,
+    pub(crate) cost: Option<f64>,
     /// Some of the cost is an estimate at API prices.
-    estimated: bool,
+    pub(crate) estimated: bool,
 }
 
 impl ThreadStats {
@@ -2430,13 +2570,13 @@ impl ThreadStats {
         self.input + self.cache_read + self.cache_write + self.output
     }
 
-    fn fraction(&self) -> Option<f32> {
+    pub(crate) fn fraction(&self) -> Option<f32> {
         let c = self.context?;
         Some(c.tokens as f32 / c.window?.max(1) as f32)
     }
 }
 
-fn thread_stats(
+pub(crate) fn thread_stats(
     store: &Entity<AppStore>,
     id: &ThreadId,
     cx: &gpui_kit::App,
@@ -2496,7 +2636,7 @@ fn thread_stats(
 }
 
 /// "$0.42", "$12.30", "<$0.01".
-fn format_cost(usd: f64) -> String {
+pub(crate) fn format_cost(usd: f64) -> String {
     if usd > 0. && usd < 0.01 {
         "<$0.01".into()
     } else {
@@ -2514,7 +2654,7 @@ fn context_color(fraction: Option<f32>, p: &Palette) -> gpui_kit::Hsla {
     }
 }
 
-fn short_tokens(n: u64) -> String {
+pub(crate) fn short_tokens(n: u64) -> String {
     match n {
         n if n >= 1_000_000 => format!("{:.1}M", n as f64 / 1e6),
         n if n >= 10_000 => format!("{}K", n / 1_000),
@@ -2718,4 +2858,16 @@ fn peek_text(item: &loft_protocol::Item, reply: Option<&str>) -> (String, String
         })
         .unwrap_or_default();
     (title, reply)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::tick_spacing;
+
+    #[test]
+    fn the_turn_map_stays_within_the_conversation() {
+        assert_eq!(tick_spacing(30, 1000.), 14.);
+        assert_eq!(tick_spacing(100, 1000.), 5.);
+        assert_eq!(tick_spacing(200, 400.), 2.);
+    }
 }

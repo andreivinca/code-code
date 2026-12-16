@@ -1,4 +1,4 @@
-//! `code-code --remote-stdio` ([`RELAY_ARG`]): what `ssh` runs on the machine a
+//! `code-code --remote-stdio` ([`RELAY_ARG`](code_code_remote_protocol::RELAY_ARG)): what `ssh` runs on the machine a
 //! project is on, never a person (like VS Code's remote server). It
 //! connects to the code-code running there (starting `code-code serve` when none
 //! is) and passes bytes between it and its own stdin and stdout, which `ssh`
@@ -9,10 +9,7 @@ use std::net::TcpStream;
 use std::process::{Command, Stdio};
 use std::time::{Duration, Instant};
 
-use crate::endpoint::Endpoint;
-
-/// The argument that makes code-code the relay; the app hands it to [`attach_stdio`].
-pub const RELAY_ARG: &str = "--remote-stdio";
+use code_code_remote_protocol::endpoint::Endpoint;
 
 /// How long a code-code started here gets to take connections.
 const START_TIMEOUT: Duration = Duration::from_secs(30);

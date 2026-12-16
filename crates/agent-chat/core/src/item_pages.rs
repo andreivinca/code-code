@@ -1,10 +1,10 @@
-// Taken from Agentloft (https://github.com/agentloft/agentloft, Apache-2.0) at 3a35dcf: crates/loft-core/src/item_pages.rs, unchanged.
+// Taken from Agentloft (https://github.com/agentloft/agentloft, Apache-2.0) at 3a35dcf: crates/loft-core/src/item_pages.rs, and changed: a turn's outline carries its work (`TurnOutline::work`).
 //! A long thread goes to clients in parts: its last turns first, earlier
 //! ones as they scroll back, and a subagent's whole run when its tab opens.
 //! A thread with subagents at work for hours holds thousands of steps, most
 //! of them in no turn's timeline (their own tab shows them).
 
-use loft_protocol::{Item, ItemBody, ItemId, TurnOutline};
+use loft_protocol::{Item, ItemBody, ItemId, TurnOutline, is_work};
 use std::collections::HashMap;
 
 /// A thread with no more items than this goes whole.
@@ -104,8 +104,9 @@ pub(crate) fn page_trimmed(items: Vec<Item>, before: Option<u64>) -> Page {
     }
 }
 
-/// Each message the user sent among `top` (top-level items, in order) and
-/// the start of the agent's last reply in its turn.
+/// Each message the user sent among `top` (top-level items, in order),
+/// the start of the agent's last reply in its turn, and the work among the
+/// items after it ([`is_work`]).
 fn outline(top: &[&Item]) -> Vec<TurnOutline> {
     let mut replies: HashMap<_, &str> = HashMap::new();
     for item in top {
@@ -113,18 +114,26 @@ fn outline(top: &[&Item]) -> Vec<TurnOutline> {
             replies.insert(&item.turn_id, text.as_str());
         }
     }
-    top.iter()
-        .filter(|i| matches!(i.body, ItemBody::UserMessage { .. }))
-        .map(|message| TurnOutline {
-            message: (*message).clone(),
-            reply: message
-                .turn_id
-                .as_ref()
-                .and_then(|_| replies.get(&message.turn_id))
-                .map(|r| r.chars().take(OUTLINE_REPLY).collect())
-                .unwrap_or_default(),
-        })
-        .collect()
+    let mut outline: Vec<TurnOutline> = Vec::new();
+    for item in top {
+        if matches!(item.body, ItemBody::UserMessage { .. }) {
+            outline.push(TurnOutline {
+                message: (*item).clone(),
+                reply: item
+                    .turn_id
+                    .as_ref()
+                    .and_then(|_| replies.get(&item.turn_id))
+                    .map(|r| r.chars().take(OUTLINE_REPLY).collect())
+                    .unwrap_or_default(),
+                work: Vec::new(),
+            });
+        } else if is_work(item)
+            && let Some(turn) = outline.last_mut()
+        {
+            turn.work.push((*item).clone());
+        }
+    }
+    outline
 }
 
 /// Pick the latest tool call, last message, and most recently updated step from
@@ -323,6 +332,60 @@ mod tests {
         assert_eq!(asks.last().map(String::as_str), Some("ask 9"));
         assert!(page.outline[0].reply.starts_with("answer 0 xxx"));
         assert_eq!(page.outline[0].reply.chars().count(), OUTLINE_REPLY);
+    }
+
+    /// An outlined turn carries what it did besides talking: the subagents
+    /// it started and the artifacts it published, not its other tool calls.
+    #[test]
+    fn an_outlined_turn_carries_its_subagents_and_artifacts() {
+        let mut items = Vec::new();
+        for n in 0..6 {
+            let turn = TurnId::new();
+            let ask = ItemBody::UserMessage {
+                text: format!("ask {n}"),
+                attachments: vec![],
+            };
+            items.push(item(0, Some(&turn), None, ask));
+            if n == 1 {
+                items.push(item(0, Some(&turn), None, call(ToolKind::Subagent, "Agent", "Review the plan")));
+                items.push(item(0, Some(&turn), None, call(ToolKind::Mcp, "mcp__code-code__publish_artifact", "Publish the plan")));
+            }
+            for _ in 0..300 {
+                items.push(item(0, Some(&turn), None, tool("step")));
+            }
+        }
+        for (ordinal, item) in (1..).zip(items.iter_mut()) {
+            item.ordinal = ordinal;
+        }
+        let page = page(items, None);
+        let work: Vec<Vec<String>> = page
+            .outline
+            .iter()
+            .map(|turn| turn.work.iter().map(title_of).collect())
+            .collect();
+        let none: Vec<String> = Vec::new();
+        assert_eq!(
+            work,
+            [none.clone(), vec!["Review the plan".to_string(), "Publish the plan".to_string()], none.clone(), none.clone(), none]
+        );
+    }
+
+    fn call(tool_kind: ToolKind, tool: &str, title: &str) -> ItemBody {
+        ItemBody::ToolCall {
+            tool: tool.into(),
+            tool_kind,
+            title: title.into(),
+            input: serde_json::json!({}),
+            output: None,
+            is_error: false,
+        }
+    }
+
+    fn title_of(item: &Item) -> String {
+        match &item.body {
+            ItemBody::ToolCall { title, .. } => title.clone(),
+            _ => String::new(),
+        }
     }
 
     #[test]

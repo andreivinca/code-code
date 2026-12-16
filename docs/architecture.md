@@ -48,6 +48,7 @@ The workspace's crates run from the foundation up: a crate only uses the ones li
 
 | Crate | Responsibility |
 | --- | --- |
+| `crates/agent-chat/protocol` (`loft-protocol`) | What the chat's host and its clients say to each other: Agentloft's protocol, copied so a long thread's outline carries the subagents and artifacts of the turns it leaves out. Agentloft's crates take it in place of theirs. |
 | `crates/agent-chat/core` (`agent-chat-core`) | The chat's host, taken from Agentloft: the threads and their agents (Claude Code, Codex, ACP agents), in a store of its own. No UI. |
 | `crates/agent-chat/host` (`agent-chat-host`) | The program that runs `agent-chat-core` on a machine, serving its clients on a local socket, or one over stdin and stdout (`bridge`), which code-code starts. |
 | `crates/agent-chat/connect` (`agent-chat-connect`) | How the chat's client reaches a host: its socket, or a `Link` code-code gives it. |

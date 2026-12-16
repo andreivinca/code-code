@@ -8,12 +8,10 @@ use std::rc::{Rc, Weak};
 
 use code_code_core::events::Events;
 use code_code_core::plugin::remote::{Connection, Opening, RemoteMachine as _, own_name, reached_through};
+use code_code_remote_protocol::DEFAULT_PROGRAM;
 
 use crate::host::Host;
 use crate::machine::CodeCodeMachine;
-
-/// The program ssh runs on the other machine, unless told where code-code is there.
-const DEFAULT_PROGRAM: &str = "code-code";
 
 /// The connections to other machines, by name, shared by the plugin's machines and projects.
 #[derive(Clone, Default)]

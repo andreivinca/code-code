@@ -1,4 +1,4 @@
-// Taken from Agentloft (https://github.com/agentloft/agentloft, Apache-2.0) at 3a35dcf: crates/loft-ui/src/theme.rs, and changed: the program the chat is in may give it a background of its own, and its ghost buttons fill plainer with the accent while hovered (`Palette::ghost`).
+// Taken from Agentloft (https://github.com/agentloft/agentloft, Apache-2.0) at 3a35dcf: crates/loft-ui/src/theme.rs, and changed: the program the chat is in may give it a background of its own, and its ghost buttons fill plainer with the accent while hovered, their text the foreground over it (`Palette::ghost`).
 //! Agentloft's look: a refined neutral palette for light and dark mode,
 //! appearance settings from `config.toml` (`[ui]`, reloaded live), and a
 //! small `Copy` palette views read once per render (no per-row theme clones).
@@ -20,7 +20,7 @@ fn ghost(cx: &App) -> ButtonCustomVariant {
     ButtonCustomVariant::new(cx)
         .foreground(theme.secondary_foreground)
         .hover(theme.primary.opacity(GHOST_HOVER_OPACITY))
-        .hover_foreground(theme.accent_foreground)
+        .hover_foreground(theme.foreground)
         .active(theme.primary.opacity(GHOST_ACTIVE_OPACITY))
 }
 
@@ -55,6 +55,20 @@ pub struct Palette {
     pub content_width: Pixels,
     /// Vertical rhythm between timeline rows.
     pub row_gap: Pixels,
+    /// Laid out for a phone ([`crate::layout::Layout::Phone`]): room for
+    /// fingers, and what a desktop shows on hover always shown.
+    pub phone: bool,
+    /// The room between the conversation and the screen's sides.
+    pub gutter: Pixels,
+    /// The size of a round button, for a pointer or for a finger.
+    pub touch: Pixels,
+    /// The side of the composer's round buttons, and the height of its model
+    /// pill on a phone: as Claude's app has them.
+    pub composer_button: Pixels,
+    /// The height of the top rows, a thread's header and the list's search
+    /// row: on a desktop, as the panels of the program the chat is in have
+    /// their headers.
+    pub header_height: Pixels,
 }
 
 /// The chat's background in another program's window, when that program
@@ -72,6 +86,7 @@ impl Palette {
             .map(|s| s.config.clone())
             .unwrap_or_default();
         let compact = settings.density == "compact";
+        let phone = crate::layout::Layout::of(cx).is_phone();
         Self {
             dark: theme.mode.is_dark(),
             background: cx
@@ -101,6 +116,11 @@ impl Palette {
             mono_size: theme.mono_font_size,
             content_width: px(settings.content_width.clamp(560.0, 1400.0)),
             row_gap: if compact { px(6.) } else { px(12.) },
+            phone,
+            gutter: if phone { px(16.) } else { px(24.) },
+            touch: if phone { px(44.) } else { px(30.) },
+            composer_button: if phone { px(36.) } else { px(30.) },
+            header_height: if phone { px(60.) } else { px(36.) },
         }
     }
 }

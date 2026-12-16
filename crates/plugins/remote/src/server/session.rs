@@ -13,6 +13,8 @@ use code_code_core::paths::same_path;
 use code_code_core::plugin::remote::{AgentTools, RemoteProjectInfo, reached_through, this_computer};
 use code_code_core::runtime::{self, Model, WeakModel};
 use code_code_core::workspace::{Reply, Workspace};
+use code_code_remote_protocol::text::TextDelta;
+use code_code_remote_protocol::{self as protocol, ClientMessage, Request, Response, ServerMessage};
 use serde_json::Value;
 use smol::channel::{Receiver, Sender};
 
@@ -21,8 +23,6 @@ use super::chat::Chat;
 use super::listing::{info_of, list_directory};
 use super::tunnel::Tunnel;
 use crate::hosts::Hosts;
-use crate::protocol::{self, ClientMessage, Request, Response, ServerMessage};
-use crate::text::TextDelta;
 
 /// The least time between two sends: changes that come sooner after a send gather
 /// until then, so a burst of output travels once.

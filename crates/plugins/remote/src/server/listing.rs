@@ -6,8 +6,7 @@ use anyhow::Context as _;
 use code_code_core::ide::ProjectEntry;
 use code_code_core::plugin::remote::RemoteProjectInfo;
 use code_code_core::plugin::{FOLDER_KIND, Plugins};
-
-use crate::protocol::{Entry, Listing};
+use code_code_remote_protocol::{Entry, Listing};
 
 /// What is in the folder at `path` here, else in the home folder: its folders, and
 /// the files one of `plugins` opens as a project.

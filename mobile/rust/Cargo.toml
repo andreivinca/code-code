@@ -1,0 +1,57 @@
+[package]
+name = "code-code-mobile"
+description = "code-code on phones: the machines it reaches over SSH, their projects and the chat shared with the desktop laid out for a phone, and a scripted machine to try it without a computer"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+publish.workspace = true
+
+# The app: on an iPhone, or on a desktop to reach real machines with it.
+[[bin]]
+name = "code-code-mobile"
+path = "src/bin/app.rs"
+
+# The phone's screens in a phone-sized window on the desktop.
+[[bin]]
+name = "code-code-mobile-preview"
+path = "src/bin/preview.rs"
+
+[dependencies]
+agent-chat-ui.workspace = true
+agent-chat-connect.workspace = true
+agent-chat-host.workspace = true
+loft-protocol.workspace = true
+loft-client.workspace = true
+loft-config.workspace = true
+loft-harness.workspace = true
+code-code-core.workspace = true
+code-code-remote-client.workspace = true
+code-code-remote-protocol.workspace = true
+# The kinds of project whose icons the phone draws, as the desktop does. The
+# SQL plugin stays out: its database drivers would come with it.
+code-code-dotnet.workspace = true
+code-code-nodejs.workspace = true
+code-code-go.workspace = true
+code-code-rust.workspace = true
+gpui-kit = "0.13"
+tokio.workspace = true
+anyhow.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+futures.workspace = true
+bytes.workspace = true
+tokio-util.workspace = true
+getrandom = "0.3"
+tracing.workspace = true
+tracing-subscriber.workspace = true
+tempfile.workspace = true
+
+[dev-dependencies]
+gpui-kit = { version = "0.13", features = ["test-support"] }
+
+# GPUI's iOS platform, for the app's entry on iPhones (gpui-kit leaves the
+# platform out on phones).
+[target.'cfg(target_os = "ios")'.dependencies]
+gpui_platform = { package = "gpui-pre-platform", version = "0.3.16" }
+# The Keychain, where the device's key is kept on iPhones.
+security-framework = "3.7"

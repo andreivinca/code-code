@@ -1,0 +1,196 @@
+//! The machine's code-code tools the phone's Explorer, Search, Changes, Files
+//! and Run pages use, typed, and bounded so that a large project sends little.
+
+use std::path::PathBuf;
+
+use anyhow::Result;
+use code_code_remote_client::Session;
+use serde::Deserialize;
+use serde::de::DeserializeOwned;
+use serde_json::{Value, json};
+
+/// The most lines of a file the phone reads at once.
+pub const FILE_LINES: usize = 2000;
+
+/// The most lines of a program's output the phone reads at once.
+pub const OUTPUT_LINES: usize = 200;
+
+/// A project's changes in git, without their diffs.
+#[derive(Clone, Debug, Default, PartialEq, Eq, Deserialize)]
+pub struct Changes {
+    /// The repository's folder; `None` when the project isn't in git.
+    pub repository: Option<String>,
+    #[serde(default)]
+    pub changes: Vec<Change>,
+}
+
+/// A changed file.
+#[derive(Clone, Debug, PartialEq, Eq, Deserialize)]
+pub struct Change {
+    pub path: String,
+    pub relative_path: String,
+    /// `modified`, `added`, `deleted`, `renamed`, `untracked` or `conflicted`.
+    pub kind: String,
+}
+
+/// Some lines of a file, as the machine's editor has them.
+#[derive(Clone, Debug, PartialEq, Eq, Deserialize)]
+pub struct FileText {
+    pub path: String,
+    pub total_lines: usize,
+    /// The number of the first line, from 1.
+    pub start_line: usize,
+    pub text: String,
+    /// Whether the editor there holds changes not saved yet.
+    #[serde(default)]
+    pub unsaved: bool,
+}
+
+/// What a project runs, and how it runs.
+#[derive(Clone, Debug, Default, PartialEq, Eq, Deserialize)]
+pub struct RunStatus {
+    /// The project's status text.
+    #[serde(default)]
+    pub status: String,
+    pub run: Run,
+}
+
+/// The project's run.
+#[derive(Clone, Debug, Default, PartialEq, Eq, Deserialize)]
+pub struct Run {
+    /// `idle`, `building` or `running`.
+    pub state: String,
+}
+
+/// The last lines a program wrote, in the selected tab of the project's panel.
+#[derive(Clone, Debug, Default, PartialEq, Eq, Deserialize)]
+pub struct Output {
+    /// The tab's title.
+    #[serde(default)]
+    pub title: String,
+    #[serde(default)]
+    pub total_lines: usize,
+    #[serde(default)]
+    pub text: String,
+}
+
+/// The most matches of a search the phone reads.
+pub const SEARCH_MATCHES: usize = 200;
+
+/// A row of a project's tree, as its explorer shows it, with the rows below it
+/// one level down.
+#[derive(Clone, Debug, PartialEq, Eq, Deserialize)]
+pub struct TreeRow {
+    pub label: String,
+    /// `folder`, `file`, or what else the explorer shows: `project`, `group`, `root`.
+    pub kind: String,
+    /// Its path there; `None` for a row that is neither a file nor a folder.
+    pub path: Option<String>,
+    #[serde(default)]
+    pub children: Vec<TreeRow>,
+    /// How many rows are below it, when the listing stopped above them.
+    pub children_count: Option<usize>,
+}
+
+impl TreeRow {
+    /// Whether it opens as a file, rather than showing rows below it.
+    pub fn is_file(&self) -> bool {
+        self.kind == "file"
+    }
+}
+
+/// What `list_files` answers.
+#[derive(Deserialize)]
+struct Tree {
+    tree: TreeRow,
+}
+
+/// What a search found in a project's files.
+#[derive(Clone, Debug, Default, PartialEq, Eq, Deserialize)]
+pub struct Found {
+    #[serde(default)]
+    pub files: Vec<FoundFile>,
+    #[serde(default)]
+    pub total_matches: usize,
+    /// More matched than came.
+    #[serde(default)]
+    pub truncated: bool,
+}
+
+/// A file a search matched, with its matching lines.
+#[derive(Clone, Debug, PartialEq, Eq, Deserialize)]
+pub struct FoundFile {
+    pub path: String,
+    pub matches: Vec<Match>,
+}
+
+/// A matching line.
+#[derive(Clone, Debug, PartialEq, Eq, Deserialize)]
+pub struct Match {
+    /// Its number, from 1.
+    pub line: usize,
+    /// The line's text around the match.
+    pub text: String,
+}
+
+/// The row at `path` of the project at `project` there (its top when `None`),
+/// with the rows one level below it.
+pub async fn list_files(session: Session, project: PathBuf, path: Option<String>) -> Result<TreeRow> {
+    let mut args = json!({ "project": project, "depth": 1 });
+    if let Some(path) = path {
+        args["path"] = json!(path);
+    }
+    let tree: Tree = call(&session, "list_files", args).await?;
+    Ok(tree.tree)
+}
+
+/// The first [`SEARCH_MATCHES`] lines of the project at `project` there holding `query`.
+pub async fn search_files(session: Session, project: PathBuf, query: String) -> Result<Found> {
+    call(&session, "search_files", json!({ "project": project, "query": query, "max_matches": SEARCH_MATCHES })).await
+}
+
+/// The changes of the project at `project` there.
+pub async fn git_changes(session: Session, project: PathBuf) -> Result<Changes> {
+    call(&session, "get_git_changes", json!({ "project": project })).await
+}
+
+/// Undo the changes of the files at `paths` there, in the project at
+/// `project`, as the desktop's Revert does; the changes left come back.
+pub async fn revert_git_changes(session: Session, project: PathBuf, paths: Vec<String>) -> Result<Changes> {
+    call(&session, "revert_git_changes", json!({ "project": project, "paths": paths })).await
+}
+
+/// The first [`FILE_LINES`] lines of the file at `path` there, as the
+/// project at `project` has it when one is named.
+pub async fn read_file(session: Session, project: Option<PathBuf>, path: String) -> Result<FileText> {
+    let mut args = json!({ "path": path, "line_count": FILE_LINES });
+    if let Some(project) = project {
+        args["project"] = json!(project);
+    }
+    call(&session, "read_file", args).await
+}
+
+/// How the project at `project` runs.
+pub async fn run_status(session: Session, project: PathBuf) -> Result<RunStatus> {
+    call(&session, "get_status", json!({ "project": project })).await
+}
+
+/// Build and start what the project at `project` starts, without waiting for the build.
+pub async fn start(session: Session, project: PathBuf) -> Result<()> {
+    session.tool("start", json!({ "project": project, "wait": false })).await.map(drop)
+}
+
+/// End the project's build and the programs it started.
+pub async fn stop(session: Session, project: PathBuf) -> Result<()> {
+    session.tool("stop", json!({ "project": project })).await.map(drop)
+}
+
+/// The last [`OUTPUT_LINES`] lines of the project's selected output.
+pub async fn output(session: Session, project: PathBuf) -> Result<Output> {
+    call(&session, "get_terminal_output", json!({ "project": project, "tail_lines": OUTPUT_LINES })).await
+}
+
+/// Run tool `name` with `args` there, reading its answer as `T`.
+async fn call<T: DeserializeOwned>(session: &Session, name: &str, args: Value) -> Result<T> {
+    Ok(serde_json::from_value(session.tool(name, args).await?)?)
+}

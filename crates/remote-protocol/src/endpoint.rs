@@ -11,25 +11,25 @@ use std::path::PathBuf;
 use serde::{Deserialize, Serialize};
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
-pub(crate) struct Endpoint {
-    pub(crate) port: u16,
-    pub(crate) token: String,
+pub struct Endpoint {
+    pub port: u16,
+    pub token: String,
 }
 
 impl Endpoint {
     /// An endpoint on `port` with a new token nobody can guess.
-    pub(crate) fn new(port: u16) -> Self {
+    pub fn new(port: u16) -> Self {
         Self { port, token: new_token() }
     }
 
     /// The endpoint of the code-code running here, if one wrote it.
-    pub(crate) fn read() -> Option<Self> {
+    pub fn read() -> Option<Self> {
         let text = std::fs::read_to_string(path()?).ok()?;
         serde_json::from_str(&text).ok()
     }
 
     /// Tell the code-codes that connect over ssh where this code-code is.
-    pub(crate) fn publish(&self) -> anyhow::Result<()> {
+    pub fn publish(&self) -> anyhow::Result<()> {
         let path = path().ok_or_else(|| anyhow::anyhow!("No folder for the endpoint file"))?;
         if let Some(dir) = path.parent() {
             std::fs::create_dir_all(dir)?;
@@ -47,7 +47,7 @@ impl Endpoint {
     }
 
     /// The endpoint file goes with this code-code, unless another one wrote its own since.
-    pub(crate) fn withdraw(&self) {
+    pub fn withdraw(&self) {
         if Self::read().as_ref() == Some(self) && let Some(path) = path() {
             let _ = std::fs::remove_file(path);
         }
@@ -55,7 +55,7 @@ impl Endpoint {
 }
 
 /// A token nobody can guess, that a connection to this machine's code-code starts with.
-pub(crate) fn new_token() -> String {
+pub fn new_token() -> String {
     let random = || RandomState::new().build_hasher().finish();
     format!("{:016x}{:016x}", random(), random())
 }

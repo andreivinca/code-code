@@ -17,13 +17,13 @@ use code_code_core::events::{DocumentId, Event, Events, FrontendId, WorkspaceId}
 use code_code_core::plugin::remote::{Connection, Opening, RemoteProjectInfo};
 use code_code_core::runtime::{self, Model, WeakModel};
 use code_code_core::workspace::{Command as WorkspaceCommand, Pending, WorkspaceState as _};
+use code_code_remote_protocol::{self as protocol, ClientMessage, Listing, Request, Response, ServerMessage};
 use serde_json::Value;
 use smol::channel::{Receiver, Sender, bounded, unbounded};
 
 use crate::askpass::Askpass;
 use crate::connect::{Ending, Ssh};
 use crate::forward::{local_port, wait_for_port};
-use crate::protocol::{self, ClientMessage, Listing, Request, Response, ServerMessage};
 use crate::replica::{Replica, TextEdit};
 use crate::transport::{Incoming, SshConnection, SshLink, Transport, TunnelLink, spawn_connection};
 

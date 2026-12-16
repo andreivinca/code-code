@@ -143,7 +143,26 @@ pub fn is_custom(id: &str, cx: &App) -> bool {
 
 /// A shortcut as the hint text next to its button (`⌘N`), or "".
 pub fn hint(id: &str, cx: &App) -> String {
-    keys_for(id, cx).map(|k| display(&k)).unwrap_or_default()
+    keys_for(id, cx).map(|k| shown(&k, cx)).unwrap_or_default()
+}
+
+/// `keys` as the hint text next to what they do, or "" on a phone, which has
+/// no keyboard to press them on.
+pub fn shown(keys: &str, cx: &App) -> String {
+    if crate::layout::Layout::of(cx).is_phone() {
+        String::new()
+    } else {
+        display(keys)
+    }
+}
+
+/// A button's `label`, followed by the `keys` that do the same, except on a
+/// phone.
+pub fn with_keys(label: &str, keys: &str, cx: &App) -> String {
+    match shown(keys, cx) {
+        shown if shown.is_empty() => label.to_owned(),
+        shown => format!("{label}  {shown}"),
+    }
 }
 
 /// `secondary` spelled out for this OS.

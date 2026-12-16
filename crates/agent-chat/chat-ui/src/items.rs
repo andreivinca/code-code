@@ -598,7 +598,7 @@ pub fn render_row(
             div()
                 .w_full()
                 .max_w(p.content_width)
-                .px_6()
+                .px(p.gutter)
                 // The footer sits right under the reply it belongs to (the
                 // Markdown view already ends with paragraph spacing).
                 // Connected timeline steps keep their padding inside so the
@@ -997,7 +997,7 @@ fn render_item_spaced(
                             .child(
                                 h_flex().gap_1().items_center().children(toggle).child(
                                     div()
-                                        .when(!pinned, |d| d.invisible())
+                                        .when(!pinned && !p.phone, |d| d.invisible())
                                         .group_hover(group, |d| d.visible())
                                         .child(copy_button(
                                             copy_id,
@@ -3117,6 +3117,7 @@ pub(crate) fn approval_card(
         // The default keys, spelled for the device in hand (⌘↩ on a Mac,
         // Ctrl+Enter elsewhere).
         let hint = match decision {
+            _ if p.phone => String::new(),
             DecisionKind::AllowOnce => crate::keymap::display("secondary-enter"),
             DecisionKind::AllowSession => crate::keymap::display("secondary-shift-enter"),
             DecisionKind::Deny => crate::keymap::display("secondary-shift-backspace"),

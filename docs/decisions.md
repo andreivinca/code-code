@@ -599,3 +599,31 @@ Short records of choices that are not obvious from the code. Newest last.
   Threads button. A new thread left without a message closes. How long an idle thread stays
   active is fixed (a day): code-code has no settings screen. The remote replica keeps carrying
   a list of terminal screens, though only the panel's shows now.
+
+## D-33 GPUI on phones
+
+- **Context** The phone app connects only to remote machines. The existing
+  chat combines GPUI entities with streaming, tool output, questions and approvals.
+  Separate renderers would duplicate behavior across clients.
+- **Decision** Use GPUI Kit on Android and iOS. Share `agent-chat-ui` with
+  desktop and adapt its layout for touch. Keep phone navigation in GPUI and
+  use platform hosts for OS integration. Access remote agents through a
+  linked stream. Keep local project management on the computer.
+- **Consequences** Mobile GPUI support is experimental. Validate the shared
+  chat on devices first and isolate any platform patches. See the
+  [implementation plan](mobile.md) for milestones and acceptance tests.
+
+## D-34 The phone speaks the desktop's protocol, from one definition
+
+- **Context** The phone first read a copy of the remote protocol's messages,
+  written without the engine's types, which tests kept in step with the
+  plugin's. Showing what the desktop shows of a project (Running, Building,
+  unsaved files) needs the messages it left out: attached workspaces and their
+  updates, which carry the engine's types.
+- **Decision** One definition: `code-code-remote-protocol` holds the messages,
+  their framing (blocking and async) and the workspace data they carry, with
+  the engine's types. The remote plugin and the phone both use it; the phone
+  carries `code-code-core`, which builds for Android and iOS, and runs no
+  engine of its own.
+- **Consequences** A message changes in one place for both. The phone app is
+  larger by the engine crate's dependencies (the terminal, file watching, zip).

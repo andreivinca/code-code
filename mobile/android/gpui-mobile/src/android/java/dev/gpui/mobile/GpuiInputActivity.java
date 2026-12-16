@@ -1,0 +1,382 @@
+package dev.gpui.mobile;
+
+import android.app.NativeActivity;
+import android.content.pm.PackageManager;
+import android.os.Build;
+import android.os.Bundle;
+import android.text.Editable;
+import android.text.InputType;
+import android.text.Selection;
+import android.text.TextWatcher;
+import android.util.Log;
+import android.view.KeyEvent;
+import android.view.View;
+import android.view.ViewGroup;
+import android.view.WindowInsets;
+import android.view.accessibility.AccessibilityManager;
+import android.view.inputmethod.BaseInputConnection;
+import android.view.inputmethod.EditorInfo;
+import android.view.inputmethod.InputConnection;
+import android.view.inputmethod.InputConnectionWrapper;
+import android.view.inputmethod.InputContentInfo;
+import android.view.inputmethod.InputMethodManager;
+import android.widget.EditText;
+import android.window.OnBackInvokedDispatcher;
+import java.io.ByteArrayOutputStream;
+import java.io.IOException;
+import java.io.InputStream;
+
+/** NativeActivity with a UI-thread InputConnection for multistage IMEs. */
+public class GpuiInputActivity extends NativeActivity {
+    /** The tag of this class's lines in logcat. */
+    private static final String TAG = "GpuiInputActivity";
+
+    /**
+     * What the keyboard may paste besides text: images, which it then offers from its own
+     * clipboard as a suggestion. Rust hands them to the app, which attaches them where the
+     * focused input takes one.
+     */
+    private static final String[] CONTENT_TYPES = {"image/*"};
+
+    private InputProxy input;
+
+    /**
+     * Tells Rust whether an accessibility client (a screen reader, or UiAutomation, which
+     * is what {@code uiautomator dump} and Appium use) is connected. AccessKit's Android
+     * adapter never learns that one left, and GPUI rebuilds its whole accessibility tree on
+     * every frame until told otherwise, so Rust stops building it when this says false.
+     * AccessibilityManager's enabled state is true while a service or UiAutomation is bound.
+     */
+    private final AccessibilityManager.AccessibilityStateChangeListener a11yListener =
+            enabled -> nativeA11yClients(enabled);
+
+    @Override protected void onCreate(Bundle state) {
+        // NativeActivity's dlopen alone does not register JNI native methods.
+        try {
+            String library = getPackageManager().getActivityInfo(getComponentName(),
+                    PackageManager.GET_META_DATA).metaData.getString("android.app.lib_name");
+            if (library != null) System.loadLibrary(library);
+        } catch (PackageManager.NameNotFoundException error) {
+            throw new IllegalStateException(error);
+        }
+        super.onCreate(state);
+        AccessibilityManager manager = (AccessibilityManager) getSystemService(ACCESSIBILITY_SERVICE);
+        if (manager != null) manager.addAccessibilityStateChangeListener(a11yListener);
+        listenToKeyboardHeight();
+        listenToBack();
+    }
+
+    /**
+     * Hands Back to Rust, which presses it in GPUI and calls {@link #gpuiBackNotTaken} when
+     * nothing there took it. Since Android 13 an app that opts in (as the manifest does, and
+     * as every app targeting Android 16 is) gets Back as this callback, no longer as a key;
+     * before, it still comes as the key, which Rust lets through the same way.
+     */
+    private void listenToBack() {
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.TIRAMISU) {
+            return;
+        }
+        getOnBackInvokedDispatcher().registerOnBackInvokedCallback(
+                OnBackInvokedDispatcher.PRIORITY_DEFAULT, () -> nativeBack());
+    }
+
+    /** Back that nothing in the app took: the app leaves, as Android's own Back does. */
+    public void gpuiBackNotTaken() {
+        runOnUiThread(() -> moveTaskToBack(true));
+    }
+
+    /**
+     * Tells Rust how much of the window the soft keyboard covers. Since Android 15 an app
+     * targeting it is drawn edge to edge, and adjustResize no longer shrinks its window
+     * for the keyboard: GPUI keeps the content clear of it by this inset instead. Before
+     * Android 11 the insets have no keyboard type, and the window still shrinks.
+     */
+    private void listenToKeyboardHeight() {
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.R) {
+            return;
+        }
+        getWindow().getDecorView().setOnApplyWindowInsetsListener((view, insets) -> {
+            nativeKeyboardHeight(insets.getInsets(WindowInsets.Type.ime()).bottom);
+            return view.onApplyWindowInsets(insets);
+        });
+    }
+
+    @Override protected void onDestroy() {
+        AccessibilityManager manager = (AccessibilityManager) getSystemService(ACCESSIBILITY_SERVICE);
+        if (manager != null) manager.removeAccessibilityStateChangeListener(a11yListener);
+        super.onDestroy();
+    }
+
+    /**
+     * The leaf view NativeActivity draws its surface into: Rust attaches the accessibility
+     * adapter (AccessKit) to it, so assistive technology and UiAutomator see GPUI's node
+     * tree under it. The content is a stack of wrappers over that view, and the soft-keyboard
+     * proxy is added after it, so child 0 is always the way down.
+     */
+    public View gpuiA11yHost() {
+        View view = findViewById(android.R.id.content);
+        while (view instanceof ViewGroup && ((ViewGroup) view).getChildCount() > 0) {
+            view = ((ViewGroup) view).getChildAt(0);
+        }
+        return view;
+    }
+
+    public void gpuiShowKeyboard(int keyboardType, long session) {
+        runOnUiThread(() -> {
+            if (input == null) {
+                input = new InputProxy();
+                input.setAlpha(0f);
+                input.setPadding(0, 0, 0, 0);
+                addContentView(input, new ViewGroup.LayoutParams(1, 1));
+            }
+            input.reset(session);
+            int type = InputType.TYPE_CLASS_TEXT | InputType.TYPE_TEXT_FLAG_MULTI_LINE;
+            switch (keyboardType) {
+                case 1: type = InputType.TYPE_CLASS_TEXT | InputType.TYPE_TEXT_VARIATION_EMAIL_ADDRESS; break;
+                case 2: type = InputType.TYPE_CLASS_PHONE; break;
+                case 3: type = InputType.TYPE_CLASS_NUMBER; break;
+                case 4: type = InputType.TYPE_CLASS_TEXT | InputType.TYPE_TEXT_VARIATION_URI; break;
+                case 5: type = InputType.TYPE_CLASS_NUMBER | InputType.TYPE_NUMBER_FLAG_DECIMAL; break;
+            }
+            input.setInputType(type);
+            input.setImeOptions(EditorInfo.IME_FLAG_NO_EXTRACT_UI);
+            input.requestFocus();
+            InputMethodManager imm = (InputMethodManager) getSystemService(INPUT_METHOD_SERVICE);
+            imm.restartInput(input);
+            imm.showSoftInput(input, InputMethodManager.SHOW_IMPLICIT);
+        });
+    }
+
+    public void gpuiHideKeyboard(long session) {
+        runOnUiThread(() -> {
+            if (input == null) return;
+            input.reset(session);
+            InputMethodManager imm = (InputMethodManager) getSystemService(INPUT_METHOD_SERVICE);
+            imm.hideSoftInputFromWindow(input.getWindowToken(), 0);
+            input.clearFocus();
+        });
+    }
+
+    /**
+     * Has the proxy hold the focused field's text and selection (UTF-16 offsets), in a
+     * new session: Rust calls it when the field changed outside the keyboard.
+     */
+    public void gpuiMirrorKeyboard(long session, String text, int start, int end) {
+        runOnUiThread(() -> {
+            if (input == null) return;
+            input.mirror(session, text, start, end);
+        });
+    }
+
+    /**
+     * The keyboard's side of the focused field. It holds the field's text, selection and
+     * the part being composed, as a native field does, so the keyboard sees the text around
+     * the cursor; after each edit its state goes to Rust, which applies the difference.
+     */
+    private final class InputProxy extends EditText {
+        private long session;
+        private int depth;
+        /** Counts the keyboard's restarts: a connection made before the last one is stale. */
+        private int generation;
+
+        InputProxy() {
+            super(GpuiInputActivity.this);
+            addTextChangedListener(new TextWatcher() {
+                public void beforeTextChanged(CharSequence s, int start, int count, int after) {}
+                public void onTextChanged(CharSequence s, int start, int before, int count) {}
+                public void afterTextChanged(Editable text) {
+                    // Hardware keyboards edit the widget directly, outside its
+                    // InputConnection. IME mutations are batched by depth below.
+                    if (depth == 0) { depth++; endEdit(); }
+                }
+            });
+        }
+
+        void reset(long nextSession) {
+            depth++;
+            getText().clear();
+            session = nextSession;
+            generation++;
+            depth = 0;
+        }
+
+        /**
+         * Hold {@code next} with the selection from {@code start} to {@code end}, in
+         * session {@code nextSession}. The keyboard starts over when the text changed or
+         * it was composing, as it does when a native field's text is set.
+         */
+        void mirror(long nextSession, String next, int start, int end) {
+            Editable text = getText();
+            boolean changed = !text.toString().equals(next);
+            boolean composing = BaseInputConnection.getComposingSpanStart(text) >= 0;
+            depth++;
+            if (changed) text.replace(0, text.length(), next);
+            BaseInputConnection.removeComposingSpans(text);
+            Selection.setSelection(text, Math.min(start, next.length()), Math.min(end, next.length()));
+            session = nextSession;
+            depth = 0;
+            if (changed || composing) {
+                generation++;
+                ((InputMethodManager) getSystemService(INPUT_METHOD_SERVICE)).restartInput(this);
+            }
+        }
+
+        private void endEdit() {
+            if (--depth != 0) return;
+            Editable text = getText();
+            int start = Math.max(0, Selection.getSelectionStart(text));
+            int end = Math.max(0, Selection.getSelectionEnd(text));
+            nativeImeState(session, text.toString(), Math.min(start, end), Math.max(start, end),
+                    BaseInputConnection.getComposingSpanStart(text),
+                    BaseInputConnection.getComposingSpanEnd(text));
+        }
+
+        @Override public boolean onKeyPreIme(int code, KeyEvent event) {
+            if (code == KeyEvent.KEYCODE_BACK && event.getAction() == KeyEvent.ACTION_UP) {
+                nativeImeDone(session);
+            }
+            return super.onKeyPreIme(code, event);
+        }
+
+        @Override public InputConnection onCreateInputConnection(EditorInfo info) {
+            InputConnection connection = super.onCreateInputConnection(info);
+            if (connection == null) return null;
+            info.contentMimeTypes = CONTENT_TYPES;
+            final int connectionGeneration = generation;
+            return new InputConnectionWrapper(connection, false) {
+                @Override public boolean beginBatchEdit() {
+                    if (connectionGeneration != generation) return false;
+                    depth++;
+                    return super.beginBatchEdit();
+                }
+                @Override public boolean endBatchEdit() {
+                    if (connectionGeneration != generation) return false;
+                    boolean result = super.endBatchEdit();
+                    if (depth > 0) endEdit();
+                    return result;
+                }
+                @Override public boolean setComposingText(CharSequence text, int cursor) {
+                    if (connectionGeneration != generation) return false;
+                    depth++;
+                    try { return super.setComposingText(text, cursor); }
+                    finally { endEdit(); }
+                }
+                @Override public boolean setComposingRegion(int start, int end) {
+                    if (connectionGeneration != generation) return false;
+                    depth++;
+                    try { return super.setComposingRegion(start, end); }
+                    finally { endEdit(); }
+                }
+                @Override public boolean finishComposingText() {
+                    if (connectionGeneration != generation) return false;
+                    depth++;
+                    try { return super.finishComposingText(); }
+                    finally { endEdit(); }
+                }
+                @Override public boolean commitText(CharSequence text, int cursor) {
+                    if (connectionGeneration != generation) return false;
+                    depth++;
+                    try { return super.commitText(text, cursor); }
+                    finally { endEdit(); }
+                }
+                @Override public boolean setSelection(int start, int end) {
+                    if (connectionGeneration != generation) return false;
+                    depth++;
+                    try { return super.setSelection(start, end); }
+                    finally { endEdit(); }
+                }
+                @Override public boolean deleteSurroundingText(int before, int after) {
+                    if (connectionGeneration != generation) return false;
+                    depth++;
+                    try { return super.deleteSurroundingText(before, after); }
+                    finally { endEdit(); }
+                }
+                @Override public boolean deleteSurroundingTextInCodePoints(int before, int after) {
+                    if (connectionGeneration != generation) return false;
+                    depth++;
+                    try { return super.deleteSurroundingTextInCodePoints(before, after); }
+                    finally { endEdit(); }
+                }
+                @Override public boolean sendKeyEvent(KeyEvent event) {
+                    if (connectionGeneration != generation) return false;
+                    if (event.getKeyCode() == KeyEvent.KEYCODE_DEL) {
+                        if (event.getAction() == KeyEvent.ACTION_DOWN) deleteBack();
+                        return true;
+                    }
+                    if (event.getKeyCode() == KeyEvent.KEYCODE_ENTER) {
+                        if (event.getAction() == KeyEvent.ACTION_DOWN) commitText("\n", 1);
+                        return true;
+                    }
+                    return super.sendKeyEvent(event);
+                }
+                /** The keyboard's Delete key: the selection, else the character before the cursor. */
+                private void deleteBack() {
+                    Editable text = getText();
+                    if (Selection.getSelectionStart(text) != Selection.getSelectionEnd(text)) {
+                        commitText("", 1);
+                    } else {
+                        deleteSurroundingTextInCodePoints(1, 0);
+                    }
+                }
+                @Override public boolean commitContent(InputContentInfo content, int flags, Bundle options) {
+                    if (connectionGeneration != generation) return false;
+                    if ((flags & InputConnection.INPUT_CONTENT_GRANT_READ_URI_PERMISSION) != 0) {
+                        try {
+                            content.requestPermission();
+                        } catch (Exception error) {
+                            Log.w(TAG, "no permission to read the keyboard's content", error);
+                            return false;
+                        }
+                    }
+                    String type = content.getDescription().getMimeType(0);
+                    new Thread(() -> pasteContent(content, type)).start();
+                    return true;
+                }
+                @Override public boolean performEditorAction(int action) {
+                    if (connectionGeneration != generation) return false;
+                    if (action == EditorInfo.IME_ACTION_DONE) {
+                        finishComposingText();
+                        nativeImeDone(session);
+                        return true;
+                    }
+                    return commitText("\n", 1);
+                }
+            };
+        }
+    }
+
+    /**
+     * Reads what the keyboard pasted and hands it to Rust, off the UI thread: a content
+     * provider may take a while to give up an image.
+     */
+    private void pasteContent(InputContentInfo content, String type) {
+        try (InputStream in = getContentResolver().openInputStream(content.getContentUri())) {
+            if (in == null) {
+                return;
+            }
+            ByteArrayOutputStream bytes = new ByteArrayOutputStream();
+            byte[] chunk = new byte[64 * 1024];
+            for (int read = in.read(chunk); read > 0; read = in.read(chunk)) {
+                bytes.write(chunk, 0, read);
+            }
+            nativeKeyboardContent(type, bytes.toByteArray());
+        } catch (IOException | SecurityException error) {
+            Log.w(TAG, "couldn't read what the keyboard pasted", error);
+        } finally {
+            content.releasePermission();
+        }
+    }
+
+    private static native void nativeImeState(long session, String text, int selectionStart,
+            int selectionEnd, int composingStart, int composingEnd);
+
+    private static native void nativeImeDone(long session);
+
+    private static native void nativeA11yClients(boolean connected);
+
+    private static native void nativeKeyboardHeight(int height);
+
+    private static native void nativeBack();
+
+    private static native void nativeKeyboardContent(String type, byte[] bytes);
+}

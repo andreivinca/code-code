@@ -8,10 +8,10 @@ use std::path::{Path, PathBuf};
 use std::rc::Rc;
 
 use code_code_core::plugin::remote::{Flow, FlowAnswer, FlowStep, Found, LocalFuture, Opening, Pick, PickItem};
+use code_code_remote_protocol::{Entry, Listing};
 
 use crate::hosts::{Hosts, Reach};
 use crate::machine::CodeCodeMachine;
-use crate::protocol::{Entry, Listing};
 use crate::workspace::CodeCodeWorkspace;
 
 /// Where Add Remote code-code Machine is.
@@ -331,9 +331,9 @@ mod tests {
     use std::path::{Path, PathBuf};
 
     use code_code_core::plugin::remote::Opening;
+    use code_code_remote_protocol::{Entry, Listing};
 
     use super::{FolderRow, folder_query, folder_rows, parse_ssh_hosts};
-    use crate::protocol::{Entry, Listing};
 
     #[test]
     fn a_folder_is_opened_from_its_rows_and_a_project_file_from_its_plugins_files() {

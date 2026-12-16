@@ -21,10 +21,9 @@ use std::sync::{Arc, Mutex, PoisonError};
 
 use code_code_core::events::{Event, Events, Question};
 use code_code_core::runtime;
+use code_code_remote_protocol::endpoint::new_token;
 use serde::{Deserialize, Serialize};
 use smol::channel::{Sender, bounded, unbounded};
-
-use crate::endpoint::new_token;
 
 /// Set for the askpass helper: the port and token of the code-code that asks.
 const ASKPASS_ENV: &str = "CODE_CODE_ASKPASS";

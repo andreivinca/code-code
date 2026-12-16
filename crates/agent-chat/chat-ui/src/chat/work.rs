@@ -132,9 +132,8 @@ impl ChatView {
 
 /// The subagents of `model`'s thread, in the order it started them.
 fn subagents(model: &ThreadModel) -> Vec<Subagent> {
-    model
-        .items
-        .iter()
+    crate::artifacts::work_items(model)
+        .into_iter()
         .filter(|item| item.parent_id.is_none())
         .filter_map(|item| {
             let ItemBody::ToolCall { tool_kind: ToolKind::Subagent, title, .. } = &item.body else {

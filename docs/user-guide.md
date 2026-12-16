@@ -85,8 +85,9 @@ code-code hook post-edit       # Claude Code PostToolUse hook: the errors a file
   (Ctrl+Shift+E, Ctrl+Shift+F, Ctrl+Shift+G) shows it too.
 - **Changes** lists the files git sees changed; its tab shows how many. The List / Tree
   switcher beside Refresh shows them in their folders or one after the other, each with its
-  folder beside its name; the choice is remembered. Click a file for its diff. Right-click
-  a file, or a folder for every file in it, and **Revert** to undo its changes once you
+  folder beside its name; the choice is remembered. Click a file for its diff; an image shows
+  as its picture, as from the Explorer. Right-click a file, or a folder for every file in it,
+  and **Revert** to undo its changes once you
   confirm: it goes back to its last commit, and a new file is deleted.
 - The layout is remembered: which panels are shown or hidden (the editor area too), their
   widths and heights, and the right panel's tab. Each project remembers whether its bottom panel was shown.

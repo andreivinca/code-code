@@ -11,7 +11,7 @@ use gpui_kit::component::{Icon, Sizable as _, h_flex};
 use gpui_kit::{
     AnyElement, ClipboardEntry, ClipboardItem, Image, ImageFormat, InteractiveElement as _,
     IntoElement, ObjectFit, ParentElement as _, SharedString, StatefulInteractiveElement as _,
-    Styled as _, StyledImage as _, div, img, px,
+    Styled as _, StyledImage as _, TestSupportExt as _, div, img, px,
 };
 use loft_protocol::Attachment;
 use std::path::Path;
@@ -192,6 +192,7 @@ pub fn strip(
         let on_remove = on_remove.clone();
         let remove = div()
             .id(SharedString::from(format!("attachment-x-{ix}")))
+            .test_support()
             .absolute()
             .top(px(3.))
             .right(px(3.))

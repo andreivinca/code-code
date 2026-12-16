@@ -1,0 +1,360 @@
+//! The phone's screens, one above the other: the machines with their
+//! projects, as the desktop's Projects panel shows them; a machine's own
+//! screen, a folder of it to open, a project's list of pages, a page of it
+//! (its chat, explorer, search, changes or run), a Lead's chat, a file. Back returns to the one below; going back never closes
+//! anything on the machine. On the first screen, Back pressed twice closes the
+//! app, the first time saying so.
+
+mod add;
+mod browse;
+mod colors;
+mod file;
+mod home;
+mod machine;
+mod project;
+mod rem_size;
+mod ui;
+
+use std::sync::Arc;
+use std::time::Duration;
+
+use agent_chat_ui::host::Runtime;
+use agent_chat_ui::layout::Layout;
+use agent_chat_ui::theme::Palette;
+use agent_chat_ui::windows;
+use code_code_core::plugin::remote::RemoteProjectInfo;
+use code_code_remote_client::Session;
+use gpui_kit::base::actions::Cancel;
+use gpui_kit::component::{Theme, ThemeMode};
+use gpui_kit::{
+    AnyView, App, AppContext as _, Context, Entity, EventEmitter, FocusHandle, InteractiveElement as _, IntoElement, KeyBinding, KeystrokeEvent, ParentElement as _, Render, Styled as _, Subscription, Task,
+    Window, actions, div,
+};
+
+use crate::chats::Chats;
+use crate::fleet::Fleet;
+use crate::fonts;
+use crate::machine::{Connection, Dial, Machine};
+use crate::profiles::{Place, Profiles};
+
+/// How long after a Back on the first screen another one closes the app.
+const LEAVING: Duration = Duration::from_secs(2);
+
+/// The key context of the phone's screens.
+const CONTEXT: &str = "Phone";
+
+/// The key context of an open sheet (gpui-base's), such as the chat's model sheet.
+const SHEET_CONTEXT: &str = "Sheet";
+
+actions!(
+    phone,
+    [
+        /// The system's back: Android's button or gesture, which GPUI hears as Escape.
+        GoBack
+    ]
+);
+
+/// Set the app up for the phone's screens, their connections running on
+/// `runtime`, code in the carried [`fonts::MONO`]. Call once at startup,
+/// after `gpui_kit::init`.
+pub fn init(runtime: Runtime, cx: &mut App) {
+    Theme::change(ThemeMode::Dark, None, cx);
+    Theme::update(cx, |theme| theme.mono_font_family = fonts::MONO.into());
+    colors::apply(cx);
+    agent_chat_ui::keymap::apply_embedded(cx);
+    windows::init(runtime, cx);
+    cx.set_global(Layout::Phone);
+    cx.bind_keys([KeyBinding::new("escape", GoBack, Some(CONTEXT))]);
+}
+
+/// What a screen asks the phone to show.
+#[derive(Clone, Debug)]
+pub enum Ask {
+    /// The screen below.
+    Back,
+    AddMachine,
+    /// A machine was added: its screen, in place of the form, until it is online.
+    Added(String),
+    /// The screen of a machine not online yet: what keeps it from being.
+    Machine(String),
+    /// The machine shown came online: the Projects panel, where its band shows it.
+    Reached,
+    /// The machine was forgotten: the machines.
+    Forgotten,
+    /// The machine's folders, to open one as a project.
+    Browse(String),
+    /// The chat of the machine's Lead, in its home folder `home`.
+    Lead { machine: String, home: String },
+    /// The list of a project's pages.
+    Project { machine: String, project: RemoteProjectInfo },
+    /// A project's chat, above the list of its pages.
+    Chat { machine: String, project: RemoteProjectInfo },
+    /// The project's `page` of its `pages`, above their list.
+    Page { pages: Entity<project::ProjectScreen>, page: project::Page },
+    /// A project opened from the folders: its screen, in place of them.
+    Opened { machine: String, project: RemoteProjectInfo },
+    /// A file of the machine, at `path` there, from a project's changes or
+    /// a chat; `project` is the one it was opened from (`None` from the Lead's chat).
+    File { machine: String, project: Option<RemoteProjectInfo>, path: String },
+}
+
+/// What the phone needs from its platform.
+pub struct Setup {
+    pub profiles: Profiles,
+    /// What it keeps of its chats: their active threads, the thread each shows.
+    pub chats: Chats,
+    /// How it reaches machines: over SSH, as this device.
+    pub dial: Arc<dyn Dial>,
+}
+
+/// What fills the phone's screen.
+pub struct Phone {
+    fleet: Entity<Fleet>,
+    /// The screens, the one shown last.
+    screens: Vec<Screen>,
+    /// Holds the keys while no field of a screen does, so that Back reaches the phone.
+    focus: FocusHandle,
+    /// Runs for [`LEAVING`] after a Back on the first screen: meanwhile a
+    /// toast says that another one closes the app.
+    leaving: Option<Task<()>>,
+    /// Tries the machines not reached again when the app comes back to the foreground.
+    _foreground: Subscription,
+    /// Takes the keys back when the field holding them goes with its screen.
+    _focus_lost: Subscription,
+    /// Has Back close an open sheet, and only it ([`close_sheet_on_back`]).
+    _sheet_back: Subscription,
+}
+
+/// A screen on the stack.
+struct Screen {
+    view: AnyView,
+    /// Where the user is on it, to come back to next time.
+    place: Option<Place>,
+    _asks: Subscription,
+}
+
+impl Phone {
+    /// The phone on the machines of `setup`, connecting to them all, back
+    /// where the user was last.
+    pub fn new(setup: Setup, window: &mut Window, cx: &mut Context<Self>) -> Self {
+        let last = setup.profiles.last().cloned();
+        let fleet = cx.new(|cx| {
+            let mut fleet = Fleet::new(setup.profiles, setup.chats, setup.dial);
+            fleet.connect_all(cx);
+            fleet
+        });
+        let foreground = cx.observe_window_activation(window, |phone, window, cx| {
+            if window.is_window_active() {
+                phone.resume(cx);
+            }
+        });
+        let focus = cx.focus_handle();
+        focus.focus(window, cx);
+        let focus_lost = cx.on_focus_lost(window, |phone, window, cx| phone.focus.focus(window, cx));
+        let sheet_back = cx.intercept_keystrokes(close_sheet_on_back);
+        let mut phone = Self { fleet: fleet.clone(), screens: Vec::new(), focus, leaving: None, _foreground: foreground, _focus_lost: focus_lost, _sheet_back: sheet_back };
+        phone.push(cx.new(|cx| home::HomeScreen::new(fleet, cx)), None, window, cx);
+        if let Some(last) = last {
+            phone.restore(last, window, cx);
+        }
+        phone
+    }
+
+    /// The machines the phone knows.
+    pub fn fleet(&self) -> &Entity<Fleet> {
+        &self.fleet
+    }
+
+    /// The system's back (a gesture, the back button): the screen below. On
+    /// the first screen, a toast saying that another Back closes the app; that
+    /// one, while the toast shows, goes on to the system, which closes it.
+    pub fn back(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if self.screens.len() > 1 {
+            self.ask(&Ask::Back, window, cx);
+        } else if self.leaving.take().is_some() {
+            cx.propagate();
+        } else {
+            self.leaving = Some(cx.spawn(async move |phone, cx| {
+                cx.background_executor().timer(LEAVING).await;
+                let _ = phone.update(cx, |phone, cx| {
+                    phone.leaving = None;
+                    cx.notify();
+                });
+            }));
+        }
+        cx.notify();
+    }
+
+    /// The app came back to the foreground, or the network changed.
+    pub fn resume(&mut self, cx: &mut Context<Self>) {
+        self.fleet.update(cx, |fleet, cx| fleet.resume(cx));
+    }
+
+    /// Show again where the user was: `last`'s machine, its Lead or a project
+    /// of it, above the machines.
+    fn restore(&mut self, last: Place, window: &mut Window, cx: &mut Context<Self>) {
+        let ask = match last {
+            Place::Machine { machine } => Ask::Machine(machine),
+            Place::Lead { machine, home } => Ask::Lead { machine, home },
+            Place::Project { machine, project } => Ask::Project { machine, project },
+        };
+        self.ask(&ask, window, cx);
+    }
+
+    /// Show what `ask` asks.
+    fn ask(&mut self, ask: &Ask, window: &mut Window, cx: &mut Context<Self>) {
+        match ask.clone() {
+            Ask::Back => self.pop(cx),
+            Ask::AddMachine => {
+                let fleet = self.fleet.clone();
+                self.push(cx.new(|cx| add::AddScreen::new(fleet, window, cx)), None, window, cx);
+            }
+            Ask::Added(machine) => {
+                self.pop(cx);
+                self.ask(&Ask::Machine(machine), window, cx);
+            }
+            Ask::Machine(id) => {
+                let Some(machine) = self.machine(&id, cx) else {
+                    return;
+                };
+                if matches!(machine.read(cx).connection(), Connection::Connected { .. }) {
+                    return;
+                }
+                let fleet = self.fleet.clone();
+                let place = Place::Machine { machine: id };
+                self.push(cx.new(|cx| machine::MachineScreen::new(fleet, machine, window, cx)), Some(place), window, cx);
+            }
+            Ask::Forgotten | Ask::Reached => {
+                self.screens.truncate(1);
+                self.visited(cx);
+            }
+            Ask::Browse(id) => {
+                let Some(machine) = self.machine(&id, cx) else {
+                    return;
+                };
+                let place = self.place();
+                self.push(cx.new(|cx| browse::BrowseScreen::new(machine, cx)), place, window, cx);
+            }
+            Ask::Lead { machine: id, home } => {
+                let Some(machine) = self.machine(&id, cx) else {
+                    return;
+                };
+                let place = Place::Lead { machine: id, home: home.clone() };
+                let chats = self.fleet.read(cx).chats().clone();
+                self.push(cx.new(|cx| project::ProjectScreen::lead(machine, home, chats, window, cx)), Some(place), window, cx);
+            }
+            Ask::Project { machine, project } => {
+                self.project(machine, project, window, cx);
+            }
+            Ask::Chat { machine, project } => {
+                let Some(menu) = self.project(machine, project, window, cx) else {
+                    return;
+                };
+                let pages = menu.read(cx).pages();
+                self.ask(&Ask::Page { pages, page: project::Page::Chat }, window, cx);
+            }
+            Ask::Page { pages, page } => {
+                let place = self.place();
+                self.push(pages.clone(), place, window, cx);
+                pages.update(cx, |pages, cx| pages.show(page, window, cx));
+            }
+            Ask::Opened { machine, project } => {
+                self.pop(cx);
+                self.ask(&Ask::Project { machine, project }, window, cx);
+            }
+            Ask::File { machine: id, project, path } => {
+                let Some(machine) = self.machine(&id, cx) else {
+                    return;
+                };
+                let place = self.place();
+                self.push(cx.new(|cx| file::FileScreen::new(machine, project, path, cx)), place, window, cx);
+            }
+        }
+    }
+
+    /// Show the list of the pages of `project` of machine `id`.
+    fn project(&mut self, id: String, project: RemoteProjectInfo, window: &mut Window, cx: &mut Context<Self>) -> Option<Entity<project::ProjectMenu>> {
+        let machine = self.machine(&id, cx)?;
+        let place = Place::Project { machine: id, project: project.clone() };
+        let chats = self.fleet.read(cx).chats().clone();
+        let menu = cx.new(|cx| project::ProjectMenu::new(machine, project, chats, window, cx));
+        self.push(menu.clone(), Some(place), window, cx);
+        Some(menu)
+    }
+
+    /// Machine `id`, connecting to it the first time.
+    fn machine(&self, id: &str, cx: &mut Context<Self>) -> Option<Entity<Machine>> {
+        self.fleet.update(cx, |fleet, cx| fleet.machine(id, cx))
+    }
+
+    /// Show `screen` above the others, the user at `place` on it.
+    fn push<S: Render + EventEmitter<Ask>>(&mut self, screen: Entity<S>, place: Option<Place>, window: &mut Window, cx: &mut Context<Self>) {
+        let asks = cx.subscribe_in(&screen, window, |phone, _, ask: &Ask, window, cx| phone.ask(ask, window, cx));
+        self.screens.push(Screen { view: screen.into(), place, _asks: asks });
+        self.visited(cx);
+    }
+
+    /// Leave the screen shown for the one below; the first one stays.
+    fn pop(&mut self, cx: &mut Context<Self>) {
+        if self.screens.len() > 1 {
+            self.screens.pop();
+            self.visited(cx);
+        }
+    }
+
+    /// Where the user is.
+    fn place(&self) -> Option<Place> {
+        self.screens.last().and_then(|screen| screen.place.clone())
+    }
+
+    /// The screen shown changed: kept for next time, and drawn.
+    fn visited(&mut self, cx: &mut Context<Self>) {
+        let place = self.place();
+        self.fleet.update(cx, |fleet, _| fleet.visit(place));
+        cx.notify();
+    }
+}
+
+impl Render for Phone {
+    /// The screen shown, clear of what the system covers: the status bar, the
+    /// notch, the home indicator and the keyboard.
+    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        let p = Palette::of(cx);
+        let covered = window.insets().effective();
+        let leaving = self.leaving.is_some().then(|| ui::toast("leaving", "Press back again to exit", covered.bottom, &p));
+        div()
+            .relative()
+            .size_full()
+            .track_focus(&self.focus)
+            .key_context(CONTEXT)
+            .on_action(cx.listener(|phone, _: &GoBack, window, cx| phone.back(window, cx)))
+            .pt(covered.top)
+            .pb(covered.bottom)
+            .pl(covered.left)
+            .pr(covered.right)
+            .bg(p.background)
+            .text_color(p.foreground)
+            .children(self.screens.last().map(|screen| screen.view.clone()))
+            .children(leaving)
+    }
+}
+
+/// Back (Escape) while a sheet holds the keys closes the sheet, and the key
+/// stays with the app. The sheet's own Escape closes it too, but then lets the
+/// key go on as if nothing took it, and Android closes the app for a Back
+/// nothing took.
+fn close_sheet_on_back(event: &KeystrokeEvent, window: &mut Window, cx: &mut App) {
+    if event.keystroke.key == "escape" && event.context_stack.iter().any(|context| context.contains(SHEET_CONTEXT)) {
+        window.dispatch_action(Box::new(Cancel), cx);
+        cx.stop_propagation();
+    }
+}
+
+/// The folder the Lead of the machine `session` reaches works in, its home
+/// folder, as the chat names folders; `None` when it has none.
+fn lead_folder(session: &Session) -> Option<String> {
+    session.welcome().home.as_deref().map(|home| home.to_string_lossy().into_owned())
+}
+
+#[cfg(test)]
+mod tests;

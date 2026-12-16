@@ -20,11 +20,10 @@ use std::thread::JoinHandle;
 use std::time::Duration;
 
 use code_code_core::process::windowless;
+use code_code_remote_protocol::endpoint::Endpoint;
+use code_code_remote_protocol::shell::{PROBE, Shell, says_program_missing};
+use code_code_remote_protocol::{self as protocol, RELAY_ARG};
 use serde_json::Value;
-
-use crate::endpoint::Endpoint;
-use crate::protocol;
-use crate::relay::RELAY_ARG;
 
 /// How long the code-code running on the machine gets to answer the Hello.
 const RUNNING_ANSWERS_WITHIN: Duration = Duration::from_secs(15);
@@ -65,19 +64,6 @@ impl Ending {
         Self { reason: reason.into(), program_missing: false }
     }
 }
-
-/// The shell the other machine runs commands with.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-enum Shell {
-    /// PowerShell.
-    Pwsh,
-    Cmd,
-    Posix,
-}
-
-/// Answers differently in each shell: cmd expands `%COMSPEC%` (its own path),
-/// PowerShell `$PSHOME`, and a POSIX shell neither.
-const PROBE: &str = "echo %COMSPEC% $PSHOME";
 
 impl Ssh {
     pub(crate) fn new(machine: &str, env: Vec<(OsString, OsString)>) -> Self {
@@ -208,80 +194,7 @@ pub(crate) fn said(stderr: &mut Option<ChildStderr>) -> String {
     said
 }
 
-impl Shell {
-    /// The shell that answered [`PROBE`] with `answer`.
-    fn of(answer: &str) -> Self {
-        if answer.to_lowercase().contains("cmd.exe") {
-            return Shell::Cmd;
-        }
-        match answer.split_whitespace().count() {
-            0 | 1 => Shell::Posix,
-            _ => Shell::Pwsh,
-        }
-    }
-
-    /// The command that prints the endpoint file, where [`Endpoint`] puts it there.
-    fn read_endpoint(self) -> &'static str {
-        match self {
-            Shell::Pwsh => "Get-Content -Raw -LiteralPath (Join-Path $env:LOCALAPPDATA 'code-code\\remote.json')",
-            Shell::Cmd => "type \"%LOCALAPPDATA%\\code-code\\remote.json\"",
-            Shell::Posix => {
-                "cat \"$XDG_RUNTIME_DIR/code-code/remote.json\" 2>/dev/null || cat \"${XDG_DATA_HOME:-$HOME/.local/share}/code-code/remote.json\" 2>/dev/null || cat \"$HOME/Library/Application Support/code-code/remote.json\""
-            }
-        }
-    }
-
-    /// `program` as this shell runs it, quoted when it has spaces.
-    fn command(self, program: &str) -> String {
-        if !program.contains(char::is_whitespace) {
-            return program.to_string();
-        }
-        match self {
-            Shell::Pwsh => format!("& '{}'", program.replace('\'', "''")),
-            Shell::Cmd => format!("\"{program}\""),
-            Shell::Posix => format!("'{}'", program.replace('\'', "'\\''")),
-        }
-    }
-}
-
-/// Whether what the other machine's shell said means it found no such program:
-/// PowerShell's, cmd's and POSIX shells' ways of saying so.
-fn says_program_missing(said: &str) -> bool {
-    const MISSING: [&str; 4] = ["CommandNotFoundException", "is not recognized as", "command not found", "No such file or directory"];
-    MISSING.iter().any(|missing| said.contains(missing))
-}
-
 /// The last line of what a program said, if it said anything.
 pub(crate) fn last_line(said: &str) -> Option<String> {
     said.trim().lines().last().map(str::to_string)
-}
-
-#[cfg(test)]
-mod tests {
-    use super::{Shell, says_program_missing};
-
-    #[test]
-    fn each_shell_answers_the_probe_its_own_way() {
-        assert_eq!(Shell::of("C:\\WINDOWS\\system32\\cmd.exe $PSHOME\r\n"), Shell::Cmd);
-        assert_eq!(Shell::of("%COMSPEC%\r\nC:\\Program Files\\PowerShell\\7\r\n"), Shell::Pwsh);
-        assert_eq!(Shell::of("%COMSPEC%\r\nC:\\Windows\\System32\\WindowsPowerShell\\v1.0\r\n"), Shell::Pwsh);
-        assert_eq!(Shell::of("%COMSPEC%\n"), Shell::Posix);
-    }
-
-    #[test]
-    fn programs_with_spaces_are_quoted_for_their_shell() {
-        assert_eq!(Shell::Pwsh.command("code-code"), "code-code");
-        assert_eq!(Shell::Pwsh.command("C:\\Program Files\\code-code\\code-code.exe"), "& 'C:\\Program Files\\code-code\\code-code.exe'");
-        assert_eq!(Shell::Cmd.command("C:\\My Tools\\code-code.exe"), "\"C:\\My Tools\\code-code.exe\"");
-        assert_eq!(Shell::Posix.command("/opt/my tools/code-code"), "'/opt/my tools/code-code'");
-    }
-
-    #[test]
-    fn shells_saying_code_code_is_missing_are_understood() {
-        let powershell = "code-code : The term 'code-code' is not recognized as the name of a cmdlet, function, script file, or operable program.\n    + CategoryInfo          : ObjectNotFound: (code-code:String) [], CommandNotFoundException\n    + FullyQualifiedErrorId : CommandNotFoundException";
-        assert!(says_program_missing(powershell));
-        assert!(says_program_missing("'code-code' is not recognized as an internal or external command,"));
-        assert!(says_program_missing("bash: line 1: code-code: command not found"));
-        assert!(!says_program_missing("me@machine: Permission denied (password)."));
-    }
 }

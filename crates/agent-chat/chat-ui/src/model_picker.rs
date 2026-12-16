@@ -1,4 +1,4 @@
-// Taken from Agentloft (https://github.com/agentloft/agentloft, Apache-2.0) at 3a35dcf: crates/loft-ui/src/model_picker.rs, and changed: without the compact-when-idle switch (a setting of the host's); a model picked is always asked for by its id, the agent's default too.
+// Taken from Agentloft (https://github.com/agentloft/agentloft, Apache-2.0) at 3a35dcf: crates/loft-ui/src/model_picker.rs, and changed: without the compact-when-idle switch (a setting of the host's); a model picked is always asked for by its id, the agent's default too; on a phone it is a sheet as Claude's app shows it (`sheet`).
 //! The model picker: one popover for the agent, its model and how hard it
 //! thinks. Search on top with the agents as tabs, the models on the left,
 //! a reasoning-effort ladder for the highlighted model on the right.
@@ -19,6 +19,8 @@ use gpui_kit::{
 };
 use loft_protocol::{HarnessId, ModelInfo, PermissionMode, ThreadId};
 
+mod sheet;
+
 pub enum PickerEvent {
     Close,
 }
@@ -34,6 +36,8 @@ pub struct ModelPicker {
     /// the thread's setting.
     effort_cursor: Option<usize>,
     scroll: ScrollHandle,
+    /// The page shown on a phone, where the picker is a sheet.
+    sheet_page: sheet::SheetPage,
     _subs: Vec<Subscription>,
 }
 
@@ -80,6 +84,7 @@ impl ModelPicker {
             highlighted: 0,
             effort_cursor: None,
             scroll: ScrollHandle::new(),
+            sheet_page: sheet::SheetPage::default(),
             _subs: subs,
         }
     }
@@ -94,6 +99,7 @@ impl ModelPicker {
         self.search.update(cx, |s, cx| s.set_value("", window, cx));
         self.query.clear();
         self.effort_cursor = None;
+        self.sheet_page = sheet::SheetPage::default();
         let snap = self.snapshot(cx);
         self.highlighted = snap
             .models
@@ -740,6 +746,9 @@ impl Render for ModelPicker {
         if self.highlighted >= snap.models.len() {
             self.highlighted = snap.models.len().saturating_sub(1);
         }
+        if p.phone {
+            return self.render_sheet(&snap, &p, cx);
+        }
         v_flex()
             .w(px(width))
             .rounded(px(14.))
@@ -806,6 +815,7 @@ impl Render for ModelPicker {
                     .child(self.render_efforts(&snap, narrow, &p, cx)),
             )
             .child(self.render_permissions(&snap, &p, cx))
+            .into_any_element()
     }
 }
 

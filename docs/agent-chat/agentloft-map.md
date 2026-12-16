@@ -60,7 +60,7 @@ Everything else in `loft-ui` (panels, settings, device, browser, slides, docs, a
 ## Found while copying
 
 - The harnesses, the thread actor and the client need tokio (ADR-0010); code-code's engine uses smol (see the risks in `plan.md`).
-- `loft-protocol` is taken whole (D-04), app-only types included.
+- `loft-protocol` is taken whole (D-04), app-only types included, copied to `crates/agent-chat/protocol` and changed (D-09).
 - `thread.rs` reaches into `loft-core`'s `handoff`, `titles`, `suggestions`, `limits`, `item_pages`, `pull_requests` and `cleanup`, and into `loft-store` and `loft-git` (checkpoints around turns).
 
 - `items.rs`, `ask.rs` and the helpers they use compiled on gpui-kit 0.13 without a change. What changed is `gpui_kit::open_window`, which opens the window asynchronously now (`windows.rs`).

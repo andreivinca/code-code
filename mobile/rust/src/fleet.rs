@@ -1,0 +1,141 @@
+//! The machines the phone knows: their profiles, kept, and the connections
+//! to them, kept up while the app runs.
+
+use std::cell::RefCell;
+use std::collections::HashMap;
+use std::rc::Rc;
+use std::sync::Arc;
+
+use agent_chat_ui::windows::AppEnv;
+use anyhow::Result;
+use gpui_kit::{AppContext as _, Context, Entity, Subscription};
+
+use crate::chats::{Chats, SharedChats};
+use crate::machine::{Dial, Machine, Pinned};
+use crate::profiles::{Place, Profile, Profiles};
+
+/// The machines the phone knows. It changes when one of them does: its
+/// connection, its projects.
+pub struct Fleet {
+    profiles: Profiles,
+    chats: SharedChats,
+    dial: Arc<dyn Dial>,
+    /// The machines connected to since the app started, by profile id.
+    machines: HashMap<String, Joined>,
+}
+
+/// A machine connected to, and what follows it: the host key it trusts, and
+/// its changes, which are the fleet's.
+struct Joined {
+    machine: Entity<Machine>,
+    _pinned: Subscription,
+    _changed: Subscription,
+}
+
+impl Fleet {
+    /// The machines of `profiles`, reached through `dial`, with the `chats`
+    /// of their folders.
+    pub fn new(profiles: Profiles, chats: Chats, dial: Arc<dyn Dial>) -> Self {
+        Self { profiles, chats: Rc::new(RefCell::new(chats)), dial, machines: HashMap::new() }
+    }
+
+    pub fn profiles(&self) -> &Profiles {
+        &self.profiles
+    }
+
+    /// What the phone keeps of the chats of the machines' folders.
+    pub fn chats(&self) -> &SharedChats {
+        &self.chats
+    }
+
+    /// Machine `id`, if the phone has connected to it since the app started.
+    pub fn connected(&self, id: &str) -> Option<&Entity<Machine>> {
+        self.machines.get(id).map(|joined| &joined.machine)
+    }
+
+    /// Connect to every machine, as the list of them shows them all.
+    pub fn connect_all(&mut self, cx: &mut Context<Self>) {
+        let ids: Vec<String> = self.profiles.machines().iter().map(|profile| profile.id.clone()).collect();
+        for id in ids {
+            self.machine(&id, cx);
+        }
+    }
+
+    /// Machine `id`, connecting to it the first time; `None` when no profile has the id.
+    pub fn machine(&mut self, id: &str, cx: &mut Context<Self>) -> Option<Entity<Machine>> {
+        if let Some(joined) = self.machines.get(id) {
+            return Some(joined.machine.clone());
+        }
+        let profile = self.profiles.machine(id)?.clone();
+        let (dial, runtime) = (self.dial.clone(), cx.global::<AppEnv>().runtime.clone());
+        let machine = cx.new(|cx| Machine::new(profile, dial, runtime, cx));
+        let pinned = cx.subscribe(&machine, |fleet, machine, Pinned(fingerprint), cx| {
+            let id = machine.read(cx).profile().id.clone();
+            fleet.pin(&id, fingerprint, cx);
+        });
+        let changed = cx.observe(&machine, |_, _, cx| cx.notify());
+        self.machines.insert(id.to_owned(), Joined { machine: machine.clone(), _pinned: pinned, _changed: changed });
+        Some(machine)
+    }
+
+    /// Keep `profile`, a new machine's or a changed one's, and connect to it,
+    /// again for a changed one.
+    pub fn put(&mut self, profile: Profile, cx: &mut Context<Self>) -> Result<()> {
+        self.profiles.put(profile.clone())?;
+        match self.machines.get(&profile.id) {
+            Some(joined) => joined.machine.update(cx, |machine, cx| machine.set_profile(profile, cx)),
+            None => {
+                self.machine(&profile.id, cx);
+            }
+        }
+        cx.notify();
+        Ok(())
+    }
+
+    /// Keep `fingerprint` as machine `id`'s host key, which its first
+    /// connection showed; the connection goes on.
+    fn pin(&mut self, id: &str, fingerprint: &str, cx: &mut Context<Self>) {
+        let Some(profile) = self.profiles.machine(id) else {
+            return;
+        };
+        let pinned = Profile { fingerprint: Some(fingerprint.to_owned()), ..profile.clone() };
+        if let Err(err) = self.profiles.put(pinned) {
+            tracing::warn!("couldn't keep the host key of {id}: {err:#}");
+        }
+        cx.notify();
+    }
+
+    /// Trust `fingerprint` as machine `id`'s new host key, and connect with it.
+    pub fn trust(&mut self, id: &str, fingerprint: &str, cx: &mut Context<Self>) -> Result<()> {
+        let Some(profile) = self.profiles.machine(id) else {
+            return Ok(());
+        };
+        let trusted = Profile { fingerprint: Some(fingerprint.to_owned()), ..profile.clone() };
+        self.put(trusted, cx)
+    }
+
+    /// Forget machine `id`, its chats' threads too, and drop its connection;
+    /// nothing changes on it.
+    pub fn forget(&mut self, id: &str, cx: &mut Context<Self>) -> Result<()> {
+        self.machines.remove(id);
+        self.profiles.remove(id)?;
+        self.chats.borrow_mut().forget(id)?;
+        cx.notify();
+        Ok(())
+    }
+
+    /// The user is at `place` now, to come back to there next time.
+    pub fn visit(&mut self, place: Option<Place>) {
+        if let Err(err) = self.profiles.visit(place) {
+            tracing::warn!("couldn't keep where the user is: {err:#}");
+        }
+    }
+
+    /// The app came back to the foreground, or the network changed: the
+    /// machines not reached are tried again now.
+    pub fn resume(&self, cx: &mut Context<Self>) {
+        for joined in self.machines.values() {
+            joined.machine.update(cx, |machine, cx| machine.resume(cx));
+        }
+    }
+}

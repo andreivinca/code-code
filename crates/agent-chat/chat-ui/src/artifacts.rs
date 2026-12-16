@@ -3,6 +3,8 @@
 //! lists. Opening one asks the program showing the chat to open it in the browser
 //! ([`crate::store::StoreEvent::OpenArtifact`]).
 
+use std::collections::HashSet;
+
 use gpui_kit::assets::IconName;
 use gpui_kit::component::{Icon, Sizable as _, h_flex, v_flex};
 use gpui_kit::{
@@ -10,7 +12,7 @@ use gpui_kit::{
     SharedString, StatefulInteractiveElement as _, Styled as _, div, px,
 };
 use loft_client::model::ThreadModel;
-use loft_protocol::{Item, ItemBody, ItemStatus, ThreadId};
+use loft_protocol::{Item, ItemBody, ItemId, ItemStatus, ThreadId, code_code_op};
 
 use crate::store::AppStore;
 use crate::theme::Palette;
@@ -52,7 +54,7 @@ pub(crate) fn published(item: &Item) -> Option<Published> {
 /// once, as its newest publish says.
 pub(crate) fn of_thread(model: &ThreadModel) -> Vec<Published> {
     let mut artifacts: Vec<Published> = Vec::new();
-    for published in model.items.iter().rev().filter_map(published) {
+    for published in work_items(model).into_iter().rev().filter_map(published) {
         if !artifacts.iter().any(|known| known.key() == published.key()) {
             artifacts.push(published);
         }
@@ -60,16 +62,12 @@ pub(crate) fn of_thread(model: &ThreadModel) -> Vec<Published> {
     artifacts
 }
 
-/// The operation of a call of one of code-code's MCP tools, however the agent names it
-/// (`mcp__code-code__publish_artifact`, `mcp_code-code_publish_artifact`).
-fn code_code_op<'a>(tool: &'a str, title: &'a str) -> Option<&'a str> {
-    if let Some((_, op)) = tool.split_once("code-code__") {
-        return Some(op);
-    }
-    if let Some(op) = tool.strip_prefix("mcp_code-code_") {
-        return Some(op);
-    }
-    (tool == "Other").then(|| title.strip_prefix("@code-code/")).flatten()
+/// The items `model`'s work is among, in order: the work of the turns not loaded yet
+/// (their outline's), then the items loaded, each item once.
+pub(crate) fn work_items(model: &ThreadModel) -> Vec<&Item> {
+    let loaded: HashSet<&ItemId> = model.items.iter().map(|item| &item.id).collect();
+    let outlined = model.not_loaded().flat_map(|turn| &turn.work).filter(|item| !loaded.contains(&item.id));
+    outlined.chain(&model.items).collect()
 }
 
 /// The JSON a tool answered with `output`: as it is, or as the text of its first block.
@@ -127,20 +125,87 @@ pub(crate) fn card(store: &Entity<AppStore>, thread_id: &ThreadId, item: &Item, 
 
 #[cfg(test)]
 mod tests {
-    use super::{answer_of, code_code_op};
+    use loft_client::model::ThreadModel;
+    use loft_protocol::{Item, ItemBody, ItemId, ItemStatus, Snapshot, Thread, ThreadId, ToolKind, TurnOutline};
 
-    #[test]
-    fn every_agent_names_code_codes_tools_its_own_way() {
-        assert_eq!(code_code_op("mcp__code-code__publish_artifact", ""), Some("publish_artifact"));
-        assert_eq!(code_code_op("mcp_code-code_publish_artifact", ""), Some("publish_artifact"));
-        assert_eq!(code_code_op("Other", "@code-code/publish_artifact"), Some("publish_artifact"));
-        assert_eq!(code_code_op("mcp__agentloft__spawn_thread", ""), None);
-    }
+    use super::{answer_of, of_thread, work_items};
 
     #[test]
     fn the_answer_is_read_bare_or_from_its_text_block() {
         assert_eq!(answer_of(r#"{"version": 2}"#).unwrap()["version"], 2);
         assert_eq!(answer_of(r#"[{"type":"text","text":"{\"version\": 3}"}]"#).unwrap()["version"], 3);
         assert!(answer_of("not json").is_none());
+    }
+
+    /// A long thread's artifacts are also those its turns not loaded yet published,
+    /// which their outline carries.
+    #[test]
+    fn a_long_thread_lists_what_its_turns_not_loaded_published() {
+        let earlier = TurnOutline { message: message(1), reply: String::new(), work: vec![publish(2, "Plan")] };
+        let model = model(vec![earlier], vec![message(10), publish(11, "Report")]);
+        let titles: Vec<String> = of_thread(&model).into_iter().map(|artifact| artifact.title).collect();
+        assert_eq!(titles, ["Report", "Plan"]);
+    }
+
+    /// A subagent of a turn not loaded yet that an event brought since counts once, as
+    /// the event says.
+    #[test]
+    fn work_that_came_since_its_outline_counts_once_as_it_came() {
+        let mut subagent = item(2, ItemBody::ToolCall {
+            tool: "Agent".into(),
+            tool_kind: ToolKind::Subagent,
+            title: "Review the plan".into(),
+            input: serde_json::json!({}),
+            output: None,
+            is_error: false,
+        });
+        subagent.status = ItemStatus::InProgress;
+        let mut finished = subagent.clone();
+        finished.status = ItemStatus::Completed;
+        let earlier = TurnOutline { message: message(1), reply: String::new(), work: vec![subagent] };
+        let model = model(vec![earlier], vec![finished.clone(), message(10)]);
+        let work: Vec<&Item> = work_items(&model).into_iter().filter(|item| item.id == finished.id).collect();
+        assert_eq!(work, [&finished]);
+    }
+
+    fn model(outline: Vec<TurnOutline>, items: Vec<Item>) -> ThreadModel {
+        let thread: Thread = serde_json::from_value(serde_json::json!({
+            "id": "t", "project_id": "p", "title": "t", "harness": "claude", "cwd": "/src",
+            "model": null, "permission_mode": null, "native_session_id": null,
+            "status": "idle", "created_at_ms": 0, "updated_at_ms": 0,
+        }))
+        .unwrap();
+        let snapshot =
+            Snapshot::Thread { seq: 0, thread, turns: Vec::new(), items, requests: Vec::new(), queue: Vec::new(), older: true, outline };
+        ThreadModel::from_snapshot(snapshot).unwrap()
+    }
+
+    fn message(ordinal: u64) -> Item {
+        item(ordinal, ItemBody::UserMessage { text: "Go on".into(), attachments: Vec::new() })
+    }
+
+    fn publish(ordinal: u64, title: &str) -> Item {
+        item(ordinal, ItemBody::ToolCall {
+            tool: "mcp__code-code__publish_artifact".into(),
+            tool_kind: ToolKind::Mcp,
+            title: "Publish".into(),
+            input: serde_json::json!({ "title": title }),
+            output: Some(r#"{"version": 1}"#.into()),
+            is_error: false,
+        })
+    }
+
+    fn item(ordinal: u64, body: ItemBody) -> Item {
+        Item {
+            id: ItemId::new(),
+            thread_id: ThreadId("t".into()),
+            turn_id: None,
+            ordinal,
+            status: ItemStatus::Completed,
+            body,
+            updated_at_ms: 0,
+            parent_id: None,
+            started_at_ms: None,
+        }
     }
 }

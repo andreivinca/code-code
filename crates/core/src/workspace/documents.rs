@@ -18,7 +18,7 @@ use super::tab_list::TabList;
 use super::Focus;
 use crate::document::{self, DiskVersion, TextFormat};
 use crate::events::{DocumentId, FrontendId};
-use crate::git::Change;
+use crate::git::{Change, ChangeKind};
 use crate::paths::{self, same_path};
 use crate::plugin::view::View;
 use crate::runtime;
@@ -649,7 +649,13 @@ impl Workspace {
     }
 
     /// Show `change`'s diff in a read-only tab (reusing that file's diff tab if open).
+    /// An image's diff has no lines to show, so a changed image still on the disk
+    /// opens as its picture instead.
     pub fn open_diff(&mut self, change: Change, root: PathBuf) {
+        if document::is_image(&change.path) && change.kind != ChangeKind::Deleted {
+            self.open_file(&change.path, true);
+            return;
+        }
         let existing = self.docs.position(|d| d.is_diff() && d.path == change.path);
         let ix = match existing {
             Some(ix) => {
@@ -887,6 +893,19 @@ mod tests {
         let change = Change { path: "README.md".into(), rel: "README.md".into(), kind: ChangeKind::Modified, original: None };
         let doc = Document::new("README.md".into(), Content::Diff { change, root: ".".into(), patch: None });
         assert_eq!(doc.file_view(), None);
+    }
+
+    #[test]
+    fn an_image_s_changes_open_as_its_picture_unless_it_was_deleted() {
+        let dir = scratch_dir("image-changes");
+        let change = |kind| Change { path: dir.join("icon.png"), rel: "icon.png".into(), kind, original: None };
+        workspace().update(|w| {
+            w.open_diff(change(ChangeKind::Untracked), dir.clone());
+            assert!(matches!(w.docs()[0].content, Content::Image));
+            w.open_diff(change(ChangeKind::Deleted), dir.clone());
+            assert_eq!(w.docs().len(), 2);
+            assert!(w.docs()[1].is_diff());
+        });
     }
 
     #[test]

@@ -1,0 +1,17 @@
+//! code-code on phones ([docs/mobile.md](../../../docs/mobile.md)): the
+//! machines the phone reaches over SSH ([`machine`]), their projects and
+//! folders, and the chat shared with the desktop (`agent-chat-ui`) with
+//! their agents, on a phone's screens ([`phone`]). A [`scripted`] machine
+//! inside the app plays a computer, to try it all without one.
+
+pub mod app;
+pub mod assets;
+pub mod chats;
+pub mod fleet;
+pub mod fonts;
+pub mod machine;
+pub mod phone;
+pub mod profiles;
+pub mod scripted;
+pub mod secrets;
+pub mod tools;
