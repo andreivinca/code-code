@@ -234,14 +234,11 @@ fn choice(
 ) -> AnyElement {
     let color = if chosen { p.accent } else { p.foreground };
     let detail_color = if chosen { p.accent } else { p.muted_foreground };
-    h_flex()
-        .id(id)
+    let content = h_flex()
         .px_4()
         .py_3()
         .gap_3()
         .items_center()
-        .cursor_pointer()
-        .active(|d| d.bg(p.hover))
         .child(
             v_flex()
                 .flex_1()
@@ -249,29 +246,22 @@ fn choice(
                 .child(div().text_size(TITLE_SIZE).font_weight(FontWeight::MEDIUM).text_color(color).child(title))
                 .children(detail.map(|detail| div().text_size(DETAIL_SIZE).text_color(detail_color).child(detail))),
         )
-        .when(chosen, |d| d.child(Icon::new(IconName::Check).size(CHECK_SIZE).text_color(p.accent)))
-        .on_click(on_click)
-        .test_support()
-        .into_any_element()
+        .when(chosen, |d| d.child(Icon::new(IconName::Check).size(CHECK_SIZE).text_color(p.accent)));
+    code_code_touch_kit::pressable(id, content, p.touch, p.hover, on_click)
 }
 
 /// A setting, `id`, saying `label` with its `value` and a chevron to its
 /// choices, doing `on_click` when tapped.
 fn setting(id: &'static str, label: &'static str, value: &str, p: &Palette, on_click: impl Fn(&ClickEvent, &mut Window, &mut App) + 'static) -> AnyElement {
-    h_flex()
-        .id(id)
+    let content = h_flex()
         .px_4()
         .py_4()
         .gap_2()
         .items_center()
-        .cursor_pointer()
-        .active(|d| d.bg(p.hover))
         .child(div().flex_1().text_size(TITLE_SIZE).child(label))
         .child(div().text_size(TITLE_SIZE).text_color(p.muted_foreground).child(value.to_owned()))
-        .child(Icon::new(IconName::ChevronRight).size(CHECK_SIZE).text_color(p.muted_foreground))
-        .on_click(on_click)
-        .test_support()
-        .into_any_element()
+        .child(Icon::new(IconName::ChevronRight).size(CHECK_SIZE).text_color(p.muted_foreground));
+    code_code_touch_kit::pressable(id, content, p.touch, p.hover, on_click)
 }
 
 /// A number of the thread's, `label` with its `value`.

@@ -1,0 +1,58 @@
+//! What a form is made of: cards of fields, its buttons and text to compare
+//! or copy, measured as Sabra2's.
+
+use code_code_touch_kit::GROUP_RADIUS;
+use gpui_kit::component::button::{Button, ButtonVariants as _};
+use gpui_kit::component::input::{Input, InputState};
+use gpui_kit::component::v_flex;
+use gpui_kit::prelude::FluentBuilder as _;
+use gpui_kit::{Div, ElementId, Entity, ParentElement as _, Pixels, SharedString, Styled as _, div, px};
+
+use super::{CARD_RADIUS, LG, MD, ROW_DETAIL_SIZE, ROW_TITLE_SIZE, SM, XS};
+use crate::phone::colors::Palette;
+
+/// The height of the main button of a form.
+const MAIN_BUTTON_HEIGHT: Pixels = px(48.);
+
+/// A card of fields, rounded as the groups of rows are.
+pub(in crate::phone) fn card(p: &Palette) -> Div {
+    v_flex().rounded(GROUP_RADIUS).bg(p.elevated).overflow_hidden()
+}
+
+/// A field of a card: what it is (`label`) over its `input`, under a line
+/// from the field above unless it is the `first`.
+pub(in crate::phone) fn field(label: &'static str, input: &Entity<InputState>, first: bool, p: &Palette) -> Div {
+    v_flex()
+        .ml(LG)
+        .pr(LG)
+        .pt(MD)
+        .pb(XS)
+        .when(!first, |d| d.border_t_1().border_color(p.border))
+        .child(div().text_size(ROW_DETAIL_SIZE).text_color(p.muted_foreground).child(label))
+        .child(Input::new(input).appearance(false).text_size(ROW_TITLE_SIZE))
+}
+
+/// The main button of a form, `id`, saying `label`, as wide as the page.
+pub(in crate::phone) fn main_button(id: impl Into<ElementId>, label: impl Into<SharedString>) -> Button {
+    Button::new(id).label(label.into()).primary().w_full().h(MAIN_BUTTON_HEIGHT).cursor_pointer()
+}
+
+/// Text to compare or copy, in the code font.
+pub(in crate::phone) fn code(text: impl Into<SharedString>, p: &Palette) -> Div {
+    div().p(MD).rounded(CARD_RADIUS).bg(p.elevated).font_family(p.mono.clone()).text_size(p.mono_size).child(text.into())
+}
+
+/// A button the width of the screen, `id`, saying `label`; `primary` for the
+/// screen's main action.
+pub(in crate::phone) fn action(id: impl Into<ElementId>, label: impl Into<SharedString>, primary: bool, p: &Palette) -> Button {
+    Button::new(id)
+        .label(label.into())
+        .h(p.touch)
+        .cursor_pointer()
+        .map(|button| if primary { button.primary() } else { button.outline() })
+}
+
+/// Where actions go, one under the other.
+pub(in crate::phone) fn actions() -> Div {
+    v_flex().gap(SM)
+}

@@ -3,7 +3,6 @@
 
 use std::path::PathBuf;
 
-use agent_chat_ui::theme::Palette;
 use code_code_core::plugin::remote::RemoteProjectInfo;
 use code_code_remote_client::{OutcomeUnknown, Session};
 use code_code_remote_protocol::Listing;
@@ -13,6 +12,7 @@ use gpui_kit::{Context, Entity, EventEmitter, InteractiveElement as _, IntoEleme
 
 use super::{Ask, PhoneScreen, ui};
 use crate::machine::Machine;
+use crate::phone::colors::Palette;
 
 /// The machine's folders.
 pub(super) struct BrowseScreen {
@@ -119,13 +119,17 @@ impl BrowseScreen {
         }));
     }
 
-    /// Look for the project at `path` in the machine's list, read once it is
-    /// connected, its opening having gone `unanswered`: shown when listed,
+    /// Look for the project opened at `path` in the machine's list, read once
+    /// it is connected, its opening having gone `unanswered`: shown when it is
+    /// the one project the list has at that path (never one in that folder),
     /// else why it went unanswered is.
     fn look_for(&mut self, path: PathBuf, unanswered: anyhow::Error, cx: &mut Context<Self>) {
         let projects = self.machine.read(cx).with_session(|session| async move { session.list_projects().await });
         self.opening = Some(cx.spawn(async move |this, cx| {
-            let listed = projects.await.ok().and_then(|projects| projects.into_iter().find(|project| project.path == path || project.dir == path));
+            let listed = projects.await.ok().and_then(|projects| {
+                let mut found = projects.into_iter().filter(|project| project.path == path);
+                found.next().filter(|_| found.next().is_none())
+            });
             let _ = this.update(cx, |this, cx| this.opened(listed.ok_or(unanswered), cx));
         }));
     }

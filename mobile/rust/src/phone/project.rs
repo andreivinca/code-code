@@ -15,18 +15,19 @@ use std::rc::Rc;
 
 use agent_chat_ui::chat::ChatView;
 use agent_chat_ui::store::{AppStore, HostActions, Open, StoreEvent};
-use agent_chat_ui::theme::Palette;
 use agent_chat_ui::windows::{self, AppEnv};
+use code_code_core::paths;
 use code_code_core::plugin::remote::RemoteProjectInfo;
+use code_code_touch_kit::with_rem_size;
 use gpui_kit::assets::IconName;
 use gpui_kit::component::v_flex;
 use gpui_kit::{AnyElement, AppContext as _, Context, Entity, EventEmitter, IntoElement, ParentElement as _, Pixels, Render, Styled as _, Subscription, Window, div, px};
 use loft_protocol::HarnessId;
 
-use super::rem_size::with_rem_size;
 use super::{Ask, PhoneScreen, ui};
 use crate::chats::{KeptActiveThreads, SharedChats};
 use crate::machine::Machine;
+use crate::phone::colors::Palette;
 
 use self::changes::ChangesView;
 use self::explorer::ExplorerView;
@@ -48,69 +49,61 @@ pub enum Page {
     Run,
 }
 
+/// How a page shows, in the project's list and in the bar of the pages.
+#[derive(Clone, Copy)]
+struct Described {
+    /// How its row and its place in the bar are named (`menu-…`, `page-…`).
+    name: &'static str,
+    /// What its row and its place in the bar say.
+    label: &'static str,
+    /// The icon of its row and of its place in the bar.
+    icon: IconName,
+    /// Whether the bar has a place for it; the chat has its own button.
+    in_bar: bool,
+}
+
 impl Page {
-    /// Every page, as the project's list shows them.
+    /// Every page, in the order the project's list shows them.
     const ALL: [Page; 5] = [Page::Chat, Page::Explorer, Page::Search, Page::Changes, Page::Run];
 
-    /// The pages the bottom bar switches between; the chat has its own button.
-    const BAR: [Page; 4] = [Page::Explorer, Page::Search, Page::Changes, Page::Run];
-
-    /// What its row and its place in the bar say.
-    fn label(self) -> &'static str {
-        match self {
-            Page::Chat => "Chat",
-            Page::Explorer => "Explorer",
-            Page::Search => "Search",
-            Page::Changes => "Changes",
-            Page::Run => "Run",
-        }
-    }
-
-    /// The icon of its row and of its place in the bar.
-    fn icon(self) -> IconName {
-        match self {
-            Page::Chat => IconName::MessageSquare,
-            Page::Explorer => IconName::FolderTree,
-            Page::Search => IconName::Search,
-            Page::Changes => IconName::GitCompare,
-            Page::Run => IconName::Play,
-        }
-    }
-
-    /// How its row and its place in the bar are named (`menu-…`, `page-…`).
-    fn name(self) -> &'static str {
-        match self {
-            Page::Chat => "chat",
-            Page::Explorer => "explorer",
-            Page::Search => "search",
-            Page::Changes => "changes",
-            Page::Run => "run",
-        }
+    /// How the page shows.
+    fn described(self) -> Described {
+        let (name, label, icon) = match self {
+            Page::Chat => ("chat", "Chat", IconName::MessageSquare),
+            Page::Explorer => ("explorer", "Explorer", IconName::FolderTree),
+            Page::Search => ("search", "Search", IconName::Search),
+            Page::Changes => ("changes", "Changes", IconName::GitCompare),
+            Page::Run => ("run", "Run", IconName::Play),
+        };
+        Described { name, label, icon, in_bar: self != Page::Chat }
     }
 }
 
-/// The screen of a project's pages, or of the Lead's chat.
+/// The screen of a project's pages, or of the Lead's chat. Each page is
+/// made the first time it shows, and kept, as it was left, while the screen is.
 pub struct ProjectScreen {
-    /// The machine's profile id.
-    machine: String,
-    /// The project; `None` for the Lead.
+    machine: Entity<Machine>,
+    /// The folder the chat's agents work in.
+    dir: String,
+    /// Where the chat's threads are kept.
+    chats: SharedChats,
+    /// The project; `None` for the Lead, which has only its chat.
     project: Option<RemoteProjectInfo>,
-    chat: Entity<ChatView>,
-    /// The project's pages besides the chat; `None` for the Lead, which has none.
-    review: Option<Review>,
+    chat: Option<Chat>,
+    explorer: Option<Entity<ExplorerView>>,
+    search: Option<Entity<SearchView>>,
+    changes: Option<Entity<ChangesView>>,
+    run: Option<Entity<RunView>>,
     page: Page,
     /// Whether the user sees the screen.
     visible: bool,
-    /// Keeps the thread the chat shows whenever it changes.
-    _shown: Subscription,
 }
 
-/// A project's pages besides its chat.
-struct Review {
-    explorer: Entity<ExplorerView>,
-    search: Entity<SearchView>,
-    changes: Entity<ChangesView>,
-    run: Entity<RunView>,
+/// The chat of a project or of the Lead, once it showed.
+struct Chat {
+    view: Entity<ChatView>,
+    /// Keeps the thread the chat shows whenever it changes.
+    _shown: Subscription,
 }
 
 impl EventEmitter<Ask> for ProjectScreen {}
@@ -120,45 +113,52 @@ impl PhoneScreen for ProjectScreen {
         self.visible = visible;
         self.follow_run(cx);
     }
+
+    /// The Explorer goes up to the folder above the one it shows.
+    fn go_back(&mut self, _: &mut Window, cx: &mut Context<Self>) -> bool {
+        match (&self.explorer, self.page) {
+            (Some(explorer), Page::Explorer) => explorer.update(cx, |explorer, cx| explorer.go_up(cx)),
+            _ => false,
+        }
+    }
 }
 
 impl ProjectScreen {
     /// The chat of `machine`'s Lead, in its home folder `home`, its threads kept in `chats`.
     pub(super) fn lead(machine: Entity<Machine>, home: String, chats: SharedChats, window: &mut Window, cx: &mut Context<Self>) -> Self {
-        Self::new(machine, home, None, chats, window, cx)
+        let mut screen = Self::new(machine, home, None, chats);
+        screen.show(Page::Chat, window, cx);
+        screen
     }
 
     /// `project` of `machine`: its chat, where its agents work in its folder,
     /// its threads kept in `chats`, its explorer, search, changes and run.
-    pub(super) fn project(machine: Entity<Machine>, project: RemoteProjectInfo, chats: SharedChats, window: &mut Window, cx: &mut Context<Self>) -> Self {
-        Self::new(machine, project.dir.to_string_lossy().into_owned(), Some(project), chats, window, cx)
+    pub(super) fn project(machine: Entity<Machine>, project: RemoteProjectInfo, chats: SharedChats) -> Self {
+        Self::new(machine, project.dir.to_string_lossy().into_owned(), Some(project), chats)
     }
 
-    /// The chat of folder `dir` of `machine`, on the thread it showed last as
-    /// `chats` keeps it, with `project`'s pages beside it.
-    fn new(machine: Entity<Machine>, dir: String, project: Option<RemoteProjectInfo>, chats: SharedChats, window: &mut Window, cx: &mut Context<Self>) -> Self {
-        let id = machine.read(cx).profile().id.clone();
-        let (store, chat) = chat(&machine, dir.clone(), window, cx);
-        store.update(cx, |store, _| store.set_active_threads(Rc::new(KeptActiveThreads::new(chats.clone(), id.clone(), dir.clone()))));
-        let last = chats.borrow().shown(&id, &dir);
-        if let Some(thread) = last {
-            chat.update(cx, |chat, cx| chat.open_listed(thread, cx));
+    /// The pages of folder `dir` of `machine`, `project`'s when it is one,
+    /// none made yet.
+    fn new(machine: Entity<Machine>, dir: String, project: Option<RemoteProjectInfo>, chats: SharedChats) -> Self {
+        Self { machine, dir, chats, project, chat: None, explorer: None, search: None, changes: None, run: None, page: Page::Chat, visible: false }
+    }
+
+    /// The chat, made the first time: on the thread it showed last, as the
+    /// kept chats say, keeping the thread it shows from then on.
+    fn open_chat(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if self.chat.is_some() {
+            return;
         }
-        let shown = remember_shown(&chat, chats, id, dir, cx);
+        let id = self.machine.read(cx).profile().id.clone();
+        let (store, view) = chat(&self.machine, self.dir.clone(), window, cx);
+        store.update(cx, |store, _| store.set_active_threads(Rc::new(KeptActiveThreads::new(self.chats.clone(), id.clone(), self.dir.clone()))));
+        let last = self.chats.borrow().shown(&id, &self.dir);
+        if let Some(thread) = last {
+            view.update(cx, |view, cx| view.open_listed(thread, cx));
+        }
+        let shown = remember_shown(&view, self.chats.clone(), id, self.dir.clone(), cx);
         cx.subscribe_in(&store, window, Self::follow).detach();
-        let review = project.clone().map(|project| {
-            let explorer = cx.new(|_| ExplorerView::new(machine.clone(), project.clone()));
-            let search = cx.new(|cx| SearchView::new(machine.clone(), project.clone(), window, cx));
-            let changes = cx.new(|cx| ChangesView::new(machine.clone(), project.clone(), window, cx));
-            let run = cx.new(|_| RunView::new(machine.clone(), project));
-            cx.subscribe(&explorer, |_, _, ask: &Ask, cx| cx.emit(ask.clone())).detach();
-            cx.subscribe(&search, |_, _, ask: &Ask, cx| cx.emit(ask.clone())).detach();
-            cx.subscribe(&changes, |_, _, ask: &Ask, cx| cx.emit(ask.clone())).detach();
-            cx.subscribe(&run, |_, _, ask: &Ask, cx| cx.emit(ask.clone())).detach();
-            Review { explorer, search, changes, run }
-        });
-        let machine = machine.read(cx).profile().id.clone();
-        Self { machine, project, chat, review, page: Page::Chat, visible: false, _shown: shown }
+        self.chat = Some(Chat { view, _shown: shown });
     }
 
     /// Do what the chat's `event` asks of the phone: show a file of the
@@ -169,25 +169,40 @@ impl ProjectScreen {
                 let Some(cwd) = store.read(cx).thread_cwd(thread_id, cx) else {
                     return;
                 };
-                cx.emit(Ask::File { machine: self.machine.clone(), project: self.project.clone(), path: join(&cwd, rel_path) });
+                let machine = self.machine.read(cx).profile().id.clone();
+                cx.emit(Ask::File { machine, project: self.project.clone(), path: paths::spelled_join(&cwd, rel_path) });
             }
-            StoreEvent::OpenTurnDiff { path: None, .. } if self.review.is_some() => self.show(Page::Changes, window, cx),
+            StoreEvent::OpenTurnDiff { path: None, .. } if self.project.is_some() => self.show(Page::Changes, window, cx),
             StoreEvent::Browse { url } => cx.open_url(url),
             _ => {}
         }
     }
 
-    /// Show `page`, its view loading what it shows.
+    /// Show `page`, made the first time, its view loading what it shows. The
+    /// Lead shows only its chat.
     pub(super) fn show(&mut self, page: Page, window: &mut Window, cx: &mut Context<Self>) {
-        self.page = page;
-        if let Some(review) = &self.review {
-            match page {
-                Page::Chat => {}
-                Page::Explorer => review.explorer.update(cx, |explorer, cx| explorer.load(cx)),
-                Page::Search => review.search.update(cx, |search, cx| search.load(window, cx)),
-                Page::Changes => review.changes.update(cx, |changes, cx| changes.load(cx)),
-                Page::Run => {}
+        let (machine, project) = (self.machine.clone(), self.project.clone());
+        self.page = match project {
+            Some(_) => page,
+            None => Page::Chat,
+        };
+        match (self.page, project) {
+            (Page::Explorer, Some(project)) => {
+                let explorer = made(&mut self.explorer, |cx| cx.new(|_| ExplorerView::new(machine, project)), cx);
+                explorer.update(cx, |explorer, cx| explorer.load(cx));
             }
+            (Page::Search, Some(project)) => {
+                let search = made(&mut self.search, |cx| cx.new(|cx| SearchView::new(machine, project, window, cx)), cx);
+                search.update(cx, |search, cx| search.load(window, cx));
+            }
+            (Page::Changes, Some(project)) => {
+                let changes = made(&mut self.changes, |cx| cx.new(|cx| ChangesView::new(machine, project, window, cx)), cx);
+                changes.update(cx, |changes, cx| changes.load(cx));
+            }
+            (Page::Run, Some(project)) => {
+                made(&mut self.run, |cx| cx.new(|_| RunView::new(machine, project)), cx);
+            }
+            _ => self.open_chat(window, cx),
         }
         self.follow_run(cx);
         cx.notify();
@@ -195,25 +210,38 @@ impl ProjectScreen {
 
     /// Tell the Run page whether the user sees it: while the screen is seen, on that page.
     fn follow_run(&self, cx: &mut Context<Self>) {
-        if let Some(review) = &self.review {
+        if let Some(run) = &self.run {
             let shown = self.visible && self.page == Page::Run;
-            review.run.update(cx, |run, cx| run.set_shown(shown, cx));
+            run.update(cx, |run, cx| run.set_shown(shown, cx));
         }
     }
 
     /// The bottom bar of a project's page other than the chat: the other pages,
     /// and the chat's round button at its end.
     fn bar(&self, p: &Palette, cx: &mut Context<Self>) -> Option<AnyElement> {
-        if self.review.is_none() || self.page == Page::Chat {
+        if self.project.is_none() || self.page == Page::Chat {
             return None;
         }
-        let pages = Page::BAR.map(|page| {
-            let id = format!("page-{}", page.name());
-            ui::bar_item(id, page.icon(), page.label(), self.page == page, p, cx.listener(move |this, _, window, cx| this.show(page, window, cx)))
+        let pages = Page::ALL.into_iter().filter(|page| page.described().in_bar).map(|page| {
+            let described = page.described();
+            let id = format!("page-{}", described.name);
+            ui::bar_item(id, described.icon, described.label, self.page == page, p, cx.listener(move |this, _, window, cx| this.show(page, window, cx)))
         });
-        let chat = ui::bar_button("page-chat", Page::Chat.icon(), p, cx.listener(|this, _, window, cx| this.show(Page::Chat, window, cx)));
+        let chat = ui::bar_button("page-chat", Page::Chat.described().icon, p, cx.listener(|this, _, window, cx| this.show(Page::Chat, window, cx)));
         Some(ui::bar(pages, chat, p).into_any_element())
     }
+}
+
+/// The page view in `slot`, made with `make` the first time, what it asks
+/// passed on to the phone.
+fn made<V: EventEmitter<Ask>>(slot: &mut Option<Entity<V>>, make: impl FnOnce(&mut Context<ProjectScreen>) -> Entity<V>, cx: &mut Context<ProjectScreen>) -> Entity<V> {
+    if let Some(view) = slot {
+        return view.clone();
+    }
+    let view = make(cx);
+    cx.subscribe(&view, |_, _, ask: &Ask, cx| cx.emit(ask.clone())).detach();
+    *slot = Some(view.clone());
+    view
 }
 
 /// The chat of folder `dir` of `machine`, starting on its list of threads,
@@ -258,41 +286,17 @@ fn remember_shown(chat: &Entity<ChatView>, chats: SharedChats, machine: String, 
     })
 }
 
-/// The file `rel` of the machine's folder `dir`, as the machine writes paths
-/// (Windows' too): `rel` itself when it is whole.
-fn join(dir: &str, rel: &str) -> String {
-    let whole = rel.starts_with(['/', '\\']) || rel.as_bytes().get(1) == Some(&b':');
-    if whole {
-        return rel.to_owned();
-    }
-    let separator = if dir.contains('\\') && !dir.contains('/') { '\\' } else { '/' };
-    format!("{}{separator}{rel}", dir.trim_end_matches(['/', '\\']))
-}
-
 impl Render for ProjectScreen {
     fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let p = Palette::of(cx);
-        let shown: AnyElement = match (&self.review, self.page) {
-            (Some(review), Page::Explorer) => review.explorer.clone().into_any_element(),
-            (Some(review), Page::Search) => review.search.clone().into_any_element(),
-            (Some(review), Page::Changes) => review.changes.clone().into_any_element(),
-            (Some(review), Page::Run) => review.run.clone().into_any_element(),
-            _ => with_rem_size(CHAT_REM_SIZE, self.chat.clone()).into_any_element(),
+        let shown: Option<AnyElement> = match self.page {
+            Page::Explorer => self.explorer.clone().map(IntoElement::into_any_element),
+            Page::Search => self.search.clone().map(IntoElement::into_any_element),
+            Page::Changes => self.changes.clone().map(IntoElement::into_any_element),
+            Page::Run => self.run.clone().map(IntoElement::into_any_element),
+            Page::Chat => self.chat.as_ref().map(|chat| with_rem_size(CHAT_REM_SIZE, chat.view.clone()).into_any_element()),
         };
         let bar = self.bar(&p, cx);
-        v_flex().size_full().child(div().flex_1().min_h_0().child(shown)).children(bar)
-    }
-}
-
-#[cfg(test)]
-mod tests {
-    use super::join;
-
-    #[test]
-    fn a_file_is_named_as_its_machine_names_it() {
-        assert_eq!(join("/home/me/api", "src/session.rs"), "/home/me/api/src/session.rs");
-        assert_eq!(join("C:\\work\\api\\", "src\\session.rs"), "C:\\work\\api\\src\\session.rs");
-        assert_eq!(join("C:\\work\\api", "D:\\other.rs"), "D:\\other.rs");
-        assert_eq!(join("/home/me/api", "/etc/hosts"), "/etc/hosts");
+        v_flex().size_full().child(div().flex_1().min_h_0().children(shown)).children(bar)
     }
 }

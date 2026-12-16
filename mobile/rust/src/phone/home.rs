@@ -9,7 +9,6 @@ mod agents;
 use std::collections::{HashMap, HashSet};
 
 use agent_chat_ui::active::{ActiveDot, dot as thread_dot, shown_dots};
-use agent_chat_ui::theme::Palette;
 use code_code_core::plugin::remote::RemoteProjectInfo;
 use gpui_kit::assets::IconName;
 use gpui_kit::component::menu::{ContextMenuExt as _, PopupMenuItem};
@@ -25,6 +24,7 @@ use self::agents::AgentWatch;
 use super::{Ask, PhoneScreen, ui};
 use crate::fleet::Fleet;
 use crate::machine::Connection;
+use crate::phone::colors::Palette;
 use crate::profiles::Profile;
 
 /// The height of a machine's band: a row of Sabra2's grouped lists.
@@ -235,13 +235,14 @@ impl HomeScreen {
         let states: Vec<_> = threads.iter().map(|thread| thread.state).collect();
         let shown = shown_dots(&states);
         let hidden = threads.len() - shown.len();
+        let drawn_as_in_chat = agent_chat_ui::theme::Palette::of(cx);
         let dots = threads.into_iter().enumerate().filter(|(at, _)| shown.contains(at)).map(|(_, thread)| {
             let (machine, project) = (id.to_owned(), project.clone());
             div()
                 .id(SharedString::from(format!("{id}-project-{ix}-thread-{}", thread.id.0)))
                 .p(DOT_PADDING)
                 .cursor_pointer()
-                .child(thread_dot(thread.state, p))
+                .child(thread_dot(thread.state, &drawn_as_in_chat))
                 .on_click(cx.listener(move |home, _, _, cx| {
                     cx.stop_propagation();
                     home.open_thread(&machine, project.clone(), thread.id.clone(), cx);

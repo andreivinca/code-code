@@ -4,10 +4,12 @@
 
 use std::path::{Path, PathBuf};
 
-use anyhow::{Context as _, Result};
+use anyhow::Result;
 use code_code_core::plugin::remote::RemoteProjectInfo;
 use code_code_remote_client::ssh::Target;
 use serde::{Deserialize, Serialize};
+
+use crate::kept;
 
 /// The file the profiles are kept in, in the app's folder.
 const FILE: &str = "machines.json";
@@ -61,11 +63,7 @@ impl Profiles {
     /// The profiles kept in the folder `dir`, none on a first start.
     pub fn load(dir: &Path) -> Result<Self> {
         let path = dir.join(FILE);
-        let saved = match std::fs::read_to_string(&path) {
-            Ok(text) => serde_json::from_str(&text).with_context(|| format!("{} is damaged", path.display()))?,
-            Err(err) if err.kind() == std::io::ErrorKind::NotFound => Saved::default(),
-            Err(err) => return Err(err).with_context(|| format!("couldn't read {}", path.display())),
-        };
+        let saved = kept::load(&path)?;
         Ok(Self { path, saved })
     }
 
@@ -113,19 +111,9 @@ impl Profiles {
     fn change(&mut self, change: impl FnOnce(&mut Saved)) -> Result<()> {
         let mut saved = self.saved.clone();
         change(&mut saved);
-        self.save(&saved)?;
+        kept::save(&self.path, &saved)?;
         self.saved = saved;
         Ok(())
-    }
-
-    /// Write the file whole, so that a crash leaves the old one or the new one.
-    fn save(&self, saved: &Saved) -> Result<()> {
-        if let Some(dir) = self.path.parent() {
-            std::fs::create_dir_all(dir)?;
-        }
-        let written = self.path.with_extension("json.new");
-        std::fs::write(&written, serde_json::to_vec_pretty(saved)?)?;
-        std::fs::rename(&written, &self.path).with_context(|| format!("couldn't write {}", self.path.display()))
     }
 }
 

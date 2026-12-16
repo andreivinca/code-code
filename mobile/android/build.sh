@@ -4,7 +4,8 @@
 #
 #   mobile/android/build.sh            # -> mobile/android/dist/code-code.apk
 #
-# The image is built from the Dockerfile next to this script the first time.
+# The image is built from the Dockerfile next to this script on each run, from
+# Docker's cache unless the Dockerfile or the host user changed.
 # Cargo's registry and target folder and Gradle's caches live in Docker
 # volumes, so later builds are incremental; the debug key that signs the APK
 # too, so that a new build installs over the app on the phone.
@@ -14,9 +15,7 @@ here="$(cd "$(dirname "$0")" && pwd)"
 repo="$(cd "$here/../.." && pwd)"
 image=code-code-android-build
 
-if ! docker image inspect "$image" > /dev/null 2>&1; then
-    docker build -t "$image" --build-arg UID="$(id -u)" --build-arg GID="$(id -g)" "$here"
-fi
+docker build --quiet -t "$image" --build-arg UID="$(id -u)" --build-arg GID="$(id -g)" "$here" > /dev/null
 
 docker run --rm \
     -v "$repo:/work" \
@@ -28,7 +27,7 @@ docker run --rm \
     "$image" bash -euo pipefail -c '
         cd /work/mobile/android
         rm -rf gradle/app/build/jniLibs
-        cargo ndk -t arm64-v8a -P 26 -o gradle/app/build/jniLibs build -p code-code-android --release
+        cargo ndk -t arm64-v8a -P 26 -o gradle/app/build/jniLibs build -p code-code-android --release --locked
         gradle -p gradle --no-daemon assembleDebug
         libs="$(unzip -Z1 gradle/app/build/outputs/apk/debug/app-debug.apk | grep "^lib/")"
         if [ "$libs" != "lib/arm64-v8a/libcode_code_android.so" ]; then

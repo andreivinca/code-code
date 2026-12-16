@@ -34,7 +34,7 @@ code-code-core.workspace = true
 code-code-remote-client.workspace = true
 code-code-remote-protocol.workspace = true
 code-code-touch-kit.workspace = true
-gpui-kit = "0.13"
+gpui-kit.workspace = true
 tokio.workspace = true
 anyhow.workspace = true
 serde.workspace = true
@@ -49,7 +49,7 @@ tempfile = { workspace = true, optional = true }
 
 # The tests tap through the phone on the scripted machine.
 [dev-dependencies]
-gpui-kit = { version = "0.13", features = ["test-support"] }
+gpui-kit = { workspace = true, features = ["test-support"] }
 agent-chat-host.workspace = true
 loft-client.workspace = true
 loft-config.workspace = true

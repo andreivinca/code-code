@@ -8,6 +8,9 @@ ARG ANDROID_PLATFORM=36
 ARG BUILD_TOOLS=36.0.0
 ARG NDK=28.2.13676358
 ARG GRADLE=9.9.2
+# The Rust toolchain and cargo-ndk the app was last built and checked with.
+ARG RUST=1.100.1
+ARG CARGO_NDK=4.1.2
 # The host user's, so that what the build writes stays the user's.
 ARG UID=1000
 ARG GID=1000
@@ -64,5 +67,5 @@ RUN mkdir -p /target "$GRADLE_USER_HOME" /home/builder/.android \
 USER builder
 WORKDIR /work
 
-RUN curl -sSf https://sh.rustup.rs | sh -s -- -y --profile minimal --default-toolchain stable --target aarch64-linux-android \
-    && cargo install cargo-ndk --locked
+RUN curl -sSf https://sh.rustup.rs | sh -s -- -y --profile minimal --default-toolchain "${RUST}" --target aarch64-linux-android \
+    && cargo install cargo-ndk --version "${CARGO_NDK}" --locked

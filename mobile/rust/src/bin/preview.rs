@@ -6,13 +6,13 @@
 use std::sync::Arc;
 use std::time::Duration;
 
+use code_code_mobile::app::{self, SoftKeyboard};
 use code_code_mobile::assets::Assets;
 use code_code_mobile::chats::Chats;
-use code_code_mobile::fonts;
-use code_code_mobile::phone::{self, Phone, Setup};
+use code_code_mobile::phone::Setup;
 use code_code_mobile::profiles::{Profile, Profiles, new_id};
 use code_code_mobile::scripted::machine::ScriptedMachine;
-use gpui_kit::{AppContext as _, Bounds, TaskExt as _, WindowBounds, WindowOptions, px, size};
+use gpui_kit::{Bounds, WindowBounds, WindowOptions, px, size};
 use tracing_subscriber::EnvFilter;
 
 /// The time between the scripted agent's steps: slow enough to watch.
@@ -33,15 +33,11 @@ fn main() -> anyhow::Result<()> {
     let mut profiles = Profiles::load(&home.path().join("phone"))?;
     profiles.put(Profile { id: new_id(), name: "Scripted".into(), host: "scripted.lan".into(), port: 22, user: "me".into(), fingerprint: None })?;
     let chats = Chats::load(&home.path().join("phone"))?;
-    let setup = Setup { profiles, chats, dial: Arc::new(machine) };
-    let handle = runtime.handle().clone();
+    let setup = Setup { profiles, chats, dial: Arc::new(machine), runtime: runtime.handle().clone() };
     gpui_kit::application().with_assets(Assets).run(move |cx| {
-        fonts::add(cx);
-        gpui_kit::init(cx);
-        phone::init(handle, cx);
         let bounds = Bounds::centered(None, size(px(SCREEN.0), px(SCREEN.1)), cx);
         let options = WindowOptions { window_bounds: Some(WindowBounds::Windowed(bounds)), ..WindowOptions::default() };
-        gpui_kit::open_window(options, cx, move |window, cx| cx.new(|cx| Phone::new(setup, window, cx))).detach_and_log_err(cx);
+        app::install(setup, options, SoftKeyboard::default(), cx);
     });
     Ok(())
 }

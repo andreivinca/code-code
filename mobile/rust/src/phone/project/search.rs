@@ -2,7 +2,7 @@
 //! finds it, sought with the Search button beside the query, the keyboard's
 //! Search key or Enter. A match opens its file in the file viewer.
 
-use agent_chat_ui::theme::Palette;
+use code_code_core::paths;
 use code_code_core::plugin::remote::RemoteProjectInfo;
 use gpui_kit::assets::IconName;
 use gpui_kit::component::input::{Input, InputEvent, InputState};
@@ -11,6 +11,7 @@ use gpui_kit::{AnyElement, AppContext as _, Context, Entity, EventEmitter, IntoE
 
 use crate::keyboard::{self, Field, Followed};
 use crate::machine::Machine;
+use crate::phone::colors::Palette;
 use crate::phone::{Ask, ui};
 use crate::tools::{self, Found};
 
@@ -121,7 +122,7 @@ impl SearchView {
 
 /// `path` as it is under the project's folder `dir`, else whole.
 fn relative(dir: &str, path: &str) -> String {
-    path.strip_prefix(dir).map(|rest| rest.trim_start_matches(['/', '\\'])).unwrap_or(path).to_owned()
+    paths::spelled_below(path, dir).unwrap_or(path).to_owned()
 }
 
 impl Render for SearchView {

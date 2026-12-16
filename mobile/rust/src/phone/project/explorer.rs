@@ -1,13 +1,14 @@
 //! A project's Explorer page: its files as the desktop's explorer lists them, a
-//! folder at a time. A folder opens in place, a file in the file viewer; the
-//! header's back goes up to the folder above, and off the page from the top.
+//! folder at a time. A folder opens in place, a file in the file viewer; Back,
+//! the header's or the system's, goes up to the folder above, and off the page
+//! from the top.
 
-use agent_chat_ui::theme::Palette;
 use code_code_core::plugin::remote::RemoteProjectInfo;
 use gpui_kit::assets::IconName;
 use gpui_kit::{AnyElement, Context, Entity, EventEmitter, IntoElement, ParentElement as _, Render, SharedString, Task, Window};
 
 use crate::machine::Machine;
+use crate::phone::colors::Palette;
 use crate::phone::{Ask, ui};
 use crate::tools::{self, TreeRow};
 
@@ -74,17 +75,17 @@ impl ExplorerView {
         self.list(Some(path), false, cx);
     }
 
-    /// Go back: up to the row above the one shown, or off the page from the
-    /// project's top.
-    fn back(&mut self, cx: &mut Context<Self>) {
+    /// Go up to the row above the one shown, the listing on its way dropped:
+    /// whether there was one, else Back leaves the page.
+    pub(super) fn go_up(&mut self, cx: &mut Context<Self>) -> bool {
         self.listing = None;
-        if self.trail.len() > 1 {
-            self.trail.pop();
-            self.error = None;
-            cx.notify();
-        } else {
-            cx.emit(Ask::Back);
+        if self.trail.len() < 2 {
+            return false;
         }
+        self.trail.pop();
+        self.error = None;
+        cx.notify();
+        true
     }
 
     /// List the row shown again, as it is now.
@@ -130,8 +131,7 @@ impl Render for ExplorerView {
         };
         let body = ui::page().children(self.rows(&p, cx)).children(self.error.clone().map(|error| ui::note(error, p.danger, &p)));
         let refresh = ui::header_button("refresh-explorer", IconName::RefreshCw, &p).on_click(cx.listener(|this, _, _, cx| this.refresh(cx)));
-        let back = ui::header_button("back", IconName::ArrowLeft, &p).on_click(cx.listener(|this, _, _, cx| this.back(cx)));
-        let header = ui::header(Some(back), title, Some(refresh.into_any_element()), &p);
+        let header = ui::header(Some(ui::back(cx)), title, Some(refresh.into_any_element()), &p);
         ui::screen("explorer", header, body)
     }
 }

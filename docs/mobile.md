@@ -102,7 +102,8 @@ Left: running it on an Android phone, the Keystore there (above), building and r
 of step 1 and of the review below, the desktop → phone → desktop scenario on real machines, a diff
 view in Changes (the per-file diff request is still to add on the desktop),
 toasts for the chat's notices, and Back on iOS (Android's Back arrives as
-Escape, bound to `GoBack`: an open sheet closes, else the screen below, and on Projects a second Back
+Escape, bound to `GoBack`: an open dialog or sheet closes, else the page goes back within
+itself as its header's Back does (the Explorer goes up a folder), else the screen below, and on Projects a second Back
 within two seconds, announced by a toast, closes the app).
 
 ### Review of 16 December 2026
@@ -216,6 +217,90 @@ the machine heard of it; the machine hands out only a session that goes on.
 `a_change_that_cannot_be_written_is_not_kept` keep the first two;
 `an_opening_that_went_unanswered_shows_the_project_the_machine_lists` the third.
 
+### Audit and architecture review of `63e4094`
+
+The third look (in `docs/mobile-review` while it is worked through:
+`audit.md` for what still failed, `architecture.md` for the structure)
+reproduced ten failures; each is fixed, and the test named keeps it so.
+
+- A revert takes each change's paths as git lists them, bytes and all: `git
+  status -z` is read as bytes, and a name that isn't text can't be reverted,
+  so it can't stand for another file. Exactly one record must match a path
+  (`a_path_git_lists_twice_is_refused`; the desktop's `revert_paths` too), and
+  on Unix a backslash stays part of a name.
+  `a_name_that_is_not_text_deletes_nothing_else`.
+- Nothing a revert writes may replace a folder or go through a file: a folder
+  where a tracked file was, a staged file inside a reverted path, a file in
+  the place of a reverted file's folder, all refuse the whole revert before
+  anything is written. `a_folder_in_a_file_s_place_and_its_ignored_files_survive`,
+  `a_staged_file_inside_a_reverted_path_survives`,
+  `a_file_in_a_folder_s_place_survives`,
+  `a_staged_file_at_a_rename_s_original_is_kept`.
+- A rename reverts in one `git restore` of both its names, so an edited
+  rename reverts whole (`an_edited_rename_reverts_whole`); without commits, a
+  file edited since it was staged is refused rather than unstaged
+  (`without_commits_a_file_edited_since_it_was_staged_is_refused`).
+- Each change is checked against its version again right before it is
+  written, under a lock per worktree: an edit made while a revert runs stops
+  it there (`an_edit_made_while_the_revert_runs_survives`). The phone doesn't
+  read the changes again while its revert runs
+  (`changes_shown_again_while_a_revert_runs_are_what_it_left`).
+- A message or request is written and flushed within one deadline, the
+  request's own: a machine that takes it too slowly ends the session
+  (`a_request_taken_too_slowly_ends_the_session_by_its_deadline`). `Ended` is
+  the session's last event (`ended_is_the_last_event_even_with_a_project_list_ready`).
+- An opening whose answer was lost shows the project only when the machine
+  lists exactly one at the path asked for: a folder is never taken for the
+  solution in it. `an_unanswered_folder_opening_shows_the_folder_listed_after_its_solution`,
+  `…_before_its_solution`, `an_unanswered_folder_opening_never_shows_its_solution_for_it`.
+- The documentation builds with warnings as errors.
+
+A multi-file revert is not a transaction. Every change is checked before
+any is written, and each again just before its own write; a change that moved
+on in between stops the revert there, and the error names the changes reverted
+before it, which stay reverted. A save landing after a change's last check
+and during its write can still be lost.
+
+From the architecture review:
+
+- A project's pages are made when they first show, the chat with its store:
+  the list of pages opens no chat (`a_project_s_list_of_pages_opens_no_chat_until_its_chat_shows`),
+  showing the chat again reuses it, and it closes with the list
+  (`a_project_s_chat_lives_as_long_as_its_list_of_pages`). A chat's connection
+  serves its machine's thread images only while the chat lives
+  (`agent_chat_ui::host::Offered`).
+- Back has one route: an open dialog or sheet first, then the page (the
+  Explorer goes up as its header does), then the screen below.
+  `the_system_s_back_goes_up_the_explorer_as_its_header_s_does`,
+  `back_closes_a_dialog_and_stays_on_its_page`,
+  `back_from_a_focused_field_leaves_only_its_page`,
+  `back_while_a_folder_lists_leaves_it_unlisted`; the phone has no dialog over
+  a sheet.
+- Touch-kit holds the rem-size wrapper the phone and the desktop share and the
+  pressable row of the phone's lists and the model sheet; the switch's buttons
+  take a finger's 44 px. The phone's screens draw with their own palette from
+  the theme, not the chat's settings, and the fleet gets its runtime from the
+  app. The kinds' icons and colors come from `plugin::icons` on both sides, a
+  kind it doesn't know drawn as a folder in the accent.
+- `gpui-kit` is declared once in the workspace; the Android image is rebuilt
+  from Docker's cache on each build, with Rust and cargo-ndk pinned, and both
+  phone builds pass `--locked`.
+- The app installs into a running GPUI app (`app::install`), shared with the
+  preview. What the keyboard pastes is limited by the app (the chat's
+  attachment limit, given to `on_keyboard_content`), and at most that much
+  waits on the way.
+- Paths of another machine are compared, shown relative and joined by core's
+  `paths::spelled_below` and `spelled_join` (`/api` no longer holds `/api2`).
+  The machines and chats are written whole by one helper and kept only once
+  written; Forget removes the machine first and keeps it, connected, when that
+  can't be written, and chats left over are forgotten at the next start
+  (`a_machine_that_cannot_be_forgotten_stays_connected`,
+  `the_chats_of_machines_no_longer_known_are_forgotten`).
+
+Left for later, as the review asks: trimming the chat's tree-sitter grammars
+(measure a release build first), splitting the engine out of core in stages,
+and replacing the Android lifecycle workaround (needs device tests).
+
 Tested on Linux only: `cargo clippy --workspace --all-targets` (and the phone
 with `--features preview`) without warnings; the review's `cargo test` list
 with core, gui and the plugins; the OpenSSH tests (`--ignored`); the APK built
@@ -223,7 +308,9 @@ with `mobile/android/build.sh`, holding only `lib/arm64-v8a/libcode_code_android
 (92 MB). No phone ran it, nor Windows, macOS or iOS, and the preview's window
 wasn't opened (no display). The follow-up's fixes were tested the same way,
 on Linux, with the review's `cargo test` list, `tests/phone_client.rs`, the
-whole workspace's tests and clippy; no phone ran them.
+whole workspace's tests and clippy; no phone ran them. The third look's
+were tested so too, with the documentation built with warnings as errors, the
+review's dependency check and the APK built again; no phone ran them either.
 
 Before distribution, still:
 

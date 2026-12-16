@@ -210,11 +210,32 @@ mod imp {
         elsewhere::init(cx);
     }
 
-    /// `host`'s daemon is reached with `client` now. Several chats may
-    /// reach the same host: the last connection made stays until another
-    /// replaces it, so one chat losing its connection leaves the others'.
-    pub fn set_remote_client(host: &str, client: Client) {
-        elsewhere::set_client(host, client);
+    /// `host`'s daemon is reached with `client` now, for as long as the
+    /// returned [`Offered`] is kept. Several chats may reach the same host:
+    /// the last connection offered serves its images, and when it is
+    /// dropped the one offered before it serves them again.
+    pub fn set_remote_client(host: &str, client: Client) -> Offered {
+        Offered {
+            host: host.to_owned(),
+            id: elsewhere::set_client(host, client),
+        }
+    }
+
+    /// A chat's connection to another computer's daemon, offered for that
+    /// computer's thread images. Dropping it takes the connection back, so
+    /// the connection ends with the last chat that uses it.
+    #[must_use]
+    pub struct Offered {
+        /// The SSH host the connection reaches.
+        host: String,
+        /// Which of the connections offered for `host` this is.
+        id: u64,
+    }
+
+    impl Drop for Offered {
+        fn drop(&mut self) {
+            elsewhere::take_back(&self.host, self.id);
+        }
     }
 
     /// These threads are on SSH host `host`: their images come from its
@@ -250,7 +271,11 @@ mod imp {
         #[derive(Default)]
         struct Elsewhere {
             app: Option<gpui_kit::AsyncApp>,
-            clients: HashMap<String, Client>,
+            /// The connections offered for each host, the last offered last,
+            /// by the id each was offered under.
+            clients: HashMap<String, Vec<(u64, Client)>>,
+            /// The id the next connection offered gets.
+            next_client: u64,
             threads: HashMap<ThreadId, String>,
             images: HashMap<String, Picture>,
             image_bytes: usize,
@@ -269,11 +294,27 @@ mod imp {
             with(|e| e.app = Some(app));
         }
 
-        pub fn set_client(host: &str, client: Client) {
+        pub fn set_client(host: &str, client: Client) -> u64 {
             with(|e| {
-                e.clients.insert(host.to_owned(), client);
+                let id = e.next_client;
+                e.next_client += 1;
+                e.clients.entry(host.to_owned()).or_default().push((id, client));
                 // What failed while it was away may load now.
                 e.images.retain(|_, p| !matches!(p, Picture::Missing));
+                id
+            })
+        }
+
+        /// The connection offered for `host` under `id` is no longer offered.
+        pub fn take_back(host: &str, id: u64) {
+            with(|e| {
+                let Some(offered) = e.clients.get_mut(host) else {
+                    return;
+                };
+                offered.retain(|(of, _)| *of != id);
+                if offered.is_empty() {
+                    e.clients.remove(host);
+                }
             });
         }
 
@@ -297,7 +338,7 @@ mod imp {
         pub fn client_of_thread(thread: &ThreadId) -> Option<Option<Client>> {
             with(|e| {
                 let host = e.threads.get(thread)?;
-                Some(e.clients.get(host).cloned())
+                Some(e.clients.get(host).and_then(|offered| offered.last()).map(|(_, client)| client.clone()))
             })
         }
 

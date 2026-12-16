@@ -142,7 +142,7 @@ pub(super) fn project_row(mut row: Row, position: usize, list: &ProjectList, ord
     let (path, remote, editable) = (row.path.clone(), row.machine.is_some(), row.editable);
     let (icon, color): (Icon, Hsla) = match row.kind.as_str() {
         FOLDER_KIND => (Icon::new(IconName::Folder), rgb(theme::FOLDER).into()),
-        kind => (Icon::default().path(icons::project_icon(kind)), rgb(icons::project_color(kind)).into()),
+        kind => (icons::project_icon(kind), rgb(icons::project_color(kind)).into()),
     };
     let held = sliding::is_dragged(list, position, cx);
     let held_bg = match row.active {

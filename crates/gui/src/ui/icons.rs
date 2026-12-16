@@ -8,7 +8,9 @@
 use std::borrow::Cow;
 
 use agent_chat_ui::assets::Assets as ChatAssets;
+use code_code_core::plugin::icons as kinds;
 use gpui_kit::assets::{IconName, icon_assets};
+use gpui_kit::component::Icon;
 use gpui_kit::{AssetSource, Hsla, Result, SharedString, rgb};
 
 use crate::theme;
@@ -31,32 +33,31 @@ const DRAWN: [(&str, &str); 2] = [
     (CURRENT_STATEMENT, r##"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M3 8h9V3l9 9-9 9v-5H3z" fill="#000"/></svg>"##),
 ];
 
-/// Where the icon of a plugin's projects is, by the plugin's kind.
-pub fn project_icon(kind: &str) -> String {
-    format!("icons/plugins/{kind}.svg")
+/// The icon of the projects of `kind`: its plugin's, or a folder for a kind
+/// the catalog lacks ([`kinds::of`]).
+pub fn project_icon(kind: &str) -> Icon {
+    match kinds::of(kind) {
+        Some(_) => Icon::default().path(kinds::asset(kind)),
+        None => Icon::new(IconName::Folder),
+    }
 }
 
-/// The color of a plugin's projects, by the plugin's kind: the language's own.
+/// The color of the projects of `kind`: its language's, else the accent.
 pub fn project_color(kind: &str) -> u32 {
-    match kind {
-        "rust" => 0xe8936f,
-        "nodejs" => 0x8fcf6e,
-        "go" => 0x79c6e6,
-        _ => theme::ACCENT,
-    }
+    kinds::of(kind).and_then(|known| known.color).unwrap_or(theme::ACCENT)
 }
 
 /// The default component icons plus [`FileIcons`], the drawn marks, the plugins' icons
 /// and the chat's assets.
 pub struct AppAssets {
-    /// Each plugin's icon, by its [`project_icon`] path.
+    /// Each plugin's icon, by its [`kinds::asset`] path.
     project_icons: Vec<(String, &'static str)>,
 }
 
 impl AppAssets {
     /// The assets with the plugins' `icons`: each kind of project with its icon's SVG.
     pub fn new<'a>(icons: impl IntoIterator<Item = (&'a str, &'static str)>) -> Self {
-        Self { project_icons: icons.into_iter().map(|(kind, svg)| (project_icon(kind), svg)).collect() }
+        Self { project_icons: icons.into_iter().map(|(kind, svg)| (kinds::asset(kind), svg)).collect() }
     }
 }
 
@@ -159,6 +160,19 @@ mod tests {
             let path = file_icon(name).0.path();
             assert!(assets.load(&path).unwrap().is_some(), "{name}: {path} not embedded");
         }
+    }
+
+    /// Each kind of the catalog shows its plugin's icon in its color, as the
+    /// phone's tiles do, and a kind the catalog lacks shows in the accent.
+    #[test]
+    fn the_kinds_of_project_are_drawn_as_the_catalog_has_them() {
+        use gpui_kit::AssetSource as _;
+        let assets = super::AppAssets::new(super::kinds::KINDS.iter().map(|kind| (kind.name, kind.icon)));
+        for kind in super::kinds::KINDS {
+            assert!(assets.load(&super::kinds::asset(kind.name)).unwrap().is_some(), "no icon for {} projects", kind.name);
+            assert_eq!(super::project_color(kind.name), kind.color.unwrap_or(crate::theme::ACCENT));
+        }
+        assert_eq!(super::project_color("cobol"), crate::theme::ACCENT);
     }
 
     #[test]

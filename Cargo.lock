@@ -1521,6 +1521,7 @@ dependencies = [
  "code-code-chat",
  "code-code-core",
  "code-code-mcp",
+ "code-code-touch-kit",
  "dirs 6.0.0",
  "fontconfig",
  "gpui-kit",

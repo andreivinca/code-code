@@ -20,7 +20,7 @@ fi
 app_directory="$target_directory/$target/code-code.app"
 
 cd "$repository_root"
-IPHONEOS_DEPLOYMENT_TARGET=15.0 cargo build -p code-code-mobile --bin code-code-mobile --target "$target" --release "$@"
+IPHONEOS_DEPLOYMENT_TARGET=15.0 cargo build --locked -p code-code-mobile --bin code-code-mobile --target "$target" --release "$@"
 mkdir -p "$app_directory"
 cp "$target_directory/$target/release/code-code-mobile" "$app_directory/code-code-mobile"
 cp "$repository_root/mobile/ios/Info.plist" "$app_directory/Info.plist"

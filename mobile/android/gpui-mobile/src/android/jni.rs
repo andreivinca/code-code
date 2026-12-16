@@ -47,7 +47,7 @@
 use std::{
     ffi::c_void,
     sync::{
-        atomic::{AtomicBool, AtomicI32, Ordering},
+        atomic::{AtomicBool, AtomicI32, AtomicUsize, Ordering},
         Arc, OnceLock,
     },
     time::Duration,
@@ -98,6 +98,16 @@ static BACK_DOWN_CONSUMED: AtomicBool = AtomicBool::new(false);
 /// What the soft keyboard pasted from its own clipboard, its MIME type and bytes
 /// (images it offered), for the main loop to deliver to the platform.
 static KEYBOARD_CONTENT: std::sync::Mutex<Vec<Pasted>> = std::sync::Mutex::new(Vec::new());
+
+/// The most the keyboard may paste at once, and the most that waits in
+/// [`KEYBOARD_CONTENT`], in bytes: the app's ([`take_keyboard_content`]). Nothing
+/// is read until the app takes what the keyboard pastes.
+static MAX_PASTED_BYTES: AtomicUsize = AtomicUsize::new(0);
+
+/// The app takes what the keyboard pastes, up to `max_bytes` at once.
+pub(crate) fn take_keyboard_content(max_bytes: usize) {
+    MAX_PASTED_BYTES.store(max_bytes, Ordering::Release);
+}
 
 /// What the keyboard pasted from its own clipboard: `bytes` of type `mime`, in
 /// input session `session`.
@@ -2051,13 +2061,30 @@ pub unsafe extern "C" fn Java_dev_gpui_mobile_GpuiInputActivity_nativeKeyboardCo
         let bytes = env.convert_byte_array(&bytes).map_err(|e| e.to_string())?;
         Ok(Pasted { session: session as u64, mime: get_string(env, &mime), bytes })
     });
-    match read {
-        Ok(content) => {
-            KEYBOARD_CONTENT.lock().expect("poisoned").push(content);
-            super::frame_source::wake();
+    let content = match read {
+        Ok(content) => content,
+        Err(error) => {
+            log::warn!("keyboard content not read: {error}");
+            return;
         }
-        Err(error) => log::warn!("keyboard content not read: {error}"),
+    };
+    let max = MAX_PASTED_BYTES.load(Ordering::Acquire);
+    let mut waiting = KEYBOARD_CONTENT.lock().expect("poisoned");
+    let pending: usize = waiting.iter().map(|pasted| pasted.bytes.len()).sum();
+    if content.bytes.len() > max.saturating_sub(pending) {
+        log::warn!("keyboard content of {} bytes dropped: {pending} bytes wait already, of {max} at most", content.bytes.len());
+        return;
     }
+    waiting.push(content);
+    drop(waiting);
+    super::frame_source::wake();
+}
+
+/// `GpuiInputActivity` asks how much the keyboard may paste at once, in bytes:
+/// none until the app takes what it pastes.
+#[unsafe(no_mangle)]
+pub extern "C" fn Java_dev_gpui_mobile_GpuiInputActivity_nativeMaxPastedBytes(_env: *mut c_void, _class: *mut c_void) -> i64 {
+    i64::try_from(MAX_PASTED_BYTES.load(Ordering::Acquire)).unwrap_or(i64::MAX)
 }
 
 /// `GpuiInputActivity`'s Back callback: the user pressed Back or made its

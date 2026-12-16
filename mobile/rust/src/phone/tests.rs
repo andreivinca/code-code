@@ -1,6 +1,7 @@
 //! The phone on a scripted machine, tapped through as a user would.
 
 use std::cell::RefCell;
+use std::path::PathBuf;
 use std::rc::Rc;
 use std::time::{Duration, Instant};
 
@@ -28,7 +29,8 @@ const IMAGE: &[u8] = include_bytes!("../../../../crates/agent-chat/chat-ui/asset
 
 /// The phone on a scripted machine.
 struct Fixture {
-    _home: tempfile::TempDir,
+    /// The scripted machine's folder (`machine`) and the phone's (`phone`).
+    home: tempfile::TempDir,
     runtime: tokio::runtime::Runtime,
     machine: ScriptedMachine,
     profile: Profile,
@@ -73,7 +75,7 @@ impl Fixture {
             cx.set_global(layout);
         });
         let chats = Chats::load(&home.path().join("phone")).unwrap();
-        let setup = Setup { profiles, chats, dial: Arc::new(machine.clone()) };
+        let setup = Setup { profiles, chats, dial: Arc::new(machine.clone()), runtime: runtime.handle().clone() };
         let opened = Rc::new(RefCell::new(None));
         let window = cx.add_window({
             let opened = opened.clone();
@@ -86,7 +88,7 @@ impl Fixture {
         let phone = opened.borrow_mut().take().expect("the window was built");
         cx.update_window(window.into(), |_, window, _| window.activate_window()).unwrap();
         cx.run_until_parked();
-        Self { _home: home, runtime, machine, profile, window: window.into(), phone }
+        Self { home, runtime, machine, profile, window: window.into(), phone }
     }
 
     /// The scripted machine, trusted, the user last at `place` on it.
@@ -210,7 +212,7 @@ fn without_machines_the_home_offers_to_add_one(cx: &mut TestAppContext) {
     });
     let profiles = Profiles::load(&home.path().join("phone")).unwrap();
     let chats = Chats::load(&home.path().join("phone")).unwrap();
-    let setup = Setup { profiles, chats, dial: Arc::new(machine) };
+    let setup = Setup { profiles, chats, dial: Arc::new(machine), runtime: runtime.handle().clone() };
     let phone = cx.add_window(|window, cx| Phone::new(setup, window, cx));
     cx.run_until_parked();
     cx.update_window(phone.into(), |_, window, cx| {
@@ -226,6 +228,125 @@ fn without_machines_the_home_offers_to_add_one(cx: &mut TestAppContext) {
         assert!(window.try_find("add").is_some(), "the form isn't shown");
     })
     .unwrap();
+}
+
+/// A project's list of pages and its files open no chat of their own: only
+/// its chat does, when it shows.
+#[gpui_kit::test]
+fn a_project_s_list_of_pages_opens_no_chat_until_its_chat_shows(cx: &mut TestAppContext) {
+    let fixture = Fixture::start(cx, Layout::Phone, Some(FINGERPRINT), None, |_| None);
+    fixture.wait(fixture.of_machine("{id}-project-0"), false, cx);
+    fixture.wait_until("the home agent watch", || fixture.machine.calls("OpenChat") > 0, cx);
+    let at_home = fixture.machine.calls("OpenChat");
+    fixture.tap(fixture.of_machine("{id}-project-0"), cx);
+    fixture.wait("menu-chat", false, cx);
+    fixture.settle(cx);
+    let at_menu = fixture.machine.calls("OpenChat");
+    fixture.tap("menu-explorer", cx);
+    fixture.wait("explorer-src", false, cx);
+    fixture.settle(cx);
+    let at_explorer = fixture.machine.calls("OpenChat");
+    fixture.tap("page-chat", cx);
+    fixture.wait("chat-back", false, cx);
+    fixture.settle(cx);
+    fixture.wait_until("the project chat", || fixture.machine.calls("OpenChat") > at_home, cx);
+    let at_chat = fixture.machine.calls("OpenChat");
+    assert_eq!((at_menu, at_explorer, at_chat), (at_home, at_home, at_home + 1));
+}
+
+/// Back, the system's or the header's, goes up to the folder above in the Explorer.
+#[gpui_kit::test]
+fn the_system_s_back_goes_up_the_explorer_as_its_header_s_does(cx: &mut TestAppContext) {
+    let fixture = Fixture::start(cx, Layout::Phone, Some(FINGERPRINT), None, |_| None);
+    fixture.tap(fixture.of_machine("{id}-project-0"), cx);
+    fixture.tap("menu-explorer", cx);
+    fixture.tap("explorer-src", cx);
+    fixture.wait("explorer-session.rs", false, cx);
+    fixture.tap("back", cx);
+    fixture.wait("explorer-src", false, cx);
+    fixture.tap("explorer-src", cx);
+    fixture.wait("explorer-session.rs", false, cx);
+    assert!(fixture.back(cx));
+    fixture.wait("explorer-session.rs", true, cx);
+    assert!(
+        fixture.shows(&"explorer-src".into(), cx),
+        "system Back skipped the parent folder, project menu visible = {}",
+        fixture.shows(&"menu-chat".into(), cx),
+    );
+}
+
+/// A project's chat is made once, as its list of pages is: the list back
+/// and the chat again, or another page and the chat again, show the same
+/// chat, its draft kept; leaving the project closes it there.
+#[gpui_kit::test]
+fn a_project_s_chat_lives_as_long_as_its_list_of_pages(cx: &mut TestAppContext) {
+    let fixture = Fixture::start(cx, Layout::Phone, Some(FINGERPRINT), None, |_| None);
+    let mut watcher = fixture.runtime.block_on(Watcher::of(fixture.machine.host()));
+    fixture.wait_until("the home agent watch", || fixture.machine.calls("OpenChat") > 0, cx);
+    let at_home = fixture.machine.calls("OpenChat");
+    let api = fixture.the_project_named(PROJECT);
+    let machine = fixture.profile.id.clone();
+    fixture.ask(Ask::Project { machine, project: api }, cx);
+    fixture.tap("menu-chat", cx);
+    fixture.wait_until("the project chat", || fixture.machine.calls("OpenChat") == at_home + 1, cx);
+    fixture.tap("chat-back", cx);
+    fixture.tap("menu-chat", cx);
+    fixture.tap(SharedString::from(format!("thread-{}", watcher.thread_id())), cx);
+    fixture.runtime.block_on(watcher.until(|model| open_request(model).is_some()));
+    fixture.wait("stop", false, cx);
+    fixture.tap("input-state", cx);
+    fixture.type_text("Then push it", cx);
+    fixture.wait("stop", true, cx);
+    fixture.tap("chat-back", cx);
+    fixture.tap("menu-explorer", cx);
+    fixture.tap("page-chat", cx);
+    fixture.wait("send", false, cx);
+    assert!(!fixture.shows(&"stop".into(), cx), "the draft was lost");
+    fixture.settle(cx);
+    assert_eq!(fixture.machine.calls("OpenChat"), at_home + 1, "the chat was opened again");
+    let closed = fixture.machine.calls("CloseChat");
+    fixture.tap("chat-back", cx);
+    fixture.tap("back", cx);
+    fixture.wait("menu-chat", true, cx);
+    fixture.wait_until("the chat closed there", || fixture.machine.calls("CloseChat") > closed, cx);
+}
+
+/// Back while a dialog is open closes the dialog, and only it.
+#[gpui_kit::test]
+fn back_closes_a_dialog_and_stays_on_its_page(cx: &mut TestAppContext) {
+    let fixture = Fixture::start(cx, Layout::Phone, Some(FINGERPRINT), None, |_| None);
+    let api = fixture.the_project_named(PROJECT);
+    let machine = fixture.profile.id.clone();
+    fixture.ask(Ask::Project { machine, project: api }, cx);
+    fixture.tap("menu-changes", cx);
+    fixture.long_press("change-0", cx);
+    fixture.tap_label("Revert", cx);
+    assert!(fixture.dialog_open(cx));
+    assert!(fixture.back(cx));
+    assert!(!fixture.dialog_open(cx), "Back left the dialog open");
+    assert!(fixture.shows(&"change-0".into(), cx), "Back left the page too");
+    assert!(fixture.back(cx));
+    fixture.wait("menu-chat", false, cx);
+    assert_eq!(fixture.machine.calls("revert_git_changes"), 0);
+}
+
+/// Back while a folder of the Explorer is on its way leaves the page and
+/// drops the listing: the Explorer shows where it was when it shows again.
+#[gpui_kit::test]
+fn back_while_a_folder_lists_leaves_it_unlisted(cx: &mut TestAppContext) {
+    let fixture = Fixture::start(cx, Layout::Phone, Some(FINGERPRINT), None, |_| None);
+    fixture.tap(fixture.of_machine("{id}-project-0"), cx);
+    fixture.tap("menu-explorer", cx);
+    fixture.wait("explorer-src", false, cx);
+    let gate = fixture.machine.hold_next("list_files");
+    fixture.tap("explorer-src", cx);
+    assert!(fixture.back(cx));
+    fixture.wait("menu-chat", false, cx);
+    gate.notify_one();
+    fixture.settle(cx);
+    fixture.tap("menu-explorer", cx);
+    fixture.wait("explorer-src", false, cx);
+    assert!(!fixture.shows(&"explorer-session.rs".into(), cx), "the dropped listing showed");
 }
 
 #[gpui_kit::test]
@@ -435,6 +556,24 @@ fn back_closes_the_model_sheet_and_stays_in_the_chat(cx: &mut TestAppContext) {
     assert!(fixture.shows(&"model-picker".into(), cx), "Back left the chat");
 }
 
+/// Back while the composer holds the keys leaves the chat for the project's
+/// list of pages, and only it, as Back without them does.
+#[gpui_kit::test]
+fn back_from_a_focused_field_leaves_only_its_page(cx: &mut TestAppContext) {
+    let fixture = Fixture::start(cx, Layout::Phone, Some(FINGERPRINT), None, |_| None);
+    let watcher = fixture.runtime.block_on(Watcher::of(fixture.machine.host()));
+    fixture.tap(fixture.of_machine("{id}-project-0"), cx);
+    fixture.tap("menu-chat", cx);
+    fixture.tap(SharedString::from(format!("thread-{}", watcher.thread_id())), cx);
+    fixture.tap("input-state", cx);
+    fixture.type_text("Then push it", cx);
+    assert!(fixture.back(cx), "Back from the field closed the app");
+    fixture.wait("menu-chat", false, cx);
+    assert!(!fixture.shows(&"input-state".into(), cx), "Back stayed in the chat");
+    assert!(fixture.back(cx));
+    fixture.wait(fixture.of_machine("{id}-project-0"), false, cx);
+}
+
 /// `/model` opens the same sheet as the composer's pill.
 #[gpui_kit::test]
 fn the_model_command_opens_the_model_sheet(cx: &mut TestAppContext) {
@@ -563,8 +702,8 @@ fn opening_a_folder_adds_a_project_and_shows_its_pages(cx: &mut TestAppContext) 
     fixture.wait(fixture.of_machine("{id}-project-1"), false, cx);
 }
 
-/// Open on the scripted machine, in its folder `web`, which holds only its
-/// `package.json`.
+/// Open on the scripted machine, in its folder `web`, a Node.js package that
+/// shows one project file, its solution `Web.sln`.
 fn browse_web(fixture: &Fixture, cx: &mut TestAppContext) {
     fixture.tap(fixture.of_machine("open-on-{id}"), cx);
     // The home folder holds api, notes and web, folders in that order.
@@ -579,7 +718,7 @@ fn browse_web(fixture: &Fixture, cx: &mut TestAppContext) {
 fn a_double_tap_opens_a_folder_once(cx: &mut TestAppContext) {
     let fixture = Fixture::start(cx, Layout::Phone, Some(FINGERPRINT), None, |_| None);
     browse_web(&fixture, cx);
-    let gate = fixture.machine.hold_next_open();
+    let gate = fixture.machine.hold_next("OpenProject");
     fixture.tap_at_once(&["open-folder", "open-folder"], cx);
     fixture.wait("opening", false, cx);
     gate.notify_one();
@@ -594,7 +733,7 @@ fn a_double_tap_opens_a_folder_once(cx: &mut TestAppContext) {
 fn a_double_tap_opens_a_project_file_once(cx: &mut TestAppContext) {
     let fixture = Fixture::start(cx, Layout::Phone, Some(FINGERPRINT), None, |_| None);
     browse_web(&fixture, cx);
-    let gate = fixture.machine.hold_next_open();
+    let gate = fixture.machine.hold_next("OpenProject");
     fixture.tap_at_once(&["entry-0", "entry-0"], cx);
     fixture.wait("opening", false, cx);
     gate.notify_one();
@@ -605,7 +744,7 @@ fn a_double_tap_opens_a_project_file_once(cx: &mut TestAppContext) {
     let Some(Place::Project { project, .. }) = fixture.last(cx) else {
         panic!("the phone doesn't keep that the user is in the project");
     };
-    assert!(project.path.ends_with("web/package.json"), "{} opened instead", project.path.display());
+    assert!(project.path.ends_with("web/Web.sln"), "{} opened instead", project.path.display());
 }
 
 /// Up and the other rows, tapped while a folder opens, do nothing: the
@@ -614,7 +753,7 @@ fn a_double_tap_opens_a_project_file_once(cx: &mut TestAppContext) {
 fn what_is_tapped_while_a_folder_opens_does_nothing(cx: &mut TestAppContext) {
     let fixture = Fixture::start(cx, Layout::Phone, Some(FINGERPRINT), None, |_| None);
     browse_web(&fixture, cx);
-    let gate = fixture.machine.hold_next_open();
+    let gate = fixture.machine.hold_next("OpenProject");
     fixture.tap_at_once(&["open-folder", "up", "entry-0"], cx);
     fixture.wait("opening", false, cx);
     assert!(!fixture.shows(&"up".into(), cx), "Up shows while the folder opens");
@@ -635,7 +774,7 @@ fn what_is_tapped_while_a_folder_opens_does_nothing(cx: &mut TestAppContext) {
 fn back_while_a_folder_opens_stays_back(cx: &mut TestAppContext) {
     let fixture = Fixture::start(cx, Layout::Phone, Some(FINGERPRINT), None, |_| None);
     browse_web(&fixture, cx);
-    let gate = fixture.machine.hold_next_open();
+    let gate = fixture.machine.hold_next("OpenProject");
     fixture.tap("open-folder", cx);
     fixture.wait("opening", false, cx);
     fixture.tap("back", cx);
@@ -654,7 +793,7 @@ fn after_a_failed_opening_the_folder_opens_when_asked_again(cx: &mut TestAppCont
     let fixture = Fixture::start(cx, Layout::Phone, Some(FINGERPRINT), None, |_| None);
     let web = fixture.machine.home().join("web");
     browse_web(&fixture, cx);
-    std::fs::remove_file(web.join("package.json")).unwrap();
+    std::fs::remove_file(web.join("Web.sln")).unwrap();
     fixture.tap("entry-0", cx);
     fixture.wait("open-error", false, cx);
     fixture.wait("entry-0", true, cx);
@@ -680,23 +819,80 @@ fn a_folder_listed_before_a_reconnection_opens_through_the_new_one(cx: &mut Test
     assert!(!fixture.shows(&"open-error".into(), cx));
 }
 
+/// Have the machine open the projects at `opened` first, then open its folder
+/// `web` from the phone, the answer lost with the connection, which comes back.
+fn open_web_unanswered(fixture: &Fixture, opened: &[PathBuf], cx: &mut TestAppContext) {
+    fixture.runtime.block_on(async {
+        let session = fixture.machine.connect().await.unwrap().0;
+        for path in opened {
+            session.open_project(path.clone()).await.unwrap();
+        }
+    });
+    browse_web(fixture, cx);
+    let asked = fixture.machine.calls("OpenProject") + 1;
+    let _held = fixture.machine.hold_next("OpenProject");
+    fixture.tap("open-folder", cx);
+    fixture.wait_until("the machine was asked", || fixture.machine.calls("OpenProject") == asked, cx);
+    fixture.machine.hang_up();
+    fixture.wait_connection("unreachable", |connection| matches!(connection, Connection::Unreachable { .. }), cx);
+    cx.executor().advance_clock(Duration::from_secs(2));
+}
+
+/// The project the user is in, as the phone keeps it.
+fn project_in(fixture: &Fixture, cx: &mut TestAppContext) -> RemoteProjectInfo {
+    let Some(Place::Project { project, .. }) = fixture.last(cx) else {
+        panic!("the phone doesn't keep that the user is in a project");
+    };
+    project
+}
+
 /// An opening whose answer was lost with the connection shows the project
 /// when the machine, connected again, lists it.
 #[gpui_kit::test]
 fn an_opening_that_went_unanswered_shows_the_project_the_machine_lists(cx: &mut TestAppContext) {
     let fixture = Fixture::start(cx, Layout::Phone, Some(FINGERPRINT), None, |_| None);
     let web = fixture.machine.home().join("web");
-    fixture.runtime.block_on(async { fixture.machine.connect().await.unwrap().0.open_project(web).await.unwrap() });
-    browse_web(&fixture, cx);
-    let _held = fixture.machine.hold_next_open();
-    fixture.tap("open-folder", cx);
-    fixture.wait_until("the machine was asked", || fixture.machine.calls("OpenProject") == 2, cx);
-    fixture.machine.hang_up();
-    fixture.wait_connection("unreachable", |connection| matches!(connection, Connection::Unreachable { .. }), cx);
-    cx.executor().advance_clock(Duration::from_secs(2));
+    open_web_unanswered(&fixture, std::slice::from_ref(&web), cx);
     fixture.wait("menu-chat", false, cx);
-    assert_eq!(fixture.machine.calls("OpenProject"), 2);
     assert_eq!(fixture.screens(cx), 2);
+    assert_eq!(project_in(&fixture, cx).path, web);
+}
+
+/// A folder and the solution in it are two projects: an unanswered opening of
+/// the folder shows the folder's, whichever the machine lists first.
+#[gpui_kit::test]
+fn an_unanswered_folder_opening_shows_the_folder_listed_after_its_solution(cx: &mut TestAppContext) {
+    let fixture = Fixture::start(cx, Layout::Phone, Some(FINGERPRINT), None, |_| None);
+    let web = fixture.machine.home().join("web");
+    open_web_unanswered(&fixture, &[web.join("Web.sln"), web.clone()], cx);
+    fixture.wait("menu-chat", false, cx);
+    assert_eq!(project_in(&fixture, cx).path, web);
+}
+
+/// As [`an_unanswered_folder_opening_shows_the_folder_listed_after_its_solution`],
+/// the machine listing the folder first.
+#[gpui_kit::test]
+fn an_unanswered_folder_opening_shows_the_folder_listed_before_its_solution(cx: &mut TestAppContext) {
+    let fixture = Fixture::start(cx, Layout::Phone, Some(FINGERPRINT), None, |_| None);
+    let web = fixture.machine.home().join("web");
+    open_web_unanswered(&fixture, &[web.clone(), web.join("Web.sln")], cx);
+    fixture.wait("menu-chat", false, cx);
+    assert_eq!(project_in(&fixture, cx).path, web);
+}
+
+/// An unanswered opening of a folder the machine doesn't list, only the
+/// solution in it, shows nothing for it: it says why over the folder, which
+/// opens when asked again.
+#[gpui_kit::test]
+fn an_unanswered_folder_opening_never_shows_its_solution_for_it(cx: &mut TestAppContext) {
+    let fixture = Fixture::start(cx, Layout::Phone, Some(FINGERPRINT), None, |_| None);
+    let web = fixture.machine.home().join("web");
+    open_web_unanswered(&fixture, &[web.join("Web.sln")], cx);
+    fixture.wait("open-error", false, cx);
+    assert_eq!(fixture.screens(cx), 2, "the phone left the folders");
+    fixture.tap("open-folder", cx);
+    fixture.wait("menu-chat", false, cx);
+    assert_eq!(project_in(&fixture, cx).path, web);
 }
 
 #[gpui_kit::test]
@@ -747,6 +943,12 @@ impl Fixture {
         })
         .unwrap();
         cx.run_until_parked();
+    }
+
+    /// Whether a dialog is open.
+    fn dialog_open(&self, cx: &mut TestAppContext) -> bool {
+        cx.run_until_parked();
+        cx.update_window(self.window, |_, window, cx| window.has_active_dialog(cx)).unwrap()
     }
 
     /// How many screens are on the phone's stack.
@@ -805,7 +1007,7 @@ fn a_host_key_that_cannot_be_kept_stops_the_connection(cx: &mut TestAppContext) 
     use std::os::unix::fs::PermissionsExt as _;
     let read_only = |dir: &std::path::Path| std::fs::set_permissions(dir, std::fs::Permissions::from_mode(0o500)).unwrap();
     let fixture = Fixture::launch(cx, Layout::Phone, None, None, |_| None, read_only);
-    let phone_dir = fixture._home.path().join("phone");
+    let phone_dir = fixture.home.path().join("phone");
     fixture.wait_connection("stopped", |connection| matches!(connection, Connection::Unreachable { retrying: false, reason } if reason.contains("host key")), cx);
     std::fs::set_permissions(&phone_dir, std::fs::Permissions::from_mode(0o700)).unwrap();
     assert!(!fixture.shows(&fixture.of_machine("{id}-project-0").into(), cx), "the projects showed through a key not kept");
@@ -882,6 +1084,30 @@ fn a_revert_of_a_file_edited_since_it_was_shown_is_refused(cx: &mut TestAppConte
     assert_eq!(std::fs::read_to_string(&file).unwrap(), "new work from the desktop");
 }
 
+/// The changes shown again while a revert runs aren't read meanwhile: what
+/// shows after it is what it answered with, never a read from before it.
+#[gpui_kit::test]
+fn changes_shown_again_while_a_revert_runs_are_what_it_left(cx: &mut TestAppContext) {
+    let fixture = Fixture::start(cx, Layout::Phone, Some(FINGERPRINT), None, |_| None);
+    let api = fixture.the_project_named(PROJECT);
+    let machine = fixture.profile.id.clone();
+    fixture.ask(Ask::Project { machine, project: api }, cx);
+    fixture.tap("menu-changes", cx);
+    fixture.wait("change-0", false, cx);
+    let read = fixture.machine.calls("get_git_changes");
+    let gate = fixture.machine.hold_next("revert_git_changes");
+    fixture.long_press("change-0", cx);
+    fixture.tap_label("Revert", cx);
+    fixture.tap_label("Revert", cx);
+    fixture.tap("page-explorer", cx);
+    fixture.tap("page-changes", cx);
+    gate.notify_one();
+    fixture.wait_until("the revert", || fixture.machine.calls("revert_git_changes") == 1, cx);
+    fixture.settle(cx);
+    assert_eq!(fixture.machine.calls("get_git_changes"), read, "the changes were read while the revert ran");
+    fixture.wait("change-0", true, cx);
+}
+
 /// Forgetting a machine ends its connection: nothing of the phone watches it any more.
 #[gpui_kit::test]
 fn forgetting_a_machine_ends_its_connection(cx: &mut TestAppContext) {
@@ -892,6 +1118,26 @@ fn forgetting_a_machine_ends_its_connection(cx: &mut TestAppContext) {
     fixture.tap_label("Remove Scripted", cx);
     fixture.wait("add-first-machine", false, cx);
     fixture.wait_until("the watch ended", || fixture.machine.watching() == 0, cx);
+}
+
+/// A machine the phone can't write that it forgot stays: listed, connected,
+/// and there after a restart.
+#[cfg(unix)]
+#[gpui_kit::test]
+fn a_machine_that_cannot_be_forgotten_stays_connected(cx: &mut TestAppContext) {
+    use std::os::unix::fs::PermissionsExt as _;
+    let fixture = Fixture::start(cx, Layout::Phone, Some(FINGERPRINT), None, |_| None);
+    fixture.wait(fixture.of_machine("{id}-project-0"), false, cx);
+    let phone_dir = fixture.home.path().join("phone");
+    std::fs::set_permissions(&phone_dir, std::fs::Permissions::from_mode(0o500)).unwrap();
+    fixture.long_press(fixture.of_machine("machine-{id}"), cx);
+    fixture.tap_label("Remove Scripted", cx);
+    fixture.settle(cx);
+    std::fs::set_permissions(&phone_dir, std::fs::Permissions::from_mode(0o700)).unwrap();
+    assert!(fixture.shows(&fixture.of_machine("{id}-project-0").into(), cx), "the machine left the list");
+    assert_eq!(fixture.machine.watching(), 1, "the connection ended");
+    let again = Profiles::load(&phone_dir).unwrap();
+    assert!(again.machine(&fixture.profile.id).is_some(), "the machine was gone after a restart");
 }
 
 /// Back from the Run page stops reading the run.
@@ -980,4 +1226,21 @@ fn machines_of_the_same_name_are_routed_apart(cx: &mut TestAppContext) {
         })
     });
     assert_eq!(routes, [Some(fixture.profile.id.clone()), Some(twin.id.clone())]);
+}
+
+/// A machine whose code-code gives no versions to revert by gets no revert
+/// from the phone, which says why and keeps showing the change.
+#[gpui_kit::test]
+fn a_machine_without_revert_versions_gets_no_revert(cx: &mut TestAppContext) {
+    let fixture = Fixture::start(cx, Layout::Phone, Some(FINGERPRINT), None, |_| None);
+    fixture.machine.omit_versions();
+    let api = fixture.the_project_named(PROJECT);
+    fixture.ask(Ask::Project { machine: fixture.profile.id.clone(), project: api }, cx);
+    fixture.tap("menu-changes", cx);
+    fixture.long_press("change-0", cx);
+    fixture.tap_label("Revert", cx);
+    fixture.wait("changes-error", false, cx);
+    fixture.settle(cx);
+    assert_eq!(fixture.machine.calls("revert_git_changes"), 0);
+    assert!(fixture.shows(&"change-0".into(), cx));
 }

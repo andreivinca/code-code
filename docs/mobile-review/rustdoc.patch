@@ -1,0 +1,218 @@
+diff --git a/mobile/rust/src/assets.rs b/mobile/rust/src/assets.rs
+--- a/mobile/rust/src/assets.rs
++++ b/mobile/rust/src/assets.rs
+@@ -21,7 +21,7 @@
+     format!("icons/plugins/{kind}.svg")
+ }
+
+-/// The chat's assets, [`PhoneIcons`] and the icons of the kinds of project.
++/// The chat's assets, `PhoneIcons` and the icons of the kinds of project.
+ #[derive(Clone, Copy, Debug, Default)]
+ pub struct Assets;
+
+diff --git a/mobile/rust/src/machine.rs b/mobile/rust/src/machine.rs
+--- a/mobile/rust/src/machine.rs
++++ b/mobile/rust/src/machine.rs
+@@ -296,7 +296,7 @@
+     }
+
+     /// Run `work`, which reads what is there, with the session where
+-    /// connections run, once there is one (waiting [`SESSION_WAIT`] at most):
++    /// connections run, once there is one (waiting `SESSION_WAIT` at most):
+     /// what it gives, or why there was none. Dropping what is returned stops it.
+     pub fn with_session<T, F>(&self, work: impl FnOnce(Session) -> F + Send + 'static) -> impl Future<Output = Result<T>> + 'static
+     where
+@@ -405,7 +405,7 @@
+     }
+ }
+
+-/// The session `current` holds, once it holds one, waiting [`SESSION_WAIT`]
++/// The session `current` holds, once it holds one, waiting `SESSION_WAIT`
+ /// at most. Must run within a tokio runtime.
+ async fn connected(current: &mut watch::Receiver<Option<Session>>) -> Result<Session> {
+     let session = tokio::time::timeout(SESSION_WAIT, current.wait_for(|session| session.as_ref().is_some_and(|session| !session.has_ended())))
+diff --git a/mobile/rust/src/phone/browse.rs b/mobile/rust/src/phone/browse.rs
+--- a/mobile/rust/src/phone/browse.rs
++++ b/mobile/rust/src/phone/browse.rs
+@@ -1,4 +1,4 @@
+-//! "Open on <machine>": the machine's folders, to open one as a project
++//! `Open on <machine>`: the machine's folders, to open one as a project
+ //! there. Only that machine's folders: the phone has no projects of its own.
+
+ use std::path::PathBuf;
+diff --git a/mobile/android/src/lib.rs b/mobile/android/src/lib.rs
+--- a/mobile/android/src/lib.rs
++++ b/mobile/android/src/lib.rs
+@@ -1,5 +1,5 @@
+ //! code-code on Android: the native library the activity loads. Its
+-//! [`android_main`] starts the phone's app (`code-code-mobile`) on GPUI's
++//! `android_main` starts the phone's app (`code-code-mobile`) on GPUI's
+ //! Android platform (`gpui-mobile`), its machines and key kept in the app's
+ //! private storage.
+
+diff --git a/mobile/android/gpui-mobile/src/momentum.rs b/mobile/android/gpui-mobile/src/momentum.rs
+--- a/mobile/android/gpui-mobile/src/momentum.rs
++++ b/mobile/android/gpui-mobile/src/momentum.rs
+@@ -120,7 +120,7 @@
+     /// Compute the release velocity in logical px/s.
+     ///
+     /// Uses a weighted least-squares fit over recent samples within
+-    /// [`VELOCITY_WINDOW_SECS`] to produce a smooth estimate that
++    /// `VELOCITY_WINDOW_SECS` to produce a smooth estimate that
+     /// emphasizes the most recent (fastest) portion of the gesture.
+     /// Returns `(vx, vy)`.
+     pub fn velocity(&self) -> (f32, f32) {
+diff --git a/mobile/android/gpui-mobile/src/components/material/scaffold.rs b/mobile/android/gpui-mobile/src/components/material/scaffold.rs
+--- a/mobile/android/gpui-mobile/src/components/material/scaffold.rs
++++ b/mobile/android/gpui-mobile/src/components/material/scaffold.rs
+@@ -38,7 +38,7 @@
+ /// - **top_bar** — typically a [`TopAppBar`](super::app_bar::TopAppBar)
+ /// - **body** — the main scrollable content area
+ /// - **bottom_bar** — typically a [`NavigationBar`](super::navigation_bar::NavigationBarBuilder)
+-///   or [`BottomAppBar`](super::bottom_app_bar::BottomAppBar)
++///   or [`BottomAppBar`](super::list_tile::BottomAppBar)
+ /// - **floating_action_button** — an optional FAB positioned above the bottom bar
+ /// - **drawer** — an optional side navigation drawer overlay
+ /// - **snackbar** — an optional snackbar message shown above the bottom bar
+@@ -98,7 +98,7 @@
+     /// Set the bottom bar element.
+     ///
+     /// Typically built with [`NavigationBarBuilder`](super::navigation_bar::NavigationBarBuilder)
+-    /// or [`BottomAppBar`](super::bottom_app_bar::BottomAppBar).
++    /// or [`BottomAppBar`](super::list_tile::BottomAppBar).
+     pub fn bottom_bar(mut self, element: impl IntoElement) -> Self {
+         self.bottom_bar = Some(element.into_any_element());
+         self
+diff --git a/mobile/android/gpui-mobile/src/packages/video_player/mod.rs b/mobile/android/gpui-mobile/src/packages/video_player/mod.rs
+--- a/mobile/android/gpui-mobile/src/packages/video_player/mod.rs
++++ b/mobile/android/gpui-mobile/src/packages/video_player/mod.rs
+@@ -43,7 +43,7 @@
+ /// integer ID. Resources are released automatically on [`Drop`].
+ ///
+ /// The video surface is embedded via the platform view system. Call
+-/// [`show_surface`] to create the native view, or use [`platform_view_handle`]
++/// [`show_surface`](VideoPlayer::show_surface) to create the native view, or use [`platform_view_handle`](VideoPlayer::platform_view_handle)
+ /// to embed it in a GPUI element via `platform_view_element()`.
+ pub struct VideoPlayer {
+     id: u32,
+@@ -321,7 +321,7 @@
+     /// platform view registry. On subsequent calls, updates the bounds of the
+     /// existing view without recreating it.
+     ///
+-    /// Use [`platform_view_handle`] to get an `Arc<PlatformViewHandle>` for
++    /// Use [`platform_view_handle`](VideoPlayer::platform_view_handle) to get an `Arc<PlatformViewHandle>` for
+     /// embedding in a GPUI element via `platform_view_element()`.
+     pub fn show_surface(&mut self, x: f32, y: f32, width: f32, height: f32) -> Result<(), String> {
+         let bounds = PlatformViewBounds {
+diff --git a/mobile/android/gpui-mobile/src/components/material/mod.rs b/mobile/android/gpui-mobile/src/components/material/mod.rs
+--- a/mobile/android/gpui-mobile/src/components/material/mod.rs
++++ b/mobile/android/gpui-mobile/src/components/material/mod.rs
+@@ -31,7 +31,7 @@
+ //! | Module | Description |
+ //! |--------|-------------|
+ //! | [`scaffold`] | Top-level visual layout: top bar, body, bottom bar, FAB, drawer |
+-//! | [`surface`] | Elevated card base with shadow simulation |
++//! | [`surface`](mod@surface) | Elevated card base with shadow simulation |
+ //!
+ //! ### Navigation
+ //!
+@@ -56,7 +56,7 @@
+ //! | Module | Description |
+ //! |--------|-------------|
+ //! | [`controls`] | Checkbox, Radio, RadioGroup, Switch, Slider, RangeSlider |
+-//! | [`text_fields`] | Outlined, filled, and error-state text fields |
++//! | [`text_fields`](mod@text_fields) | Outlined, filled, and error-state text fields |
+ //!
+ //! ### Containers & Content
+ //!
+@@ -64,23 +64,23 @@
+ //! |--------|-------------|
+ //! | [`card`] | Card (filled, elevated, outlined) and CardBuilder |
+ //! | [`list_tile`] | ListTile, Divider, Badge, Tooltip, Chip variants, ExpansionTile |
+-//! | [`hero_card`] | Gradient hero card for showcases |
++//! | [`hero_card`](mod@hero_card) | Gradient hero card for showcases |
+ //!
+ //! ### Feedback & Overlays
+ //!
+ //! | Module | Description |
+ //! |--------|-------------|
+-//! | [`snackbar`] | Single-line and multi-line snackbar banners |
+-//! | [`bottom_sheet`] | Modal bottom sheet with drag handle |
++//! | [`snackbar`](mod@snackbar) | Single-line and multi-line snackbar banners |
++//! | [`bottom_sheet`](mod@bottom_sheet) | Modal bottom sheet with drag handle |
+ //!
+ //! ### Legacy Compatibility
+ //!
+ //! | Module | Description |
+ //! |--------|-------------|
+-//! | [`buttons`] | Legacy free-function button showcase (deprecated, use [`button`]) |
+-//! | [`fabs`] | Legacy free-function FAB showcase (deprecated, use [`fab`]) |
+-//! | [`chips`] | Legacy free-function chip showcase (deprecated, use [`list_tile::Chip`]) |
+-//! | [`cards`] | Legacy free-function card showcase (deprecated, use [`card`]) |
++//! | [`buttons`](fn@buttons) | Legacy free-function button showcase (deprecated, use [`button`]) |
++//! | [`fabs`](fn@fabs) | Legacy free-function FAB showcase (deprecated, use [`fab`]) |
++//! | [`chips`](fn@chips) | Legacy free-function chip showcase (deprecated, use [`list_tile::Chip`]) |
++//! | [`cards`](fn@cards) | Legacy free-function card showcase (deprecated, use [`card`]) |
+ //!
+ //! ## Quick Start
+ //!
+diff --git a/mobile/android/gpui-mobile/src/components/glass/mod.rs b/mobile/android/gpui-mobile/src/components/glass/mod.rs
+--- a/mobile/android/gpui-mobile/src/components/glass/mod.rs
++++ b/mobile/android/gpui-mobile/src/components/glass/mod.rs
+@@ -7,18 +7,18 @@
+ //!
+ //! | Component | Description |
+ //! |-----------|-------------|
+-//! | [`panel`] | Frosted-glass base container with translucent bg + border |
++//! | [`panel`](fn@panel) | Frosted-glass base container with translucent bg + border |
+ //! | [`separator`] / [`separator_full`] | Thin 0.5 px divider lines |
+-//! | [`hero_card`] | Gradient mesh background + glass overlay card |
++//! | [`hero_card`](fn@hero_card) | Gradient mesh background + glass overlay card |
+ //! | [`buttons_row`] | Tinted, plain, and capsule button rows |
+ //! | [`button_tinted`] / [`button_plain`] | Individual button styles |
+-//! | [`segmented_control`] | iOS-style multi-segment picker |
+-//! | [`settings_list`] | Grouped settings rows with toggles and chevrons |
++//! | [`segmented_control`](fn@segmented_control) | iOS-style multi-segment picker |
++//! | [`settings_list`](fn@settings_list) | Grouped settings rows with toggles and chevrons |
+ //! | [`toggle`] | iOS-style on/off toggle switch |
+-//! | [`notification_banners`] / [`notification`] | Banner-style alerts |
+-//! | [`search_bar`] | Rounded search input with icon and clear button |
++//! | [`notification_banners`] / [`notification`](fn@notification) | Banner-style alerts |
++//! | [`search_bar`](fn@search_bar) | Rounded search input with icon and clear button |
+ //! | [`sliders`] / [`slider_row`] | Labelled slider tracks with thumbs |
+-//! | [`tab_bar`] | Bottom tab bar with icon + label items |
++//! | [`tab_bar`](fn@tab_bar) | Bottom tab bar with icon + label items |
+
+ pub mod buttons;
+ pub mod hero_card;
+diff --git a/mobile/android/gpui-mobile/src/components/shared/mod.rs b/mobile/android/gpui-mobile/src/components/shared/mod.rs
+--- a/mobile/android/gpui-mobile/src/components/shared/mod.rs
++++ b/mobile/android/gpui-mobile/src/components/shared/mod.rs
+@@ -12,11 +12,11 @@
+ //! | Component | Description |
+ //! |-----------|-------------|
+ //! | [`progress_bars`] / [`progress_row`] | Labelled progress bar tracks |
+-//! | [`avatars`] | Avatar circles with initials, status indicators, and stacked groups |
++//! | [`avatars`](fn@avatars) | Avatar circles with initials, status indicators, and stacked groups |
+ //! | [`avatar`] / [`avatar_status`] | Individual avatar primitives |
+-//! | [`badges`] | Solid, outline, and dot-indicator badge variants |
++//! | [`badges`](fn@badges) | Solid, outline, and dot-indicator badge variants |
+ //! | [`badge_solid`] / [`badge_outline`] / [`icon_with_badge`] | Individual badge primitives |
+-//! | [`stat_cards`] / [`stat_card`] | Metric cards with title, value, and trend |
++//! | [`stat_cards`](fn@stat_cards) / [`stat_card`] | Metric cards with title, value, and trend |
+ //! | [`skeleton_loaders`] | Placeholder loading skeletons for cards, text, and images |
+
+ pub mod avatars;
+diff --git a/mobile/android/gpui-mobile/VENDORED.md b/mobile/android/gpui-mobile/VENDORED.md
+--- a/mobile/android/gpui-mobile/VENDORED.md
++++ b/mobile/android/gpui-mobile/VENDORED.md
+@@ -94,4 +94,9 @@
+   usage examples define, in hidden lines, the factory and the imports they
+   use.
+
++Local documentation fixes for the workspace rustdoc check cover the glass,
++material and shared component catalogs, the scaffold, video player and
++momentum tracker. Links distinguish modules from functions and refer to
++public items.
++
+ The example app and the screenshots are left out.

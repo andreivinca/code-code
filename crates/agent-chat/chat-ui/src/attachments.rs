@@ -19,7 +19,8 @@ use std::sync::Arc;
 
 /// Per-message limit (the daemon enforces the same).
 pub const MAX_IMAGES: usize = 10;
-const MAX_BYTES: usize = 20 * 1024 * 1024;
+/// The largest attachment a message takes, in bytes.
+pub const MAX_ATTACHMENT_BYTES: usize = 20 * 1024 * 1024;
 
 /// An attachment waiting in the composer: an image (with its preview) or
 /// any other file.
@@ -35,7 +36,7 @@ pub struct PendingImage {
 impl PendingImage {
     fn new(name: String, format: ImageFormat, data: Vec<u8>) -> Option<Self> {
         let mime = mime_for(format)?;
-        if data.len() > MAX_BYTES {
+        if data.len() > MAX_ATTACHMENT_BYTES {
             return None;
         }
         let data = Arc::new(data);
@@ -50,7 +51,7 @@ impl PendingImage {
     /// A file that isn't an image (a PDF, a document, data): the agent gets
     /// its path.
     pub fn file(name: String, data: Vec<u8>) -> Option<Self> {
-        if data.len() > MAX_BYTES {
+        if data.len() > MAX_ATTACHMENT_BYTES {
             return None;
         }
         Some(Self {
@@ -146,7 +147,7 @@ pub fn read_paths(paths: &[std::path::PathBuf]) -> Vec<PendingImage> {
         .iter()
         .filter_map(|path| {
             let meta = std::fs::metadata(path).ok()?;
-            if !meta.is_file() || meta.len() > MAX_BYTES as u64 {
+            if !meta.is_file() || meta.len() > MAX_ATTACHMENT_BYTES as u64 {
                 tracing::info!(?path, "not attached: a folder, or larger than 20 MB");
                 return None;
             }

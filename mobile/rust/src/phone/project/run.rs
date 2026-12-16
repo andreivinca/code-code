@@ -4,7 +4,6 @@
 
 use std::time::Duration;
 
-use agent_chat_ui::theme::Palette;
 use anyhow::Result;
 use code_code_core::plugin::remote::RemoteProjectInfo;
 use code_code_remote_client::Session;
@@ -15,6 +14,7 @@ use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::{AnyElement, Context, Entity, EventEmitter, InteractiveElement as _, IntoElement, ParentElement as _, Render, Styled as _, Task, TestSupportExt as _, Window, div};
 
 use crate::machine::Machine;
+use crate::phone::colors::Palette;
 use crate::phone::{Ask, ui};
 use crate::tools::{self, Output, Run, RunState, RunStatus};
 

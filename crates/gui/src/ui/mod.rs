@@ -8,7 +8,6 @@ pub mod palette;
 pub mod panel_header;
 pub mod popup;
 pub mod prompts;
-pub mod rem_size;
 pub mod sliding;
 pub mod status_bar;
 pub mod status_details;

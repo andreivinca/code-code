@@ -12,7 +12,6 @@ mod file;
 mod home;
 mod machine;
 mod project;
-mod rem_size;
 mod ui;
 
 use std::sync::Arc;
@@ -20,17 +19,17 @@ use std::time::Duration;
 
 use agent_chat_ui::host::Runtime;
 use agent_chat_ui::layout::Layout;
-use agent_chat_ui::theme::Palette;
 use agent_chat_ui::windows;
 use code_code_core::plugin::remote::RemoteProjectInfo;
 use code_code_remote_client::Session;
 use gpui_kit::base::actions::Cancel;
-use gpui_kit::component::{Theme, ThemeMode};
+use gpui_kit::component::{Theme, ThemeMode, WindowExt as _};
 use gpui_kit::{
     AnyView, App, AppContext as _, Context, Entity, EventEmitter, FocusHandle, InteractiveElement as _, IntoElement, KeyBinding, KeystrokeEvent, ParentElement as _, Render, Styled as _, Subscription, Task,
     Window, actions, div,
 };
 
+use self::colors::Palette;
 use crate::chats::Chats;
 use crate::fleet::Fleet;
 use crate::fonts;
@@ -42,9 +41,6 @@ const LEAVING: Duration = Duration::from_secs(2);
 
 /// The key context of the phone's screens.
 const CONTEXT: &str = "Phone";
-
-/// The key context of an open sheet (gpui-base's), such as the chat's model sheet.
-const SHEET_CONTEXT: &str = "Sheet";
 
 actions!(
     phone,
@@ -105,6 +101,8 @@ pub struct Setup {
     pub chats: Chats,
     /// How it reaches machines: over SSH, as this device.
     pub dial: Arc<dyn Dial>,
+    /// Where the work with the machines runs.
+    pub runtime: Runtime,
 }
 
 /// A screen of the phone, which asks the phone what to show next.
@@ -112,6 +110,12 @@ trait PhoneScreen: Render + EventEmitter<Ask> {
     /// The user sees the screen now, or no longer: another went above it, or
     /// the app went to the background.
     fn set_visible(&mut self, _visible: bool, _cx: &mut Context<Self>) {}
+
+    /// Back, from the system or a header, while the screen shows: whether the
+    /// screen went back within itself, else the screen below shows.
+    fn go_back(&mut self, _window: &mut Window, _cx: &mut Context<Self>) -> bool {
+        false
+    }
 }
 
 /// What fills the phone's screen.
@@ -130,12 +134,15 @@ pub struct Phone {
     _foreground: Subscription,
     /// Takes the keys back when the field holding them goes with its screen.
     _focus_lost: Subscription,
-    /// Has Back close an open sheet, and only it ([`close_sheet_on_back`]).
-    _sheet_back: Subscription,
+    /// Has Back close the dialog or sheet on top, and only it ([`close_overlay_on_back`]).
+    _overlay_back: Subscription,
 }
 
 /// Tells a screen whether the user sees it ([`PhoneScreen::set_visible`]).
 type TellVisible = Box<dyn Fn(bool, &mut App)>;
+
+/// Has a screen go back within itself, if it can ([`PhoneScreen::go_back`]).
+type GoBackWithin = Box<dyn Fn(&mut Window, &mut App) -> bool>;
 
 /// A screen on the stack.
 struct Screen {
@@ -145,6 +152,7 @@ struct Screen {
     /// Whether the user sees it, as it was last told.
     visible: bool,
     tell_visible: TellVisible,
+    go_back: GoBackWithin,
     _asks: Subscription,
 }
 
@@ -154,7 +162,7 @@ impl Phone {
     pub fn new(setup: Setup, window: &mut Window, cx: &mut Context<Self>) -> Self {
         let last = setup.profiles.last().cloned();
         let fleet = cx.new(|cx| {
-            let mut fleet = Fleet::new(setup.profiles, setup.chats, setup.dial);
+            let mut fleet = Fleet::new(setup.profiles, setup.chats, setup.dial, setup.runtime);
             fleet.connect_all(cx);
             fleet
         });
@@ -168,7 +176,7 @@ impl Phone {
         let focus = cx.focus_handle();
         focus.focus(window, cx);
         let focus_lost = cx.on_focus_lost(window, |phone, window, cx| phone.focus.focus(window, cx));
-        let sheet_back = cx.intercept_keystrokes(close_sheet_on_back);
+        let overlay_back = cx.intercept_keystrokes(close_overlay_on_back);
         let mut phone = Self {
             fleet: fleet.clone(),
             screens: Vec::new(),
@@ -177,7 +185,7 @@ impl Phone {
             leaving: None,
             _foreground: foreground,
             _focus_lost: focus_lost,
-            _sheet_back: sheet_back,
+            _overlay_back: overlay_back,
         };
         phone.push(cx.new(|cx| home::HomeScreen::new(fleet, cx)), None, window, cx);
         if let Some(last) = last {
@@ -230,7 +238,11 @@ impl Phone {
     /// Show what `ask` asks.
     fn ask(&mut self, ask: &Ask, window: &mut Window, cx: &mut Context<Self>) {
         match ask.clone() {
-            Ask::Back => self.pop(cx),
+            Ask::Back => {
+                if !self.went_back_within(window, cx) {
+                    self.pop(cx);
+                }
+            }
             Ask::AddMachine => {
                 let fleet = self.fleet.clone();
                 self.push(cx.new(|cx| add::AddScreen::new(fleet, window, cx)), None, window, cx);
@@ -303,7 +315,7 @@ impl Phone {
         let machine = self.machine(&id, cx)?;
         let place = Place::Project { machine: id, project: project.clone() };
         let chats = self.fleet.read(cx).chats().clone();
-        let menu = cx.new(|cx| project::ProjectMenu::new(machine, project, chats, window, cx));
+        let menu = cx.new(|cx| project::ProjectMenu::new(machine, project, chats, cx));
         self.push(menu.clone(), Some(place), window, cx);
         Some(menu)
     }
@@ -320,8 +332,15 @@ impl Phone {
         let tell_visible = Box::new(move |visible: bool, cx: &mut App| {
             let _ = told.update(cx, |screen, cx| screen.set_visible(visible, cx));
         });
-        self.screens.push(Screen { view: screen.into(), place, visible: false, tell_visible, _asks: asks });
+        let backed = screen.downgrade();
+        let go_back = Box::new(move |window: &mut Window, cx: &mut App| backed.update(cx, |screen, cx| screen.go_back(window, cx)).unwrap_or(false));
+        self.screens.push(Screen { view: screen.into(), place, visible: false, tell_visible, go_back, _asks: asks });
         self.visited(cx);
+    }
+
+    /// Have the screen shown go back within itself: whether it did.
+    fn went_back_within(&self, window: &mut Window, cx: &mut Context<Self>) -> bool {
+        self.screens.last().is_some_and(|screen| (screen.go_back)(window, cx))
     }
 
     /// Leave the screen shown for the one below; the first one stays.
@@ -393,12 +412,12 @@ impl Render for Phone {
     }
 }
 
-/// Back (Escape) while a sheet holds the keys closes the sheet, and the key
-/// stays with the app. The sheet's own Escape closes it too, but then lets the
-/// key go on as if nothing took it, and Android closes the app for a Back
-/// nothing took.
-fn close_sheet_on_back(event: &KeystrokeEvent, window: &mut Window, cx: &mut App) {
-    if event.keystroke.key == "escape" && event.context_stack.iter().any(|context| context.contains(SHEET_CONTEXT)) {
+/// Back (Escape) while a dialog or a sheet is open closes the one on top,
+/// through what holds the keys there, and the key stays with the app. A
+/// sheet's own Escape closes it too, but then lets the key go on as if nothing
+/// took it, and Android closes the app for a Back nothing took.
+fn close_overlay_on_back(event: &KeystrokeEvent, window: &mut Window, cx: &mut App) {
+    if event.keystroke.key == "escape" && (window.has_active_dialog(cx) || window.has_active_sheet(cx)) {
         window.dispatch_action(Box::new(Cancel), cx);
         cx.stop_propagation();
     }

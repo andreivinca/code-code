@@ -1,13 +1,13 @@
 //! A project's list of pages: its chat, explorer, search, changes and run, each
 //! opening above the list, which Back from any of them comes back to.
 
-use agent_chat_ui::theme::Palette;
 use code_code_core::plugin::remote::RemoteProjectInfo;
 use gpui_kit::{AppContext as _, Context, Entity, EventEmitter, IntoElement, ParentElement as _, Render, Window};
 
 use super::{Page, ProjectScreen};
 use crate::chats::SharedChats;
 use crate::machine::Machine;
+use crate::phone::colors::Palette;
 use crate::phone::{Ask, PhoneScreen, ui};
 
 /// A project's list of pages.
@@ -23,8 +23,8 @@ impl PhoneScreen for ProjectMenu {}
 
 impl ProjectMenu {
     /// The pages of `project` of `machine`, its chat's threads kept in `chats`.
-    pub fn new(machine: Entity<Machine>, project: RemoteProjectInfo, chats: SharedChats, window: &mut Window, cx: &mut Context<Self>) -> Self {
-        let pages = cx.new(|cx| ProjectScreen::project(machine, project.clone(), chats, window, cx));
+    pub fn new(machine: Entity<Machine>, project: RemoteProjectInfo, chats: SharedChats, cx: &mut Context<Self>) -> Self {
+        let pages = cx.new(|_| ProjectScreen::project(machine, project.clone(), chats));
         Self { project, pages }
     }
 
@@ -43,8 +43,9 @@ impl Render for ProjectMenu {
     fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let p = Palette::of(cx);
         let rows = Page::ALL.map(|page| {
-            let id = format!("menu-{}", page.name());
-            ui::row(id, page.icon(), page.label(), ("", p.muted_foreground), &p, cx.listener(move |this, _, _, cx| this.open(page, cx)))
+            let described = page.described();
+            let id = format!("menu-{}", described.name);
+            ui::row(id, described.icon, described.label, ("", p.muted_foreground), &p, cx.listener(move |this, _, _, cx| this.open(page, cx)))
         });
         let header = ui::header(Some(ui::back(cx)), self.project.name.clone(), None, &p);
         ui::screen("project-menu", header, ui::page().child(ui::group(rows, &p)))

@@ -48,6 +48,12 @@ const CHANGED: &str = "src/session.rs";
 /// phone can open.
 const FOLDERS: [&str; 2] = ["web", "notes"];
 
+/// The kind of a folder with a `package.json`, as the Node.js plugin claims it.
+const PACKAGE_KIND: &str = "nodejs";
+
+/// The kind of a solution file, as the .NET plugin claims it.
+const SOLUTION_KIND: &str = "dotnet";
+
 /// What the project prints while it runs.
 const RUN_OUTPUT: &str = "   Compiling api v0.1.0
     Finished `dev` profile in 2.41s
@@ -88,11 +94,17 @@ struct State {
     password: Option<String>,
     /// The fingerprint of the host key it shows.
     host_key: String,
-    /// How many times each tool was run, by its name, and a project was
-    /// asked to open (`OpenProject`), held or not.
+    /// How many times each tool was run, by its name, a project was asked
+    /// to open (`OpenProject`), held or not, and a chat opened (`OpenChat`)
+    /// or closed (`CloseChat`).
     calls: HashMap<String, usize>,
-    /// While set, the next project opened waits for it before it opens.
-    held_open: Option<Arc<Notify>>,
+    /// What waits for its gate before it is answered, by name (a tool's, or
+    /// `OpenProject`): the next one asked.
+    held: HashMap<String, Arc<Notify>>,
+    /// Whether `get_git_changes` gives no versions to revert by, as a
+    /// code-code from before them.
+    #[cfg(test)]
+    omit_versions: bool,
 }
 
 impl ScriptedMachine {
@@ -107,9 +119,27 @@ impl ScriptedMachine {
             std::fs::create_dir_all(home.join(folder))?;
         }
         std::fs::write(home.join("web").join("package.json"), "{ \"name\": \"web\" }\n")?;
+        std::fs::write(home.join("web").join("Web.sln"), "Microsoft Visual Studio Solution File, Format Version 12.00\n")?;
         let api = project(&host.dir);
-        let state = State { projects: vec![api], watchers: Vec::new(), running: false, connections: JoinSet::new(), password: None, host_key: FINGERPRINT.to_owned(), calls: HashMap::new(), held_open: None };
+        let state = State {
+            projects: vec![api],
+            watchers: Vec::new(),
+            running: false,
+            connections: JoinSet::new(),
+            password: None,
+            host_key: FINGERPRINT.to_owned(),
+            calls: HashMap::new(),
+            held: HashMap::new(),
+            #[cfg(test)]
+            omit_versions: false,
+        };
         Ok(Self { inner: Arc::new(Inner { host, home: home.to_path_buf(), state: Mutex::new(state) }) })
+    }
+
+    /// Give no versions to revert by from now on, as a code-code from before them.
+    #[cfg(test)]
+    pub(crate) fn omit_versions(&self) {
+        self.inner.lock().omit_versions = true;
     }
 
     /// Its home folder.
@@ -146,15 +176,16 @@ impl ScriptedMachine {
         self.inner.lock().watchers.iter().filter(|watcher| !watcher.is_closed()).count()
     }
 
-    /// Hold the next project opened until what is returned is notified: the
-    /// connection asking for it waits meanwhile.
-    pub fn hold_next_open(&self) -> Arc<Notify> {
+    /// Hold the next `name` asked (a tool's, or `OpenProject`) until what is
+    /// returned is notified: the connection asking for it waits meanwhile.
+    pub fn hold_next(&self, name: &str) -> Arc<Notify> {
         let gate = Arc::new(Notify::new());
-        self.inner.lock().held_open = Some(gate.clone());
+        self.inner.lock().held.insert(name.to_owned(), gate.clone());
         gate
     }
 
-    /// How many times the tool `name` was run, or a project asked to open (`OpenProject`).
+    /// How many times the tool `name` was run, a project asked to open
+    /// (`OpenProject`), or a chat opened (`OpenChat`) or closed (`CloseChat`).
     pub fn calls(&self, name: &str) -> usize {
         self.inner.lock().calls.get(name).copied().unwrap_or_default()
     }
@@ -222,21 +253,22 @@ impl ScriptedMachine {
                     say(&out, &welcome);
                 }
                 ClientMessage::Request { id, request: Request::OpenChat } => {
+                    *self.inner.lock().calls.entry("OpenChat".to_owned()).or_default() += 1;
                     let chat = next_chat;
                     next_chat += 1;
                     say(&out, &ServerMessage::Response { id, result: Ok(Response::Chat { chat }) });
                     chats.insert(chat, self.open_chat(chat, out.clone(), &mut work).await);
                 }
                 ClientMessage::Request { id, request } => {
-                    if let Request::OpenProject { .. } = request {
-                        let held = {
-                            let mut state = self.inner.lock();
+                    let held = {
+                        let mut state = self.inner.lock();
+                        if let Request::OpenProject { .. } = request {
                             *state.calls.entry("OpenProject".to_owned()).or_default() += 1;
-                            state.held_open.take()
-                        };
-                        if let Some(gate) = held {
-                            gate.notified().await;
                         }
+                        named(&request).and_then(|name| state.held.remove(name))
+                    };
+                    if let Some(gate) = held {
+                        gate.notified().await;
                     }
                     let result = self.answer(request, &out).map_err(|err| format!("{err:#}"));
                     say(&out, &ServerMessage::Response { id, result });
@@ -247,6 +279,7 @@ impl ScriptedMachine {
                     }
                 }
                 ClientMessage::CloseChat { chat } => {
+                    *self.inner.lock().calls.entry("CloseChat".to_owned()).or_default() += 1;
                     chats.remove(&chat);
                 }
                 ClientMessage::Tunnel { .. } | ClientMessage::CloseTunnel { .. } => {}
@@ -372,6 +405,14 @@ impl ScriptedMachine {
         let project = args["project"].as_str().unwrap_or_default();
         let api = text(&self.inner.host.dir) == project;
         match name {
+            #[cfg(test)]
+            "get_git_changes" if api && state.omit_versions => {
+                let mut listing = self.git_changes()?;
+                for change in listing["changes"].as_array_mut().unwrap() {
+                    change.as_object_mut().unwrap().remove("revert_version");
+                }
+                Ok(listing)
+            }
             "get_git_changes" if api => self.git_changes(),
             "revert_git_changes" if api => self.revert_git_changes(&args["reviewed_changes"]),
             "get_git_changes" => Ok(json!({ "repository": null })),
@@ -453,20 +494,39 @@ fn say(out: &mpsc::UnboundedSender<Value>, message: &ServerMessage) {
 /// Rust project; the others are plain folders, which don't.
 fn project(dir: &Path) -> RemoteProjectInfo {
     let name = dir.file_name().map(|name| name.to_string_lossy().into_owned()).unwrap_or_default();
-    let kind = if name == PROJECT { API_KIND } else { FOLDER_KIND };
+    let kind = if name == PROJECT { API_KIND } else { kind_of(dir).unwrap_or(FOLDER_KIND) };
     RemoteProjectInfo { name, path: dir.to_path_buf(), dir: dir.to_path_buf(), kind: kind.into(), detail: "main".into() }
 }
 
-/// The project the folder or `package.json` at `path` opens as.
+/// The name `request` is held by ([`ScriptedMachine::hold_next`]), if it can be.
+fn named(request: &Request) -> Option<&str> {
+    match request {
+        Request::OpenProject { .. } => Some("OpenProject"),
+        Request::Tool { name, .. } => Some(name),
+        _ => None,
+    }
+}
+
+/// The project the folder or solution file at `path` opens as, as code-code
+/// opens them: a solution by its name without its extension.
 fn opened(path: &Path) -> Result<RemoteProjectInfo> {
     if path.is_dir() {
         return Ok(project(path));
     }
-    let project_file = path.is_file() && path.file_name().is_some_and(|name| name == "package.json");
-    let Some(dir) = path.parent().filter(|_| project_file) else {
+    let (Some(SOLUTION_KIND), Some(dir), Some(name)) = (kind_of(path), path.parent(), path.file_stem()) else {
         bail!("No folder or project file {} here", path.display());
     };
-    Ok(RemoteProjectInfo { path: path.to_path_buf(), kind: "node".into(), ..project(dir) })
+    let name = name.to_string_lossy().into_owned();
+    Ok(RemoteProjectInfo { name, path: path.to_path_buf(), dir: dir.to_path_buf(), kind: SOLUTION_KIND.into(), detail: "main".into() })
+}
+
+/// The kind of project the folder or file at `path` is, as the plugins
+/// claim them, if it is one: a folder with a `package.json`, or a solution.
+fn kind_of(path: &Path) -> Option<&'static str> {
+    if path.is_dir() {
+        return path.join("package.json").is_file().then_some(PACKAGE_KIND);
+    }
+    (path.is_file() && path.extension().is_some_and(|extension| extension == "sln")).then_some(SOLUTION_KIND)
 }
 
 /// What is in the folder `path`, hidden entries left out, folders first.
@@ -478,12 +538,12 @@ fn listing(path: PathBuf) -> Result<Listing> {
         .map(|entry| {
             let folder = entry.path().is_dir();
             let name = entry.file_name().to_string_lossy().into_owned();
-            let kind = (name == "package.json").then(|| "node".to_owned());
+            let kind = kind_of(&entry.path()).map(str::to_owned);
             Entry { name, path: entry.path(), folder, kind }
         })
         .filter(|entry| entry.folder || entry.kind.is_some())
         .collect();
-    entries.sort_by(|a, b| b.folder.cmp(&a.folder).then_with(|| a.name.cmp(&b.name)));
+    entries.sort_by(|a, b| b.folder.cmp(&a.folder).then_with(|| a.name.to_lowercase().cmp(&b.name.to_lowercase())));
     Ok(Listing { parent: path.parent().map(Path::to_path_buf), path, entries })
 }
 

@@ -1,13 +1,14 @@
 //! A file of a project, read only, with its line numbers: its first
 //! [`crate::tools::FILE_LINES`] lines as the machine's editor has them.
 
-use agent_chat_ui::theme::Palette;
+use code_code_core::paths;
 use code_code_core::plugin::remote::RemoteProjectInfo;
 use gpui_kit::component::{h_flex, v_flex};
 use gpui_kit::{Context, Entity, EventEmitter, InteractiveElement as _, IntoElement, ParentElement as _, Render, Styled as _, Task, TestSupportExt as _, Window, div};
 
 use super::{Ask, PhoneScreen, ui};
 use crate::machine::Machine;
+use crate::phone::colors::Palette;
 use crate::tools::{self, FileText};
 
 /// A file's screen.
@@ -51,8 +52,8 @@ impl FileScreen {
 
     /// The file's name, after the project's folder when it is in it.
     fn name(&self) -> &str {
-        let inside = self.project.as_ref().and_then(|project| self.path.strip_prefix(project.dir.to_str()?));
-        inside.map_or(self.path.as_str(), |name| name.trim_start_matches(['/', '\\']))
+        let inside = self.project.as_ref().and_then(|project| paths::spelled_below(&self.path, &project.dir.to_string_lossy()));
+        inside.unwrap_or(self.path.as_str())
     }
 }
 

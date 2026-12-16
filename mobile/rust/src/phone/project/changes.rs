@@ -10,7 +10,6 @@
 
 use std::collections::HashSet;
 
-use agent_chat_ui::theme::Palette;
 use code_code_core::git::{ChangeNode, change_tree};
 use code_code_core::plugin::remote::RemoteProjectInfo;
 use code_code_remote_client::Session;
@@ -27,6 +26,7 @@ use gpui_kit::{
 
 use crate::keyboard::{self, Field, Followed};
 use crate::machine::Machine;
+use crate::phone::colors::Palette;
 use crate::phone::{Ask, ui};
 use crate::tools::{self, Change, Changes, Reviewed};
 
@@ -117,8 +117,13 @@ impl ChangesView {
         }
     }
 
-    /// Ask the machine for the changes again.
+    /// Ask the machine for the changes again; while a revert runs, the
+    /// changes it answers with are those read, as a read meanwhile could
+    /// answer with the changes from before it.
     pub(super) fn load(&mut self, cx: &mut Context<Self>) {
+        if self.reverting.is_some() {
+            return;
+        }
         self.error = None;
         let path = self.project.path.clone();
         let loading = self.machine.read(cx).with_session(move |session| async move { Ok((tools::git_changes(session.clone(), path).await?, session)) });

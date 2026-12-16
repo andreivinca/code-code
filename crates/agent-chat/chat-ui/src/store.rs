@@ -479,6 +479,9 @@ pub struct AppStore {
     /// grows with them).
     failures: u32,
     client: Option<Client>,
+    /// This chat's connection offered for its SSH host's thread images,
+    /// taken back when the chat goes.
+    offered: Option<crate::host::Offered>,
     pub conn: ConnState,
     pub workspace: WorkspaceModel,
     ws_sub: Option<u64>,
@@ -601,6 +604,7 @@ impl AppStore {
             open: Some(open),
             failures: 0,
             client: None,
+            offered: None,
             conn: ConnState::Connecting,
             workspace: WorkspaceModel::default(),
             ws_sub: None,
@@ -685,7 +689,7 @@ impl AppStore {
         self.ws_ready = false;
         self.ws_sub = Some(client.subscribe(Topic::Workspace));
         if let Some(host) = self.place.route() {
-            crate::host::set_remote_client(host, client.clone());
+            self.offered = Some(crate::host::set_remote_client(host, client.clone()));
         }
         self.client = Some(client);
         self.models_loading.clear();

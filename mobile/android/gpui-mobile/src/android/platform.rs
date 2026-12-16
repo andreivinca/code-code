@@ -966,12 +966,14 @@ impl AndroidPlatform {
 
     /// Register a callback invoked with what the soft keyboard pastes from its own
     /// clipboard: an image it offers as a suggestion, which the app can attach where
-    /// the text input focused takes one.
-    pub fn on_keyboard_content<F>(&self, cb: F)
+    /// the text input focused takes one. The keyboard may paste up to `max_bytes`
+    /// at once, and no more than that waits for the callback at any time.
+    pub fn on_keyboard_content<F>(&self, max_bytes: usize, cb: F)
     where
         F: FnMut(ClipboardItem) + Send + 'static,
     {
         self.state.lock().keyboard_content_callback = Some(Box::new(cb));
+        super::jni::take_keyboard_content(max_bytes);
     }
 
     /// Register a callback invoked when the keyboard layout changes.

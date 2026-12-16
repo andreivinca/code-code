@@ -22,4 +22,4 @@ log = "0.4"
 anyhow.workspace = true
 # Carries what the soft keyboard pastes to the app.
 futures.workspace = true
-gpui-kit = "0.13"
+gpui-kit.workspace = true

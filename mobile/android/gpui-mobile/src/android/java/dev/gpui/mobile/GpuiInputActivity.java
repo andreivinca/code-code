@@ -43,12 +43,6 @@ public class GpuiInputActivity extends NativeActivity {
     private static final String[] CONTENT_TYPES = {"image/*"};
 
     /**
-     * The most the keyboard may paste at once: what a chat attaches. Larger content stops
-     * being read once it passes this, rather than being held whole first.
-     */
-    private static final int MAX_PASTED_BYTES = 20 * 1024 * 1024;
-
-    /**
      * What the focused field is for, as Rust's {@code TextField} names it: lines of text
      * (Enter breaks the line), a line (Done hides the keyboard), a line that seeks (Search
      * presses Enter in it), and a secret (Go presses Enter in it).
@@ -457,15 +451,16 @@ public class GpuiInputActivity extends NativeActivity {
      * drops it if the keyboard has moved to another field meanwhile.
      */
     private void pasteContent(InputContentInfo content, String type, long session) {
+        long max = nativeMaxPastedBytes();
         try (InputStream in = getContentResolver().openInputStream(content.getContentUri())) {
-            if (in == null) {
+            if (in == null || max == 0) {
                 return;
             }
             ByteArrayOutputStream bytes = new ByteArrayOutputStream();
             byte[] chunk = new byte[64 * 1024];
             for (int read = in.read(chunk); read > 0; read = in.read(chunk)) {
-                if (bytes.size() + read > MAX_PASTED_BYTES) {
-                    runOnUiThread(() -> Toast.makeText(this, "That is larger than " + MAX_PASTED_BYTES / (1024 * 1024) + " MB: it can't be attached.", Toast.LENGTH_LONG).show());
+                if (bytes.size() + read > max) {
+                    runOnUiThread(() -> Toast.makeText(this, "That is larger than " + max / (1024 * 1024) + " MB: it can't be attached.", Toast.LENGTH_LONG).show());
                     return;
                 }
                 bytes.write(chunk, 0, read);
@@ -492,4 +487,11 @@ public class GpuiInputActivity extends NativeActivity {
     private static native void nativeBack();
 
     private static native void nativeKeyboardContent(long session, String type, byte[] bytes);
+
+    /**
+     * The most the keyboard may paste at once, in bytes, as the app takes it: larger
+     * content stops being read once it passes this, rather than being held whole first.
+     * None until the app takes what the keyboard pastes.
+     */
+    private static native long nativeMaxPastedBytes();
 }

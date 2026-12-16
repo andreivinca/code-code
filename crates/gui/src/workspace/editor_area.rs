@@ -5,6 +5,7 @@
 use code_code_core::document;
 use code_code_core::events::DocumentId;
 use code_code_core::workspace::{Command, Document, Reply, SaveError, TabList, Unsaved};
+use code_code_touch_kit::with_rem_size;
 use gpui_kit::component::diff::Diff;
 use gpui_kit::component::input::{Editor, Escape, Replace, Search};
 use gpui_kit::component::menu::{ContextMenuExt as _, PopupMenuItem};
@@ -20,7 +21,6 @@ use crate::panels::find_bar::FindBar;
 use crate::theme;
 use crate::ui::prompts::{self, DiskChoice, SaveChoice};
 use crate::ui::tabs::{self, TabColors};
-use crate::ui::rem_size::with_rem_size;
 use crate::ui::{icons, menus, sliding};
 
 /// The key context of a document's editor, where the keys of the find bar and of code

@@ -2,13 +2,13 @@
 //! fields as a phone's settings show them. Its password is asked the first
 //! time the machine doesn't know the phone, as ssh asks it.
 
-use agent_chat_ui::theme::Palette;
 use gpui_kit::component::input::InputState;
 use gpui_kit::{AppContext as _, Context, Entity, EventEmitter, IntoElement, ParentElement as _, Render, Window, div};
 
 use super::{Ask, PhoneScreen, ui};
 use crate::fleet::Fleet;
 use crate::keyboard::{self, Field, Followed};
+use crate::phone::colors::Palette;
 use crate::profiles::{Profile, new_id};
 
 /// The SSH port when the form names none.

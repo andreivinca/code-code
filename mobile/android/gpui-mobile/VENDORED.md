@@ -64,11 +64,14 @@ Changed to fix what code-code's app ran into:
   password input, without suggestions or learning, and takes no images. Every
   field was lines of text before, so Search inserted a line break and a
   password was typed as ordinary text.
-- `GpuiInputActivity.java`, `src/android/jni.rs` and `src/android/text_input.rs`:
-  what the keyboard pastes is read up to 20 MiB (a chat's attachment limit),
-  telling the user when it is larger instead of holding it whole first, and
-  it carries the input session it was pasted in: it is dropped when the
-  keyboard has moved to another field meanwhile, rather than landing there.
+- `GpuiInputActivity.java`, `src/android/jni.rs`, `src/android/platform.rs`
+  and `src/android/text_input.rs`: what the keyboard pastes is read up to the
+  limit the app gives `AndroidPlatform::on_keyboard_content`
+  (`nativeMaxPastedBytes`; nothing before the app takes it), telling the user
+  when it is larger instead of holding it whole first. No more than that limit
+  waits for the main loop: a paste that would pass it is dropped. It carries
+  the input session it was pasted in: it is dropped when the keyboard has
+  moved to another field meanwhile, rather than landing there.
 - `GpuiInputActivity.java`, `src/android/jni.rs` and `src/android/platform.rs`:
   `open_url` opens the link with an `ACTION_VIEW` Intent (`gpuiOpenUrl`),
   logging only its scheme when it fails. It only logged the whole link before.

@@ -8,9 +8,11 @@ use std::path::{Path, PathBuf};
 use std::rc::Rc;
 
 use agent_chat_ui::active::{ActiveThread, ActiveThreads};
-use anyhow::{Context as _, Result};
+use anyhow::Result;
 use loft_protocol::ThreadId;
 use serde::{Deserialize, Serialize};
+
+use crate::kept;
 
 /// The file the chats are kept in, in the app's folder.
 const FILE: &str = "chats.json";
@@ -55,11 +57,7 @@ impl Chats {
     /// The chats kept in the folder `dir`, none on a first start.
     pub fn load(dir: &Path) -> Result<Self> {
         let path = dir.join(FILE);
-        let saved = match std::fs::read_to_string(&path) {
-            Ok(text) => serde_json::from_str(&text).with_context(|| format!("{} is damaged", path.display()))?,
-            Err(err) if err.kind() == std::io::ErrorKind::NotFound => Saved::default(),
-            Err(err) => return Err(err).with_context(|| format!("couldn't read {}", path.display())),
-        };
+        let saved = kept::load(&path)?;
         Ok(Self { path, saved })
     }
 
@@ -76,15 +74,16 @@ impl Chats {
     /// Make `threads` the active threads of the chat of folder `dir` of
     /// `machine`; the other chats' stay as they are.
     pub fn set_active(&mut self, machine: &str, dir: &str, threads: Vec<ActiveThread>) -> Result<()> {
-        self.saved.active.retain(|active| active.machine != machine || active.dir != dir);
-        self.saved.active.extend(threads.into_iter().map(|thread| KeptActive {
-            machine: machine.to_owned(),
-            dir: dir.to_owned(),
-            thread: thread.id.0,
-            unread: thread.unread,
-            touched_at_ms: thread.touched_at_ms,
-        }));
-        self.save()
+        self.change(|saved| {
+            saved.active.retain(|active| active.machine != machine || active.dir != dir);
+            saved.active.extend(threads.into_iter().map(|thread| KeptActive {
+                machine: machine.to_owned(),
+                dir: dir.to_owned(),
+                thread: thread.id.0,
+                unread: thread.unread,
+                touched_at_ms: thread.touched_at_ms,
+            }));
+        })
     }
 
     /// The thread the chat of folder `dir` of `machine` shows; `None` while it shows its list.
@@ -94,28 +93,43 @@ impl Chats {
 
     /// The chat of folder `dir` of `machine` shows `thread`, or its list for `None`.
     pub fn set_shown(&mut self, machine: &str, dir: &str, thread: Option<ThreadId>) -> Result<()> {
-        self.saved.shown.retain(|shown| shown.machine != machine || shown.dir != dir);
-        if let Some(thread) = thread {
-            self.saved.shown.push(KeptShown { machine: machine.to_owned(), dir: dir.to_owned(), thread: thread.0 });
-        }
-        self.save()
+        self.change(|saved| {
+            saved.shown.retain(|shown| shown.machine != machine || shown.dir != dir);
+            if let Some(thread) = thread {
+                saved.shown.push(KeptShown { machine: machine.to_owned(), dir: dir.to_owned(), thread: thread.0 });
+            }
+        })
     }
 
     /// Forget the chats of `machine`, which the phone forgets.
     pub fn forget(&mut self, machine: &str) -> Result<()> {
-        self.saved.active.retain(|active| active.machine != machine);
-        self.saved.shown.retain(|shown| shown.machine != machine);
-        self.save()
+        self.change(|saved| {
+            saved.active.retain(|active| active.machine != machine);
+            saved.shown.retain(|shown| shown.machine != machine);
+        })
     }
 
-    /// Write the file whole, so that a crash leaves the old one or the new one.
-    fn save(&self) -> Result<()> {
-        if let Some(dir) = self.path.parent() {
-            std::fs::create_dir_all(dir)?;
+    /// Forget the chats of the machines `known` doesn't hold: those the phone
+    /// forgot while their chats couldn't be written.
+    pub fn forget_unknown(&mut self, known: impl Fn(&str) -> bool) -> Result<()> {
+        let unknown = self.saved.active.iter().map(|active| &active.machine).chain(self.saved.shown.iter().map(|shown| &shown.machine)).any(|machine| !known(machine));
+        if !unknown {
+            return Ok(());
         }
-        let written = self.path.with_extension("json.new");
-        std::fs::write(&written, serde_json::to_vec_pretty(&self.saved)?)?;
-        std::fs::rename(&written, &self.path).with_context(|| format!("couldn't write {}", self.path.display()))
+        self.change(|saved| {
+            saved.active.retain(|active| known(&active.machine));
+            saved.shown.retain(|shown| known(&shown.machine));
+        })
+    }
+
+    /// Make `change` and write it: kept only once written, so that what the
+    /// phone goes by is what it finds again after a restart.
+    fn change(&mut self, change: impl FnOnce(&mut Saved)) -> Result<()> {
+        let mut saved = self.saved.clone();
+        change(&mut saved);
+        kept::save(&self.path, &saved)?;
+        self.saved = saved;
+        Ok(())
     }
 }
 
@@ -178,5 +192,37 @@ mod tests {
         assert!(chats.active("pc", "/api").is_empty());
         assert_eq!(chats.shown("pc", "/api"), None);
         assert_eq!(chats.active("laptop", "/api"), vec![thread("b", false)]);
+    }
+
+    /// The chats of a machine forgotten while they couldn't be written are
+    /// forgotten later, and those of the machines known stay.
+    #[test]
+    fn the_chats_of_machines_no_longer_known_are_forgotten() {
+        let dir = tempfile::tempdir().unwrap();
+        let mut chats = Chats::load(dir.path()).unwrap();
+        chats.set_active("pc", "/api", vec![thread("a", false)]).unwrap();
+        chats.set_shown("old", "/api", Some(ThreadId("b".into()))).unwrap();
+        chats.forget_unknown(|machine| machine == "pc").unwrap();
+        let again = Chats::load(dir.path()).unwrap();
+        assert_eq!(again.active("pc", "/api"), vec![thread("a", false)]);
+        assert_eq!(again.shown("old", "/api"), None);
+    }
+
+    /// A change that can't be written isn't kept: the chats stay as the
+    /// phone finds them after a restart.
+    #[cfg(unix)]
+    #[test]
+    fn a_change_that_cannot_be_written_is_not_kept() {
+        use std::os::unix::fs::PermissionsExt as _;
+        let dir = tempfile::tempdir().unwrap();
+        let mut chats = Chats::load(dir.path()).unwrap();
+        chats.set_active("pc", "/api", vec![thread("a", false)]).unwrap();
+        std::fs::set_permissions(dir.path(), std::fs::Permissions::from_mode(0o500)).unwrap();
+        let forgotten = chats.forget("pc");
+        let shown = chats.set_shown("pc", "/api", Some(ThreadId("a".into())));
+        std::fs::set_permissions(dir.path(), std::fs::Permissions::from_mode(0o700)).unwrap();
+        assert!(forgotten.is_err() && shown.is_err());
+        assert_eq!(chats.active("pc", "/api"), vec![thread("a", false)]);
+        assert_eq!(chats.shown("pc", "/api"), None);
     }
 }

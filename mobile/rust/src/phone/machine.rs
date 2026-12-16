@@ -3,7 +3,6 @@
 //! machine is online, the screen leaves for the Projects panel, where its band
 //! shows its Lead and projects.
 
-use agent_chat_ui::theme::Palette;
 use code_code_remote_client::ssh::{Target, Untrusted};
 use gpui_kit::assets::IconName;
 use gpui_kit::component::input::{InputEvent, InputState};
@@ -13,6 +12,7 @@ use super::{Ask, PhoneScreen, ui};
 use crate::fleet::Fleet;
 use crate::keyboard::{self, Field, Followed};
 use crate::machine::{Connection, Machine};
+use crate::phone::colors::Palette;
 
 /// A machine's screen.
 pub(super) struct MachineScreen {

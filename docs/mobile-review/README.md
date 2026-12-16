@@ -1,6 +1,12 @@
 # Mobile branch review and implementation handoff
 
-**Start with the [implementation guide for all seven fixes](implementation.md).** The [follow-up review](follow-up.md) records the evidence for `55d52ad`. The report and two patches below describe the earlier `beab77c` baseline. Leave authentication out of this pass.
+**Start with the [architecture review and implementation plan](architecture.md) for `63e4094`.** It covers project structure, shared controls, library choices and Android workarounds. The [dependency check](check-architecture.py) runs on the current tree. The [two proposed regression tests](architecture-tests.patch) reproduce the project menu and Back issues.
+
+The [functional audit](audit.md) tracks the separate merge blockers, including Revert data loss, with [regression tests](audit-tests.patch) and a [documentation patch](rustdoc.patch). Keep authentication out of scope.
+
+The [implementation guide](implementation.md) and [follow-up review](follow-up.md) cover `55d52ad`. The report and two patches below describe the earlier `beab77c` baseline.
+
+## Historical review of `beab77c`
 
 **Recommendation** — Hold the merge until findings 1–5 are addressed. The most urgent risks are losing edits through Revert and sending a password to a different SSH host on retry. The Android dependency graph is consistent. Start sharing UI with the two existing grouped-row implementations once the behavior is covered by tests.
 

@@ -1,0 +1,286 @@
+diff --git a/crates/core/src/git/revert/tests.rs b/crates/core/src/git/revert/tests.rs
+--- a/crates/core/src/git/revert/tests.rs
++++ b/crates/core/src/git/revert/tests.rs
+@@ -188,3 +188,134 @@
+     assert!(revert(repo.path(), &change).is_err());
+     assert_eq!(repo.read("new.txt"), "new");
+ }
++
++/// Submit the same per-path selection a phone would send.
++fn audit_revert(repo: &Repo, paths: &[&str]) -> Result<(), String> {
++    let changes = paths.iter().map(|rel| repo.change(rel)).collect::<Vec<_>>();
++    let versions = revert_versions(repo.path(), &changes)?;
++    let reviewed = changes.into_iter().zip(versions)
++        .map(|(change, version)| Ok(Reviewed::Version { rel: change.rel, version: version? }))
++        .collect::<Result<Vec<_>, String>>()?;
++    revert_reviewed(repo.path(), &reviewed)
++}
++
++#[test]
++fn audit_a_replacement_folder_and_its_ignored_children_survive() {
++    let repo = Repo::new("folder", &["first", "a"]);
++    repo.put("first", "edited");
++    repo.put(".git/info/exclude", "a/notes\n");
++    std::fs::remove_file(repo.path().join("a")).unwrap();
++    std::fs::create_dir(repo.path().join("a")).unwrap();
++    repo.put("a/notes", "valuable");
++    let result = audit_revert(&repo, &["first", "a"]);
++    assert!(repo.path().join("a/notes").is_file(), "ignored notes were deleted, result = {result:?}");
++    assert_eq!(repo.read("a/notes"), "valuable");
++    assert_eq!(repo.read("first"), "edited");
++    assert!(result.is_err());
++}
++
++#[test]
++fn audit_a_staged_child_survives_restoring_its_parent() {
++    let repo = Repo::new("index-child", &["a"]);
++    std::fs::remove_file(repo.path().join("a")).unwrap();
++    std::fs::create_dir(repo.path().join("a")).unwrap();
++    repo.put("a/notes", "valuable");
++    repo.git(&["add", "-A"]);
++    let index = repo.git(&["ls-files", "--stage"]);
++    let result = audit_revert(&repo, &["a"]);
++    assert_eq!(repo.git(&["ls-files", "--stage"]), index, "result = {result:?}");
++    assert_eq!(repo.read("a/notes"), "valuable");
++    assert!(result.is_err());
++}
++
++#[test]
++fn audit_a_file_in_the_way_of_a_deleted_child_survives() {
++    let repo = Repo::empty("ancestor");
++    std::fs::create_dir(repo.path().join("a")).unwrap();
++    repo.put("a/f", "committed");
++    repo.git(&["add", "."]);
++    repo.git(&["-c", "user.name=t", "-c", "user.email=t@t", "commit", "-qm", "base"]);
++    std::fs::remove_file(repo.path().join("a/f")).unwrap();
++    std::fs::remove_dir(repo.path().join("a")).unwrap();
++    repo.put("a", "valuable");
++    let result = audit_revert(&repo, &["a/f"]);
++    assert!(repo.path().join("a").is_file(), "the replacement was deleted, result = {result:?}");
++    assert_eq!(repo.read("a"), "valuable");
++    assert!(result.is_err());
++}
++
++#[test]
++fn audit_two_status_records_for_one_path_are_ambiguous() {
++    let repo = Repo::new("ambiguous", &["same"]);
++    repo.git(&["rm", "same"]);
++    repo.put("same", "new work");
++    assert_eq!(status(repo.path()).unwrap().len(), 2);
++    let result = audit_revert(&repo, &["same"]);
++    assert_eq!(repo.read("same"), "new work", "result = {result:?}");
++    assert!(result.is_err());
++}
++
++#[cfg(unix)]
++#[test]
++fn audit_a_late_edit_between_two_restores_survives() {
++    let repo = Repo::new("late", &["first", "last"]);
++    repo.put("first", "edit-1");
++    repo.put("last", "edit-2");
++    // Make restoring first simulate another editor saving last, without sleeping.
++    repo.put(".git/info/attributes", "first filter=editor\n");
++    repo.git(&["config", "filter.editor.smudge", "printf fresh > last && printf ran > marker && cat"]);
++    let result = audit_revert(&repo, &["first", "last"]);
++    assert_eq!(repo.read("marker"), "ran");
++    assert_eq!(repo.read("last"), "fresh", "result = {result:?}");
++    assert!(result.is_err());
++}
++
++#[test]
++fn audit_an_edited_rename_cannot_leave_half_a_revert() {
++    let repo = Repo::new("rename-edited", &["old"]);
++    repo.git(&["mv", "old", "new"]);
++    repo.put("new", "edited since staging");
++    let index = repo.git(&["ls-files", "--stage"]);
++    match audit_revert(&repo, &["new"]) {
++        Ok(()) => {
++            assert_eq!(repo.read("old"), "committed");
++            assert!(!repo.path().join("new").exists());
++        }
++        Err(why) => {
++            assert_eq!(repo.git(&["ls-files", "--stage"]), index, "{why}");
++            assert!(!repo.path().join("old").exists());
++            assert_eq!(repo.read("new"), "edited since staging");
++        }
++    }
++}
++
++#[cfg(unix)]
++#[test]
++fn audit_lossy_path_conversion_never_deletes_an_ignored_sibling() {
++    use std::os::unix::ffi::OsStrExt;
++    let repo = Repo::new("bytes", &["base"]);
++    let ignored = "odd-\u{fffd}";
++    repo.put(".git/info/exclude", &format!("{ignored}\n"));
++    repo.put(ignored, "unrelated");
++    let raw = repo.path().join(std::ffi::OsStr::from_bytes(b"odd-\xff"));
++    std::fs::write(&raw, "changed").unwrap();
++    if let Some(changes) = status(repo.path()) {
++        for change in changes {
++            let _ = audit_revert(&repo, &[&change.rel]);
++        }
++    }
++    assert!(repo.path().join(ignored).is_file(), "the ignored sibling was removed");
++    assert_eq!(repo.read(ignored), "unrelated");
++}
++
++#[test]
++fn audit_staged_replacement_at_the_old_name_is_kept() {
++    let repo = Repo::new("staged-replacement", &["old"]);
++    repo.git(&["mv", "old", "new"]);
++    repo.put("old", "new work");
++    repo.git(&["add", "old"]);
++    let original = repo.staged("old");
++    let _ = audit_revert(&repo, &["new"]);
++    assert_eq!(repo.read("old"), "new work");
++    assert_eq!(repo.staged("old"), original);
++}
+diff --git a/crates/remote-client/src/session.rs b/crates/remote-client/src/session.rs
+--- a/crates/remote-client/src/session.rs
++++ b/crates/remote-client/src/session.rs
+@@ -1158,4 +1158,43 @@
+         }
+         assert!(matches!(events.recv().await, Some(Event::Ended(why)) if why.contains("too many chats")));
+     }
+-}
++
++    #[tokio::test(start_paused = true)]
++    async fn audit_a_slow_partial_frame_has_a_total_deadline() {
++        let (session, _, mut server) = connected().await;
++        let sending = tokio::spawn({
++            let session = session.clone();
++            async move { session.tool("edit_file", json!({ "text": "a".repeat(200_000) })).await }
++        });
++        let mut byte = [0; 1];
++        server.heard.get_mut().read_exact(&mut byte).await.unwrap();
++        assert_eq!(byte, [b'C']);
++        for _ in 0..4 {
++            tokio::time::advance(STALL / 2).await;
++            tokio::task::yield_now().await;
++            if session.has_ended() {
++                break;
++            }
++            server.heard.get_mut().read_exact(&mut byte).await.unwrap();
++            tokio::task::yield_now().await;
++        }
++        assert!(sending.await.unwrap().unwrap_err().is::<OutcomeUnknown>());
++        assert!(session.has_ended(), "the peer still holds the writer after twice STALL");
++    }
++
++    #[tokio::test(start_paused = true)]
++    async fn audit_ended_is_the_last_event_even_with_an_update_ready() {
++        for _ in 0..64 {
++            let (session, mut events, mut server) = connected().await;
++            server.say(json!({ "Projects": [] })).await;
++            session.close();
++            drop(session);
++            let mut ended = false;
++            while let Some(event) = events.recv().await {
++                assert!(!ended, "received {event:?} after Ended");
++                ended = matches!(event, Event::Ended(_));
++            }
++            assert!(ended);
++        }
++    }
++}
+diff --git a/mobile/rust/src/phone/tests.rs b/mobile/rust/src/phone/tests.rs
+--- a/mobile/rust/src/phone/tests.rs
++++ b/mobile/rust/src/phone/tests.rs
+@@ -981,3 +981,42 @@
+     });
+     assert_eq!(routes, [Some(fixture.profile.id.clone()), Some(twin.id.clone())]);
+ }
++
++/// A project file and its containing folder are two distinct projects.
++#[gpui_kit::test]
++fn audit_recovered_open_prefers_the_requested_folder(cx: &mut TestAppContext) {
++    let fixture = Fixture::start(cx, Layout::Phone, Some(FINGERPRINT), None, |_| None);
++    let web = fixture.machine.home().join("web");
++    fixture.runtime.block_on(async {
++        let session = fixture.machine.connect().await.unwrap().0;
++        session.open_project(web.join("package.json")).await.unwrap();
++        session.open_project(web.clone()).await.unwrap();
++    });
++    browse_web(&fixture, cx);
++    let _held = fixture.machine.hold_next_open();
++    fixture.tap("open-folder", cx);
++    fixture.wait_until("the machine was asked", || fixture.machine.calls("OpenProject") == 3, cx);
++    fixture.machine.hang_up();
++    fixture.wait_connection("unreachable", |connection| matches!(connection, Connection::Unreachable { .. }), cx);
++    cx.executor().advance_clock(Duration::from_secs(2));
++    fixture.wait("menu-chat", false, cx);
++    let Some(Place::Project { project, .. }) = fixture.last(cx) else {
++        panic!("no project opened");
++    };
++    assert_eq!(project.path, web);
++}
++
++#[gpui_kit::test]
++fn audit_an_older_machine_gets_no_revert_request(cx: &mut TestAppContext) {
++    let fixture = Fixture::start(cx, Layout::Phone, Some(FINGERPRINT), None, |_| None);
++    fixture.machine.omit_versions();
++    let api = fixture.the_project_named(PROJECT);
++    fixture.ask(Ask::Project { machine: fixture.profile.id.clone(), project: api }, cx);
++    fixture.tap("menu-changes", cx);
++    fixture.long_press("change-0", cx);
++    fixture.tap_label("Revert", cx);
++    fixture.wait("changes-error", false, cx);
++    fixture.settle(cx);
++    assert_eq!(fixture.machine.calls("revert_git_changes"), 0);
++    assert!(fixture.shows(&"change-0".into(), cx));
++}
+diff --git a/mobile/rust/src/scripted/machine.rs b/mobile/rust/src/scripted/machine.rs
+--- a/mobile/rust/src/scripted/machine.rs
++++ b/mobile/rust/src/scripted/machine.rs
+@@ -93,6 +93,8 @@
+     calls: HashMap<String, usize>,
+     /// While set, the next project opened waits for it before it opens.
+     held_open: Option<Arc<Notify>>,
++    #[cfg(test)]
++    omit_versions: bool,
+ }
+
+ impl ScriptedMachine {
+@@ -108,8 +110,25 @@
+         }
+         std::fs::write(home.join("web").join("package.json"), "{ \"name\": \"web\" }\n")?;
+         let api = project(&host.dir);
+-        let state = State { projects: vec![api], watchers: Vec::new(), running: false, connections: JoinSet::new(), password: None, host_key: FINGERPRINT.to_owned(), calls: HashMap::new(), held_open: None };
++        let state = State {
++            projects: vec![api],
++            watchers: Vec::new(),
++            running: false,
++            connections: JoinSet::new(),
++            password: None,
++            host_key: FINGERPRINT.to_owned(),
++            calls: HashMap::new(),
++            held_open: None,
++            #[cfg(test)]
++            omit_versions: false,
++        };
+         Ok(Self { inner: Arc::new(Inner { host, home: home.to_path_buf(), state: Mutex::new(state) }) })
++    }
++
++    /// Emulate a machine from before guarded Revert.
++    #[cfg(test)]
++    pub(crate) fn omit_versions(&self) {
++        self.inner.lock().omit_versions = true;
+     }
+
+     /// Its home folder.
+@@ -372,6 +391,14 @@
+         let project = args["project"].as_str().unwrap_or_default();
+         let api = text(&self.inner.host.dir) == project;
+         match name {
++            #[cfg(test)]
++            "get_git_changes" if api && state.omit_versions => {
++                let mut listing = self.git_changes()?;
++                for change in listing["changes"].as_array_mut().unwrap() {
++                    change.as_object_mut().unwrap().remove("revert_version");
++                }
++                Ok(listing)
++            }
+             "get_git_changes" if api => self.git_changes(),
+             "revert_git_changes" if api => self.revert_git_changes(&args["reviewed_changes"]),
+             "get_git_changes" => Ok(json!({ "repository": null })),

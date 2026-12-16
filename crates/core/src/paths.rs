@@ -96,14 +96,36 @@ pub fn relative_to(path: &Path, base: &Path) -> Option<PathBuf> {
 /// slash, and without case for a Windows path. For the paths of another machine,
 /// which this one cannot normalize.
 pub fn spelled_within(path: &str, dir: &str) -> bool {
-    let (path, dir) = (path.replace('\\', "/"), dir.replace('\\', "/"));
+    spelled_below(path, dir).is_some()
+}
+
+/// `path` below `dir`, by their spelling as [`spelled_within`] compares them:
+/// what follows `dir` in `path`, in `path`'s own spelling and case, without the
+/// separator between them; "" for `dir` itself, `None` when `path` isn't in it.
+pub fn spelled_below<'a>(path: &'a str, dir: &str) -> Option<&'a str> {
+    let (spelled, dir) = (path.replace('\\', "/"), dir.replace('\\', "/"));
     let dir = dir.trim_end_matches('/');
     let windows = dir.as_bytes().get(1) == Some(&b':') || dir.starts_with("//");
-    let (path, dir) = match windows {
-        true => (path.to_ascii_lowercase(), dir.to_ascii_lowercase()),
-        false => (path, dir.to_string()),
+    let (spelled, dir) = match windows {
+        true => (spelled.to_ascii_lowercase(), dir.to_ascii_lowercase()),
+        false => (spelled, dir.to_string()),
     };
-    path.strip_prefix(&dir).is_some_and(|rest| rest.is_empty() || rest.starts_with('/'))
+    let rest = spelled.strip_prefix(&dir)?;
+    if !rest.is_empty() && !rest.starts_with('/') {
+        return None;
+    }
+    Some(path[dir.len()..].trim_start_matches(['/', '\\']))
+}
+
+/// The file `rel` of another machine's folder `dir`, as that machine writes
+/// paths (Windows' too): `rel` itself when it is whole.
+pub fn spelled_join(dir: &str, rel: &str) -> String {
+    let whole = rel.starts_with(['/', '\\']) || rel.as_bytes().get(1) == Some(&b':');
+    if whole {
+        return rel.to_owned();
+    }
+    let separator = if dir.contains('\\') && !dir.contains('/') { '\\' } else { '/' };
+    format!("{}{separator}{rel}", dir.trim_end_matches(['/', '\\']))
 }
 
 /// The folder of `path`: `path` when it is a folder, else the folder holding it
@@ -173,7 +195,7 @@ pub fn find_program(name: &str) -> Option<PathBuf> {
 mod tests {
     use std::path::{Path, PathBuf};
 
-    use super::{can_move_into, canonical, key, moved, normalize, relative_to, same_path, spelled_within};
+    use super::{can_move_into, canonical, key, moved, normalize, relative_to, same_path, spelled_below, spelled_join, spelled_within};
 
     #[test]
     fn normalizes_dot_segments_without_losing_relative_parents() {
@@ -211,6 +233,30 @@ mod tests {
         assert!(spelled_within("/home/me/repo/src/app.ts", "/home/me/repo"));
         assert!(!spelled_within("/home/me/Repo/src/app.ts", "/home/me/repo"));
         assert!(!spelled_within("/home/me/repo2", "/home/me/repo"));
+    }
+
+    #[test]
+    fn a_path_below_a_folder_keeps_its_own_spelling() {
+        assert_eq!(spelled_below("/api/src/main.rs", "/api"), Some("src/main.rs"));
+        assert_eq!(spelled_below("/api2/src/main.rs", "/api"), None);
+        assert_eq!(spelled_below("/api", "/api/"), Some(""));
+        assert_eq!(spelled_below("/etc/hosts", "/"), Some("etc/hosts"));
+        assert_eq!(spelled_below(r"C:\Work\Api\Src\Main.cs", "c:/work/api"), Some(r"Src\Main.cs"));
+        assert_eq!(spelled_below(r"C:\Work\Api2\Main.cs", r"C:\Work\Api"), None);
+        assert_eq!(spelled_below(r"D:\Main.cs", r"D:\"), Some("Main.cs"));
+        assert_eq!(spelled_below(r"\\Server\Share\Api\Main.cs", "//server/share"), Some(r"Api\Main.cs"));
+        assert_eq!(spelled_below(r"\\Server\Shared\Main.cs", "//server/share"), None);
+    }
+
+    #[test]
+    fn a_file_is_named_as_its_machine_names_it() {
+        assert_eq!(spelled_join("/home/me/api", "src/session.rs"), "/home/me/api/src/session.rs");
+        assert_eq!(spelled_join("/", "etc/hosts"), "/etc/hosts");
+        assert_eq!(spelled_join("C:\\work\\api\\", "src\\session.rs"), "C:\\work\\api\\src\\session.rs");
+        assert_eq!(spelled_join("C:\\", "src\\session.rs"), "C:\\src\\session.rs");
+        assert_eq!(spelled_join(r"\\server\share", "api"), r"\\server\share\api");
+        assert_eq!(spelled_join("C:\\work\\api", "D:\\other.rs"), "D:\\other.rs");
+        assert_eq!(spelled_join("/home/me/api", "/etc/hosts"), "/etc/hosts");
     }
 
     #[test]

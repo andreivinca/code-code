@@ -16,6 +16,7 @@ use code_code_chat::threads::DEFAULT_AGENT;
 use code_code_core::Ide;
 use code_code_core::runtime::Model;
 use code_code_core::state::SharedState;
+use code_code_touch_kit::{WithRemSize, with_rem_size};
 use gpui_kit::*;
 use loft_protocol::{HarnessId, ThreadId, TurnId};
 
@@ -24,7 +25,6 @@ use super::chat_active::ChatActiveThreads;
 use super::chat_choice::ChatAgentChoices;
 use super::chat_folders::ChatFolders;
 use crate::theme;
-use crate::ui::rem_size::{WithRemSize, with_rem_size};
 
 /// A chat whose agents work in a folder of a machine.
 pub(super) struct AgentChat {

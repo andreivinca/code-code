@@ -9,7 +9,7 @@ mod android {
 
     use std::rc::Rc;
 
-    use code_code_mobile::app::SoftKeyboard;
+    use code_code_mobile::app::{MAX_PASTED_BYTES, SoftKeyboard};
     use code_code_mobile::keyboard::Field;
     use code_code_mobile::secrets::FileSecrets;
     use gpui_mobile::TextField;
@@ -49,10 +49,14 @@ mod android {
         // The Android Keystore isn't reached yet: the key is a file in the
         // app's private storage, which no other app can read.
         let secrets = FileSecrets::new(dir.join("secrets"));
-        let (pasted, keyboard) = futures::channel::mpsc::unbounded();
-        platform.0.on_keyboard_content(move |item| {
-            if pasted.unbounded_send(item).is_err() {
-                log::info!("the keyboard pasted after the app stopped taking it");
+        let (mut pasted, keyboard) = futures::channel::mpsc::channel(0);
+        platform.0.on_keyboard_content(MAX_PASTED_BYTES, move |item| {
+            if let Err(error) = pasted.try_send(item) {
+                if error.is_full() {
+                    log::info!("the keyboard pasted while what it pasted before was still being attached: dropped");
+                } else {
+                    log::info!("the keyboard pasted after the app stopped taking it");
+                }
             }
         });
         let field = Rc::new(|field| gpui_mobile::set_text_field(text_field(field)));

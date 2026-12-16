@@ -17,10 +17,33 @@ pub const RUST: &str = r##"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 
 /// A database: a cylinder.
 pub const SQL: &str = r##"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><ellipse cx="12" cy="5" rx="8" ry="3"/><path d="M4 5v14c0 1.66 3.58 3 8 3s8-1.34 8-3V5"/><path d="M4 12c0 1.66 3.58 3 8 3s8-1.34 8-3"/></svg>"##;
 
-/// Each kind of project with its icon.
-pub const KINDS: [(&str, &str); 5] = [("dotnet", DOTNET), ("nodejs", NODEJS), ("go", GO), ("rust", RUST), ("sql", SQL)];
+/// A kind of project, as every program draws its projects: its icon, and
+/// its color when it has one of its own.
+pub struct Kind {
+    /// The kind's name ([`super::ProjectPlugin::kind`]).
+    pub name: &'static str,
+    /// Its icon's SVG.
+    pub icon: &'static str,
+    /// Its color as `0xRRGGBB`, its language's; `None` for the program's accent.
+    pub color: Option<u32>,
+}
 
-/// The icon of the projects of `kind`, when the kind has one.
-pub fn of(kind: &str) -> Option<&'static str> {
-    KINDS.iter().find(|(known, _)| *known == kind).map(|(_, icon)| *icon)
+/// Each kind of project with its icon and color.
+pub const KINDS: [Kind; 5] = [
+    Kind { name: "dotnet", icon: DOTNET, color: None },
+    Kind { name: "nodejs", icon: NODEJS, color: Some(0x8fcf6e) },
+    Kind { name: "go", icon: GO, color: Some(0x79c6e6) },
+    Kind { name: "rust", icon: RUST, color: Some(0xe8936f) },
+    Kind { name: "sql", icon: SQL, color: None },
+];
+
+/// The kind named `kind`, when it is one of [`KINDS`]; a project of another
+/// kind is drawn as a folder, in the accent.
+pub fn of(kind: &str) -> Option<&'static Kind> {
+    KINDS.iter().find(|known| known.name == kind)
+}
+
+/// Where a program keeps the icon of the projects of `kind` among its assets.
+pub fn asset(kind: &str) -> String {
+    format!("icons/plugins/{kind}.svg")
 }

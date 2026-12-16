@@ -11,6 +11,7 @@ pub mod chats;
 pub mod fleet;
 pub mod fonts;
 pub mod keyboard;
+mod kept;
 pub mod machine;
 pub mod phone;
 pub mod profiles;

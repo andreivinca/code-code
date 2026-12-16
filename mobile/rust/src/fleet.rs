@@ -6,7 +6,7 @@ use std::collections::HashMap;
 use std::rc::Rc;
 use std::sync::Arc;
 
-use agent_chat_ui::windows::AppEnv;
+use agent_chat_ui::host::Runtime;
 use anyhow::Result;
 use gpui_kit::{AppContext as _, Context, Entity, Subscription};
 
@@ -20,6 +20,8 @@ pub struct Fleet {
     profiles: Profiles,
     chats: SharedChats,
     dial: Arc<dyn Dial>,
+    /// Where the work with the machines runs.
+    runtime: Runtime,
     /// The machines connected to since the app started, by profile id.
     machines: HashMap<String, Joined>,
 }
@@ -33,10 +35,13 @@ struct Joined {
 }
 
 impl Fleet {
-    /// The machines of `profiles`, reached through `dial`, with the `chats`
-    /// of their folders.
-    pub fn new(profiles: Profiles, chats: Chats, dial: Arc<dyn Dial>) -> Self {
-        Self { profiles, chats: Rc::new(RefCell::new(chats)), dial, machines: HashMap::new() }
+    /// The machines of `profiles`, reached through `dial` on `runtime`, with
+    /// the `chats` of their folders.
+    pub fn new(profiles: Profiles, mut chats: Chats, dial: Arc<dyn Dial>, runtime: Runtime) -> Self {
+        if let Err(err) = chats.forget_unknown(|machine| profiles.machine(machine).is_some()) {
+            tracing::warn!("couldn't forget the chats of the machines forgotten: {err:#}");
+        }
+        Self { profiles, chats: Rc::new(RefCell::new(chats)), dial, runtime, machines: HashMap::new() }
     }
 
     pub fn profiles(&self) -> &Profiles {
@@ -67,7 +72,7 @@ impl Fleet {
             return Some(joined.machine.clone());
         }
         let profile = self.profiles.machine(id)?.clone();
-        let (dial, runtime) = (self.dial.clone(), cx.global::<AppEnv>().runtime.clone());
+        let (dial, runtime) = (self.dial.clone(), self.runtime.clone());
         let machine = cx.new(|cx| Machine::new(profile, dial, runtime, cx));
         let pinned = cx.subscribe(&machine, |fleet, machine, Pinned(fingerprint), cx| fleet.pin(&machine, fingerprint, cx));
         let changed = cx.observe(&machine, |_, _, cx| cx.notify());
@@ -115,14 +120,18 @@ impl Fleet {
     }
 
     /// Forget machine `id`, its chats' threads too, and end its connection,
-    /// the chats and watches through it with it; nothing changes on it.
+    /// the chats and watches through it with it; nothing changes on it. When
+    /// the phone can't write that it forgot the machine, it keeps it, connected;
+    /// its chats' threads that can't be forgotten now are at the next start.
     pub fn forget(&mut self, id: &str, cx: &mut Context<Self>) -> Result<()> {
+        self.profiles.remove(id)?;
         if let Some(joined) = self.machines.remove(id) {
             joined.machine.update(cx, |machine, cx| machine.close(cx));
         }
         agent_chat_ui::host::forget_remote(id);
-        self.profiles.remove(id)?;
-        self.chats.borrow_mut().forget(id)?;
+        if let Err(err) = self.chats.borrow_mut().forget(id) {
+            tracing::warn!("couldn't forget the chats of {id} now, they are at the next start: {err:#}");
+        }
         cx.notify();
         Ok(())
     }

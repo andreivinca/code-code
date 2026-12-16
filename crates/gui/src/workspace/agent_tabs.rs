@@ -3,13 +3,13 @@
 //! agent-chat's subagent view.
 
 use agent_chat_ui::panel::agent::AgentView;
+use code_code_touch_kit::with_rem_size;
 use gpui_kit::component::tooltip::Tooltip;
 use gpui_kit::component::{Icon, IconName, Sizable as _};
 use gpui_kit::*;
 
 use super::WorkspaceView;
 use crate::theme;
-use crate::ui::rem_size::with_rem_size;
 use crate::ui::tabs::{self, TabColors};
 
 impl WorkspaceView {
