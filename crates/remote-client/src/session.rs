@@ -41,8 +41,9 @@ const OUTGOING: usize = 256;
 /// rather than let more wait.
 const CONTROL: usize = 64;
 
-/// How long writing may go without the other side taking a byte before the
-/// connection is taken for lost: longer than any request waits for its answer.
+/// How long writing a message other than a request may take, from its first
+/// byte to its last, before the connection is taken for lost; a request has
+/// until its deadline.
 const STALL: Duration = Duration::from_secs(180);
 
 /// How many bytes of a chat's frames may wait for its client: a chat whose
@@ -482,6 +483,15 @@ impl Shared {
         Ok(Waiting { shared: self, id, dispatch })
     }
 
+    /// Say `event`, unless the connection ended: [`Event::Ended`] is the last
+    /// event said.
+    fn publish(&self, event: Event) {
+        let routes = lock(&self.routes);
+        if routes.ended.is_none() {
+            let _ = self.events.send(event);
+        }
+    }
+
     /// Why the connection ended, once it has.
     fn why_ended(&self) -> String {
         lock(&self.routes).ended.clone().unwrap_or_else(|| "the connection ended".to_owned())
@@ -613,12 +623,13 @@ where
             },
         };
         bytes.clear();
-        match next {
+        let deadline = match next {
             Outgoing::Message(message) => {
                 if let Err(err) = codec.encode(message, &mut bytes) {
                     shared.end(format!("couldn't say a message: {err}"));
                     return;
                 }
+                Instant::now() + STALL
             }
             Outgoing::Request { id, message, dispatch } => {
                 if dispatch.given_up() {
@@ -632,12 +643,13 @@ where
                 if !dispatch.claim() {
                     continue;
                 }
+                dispatch.deadline
             }
-        }
+        };
         let written = tokio::select! {
             biased;
             () = shared.stop.cancelled() => return,
-            written = write_all(&mut output, &bytes) => written,
+            written = write_all(&mut output, &bytes, deadline) => written,
         };
         if let Err(why) = written {
             shared.end(why);
@@ -646,23 +658,17 @@ where
     }
 }
 
-/// Write all of `bytes` to `output`, failing when the other side takes none
-/// of them for [`STALL`].
-async fn write_all<W>(output: &mut W, mut bytes: &[u8]) -> Result<(), String>
+/// Write all of `bytes` to `output`, and flush them, by `deadline`.
+async fn write_all<W>(output: &mut W, bytes: &[u8], deadline: Instant) -> Result<(), String>
 where
     W: AsyncWrite + Unpin,
 {
-    let stalled = || "the connection stalled: code-code there takes nothing".to_owned();
-    while !bytes.is_empty() {
-        match tokio::time::timeout(STALL, output.write(bytes)).await {
-            Err(_) => return Err(stalled()),
-            Ok(Err(err)) => return Err(format!("the connection failed: {err}")),
-            Ok(Ok(0)) => return Err("the connection was closed".to_owned()),
-            Ok(Ok(written)) => bytes = &bytes[written..],
-        }
-    }
-    match tokio::time::timeout(STALL, output.flush()).await {
-        Err(_) => Err(stalled()),
+    let writing = async {
+        output.write_all(bytes).await?;
+        output.flush().await
+    };
+    match tokio::time::timeout_at(deadline, writing).await {
+        Err(_) => Err("the connection stalled: code-code there didn't take a message in time".to_owned()),
         Ok(Err(err)) => Err(format!("the connection failed: {err}")),
         Ok(Ok(())) => Ok(()),
     }
@@ -677,6 +683,7 @@ where
 {
     let why = loop {
         let next = tokio::select! {
+            biased;
             () = shared.stop.cancelled() => return,
             next = frames.next() => next,
         };
@@ -696,9 +703,7 @@ where
         };
         match message {
             ServerMessage::Response { id, result } => shared.answer(id, result.map_err(Failure::Refused)),
-            ServerMessage::Projects(projects) => {
-                let _ = shared.events.send(Event::Projects(projects));
-            }
+            ServerMessage::Projects(projects) => shared.publish(Event::Projects(projects)),
             ServerMessage::ChatFrame { chat, frame } => shared.deliver(chat, frame),
             ServerMessage::ChatEnded { chat } => {
                 let route = lock(&shared.routes).chats.remove(&chat);
@@ -1157,5 +1162,48 @@ mod tests {
             session.inner.shared.answer(1000 + chat, Ok(Response::Chat { chat }));
         }
         assert!(matches!(events.recv().await, Some(Event::Ended(why)) if why.contains("too many chats")));
+    }
+
+    /// A request the other side takes a byte at a time ends the session by the
+    /// request's deadline, not one wait per byte later.
+    #[tokio::test(start_paused = true)]
+    async fn a_request_taken_too_slowly_ends_the_session_by_its_deadline() {
+        let (session, _, mut server) = connected().await;
+        let sending = tokio::spawn({
+            let session = session.clone();
+            async move { session.tool("edit_file", json!({ "text": "a".repeat(200_000) })).await }
+        });
+        let mut byte = [0; 1];
+        server.heard.get_mut().read_exact(&mut byte).await.unwrap();
+        assert_eq!(byte, [b'C']);
+        for _ in 0..4 {
+            tokio::time::advance(STALL / 2).await;
+            tokio::task::yield_now().await;
+            if session.has_ended() {
+                break;
+            }
+            server.heard.get_mut().read_exact(&mut byte).await.unwrap();
+            tokio::task::yield_now().await;
+        }
+        assert!(sending.await.unwrap().unwrap_err().is::<OutcomeUnknown>());
+        assert!(session.has_ended(), "the other side still holds the writer past the request's deadline");
+    }
+
+    /// A project list that comes as the session closes is said before its
+    /// end, or not at all.
+    #[tokio::test(start_paused = true)]
+    async fn ended_is_the_last_event_even_with_a_project_list_ready() {
+        for _ in 0..64 {
+            let (session, mut events, mut server) = connected().await;
+            server.say(json!({ "Projects": [] })).await;
+            session.close();
+            drop(session);
+            let mut ended = false;
+            while let Some(event) = events.recv().await {
+                assert!(!ended, "received {event:?} after Ended");
+                ended = matches!(event, Event::Ended(_));
+            }
+            assert!(ended);
+        }
     }
 }
