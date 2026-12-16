@@ -122,6 +122,16 @@ fn reviewed_list(value: &Value) -> anyhow::Result<Vec<git::Reviewed>> {
     Ok(reviewed.into_iter().map(|(rel, version)| git::Reviewed::Version { rel, version }).collect())
 }
 
+/// `path` as git names a file of the repository: with `/` between folders, which
+/// Windows also writes `\`; elsewhere `\` is part of a file's name.
+fn repository_relative(path: &str) -> String {
+    if cfg!(windows) {
+        path.replace('\\', "/")
+    } else {
+        path.to_string()
+    }
+}
+
 /// Undo the changes of the files `paths` names, found among the changes as they are now.
 async fn revert_paths(workspace: &Model<Workspace>, paths: Vec<String>) -> anyhow::Result<()> {
     let request = workspace.update(|w| w.apply(*AGENTS, Command::GitChanges));
@@ -131,11 +141,13 @@ async fn revert_paths(workspace: &Model<Workspace>, paths: Vec<String>) -> anyho
     let changes = paths
         .iter()
         .map(|path| {
-            repo.changes
-                .iter()
-                .find(|change| change.rel == path.replace('\\', "/") || same_path(&change.path, Path::new(path)))
-                .cloned()
-                .ok_or_else(|| anyhow::anyhow!("{path} has no change; get_git_changes lists the changed files"))
+            let rel = repository_relative(path);
+            let mut found = repo.changes.iter().filter(|change| change.rel == rel || same_path(&change.path, Path::new(path)));
+            match (found.next(), found.next()) {
+                (Some(change), None) => Ok(change.clone()),
+                (Some(_), Some(_)) => anyhow::bail!("{path} names more than one change: revert_git_changes with reviewed_changes names each by its version"),
+                (None, _) => anyhow::bail!("{path} has no change; get_git_changes lists the changed files"),
+            }
         })
         .collect::<anyhow::Result<Vec<_>>>()?;
     let revert = workspace.update(|w| w.apply(*AGENTS, Command::RevertGitChanges { changes }));

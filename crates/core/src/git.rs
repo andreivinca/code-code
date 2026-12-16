@@ -15,6 +15,9 @@ mod revert;
 
 pub use revert::{Reviewed, revert, revert_reviewed, revert_versions};
 
+/// What lists the working tree's changes, in the form [`parse_status`] reads.
+const STATUS: [&str; 4] = ["status", "--porcelain=v1", "-z", "--untracked-files=all"];
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 pub enum ChangeKind {
     Modified,
@@ -60,15 +63,26 @@ fn command(dir: &Path, args: &[&str]) -> Command {
 
 /// Run git in `dir`; stdout when it ran at all (some commands exit 1 on success).
 fn git(dir: &Path, args: &[&str]) -> Option<String> {
+    git_raw(dir, args).map(|out| String::from_utf8_lossy(&out).into_owned())
+}
+
+/// Run git in `dir`; stdout's bytes, as git wrote them, when it ran at all.
+fn git_raw(dir: &Path, args: &[&str]) -> Option<Vec<u8>> {
     let output = command(dir, args).stderr(Stdio::null()).output().ok()?;
-    (output.status.code().is_some_and(|c| c <= 1)).then(|| String::from_utf8_lossy(&output.stdout).into_owned())
+    (output.status.code().is_some_and(|c| c <= 1)).then_some(output.stdout)
 }
 
 /// Run git in `dir`; stdout on success, else git's error message.
 fn git_checked(dir: &Path, args: &[&str]) -> Result<String, String> {
+    git_bytes(dir, args).map(|out| String::from_utf8_lossy(&out).into_owned())
+}
+
+/// Run git in `dir`; stdout's bytes, as git wrote them, on success, else git's
+/// error message.
+fn git_bytes(dir: &Path, args: &[&str]) -> Result<Vec<u8>, String> {
     let output = command(dir, args).output().map_err(|e| format!("Could not run git: {e}"))?;
     if output.status.success() {
-        Ok(String::from_utf8_lossy(&output.stdout).into_owned())
+        Ok(output.stdout)
     } else {
         let error = String::from_utf8_lossy(&output.stderr).trim().to_string();
         if error.is_empty() {
@@ -196,21 +210,34 @@ fn native(path: &str) -> PathBuf {
 
 /// Changed, added, deleted and untracked files of the working tree, staged or not.
 pub fn status(root: &Path) -> Option<Vec<Change>> {
-    let out = git(root, &["status", "--porcelain=v1", "-z", "--untracked-files=all"])?;
+    let out = git_raw(root, &STATUS)?;
     Some(parse_status(root, &out))
 }
 
-fn parse_status(root: &Path, out: &str) -> Vec<Change> {
+fn parse_status(root: &Path, out: &[u8]) -> Vec<Change> {
+    listed(root, out).into_iter().map(|listed| listed.change).collect()
+}
+
+/// A change as git listed it, and whether its paths are exactly what git wrote:
+/// a path that isn't UTF-8 shows with replacement characters, which name
+/// another file, if any.
+struct Listed {
+    change: Change,
+    exact: bool,
+}
+
+/// The changes `git status` wrote (`out`, as [`STATUS`] asks for them).
+fn listed(root: &Path, out: &[u8]) -> Vec<Listed> {
     let mut changes = Vec::new();
-    let mut entries = out.split('\0').filter(|e| !e.is_empty());
+    let mut entries = out.split(|byte| *byte == 0).filter(|e| !e.is_empty());
     while let Some(entry) = entries.next() {
         if entry.len() < 4 {
             continue;
         }
         let (code, rel) = entry.split_at(3);
-        let (x, y) = (code.as_bytes()[0], code.as_bytes()[1]);
+        let (x, y) = (code[0], code[1]);
         let original = match x {
-            b'R' => entries.next().map(|original| original.trim_end_matches('/').to_string()),
+            b'R' => entries.next().map(text_path),
             b'C' => {
                 entries.next(); // the original of a copy, which stays as it is
                 None
@@ -225,11 +252,23 @@ fn parse_status(root: &Path, out: &str) -> Vec<Change> {
             (b'A', _) => ChangeKind::Added,
             _ => ChangeKind::Modified,
         };
-        let rel = rel.trim_end_matches('/').to_string();
-        changes.push(Change { path: root.join(native(&rel)), rel, kind, original });
+        let (rel, exact) = text_path(rel);
+        let exact = exact && original.as_ref().is_none_or(|(_, exact)| *exact);
+        let original = original.map(|(original, _)| original);
+        changes.push(Listed { change: Change { path: root.join(native(&rel)), rel, kind, original }, exact });
     }
-    changes.sort_by_key(|change| change.rel.to_lowercase());
+    changes.sort_by_key(|listed| listed.change.rel.to_lowercase());
     changes
+}
+
+/// The path git wrote as `bytes`, without a folder's `/`, as text, and whether
+/// that text is exactly what git wrote.
+fn text_path(bytes: &[u8]) -> (String, bool) {
+    let bytes = bytes.strip_suffix(b"/").unwrap_or(bytes);
+    match std::str::from_utf8(bytes) {
+        Ok(text) => (text.to_owned(), true),
+        Err(_) => (String::from_utf8_lossy(bytes).into_owned(), false),
+    }
 }
 
 /// The unified diff of one file against HEAD (staged and unstaged together).
@@ -323,7 +362,7 @@ mod tests {
     fn parses_porcelain_status() {
         let root = Path::new("/repo");
         let out = " M src/a.cs\0?? new.txt\0R  b2.cs\0b.cs\0D  gone.cs\0A  added.cs\0UU both.cs\0";
-        let changes = parse_status(root, out);
+        let changes = parse_status(root, out.as_bytes());
         let kinds: Vec<_> = changes.iter().map(|c| (c.rel.as_str(), c.kind)).collect();
         assert_eq!(
             kinds,

@@ -188,3 +188,133 @@ fn a_head_that_does_not_read_deletes_nothing() {
     assert!(revert(repo.path(), &change).is_err());
     assert_eq!(repo.read("new.txt"), "new");
 }
+
+/// Revert the changes at `paths` by the versions they have now, as the phone does.
+fn revert_as_reviewed(repo: &Repo, paths: &[&str]) -> Result<(), String> {
+    let changes: Vec<Change> = paths.iter().map(|rel| repo.change(rel)).collect();
+    let versions = revert_versions(repo.path(), &changes)?;
+    let reviewed = changes
+        .into_iter()
+        .zip(versions)
+        .map(|(change, version)| Ok(Reviewed::Version { rel: change.rel, version: version? }))
+        .collect::<Result<Vec<_>, String>>()?;
+    revert_reviewed(repo.path(), &reviewed)
+}
+
+#[test]
+fn a_folder_in_a_file_s_place_and_its_ignored_files_survive() {
+    let repo = Repo::new("folder", &["first", "a"]);
+    repo.put("first", "edited");
+    repo.put(".git/info/exclude", "a/notes\n");
+    std::fs::remove_file(repo.path().join("a")).unwrap();
+    std::fs::create_dir(repo.path().join("a")).unwrap();
+    repo.put("a/notes", "valuable");
+    let error = revert_reviewed(repo.path(), &[Reviewed::Change(repo.change("first")), Reviewed::Change(repo.change("a"))]).unwrap_err();
+    assert!(error.contains("folder"), "{error}");
+    assert_eq!(repo.read("a/notes"), "valuable");
+    assert_eq!(repo.read("first"), "edited", "a change before the refused one was written");
+    assert!(revert_as_reviewed(&repo, &["a"]).is_err(), "the folder had a version to revert it by");
+}
+
+#[test]
+fn a_staged_file_inside_a_reverted_path_survives() {
+    let repo = Repo::new("index-child", &["a"]);
+    std::fs::remove_file(repo.path().join("a")).unwrap();
+    std::fs::create_dir(repo.path().join("a")).unwrap();
+    repo.put("a/notes", "valuable");
+    repo.git(&["add", "-A"]);
+    let index = repo.git(&["ls-files", "--stage"]);
+    assert!(revert(repo.path(), &repo.change("a")).is_err());
+    assert_eq!(repo.git(&["ls-files", "--stage"]), index);
+    assert_eq!(repo.read("a/notes"), "valuable");
+}
+
+#[test]
+fn a_file_in_a_folder_s_place_survives() {
+    let repo = Repo::empty("ancestor");
+    std::fs::create_dir(repo.path().join("a")).unwrap();
+    repo.put("a/f", "committed");
+    repo.git(&["add", "."]);
+    repo.git(&["-c", "user.name=t", "-c", "user.email=t@t", "commit", "-qm", "base"]);
+    std::fs::remove_file(repo.path().join("a/f")).unwrap();
+    std::fs::remove_dir(repo.path().join("a")).unwrap();
+    repo.put("a", "valuable");
+    assert!(revert(repo.path(), &repo.change("a/f")).is_err());
+    assert_eq!(repo.read("a"), "valuable");
+}
+
+#[test]
+fn a_path_git_lists_twice_is_refused() {
+    let repo = Repo::new("ambiguous", &["same"]);
+    repo.git(&["rm", "-q", "same"]);
+    repo.put("same", "new work");
+    assert_eq!(status(repo.path()).unwrap().len(), 2);
+    assert!(revert_as_reviewed(&repo, &["same"]).is_err());
+    assert!(revert(repo.path(), &repo.change("same")).is_err());
+    assert_eq!(repo.read("same"), "new work");
+}
+
+#[cfg(unix)]
+#[test]
+fn an_edit_made_while_the_revert_runs_survives() {
+    let repo = Repo::new("late", &["first", "last"]);
+    repo.put("first", "edit-1");
+    repo.put("last", "edit-2");
+    // Restoring `first` runs this filter, which saves `last` as an editor would.
+    repo.put(".git/info/attributes", "first filter=editor\n");
+    repo.git(&["config", "filter.editor.smudge", "printf fresh > last && printf ran > marker && cat"]);
+    let error = revert_as_reviewed(&repo, &["first", "last"]).unwrap_err();
+    assert_eq!(repo.read("marker"), "ran");
+    assert_eq!(repo.read("last"), "fresh", "{error}");
+    assert!(error.contains("last") && error.contains("first reverted before it"), "{error}");
+}
+
+#[test]
+fn an_edited_rename_reverts_whole() {
+    let repo = Repo::new("rename-edited", &["old"]);
+    repo.git(&["mv", "old", "new"]);
+    repo.put("new", "edited since staging");
+    revert_as_reviewed(&repo, &["new"]).unwrap();
+    assert_eq!(repo.read("old"), "committed");
+    assert!(!repo.path().join("new").exists());
+    assert_eq!(status(repo.path()).unwrap(), vec![]);
+}
+
+#[test]
+fn without_commits_a_file_edited_since_it_was_staged_is_refused() {
+    let repo = Repo::empty("unborn-edited");
+    repo.put("new.txt", "staged");
+    repo.git(&["add", "new.txt"]);
+    repo.put("new.txt", "edited");
+    let index = repo.git(&["ls-files", "--stage"]);
+    assert!(revert(repo.path(), &repo.change("new.txt")).is_err());
+    assert_eq!(repo.read("new.txt"), "edited");
+    assert_eq!(repo.git(&["ls-files", "--stage"]), index);
+}
+
+#[cfg(unix)]
+#[test]
+fn a_name_that_is_not_text_deletes_nothing_else() {
+    use std::os::unix::ffi::OsStrExt as _;
+    let repo = Repo::new("bytes", &["base"]);
+    let ignored = "odd-\u{fffd}";
+    repo.put(".git/info/exclude", &format!("{ignored}\n"));
+    repo.put(ignored, "unrelated");
+    std::fs::write(repo.path().join(std::ffi::OsStr::from_bytes(b"odd-\xff")), "changed").unwrap();
+    let change = repo.change(ignored);
+    assert!(revert_versions(repo.path(), std::slice::from_ref(&change)).unwrap()[0].is_err());
+    assert!(revert(repo.path(), &change).is_err());
+    assert_eq!(repo.read(ignored), "unrelated");
+}
+
+#[test]
+fn a_staged_file_at_a_rename_s_original_is_kept() {
+    let repo = Repo::new("staged-replacement", &["old"]);
+    repo.git(&["mv", "old", "new"]);
+    repo.put("old", "new work");
+    repo.git(&["add", "old"]);
+    let staged = repo.staged("old");
+    let _ = revert_as_reviewed(&repo, &["new"]);
+    assert_eq!(repo.read("old"), "new work");
+    assert_eq!(repo.staged("old"), staged);
+}
