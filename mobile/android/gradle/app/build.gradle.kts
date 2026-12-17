@@ -9,6 +9,11 @@ plugins {
 // gpui-mobile's crate folder; its Java helpers are compiled from there, not copied.
 val gpuiMobile = file("../../gpui-mobile/src")
 
+// The app's version is code-code's own, the workspace's in the repository's Cargo.toml.
+val codeCodeVersion = Regex("^version = \"(.+)\"", RegexOption.MULTILINE)
+    .find(rootProject.file("../../../Cargo.toml").readText())!!
+    .groupValues[1]
+
 android {
     namespace = "dev.codecode.mobile"
     compileSdk = 36
@@ -18,7 +23,7 @@ android {
         minSdk = 26
         targetSdk = 36
         versionCode = 1
-        versionName = "0.0.25"
+        versionName = codeCodeVersion
 
         ndk {
             abiFilters += listOf("arm64-v8a")

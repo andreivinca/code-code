@@ -8,12 +8,14 @@
 # Docker's cache unless the Dockerfile or the host user changed.
 # Cargo's registry and target folder and Gradle's caches live in Docker
 # volumes, so later builds are incremental; the debug key that signs the APK
-# too, so that a new build installs over the app on the phone.
+# too, so that a new build installs over the app on the phone. The release
+# workflow names a folder holding that key in CODE_CODE_ANDROID_KEY instead.
 set -euo pipefail
 
 here="$(cd "$(dirname "$0")" && pwd)"
 repo="$(cd "$here/../.." && pwd)"
 image=code-code-android-build
+key="${CODE_CODE_ANDROID_KEY:-code-code-android-key}"
 
 docker build --quiet -t "$image" --build-arg UID="$(id -u)" --build-arg GID="$(id -g)" "$here" > /dev/null
 
@@ -22,7 +24,7 @@ docker run --rm \
     -v code-code-android-cargo:/home/builder/.cargo/registry \
     -v code-code-android-target:/target \
     -v code-code-android-gradle:/home/builder/.gradle \
-    -v code-code-android-key:/home/builder/.android \
+    -v "$key:/home/builder/.android" \
     -e CARGO_TARGET_DIR=/target \
     "$image" bash -euo pipefail -c '
         cd /work/mobile/android

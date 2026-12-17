@@ -1,5 +1,6 @@
 # Builds code-code for Windows, Linux and macOS and attaches the binaries to a GitHub release,
-# and on Windows the installer too (installer/code-code.wxs).
+# and on Windows the installer too (installer/code-code.wxs), with the phone app's Android APK
+# (mobile/android/build.sh).
 # Runs when a release is published, or by hand (Actions > Release binaries > Run workflow)
 # for an existing release tag. The chat's host, agent-chat-host, is built with code-code
 # and ships next to it.
@@ -130,3 +131,41 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
         run: gh release upload "${{ env.TAG }}" "${{ env.INSTALLER }}" --clobber
+
+  # The phone app, built as on a developer's machine. Signed with the same debug key as their
+  # builds, the repository's ANDROID_DEBUG_KEYSTORE secret (the base64 of debug.keystore), so
+  # that each installs over the other.
+  android:
+    name: Android arm64
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ env.TAG }}
+          path: code-code
+
+      - name: Signing key
+        env:
+          ANDROID_DEBUG_KEYSTORE: ${{ secrets.ANDROID_DEBUG_KEYSTORE }}
+        run: |
+          if [ -z "$ANDROID_DEBUG_KEYSTORE" ]; then
+            echo "The ANDROID_DEBUG_KEYSTORE secret, the key that signs the APK, is not set" >&2
+            exit 1
+          fi
+          mkdir "$RUNNER_TEMP/android-key"
+          echo "$ANDROID_DEBUG_KEYSTORE" | base64 -d > "$RUNNER_TEMP/android-key/debug.keystore"
+          echo "CODE_CODE_ANDROID_KEY=$RUNNER_TEMP/android-key" >> "$GITHUB_ENV"
+
+      - name: Build
+        run: mobile/android/build.sh
+
+      - name: Package
+        run: |
+          name="code-code-${TAG}-aarch64-android.apk"
+          cp mobile/android/dist/code-code.apk "$name"
+          echo "ASSET=$name" >> "$GITHUB_ENV"
+
+      - name: Attach to the release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: gh release upload "${{ env.TAG }}" "${{ env.ASSET }}" --clobber

@@ -67,7 +67,8 @@ MCP listener or local project picker belongs on the phone.
    platform vendored and brought from 0.3.12 to our 0.3.16, as a NativeActivity
    with GPUI drawn by wgpu. `mobile/android/build.sh` builds the arm64 APK in
    Docker (SDK, NDK, Gradle and cargo-ndk stay in the image) into
-   `mobile/android/dist`. The device key is a 0600 file in the app's private
+   `mobile/android/dist`; the release workflow runs it too and attaches the APK
+   to the release, signed with the key in the `ANDROID_DEBUG_KEYSTORE` secret. The device key is a 0600 file in the app's private
    storage until the Keystore is behind [Secrets](../mobile/rust/src/secrets.rs);
    gpui-mobile opens links with an `ACTION_VIEW` Intent. A phone has
    none of the fonts GPUI falls back to by name, so the app carries
