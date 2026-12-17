@@ -20,7 +20,7 @@ use crate::ui::tabs;
 /// How narrow and how wide the right panel can be dragged.
 pub(super) const RIGHT_PANEL_WIDTHS: std::ops::Range<Pixels> = px(180.)..px(900.);
 
-/// Dragged while resizing the right panel beside a left column that fills the window.
+/// Dragged while resizing the right panel.
 struct RightPanelResize;
 
 impl Render for RightPanelResize {
@@ -159,10 +159,10 @@ impl WorkspaceView {
         self.state.borrow().right_panel_width.map_or(px(340.), px)
     }
 
-    /// The right panel beside a left column that fills the window, while the editor
-    /// area is hidden: as wide as it was left, and resized by dragging the divider at
-    /// its leading edge; remembered.
-    pub(super) fn render_right_panel_beside_column(&self, cx: &mut Context<Self>) -> impl IntoElement {
+    /// The right panel beside the editor area, or beside a left column that fills the
+    /// window while the editor area is hidden: as wide as it was left, and resized by
+    /// dragging the divider at its leading edge; remembered.
+    pub(super) fn render_sized_right_panel(&self, cx: &mut Context<Self>) -> Stateful<Div> {
         div()
             .id("right-panel")
             .relative()
@@ -202,8 +202,8 @@ impl WorkspaceView {
     }
 }
 
-/// The splitter on the leading edge of the right panel beside a left column that fills
-/// the window, which the panel follows ([`WorkspaceView::render_right_panel_beside_column`]).
+/// The splitter on the leading edge of the right panel, which the panel follows
+/// ([`WorkspaceView::render_sized_right_panel`]).
 /// It straddles the edge, so its parent is positioned with its leading edge on the panel's.
 pub(super) fn right_panel_splitter() -> impl IntoElement {
     resize_handle::<RightPanelResize, RightPanelResize>("right-panel-resize", Axis::Horizontal)

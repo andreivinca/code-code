@@ -45,7 +45,7 @@ use code_code_core::state::{AppState, ChangesLayout, SharedState};
 use code_code_core::workspace::{Command, Focus, Pending, Reply};
 use gpui_kit::component::input::InputEvent;
 use gpui_kit::component::resizable::ResizableState;
-use gpui_kit::component::{ActiveTheme as _, h_flex, h_resizable, resizable_panel, v_flex, v_resizable};
+use gpui_kit::component::{ActiveTheme as _, h_flex, resizable_panel, v_flex, v_resizable};
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
 
@@ -516,7 +516,7 @@ impl WorkspaceView {
     }
 
     /// What a resizable group calls after a drag: `remember` keeps the size of its second
-    /// panel (the bottom panel's height, the right panel's width), saved with the next state write.
+    /// panel (the bottom panel's height), saved with the next state write.
     fn remember_size(&self, remember: impl Fn(&mut AppState, f32) + 'static) -> impl Fn(&Entity<ResizableState>, &mut Window, &mut App) + 'static {
         let state = self.state.clone();
         move |group, _, cx| {
@@ -583,6 +583,32 @@ impl WorkspaceView {
         }
     }
 
+    /// Right of the left column: the editor area over the bottom panel, and the right
+    /// panel beside them as wide as it was left, whatever the window's width, as the
+    /// left column's panels are; narrower only once the editor area has no width left,
+    /// so it stays in the window, its splitter on its edge. While the editor area is
+    /// hidden, the right panel takes all the width.
+    fn render_main(&self, show_terminal: bool, cx: &mut Context<Self>) -> Div {
+        let editor_visible = self.editor_area_visible();
+        let right_visible = self.right_panel_visible();
+        let center = editor_visible.then(|| {
+            let bottom_height = self.state.borrow().bottom_panel_height.map_or(px(240.), px);
+            let center = v_resizable("center")
+                .on_resize(self.remember_size(|state, height| state.bottom_panel_height = Some(height)))
+                .child(resizable_panel().child(self.render_editor_area(cx)))
+                .child(resizable_panel().size(bottom_height).visible(show_terminal).child(self.render_terminal_panel(cx)));
+            div().flex_1().min_w_0().h_full().child(center)
+        });
+        let right = right_visible.then(|| match editor_visible {
+            true => {
+                let splitter = div().absolute().top_0().bottom_0().left_0().w_0().child(side_panel::right_panel_splitter());
+                self.render_sized_right_panel(cx).flex_shrink(1.).min_w(side_panel::RIGHT_PANEL_WIDTHS.start).child(splitter).into_any_element()
+            }
+            false => div().flex_1().min_w_0().h_full().child(self.render_right_panel(cx)).into_any_element(),
+        });
+        h_flex().flex_1().min_w_0().h_full().children(center).children(right)
+    }
+
     /// The splitter on the left column's edge, from the top of the window to the status
     /// bar, over the title bar and the panels: it resizes the column's last panel, or,
     /// while the column fills the window, the right panel beside it. `None` with nothing
@@ -611,23 +637,10 @@ impl Render for WorkspaceView {
         let (background, foreground) = (cx.theme().background, cx.theme().foreground);
         let show_terminal = self.model.read().bottom_panel_visible();
         let widths = self.panels.widths(cx);
-        let bottom_height = self.state.borrow().bottom_panel_height.map_or(px(240.), px);
-        let right_width = self.right_panel_width();
         let column = self.column_width(widths);
-        let right_visible = self.right_panel_visible();
         let main = match column {
-            Some(ColumnWidth::Fill) => right_visible.then(|| self.render_right_panel_beside_column(cx).into_any_element()),
-            _ => {
-                let center = v_resizable("center")
-                    .on_resize(self.remember_size(|state, height| state.bottom_panel_height = Some(height)))
-                    .child(resizable_panel().child(self.render_editor_area(cx)))
-                    .child(resizable_panel().size(bottom_height).visible(show_terminal).child(self.render_terminal_panel(cx)));
-                let main = h_resizable("main")
-                    .on_resize(self.remember_size(|state, width| state.right_panel_width = Some(width)))
-                    .child(resizable_panel().visible(self.editor_area_visible()).child(center))
-                    .child(resizable_panel().size(right_width).size_range(side_panel::RIGHT_PANEL_WIDTHS).visible(right_visible).child(self.render_right_panel(cx)));
-                Some(div().flex_1().min_w_0().h_full().child(main).into_any_element())
-            }
+            Some(ColumnWidth::Fill) => self.right_panel_visible().then(|| self.render_sized_right_panel(cx).into_any_element()),
+            _ => Some(self.render_main(show_terminal, cx).into_any_element()),
         };
         let root = v_flex().relative().size_full().key_context(KEY_CONTEXT).track_focus(&self.focus).bg(background).text_color(foreground);
         Self::handle_actions(root, cx)
