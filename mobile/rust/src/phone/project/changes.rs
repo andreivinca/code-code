@@ -176,7 +176,7 @@ impl ChangesView {
         window.open_alert_dialog(cx, move |alert, _, _| {
             let (view, reviewed, seen) = (view.clone(), reviewed.clone(), seen.clone());
             let description = v_flex().gap_2().child(detail.clone()).when(listed, |d| {
-                d.child(div().id("revert-effects").max_h(px(EFFECTS_HEIGHT)).overflow_y_scroll().children(effects.iter().map(|effect| div().child(effect.clone()))))
+                d.child(div().id("revert-effects").max_h(px(EFFECTS_HEIGHT)).overflow_y_scroll().restrict_scroll_to_axis().children(effects.iter().map(|effect| div().child(effect.clone()))))
             });
             alert.title(title.clone()).description(description).show_cancel(true).ok_text("Revert").ok_variant(ButtonVariant::Danger).on_ok(move |_, _, cx| {
                 let _ = view.update(cx, |this, cx| this.revert(reviewed.clone(), &seen, cx));
@@ -257,6 +257,7 @@ impl ChangesView {
         if kept.is_empty() {
             return notes.chain([ui::note("No change matches the filter.", p.muted_foreground, p).into_any_element()]).collect();
         }
+        let count = ui::section(count_title(kept.len(), changes.changes.len()), p).id("changes-count").test_support().into_any_element();
         let mut rows = Vec::new();
         match self.layout {
             Layout::List => {
@@ -269,7 +270,7 @@ impl ChangesView {
                 self.tree_rows(&tree, 0, &changes.changes, p, cx, &mut rows);
             }
         }
-        notes.chain([ui::tree(rows, p).into_any_element()]).collect()
+        notes.chain([count, ui::tree(rows, p).into_any_element()]).collect()
     }
 
     /// The rows of `nodes`, `depth` folders in, and of what is in those of
@@ -391,6 +392,21 @@ fn revert_detail(targets: &[Change]) -> String {
     format!("{count}: {named}. {lost}")
 }
 
+/// How many files changed, over their list; while the filter hides some,
+/// how many of them it shows.
+fn count_title(kept: usize, total: usize) -> String {
+    let files = if total == 1 {
+        "file"
+    } else {
+        "files"
+    };
+    if kept == total {
+        format!("{total} changed {files}")
+    } else {
+        format!("{kept} of {total} changed {files}")
+    }
+}
+
 /// The letter the desktop's Changes panel shows for a change of `kind`.
 fn kind_letter(kind: &str) -> &'static str {
     match kind {
@@ -431,7 +447,7 @@ impl Render for ChangesView {
 
 #[cfg(test)]
 mod tests {
-    use super::{NAMED_PATHS, revert_detail, reviewed};
+    use super::{NAMED_PATHS, count_title, revert_detail, reviewed};
     use crate::tools::Change;
 
     fn change(path: &str, kind: &str) -> Change {
@@ -460,5 +476,12 @@ mod tests {
         assert!(reviewed(&[change("a.rs", "modified"), unversioned]).is_err());
         let refused = Change { revert_version: None, revert_unavailable: Some("b.rs can't be read".to_owned()), ..change("b.rs", "modified") };
         assert!(reviewed(&[refused]).unwrap_err().contains("can't be read"));
+    }
+
+    #[test]
+    fn the_count_says_how_many_files_changed_and_how_many_the_filter_shows() {
+        assert_eq!(count_title(1, 1), "1 changed file");
+        assert_eq!(count_title(12, 12), "12 changed files");
+        assert_eq!(count_title(3, 12), "3 of 12 changed files");
     }
 }

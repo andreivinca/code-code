@@ -9,6 +9,7 @@ mod explorer;
 mod run;
 mod search;
 
+use std::time::Duration;
 use std::rc::Rc;
 
 use agent_chat_ui::chat::ChatView;
@@ -19,13 +20,14 @@ use code_code_core::plugin::remote::RemoteProjectInfo;
 use code_code_touch_kit::with_rem_size;
 use gpui_kit::assets::IconName;
 use gpui_kit::component::v_flex;
-use gpui_kit::{AnyElement, AppContext as _, Context, Entity, EventEmitter, IntoElement, ParentElement as _, Pixels, Render, Styled as _, Subscription, Window, div, px};
+use gpui_kit::{AnyElement, AppContext as _, Context, Entity, EventEmitter, IntoElement, ParentElement as _, Pixels, Render, SharedString, Styled as _, Subscription, Task, Window, div, px};
 use loft_protocol::HarnessId;
 
 use super::{Ask, PhoneScreen, ui};
 use crate::chats::{KeptActiveThreads, SharedChats};
 use crate::machine::Machine;
 use crate::phone::colors::Palette;
+use crate::tools;
 
 use self::changes::ChangesView;
 use self::explorer::ExplorerView;
@@ -35,6 +37,12 @@ use self::search::SearchView;
 /// The size of a rem in the chat, which measures its text, buttons and icons
 /// in rems: a fifth larger than the window's, for reading on a phone.
 const CHAT_REM_SIZE: Pixels = px(19.);
+
+/// How often the seen screen reads how many files the project has changed.
+const COUNT_POLL: Duration = Duration::from_secs(5);
+
+/// The most a badge counts; above it, it says "99+".
+const MOST_COUNTED: usize = 99;
 
 /// A page of a project.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -92,6 +100,11 @@ pub struct ProjectScreen {
     page: Page,
     /// Whether the user sees the screen.
     visible: bool,
+    /// How many files the project has changed, as last read.
+    changed: usize,
+    /// What reads how many files the project has changed, at once and every
+    /// [`COUNT_POLL`] after, while the screen is seen.
+    counting: Option<Task<()>>,
 }
 
 /// The chat of a project or of the Lead, once it showed.
@@ -107,6 +120,7 @@ impl PhoneScreen for ProjectScreen {
     fn set_visible(&mut self, visible: bool, cx: &mut Context<Self>) {
         self.visible = visible;
         self.follow_run(cx);
+        self.counting = visible.then(|| self.count_changes(cx)).flatten();
     }
 
     /// The Explorer goes up to the folder above the one it shows; from its
@@ -152,7 +166,7 @@ impl ProjectScreen {
     /// The pages of folder `dir` of `machine`, `project`'s when it is one,
     /// none made yet.
     fn new(machine: Entity<Machine>, dir: String, project: Option<RemoteProjectInfo>, chats: SharedChats) -> Self {
-        Self { machine, dir, chats, project, chat: None, explorer: None, search: None, changes: None, run: None, page: Page::Chat, visible: false }
+        Self { machine, dir, chats, project, chat: None, explorer: None, search: None, changes: None, run: None, page: Page::Chat, visible: false, changed: 0, counting: None }
     }
 
     /// The chat, made the first time: on the thread it showed last, as the
@@ -163,6 +177,11 @@ impl ProjectScreen {
         }
         let id = self.machine.read(cx).profile().id.clone();
         let (store, view) = chat(&self.machine, self.dir.clone(), window, cx);
+        let (title, icon) = match &self.project {
+            Some(project) => (project.name.clone(), None),
+            None => (self.machine.read(cx).profile().name.clone(), Some(IconName::Crown)),
+        };
+        view.update(cx, |view, _| view.set_list_title(title, icon));
         store.update(cx, |store, _| store.set_active_threads(Rc::new(KeptActiveThreads::new(self.chats.clone(), id.clone(), self.dir.clone()))));
         let last = self.chats.borrow().shown(&id, &self.dir);
         if let Some(thread) = last {
@@ -238,15 +257,66 @@ impl ProjectScreen {
         let pages = Page::IN_BAR.into_iter().map(|page| {
             let described = page.described();
             let id = format!("page-{}", described.name);
-            ui::bar_item(id, described.icon, described.label, self.page == page, p, cx.listener(move |this, _, window, cx| this.show(page, window, cx)))
+            let badge = match page {
+                Page::Changes => count_badge(self.changed),
+                _ => None,
+            };
+            ui::bar_item(id, described.icon, described.label, self.page == page, badge, p, cx.listener(move |this, _, window, cx| this.show(page, window, cx)))
         });
-        let chat = ui::bar_button("page-chat", Page::Chat.described().icon, p, cx.listener(|this, _, window, cx| this.show(Page::Chat, window, cx)));
+        let chat = ui::bar_button("page-chat", Page::Chat.described().icon, p, cx.listener(|this, _, window, cx| this.chat_button(window, cx)));
         Some(ui::bar(pages, chat, p).into_any_element())
+    }
+
+    /// The chat's round button: from another page, the chat as it was left;
+    /// from the chat's list of threads, the thread used last.
+    fn chat_button(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        match (&self.chat, self.page) {
+            (Some(chat), Page::Chat) => chat.view.update(cx, |view, cx| view.show_last(cx)),
+            _ => self.show(Page::Chat, window, cx),
+        }
+    }
+
+    /// Read how many files the project has changed now and every [`COUNT_POLL`]
+    /// after, each read once the one before has ended; nothing for the Lead.
+    fn count_changes(&self, cx: &mut Context<Self>) -> Option<Task<()>> {
+        self.project.as_ref()?;
+        Some(cx.spawn(async move |this, cx| {
+            loop {
+                let Ok(Some(counting)) = this.update(cx, |screen, cx| screen.count(cx)) else {
+                    return;
+                };
+                counting.await;
+                cx.background_executor().timer(COUNT_POLL).await;
+            }
+        }))
+    }
+
+    /// Read how many files the project has changed, into the badge.
+    fn count(&self, cx: &mut Context<Self>) -> Option<Task<()>> {
+        let path = self.project.as_ref()?.path.clone();
+        let counting = self.machine.read(cx).with_session(move |session| tools::change_count(session, path));
+        Some(cx.spawn(async move |this, cx| {
+            if let Ok(changed) = counting.await {
+                let _ = this.update(cx, |this, cx| {
+                    this.changed = changed;
+                    cx.notify();
+                });
+            }
+        }))
     }
 
     /// Whether the chat shows its list of threads rather than a thread.
     fn chat_lists_threads(&self, cx: &Context<Self>) -> bool {
         self.chat.as_ref().is_some_and(|chat| chat.view.read(cx).shown_thread(cx).is_none())
+    }
+}
+
+/// What a badge says of `count` things: nothing for none, at most "99+".
+fn count_badge(count: usize) -> Option<SharedString> {
+    match count {
+        0 => None,
+        1..=MOST_COUNTED => Some(count.to_string().into()),
+        _ => Some(format!("{MOST_COUNTED}+").into()),
     }
 }
 
@@ -318,5 +388,18 @@ impl Render for ProjectScreen {
         };
         let bar = self.bar(&p, cx);
         v_flex().size_full().child(div().flex_1().min_h_0().children(shown)).children(bar)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_badge_counts_the_changes_up_to_99_and_none_shows_nothing() {
+        assert_eq!(count_badge(0), None);
+        assert_eq!(count_badge(5), Some("5".into()));
+        assert_eq!(count_badge(99), Some("99".into()));
+        assert_eq!(count_badge(100), Some("99+".into()));
     }
 }

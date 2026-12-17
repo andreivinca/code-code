@@ -7,14 +7,43 @@ mod rem_size;
 
 pub use rem_size::{WithRemSize, with_rem_size};
 
-use gpui_kit::component::v_flex;
+use gpui_kit::component::{h_flex, v_flex};
+use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::{
-    AnyElement, App, ClickEvent, Div, ElementId, Hsla, InteractiveElement as _, IntoElement, ParentElement as _, Pixels, StatefulInteractiveElement as _, Styled as _, TestSupportExt as _, Window, div,
+    AnyElement, App, ClickEvent, Div, ElementId, Hsla, InteractiveElement as _, IntoElement, ParentElement as _, Pixels, StatefulInteractiveElement as _, Styled, TestSupportExt as _, Window, div,
     px,
 };
 
 /// The rounding of a group of rows, and of a surface that sits among groups.
 pub const GROUP_RADIUS: Pixels = px(20.);
+
+/// How far apart the buttons of a group stand, and how round the corners
+/// between them are: the group's outer ends are round.
+const GROUPED_BUTTON_GAP: Pixels = px(3.);
+const GROUPED_BUTTON_INNER_RADIUS: Pixels = px(10.);
+
+/// `buttons` standing together in a row, as a phone's top bar groups them
+/// (Claude's app has its search and its menu so): each its own surface, a
+/// gap apart, shaped by its caller with [`grouped_button`].
+pub fn button_group(buttons: impl IntoIterator<Item = AnyElement>) -> Div {
+    h_flex().flex_none().items_center().gap(GROUPED_BUTTON_GAP).children(buttons)
+}
+
+/// `button`, the `ix`th of a [`button_group`] of `count`, made `height` tall
+/// and shaped for where it stands: round at the group's outer ends, its
+/// corners only softened beside another button.
+pub fn grouped_button<E: Styled>(button: E, ix: usize, count: usize, height: Pixels) -> E {
+    let outer = height / 2.;
+    let start = match ix {
+        0 => outer,
+        _ => GROUPED_BUTTON_INNER_RADIUS,
+    };
+    let end = match ix + 1 == count {
+        true => outer,
+        false => GROUPED_BUTTON_INNER_RADIUS,
+    };
+    button.h(height).rounded_tl(start).rounded_bl(start).rounded_tr(end).rounded_br(end)
+}
 
 /// `rows` on one rounded `surface`, a line in `separator` between each two,
 /// starting `inset` from the surface's start (clear of the rows' icons).
@@ -27,6 +56,13 @@ pub fn group(rows: impl IntoIterator<Item = AnyElement>, surface: Hsla, separato
         lined.push(row);
     }
     v_flex().rounded(GROUP_RADIUS).bg(surface).overflow_hidden().children(lined)
+}
+
+/// `row`, the `ix`th of a group of `count`, rounded where the group is: the
+/// group clips its rows to its square bounds only, so a row's fill (chosen,
+/// pressed) would square the group's corners.
+pub fn group_row(row: Div, ix: usize, count: usize) -> Div {
+    row.when(ix == 0, |d| d.rounded_t(GROUP_RADIUS)).when(ix + 1 == count, |d| d.rounded_b(GROUP_RADIUS))
 }
 
 /// `content`, laid out and filled by its caller, as a row a finger taps: `id`,

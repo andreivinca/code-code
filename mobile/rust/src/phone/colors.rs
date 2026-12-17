@@ -2,7 +2,7 @@
 //! `mobile/lib/native/theme/sabra_theme.dart`), laid over the theme that the
 //! phone's screens and the chat take theirs from.
 
-use agent_chat_ui::theme::EmbeddedBackground;
+use agent_chat_ui::theme::CardChat;
 use gpui_kit::component::button::ButtonCustomVariant;
 use gpui_kit::component::{ActiveTheme as _, Theme};
 use gpui_kit::{App, Hsla, Pixels, SharedString, px, rgb};
@@ -132,5 +132,5 @@ pub(super) fn apply(cx: &mut App) {
         colors.warning = c(WARNING);
         colors.info = c(INFO);
     });
-    cx.set_global(EmbeddedBackground(c(BACKGROUND)));
+    cx.set_global(CardChat { card: c(SURFACE), lifted: c(SURFACE_LIFTED) });
 }

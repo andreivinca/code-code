@@ -21,6 +21,12 @@ const BAR_PILL_PADDING: Pixels = px(4.);
 const BAR_PILL_SIDE: Pixels = px(7.);
 const BAR_BUTTON_GAP: Pixels = px(12.);
 
+/// A bar's badge: its height (and least width), the room at its sides, and
+/// the size of its count.
+const BADGE_HEIGHT: Pixels = px(16.);
+const BADGE_PADDING: Pixels = px(4.);
+const BADGE_TEXT_SIZE: Pixels = px(10.);
+
 /// The size of the icon of a header's round button.
 const HEADER_ICON_SIZE: Pixels = px(20.);
 
@@ -52,12 +58,14 @@ pub(in crate::phone) fn bar(items: impl IntoIterator<Item = AnyElement>, button:
 }
 
 /// A place of a bottom bar, `id`, its `icon` over its `label`, in a capsule
-/// when `selected`, doing `on_click` when tapped.
+/// when `selected`, with `badge` on its icon when given (how many changes),
+/// doing `on_click` when tapped.
 pub(in crate::phone) fn bar_item(
     id: impl Into<ElementId>,
     icon: IconName,
     label: &'static str,
     selected: bool,
+    badge: Option<SharedString>,
     p: &Palette,
     on_click: impl Fn(&ClickEvent, &mut Window, &mut App) + 'static,
 ) -> AnyElement {
@@ -74,11 +82,34 @@ pub(in crate::phone) fn bar_item(
         .rounded_full()
         .cursor_pointer()
         .when(selected, |d| d.bg(p.foreground.opacity(SELECTED_OPACITY)))
-        .child(Icon::new(icon).with_size(BAR_ICON_SIZE).text_color(color))
+        .child(div().relative().child(Icon::new(icon).with_size(BAR_ICON_SIZE).text_color(color)).children(badge.map(|count| self::badge(count, p))))
         .child(div().text_size(BAR_LABEL_SIZE).line_height(BAR_LABEL_SIZE).font_weight(weight).text_color(color).child(label))
         .on_click(on_click)
         .test_support()
         .into_any_element()
+}
+
+/// A count over the top end of a bar's icon, in a red pill.
+fn badge(count: SharedString, p: &Palette) -> impl IntoElement {
+    div()
+        .id("bar-badge")
+        .absolute()
+        .top(-BADGE_HEIGHT / 2.)
+        .left(BAR_ICON_SIZE - BADGE_HEIGHT / 2.)
+        .h(BADGE_HEIGHT)
+        .min_w(BADGE_HEIGHT)
+        .px(BADGE_PADDING)
+        .flex()
+        .items_center()
+        .justify_center()
+        .rounded_full()
+        .bg(p.danger)
+        .text_size(BADGE_TEXT_SIZE)
+        .line_height(BADGE_TEXT_SIZE)
+        .font_weight(FontWeight::BOLD)
+        .text_color(gpui_kit::white())
+        .child(count)
+        .test_support()
 }
 
 /// The round button at the end of a bottom bar, `id`, showing `icon`, doing
@@ -93,8 +124,10 @@ pub(in crate::phone) fn bar_button(id: impl Into<ElementId>, icon: IconName, p: 
         .into_any_element()
 }
 
-/// A round button of a header, `id`, showing `icon`.
+/// A round button of a header, `id`, showing `icon`, filled with the cards'
+/// color, set on the button itself: a custom look fills with a fifth of its
+/// color only.
 pub(in crate::phone) fn header_button(id: impl Into<ElementId>, icon: IconName, p: &Palette) -> Button {
     let look = p.button.color(p.elevated).foreground(p.foreground).hover(p.hover).hover_foreground(p.foreground).active(p.hover);
-    Button::new(id).icon(Icon::new(icon).with_size(HEADER_ICON_SIZE)).custom(look).rounded(TOP_CONTROL / 2.).size(TOP_CONTROL).cursor_pointer()
+    Button::new(id).icon(Icon::new(icon).with_size(HEADER_ICON_SIZE)).custom(look).bg(p.elevated).rounded(TOP_CONTROL / 2.).size(TOP_CONTROL).cursor_pointer()
 }

@@ -100,6 +100,31 @@ pub enum RunState {
     Unknown,
 }
 
+/// A tab of a project's bottom panel: a shell, the build's or an app's output.
+#[derive(Clone, Debug, PartialEq, Eq, Deserialize)]
+pub struct Terminal {
+    pub id: String,
+    pub title: String,
+    /// `shell`, `build`, `app` or `debug`.
+    pub kind: String,
+}
+
+/// A project's bottom panel, as `list_terminals` gives it.
+#[derive(Deserialize)]
+struct Panel {
+    #[serde(default)]
+    tabs: Vec<Terminal>,
+    /// The tab the desktop shows, if any.
+    #[serde(default)]
+    active_tab: Option<String>,
+}
+
+impl Panel {
+    fn shells(self) -> Vec<Terminal> {
+        self.tabs.into_iter().filter(|tab| tab.kind == "shell").collect()
+    }
+}
+
 /// The last lines a program wrote, in the selected tab of the project's panel.
 #[derive(Clone, Debug, Default, PartialEq, Eq, Deserialize)]
 pub struct Output {
@@ -224,9 +249,52 @@ pub async fn stop(session: Session, project: PathBuf) -> Result<()> {
     session.tool("stop", json!({ "project": project })).await.map(drop)
 }
 
-/// The last [`OUTPUT_LINES`] lines of the project's selected output.
-pub async fn output(session: Session, project: PathBuf) -> Result<Output> {
-    call(&session, "get_terminal_output", json!({ "project": project, "tail_lines": OUTPUT_LINES })).await
+/// The last [`OUTPUT_LINES`] lines its program wrote in the project at
+/// `project` (its build's or its app's tab, the one shown on the desktop
+/// first), or nothing when it has written none; and the project's shells.
+pub async fn program_output(session: Session, project: PathBuf) -> Result<(Output, Vec<Terminal>)> {
+    let panel: Panel = call(&session, "list_terminals", json!({ "project": project })).await?;
+    let program = |tab: &&Terminal| tab.kind == "build" || tab.kind == "app";
+    let shown = panel.tabs.iter().filter(program).find(|tab| panel.active_tab.as_ref() == Some(&tab.id));
+    let output = match shown.or_else(|| panel.tabs.iter().rfind(program)) {
+        Some(tab) => terminal_output(session, project, tab.id.clone()).await?,
+        None => Output::default(),
+    };
+    Ok((output, panel.shells()))
+}
+
+/// The shells of the project at `project`, in the order of its panel's tabs.
+pub async fn shells(session: Session, project: PathBuf) -> Result<Vec<Terminal>> {
+    let panel: Panel = call(&session, "list_terminals", json!({ "project": project })).await?;
+    Ok(panel.shells())
+}
+
+/// Open a shell in the project at `project`, leaving the desktop's panel on
+/// the tab it shows.
+pub async fn open_shell(session: Session, project: PathBuf) -> Result<Terminal> {
+    call(&session, "open_terminal", json!({ "project": project, "select": false })).await
+}
+
+/// Close the terminal `terminal` of the project at `project`.
+pub async fn close_terminal(session: Session, project: PathBuf, terminal: String) -> Result<()> {
+    session.tool("close_terminal", json!({ "project": project, "terminal": terminal })).await.map(drop)
+}
+
+/// The last [`OUTPUT_LINES`] lines of the terminal `terminal` of the project at `project`.
+pub async fn terminal_output(session: Session, project: PathBuf, terminal: String) -> Result<Output> {
+    call(&session, "get_terminal_output", json!({ "project": project, "terminal": terminal, "tail_lines": OUTPUT_LINES })).await
+}
+
+/// Type `text` in the terminal `terminal` of the project at `project`, then Enter.
+pub async fn send_input(session: Session, project: PathBuf, terminal: String, text: String) -> Result<()> {
+    session.tool("send_terminal_input", json!({ "project": project, "terminal": terminal, "text": text, "press_enter": true })).await.map(drop)
+}
+
+/// How many files the project at `project` has changed in git; none when
+/// it isn't in git.
+pub async fn change_count(session: Session, project: PathBuf) -> Result<usize> {
+    let changes: Changes = call(&session, "get_git_changes", json!({ "project": project })).await?;
+    Ok(changes.changes.len())
 }
 
 /// Run tool `name` with `args` there, reading its answer as `T`.

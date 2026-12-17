@@ -11,6 +11,7 @@ use std::time::Duration;
 
 use anyhow::{Context as _, Result, anyhow, bail};
 use code_code_core::plugin::remote::RemoteProjectInfo;
+use code_code_core::plugin::view::{Form, FormValues};
 use code_code_remote_protocol::codec::Codec;
 use code_code_remote_protocol::{self as protocol, ClientMessage, Listing, Request, Response, ServerMessage};
 use bytes::BytesMut;
@@ -51,7 +52,7 @@ const STALL: Duration = Duration::from_secs(180);
 const CHAT_BACKLOG: usize = 64 * 1024 * 1024;
 
 /// What the other code-code said of itself.
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq)]
 pub struct Welcome {
     /// Its version, for people.
     pub version: String,
@@ -62,6 +63,8 @@ pub struct Welcome {
     /// The warning to show when it speaks another protocol than this app
     /// ([`protocol::mismatch`]): connected all the same.
     pub mismatch: Option<String>,
+    /// The forms its plugins make projects from (a SQL server's), by the kind of project.
+    pub forms: Vec<(String, Form)>,
 }
 
 /// What the other code-code says unasked.
@@ -416,6 +419,24 @@ impl Session {
         }
     }
 
+    /// Try `values` of the creation form of `kind` there (connect to a SQL
+    /// server from there): what was found.
+    pub async fn test_form(&self, kind: String, values: FormValues) -> Result<String> {
+        match self.request(Request::TestForm { kind, values }).await? {
+            Response::Tested(found) => Ok(found),
+            other => Err(unexpected(&other)),
+        }
+    }
+
+    /// Make a project of `kind` there from `values` of its creation form,
+    /// added to its list.
+    pub async fn create_project(&self, kind: String, values: FormValues) -> Result<RemoteProjectInfo> {
+        match self.request(Request::CreateProject { kind, values }).await? {
+            Response::Project(project) => Ok(project),
+            other => Err(unexpected(&other)),
+        }
+    }
+
     /// Run the MCP tool `name` there with `args`: what it answered.
     pub async fn tool(&self, name: &str, args: Value) -> Result<Value> {
         match self.request(Request::Tool { name: name.to_owned(), args }).await? {
@@ -580,11 +601,11 @@ where
     R: AsyncRead + Unpin,
 {
     let first = frames.next().await.ok_or_else(|| anyhow!("the connection ended before code-code there answered"))??;
-    let ServerMessage::Welcome { version, computer, home, protocol, .. } = protocol::decode(first)? else {
+    let ServerMessage::Welcome { version, computer, home, protocol, forms, .. } = protocol::decode(first)? else {
         bail!("code-code there said something else than its welcome");
     };
     let mismatch = protocol::mismatch(&version, protocol);
-    Ok(Welcome { version, computer, home, mismatch })
+    Ok(Welcome { version, computer, home, mismatch, forms })
 }
 
 /// Say what `control` and `outgoing` bring to the other side until the
@@ -774,7 +795,7 @@ mod tests {
     #[tokio::test]
     async fn the_welcome_says_who_is_there() {
         let (session, _, _server) = connected().await;
-        assert_eq!(session.welcome(), &Welcome { version: "0.0.25".into(), computer: "me@workpc".into(), home: Some("/home/me".into()), mismatch: None });
+        assert_eq!(session.welcome(), &Welcome { version: "0.0.25".into(), computer: "me@workpc".into(), home: Some("/home/me".into()), mismatch: None, forms: Vec::new() });
     }
 
     #[tokio::test]

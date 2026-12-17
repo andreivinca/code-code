@@ -11,12 +11,12 @@ use gpui_kit::assets::IconName;
 use gpui_kit::component::button::Button;
 use gpui_kit::component::{Disableable as _, StyledExt as _, h_flex, v_flex};
 use gpui_kit::prelude::FluentBuilder as _;
-use gpui_kit::{AnyElement, Context, Entity, EventEmitter, InteractiveElement as _, IntoElement, ParentElement as _, Render, Styled as _, Task, TestSupportExt as _, Window, div};
+use gpui_kit::{AnyElement, Context, Entity, EventEmitter, InteractiveElement as _, IntoElement, ParentElement as _, Render, SharedString, Styled as _, Task, TestSupportExt as _, Window, div};
 
 use crate::machine::Machine;
 use crate::phone::colors::Palette;
 use crate::phone::{Ask, ui};
-use crate::tools::{self, Output, Run, RunState, RunStatus};
+use crate::tools::{self, Output, Run, RunState, RunStatus, Terminal};
 
 /// How often the shown tab reads the run again.
 const POLL: Duration = Duration::from_secs(2);
@@ -41,13 +41,30 @@ pub(super) struct RunView {
     polling: Option<Task<()>>,
     /// The Start or Stop on its way.
     changing: Option<Task<()>>,
+    /// The project's shells, as last read.
+    shells: Vec<Terminal>,
+    /// The shell being opened.
+    opening: Option<Task<()>>,
 }
 
 impl EventEmitter<Ask> for RunView {}
 
 impl RunView {
     pub(super) fn new(machine: Entity<Machine>, project: RemoteProjectInfo) -> Self {
-        Self { machine, project, status: None, output: Output::default(), seen: None, read_error: None, action_error: None, shown: false, polling: None, changing: None }
+        Self {
+            machine,
+            project,
+            status: None,
+            output: Output::default(),
+            seen: None,
+            read_error: None,
+            action_error: None,
+            shown: false,
+            polling: None,
+            changing: None,
+            shells: Vec::new(),
+            opening: None,
+        }
     }
 
     /// The user sees the tab, or no longer: read the run while they do.
@@ -80,13 +97,13 @@ impl RunView {
         }
     }
 
-    /// Read how the project runs and what it wrote.
+    /// Read how the project runs, what it wrote, and its shells.
     fn read(&self, cx: &mut Context<Self>) -> Task<()> {
         let path = self.project.path.clone();
         let reading = self.machine.read(cx).with_session(move |session| async move {
             let status = tools::run_status(session.clone(), path.clone()).await?;
-            let output = tools::output(session.clone(), path).await?;
-            Ok((status, output, session))
+            let (output, shells) = tools::program_output(session.clone(), path).await?;
+            Ok(Read { status, output, shells, session })
         });
         cx.spawn(async move |this, cx| {
             let read = reading.await;
@@ -95,11 +112,12 @@ impl RunView {
     }
 
     /// A read ended with `read`.
-    fn read_done(&mut self, read: Result<(RunStatus, Output, Session)>, cx: &mut Context<Self>) {
+    fn read_done(&mut self, read: Result<Read>, cx: &mut Context<Self>) {
         match read {
-            Ok((status, output, session)) => {
+            Ok(Read { status, output, shells, session }) => {
                 self.status = Some(status);
                 self.output = output;
+                self.shells = shells;
                 self.seen = Some(session);
                 self.read_error = None;
             }
@@ -138,6 +156,48 @@ impl RunView {
         cx.notify();
     }
 
+    /// Open a shell in the project, through the connection the run was read
+    /// through, and show it; one at a time.
+    fn open_shell(&mut self, cx: &mut Context<Self>) {
+        let (Some(seen), None) = (self.seen.clone(), &self.opening) else {
+            return;
+        };
+        let path = self.project.path.clone();
+        let opening = self.machine.read(cx).change(&seen, move |session| tools::open_shell(session, path));
+        self.action_error = None;
+        self.opening = Some(cx.spawn(async move |this, cx| {
+            let opened = opening.await;
+            let _ = this.update(cx, |this, cx| {
+                this.opening = None;
+                match opened {
+                    Ok(terminal) => this.show_shell(terminal, cx),
+                    Err(err) => this.action_error = Some(format!("{err:#}")),
+                }
+                this.refresh(cx);
+                cx.notify();
+            });
+        }));
+        cx.notify();
+    }
+
+    /// Show `terminal` on a screen of its own.
+    fn show_shell(&self, terminal: Terminal, cx: &mut Context<Self>) {
+        let machine = self.machine.read(cx).profile().id.clone();
+        cx.emit(Ask::Terminal { machine, project: self.project.clone(), terminal });
+    }
+
+    /// The project's shells, each opening on a screen of its own, under the
+    /// row that opens another.
+    fn shells(&self, p: &Palette, cx: &mut Context<Self>) -> AnyElement {
+        let open = ui::row("open-terminal", IconName::Plus, "Open terminal", ("", p.muted_foreground), p, cx.listener(|this, _, _, cx| this.open_shell(cx)));
+        let rows = self.shells.iter().map(|terminal| {
+            let shown = terminal.clone();
+            let id = SharedString::from(format!("terminal-{}", terminal.id));
+            ui::row(id, IconName::SquareTerminal, terminal.title.clone(), ("", p.muted_foreground), p, cx.listener(move |this, _, _, cx| this.show_shell(shown.clone(), cx)))
+        });
+        v_flex().child(ui::section("Terminals", p)).child(ui::group(std::iter::once(open).chain(rows), p)).into_any_element()
+    }
+
     /// What the project's `run` is, and the button that changes it, when its
     /// state is one the app knows.
     fn run(&self, run: &Run, p: &Palette, cx: &mut Context<Self>) -> Vec<AnyElement> {
@@ -163,6 +223,14 @@ impl RunView {
     }
 }
 
+/// What a read of the run found, and the connection it went through.
+struct Read {
+    status: RunStatus,
+    output: Output,
+    shells: Vec<Terminal>,
+    session: Session,
+}
+
 impl Render for RunView {
     fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let p = Palette::of(cx);
@@ -177,8 +245,9 @@ impl Render for RunView {
             .when(!self.output.title.is_empty(), |d| d.child(ui::section(self.output.title.to_uppercase(), &p)))
             .when(more > 0, |d| d.child(ui::note(format!("The last {shown_lines} lines of {}.", self.output.total_lines), p.muted_foreground, &p)))
             .when(!self.output.text.is_empty(), |d| d.child(ui::code(self.output.text.clone(), &p)));
-        let errors = [self.action_error.clone(), self.read_error.clone()].into_iter().flatten().map(|error| ui::note(error, p.danger, &p));
-        let body = ui::page().children(state).children(errors).child(output);
+        let errors = [self.action_error.clone(), self.read_error.clone()].into_iter().flatten().map(|error| ui::note(error, p.danger, &p).id("run-error").test_support());
+        let shells = self.seen.is_some().then(|| self.shells(&p, cx));
+        let body = ui::page().children(state).children(errors).child(output).children(shells);
         let refresh = ui::header_button("refresh-run", IconName::RefreshCw, &p).on_click(cx.listener(|this, _, _, cx| this.refresh(cx)));
         let header = ui::header(Some(ui::back(cx)), format!("{} · Run", self.project.name), Some(refresh.into_any_element()), &p);
         ui::screen("run", header, body)

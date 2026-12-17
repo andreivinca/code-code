@@ -27,6 +27,14 @@ use crate::theme::{GHOST_HOVER_OPACITY, Palette};
 /// The height of the switch, as the header's other buttons.
 const SWITCH_HEIGHT: gpui_kit::Pixels = px(28.);
 
+/// On a phone: the room at the sides of the dots, and the size of the plus.
+const PHONE_DOTS_PADDING: gpui_kit::Pixels = px(14.);
+const PHONE_ICON_SIZE: gpui_kit::Pixels = px(20.);
+
+/// The width of the drop-down of the active threads, where the screen has room
+/// for it beside the chat's gutters.
+const ACTIVE_LIST_WIDTH: gpui_kit::Pixels = px(400.);
+
 /// How long the drop-down opened by the pointer waits once the pointer leaves, so it
 /// can cross from the dots to the drop-down.
 const HOVER_CLOSE_DELAY: Duration = Duration::from_millis(250);
@@ -75,6 +83,14 @@ impl ChatView {
     /// The thread switch: back to the list, except on a phone, whose Back goes
     /// there; the active threads' dots; a new thread.
     pub(super) fn render_thread_switch(&self, p: &Palette, cx: &mut Context<Self>) -> AnyElement {
+        match crate::layout::Layout::of(cx).is_phone() {
+            true => self.render_phone_switch(p, cx),
+            false => self.render_desktop_switch(p, cx),
+        }
+    }
+
+    /// The switch as one grouped button, its parts apart by dividers.
+    fn render_desktop_switch(&self, p: &Palette, cx: &mut Context<Self>) -> AnyElement {
         let fill = p.accent.opacity(GHOST_HOVER_OPACITY);
         let segment = |id: &'static str| {
             h_flex()
@@ -87,7 +103,6 @@ impl ChatView {
         };
         let divider = || div().flex_none().w_px().h(px(16.)).bg(p.foreground.opacity(0.15));
         let dots = self.dots(cx);
-        let phone = crate::layout::Layout::of(cx).is_phone();
         h_flex()
             .flex_none()
             .h(SWITCH_HEIGHT)
@@ -95,24 +110,30 @@ impl ChatView {
             .rounded(px(8.))
             .bg(fill)
             .text_color(p.foreground)
-            .when(!phone, |switch| {
-                switch
-                    .child(
-                        segment("show-threads")
-                            .rounded_l(px(8.))
-                            .pl(px(8.))
-                            .pr(px(10.))
-                            .gap_1()
-                            .text_sm()
-                            .child(Icon::new(IconName::ChevronLeft).small())
-                            .child("Threads")
-                            .tooltip(|window, cx| Tooltip::new("All threads").build(window, cx))
-                            .on_click(cx.listener(|this, _, _, cx| this.show_threads(cx)))
-                            .test_support(),
-                    )
-                    .child(divider())
+            .child(
+                segment("show-threads")
+                    .rounded_l(px(8.))
+                    .pl(px(8.))
+                    .pr(px(10.))
+                    .gap_1()
+                    .text_sm()
+                    .child(Icon::new(IconName::ChevronLeft).small())
+                    .child("Threads")
+                    .tooltip(|window, cx| Tooltip::new("All threads").build(window, cx))
+                    .on_click(cx.listener(|this, _, _, cx| this.show_threads(cx)))
+                    .test_support(),
+            )
+            .child(divider())
+            .when(!dots.is_empty(), |switch| {
+                let trigger = Button::new("active-threads")
+                    .custom(p.ghost.foreground(p.foreground))
+                    .small()
+                    .rounded(px(0.))
+                    .h(SWITCH_HEIGHT)
+                    .px(px(9.))
+                    .child(dots_label(&dots, p));
+                switch.child(self.render_dots(trigger, cx)).child(divider())
             })
-            .when(!dots.is_empty(), |switch| switch.child(self.render_dots(dots, p, cx)).child(divider()))
             .child(
                 segment("new-thread-button")
                     .rounded_r(px(8.))
@@ -124,24 +145,26 @@ impl ChatView {
             .into_any_element()
     }
 
-    /// The dots of the active threads, which open the drop-down of them.
-    fn render_dots(&self, dots: Vec<ActiveDot>, p: &Palette, cx: &mut Context<Self>) -> AnyElement {
-        let states: Vec<DotState> = dots.iter().map(|dot| dot.state).collect();
-        let shown = shown_dots(&states);
-        let hidden = dots.len() - shown.len();
-        let trigger = Button::new("active-threads")
-            .custom(p.ghost.foreground(p.foreground))
-            .small()
-            .rounded(px(0.))
-            .h(SWITCH_HEIGHT)
-            .px(px(9.))
-            .child(
-                h_flex()
-                    .gap(px(5.))
-                    .items_center()
-                    .children(shown.iter().map(|ix| dot(states[*ix], p)))
-                    .when(hidden > 0, |d| d.child(div().text_xs().child(format!("+{hidden}")))),
-            );
+    /// The switch as a phone's top bar groups its buttons, as tall as a
+    /// finger: the active threads' dots, then a new thread. They are filled
+    /// with the chat's card, set on the button itself: a custom look fills
+    /// with a fifth of its color only.
+    fn render_phone_switch(&self, p: &Palette, cx: &mut Context<Self>) -> AnyElement {
+        let dots = self.dots(cx);
+        let count = 1 + usize::from(!dots.is_empty());
+        let look = p.ghost.color(p.background).foreground(p.foreground).hover(p.hover).active(p.hover);
+        let shaped = |button: Button, ix: usize| code_code_touch_kit::grouped_button(button.custom(look).bg(p.background), ix, count, p.touch);
+        let dots = (!dots.is_empty()).then(|| {
+            let trigger = shaped(Button::new("active-threads").px(PHONE_DOTS_PADDING).child(dots_label(&dots, p)), 0);
+            self.render_dots(trigger, cx)
+        });
+        let new_thread = shaped(Button::new("new-thread-button").icon(Icon::new(IconName::Plus).size(PHONE_ICON_SIZE)).w(p.touch), count - 1)
+            .on_click(cx.listener(|this, _, _, cx| this.start_new(cx)));
+        code_code_touch_kit::button_group(dots.into_iter().chain([new_thread.into_any_element()])).into_any_element()
+    }
+
+    /// The popover of the active threads, opened by `trigger`.
+    fn render_dots(&self, trigger: Button, cx: &mut Context<Self>) -> AnyElement {
         let view = cx.entity().downgrade();
         let popover = Popover::new("active-threads-popover")
             .anchor(gpui_kit::Anchor::TopLeft)
@@ -149,10 +172,11 @@ impl ChatView {
             .open(self.active_list.is_open())
             .on_open_change(cx.listener(|this, open: &bool, _, cx| this.on_list_open_change(*open, cx)))
             .trigger(trigger)
-            .content(move |_, _, cx| {
+            .content(move |_, window, cx| {
                 let p = Palette::of(cx);
+                let width = ACTIVE_LIST_WIDTH.min(window.viewport_size().width - p.gutter * 2.);
                 match view.upgrade() {
-                    Some(view) => view.update(cx, |view, cx| view.render_active_list(&p, cx)),
+                    Some(view) => view.update(cx, |view, cx| view.render_active_list(width, &p, cx)),
                     None => div().into_any_element(),
                 }
             });
@@ -212,8 +236,8 @@ impl ChatView {
     }
 
     /// The drop-down of the active threads: each with its dot, agent, title and state,
-    /// a click on one opens it and its × closes it.
-    fn render_active_list(&self, p: &Palette, cx: &mut Context<Self>) -> AnyElement {
+    /// a click on one opens it and its × closes it; `width` wide.
+    fn render_active_list(&self, width: gpui_kit::Pixels, p: &Palette, cx: &mut Context<Self>) -> AnyElement {
         let dots = self.dots(cx);
         let header = h_flex()
             .items_center()
@@ -237,7 +261,7 @@ impl ChatView {
             );
         v_flex()
             .id("active-threads-list")
-            .w(px(400.))
+            .w(width)
             .pb_1p5()
             .on_hover(cx.listener(|this, hovered: &bool, _, cx| {
                 this.active_list.over_list = *hovered;
@@ -329,4 +353,16 @@ impl ChatView {
             }
         }
     }
+}
+
+/// The dots of the active threads, at most so many, with how many more there are.
+fn dots_label(dots: &[ActiveDot], p: &Palette) -> gpui_kit::Div {
+    let states: Vec<DotState> = dots.iter().map(|dot| dot.state).collect();
+    let shown = shown_dots(&states);
+    let hidden = dots.len() - shown.len();
+    h_flex()
+        .gap(px(5.))
+        .items_center()
+        .children(shown.iter().map(|ix| dot(states[*ix], p)))
+        .when(hidden > 0, |d| d.child(div().text_xs().child(format!("+{hidden}"))))
 }

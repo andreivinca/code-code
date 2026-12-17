@@ -16,6 +16,7 @@ use bytes::Bytes;
 use code_code_core::events::FrontendId;
 use code_code_core::plugin::FOLDER_KIND;
 use code_code_core::plugin::remote::RemoteProjectInfo;
+use code_code_core::plugin::view::{FieldKind, Form, FormField};
 use code_code_core::workspace::Reply;
 use code_code_remote_client::ssh::{PasswordNeeded, Reached, Untrusted};
 use code_code_remote_client::{Event, Session};
@@ -50,6 +51,12 @@ const FOLDERS: [&str; 2] = ["web", "notes"];
 
 /// The kind of a folder with a `package.json`, as the Node.js plugin claims it.
 const PACKAGE_KIND: &str = "nodejs";
+
+/// The id of the tab of the project's app while it runs.
+const APP_TAB: &str = "app-1";
+
+/// The kind of the SQL servers its form adds, as the SQL plugin has it.
+const SQL_KIND: &str = "sql";
 
 /// The kind of a solution file, as the .NET plugin claims it.
 const SOLUTION_KIND: &str = "dotnet";
@@ -94,6 +101,10 @@ struct State {
     password: Option<String>,
     /// The fingerprint of the host key it shows.
     host_key: String,
+    /// The shells open in its projects, the last opened last.
+    shells: Vec<Shell>,
+    /// The number of the next shell opened.
+    next_shell: usize,
     /// How many times each tool was run, by its name, a project was asked
     /// to open (`OpenProject`), held or not, and a chat opened (`OpenChat`)
     /// or closed (`CloseChat`).
@@ -128,6 +139,8 @@ impl ScriptedMachine {
             connections: JoinSet::new(),
             password: None,
             host_key: FINGERPRINT.to_owned(),
+            shells: Vec::new(),
+            next_shell: 1,
             calls: HashMap::new(),
             held: HashMap::new(),
             #[cfg(test)]
@@ -190,6 +203,12 @@ impl ScriptedMachine {
         self.inner.lock().calls.get(name).copied().unwrap_or_default()
     }
 
+    /// The lines typed in the shell `id`, if it is open.
+    #[cfg(test)]
+    pub fn typed(&self, id: &str) -> Option<Vec<String>> {
+        self.inner.lock().shells.iter().find(|shell| shell.id == id).map(|shell| shell.typed.clone())
+    }
+
     /// Let the phone in, the host key it trusts being `pinned`: at once when
     /// the machine knows its key, else with the account's password (`given`),
     /// which adds the key. Fails with [`Untrusted`] when the machine shows
@@ -249,7 +268,7 @@ impl ScriptedMachine {
                         home: Some(self.inner.home.clone()),
                         protocol: Some(PROTOCOL),
                         openings: Vec::new(),
-                        forms: Vec::new(),
+                        forms: vec![(SQL_KIND.to_owned(), sql_form())],
                     };
                     say(&out, &welcome);
                 }
@@ -343,7 +362,16 @@ impl ScriptedMachine {
             Request::Tool { name, args } => self.tool(&mut state, &name, &args).map(Response::Tool),
             Request::WatchMachines => Ok(Response::Machines(Vec::new())),
             Request::OpenTunnel { machine, .. } => bail!("No machine {machine} added here"),
-            Request::TestForm { .. } | Request::CreateProject { .. } | Request::EditForm { .. } | Request::EditProject { .. } => bail!("The scripted machine makes no projects from forms"),
+            Request::TestForm { kind, values } if kind == SQL_KIND => Ok(Response::Tested(format!("Reached {} from {COMPUTER}", values.get("engine").map_or("", String::as_str)))),
+            Request::CreateProject { kind, values } if kind == SQL_KIND => {
+                let name = values.get("name").cloned().unwrap_or_default();
+                let added = RemoteProjectInfo { path: self.inner.home.join(format!("{name}.sqlserver")), dir: self.inner.home.clone(), name, kind: SQL_KIND.into(), detail: String::new() };
+                state.projects.push(added.clone());
+                state.tell_watchers();
+                Ok(Response::Project(added))
+            }
+            Request::TestForm { kind, .. } | Request::CreateProject { kind, .. } => bail!("No form makes {kind} projects here"),
+            Request::EditForm { .. } | Request::EditProject { .. } => bail!("The scripted machine changes no projects made from forms"),
             Request::Attach { .. } | Request::Detach { .. } | Request::Command { .. } | Request::EditDocument { .. } => bail!("The scripted machine has no workspaces to attach"),
             Request::OpenChat => unreachable!("chats open in serve"),
         }
@@ -450,8 +478,41 @@ impl ScriptedMachine {
                 state.running = false;
                 Ok(json!({ "state": "idle" }))
             }
-            "get_terminal_output" if state.running => Ok(json!({ "title": PROJECT, "total_lines": RUN_OUTPUT.lines().count(), "text": RUN_OUTPUT })),
-            "get_terminal_output" => Ok(json!({ "title": PROJECT, "total_lines": 0, "text": "" })),
+            "get_terminal_output" if state.running && args["terminal"].is_null() => Ok(json!({ "title": PROJECT, "total_lines": RUN_OUTPUT.lines().count(), "text": RUN_OUTPUT })),
+            "get_terminal_output" if args["terminal"] == APP_TAB && state.running => Ok(json!({ "id": APP_TAB, "title": PROJECT, "kind": "app", "total_lines": RUN_OUTPUT.lines().count(), "text": RUN_OUTPUT })),
+            "get_terminal_output" if args["terminal"].is_string() => {
+                let shell = state.shell(&args["terminal"])?;
+                let text = shell.typed.iter().map(|line| format!("$ {line}\n")).collect::<String>() + "$";
+                Ok(json!({ "id": shell.id, "title": shell.title, "kind": "shell", "total_lines": text.lines().count(), "text": text }))
+            }
+            "get_terminal_output" => bail!("No bottom-panel tab is selected; use list_terminals"),
+            "list_terminals" => {
+                let app = state.running.then(|| json!({ "id": APP_TAB, "title": PROJECT, "kind": "app", "running": true, "accepts_input": false }));
+                let tabs = state.shells.iter().map(Shell::tab).chain(app).collect::<Vec<_>>();
+                Ok(json!({ "tabs": tabs, "active_tab": state.running.then_some(APP_TAB) }))
+            }
+            "open_terminal" => {
+                let number = state.next_shell;
+                state.next_shell += 1;
+                let shell = Shell { id: format!("terminal-{number}"), title: format!("Terminal {number}"), typed: Vec::new() };
+                let tab = shell.tab();
+                state.shells.push(shell);
+                Ok(tab)
+            }
+            "send_terminal_input" => {
+                let id = state.shell(&args["terminal"])?.id.clone();
+                let text = args["text"].as_str().unwrap_or_default().to_owned();
+                match text.as_str() {
+                    "exit" => state.shells.retain(|shell| shell.id != id),
+                    _ => state.shells.iter_mut().filter(|shell| shell.id == id).for_each(|shell| shell.typed.push(text.clone())),
+                }
+                Ok(json!({ "id": id }))
+            }
+            "close_terminal" => {
+                let id = state.shell(&args["terminal"])?.id.clone();
+                state.shells.retain(|shell| shell.id != id);
+                Ok(json!({ "closed": { "id": id } }))
+            }
             _ => Err(anyhow!("No tool {name} here")),
         }
     }
@@ -463,7 +524,27 @@ impl Inner {
     }
 }
 
+/// A shell open in a project of the machine.
+struct Shell {
+    id: String,
+    title: String,
+    /// The lines typed in it, each with Enter.
+    typed: Vec<String>,
+}
+
+impl Shell {
+    /// Its tab, as `list_terminals` lists it.
+    fn tab(&self) -> Value {
+        json!({ "id": self.id, "title": self.title, "kind": "shell", "running": true, "accepts_input": true })
+    }
+}
+
 impl State {
+    /// The shell `id` names, if it is open.
+    fn shell(&self, id: &Value) -> Result<&Shell> {
+        self.shells.iter().find(|shell| shell.id == *id).ok_or_else(|| anyhow!("No terminal {id} here"))
+    }
+
     /// Tell the connections watching the projects what they are now.
     fn tell_watchers(&mut self) {
         let projects = ServerMessage::Projects(self.projects.clone());
@@ -498,6 +579,18 @@ fn project(dir: &Path) -> RemoteProjectInfo {
     let name = dir.file_name().map(|name| name.to_string_lossy().into_owned()).unwrap_or_default();
     let kind = if name == PROJECT { API_KIND } else { kind_of(dir).unwrap_or(FOLDER_KIND) };
     RemoteProjectInfo { name, path: dir.to_path_buf(), dir: dir.to_path_buf(), kind: kind.into(), detail: "main".into() }
+}
+
+/// The form that adds a SQL server, as the SQL plugin's asks: which server,
+/// its name, and whether to trust its certificate.
+fn sql_form() -> Form {
+    let engines = vec![("postgres".to_owned(), "PostgreSQL".to_owned()), ("sql_server".to_owned(), "SQL Server".to_owned())];
+    let fields = vec![
+        FormField::new("engine", "Server type", FieldKind::Dropdown(engines)).value("postgres"),
+        FormField::new("name", "Name", FieldKind::Text).value("orders").required(),
+        FormField::new("trust_certificate", "Trust the server's certificate", FieldKind::Checkbox).value("false").advanced(),
+    ];
+    Form { title: "Add SQL Server".into(), fields, submit: "Add".into(), test: Some("Test Connection".into()) }
 }
 
 /// The name `request` is held by ([`ScriptedMachine::hold_next`]), if it can be.

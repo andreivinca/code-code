@@ -132,9 +132,21 @@ pub struct ChatView {
     /// What the program that shows the chat puts at the start of the top row:
     /// a button back to its own screens, say. `None` in a window of the chat's own.
     header_start: Option<HeaderStart>,
+    /// The title the program that shows the chat gives the list of threads:
+    /// the list then has it in its top row, and its search in a row of its own
+    /// under it. `None`: the search is the top row.
+    list_title: Option<ListTitle>,
     /// How the drop-down of the active threads is open (`chat/active.rs`).
     active_list: active::ActiveList,
     _subs: Vec<Subscription>,
+}
+
+/// The title the program that shows the chat gives the list of threads.
+#[derive(Clone)]
+struct ListTitle {
+    text: SharedString,
+    /// Drawn before the text.
+    icon: Option<IconName>,
 }
 
 impl ChatView {
@@ -184,6 +196,7 @@ impl ChatView {
             search,
             header_end: None,
             header_start: None,
+            list_title: None,
             active_list: Default::default(),
             _subs: subs,
         }
@@ -211,6 +224,13 @@ impl ChatView {
     /// if it puts anything.
     fn header_start(&self, cx: &mut gpui_kit::App) -> Option<AnyElement> {
         self.header_start.as_ref().map(|start| start(cx))
+    }
+
+    /// Title the list of threads `text`, after `icon` if any, from now on: a
+    /// phone's names the project whose threads it lists, or the computer
+    /// whose Lead it is.
+    pub fn set_list_title(&mut self, text: impl Into<SharedString>, icon: Option<IconName>) {
+        self.list_title = Some(ListTitle { text: text.into(), icon });
     }
 
     fn on_store_event(
@@ -2399,6 +2419,7 @@ impl ChatView {
             );
         v_flex()
             .flex_none()
+            .bg(p.page)
             .border_b_1()
             .border_color(p.border)
             .child(buttons)

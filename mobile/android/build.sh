@@ -27,6 +27,9 @@ docker run --rm \
     "$image" bash -euo pipefail -c '
         cd /work/mobile/android
         rm -rf gradle/app/build/jniLibs
+        # Gradle repackages an APK in place: a native library grown past its
+        # old slot is appended, leaving a hole as large as the library.
+        rm -f gradle/app/build/outputs/apk/debug/app-debug.apk
         cargo ndk -t arm64-v8a -P 26 -o gradle/app/build/jniLibs build -p code-code-android --release --locked
         gradle -p gradle --no-daemon assembleDebug
         libs="$(unzip -Z1 gradle/app/build/outputs/apk/debug/app-debug.apk | grep "^lib/")"

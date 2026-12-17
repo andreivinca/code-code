@@ -8,10 +8,12 @@
 mod add;
 mod browse;
 mod colors;
+mod create;
 mod file;
 mod home;
 mod machine;
 mod project;
+mod terminal;
 mod ui;
 
 use std::sync::Arc;
@@ -79,12 +81,18 @@ pub enum Ask {
     Forgotten,
     /// The machine's folders, to open one as a project.
     Browse(String),
+    /// The form that makes a project of `kind` on the machine (a SQL server).
+    Create { machine: String, kind: String },
+    /// A project made from a form: its screen, in place of the form and the folders.
+    Created { machine: String, project: RemoteProjectInfo },
     /// The chat of the machine's Lead, in its home folder `home`.
     Lead { machine: String, home: String },
     /// A project, on its chat.
     Project { machine: String, project: RemoteProjectInfo },
     /// A project opened from the folders: its screen, in place of them.
     Opened { machine: String, project: RemoteProjectInfo },
+    /// A shell of `project`, on the whole screen.
+    Terminal { machine: String, project: RemoteProjectInfo, terminal: crate::tools::Terminal },
     /// A file of the machine, at `path` there, from a project's changes or
     /// a chat; `project` is the one it was opened from (`None` from the Lead's chat).
     File { machine: String, project: Option<RemoteProjectInfo>, path: String },
@@ -269,6 +277,23 @@ impl Phone {
                 let place = self.place();
                 self.push(cx.new(|cx| browse::BrowseScreen::new(machine, cx)), place, window, cx);
             }
+            Ask::Create { machine: id, kind } => {
+                let Some(machine) = self.machine(&id, cx) else {
+                    return;
+                };
+                let Some(seen) = machine.read(cx).session() else {
+                    return;
+                };
+                let Some(form) = seen.welcome().forms.iter().find(|(offered, _)| *offered == kind).map(|(_, form)| form.clone()) else {
+                    return;
+                };
+                let place = self.place();
+                self.push(cx.new(|cx| create::CreateScreen::new(machine, seen, kind, form, window, cx)), place, window, cx);
+            }
+            Ask::Created { machine, project } => {
+                self.pop(cx);
+                self.ask(&Ask::Opened { machine, project }, window, cx);
+            }
             Ask::Lead { machine: id, home } => {
                 let Some(machine) = self.machine(&id, cx) else {
                     return;
@@ -288,6 +313,13 @@ impl Phone {
             Ask::Opened { machine, project } => {
                 self.pop(cx);
                 self.ask(&Ask::Project { machine, project }, window, cx);
+            }
+            Ask::Terminal { machine: id, project, terminal } => {
+                let Some(machine) = self.machine(&id, cx) else {
+                    return;
+                };
+                let place = self.place();
+                self.push(cx.new(|cx| terminal::TerminalScreen::new(machine, project, terminal, window, cx)), place, window, cx);
             }
             Ask::File { machine: id, project, path } => {
                 let Some(machine) = self.machine(&id, cx) else {

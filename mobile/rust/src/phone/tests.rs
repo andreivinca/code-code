@@ -646,15 +646,55 @@ fn a_change_opens_its_file_and_run_starts_the_project(cx: &mut TestAppContext) {
     fixture.wait("start", false, cx);
 }
 
-/// The changes show as a tree of their folders or as a list, filtered by
-/// what their paths hold; a long press reverts a change once confirmed.
+/// Run lists the project's shells: one opens on the whole screen, takes a
+/// line typed in it, and is listed when back; one closed with its × or with
+/// `exit` takes its screen back, gone from the list.
+#[gpui_kit::test]
+fn shells_open_on_their_own_screen_and_leave_the_list_once_closed(cx: &mut TestAppContext) {
+    let fixture = Fixture::start(cx, Layout::Phone, Some(FINGERPRINT), None, |_| None);
+    let api = fixture.the_project_named(PROJECT);
+    let machine = fixture.profile.id.clone();
+    fixture.ask(Ask::Project { machine, project: api }, cx);
+    fixture.tap("page-run", cx);
+    fixture.tap("open-terminal", cx);
+    fixture.wait("terminal-input", false, cx);
+    fixture.tap("terminal-input", cx);
+    fixture.type_text("ls -la", cx);
+    fixture.tap("send-input", cx);
+    fixture.wait_until("the line in the shell", || fixture.machine.typed("terminal-1") == Some(vec!["ls -la".to_owned()]), cx);
+    fixture.tap("back", cx);
+    fixture.wait("terminal-terminal-1", false, cx);
+
+    fixture.tap("open-terminal", cx);
+    fixture.wait("terminal-input", false, cx);
+    fixture.tap("close-terminal", cx);
+    fixture.wait("open-terminal", false, cx);
+    fixture.wait("terminal-terminal-2", true, cx);
+    assert_eq!(fixture.machine.typed("terminal-2"), None);
+
+    fixture.tap("terminal-terminal-1", cx);
+    fixture.wait("terminal-input", false, cx);
+    fixture.tap("terminal-input", cx);
+    fixture.type_text("exit", cx);
+    fixture.tap("send-input", cx);
+    fixture.wait("open-terminal", false, cx);
+    fixture.wait("terminal-terminal-1", true, cx);
+    assert!(fixture.shows(&"start".into(), cx), "Run doesn't offer to start the project");
+    assert!(!fixture.shows(&"run-error".into(), cx), "Run says the closed shell is an error");
+}
+
+/// The changes show as a tree of their folders or as a list, counted on the
+/// bar's Changes and over them, filtered by what their paths hold; a long
+/// press reverts a change once confirmed.
 #[gpui_kit::test]
 fn the_changes_show_as_a_tree_or_a_list_filter_and_revert(cx: &mut TestAppContext) {
     let fixture = Fixture::start(cx, Layout::Phone, Some(FINGERPRINT), None, |_| None);
     let api = fixture.the_project_named(PROJECT);
     let machine = fixture.profile.id.clone();
     fixture.ask(Ask::Project { machine, project: api }, cx);
+    fixture.wait("bar-badge", false, cx);
     fixture.tap("page-changes", cx);
+    fixture.wait("changes-count", false, cx);
     fixture.tap("change-folder-src/", cx);
     fixture.wait("change-0", true, cx);
     fixture.tap("changes-as-list", cx);
@@ -703,6 +743,11 @@ fn the_pages_of_a_project_open_from_its_bar(cx: &mut TestAppContext) {
     assert!(fixture.shows(&"page-run".into(), cx), "the chat's list of threads hides the bar");
     fixture.tap(SharedString::from(format!("thread-{}", watcher.thread_id())), cx);
     fixture.wait("page-run", true, cx);
+    assert!(fixture.back(cx));
+    fixture.wait("page-run", false, cx);
+    // The chat's button, over its list of threads, goes back to the thread used last.
+    fixture.tap("page-chat", cx);
+    fixture.wait("page-run", true, cx);
     assert!(!fixture.shows(&"show-threads".into(), cx), "a phone's thread shows a Threads button");
     assert!(fixture.back(cx));
     fixture.tap("page-explorer", cx);
@@ -744,6 +789,25 @@ fn opening_a_folder_adds_a_project_and_shows_its_pages(cx: &mut TestAppContext) 
     assert_eq!(project.name, "web");
     fixture.tap("chat-back", cx);
     fixture.wait(fixture.of_machine("{id}-project-1"), false, cx);
+}
+
+#[gpui_kit::test]
+fn a_sql_server_is_added_from_the_machines_form_and_shows_its_pages(cx: &mut TestAppContext) {
+    let fixture = Fixture::start(cx, Layout::Phone, Some(FINGERPRINT), None, |_| None);
+    fixture.tap(fixture.of_machine("open-on-{id}"), cx);
+    fixture.tap("form-sql", cx);
+    fixture.wait("form-submit", false, cx);
+    fixture.tap("form-choice-engine-sql_server", cx);
+    fixture.tap("form-test", cx);
+    fixture.wait("form-tested", false, cx);
+    fixture.tap("form-submit", cx);
+    fixture.wait("chat-back", false, cx);
+    let Some(Place::Project { project, .. }) = fixture.last(cx) else {
+        panic!("the phone doesn't keep that the user is in the project");
+    };
+    assert_eq!((project.name.as_str(), project.kind.as_str()), ("orders", "sql"));
+    fixture.tap("chat-back", cx);
+    fixture.wait("form-submit", true, cx);
 }
 
 /// Open on the scripted machine, in its folder `web`, a Node.js package that

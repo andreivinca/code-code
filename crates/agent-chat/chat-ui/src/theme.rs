@@ -29,6 +29,10 @@ fn ghost(cx: &App) -> ButtonCustomVariant {
 pub struct Palette {
     pub dark: bool,
     pub background: Hsla,
+    /// What the header sits on, and on a phone the list of threads: the page
+    /// of the program the chat is in. Apart from the background only where
+    /// that program shows the chat as a card lifted from its page.
+    pub page: Hsla,
     pub foreground: Hsla,
     pub muted_foreground: Hsla,
     pub faint_foreground: Hsla,
@@ -77,6 +81,17 @@ pub struct EmbeddedBackground(pub Hsla);
 
 impl gpui_kit::Global for EmbeddedBackground {}
 
+/// The chat shown as a card lifted from the page of the program it is in, as
+/// a phone shows it: the card is the chat's background, what the chat lifts
+/// from it (its cards, chips, popups, the user's messages and its buttons'
+/// fills) is `lifted`, and the header stays on the page.
+pub struct CardChat {
+    pub card: Hsla,
+    pub lifted: Hsla,
+}
+
+impl gpui_kit::Global for CardChat {}
+
 impl Palette {
     pub fn of(cx: &App) -> Self {
         let theme = cx.theme();
@@ -87,21 +102,24 @@ impl Palette {
             .unwrap_or_default();
         let compact = settings.density == "compact";
         let phone = crate::layout::Layout::of(cx).is_phone();
+        let background = cx
+            .try_global::<EmbeddedBackground>()
+            .map_or(c.background, |embedded| embedded.0);
+        let card = cx.try_global::<CardChat>();
         Self {
             dark: theme.mode.is_dark(),
-            background: cx
-                .try_global::<EmbeddedBackground>()
-                .map_or(c.background, |embedded| embedded.0),
+            background: card.map_or(background, |card| card.card),
+            page: background,
             foreground: c.foreground,
             muted_foreground: c.muted_foreground,
             faint_foreground: c.muted_foreground.opacity(0.7),
             sidebar: c.sidebar,
-            elevated: c.popover,
+            elevated: card.map_or(c.popover, |card| card.lifted),
             border: c.border,
-            muted: c.muted,
+            muted: card.map_or(c.muted, |card| card.lifted),
             hover: c.list_hover,
             selected: c.list_active,
-            bubble: c.secondary,
+            bubble: card.map_or(c.secondary, |card| card.lifted),
             accent: c.primary,
             accent_foreground: c.primary_foreground,
             accent_soft: c.primary.opacity(0.14),

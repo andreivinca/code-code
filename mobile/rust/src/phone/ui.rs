@@ -12,7 +12,7 @@ use gpui_kit::{AnyElement, App, BoxShadow, ClickEvent, Div, ElementId, FontWeigh
 
 use crate::phone::colors::Palette;
 
-pub(super) use self::forms::{action, actions, card, code, field, main_button};
+pub(super) use self::forms::{action, actions, card, choice, code, field, group_label, main_button, switch_field};
 pub(super) use self::navigation::{back, bar, bar_button, bar_item, header, header_button};
 pub(super) use self::project::{disclosure, folder_icon, switch, switch_button, tile, tree, tree_row};
 
@@ -55,9 +55,10 @@ const BAR_BUTTON_ICON_SIZE: Pixels = px(22.);
 /// (Sabra2's `floatingSelected`).
 const SELECTED_OPACITY: f32 = 0.12;
 
-/// A screen: its header above what it shows, which scrolls.
+/// A screen: its header above what it shows, which scrolls up and down only:
+/// a finger's sideways swipe doesn't move it.
 pub(super) fn screen(id: &'static str, header: impl IntoElement, body: impl IntoElement) -> Div {
-    v_flex().size_full().child(header).child(div().id(id).flex_1().min_h_0().overflow_y_scroll().child(body))
+    v_flex().size_full().child(header).child(div().id(id).flex_1().min_h_0().overflow_y_scroll().restrict_scroll_to_axis().child(body))
 }
 
 /// A row of a group, `id`, its `icon` in a tinted circle, saying `title`
@@ -123,4 +124,38 @@ fn floating<E: Styled>(element: E, p: &Palette) -> E {
 pub(super) fn toast(id: &'static str, text: impl Into<SharedString>, covered: Pixels, p: &Palette) -> Div {
     let message = floating(div().id(id).px(LG).py(SM).rounded_full(), p).text_sm().text_color(p.foreground).child(text.into()).test_support();
     h_flex().absolute().left_0().right_0().bottom(covered + TOAST_BOTTOM).justify_center().child(message)
+}
+
+#[cfg(test)]
+mod tests {
+    use gpui_kit::{Context, InteractiveElement as _, IntoElement, Modifiers, ParentElement as _, Pixels, Point, Render, ScrollDelta, ScrollEvent, ScrollSource, Styled as _, TestAppContext, TouchPhase, VisualTestContext, Window, div, point, px};
+
+    use super::screen;
+
+    /// A screen whose body is taller than the window.
+    struct Tall;
+
+    impl Render for Tall {
+        fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
+            screen("tall", div(), div().h(px(4000.)).debug_selector(|| "body".into()).child("A long page"))
+        }
+    }
+
+    /// A finger's swipe over the screen, moving it by `delta`.
+    fn swipe(delta: Point<Pixels>, cx: &mut VisualTestContext) {
+        let at = point(px(100.), px(100.));
+        cx.simulate_event(ScrollEvent { position: at, delta: ScrollDelta::Pixels(delta), modifiers: Modifiers::none(), touch_phase: TouchPhase::Moved, source: ScrollSource::Touch });
+        cx.run_until_parked();
+    }
+
+    #[gpui_kit::test]
+    fn a_sideways_swipe_does_not_scroll_a_screen_up_or_down(cx: &mut TestAppContext) {
+        let (_, cx) = cx.add_window_view(|_, _| Tall);
+        cx.run_until_parked();
+        let top = cx.debug_bounds("body").unwrap().top();
+        swipe(point(px(-200.), px(0.)), cx);
+        assert_eq!(cx.debug_bounds("body").unwrap().top(), top);
+        swipe(point(px(0.), px(-200.)), cx);
+        assert!(cx.debug_bounds("body").unwrap().top() < top);
+    }
 }

@@ -2,7 +2,9 @@
 //! The window's list of threads. It is shown when the window opens and
 //! from the chat's Threads button; a new thread or a row opens the chat.
 
-use super::ChatView;
+mod phone;
+
+use super::{ChatView, ListTitle};
 use crate::brand::agent_logo;
 use crate::press::ClaimsPress as _;
 use crate::spinner::Spinner;
@@ -17,6 +19,9 @@ use gpui_kit::{
     prelude::FluentBuilder as _, px,
 };
 use loft_protocol::{Project, Thread, ThreadId, ThreadStatus};
+
+/// The size of the list's title, when the program that shows the chat gives it one.
+const LIST_TITLE_SIZE: gpui_kit::Pixels = px(18.);
 
 /// What the window shows: the list of threads, or the chat of one.
 #[derive(Clone, PartialEq, Eq)]
@@ -81,6 +86,46 @@ fn listed<'a>(threads: &'a [Thread], projects: &[Project], query: &str) -> Vec<&
     rows
 }
 
+/// The threads the list shows, and what their rows say of each.
+struct Listing<'a> {
+    /// The active threads, the latest to become active first; none while searching.
+    on_top: Vec<&'a Thread>,
+    /// The other threads, newest first; while searching, all those found.
+    rest: Vec<&'a Thread>,
+    projects: &'a [Project],
+    /// Whether the window lists one folder's threads.
+    one_folder: bool,
+    /// The thread whose chat the window shows, or showed last.
+    selected: Option<ThreadId>,
+    /// The threads open in an agent.
+    active: Vec<ThreadId>,
+    searching: bool,
+}
+
+impl Listing<'_> {
+    /// The project a row of `thread` names.
+    fn project(&self, thread: &Thread) -> Option<&Project> {
+        // In one folder every row's project is the same: not named.
+        self.projects
+            .iter()
+            .find(|pr| pr.id == thread.project_id)
+            .filter(|_| !self.one_folder)
+    }
+
+    fn is_selected(&self, thread: &Thread) -> bool {
+        self.selected.as_ref() == Some(&thread.id)
+    }
+
+    fn is_active(&self, thread: &Thread) -> bool {
+        self.active.contains(&thread.id)
+    }
+
+    /// Whether a search found no thread.
+    fn none_match(&self) -> bool {
+        self.searching && self.rest.is_empty()
+    }
+}
+
 /// A line saying the host is being reached, or reached again; nothing while
 /// connected, which goes without saying.
 fn connection_trouble(
@@ -143,6 +188,16 @@ impl ChatView {
             Screen::Threads => None,
             Screen::Chat => self.store.read(cx).selected.clone(),
         }
+    }
+
+    /// From the list, show the chat of the thread shown last, as the program
+    /// the chat is in asks (a phone's chat button); nothing when none was.
+    pub fn show_last(&mut self, cx: &mut Context<Self>) {
+        if self.store.read(cx).selected.is_none() {
+            return;
+        }
+        self.screen = Screen::Chat;
+        cx.notify();
     }
 
     /// Back to the list: from the chat's Threads button, or from the program
@@ -315,11 +370,6 @@ impl ChatView {
             .collect();
         let rows = listed(&threads, &projects, &query);
         let searching = !query.trim().is_empty();
-        let mut list = v_flex().gap_px().px_2().py_2();
-        if !searching {
-            list = list.child(self.new_thread_row(p, cx));
-        }
-        let none_match = searching && rows.is_empty();
         // Searching, the threads found are one list; else the active ones come
         // first, the latest to become active first, then the closed ones.
         let (on_top, rest): (Vec<&Thread>, Vec<&Thread>) = match searching {
@@ -329,59 +379,47 @@ impl ChatView {
                 (on_top, rows.into_iter().filter(|t| !active.contains(&t.id)).collect())
             }
         };
-        let sections = !on_top.is_empty();
-        if sections {
-            list = list.child(section_label("Active", p));
-        }
-        for thread in on_top.iter().chain(&rest) {
-            if sections && rest.first() == Some(thread) {
-                list = list.child(section_label("Closed", p));
-            }
-            // In one folder every row's project is the same: not named.
-            let project = projects
-                .iter()
-                .find(|pr| pr.id == thread.project_id)
-                .filter(|_| !one_folder);
-            let is_selected = selected.as_ref() == Some(&thread.id);
-            let is_active = active.contains(&thread.id);
-            list = list.child(self.thread_row(thread, project, is_selected, is_active, p, cx));
-        }
-        if none_match {
-            list = list.child(
-                div()
-                    .px_3()
-                    .py_4()
-                    .text_sm()
-                    .text_color(p.muted_foreground)
-                    .child("No thread matches."),
+        let listing = Listing {
+            on_top,
+            rest,
+            projects: &projects,
+            one_folder,
+            selected,
+            active,
+            searching,
+        };
+        let list = match p.phone {
+            true => self.phone_list(&listing, p, cx),
+            false => self.desktop_list(&listing, p, cx),
+        };
+        let search = Input::new(&self.search)
+            .appearance(false)
+            .flex_1()
+            .px_3()
+            .cleanable(true)
+            .prefix(
+                Icon::new(IconName::Search)
+                    .xsmall()
+                    .text_color(p.muted_foreground),
             );
-        }
+        let header = match self.list_title.clone() {
+            Some(title) => titled_header(title, start, end, search, p),
+            None => h_flex()
+                .flex_none()
+                .h(p.header_height)
+                .when(end.is_some(), |d| d.pr_1())
+                .border_b_1()
+                .border_color(p.border)
+                .children(start)
+                .child(search)
+                .children(end)
+                .into_any_element(),
+        };
         v_flex()
             .flex_1()
             .min_h_0()
-            .bg(p.background)
-            .child(
-                h_flex()
-                    .flex_none()
-                    .h(p.header_height)
-                    .when(end.is_some(), |d| d.pr_1())
-                    .border_b_1()
-                    .border_color(p.border)
-                    .children(start)
-                    .child(
-                        Input::new(&self.search)
-                            .appearance(false)
-                            .flex_1()
-                            .px_3()
-                            .cleanable(true)
-                            .prefix(
-                                Icon::new(IconName::Search)
-                                    .xsmall()
-                                    .text_color(p.muted_foreground),
-                            ),
-                    )
-                    .children(end),
-            )
+            .bg(p.page)
+            .child(header)
             .child(
                 div()
                     .id("threads-list")
@@ -392,6 +430,30 @@ impl ChatView {
             )
             .children(connection_trouble(&conn, remote.as_deref(), p))
             .into_any_element()
+    }
+
+    /// The list as a desktop shows it: the button for a new thread, then the
+    /// threads, under a heading for the active ones and one for the closed
+    /// ones when any is active.
+    fn desktop_list(&self, listing: &Listing, p: &Palette, cx: &mut Context<Self>) -> AnyElement {
+        let mut list = v_flex().gap_px().px_2().py_2();
+        if !listing.searching {
+            list = list.child(self.new_thread_row(p, cx));
+        }
+        let sections = !listing.on_top.is_empty();
+        if sections {
+            list = list.child(section_label("Active", p));
+        }
+        for thread in listing.on_top.iter().chain(&listing.rest) {
+            if sections && listing.rest.first() == Some(thread) {
+                list = list.child(section_label("Closed", p));
+            }
+            list = list.child(self.thread_row(thread, listing.project(thread), listing.is_selected(thread), listing.is_active(thread), p, cx));
+        }
+        if listing.none_match() {
+            list = list.child(no_match(p));
+        }
+        list.into_any_element()
     }
 
     /// The row at the top of the list that starts a new thread: shaped as a thread's
@@ -430,5 +492,59 @@ fn section_label(label: &'static str, p: &Palette) -> AnyElement {
         .font_weight(FontWeight::MEDIUM)
         .text_color(p.faint_foreground)
         .child(label)
+        .into_any_element()
+}
+
+/// What the list says when a search finds no thread.
+fn no_match(p: &Palette) -> AnyElement {
+    div()
+        .px_3()
+        .py_4()
+        .text_sm()
+        .text_color(p.muted_foreground)
+        .child("No thread matches.")
+        .into_any_element()
+}
+
+/// The top of a list given a title: `start`, the title (after its icon) and
+/// `end` in the top row, as a thread's header has them; `search` in a rounded field under it.
+fn titled_header(
+    title: ListTitle,
+    start: Option<AnyElement>,
+    end: Option<AnyElement>,
+    search: Input,
+    p: &Palette,
+) -> AnyElement {
+    let top = h_flex()
+        .flex_none()
+        .h(p.header_height)
+        .pl(px(5.))
+        .map(|d| if end.is_some() { d.pr_1() } else { d.pr_3() })
+        .gap_3()
+        .items_center()
+        .children(start)
+        .children(title.icon.map(|icon| Icon::new(icon).size(LIST_TITLE_SIZE).flex_none()))
+        .child(
+            div()
+                .flex_1()
+                .min_w_0()
+                .truncate()
+                .text_size(LIST_TITLE_SIZE)
+                .font_weight(FontWeight::SEMIBOLD)
+                .child(title.text),
+        )
+        .children(end);
+    let field = h_flex()
+        .h(p.touch)
+        .items_center()
+        .rounded_full()
+        .bg(p.background)
+        .child(search);
+    v_flex()
+        .flex_none()
+        .border_b_1()
+        .border_color(p.border)
+        .child(top)
+        .child(div().px(p.gutter).pb_3().child(field))
         .into_any_element()
 }

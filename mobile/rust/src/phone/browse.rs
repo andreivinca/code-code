@@ -151,6 +151,22 @@ impl BrowseScreen {
         }
     }
 
+    /// The projects the machine's plugins make from a form (a SQL server), as
+    /// `seen`, the connection the folder was listed through, offers them: a
+    /// group of rows, each opening its form; none when it offers none.
+    fn forms(&self, seen: &Session, p: &Palette, cx: &mut Context<Self>) -> Option<gpui_kit::AnyElement> {
+        let forms = &seen.welcome().forms;
+        if forms.is_empty() {
+            return None;
+        }
+        let machine = self.machine.read(cx).profile().id.clone();
+        let rows = forms.iter().map(|(kind, form)| {
+            let ask = Ask::Create { machine: machine.clone(), kind: kind.clone() };
+            ui::row(SharedString::from(format!("form-{kind}")), IconName::Plus, format!("{}…", form.title), ("", p.muted_foreground), p, cx.listener(move |_, _, _, cx| cx.emit(ask.clone())))
+        });
+        Some(ui::group(rows, p).into_any_element())
+    }
+
     /// What the folder `listing` holds, each to go into or open.
     fn folder(&self, listing: &Listing, name: &str, p: &Palette, cx: &mut Context<Self>) -> Vec<gpui_kit::AnyElement> {
         let here = listing.path.clone();
@@ -190,7 +206,10 @@ impl Render for BrowseScreen {
         let error = self.error.clone().map(|why| ui::note(why, p.danger, &p).id("open-error").test_support().into_any_element());
         let shown = match &self.shown {
             Shown::Loading => vec![ui::note("Loading…", p.muted_foreground, &p).into_any_element()],
-            Shown::Folder(listing, _) => self.folder(listing, &name, &p, cx),
+            Shown::Folder(listing, seen) => {
+                let forms = self.forms(seen, &p, cx);
+                forms.into_iter().chain(self.folder(listing, &name, &p, cx)).collect()
+            }
             Shown::Opening { path, .. } => {
                 vec![ui::note(format!("Opening {}…", path.to_string_lossy()), p.muted_foreground, &p).id("opening").test_support().into_any_element()]
             }
