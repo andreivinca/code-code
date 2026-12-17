@@ -103,6 +103,10 @@ pub enum Request {
     /// thread `thread_id` of the chat of the project at `project_path` works in, as
     /// [`Request::AttachThread`] finds it. Since protocol [`THREADS`].
     ThreadTool { project_path: PathBuf, thread_id: String, name: String, args: Value },
+    /// Answers [`Response::NewThread`]: what a person's new thread of the chat of the
+    /// project at `project_path` is made with, as the project's plugin there proposes
+    /// it. Since protocol [`THREADS`].
+    NewThread { project_path: PathBuf },
     /// Answers [`Response::Machines`]: the names of the machines added there; a
     /// [`ServerMessage::Machines`] follows each change of them.
     WatchMachines,
@@ -182,6 +186,9 @@ pub enum Response {
     Attached { workspace: WorkspaceId },
     Reply(Reply),
     Tool(Value),
+    /// The binding a person's new thread is made with and whether it may move to a
+    /// worktree of its own, in the words of code-code's chat adapter.
+    NewThread(Value),
     Machines(Vec<String>),
     Tunnel { tunnel: u64 },
     Chat { chat: u64 },
@@ -321,7 +328,7 @@ pub fn version() -> String {
 pub const PROTOCOL: u32 = 2;
 
 /// The first [`PROTOCOL`] that shows the workspaces of chat threads
-/// ([`Request::AttachThread`], [`Request::ThreadTool`]).
+/// ([`Request::AttachThread`], [`Request::ThreadTool`], [`Request::NewThread`]).
 pub const THREADS: u32 = 2;
 
 /// Whether a code-code that speaks protocol `theirs` (`None` from code-codes older than

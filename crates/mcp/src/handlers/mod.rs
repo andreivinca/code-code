@@ -20,6 +20,7 @@ mod target;
 mod terminals;
 mod views;
 
+use std::path::PathBuf;
 use std::rc::Rc;
 use std::sync::LazyLock;
 use std::time::{Duration, Instant};
@@ -28,6 +29,7 @@ use code_code_core::events::FrontendId;
 use code_code_core::Ide;
 use code_code_core::chat::open_here;
 use code_code_core::ide::ThreadBinding;
+use code_code_core::paths;
 use code_code_core::plugin::remote::{AgentTools, LocalFuture, RemoteMachine, RemoteWorkspace};
 use code_code_core::runtime::{self, Model, WeakModel};
 use serde_json::Value;
@@ -147,6 +149,18 @@ impl AgentTools for RemoteCalls {
                 false => args.with_text("project", binding.project.to_string_lossy().into_owned()),
             };
             call_tool(&ide, None, tool, &args.in_thread(binding)).await.map_err(|e| format!("{e:#}"))
+        })
+    }
+
+    fn new_thread(&self, project: PathBuf) -> LocalFuture<Result<Value, String>> {
+        let ide = self.ide.upgrade();
+        Box::pin(async move {
+            let ide = ide.ok_or_else(|| "code-code is closing".to_string())?;
+            let ix = ide.read().projects().iter().position(|listed| !listed.is_remote() && paths::same_path(listed.path(), &project));
+            let ix = ix.ok_or_else(|| format!("No project {} is open here", project.display()))?;
+            let proposing = bindings::person_thread(&ide, ix).map_err(|e| format!("{e:#}"))?;
+            let proposed = proposing.await.map_err(|e| format!("{e:#}"))?;
+            serde_json::to_value(proposed).map_err(|e| e.to_string())
         })
     }
 }
@@ -422,6 +436,10 @@ mod tests {
 
         fn thread_workspace(&self, _: String) -> Rc<dyn RemoteWorkspace> {
             unreachable!("the test opens no thread's workspace")
+        }
+
+        fn new_thread(&self) -> LocalFuture<anyhow::Result<Value>> {
+            unreachable!("the test makes no thread")
         }
 
         fn open_project(&self, _: PathBuf) -> LocalFuture<anyhow::Result<RemoteProject>> {

@@ -50,13 +50,16 @@ code-code hook post-edit       # Claude Code PostToolUse hook: the errors a file
   of the status bar, ☰ > View > Chat or **View: Toggle Chat** show it or hide it for the project shown. It opens
   where you left it, even after a restart: on the thread you had open, or else on the list
   of threads (the first time, too): search them, click one to open its chat, or start a new one with
-  the purple **New thread** row at the top of the list; the **Threads** button at the top left of a
-  chat goes back to the list. Attached to it, one dot stands for each active thread: one you opened or that
+  the purple **New thread** row at the top of the list. The thread's title and its switch are in the
+  title bar, at the right of the part above the left column (before the run toolbar when the column
+  is hidden), since they choose what the project shows below as well: the title, then **+**, which
+  starts a new thread, the dots, then **Threads**, which goes back to the list. One dot stands for each active thread: one you opened or that
   started working, until you close it or it sits idle for a day. White is the thread shown, yellow one waiting
   for you, a pulsing dot one working, blue one that finished while you were elsewhere, a hollow one idle. Hover
   the dots for a drop-down of the active threads (it closes when the mouse leaves; click the dots to keep it open
   until you click elsewhere): click one to switch to it, its × to close it (it stays in the
-  list), or **Close idle** for every one not working or waiting. The **+** after them starts a new thread. The
+  list), or **Close idle** for every one not working or waiting. They stay with the chat hidden: **+**
+  and **Threads** show it again, the dots switch threads without showing it. The
   list shows the active threads first, each with its ×, then the closed ones. Its search row is like the other panels'. It lists only the threads of the project's folder: another project's chat lists its
   own, even on the same machine. Each row shows the thread's agent, title, and how long ago it
   changed, or that it is working, waiting for an approval, a draft or failed. The host's
@@ -75,18 +78,19 @@ code-code hook post-edit       # Claude Code PostToolUse hook: the errors a file
   leaves it running. A queued message's pencil puts it back in the composer to edit. Drag
   its right edge to resize.
 - **Threads in workspaces of their own**: in a Git project, **+** starts a thread that works in
-  the project itself, on the branch its checkout is on. Until its first message a bar above the
-  editors offers **Work in a Worktree Instead**: a Git worktree of the thread's own, on a new
-  branch made from the commit the project's checkout was at when you pressed **+**, without your
-  uncommitted changes. Until that thread's first message the project shows what it will be (the
-  worktree's name, the branch and commit it starts from) in place of its editors: **Open IDE**
-  makes the worktree now, **Work in the Project Instead** moves the thread back. Once made, the project shows that worktree whenever the chat shows
+  the project itself, on the branch its checkout is on. Until its first message the title bar shows
+  **Local · *branch*** in place of the thread's title, and its menu offers a Git worktree of the
+  thread's own instead, on a new branch made from the commit the project's checkout was at when you
+  pressed **+**, without your uncommitted changes. Chosen, the title bar shows the worktree's name,
+  and until the thread's first message the project shows what it will be (the worktree's name, the
+  branch and commit it starts from) in place of its editors: **Open IDE** makes the worktree now,
+  **Work in the Project Instead** moves the thread back, as the menu does. Once made, the project shows that worktree whenever the chat shows
   the thread, with its own tabs, terminals and Changes; switching threads keeps each one's
   unsaved edits and running apps, and clicking the project in the Projects panel shows its own
   files again. Other projects' plugins say what their threads work in (a SQL server's thread
   gets a session of its own). Worktrees are kept under the chat's home folder
-  (`~/.agent-chat/worktrees`) and never deleted by code-code. Threads of a remote project's
-  chat still start in its folder.
+  (`~/.agent-chat/worktrees`) and never deleted by code-code. A remote project's threads work the
+  same way: its machine says what they can work in and keeps their worktrees.
 - **Editor** (center) with the **terminal panel** below it: the project's terminals, which run
   where the project runs. The code icon (`</>`) at the right end of the status bar, ☰ > View >
   Editor Area or **View: Toggle Editor Area** hides the two, document tabs and all: the left

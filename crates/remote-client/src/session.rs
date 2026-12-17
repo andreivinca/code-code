@@ -596,6 +596,7 @@ fn deadline(request: &Request) -> Duration {
     match request {
         Request::Tool { .. }
         | Request::ThreadTool { .. }
+        | Request::NewThread { .. }
         | Request::OpenChat
         | Request::OpenProject { .. }
         | Request::Attach { .. }

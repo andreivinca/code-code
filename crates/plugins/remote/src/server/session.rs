@@ -283,6 +283,15 @@ impl Session {
                 })
                 .detach();
             }
+            Request::NewThread { project_path } => {
+                let proposing = this.borrow().new_thread(project_path);
+                let this = this.clone();
+                runtime::spawn(async move {
+                    let result = proposing.await;
+                    this.borrow().respond(id, result);
+                })
+                .detach();
+            }
             Request::Detach { workspace } => Self::answer(this, id, |session| {
                 session.attached.remove(&workspace);
                 Ok(Response::Reply(Reply::Done))
@@ -427,6 +436,17 @@ impl Session {
             let binding = binding.ok_or_else(|| anyhow::anyhow!("Thread {thread} works in no project's workspace"))?;
             anyhow::ensure!(same_path(&binding.project, &path), "Thread {thread} was made for {}, not {}", binding.project.display(), path.display());
             Ok(binding)
+        })
+    }
+
+    /// What a person's new thread of the chat of the project at `path`, open here, is
+    /// made with, as the project's plugin proposes it.
+    fn new_thread(&self, path: PathBuf) -> LocalFuture<anyhow::Result<Response>> {
+        let open = self.ide().and_then(|ide| self.project_index(&ide, &path));
+        let proposing = self.tools.new_thread(path);
+        Box::pin(async move {
+            open?;
+            proposing.await.map(Response::NewThread).map_err(anyhow::Error::msg)
         })
     }
 
@@ -691,6 +711,10 @@ mod tests {
         fn call_in_thread(&self, _: ThreadBinding, name: String, _: Value) -> LocalFuture<Result<Value, String>> {
             Box::pin(async move { Err(format!("No tool {name} here")) })
         }
+
+        fn new_thread(&self, project: PathBuf) -> LocalFuture<Result<Value, String>> {
+            Box::pin(async move { Err(format!("No chat for {} here", project.display())) })
+        }
     }
 
     /// Agents' tools of a machine whose chat's host keeps the threads `0`; a tool
@@ -709,6 +733,10 @@ mod tests {
 
         fn call_in_thread(&self, binding: ThreadBinding, name: String, _: Value) -> LocalFuture<Result<Value, String>> {
             Box::pin(async move { Ok(serde_json::json!({ "tool": name, "thread": binding.thread })) })
+        }
+
+        fn new_thread(&self, project: PathBuf) -> LocalFuture<Result<Value, String>> {
+            Box::pin(async move { Ok(serde_json::json!({ "project": project })) })
         }
     }
 
@@ -765,6 +793,26 @@ mod tests {
         assert!(refusal(attach(&mut one, "elsewhere")).contains("was made for"));
         assert!(refusal(attach(&mut one, "unknown")).contains("no project's workspace"));
         let closed = runtime::block_on(two.binding_of(dir.join("closed"), "t2".into()));
+        assert!(refusal(closed).contains("No project"));
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn a_new_thread_is_proposed_by_this_machine_for_a_project_open_here_only() {
+        let dir = std::env::temp_dir().join(format!("code-code-host-new-thread-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        let dir = paths::canonical(&dir).unwrap();
+        std::fs::write(dir.join(fixture::MARKER), "").unwrap();
+        let ide = Ide::in_memory(Plugins::new(vec![Box::new(NotebookPlugin)], Vec::new()));
+        ide.update(|ide| ide.open_project(dir.clone())).unwrap();
+        let session = Session::new(ide.downgrade(), smol::channel::unbounded().0, Rc::new(Threads(Vec::new())), Hosts::default());
+
+        let Ok(Response::NewThread(proposed)) = runtime::block_on(session.new_thread(dir.clone())) else {
+            panic!("no new thread proposed for a project open here");
+        };
+        assert_eq!(proposed, serde_json::json!({ "project": dir }));
+        let closed = runtime::block_on(session.new_thread(dir.join("closed")));
         assert!(refusal(closed).contains("No project"));
         let _ = std::fs::remove_dir_all(&dir);
     }

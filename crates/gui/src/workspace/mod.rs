@@ -646,11 +646,7 @@ impl Render for WorkspaceView {
         let column = self.column_width(widths);
         let main = match (column, self.notice.clone()) {
             (Some(ColumnWidth::Fill), _) => self.right_panel_visible().then(|| self.render_sized_right_panel(cx).into_any_element()),
-            (_, Some(notice)) if notice.replaces_editors => Some(self.render_notice(&notice, cx).into_any_element()),
-            (_, Some(notice)) => {
-                let main = self.render_main(show_terminal, cx);
-                Some(self.render_notice_bar(&notice, main, cx).into_any_element())
-            }
+            (_, Some(notice)) => Some(self.render_notice(&notice, cx).into_any_element()),
             (_, None) => Some(self.render_main(show_terminal, cx).into_any_element()),
         };
         let root = v_flex().relative().size_full().key_context(KEY_CONTEXT).track_focus(&self.focus).bg(background).text_color(foreground);

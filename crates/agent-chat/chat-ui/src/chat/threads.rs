@@ -174,8 +174,8 @@ impl ChatView {
         cx.notify();
     }
 
-    /// Start a new thread and show its chat.
-    pub(super) fn start_new(&mut self, cx: &mut Context<Self>) {
+    /// Start a new thread and show its chat; also for the program the chat is in.
+    pub fn start_new(&mut self, cx: &mut Context<Self>) {
         self.store.update(cx, |store, cx| store.new_thread(cx));
         self.screen = Screen::Chat;
         cx.notify();

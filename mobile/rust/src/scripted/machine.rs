@@ -380,7 +380,7 @@ impl ScriptedMachine {
             }
             Request::TestForm { kind, .. } | Request::CreateProject { kind, .. } => bail!("No form makes {kind} projects here"),
             Request::EditForm { .. } | Request::EditProject { .. } => bail!("The scripted machine changes no projects made from forms"),
-            Request::Attach { .. } | Request::AttachThread { .. } | Request::Detach { .. } | Request::Command { .. } | Request::EditDocument { .. } => bail!("The scripted machine has no workspaces to attach"),
+            Request::Attach { .. } | Request::AttachThread { .. } | Request::NewThread { .. } | Request::Detach { .. } | Request::Command { .. } | Request::EditDocument { .. } => bail!("The scripted machine has no workspaces to attach"),
             Request::OpenChat => unreachable!("chats open in serve"),
         }
     }

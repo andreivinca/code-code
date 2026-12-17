@@ -5,6 +5,7 @@
 
 use std::path::Path;
 
+use agent_chat_connect::set_thread_workspace;
 use code_code_core::chat::ChatLink;
 use loft_client::Client;
 use loft_protocol::{
@@ -37,8 +38,10 @@ pub enum QueueAction {
 }
 
 /// Change what `thread` of `chat` runs with as `settings` say, its title to
-/// `title`, and whether it carries on by itself once its agent's usage limit resets;
-/// answers the thread's id.
+/// `title`, whether it carries on by itself once its agent's usage limit resets, and
+/// whether it works in a worktree of its own (`worktree`) or in its project's checkout,
+/// which a thread made with its project's commit pinned may change until its first
+/// message; answers the thread's id.
 pub async fn configure(
     link: ChatLink,
     chat: Chat,
@@ -46,10 +49,14 @@ pub async fn configure(
     settings: Settings,
     title: Option<String>,
     resume_at_reset: Option<bool>,
+    worktree: Option<bool>,
 ) -> anyhow::Result<Value> {
     runtime::run(async move {
         let client = connect(link).await?;
         let thread_id = thread_or_latest(&client, &chat, thread).await?;
+        if let Some(worktree) = worktree {
+            set_thread_workspace(&client, thread_id.clone(), worktree).await?;
+        }
         apply(&client, &thread_id, settings).await?;
         if let Some(title) = title {
             client.request(Request::RenameThread { thread_id: thread_id.clone(), title }).await?;

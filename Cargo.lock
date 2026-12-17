@@ -1468,6 +1468,7 @@ dependencies = [
  "futures",
  "loft-client",
  "loft-protocol",
+ "serde",
  "serde_json",
  "smol",
  "tokio",

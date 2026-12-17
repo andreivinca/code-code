@@ -658,6 +658,7 @@ Short records of choices that are not obvious from the code. Newest last.
   over (D-30's delegation advice leaves the editable suggestions, whose old default is retired).
 - **Consequences:** a worktree is never deleted, reset or moved by code-code, and a thread working
   in one cannot be deleted yet: what to do with finished work is left to the user. The remote
-  protocol is 2 (`AttachThread`, `ThreadTool`); an older machine is told to update rather than
-  shown the project instead. A remote project's **+** makes threads in its folder until its
-  machine offers its plugins' choices.
+  protocol is 2 (`AttachThread`, `ThreadTool`, `NewThread`, which has a remote project's
+  machine say what a person's new thread is made with); an older machine is told to update rather
+  than shown the project instead. The thread's title and switch move to the window's title bar,
+  since they choose what the project shows as well as what the chat shows.

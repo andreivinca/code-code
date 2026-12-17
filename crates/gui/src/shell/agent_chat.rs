@@ -7,7 +7,7 @@
 use std::path::Path;
 use std::rc::Rc;
 
-use agent_chat_ui::chat::ChatView;
+use agent_chat_ui::chat::{ChatView, Reveal, TitleSwitch};
 use agent_chat_ui::project_threads::NewThreads;
 use agent_chat_ui::panel::agent::AgentView;
 use agent_chat_ui::store::{AppStore, Open, ProjectGit, StoreEvent};
@@ -57,6 +57,9 @@ pub(super) struct AgentChat {
     /// Has a project's chat's project show the workspace of the thread shown, whenever
     /// that changes; `None` for the Lead's chat.
     _follow: Option<Subscription>,
+    /// The thread's title and the thread switch, when the window's title bar shows them
+    /// rather than the chat's header (a project's chat).
+    title: Option<Entity<TitleSwitch>>,
 }
 
 impl AgentChat {
@@ -92,7 +95,7 @@ impl AgentChat {
         let events = cx.subscribe_in(&store, window, move |_, store, event: &StoreEvent, window, cx| {
             Self::follow(event, store, &shell, machine.as_deref(), window, cx);
         });
-        Self { view, store, _events: events, _shown: shown, _follow: follow }
+        Self { view, store, _events: events, _shown: shown, _follow: follow, title: None }
     }
 
     /// Have `shell` show `project` with the workspace of the thread `view` shows, from
@@ -210,6 +213,30 @@ impl AgentChat {
     /// The chat as the panels show it, at the chats' size.
     pub(super) fn element(&self) -> WithRemSize {
         with_rem_size(theme::CHAT_REM_SIZE, self.view.clone())
+    }
+
+    /// Show the thread's title and the thread switch in the window's title bar from now
+    /// on, not in the chat's header, saying `owner` while no thread is selected; `reveal`
+    /// shows the chat before a new thread or the list shows.
+    pub(super) fn move_switch_to_title_bar(&mut self, owner: String, reveal: Reveal, cx: &mut App) {
+        let view = self.view.clone();
+        self.title = Some(cx.new(|cx| TitleSwitch::new(view, owner, reveal, cx)));
+    }
+
+    /// The thread's title and the thread switch as the title bar shows them, at the
+    /// chats' size; `None` while the chat's header shows them.
+    pub(super) fn title_switch(&self) -> Option<WithRemSize> {
+        self.title.clone().map(|title| with_rem_size(theme::CHAT_REM_SIZE, title))
+    }
+
+    /// Start a new thread and show it.
+    pub(super) fn start_new_thread(&self, cx: &mut App) {
+        self.view.update(cx, |view, cx| view.start_new(cx));
+    }
+
+    /// Show the list of threads.
+    pub(super) fn show_threads(&self, cx: &mut App) {
+        self.view.update(cx, |view, cx| view.show_threads(cx));
     }
 
     /// The project of the chat's folder is on the branch and has changed the files

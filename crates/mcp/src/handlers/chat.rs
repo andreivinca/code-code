@@ -10,7 +10,7 @@ use code_code_chat::threads::{self, Chat, DEFAULT_AGENT, Message, NewThread, Thr
 use code_code_core::Ide;
 use code_code_core::chat::open_here;
 use code_code_core::plugin::view::FormValues;
-use code_code_core::plugin::Requester;
+use code_code_core::plugin::{Requester, thread_workspace};
 use code_code_core::runtime::Model;
 use loft_protocol::{AgentInfoKind, DecisionKind, HarnessId, PermissionMode, QuestionAnswer, ReadDetail, RequestReply};
 use serde::de::DeserializeOwned;
@@ -164,7 +164,13 @@ pub(super) async fn set_chat_thread(ide: &Model<Ide>, args: &ToolArgs) -> anyhow
     let settings = Settings { agent: args.text("agent").map(|agent| HarnessId(agent.to_string())), ..settings(args)? };
     let title = args.text("title").map(str::to_string);
     let resume_at_reset = args.value("resume_at_reset").map(|_| args.required_boolean("resume_at_reset")).transpose()?;
-    control::configure(open_here()?, chat, thread, settings, title, resume_at_reset).await
+    let worktree = match args.text("workspace") {
+        None => None,
+        Some(thread_workspace::LOCAL) => Some(false),
+        Some(thread_workspace::WORKTREE) => Some(true),
+        Some(other) => anyhow::bail!("workspace is {} or {}, not {other}", thread_workspace::LOCAL, thread_workspace::WORKTREE),
+    };
+    control::configure(open_here()?, chat, thread, settings, title, resume_at_reset, worktree).await
 }
 
 pub(super) async fn list_chat_models(args: &ToolArgs) -> anyhow::Result<Value> {

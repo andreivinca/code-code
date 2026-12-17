@@ -528,6 +528,16 @@ impl Host {
         }
     }
 
+    /// What a person's new thread of the chat of the project at `path` there is made
+    /// with, as the project's plugin there proposes it.
+    pub async fn new_thread(&self, path: PathBuf) -> anyhow::Result<Value> {
+        let answer = self.request(Request::NewThread { project_path: path });
+        match Self::ask(answer).await.map_err(|error| self.explained(error, true))? {
+            Response::NewThread(value) => Ok(value),
+            _ => anyhow::bail!("Unexpected answer to a new thread"),
+        }
+    }
+
     /// Why a request failed, `error` as the machine said it: for a request about a
     /// chat thread's workspace (`of_thread`) to a code-code too old to show one, that.
     fn explained(&self, error: anyhow::Error, of_thread: bool) -> anyhow::Error {

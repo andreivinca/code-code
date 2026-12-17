@@ -2,8 +2,10 @@
 //! go back to the list of threads (not on a phone, whose Back goes there), show the active threads (one dot each, opening a
 //! drop-down of them to switch to or close) and start a new thread. The drop-down opens
 //! while the pointer is over the dots or over it, and stays open once the dots are
-//! clicked, until a click elsewhere.
+//! clicked, until a click elsewhere. In a desktop program's title bar the same buttons
+//! come in the other order: a new thread, the dots, then the list.
 
+use std::rc::Rc;
 use std::time::Duration;
 
 
@@ -65,6 +67,22 @@ const ACTIVE_LIST_WIDTH: gpui_kit::Pixels = px(400.);
 /// can cross from the dots to the drop-down.
 const HOVER_CLOSE_DELAY: Duration = Duration::from_millis(250);
 
+/// What the program showing the chat does before a button of the switch in its title
+/// bar acts: show the chat, which it may hide while the switch stays.
+pub type Reveal = Rc<dyn Fn(&mut gpui_kit::Window, &mut gpui_kit::App)>;
+
+/// Where the thread switch shows.
+#[derive(Clone)]
+pub(super) enum SwitchPlace {
+    /// At the start of the thread's header: back to the list (not on a phone), the
+    /// dots, a new thread.
+    Header,
+    /// In the title bar of the program showing the chat, after the thread's title: a
+    /// new thread, the dots, the list; the chat is revealed before a new thread or the
+    /// list shows.
+    TitleBar(Reveal),
+}
+
 /// How the drop-down of the active threads is open.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 enum ListOpen {
@@ -107,11 +125,12 @@ impl ChatView {
     }
 
     /// The thread switch, as a phone's top bar groups its buttons: each part its own
-    /// surface, a gap apart, round at the group's ends. Back to the list, except on a
-    /// phone, whose Back goes there; the active threads' dots, at least as wide as the
-    /// new thread's button; a new thread. The parts are filled on the button itself:
-    /// a custom look fills with a fifth of its color only.
-    pub(super) fn render_thread_switch(&self, p: &Palette, cx: &mut Context<Self>) -> AnyElement {
+    /// surface, a gap apart, round at the group's ends. In the header: back to the list,
+    /// except on a phone, whose Back goes there; the active threads' dots, at least as
+    /// wide as the new thread's button; a new thread. In a title bar: a new thread, the
+    /// dots, the list. The parts are filled on the button itself: a custom look fills
+    /// with a fifth of its color only.
+    pub(super) fn render_thread_switch(&self, place: SwitchPlace, p: &Palette, cx: &mut Context<Self>) -> AnyElement {
         let size = SwitchSize::of(p);
         let dots = self.dots(cx);
         let count = usize::from(!p.phone) + usize::from(!dots.is_empty()) + 1;
@@ -125,14 +144,33 @@ impl ChatView {
         };
         let look = p.ghost.color(fill).foreground(p.foreground).hover(pressed).active(pressed);
         let shaped = |button: Button, ix: usize| code_code_touch_kit::grouped_button(button.custom(look).bg(fill), ix, count, size.height);
+        let reveal = match place {
+            SwitchPlace::Header => None,
+            SwitchPlace::TitleBar(reveal) => Some(reveal),
+        };
+        let in_title_bar = reveal.is_some();
+        let (list_ix, dots_ix, new_ix) = match in_title_bar {
+            false => (0, usize::from(!p.phone), count - 1),
+            true => (count - 1, 1, 0),
+        };
         let show_threads = (!p.phone).then(|| {
-            shaped(Button::new("show-threads").icon(Icon::new(IconName::ChevronLeft).small()).label("Threads").pl(px(8.)).pr(px(12.)), 0)
+            let button = match reveal {
+                None => Button::new("show-threads").icon(Icon::new(IconName::ChevronLeft).small()).label("Threads").pl(px(8.)),
+                Some(_) => Button::new("show-threads").label("Threads").pl(px(12.)),
+            };
+            let reveal = reveal.clone();
+            shaped(button.pr(px(12.)), list_ix)
                 .tooltip("All threads")
-                .on_click(cx.listener(|this, _, _, cx| this.show_threads(cx)))
+                .on_click(cx.listener(move |this, _, window, cx| {
+                    if let Some(reveal) = &reveal {
+                        reveal(window, cx);
+                    }
+                    this.show_threads(cx);
+                }))
                 .into_any_element()
         });
         let dots = (!dots.is_empty()).then(|| {
-            let trigger = shaped(Button::new("active-threads").px(size.dots_padding).min_w(size.height).child(dots_label(&dots, p)), count - 2);
+            let trigger = shaped(Button::new("active-threads").px(size.dots_padding).min_w(size.height).child(dots_label(&dots, p)), dots_ix);
             self.render_dots(trigger, cx)
         });
         let plus = Icon::new(IconName::Plus);
@@ -140,10 +178,20 @@ impl ChatView {
             true => plus.size(PHONE_ICON_SIZE),
             false => plus.small(),
         };
-        let new_thread = shaped(Button::new("new-thread-button").icon(plus).w(size.height), count - 1)
+        let new_thread = shaped(Button::new("new-thread-button").icon(plus).w(size.height), new_ix)
             .tooltip("New thread")
-            .on_click(cx.listener(|this, _, _, cx| this.start_new(cx)));
-        code_code_touch_kit::button_group(show_threads.into_iter().chain(dots).chain([new_thread.into_any_element()]), size.height).into_any_element()
+            .on_click(cx.listener(move |this, _, window, cx| {
+                if let Some(reveal) = &reveal {
+                    reveal(window, cx);
+                }
+                this.start_new(cx);
+            }))
+            .into_any_element();
+        let parts: Vec<AnyElement> = match in_title_bar {
+            true => [new_thread].into_iter().chain(dots).chain(show_threads).collect(),
+            false => show_threads.into_iter().chain(dots).chain([new_thread]).collect(),
+        };
+        code_code_touch_kit::button_group(parts, size.height).into_any_element()
     }
 
     /// The popover of the active threads, opened by `trigger`.

@@ -244,9 +244,9 @@ impl Shell {
         window.set_window_title(title.as_deref().unwrap_or("code-code"));
         let (lead, machines) = self.lead();
         self.lead.update(cx, |panel, cx| panel.show(lead, &machines, window, cx));
-        let (chat, listed) = self.chats();
+        let (chat, visible, listed) = self.chats();
         let thread = self.ide.update(Ide::take_chat_thread);
-        self.chat.update(cx, |panel, cx| panel.show(chat, thread, &listed, window, cx));
+        self.chat.update(cx, |panel, cx| panel.show(chat, visible, thread, &listed, window, cx));
         let folders = self.agent_folders();
         self.projects.update(cx, |panel, cx| panel.watch_agents(folders, cx));
         cx.notify();

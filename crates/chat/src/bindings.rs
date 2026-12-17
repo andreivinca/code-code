@@ -9,11 +9,13 @@ use agent_chat_connect::{start_bound_thread, start_lead_thread, thread_workspace
 use code_code_core::Ide;
 use code_code_core::chat::ChatLink;
 use code_code_core::ide::{BindingState, ThreadBinding, ThreadCheckout};
+use code_code_core::plugin::remote::LocalFuture;
 use code_code_core::plugin::view::{FormValues, PluginFuture};
 use code_code_core::plugin::{ConfiguredThread, Provisioning, Requester, ThreadChoice, ThreadChoices, ThreadSettings};
 use code_code_core::runtime::Model;
 use loft_client::Client;
 use loft_protocol::{BindingSettings, ChatRole, HarnessId, IdeBinding, Thread, ThreadId, ThreadWorkspace};
+use serde::{Deserialize, Serialize};
 
 use crate::runtime;
 use crate::threads::connect;
@@ -53,8 +55,9 @@ pub fn owner_and_choices(ide: &Ide, ix: usize) -> anyhow::Result<(Owner, PluginF
     Ok((owner, listing))
 }
 
-/// What a person's new thread of a project is made with.
-#[derive(Clone, Debug, PartialEq)]
+/// What a person's new thread of a project is made with; the machine a remote project
+/// is on sends it as JSON.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub struct PersonThread {
     /// What it is bound to, without the request id each thread gets.
     pub binding: IdeBinding,
@@ -66,19 +69,24 @@ pub struct PersonThread {
 
 /// What a person's new thread of the project at `ix` of `ide` is made with, once the
 /// future is ready: the workspace its plugin proposes to a person, set up with no
-/// settings. Fails, saying why, when that workspace cannot be had now; it never falls
-/// back to another one.
-pub fn person_thread(ide: &Model<Ide>, ix: usize) -> anyhow::Result<impl Future<Output = anyhow::Result<PersonThread>> + 'static> {
+/// settings; for a remote project, as the machine it is on proposes it. Fails, saying
+/// why, when that workspace cannot be had now; it never falls back to another one.
+pub fn person_thread(ide: &Model<Ide>, ix: usize) -> anyhow::Result<LocalFuture<anyhow::Result<PersonThread>>> {
+    let remote = ide.read().projects().get(ix).and_then(|project| project.remote().cloned());
+    if let Some(remote) = remote {
+        let asking = remote.new_thread();
+        return Ok(Box::pin(async move { Ok(serde_json::from_value(asking.await?)?) }));
+    }
     let (owner, listing) = owner_and_choices(&ide.read(), ix)?;
     let ide = ide.clone();
-    Ok(async move {
+    Ok(Box::pin(async move {
         let choices = listing.await?;
         let choice = choices.choose(Requester::Person, None)?.clone();
         let configuring = ide.read().plugins().configure_thread(&owner.path, &owner.kind, &choices, &choice.id, &FormValues::new());
         let binding = ide_binding(&owner, &choice, configuring.await?, String::new());
         let worktree_possible = choices.choices.iter().any(|offered| offered.provisioning == Provisioning::MappedCheckout && offered.unavailable.is_none());
         Ok(PersonThread { binding, pinned: choice.provisioning == Provisioning::ReuseOriginal && worktree_possible })
-    })
+    }))
 }
 
 /// What the host keeps of the thread `thread`, its agent left as it is.

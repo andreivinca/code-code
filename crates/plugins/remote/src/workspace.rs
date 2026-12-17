@@ -134,6 +134,12 @@ impl RemoteWorkspace for CodeCodeWorkspace {
         Rc::new(Self { replica, machine: self.machine.clone(), project: self.project.clone(), reach: self.reach.clone() })
     }
 
+    fn new_thread(&self) -> LocalFuture<anyhow::Result<Value>> {
+        let host = self.reach.host(&self.machine);
+        let path = self.project.path.clone();
+        Box::pin(async move { host.new_thread(path).await })
+    }
+
     fn open_project(&self, path: PathBuf) -> LocalFuture<anyhow::Result<RemoteProject>> {
         let host = self.reach.host(&self.machine);
         let reach = self.reach.clone();

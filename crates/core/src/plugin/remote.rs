@@ -77,6 +77,10 @@ pub trait AgentTools {
     /// in, as a frontend showing that thread's workspace does: on the thread's project
     /// unless `args` name another target.
     fn call_in_thread(&self, binding: ThreadBinding, name: String, args: Value) -> LocalFuture<Result<Value, String>>;
+
+    /// What a person's new thread of the chat of `project`, open here, is made with, as
+    /// its plugin proposes it: the chat adapter's `PersonThread`, as JSON.
+    fn new_thread(&self, project: PathBuf) -> LocalFuture<Result<Value, String>>;
 }
 
 /// A plugin's answer to an MCP tool call.
@@ -271,6 +275,10 @@ pub trait RemoteWorkspace {
     /// the chat's host there says: a workspace of its own here, not connected yet,
     /// attached as that thread's each time it connects. Its path stays its project's.
     fn thread_workspace(&self, thread: String) -> Rc<dyn RemoteWorkspace>;
+
+    /// What a person's new thread of its project's chat is made with where it runs, as
+    /// the project's plugin there proposes it: the chat adapter's `PersonThread`, as JSON.
+    fn new_thread(&self) -> LocalFuture<anyhow::Result<Value>>;
 
     /// Open the project at `path` of the same machine (a worktree of this one, say).
     fn open_project(&self, path: PathBuf) -> LocalFuture<anyhow::Result<RemoteProject>>;
