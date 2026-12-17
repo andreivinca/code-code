@@ -17,7 +17,7 @@ use gpui_kit::component::{ActiveTheme as _, IconName, Sizable as _, v_flex};
 use gpui_kit::*;
 
 use super::Shell;
-use super::agent_chat::AgentChat;
+use super::agent_chat::{AgentChat, ChatOf};
 use super::column::{self, ResizeDrag};
 use crate::theme;
 use crate::ui::{buttons, panel_header};
@@ -90,7 +90,7 @@ impl LeadPanel {
         if let (true, Some(dir)) = (Self::is_reached(&shown), &shown.dir)
             && !self.chats.contains_key(&shown.machine)
         {
-            let chat = AgentChat::open(&self.opener, self.shell.clone(), self.ide.clone(), shown.machine.clone(), dir.clone(), window, cx);
+            let chat = AgentChat::open(&self.opener, self.shell.clone(), self.ide.clone(), ChatOf::Lead(shown.machine.clone()), dir.clone(), window, cx);
             self.chats.insert(shown.machine.clone(), chat);
         }
         self.shown = shown;

@@ -18,7 +18,8 @@ use crate::host::Host;
 use crate::hosts::Reach;
 use crate::replica::Replica;
 
-/// A project's workspace of another machine's code-code.
+/// A project's workspace of another machine's code-code, or the one a thread of the
+/// project's chat works in there.
 pub(crate) struct CodeCodeWorkspace {
     replica: Model<Replica>,
     /// The machine's name here: as `ssh` names it, after the machines it is reached through.
@@ -42,9 +43,14 @@ pub(crate) struct Saved {
 impl CodeCodeWorkspace {
     /// Project `project` of `machine`, for the project list; it connects when shown.
     pub(crate) fn project(machine: &str, project: RemoteProjectInfo, reach: &Reach) -> RemoteProject {
-        let replica = Model::new(Replica::new(machine, project.path.clone()));
+        let replica = Model::new(Replica::new(machine, project.path.clone(), None));
         let workspace = Rc::new(Self { replica, machine: machine.to_string(), project: project.clone(), reach: reach.clone() });
         RemoteProject { info: project, workspace }
+    }
+
+    /// The thread whose workspace this is; `None` for the project's own.
+    fn thread(&self) -> Option<String> {
+        self.replica.read().thread().map(str::to_string)
     }
 
     /// The project at `path` on the machine `host` reaches, added to that machine's
@@ -114,7 +120,18 @@ impl RemoteWorkspace for CodeCodeWorkspace {
 
     fn call_tool(&self, name: String, args: Value) -> LocalFuture<anyhow::Result<Value>> {
         let host = self.reach.host(&self.machine);
-        Box::pin(async move { host.call_tool(name, args).await })
+        let (path, thread) = (self.project.path.clone(), self.thread());
+        Box::pin(async move {
+            match thread {
+                Some(thread) => host.call_thread_tool(path, thread, name, args).await,
+                None => host.call_tool(name, args).await,
+            }
+        })
+    }
+
+    fn thread_workspace(&self, thread: String) -> Rc<dyn RemoteWorkspace> {
+        let replica = Model::new(Replica::new(&self.machine, self.project.path.clone(), Some(thread)));
+        Rc::new(Self { replica, machine: self.machine.clone(), project: self.project.clone(), reach: self.reach.clone() })
     }
 
     fn open_project(&self, path: PathBuf) -> LocalFuture<anyhow::Result<RemoteProject>> {

@@ -1,4 +1,4 @@
-// Taken from Agentloft (https://github.com/agentloft/agentloft, Apache-2.0) at 3a35dcf: crates/loft-protocol/src/lib.rs, and changed: it has the `work` module.
+// Taken from Agentloft (https://github.com/agentloft/agentloft, Apache-2.0) at 3a35dcf: crates/loft-protocol/src/lib.rs, and changed: it has the `work` module, and requests that make a project's threads bound to code-code's workspaces (`CreateLeadThread`, `CreateProjectThread`, `CreateWorktreeThread`, `PrepareThreadWorkspace`, `GetThreadWorkspace`, `ListProjectThreads`).
 //! Wire types shared by `agentloftd` and its clients (PLAN §1.6).
 //!
 //! Everything here is plain serde data: no I/O, no async, no GPUI. Frames are
@@ -216,6 +216,54 @@ pub enum Request {
         #[serde(default)]
         title: Option<String>,
     },
+    /// A thread of a machine's Lead in the project's folder (its home, or one
+    /// it chose), with no IDE workspace. Answers `Response::Thread`.
+    CreateLeadThread {
+        project_id: ProjectId,
+        harness: HarnessId,
+    },
+    /// A project chat's thread working in the project's folder, bound to the
+    /// IDE workspace `ide_binding` says (the original project, or a model of
+    /// its own). Asking again with the binding's request id answers the thread
+    /// it made. Answers `Response::Thread`.
+    CreateProjectThread {
+        project_id: ProjectId,
+        harness: HarnessId,
+        ide_binding: IdeBinding,
+    },
+    /// A project chat's thread that may work in a new Git worktree of its own,
+    /// from the commit the branch checked out in the original project is at
+    /// now: in it for a binding to a mapped checkout, else in the original
+    /// project until it moves there (`SetThreadWorkspace`), before its first
+    /// message. The worktree is made when its first message is sent, or when
+    /// asked (`PrepareThreadWorkspace`). Asking again with the binding's
+    /// request id answers the thread it made. Answers `Response::Thread`.
+    CreateWorktreeThread {
+        project_id: ProjectId,
+        harness: HarnessId,
+        ide_binding: IdeBinding,
+    },
+    /// Make the worktree of a thread that will work in one, if it is not made
+    /// yet; a worktree already made is checked. Sends no message. Answers
+    /// `Response::Thread`.
+    PrepareThreadWorkspace {
+        thread_id: ThreadId,
+    },
+    /// A thread as the host keeps it, without starting its agent or making
+    /// anything. Answers `Response::Thread`.
+    GetThreadWorkspace {
+        thread_id: ThreadId,
+    },
+    /// The threads of a project's folder that belong to the IDE project `owner`
+    /// (its path, as `IdeBinding::project_path`): those bound to it, and those
+    /// bound to none, which every project of the folder shares. Answers
+    /// `Response::Json`, as `ListThreads`.
+    ListProjectThreads {
+        project_id: ProjectId,
+        owner: String,
+        #[serde(default)]
+        query: Option<String>,
+    },
     SendMessage {
         thread_id: ThreadId,
         text: String,
@@ -327,11 +375,13 @@ pub enum Request {
         effort: Option<String>,
     },
     /// Work in the project checkout or in a new worktree (created on the
-    /// first message); only allowed before the first message.
+    /// first message); only allowed before the first message, for a thread
+    /// made to work in a worktree, which keeps where it starts.
     SetThreadWorkspace {
         thread_id: ThreadId,
         worktree: bool,
-        /// Where the worktree starts; `None` = the main branch.
+        /// Where the worktree starts: always `None`, the commit pinned when the
+        /// thread was made.
         #[serde(default)]
         base: Option<WorktreeBase>,
     },

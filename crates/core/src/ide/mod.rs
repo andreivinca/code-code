@@ -17,6 +17,7 @@ mod entries;
 mod forms;
 mod machines;
 mod project_paths;
+mod thread_workspaces;
 mod window;
 mod worktrees;
 
@@ -29,6 +30,7 @@ use anyhow::Context as _;
 
 pub use activity::{Activity, Happening, What};
 pub use entries::{MachineEntry, ProjectEntry};
+pub use thread_workspaces::{BindingState, ThreadBinding, ThreadCheckout};
 pub use worktrees::WorktreeSwitch;
 
 use crate::events::{Event, Events, FrontendId};
@@ -39,7 +41,7 @@ use crate::plugin::{FOLDER_KIND, Plugins};
 use crate::project;
 use crate::runtime::{Model, WeakModel};
 use crate::state::{AppState, SavedProject, SavedRemote, SharedState, Unreadable};
-use crate::workspace::{Focus, Workspace};
+use crate::workspace::{Focus, Session, Workspace};
 use entries::describe;
 use machines::{follow_machine, restore_machine, restore_remote};
 
@@ -78,6 +80,9 @@ pub struct Ide {
     /// The thread of the chat shown that the window's Chat panel is asked to open,
     /// until the window takes it.
     chat_thread: Option<String>,
+    /// The thread whose own workspace shows with the project shown; `None` shows the
+    /// project's original workspace.
+    selected_thread: Option<String>,
 }
 
 /// A part of the last session that could not be brought back.
@@ -170,7 +175,10 @@ impl Ide {
             .iter()
             .filter_map(|p| match &p.remote {
                 Some(remote) => kept(restore_remote(&plugins, remote, &events), "A project of another machine could not be restored", &mut not_restored),
-                None => Some(ProjectEntry::new(p.path.clone(), &kind_now(p))),
+                None => {
+                    let kind = kind_now(p);
+                    Some(ProjectEntry::new(p.path.clone(), &kind, plugins.works_in_files(&kind)))
+                }
             })
             .filter(on_machine)
             .collect();
@@ -189,6 +197,7 @@ impl Ide {
             activity: activity.clone(),
             not_restored,
             chat_thread: None,
+            selected_thread: None,
         });
         activity::watch(&ide, &activity);
         let machines: Vec<_> = ide.read().machines.iter().map(|entry| entry.machine.clone()).collect();
@@ -260,24 +269,26 @@ impl Ide {
         self.frontend
     }
 
-    /// The workspace shown: the active project's, else the start page's while it exists.
+    /// The workspace shown: the active project's (its selected thread's own, when that
+    /// thread works in one), else the start page's while it exists.
     pub fn current(&self) -> Option<WorkspaceHandle> {
         match self.active {
-            Some(ix) => self.projects[ix].handle(self.frontend),
+            Some(ix) => self.shown_handle(ix),
             None => self.start.clone().map(|workspace| WorkspaceHandle::Local { workspace, frontend: self.frontend }),
         }
     }
 
-    /// Every workspace frontends can show: those loaded here (the start page's
-    /// included), and those of the remote projects.
+    /// Every workspace frontends can show: those loaded here (the start page's and the
+    /// threads' own included), and those of the remote projects.
     pub fn loaded(&self) -> Vec<WorkspaceHandle> {
         let start = self.start.clone().map(|workspace| WorkspaceHandle::Local { workspace, frontend: self.frontend });
-        self.projects.iter().filter_map(|p| p.handle(self.frontend)).chain(start).collect()
+        self.projects.iter().flat_map(|p| p.handles(self.frontend)).chain(start).collect()
     }
 
-    /// The workspaces loaded in this process, the start page's included.
+    /// The workspaces loaded in this process, the threads' own and the start page's
+    /// included.
     pub fn loaded_here(&self) -> Vec<Model<Workspace>> {
-        self.projects.iter().filter_map(|p| p.workspace.clone()).chain(self.start.clone()).collect()
+        self.projects.iter().flat_map(ProjectEntry::loaded_here).chain(self.start.clone()).collect()
     }
 
     /// The start page's workspace (a shell, no project), made the first time a frontend
@@ -286,15 +297,15 @@ impl Ide {
         if let Some(start) = &self.start {
             return start.clone();
         }
-        let start = self.new_workspace(None);
+        let start = self.new_workspace(None, Session::Project);
         start.update(|w| w.request_focus(Focus::Default));
         self.start = Some(start.clone());
         start
     }
 
-    fn new_workspace(&self, project: Option<project::Project>) -> Model<Workspace> {
+    fn new_workspace(&self, project: Option<project::Project>, session: Session) -> Model<Workspace> {
         let (events, state) = (self.events.clone(), self.state.clone());
-        Model::new_cyclic(|this| Workspace::new(this, project, events, state))
+        Model::new_cyclic(|this| Workspace::new(this, project, session, events, state))
     }
 
     /// The workspace of the project at `ix`, loading it the first time. A remote
@@ -314,7 +325,7 @@ impl Ide {
 
     fn attach(&mut self, ix: usize, opened: project::Project) {
         let (path, name) = (opened.path().to_path_buf(), opened.name().to_string());
-        let workspace = self.new_workspace(Some(opened));
+        let workspace = self.new_workspace(Some(opened), Session::Project);
         let project = &mut self.projects[ix];
         project.path = path;
         project.name = name;
@@ -336,9 +347,13 @@ impl Ide {
             start.update(Workspace::shutdown);
         }
         self.active = Some(ix);
+        self.selected_thread = None;
         if let Some(workspace) = local {
+            let in_files = self.plugins.works_in_files(&self.projects[ix].kind);
             let project = &mut self.projects[ix];
-            project.detail = describe(&project.path);
+            if in_files {
+                project.detail = describe(&project.path);
+            }
             workspace.update(|w| w.request_focus(Focus::Default));
         }
         self.persist();
@@ -367,7 +382,7 @@ impl Ide {
         if let Some(index) = self.projects.iter().position(|p| here(p, opened.path())) {
             return Ok(Opened { index, added: false });
         }
-        self.projects.push(ProjectEntry::new(opened.path().to_path_buf(), opened.kind()));
+        self.projects.push(ProjectEntry::new(opened.path().to_path_buf(), opened.kind(), self.plugins.works_in_files(opened.kind())));
         let index = self.projects.len() - 1;
         self.attach(index, opened);
         self.persist();
@@ -444,6 +459,9 @@ impl Ide {
     /// keeps naming the same project, or `None` when it was this one.
     fn detach_project(&mut self, ix: usize) {
         self.projects.remove(ix).shutdown();
+        if self.active == Some(ix) {
+            self.selected_thread = None;
+        }
         self.active = match self.active {
             Some(a) if a == ix => None,
             Some(a) if a > ix => Some(a - 1),

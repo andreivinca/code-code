@@ -50,22 +50,33 @@ Supported protocol versions: `2025-06-18`, `2025-03-26`, `2024-11-05`.
 
 ## Agent instructions
 
-The handshake's `instructions` say how the tools fit together, then add the user's suggestions for
-agents: `agent-instructions.md` in code-code's config folder (`%APPDATA%\code-code` on Windows,
-`~/.config/code-code` on Linux). The file belongs to the code-code app, not to a project. It is
-read again for each session, so edits count from the next connection. Until the file exists,
-agents get code-code's default suggestions; ☰ > File > Open Agent Instructions (or the command
-palette's **MCP: Open Agent Instructions**) writes them to the file and opens it in a tab.
+The handshake's `instructions` are made for the caller, who is one of three:
 
-The default suggestions enforce nothing; every tool stays available. They recommend that an agent
-not change a project's code itself, but start a project agent in a new thread of that project's
-chat (`send_chat_message` with `new_thread`, `claude` or `codex`), show it to the user
-(`show_chat` with its `thread`), and hand it the task: investigate, check, change the code. This
-holds whether the agent would use code-code's tools or its own, and as soon as a check grows into
-an investigation. It then follows the work with `get_chat_thread` and `wait`, and sends follow-ups
-to the same thread. A comparison across projects is gathered by each project's agent and compared
-by the agent that asked.
-A suggestions file written before keeps its own text: open it to take the new suggestions.
+- **an external client** (a Claude Code in a terminal, an HTTP client, or a bridge with no
+  `--thread`): the facts of the tools, and of the project its folder is in, when it is one. No
+  advice on how to work;
+- **a project's agent** (a thread a project's chat started): the same, with the workspace its
+  thread works in (its folder, and for a worktree its branch and the commit it started from). It
+  carries out its task there;
+- **the Lead's agent** (a thread the Lead's chat started): the same facts, then how to hand a
+  project's work to that project's agent and follow it (`send_chat_message` with `new_thread`,
+  `get_chat_thread` with `wait`, follow-ups to the same `thread_id`).
+
+The chat's host says who a thread's agent is; a thread it knows nothing of is taken as external.
+Only what the caller can use is described: the build and terminal paragraphs go when no project's
+plugin builds or has terminals.
+
+The user's suggestions for agents follow, as written: `agent-instructions.md` in code-code's config
+folder (`%APPDATA%\code-code` on Windows, `~/.config/code-code` on Linux), read again for each
+session. ☰ > File > Open Agent Instructions (or the command palette's **MCP: Open Agent
+Instructions**) opens it, writing an empty one first. `get_agent_instructions` returns `path`,
+`text` (the user's suggestions), `instructions` (all the handshake says to this caller) and
+`retired`.
+
+Earlier versions wrote their default suggestions (delegate project work to a project's agent) to
+the file. A file that is still an unchanged copy of them is `retired`: no agent is given it, since
+the Lead's instructions now say it, to the Lead alone. A file the user changed is given as it is;
+nothing is changed on disk.
 
 ## Choosing the project
 
@@ -73,7 +84,10 @@ Most tools take an optional `project`: a project's **name**, its **git branch** 
 **path** (solution file or folder). Without it, a call through the stdio bridge from an agent of a
 project's chat (a thread the chat started in another folder, or one working in a folder of a project
 of this machine) acts on that project; any other call acts on
-the project shown in the IDE. A call with a `path` or a `machine` chooses as described below. A name shared by
+the project shown in the IDE, in its original checkout. The agent of a thread that works in a
+workspace of its own (a worktree, or a model its plugin made for it) acts on that workspace when it
+names its project or none, whatever the IDE shows; a write to a file of the original checkout is
+refused. Nothing a tool does for it changes what the user sees. A call with a `path` or a `machine` chooses as described below. A name shared by
 several worktrees is rejected with the list of paths to use instead. Projects that are listed
 but not loaded yet are loaded on demand (without switching the UI).
 
@@ -253,6 +267,22 @@ same threads. A call for a project of another machine runs there, like every pro
 
 An approval or a question the agent waits for (`status: "waiting_for_approval"`) is answered
 by the person in the Chat panel.
+
+A project's new thread works where `workspace` says, among what `list_thread_workspaces` lists
+for the project. For a Git project that is `local` (the project's checkout, on its branch with
+its changes on disk, shared with the user and the other local threads) unless the call asks for
+`worktree`: a Git worktree of the thread's own, on a branch `code-code/<name>` made from the
+commit the project's checkout is at when the call is made, without its uncommitted changes. The
+worktree is made when the message is sent; when it cannot be, the error names the thread to send
+it to again. Other plugins offer their own workspaces (a SQL server's thread gets a session of its
+own), some with settings given as `workspace_options`. The answer, `list_chat_threads` and
+`get_chat_thread` say where each thread works (`workspace`). A follow-up keeps its thread where
+it is. The user's **+** in the Chat panel starts a thread in `local` too, which the user can move
+to a worktree before its first message.
+
+```json
+{ "name": "send_chat_message", "arguments": { "project": "Shop", "new_thread": true, "workspace": "worktree", "text": "Implement the search filter." } }
+```
 
 ### Terminal examples
 

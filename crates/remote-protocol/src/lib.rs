@@ -23,6 +23,7 @@ use std::path::PathBuf;
 use code_code_core::events::{DocumentId, FrontendId, WorkspaceId};
 use code_code_core::framing;
 use code_code_core::plugin::remote::{Opening, RemoteProjectInfo};
+use code_code_core::plugin::icons::KindLook;
 use code_code_core::plugin::view::{Form, FormValues};
 use code_code_core::workspace::{Command, Reply};
 use serde::de::DeserializeOwned;
@@ -84,6 +85,12 @@ pub enum Request {
     /// Answers [`Response::Attached`]: show the workspace of the project at `path` from
     /// now on (adding and loading it if need be); [`ServerMessage::Update`]s follow its changes.
     Attach { path: PathBuf },
+    /// Answers [`Response::Attached`]: show the workspace thread `thread_id` of the chat
+    /// of the project at `project_path` works in from now on, as [`Request::Attach`]
+    /// shows the project's: the project's own when the thread shares it, else the
+    /// thread's, opened if need be. The chat's host there says which; nothing shown
+    /// there changes. Since protocol [`THREADS`].
+    AttachThread { project_path: PathBuf, thread_id: String },
     Detach { workspace: WorkspaceId },
     /// Answers [`Response::Reply`].
     Command { workspace: WorkspaceId, command: Command },
@@ -92,6 +99,10 @@ pub enum Request {
     EditDocument { workspace: WorkspaceId, id: DocumentId, base: u64, delta: TextDelta },
     /// Answers [`Response::Tool`]: an MCP tool of the server, run on its projects.
     Tool { name: String, args: Value },
+    /// Answers [`Response::Tool`]: an MCP tool of the server, run on the workspace
+    /// thread `thread_id` of the chat of the project at `project_path` works in, as
+    /// [`Request::AttachThread`] finds it. Since protocol [`THREADS`].
+    ThreadTool { project_path: PathBuf, thread_id: String, name: String, args: Value },
     /// Answers [`Response::Machines`]: the names of the machines added there; a
     /// [`ServerMessage::Machines`] follows each change of them.
     WatchMachines,
@@ -128,6 +139,9 @@ pub enum ServerMessage {
         /// The forms its plugins make projects from (a SQL server's), by the kind of project.
         #[serde(default)]
         forms: Vec<(String, Form)>,
+        /// How its plugins' projects are drawn, for a client without those plugins.
+        #[serde(default)]
+        looks: Vec<KindLook>,
     },
     Response { id: u64, result: Result<Response, String> },
     /// What changed in an attached workspace.
@@ -304,7 +318,17 @@ pub fn version() -> String {
 /// workspace's `Command` and `Reply`). Raise it whenever any of them changes shape:
 /// two code-codes that speak different ones connect all the same, and the machine
 /// shows a warning ([`mismatch`]); what one says that the other doesn't know fails.
-pub const PROTOCOL: u32 = 1;
+pub const PROTOCOL: u32 = 2;
+
+/// The first [`PROTOCOL`] that shows the workspaces of chat threads
+/// ([`Request::AttachThread`], [`Request::ThreadTool`]).
+pub const THREADS: u32 = 2;
+
+/// Whether a code-code that speaks protocol `theirs` (`None` from code-codes older than
+/// the number) shows the workspaces of chat threads.
+pub fn shows_threads(theirs: Option<u32>) -> bool {
+    theirs.is_some_and(|theirs| theirs >= THREADS)
+}
 
 /// The warning to show of a machine whose code-code `version` speaks protocol `theirs`
 /// (`None` from code-codes older than the number), unless it speaks this one's.
@@ -323,7 +347,7 @@ mod tests {
     use tokio_util::codec::{Decoder as _, Encoder as _};
 
     use super::codec::Codec;
-    use super::{ClientMessage, Request, ServerMessage, chat, chat_frame, decode, encode, hello, read, request_id, write};
+    use super::{ClientMessage, Request, ServerMessage, chat, chat_frame, decode, encode, hello, read, request_id, shows_threads, write};
 
     #[test]
     fn a_request_keeps_its_id_when_the_rest_cannot_be_read() {
@@ -347,6 +371,17 @@ mod tests {
         };
         assert_eq!(heard, frame);
         assert_eq!(request_id(&encode(&ClientMessage::Request { id: 9, request: Request::OpenChat }).unwrap()), Some(9));
+    }
+
+    #[test]
+    fn only_a_peer_of_this_protocol_shows_threads_workspaces() {
+        assert!(shows_threads(Some(super::PROTOCOL)));
+        assert!(!shows_threads(Some(1)) && !shows_threads(None));
+        let attach = encode(&ClientMessage::Request { id: 4, request: Request::AttachThread { project_path: "/src/shop".into(), thread_id: "t1".into() } }).unwrap();
+        let Ok(ClientMessage::Request { request: Request::AttachThread { project_path, thread_id }, .. }) = decode(attach) else {
+            panic!("an attach of a thread's workspace did not read back");
+        };
+        assert_eq!((project_path.to_str(), thread_id.as_str()), (Some("/src/shop"), "t1"));
     }
 
     #[test]

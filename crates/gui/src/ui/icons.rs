@@ -8,10 +8,11 @@
 use std::borrow::Cow;
 
 use agent_chat_ui::assets::Assets as ChatAssets;
-use code_code_core::plugin::icons as kinds;
+use code_code_core::plugin::icons::{self as kinds, KindLook};
+use code_code_core::plugin::view::ItemIcon;
 use gpui_kit::assets::{IconName, icon_assets};
 use gpui_kit::component::Icon;
-use gpui_kit::{AssetSource, Hsla, Result, SharedString, rgb};
+use gpui_kit::{App, AssetSource, Global, Hsla, Result, SharedString, rgb};
 
 use crate::theme;
 
@@ -33,31 +34,42 @@ const DRAWN: [(&str, &str); 2] = [
     (CURRENT_STATEMENT, r##"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M3 8h9V3l9 9-9 9v-5H3z" fill="#000"/></svg>"##),
 ];
 
-/// The icon of the projects of `kind`: its plugin's, or a folder for a kind
-/// the catalog lacks ([`kinds::of`]).
-pub fn project_icon(kind: &str) -> Icon {
-    match kinds::of(kind) {
+/// How the kinds of project this window knows are drawn, by their plugins: a global of
+/// the app, set when it starts.
+pub struct KindLooks(pub Vec<KindLook>);
+
+impl Global for KindLooks {}
+
+/// The icon of the projects of `kind`: its plugin's, or a folder for a kind no plugin
+/// of this app draws.
+pub fn project_icon(kind: &str, cx: &App) -> Icon {
+    match look(kind, cx) {
         Some(_) => Icon::default().path(kinds::asset(kind)),
         None => Icon::new(IconName::Folder),
     }
 }
 
 /// The color of the projects of `kind`: its language's, else the accent.
-pub fn project_color(kind: &str) -> u32 {
-    kinds::of(kind).and_then(|known| known.color).unwrap_or(theme::ACCENT)
+pub fn project_color(kind: &str, cx: &App) -> u32 {
+    look(kind, cx).and_then(|known| known.color).unwrap_or(theme::ACCENT)
+}
+
+/// How a plugin of this app draws the projects of `kind`.
+fn look<'a>(kind: &str, cx: &'a App) -> Option<&'a KindLook> {
+    cx.try_global::<KindLooks>().and_then(|looks| looks.0.iter().find(|look| look.kind == kind))
 }
 
 /// The default component icons plus [`FileIcons`], the drawn marks, the plugins' icons
 /// and the chat's assets.
 pub struct AppAssets {
     /// Each plugin's icon, by its [`kinds::asset`] path.
-    project_icons: Vec<(String, &'static str)>,
+    project_icons: Vec<(String, String)>,
 }
 
 impl AppAssets {
-    /// The assets with the plugins' `icons`: each kind of project with its icon's SVG.
-    pub fn new<'a>(icons: impl IntoIterator<Item = (&'a str, &'static str)>) -> Self {
-        Self { project_icons: icons.into_iter().map(|(kind, svg)| (kinds::asset(kind), svg)).collect() }
+    /// The assets with the icons of `looks`, the kinds of project the plugins draw.
+    pub fn new(looks: &[KindLook]) -> Self {
+        Self { project_icons: looks.iter().map(|look| (kinds::asset(&look.kind), look.icon.clone())).collect() }
     }
 }
 
@@ -67,7 +79,7 @@ impl AssetSource for AppAssets {
             return Ok(Some(Cow::Borrowed(svg.as_bytes())));
         }
         if let Some((_, svg)) = self.project_icons.iter().find(|(icon, _)| icon == path) {
-            return Ok(Some(Cow::Borrowed(svg.as_bytes())));
+            return Ok(Some(Cow::Owned(svg.clone().into_bytes())));
         }
         match FileIcons.load(path)? {
             Some(data) => Ok(Some(data)),
@@ -118,22 +130,22 @@ pub fn file_icon(name: &str) -> (IconName, Hsla) {
     (icon, rgb(hex).into())
 }
 
-/// Icon and color of an item of a plugin's tree, by what it is (`table`, `column`...);
-/// a folder is open while `expanded`.
-pub fn tree_icon(kind: &str, expanded: bool) -> (IconName, Hsla) {
-    let (icon, hex) = match kind {
-        "server" | "database" => (IconName::Database, theme::ACCENT),
-        "schema" | "folder" if expanded => (IconName::FolderOpen, theme::FOLDER),
-        "schema" | "folder" => (IconName::Folder, theme::FOLDER),
-        "table" => (IconName::Table, theme::RENAMED),
-        "view" => (IconName::Eye, theme::ADDED),
-        "procedure" => (IconName::Workflow, 0xc586c0),
-        "function" => (IconName::SquareFunction, 0xc586c0),
-        "column" => (IconName::Columns3, theme::FILE),
-        "key" => (IconName::KeyRound, theme::MODIFIED),
-        "foreign_key" => (IconName::Link, theme::RENAMED),
-        "index" => (IconName::ListOrdered, theme::FILE),
-        _ => (IconName::File, theme::FILE),
+/// Icon and color of an item of a plugin's tree, by the shape its plugin picked; a
+/// folder is open while `expanded`.
+pub fn tree_icon(shape: ItemIcon, expanded: bool) -> (IconName, Hsla) {
+    let (icon, hex) = match shape {
+        ItemIcon::Database => (IconName::Database, theme::ACCENT),
+        ItemIcon::Folder if expanded => (IconName::FolderOpen, theme::FOLDER),
+        ItemIcon::Folder => (IconName::Folder, theme::FOLDER),
+        ItemIcon::Table => (IconName::Table, theme::RENAMED),
+        ItemIcon::Eye => (IconName::Eye, theme::ADDED),
+        ItemIcon::Workflow => (IconName::Workflow, 0xc586c0),
+        ItemIcon::Function => (IconName::SquareFunction, 0xc586c0),
+        ItemIcon::Column => (IconName::Columns3, theme::FILE),
+        ItemIcon::Key => (IconName::KeyRound, theme::MODIFIED),
+        ItemIcon::Link => (IconName::Link, theme::RENAMED),
+        ItemIcon::List => (IconName::ListOrdered, theme::FILE),
+        ItemIcon::Other => (IconName::File, theme::FILE),
     };
     (icon, rgb(hex).into())
 }
@@ -162,25 +174,23 @@ mod tests {
         }
     }
 
-    /// Each kind of the catalog shows its plugin's icon in its color, as the
-    /// phone's tiles do, and a kind the catalog lacks shows in the accent.
+    /// Each kind a plugin draws shows its plugin's icon; a kind no plugin draws has none.
     #[test]
-    fn the_kinds_of_project_are_drawn_as_the_catalog_has_them() {
+    fn the_kinds_of_project_are_drawn_as_their_plugins_say() {
         use gpui_kit::AssetSource as _;
-        let assets = super::AppAssets::new(super::kinds::KINDS.iter().map(|kind| (kind.name, kind.icon)));
-        for kind in super::kinds::KINDS {
-            assert!(assets.load(&super::kinds::asset(kind.name)).unwrap().is_some(), "no icon for {} projects", kind.name);
-            assert_eq!(super::project_color(kind.name), kind.color.unwrap_or(crate::theme::ACCENT));
-        }
-        assert_eq!(super::project_color("cobol"), crate::theme::ACCENT);
+        let look = super::KindLook { kind: "fortran".into(), icon: "<svg/>".into(), color: None };
+        let assets = super::AppAssets::new(std::slice::from_ref(&look));
+        assert_eq!(assets.load(&super::kinds::asset("fortran")).unwrap().as_deref(), Some("<svg/>".as_bytes()));
+        assert!(assets.load(&super::kinds::asset("cobol")).is_err());
     }
 
     #[test]
     fn every_icon_of_the_plugin_views_is_embedded() {
         use gpui_kit::AssetSource as _;
         let assets = super::AppAssets { project_icons: Vec::new() };
-        let kinds = ["server", "database", "schema", "folder", "table", "view", "procedure", "function", "column", "key", "foreign_key", "index", "other"];
-        let tree = kinds.into_iter().flat_map(|kind| [super::tree_icon(kind, false).0, super::tree_icon(kind, true).0]);
+        use super::ItemIcon;
+        let shapes = [ItemIcon::Database, ItemIcon::Folder, ItemIcon::Table, ItemIcon::Eye, ItemIcon::Workflow, ItemIcon::Function, ItemIcon::Column, ItemIcon::Key, ItemIcon::Link, ItemIcon::List, ItemIcon::Other];
+        let tree = shapes.into_iter().flat_map(|shape| [super::tree_icon(shape, false).0, super::tree_icon(shape, true).0]);
         let views = [IconName::ListPlus, IconName::Trash, IconName::Undo2, IconName::ScrollText, IconName::Check, IconName::RefreshCw, IconName::Play, IconName::CircleStop, IconName::KeyRound, IconName::Plus];
         for icon in tree.chain(views) {
             let path = icon.path();

@@ -18,6 +18,7 @@ use gpui_kit::{AsyncApp, Context, EventEmitter, Task, WeakEntity};
 use tokio::sync::{mpsc, watch};
 use tokio::task::JoinHandle;
 
+use crate::assets;
 use crate::profiles::Profile;
 
 /// The name the device's key carries in a machine's `authorized_keys`.
@@ -263,6 +264,7 @@ impl Machine {
     /// The connection came up and its code-code listed `projects`.
     fn connected(&mut self, session: Session, projects: Vec<RemoteProjectInfo>, cx: &mut Context<Self>) {
         self.failures = 0;
+        assets::learn(&session.welcome().looks);
         self.current.send_replace(Some(session.clone()));
         self.connection = Connection::Connected { session, projects };
         cx.notify();

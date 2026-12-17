@@ -6,7 +6,7 @@
 use std::collections::HashSet;
 use std::rc::Rc;
 
-use code_code_core::plugin::view::{PluginTree, TreeNode};
+use code_code_core::plugin::view::{ItemIcon, PluginTree, TreeNode};
 use code_code_core::workspace::Command;
 use gpui_kit::component::menu::{PopupMenu, PopupMenuItem};
 use gpui_kit::component::input::{Input, InputState};
@@ -130,8 +130,8 @@ impl WorkspaceView {
                             return row.child(h_flex().w_full().gap_1().child(tree_row::disclosure(None, muted)).child(div().text_color(muted).italic().child(text)));
                         }
                         let node = TreeNode::find(nodes, &id);
-                        let kind = node.map_or("", |node| node.item.icon.as_str());
-                        let (icon, color) = icons::tree_icon(kind, entry.is_expanded());
+                        let shape = node.map_or(ItemIcon::Other, |node| node.item.icon);
+                        let (icon, color) = icons::tree_icon(shape, entry.is_expanded());
                         let detail = node.map(|node| node.item.detail.clone()).filter(|detail| !detail.is_empty());
                         let weak = weak.clone();
                         row.child(

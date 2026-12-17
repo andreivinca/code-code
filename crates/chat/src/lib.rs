@@ -2,8 +2,10 @@
 //! client, on a tokio runtime of its own ([`runtime`]), reaching the host of any
 //! machine through the engine's [`ChatLink`](code_code_core::chat::ChatLink)s
 //! ([`link`]), and what agents do with a project's chat over MCP ([`threads`],
-//! [`control`]).
+//! [`control`]). [`bindings`] reads where a thread's agent works, as its host keeps
+//! it, and makes a project's threads bound to the workspace its plugin offered.
 
+pub mod bindings;
 pub mod control;
 pub mod link;
 pub mod runtime;

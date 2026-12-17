@@ -22,6 +22,7 @@ use smol::channel::Receiver;
 use crate::Ide;
 use crate::chat::ChatLink;
 use crate::events::{Events, FrontendId, WorkspaceId};
+use crate::ide::ThreadBinding;
 use crate::plugin::view::{Form, FormValues};
 use crate::runtime::Model;
 use crate::workspace::{Command, Pending, WorkspaceState};
@@ -67,6 +68,15 @@ pub trait RemotePlugin {
 /// What runs this engine's MCP tools, for those a remote plugin serves.
 pub trait AgentTools {
     fn call(&self, name: String, args: Value) -> LocalFuture<Result<Value, String>>;
+
+    /// What the chat's host of this machine keeps of thread `thread`: the workspace its
+    /// chat bound it to, `None` for a thread bound to none.
+    fn thread_binding(&self, thread: String) -> LocalFuture<Result<Option<ThreadBinding>, String>>;
+
+    /// Run MCP tool `name` with `args` on the workspace the thread of `binding` works
+    /// in, as a frontend showing that thread's workspace does: on the thread's project
+    /// unless `args` name another target.
+    fn call_in_thread(&self, binding: ThreadBinding, name: String, args: Value) -> LocalFuture<Result<Value, String>>;
 }
 
 /// A plugin's answer to an MCP tool call.
@@ -256,6 +266,11 @@ pub trait RemoteWorkspace {
 
     /// Run MCP tool `name` with `args` where it runs.
     fn call_tool(&self, name: String, args: Value) -> LocalFuture<anyhow::Result<Value>>;
+
+    /// The workspace thread `thread` of its project's chat works in where it runs, as
+    /// the chat's host there says: a workspace of its own here, not connected yet,
+    /// attached as that thread's each time it connects. Its path stays its project's.
+    fn thread_workspace(&self, thread: String) -> Rc<dyn RemoteWorkspace>;
 
     /// Open the project at `path` of the same machine (a worktree of this one, say).
     fn open_project(&self, path: PathBuf) -> LocalFuture<anyhow::Result<RemoteProject>>;

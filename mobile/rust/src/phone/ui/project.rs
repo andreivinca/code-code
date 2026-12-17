@@ -1,7 +1,7 @@
 //! What a project's pages show: its tile, trees of its files and folders,
 //! and switches between ways to show them, as the desktop's.
 
-use code_code_core::plugin::{FOLDER_KIND, icons};
+use code_code_core::plugin::FOLDER_KIND;
 use code_code_touch_kit::GROUP_RADIUS;
 use gpui_kit::assets::IconName;
 use gpui_kit::component::{Icon, Sizable as _, h_flex, v_flex};
@@ -96,7 +96,7 @@ pub(in crate::phone) fn switch_button(id: impl Into<ElementId>, icon: IconName, 
 pub(in crate::phone) fn tile(kind: &str) -> Div {
     let color: Hsla = rgb(match kind {
         FOLDER_KIND => FOLDER_COLOR,
-        kind => icons::of(kind).and_then(|known| known.color).unwrap_or(PROJECT_COLOR),
+        kind => assets::look(kind).and_then(|known| known.color).unwrap_or(PROJECT_COLOR),
     })
     .into();
     let icon = match assets::project_icon(kind) {

@@ -85,12 +85,26 @@ pub enum Focus {
     Workspace,
 }
 
+/// Whose session a workspace keeps between runs of code-code: the open files, the
+/// breakpoints, what its plugin remembers.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum Session {
+    /// A project of the list: its path's session. Opening it counts as opening it recently.
+    Project,
+    /// A chat thread's checkout of a project: the session of its path in the checkout.
+    Checkout,
+    /// A chat thread's own instance of a project, at the original's path: the thread's
+    /// session, apart from the original's.
+    Instance { thread: String },
+}
+
 pub struct Workspace {
     id: WorkspaceId,
     /// This workspace, for the tasks it starts.
     this: WeakModel<Workspace>,
     events: Events,
     state: SharedState,
+    session: Session,
     project: Option<Project>,
     /// What frontends show of the project.
     project_info: Option<ProjectInfo>,
@@ -154,15 +168,16 @@ pub struct Workspace {
 }
 
 impl Workspace {
-    /// A project's workspace, with a shell in its terminal panel. `project` is
-    /// `None` only for the start page a frontend shows while no project is open.
-    pub(crate) fn new(this: WeakModel<Workspace>, project: Option<Project>, events: Events, state: SharedState) -> Self {
+    /// A project's workspace, keeping `session`, with a shell in its terminal panel.
+    /// `project` is `None` only for the start page a frontend shows while no project is open.
+    pub(crate) fn new(this: WeakModel<Workspace>, project: Option<Project>, session: Session, events: Events, state: SharedState) -> Self {
         let (fs_events, fs_task) = Self::listen_for_fs_changes(this.clone());
         let mut workspace = Self {
             id: WorkspaceId::next(),
             this,
             events,
             state,
+            session,
             project: None,
             project_info: None,
             explorer: None,
@@ -286,8 +301,17 @@ impl Workspace {
 
     fn load_project(&mut self, mut project: Project) {
         let (path, dir) = (project.path().to_path_buf(), project.dir().to_path_buf());
-        self.state.borrow_mut().add_recent(path.clone());
-        let saved = self.state.borrow().project(&path).cloned().unwrap_or_default();
+        if self.session == Session::Project {
+            self.state.borrow_mut().add_recent(path.clone());
+        }
+        let saved = {
+            let state = self.state.borrow();
+            let saved = match &self.session {
+                Session::Instance { thread } => state.thread_project(&path, thread),
+                Session::Project | Session::Checkout => state.project(&path),
+            };
+            saved.cloned().unwrap_or_default()
+        };
         project.model_mut().restore(&saved.settings);
         self.bottom_panel_visible = !saved.bottom_panel_hidden;
         self.marks.breakpoints = Breakpoints::from_saved(&saved.breakpoints);
@@ -323,7 +347,10 @@ impl Workspace {
         let breakpoints = self.marks.breakpoints.to_saved();
         let watches = self.watches.clone();
         let mut state = self.state.borrow_mut();
-        let entry = state.project_mut(project.path());
+        let entry = match &self.session {
+            Session::Instance { thread } => state.thread_project_mut(project.path(), thread),
+            Session::Project | Session::Checkout => state.project_mut(project.path()),
+        };
         project.model().save(&mut entry.settings);
         entry.open_files = open_files;
         entry.active_file = active_file;

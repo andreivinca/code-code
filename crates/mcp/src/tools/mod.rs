@@ -16,6 +16,8 @@ pub(crate) use plugin::PluginTool;
 
 use schema::machine;
 
+use code_code_core::plugin::Capabilities;
+
 use crate::caller::Caller;
 
 /// Every tool of the server, in the order `tools/list` reports them; a tool's name is
@@ -105,6 +107,7 @@ pub enum Tool {
     GetAgentInstructions,
     OpenAgentInstructions,
     ListChatThreads,
+    ListThreadWorkspaces,
     SendChatMessage,
     GetChatThread,
     StopChat,
@@ -172,7 +175,7 @@ impl Tool {
             | Tool::EditFile | Tool::WriteFile | Tool::SaveFile | Tool::SaveAll
             | Tool::CloseFile | Tool::ReloadFile | Tool::MoveFileTab | Tool::SetFileView | Tool::SearchFiles | Tool::ListFiles | Tool::RunExplorerAction
             | Tool::GetGitChanges | Tool::RevertGitChanges | Tool::ListBranches | Tool::SwitchBranch | Tool::WaitForEvents | Tool::GetEditorContext
-            | Tool::ListChatThreads | Tool::SendChatMessage | Tool::GetChatThread | Tool::StopChat | Tool::SetChatThread
+            | Tool::ListChatThreads | Tool::ListThreadWorkspaces | Tool::SendChatMessage | Tool::GetChatThread | Tool::StopChat | Tool::SetChatThread
             | Tool::ListChatModels | Tool::AnswerChatRequest | Tool::ManageChatQueue | Tool::RetryChatTurn
             | Tool::GetChatAgentInfo | Tool::GetTree | Tool::RefreshTree | Tool::RunTreeAction | Tool::OpenQuery | Tool::RunQuery
             | Tool::CancelQuery | Tool::ListQueryContexts | Tool::SetQueryContext | Tool::GetQueryCompletions | Tool::ListViews
@@ -215,7 +218,7 @@ impl Tool {
             Tool::ListProjects | Tool::GetStatus | Tool::OpenProject
             | Tool::SaveFile | Tool::SaveAll | Tool::CloseFile | Tool::CloseProject | Tool::MoveProject | Tool::ListMachines
             | Tool::RemoveMachine | Tool::WaitForEvents | Tool::GetEditorContext | Tool::GetAgentInstructions | Tool::OpenAgentInstructions
-            | Tool::ListChatThreads | Tool::SendChatMessage | Tool::GetChatThread | Tool::StopChat | Tool::SetChatThread
+            | Tool::ListChatThreads | Tool::ListThreadWorkspaces | Tool::SendChatMessage | Tool::GetChatThread | Tool::StopChat | Tool::SetChatThread
             | Tool::ListChatModels | Tool::AnswerChatRequest | Tool::ManageChatQueue | Tool::RetryChatTurn | Tool::GetChatAgentInfo
             | Tool::ListProjectForms | Tool::TestProjectForm | Tool::CreateProject | Tool::EditProject | Tool::PublishArtifact
             | Tool::ListArtifacts | Tool::GetArtifact | Tool::CopyToClipboard => None,
@@ -259,7 +262,7 @@ impl Tool {
 }
 
 /// What a project has that some tools need ([`Tool::needs`]).
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, EnumIter)]
 pub enum Feature {
     /// Files, in the explorer.
     Files,
@@ -275,10 +278,44 @@ pub enum Feature {
     Terminals,
 }
 
+impl Feature {
+    /// Every feature.
+    pub const ALL: [Feature; 6] = [Feature::Files, Feature::Runs, Feature::Tree, Feature::Queries, Feature::Views, Feature::Terminals];
+
+    /// What some project can have, when the plugins registered can show `capabilities`
+    /// besides files: every project of files has files, a run menu and terminals.
+    pub fn offered(capabilities: Capabilities) -> Vec<Feature> {
+        let has = |feature: &Feature| match feature {
+            Feature::Files | Feature::Runs | Feature::Terminals => true,
+            Feature::Tree => capabilities.tree,
+            Feature::Queries => capabilities.runs_text,
+            Feature::Views => capabilities.tree || capabilities.runs_text,
+        };
+        Feature::iter().filter(has).collect()
+    }
+
+    /// What a project lacking it lacks, as an error says it.
+    pub fn noun(self) -> &'static str {
+        match self {
+            Feature::Files => "files",
+            Feature::Runs => "run menu",
+            Feature::Tree => "tree in place of files",
+            Feature::Queries => "documents that run",
+            Feature::Views => "views",
+            Feature::Terminals => "terminals",
+        }
+    }
+}
+
 /// What `tools/list` answers: the server's tools, then the window's, then the plugins'.
-/// For an agent of a project's chat ([`Caller`]), only the tools its project can take.
-pub(super) fn catalog(plugin_tools: &[PluginTool], window_tools: &[Value], caller: Option<&Caller>) -> Vec<Value> {
-    let tools = Tool::iter().filter(|tool| caller.is_none_or(|caller| tool.needs().is_none_or(|feature| caller.has(feature))));
+/// For an agent of a project's chat ([`Caller`]), only the tools its project can take;
+/// for another caller, those some project of the plugins registered can take (`offered`).
+pub(super) fn catalog(plugin_tools: &[PluginTool], window_tools: &[Value], caller: Option<&Caller>, offered: &[Feature]) -> Vec<Value> {
+    let takes = |feature: Feature| match caller {
+        Some(caller) => caller.has(feature),
+        None => offered.contains(&feature),
+    };
+    let tools = Tool::iter().filter(|tool| tool.needs().is_none_or(takes));
     let window = window_tools.iter().cloned().map(ui_tool);
     let plugins = plugin_tools.iter().filter(|tool| caller.is_none_or(|caller| tool.id.is_for(&caller.kind)));
     tools.map(Tool::listed).chain(window).chain(plugins.map(|tool| tool.definition.clone())).collect()
@@ -306,7 +343,7 @@ mod tests {
 
     #[test]
     fn every_tool_is_listed_under_its_own_name() {
-        let listed: Vec<String> = super::catalog(&[], &[], None).iter().map(|t| t["name"].as_str().unwrap_or_default().to_string()).collect();
+        let listed: Vec<String> = super::catalog(&[], &[], None, &super::Feature::ALL).iter().map(|t| t["name"].as_str().unwrap_or_default().to_string()).collect();
         let names: Vec<&str> = Tool::iter().map(Tool::name).collect();
         assert_eq!(listed, names);
         for tool in Tool::iter() {
@@ -330,7 +367,7 @@ mod tests {
             "write_file", "save_file", "save_all", "close_file", "reload_file", "move_file_tab", "set_file_view", "search_files", "list_files",
             "run_explorer_action", "get_git_changes", "revert_git_changes", "list_branches", "switch_branch", "close_project",
             "move_project", "list_machines", "remove_machine", "wait_for_events", "get_editor_context",
-            "get_agent_instructions", "open_agent_instructions", "list_chat_threads", "send_chat_message",
+            "get_agent_instructions", "open_agent_instructions", "list_chat_threads", "list_thread_workspaces", "send_chat_message",
             "get_chat_thread", "stop_chat", "set_chat_thread", "list_chat_models", "answer_chat_request",
             "manage_chat_queue", "retry_chat_turn", "get_chat_agent_info", "list_project_forms", "test_project_form",
             "create_project", "get_tree", "refresh_tree", "run_tree_action", "open_query", "run_query", "cancel_query",
@@ -339,14 +376,27 @@ mod tests {
             "export_view", "edit_project", "publish_artifact", "list_artifacts", "get_artifact",
             "copy_to_clipboard",
         ];
-        let listed: Vec<String> = super::catalog(&[], &[], None).iter().map(|t| t["name"].as_str().unwrap_or_default().to_string()).collect();
+        let listed: Vec<String> = super::catalog(&[], &[], None, &super::Feature::ALL).iter().map(|t| t["name"].as_str().unwrap_or_default().to_string()).collect();
         assert_eq!(listed, expected);
+    }
+
+    #[test]
+    fn a_caller_in_no_project_is_offered_only_what_registered_plugins_give() {
+        use code_code_core::plugin::Capabilities;
+        let names = |capabilities| -> Vec<String> {
+            super::catalog(&[], &[], None, &super::Feature::offered(capabilities)).iter().map(|t| t["name"].as_str().unwrap_or_default().to_string()).collect()
+        };
+        let files_only = names(Capabilities::default());
+        assert!(files_only.iter().any(|name| name == "build") && files_only.iter().any(|name| name == "read_file"));
+        assert!(!files_only.iter().any(|name| ["get_tree", "run_query", "get_view"].contains(&name.as_str())), "{files_only:?}");
+        let with_tree = names(Capabilities { tree: true, ..Capabilities::default() });
+        assert!(with_tree.iter().any(|name| name == "get_tree") && with_tree.iter().any(|name| name == "get_view") && !with_tree.iter().any(|name| name == "run_query"));
     }
 
     #[test]
     fn ui_tools_say_so_and_the_others_do_not() {
         let window_tool = json!({ "name": "select_right_panel_tab", "description": "Show a tab." });
-        let listed = super::catalog(&[], &[window_tool], None);
+        let listed = super::catalog(&[], &[window_tool], None, &super::Feature::ALL);
         let find = |name: &str| listed.iter().find(|t| t["name"] == name).cloned().unwrap_or_default();
         for name in ["select_right_panel_tab", "open_file", "reveal_in_explorer", "set_file_view"] {
             assert!(find(name)["description"].as_str().unwrap_or_default().starts_with("UI tool: "), "{name}");

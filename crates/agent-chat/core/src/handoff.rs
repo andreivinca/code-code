@@ -620,6 +620,9 @@ mod tests {
             suggestion: None,
             handover: None,
             harness_sessions: Default::default(),
+            role: None,
+            ide_binding: None,
+            checkout_origin: None,
         };
         let items = vec![
             item(ItemBody::UserMessage {

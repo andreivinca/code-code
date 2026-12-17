@@ -1,4 +1,4 @@
-// Taken from Agentloft (https://github.com/agentloft/agentloft, Apache-2.0) at 3a35dcf: crates/loft-ui/src/store.rs, and changed: one thread from agent-chat-host (one named, a new one, or the latest of a folder), the threads of the window's folder only, without panes, sidebar, terminals, browser, devices, cards and views, and with code-code's artifacts opened in the browser (`StoreEvent::OpenArtifact`).
+// Taken from Agentloft (https://github.com/agentloft/agentloft, Apache-2.0) at 3a35dcf: crates/loft-ui/src/store.rs, and changed: one thread from agent-chat-host (one named, a new one, or the latest of a folder), the threads of the window's folder only, new threads bound to a project's workspace when the program showing the chat says so (`project_threads.rs`), without panes, sidebar, terminals, browser, devices, cards and views, and with code-code's artifacts opened in the browser (`StoreEvent::OpenArtifact`).
 //! UI-side state: the daemon connection, the mirrored workspace, and one
 //! [`ThreadState`] entity per open thread (ADR-0010: client I/O on tokio,
 //! state applied on the GPUI main thread).
@@ -10,8 +10,8 @@ use gpui_kit::{App, AppContext as _, AsyncApp, Context, Entity, Task, WeakEntity
 use loft_client::model::{ThreadModel, WorkspaceModel};
 use loft_client::{Client, ClientEvent};
 use loft_protocol::{
-    Attachment, DecisionKind, Delta, ErrorBody, Event, HarnessId, ItemBody, ItemId, ItemStatus,
-    ProjectId, Request, RequestId, Response, Snapshot, ThreadId, Topic,
+    Attachment, DecisionKind, Delta, ErrorBody, Event, HarnessId, IdeBinding, ItemBody, ItemId,
+    ItemStatus, ProjectId, Request, RequestId, Response, Snapshot, ThreadId, Topic,
 };
 use std::collections::{HashMap, HashSet};
 use std::rc::Rc;
@@ -531,6 +531,9 @@ pub struct AppStore {
     /// What keeps the threads started in other folders, which the list shows
     /// with the folder's own; none when the program showing the chat keeps none.
     other_folders: Option<Rc<dyn OtherFolders>>,
+    /// How the user's new threads are made when the program showing the chat binds
+    /// them to its project's workspaces (`project_threads.rs`); `None` in the folder.
+    pub(crate) new_threads: Option<crate::project_threads::NewThreads>,
     /// What keeps the active threads (`active.rs`).
     pub(crate) active: Rc<dyn crate::active::ActiveThreads>,
     /// What keeps the user's last choice of agent, model, effort and permission
@@ -642,6 +645,7 @@ impl AppStore {
             defaults,
             folder: None,
             other_folders: None,
+            new_threads: None,
             active: Rc::new(crate::active::KeptInMemory::default()),
             agent_choices: Rc::new(crate::agent_choice::KeptInMemory::default()),
             picked_in: None,
@@ -794,8 +798,39 @@ impl AppStore {
             Open::New { dir, harness } => {
                 let harness = self.agent_for_new_thread(harness);
                 let agent = harness.clone();
+                let binding = match self.new_threads.clone() {
+                    None => None,
+                    Some(crate::project_threads::NewThreads::Bound { binding, pinned }) => {
+                        Some((binding, pinned))
+                    }
+                    Some(crate::project_threads::NewThreads::Refused(why)) => {
+                        self.fail(format!("Couldn't start the thread: {why}"), cx);
+                        return;
+                    }
+                };
                 let starting = self.runtime.spawn(async move {
-                    agent_chat_connect::start_thread(&client, dir, harness).await
+                    match binding {
+                        Some((binding, pinned)) => {
+                            let request_id = uuid::Uuid::new_v4().to_string();
+                            let binding = IdeBinding {
+                                request_id,
+                                ..binding
+                            };
+                            let made = if pinned {
+                                agent_chat_connect::start_worktree_thread(
+                                    &client, dir, harness, binding,
+                                )
+                                .await
+                            } else {
+                                agent_chat_connect::start_bound_thread(
+                                    &client, dir, harness, binding,
+                                )
+                                .await
+                            };
+                            made.map(|thread| thread.id)
+                        }
+                        None => agent_chat_connect::start_thread(&client, dir, harness).await,
+                    }
                 });
                 (starting, Some(agent))
             }

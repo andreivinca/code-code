@@ -8,7 +8,7 @@ use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::mpsc::Receiver;
 use std::time::Duration;
 
-use super::Workspace;
+use super::{Session, Workspace};
 use crate::events::Events;
 use crate::explorer::Node;
 use crate::plugin::{BuildPlan, BuildScope, CommandLine, ProjectModel, RunMenu, Scan};
@@ -17,7 +17,7 @@ use crate::state::AppState;
 
 /// A workspace with no project, whose state is kept in memory only.
 pub(super) fn workspace() -> Model<Workspace> {
-    Model::new_cyclic(|this| Workspace::new(this, None, Events::default(), Rc::new(RefCell::new(AppState::first()))))
+    Model::new_cyclic(|this| Workspace::new(this, None, Session::Project, Events::default(), Rc::new(RefCell::new(AppState::first()))))
 }
 
 /// An empty folder for one test, named after `name`.

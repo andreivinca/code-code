@@ -329,6 +329,7 @@ dependencies = [
  "tokio",
  "toml 0.9.12+spec-1.1.0",
  "tracing",
+ "uuid",
  "web-time",
 ]
 
@@ -1471,6 +1472,7 @@ dependencies = [
  "smol",
  "tokio",
  "tokio-util",
+ "uuid",
 ]
 
 [[package]]

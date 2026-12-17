@@ -119,7 +119,7 @@ pub(super) fn depth() -> Value {
 
 /// The `kind` argument of the form tools.
 pub(super) fn form_kind() -> Value {
-    json!({ "type": "string", "description": "The kind of project, as list_project_forms lists it (sql for a SQL server)." })
+    json!({ "type": "string", "description": "The kind of project, as list_project_forms lists it." })
 }
 
 /// The `values` argument of the form tools.
@@ -134,12 +134,12 @@ pub(super) fn tree_item() -> Value {
 
 /// The `context` argument of the query tools.
 pub(super) fn query_context() -> Value {
-    json!({ "type": "string", "description": "Where the query runs: a database, as list_query_contexts lists them. Defaults to the server's default database." })
+    json!({ "type": "string", "description": "Where the query runs, as list_query_contexts lists the contexts. Defaults to the project's default." })
 }
 
 /// The `document` argument of the query tools.
 pub(super) fn query_document() -> Value {
-    json!({ "type": "string", "description": "An open query's title (Query 1.sql), as open_query and list_query_contexts return it." })
+    json!({ "type": "string", "description": "An open query's title, as open_query and list_query_contexts return it." })
 }
 
 /// The `view` argument of the view tools.

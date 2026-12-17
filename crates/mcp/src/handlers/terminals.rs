@@ -45,26 +45,28 @@ pub(super) fn get_terminal_output(ide: &Model<Ide>, args: &ToolArgs) -> anyhow::
 }
 
 /// The panel a terminal tool acts on: a project's bottom panel.
-struct Panel {
+struct Panel<'a> {
     /// Whose panel it is.
     target: Target,
     /// The workspace the panel is of.
     workspace: Model<Workspace>,
+    /// The call's arguments, which say which of the project's workspaces shows it.
+    args: &'a ToolArgs,
 }
 
-impl Panel {
+impl<'a> Panel<'a> {
     /// The panel of the project a call names.
-    fn of(ide: &Model<Ide>, args: &ToolArgs) -> anyhow::Result<Panel> {
+    fn of(ide: &Model<Ide>, args: &'a ToolArgs) -> anyhow::Result<Panel<'a>> {
         ide.update(|ide| {
             let target = Target::named(ide, args)?;
-            Ok(Panel { target, workspace: target.workspace(ide)? })
+            Ok(Panel { target, workspace: target.workspace(ide, args)?, args })
         })
     }
 
     /// Show the panel's project, with `tab` selected in the panel. Showing a project gives
     /// the keyboard to its default place, so the tab is selected after that, to have it.
     fn show_with(&self, ide: &Model<Ide>, tab: PanelTab) -> anyhow::Result<()> {
-        ide.update(|ide| self.target.show(ide))?;
+        ide.update(|ide| self.target.show(ide, self.args))?;
         self.workspace.update(|w| w.select_panel_tab(tab, None))
     }
 

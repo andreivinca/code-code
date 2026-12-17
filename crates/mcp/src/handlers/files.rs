@@ -15,7 +15,7 @@ pub(super) fn open_file(ide: &Model<Ide>, args: &ToolArgs) -> anyhow::Result<Val
     anyhow::ensure!(path.is_file(), "No such file: {}", path.display());
     let (workspace, name) = ide.update(|ide| {
         let ix = ide.project_for_path(&path, args.text("project"))?;
-        shown_project(ide, ix)
+        shown_project(ide, ix, args)
     })?;
     let line = args.count("line").unwrap_or(1);
     let column = args.count("column").unwrap_or(1);
@@ -36,7 +36,7 @@ pub(super) fn navigate_forward(ide: &Model<Ide>, args: &ToolArgs) -> anyhow::Res
 fn navigate_history(backward: bool, ide: &Model<Ide>, args: &ToolArgs) -> anyhow::Result<Value> {
     let (workspace, _) = ide.update(|ide| {
         let ix = ide.project_index(args.text("project"))?;
-        shown_project(ide, ix)
+        shown_project(ide, ix, args)
     })?;
     let moved = workspace.update(|workspace| workspace.navigate_history(backward));
     let mut result = reports::navigation_json(&workspace.read().navigation_status());
@@ -52,7 +52,7 @@ pub(super) fn reveal_in_explorer(ide: &Model<Ide>, args: &ToolArgs) -> anyhow::R
             Some(path) => ide.project_for_path(path, args.text("project"))?,
             None => ide.project_index(args.text("project"))?,
         };
-        shown_project(ide, ix)
+        shown_project(ide, ix, args)
     })?;
     let revealed = workspace.update(|w| w.reveal_in_explorer(path.as_deref()))?;
     Ok(json!({ "revealed": revealed, "project": name }))

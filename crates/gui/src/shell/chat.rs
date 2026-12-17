@@ -165,7 +165,7 @@ impl Shell {
     pub(super) fn chats(&self) -> (Option<ShownChat>, Vec<ChatProject>) {
         let ide = self.ide.read();
         let project = |ix: usize| chat_project(&ide, ix);
-        let shown = ide.chat_shown().map(|ix| ShownChat { project: project(ix), dir: ide.projects()[ix].dir().to_string_lossy().into_owned() });
+        let shown = ide.chat_shown().map(|ix| ShownChat { project: project(ix), dir: ide.projects()[ix].dir().to_string_lossy().into_owned(), index: ix });
         (shown, (0..ide.projects().len()).map(project).collect())
     }
 
@@ -182,7 +182,7 @@ impl Shell {
 }
 
 /// How the Chat panel names the chat of project `ix` of `ide`.
-fn chat_project(ide: &Ide, ix: usize) -> ChatProject {
+pub(super) fn chat_project(ide: &Ide, ix: usize) -> ChatProject {
     let entry = &ide.projects()[ix];
     ChatProject { path: entry.path().to_path_buf(), machine: entry.remote().map(|remote| remote.location()) }
 }

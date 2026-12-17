@@ -19,3 +19,7 @@ regex = "1"
 url = "2"
 zip = { version = "9", default-features = false, features = ["deflate"] }
 sha2 = "0.10"
+
+[features]
+# A plugin made for tests (`plugin::fixture`), which other crates' tests register.
+fixture = []

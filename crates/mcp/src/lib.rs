@@ -31,9 +31,9 @@ pub use window::WindowTools;
 pub(crate) use protocol::ToolCall;
 pub(crate) use tools::{Tool, ToolId};
 
-use caller::Caller;
+use caller::{Calling, Threads};
 use protocol::{Request, Router};
-use tools::PluginTool;
+use tools::{Feature, PluginTool};
 
 /// The address agents connect to.
 pub fn local_url(port: u16) -> String {
@@ -56,18 +56,22 @@ pub fn artifact_url(port: u16, machine: Option<&str>, thread: &str, name: &str) 
 pub fn serve(ide: &Model<Ide>, port: u16, window: Option<Rc<dyn WindowTools>>) -> Result<(), String> {
     let (calls, incoming) = unbounded::<Request>();
     let window_tools = window.as_ref().map(|window| window.definitions()).unwrap_or_default();
-    server::serve(port, Router::new(calls, plugin_tools(ide), window_tools)).map_err(|e| format!("MCP server not started: port {port} is unavailable ({e})"))?;
+    let offered = Feature::offered(ide.read().plugins().capabilities());
+    server::serve(port, Router::new(calls, plugin_tools(ide), window_tools, offered)).map_err(|e| format!("MCP server not started: port {port} is unavailable ({e})"))?;
     let ide = ide.downgrade();
+    let threads = Rc::new(Threads::default());
     runtime::spawn(async move {
         while let Ok(request) = incoming.recv().await {
             let Some(ide) = ide.upgrade() else {
                 break;
             };
+            let threads = threads.clone();
             match request {
-                Request::Tool(call) => runtime::spawn(handlers::run(ide, window.clone(), call)).detach(),
-                Request::Caller { origin, reply } => {
-                    let _ = reply.try_send(ide.update(|ide| Caller::of(ide, &origin)));
-                }
+                Request::Tool(call) => runtime::spawn(handlers::run(ide, window.clone(), threads, call)).detach(),
+                Request::Caller { origin, reply } => runtime::spawn(async move {
+                    let _ = reply.try_send(Calling::of(&ide, &threads, &origin).await);
+                })
+                .detach(),
             }
         }
     })

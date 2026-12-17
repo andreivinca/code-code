@@ -193,6 +193,35 @@ pub fn repo_root(dir: &Path) -> Option<PathBuf> {
     (!root.is_empty()).then(|| native(root))
 }
 
+/// What the checkout holding a folder has checked out, as a new worktree would start
+/// from it.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum CheckedOut {
+    /// The folder is in no repository.
+    Nothing,
+    /// A branch with at least one commit.
+    Branch { root: PathBuf, branch: String },
+    /// A detached HEAD, or a branch with no commit yet: nothing a worktree can start from.
+    NoBranch { root: PathBuf },
+}
+
+/// What the checkout holding `dir` has checked out; an error when git could not run.
+pub fn checked_out(dir: &Path) -> Result<CheckedOut, String> {
+    let run = |args: &[&str]| command(dir, args).output().map_err(|e| format!("Could not run git: {e}"));
+    let top = run(&["rev-parse", "--show-toplevel"])?;
+    if !top.status.success() {
+        return Ok(CheckedOut::Nothing);
+    }
+    let root = native(String::from_utf8_lossy(&top.stdout).trim());
+    let branch = run(&["symbolic-ref", "-q", "--short", "HEAD"])?;
+    let commit = run(&["rev-parse", "-q", "--verify", "HEAD^{commit}"])?;
+    let branch = String::from_utf8_lossy(&branch.stdout).trim().to_string();
+    if branch.is_empty() || !commit.status.success() {
+        return Ok(CheckedOut::NoBranch { root });
+    }
+    Ok(CheckedOut::Branch { root, branch })
+}
+
 /// The folders below `dir` that git ignores (`target`, `node_modules`, ...), as
 /// absolute paths; none outside a repository.
 pub fn ignored_dirs(dir: &Path) -> Vec<PathBuf> {

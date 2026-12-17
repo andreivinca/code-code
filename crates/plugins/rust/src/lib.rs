@@ -12,9 +12,13 @@ mod toolchain;
 
 use std::path::Path;
 
-use code_code_core::plugin::{icons, InstallStep, ProjectModel, ProjectPlugin, ToolInstall};
+use code_code_core::plugin::view::PluginFuture;
+use code_code_core::plugin::{InstallStep, ProjectModel, ProjectPlugin, ThreadChoices, ToolInstall, thread_workspace};
 
 pub use model::RustProject;
+
+/// The icon of its projects: the Rust logo from Simple Icons (CC0).
+const ICON: &str = include_str!("icon.svg");
 
 pub struct RustPlugin;
 
@@ -38,7 +42,16 @@ impl ProjectPlugin for RustPlugin {
     }
 
     fn icon(&self) -> &'static str {
-        icons::RUST
+        ICON
+    }
+
+    /// The original checkout, and a new worktree of it in a Git repository.
+    fn thread_choices(&self, path: &Path) -> PluginFuture<ThreadChoices> {
+        thread_workspace::checkout_choices(path)
+    }
+
+    fn color(&self) -> Option<u32> {
+        Some(0xe8936f)
     }
 
     /// CodeLLDB to debug, and rust-analyzer for code intelligence; without Cargo

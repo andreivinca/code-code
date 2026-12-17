@@ -74,6 +74,19 @@ code-code hook post-edit       # Claude Code PostToolUse hook: the errors a file
   the tools it ran, its messages and its report, live while it works; closing the tab
   leaves it running. A queued message's pencil puts it back in the composer to edit. Drag
   its right edge to resize.
+- **Threads in workspaces of their own**: in a Git project, **+** starts a thread that works in
+  the project itself, on the branch its checkout is on. Until its first message a bar above the
+  editors offers **Work in a Worktree Instead**: a Git worktree of the thread's own, on a new
+  branch made from the commit the project's checkout was at when you pressed **+**, without your
+  uncommitted changes. Until that thread's first message the project shows what it will be (the
+  worktree's name, the branch and commit it starts from) in place of its editors: **Open IDE**
+  makes the worktree now, **Work in the Project Instead** moves the thread back. Once made, the project shows that worktree whenever the chat shows
+  the thread, with its own tabs, terminals and Changes; switching threads keeps each one's
+  unsaved edits and running apps, and clicking the project in the Projects panel shows its own
+  files again. Other projects' plugins say what their threads work in (a SQL server's thread
+  gets a session of its own). Worktrees are kept under the chat's home folder
+  (`~/.agent-chat/worktrees`) and never deleted by code-code. Threads of a remote project's
+  chat still start in its folder.
 - **Editor** (center) with the **terminal panel** below it: the project's terminals, which run
   where the project runs. The code icon (`</>`) at the right end of the status bar, ☰ > View >
   Editor Area or **View: Toggle Editor Area** hides the two, document tabs and all: the left

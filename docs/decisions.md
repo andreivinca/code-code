@@ -633,3 +633,31 @@ Short records of choices that are not obvious from the code. Newest last.
   engine of its own.
 - **Consequences** A message changes in one place for both. The phone app is
   larger by the engine crate's dependencies (the terminal, file watching, zip).
+
+## D-35 A thread works in a workspace of its project, which the host records
+
+- **Context:** every thread of a project's chat worked in the project's folder, so two agents,
+  or an agent and the user, edited the same files; and the MCP server found a thread's project
+  by its folder (D-28, D-30) and acted on the project the IDE showed, which the user changes.
+  A project that is not files (a SQL server) had nothing to give a thread of its own.
+- **Decision:** a project's plugin offers the workspaces its threads can work in
+  (`ProjectPlugin::thread_choices`): the original project, shared (`reuse_original`); a Git
+  worktree of the thread's own, opened where the project is in it (`mapped_checkout`, which
+  files projects and folders offer, with `local`); or a model the plugin makes for the thread
+  (`new_instance`, a SQL server's session). The host records the choice with the thread
+  (`Thread.ide_binding`, through `CreateProjectThread` / `CreateWorktreeThread`, which an older
+  host refuses rather than ignores), and for a worktree the branch and commit the original's
+  checkout was at when the thread was made (`checkout_origin`). The worktree is made under the
+  chat's home, on a branch `code-code/<name>`, when the first message is sent or the user opens
+  it; until then the thread can work in the project instead. The engine opens a thread's
+  workspace as its project's child, never listed. MCP calls of the thread's agent act on it,
+  found by the thread from the host, whatever the IDE shows. A new thread works in the project
+  unless a worktree is asked for: an agent's by `workspace`; a person's **+** pins the commit, so
+  the thread can move to a worktree from it until its first message. The host
+  also records who made a thread (`ChatRole`): only the Lead's agents are told how to hand work
+  over (D-30's delegation advice leaves the editable suggestions, whose old default is retired).
+- **Consequences:** a worktree is never deleted, reset or moved by code-code, and a thread working
+  in one cannot be deleted yet: what to do with finished work is left to the user. The remote
+  protocol is 2 (`AttachThread`, `ThreadTool`); an older machine is told to update rather than
+  shown the project instead. A remote project's **+** makes threads in its folder until its
+  machine offers its plugins' choices.

@@ -11,9 +11,13 @@ mod toolchain;
 
 use std::path::Path;
 
-use code_code_core::plugin::{icons, InstallStep, ProjectModel, ProjectPlugin, ToolInstall};
+use code_code_core::plugin::view::PluginFuture;
+use code_code_core::plugin::{InstallStep, ProjectModel, ProjectPlugin, ThreadChoices, ToolInstall, thread_workspace};
 
 pub use model::GoProject;
+
+/// The icon of its projects: the Go logo from Simple Icons (CC0).
+const ICON: &str = include_str!("icon.svg");
 
 pub struct GoPlugin;
 
@@ -37,7 +41,16 @@ impl ProjectPlugin for GoPlugin {
     }
 
     fn icon(&self) -> &'static str {
-        icons::GO
+        ICON
+    }
+
+    /// The original checkout, and a new worktree of it in a Git repository.
+    fn thread_choices(&self, path: &Path) -> PluginFuture<ThreadChoices> {
+        thread_workspace::checkout_choices(path)
+    }
+
+    fn color(&self) -> Option<u32> {
+        Some(0x79c6e6)
     }
 
     /// Delve to debug and gopls for code intelligence, which `go install` builds;

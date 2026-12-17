@@ -11,6 +11,7 @@ use std::time::Duration;
 
 use anyhow::{Context as _, Result, anyhow, bail};
 use code_code_core::plugin::remote::RemoteProjectInfo;
+use code_code_core::plugin::icons::KindLook;
 use code_code_core::plugin::view::{Form, FormValues};
 use code_code_remote_protocol::codec::Codec;
 use code_code_remote_protocol::{self as protocol, ClientMessage, Listing, Request, Response, ServerMessage};
@@ -63,8 +64,12 @@ pub struct Welcome {
     /// The warning to show when it speaks another protocol than this app
     /// ([`protocol::mismatch`]): connected all the same.
     pub mismatch: Option<String>,
+    /// The protocol it speaks; `None` from code-codes older than the number.
+    pub protocol: Option<u32>,
     /// The forms its plugins make projects from (a SQL server's), by the kind of project.
     pub forms: Vec<(String, Form)>,
+    /// How its plugins' projects are drawn.
+    pub looks: Vec<KindLook>,
 }
 
 /// What the other code-code says unasked.
@@ -445,6 +450,20 @@ impl Session {
         }
     }
 
+    /// Run the MCP tool `name` there with `args`, on the workspace thread
+    /// `thread` of the chat of the project at `project` works in, as the chat's
+    /// host there says: what it answered. Fails without asking when code-code
+    /// there is too old to show a thread's workspace.
+    pub async fn thread_tool(&self, project: PathBuf, thread: String, name: &str, args: Value) -> Result<Value> {
+        if !protocol::shows_threads(self.welcome().protocol) {
+            bail!("code-code {} there is too old to show a chat thread's workspace: update it there", self.welcome().version);
+        }
+        match self.request(Request::ThreadTool { project_path: project, thread_id: thread, name: name.to_owned(), args }).await? {
+            Response::Tool(value) => Ok(value),
+            other => Err(unexpected(&other)),
+        }
+    }
+
     /// Connect to the agent-chat host there, starting it when none runs: the
     /// chat opened, whose frames come through what is returned from now on.
     pub(crate) async fn open_chat_route(&self) -> Result<(ChatClaim, ChatFrames)> {
@@ -576,9 +595,11 @@ impl Shared {
 fn deadline(request: &Request) -> Duration {
     match request {
         Request::Tool { .. }
+        | Request::ThreadTool { .. }
         | Request::OpenChat
         | Request::OpenProject { .. }
         | Request::Attach { .. }
+        | Request::AttachThread { .. }
         | Request::Command { .. }
         | Request::OpenTunnel { .. }
         | Request::TestForm { .. }
@@ -601,11 +622,11 @@ where
     R: AsyncRead + Unpin,
 {
     let first = frames.next().await.ok_or_else(|| anyhow!("the connection ended before code-code there answered"))??;
-    let ServerMessage::Welcome { version, computer, home, protocol, forms, .. } = protocol::decode(first)? else {
+    let ServerMessage::Welcome { version, computer, home, protocol, forms, looks, .. } = protocol::decode(first)? else {
         bail!("code-code there said something else than its welcome");
     };
     let mismatch = protocol::mismatch(&version, protocol);
-    Ok(Welcome { version, computer, home, mismatch, forms })
+    Ok(Welcome { version, computer, home, mismatch, protocol, forms, looks })
 }
 
 /// Say what `control` and `outgoing` bring to the other side until the
@@ -795,7 +816,7 @@ mod tests {
     #[tokio::test]
     async fn the_welcome_says_who_is_there() {
         let (session, _, _server) = connected().await;
-        assert_eq!(session.welcome(), &Welcome { version: "0.0.25".into(), computer: "me@workpc".into(), home: Some("/home/me".into()), mismatch: None, forms: Vec::new() });
+        assert_eq!(session.welcome(), &Welcome { version: "0.0.25".into(), computer: "me@workpc".into(), home: Some("/home/me".into()), mismatch: None, protocol: Some(PROTOCOL), forms: Vec::new(), looks: Vec::new() });
     }
 
     #[tokio::test]
@@ -809,6 +830,21 @@ mod tests {
         let (session, _) = connecting.await.unwrap().unwrap();
         let mismatch = session.welcome().mismatch.clone().unwrap();
         assert!(mismatch.contains(&format!("protocol {}", PROTOCOL + 1)));
+    }
+
+    #[tokio::test]
+    async fn an_older_code_code_is_asked_nothing_of_a_threads_workspace() {
+        let (ours, theirs) = tokio::io::duplex(64 * 1024);
+        let (input, output) = tokio::io::split(theirs);
+        let mut server = Server { heard: FramedRead::new(input, Codec::default()), says: FramedWrite::new(output, Codec::default()) };
+        let connecting = tokio::spawn(Session::connect(ours));
+        server.next().await;
+        server.say(welcome(Some(1))).await;
+        let (session, _) = connecting.await.unwrap().unwrap();
+        let refused = session.thread_tool("/src/shop".into(), "t1".into(), "get_git_changes", json!({})).await.unwrap_err();
+        assert!(refused.to_string().contains("too old"), "{refused:#}");
+        session.close();
+        assert!(server.heard.next().await.is_none(), "the request went to the older code-code");
     }
 
     #[tokio::test]

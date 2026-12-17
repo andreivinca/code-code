@@ -245,7 +245,7 @@ pub(super) async fn export_view(ide: &Model<Ide>, args: &ToolArgs) -> anyhow::Re
     }
     let (text, rows) = match remote {
         Some(remote) => export_grid(&*remote.state(), view, format)?,
-        None => ide.update(|ide| export_grid(&*ide.loaded_workspace(ix)?.read(), view, format))?,
+        None => ide.update(|ide| export_grid(&*super::target::project_workspace(ide, ix, args)?.read(), view, format))?,
     };
     match args.path("path") {
         Some(path) => {
@@ -307,7 +307,7 @@ fn node_json(node: &TreeNode) -> Value {
         "id": node.item.id,
         "label": node.item.label,
         "detail": node.item.detail,
-        "kind": node.item.icon,
+        "kind": node.item.kind,
         "expandable": node.item.expandable,
         "actions": node.actions.iter().map(action_json).collect::<Vec<_>>(),
     })

@@ -15,6 +15,7 @@ use anyhow::{Context as _, Result, anyhow, bail};
 use bytes::Bytes;
 use code_code_core::events::FrontendId;
 use code_code_core::plugin::FOLDER_KIND;
+use code_code_core::plugin::icons::KindLook;
 use code_code_core::plugin::remote::RemoteProjectInfo;
 use code_code_core::plugin::view::{FieldKind, Form, FormField};
 use code_code_core::workspace::Reply;
@@ -275,6 +276,7 @@ impl ScriptedMachine {
                         protocol: Some(PROTOCOL),
                         openings: Vec::new(),
                         forms: vec![(SQL_KIND.to_owned(), sql_form())],
+                        looks: looks(),
                     };
                     say(&out, &welcome);
                 }
@@ -365,7 +367,7 @@ impl ScriptedMachine {
                 state.tell_watchers();
                 Ok(Response::Reply(Reply::Done))
             }
-            Request::Tool { name, args } => self.tool(&mut state, &name, &args).map(Response::Tool),
+            Request::Tool { name, args } | Request::ThreadTool { name, args, .. } => self.tool(&mut state, &name, &args).map(Response::Tool),
             Request::WatchMachines => Ok(Response::Machines(Vec::new())),
             Request::OpenTunnel { machine, .. } => bail!("No machine {machine} added here"),
             Request::TestForm { kind, values } if kind == SQL_KIND => Ok(Response::Tested(format!("Reached {} from {COMPUTER}", values.get("engine").map_or("", String::as_str)))),
@@ -378,7 +380,7 @@ impl ScriptedMachine {
             }
             Request::TestForm { kind, .. } | Request::CreateProject { kind, .. } => bail!("No form makes {kind} projects here"),
             Request::EditForm { .. } | Request::EditProject { .. } => bail!("The scripted machine changes no projects made from forms"),
-            Request::Attach { .. } | Request::Detach { .. } | Request::Command { .. } | Request::EditDocument { .. } => bail!("The scripted machine has no workspaces to attach"),
+            Request::Attach { .. } | Request::AttachThread { .. } | Request::Detach { .. } | Request::Command { .. } | Request::EditDocument { .. } => bail!("The scripted machine has no workspaces to attach"),
             Request::OpenChat => unreachable!("chats open in serve"),
         }
     }
@@ -587,6 +589,14 @@ fn project(dir: &Path) -> RemoteProjectInfo {
     RemoteProjectInfo { name, path: dir.to_path_buf(), dir: dir.to_path_buf(), kind: kind.into(), detail: "main".into() }
 }
 
+/// How the scripted machine draws its kinds of project: a square in each kind's color,
+/// as a machine with those plugins would say.
+fn looks() -> Vec<KindLook> {
+    let square = r##"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><rect x="4" y="4" width="16" height="16" rx="3"/></svg>"##;
+    let look = |kind: &str, color: Option<u32>| KindLook { kind: kind.to_owned(), icon: square.to_owned(), color };
+    vec![look(API_KIND, Some(0xe8936f)), look(PACKAGE_KIND, Some(0x8fcf6e)), look(SOLUTION_KIND, None), look(SQL_KIND, None)]
+}
+
 /// The form that adds a SQL server, as the SQL plugin's asks: which server,
 /// its name, and whether to trust its certificate.
 fn sql_form() -> Form {
@@ -603,7 +613,7 @@ fn sql_form() -> Form {
 fn named(request: &Request) -> Option<&str> {
     match request {
         Request::OpenProject { .. } => Some("OpenProject"),
-        Request::Tool { name, .. } => Some(name),
+        Request::Tool { name, .. } | Request::ThreadTool { name, .. } => Some(name),
         _ => None,
     }
 }

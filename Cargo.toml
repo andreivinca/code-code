@@ -79,11 +79,17 @@ code-code-dotnet.workspace = true
 code-code-nodejs.workspace = true
 code-code-go.workspace = true
 code-code-rust.workspace = true
-code-code-sql-plugin.workspace = true
+code-code-sql-plugin = { workspace = true, optional = true }
 code-code-remote.workspace = true
 anyhow.workspace = true
 smol.workspace = true
 ctrlc = "3"
+
+# The plugins left out of a build without their feature (`--no-default-features`).
+[features]
+default = ["sql"]
+# SQL servers (PostgreSQL, Microsoft SQL Server) as projects.
+sql = ["dep:code-code-sql-plugin"]
 
 # The phone's client, tried against this code-code (tests/phone_client.rs).
 [dev-dependencies]

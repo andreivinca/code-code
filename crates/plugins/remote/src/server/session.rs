@@ -10,7 +10,8 @@ use std::time::{Duration, Instant};
 use code_code_core::Ide;
 use code_code_core::events::{DocumentId, Event, FrontendId, WorkspaceId};
 use code_code_core::paths::same_path;
-use code_code_core::plugin::remote::{AgentTools, RemoteProjectInfo, reached_through, this_computer};
+use code_code_core::ide::ThreadBinding;
+use code_code_core::plugin::remote::{AgentTools, LocalFuture, RemoteProjectInfo, reached_through, this_computer};
 use code_code_core::plugin::view::FormValues;
 use code_code_core::runtime::{self, Model, WeakModel};
 use code_code_core::workspace::{Reply, Workspace};
@@ -188,6 +189,7 @@ impl Session {
                     protocol: Some(protocol::PROTOCOL),
                     openings: session.ide().map(|ide| ide.read().plugins().project_file_openings()).unwrap_or_default(),
                     forms: session.ide().map(|ide| ide.read().creation_forms(None)).unwrap_or_default(),
+                    looks: session.ide().map(|ide| ide.read().plugins().looks()).unwrap_or_default(),
                 });
             }
             ClientMessage::Request { id, request } => Self::on_request(this, id, request),
@@ -268,6 +270,19 @@ impl Session {
             Request::OpenProject { path } => Self::answer(this, id, |session| session.open_project(path)),
             Request::ListDirectory { path } => Self::answer(this, id, |session| session.list_directory(path)),
             Request::Attach { path } => Self::answer(this, id, |session| session.attach(path)),
+            Request::AttachThread { project_path, thread_id } => Self::attach_thread(this, id, project_path, thread_id),
+            Request::ThreadTool { project_path, thread_id, name, args } => {
+                let (found, tools) = { (this.borrow().binding_of(project_path, thread_id), this.borrow().tools.clone()) };
+                let this = this.clone();
+                runtime::spawn(async move {
+                    let result = match found.await {
+                        Ok(binding) => tools.call_in_thread(binding, name, args).await.map(Response::Tool).map_err(anyhow::Error::msg),
+                        Err(error) => Err(error),
+                    };
+                    this.borrow().respond(id, result);
+                })
+                .detach();
+            }
             Request::Detach { workspace } => Self::answer(this, id, |session| {
                 session.attached.remove(&workspace);
                 Ok(Response::Reply(Reply::Done))
@@ -377,6 +392,50 @@ impl Session {
             let opened = ide.add_project(path)?;
             ide.loaded_workspace(opened.index)
         })?;
+        let id = workspace.read().id();
+        self.attached.insert(id, Attached::new(&workspace));
+        Ok(Response::Attached { workspace: id })
+    }
+
+    /// Show the client the workspace thread `thread` of the chat of the project at
+    /// `path` works in, as the chat's host here says, from now on. Nothing this
+    /// machine shows changes.
+    fn attach_thread(this: &Rc<RefCell<Self>>, id: u64, path: PathBuf, thread: String) {
+        let found = this.borrow().binding_of(path, thread);
+        let this = this.clone();
+        runtime::spawn(async move {
+            let result = match found.await {
+                Ok(binding) => this.borrow_mut().attach_bound(&binding),
+                Err(error) => Err(error),
+            };
+            let mut session = this.borrow_mut();
+            session.respond(id, result);
+            session.flush();
+        })
+        .detach();
+    }
+
+    /// What the chat's host here keeps of thread `thread`, which must work in a
+    /// workspace of the project at `path`, open here. The client names only the
+    /// project and the thread: where the thread works, the host says.
+    fn binding_of(&self, path: PathBuf, thread: String) -> LocalFuture<anyhow::Result<ThreadBinding>> {
+        let open = self.ide().and_then(|ide| self.project_index(&ide, &path));
+        let lookup = self.tools.thread_binding(thread.clone());
+        Box::pin(async move {
+            open?;
+            let binding = lookup.await.map_err(anyhow::Error::msg)?;
+            let binding = binding.ok_or_else(|| anyhow::anyhow!("Thread {thread} works in no project's workspace"))?;
+            anyhow::ensure!(same_path(&binding.project, &path), "Thread {thread} was made for {}, not {}", binding.project.display(), path.display());
+            Ok(binding)
+        })
+    }
+
+    /// Attach the workspace the thread of `binding` works in, opened if need be; its
+    /// project, which the client named, must still be open here.
+    fn attach_bound(&mut self, binding: &ThreadBinding) -> anyhow::Result<Response> {
+        let ide = self.ide()?;
+        let ix = self.project_index(&ide, &binding.project)?;
+        let workspace = ide.update(|ide| ide.thread_workspace(ix, binding))?;
         let id = workspace.read().id();
         self.attached.insert(id, Attached::new(&workspace));
         Ok(Response::Attached { workspace: id })
@@ -542,7 +601,11 @@ mod tests {
     use code_code_core::Ide;
     use code_code_core::events::FrontendId;
     use code_code_core::paths;
+    use code_code_core::ide::{BindingState, ThreadBinding};
+    use code_code_core::plugin::fixture::{self, NotebookPlugin};
     use code_code_core::plugin::remote::{AgentTools, LocalFuture};
+    use code_code_core::plugin::Provisioning;
+    use code_code_core::runtime;
     use code_code_core::plugin::view::{FieldKind, Form, FormField, FormValues};
     use code_code_core::plugin::{FolderProject, Plugins, ProjectModel, ProjectPlugin, ToolInstall};
     use code_code_core::workspace::WorkspaceState as _;
@@ -620,6 +683,90 @@ mod tests {
         fn call(&self, name: String, _: Value) -> LocalFuture<Result<Value, String>> {
             Box::pin(async move { Err(format!("No tool {name} here")) })
         }
+
+        fn thread_binding(&self, thread: String) -> LocalFuture<Result<Option<ThreadBinding>, String>> {
+            Box::pin(async move { Err(format!("No thread {thread} here")) })
+        }
+
+        fn call_in_thread(&self, _: ThreadBinding, name: String, _: Value) -> LocalFuture<Result<Value, String>> {
+            Box::pin(async move { Err(format!("No tool {name} here")) })
+        }
+    }
+
+    /// Agents' tools of a machine whose chat's host keeps the threads `0`; a tool
+    /// answers which thread's workspace it ran on.
+    struct Threads(Vec<ThreadBinding>);
+
+    impl AgentTools for Threads {
+        fn call(&self, name: String, _: Value) -> LocalFuture<Result<Value, String>> {
+            Box::pin(async move { Err(format!("{name} names no thread")) })
+        }
+
+        fn thread_binding(&self, thread: String) -> LocalFuture<Result<Option<ThreadBinding>, String>> {
+            let kept = self.0.iter().find(|binding| binding.thread == thread).cloned();
+            Box::pin(async move { Ok(kept) })
+        }
+
+        fn call_in_thread(&self, binding: ThreadBinding, name: String, _: Value) -> LocalFuture<Result<Value, String>> {
+            Box::pin(async move { Ok(serde_json::json!({ "tool": name, "thread": binding.thread })) })
+        }
+    }
+
+    /// Why `result` failed; empty when it did not.
+    fn refusal<T>(result: anyhow::Result<T>) -> String {
+        result.err().map(|error| format!("{error:#}")).unwrap_or_default()
+    }
+
+    /// A notebook's thread `thread`, working in a notebook of its own.
+    fn own_notebook(thread: &str, project: &Path) -> ThreadBinding {
+        ThreadBinding {
+            thread: thread.into(),
+            project: project.to_path_buf(),
+            kind: fixture::KIND.into(),
+            choice: fixture::SCRATCH.into(),
+            provisioning: Provisioning::NewInstance,
+            settings: None,
+            label: None,
+            cwd: project.to_path_buf(),
+            checkout: None,
+            state: BindingState::Ready,
+        }
+    }
+
+    #[test]
+    fn two_clients_attach_different_threads_without_changing_what_shows_here() {
+        let dir = std::env::temp_dir().join(format!("code-code-host-threads-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        let dir = paths::canonical(&dir).unwrap();
+        std::fs::write(dir.join(fixture::MARKER), "").unwrap();
+        let ide = Ide::in_memory(Plugins::new(vec![Box::new(NotebookPlugin)], Vec::new()));
+        ide.update(|ide| ide.open_project(dir.clone())).unwrap();
+        let tools = Rc::new(Threads(vec![own_notebook("t1", &dir), own_notebook("t2", &dir), own_notebook("elsewhere", &dir.join("other"))]));
+        let session = || Session::new(ide.downgrade(), smol::channel::unbounded().0, tools.clone(), Hosts::default());
+        let attach = |session: &mut Session, thread: &str| {
+            let binding = runtime::block_on(session.binding_of(dir.clone(), thread.into()))?;
+            match session.attach_bound(&binding)? {
+                Response::Attached { workspace } => Ok(workspace),
+                _ => anyhow::bail!("not attached"),
+            }
+        };
+        let (mut one, mut two) = (session(), session());
+        let shown = ide.read().active();
+
+        let first = attach(&mut one, "t1").unwrap();
+        let second = attach(&mut two, "t2").unwrap();
+        assert_ne!(first, second);
+        assert_eq!(attach(&mut one, "t1").unwrap(), first, "the thread's workspace opened twice");
+        assert_eq!((ide.read().active(), ide.read().selected_thread()), (shown, None), "attaching a thread's workspace showed it here");
+        assert_eq!(ide.read().projects().len(), 1, "a thread's workspace was listed as a project");
+        assert_eq!(ide.read().owner_of(second), Some((0, Some("t2"))));
+
+        assert!(refusal(attach(&mut one, "elsewhere")).contains("was made for"));
+        assert!(refusal(attach(&mut one, "unknown")).contains("no project's workspace"));
+        let closed = runtime::block_on(two.binding_of(dir.join("closed"), "t2".into()));
+        assert!(refusal(closed).contains("No project"));
+        let _ = std::fs::remove_dir_all(&dir);
     }
 
     #[test]

@@ -28,6 +28,7 @@ mod side_panel;
 mod status_bar;
 mod terminal_panel;
 mod terminal_tabs;
+mod thread_notice;
 mod title_bar;
 pub(crate) mod web_page;
 
@@ -50,6 +51,7 @@ use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
 
 pub use actions::bind_keys;
+pub use thread_notice::{NoticeAction, ThreadNotice};
 
 use crate::panels::changes::{ChangesEvent, ChangesPanel};
 use crate::panels::debug::DebugPanel;
@@ -222,6 +224,9 @@ pub struct WorkspaceView {
     reveal_serial: u64,
     /// The breakpoints and current statement the editors drew last.
     marks_revision: u64,
+    /// What shows in place of the editors, terminals and side panel while the
+    /// project's chat shows a thread whose workspace cannot show.
+    notice: Option<Rc<ThreadNotice>>,
     _subscriptions: Vec<Subscription>,
 }
 
@@ -290,6 +295,7 @@ impl WorkspaceView {
             focus_serial: 0,
             reveal_serial,
             marks_revision: 0,
+            notice: None,
             _subscriptions: subscriptions,
         };
         let tree_search = cx.subscribe_in(this.plugin_tree.search(), window, |this, _, event: &InputEvent, window, cx| {
@@ -638,9 +644,14 @@ impl Render for WorkspaceView {
         let show_terminal = self.model.read().bottom_panel_visible();
         let widths = self.panels.widths(cx);
         let column = self.column_width(widths);
-        let main = match column {
-            Some(ColumnWidth::Fill) => self.right_panel_visible().then(|| self.render_sized_right_panel(cx).into_any_element()),
-            _ => Some(self.render_main(show_terminal, cx).into_any_element()),
+        let main = match (column, self.notice.clone()) {
+            (Some(ColumnWidth::Fill), _) => self.right_panel_visible().then(|| self.render_sized_right_panel(cx).into_any_element()),
+            (_, Some(notice)) if notice.replaces_editors => Some(self.render_notice(&notice, cx).into_any_element()),
+            (_, Some(notice)) => {
+                let main = self.render_main(show_terminal, cx);
+                Some(self.render_notice_bar(&notice, main, cx).into_any_element())
+            }
+            (_, None) => Some(self.render_main(show_terminal, cx).into_any_element()),
         };
         let root = v_flex().relative().size_full().key_context(KEY_CONTEXT).track_focus(&self.focus).bg(background).text_color(foreground);
         Self::handle_actions(root, cx)

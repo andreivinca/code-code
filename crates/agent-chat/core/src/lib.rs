@@ -1,5 +1,6 @@
 // Taken from Agentloft (https://github.com/agentloft/agentloft, Apache-2.0) at 3a35dcf:
-// crates/loft-core/src/lib.rs, and changed: only what threads need is kept.
+// crates/loft-core/src/lib.rs, and changed: only what threads need is kept, and
+// code-code's project threads (their role, IDE binding and worktree) are made here.
 
 //! The core of the chat: Agentloft's core (`loft-core`) cut down to threads.
 //! It handles the clients' requests about projects and threads, runs one
@@ -8,8 +9,10 @@
 //! events and fans them out on a broadcast bus together with ephemeral
 //! streaming deltas.
 //!
-//! Worktrees, pull requests, the browser, devices, terminals, voice and
-//! automations are left out. `thread.rs` still calls into two of them
+//! Agentloft's worktrees, pull requests, the browser, devices, terminals, voice and
+//! automations are left out. The worktrees a project's threads work in are
+//! code-code's own (`worktrees.rs`): made from the commit the original checkout
+//! was at when the thread was made, never cleaned up here. `thread.rs` still calls into two of them
 //! (`pull_requests`, `cleanup`): those modules are kept to what it calls.
 
 mod checkpoints;
@@ -20,6 +23,7 @@ pub mod copilot;
 mod handoff;
 mod item_pages;
 mod limits;
+mod project_threads;
 mod pull_requests;
 mod remote;
 mod suggestions;
@@ -28,6 +32,7 @@ mod suggestions;
 mod thread;
 mod titles;
 mod workbench;
+mod worktrees;
 
 use anyhow::Result;
 use loft_harness::Harness;
@@ -95,6 +100,8 @@ pub struct CoreOptions {
     pub config_file: Option<PathBuf>,
     /// Where uploaded attachments are stored.
     pub attachments_dir: PathBuf,
+    /// Where the worktrees of code-code's project threads are made, one folder each.
+    pub worktrees_dir: PathBuf,
     /// Signals when background login-shell env capture has populated `Core`'s
     /// live env (`None` when env is already ready at construction time).
     pub env_ready: Option<tokio::sync::watch::Receiver<bool>>,
@@ -126,6 +133,7 @@ impl Default for CoreOptions {
             chats_dir: std::env::temp_dir().join("agent-chat-chats"),
             config_file: None,
             attachments_dir: std::env::temp_dir().join("agent-chat-attachments"),
+            worktrees_dir: std::env::temp_dir().join("agent-chat-worktrees"),
             env_ready: None,
         }
     }
@@ -175,6 +183,8 @@ pub struct Core {
     limit_wake: Arc<tokio::sync::Notify>,
     /// The id the next queued message gets.
     queued_ids: std::sync::atomic::AtomicU64,
+    /// Held while a project's thread is made, so a request sent twice makes one thread.
+    creating: tokio::sync::Mutex<()>,
     opts: CoreOptions,
 }
 
@@ -215,7 +225,7 @@ pub(crate) fn agent_input(
     (text, images)
 }
 
-fn internal(e: impl std::fmt::Display) -> ErrorBody {
+pub(crate) fn internal(e: impl std::fmt::Display) -> ErrorBody {
     ErrorBody::new(ErrorCode::Internal, e.to_string())
 }
 
@@ -247,6 +257,7 @@ impl Core {
             limit_wake: Arc::new(tokio::sync::Notify::new()),
             // From the clock, so ids from before a restart aren't given again.
             queued_ids: std::sync::atomic::AtomicU64::new(now_ms().max(0) as u64),
+            creating: tokio::sync::Mutex::new(()),
             opts,
         })
     }
@@ -912,6 +923,48 @@ impl Core {
                 harness,
                 title,
             } => self.create_thread(project_id, harness, title),
+            Request::CreateLeadThread {
+                project_id,
+                harness,
+            } => self.create_lead_thread(project_id, harness),
+            Request::CreateProjectThread {
+                project_id,
+                harness,
+                ide_binding,
+            } => {
+                self.create_project_thread(project_id, harness, ide_binding)
+                    .await
+            }
+            Request::CreateWorktreeThread {
+                project_id,
+                harness,
+                ide_binding,
+            } => {
+                self.create_worktree_thread(project_id, harness, ide_binding)
+                    .await
+            }
+            Request::PrepareThreadWorkspace { thread_id } => {
+                self.thread_call(&thread_id, |reply| ThreadCmd::PrepareWorkspace { reply })
+                    .await
+            }
+            Request::GetThreadWorkspace { thread_id } => self.get_thread_workspace(&thread_id),
+            Request::SetThreadWorkspace {
+                thread_id,
+                worktree,
+                base,
+            } => {
+                if base.is_some() {
+                    return Err(ErrorBody::new(
+                        ErrorCode::BadRequest,
+                        "a thread's worktree starts where it was pinned when the thread was made",
+                    ));
+                }
+                self.thread_call(&thread_id, |reply| ThreadCmd::SetWorkspace {
+                    worktree,
+                    reply,
+                })
+                .await
+            }
             Request::SendMessage {
                 thread_id,
                 text,
@@ -1086,7 +1139,14 @@ impl Core {
             Request::ListThreads {
                 query, project_id, ..
             } => Ok(Response::Json {
-                value: self.list_threads_json(query.as_deref(), project_id.as_ref())?,
+                value: self.list_threads_json(query.as_deref(), project_id.as_ref(), None)?,
+            }),
+            Request::ListProjectThreads {
+                project_id,
+                owner,
+                query,
+            } => Ok(Response::Json {
+                value: self.list_threads_json(query.as_deref(), Some(&project_id), Some(&owner))?,
             }),
             Request::ThreadOutcome { thread_id, .. } => Ok(Response::Json {
                 value: self.thread_outcome(&thread_id)?,
@@ -1177,6 +1237,21 @@ impl Core {
         harness: HarnessId,
         title: Option<String>,
     ) -> CoreResult<Response> {
+        let thread = self.new_thread(project_id, harness, title)?;
+        self.commit(vec![Event::ThreadCreated {
+            thread: thread.clone(),
+        }])?;
+        Ok(Response::Thread { thread })
+    }
+
+    /// A new thread of the project `project_id` with its project's and its agent's
+    /// defaults, working in the project's folder, not yet stored.
+    pub(crate) fn new_thread(
+        &self,
+        project_id: ProjectId,
+        harness: HarnessId,
+        title: Option<String>,
+    ) -> CoreResult<Thread> {
         let project = self
             .with_store(|s| s.project(&project_id))?
             .ok_or_else(|| ErrorBody::new(ErrorCode::NotFound, "project not found"))?;
@@ -1201,7 +1276,7 @@ impl Core {
         let own = d.agent.as_ref() == Some(&harness);
         let model = d.model.clone().filter(|_| own).or(model);
         let effort = d.effort.clone().filter(|_| own).or(effort);
-        let thread = Thread {
+        Ok(Thread {
             id: ThreadId::new(),
             project_id,
             title: title.unwrap_or_else(|| "New thread".into()),
@@ -1228,11 +1303,10 @@ impl Core {
             suggestion: None,
             handover: None,
             harness_sessions: Default::default(),
-        };
-        self.commit(vec![Event::ThreadCreated {
-            thread: thread.clone(),
-        }])?;
-        Ok(Response::Thread { thread })
+            role: None,
+            ide_binding: None,
+            checkout_origin: None,
+        })
     }
 
     /// Stop a thread's running turn, and the turns of the threads its agent
@@ -1269,7 +1343,7 @@ impl Core {
         if stopped { Ok(Response::Ok) } else { own }
     }
 
-    async fn thread_call(
+    pub(crate) async fn thread_call(
         self: &Arc<Self>,
         thread_id: &ThreadId,
         make: impl FnOnce(oneshot::Sender<CoreResult<Response>>) -> ThreadCmd,
@@ -1303,15 +1377,24 @@ impl Core {
     /// a chat, its own folder, then erase it from the store. Agentloft also
     /// removes the thread's worktree; the chat makes none.
     async fn delete_thread(&self, id: &ThreadId) -> CoreResult<Response> {
-        let thread = self
-            .with_store(|s| s.thread(id))?
-            .ok_or_else(|| ErrorBody::new(ErrorCode::NotFound, "thread not found"))?;
         let handle = lock(&self.threads).remove(id);
         if let Some(handle) = handle {
             let (tx, rx) = oneshot::channel();
             if handle.send(ThreadCmd::Shutdown { done: tx }).is_ok() {
                 let _ = tokio::time::timeout(Duration::from_secs(10), rx).await;
             }
+        }
+        let thread = self
+            .with_store(|s| s.thread(id))?
+            .ok_or_else(|| ErrorBody::new(ErrorCode::NotFound, "thread not found"))?;
+        if matches!(
+            thread.workspace,
+            loft_protocol::ThreadWorkspace::Worktree { .. }
+        ) {
+            return Err(ErrorBody::new(
+                ErrorCode::Conflict,
+                "A thread is kept while its worktree is: its work is only there.",
+            ));
         }
         let attachments = self.opts().attachments_dir.join(id.as_str());
         let chats = self.opts().chats_dir.clone();

@@ -34,6 +34,7 @@ pub mod keymap;
 pub mod layout;
 mod model_picker;
 pub mod panel;
+pub mod project_threads;
 // Copied from Agentloft with little or no change: the parts only its full app
 // uses stay, so taking a newer version stays a copy.
 #[allow(dead_code)]

@@ -48,7 +48,11 @@ fn brief(config: &ServerConfig) -> String {
     };
     format!(
         "It is a {} server at {}:{}, signed in as `{user}`. run_query runs SQL on it, in `context` (a database; \
-         list_query_contexts lists them), else in {database}; get_tree lists its databases and what they hold.",
+         list_query_contexts lists them), else in {database}: PostgreSQL statement by statement, SQL Server batch by \
+         batch (GO lines). get_tree lists its databases, their tables, views, procedures and functions, then a table's \
+         columns, keys and indexes. Edit Top 200 Rows and Design open editable grids, whose changes apply as UPDATE, \
+         INSERT and DELETE by primary key, or ALTER TABLE, in one transaction. For edit_project, a connection string wins \
+         over host, port, user and database: to change those, give a new connection_string, or an empty one with the fields.",
         config.engine.label(),
         config.host,
         config.port

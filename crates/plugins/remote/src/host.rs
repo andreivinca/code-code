@@ -61,6 +61,9 @@ pub struct Host {
     forms: RefCell<Vec<(String, Form)>>,
     /// The warning to show when its code-code speaks another protocol, once it said.
     mismatch: RefCell<Option<String>>,
+    /// The protocol its code-code speaks, once it said; `None` too from code-codes
+    /// older than the number.
+    protocol: Cell<Option<u32>>,
     /// Where the machine's list of projects goes each time it changes, while this
     /// connection follows it.
     projects: Followed<Vec<RemoteProjectInfo>>,
@@ -169,6 +172,7 @@ impl Host {
             openings: RefCell::new(Vec::new()),
             forms: RefCell::new(Vec::new()),
             mismatch: RefCell::new(None),
+            protocol: Cell::new(None),
             projects: Followed::new(),
             machines: Followed::new(),
             tunnels: RefCell::new(HashMap::new()),
@@ -493,7 +497,11 @@ impl Host {
     /// as it arrives.
     fn request_attach(&self, copy: &Model<Replica>) -> Answer {
         let path = copy.read().path().to_path_buf();
-        self.request_then(Request::Attach { path }, Then::Attach(copy.downgrade()))
+        let request = match copy.read().thread() {
+            Some(thread) => Request::AttachThread { project_path: path, thread_id: thread.to_string() },
+            None => Request::Attach { path },
+        };
+        self.request_then(request, Then::Attach(copy.downgrade()))
     }
 
     /// Stop showing the workspace the other machine knows as `workspace`.
@@ -508,6 +516,25 @@ impl Host {
             Response::Tool(value) => Ok(value),
             _ => anyhow::bail!("Unexpected answer to a tool call"),
         }
+    }
+
+    /// Run MCP tool `name` there, on the workspace thread `thread` of the chat of the
+    /// project at `path` works in.
+    pub async fn call_thread_tool(&self, path: PathBuf, thread: String, name: String, args: Value) -> anyhow::Result<Value> {
+        let answer = self.request(Request::ThreadTool { project_path: path, thread_id: thread, name, args });
+        match Self::ask(answer).await.map_err(|error| self.explained(error, true))? {
+            Response::Tool(value) => Ok(value),
+            _ => anyhow::bail!("Unexpected answer to a tool call"),
+        }
+    }
+
+    /// Why a request failed, `error` as the machine said it: for a request about a
+    /// chat thread's workspace (`of_thread`) to a code-code too old to show one, that.
+    fn explained(&self, error: anyhow::Error, of_thread: bool) -> anyhow::Error {
+        if !of_thread || protocol::shows_threads(self.protocol.get()) {
+            return error;
+        }
+        anyhow::anyhow!("{} runs a code-code too old to show a chat thread's workspace: update code-code there ({error:#})", self.machine)
     }
 
     /// Send a frontend's command to the workspace `copy` shows. An editor's new text
@@ -533,8 +560,9 @@ impl Host {
 
     fn on_message(&self, message: ServerMessage) {
         match message {
-            ServerMessage::Welcome { version, frontend, computer, home, protocol, openings, forms } => {
+            ServerMessage::Welcome { version, frontend, computer, home, protocol, openings, forms, .. } => {
                 *self.mismatch.borrow_mut() = protocol::mismatch(&version, protocol);
+                self.protocol.set(protocol);
                 self.frontend.set(Some(frontend));
                 *self.computer.borrow_mut() = Some(computer).filter(|computer| !computer.is_empty());
                 *self.home.borrow_mut() = home;
@@ -605,13 +633,15 @@ impl Host {
 
     /// The other machine answered request `id`: the answer does here what the request
     /// said it would, then goes to whoever waits for it.
-    fn on_response(&self, id: u64, result: Result<Response, String>) {
+    fn on_response(&self, id: u64, mut result: Result<Response, String>) {
         let Some(PendingRequest { reply, then }) = self.pending.borrow_mut().remove(&id) else {
             return;
         };
         match then {
             Some(Then::Attach(copy)) => {
                 if let Some(copy) = copy.upgrade() {
+                    let of_thread = copy.read().thread().is_some();
+                    result = result.map_err(|error| format!("{:#}", self.explained(anyhow::Error::msg(error), of_thread)));
                     self.on_attached(&copy, &result);
                 }
             }

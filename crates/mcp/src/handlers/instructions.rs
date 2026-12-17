@@ -1,14 +1,27 @@
-//! The user's suggestions for agents, a file of the code-code app rather than of a project.
+//! The user's suggestions for agents, a file of the code-code app rather than of a project,
+//! and what the handshake tells the caller with them.
 
-use code_code_core::agent_instructions;
+use code_code_core::agent_instructions::{self, Suggestions};
 use code_code_core::handle::WorkspaceHandle;
 use code_code_core::runtime::Model;
 use code_code_core::workspace::Command;
 use code_code_core::Ide;
 use serde_json::{Value, json};
 
-pub(super) fn get_agent_instructions() -> anyhow::Result<Value> {
-    Ok(json!({ "path": agent_instructions::path(), "text": agent_instructions::read() }))
+use crate::caller::Calling;
+use crate::protocol;
+
+/// The user's suggestions (`text`; empty when there are none, or when the file still
+/// holds the suggestions code-code no longer gives, which `retired` says), and what the
+/// handshake tells the caller who `calling` is (`instructions`).
+pub(super) fn get_agent_instructions(calling: &Calling) -> anyhow::Result<Value> {
+    let retired = agent_instructions::suggestions() == Suggestions::Retired;
+    Ok(json!({
+        "path": agent_instructions::path(),
+        "text": agent_instructions::read(),
+        "retired": retired,
+        "instructions": protocol::instructions(calling),
+    }))
 }
 
 /// Show the file in a tab of the workspace shown: the active project's, else the start page's.

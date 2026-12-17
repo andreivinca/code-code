@@ -14,3 +14,6 @@ serde_json.workspace = true
 smol.workspace = true
 dirs = "6"
 url = "2"
+
+[dev-dependencies]
+code-code-core = { workspace = true, features = ["fixture"] }

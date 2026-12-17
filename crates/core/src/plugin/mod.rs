@@ -12,10 +12,13 @@
 
 pub mod diagnostics;
 pub mod export;
+#[cfg(any(test, feature = "fixture"))]
+pub mod fixture;
 mod folder;
 pub mod icons;
 pub mod remote;
 mod run;
+pub mod thread_workspace;
 pub mod view;
 
 use std::any::Any;
@@ -25,6 +28,7 @@ use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
 pub use folder::{FolderProject, ProjectFolder};
+pub use thread_workspace::{ConfiguredThread, Provisioning, Requester, ThreadChoice, ThreadChoices, ThreadContext, ThreadSettings};
 pub use run::{
     App, BuildPlan, BuildScope, CommandLine, Configuration, DebugAdapter, DebugLaunch, DebugSetup, Diagnostic, RunChoice, RunMenu, RunSection, STARTUP_TITLE,
     StartPlan, save_text, saved_text, unknown_section,
@@ -59,9 +63,20 @@ pub trait ProjectPlugin {
     /// The icon of its projects: an SVG with a 24×24 view box.
     fn icon(&self) -> &'static str;
 
+    /// The color its projects' icons are drawn in, as `0xRRGGBB` (its language's);
+    /// `None` for the program's accent.
+    fn color(&self) -> Option<u32> {
+        None
+    }
+
     /// The tools its projects need that are missing, to install in the background the
     /// first time one of its projects is listed; `None` when nothing is missing.
     fn missing_tools(&self) -> Option<ToolInstall>;
+
+    /// What its projects can show besides their files.
+    fn capabilities(&self) -> Capabilities {
+        Capabilities::default()
+    }
 
     /// The tools agents can call on its projects, as MCP's `tools/list` describes them;
     /// [`ProjectModel::call_agent_tool`] runs them.
@@ -98,6 +113,59 @@ pub trait ProjectPlugin {
     fn edit(&self, path: &Path, values: &FormValues) -> anyhow::Result<()> {
         let _ = (path, values);
         anyhow::bail!("This kind of project is not edited")
+    }
+
+    /// What a new chat thread of the project at `path` can work in. Unless the plugin
+    /// says otherwise, every thread shares the original project; a plugin of files
+    /// offers [`thread_workspace::checkout_choices`].
+    fn thread_choices(&self, path: &Path) -> PluginFuture<ThreadChoices> {
+        let _ = path;
+        Box::pin(std::future::ready(Ok(ThreadChoices::original_only())))
+    }
+
+    /// Check `values`, typed in the form of `choice`, on this machine, and say what
+    /// the thread keeps of them: no secret, which stays in the plugin's own storage.
+    /// The registry has checked that the choice is offered and its required fields
+    /// filled.
+    fn configure_thread(&self, path: &Path, choice: &ThreadChoice, values: &FormValues) -> PluginFuture<ConfiguredThread> {
+        let _ = (path, choice, values);
+        thread_workspace::no_settings()
+    }
+
+    /// The model of the project at `path` for a thread whose choice makes it one of its
+    /// own ([`Provisioning::NewInstance`]); the engine asks once for each live thread,
+    /// and again after a restart. It owns what it opens, which ends with it.
+    fn open_thread(&self, path: &Path, context: &ThreadContext) -> anyhow::Result<Box<dyn ProjectModel>> {
+        let _ = context;
+        self.open(path)
+    }
+}
+
+/// What the projects of a plugin have, said before any is open: whether they work in
+/// their folder's files, so Git and the Changes panel look there, and what they show
+/// besides, so agents are offered only the tools some kind of project takes.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Capabilities {
+    /// The project is its folder's files (`true` unless the plugin says otherwise); a
+    /// folder of settings (a SQL server's) is not, even inside a Git repository.
+    pub files: bool,
+    /// A tree in place of the files ([`ProjectModel::tree_title`]).
+    pub tree: bool,
+    /// Documents whose text runs ([`ProjectModel::text_runner`]).
+    pub runs_text: bool,
+}
+
+impl Default for Capabilities {
+    /// A project of files, and nothing more.
+    fn default() -> Self {
+        Self { files: true, tree: false, runs_text: false }
+    }
+}
+
+impl Capabilities {
+    /// What either `self` or `other` has.
+    pub fn union(self, other: Capabilities) -> Capabilities {
+        Capabilities { files: self.files || other.files, tree: self.tree || other.tree, runs_text: self.runs_text || other.runs_text }
     }
 }
 
@@ -381,6 +449,12 @@ pub trait ProjectModel {
     }
 }
 
+/// A future that fails because no plugin opens projects of `kind`.
+fn no_plugin_for<T: 'static>(kind: &str, path: &Path) -> PluginFuture<T> {
+    let error = anyhow::anyhow!("code-code has no plugin for {kind} projects ({})", path.display());
+    Box::pin(std::future::ready(Err(error)))
+}
+
 /// The plugins the app registered when it started.
 pub struct Plugins {
     projects: Vec<Box<dyn ProjectPlugin>>,
@@ -395,6 +469,26 @@ impl Plugins {
     /// The project plugins.
     pub fn iter(&self) -> impl Iterator<Item = &dyn ProjectPlugin> {
         self.projects.iter().map(|p| p.as_ref())
+    }
+
+    /// What the projects of some plugin, or a plain folder, have.
+    pub fn capabilities(&self) -> Capabilities {
+        self.iter().fold(Capabilities::default(), |all, plugin| all.union(plugin.capabilities()))
+    }
+
+    /// Whether projects of `kind` work in their folder's files: a plain folder's do, a
+    /// plugin's unless it says otherwise, and those of a kind no plugin opens are not
+    /// looked into.
+    pub fn works_in_files(&self, kind: &str) -> bool {
+        match kind {
+            FOLDER_KIND => true,
+            kind => self.by_kind(kind).is_some_and(|plugin| plugin.capabilities().files),
+        }
+    }
+
+    /// How the projects of each plugin are drawn.
+    pub fn looks(&self) -> Vec<icons::KindLook> {
+        self.iter().map(icons::KindLook::of).collect()
     }
 
     pub fn remotes(&self) -> &RemotePlugins {
@@ -427,6 +521,47 @@ impl Plugins {
     /// The plugins whose projects are made from a form, with their forms.
     pub fn creation_forms(&self) -> Vec<(&'static str, Form)> {
         self.iter().filter_map(|plugin| plugin.creation_form().map(|form| (plugin.kind(), form))).collect()
+    }
+
+    /// What a new chat thread of the project at `path`, of `kind`, can work in: a plain
+    /// folder's checkout choices, else its plugin's, checked.
+    pub fn thread_choices(&self, path: &Path, kind: &str) -> PluginFuture<ThreadChoices> {
+        let choices = match kind {
+            FOLDER_KIND => thread_workspace::checkout_choices(path),
+            _ => match self.by_kind(kind) {
+                Some(plugin) => plugin.thread_choices(path),
+                None => return no_plugin_for(kind, path),
+            },
+        };
+        Box::pin(async move {
+            let choices = choices.await?;
+            choices.validate()?;
+            Ok(choices)
+        })
+    }
+
+    /// Check `values` typed for choice `choice` of a new thread of the project at
+    /// `path`, of `kind`, and say what the thread keeps of them. `choices` are what the
+    /// project offers now, just listed: a plugin may have changed since the user chose.
+    pub fn configure_thread(&self, path: &Path, kind: &str, choices: &ThreadChoices, choice: &str, values: &FormValues) -> PluginFuture<ConfiguredThread> {
+        let Some(offered) = choices.get(choice) else {
+            let error = anyhow::anyhow!("This project's threads can no longer work in \"{choice}\"");
+            return Box::pin(std::future::ready(Err(error)));
+        };
+        if let Err(error) = thread_workspace::ensure_choosable(offered, values) {
+            return Box::pin(std::future::ready(Err(error)));
+        }
+        match self.by_kind(kind) {
+            Some(plugin) => plugin.configure_thread(path, offered, values),
+            None => thread_workspace::no_settings(),
+        }
+    }
+
+    /// The model of the project at `path`, of `kind`, for a thread that has one of its
+    /// own ([`Provisioning::NewInstance`]).
+    pub fn open_thread(&self, path: &Path, kind: &str, context: &ThreadContext) -> anyhow::Result<Project> {
+        let plugin = self.by_kind(kind).ok_or_else(|| anyhow::anyhow!("code-code has no plugin for {kind} projects ({})", path.display()))?;
+        Ok(Project::new(plugin.kind(), plugin.open_thread(path, context)?))
     }
 
     /// The agent tools of every plugin, with the kind of project each one is for.

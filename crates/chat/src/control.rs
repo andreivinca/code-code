@@ -13,7 +13,7 @@ use loft_protocol::{
 use serde_json::{Value, json};
 
 use crate::runtime;
-use crate::threads::{connect, json_of, thread_or_latest};
+use crate::threads::{Chat, connect, json_of, thread_or_latest};
 
 /// What a thread runs with, as the composer's pickers set it. `None` leaves it as it
 /// is; `Some(None)` goes back to the default.
@@ -36,12 +36,12 @@ pub enum QueueAction {
     SendNow { id: u64 },
 }
 
-/// Change what `thread` of the folder `dir` runs with as `settings` say, its title to
+/// Change what `thread` of `chat` runs with as `settings` say, its title to
 /// `title`, and whether it carries on by itself once its agent's usage limit resets;
 /// answers the thread's id.
 pub async fn configure(
     link: ChatLink,
-    dir: String,
+    chat: Chat,
     thread: Option<String>,
     settings: Settings,
     title: Option<String>,
@@ -49,7 +49,7 @@ pub async fn configure(
 ) -> anyhow::Result<Value> {
     runtime::run(async move {
         let client = connect(link).await?;
-        let thread_id = thread_or_latest(&client, dir, thread).await?;
+        let thread_id = thread_or_latest(&client, &chat, thread).await?;
         apply(&client, &thread_id, settings).await?;
         if let Some(title) = title {
             client.request(Request::RenameThread { thread_id: thread_id.clone(), title }).await?;
@@ -74,11 +74,11 @@ pub async fn models(link: ChatLink, agent: String) -> anyhow::Result<Value> {
     .await
 }
 
-/// Answer `request`, an approval or a question the agent of `thread` of the folder
-/// `dir` waits on, with `decision` and what `reply` says.
+/// Answer `request`, an approval or a question the agent of `thread` of `chat` waits
+/// on, with `decision` and what `reply` says.
 pub async fn respond(
     link: ChatLink,
-    dir: String,
+    chat: Chat,
     thread: Option<String>,
     request: String,
     decision: DecisionKind,
@@ -86,7 +86,7 @@ pub async fn respond(
 ) -> anyhow::Result<Value> {
     runtime::run(async move {
         let client = connect(link).await?;
-        let thread_id = thread_or_latest(&client, dir, thread).await?;
+        let thread_id = thread_or_latest(&client, &chat, thread).await?;
         let request_id = RequestId(request);
         client.request(Request::RespondRequest { thread_id: thread_id.clone(), request_id: request_id.clone(), decision, reply }).await?;
         Ok(json!({ "thread_id": thread_id, "request_id": request_id, "decision": decision }))
@@ -94,11 +94,11 @@ pub async fn respond(
     .await
 }
 
-/// Do `action` with a message in the queue of `thread` of the folder `dir`.
-pub async fn queue(link: ChatLink, dir: String, thread: Option<String>, action: QueueAction) -> anyhow::Result<Value> {
+/// Do `action` with a message in the queue of `thread` of `chat`.
+pub async fn queue(link: ChatLink, chat: Chat, thread: Option<String>, action: QueueAction) -> anyhow::Result<Value> {
     runtime::run(async move {
         let client = connect(link).await?;
-        let thread_id = thread_or_latest(&client, dir, thread).await?;
+        let thread_id = thread_or_latest(&client, &chat, thread).await?;
         let request = match action {
             QueueAction::Remove { id } => Request::Dequeue { thread_id: thread_id.clone(), id },
             QueueAction::Move { id, to } => Request::MoveQueued { thread_id: thread_id.clone(), id, to },
@@ -110,12 +110,11 @@ pub async fn queue(link: ChatLink, dir: String, thread: Option<String>, action: 
     .await
 }
 
-/// Send what was asked in `turn` of `thread` of the folder `dir` again, as a new
-/// turn; its last turn when it names none.
-pub async fn retry(link: ChatLink, dir: String, thread: Option<String>, turn: Option<String>) -> anyhow::Result<Value> {
+/// Send what was asked in `turn` of `thread` of `chat` again, as a new turn; its last turn when it names none.
+pub async fn retry(link: ChatLink, chat: Chat, thread: Option<String>, turn: Option<String>) -> anyhow::Result<Value> {
     runtime::run(async move {
         let client = connect(link).await?;
-        let thread_id = thread_or_latest(&client, dir, thread).await?;
+        let thread_id = thread_or_latest(&client, &chat, thread).await?;
         let turn_id = match turn {
             Some(turn) => TurnId(turn),
             None => last_turn(&client, &thread_id).await?,
@@ -126,11 +125,11 @@ pub async fn retry(link: ChatLink, dir: String, thread: Option<String>, turn: Op
     .await
 }
 
-/// The report of `kind` the agent of `thread` of the folder `dir` gives about itself.
-pub async fn agent_info(link: ChatLink, dir: String, thread: Option<String>, kind: AgentInfoKind) -> anyhow::Result<Value> {
+/// The report of `kind` the agent of `thread` of `chat` gives about itself.
+pub async fn agent_info(link: ChatLink, chat: Chat, thread: Option<String>, kind: AgentInfoKind) -> anyhow::Result<Value> {
     runtime::run(async move {
         let client = connect(link).await?;
-        let thread_id = thread_or_latest(&client, dir, thread).await?;
+        let thread_id = thread_or_latest(&client, &chat, thread).await?;
         let Response::AgentInfo { info } = client.request(Request::AgentInfo { thread_id, kind }).await? else {
             anyhow::bail!("The chat's host did not answer with the agent's report");
         };

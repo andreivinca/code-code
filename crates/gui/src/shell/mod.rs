@@ -19,6 +19,7 @@ mod machines;
 mod project_keys;
 mod projects;
 mod projects_panel;
+mod thread_selection;
 mod window_tools;
 
 use std::collections::HashMap;
@@ -44,7 +45,7 @@ pub use projects_panel::ProjectsPanel;
 use window_tools::DesktopWindowTools;
 use crate::ui::toasts::Toasts;
 use crate::updates;
-use crate::workspace::{Panels, RemoteCommand, WorkspaceEvent, WorkspaceView};
+use crate::workspace::{Panels, RemoteCommand, ThreadNotice, WorkspaceEvent, WorkspaceView};
 
 pub struct Shell {
     ide: Model<Ide>,
@@ -72,6 +73,9 @@ pub struct Shell {
     /// Where the folder chosen in the palette goes, while a machine's flow that
     /// chooses one runs.
     folder_choice: Option<smol::channel::Sender<PathBuf>>,
+    /// What shows in place of the editors of a project's original workspace, by its
+    /// id, while the project's chat shows a thread whose workspace cannot show.
+    notice: Option<(WorkspaceId, Rc<ThreadNotice>)>,
 }
 
 impl Shell {
@@ -92,7 +96,7 @@ impl Shell {
         let toasts = cx.new(|_| Toasts::default());
         let lead = cx.new(|_| LeadPanel::new(weak.clone(), ide.clone(), opener.clone(), ide.read().state().clone()));
         let chat = cx.new(|_| ChatPanel::new(weak.clone(), ide.clone(), opener, ide.read().state().clone()));
-        let mut this = Self { ide, projects, lead, chat, views: HashMap::new(), shown: None, focus_left: false, toasts, open_commands, remote_commands, form: None, folder_choice: None };
+        let mut this = Self { ide, projects, lead, chat, views: HashMap::new(), shown: None, focus_left: false, toasts, open_commands, remote_commands, form: None, folder_choice: None, notice: None };
         this.listen(window, cx);
         this.keep_focus(window, cx);
         Self::open_pages(opened_pages, cx);
@@ -232,6 +236,7 @@ impl Shell {
             let shown = *id == current;
             view.update(cx, |view, cx| view.set_shown(shown, window, cx));
         }
+        self.show_notice(cx);
         let title = {
             let ide = self.ide.read();
             ide.active().map(|ix| format!("{} - code-code", ide.projects()[ix].name()))

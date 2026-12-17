@@ -17,3 +17,6 @@ lsp-types.workspace = true
 base64 = "0.22"
 percent-encoding = "2"
 strum = { version = "0.28", features = ["derive"] }
+
+[dev-dependencies]
+code-code-core = { workspace = true, features = ["fixture"] }

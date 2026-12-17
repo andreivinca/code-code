@@ -13,6 +13,7 @@ code itself is written by coding agents.
 | [MCP server](mcp.md) | Tool reference for coding agents and client setup |
 | [Decisions](decisions.md) | Why things are the way they are (decision log) |
 | [Roadmap](roadmap.md) | What is done, what is next, known issues |
+| [Thread workspace plan](thread-workspaces.md) | Proposed thread selection, Git worktrees, IDE routing, implementation steps and tests |
 | [Mobile implementation plan](mobile.md) | Remote-only GPUI client for Android and iPhone, shared chat and milestones |
 | [Development](development.md) | Building, testing, conventions, pitfalls |
 

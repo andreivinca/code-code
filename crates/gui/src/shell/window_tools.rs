@@ -112,7 +112,7 @@ impl WindowTools for DesktopWindowTools {
             json!({
                 "name": SHOW_CHAT,
                 "title": "Show a project's chat",
-                "description": "Show a project with its chat with coding agents in the window's Chat panel, right of the Projects panel, on its list of threads or at `thread`; or hide the panel. The panel always shows the chat of the project shown, so switching projects switches chats. Use it to show the user a thread you started with send_chat_message. The chat's work goes through list_chat_threads, send_chat_message, get_chat_thread and stop_chat, whether it shows or not. Remembered. Returns the project whose chat shows, or null.",
+                "description": "Show a project with its chat with coding agents in the window's Chat panel, right of the Projects panel, on its list of threads or at `thread`; or hide the panel. The panel always shows the chat of the project shown, so switching projects switches chats; with `thread`, the project shows the workspace that thread works in (its own worktree, when it has one) beside it. Use it only when the user wants to see a thread you started with send_chat_message: it changes what they see. The chat's work goes through list_chat_threads, send_chat_message, get_chat_thread and stop_chat, whether it shows or not. Remembered. Returns the project whose chat shows, or null.",
                 "inputSchema": {
                     "type": "object",
                     "properties": {
@@ -126,7 +126,7 @@ impl WindowTools for DesktopWindowTools {
             json!({
                 "name": CLOSE_CHAT_THREAD,
                 "title": "Close a chat thread",
-                "description": "Close a thread of a project's chat in the window's Chat panel, as its × in the drop-down of the dots beside the Threads button does: it stops being active (it loses its dot) and stays in the chat's list of threads, where opening it makes it active again. A thread becomes active when it shows in the panel (show_chat with `thread`) or starts working; one idle for a day closes by itself. Returns the chat's active threads left.",
+                "description": "Close a thread of a project's chat in the window's Chat panel, as its × in the drop-down of the dots beside the Threads button does: it stops being active (it loses its dot) and stays in the chat's list of threads, where opening it makes it active again; its agent, its workspace and its files stay as they are. A thread becomes active when it shows in the panel (show_chat with `thread`) or starts working; one idle for a day closes by itself. Returns the chat's active threads left.",
                 "inputSchema": {
                     "type": "object",
                     "properties": {

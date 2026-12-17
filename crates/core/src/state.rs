@@ -68,6 +68,10 @@ pub struct AppState {
     /// with their own.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub chat_threads_elsewhere: Vec<ChatThreadElsewhere>,
+    /// The thread each project showed last with the workspace it works in; a project
+    /// not here showed its original workspace.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub thread_selections: Vec<ThreadSelection>,
     /// Height of the bottom panel (a project's terminals), in pixels.
     pub bottom_panel_height: Option<f32>,
     /// Height of the results under a query that ran, in pixels.
@@ -115,6 +119,18 @@ pub struct ChatThread {
     pub machine: Option<String>,
     /// The folder they work in there.
     pub dir: String,
+    /// The thread's id.
+    pub thread: String,
+}
+
+/// The thread a project showed last, with the workspace that thread works in.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ThreadSelection {
+    /// The machine the project is on; `None` for this one.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub machine: Option<String>,
+    /// The project: what was opened, a project file or a folder.
+    pub project: PathBuf,
     /// The thread's id.
     pub thread: String,
 }
@@ -348,6 +364,12 @@ pub fn path_key(path: &Path) -> String {
     }
 }
 
+/// The key of the session of chat thread `thread`'s own instance of the project at
+/// `path`: beside the path's own, which the original project keeps.
+fn thread_session_key(path: &Path, thread: &str) -> String {
+    format!("{}#thread={thread}", path_key(path))
+}
+
 /// How code-code spelled `path` as a key before keys kept their case on every
 /// platform: in lowercase.
 pub fn legacy_path_key(path: &Path) -> String {
@@ -462,6 +484,17 @@ impl AppState {
         self.sessions.get(&path_key(path)).or_else(|| self.sessions.get(&self.legacy_session_key(path)?))
     }
 
+    /// The session of chat thread `thread`'s own instance of the project at `path`.
+    pub fn thread_project_mut(&mut self, path: &Path, thread: &str) -> &mut ProjectState {
+        self.sessions.entry(thread_session_key(path, thread)).or_default()
+    }
+
+    /// The session of chat thread `thread`'s own instance of the project at `path`, if
+    /// it has one.
+    pub fn thread_project(&self, path: &Path, thread: &str) -> Option<&ProjectState> {
+        self.sessions.get(&thread_session_key(path, thread))
+    }
+
     /// The key of `path`'s session as an older code-code saved it, lowercased, when
     /// it can only be that project's: no other file is spelled that way.
     fn legacy_session_key(&self, path: &Path) -> Option<String> {
@@ -517,6 +550,27 @@ impl AppState {
         if let Some(thread) = thread {
             self.chat_threads.push(ChatThread { machine: machine.map(str::to_string), dir: dir.to_string(), thread });
         }
+    }
+
+    /// The thread the project at `project` on `machine` (this one for `None`) showed
+    /// last with its workspace.
+    pub fn thread_selection(&self, machine: Option<&str>, project: &Path) -> Option<String> {
+        let shown = |selection: &&ThreadSelection| selection.machine.as_deref() == machine && paths::same_path(&selection.project, project);
+        self.thread_selections.iter().find(shown).map(|selection| selection.thread.clone())
+    }
+
+    /// Remember that the project at `project` on `machine` shows `thread` with its
+    /// workspace, or its original workspace for `None`.
+    pub fn set_thread_selection(&mut self, machine: Option<&str>, project: &Path, thread: Option<String>) -> bool {
+        let before = self.thread_selection(machine, project);
+        if before == thread {
+            return false;
+        }
+        self.thread_selections.retain(|selection| selection.machine.as_deref() != machine || !paths::same_path(&selection.project, project));
+        if let Some(thread) = thread {
+            self.thread_selections.push(ThreadSelection { machine: machine.map(str::to_string), project: project.to_path_buf(), thread });
+        }
+        true
     }
 
     /// The threads the chat of folder `dir` on `machine` (this one for `None`) started

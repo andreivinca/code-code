@@ -5,12 +5,14 @@
 
 use std::time::{Duration, Instant};
 
-use agent_chat_connect::{latest_thread, start_thread};
+use agent_chat_connect::{start_lead_thread, start_thread, thread_workspace};
 use code_code_core::chat::ChatLink;
+use code_code_core::plugin::{ConfiguredThread, ThreadChoice};
 use loft_client::Client;
-use loft_protocol::{Attachment, ClientKind, HarnessId, ReadDetail, Request, Response, ThreadId};
+use loft_protocol::{Attachment, ClientKind, HarnessId, ReadDetail, Request, Response, ThreadId, ThreadWorkspace};
 use serde_json::{Value, json};
 
+use crate::bindings::{Owner, make};
 use crate::control::{Settings, apply};
 use crate::link::stream;
 use crate::runtime;
@@ -24,24 +26,45 @@ const WORKING: [&str; 2] = ["running", "waiting_on_background_work"];
 /// The agent a new thread runs when the call names none.
 pub const DEFAULT_AGENT: &str = HarnessId::CLAUDE;
 
-/// Which thread of a project's folder a message goes to.
+/// A chat on its machine's host: the folder its agents work in, and for a project's chat
+/// the IDE project whose threads it lists.
+#[derive(Clone, Debug)]
+pub struct Chat {
+    pub dir: String,
+    /// The path of the IDE project the chat is of, as code-code lists it: its threads are
+    /// those bound to it and those bound to none. `None` for the Lead's chat, and for a
+    /// folder's, which list every thread of the folder.
+    pub owner: Option<String>,
+}
+
+/// Which thread of a chat a message goes to.
 pub enum Thread {
     /// The one with this id.
     Id(String),
-    /// The one that changed last; a new one with this agent when there is none.
-    Latest { agent: String },
-    /// A new one with this agent.
-    New { agent: String },
+    /// The one that changed last; a new one with this agent, made as `new` says, when
+    /// there is none.
+    Latest { agent: String, new: NewThread },
+    /// A new one with this agent, made as `new` says.
+    New { agent: String, new: NewThread },
 }
 
-/// The threads of the folder `dir` and the threads `elsewhere` its chat started in other
-/// folders, the one that changed last first.
-pub async fn list(link: ChatLink, dir: String, elsewhere: Vec<String>) -> anyhow::Result<Value> {
+/// How a new thread is made.
+pub enum NewThread {
+    /// In the chat's folder, bound to no workspace, as every thread was before.
+    InFolder,
+    /// A thread of the machine's Lead.
+    Lead,
+    /// A thread of `owner`, working where `choice` (one of the choices its plugin offers)
+    /// says, with the settings the plugin kept of it.
+    Project { owner: Owner, choice: Box<ThreadChoice>, configured: ConfiguredThread },
+}
+
+/// The threads of `chat` and the threads `elsewhere` it started in other folders, the
+/// one that changed last first.
+pub async fn list(link: ChatLink, chat: Chat, elsewhere: Vec<String>) -> anyhow::Result<Value> {
     runtime::run(async move {
         let client = connect(link).await?;
-        let project_id = project_of(&client, dir).await?;
-        let request = Request::ListThreads { query: None, project_id: Some(project_id), from: None };
-        let own = json_of(client.request(request).await?)?;
+        let own = threads_of(&client, &chat).await?;
         if elsewhere.is_empty() {
             return Ok(own);
         }
@@ -78,16 +101,20 @@ pub struct Message {
     pub steer: bool,
 }
 
-/// Send `message` to `thread` of the folder `dir`, queued after what its agent works
-/// on unless it steers, the thread first changed as `settings` say; answers the
-/// thread's id.
-pub async fn send(link: ChatLink, dir: String, thread: Thread, message: Message, settings: Settings) -> anyhow::Result<Value> {
+/// Send `message` to `thread` of `chat`, queued after what its agent works on unless it
+/// steers, the thread first changed as `settings` say; answers the thread's id and where
+/// it works. A thread whose worktree cannot be made keeps the message unsent, and the
+/// error names the thread, to send it again.
+pub async fn send(link: ChatLink, chat: Chat, thread: Thread, message: Message, settings: Settings) -> anyhow::Result<Value> {
     runtime::run(async move {
         let client = connect(link).await?;
         let (thread_id, settings) = match thread {
             Thread::Id(id) => (ThreadId(id), settings),
-            Thread::Latest { agent } => (latest_thread(&client, dir, HarnessId(agent)).await?, settings),
-            Thread::New { agent } => (start_thread(&client, dir, HarnessId(agent)).await?, Settings { agent: None, ..settings }),
+            Thread::Latest { agent, new } => match latest_of(&client, &chat).await? {
+                Some(latest) => (latest, settings),
+                None => (start(&client, &chat, agent, new).await?, Settings { agent: None, ..settings }),
+            },
+            Thread::New { agent, new } => (start(&client, &chat, agent, new).await?, Settings { agent: None, ..settings }),
         };
         apply(&client, &thread_id, settings).await?;
         let Message { text, attachments, steer } = message;
@@ -96,20 +123,60 @@ pub async fn send(link: ChatLink, dir: String, thread: Thread, message: Message,
         } else {
             Request::Enqueue { thread_id: thread_id.clone(), text, attachments }
         };
-        client.request(request).await?;
-        Ok(json!({ "thread_id": thread_id }))
+        if let Err(error) = client.request(request).await {
+            anyhow::bail!("{error:#}. The message was not sent to thread {thread_id}; send it there again");
+        }
+        let kept = thread_workspace(&client, thread_id.clone()).await?;
+        Ok(json!({ "thread_id": thread_id, "workspace": workspace_of(&kept) }))
     })
     .await
 }
 
-/// How `thread` of the folder `dir` stands (whether its agent works, its latest
-/// reply, its turns), the one that changed last when it names none, with what was
-/// said in it when `transcript` asks: the messages, and the tools used for
-/// [`ReadDetail::Full`].
-pub async fn read(link: ChatLink, dir: String, thread: Option<String>, transcript: Option<ReadDetail>) -> anyhow::Result<Value> {
+/// A new thread of `chat` with `agent`, made as `new` says.
+async fn start(client: &Client, chat: &Chat, agent: String, new: NewThread) -> anyhow::Result<ThreadId> {
+    let agent = HarnessId(agent);
+    match new {
+        NewThread::InFolder => start_thread(client, chat.dir.clone(), agent).await,
+        NewThread::Lead => Ok(start_lead_thread(client, chat.dir.clone(), agent).await?.id),
+        NewThread::Project { owner, choice, configured } => {
+            let request = uuid::Uuid::new_v4().to_string();
+            Ok(make(client, &owner, agent, &choice, configured, request).await?.id)
+        }
+    }
+}
+
+/// Where `thread` works, as an answer says: its workspace's kind, its folder, and the
+/// project and choice its chat bound it to; for a worktree, its branch and where it
+/// started.
+pub fn workspace_of(thread: &loft_protocol::Thread) -> Value {
+    let binding = thread.ide_binding.as_ref();
+    let origin = thread.checkout_origin.as_ref();
+    let kind = match &thread.workspace {
+        ThreadWorkspace::Local => "local",
+        ThreadWorkspace::NewWorktree { .. } => "new_worktree",
+        ThreadWorkspace::Worktree { .. } => "worktree",
+        ThreadWorkspace::Released { .. } => "released",
+    };
+    json!({
+        "kind": kind,
+        "cwd": thread.cwd,
+        "project": binding.map(|binding| &binding.project_path),
+        "choice": binding.map(|binding| &binding.choice),
+        "label": binding.and_then(|binding| binding.label.as_ref()),
+        "branch": thread.workspace.branch(),
+        "worktree_name": origin.map(|origin| &origin.worktree_name),
+        "base_branch": origin.map(|origin| &origin.base_branch),
+        "base_oid": origin.map(|origin| &origin.base_oid),
+    })
+}
+
+/// How `thread` of `chat` stands (whether its agent works, its latest reply, its turns),
+/// the one that changed last when it names none, with what was said in it when
+/// `transcript` asks: the messages, and the tools used for [`ReadDetail::Full`].
+pub async fn read(link: ChatLink, chat: Chat, thread: Option<String>, transcript: Option<ReadDetail>) -> anyhow::Result<Value> {
     runtime::run(async move {
         let client = connect(link).await?;
-        let thread_id = thread_or_latest(&client, dir, thread).await?;
+        let thread_id = thread_or_latest(&client, &chat, thread).await?;
         let mut outcome = json_of(client.request(Request::ThreadOutcome { thread_id: thread_id.clone(), from: None }).await?)?;
         if let Some(detail) = transcript {
             let Response::Text { text } = client.request(Request::ReadThread { thread_id, detail, from: None }).await? else {
@@ -122,12 +189,12 @@ pub async fn read(link: ChatLink, dir: String, thread: Option<String>, transcrip
     .await
 }
 
-/// Wait until the agent of `thread` of the folder `dir` (the thread that changed last
-/// when it names none) stops working, or `timeout` passes.
-pub async fn wait(link: ChatLink, dir: String, thread: Option<String>, timeout: Duration) -> anyhow::Result<()> {
+/// Wait until the agent of `thread` of `chat` (the thread that changed last when it
+/// names none) stops working, or `timeout` passes.
+pub async fn wait(link: ChatLink, chat: Chat, thread: Option<String>, timeout: Duration) -> anyhow::Result<()> {
     runtime::run(async move {
         let client = connect(link).await?;
-        let thread_id = thread_or_latest(&client, dir, thread).await?;
+        let thread_id = thread_or_latest(&client, &chat, thread).await?;
         let deadline = Instant::now() + timeout;
         loop {
             let outcome = json_of(client.request(Request::ThreadOutcome { thread_id: thread_id.clone(), from: None }).await?)?;
@@ -141,12 +208,12 @@ pub async fn wait(link: ChatLink, dir: String, thread: Option<String>, timeout: 
     .await
 }
 
-/// Stop what the agent of `thread` of the folder `dir` is doing, the thread that
-/// changed last when it names none.
-pub async fn stop(link: ChatLink, dir: String, thread: Option<String>) -> anyhow::Result<Value> {
+/// Stop what the agent of `thread` of `chat` is doing, the thread that changed last
+/// when it names none.
+pub async fn stop(link: ChatLink, chat: Chat, thread: Option<String>) -> anyhow::Result<Value> {
     runtime::run(async move {
         let client = connect(link).await?;
-        let thread_id = thread_or_latest(&client, dir, thread).await?;
+        let thread_id = thread_or_latest(&client, &chat, thread).await?;
         client.request(Request::Interrupt { thread_id: thread_id.clone() }).await?;
         Ok(json!({ "thread_id": thread_id, "stopped": true }))
     })
@@ -159,15 +226,30 @@ pub(crate) async fn connect(link: ChatLink) -> anyhow::Result<Client> {
     Ok(client)
 }
 
-/// `thread`, else the thread of the folder `dir` that changed last.
-pub(crate) async fn thread_or_latest(client: &Client, dir: String, thread: Option<String>) -> anyhow::Result<ThreadId> {
+/// `thread`, else the thread of `chat` that changed last.
+pub(crate) async fn thread_or_latest(client: &Client, chat: &Chat, thread: Option<String>) -> anyhow::Result<ThreadId> {
     if let Some(thread) = thread {
         return Ok(ThreadId(thread));
     }
-    let project_id = project_of(client, dir.clone()).await?;
-    let threads = json_of(client.request(Request::ListThreads { query: None, project_id: Some(project_id), from: None }).await?)?;
-    let latest = threads.get(0).and_then(|thread| thread["thread_id"].as_str()).map(|id| ThreadId(id.to_string()));
-    latest.ok_or_else(|| anyhow::anyhow!("{dir} has no chat thread yet; send_chat_message starts one"))
+    let latest = latest_of(client, chat).await?;
+    latest.ok_or_else(|| anyhow::anyhow!("{} has no chat thread yet; send_chat_message starts one", chat.owner.as_ref().unwrap_or(&chat.dir)))
+}
+
+/// The thread of `chat` that changed last, if it has any.
+async fn latest_of(client: &Client, chat: &Chat) -> anyhow::Result<Option<ThreadId>> {
+    let threads = threads_of(client, chat).await?;
+    Ok(threads.get(0).and_then(|thread| thread["thread_id"].as_str()).map(|id| ThreadId(id.to_string())))
+}
+
+/// The threads of `chat`, the one that changed last first: its IDE project's, else its
+/// folder's.
+async fn threads_of(client: &Client, chat: &Chat) -> anyhow::Result<Value> {
+    let project_id = project_of(client, chat.dir.clone()).await?;
+    let request = match &chat.owner {
+        Some(owner) => Request::ListProjectThreads { project_id, owner: owner.clone(), query: None },
+        None => Request::ListThreads { query: None, project_id: Some(project_id), from: None },
+    };
+    json_of(client.request(request).await?)
 }
 
 /// The id of the host's project for the folder `dir`, added if need be.

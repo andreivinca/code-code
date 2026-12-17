@@ -576,7 +576,8 @@ impl WorkspaceView {
             let Some(grid) = view.grid() else {
                 return;
             };
-            (format.write(grid), format!("{}.{}", file_stem(&view.title), format.extension()))
+            let runs = workspace.text_runner().map(|runner| runner.extension);
+            (format.write(grid), format!("{}.{}", file_stem(&view.title, runs.as_deref()), format.extension()))
         };
         let directory = dirs::download_dir().or_else(dirs::home_dir).unwrap_or_default();
         let picked = prompts::pick_new_path(&directory, &name, cx);
@@ -693,11 +694,13 @@ fn render_text(target: ViewTarget, text: &str, cx: &App) -> AnyElement {
         .into_any_element()
 }
 
-/// `title` as a file name without its extension: the characters file systems refuse
-/// made `_`.
-fn file_stem(title: &str) -> String {
+/// `title` as a file name, without `extension`, that of the documents the project runs:
+/// the characters file systems refuse made `_`.
+fn file_stem(title: &str, extension: Option<&str>) -> String {
     let refused = |c: char| r#"<>:"/\|?*"#.contains(c) || c.is_control();
-    let stem = title.trim_end_matches(".sql").replace(refused, "_");
+    let suffix = extension.map(|extension| format!(".{extension}"));
+    let title = suffix.as_deref().and_then(|suffix| title.strip_suffix(suffix)).unwrap_or(title);
+    let stem = title.replace(refused, "_");
     match stem.trim().is_empty() {
         true => "results".to_string(),
         false => stem.trim().to_string(),

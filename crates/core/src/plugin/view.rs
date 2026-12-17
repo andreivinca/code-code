@@ -27,6 +27,17 @@ pub struct Form {
     pub test: Option<String>,
 }
 
+impl Form {
+    /// Fail, naming the field, when a required field that `values` show is empty.
+    pub fn ensure_required(&self, values: &FormValues) -> anyhow::Result<()> {
+        for field in self.fields.iter().filter(|field| field.required) {
+            let shown = field.shown_when.as_ref().is_none_or(|(other, value)| values.get(other) == Some(value));
+            anyhow::ensure!(!shown || values.get(&field.id).is_some_and(|value| !value.trim().is_empty()), "{} is required", field.label);
+        }
+        Ok(())
+    }
+}
+
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub struct FormField {
     pub id: String,
@@ -97,10 +108,37 @@ pub struct TreeItem {
     pub label: String,
     /// What is drawn dimmed after the label (a column's type, a table's row count).
     pub detail: String,
-    /// What it is, which picks its icon: `server`, `database`, `schema`, `folder`, `table`,
-    /// `view`, `procedure`, `function`, `column`, `key`, `foreign_key`, `index`.
-    pub icon: String,
+    /// What it is, in the plugin's words, as agents read it (`table`, `column`).
+    pub kind: String,
+    pub icon: ItemIcon,
     pub expandable: bool,
+}
+
+/// The shape a tree item is drawn with: one of those every frontend draws, which the
+/// plugin picks for what its item is.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum ItemIcon {
+    /// A store of data: a server, a database.
+    Database,
+    /// A group of items, drawn open while expanded.
+    Folder,
+    Table,
+    /// What shows others' data: a view.
+    Eye,
+    /// Steps run in order: a procedure.
+    Workflow,
+    Function,
+    Column,
+    Key,
+    /// What refers to something else: a foreign key.
+    Link,
+    /// An ordered list: an index.
+    List,
+    /// Anything else, and a shape a newer plugin draws that this frontend does not know.
+    #[default]
+    #[serde(other)]
+    Other,
 }
 
 /// An item of the tree as the workspace keeps it: its children once loaded.

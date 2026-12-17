@@ -26,11 +26,14 @@ use std::time::{Duration, Instant};
 
 use code_code_core::events::FrontendId;
 use code_code_core::Ide;
+use code_code_core::chat::open_here;
+use code_code_core::ide::ThreadBinding;
 use code_code_core::plugin::remote::{AgentTools, LocalFuture, RemoteMachine, RemoteWorkspace};
 use code_code_core::runtime::{self, Model, WeakModel};
 use serde_json::Value;
 
-use crate::caller::Origin;
+use crate::caller::{Calling, Origin, Threads, features_of};
+use code_code_chat::bindings::{self, ThreadRecord};
 use crate::tools::PluginTool;
 use crate::{Tool, ToolArgs, ToolCall, ToolId, WindowTools};
 
@@ -44,42 +47,61 @@ const POLL: Duration = Duration::from_millis(300);
 static AGENTS: LazyLock<FrontendId> = LazyLock::new(FrontendId::next);
 
 /// Run `call` and answer it; failures are answers too, for the model to read. `window`
-/// runs the tools of the window that shows the engine, when one does.
-pub(crate) async fn run(ide: Model<Ide>, window: Option<Rc<dyn WindowTools>>, call: ToolCall) {
-    let args = from_caller(&ide.read(), &call.tool, call.args, &call.origin);
-    let result = call_tool(&ide, window.as_deref(), call.tool, &args).await.map_err(|e| format!("{e:#}"));
-    let _ = call.reply.send(result).await;
+/// runs the tools of the window that shows the engine, when one does. What the chat's
+/// host keeps of the caller's thread comes from `threads`.
+pub(crate) async fn run(ide: Model<Ide>, window: Option<Rc<dyn WindowTools>>, threads: Rc<Threads>, call: Box<ToolCall>) {
+    let ToolCall { tool, args, origin, reply } = *call;
+    let result = answer(&ide, window.as_deref(), &threads, tool, args, &origin).await.map_err(|e| format!("{e:#}"));
+    let _ = reply.send(result).await;
+}
+
+/// The answer to a call of `tool` with `args` from `origin`: on the workspace its thread
+/// works in, when its chat bound it to one; failing when the chat's host cannot say
+/// where that is.
+async fn answer(ide: &Model<Ide>, window: Option<&dyn WindowTools>, threads: &Threads, tool: ToolId, args: ToolArgs, origin: &Origin) -> anyhow::Result<Value> {
+    let record = threads.of(origin).await?;
+    if tool == ToolId::Server(Tool::GetAgentInstructions) {
+        let calling = ide.update(|ide| Calling::from_record(ide, origin, record.as_ref()));
+        return instructions::get_agent_instructions(&calling);
+    }
+    let args = from_caller(&ide.read(), &tool, args, origin, record.as_ref());
+    call_tool(ide, window, tool, &args).await
 }
 
 /// `args` of a call of `tool` from `origin`, acting on the project of this machine its
 /// caller works for ([`Origin::project`]) when they name no project, path or machine: an
 /// agent of a project's chat works for that project, so its calls act on it, not on the
-/// one shown. A tool that defaults to the caller's thread gets it when they name none.
-fn from_caller(ide: &Ide, tool: &ToolId, args: ToolArgs, origin: &Origin) -> ToolArgs {
+/// one shown, and in the workspace its thread works in (`record`, what the chat's host
+/// keeps of the thread). A tool that defaults to the caller's thread gets it when they
+/// name none.
+fn from_caller(ide: &Ide, tool: &ToolId, args: ToolArgs, origin: &Origin, record: Option<&ThreadRecord>) -> ToolArgs {
     let args = with_callers_thread(tool, args, origin);
-    if ["project", "path", "machine"].iter().any(|key| args.text(key).is_some()) {
+    let args = match record.and_then(|record| record.binding.clone()) {
+        Some(binding) => args.in_thread(binding),
+        None => args,
+    };
+    if names_target(&args) {
         return args;
     }
-    let Some(ix) = origin.project(ide) else {
-        return args;
-    };
-    let Some(mut named) = args.all().as_object().cloned() else {
-        return args;
-    };
-    named.insert("project".into(), ide.projects()[ix].path().to_string_lossy().into());
-    ToolArgs::new(Value::Object(named))
+    match origin.project(ide, record) {
+        Some(ix) => args.with_text("project", ide.projects()[ix].path().to_string_lossy().into_owned()),
+        None => args,
+    }
+}
+
+/// Whether `args` name what the call acts on, rather than leave it to the caller's project.
+fn names_target(args: &ToolArgs) -> bool {
+    ["project", "path", "machine"].iter().any(|key| args.text(key).is_some())
 }
 
 /// `args` of a call of `tool` with `thread` the caller's, when the tool defaults to it
 /// ([`Tool::defaults_to_callers_thread`]) and they name none.
 fn with_callers_thread(tool: &ToolId, args: ToolArgs, origin: &Origin) -> ToolArgs {
     let defaults = matches!(tool, ToolId::Server(tool) if tool.defaults_to_callers_thread());
-    let Some(thread) = origin.thread.as_ref().filter(|_| defaults && args.text("thread").is_none()) else {
-        return args;
-    };
-    let mut named = args.all().as_object().cloned().unwrap_or_default();
-    named.insert("thread".into(), thread.clone().into());
-    ToolArgs::new(Value::Object(named))
+    match origin.thread.as_ref().filter(|_| defaults && args.text("thread").is_none()) {
+        Some(thread) => args.with_text("thread", thread.clone()),
+        None => args,
+    }
 }
 
 /// Runs the tools that code-codes of other machines call on this machine's projects.
@@ -104,6 +126,29 @@ impl AgentTools for RemoteCalls {
             call_tool(&ide, None, tool, &ToolArgs::new(args)).await.map_err(|e| format!("{e:#}"))
         })
     }
+
+    fn thread_binding(&self, thread: String) -> LocalFuture<Result<Option<ThreadBinding>, String>> {
+        Box::pin(async move {
+            let link = open_here().map_err(|e| format!("{e:#}"))?;
+            let record = bindings::record(link, thread).await.map_err(|e| format!("{e:#}"))?;
+            Ok(record.binding)
+        })
+    }
+
+    fn call_in_thread(&self, binding: ThreadBinding, name: String, args: Value) -> LocalFuture<Result<Value, String>> {
+        let tool = ToolId::find(&name, &self.plugin_tools);
+        let ide = self.ide.upgrade();
+        Box::pin(async move {
+            let tool = tool.ok_or_else(|| format!("Unknown tool: {name}"))?;
+            let ide = ide.ok_or_else(|| "code-code is closing".to_string())?;
+            let args = ToolArgs::new(args);
+            let args = match names_target(&args) {
+                true => args,
+                false => args.with_text("project", binding.project.to_string_lossy().into_owned()),
+            };
+            call_tool(&ide, None, tool, &args.in_thread(binding)).await.map_err(|e| format!("{e:#}"))
+        })
+    }
 }
 
 async fn call_tool(ide: &Model<Ide>, window: Option<&dyn WindowTools>, tool: ToolId, args: &ToolArgs) -> anyhow::Result<Value> {
@@ -114,7 +159,10 @@ async fn call_tool(ide: &Model<Ide>, window: Option<&dyn WindowTools>, tool: Too
         return remote.call_tool(tool.name().to_string(), args).await;
     }
     match tool {
-        ToolId::Server(tool) => server_tool(ide, tool, args).await,
+        ToolId::Server(tool) => {
+            ensure_project_takes(ide, tool, args)?;
+            server_tool(ide, tool, args).await
+        }
         ToolId::Plugin { kind, name } => run::plugin_tool(&kind, &name, ide, args),
         ToolId::Remote { kind, name } => projects::remote_plugin_tool(&kind, &name, ide, args).await,
         ToolId::Window(name) => window.ok_or_else(|| anyhow::anyhow!("No window shows code-code; {name} needs one"))?.call(&name, args),
@@ -201,9 +249,10 @@ async fn server_tool(ide: &Model<Ide>, tool: Tool, args: &ToolArgs) -> anyhow::R
         Tool::RemoveMachine => projects::remove_machine(ide, args),
         Tool::WaitForEvents => activity::wait_for_events(ide, args).await,
         Tool::GetEditorContext => activity::get_editor_context(ide, args),
-        Tool::GetAgentInstructions => instructions::get_agent_instructions(),
+        Tool::GetAgentInstructions => instructions::get_agent_instructions(&Calling::external()),
         Tool::OpenAgentInstructions => instructions::open_agent_instructions(ide),
         Tool::ListChatThreads => chat::list_chat_threads(ide, args).await,
+        Tool::ListThreadWorkspaces => chat::list_thread_workspaces(ide, args).await,
         Tool::SendChatMessage => chat::send_chat_message(ide, args).await,
         Tool::GetChatThread => chat::get_chat_thread(ide, args).await,
         Tool::StopChat => chat::stop_chat(ide, args).await,
@@ -240,6 +289,21 @@ async fn server_tool(ide: &Model<Ide>, tool: Tool, args: &ToolArgs) -> anyhow::R
         Tool::GetArtifact => artifacts::get_artifact(ide, args),
         Tool::CopyToClipboard => clipboard::copy_to_clipboard(ide, args),
     }
+}
+
+/// Fail when the project of this machine a call of `tool` acts on lacks what the tool
+/// needs ([`Tool::needs`]): a tool listed for some kind of project is refused for another.
+fn ensure_project_takes(ide: &Model<Ide>, tool: Tool, args: &ToolArgs) -> anyhow::Result<()> {
+    let Some(feature) = tool.needs().filter(|_| tool.acts_on_project()) else {
+        return Ok(());
+    };
+    let Some(ix) = project_of_call(&ide.read(), args)? else {
+        return Ok(());
+    };
+    let workspace = ide.update(|ide| target::project_workspace(ide, ix, args))?;
+    let has = features_of(&workspace.read()).contains(&feature);
+    anyhow::ensure!(has, "{} has no {}, which {} needs", ide.read().projects()[ix].name(), feature.noun(), tool.name());
+    Ok(())
 }
 
 /// The machine a call names with `machine`, and the call's arguments as that machine
@@ -297,17 +361,21 @@ mod tests {
     use std::path::PathBuf;
     use std::rc::Rc;
 
+    use code_code_chat::bindings::ThreadRecord;
     use code_code_core::Ide;
     use code_code_core::events::{FrontendId, WorkspaceId};
-    use code_code_core::plugin::Plugins;
+    use code_code_core::ide::{BindingState, ThreadBinding, ThreadCheckout};
+    use code_code_core::plugin::{Plugins, Provisioning};
     use code_code_core::plugin::remote::{Connection, LocalFuture, RemoteProject, RemoteProjectInfo, RemoteWorkspace};
     use code_code_core::plugin::view::{Form, FormValues};
     use code_code_core::runtime::{self, Model};
     use code_code_core::workspace::{Command, Pending, WorkspaceState};
     use serde_json::{Value, json};
 
-    use super::{call_tool, from_caller};
-    use crate::caller::Origin;
+    use loft_protocol::ChatRole;
+
+    use super::{answer, call_tool, from_caller};
+    use crate::caller::{Origin, Threads};
     use crate::{Tool, ToolArgs, ToolId};
 
     /// A project's workspace on the machine `0`, which answers a tool call with that
@@ -350,6 +418,10 @@ mod tests {
         fn call_tool(&self, _: String, _: Value) -> LocalFuture<anyhow::Result<Value>> {
             let machine = self.0;
             Box::pin(async move { Ok(json!({ "ran_on": machine })) })
+        }
+
+        fn thread_workspace(&self, _: String) -> Rc<dyn RemoteWorkspace> {
+            unreachable!("the test opens no thread's workspace")
         }
 
         fn open_project(&self, _: PathBuf) -> LocalFuture<anyhow::Result<RemoteProject>> {
@@ -401,12 +473,72 @@ mod tests {
         let chat = ide.update(|ide| ide.add_project(chat)).unwrap().index;
         ide.update(|ide| ide.open_project(shown)).unwrap();
         let chat = ide.read().projects()[chat].path().to_string_lossy().into_owned();
-        let project_of = |args: Value, folder: &PathBuf| from_caller(&ide.read(), &ToolId::Server(Tool::Build), ToolArgs::new(args), &Origin { thread: None, folder: Some(folder.clone()) }).text("project").map(str::to_string);
+        let project_of = |args: Value, folder: &PathBuf| from_caller(&ide.read(), &ToolId::Server(Tool::Build), ToolArgs::new(args), &Origin { thread: None, folder: Some(folder.clone()) }, None).text("project").map(str::to_string);
         let in_chat = PathBuf::from(&chat).join("src");
         assert_eq!(project_of(json!({}), &in_chat), Some(chat.clone()));
         assert_eq!(project_of(json!({ "project": "@lead" }), &in_chat).as_deref(), Some("@lead"));
         assert_eq!(project_of(json!({ "path": "/elsewhere/file.rs" }), &in_chat), None);
         assert_eq!(project_of(json!({}), &root), None);
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
+    fn git(dir: &std::path::Path, args: &[&str]) {
+        let output = std::process::Command::new("git").arg("-C").arg(dir).args(["-c", "user.name=me", "-c", "user.email=me@here"]).args(args).output().unwrap();
+        assert!(output.status.success(), "git {args:?}: {}", String::from_utf8_lossy(&output.stderr));
+    }
+
+    #[test]
+    fn a_threads_agent_works_in_its_own_worktree_while_another_project_shows() {
+        let nonce = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap().as_nanos();
+        let root = std::env::temp_dir().join(format!("code-code-thread-calls-{}-{nonce}", std::process::id()));
+        let (repo, shown) = (root.join("repo"), root.join("shown"));
+        std::fs::create_dir_all(repo.join("app")).unwrap();
+        std::fs::create_dir_all(&shown).unwrap();
+        std::fs::write(repo.join("app").join("lib.rs"), "original\n").unwrap();
+        git(&repo, &["init", "-q", "-b", "main"]);
+        git(&repo, &["add", "-A"]);
+        git(&repo, &["commit", "-q", "-m", "first"]);
+        let worktree = root.join("worktrees").join("cedar");
+        git(&repo, &["worktree", "add", "-q", "-b", "code-code/cedar", worktree.to_str().unwrap()]);
+        let worktree = code_code_core::paths::canonical(&worktree).unwrap();
+
+        let ide = Ide::in_memory(Plugins::new(Vec::new(), Vec::new()));
+        let app = ide.update(|ide| ide.add_project(repo.join("app"))).unwrap().index;
+        let app = ide.read().projects()[app].path().to_path_buf();
+        ide.update(|ide| ide.open_project(shown)).unwrap();
+        let shown_before = ide.read().current().unwrap().id();
+
+        let checkout = ThreadCheckout { name: "cedar".into(), worktree: worktree.clone(), branch: "code-code/cedar".into(), base_branch: "main".into(), base_oid: String::new() };
+        let binding = ThreadBinding {
+            thread: "t1".into(),
+            project: app.clone(),
+            kind: "folder".into(),
+            choice: "worktree".into(),
+            provisioning: Provisioning::MappedCheckout,
+            settings: None,
+            label: None,
+            cwd: worktree.join("app"),
+            checkout: Some(checkout),
+            state: BindingState::Ready,
+        };
+        let threads = Threads::default();
+        threads.remember(ThreadRecord { thread: "t1".into(), role: Some(ChatRole::Project), cwd: worktree.join("app"), binding: Some(binding) });
+        let origin = Origin { thread: Some("t1".into()), folder: Some(worktree.join("app")) };
+        let call = |tool: Tool, args: Value| runtime::block_on(answer(&ide, None, &threads, ToolId::Server(tool), ToolArgs::new(args), &origin));
+
+        let status = call(Tool::GetStatus, json!({})).unwrap();
+        assert!(code_code_core::paths::same_path(std::path::Path::new(status["project"].as_str().unwrap()), &worktree.join("app")), "{status}");
+        let mine = worktree.join("app").join("lib.rs");
+        call(Tool::WriteFile, json!({ "path": mine, "text": "the thread's\n" })).unwrap();
+        assert_eq!(std::fs::read_to_string(&mine).unwrap(), "the thread's\n");
+        let theirs = call(Tool::WriteFile, json!({ "path": app.join("lib.rs"), "text": "not the thread's\n" })).unwrap_err();
+        assert!(format!("{theirs:#}").contains("not in the worktree"), "{theirs:#}");
+        assert_eq!(std::fs::read_to_string(app.join("lib.rs")).unwrap(), "original\n");
+
+        assert_eq!(ide.read().current().unwrap().id(), shown_before);
+        assert_eq!(ide.read().projects().len(), 2);
+        let explicit = call(Tool::GetStatus, json!({ "project": ide.read().projects()[1].path() })).unwrap();
+        assert!(!explicit["project"].as_str().unwrap().contains("cedar"), "{explicit}");
         let _ = std::fs::remove_dir_all(&root);
     }
 }

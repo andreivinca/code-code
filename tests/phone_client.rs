@@ -19,7 +19,11 @@ const PATIENCE: Duration = Duration::from_secs(60);
 
 /// A computer with code-code serving a project, in a folder of the test's own.
 struct Computer {
-    root: tempfile::TempDir,
+    /// The folder, removed when dropped.
+    _folder: tempfile::TempDir,
+    /// The folder by its real path, as code-code names folders: macOS's
+    /// temporary folder is reached through a link.
+    root: PathBuf,
     /// `code-code serve`, stopped when dropped.
     _server: Child,
 }
@@ -27,22 +31,23 @@ struct Computer {
 impl Computer {
     /// code-code serving the folder project `work/api` of its home.
     async fn start() -> Self {
-        let root = tempfile::tempdir().unwrap();
+        let folder = tempfile::tempdir().unwrap();
+        let root = code_code_core::paths::canonical(folder.path()).unwrap();
         for dir in ["home/work/api", "home/work/web", "config", "data", "run", "state", "cache"] {
-            std::fs::create_dir_all(root.path().join(dir)).unwrap();
+            std::fs::create_dir_all(root.join(dir)).unwrap();
         }
         #[cfg(unix)]
         {
             use std::os::unix::fs::PermissionsExt as _;
-            std::fs::set_permissions(root.path().join("run"), std::fs::Permissions::from_mode(0o700)).unwrap();
+            std::fs::set_permissions(root.join("run"), std::fs::Permissions::from_mode(0o700)).unwrap();
         }
         let port = std::net::TcpListener::bind("127.0.0.1:0").unwrap().local_addr().unwrap().port();
-        let config = app_dir(root.path(), "config");
+        let config = app_dir(&root, "config");
         std::fs::create_dir_all(&config).unwrap();
         std::fs::write(config.join("state.json"), format!("{{\"mcp_port\":{port}}}")).unwrap();
-        let server = code_code(root.path()).arg("serve").arg(root.path().join("home/work/api")).spawn().unwrap();
-        let computer = Self { root, _server: server };
-        let endpoint = app_dir(computer.root.path(), "run").join("remote.json");
+        let server = code_code(&root).arg("serve").arg(root.join("home/work/api")).spawn().unwrap();
+        let computer = Self { _folder: folder, root, _server: server };
+        let endpoint = app_dir(&computer.root, "run").join("remote.json");
         let started = tokio::time::Instant::now();
         while !endpoint.exists() {
             assert!(started.elapsed() < PATIENCE, "code-code serve didn't start");
@@ -51,15 +56,13 @@ impl Computer {
         computer
     }
 
-    /// Its home, by its real path as code-code names it: macOS's temporary
-    /// folder is reached through a link.
     fn home(&self) -> PathBuf {
-        code_code_core::paths::canonical(self.root.path()).unwrap().join("home")
+        self.root.join("home")
     }
 
     /// The phone's session, through the relay SSH would run.
     async fn connect(&self) -> (Session, UnboundedReceiver<Event>, Child) {
-        let mut relay = code_code(self.root.path()).arg("--remote-stdio").stdin(Stdio::piped()).stdout(Stdio::piped()).spawn().unwrap();
+        let mut relay = code_code(&self.root).arg("--remote-stdio").stdin(Stdio::piped()).stdout(Stdio::piped()).spawn().unwrap();
         let stream = tokio::io::join(relay.stdout.take().unwrap(), relay.stdin.take().unwrap());
         let (session, events) = tokio::time::timeout(PATIENCE, Session::connect(stream)).await.unwrap().unwrap();
         (session, events, relay)

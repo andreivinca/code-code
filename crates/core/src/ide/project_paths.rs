@@ -121,8 +121,8 @@ mod tests {
     #[test]
     fn returned_project_paths_can_be_reused_with_either_slash_style() {
         let projects = vec![
-            ProjectEntry::new(PathBuf::from(r"E:\code-code-test\main\src\App.slnx"), "dotnet"),
-            ProjectEntry::new(PathBuf::from(r"E:\code-code-test\feature\src\App.slnx"), "dotnet"),
+            ProjectEntry::new(PathBuf::from(r"E:\code-code-test\main\src\App.slnx"), "dotnet", true),
+            ProjectEntry::new(PathBuf::from(r"E:\code-code-test\feature\src\App.slnx"), "dotnet", true),
         ];
         for query in [
             r"E:\code-code-test\feature\src\App.slnx",
@@ -137,8 +137,8 @@ mod tests {
     #[test]
     fn exact_paths_take_precedence_over_names_and_ambiguous_branches() {
         let root = std::env::temp_dir().join("code-code-selector-fixture");
-        let mut first = ProjectEntry::new(root.join("main").join("App.slnx"), "dotnet");
-        let mut second = ProjectEntry::new(root.join("feature").join("App.slnx"), "dotnet");
+        let mut first = ProjectEntry::new(root.join("main").join("App.slnx"), "dotnet", true);
+        let mut second = ProjectEntry::new(root.join("feature").join("App.slnx"), "dotnet", true);
         first.detail = "feature".into();
         second.detail = "feature".into();
         let path = second.path.clone();

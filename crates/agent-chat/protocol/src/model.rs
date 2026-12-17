@@ -1,4 +1,4 @@
-// Taken from Agentloft (https://github.com/agentloft/agentloft, Apache-2.0) at 3a35dcf: crates/loft-protocol/src/model.rs, and changed: a turn's outline also carries its work (`TurnOutline::work`).
+// Taken from Agentloft (https://github.com/agentloft/agentloft, Apache-2.0) at 3a35dcf: crates/loft-protocol/src/model.rs, and changed: a turn's outline also carries its work (`TurnOutline::work`); a thread keeps who started it (`Thread::role`), the IDE workspace code-code bound it to (`Thread::ide_binding`) and where its worktree starts (`Thread::checkout_origin`).
 //! Domain model shared over the wire (PLAN §1.4).
 
 use crate::ids::*;
@@ -221,6 +221,105 @@ pub struct Thread {
     /// mirrored in `native_session_id`.
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
     pub harness_sessions: BTreeMap<String, HarnessSessionState>,
+    /// Who started it: a machine's Lead, or a project's chat. `None` for a thread
+    /// made before the host kept it, which says nothing of who started it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub role: Option<ChatRole>,
+    /// The IDE workspace code-code bound it to when it made it. `None` for a
+    /// thread made before (it works in its project's folder) and for the Lead's.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub ide_binding: Option<IdeBinding>,
+    /// Where its worktree starts, pinned when it was made; kept when it switches
+    /// to the project checkout before its first message, to switch back.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub checkout_origin: Option<CheckoutOrigin>,
+}
+
+/// Who started a thread, which decides what its agent is told.
+#[derive(Debug, Clone, Copy, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(rename_all = "snake_case")]
+pub enum ChatRole {
+    /// The Lead of a machine, which coordinates the work of its projects.
+    Lead,
+    /// A project's chat, whose agent works in the project.
+    Project,
+}
+
+/// The IDE workspace of a project a thread works in, as code-code chose it when
+/// it made the thread: the project, the plugin's choice and its settings. Plain
+/// fields, which code-code reads; the host checks what it acts on.
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+pub struct IdeBinding {
+    /// What code-code opened as the project (a project file or a folder), in this
+    /// machine's spelling: the original, even for a thread in a worktree.
+    pub project_path: String,
+    /// The kind of project: its plugin's (`dotnet`), or `folder`.
+    pub project_kind: String,
+    /// The id of the plugin's choice (`local`, `worktree`, `session`).
+    pub choice: String,
+    /// How code-code gives the thread its workspace: `reuse_original`,
+    /// `mapped_checkout` or `new_instance`.
+    pub provisioning: String,
+    /// What the plugin keeps of the choice's settings; never a secret.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub settings: Option<BindingSettings>,
+    /// What the workspace is called where threads are listed, when the choice's
+    /// name does not say enough.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub label: Option<String>,
+    /// Whether the project is its folder's files, so Git looks there.
+    #[serde(default = "files_by_default")]
+    pub files: bool,
+    /// The gesture that made the thread (a click on +, a tool call): asking again
+    /// with it finds this thread instead of making another.
+    pub request_id: String,
+}
+
+/// What a binding is when it names a Git worktree of the thread's own.
+pub const MAPPED_CHECKOUT: &str = "mapped_checkout";
+
+/// What a binding is when the thread shares the original project.
+pub const REUSE_ORIGINAL: &str = "reuse_original";
+
+/// What a binding is when the thread has a model of its own.
+pub const NEW_INSTANCE: &str = "new_instance";
+
+/// The choice of a Git project's thread that works in the project's own folder.
+pub const LOCAL_CHOICE: &str = "local";
+
+/// The choice of a Git project's thread that works in a worktree of its own.
+pub const WORKTREE_CHOICE: &str = "worktree";
+
+fn files_by_default() -> bool {
+    true
+}
+
+/// A plugin's settings for a thread: opaque, read by the plugin by their version.
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+pub struct BindingSettings {
+    pub version: u32,
+    pub value: String,
+}
+
+/// Where a thread's worktree starts, as the original checkout was when the
+/// thread was made; paths in this machine's spelling.
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+pub struct CheckoutOrigin {
+    /// The branch checked out in the original then.
+    pub base_branch: String,
+    /// The original checkout's top folder.
+    pub repo_root: String,
+    /// The repository's common Git folder, which a worktree of it shares.
+    pub common_dir: String,
+    /// The project's folder relative to `repo_root`; empty for the top folder.
+    #[serde(default)]
+    pub relative_path: String,
+    /// The commit `base_branch` was at: the worktree starts there, wherever the
+    /// branch went since.
+    pub base_oid: String,
+    /// The worktree's name, reserved when the thread was made: its folder's and
+    /// its branch's.
+    pub worktree_name: String,
 }
 
 /// Per-harness session state kept across cross-harness handoffs.
@@ -294,6 +393,9 @@ impl Thread {
             suggestion,
             handover,
             harness_sessions,
+            role,
+            ide_binding,
+            checkout_origin,
         } = self;
         Thread {
             id: id.clone(),
@@ -322,6 +424,9 @@ impl Thread {
             suggestion: suggestion.clone(),
             handover: handover.clone(),
             harness_sessions: harness_sessions.clone(),
+            role: *role,
+            ide_binding: ide_binding.clone(),
+            checkout_origin: checkout_origin.clone(),
         }
     }
 }

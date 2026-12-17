@@ -27,6 +27,9 @@ pub struct Replica {
     machine: String,
     /// The path there of the project it is the workspace of.
     path: PathBuf,
+    /// The thread of the project's chat whose workspace it is, as the other machine's
+    /// chat's host says; `None` for the project's own.
+    thread: Option<String>,
     /// The connection to the other machine, once there is one.
     host: Option<Rc<Host>>,
     /// The id the other machine gave the workspace, once attached.
@@ -51,12 +54,15 @@ pub(crate) struct TextEdit {
 }
 
 impl Replica {
-    pub(crate) fn new(machine: &str, path: PathBuf) -> Self {
+    /// The copy of the workspace of the project at `path` on `machine`, or of the one
+    /// `thread` of its chat works in.
+    pub(crate) fn new(machine: &str, path: PathBuf, thread: Option<String>) -> Self {
         let data = WorkspaceData { status: format!("Connecting to {machine}..."), ..WorkspaceData::default() };
         Self {
             id: WorkspaceId::next(),
             machine: machine.to_string(),
             path,
+            thread,
             host: None,
             remote_id: None,
             frontend: None,
@@ -74,6 +80,11 @@ impl Replica {
     /// The path there of the project it is the workspace of.
     pub(crate) fn path(&self) -> &Path {
         &self.path
+    }
+
+    /// The thread of the project's chat whose workspace it is; `None` for the project's own.
+    pub(crate) fn thread(&self) -> Option<&str> {
+        self.thread.as_deref()
     }
 
     pub fn connection(&self) -> &Connection {
@@ -311,7 +322,7 @@ mod tests {
 
     /// A copy of a workspace of another machine with one file open, attached.
     fn one_open_file() -> Replica {
-        let mut copy = Replica::new("remote", "/project".into());
+        let mut copy = Replica::new("remote", "/project".into(), None);
         copy.attached(WorkspaceId::next(), Some(FrontendId::next()));
         let docs = json!({
             "items": [{

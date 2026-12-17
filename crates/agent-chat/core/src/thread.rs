@@ -1,17 +1,18 @@
-// Taken from Agentloft (https://github.com/agentloft/agentloft, Apache-2.0) at 3a35dcf: crates/loft-core/src/thread.rs, and changed: the agent also gets the MCP servers of `CoreOptions::mcp_servers`, told its thread (`CoreOptions::mcp_servers_for`), and the checkpoints are code-code's (`crate::checkpoints`).
+// Taken from Agentloft (https://github.com/agentloft/agentloft, Apache-2.0) at 3a35dcf: crates/loft-core/src/thread.rs, and changed: the agent also gets the MCP servers of `CoreOptions::mcp_servers`, told its thread (`CoreOptions::mcp_servers_for`), and the checkpoints are code-code's (`crate::checkpoints`); a code-code project thread's worktree is made, or checked, before its agent starts (`crate::worktrees`), and an unstarted one can be moved to the project's folder and back.
 //! One actor per active thread. It owns the harness session, maps native ids
 //! to app ids, turns harness events into domain events, and coalesces
 //! streaming deltas into periodic item snapshots.
 
-use crate::{Core, CoreResult, internal};
+use crate::{Core, CoreResult, internal, worktrees};
 use loft_harness::{
     HandoffContext, HarnessEvent, SessionCommand, SessionConfig, SessionHandle, TurnInput,
 };
 use loft_protocol::{
     AttachmentRef, DecisionKind, Delta, DeltaChannel, ErrorBody, ErrorCode, Event, ForkKind,
-    HandoffDelivery, HandoffStrategy, HarnessId, Item, ItemBody, ItemId, ItemStatus, LimitStop,
-    PermissionMode, QueuedMessage, RequestId, RequestKind, RequestStatus, Response, RuntimeRequest,
-    Thread, ThreadStatus, Turn, TurnId, TurnStatus,
+    HandoffDelivery, HandoffStrategy, HarnessId, Item, ItemBody, ItemId, ItemStatus, LOCAL_CHOICE,
+    LimitStop, MAPPED_CHECKOUT, PermissionMode, QueuedMessage, REUSE_ORIGINAL, RequestId,
+    RequestKind, RequestStatus, Response, RuntimeRequest, Thread, ThreadStatus, ThreadWorkspace,
+    Turn, TurnId, TurnStatus, WORKTREE_CHOICE, WorktreeBase,
 };
 use loft_store::now_ms;
 use std::collections::{HashMap, HashSet};
@@ -154,6 +155,17 @@ pub(crate) enum ThreadCmd {
     },
     Shutdown {
         done: oneshot::Sender<()>,
+    },
+    /// Make the worktree the thread will work in if it has none yet, or check the one
+    /// it has (`Request::PrepareThreadWorkspace`).
+    PrepareWorkspace {
+        reply: Reply,
+    },
+    /// Have an unstarted thread made for a worktree work in one (`worktree`) or in its
+    /// project's folder (`Request::SetThreadWorkspace`).
+    SetWorkspace {
+        worktree: bool,
+        reply: Reply,
     },
     /// Internal: a checkpoint around a turn was captured (ADR-0008).
     Checkpoint {
@@ -303,7 +315,17 @@ impl ThreadActor {
                         let _ = done.send(());
                         return;
                     }
+                    Some(ThreadCmd::PrepareWorkspace { reply }) => {
+                        let res = self.ready_workspace().await.map(|_| Response::Thread {
+                            thread: self.thread.without_commands(),
+                        });
+                        let _ = reply.send(res);
+                    }
                     Some(cmd) => {
+                        if let Err(err) = self.workspace_for(&cmd).await {
+                            refuse(cmd, err);
+                            continue;
+                        }
                         if self.session.is_some()
                             && self.session_harness.as_ref() != Some(&self.thread.harness)
                             && self.turn.is_none()
@@ -458,6 +480,9 @@ impl ThreadActor {
                         .map(|_| Response::Ok)
                 };
                 let _ = reply.send(res);
+            }
+            ThreadCmd::SetWorkspace { worktree, reply } => {
+                let _ = reply.send(self.set_workspace(worktree));
             }
             ThreadCmd::Rename { title, reply } => {
                 self.thread.title = title;
@@ -689,7 +714,9 @@ impl ThreadActor {
                 };
                 let _ = reply.send(res);
             }
-            ThreadCmd::Shutdown { .. } => unreachable!("handled in run loop"),
+            ThreadCmd::Shutdown { .. } | ThreadCmd::PrepareWorkspace { .. } => {
+                unreachable!("handled in run loop")
+            }
         }
     }
 
@@ -1926,6 +1953,9 @@ impl ThreadActor {
         if self.session.is_some() {
             return Ok(());
         }
+        if matches!(self.thread.workspace, ThreadWorkspace::NewWorktree { .. }) {
+            return Err(unprepared());
+        }
         let harness = self.core.harness(&self.thread.harness).ok_or_else(|| {
             ErrorBody::new(
                 ErrorCode::Harness,
@@ -2904,6 +2934,150 @@ impl ThreadActor {
             thread: self.thread.clone(),
         }])?;
         Ok(())
+    }
+}
+
+impl ThreadActor {
+    /// Get the thread's workspace ready for `cmd` when it may start the agent: make the
+    /// worktree a new worktree thread works in, or check the one it worked in before.
+    /// Asking the agent about itself never makes a worktree.
+    async fn workspace_for(&mut self, cmd: &ThreadCmd) -> CoreResult<()> {
+        match cmd {
+            ThreadCmd::SendMessage { .. }
+            | ThreadCmd::Steer { .. }
+            | ThreadCmd::Enqueue { .. }
+            | ThreadCmd::SendQueued { .. }
+            | ThreadCmd::LimitReset => self.ready_workspace().await,
+            ThreadCmd::AgentInfo { .. } => match self.thread.workspace {
+                ThreadWorkspace::NewWorktree { .. } => Err(unprepared()),
+                _ => self.ready_workspace().await,
+            },
+            _ => Ok(()),
+        }
+    }
+
+    /// Make the worktree a new worktree thread works in, or check, before its agent
+    /// starts, the one a worktree thread worked in; the thread's folder and workspace
+    /// are saved together once it is ready. Other threads are always ready.
+    async fn ready_workspace(&mut self) -> CoreResult<()> {
+        let fresh = match &self.thread.workspace {
+            ThreadWorkspace::NewWorktree { .. } => true,
+            ThreadWorkspace::Worktree { .. } if self.session.is_none() => false,
+            _ => return Ok(()),
+        };
+        let origin = self.thread.checkout_origin.clone().ok_or_else(|| {
+            ErrorBody::new(
+                ErrorCode::Conflict,
+                "This thread doesn't know where its worktree starts; open the original project instead.",
+            )
+        })?;
+        let root = self.core.opts().worktrees_dir.clone();
+        let (made, origin) = tokio::task::spawn_blocking(move || {
+            let made = if fresh {
+                worktrees::prepare(&root, &origin)
+            } else {
+                worktrees::reopen(&root, &origin)
+            };
+            (
+                made.map(|cwd| (cwd, worktrees::worktree_path(&root, &origin))),
+                origin,
+            )
+        })
+        .await
+        .map_err(internal)?;
+        let (cwd, path) =
+            made.map_err(|error| ErrorBody::new(ErrorCode::Conflict, format!("{error:#}")))?;
+        let cwd = cwd.to_string_lossy().into_owned();
+        if !fresh && cwd == self.thread.cwd {
+            return Ok(());
+        }
+        self.thread.cwd = cwd;
+        self.thread.workspace = ThreadWorkspace::Worktree {
+            path: path.to_string_lossy().into_owned(),
+            branch: worktrees::branch(&origin),
+            base: origin.base_branch,
+        };
+        self.save_thread()
+    }
+
+    /// Have the unstarted thread work in its own worktree (`worktree`), still to be made,
+    /// or in its project's folder; where its worktree would start stays pinned.
+    fn set_workspace(&mut self, worktree: bool) -> CoreResult<Response> {
+        let started = self.thread.started_at_ms.is_some()
+            || self.turn.is_some()
+            || self.session.is_some()
+            || self.pending_start.is_some()
+            || !self.queue.is_empty();
+        let movable = matches!(
+            self.thread.workspace,
+            ThreadWorkspace::Local | ThreadWorkspace::NewWorktree { .. }
+        );
+        if started || !movable {
+            return Err(unmovable());
+        }
+        let (Some(origin), Some(binding)) = (
+            self.thread.checkout_origin.clone(),
+            self.thread.ide_binding.as_mut(),
+        ) else {
+            return Err(unmovable());
+        };
+        if worktree {
+            let path = worktrees::worktree_path(&self.core.opts().worktrees_dir, &origin);
+            self.thread.cwd = worktrees::mapped_dir(&path, &origin)
+                .to_string_lossy()
+                .into_owned();
+            self.thread.workspace = ThreadWorkspace::NewWorktree {
+                base: Some(WorktreeBase {
+                    branch: origin.base_branch,
+                    remote: None,
+                }),
+            };
+            binding.choice = WORKTREE_CHOICE.to_owned();
+            binding.provisioning = MAPPED_CHECKOUT.to_owned();
+        } else {
+            let project = self
+                .core
+                .with_store(|s| s.project(&self.thread.project_id))?
+                .ok_or_else(|| ErrorBody::new(ErrorCode::NotFound, "project not found"))?;
+            self.thread.cwd = project.root_path;
+            self.thread.workspace = ThreadWorkspace::Local;
+            binding.choice = LOCAL_CHOICE.to_owned();
+            binding.provisioning = REUSE_ORIGINAL.to_owned();
+        }
+        self.save_thread()?;
+        Ok(Response::Thread {
+            thread: self.thread.without_commands(),
+        })
+    }
+}
+
+/// The error for a thread whose worktree is not made yet: its first message makes it.
+fn unprepared() -> ErrorBody {
+    ErrorBody::new(
+        ErrorCode::Conflict,
+        "The thread's worktree is made when its first message is sent.",
+    )
+}
+
+/// The error for a thread asked to change where it works when it can't.
+fn unmovable() -> ErrorBody {
+    ErrorBody::new(
+        ErrorCode::Conflict,
+        "Only a thread made for a worktree, before its first message, can change where it works.",
+    )
+}
+
+/// Answer `cmd` with `err`, when it waits for an answer.
+fn refuse(cmd: ThreadCmd, err: ErrorBody) {
+    match cmd {
+        ThreadCmd::SendMessage { reply, .. }
+        | ThreadCmd::Steer { reply, .. }
+        | ThreadCmd::Enqueue { reply, .. }
+        | ThreadCmd::SendQueued { reply, .. }
+        | ThreadCmd::AgentInfo { reply, .. } => {
+            let _ = reply.send(Err(err));
+        }
+        _ => tracing::warn!(?err, "the thread's workspace is not ready"),
     }
 }
 

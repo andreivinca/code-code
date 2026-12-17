@@ -49,11 +49,22 @@ Today the chat opens its own window (`agent_chat_ui::windows::open_window`) with
 
 code-code has no `LICENSE` file yet: add Apache-2.0's text first. Credit Agentloft in the README and in third-party notices. Check the licenses of what comes along (Agentloft's `THIRD_PARTY_NOTICES.md` and `deny.toml`). The icon assets come with theirs: Material Icon Theme (MIT) and Simple Icons (CC0). See [licensing.md](licensing.md).
 
+## Threads bound to a project's workspace
+
+code-code's threads carry what they were made for (`Thread.ide_binding`, `role`,
+`checkout_origin`, all serde-defaulted so older records load). The host makes them with
+`CreateLeadThread`, `CreateProjectThread` and `CreateWorktreeThread` (deduplicated by the
+binding's `request_id`), answers `GetThreadWorkspace` and `ListProjectThreads`, and makes a
+thread's worktree (`core/src/worktrees.rs`) in its actor before the first message's turn, or
+on `PrepareThreadWorkspace`; `SetThreadWorkspace` moves an unstarted one between its worktree
+and its project. The window makes the user's new threads bound when its embedder says how
+(`chat-ui/src/project_threads.rs`). `connect` has a function for each request.
+
 ## What the host doesn't do yet
 
 The buttons are there, but the host answers with an error for:
-- forking a thread and reverting a turn (they need Agentloft's checkpoints and worktrees: `loft-core/src/forks.rs`, `worktrees.rs`);
-- worktree cleanup.
+- forking a thread and reverting a turn (they need Agentloft's checkpoints: `loft-core/src/forks.rs`);
+- deleting a thread that works in a worktree, and worktree cleanup.
 
 The window also lacks:
 - agents' views (`show_ui`, which need Agentloft's browser);
