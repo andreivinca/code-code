@@ -1,5 +1,5 @@
 //! The pieces of the status bar: its flat buttons, and the popup a button can open
-//! above itself (the branch picker today).
+//! above itself (the status message's details today).
 
 use std::cell::Cell;
 use std::rc::Rc;
@@ -67,21 +67,6 @@ pub fn button(id: impl Into<ElementId>, icon: Icon, label: impl Into<SharedStrin
         .child(label.into())
 }
 
-/// A [`button`] that opens a popup: it stays lit while the popup is `open` and
-/// records where it is in `anchor`. Show the popup with [`popup`].
-pub fn popup_button(
-    id: impl Into<ElementId>,
-    icon: Icon,
-    label: impl Into<SharedString>,
-    fg: Hsla,
-    anchor: &PopupAnchor,
-    open: bool,
-) -> Stateful<Div> {
-    button(id, icon, label, fg)
-        .relative()
-        .when(open, |el| el.bg(fg.opacity(0.2)))
-        .child(anchor.tracker())
-}
 
 /// The layer that shows `content` right above the button at `anchor`. Put it last in
 /// the window's root; a click anywhere outside the content runs `on_dismiss`.

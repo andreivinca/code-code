@@ -50,10 +50,11 @@ code-code hook post-edit       # Claude Code PostToolUse hook: the errors a file
   of the status bar, ☰ > View > Chat or **View: Toggle Chat** show it or hide it for the project shown. It opens
   where you left it, even after a restart: on the thread you had open, or else on the list
   of threads (the first time, too): search them, click one to open its chat, or start a new one with
-  the purple **New thread** row at the top of the list. The thread's title and its switch are in the
+  the purple **New thread** row at the top of the list. A thread's chat has its title at the top,
+  and at the right of that row where it works (its folder on the project's branch, or its worktree). The thread switch is in the
   title bar, at the right of the part above the left column (before the run toolbar when the column
-  is hidden), since they choose what the project shows below as well: the title, then **+**, which
-  starts a new thread, the dots, then **Threads**, which goes back to the list. One dot stands for each active thread: one you opened or that
+  is hidden), since it chooses what the project shows below as well: **+**, which starts a new
+  thread, the dots, then **Threads**, which goes back to the list. One dot stands for each active thread: one you opened or that
   started working, until you close it or it sits idle for a day. White is the thread shown, yellow one waiting
   for you, a pulsing dot one working, blue one that finished while you were elsewhere, a hollow one idle. Hover
   the dots for a drop-down of the active threads (it closes when the mouse leaves; click the dots to keep it open
@@ -62,7 +63,9 @@ code-code hook post-edit       # Claude Code PostToolUse hook: the errors a file
   and **Threads** show it again, the dots switch threads without showing it. The
   list shows the active threads first, each with its ×, then the closed ones. Its search row is like the other panels'. It lists only the threads of the project's folder: another project's chat lists its
   own, even on the same machine. Each row shows the thread's agent, title, and how long ago it
-  changed, or that it is working, waiting for an approval, a draft or failed. The host's
+  changed, or that it is working, waiting for an approval, a draft or failed; before that, for a
+  thread working in a Git checkout, how many files are changed there (untracked ones too), counted
+  again every 10 seconds while the list shows. The host's
   connection shows only while it is being made or made again. Pick the agent and model
   below the composer; a new thread of the chat starts with the agent, model, effort and
   permission mode you last picked in that chat, even after a restart. Attach files and images, type `/` for the agent's commands and `@` for
@@ -78,13 +81,23 @@ code-code hook post-edit       # Claude Code PostToolUse hook: the errors a file
   leaves it running. A queued message's pencil puts it back in the composer to edit. Drag
   its right edge to resize.
 - **Threads in workspaces of their own**: in a Git project, **+** starts a thread that works in
-  the project itself, on the branch its checkout is on. Until its first message the title bar shows
-  **Local · *branch*** in place of the thread's title, and its menu offers a Git worktree of the
-  thread's own instead, on a new branch made from the commit the project's checkout was at when you
-  pressed **+**, without your uncommitted changes. Chosen, the title bar shows the worktree's name,
-  and until the thread's first message the project shows what it will be (the worktree's name, the
-  branch and commit it starts from) in place of its editors: **Open IDE** makes the worktree now,
-  **Work in the Project Instead** moves the thread back, as the menu does. Once made, the project shows that worktree whenever the chat shows
+  the project itself, on the branch its checkout is on. Until its first message, **Local · *branch***
+  in the thread's top row opens the **Work in** menu: **Existing local checkout**, or
+  **Worktree**, which is a new worktree of the thread's own, named already, on a new branch made
+  from the commit the project's checkout was at when you pressed **+**, without your uncommitted
+  changes. Choosing it makes the worktree then, under that name; while it is being made the
+  project says so in place of its editors. Hovering **Worktree** opens the repository's other
+  worktrees beside the menu, with a search on top: choosing one has the thread work there, on the
+  branch it has, which nothing switches. Until its first message the thread can move again,
+  and a worktree it leaves stays as it is; once it sent one, where it works is read-only.
+  **Branch**, below, lists the repository's branches, with a search: while the thread isn't
+  working, choosing one switches its folder to it as `git switch` does, forcing nothing (Git
+  refuses when uncommitted changes would be lost). For a local thread that is the project's
+  checkout, so your files and its other local threads' switch too; a branch checked out
+  elsewhere is greyed out, since Git checks a branch out in one place at a time. A worktree not
+  made yet is made on the branch chosen, in place of a new one. Once the thread has started,
+  its agent is told of the switch with its next message. Each name and branch in the menu has
+  a button that copies it. Once made, the project shows that worktree whenever the chat shows
   the thread, with its own tabs, terminals and Changes; switching threads keeps each one's
   unsaved edits and running apps, and clicking the project in the Projects panel shows its own
   files again. Other projects' plugins say what their threads work in (a SQL server's thread

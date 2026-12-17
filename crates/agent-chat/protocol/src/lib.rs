@@ -1,4 +1,4 @@
-// Taken from Agentloft (https://github.com/agentloft/agentloft, Apache-2.0) at 3a35dcf: crates/loft-protocol/src/lib.rs, and changed: it has the `work` module, and requests that make a project's threads bound to code-code's workspaces (`CreateLeadThread`, `CreateProjectThread`, `CreateWorktreeThread`, `PrepareThreadWorkspace`, `GetThreadWorkspace`, `ListProjectThreads`).
+// Taken from Agentloft (https://github.com/agentloft/agentloft, Apache-2.0) at 3a35dcf: crates/loft-protocol/src/lib.rs, and changed: it has the `work` module, and requests that make a project's threads bound to code-code's workspaces (`CreateLeadThread`, `CreateProjectThread`, `CreateWorktreeThread`, `PrepareThreadWorkspace`, `GetThreadWorkspace`, `ListThreadWorktrees`, `ListThreadBranches`, `SetThreadBranch`, `ListProjectThreads`) and that count what threads changed (`CountThreadChanges`), and `SetThreadWorkspace` may move a thread to a worktree made before (`path`).
 //! Wire types shared by `agentloftd` and its clients (PLAN §1.6).
 //!
 //! Everything here is plain serde data: no I/O, no async, no GPUI. Frames are
@@ -254,6 +254,35 @@ pub enum Request {
     GetThreadWorkspace {
         thread_id: ThreadId,
     },
+    /// The worktrees a thread made for a worktree may move to: those of its
+    /// project's repository on a branch, other than its original checkout.
+    /// Answers `Response::GitWorktrees`.
+    ListThreadWorktrees {
+        thread_id: ThreadId,
+    },
+    /// The branches of the repository of a thread made with its project's
+    /// commit pinned, most recently committed first, with where each is
+    /// checked out. Answers `Response::ThreadBranches`.
+    ListThreadBranches {
+        thread_id: ThreadId,
+    },
+    /// The branch a thread made with its project's commit pinned works on,
+    /// while it does not work: a worktree not made yet is made on `branch`
+    /// (`None`: a new one of its own); otherwise its folder switches to
+    /// `branch`, as `git switch` does without forcing anything. Answers
+    /// `Response::Thread`.
+    SetThreadBranch {
+        thread_id: ThreadId,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        branch: Option<String>,
+    },
+    /// How many files each of `thread_ids` has changed in the folder it works in,
+    /// as `git status` lists them (untracked files too). Answers
+    /// `Response::ThreadChanges`, which leaves out the threads working in no Git
+    /// checkout now (outside Git, or their worktree not made yet or removed).
+    CountThreadChanges {
+        thread_ids: Vec<ThreadId>,
+    },
     /// The threads of a project's folder that belong to the IDE project `owner`
     /// (its path, as `IdeBinding::project_path`): those bound to it, and those
     /// bound to none, which every project of the folder shares. Answers
@@ -384,6 +413,11 @@ pub enum Request {
         /// thread was made.
         #[serde(default)]
         base: Option<WorktreeBase>,
+        /// With `worktree`: a worktree of the project's repository made before
+        /// (`ListThreadWorktrees`), to work in on the branch it has, in place
+        /// of a new one.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        path: Option<String>,
     },
     /// A project's branches, for choosing where a worktree starts.
     ListBranches {
@@ -1341,6 +1375,15 @@ pub enum Response {
     },
     WorktreeLeftovers {
         leftovers: Vec<WorktreeLeftover>,
+    },
+    GitWorktrees {
+        worktrees: Vec<GitWorktree>,
+    },
+    ThreadBranches {
+        branches: Vec<ThreadBranch>,
+    },
+    ThreadChanges {
+        changed_files: std::collections::BTreeMap<ThreadId, u32>,
     },
     Json {
         value: serde_json::Value,

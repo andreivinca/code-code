@@ -389,6 +389,8 @@ pub enum StoreEvent {
     /// Show the changes of the project `thread_id` works in, as the host
     /// counted them ([`AppStore::set_git`]).
     ShowChanges { thread_id: ThreadId },
+    /// Show `page` of the project `thread_id` works in ([`HostActions::pages`]).
+    ShowPage { thread_id: ThreadId, page: ProjectPage },
     /// Show `url` in the side-panel browser.
     Browse { url: String },
     /// An agent is using one of `thread_id`'s browser tabs.
@@ -565,12 +567,27 @@ pub struct HostActions {
     pub open_agent: bool,
     /// A published artifact ([`StoreEvent::OpenArtifact`]).
     pub open_artifact: bool,
+    /// The pages of the project a thread works in ([`StoreEvent::ShowPage`]), and its
+    /// changes even while it has none, listed in the Artifacts menu where the program
+    /// has no other place for them.
+    pub pages: bool,
 }
 
 impl Default for HostActions {
     fn default() -> Self {
-        Self { open_agent: true, open_artifact: true }
+        Self { open_agent: true, open_artifact: true, pages: false }
     }
+}
+
+/// A page of a project the program showing the chat shows of it, besides its changes.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum ProjectPage {
+    /// Its files.
+    Explorer,
+    /// The search through its files.
+    Search,
+    /// What it runs.
+    Run,
 }
 
 /// What the program showing the chat keeps of the threads a new thread of its
@@ -1317,6 +1334,11 @@ impl AppStore {
     /// Ask the program showing the chat for the changes of the project `thread_id` works in.
     pub fn show_changes(&mut self, thread_id: ThreadId, cx: &mut Context<Self>) {
         cx.emit(StoreEvent::ShowChanges { thread_id });
+    }
+
+    /// Ask the program showing the chat for `page` of the project `thread_id` works in.
+    pub fn show_page(&mut self, thread_id: ThreadId, page: ProjectPage, cx: &mut Context<Self>) {
+        cx.emit(StoreEvent::ShowPage { thread_id, page });
     }
 
     /// The SSH host the agents run on, if not this computer.

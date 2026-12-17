@@ -11,7 +11,6 @@
 use std::collections::HashSet;
 
 use code_code_core::git::{ChangeNode, change_tree};
-use code_code_core::plugin::remote::RemoteProjectInfo;
 use code_code_remote_client::Session;
 use gpui_kit::assets::IconName;
 use gpui_kit::component::button::ButtonVariant;
@@ -28,7 +27,7 @@ use crate::keyboard::{self, Field, Followed};
 use crate::machine::Machine;
 use crate::phone::colors::Palette;
 use crate::phone::{Ask, ui};
-use crate::tools::{self, Change, Changes, Reviewed};
+use crate::tools::{self, Target, Change, Changes, Reviewed};
 
 /// The desktop's colors of the kinds of change (`code-code-gui`'s `theme`).
 const MODIFIED: u32 = 0xe2c08d;
@@ -47,7 +46,7 @@ const EFFECTS_HEIGHT: f32 = 160.;
 /// The project's changes.
 pub(super) struct ChangesView {
     machine: Entity<Machine>,
-    project: RemoteProjectInfo,
+    target: Target,
     shown: Shown,
     /// The connection the changes shown were read through, which a revert goes through.
     seen: Option<Session>,
@@ -93,7 +92,7 @@ enum Picked {
 impl EventEmitter<Ask> for ChangesView {}
 
 impl ChangesView {
-    pub(super) fn new(machine: Entity<Machine>, project: RemoteProjectInfo, window: &mut Window, cx: &mut Context<Self>) -> Self {
+    pub(super) fn new(machine: Entity<Machine>, target: Target, window: &mut Window, cx: &mut Context<Self>) -> Self {
         let filter = cx.new(|cx| InputState::new(window, cx).placeholder("Filter changes"));
         let filtered = cx.subscribe(&filter, |_, _, event: &InputEvent, cx| {
             if let InputEvent::Change = event {
@@ -103,7 +102,7 @@ impl ChangesView {
         let keyboard = keyboard::follow(&filter, Field::Line, window, cx);
         Self {
             machine,
-            project,
+            target,
             shown: Shown::Loading,
             seen: None,
             filter,
@@ -125,8 +124,8 @@ impl ChangesView {
             return;
         }
         self.error = None;
-        let path = self.project.path.clone();
-        let loading = self.machine.read(cx).with_session(move |session| async move { Ok((tools::git_changes(session.clone(), path).await?, session)) });
+        let target = self.target.clone();
+        let loading = self.machine.read(cx).with_session(move |session| async move { Ok((tools::git_changes(session.clone(), target).await?, session)) });
         self.loading = Some(cx.spawn(async move |this, cx| {
             let loaded = loading.await;
             let _ = this.update(cx, |this, cx| {
@@ -193,8 +192,8 @@ impl ChangesView {
         if self.reverting.is_some() {
             return;
         }
-        let project = self.project.path.clone();
-        let reverting = self.machine.read(cx).change(seen, move |session| tools::revert_git_changes(session, project, reviewed));
+        let target = self.target.clone();
+        let reverting = self.machine.read(cx).change(seen, move |session| tools::revert_git_changes(session, target, reviewed));
         self.error = None;
         self.loading = None;
         self.reverting = Some(cx.spawn(async move |this, cx| {
@@ -312,7 +311,7 @@ impl ChangesView {
         let (folder, name) = change.relative_path.rsplit_once('/').unwrap_or(("", &change.relative_path));
         let deleted = change.kind == "deleted";
         let machine = self.machine.read(cx).profile().id.clone();
-        let ask = Ask::File { machine, project: Some(self.project.clone()), path: change.path.clone() };
+        let ask = Ask::File { machine, target: Some(self.target.clone()), path: change.path.clone() };
         let in_list = depth.is_none();
         ui::tree_row(SharedString::from(format!("change-{ix}")), depth.unwrap_or_default(), p)
             .when(!in_list, |row| row.child(ui::disclosure(None, p)))
@@ -440,7 +439,7 @@ impl Render for ChangesView {
             Shown::Failed(why) => vec![ui::note(why.clone(), p.danger, &p).into_any_element()],
         };
         let refresh = ui::header_button("refresh-changes", IconName::RefreshCw, &p).on_click(cx.listener(|this, _, _, cx| this.load(cx)));
-        let header = ui::header(Some(ui::back(cx)), format!("{} · Changes", self.project.name), Some(refresh.into_any_element()), &p);
+        let header = ui::header(Some(ui::back(cx)), format!("{} · Changes", self.target.project.name), Some(refresh.into_any_element()), &p);
         ui::screen("changes", v_flex().child(header).child(self.toolbar(&p, cx)), ui::page().children(shown))
     }
 }

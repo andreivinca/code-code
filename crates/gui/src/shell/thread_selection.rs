@@ -9,6 +9,7 @@ use std::rc::Rc;
 
 use agent_chat_ui::store::AppStore;
 use code_code_chat::bindings;
+use code_code_chat::control::WorkIn;
 use code_code_core::ide::{BindingState, ThreadBinding};
 use code_code_core::state::ChatProject;
 use gpui_kit::*;
@@ -54,14 +55,14 @@ impl ShownThread {
             (BindingState::Draft, Some(checkout)) => ThreadNotice {
                 title: format!("This thread will work in worktree {}", checkout.name).into(),
                 detail: format!(
-                    "It is made from {} at {} when the thread's first message is sent, without the project's uncommitted changes.",
+                    "It is made from {} at {}, without the project's uncommitted changes, as soon as it is chosen or the thread's first message is sent.",
                     checkout.base_branch,
                     short(&checkout.base_oid)
                 )
                 .into(),
                 actions: vec![
                     action("Open IDE", store, thread.clone(), |store, thread, cx| store.prepare_thread_workspace(thread, cx)),
-                    action("Work in the Project Instead", store, thread, |store, thread, cx| store.set_thread_workspace(thread, false, cx)),
+                    action("Work in the Project Instead", store, thread, |store, thread, cx| store.set_thread_workspace(thread, WorkIn::Local, cx)),
                 ],
             },
             (BindingState::Draft, None) => ThreadNotice { title: "This thread's workspace is made when its first message is sent".into(), detail: SharedString::default(), actions: Vec::new() },

@@ -653,12 +653,18 @@ Short records of choices that are not obvious from the code. Newest last.
   workspace as its project's child, never listed. MCP calls of the thread's agent act on it,
   found by the thread from the host, whatever the IDE shows. A new thread works in the project
   unless a worktree is asked for: an agent's by `workspace`; a person's **+** pins the commit, so
-  the thread can move to a worktree from it until its first message. The host
+  the thread can move to a worktree from it until its first message, or to one of the
+  repository's worktrees made before (`ListThreadWorktrees`), on the branch it has, which the host
+  checks and never switches unless asked. While the thread does not work, the user may switch
+  the branch its folder is on (`SetThreadBranch`, `git switch` forcing nothing; a worktree not
+  made yet is made on the branch chosen), and its agent is told with its next message; a
+  thread's own worktree may thus be on another branch than `code-code/<name>`. The host
   also records who made a thread (`ChatRole`): only the Lead's agents are told how to hand work
   over (D-30's delegation advice leaves the editable suggestions, whose old default is retired).
 - **Consequences:** a worktree is never deleted, reset or moved by code-code, and a thread working
   in one cannot be deleted yet: what to do with finished work is left to the user. The remote
   protocol is 2 (`AttachThread`, `ThreadTool`, `NewThread`, which has a remote project's
   machine say what a person's new thread is made with); an older machine is told to update rather
-  than shown the project instead. The thread's title and switch move to the window's title bar,
-  since they choose what the project shows as well as what the chat shows.
+  than shown the project instead. The thread switch moves to the window's title bar, since it
+  chooses what the project shows as well as what the chat shows; the thread's title stays in
+  the chat's header, with where the thread works.

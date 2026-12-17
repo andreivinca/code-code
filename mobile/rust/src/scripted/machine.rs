@@ -1,7 +1,8 @@
 //! A computer without the computer: a code-code inside the app that speaks
 //! the remote protocol as `code-code --remote-stdio` does, with a few
-//! folders, a project list, the tools the phone uses and, behind `OpenChat`,
-//! the [`ScriptedHost`]. The phone dials it as it dials a machine over SSH, so
+//! folders, a project list, the tools the phone uses, what a project's new
+//! thread is made with and, behind `OpenChat`, the [`ScriptedHost`]. The
+//! phone dials it as it dials a machine over SSH, so
 //! all of the phone runs as it will with one, without SSH or a computer.
 
 use std::collections::HashMap;
@@ -24,6 +25,7 @@ use code_code_remote_client::{Event, Session};
 use code_code_remote_protocol::codec::Codec;
 use code_code_remote_protocol::{ClientMessage, Entry, Listing, PROTOCOL, Request, Response, ServerMessage};
 use futures::{SinkExt as _, StreamExt as _};
+use loft_protocol::{IdeBinding, LOCAL_CHOICE, REUSE_ORIGINAL};
 use serde_json::{Value, json};
 use tokio::io::DuplexStream;
 use tokio::sync::{Notify, mpsc};
@@ -204,8 +206,9 @@ impl ScriptedMachine {
         gate
     }
 
-    /// How many times the tool `name` was run, a project asked to open
-    /// (`OpenProject`), or a chat opened (`OpenChat`) or closed (`CloseChat`).
+    /// How many times the tool `name` was run (`{name} in a thread` on the
+    /// workspace of a chat's thread), a project asked to open (`OpenProject`),
+    /// or a chat opened (`OpenChat`) or closed (`CloseChat`).
     pub fn calls(&self, name: &str) -> usize {
         self.inner.lock().calls.get(name).copied().unwrap_or_default()
     }
@@ -367,7 +370,11 @@ impl ScriptedMachine {
                 state.tell_watchers();
                 Ok(Response::Reply(Reply::Done))
             }
-            Request::Tool { name, args } | Request::ThreadTool { name, args, .. } => self.tool(&mut state, &name, &args).map(Response::Tool),
+            Request::Tool { name, args } => self.tool(&mut state, &name, &args).map(Response::Tool),
+            Request::ThreadTool { name, args, .. } => {
+                *state.calls.entry(format!("{name} in a thread")).or_default() += 1;
+                self.tool(&mut state, &name, &args).map(Response::Tool)
+            }
             Request::WatchMachines => Ok(Response::Machines(Vec::new())),
             Request::OpenTunnel { machine, .. } => bail!("No machine {machine} added here"),
             Request::TestForm { kind, values } if kind == SQL_KIND => Ok(Response::Tested(format!("Reached {} from {COMPUTER}", values.get("engine").map_or("", String::as_str)))),
@@ -380,7 +387,11 @@ impl ScriptedMachine {
             }
             Request::TestForm { kind, .. } | Request::CreateProject { kind, .. } => bail!("No form makes {kind} projects here"),
             Request::EditForm { .. } | Request::EditProject { .. } => bail!("The scripted machine changes no projects made from forms"),
-            Request::Attach { .. } | Request::AttachThread { .. } | Request::NewThread { .. } | Request::Detach { .. } | Request::Command { .. } | Request::EditDocument { .. } => bail!("The scripted machine has no workspaces to attach"),
+            Request::NewThread { project_path } => {
+                let project = state.projects.iter().find(|project| project.path == project_path).ok_or_else(|| anyhow!("No project {} is open here", project_path.display()))?;
+                Ok(Response::NewThread(person_thread(project)))
+            }
+            Request::Attach { .. } | Request::AttachThread { .. } | Request::Detach { .. } | Request::Command { .. } | Request::EditDocument { .. } => bail!("The scripted machine has no workspaces to attach"),
             Request::OpenChat => unreachable!("chats open in serve"),
         }
     }
@@ -574,6 +585,23 @@ impl Dial for ScriptedMachine {
             Ok(Reached { session, events, fingerprint })
         })
     }
+}
+
+/// What a person's new thread of `project` is made with, in the words of
+/// code-code's chat adapter: the project itself, with no worktree to move to,
+/// as the scripted machine's folders are outside git.
+fn person_thread(project: &RemoteProjectInfo) -> Value {
+    let binding = IdeBinding {
+        project_path: text(&project.path),
+        project_kind: project.kind.clone(),
+        choice: LOCAL_CHOICE.to_owned(),
+        provisioning: REUSE_ORIGINAL.to_owned(),
+        settings: None,
+        label: None,
+        files: true,
+        request_id: String::new(),
+    };
+    json!({ "binding": binding, "pinned": false })
 }
 
 /// Send `message` to the connection.

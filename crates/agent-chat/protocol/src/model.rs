@@ -1,4 +1,4 @@
-// Taken from Agentloft (https://github.com/agentloft/agentloft, Apache-2.0) at 3a35dcf: crates/loft-protocol/src/model.rs, and changed: a turn's outline also carries its work (`TurnOutline::work`); a thread keeps who started it (`Thread::role`), the IDE workspace code-code bound it to (`Thread::ide_binding`) and where its worktree starts (`Thread::checkout_origin`).
+// Taken from Agentloft (https://github.com/agentloft/agentloft, Apache-2.0) at 3a35dcf: crates/loft-protocol/src/model.rs, and changed: a turn's outline also carries its work (`TurnOutline::work`); a thread keeps who started it (`Thread::role`), the IDE workspace code-code bound it to (`Thread::ide_binding`) and where its worktree starts (`Thread::checkout_origin`); a repository's worktrees a thread may move to (`GitWorktree`) and its branches (`ThreadBranch`).
 //! Domain model shared over the wire (PLAN §1.4).
 
 use crate::ids::*;
@@ -290,6 +290,9 @@ pub const LOCAL_CHOICE: &str = "local";
 /// The choice of a Git project's thread that works in a worktree of its own.
 pub const WORKTREE_CHOICE: &str = "worktree";
 
+/// The prefix of the branch of a thread's own worktree: `code-code/<name>`.
+pub const WORKTREE_BRANCH_PREFIX: &str = "code-code/";
+
 fn files_by_default() -> bool {
     true
 }
@@ -320,6 +323,24 @@ pub struct CheckoutOrigin {
     /// The worktree's name, reserved when the thread was made: its folder's and
     /// its branch's.
     pub worktree_name: String,
+    /// A branch of the repository the worktree is made on, chosen before it is
+    /// made, in place of a new one of its own from `base_oid`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub worktree_branch: Option<String>,
+}
+
+impl CheckoutOrigin {
+    /// The branch the worktree is made on: the one chosen, else its own.
+    pub fn branch(&self) -> String {
+        self.worktree_branch
+            .clone()
+            .unwrap_or_else(|| self.own_branch())
+    }
+
+    /// The branch of the worktree's own, made with it: `code-code/<name>`.
+    pub fn own_branch(&self) -> String {
+        format!("{WORKTREE_BRANCH_PREFIX}{}", self.worktree_name)
+    }
 }
 
 /// Per-harness session state kept across cross-harness handoffs.
@@ -695,6 +716,27 @@ pub struct WorktreeLeftover {
     /// Uncommitted changes in the folder.
     #[serde(default)]
     pub dirty: bool,
+}
+
+/// A worktree of a repository, on a branch, that a thread may work in
+/// (`ListThreadWorktrees`).
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+pub struct GitWorktree {
+    /// The worktree's folder.
+    pub path: String,
+    /// The branch checked out in it.
+    pub branch: String,
+    /// The commit it is at.
+    pub head: String,
+}
+
+/// A branch of a repository, for a thread to work on (`ListThreadBranches`).
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+pub struct ThreadBranch {
+    pub name: String,
+    /// The folder of the checkout it is checked out in, if any: one at a time.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub checked_out_in: Option<String>,
 }
 
 /// A repository's branches (`ListBranches`).

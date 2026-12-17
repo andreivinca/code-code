@@ -1,4 +1,4 @@
-//! The frame of the palettes that float over the window (Go to File, the branch picker).
+//! The frame of the palettes that float over the window (Go to File, the command palette).
 
 use gpui_kit::component::{ActiveTheme as _, v_flex};
 use gpui_kit::*;

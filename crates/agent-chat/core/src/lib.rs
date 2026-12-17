@@ -948,10 +948,24 @@ impl Core {
                     .await
             }
             Request::GetThreadWorkspace { thread_id } => self.get_thread_workspace(&thread_id),
+            Request::ListThreadWorktrees { thread_id } => {
+                self.list_thread_worktrees(&thread_id).await
+            }
+            Request::ListThreadBranches { thread_id } => {
+                self.list_thread_branches(&thread_id).await
+            }
+            Request::CountThreadChanges { thread_ids } => {
+                self.count_thread_changes(thread_ids).await
+            }
+            Request::SetThreadBranch { thread_id, branch } => {
+                self.thread_call(&thread_id, |reply| ThreadCmd::SetBranch { branch, reply })
+                    .await
+            }
             Request::SetThreadWorkspace {
                 thread_id,
                 worktree,
                 base,
+                path,
             } => {
                 if base.is_some() {
                     return Err(ErrorBody::new(
@@ -959,8 +973,15 @@ impl Core {
                         "a thread's worktree starts where it was pinned when the thread was made",
                     ));
                 }
+                if path.is_some() && !worktree {
+                    return Err(ErrorBody::new(
+                        ErrorCode::BadRequest,
+                        "a worktree's path is given only to work in a worktree",
+                    ));
+                }
                 self.thread_call(&thread_id, |reply| ThreadCmd::SetWorkspace {
                     worktree,
+                    path: path.map(PathBuf::from),
                     reply,
                 })
                 .await

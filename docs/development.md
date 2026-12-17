@@ -102,6 +102,6 @@ members and registered in `plugins()` in `src/main.rs`. Its MCP tools come from
 - A Ctrl+P-style popup is a `PaletteDelegate` (`crates/gui/src/ui/palette.rs`): it supplies the
   rows for a query and the type of a choice. Show it with `WorkspaceView::show_palette`.
   `panels/quick_open.rs` is the example.
-- A status bar button is `ui::status_bar::button`. One that opens a popup above itself is
-  `popup_button` with a `PopupAnchor` kept on the view, opened and closed with
-  `WorkspaceView::open_status_popup` / `close_status_popup`. `workspace/branch.rs` is the example.
+- A status bar button is `ui::status_bar::button`. One that opens a popup above itself keeps a
+  `PopupAnchor` on the view, opened and closed with `WorkspaceView::open_status_popup` /
+  `close_status_popup`. The status message's details (`workspace/status_bar.rs`) are the example.

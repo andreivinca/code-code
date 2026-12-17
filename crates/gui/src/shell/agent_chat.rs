@@ -57,8 +57,8 @@ pub(super) struct AgentChat {
     /// Has a project's chat's project show the workspace of the thread shown, whenever
     /// that changes; `None` for the Lead's chat.
     _follow: Option<Subscription>,
-    /// The thread's title and the thread switch, when the window's title bar shows them
-    /// rather than the chat's header (a project's chat).
+    /// The thread switch, when the window's title bar shows it rather than the chat's
+    /// header (a project's chat).
     title: Option<Entity<TitleSwitch>>,
 }
 
@@ -215,16 +215,15 @@ impl AgentChat {
         with_rem_size(theme::CHAT_REM_SIZE, self.view.clone())
     }
 
-    /// Show the thread's title and the thread switch in the window's title bar from now
-    /// on, not in the chat's header, saying `owner` while no thread is selected; `reveal`
-    /// shows the chat before a new thread or the list shows.
-    pub(super) fn move_switch_to_title_bar(&mut self, owner: String, reveal: Reveal, cx: &mut App) {
+    /// Show the thread switch in the window's title bar from now on, not in the chat's
+    /// header; `reveal` shows the chat before a new thread or the list shows.
+    pub(super) fn move_switch_to_title_bar(&mut self, reveal: Reveal, cx: &mut App) {
         let view = self.view.clone();
-        self.title = Some(cx.new(|cx| TitleSwitch::new(view, owner, reveal, cx)));
+        self.title = Some(cx.new(|cx| TitleSwitch::new(view, reveal, cx)));
     }
 
-    /// The thread's title and the thread switch as the title bar shows them, at the
-    /// chats' size; `None` while the chat's header shows them.
+    /// The thread switch as the title bar shows it, at the chats' size; `None` while the
+    /// chat's header shows it.
     pub(super) fn title_switch(&self) -> Option<WithRemSize> {
         self.title.clone().map(|title| with_rem_size(theme::CHAT_REM_SIZE, title))
     }

@@ -88,6 +88,21 @@ impl ScriptedHost {
         Ok(())
     }
 
+    /// A thread of the agent in the folder `dir`, made as a desktop makes one, in
+    /// the IDE workspace `binding` names when one is given, and holding the draft
+    /// `draft`, so that the folder's chat lists it.
+    #[cfg(test)]
+    pub(crate) async fn draft_thread(&self, dir: String, binding: Option<loft_protocol::IdeBinding>, draft: &str) -> Result<loft_protocol::ThreadId> {
+        let stream = self.link().open().await?;
+        let (client, _events) = Client::connect_over(stream, ClientKind::LocalUi, BUILD, &[]).await?;
+        let thread_id = match binding {
+            Some(binding) => agent_chat_connect::start_bound_thread(&client, dir, self.agent(), binding).await?.id,
+            None => agent_chat_connect::start_thread(&client, dir, self.agent()).await?,
+        };
+        client.request(Request::SetDraft { thread_id: thread_id.clone(), text: draft.to_owned() }).await?;
+        Ok(thread_id)
+    }
+
     /// The way to the host.
     fn link(&self) -> InProcess {
         InProcess(self.host.clone())

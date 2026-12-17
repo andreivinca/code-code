@@ -1,8 +1,7 @@
-//! The title bar: the main menu, the title of the thread of the project shown and the
-//! thread switch (its chat's, which apply to the workspace below as well), the
-//! document tabs and the run toolbar (one chip for the project plugin's run menu, such
-//! as the startup, launch profile and configuration; Run and Debug, and while
-//! something runs, stepping, Restart and Stop).
+//! The title bar: the main menu, the thread switch of the chat of the project shown
+//! (which chooses the workspace below as well), the document tabs and the run toolbar
+//! (one chip for the project plugin's run menu, such as the startup, launch profile and
+//! configuration; Run and Debug, and while something runs, stepping, Restart and Stop).
 //!
 //! The toolbar keeps its buttons in the window: when it does not fit beside the
 //! tabs, its chip shrinks to its icon, the menu still under it.

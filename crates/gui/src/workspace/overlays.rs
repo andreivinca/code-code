@@ -1,5 +1,5 @@
 //! What floats over a workspace: the palette across the window (Go to File) and
-//! the popup a status bar button opens above itself (the branch picker).
+//! the popup a status bar button opens above itself (the status message's details).
 
 use gpui_kit::*;
 

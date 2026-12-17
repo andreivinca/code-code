@@ -9,7 +9,9 @@ pub use connection::{HostStream, Link, Linked, Stream, Where, connect};
 
 use anyhow::{Result, bail};
 use loft_client::Client;
-use loft_protocol::{HarnessId, IdeBinding, ProjectId, Request, Response, Thread, ThreadId};
+use loft_protocol::{
+    GitWorktree, HarnessId, IdeBinding, ProjectId, Request, Response, Thread, ThreadId,
+};
 
 /// A new thread with `harness` in `dir` (a folder on the host's computer).
 pub async fn start_thread(client: &Client, dir: String, harness: HarnessId) -> Result<ThreadId> {
@@ -107,19 +109,63 @@ pub async fn prepare_thread_workspace(client: &Client, thread_id: ThreadId) -> R
     thread_of(client.request(request).await?)
 }
 
-/// Have the unstarted thread `thread_id`, made for a worktree, work in one
-/// (`worktree`) or in its project's folder.
+/// Where a thread made with its project's commit pinned works.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum WorkIn {
+    /// The project's checkout.
+    Local,
+    /// A worktree of its own, made from the pinned commit.
+    NewWorktree,
+    /// The worktree of the project's repository made before at this path, on the
+    /// branch it has ([`thread_worktrees`]).
+    Existing(String),
+}
+
+impl WorkIn {
+    /// The request having the thread `thread_id` work here.
+    pub fn request(&self, thread_id: ThreadId) -> Request {
+        Request::SetThreadWorkspace {
+            thread_id,
+            worktree: !matches!(self, Self::Local),
+            base: None,
+            path: match self {
+                Self::Existing(path) => Some(path.clone()),
+                Self::Local | Self::NewWorktree => None,
+            },
+        }
+    }
+}
+
+/// Have the unstarted thread `thread_id`, made with its project's commit pinned,
+/// work where `work_in` says.
 pub async fn set_thread_workspace(
     client: &Client,
     thread_id: ThreadId,
-    worktree: bool,
+    work_in: &WorkIn,
 ) -> Result<Thread> {
-    let request = Request::SetThreadWorkspace {
-        thread_id,
-        worktree,
-        base: None,
-    };
+    thread_of(client.request(work_in.request(thread_id)).await?)
+}
+
+/// Have the thread `thread_id`, made with its project's commit pinned, work on
+/// `branch` while it does not work: its worktree not made yet is made on it
+/// (`None`: on a new one of its own); otherwise its folder switches to it.
+pub async fn set_thread_branch(
+    client: &Client,
+    thread_id: ThreadId,
+    branch: Option<String>,
+) -> Result<Thread> {
+    let request = Request::SetThreadBranch { thread_id, branch };
     thread_of(client.request(request).await?)
+}
+
+/// The worktrees of the project's repository made before that the thread
+/// `thread_id` may work in instead of its own.
+pub async fn thread_worktrees(client: &Client, thread_id: ThreadId) -> Result<Vec<GitWorktree>> {
+    let request = Request::ListThreadWorktrees { thread_id };
+    let Response::GitWorktrees { worktrees } = client.request(request).await? else {
+        bail!("the host didn't answer with worktrees");
+    };
+    Ok(worktrees)
 }
 
 /// The thread a response holds.

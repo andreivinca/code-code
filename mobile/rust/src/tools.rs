@@ -1,14 +1,52 @@
 //! The machine's code-code tools the phone's Explorer, Search, Changes, Files
-//! and Run pages use, typed, and bounded so that a large project sends little.
+//! and Run pages use, typed, and bounded so that a large project sends little;
+//! each on a project there or on the workspace a thread of its chat works in.
 
 use std::path::PathBuf;
 
+use agent_chat_ui::project_threads::NewThreads;
 use agent_chat_ui::store::ProjectGit;
 use anyhow::Result;
+use code_code_core::plugin::remote::RemoteProjectInfo;
 use code_code_remote_client::Session;
+use loft_protocol::IdeBinding;
 use serde::{Deserialize, Serialize};
 use serde::de::DeserializeOwned;
 use serde_json::{Value, json};
+
+/// What the tools of a project's pages act on: the project, or the workspace one of
+/// its chat's threads works in, a worktree of its own or the project itself.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Target {
+    pub project: RemoteProjectInfo,
+    /// The thread whose workspace they act on; `None` for the project's own.
+    pub thread: Option<WorkingThread>,
+}
+
+/// A thread of a project's chat, made in a workspace of the project, whose
+/// workspace the project's pages show.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct WorkingThread {
+    /// Its id, as the chat's host knows it.
+    pub id: String,
+    /// The folder it works in there.
+    pub dir: String,
+}
+
+impl Target {
+    /// `project` itself.
+    pub fn project(project: RemoteProjectInfo) -> Self {
+        Self { project, thread: None }
+    }
+
+    /// The folder the tools act in there: the thread's, else the project's.
+    pub fn dir(&self) -> String {
+        match &self.thread {
+            Some(thread) => thread.dir.clone(),
+            None => self.project.dir.to_string_lossy().into_owned(),
+        }
+    }
+}
 
 /// The most lines of a file the phone reads at once.
 pub const FILE_LINES: usize = 2000;
@@ -200,111 +238,109 @@ pub struct Match {
     pub text: String,
 }
 
-/// The row at `path` of the project at `project` there (its top when `None`),
-/// with the rows one level below it.
-pub async fn list_files(session: Session, project: PathBuf, path: Option<String>) -> Result<TreeRow> {
-    let mut args = json!({ "project": project, "depth": 1 });
+/// The row at `path` of `target` (its top when `None`), with the rows one level
+/// below it.
+pub async fn list_files(session: Session, target: Target, path: Option<String>) -> Result<TreeRow> {
+    let mut args = json!({ "project": target.project.path, "depth": 1 });
     if let Some(path) = path {
         args["path"] = json!(path);
     }
-    let tree: Tree = call(&session, "list_files", args).await?;
+    let tree: Tree = call(&session, &target, "list_files", args).await?;
     Ok(tree.tree)
 }
 
-/// The first [`SEARCH_MATCHES`] lines of the project at `project` there holding `query`.
-pub async fn search_files(session: Session, project: PathBuf, query: String) -> Result<Found> {
-    call(&session, "search_files", json!({ "project": project, "query": query, "max_matches": SEARCH_MATCHES })).await
+/// The first [`SEARCH_MATCHES`] lines of `target`'s files holding `query`.
+pub async fn search_files(session: Session, target: Target, query: String) -> Result<Found> {
+    call(&session, &target, "search_files", json!({ "project": target.project.path, "query": query, "max_matches": SEARCH_MATCHES })).await
 }
 
-/// The changes of the project at `project` there.
-pub async fn git_changes(session: Session, project: PathBuf) -> Result<Changes> {
-    call(&session, "get_git_changes", json!({ "project": project, "include_revert_versions": true })).await
+/// The changes of `target`.
+pub async fn git_changes(session: Session, target: Target) -> Result<Changes> {
+    call(&session, &target, "get_git_changes", json!({ "project": target.project.path, "include_revert_versions": true })).await
 }
 
-/// Undo the `reviewed` changes there, in the project at `project`, as the
-/// desktop's Revert does, unless one changed since the phone showed it; the
-/// changes left come back.
-pub async fn revert_git_changes(session: Session, project: PathBuf, reviewed: Vec<Reviewed>) -> Result<Changes> {
-    call(&session, "revert_git_changes", json!({ "project": project, "reviewed_changes": reviewed })).await
+/// Undo the `reviewed` changes there, in `target`, as the desktop's Revert
+/// does, unless one changed since the phone showed it; the changes left come
+/// back.
+pub async fn revert_git_changes(session: Session, target: Target, reviewed: Vec<Reviewed>) -> Result<Changes> {
+    call(&session, &target, "revert_git_changes", json!({ "project": target.project.path, "reviewed_changes": reviewed })).await
 }
 
-/// The first [`FILE_LINES`] lines of the file at `path` there, as the
-/// project at `project` has it when one is named.
-pub async fn read_file(session: Session, project: Option<PathBuf>, path: String) -> Result<FileText> {
-    let mut args = json!({ "path": path, "line_count": FILE_LINES });
-    if let Some(project) = project {
-        args["project"] = json!(project);
+/// The first [`FILE_LINES`] lines of the file at `path` there, as `target`
+/// has it when one is named.
+pub async fn read_file(session: Session, target: Option<Target>, path: String) -> Result<FileText> {
+    match target {
+        Some(target) => call(&session, &target, "read_file", json!({ "project": target.project.path, "path": path, "line_count": FILE_LINES })).await,
+        None => Ok(serde_json::from_value(session.tool("read_file", json!({ "path": path, "line_count": FILE_LINES })).await?)?),
     }
-    call(&session, "read_file", args).await
 }
 
-/// How the project at `project` runs.
-pub async fn run_status(session: Session, project: PathBuf) -> Result<RunStatus> {
-    call(&session, "get_status", json!({ "project": project })).await
+/// How `target` runs.
+pub async fn run_status(session: Session, target: Target) -> Result<RunStatus> {
+    call(&session, &target, "get_status", json!({ "project": target.project.path })).await
 }
 
-/// Build and start what the project at `project` starts, without waiting for the build.
-pub async fn start(session: Session, project: PathBuf) -> Result<()> {
-    session.tool("start", json!({ "project": project, "wait": false })).await.map(drop)
+/// Build and start what `target` starts, without waiting for the build.
+pub async fn start(session: Session, target: Target) -> Result<()> {
+    run(&session, &target, "start", json!({ "project": target.project.path, "wait": false })).await.map(drop)
 }
 
-/// End the project's build and the programs it started.
-pub async fn stop(session: Session, project: PathBuf) -> Result<()> {
-    session.tool("stop", json!({ "project": project })).await.map(drop)
+/// End `target`'s build and the programs it started.
+pub async fn stop(session: Session, target: Target) -> Result<()> {
+    run(&session, &target, "stop", json!({ "project": target.project.path })).await.map(drop)
 }
 
-/// The last [`OUTPUT_LINES`] lines its program wrote in the project at
-/// `project` (its build's or its app's tab, the one shown on the desktop
-/// first), or nothing when it has written none; and the project's shells.
-pub async fn program_output(session: Session, project: PathBuf) -> Result<(Output, Vec<Terminal>)> {
-    let panel: Panel = call(&session, "list_terminals", json!({ "project": project })).await?;
+/// The last [`OUTPUT_LINES`] lines its program wrote in `target` (its build's
+/// or its app's tab, the one shown on the desktop first), or nothing when it
+/// has written none; and its shells.
+pub async fn program_output(session: Session, target: Target) -> Result<(Output, Vec<Terminal>)> {
+    let panel: Panel = call(&session, &target, "list_terminals", json!({ "project": target.project.path })).await?;
     let program = |tab: &&Terminal| tab.kind == "build" || tab.kind == "app";
     let shown = panel.tabs.iter().filter(program).find(|tab| panel.active_tab.as_ref() == Some(&tab.id));
     let output = match shown.or_else(|| panel.tabs.iter().rfind(program)) {
-        Some(tab) => terminal_output(session, project, tab.id.clone()).await?,
+        Some(tab) => terminal_output(session, target, tab.id.clone()).await?,
         None => Output::default(),
     };
     Ok((output, panel.shells()))
 }
 
-/// The shells of the project at `project`, in the order of its panel's tabs.
-pub async fn shells(session: Session, project: PathBuf) -> Result<Vec<Terminal>> {
-    let panel: Panel = call(&session, "list_terminals", json!({ "project": project })).await?;
+/// The shells of `target`, in the order of its panel's tabs.
+pub async fn shells(session: Session, target: Target) -> Result<Vec<Terminal>> {
+    let panel: Panel = call(&session, &target, "list_terminals", json!({ "project": target.project.path })).await?;
     Ok(panel.shells())
 }
 
-/// Open a shell in the project at `project`, leaving the desktop's panel on
-/// the tab it shows.
-pub async fn open_shell(session: Session, project: PathBuf) -> Result<Terminal> {
-    call(&session, "open_terminal", json!({ "project": project, "select": false })).await
+/// Open a shell in `target`, leaving the desktop's panel on the tab it shows.
+pub async fn open_shell(session: Session, target: Target) -> Result<Terminal> {
+    call(&session, &target, "open_terminal", json!({ "project": target.project.path, "select": false })).await
 }
 
-/// Close the terminal `terminal` of the project at `project`.
-pub async fn close_terminal(session: Session, project: PathBuf, terminal: String) -> Result<()> {
-    session.tool("close_terminal", json!({ "project": project, "terminal": terminal })).await.map(drop)
+/// Close the terminal `terminal` of `target`.
+pub async fn close_terminal(session: Session, target: Target, terminal: String) -> Result<()> {
+    run(&session, &target, "close_terminal", json!({ "project": target.project.path, "terminal": terminal })).await.map(drop)
 }
 
-/// The last [`OUTPUT_LINES`] lines of the terminal `terminal` of the project at `project`.
-pub async fn terminal_output(session: Session, project: PathBuf, terminal: String) -> Result<Output> {
-    call(&session, "get_terminal_output", json!({ "project": project, "terminal": terminal, "tail_lines": OUTPUT_LINES })).await
+/// The last [`OUTPUT_LINES`] lines of the terminal `terminal` of `target`.
+pub async fn terminal_output(session: Session, target: Target, terminal: String) -> Result<Output> {
+    call(&session, &target, "get_terminal_output", json!({ "project": target.project.path, "terminal": terminal, "tail_lines": OUTPUT_LINES })).await
 }
 
-/// Type `text` in the terminal `terminal` of the project at `project`, then Enter.
-pub async fn send_input(session: Session, project: PathBuf, terminal: String, text: String) -> Result<()> {
-    session.tool("send_terminal_input", json!({ "project": project, "terminal": terminal, "text": text, "press_enter": true })).await.map(drop)
+/// Type `text` in the terminal `terminal` of `target`, then Enter.
+pub async fn send_input(session: Session, target: Target, terminal: String, text: String) -> Result<()> {
+    run(&session, &target, "send_terminal_input", json!({ "project": target.project.path, "terminal": terminal, "text": text, "press_enter": true })).await.map(drop)
 }
 
-/// The branch of the project at `project` and how many files it has changed
-/// in git; `None` when it isn't in git.
-pub async fn project_git(session: Session, project: PathBuf) -> Result<Option<ProjectGit>> {
-    let changes: Changes = call(&session, "get_git_changes", json!({ "project": project })).await?;
+/// The branch of `target` and how many files it has changed in git; `None`
+/// when it isn't in git.
+pub async fn project_git(session: Session, target: Target) -> Result<Option<ProjectGit>> {
+    let changes: Changes = call(&session, &target, "get_git_changes", json!({ "project": target.project.path })).await?;
     Ok(changes.repository.map(|_| ProjectGit { branch: changes.branch, changed_files: changes.changes.len() }))
 }
 
 /// The page of the newest version of the artifact named `name` that chat
 /// thread `thread` published.
 pub async fn artifact_page(session: Session, thread: String, name: String) -> Result<String> {
-    let page: ArtifactPage = call(&session, "get_artifact", json!({ "thread": thread, "name": name })).await?;
+    let page: ArtifactPage = serde_json::from_value(session.tool("get_artifact", json!({ "thread": thread, "name": name })).await?)?;
     Ok(page.html)
 }
 
@@ -314,9 +350,36 @@ struct ArtifactPage {
     html: String,
 }
 
-/// Run tool `name` with `args` there, reading its answer as `T`.
-async fn call<T: DeserializeOwned>(session: &Session, name: &str, args: Value) -> Result<T> {
-    Ok(serde_json::from_value(session.tool(name, args).await?)?)
+/// What a person's new thread of the chat of the project at `project` is made
+/// with, as the project's plugin there proposes it; refused, saying why, when
+/// it can't be made now.
+pub async fn new_thread(session: Session, project: PathBuf) -> NewThreads {
+    let proposed = session.new_thread(project).await.and_then(|value| Ok(serde_json::from_value::<PersonThread>(value)?));
+    match proposed {
+        Ok(made) => NewThreads::Bound { binding: made.binding, pinned: made.pinned },
+        Err(error) => NewThreads::Refused(format!("{error:#}")),
+    }
+}
+
+/// A person's new thread as the machine proposes it: code-code's chat adapter's
+/// `PersonThread`.
+#[derive(Deserialize)]
+struct PersonThread {
+    binding: IdeBinding,
+    pinned: bool,
+}
+
+/// Run tool `name` with `args` there, on `target`: what it answered.
+async fn run(session: &Session, target: &Target, name: &str, args: Value) -> Result<Value> {
+    match &target.thread {
+        Some(thread) => session.thread_tool(target.project.path.clone(), thread.id.clone(), name, args).await,
+        None => session.tool(name, args).await,
+    }
+}
+
+/// Run tool `name` with `args` there, on `target`, reading its answer as `T`.
+async fn call<T: DeserializeOwned>(session: &Session, target: &Target, name: &str, args: Value) -> Result<T> {
+    Ok(serde_json::from_value(run(session, target, name, args).await?)?)
 }
 
 #[cfg(test)]

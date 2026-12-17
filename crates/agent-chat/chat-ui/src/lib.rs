@@ -54,6 +54,7 @@ pub mod themes;
 mod thread_ref;
 mod view;
 pub mod windows;
+mod work_in;
 pub mod workspace;
 
 pub use attachments::MAX_ATTACHMENT_BYTES;

@@ -3,7 +3,7 @@
 //! thread bound to the workspace its plugin offered. The host's records stay in the
 //! host's protocol; the engine reads the plain values made of them here.
 
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 
 use agent_chat_connect::{start_bound_thread, start_lead_thread, thread_workspace};
 use code_code_core::Ide;
@@ -159,9 +159,9 @@ pub fn binding_of(thread: &Thread) -> Option<ThreadBinding> {
         _ => None,
     };
     let checkout = origin.map(|origin| ThreadCheckout {
-        name: origin.worktree_name.clone(),
+        name: worktree.as_deref().and_then(Path::file_name).map_or_else(|| origin.worktree_name.clone(), |name| name.to_string_lossy().into_owned()),
         worktree: worktree.clone().unwrap_or_default(),
-        branch: thread.workspace.branch().map(str::to_string).unwrap_or_default(),
+        branch: thread.workspace.branch().map_or_else(|| origin.branch(), str::to_string),
         base_branch: origin.base_branch.clone(),
         base_oid: origin.base_oid.clone(),
     });
@@ -231,6 +231,7 @@ mod tests {
             relative_path: "backend".into(),
             base_oid: "a81bc42".into(),
             worktree_name: "cedar".into(),
+            worktree_branch: None,
         });
         thread
     }
@@ -245,6 +246,9 @@ mod tests {
         let ready = thread(MAPPED_CHECKOUT, ThreadWorkspace::Worktree { path: "/w/cedar".into(), branch: "code-code/cedar".into(), base: "develop".into() });
         let checkout = binding_of(&ready).unwrap().checkout.unwrap();
         assert_eq!((checkout.worktree.to_str(), checkout.branch.as_str()), (Some("/w/cedar"), "code-code/cedar"));
+        let made_before = thread(MAPPED_CHECKOUT, ThreadWorkspace::Worktree { path: "/src/shop-feature".into(), branch: "feature".into(), base: "develop".into() });
+        let checkout = binding_of(&made_before).unwrap().checkout.unwrap();
+        assert_eq!((checkout.name.as_str(), checkout.branch.as_str()), ("shop-feature", "feature"));
 
         let local = thread(REUSE_ORIGINAL, ThreadWorkspace::Local);
         let binding = binding_of(&local).unwrap();

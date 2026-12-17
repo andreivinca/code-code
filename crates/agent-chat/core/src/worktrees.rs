@@ -1,7 +1,8 @@
 //! The Git worktrees code-code's project threads work in: what the original checkout
 //! has checked out when a thread is made (its branch and that branch's commit, pinned),
-//! making the thread's worktree from that commit when its first message is sent, and
-//! checking a worktree made before. Blocking: callers run these off the async threads.
+//! making the thread's worktree from that commit when its first message is sent,
+//! checking a worktree made before, and the repository's other worktrees a thread may
+//! work in instead. Blocking: callers run these off the async threads.
 //!
 //! Nothing here fetches, switches, stashes, commits, resets or deletes: the original
 //! checkout's files, index and branch stay as they are, and a worktree that is not what
@@ -12,10 +13,7 @@ use std::path::{Component, Path, PathBuf};
 use std::process::{Command, Stdio};
 
 use anyhow::{Context as _, Result, bail, ensure};
-use loft_protocol::CheckoutOrigin;
-
-/// The prefix of the branches of code-code's worktrees: `code-code/<name>`.
-pub const BRANCH_PREFIX: &str = "code-code/";
+use loft_protocol::{CheckoutOrigin, GitWorktree, ThreadBranch, WORKTREE_BRANCH_PREFIX};
 
 /// How many times the branch and its commit are read again when the checkout changes
 /// between the two reads.
@@ -61,17 +59,13 @@ pub fn pin(dir: &Path, root: &Path) -> Result<CheckoutOrigin> {
         relative_path: relative_path.to_string_lossy().replace('\\', "/"),
         base_oid,
         worktree_name,
+        worktree_branch: None,
     })
 }
 
 /// Where the worktree of `origin` is: its name under `root`.
 pub fn worktree_path(root: &Path, origin: &CheckoutOrigin) -> PathBuf {
     root.join(&origin.worktree_name)
-}
-
-/// The branch of the worktree of `origin`.
-pub fn branch(origin: &CheckoutOrigin) -> String {
-    format!("{BRANCH_PREFIX}{}", origin.worktree_name)
 }
 
 /// The folder a thread of the worktree at `worktree` works in: the project's folder there.
@@ -82,64 +76,61 @@ pub fn mapped_dir(worktree: &Path, origin: &CheckoutOrigin) -> PathBuf {
     }
 }
 
-/// Make the worktree of `origin` under `root`, from its pinned commit, on its own branch,
-/// and check it; one made before (by a call whose answer was lost) is checked instead.
-/// Returns the folder the thread works in.
-pub fn prepare(root: &Path, origin: &CheckoutOrigin) -> Result<PathBuf> {
+/// Make the worktree of `origin` under `root`, on the branch chosen for it or on its own
+/// from its pinned commit, and check it; one made before (by a call whose answer was
+/// lost) is checked instead.
+pub fn prepare(root: &Path, origin: &CheckoutOrigin) -> Result<Checkout> {
     let worktree = worktree_path(root, origin);
     if worktree.exists() {
         return adopt(root, origin);
     }
-    let repo_root = PathBuf::from(&origin.repo_root);
+    let repo_root = repository(origin)?;
+    let (start, named) = match &origin.worktree_branch {
+        Some(branch) => (
+            format!("refs/heads/{branch}"),
+            format!("the branch {branch}"),
+        ),
+        None => (
+            origin.base_oid.clone(),
+            format!("the commit {}", short(&origin.base_oid)),
+        ),
+    };
     ensure!(
-        common_dir(&repo_root)? == Path::new(&origin.common_dir),
-        "{} is no longer the repository the thread was made in",
-        repo_root.display()
+        run(git(&repo_root).args(["cat-file", "-e", &format!("{start}^{{commit}}")])).is_ok(),
+        "The worktree starts from {named}, which is no longer in the repository"
     );
-    ensure!(
-        run(git(&repo_root).args(["cat-file", "-e", &format!("{}^{{commit}}", origin.base_oid)]))
-            .is_ok(),
-        "The commit the worktree starts from ({}) is no longer in the repository",
-        short(&origin.base_oid)
-    );
-    if !origin.relative_path.is_empty() {
-        let tree = format!("{}:{}", origin.base_oid, origin.relative_path);
-        ensure!(
-            run(git(&repo_root).args(["cat-file", "-e", &tree])).is_ok(),
-            "{} is not in the commit the worktree starts from ({})",
-            origin.relative_path,
-            short(&origin.base_oid)
-        );
-    }
+    holds_project(&repo_root, &start, &named, origin)?;
     ensure!(
         !inside(&worktree, &repo_root),
         "The worktree would be inside the project's own checkout: {}",
         worktree.display()
     );
     std::fs::create_dir_all(root).with_context(|| format!("Could not make {}", root.display()))?;
-    let branch = branch(origin);
-    run(git(&repo_root)
-        .arg("worktree")
-        .arg("add")
-        .arg("-b")
-        .arg(&branch)
-        .arg(&worktree)
-        .arg(&origin.base_oid))
-    .with_context(|| format!("Could not make the worktree {}", worktree.display()))?;
+    let mut add = git(&repo_root);
+    add.args(["worktree", "add"]);
+    match &origin.worktree_branch {
+        Some(branch) => add.arg(&worktree).arg(branch),
+        None => add
+            .arg("-b")
+            .arg(origin.branch())
+            .arg(&worktree)
+            .arg(&origin.base_oid),
+    };
+    run(&mut add).with_context(|| format!("Could not make the worktree {}", worktree.display()))?;
     check(root, origin, true)
 }
 
-/// Check the worktree of `origin` under `root`, made before: the repository's, on its
-/// branch, the project in it. The thread's own commits may have moved it on since.
-/// Returns the folder the thread works in.
-pub fn reopen(root: &Path, origin: &CheckoutOrigin) -> Result<PathBuf> {
+/// Check the worktree of `origin` under `root`, made before: the repository's, on a
+/// branch, the project in it. The thread's own commits may have moved it on since, and
+/// its branch may have been switched.
+pub fn reopen(root: &Path, origin: &CheckoutOrigin) -> Result<Checkout> {
     check(root, origin, false)
 }
 
 /// Take a worktree found where `origin`'s goes as the one made for it, when it is just
-/// what was made: the repository's, on its branch, at the pinned commit. Anything else is
-/// reported, and left as it is.
-fn adopt(root: &Path, origin: &CheckoutOrigin) -> Result<PathBuf> {
+/// what was made: the repository's, on its branch, at the pinned commit for a branch of
+/// its own. Anything else is reported, and left as it is.
+fn adopt(root: &Path, origin: &CheckoutOrigin) -> Result<Checkout> {
     check(root, origin, true).with_context(|| {
         format!(
             "{} is there already, and is not the worktree this thread was to have",
@@ -148,16 +139,261 @@ fn adopt(root: &Path, origin: &CheckoutOrigin) -> Result<PathBuf> {
     })
 }
 
-/// Check the worktree of `origin` under `root`; `fresh` when it must still be at the
-/// pinned commit. Returns the folder the thread works in.
-fn check(root: &Path, origin: &CheckoutOrigin, fresh: bool) -> Result<PathBuf> {
-    let worktree = worktree_path(root, origin);
+/// Check the worktree of `origin` under `root`; `fresh` when it must still be as it was
+/// made: on the branch it was made on, and at the pinned commit for a branch of its own.
+fn check(root: &Path, origin: &CheckoutOrigin, fresh: bool) -> Result<Checkout> {
+    let path = worktree_path(root, origin);
     ensure!(
-        worktree.is_dir(),
+        path.is_dir(),
         "The thread's worktree is gone: {}",
+        path.display()
+    );
+    let worktree = registered(&path, origin)?;
+    let branch = checked_out(&worktree)?;
+    if fresh {
+        ensure!(
+            branch == origin.branch(),
+            "{} is not on its branch {}",
+            worktree.display(),
+            origin.branch()
+        );
+    }
+    if fresh && origin.worktree_branch.is_none() {
+        let head = run(git(&worktree).args(["rev-parse", "--verify", "HEAD^{commit}"]))?;
+        ensure!(
+            head.trim() == origin.base_oid,
+            "{} is not at the commit it was to start from ({})",
+            worktree.display(),
+            short(&origin.base_oid)
+        );
+    }
+    let dir = project_dir(&worktree, origin)?;
+    Ok(Checkout { path, branch, dir })
+}
+
+/// A worktree a thread works in, checked.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Checkout {
+    /// The worktree's folder.
+    pub path: PathBuf,
+    /// The branch checked out in it.
+    pub branch: String,
+    /// The folder the thread works in: the project's folder there.
+    pub dir: PathBuf,
+}
+
+/// The local branches of `origin`'s repository, most recently committed first, with the
+/// folder each is checked out in.
+pub fn branches(origin: &CheckoutOrigin) -> Result<Vec<ThreadBranch>> {
+    let repo_root = repository(origin)?;
+    let listed = run(git(&repo_root).args([
+        "for-each-ref",
+        "--sort=-committerdate",
+        "--format=%(refname)%00%(worktreepath)",
+        "refs/heads",
+    ]))?;
+    Ok(listed
+        .lines()
+        .filter_map(|line| {
+            let (name, path) = line.split_once('\0')?;
+            Some(ThreadBranch {
+                name: name.strip_prefix("refs/heads/")?.to_owned(),
+                checked_out_in: (!path.is_empty()).then(|| path.to_owned()),
+            })
+        })
+        .collect())
+}
+
+/// How many files the checkout holding `dir` has changed, as `git status` lists them
+/// (untracked files too); `None` when `dir` is in no Git checkout.
+pub fn changed_files(dir: &Path) -> Option<u32> {
+    let listed =
+        run(git(dir).args(["status", "--porcelain=v1", "-z", "--untracked-files=all"])).ok()?;
+    Some(listed_files(&listed))
+}
+
+/// The files `git status --porcelain=v1 -z` lists in `listed`: a renamed or copied file
+/// is one, though its entry names it twice.
+fn listed_files(listed: &str) -> u32 {
+    let mut fields = listed.split('\0').filter(|field| !field.is_empty());
+    let mut count = 0;
+    while let Some(entry) = fields.next() {
+        count += 1;
+        if entry
+            .get(..2)
+            .is_some_and(|status| status.contains(['R', 'C']))
+        {
+            fields.next();
+        }
+    }
+    count
+}
+
+/// Check that the worktree of `origin`, not made yet, can be made on `branch`: a branch
+/// of the repository checked out nowhere, the project in it.
+pub fn choosable(origin: &CheckoutOrigin, branch: &str) -> Result<()> {
+    let found = branches(origin)?
+        .into_iter()
+        .find(|found| found.name == branch)
+        .with_context(|| format!("The repository has no branch {branch}"))?;
+    if let Some(path) = found.checked_out_in {
+        bail!(
+            "{branch} is checked out in {path}, and Git checks a branch out in one place at a time"
+        );
+    }
+    holds_project(
+        &repository(origin)?,
+        &format!("refs/heads/{branch}"),
+        &format!("the branch {branch}"),
+        origin,
+    )
+}
+
+/// Switch the checkout holding `dir`, of `origin`'s repository, to its branch `branch`,
+/// as `git switch` does, forcing nothing: Git refuses when the branch is checked out
+/// elsewhere or the changes not committed would be lost. Returns the branch it was on.
+pub fn switch(dir: &Path, origin: &CheckoutOrigin, branch: &str) -> Result<Option<String>> {
+    ensure!(
+        common_dir(dir)? == Path::new(&origin.common_dir),
+        "{} is no longer in the repository the thread was made in",
+        dir.display()
+    );
+    let start = format!("refs/heads/{branch}");
+    ensure!(
+        run(git(dir).args(["rev-parse", "-q", "--verify", &start])).is_ok(),
+        "The repository has no branch {branch}"
+    );
+    holds_project(dir, &start, &format!("the branch {branch}"), origin)?;
+    let before = checked_out(dir).ok();
+    run(git(dir).args(["switch", "--no-guess", branch]))?;
+    Ok(before)
+}
+
+/// The top folder of `origin`'s original checkout, checked to be still of its repository.
+fn repository(origin: &CheckoutOrigin) -> Result<PathBuf> {
+    let repo_root = canonical(Path::new(&origin.repo_root))?;
+    ensure!(
+        common_dir(&repo_root)? == Path::new(&origin.common_dir),
+        "{} is no longer the repository the thread was made in",
+        repo_root.display()
+    );
+    Ok(repo_root)
+}
+
+/// Fail unless the commit `start`, `named` so for people, holds the project of `origin`.
+fn holds_project(dir: &Path, start: &str, named: &str, origin: &CheckoutOrigin) -> Result<()> {
+    if origin.relative_path.is_empty() {
+        return Ok(());
+    }
+    let tree = format!("{start}:{}", origin.relative_path);
+    ensure!(
+        run(git(dir).args(["cat-file", "-e", &tree])).is_ok(),
+        "{} is not in {named}",
+        origin.relative_path
+    );
+    Ok(())
+}
+
+/// The branch checked out in `dir`'s checkout.
+fn checked_out(dir: &Path) -> Result<String> {
+    let head = run(git(dir).args(["symbolic-ref", "-q", "HEAD"])).unwrap_or_default();
+    head.trim()
+        .strip_prefix("refs/heads/")
+        .map(str::to_owned)
+        .with_context(|| format!("{} has no branch checked out", dir.display()))
+}
+
+/// The worktrees of `origin`'s repository a thread may work in instead of its own under
+/// `root`: those on a branch with the project in them, other than the original checkout
+/// and the thread's own, by branch.
+pub fn list(root: &Path, origin: &CheckoutOrigin) -> Result<Vec<GitWorktree>> {
+    let repo_root = repository(origin)?;
+    let own = canonical(&worktree_path(root, origin)).ok();
+    let mut found: Vec<GitWorktree> = listed(&repo_root)?
+        .into_iter()
+        .filter_map(|entry| {
+            let path = canonical(&entry.path).ok()?;
+            let branch = entry.branch?;
+            let usable = path != repo_root
+                && Some(&path) != own.as_ref()
+                && mapped_dir(&path, origin).is_dir();
+            usable.then(|| GitWorktree {
+                path: text(&path),
+                branch,
+                head: entry.head,
+            })
+        })
+        .collect();
+    found.sort_by(|a, b| a.branch.cmp(&b.branch));
+    Ok(found)
+}
+
+/// Check the worktree at `path`, made before, for a thread of `origin`'s project to work
+/// in on the branch it has: the repository's, registered with it, not the original
+/// checkout nor the thread's own under `root`, on a branch, the project in it. Nothing is
+/// switched or made.
+pub fn existing(root: &Path, origin: &CheckoutOrigin, path: &Path) -> Result<Checkout> {
+    ensure!(path.is_dir(), "There is no worktree at {}", path.display());
+    let worktree = registered(path, origin)?;
+    ensure!(
+        worktree != canonical(Path::new(&origin.repo_root))?,
+        "{} is the project's own checkout; work locally instead",
         worktree.display()
     );
-    let worktree = canonical(&worktree)?;
+    ensure!(
+        canonical(&worktree_path(root, origin)).ok().as_ref() != Some(&worktree),
+        "{} is the thread's own worktree; choose a new worktree instead",
+        worktree.display()
+    );
+    let branch = checked_out(&worktree)?;
+    let dir = project_dir(&worktree, origin)?;
+    Ok(Checkout {
+        path: worktree,
+        branch,
+        dir,
+    })
+}
+
+/// A worktree as Git lists it.
+struct Listed {
+    path: PathBuf,
+    head: String,
+    /// The branch checked out in it, if any.
+    branch: Option<String>,
+}
+
+/// The worktrees of the repository holding `dir`, the main one first, leaving out a bare
+/// repository and worktrees whose folder is gone.
+fn listed(dir: &Path) -> Result<Vec<Listed>> {
+    let porcelain = run(git(dir).args(["worktree", "list", "--porcelain"]))?;
+    let mut found = Vec::new();
+    for entry in porcelain.split("\n\n") {
+        let mut path = None;
+        let mut head = String::new();
+        let mut branch = None;
+        let mut usable = true;
+        for line in entry.lines() {
+            if let Some(value) = line.strip_prefix("worktree ") {
+                path = Some(PathBuf::from(value));
+            } else if let Some(value) = line.strip_prefix("HEAD ") {
+                head = value.to_owned();
+            } else if let Some(value) = line.strip_prefix("branch refs/heads/") {
+                branch = Some(value.to_owned());
+            } else if line == "bare" || line.starts_with("prunable") {
+                usable = false;
+            }
+        }
+        if let (Some(path), true) = (path, usable) {
+            found.push(Listed { path, head, branch });
+        }
+    }
+    Ok(found)
+}
+
+/// `worktree` made canonical, checked to be a worktree of its own of `origin`'s
+/// repository, registered with it.
+fn registered(worktree: &Path, origin: &CheckoutOrigin) -> Result<PathBuf> {
+    let worktree = canonical(worktree)?;
     ensure!(
         top_level(&worktree)? == worktree,
         "{} is not a worktree of its own",
@@ -168,34 +404,21 @@ fn check(root: &Path, origin: &CheckoutOrigin, fresh: bool) -> Result<PathBuf> {
         "{} is a worktree of another repository",
         worktree.display()
     );
-    let registered = run(git(&worktree).args(["worktree", "list", "--porcelain"]))?;
-    let listed = registered
-        .lines()
-        .filter_map(|line| line.strip_prefix("worktree "))
-        .any(|path| canonical(Path::new(path)).is_ok_and(|path| path == worktree));
+    let listed = listed(&worktree)?
+        .into_iter()
+        .any(|entry| canonical(&entry.path).is_ok_and(|path| path == worktree));
     ensure!(
         listed,
         "{} is not registered with its repository",
         worktree.display()
     );
-    let head_branch = run(git(&worktree).args(["symbolic-ref", "-q", "HEAD"])).unwrap_or_default();
-    let expected = format!("refs/heads/{}", branch(origin));
-    ensure!(
-        head_branch.trim() == expected,
-        "{} is not on its branch {}",
-        worktree.display(),
-        branch(origin)
-    );
-    if fresh {
-        let head = run(git(&worktree).args(["rev-parse", "--verify", "HEAD^{commit}"]))?;
-        ensure!(
-            head.trim() == origin.base_oid,
-            "{} is not at the commit it was to start from ({})",
-            worktree.display(),
-            short(&origin.base_oid)
-        );
-    }
-    let dir = mapped_dir(&worktree, origin);
+    Ok(worktree)
+}
+
+/// The folder a thread of `origin`'s project works in in the checked `worktree`: the
+/// project's folder there, which must be in it.
+fn project_dir(worktree: &Path, origin: &CheckoutOrigin) -> Result<PathBuf> {
+    let dir = mapped_dir(worktree, origin);
     ensure!(
         dir.is_dir(),
         "{} has no {}",
@@ -204,7 +427,7 @@ fn check(root: &Path, origin: &CheckoutOrigin, fresh: bool) -> Result<PathBuf> {
     );
     let dir = canonical(&dir)?;
     ensure!(
-        dir.starts_with(&worktree),
+        dir.starts_with(worktree),
         "{} leads out of the worktree",
         origin.relative_path
     );
@@ -255,7 +478,7 @@ fn free_name(repo_root: &Path, root: &Path) -> Result<String> {
             "rev-parse",
             "-q",
             "--verify",
-            &format!("refs/heads/{BRANCH_PREFIX}{name}"),
+            &format!("refs/heads/{WORKTREE_BRANCH_PREFIX}{name}"),
         ]))
         .is_ok();
         if !root.join(&name).exists() && !taken_branch {
@@ -419,6 +642,20 @@ pub(crate) mod tests {
     }
 
     #[test]
+    fn the_files_changed_are_counted_once_each_and_untracked_ones_too() {
+        let fixture = Fixture::new();
+        assert_eq!(changed_files(&fixture.backend()), Some(0));
+        std::fs::write(fixture.repo.join("first.txt"), "one").unwrap();
+        fixture.commit("a file to rename");
+        fixture.git(&["mv", "first.txt", "renamed.txt"]);
+        std::fs::write(fixture.backend().join("Shop.slnx"), "<Solution></Solution>").unwrap();
+        std::fs::write(fixture.backend().join("new file.cs"), "class A {}").unwrap();
+        assert_eq!(changed_files(&fixture.backend()), Some(3));
+        let outside = tempfile::tempdir().unwrap();
+        assert_eq!(changed_files(outside.path()), None);
+    }
+
+    #[test]
     fn the_branch_checked_out_and_its_commit_are_pinned() {
         let fixture = Fixture::new();
         let develop = fixture.head();
@@ -456,7 +693,7 @@ pub(crate) mod tests {
         std::fs::write(fixture.backend().join("uncommitted.txt"), "mine").unwrap();
         let status_before = fixture.git(&["status", "--porcelain"]);
 
-        let dir = prepare(&fixture.worktrees, &origin).unwrap();
+        let dir = prepare(&fixture.worktrees, &origin).unwrap().dir;
         let worktree = worktree_path(&fixture.worktrees, &origin);
         assert_eq!(dir, canonical(&worktree.join("backend")).unwrap());
         assert_eq!(
@@ -469,7 +706,7 @@ pub(crate) mod tests {
             run(git(&worktree).args(["symbolic-ref", "--short", "HEAD"]))
                 .unwrap()
                 .trim(),
-            branch(&origin)
+            origin.branch()
         );
         assert!(!worktree.join("later.txt").exists() && !dir.join("uncommitted.txt").exists());
         assert!(dir.join("Shop.slnx").is_file());
@@ -480,11 +717,11 @@ pub(crate) mod tests {
         assert_eq!(fixture.git(&["status", "--porcelain"]), status_before);
 
         assert_eq!(
-            prepare(&fixture.worktrees, &origin).unwrap(),
+            prepare(&fixture.worktrees, &origin).unwrap().dir,
             dir,
             "a second prepare checks the one made"
         );
-        assert_eq!(reopen(&fixture.worktrees, &origin).unwrap(), dir);
+        assert_eq!(reopen(&fixture.worktrees, &origin).unwrap().dir, dir);
         std::fs::write(dir.join("work.txt"), "work").unwrap();
         run(git(&dir).args([
             "-c",
@@ -507,7 +744,7 @@ pub(crate) mod tests {
         ]))
         .unwrap();
         assert_eq!(
-            reopen(&fixture.worktrees, &origin).unwrap(),
+            reopen(&fixture.worktrees, &origin).unwrap().dir,
             dir,
             "the thread's own commits move it on"
         );
@@ -551,7 +788,7 @@ pub(crate) mod tests {
             (origin.base_branch.as_str(), origin.base_oid.as_str()),
             ("feature", feature.as_str())
         );
-        let dir = prepare(&fixture.worktrees, &origin).unwrap();
+        let dir = prepare(&fixture.worktrees, &origin).unwrap().dir;
         assert!(dir.parent().unwrap().join("feature.txt").is_file());
     }
 

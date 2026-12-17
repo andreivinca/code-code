@@ -3,19 +3,18 @@
 //! the header's or the system's, goes up to the folder above, and off the page
 //! from the top.
 
-use code_code_core::plugin::remote::RemoteProjectInfo;
 use gpui_kit::assets::IconName;
 use gpui_kit::{AnyElement, Context, Entity, EventEmitter, IntoElement, ParentElement as _, Render, SharedString, Task, Window};
 
 use crate::machine::Machine;
 use crate::phone::colors::Palette;
 use crate::phone::{Ask, ui};
-use crate::tools::{self, TreeRow};
+use crate::tools::{self, Target, TreeRow};
 
 /// The project's files.
 pub(super) struct ExplorerView {
     machine: Entity<Machine>,
-    project: RemoteProjectInfo,
+    target: Target,
     /// The rows opened, from the project's top down, each with the rows below it:
     /// the last one shows.
     trail: Vec<TreeRow>,
@@ -28,8 +27,8 @@ pub(super) struct ExplorerView {
 impl EventEmitter<Ask> for ExplorerView {}
 
 impl ExplorerView {
-    pub(super) fn new(machine: Entity<Machine>, project: RemoteProjectInfo) -> Self {
-        Self { machine, project, trail: Vec::new(), error: None, listing: None }
+    pub(super) fn new(machine: Entity<Machine>, target: Target) -> Self {
+        Self { machine, target, trail: Vec::new(), error: None, listing: None }
     }
 
     /// The page is shown: list the project's top, the first time.
@@ -42,8 +41,8 @@ impl ExplorerView {
     /// List the row at `path` (the project's top when `None`) and show it: above
     /// the rows opened, or in place of the one shown when `again`.
     fn list(&mut self, path: Option<String>, again: bool, cx: &mut Context<Self>) {
-        let project = self.project.path.clone();
-        let listing = self.machine.read(cx).with_session(move |session| tools::list_files(session, project, path));
+        let target = self.target.clone();
+        let listing = self.machine.read(cx).with_session(move |session| tools::list_files(session, target, path));
         self.listing = Some(cx.spawn(async move |this, cx| {
             let listed = listing.await;
             let _ = this.update(cx, |this, cx| {
@@ -69,7 +68,7 @@ impl ExplorerView {
         };
         if row.is_file() {
             let machine = self.machine.read(cx).profile().id.clone();
-            cx.emit(Ask::File { machine, project: Some(self.project.clone()), path });
+            cx.emit(Ask::File { machine, target: Some(self.target.clone()), path });
             return;
         }
         self.list(Some(path), false, cx);
@@ -126,7 +125,7 @@ impl Render for ExplorerView {
     fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let p = Palette::of(cx);
         let title = match self.trail.len() {
-            0 | 1 => format!("{} · Explorer", self.project.name),
+            0 | 1 => format!("{} · Explorer", self.target.project.name),
             _ => self.trail.last().map(|row| row.label.clone()).unwrap_or_default(),
         };
         let body = ui::page().children(self.rows(&p, cx)).children(self.error.clone().map(|error| ui::note(error, p.danger, &p)));

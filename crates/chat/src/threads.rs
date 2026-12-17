@@ -65,13 +65,35 @@ pub async fn list(link: ChatLink, chat: Chat, elsewhere: Vec<String>) -> anyhow:
     runtime::run(async move {
         let client = connect(link).await?;
         let own = threads_of(&client, &chat).await?;
-        if elsewhere.is_empty() {
-            return Ok(own);
-        }
-        let all = json_of(client.request(Request::ListThreads { query: None, project_id: None, from: None }).await?)?;
-        Ok(with_threads_elsewhere(own, &all, &elsewhere))
+        let mut listed = match elsewhere.is_empty() {
+            true => own,
+            false => {
+                let all = json_of(client.request(Request::ListThreads { query: None, project_id: None, from: None }).await?)?;
+                with_threads_elsewhere(own, &all, &elsewhere)
+            }
+        };
+        count_changes(&client, &mut listed).await;
+        Ok(listed)
     })
     .await
+}
+
+/// The `listed` threads, each working in a Git checkout with how many files it changed
+/// there (`changed_files`); as they are from a host too old to count them.
+async fn count_changes(client: &Client, listed: &mut Value) {
+    let id = |row: &Value| row["thread_id"].as_str().map(|id| ThreadId(id.to_owned()));
+    let Some(rows) = listed.as_array_mut() else {
+        return;
+    };
+    let thread_ids = rows.iter().filter_map(id).collect();
+    let Ok(Response::ThreadChanges { changed_files }) = client.request(Request::CountThreadChanges { thread_ids }).await else {
+        return;
+    };
+    for row in rows {
+        if let Some(count) = id(row).and_then(|id| changed_files.get(&id)) {
+            row["changed_files"] = json!(count);
+        }
+    }
 }
 
 /// The threads `own` with those of `all` whose ids are among `elsewhere`, the one that

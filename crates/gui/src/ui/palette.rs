@@ -1,5 +1,5 @@
 //! A palette: a query box over a list of rows, floating over the window. Go to
-//! File, the branch picker and the command palette are palettes.
+//! File and the command palette are palettes.
 //!
 //! The palette draws the box and handles the keys. What it lists, and what choosing
 //! a row means, comes from its [`PaletteDelegate`]. A palette without a list is

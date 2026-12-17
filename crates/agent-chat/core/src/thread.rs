@@ -1,4 +1,4 @@
-// Taken from Agentloft (https://github.com/agentloft/agentloft, Apache-2.0) at 3a35dcf: crates/loft-core/src/thread.rs, and changed: the agent also gets the MCP servers of `CoreOptions::mcp_servers`, told its thread (`CoreOptions::mcp_servers_for`), and the checkpoints are code-code's (`crate::checkpoints`); a code-code project thread's worktree is made, or checked, before its agent starts (`crate::worktrees`), and an unstarted one can be moved to the project's folder and back.
+// Taken from Agentloft (https://github.com/agentloft/agentloft, Apache-2.0) at 3a35dcf: crates/loft-core/src/thread.rs, and changed: the agent also gets the MCP servers of `CoreOptions::mcp_servers`, told its thread (`CoreOptions::mcp_servers_for`), and the checkpoints are code-code's (`crate::checkpoints`); a code-code project thread's worktree is made, or checked, before its agent starts (`crate::worktrees`), and an unstarted one can be moved to the project's folder and back, or to a worktree of the repository made before, and its branch switched while it does not work.
 //! One actor per active thread. It owns the harness session, maps native ids
 //! to app ids, turns harness events into domain events, and coalesces
 //! streaming deltas into periodic item snapshots.
@@ -16,6 +16,7 @@ use loft_protocol::{
 };
 use loft_store::now_ms;
 use std::collections::{HashMap, HashSet};
+use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use tokio::sync::{mpsc, oneshot};
 
@@ -161,10 +162,18 @@ pub(crate) enum ThreadCmd {
     PrepareWorkspace {
         reply: Reply,
     },
-    /// Have an unstarted thread made for a worktree work in one (`worktree`) or in its
-    /// project's folder (`Request::SetThreadWorkspace`).
+    /// Have an unstarted thread made for a worktree work in one (`worktree`), its own
+    /// or the one made before at `path`, or in its project's folder
+    /// (`Request::SetThreadWorkspace`).
     SetWorkspace {
         worktree: bool,
+        path: Option<PathBuf>,
+        reply: Reply,
+    },
+    /// Have the thread work on a branch while it does not work
+    /// (`Request::SetThreadBranch`).
+    SetBranch {
+        branch: Option<String>,
         reply: Reply,
     },
     /// Internal: a checkpoint around a turn was captured (ADR-0008).
@@ -320,6 +329,16 @@ impl ThreadActor {
                             thread: self.thread.without_commands(),
                         });
                         let _ = reply.send(res);
+                    }
+                    Some(ThreadCmd::SetWorkspace {
+                        worktree,
+                        path,
+                        reply,
+                    }) => {
+                        let _ = reply.send(self.set_workspace(worktree, path).await);
+                    }
+                    Some(ThreadCmd::SetBranch { branch, reply }) => {
+                        let _ = reply.send(self.set_branch(branch).await);
                     }
                     Some(cmd) => {
                         if let Err(err) = self.workspace_for(&cmd).await {
@@ -480,9 +499,6 @@ impl ThreadActor {
                         .map(|_| Response::Ok)
                 };
                 let _ = reply.send(res);
-            }
-            ThreadCmd::SetWorkspace { worktree, reply } => {
-                let _ = reply.send(self.set_workspace(worktree));
             }
             ThreadCmd::Rename { title, reply } => {
                 self.thread.title = title;
@@ -714,7 +730,10 @@ impl ThreadActor {
                 };
                 let _ = reply.send(res);
             }
-            ThreadCmd::Shutdown { .. } | ThreadCmd::PrepareWorkspace { .. } => {
+            ThreadCmd::Shutdown { .. }
+            | ThreadCmd::PrepareWorkspace { .. }
+            | ThreadCmd::SetWorkspace { .. }
+            | ThreadCmd::SetBranch { .. } => {
                 unreachable!("handled in run loop")
             }
         }
@@ -2957,8 +2976,9 @@ impl ThreadActor {
     }
 
     /// Make the worktree a new worktree thread works in, or check, before its agent
-    /// starts, the one a worktree thread worked in; the thread's folder and workspace
-    /// are saved together once it is ready. Other threads are always ready.
+    /// starts, the one a worktree thread worked in: its own, or one made before it was;
+    /// the thread's folder and workspace are saved together once it is ready. Other
+    /// threads are always ready.
     async fn ready_workspace(&mut self) -> CoreResult<()> {
         let fresh = match &self.thread.workspace {
             ThreadWorkspace::NewWorktree { .. } => true,
@@ -2972,37 +2992,61 @@ impl ThreadActor {
             )
         })?;
         let root = self.core.opts().worktrees_dir.clone();
-        let (made, origin) = tokio::task::spawn_blocking(move || {
-            let made = if fresh {
-                worktrees::prepare(&root, &origin)
-            } else {
-                worktrees::reopen(&root, &origin)
-            };
-            (
-                made.map(|cwd| (cwd, worktrees::worktree_path(&root, &origin))),
-                origin,
-            )
+        let own = worktrees::worktree_path(&root, &origin);
+        let made_before = match &self.thread.workspace {
+            ThreadWorkspace::Worktree { path, .. } if Path::new(path) != own => {
+                Some(PathBuf::from(path))
+            }
+            _ => None,
+        };
+        let ready = tokio::task::spawn_blocking(move || match made_before {
+            Some(path) => worktrees::existing(&root, &origin, &path),
+            None if fresh => worktrees::prepare(&root, &origin),
+            None => worktrees::reopen(&root, &origin),
         })
         .await
-        .map_err(internal)?;
-        let (cwd, path) =
-            made.map_err(|error| ErrorBody::new(ErrorCode::Conflict, format!("{error:#}")))?;
-        let cwd = cwd.to_string_lossy().into_owned();
-        if !fresh && cwd == self.thread.cwd {
+        .map_err(internal)?
+        .map_err(refused)?;
+        self.work_in(ready, fresh)
+    }
+
+    /// Have the thread work in the worktree `ready`, saved unless it works there already
+    /// and was not `fresh`ly made.
+    fn work_in(&mut self, ready: worktrees::Checkout, fresh: bool) -> CoreResult<()> {
+        let cwd = ready.dir.to_string_lossy().into_owned();
+        let path = ready.path.to_string_lossy().into_owned();
+        let same = matches!(
+            &self.thread.workspace,
+            ThreadWorkspace::Worktree { path: had, branch, .. }
+                if *had == path && *branch == ready.branch
+        );
+        if !fresh && same && cwd == self.thread.cwd {
             return Ok(());
         }
+        let base = self
+            .thread
+            .checkout_origin
+            .as_ref()
+            .map(|origin| origin.base_branch.clone())
+            .unwrap_or_default();
         self.thread.cwd = cwd;
         self.thread.workspace = ThreadWorkspace::Worktree {
-            path: path.to_string_lossy().into_owned(),
-            branch: worktrees::branch(&origin),
-            base: origin.base_branch,
+            path,
+            branch: ready.branch,
+            base,
         };
         self.save_thread()
     }
 
-    /// Have the unstarted thread work in its own worktree (`worktree`), still to be made,
-    /// or in its project's folder; where its worktree would start stays pinned.
-    fn set_workspace(&mut self, worktree: bool) -> CoreResult<Response> {
+    /// Have the unstarted thread work in a worktree (`worktree`): its own, made when it
+    /// is prepared unless it was made before, then checked now, or the one made before at
+    /// `path`, checked now; or in its project's folder, any worktree it had kept as it
+    /// is. Where its own worktree starts stays pinned.
+    async fn set_workspace(
+        &mut self,
+        worktree: bool,
+        path: Option<PathBuf>,
+    ) -> CoreResult<Response> {
         let started = self.thread.started_at_ms.is_some()
             || self.turn.is_some()
             || self.session.is_some()
@@ -3010,45 +3054,180 @@ impl ThreadActor {
             || !self.queue.is_empty();
         let movable = matches!(
             self.thread.workspace,
-            ThreadWorkspace::Local | ThreadWorkspace::NewWorktree { .. }
+            ThreadWorkspace::Local
+                | ThreadWorkspace::NewWorktree { .. }
+                | ThreadWorkspace::Worktree { .. }
         );
         if started || !movable {
             return Err(unmovable());
         }
-        let (Some(origin), Some(binding)) = (
-            self.thread.checkout_origin.clone(),
-            self.thread.ide_binding.as_mut(),
-        ) else {
+        let Some(origin) = self.thread.checkout_origin.clone() else {
             return Err(unmovable());
         };
-        if worktree {
-            let path = worktrees::worktree_path(&self.core.opts().worktrees_dir, &origin);
-            self.thread.cwd = worktrees::mapped_dir(&path, &origin)
-                .to_string_lossy()
-                .into_owned();
-            self.thread.workspace = ThreadWorkspace::NewWorktree {
-                base: Some(WorktreeBase {
-                    branch: origin.base_branch,
-                    remote: None,
-                }),
-            };
-            binding.choice = WORKTREE_CHOICE.to_owned();
-            binding.provisioning = MAPPED_CHECKOUT.to_owned();
-        } else {
-            let project = self
-                .core
-                .with_store(|s| s.project(&self.thread.project_id))?
-                .ok_or_else(|| ErrorBody::new(ErrorCode::NotFound, "project not found"))?;
-            self.thread.cwd = project.root_path;
-            self.thread.workspace = ThreadWorkspace::Local;
-            binding.choice = LOCAL_CHOICE.to_owned();
-            binding.provisioning = REUSE_ORIGINAL.to_owned();
+        if self.thread.ide_binding.is_none() {
+            return Err(unmovable());
         }
-        self.save_thread()?;
+        let root = self.core.opts().worktrees_dir.clone();
+        let own = worktrees::worktree_path(&root, &origin);
+        match (worktree, path) {
+            (true, Some(path)) => {
+                let ready =
+                    tokio::task::spawn_blocking(move || worktrees::existing(&root, &origin, &path))
+                        .await
+                        .map_err(internal)?
+                        .map_err(refused)?;
+                self.bind_to(WORKTREE_CHOICE, MAPPED_CHECKOUT);
+                self.work_in(ready, false)?;
+            }
+            (true, None) => {
+                let in_own = matches!(
+                    &self.thread.workspace,
+                    ThreadWorkspace::Worktree { path, .. } if Path::new(path) == own
+                );
+                let made = (root.clone(), origin.clone());
+                let reopened = tokio::task::spawn_blocking(move || {
+                    let (root, origin) = made;
+                    let made = !in_own && worktrees::worktree_path(&root, &origin).exists();
+                    made.then(|| worktrees::reopen(&root, &origin))
+                })
+                .await
+                .map_err(internal)?
+                .transpose()
+                .map_err(refused)?;
+                if let Some(ready) = reopened {
+                    self.bind_to(WORKTREE_CHOICE, MAPPED_CHECKOUT);
+                    self.work_in(ready, false)?;
+                } else if !in_own {
+                    self.thread.cwd = worktrees::mapped_dir(&own, &origin)
+                        .to_string_lossy()
+                        .into_owned();
+                    self.thread.workspace = ThreadWorkspace::NewWorktree {
+                        base: Some(WorktreeBase {
+                            branch: origin.base_branch,
+                            remote: None,
+                        }),
+                    };
+                    self.bind_to(WORKTREE_CHOICE, MAPPED_CHECKOUT);
+                    self.save_thread()?;
+                }
+            }
+            (false, _) => {
+                let project = self
+                    .core
+                    .with_store(|s| s.project(&self.thread.project_id))?
+                    .ok_or_else(|| ErrorBody::new(ErrorCode::NotFound, "project not found"))?;
+                self.thread.cwd = project.root_path;
+                self.thread.workspace = ThreadWorkspace::Local;
+                self.bind_to(LOCAL_CHOICE, REUSE_ORIGINAL);
+                self.save_thread()?;
+            }
+        }
         Ok(Response::Thread {
             thread: self.thread.without_commands(),
         })
     }
+
+    /// Have the thread work on `branch` while it does not work: its worktree, not made
+    /// yet, is made on it (`None`: on a new branch of its own); otherwise its folder, its
+    /// project's checkout or its worktree, switches to it as `git switch` does, forcing
+    /// nothing, and the agent of a thread that has started is told with its next message.
+    async fn set_branch(&mut self, branch: Option<String>) -> CoreResult<Response> {
+        if self.turn.is_some() || self.pending_start.is_some() || !self.queue.is_empty() {
+            return Err(ErrorBody::new(
+                ErrorCode::Conflict,
+                "Wait for the thread to stop working before switching its branch.",
+            ));
+        }
+        let Some(mut origin) = self.thread.checkout_origin.clone() else {
+            return Err(ErrorBody::new(
+                ErrorCode::Conflict,
+                "Only a thread made with its project's commit pinned switches its branch here.",
+            ));
+        };
+        let folder = match &self.thread.workspace {
+            ThreadWorkspace::NewWorktree { .. } => None,
+            ThreadWorkspace::Local => Some(PathBuf::from(&self.thread.cwd)),
+            ThreadWorkspace::Worktree { path, .. } => Some(PathBuf::from(path)),
+            ThreadWorkspace::Released { .. } => {
+                return Err(ErrorBody::new(
+                    ErrorCode::Conflict,
+                    "This thread's worktree was removed.",
+                ));
+            }
+        };
+        let Some(folder) = folder else {
+            origin.worktree_branch = branch.filter(|branch| *branch != origin.own_branch());
+            let chosen = origin.clone();
+            tokio::task::spawn_blocking(move || match &chosen.worktree_branch {
+                Some(branch) => worktrees::choosable(&chosen, branch),
+                None => Ok(()),
+            })
+            .await
+            .map_err(internal)?
+            .map_err(refused)?;
+            self.thread.checkout_origin = Some(origin);
+            self.save_thread()?;
+            return Ok(Response::Thread {
+                thread: self.thread.without_commands(),
+            });
+        };
+        let branch = branch.ok_or_else(|| {
+            ErrorBody::new(ErrorCode::BadRequest, "Name the branch to switch to.")
+        })?;
+        let to = branch.clone();
+        let before = tokio::task::spawn_blocking(move || worktrees::switch(&folder, &origin, &to))
+            .await
+            .map_err(internal)?
+            .map_err(refused)?;
+        if let ThreadWorkspace::Worktree { branch: had, .. } = &mut self.thread.workspace {
+            had.clone_from(&branch);
+            self.save_thread()?;
+        }
+        if self.thread.started_at_ms.is_some() && before.as_deref() != Some(branch.as_str()) {
+            self.tell_switched(before, &branch)?;
+        }
+        Ok(Response::Thread {
+            thread: self.thread.without_commands(),
+        })
+    }
+
+    /// Say in the conversation that the thread's folder switched from the branch `before`
+    /// to `branch`, and tell its agent with its next message.
+    fn tell_switched(&mut self, before: Option<String>, branch: &str) -> CoreResult<()> {
+        let before = before.unwrap_or_else(|| "no branch".to_owned());
+        let note = format!(
+            "[code-code: the user switched the branch this thread works on from {before} to {branch}. Files may differ from what you saw; read them again before relying on earlier reads.]"
+        );
+        self.pending_note = Some(match self.pending_note.take() {
+            Some(earlier) => format!("{earlier}\n{note}"),
+            None => note,
+        });
+        let notice = self.new_item(
+            None,
+            ItemBody::Notice {
+                level: loft_protocol::NoticeLevel::Info,
+                text: format!("Switched from {before} to {branch}."),
+            },
+            ItemStatus::Completed,
+        )?;
+        self.core
+            .commit(vec![Event::ItemUpserted { item: notice }])?;
+        Ok(())
+    }
+
+    /// Bind the thread to its project's workspace `choice`, provisioned as `provisioning`
+    /// says.
+    fn bind_to(&mut self, choice: &str, provisioning: &str) {
+        if let Some(binding) = self.thread.ide_binding.as_mut() {
+            binding.choice = choice.to_owned();
+            binding.provisioning = provisioning.to_owned();
+        }
+    }
+}
+
+/// The error for what Git or a check of a worktree refused, as it says.
+fn refused(error: anyhow::Error) -> ErrorBody {
+    ErrorBody::new(ErrorCode::Conflict, format!("{error:#}"))
 }
 
 /// The error for a thread whose worktree is not made yet: its first message makes it.

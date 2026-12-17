@@ -93,13 +93,15 @@ pub enum Ask {
     Project { machine: String, project: RemoteProjectInfo },
     /// A project opened from the folders: its screen, in place of them.
     Opened { machine: String, project: RemoteProjectInfo },
-    /// A shell of `project`, on the whole screen.
-    Terminal { machine: String, project: RemoteProjectInfo, terminal: crate::tools::Terminal },
+    /// A shell of `target`, a project or the workspace of a thread of its chat, on
+    /// the whole screen.
+    Terminal { machine: String, target: crate::tools::Target, terminal: crate::tools::Terminal },
     /// A subagent of a chat's thread, on the whole screen.
     Subagent(Entity<AgentView>),
     /// A file of the machine, at `path` there, from a project's changes or
-    /// a chat; `project` is the one it was opened from (`None` from the Lead's chat).
-    File { machine: String, project: Option<RemoteProjectInfo>, path: String },
+    /// a chat; `target` is the project, or the workspace of a thread of its
+    /// chat, it was opened from (`None` from the Lead's chat).
+    File { machine: String, target: Option<crate::tools::Target>, path: String },
 }
 
 /// What the phone needs from its platform.
@@ -318,23 +320,23 @@ impl Phone {
                 self.pop(cx);
                 self.ask(&Ask::Project { machine, project }, window, cx);
             }
-            Ask::Terminal { machine: id, project, terminal } => {
+            Ask::Terminal { machine: id, target, terminal } => {
                 let Some(machine) = self.machine(&id, cx) else {
                     return;
                 };
                 let place = self.place();
-                self.push(cx.new(|cx| terminal::TerminalScreen::new(machine, project, terminal, window, cx)), place, window, cx);
+                self.push(cx.new(|cx| terminal::TerminalScreen::new(machine, target, terminal, window, cx)), place, window, cx);
             }
             Ask::Subagent(subagent) => {
                 let place = self.place();
                 self.push(cx.new(|cx| subagent::SubagentScreen::new(subagent, cx)), place, window, cx);
             }
-            Ask::File { machine: id, project, path } => {
+            Ask::File { machine: id, target, path } => {
                 let Some(machine) = self.machine(&id, cx) else {
                     return;
                 };
                 let place = self.place();
-                self.push(cx.new(|cx| file::FileScreen::new(machine, project, path, cx)), place, window, cx);
+                self.push(cx.new(|cx| file::FileScreen::new(machine, target, path, cx)), place, window, cx);
             }
         }
     }

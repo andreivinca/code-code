@@ -1,6 +1,7 @@
 //! What a thread's work leaves besides its conversation: the artifacts it published
 //! and its subagents, which the Artifacts button at the end of its header lists, the
-//! subagents as a category of its menu. A subagent
+//! subagents as a category of its menu, and where the program showing the chat has no
+//! other place for them, the pages of the project the thread works in. A subagent
 //! opens in the program showing the chat, an artifact in the browser. When something
 //! comes the user has not seen (after they last opened its menu, or after the thread
 //! first showed), the button flashes twice as it fills while hovered, then a dot
@@ -25,7 +26,7 @@ use super::ChatView;
 use crate::artifacts::Published;
 use crate::items::subagent_status;
 use crate::spinner::Spinner;
-use crate::store::AppStore;
+use crate::store::{AppStore, ProjectPage};
 use crate::theme::Palette;
 
 /// How long the button flashes for what is new, and how many times.
@@ -62,10 +63,11 @@ impl ChatView {
     }
 
     /// The Artifacts button, listing the project's branch and how many files it
-    /// changed, where the program showing the chat reads them, and the artifacts and
-    /// subagents of the thread shown, each as far as the program showing the chat
-    /// opens it, with how many of those and the changed files it lists; `None` while
-    /// it lists nothing.
+    /// changed, where the program showing the chat reads them, its pages, where the
+    /// program shows them from here ([`crate::store::HostActions::pages`]), and the
+    /// artifacts and subagents of the thread shown, each as far as the program showing
+    /// the chat opens it, with how many of those and the changed files it lists; `None`
+    /// while it lists nothing.
     pub(super) fn render_work_menu(&self, p: &Palette, cx: &mut Context<Self>) -> Option<AnyElement> {
         let store = self.store.read(cx);
         let actions = store.host_actions();
@@ -76,7 +78,7 @@ impl ChatView {
         let artifacts = if actions.open_artifact { crate::artifacts::of_thread(model) } else { Vec::new() };
         let branch = store.git().and_then(|git| git.branch.clone());
         let changed = store.git().map(|git| git.changed_files).filter(|count| *count > 0);
-        if subagents.is_empty() && artifacts.is_empty() && changed.is_none() && branch.is_none() {
+        if subagents.is_empty() && artifacts.is_empty() && changed.is_none() && branch.is_none() && !actions.pages {
             return None;
         }
         let listed = artifacts.len() + subagents.len() + usize::from(changed.is_some());
@@ -103,7 +105,8 @@ impl ChatView {
             .tooltip("Artifacts")
             .dropdown_menu_with_anchor(gpui_kit::Anchor::TopRight, move |menu, _, _| {
                 let git = Git { branch: branch.clone(), changed };
-                work_menu(menu, &store, &thread_id, &git, &subagents, &artifacts, &seen, &palette)
+                let shown = Shown { git: &git, pages: actions.pages, subagents: &subagents, artifacts: &artifacts, seen: &seen };
+                work_menu(menu, &store, &thread_id, &shown, &palette)
             })
             .on_open_change(move |open, _, cx| {
                 let shown = open.then(|| (seen_thread.clone(), work.clone()));
@@ -189,6 +192,14 @@ fn flashed(at: f32) -> f32 {
     1. - (2. * phase - 1.).abs()
 }
 
+/// The project's pages the menu lists where the program showing the chat shows them
+/// from it: each with its row's id, title and icon.
+const PAGES: [(ProjectPage, &str, &str, IconName); 3] = [
+    (ProjectPage::Explorer, "work-explorer", "Explorer", IconName::FolderTree),
+    (ProjectPage::Search, "work-search", "Search", IconName::Search),
+    (ProjectPage::Run, "work-run", "Run", IconName::Play),
+];
+
 /// What the menu shows of the project's repository.
 struct Git {
     /// The branch checked out.
@@ -197,20 +208,22 @@ struct Git {
     changed: Option<usize>,
 }
 
-/// `menu` with the project's branch and how many files it changed (`git`), then the
-/// thread's `artifacts`, then its `subagents`, each under its heading; those not `seen`
-/// are marked new.
-#[allow(clippy::too_many_arguments)]
-fn work_menu(
-    mut menu: PopupMenu,
-    store: &Entity<AppStore>,
-    thread_id: &ThreadId,
-    git: &Git,
-    subagents: &[Subagent],
-    artifacts: &[Published],
-    seen: &Seen,
-    p: &Palette,
-) -> PopupMenu {
+/// What the menu lists.
+struct Shown<'a> {
+    git: &'a Git,
+    /// Whether it lists the project's pages, and its changes even while it has none.
+    pages: bool,
+    subagents: &'a [Subagent],
+    artifacts: &'a [Published],
+    /// What of the thread's work the user has seen; the rest is marked new.
+    seen: &'a Seen,
+}
+
+/// `menu` with the project's branch and how many files it changed, then its pages,
+/// then the thread's artifacts, then its subagents, each under its heading, as `shown`
+/// says.
+fn work_menu(mut menu: PopupMenu, store: &Entity<AppStore>, thread_id: &ThreadId, shown: &Shown, p: &Palette) -> PopupMenu {
+    let Shown { git, pages, subagents, artifacts, seen } = *shown;
     menu = menu.min_w(px(280.)).max_w(px(420.));
     if let Some(branch) = git.branch.clone() {
         let p = p.clone();
@@ -220,12 +233,12 @@ fn work_menu(
             div().id("work-branch").w_full().child(shown).test_support().into_any_element()
         }));
     }
-    if let Some(count) = git.changed {
-        let (store, thread_id, p) = (store.clone(), thread_id.clone(), p.clone());
+    if git.changed.is_some() || pages {
+        let (store, thread_id, p, count) = (store.clone(), thread_id.clone(), p.clone(), git.changed);
         menu = menu.item(
             PopupMenuItem::element(move |_, _| {
                 let mark = Icon::new(IconName::GitCompare).xsmall().text_color(p.muted_foreground).into_any_element();
-                let shown = row(mark, "Changed files".to_string(), false, Some(count.to_string()), &p);
+                let shown = row(mark, "Changed files".to_string(), false, count.map(|count| count.to_string()), &p);
                 div().id("work-changed-files").w_full().child(shown).test_support().into_any_element()
             })
             .on_click(move |_, _, cx| {
@@ -234,7 +247,22 @@ fn work_menu(
             }),
         );
     }
-    if (git.branch.is_some() || git.changed.is_some()) && (!artifacts.is_empty() || !subagents.is_empty()) {
+    if pages {
+        for (page, name, title, icon) in PAGES {
+            let (store, thread_id, p) = (store.clone(), thread_id.clone(), p.clone());
+            menu = menu.item(
+                PopupMenuItem::element(move |_, _| {
+                    let mark = Icon::new(icon).xsmall().text_color(p.muted_foreground).into_any_element();
+                    div().id(name).w_full().child(row(mark, title.to_string(), false, None, &p)).test_support().into_any_element()
+                })
+                .on_click(move |_, _, cx| {
+                    let thread_id = thread_id.clone();
+                    store.update(cx, |store, cx| store.show_page(thread_id, page, cx));
+                }),
+            );
+        }
+    }
+    if (git.branch.is_some() || git.changed.is_some() || pages) && (!artifacts.is_empty() || !subagents.is_empty()) {
         menu = menu.separator();
     }
     if !artifacts.is_empty() {

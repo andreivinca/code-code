@@ -1,6 +1,8 @@
-// Written for agent-chat, after the thread list of Agentloft's sidebar (crates/loft-ui/src/workspace.rs: `render_sidebar`, `thread_row`), Apache-2.0, at 3a35dcf: a search row like the panels' headers of the program it is in, a row that starts a new thread, then the threads of the window's folder with the newest first, each row with its agent, title, state and (for a window with no folder) project, and the connection at the foot only while it is not up.
+// Written for agent-chat, after the thread list of Agentloft's sidebar (crates/loft-ui/src/workspace.rs: `render_sidebar`, `thread_row`), Apache-2.0, at 3a35dcf: a search row like the panels' headers of the program it is in, a row that starts a new thread, then the threads of the window's folder with the newest first, each row with its agent, title, state, how many files it changed where it works and (for a window with no folder) project, and the connection at the foot only while it is not up.
 //! The window's list of threads. It is shown when the window opens and
 //! from the chat's Threads button; a new thread or a row opens the chat.
+//! While it shows, the host counts again every [`CHANGES_POLL`] how many
+//! files each thread changed in the folder it works in.
 
 mod phone;
 
@@ -8,20 +10,39 @@ use super::{ChatView, ListTitle};
 use crate::brand::agent_logo;
 use crate::press::ClaimsPress as _;
 use crate::spinner::Spinner;
-use crate::store::ConnState;
+use crate::store::{ConnState, request_in};
 use crate::theme::{Palette, relative_time};
 use gpui_kit::assets::IconName;
 use gpui_kit::component::input::Input;
 use gpui_kit::component::{Icon, Sizable as _, h_flex, v_flex};
 use gpui_kit::{
-    AnyElement, Context, FontWeight, InteractiveElement as _, IntoElement, ParentElement as _,
+    AnyElement, Context, Div, FontWeight, Stateful, Task, InteractiveElement as _, IntoElement, ParentElement as _,
     SharedString, StatefulInteractiveElement as _, Styled as _, TestSupportExt as _, Window, div,
     prelude::FluentBuilder as _, px,
 };
-use loft_protocol::{Project, Thread, ThreadId, ThreadStatus};
+use loft_protocol::{Project, Request, Response, Thread, ThreadId, ThreadStatus};
+use std::collections::BTreeMap;
+use std::time::Duration;
 
 /// The size of the list's title, when the program that shows the chat gives it one.
 const LIST_TITLE_SIZE: gpui_kit::Pixels = px(18.);
+
+/// How often the list has the files its threads changed counted again, while it shows.
+const CHANGES_POLL: Duration = Duration::from_secs(10);
+
+/// How many files the listed threads changed where they work, as the host last
+/// counted them while the list showed.
+#[derive(Default)]
+pub(super) struct ListedChanges {
+    /// Those that changed any, by thread; the threads working in no Git checkout
+    /// are left out.
+    counts: BTreeMap<ThreadId, u32>,
+    /// A count is on its way.
+    counting: bool,
+    /// The threads the host was last asked about: when the store lists others,
+    /// they are counted at once.
+    asked_for: Vec<ThreadId>,
+}
 
 /// What the window shows: the list of threads, or the chat of one.
 #[derive(Clone, PartialEq, Eq)]
@@ -190,21 +211,80 @@ impl ChatView {
         }
     }
 
-    /// From the list, show the chat of the thread shown last, as the program
-    /// the chat is in asks (a phone's chat button); nothing when none was.
-    pub fn show_last(&mut self, cx: &mut Context<Self>) {
-        if self.store.read(cx).selected.is_none() {
-            return;
-        }
-        self.screen = Screen::Chat;
-        cx.notify();
-    }
-
     /// Back to the list: from the chat's Threads button, or from the program
     /// that shows the chat (a phone's Back).
     pub fn show_threads(&mut self, cx: &mut Context<Self>) {
         self.screen = Screen::Threads;
+        self.count_listed_changes(cx);
         cx.notify();
+    }
+
+    /// Have the files the listed threads changed counted now and every
+    /// [`CHANGES_POLL`] after, while the view lives, whenever the list shows.
+    pub(super) fn poll_listed_changes(cx: &mut Context<Self>) -> Task<()> {
+        cx.spawn(async move |this, cx| {
+            while this
+                .update(cx, |view, cx| view.count_listed_changes(cx))
+                .is_ok()
+            {
+                cx.background_executor().timer(CHANGES_POLL).await;
+            }
+        })
+    }
+
+    /// The store changed: when it lists other threads than those last counted (it
+    /// just reached the host, say), have the files they changed counted at once.
+    pub(super) fn follow_listed_threads(&mut self, cx: &mut Context<Self>) {
+        if self.listed_thread_ids(cx) != self.listed_changes.asked_for {
+            self.count_listed_changes(cx);
+        }
+    }
+
+    /// The threads the store lists.
+    fn listed_thread_ids(&self, cx: &gpui_kit::App) -> Vec<ThreadId> {
+        let threads = &self.store.read(cx).workspace.threads;
+        threads.iter().map(|thread| thread.id.clone()).collect()
+    }
+
+    /// Ask the host how many files the listed threads changed, unless the list
+    /// doesn't show, the host isn't reached or a count is on its way.
+    fn count_listed_changes(&mut self, cx: &mut Context<Self>) {
+        let connected = self.store.read(cx).conn == ConnState::Connected;
+        if self.screen != Screen::Threads || !connected || self.listed_changes.counting {
+            return;
+        }
+        let thread_ids = self.listed_thread_ids(cx);
+        self.listed_changes.asked_for = thread_ids.clone();
+        self.listed_changes.counting = true;
+        let request = Request::CountThreadChanges { thread_ids };
+        request_in(&self.store, request, cx, |view: &mut Self, result, cx| {
+            view.listed_changes.counting = false;
+            if let Ok(Response::ThreadChanges { changed_files }) = result {
+                view.listed_changes.counts = changed_files.into_iter().filter(|(_, count)| *count > 0).collect();
+                cx.notify();
+            }
+        });
+    }
+
+    /// How many files `thread` changed where it works, for its row, as the host last
+    /// counted them: their count after the changes' icon, which says it when hovered;
+    /// `None` when it changed none, or they were not counted.
+    pub(super) fn changes_mark(&self, thread: &Thread, p: &Palette) -> Option<Stateful<Div>> {
+        let count = *self.listed_changes.counts.get(&thread.id)?;
+        let says = match count {
+            1 => "1 file changed".to_owned(),
+            _ => format!("{count} files changed"),
+        };
+        let mark = h_flex()
+            .id(SharedString::from(format!("thread-changes-{}", thread.id)))
+            .flex_none()
+            .gap_1()
+            .items_center()
+            .text_color(p.muted_foreground)
+            .tooltip(move |window, cx| gpui_kit::component::tooltip::Tooltip::new(says.clone()).build(window, cx))
+            .child(Icon::new(IconName::GitCompare).xsmall())
+            .child(count.to_string());
+        Some(mark)
     }
 
     /// The row of `thread`; an active one ends with a button that closes it.
@@ -258,6 +338,7 @@ impl ChatView {
                 .into_any_element(),
         };
         let title = row_title(thread);
+        let changes = self.changes_mark(thread, p).map(|mark| mark.text_xs().test_support());
         let close = active.then(|| {
             div()
                 .id(SharedString::from(format!("close-thread-{}", thread.id)))
@@ -323,6 +404,7 @@ impl ChatView {
                             .child(div().truncate().child(pr.name.clone()))
                     })),
             )
+            .children(changes)
             .child(div().flex_none().child(trailing))
             .children(close)
             .claims_press()

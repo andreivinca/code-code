@@ -160,15 +160,12 @@ impl Shell {
         folders
     }
 
-    /// The chat of the project shown, whose thread the title bar names, and whether the
+    /// The chat of the project shown, whose switch the title bar shows, and whether the
     /// Chat panel shows it; every project listed, whose chats the panel keeps.
     pub(super) fn chats(&self) -> (Option<ShownChat>, bool, Vec<ChatProject>) {
         let ide = self.ide.read();
         let project = |ix: usize| chat_project(&ide, ix);
-        let active = ide.active().map(|ix| {
-            let entry = &ide.projects()[ix];
-            ShownChat { project: project(ix), dir: entry.dir().to_string_lossy().into_owned(), name: entry.name().to_string(), index: ix }
-        });
+        let active = ide.active().map(|ix| ShownChat { project: project(ix), dir: ide.projects()[ix].dir().to_string_lossy().into_owned(), index: ix });
         (active, ide.chat_shown().is_some(), (0..ide.projects().len()).map(project).collect())
     }
 

@@ -9,7 +9,6 @@
 
 mod actions;
 mod agent_tabs;
-mod branch;
 mod code_lens;
 mod editor_area;
 mod editors;
@@ -206,14 +205,12 @@ pub struct WorkspaceView {
     open_commands: Rc<[Opening]>,
     /// The remote plugins' entries that add a project of another machine.
     remote_commands: Rc<[RemoteCommand]>,
-    /// Where the branch button is, for the picker that opens above it.
-    branch_anchor: PopupAnchor,
     status_details_anchor: PopupAnchor,
     /// The palette across the window while one is open (Go to File).
     palette: Option<OpenPalette>,
     /// The remote plugin's flow waiting for its next step in the palette, while one is.
     waiting_flow: Option<WaitingFlow>,
-    /// The popup a status bar button opened, while it is open (the branch picker).
+    /// The popup a status bar button opened, while it is open (the status message's details).
     status_popup: Option<StatusPopup>,
     search: Entity<SearchPanel>,
     /// Git changes of the solution's repository, shown once the solution is known to be in one.
@@ -285,7 +282,6 @@ impl WorkspaceView {
             agent_tabs: Vec::new(),
             shown_agent: None,
             had_tabs: false,
-            branch_anchor: PopupAnchor::default(),
             status_details_anchor: PopupAnchor::default(),
             palette: None,
             waiting_flow: None,

@@ -118,8 +118,6 @@ pub enum Command {
     RevertGitChanges { changes: Vec<Change> },
     /// Answers [`Reply::Branches`]: the repository's worktrees and branches.
     GitBranches,
-    /// Answers [`Reply::Path`]: what to open as the project of another worktree.
-    WorktreeProject { worktree: PathBuf },
     /// Read the children of the plugin's tree item `item` unless they have been.
     ExpandTreeItem { item: String },
     /// Read the children of tree item `item` again (the whole tree for `None`).
@@ -341,7 +339,6 @@ impl Workspace {
             Command::GitChanges => return self.git_changes(),
             Command::RevertGitChanges { changes } => return self.revert_git_changes(changes),
             Command::GitBranches => return self.git_branches(),
-            Command::WorktreeProject { worktree } => return path(self.worktree_project(worktree)),
         }
         done(Ok(Reply::Done))
     }
@@ -525,12 +522,5 @@ impl Workspace {
             });
             Ok(Reply::Branches(branches.await))
         })
-    }
-
-    /// The project's file (or folder) in `worktree`, another worktree of its repository,
-    /// else that worktree's folder.
-    fn worktree_project(&self, worktree: PathBuf) -> anyhow::Result<PathBuf> {
-        let project = self.project_info().ok_or_else(|| anyhow::anyhow!("No project is open"))?;
-        Ok(git::same_file_in_worktree(&project.path, &worktree).unwrap_or(worktree))
     }
 }

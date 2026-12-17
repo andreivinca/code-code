@@ -464,6 +464,19 @@ impl Session {
         }
     }
 
+    /// What a person's new thread of the chat of the project at `project` is made
+    /// with, as the project's plugin there proposes it, in the words of code-code's
+    /// chat adapter. Fails without asking when code-code there is too old to say.
+    pub async fn new_thread(&self, project: PathBuf) -> Result<Value> {
+        if !protocol::shows_threads(self.welcome().protocol) {
+            bail!("code-code {} there is too old to make a chat thread in a project's workspace: update it there", self.welcome().version);
+        }
+        match self.request(Request::NewThread { project_path: project }).await? {
+            Response::NewThread(value) => Ok(value),
+            other => Err(unexpected(&other)),
+        }
+    }
+
     /// Connect to the agent-chat host there, starting it when none runs: the
     /// chat opened, whose frames come through what is returned from now on.
     pub(crate) async fn open_chat_route(&self) -> Result<(ChatClaim, ChatFrames)> {

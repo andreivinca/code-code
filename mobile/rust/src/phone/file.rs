@@ -2,19 +2,18 @@
 //! [`crate::tools::FILE_LINES`] lines as the machine's editor has them.
 
 use code_code_core::paths;
-use code_code_core::plugin::remote::RemoteProjectInfo;
 use gpui_kit::component::{h_flex, v_flex};
 use gpui_kit::{Context, Entity, EventEmitter, InteractiveElement as _, IntoElement, ParentElement as _, Render, Styled as _, Task, TestSupportExt as _, Window, div};
 
 use super::{Ask, PhoneScreen, ui};
 use crate::machine::Machine;
 use crate::phone::colors::Palette;
-use crate::tools::{self, FileText};
+use crate::tools::{self, FileText, Target};
 
 /// A file's screen.
 pub(super) struct FileScreen {
-    /// The project it was opened from, if any.
-    project: Option<RemoteProjectInfo>,
+    /// The project, or the workspace of a thread of its chat, it was opened from, if any.
+    target: Option<Target>,
     path: String,
     shown: Shown,
     /// The read of the file, on its way; it stops when the screen goes.
@@ -33,9 +32,9 @@ impl EventEmitter<Ask> for FileScreen {}
 impl PhoneScreen for FileScreen {}
 
 impl FileScreen {
-    /// The file at `path` of `machine`, opened from `project`, read now.
-    pub(super) fn new(machine: Entity<Machine>, project: Option<RemoteProjectInfo>, path: String, cx: &mut Context<Self>) -> Self {
-        let (from, file) = (project.as_ref().map(|project| project.path.clone()), path.clone());
+    /// The file at `path` of `machine`, opened from `target`, read now.
+    pub(super) fn new(machine: Entity<Machine>, target: Option<Target>, path: String, cx: &mut Context<Self>) -> Self {
+        let (from, file) = (target.clone(), path.clone());
         let reading = machine.read(cx).with_session(move |session| tools::read_file(session, from, file));
         let reading = cx.spawn(async move |this, cx| {
             let read = reading.await;
@@ -47,12 +46,12 @@ impl FileScreen {
                 cx.notify();
             });
         });
-        Self { project, path, shown: Shown::Loading, _reading: reading }
+        Self { target, path, shown: Shown::Loading, _reading: reading }
     }
 
-    /// The file's name, after the project's folder when it is in it.
+    /// The file's name, after the folder it was opened from when it is in it.
     fn name(&self) -> &str {
-        let inside = self.project.as_ref().and_then(|project| paths::spelled_below(&self.path, &project.dir.to_string_lossy()));
+        let inside = self.target.as_ref().and_then(|target| paths::spelled_below(&self.path, &target.dir()));
         inside.unwrap_or(self.path.as_str())
     }
 }

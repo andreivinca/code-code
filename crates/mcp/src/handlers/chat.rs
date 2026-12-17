@@ -5,7 +5,7 @@
 //! machine's host.
 
 use code_code_chat::bindings::owner_and_choices;
-use code_code_chat::control::{self, QueueAction, Settings};
+use code_code_chat::control::{self, Place, QueueAction, Settings, WorkIn};
 use code_code_chat::threads::{self, Chat, DEFAULT_AGENT, Message, NewThread, Thread};
 use code_code_core::Ide;
 use code_code_core::chat::open_here;
@@ -164,13 +164,17 @@ pub(super) async fn set_chat_thread(ide: &Model<Ide>, args: &ToolArgs) -> anyhow
     let settings = Settings { agent: args.text("agent").map(|agent| HarnessId(agent.to_string())), ..settings(args)? };
     let title = args.text("title").map(str::to_string);
     let resume_at_reset = args.value("resume_at_reset").map(|_| args.required_boolean("resume_at_reset")).transpose()?;
-    let worktree = match args.text("workspace") {
-        None => None,
-        Some(thread_workspace::LOCAL) => Some(false),
-        Some(thread_workspace::WORKTREE) => Some(true),
-        Some(other) => anyhow::bail!("workspace is {} or {}, not {other}", thread_workspace::LOCAL, thread_workspace::WORKTREE),
+    let worktree_path = args.text("worktree_path").map(str::to_string);
+    let work_in = match (args.text("workspace"), worktree_path) {
+        (None, None) => None,
+        (Some(thread_workspace::LOCAL), None) => Some(WorkIn::Local),
+        (Some(thread_workspace::WORKTREE), None) => Some(WorkIn::NewWorktree),
+        (Some(thread_workspace::WORKTREE), Some(path)) => Some(WorkIn::Existing(path)),
+        (_, Some(_)) => anyhow::bail!("worktree_path goes with workspace={}", thread_workspace::WORKTREE),
+        (Some(other), None) => anyhow::bail!("workspace is {} or {}, not {other}", thread_workspace::LOCAL, thread_workspace::WORKTREE),
     };
-    control::configure(open_here()?, chat, thread, settings, title, resume_at_reset, worktree).await
+    let place = Place { work_in, branch: args.text("branch").map(str::to_string) };
+    control::configure(open_here()?, chat, thread, settings, title, resume_at_reset, place).await
 }
 
 pub(super) async fn list_chat_models(args: &ToolArgs) -> anyhow::Result<Value> {

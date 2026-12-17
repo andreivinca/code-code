@@ -3,7 +3,6 @@
 //! Search key or Enter. A match opens its file in the file viewer.
 
 use code_code_core::paths;
-use code_code_core::plugin::remote::RemoteProjectInfo;
 use gpui_kit::assets::IconName;
 use gpui_kit::component::input::{Input, InputEvent, InputState};
 use gpui_kit::component::{h_flex, v_flex};
@@ -13,12 +12,12 @@ use crate::keyboard::{self, Field, Followed};
 use crate::machine::Machine;
 use crate::phone::colors::Palette;
 use crate::phone::{Ask, ui};
-use crate::tools::{self, Found};
+use crate::tools::{self, Target, Found};
 
 /// The project's search.
 pub(super) struct SearchView {
     machine: Entity<Machine>,
-    project: RemoteProjectInfo,
+    target: Target,
     query: Entity<InputState>,
     shown: Shown,
     /// The search on its way; a new one replaces it.
@@ -38,7 +37,7 @@ enum Shown {
 impl EventEmitter<Ask> for SearchView {}
 
 impl SearchView {
-    pub(super) fn new(machine: Entity<Machine>, project: RemoteProjectInfo, window: &mut Window, cx: &mut Context<Self>) -> Self {
+    pub(super) fn new(machine: Entity<Machine>, target: Target, window: &mut Window, cx: &mut Context<Self>) -> Self {
         let query = cx.new(|cx| InputState::new(window, cx).placeholder("Search in the project's files"));
         let enter = cx.subscribe(&query, |this, _, event: &InputEvent, cx| {
             if let InputEvent::PressEnter { .. } = event {
@@ -46,7 +45,7 @@ impl SearchView {
             }
         });
         let keyboard = keyboard::follow(&query, Field::Search, window, cx);
-        Self { machine, project, query, shown: Shown::Nothing, searching: None, _enter: enter, _keyboard: keyboard }
+        Self { machine, target, query, shown: Shown::Nothing, searching: None, _enter: enter, _keyboard: keyboard }
     }
 
     /// The page is shown: the keyboard comes up in the query, the first time.
@@ -63,8 +62,8 @@ impl SearchView {
             return;
         }
         self.shown = Shown::Searching;
-        let project = self.project.path.clone();
-        let searching = self.machine.read(cx).with_session(move |session| tools::search_files(session, project, query));
+        let target = self.target.clone();
+        let searching = self.machine.read(cx).with_session(move |session| tools::search_files(session, target, query));
         self.searching = Some(cx.spawn(async move |this, cx| {
             let found = searching.await;
             let _ = this.update(cx, |this, cx| {
@@ -85,11 +84,11 @@ impl SearchView {
             return vec![ui::note("Nothing found.", p.muted_foreground, p).into_any_element()];
         }
         let machine = self.machine.read(cx).profile().id.clone();
-        let dir = self.project.dir.to_string_lossy().into_owned();
+        let dir = self.target.dir();
         let mut groups = Vec::new();
         for (file_ix, file) in found.files.iter().enumerate() {
             let mut rows = Vec::new();
-            let ask = Ask::File { machine: machine.clone(), project: Some(self.project.clone()), path: file.path.clone() };
+            let ask = Ask::File { machine: machine.clone(), target: Some(self.target.clone()), path: file.path.clone() };
             let name = relative(&dir, &file.path);
             let opens = ask.clone();
             rows.push(ui::row(
@@ -136,7 +135,7 @@ impl Render for SearchView {
         };
         let search = ui::action("search-go", "Search", true, &p).icon(IconName::Search).on_click(cx.listener(|this, _, _, cx| this.search(cx)));
         let query = h_flex().px(p.gutter).pb_2().gap_2().items_center().child(div().flex_1().min_w_0().child(Input::new(&self.query))).child(search);
-        let header = ui::header(Some(ui::back(cx)), format!("{} · Search", self.project.name), None, &p);
+        let header = ui::header(Some(ui::back(cx)), format!("{} · Search", self.target.project.name), None, &p);
         ui::screen("search", v_flex().child(header).child(query), ui::page().children(shown))
     }
 }

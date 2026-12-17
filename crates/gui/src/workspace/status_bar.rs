@@ -1,5 +1,5 @@
 //! The status bar: a part under the left column (a toggle for each of its panels and
-//! the MCP server), then the branch, the last status message, the build's counts, what the
+//! the MCP server), then the last status message, the build's counts, what the
 //! language server is doing while it loads and indexes the project, the caret
 //! position and the toggles of the editor area and the right panel.
 
@@ -129,16 +129,6 @@ impl WorkspaceView {
             .h_full()
             .gap_4()
             .overflow_hidden()
-            .when_some(workspace.branch().map(str::to_string), |this, branch| {
-                // The branch / worktree picker opens above it.
-                let (anchor, icon) = (&self.branch_anchor, Icon::new(gpui_kit::assets::IconName::GitBranch));
-                this.child(
-                    status_bar::popup_button("branch-button", icon, branch, fg, anchor, self.has_status_popup(anchor))
-                        .ml(-OUTSET)
-                        .tooltip(|window, cx| Tooltip::new("Switch branch or worktree").build(window, cx))
-                        .on_click(cx.listener(|this, _, window, cx| this.toggle_branch_picker(window, cx))),
-                )
-            })
             .child(
                 status_bar::message_button(workspace.status(), fg, &self.status_details_anchor, self.has_status_popup(&self.status_details_anchor))
                     .tooltip(|window, cx| Tooltip::new("Click to view full status details").build(window, cx))

@@ -5,7 +5,6 @@
 use std::time::Duration;
 
 use anyhow::Result;
-use code_code_core::plugin::remote::RemoteProjectInfo;
 use code_code_remote_client::Session;
 use gpui_kit::assets::IconName;
 use gpui_kit::component::button::Button;
@@ -16,7 +15,7 @@ use gpui_kit::{AnyElement, Context, Entity, EventEmitter, InteractiveElement as 
 use crate::machine::Machine;
 use crate::phone::colors::Palette;
 use crate::phone::{Ask, ui};
-use crate::tools::{self, Output, Run, RunState, RunStatus, Terminal};
+use crate::tools::{self, Target, Output, Run, RunState, RunStatus, Terminal};
 
 /// How often the shown tab reads the run again.
 const POLL: Duration = Duration::from_secs(2);
@@ -24,7 +23,7 @@ const POLL: Duration = Duration::from_secs(2);
 /// The project's run.
 pub(super) struct RunView {
     machine: Entity<Machine>,
-    project: RemoteProjectInfo,
+    target: Target,
     /// The run as last read; `None` before the first read.
     status: Option<RunStatus>,
     output: Output,
@@ -50,10 +49,10 @@ pub(super) struct RunView {
 impl EventEmitter<Ask> for RunView {}
 
 impl RunView {
-    pub(super) fn new(machine: Entity<Machine>, project: RemoteProjectInfo) -> Self {
+    pub(super) fn new(machine: Entity<Machine>, target: Target) -> Self {
         Self {
             machine,
-            project,
+            target,
             status: None,
             output: Output::default(),
             seen: None,
@@ -99,10 +98,10 @@ impl RunView {
 
     /// Read how the project runs, what it wrote, and its shells.
     fn read(&self, cx: &mut Context<Self>) -> Task<()> {
-        let path = self.project.path.clone();
+        let target = self.target.clone();
         let reading = self.machine.read(cx).with_session(move |session| async move {
-            let status = tools::run_status(session.clone(), path.clone()).await?;
-            let (output, shells) = tools::program_output(session.clone(), path).await?;
+            let status = tools::run_status(session.clone(), target.clone()).await?;
+            let (output, shells) = tools::program_output(session.clone(), target).await?;
             Ok(Read { status, output, shells, session })
         });
         cx.spawn(async move |this, cx| {
@@ -136,11 +135,11 @@ impl RunView {
         if self.changing.is_some() {
             return;
         }
-        let path = self.project.path.clone();
+        let target = self.target.clone();
         let changing = self.machine.read(cx).change(&seen, move |session| async move {
             match start {
-                true => tools::start(session, path).await,
-                false => tools::stop(session, path).await,
+                true => tools::start(session, target).await,
+                false => tools::stop(session, target).await,
             }
         });
         self.action_error = None;
@@ -162,8 +161,8 @@ impl RunView {
         let (Some(seen), None) = (self.seen.clone(), &self.opening) else {
             return;
         };
-        let path = self.project.path.clone();
-        let opening = self.machine.read(cx).change(&seen, move |session| tools::open_shell(session, path));
+        let target = self.target.clone();
+        let opening = self.machine.read(cx).change(&seen, move |session| tools::open_shell(session, target));
         self.action_error = None;
         self.opening = Some(cx.spawn(async move |this, cx| {
             let opened = opening.await;
@@ -183,7 +182,7 @@ impl RunView {
     /// Show `terminal` on a screen of its own.
     fn show_shell(&self, terminal: Terminal, cx: &mut Context<Self>) {
         let machine = self.machine.read(cx).profile().id.clone();
-        cx.emit(Ask::Terminal { machine, project: self.project.clone(), terminal });
+        cx.emit(Ask::Terminal { machine, target: self.target.clone(), terminal });
     }
 
     /// The project's shells, each opening on a screen of its own, under the
@@ -236,7 +235,7 @@ impl Render for RunView {
         let p = Palette::of(cx);
         let state: Vec<AnyElement> = match self.status.as_ref().map(|status| status.run.clone()) {
             None => vec![ui::note("Loading…", p.muted_foreground, &p).into_any_element()],
-            Some(None) => vec![ui::note(format!("{} has nothing to run.", self.project.name), p.muted_foreground, &p).id("nothing-to-run").test_support().into_any_element()],
+            Some(None) => vec![ui::note(format!("{} has nothing to run.", self.target.project.name), p.muted_foreground, &p).id("nothing-to-run").test_support().into_any_element()],
             Some(Some(run)) => self.run(&run, &p, cx),
         };
         let shown_lines = self.output.text.lines().count();
@@ -249,7 +248,7 @@ impl Render for RunView {
         let shells = self.seen.is_some().then(|| self.shells(&p, cx));
         let body = ui::page().children(state).children(errors).child(output).children(shells);
         let refresh = ui::header_button("refresh-run", IconName::RefreshCw, &p).on_click(cx.listener(|this, _, _, cx| this.refresh(cx)));
-        let header = ui::header(Some(ui::back(cx)), format!("{} · Run", self.project.name), Some(refresh.into_any_element()), &p);
+        let header = ui::header(Some(ui::back(cx)), format!("{} · Run", self.target.project.name), Some(refresh.into_any_element()), &p);
         ui::screen("run", header, body)
     }
 }

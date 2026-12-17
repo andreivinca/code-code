@@ -6,7 +6,6 @@
 use std::time::Duration;
 
 use anyhow::Result;
-use code_code_core::plugin::remote::RemoteProjectInfo;
 use code_code_remote_client::Session;
 use gpui_kit::assets::IconName;
 use gpui_kit::component::input::{Input, InputEvent, InputState};
@@ -20,7 +19,7 @@ use super::{Ask, PhoneScreen, ui};
 use crate::keyboard::{self, Field, Followed};
 use crate::machine::Machine;
 use crate::phone::colors::Palette;
-use crate::tools::{self, Output, Terminal};
+use crate::tools::{self, Output, Target, Terminal};
 
 /// How often the shown screen reads the shell again.
 const POLL: Duration = Duration::from_secs(1);
@@ -31,7 +30,7 @@ const COMMAND_RADIUS: Pixels = px(12.);
 /// A shell's screen.
 pub(super) struct TerminalScreen {
     machine: Entity<Machine>,
-    project: RemoteProjectInfo,
+    target: Target,
     terminal: Terminal,
     output: Output,
     /// The connection the shell was last read through, which what is typed
@@ -66,8 +65,8 @@ impl PhoneScreen for TerminalScreen {
 }
 
 impl TerminalScreen {
-    /// `terminal`, a shell of `project` of `machine`.
-    pub(super) fn new(machine: Entity<Machine>, project: RemoteProjectInfo, terminal: Terminal, window: &mut Window, cx: &mut Context<Self>) -> Self {
+    /// `terminal`, a shell of `target` of `machine`.
+    pub(super) fn new(machine: Entity<Machine>, target: Target, terminal: Terminal, window: &mut Window, cx: &mut Context<Self>) -> Self {
         let command = cx.new(|cx| InputState::new(window, cx).placeholder("Type a command"));
         let enter = cx.subscribe_in(&command, window, |this, _, event: &InputEvent, window, cx| {
             if let InputEvent::PressEnter { .. } = event {
@@ -77,7 +76,7 @@ impl TerminalScreen {
         let keyboard = keyboard::follow(&command, Field::Line, window, cx);
         Self {
             machine,
-            project,
+            target,
             terminal,
             output: Output::default(),
             seen: None,
@@ -107,17 +106,17 @@ impl TerminalScreen {
 
     /// Read the shell's last lines, unless it is gone from the project's shells.
     fn read(&self, cx: &mut Context<Self>) -> Task<()> {
-        let (path, id) = (self.project.path.clone(), self.terminal.id.clone());
+        let (target, id) = (self.target.clone(), self.terminal.id.clone());
         let reading = self.machine.read(cx).with_session(move |session| async move {
             let open = |shells: Vec<Terminal>| shells.iter().any(|shell| shell.id == id);
-            if !open(tools::shells(session.clone(), path.clone()).await?) {
+            if !open(tools::shells(session.clone(), target.clone()).await?) {
                 return Ok((None, session));
             }
             // The shell may close between the two reads (`exit`): then it is
             // gone, not in error.
-            let output = match tools::terminal_output(session.clone(), path.clone(), id.clone()).await {
+            let output = match tools::terminal_output(session.clone(), target.clone(), id.clone()).await {
                 Ok(output) => Some(output),
-                Err(_) if !open(tools::shells(session.clone(), path).await?) => None,
+                Err(_) if !open(tools::shells(session.clone(), target).await?) => None,
                 Err(err) => return Err(err),
             };
             Ok((output, session))
@@ -154,8 +153,8 @@ impl TerminalScreen {
         };
         let text = self.command.read(cx).value().to_string();
         self.command.update(cx, |command, cx| command.set_value("", window, cx));
-        let (path, id) = (self.project.path.clone(), self.terminal.id.clone());
-        let sending = self.machine.read(cx).change(&seen, move |session| tools::send_input(session, path, id, text));
+        let (target, id) = (self.target.clone(), self.terminal.id.clone());
+        let sending = self.machine.read(cx).change(&seen, move |session| tools::send_input(session, target, id, text));
         self.after(sending, cx);
     }
 
@@ -164,8 +163,8 @@ impl TerminalScreen {
         let (Some(seen), None) = (self.seen.clone(), &self.sending) else {
             return;
         };
-        let (path, id) = (self.project.path.clone(), self.terminal.id.clone());
-        let closing = self.machine.read(cx).change(&seen, move |session| tools::close_terminal(session, path, id));
+        let (target, id) = (self.target.clone(), self.terminal.id.clone());
+        let closing = self.machine.read(cx).change(&seen, move |session| tools::close_terminal(session, target, id));
         self.after(closing, cx);
     }
 

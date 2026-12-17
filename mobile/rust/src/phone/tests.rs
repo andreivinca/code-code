@@ -7,7 +7,7 @@ use std::time::{Duration, Instant};
 
 use gpui_kit::test::{TestQueryExt as _, TestWindowExt as _};
 use gpui_kit::{AnyWindowHandle, ElementId, Keystroke, LongPressEvent, Modifiers, MouseButton, MouseDownEvent, MouseMoveEvent, MouseUpEvent, Pixels, PlatformInput, Point, SharedString, TestAppContext, TouchPhase};
-use loft_protocol::{HarnessId, PermissionMode, TurnStatus};
+use loft_protocol::{HarnessId, IdeBinding, LOCAL_CHOICE, PermissionMode, REUSE_ORIGINAL, TurnStatus};
 
 use super::*;
 use crate::chats::Chats;
@@ -238,19 +238,19 @@ fn without_machines_the_home_offers_to_add_one(cx: &mut TestAppContext) {
     .unwrap();
 }
 
-/// A project opens on its chat's list of threads, the bar of its other pages
-/// under it, and its pages and files open no chat of their own.
+/// A project opens on its chat's list of threads, without the bar of its
+/// other pages, and its pages and files open no chat of their own.
 #[gpui_kit::test]
-fn a_project_opens_on_its_chat_s_threads_with_the_bar(cx: &mut TestAppContext) {
+fn a_project_opens_on_its_chat_s_threads_without_the_bar(cx: &mut TestAppContext) {
     let fixture = Fixture::start(cx, Layout::Phone, Some(FINGERPRINT), None, |_| None);
     fixture.wait(fixture.of_machine("{id}-project-0"), false, cx);
     fixture.wait_until("the home agent watch", || fixture.machine.calls("OpenChat") > 0, cx);
     let at_home = fixture.machine.calls("OpenChat");
     fixture.tap(fixture.of_machine("{id}-project-0"), cx);
     fixture.wait("chat-back", false, cx);
-    assert!(fixture.shows(&"page-explorer".into(), cx), "the chat's list of threads hides the bar");
+    assert!(!fixture.shows(&"page-explorer".into(), cx), "the chat's list of threads shows the bar");
     fixture.wait_until("the project chat", || fixture.machine.calls("OpenChat") > at_home, cx);
-    fixture.tap("page-explorer", cx);
+    fixture.open_page("work-explorer", cx);
     fixture.tap("explorer-src", cx);
     fixture.tap("explorer-session.rs", cx);
     fixture.wait("file-lines", false, cx);
@@ -263,7 +263,7 @@ fn a_project_opens_on_its_chat_s_threads_with_the_bar(cx: &mut TestAppContext) {
 fn the_system_s_back_goes_up_the_explorer_as_its_header_s_does(cx: &mut TestAppContext) {
     let fixture = Fixture::start(cx, Layout::Phone, Some(FINGERPRINT), None, |_| None);
     fixture.tap(fixture.of_machine("{id}-project-0"), cx);
-    fixture.tap("page-explorer", cx);
+    fixture.open_page("work-explorer", cx);
     fixture.tap("explorer-src", cx);
     fixture.wait("explorer-session.rs", false, cx);
     fixture.tap("back", cx);
@@ -280,9 +280,9 @@ fn the_system_s_back_goes_up_the_explorer_as_its_header_s_does(cx: &mut TestAppC
 }
 
 /// A project's chat is made once, as the project's screen is: another page
-/// and the chat again show the same chat, its draft kept; Back from a thread
-/// shows the list of threads, and from there leaves the project, which closes
-/// the chat there.
+/// and the chat's button show the same thread again, its draft kept; Back from
+/// a thread shows the list of threads, and from there leaves the project,
+/// which closes the chat there.
 #[gpui_kit::test]
 fn a_project_s_chat_lives_as_long_as_its_screen(cx: &mut TestAppContext) {
     let fixture = Fixture::start(cx, Layout::Phone, Some(FINGERPRINT), None, |_| None);
@@ -300,17 +300,15 @@ fn a_project_s_chat_lives_as_long_as_its_screen(cx: &mut TestAppContext) {
     fixture.tap("input-state", cx);
     fixture.type_text("Then push it", cx);
     fixture.wait("stop", true, cx);
-    fixture.tap("chat-back", cx);
-    fixture.tap("page-explorer", cx);
+    fixture.open_from_menu("work-explorer", cx);
     fixture.tap("page-chat", cx);
-    fixture.tap(thread, cx);
     fixture.wait("send", false, cx);
     assert!(!fixture.shows(&"stop".into(), cx), "the draft was lost");
     fixture.settle(cx);
     assert_eq!(fixture.machine.calls("OpenChat"), at_home + 1, "the chat was opened again");
     let closed = fixture.machine.calls("CloseChat");
     fixture.tap("chat-back", cx);
-    fixture.wait("page-explorer", false, cx);
+    fixture.wait(thread, false, cx);
     fixture.tap("chat-back", cx);
     fixture.wait("chat-back", true, cx);
     fixture.wait_until("the chat closed there", || fixture.machine.calls("CloseChat") > closed, cx);
@@ -323,7 +321,7 @@ fn back_closes_a_dialog_and_stays_on_its_page(cx: &mut TestAppContext) {
     let api = fixture.the_project_named(PROJECT);
     let machine = fixture.profile.id.clone();
     fixture.ask(Ask::Project { machine, project: api }, cx);
-    fixture.tap("page-changes", cx);
+    fixture.open_page("work-changed-files", cx);
     fixture.long_press("change-0", cx);
     fixture.tap_label("Revert", cx);
     assert!(fixture.dialog_open(cx));
@@ -341,7 +339,7 @@ fn back_closes_a_dialog_and_stays_on_its_page(cx: &mut TestAppContext) {
 fn back_while_a_folder_lists_leaves_it_unlisted(cx: &mut TestAppContext) {
     let fixture = Fixture::start(cx, Layout::Phone, Some(FINGERPRINT), None, |_| None);
     fixture.tap(fixture.of_machine("{id}-project-0"), cx);
-    fixture.tap("page-explorer", cx);
+    fixture.open_page("work-explorer", cx);
     fixture.wait("explorer-src", false, cx);
     let gate = fixture.machine.hold_next("list_files");
     fixture.tap("explorer-src", cx);
@@ -349,7 +347,7 @@ fn back_while_a_folder_lists_leaves_it_unlisted(cx: &mut TestAppContext) {
     fixture.wait("chat-back", false, cx);
     gate.notify_one();
     fixture.settle(cx);
-    fixture.tap("page-explorer", cx);
+    fixture.open_from_menu("work-explorer", cx);
     fixture.wait("explorer-src", false, cx);
     assert!(!fixture.shows(&"explorer-session.rs".into(), cx), "the dropped listing showed");
 }
@@ -482,21 +480,23 @@ fn answer_the_approval(layout: Layout, cx: &mut TestAppContext) {
     fixture.wait(allow, true, cx);
 }
 
-/// A thread's Artifacts menu shows its project's branch and counts the files
-/// it changed, and that row opens the project's Changes.
+/// A thread's Artifacts menu shows its project's branch, the files it changed
+/// and its other pages; the changed files open the project's Changes.
 #[gpui_kit::test]
-fn the_artifacts_menu_counts_the_changed_files_and_opens_the_changes(cx: &mut TestAppContext) {
+fn the_artifacts_menu_lists_the_project_s_pages_and_opens_the_changes(cx: &mut TestAppContext) {
     let fixture = Fixture::start(cx, Layout::Phone, Some(FINGERPRINT), None, |_| None);
-    let watcher = fixture.runtime.block_on(Watcher::of(fixture.machine.host()));
     let api = fixture.the_project_named(PROJECT);
     let machine = fixture.profile.id.clone();
     fixture.ask(Ask::Project { machine, project: api }, cx);
-    fixture.wait("bar-badge", false, cx);
-    fixture.tap(SharedString::from(format!("thread-{}", watcher.thread_id())), cx);
+    fixture.tap(fixture.conversation(), cx);
     fixture.tap("thread-work", cx);
     fixture.wait("work-branch", false, cx);
+    for page in ["work-explorer", "work-search", "work-run"] {
+        assert!(fixture.shows(&page.into(), cx), "the menu doesn't list {page}");
+    }
     fixture.tap("work-changed-files", cx);
     fixture.wait("changes-count", false, cx);
+    assert!(fixture.shows(&"bar-badge".into(), cx), "the bar doesn't count the changes");
 }
 
 /// An image the keyboard pastes from its own clipboard, as Android's keyboards offer
@@ -627,7 +627,7 @@ fn back_from_a_focused_field_leaves_only_its_thread(cx: &mut TestAppContext) {
     fixture.tap("input-state", cx);
     fixture.type_text("Then push it", cx);
     assert!(fixture.back(cx), "Back from the field closed the app");
-    fixture.wait("page-explorer", false, cx);
+    fixture.wait("new-thread", false, cx);
     assert!(!fixture.shows(&"send".into(), cx), "Back stayed in the thread");
     assert_eq!(fixture.screens(cx), 2, "Back left the project");
 }
@@ -653,7 +653,7 @@ fn a_change_opens_its_file_and_run_starts_the_project(cx: &mut TestAppContext) {
     let api = fixture.the_project_named(PROJECT);
     let machine = fixture.profile.id.clone();
     fixture.ask(Ask::Project { machine, project: api }, cx);
-    fixture.tap("page-changes", cx);
+    fixture.open_page("work-changed-files", cx);
     fixture.tap("change-0", cx);
     fixture.wait("file-lines", false, cx);
     fixture.tap("back", cx);
@@ -673,7 +673,7 @@ fn shells_open_on_their_own_screen_and_leave_the_list_once_closed(cx: &mut TestA
     let api = fixture.the_project_named(PROJECT);
     let machine = fixture.profile.id.clone();
     fixture.ask(Ask::Project { machine, project: api }, cx);
-    fixture.tap("page-run", cx);
+    fixture.open_page("work-run", cx);
     fixture.tap("open-terminal", cx);
     fixture.wait("terminal-input", false, cx);
     fixture.tap("terminal-input", cx);
@@ -710,8 +710,8 @@ fn the_changes_show_as_a_tree_or_a_list_filter_and_revert(cx: &mut TestAppContex
     let api = fixture.the_project_named(PROJECT);
     let machine = fixture.profile.id.clone();
     fixture.ask(Ask::Project { machine, project: api }, cx);
+    fixture.open_page("work-changed-files", cx);
     fixture.wait("bar-badge", false, cx);
-    fixture.tap("page-changes", cx);
     fixture.wait("changes-count", false, cx);
     fixture.tap("change-folder-src/", cx);
     fixture.wait("change-0", true, cx);
@@ -734,18 +734,19 @@ fn the_changes_show_as_a_tree_or_a_list_filter_and_revert(cx: &mut TestAppContex
     fixture.wait("change-0", true, cx);
 }
 
-/// From a project's chat: the explorer, a file opened from it, back up its
-/// folders, the chat from the bar, with the bar over its list of threads and
-/// without it over a thread, which has no Threads button of its own: Back
-/// goes to the list. Back from the explorer's top goes to the chat.
+/// From a thread of a project's chat: the explorer, from its Artifacts menu,
+/// a file opened from it, back up its folders, the thread again from the
+/// bar's chat button, without the bar over it nor over the list of threads,
+/// and with no Threads button of its own: Back goes to the list. Back from
+/// the explorer's top goes to the thread.
 #[gpui_kit::test]
-fn the_pages_of_a_project_open_from_its_bar(cx: &mut TestAppContext) {
+fn the_pages_of_a_project_open_from_a_thread_s_artifacts_menu(cx: &mut TestAppContext) {
     let fixture = Fixture::start(cx, Layout::Phone, Some(FINGERPRINT), None, |_| None);
-    let watcher = fixture.runtime.block_on(Watcher::of(fixture.machine.host()));
     let api = fixture.the_project_named(PROJECT);
     let machine = fixture.profile.id.clone();
     fixture.ask(Ask::Project { machine, project: api }, cx);
-    fixture.tap("page-explorer", cx);
+    let thread = fixture.conversation();
+    fixture.open_page("work-explorer", cx);
     // The project's folder holds src, which holds session.rs.
     fixture.tap("explorer-src", cx);
     fixture.tap("explorer-session.rs", cx);
@@ -757,22 +758,17 @@ fn the_pages_of_a_project_open_from_its_bar(cx: &mut TestAppContext) {
     assert!(fixture.shows(&"page-run".into(), cx), "back from a folder left the explorer");
 
     fixture.tap("page-chat", cx);
-    fixture.wait("chat-back", false, cx);
-    assert!(fixture.shows(&"page-run".into(), cx), "the chat's list of threads hides the bar");
-    fixture.tap(SharedString::from(format!("thread-{}", watcher.thread_id())), cx);
-    fixture.wait("page-run", true, cx);
-    assert!(fixture.back(cx));
-    fixture.wait("page-run", false, cx);
-    // The chat's button, over its list of threads, goes back to the thread used last.
-    fixture.tap("page-chat", cx);
-    fixture.wait("page-run", true, cx);
+    fixture.wait("thread-work", false, cx);
+    assert!(!fixture.shows(&"page-run".into(), cx), "the thread shows the bar");
     assert!(!fixture.shows(&"show-threads".into(), cx), "a phone's thread shows a Threads button");
     assert!(fixture.back(cx));
-    fixture.tap("page-explorer", cx);
+    fixture.wait(thread.clone(), false, cx);
+    assert!(!fixture.shows(&"page-run".into(), cx), "the chat's list of threads shows the bar");
+    fixture.open_page("work-explorer", cx);
     fixture.wait("explorer-src", false, cx);
     fixture.tap("back", cx);
     fixture.wait("explorer-src", true, cx);
-    fixture.wait("chat-back", false, cx);
+    fixture.wait("thread-work", false, cx);
 }
 
 /// A search in a project lists the lines that hold the text, and a line opens its file.
@@ -782,7 +778,7 @@ fn a_search_finds_the_lines_and_opens_their_file(cx: &mut TestAppContext) {
     let api = fixture.the_project_named(PROJECT);
     let machine = fixture.profile.id.clone();
     fixture.ask(Ask::Project { machine, project: api }, cx);
-    fixture.tap("page-search", cx);
+    fixture.open_page("work-search", cx);
     fixture.wait("page-search", false, cx);
     fixture.type_text("LAST_USED", cx);
     cx.update_window(fixture.window, |_, window, cx| window.dispatch_keystroke(Keystroke::parse("enter").unwrap(), cx)).unwrap();
@@ -1053,6 +1049,25 @@ fn the_phone_comes_back_to_the_project_the_user_was_in(cx: &mut TestAppContext) 
 }
 
 impl Fixture {
+    /// The row of the scripted conversation in its project's list of threads.
+    fn conversation(&self) -> SharedString {
+        let watcher = self.runtime.block_on(Watcher::of(self.machine.host()));
+        SharedString::from(format!("thread-{}", watcher.thread_id()))
+    }
+
+    /// From a project's chat's list of threads, the page that `row` of the
+    /// scripted conversation's Artifacts menu opens.
+    fn open_page(&self, row: &str, cx: &mut TestAppContext) {
+        self.tap(self.conversation(), cx);
+        self.open_from_menu(row, cx);
+    }
+
+    /// From a thread, the page that `row` of its Artifacts menu opens.
+    fn open_from_menu(&self, row: &str, cx: &mut TestAppContext) {
+        self.tap("thread-work", cx);
+        self.tap(SharedString::from(row.to_owned()), cx);
+    }
+
     /// Tap each of `ids` in turn on the screen as it shows now, not drawn
     /// again between the taps, as quick taps land before it changes.
     fn tap_at_once(&self, ids: &[&'static str], cx: &mut TestAppContext) {
@@ -1156,7 +1171,7 @@ fn reverting_a_filtered_folder_leaves_its_hidden_files(cx: &mut TestAppContext) 
     std::fs::write(&hidden, "mine").unwrap();
     let machine = fixture.profile.id.clone();
     fixture.ask(Ask::Project { machine, project: api }, cx);
-    fixture.tap("page-changes", cx);
+    fixture.open_page("work-changed-files", cx);
     fixture.wait("change-1", false, cx);
     fixture.tap_label("Filter changes", cx);
     fixture.type_text("session", cx);
@@ -1178,7 +1193,7 @@ fn a_revert_goes_only_through_the_connection_it_was_seen_through(cx: &mut TestAp
     let file = api.dir.join("src/session.rs");
     let machine = fixture.profile.id.clone();
     fixture.ask(Ask::Project { machine, project: api }, cx);
-    fixture.tap("page-changes", cx);
+    fixture.open_page("work-changed-files", cx);
     fixture.wait("change-0", false, cx);
     fixture.machine.hang_up();
     fixture.wait_connection("unreachable", |connection| matches!(connection, Connection::Unreachable { .. }), cx);
@@ -1205,7 +1220,7 @@ fn a_revert_of_a_file_edited_since_it_was_shown_is_refused(cx: &mut TestAppConte
     let file = api.dir.join("src/session.rs");
     let machine = fixture.profile.id.clone();
     fixture.ask(Ask::Project { machine, project: api }, cx);
-    fixture.tap("page-changes", cx);
+    fixture.open_page("work-changed-files", cx);
     fixture.wait("change-0", false, cx);
     fixture.long_press("change-0", cx);
     fixture.tap_label("Revert", cx);
@@ -1225,7 +1240,7 @@ fn changes_shown_again_while_a_revert_runs_are_what_it_left(cx: &mut TestAppCont
     let api = fixture.the_project_named(PROJECT);
     let machine = fixture.profile.id.clone();
     fixture.ask(Ask::Project { machine, project: api }, cx);
-    fixture.tap("page-changes", cx);
+    fixture.open_page("work-changed-files", cx);
     fixture.wait("change-0", false, cx);
     let read = fixture.machine.calls("get_git_changes");
     let gate = fixture.machine.hold_next("revert_git_changes");
@@ -1280,7 +1295,7 @@ fn back_from_run_stops_reading_it(cx: &mut TestAppContext) {
     let api = fixture.the_project_named(PROJECT);
     let machine = fixture.profile.id.clone();
     fixture.ask(Ask::Project { machine, project: api }, cx);
-    fixture.tap("page-run", cx);
+    fixture.open_page("work-run", cx);
     fixture.wait("start", false, cx);
     fixture.tap("back", cx);
     fixture.wait("chat-back", false, cx);
@@ -1295,17 +1310,69 @@ fn back_from_run_stops_reading_it(cx: &mut TestAppContext) {
 /// How long the Run page waits between its reads, and a little more.
 const POLL_WAIT: Duration = Duration::from_millis(2100);
 
-/// A plain folder has nothing to run: its Run page says so and offers neither Start nor Stop.
+/// A plain folder has nothing to run: the Run page of a thread of it says so
+/// and offers neither Start nor Stop.
 #[gpui_kit::test]
 fn a_folder_offers_nothing_to_run(cx: &mut TestAppContext) {
     let fixture = Fixture::start(cx, Layout::Phone, Some(FINGERPRINT), None, |_| None);
+    let web = fixture.home.path().join("machine/web").to_string_lossy().into_owned();
+    let thread = fixture.runtime.block_on(fixture.machine.host().draft_thread(web, None, "Add a page")).unwrap();
     fixture.tap(fixture.of_machine("open-on-{id}"), cx);
     fixture.tap("entry-2", cx);
     fixture.wait("entry-2", true, cx);
     fixture.tap("open-folder", cx);
-    fixture.tap("page-run", cx);
+    fixture.tap(SharedString::from(format!("thread-{thread}")), cx);
+    fixture.open_from_menu("work-run", cx);
     fixture.wait("nothing-to-run", false, cx);
     assert!(!fixture.shows(&"start".into(), cx) && !fixture.shows(&"stop".into(), cx));
+}
+
+/// The pages of a thread made in a workspace of its project act on that
+/// workspace, through the thread; those of one made before act on the project.
+#[gpui_kit::test]
+fn the_pages_of_a_thread_act_on_the_workspace_it_works_in(cx: &mut TestAppContext) {
+    let fixture = Fixture::start(cx, Layout::Phone, Some(FINGERPRINT), None, |_| None);
+    let conversation = fixture.conversation();
+    let api = fixture.the_project_named(PROJECT);
+    let dir = api.dir.to_string_lossy().into_owned();
+    let binding = IdeBinding {
+        project_path: api.path.to_string_lossy().into_owned(),
+        project_kind: api.kind.clone(),
+        choice: LOCAL_CHOICE.to_owned(),
+        provisioning: REUSE_ORIGINAL.to_owned(),
+        settings: None,
+        label: None,
+        files: true,
+        request_id: "bound".to_owned(),
+    };
+    let bound = fixture.runtime.block_on(fixture.machine.host().draft_thread(dir, Some(binding), "Look around")).unwrap();
+    let machine = fixture.profile.id.clone();
+    fixture.ask(Ask::Project { machine, project: api }, cx);
+    fixture.tap(SharedString::from(format!("thread-{bound}")), cx);
+    fixture.open_from_menu("work-explorer", cx);
+    fixture.wait("explorer-src", false, cx);
+    let in_thread = fixture.machine.calls("list_files in a thread");
+    assert!(in_thread >= 1, "the Explorer didn't list the thread's workspace");
+
+    let listed = fixture.machine.calls("list_files");
+    fixture.tap("page-chat", cx);
+    fixture.tap("chat-back", cx);
+    fixture.tap(conversation, cx);
+    fixture.open_from_menu("work-explorer", cx);
+    fixture.wait_until("the project listed", || fixture.machine.calls("list_files") > listed, cx);
+    assert_eq!(fixture.machine.calls("list_files in a thread"), in_thread, "the project was listed through a thread");
+}
+
+/// A thread's row in the list says how many files it changed where it works.
+#[gpui_kit::test]
+fn a_thread_s_row_counts_the_files_it_changed(cx: &mut TestAppContext) {
+    let fixture = Fixture::start(cx, Layout::Phone, Some(FINGERPRINT), None, |_| None);
+    let thread = fixture.runtime.block_on(Watcher::of(fixture.machine.host())).thread_id().clone();
+    let api = fixture.the_project_named(PROJECT);
+    let init = std::process::Command::new("git").arg("-C").arg(&api.dir).args(["init", "-q"]).status().unwrap();
+    assert!(init.success());
+    fixture.ask(Ask::Project { machine: fixture.profile.id.clone(), project: api }, cx);
+    fixture.wait(SharedString::from(format!("thread-changes-{thread}")), false, cx);
 }
 
 /// The Search button seeks as the keyboard's Search key does.
@@ -1315,7 +1382,7 @@ fn the_search_button_finds_the_lines(cx: &mut TestAppContext) {
     let api = fixture.the_project_named(PROJECT);
     let machine = fixture.profile.id.clone();
     fixture.ask(Ask::Project { machine, project: api }, cx);
-    fixture.tap("page-search", cx);
+    fixture.open_page("work-search", cx);
     fixture.type_text("LAST_USED", cx);
     fixture.tap("search-go", cx);
     fixture.wait("found-0-0", false, cx);
@@ -1332,17 +1399,15 @@ fn the_keyboard_follows_what_the_focused_field_is_for(cx: &mut TestAppContext) {
         let told = told.clone();
         move |cx| crate::keyboard::init(Rc::new(move |field| told.borrow_mut().push(field)), cx)
     });
-    let watcher = fixture.runtime.block_on(Watcher::of(fixture.machine.host()));
     let api = fixture.the_project_named(PROJECT);
     let machine = fixture.profile.id.clone();
     fixture.ask(Ask::Project { machine, project: api }, cx);
-    fixture.tap("page-search", cx);
+    fixture.open_page("work-search", cx);
     fixture.wait_until("the search's keyboard", || told.borrow().last() == Some(&Field::Search), cx);
     fixture.tap("page-changes", cx);
     fixture.tap_label("Filter changes", cx);
     fixture.wait_until("the filter's keyboard", || told.borrow().last() == Some(&Field::Line), cx);
     fixture.tap("page-chat", cx);
-    fixture.tap(SharedString::from(format!("thread-{}", watcher.thread_id())), cx);
     fixture.tap("input-state", cx);
     fixture.wait_until("the composer's keyboard", || told.borrow().last() == Some(&Field::Lines), cx);
 }
@@ -1369,7 +1434,7 @@ fn a_machine_without_revert_versions_gets_no_revert(cx: &mut TestAppContext) {
     fixture.machine.omit_versions();
     let api = fixture.the_project_named(PROJECT);
     fixture.ask(Ask::Project { machine: fixture.profile.id.clone(), project: api }, cx);
-    fixture.tap("page-changes", cx);
+    fixture.open_page("work-changed-files", cx);
     fixture.long_press("change-0", cx);
     fixture.tap_label("Revert", cx);
     fixture.wait("changes-error", false, cx);

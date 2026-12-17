@@ -45,11 +45,11 @@ pub struct ThreadBinding {
     pub state: BindingState,
 }
 
-/// A thread's Git worktree, made from the branch checked out in the original project
-/// when the thread was made.
+/// A thread's Git worktree: its own, made from the branch checked out in the original
+/// project when the thread was made, or one of the repository's made before.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct ThreadCheckout {
-    /// The worktree's name: its folder's and its branch's.
+    /// The worktree's name: its folder's, and its branch's for one of the thread's own.
     pub name: String,
     /// Its folder.
     pub worktree: PathBuf,
