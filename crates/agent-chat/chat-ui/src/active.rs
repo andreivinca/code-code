@@ -169,6 +169,17 @@ fn touched(active: Vec<ActiveThread>, id: &ThreadId, unread: bool, now_ms: i64) 
     active
 }
 
+/// `active` with the threads of `busy` it lacks at its start, touched at `now_ms`: they
+/// started working while the chat didn't see them.
+fn with_busy(mut active: Vec<ActiveThread>, busy: &[ThreadId], now_ms: i64) -> Vec<ActiveThread> {
+    for id in busy {
+        if !active.iter().any(|thread| &thread.id == id) {
+            active.insert(0, ActiveThread { id: id.clone(), unread: false, touched_at_ms: now_ms });
+        }
+    }
+    active
+}
+
 /// `active` without the threads that are gone from `threads`, and without those that
 /// sat idle longer than [`IDLE_CLOSE_MS`] at `now_ms` and don't show (`shown`).
 fn without_idle(active: Vec<ActiveThread>, threads: &[Thread], shown: Option<&ThreadId>, now_ms: i64) -> Vec<ActiveThread> {
@@ -277,10 +288,19 @@ impl AppStore {
         self.active.set(changed);
     }
 
-    /// The host's threads came: let go of the active threads gone from them, and of
-    /// those idle for too long.
-    pub(crate) fn close_gone_and_idle(&mut self) {
-        let active = without_idle(self.active.list(), &self.workspace.threads, self.selected.as_ref(), now_ms());
+    /// The host's threads came: the ones the chat lists that work or wait for the user
+    /// become active, and the active threads gone from them, or idle for too long, close.
+    pub(crate) fn follow_host_threads(&mut self) {
+        let now = now_ms();
+        let busy: Vec<ThreadId> = self
+            .workspace
+            .threads
+            .iter()
+            .filter(|thread| is_busy(thread.status) && self.lists(thread))
+            .map(|thread| thread.id.clone())
+            .collect();
+        let active = with_busy(self.active.list(), &busy, now);
+        let active = without_idle(active, &self.workspace.threads, self.selected.as_ref(), now);
         self.active.set(active);
     }
 }
@@ -311,6 +331,13 @@ mod tests {
         let list = opened(list, &ThreadId("b".into()), 5);
         let list = opened(list, &ThreadId("c".into()), 6);
         assert_eq!(list, vec![active("c", false, 6), active("b", false, 5), active("a", false, 1)]);
+    }
+
+    #[test]
+    fn a_thread_found_working_becomes_active_and_the_others_stay_as_they_were() {
+        let list = vec![active("a", true, 1)];
+        let busy = [ThreadId("a".into()), ThreadId("b".into())];
+        assert_eq!(with_busy(list, &busy, 5), vec![active("b", false, 5), active("a", true, 1)]);
     }
 
     #[test]

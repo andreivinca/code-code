@@ -1152,7 +1152,7 @@ impl AppStore {
             self.forget_thread(&id, cx);
         }
         self.ws_ready = true;
-        self.close_gone_and_idle();
+        self.follow_host_threads();
         let Some(client) = &self.client else {
             return;
         };
