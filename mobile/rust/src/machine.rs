@@ -12,7 +12,7 @@ use agent_chat_ui::host::Runtime;
 use anyhow::{Result, anyhow};
 use code_code_core::plugin::remote::RemoteProjectInfo;
 use code_code_remote_client::ssh::{self, Credentials, DeviceKey, PasswordNeeded, Reached, Untrusted};
-use code_code_remote_client::{Event, Incompatible, Session};
+use code_code_remote_client::{Event, Session};
 use code_code_remote_protocol::DEFAULT_PROGRAM;
 use gpui_kit::{AsyncApp, Context, EventEmitter, Task, WeakEntity};
 use tokio::sync::{mpsc, watch};
@@ -39,8 +39,7 @@ pub trait Dial: Send + Sync {
     /// with the account's `password` when the machine doesn't know the phone
     /// yet. Fails with [`Untrusted`] when the machine shows another host key
     /// than the one trusted for it, with [`PasswordNeeded`] when it doesn't
-    /// let the phone in, with [`Incompatible`] when its code-code speaks
-    /// another protocol.
+    /// let the phone in.
     fn dial(&self, profile: &Profile, password: Option<String>) -> Pin<Box<dyn Future<Output = Result<Reached>> + Send>>;
 }
 
@@ -81,8 +80,6 @@ pub enum Connection {
     /// The machine doesn't know the phone yet: the account's password, once,
     /// signs it in and adds its key there. `refused` when the last one given was wrong.
     PasswordNeeded { refused: bool },
-    /// Its code-code speaks another protocol; tried again only when the user asks.
-    Incompatible(String),
     /// Not reached, for `reason`; tried again by itself when `retrying`.
     Unreachable { reason: String, retrying: bool },
 }
@@ -246,8 +243,6 @@ impl Machine {
                 } else if let Some(needed) = err.downcast_ref::<PasswordNeeded>() {
                     self.showed(&needed.fingerprint, cx);
                     self.connection = Connection::PasswordNeeded { refused: needed.refused };
-                } else if err.is::<Incompatible>() {
-                    self.connection = Connection::Incompatible(err.to_string());
                 } else {
                     self.lost(format!("{err:#}"), cx);
                 }

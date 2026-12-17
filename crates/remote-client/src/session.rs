@@ -12,7 +12,7 @@ use std::time::Duration;
 use anyhow::{Context as _, Result, anyhow, bail};
 use code_code_core::plugin::remote::RemoteProjectInfo;
 use code_code_remote_protocol::codec::Codec;
-use code_code_remote_protocol::{self as protocol, ClientMessage, Listing, PROTOCOL, Request, Response, ServerMessage};
+use code_code_remote_protocol::{self as protocol, ClientMessage, Listing, Request, Response, ServerMessage};
 use bytes::BytesMut;
 use futures::{SinkExt as _, StreamExt as _};
 use serde_json::Value;
@@ -59,31 +59,10 @@ pub struct Welcome {
     pub computer: String,
     /// The home folder there, where the Lead's agents work; `None` when it has none.
     pub home: Option<PathBuf>,
+    /// The warning to show when it speaks another protocol than this app
+    /// ([`protocol::mismatch`]): connected all the same.
+    pub mismatch: Option<String>,
 }
-
-/// The other code-code speaks other messages than this one: one of the two
-/// needs updating.
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub struct Incompatible {
-    /// Its version, for people.
-    pub version: String,
-    /// The protocol it speaks; `None` for a code-code older than the number.
-    pub theirs: Option<u32>,
-}
-
-impl fmt::Display for Incompatible {
-    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        let theirs = self.theirs.map_or_else(|| "an older one".to_owned(), |theirs| theirs.to_string());
-        write!(
-            f,
-            "code-code {} there speaks protocol {theirs}, this app speaks {PROTOCOL}: update {}",
-            self.version,
-            if self.theirs.is_some_and(|theirs| theirs > PROTOCOL) { "this app" } else { "code-code there" }
-        )
-    }
-}
-
-impl std::error::Error for Incompatible {}
 
 /// What the other code-code says unasked.
 #[derive(Clone, Debug, PartialEq)]
@@ -604,10 +583,8 @@ where
     let ServerMessage::Welcome { version, computer, home, protocol, .. } = protocol::decode(first)? else {
         bail!("code-code there said something else than its welcome");
     };
-    if protocol != Some(PROTOCOL) {
-        return Err(Incompatible { version, theirs: protocol }.into());
-    }
-    Ok(Welcome { version, computer, home })
+    let mismatch = protocol::mismatch(&version, protocol);
+    Ok(Welcome { version, computer, home, mismatch })
 }
 
 /// Say what `control` and `outgoing` bring to the other side until the
@@ -745,6 +722,7 @@ fn lock(routes: &Mutex<Routes>) -> std::sync::MutexGuard<'_, Routes> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use code_code_remote_protocol::PROTOCOL;
     use serde_json::json;
     use std::path::Path;
     use tokio::io::{AsyncReadExt as _, DuplexStream};
@@ -796,21 +774,20 @@ mod tests {
     #[tokio::test]
     async fn the_welcome_says_who_is_there() {
         let (session, _, _server) = connected().await;
-        assert_eq!(session.welcome(), &Welcome { version: "0.0.25".into(), computer: "me@workpc".into(), home: Some("/home/me".into()) });
+        assert_eq!(session.welcome(), &Welcome { version: "0.0.25".into(), computer: "me@workpc".into(), home: Some("/home/me".into()), mismatch: None });
     }
 
     #[tokio::test]
-    async fn another_protocol_is_refused_with_both_versions() {
+    async fn another_protocol_connects_with_a_warning() {
         let (ours, theirs) = tokio::io::duplex(64 * 1024);
         let (input, output) = tokio::io::split(theirs);
         let mut server = Server { heard: FramedRead::new(input, Codec::default()), says: FramedWrite::new(output, Codec::default()) };
         let connecting = tokio::spawn(Session::connect(ours));
         server.next().await;
         server.say(welcome(Some(PROTOCOL + 1))).await;
-        let err = connecting.await.unwrap().err().unwrap();
-        let incompatible = err.downcast_ref::<Incompatible>().unwrap();
-        assert_eq!(incompatible.theirs, Some(PROTOCOL + 1));
-        assert!(err.to_string().contains("update this app"));
+        let (session, _) = connecting.await.unwrap().unwrap();
+        let mismatch = session.welcome().mismatch.clone().unwrap();
+        assert!(mismatch.contains(&format!("protocol {}", PROTOCOL + 1)));
     }
 
     #[tokio::test]

@@ -405,10 +405,10 @@ sequenceDiagram
   above it tells them apart. `Hosts` (`hosts.rs`) keeps one `Host` per machine.
 - **Replica:** `Replica` implements `WorkspaceState` from what the other machine sent. A local
   `WorkspaceView` draws it like any workspace; the other machine's window draws the real one.
-- **Versions:** `Hello` and `Welcome` carry `PROTOCOL`, the version of the messages. A
-  connection ends only when both sides give one and they differ; other versions of code-code,
-  and older ones that give none, connect. Raise it with any change to the messages or to what
-  they carry.
+- **Versions:** `Hello` and `Welcome` carry `PROTOCOL`, the version of the messages. Two sides
+  that speak different ones connect all the same: the machine's row, in the Projects panel
+  and on the phone, shows a warning (`mismatch`), and what one says that the other doesn't
+  know fails. Raise it with any change to the messages or to what they carry.
 - **Text:** an editor's change is sent as a delta against the document's version. When
   another frontend changed it first, the whole text is resent.
 - **Passwords:** ssh runs without `BatchMode`, with `SSH_ASKPASS` set to code-code itself. That

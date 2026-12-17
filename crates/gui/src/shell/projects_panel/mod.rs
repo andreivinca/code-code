@@ -146,7 +146,7 @@ impl ProjectsPanel {
             return Vec::new();
         };
         let ide = shell.read(cx).ide().read();
-        ide.machines().iter().map(|entry| Machine { name: entry.name(), label: entry.label(), connection: entry.machine().connection() }).collect()
+        ide.machines().iter().map(|entry| Machine { name: entry.name(), label: entry.label(), connection: entry.machine().connection(), mismatch: entry.machine().mismatch() }).collect()
     }
 
     /// The machine whose Lead the Lead panel shows; `None` for this one.

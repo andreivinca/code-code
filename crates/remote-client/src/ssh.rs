@@ -170,7 +170,7 @@ impl DeviceKey {
 /// port its endpoint file gives, else through `program` run there as the relay
 /// ([`RELAY_ARG`]), which starts one. Fails with [`Untrusted`] when the machine
 /// shows another key, with [`PasswordNeeded`] when it doesn't let the device
-/// in, with [`crate::Incompatible`] when its code-code speaks another protocol.
+/// in.
 pub async fn connect(target: &Target, credentials: Credentials<'_>, pinned: Option<&str>, program: &str) -> Result<Reached> {
     let (handle, fingerprint) = sign_in(target, credentials, pinned).await?;
     let handle = Arc::new(handle);
@@ -178,14 +178,12 @@ pub async fn connect(target: &Target, credentials: Credentials<'_>, pinned: Opti
     if let Some(endpoint) = endpoint(&handle, shell).await {
         match direct(&handle, &endpoint).await {
             Ok((session, events)) => return Ok(Reached { session, events, fingerprint }),
-            Err(err) if err.is::<crate::Incompatible>() => return Err(err),
             Err(err) => tracing::info!("the code-code running on {target} didn't take the connection, so its relay is run: {err:#}"),
         }
     }
     let (stream, said) = run(handle, &format!("{} {RELAY_ARG}", shell.command(program))).await?;
     match Session::connect(stream).await {
         Ok((session, events)) => Ok(Reached { session, events, fingerprint }),
-        Err(err) if err.is::<crate::Incompatible>() => Err(err),
         Err(err) => Err(said.explain(err, target, program).await),
     }
 }

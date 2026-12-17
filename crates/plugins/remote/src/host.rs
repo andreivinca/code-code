@@ -59,6 +59,8 @@ pub struct Host {
     openings: RefCell<Vec<Opening>>,
     /// The forms its plugins make projects from, by the kind of project, once it said.
     forms: RefCell<Vec<(String, Form)>>,
+    /// The warning to show when its code-code speaks another protocol, once it said.
+    mismatch: RefCell<Option<String>>,
     /// Where the machine's list of projects goes each time it changes, while this
     /// connection follows it.
     projects: Followed<Vec<RemoteProjectInfo>>,
@@ -166,6 +168,7 @@ impl Host {
             home: RefCell::new(None),
             openings: RefCell::new(Vec::new()),
             forms: RefCell::new(Vec::new()),
+            mismatch: RefCell::new(None),
             projects: Followed::new(),
             machines: Followed::new(),
             tunnels: RefCell::new(HashMap::new()),
@@ -230,6 +233,11 @@ impl Host {
     /// The computer the machine is, once it said (`me@workpc`).
     pub(crate) fn computer(&self) -> Option<String> {
         self.computer.borrow().clone()
+    }
+
+    /// The warning to show when its code-code speaks another protocol, once it said.
+    pub(crate) fn mismatch(&self) -> Option<String> {
+        self.mismatch.borrow().clone()
     }
 
     /// The home folder there, once it said.
@@ -526,15 +534,7 @@ impl Host {
     fn on_message(&self, message: ServerMessage) {
         match message {
             ServerMessage::Welcome { version, frontend, computer, home, protocol, openings, forms } => {
-                if let Some(theirs) = protocol.filter(|&theirs| theirs != protocol::PROTOCOL) {
-                    self.end(Ending::because(format!(
-                        "{} has code-code {version}, which speaks protocol {theirs}; this machine has code-code {}, which speaks {}: update the older one",
-                        self.machine,
-                        protocol::version(),
-                        protocol::PROTOCOL
-                    )));
-                    return;
-                }
+                *self.mismatch.borrow_mut() = protocol::mismatch(&version, protocol);
                 self.frontend.set(Some(frontend));
                 *self.computer.borrow_mut() = Some(computer).filter(|computer| !computer.is_empty());
                 *self.home.borrow_mut() = home;

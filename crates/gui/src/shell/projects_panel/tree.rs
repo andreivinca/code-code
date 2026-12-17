@@ -31,6 +31,9 @@ pub(super) struct Machine {
     /// What the panel calls it ([`MachineEntry::label`](code_code_core::ide::MachineEntry::label)).
     pub(super) label: String,
     pub(super) connection: Connection,
+    /// The warning to show when its code-code speaks another protocol
+    /// ([`RemoteMachine::mismatch`](code_code_core::plugin::remote::RemoteMachine::mismatch)).
+    pub(super) mismatch: Option<String>,
 }
 
 /// What the tree of the list is drawn from.
@@ -82,8 +85,9 @@ impl Tree<'_> {
 
     /// The row of `machine`, drawn as a band unlike a project's row: the computer it is,
     /// lined up with the projects' tiles, a green dot while this engine reaches it, its
-    /// name, and through which machine it is reached, when it is not the root (hovered,
-    /// it says how this engine reaches it); then a button that connects
+    /// name, a warning when its code-code speaks another protocol, and through which
+    /// machine it is reached, when it is not the root (hovered, it says how this engine
+    /// reaches it, or the warning in full); then a button that connects
     /// again once it is offline, the buttons that show its Lead, unless the Lead panel
     /// shows it, and open a project on it, and last the chevron saying whether it is
     /// expanded (`expanded`). Clicked, it expands or collapses. Right-clicked, the row of a
@@ -91,7 +95,8 @@ impl Tree<'_> {
     fn machine_row(&self, machine: &Machine, expanded: bool, cx: &App) -> AnyElement {
         let theme = cx.theme();
         let (fg, muted, hover, border) = (theme.foreground, theme.muted_foreground, theme.list_hover, theme.border);
-        let state = connection_state(&machine.connection);
+        let state: SharedString = machine.mismatch.clone().map_or_else(|| connection_state(&machine.connection).into(), SharedString::from);
+        let warning = machine.mismatch.is_some().then(|| div().flex_none().text_xs().text_color(theme.warning).child("Other version"));
         let name_color = match machine.connection {
             Connection::Offline(_) => muted,
             _ => fg,
@@ -118,8 +123,9 @@ impl Tree<'_> {
                     .children(online)
                     .child(div().text_sm().font_weight(FontWeight::SEMIBOLD).text_color(name_color).child(machine.label.clone())),
             )
+            .children(warning)
             .child(div().flex_1().min_w_0().truncate().text_sm().text_color(muted).children(via))
-            .tooltip(move |window, cx| Tooltip::new(state).build(window, cx))
+            .tooltip(move |window, cx| Tooltip::new(state.clone()).build(window, cx))
             .on_click(toggle.clone());
         let reconnect = matches!(machine.connection, Connection::Offline(_)).then(|| {
             let (shell, name) = (self.shell.clone(), name.clone());

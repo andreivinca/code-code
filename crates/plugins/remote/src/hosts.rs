@@ -78,6 +78,11 @@ impl Hosts {
         self.connections.borrow().get(machine).and_then(|host| host.computer())
     }
 
+    /// The warning to show of `machine` when its code-code speaks another protocol.
+    pub(crate) fn mismatch(&self, machine: &str) -> Option<String> {
+        self.connections.borrow().get(machine).and_then(|host| host.mismatch())
+    }
+
     /// The home folder on `machine`, as it said when last connected.
     pub(crate) fn home(&self, machine: &str) -> Option<PathBuf> {
         self.connections.borrow().get(machine).and_then(|host| host.home())

@@ -499,6 +499,8 @@ Short records of choices that are not obvious from the code. Newest last.
   `Welcome` lists its plugins' forms, and the dialog asks it to try, make and change one
   (`TestForm`, `CreateProject`, `EditForm`, `EditProject`; protocol 11), so the server
   connects from that machine and its settings and password stay there.
+- **Amended:** the protocol starts again at 1. Versions that differ connect, and the
+  machine's row shows a warning; what one side says that the other doesn't know fails.
 
 
 ## D-28 The chat registers code-code's MCP server, which serves each agent its own project

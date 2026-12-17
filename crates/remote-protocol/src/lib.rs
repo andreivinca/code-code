@@ -302,9 +302,19 @@ pub fn version() -> String {
 
 /// The version of these messages, and of what they carry ([`WorkspaceUpdate`], the
 /// workspace's `Command` and `Reply`). Raise it whenever any of them changes shape:
-/// two code-codes that speak different ones refuse to connect, rather than misread
-/// each other. Versions of code-code that speak the same one connect.
-pub const PROTOCOL: u32 = 11;
+/// two code-codes that speak different ones connect all the same, and the machine
+/// shows a warning ([`mismatch`]); what one says that the other doesn't know fails.
+pub const PROTOCOL: u32 = 1;
+
+/// The warning to show of a machine whose code-code `version` speaks protocol `theirs`
+/// (`None` from code-codes older than the number), unless it speaks this one's.
+pub fn mismatch(version: &str, theirs: Option<u32>) -> Option<String> {
+    if theirs == Some(PROTOCOL) {
+        return None;
+    }
+    let theirs = theirs.map_or_else(|| "an older protocol".to_owned(), |theirs| format!("protocol {theirs}"));
+    Some(format!("code-code {version} there speaks {theirs}, this one speaks {PROTOCOL}: what one says that the other doesn't know fails"))
+}
 
 #[cfg(test)]
 mod tests {

@@ -138,6 +138,11 @@ pub trait RemoteMachine {
     /// as, at its host name (`me@workpc`); `None` until it has said.
     fn computer(&self) -> Option<String>;
 
+    /// The warning to show of it when its code-code speaks another protocol than this
+    /// one: it is connected all the same, and what one says that the other doesn't know
+    /// fails. `None` while it speaks this one, or until it has said.
+    fn mismatch(&self) -> Option<String>;
+
     /// Connect, unless connected or connecting; its projects come in [`Self::projects`].
     fn connect(&self);
 

@@ -86,6 +86,10 @@ impl RemoteMachine for CodeCodeMachine {
         self.reach.hosts.computer(&self.name)
     }
 
+    fn mismatch(&self) -> Option<String> {
+        self.reach.hosts.mismatch(&self.name)
+    }
+
     fn project_file_openings(&self) -> Vec<Opening> {
         self.reach.hosts.openings(&self.name)
     }

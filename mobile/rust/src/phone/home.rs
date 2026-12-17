@@ -265,14 +265,14 @@ fn branch(rows: Vec<AnyElement>, p: &Palette) -> AnyElement {
 }
 
 /// What a machine's band says of its `connection` besides its name, and in
-/// which color: nothing while online.
+/// which color: nothing while online, unless its code-code speaks another protocol.
 fn state(connection: Option<&Connection>, p: &Palette) -> (&'static str, Hsla) {
     match connection {
+        Some(Connection::Connected { session, .. }) if session.welcome().mismatch.is_some() => ("Other version", p.warning),
         None | Some(Connection::Connected { .. }) => ("", p.muted_foreground),
         Some(Connection::Connecting) => ("Connecting…", p.muted_foreground),
         Some(Connection::PasswordNeeded { .. }) => ("Sign in", p.accent),
         Some(Connection::Untrusted(_)) => ("Host key changed", p.danger),
-        Some(Connection::Incompatible(_)) => ("Update needed", p.warning),
         Some(Connection::Unreachable { .. }) => ("Offline", p.muted_foreground),
     }
 }

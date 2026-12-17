@@ -104,8 +104,9 @@ code-code hook post-edit       # Claude Code PostToolUse hook: the errors a file
   installer and starts it.
 - **Errors** show in the bottom right corner until you dismiss them with their **×**: a file
   that cannot be opened or saved, a build or debugger that cannot start, a branch git refuses,
-  a remote machine whose code-code speaks another protocol (an update changed what the two
-  say to each other) or whose connection ended. The same error
+  a remote machine whose connection ended. A machine whose code-code speaks another protocol
+  (an update changed what the two say to each other) connects all the same; its row says
+  **Other version**, and what one says that the other doesn't know fails. The same error
   shown again replaces the one already there.
 
 ## Projects
