@@ -1,4 +1,4 @@
-//! The thread switch at the start of a thread's header: one grouped button whose parts
+//! The thread switch at the start of a thread's header: a group of buttons that
 //! go back to the list of threads (not on a phone, whose Back goes there), show the active threads (one dot each, opening a
 //! drop-down of them to switch to or close) and start a new thread. The drop-down opens
 //! while the pointer is over the dots or over it, and stays open once the dots are
@@ -14,7 +14,7 @@ use gpui_kit::component::tooltip::Tooltip;
 use gpui_kit::component::{Icon, Sizable as _, h_flex, v_flex};
 use gpui_kit::{
     AnyElement, Context, FontWeight, InteractiveElement as _, IntoElement, ParentElement as _, SharedString,
-    StatefulInteractiveElement as _, Styled as _, TestSupportExt as _, div, prelude::FluentBuilder as _, px,
+    StatefulInteractiveElement as _, Styled as _, div, prelude::FluentBuilder as _, px,
 };
 use loft_protocol::ThreadId;
 
@@ -22,14 +22,40 @@ use super::ChatView;
 use crate::active::{ActiveDot, DotState, dot, shown_dots};
 use crate::brand::agent_logo;
 use crate::press::ClaimsPress as _;
-use crate::theme::{GHOST_HOVER_OPACITY, Palette};
+use crate::theme::Palette;
 
 /// The height of the switch, as the header's other buttons.
 const SWITCH_HEIGHT: gpui_kit::Pixels = px(28.);
 
+/// On a desktop, whose header has no card to fill the switch with: the switch's
+/// fill, the foreground laid over the header as the phone's card is laid over
+/// its page (Sabra2's `floatingSurface`, at 0x17 alpha), and the same again
+/// while pressed.
+const DESKTOP_FILL_OPACITY: f32 = 0x17 as f32 / 255.;
+const DESKTOP_PRESSED_OPACITY: f32 = 2. * DESKTOP_FILL_OPACITY;
+
+/// The room at the sides of the dots.
+const DOTS_PADDING: gpui_kit::Pixels = px(9.);
+
 /// On a phone: the room at the sides of the dots, and the size of the plus.
 const PHONE_DOTS_PADDING: gpui_kit::Pixels = px(14.);
 const PHONE_ICON_SIZE: gpui_kit::Pixels = px(20.);
+
+/// How big the switch's buttons are: as the header's other buttons on a desktop,
+/// as a finger on a phone.
+struct SwitchSize {
+    height: gpui_kit::Pixels,
+    dots_padding: gpui_kit::Pixels,
+}
+
+impl SwitchSize {
+    fn of(p: &Palette) -> Self {
+        match p.phone {
+            true => Self { height: p.touch, dots_padding: PHONE_DOTS_PADDING },
+            false => Self { height: SWITCH_HEIGHT, dots_padding: DOTS_PADDING },
+        }
+    }
+}
 
 /// The width of the drop-down of the active threads, where the screen has room
 /// for it beside the chat's gutters.
@@ -80,88 +106,44 @@ impl ChatView {
         store.active_threads().into_iter().map(|(active, thread)| ActiveDot::of(&active, thread, shown)).collect()
     }
 
-    /// The thread switch: back to the list, except on a phone, whose Back goes
-    /// there; the active threads' dots; a new thread.
+    /// The thread switch, as a phone's top bar groups its buttons: each part its own
+    /// surface, a gap apart, round at the group's ends. Back to the list, except on a
+    /// phone, whose Back goes there; the active threads' dots, at least as wide as the
+    /// new thread's button; a new thread. The parts are filled on the button itself:
+    /// a custom look fills with a fifth of its color only.
     pub(super) fn render_thread_switch(&self, p: &Palette, cx: &mut Context<Self>) -> AnyElement {
-        match crate::layout::Layout::of(cx).is_phone() {
-            true => self.render_phone_switch(p, cx),
-            false => self.render_desktop_switch(p, cx),
-        }
-    }
-
-    /// The switch as one grouped button, its parts apart by dividers.
-    fn render_desktop_switch(&self, p: &Palette, cx: &mut Context<Self>) -> AnyElement {
-        let fill = p.accent.opacity(GHOST_HOVER_OPACITY);
-        let segment = |id: &'static str| {
-            h_flex()
-                .id(id)
-                .h_full()
-                .items_center()
-                .cursor_pointer()
-                .hover(move |d| d.bg(fill))
-                .claims_press()
+        let size = SwitchSize::of(p);
+        let dots = self.dots(cx);
+        let count = usize::from(!p.phone) + usize::from(!dots.is_empty()) + 1;
+        let fill = match p.phone {
+            true => p.background,
+            false => p.foreground.opacity(DESKTOP_FILL_OPACITY),
         };
-        let divider = || div().flex_none().w_px().h(px(16.)).bg(p.foreground.opacity(0.15));
-        let dots = self.dots(cx);
-        h_flex()
-            .flex_none()
-            .h(SWITCH_HEIGHT)
-            .items_center()
-            .rounded(px(8.))
-            .bg(fill)
-            .text_color(p.foreground)
-            .child(
-                segment("show-threads")
-                    .rounded_l(px(8.))
-                    .pl(px(8.))
-                    .pr(px(10.))
-                    .gap_1()
-                    .text_sm()
-                    .child(Icon::new(IconName::ChevronLeft).small())
-                    .child("Threads")
-                    .tooltip(|window, cx| Tooltip::new("All threads").build(window, cx))
-                    .on_click(cx.listener(|this, _, _, cx| this.show_threads(cx)))
-                    .test_support(),
-            )
-            .child(divider())
-            .when(!dots.is_empty(), |switch| {
-                let trigger = Button::new("active-threads")
-                    .custom(p.ghost.foreground(p.foreground))
-                    .small()
-                    .rounded(px(0.))
-                    .h(SWITCH_HEIGHT)
-                    .px(px(9.))
-                    .child(dots_label(&dots, p));
-                switch.child(self.render_dots(trigger, cx)).child(divider())
-            })
-            .child(
-                segment("new-thread-button")
-                    .rounded_r(px(8.))
-                    .px(px(7.))
-                    .child(Icon::new(IconName::Plus).small())
-                    .tooltip(|window, cx| Tooltip::new("New thread").build(window, cx))
-                    .on_click(cx.listener(|this, _, _, cx| this.start_new(cx))),
-            )
-            .into_any_element()
-    }
-
-    /// The switch as a phone's top bar groups its buttons, as tall as a
-    /// finger: the active threads' dots, at least as wide as the new thread's
-    /// button, then a new thread. They are filled
-    /// with the chat's card, set on the button itself: a custom look fills
-    /// with a fifth of its color only.
-    fn render_phone_switch(&self, p: &Palette, cx: &mut Context<Self>) -> AnyElement {
-        let dots = self.dots(cx);
-        let count = 1 + usize::from(!dots.is_empty());
-        let look = p.ghost.color(p.background).foreground(p.foreground).hover(p.hover).active(p.hover);
-        let shaped = |button: Button, ix: usize| code_code_touch_kit::grouped_button(button.custom(look).bg(p.background), ix, count, p.touch);
+        let pressed = match p.phone {
+            true => p.hover,
+            false => p.foreground.opacity(DESKTOP_PRESSED_OPACITY),
+        };
+        let look = p.ghost.color(fill).foreground(p.foreground).hover(pressed).active(pressed);
+        let shaped = |button: Button, ix: usize| code_code_touch_kit::grouped_button(button.custom(look).bg(fill), ix, count, size.height);
+        let show_threads = (!p.phone).then(|| {
+            shaped(Button::new("show-threads").icon(Icon::new(IconName::ChevronLeft).small()).label("Threads").pl(px(8.)).pr(px(12.)), 0)
+                .tooltip("All threads")
+                .on_click(cx.listener(|this, _, _, cx| this.show_threads(cx)))
+                .into_any_element()
+        });
         let dots = (!dots.is_empty()).then(|| {
-            let trigger = shaped(Button::new("active-threads").px(PHONE_DOTS_PADDING).min_w(p.touch).child(dots_label(&dots, p)), 0);
+            let trigger = shaped(Button::new("active-threads").px(size.dots_padding).min_w(size.height).child(dots_label(&dots, p)), count - 2);
             self.render_dots(trigger, cx)
         });
-        let new_thread = shaped(Button::new("new-thread-button").icon(Icon::new(IconName::Plus).size(PHONE_ICON_SIZE)).w(p.touch), count - 1)
+        let plus = Icon::new(IconName::Plus);
+        let plus = match p.phone {
+            true => plus.size(PHONE_ICON_SIZE),
+            false => plus.small(),
+        };
+        let new_thread = shaped(Button::new("new-thread-button").icon(plus).w(size.height), count - 1)
+            .tooltip("New thread")
             .on_click(cx.listener(|this, _, _, cx| this.start_new(cx)));
-        code_code_touch_kit::button_group(dots.into_iter().chain([new_thread.into_any_element()])).into_any_element()
+        code_code_touch_kit::button_group(show_threads.into_iter().chain(dots).chain([new_thread.into_any_element()]), size.height).into_any_element()
     }
 
     /// The popover of the active threads, opened by `trigger`.
