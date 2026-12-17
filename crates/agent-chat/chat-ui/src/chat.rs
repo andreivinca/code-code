@@ -51,6 +51,10 @@ const MODEL_PILL_PADDING: f32 = 16.;
 /// The rounding of the top corners of the model picker's sheet.
 const PICKER_SHEET_RADIUS: f32 = 28.;
 
+/// The line under the thread's header, counted in the header's height as the host
+/// program's panel headers count theirs.
+const HEADER_LINE: gpui_kit::Pixels = px(1.);
+
 /// The room between the turn map's `ticks`: less the more they are, and no more than
 /// the conversation's `height` holds, so they never reach over the header or the
 /// composer.
@@ -2383,7 +2387,7 @@ impl ChatView {
         let end = self.header_end(cx);
         let buttons = h_flex()
             .flex_none()
-            .h(p.header_height)
+            .h(p.header_height - HEADER_LINE)
             .pl(px(5.))
             .map(|d| if end.is_some() { d.pr_1() } else { d.pr_3() })
             .gap_3()
