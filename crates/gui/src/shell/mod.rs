@@ -16,6 +16,7 @@ mod creation;
 mod form_dialog;
 mod lead_panel;
 mod machines;
+mod project_keys;
 mod projects;
 mod projects_panel;
 mod window_tools;
@@ -37,6 +38,7 @@ use gpui_kit::*;
 pub use chat_panel::ChatPanel;
 pub use column::ColumnPanel;
 pub use lead_panel::LeadPanel;
+pub use project_keys::bind_keys;
 pub use projects_panel::ProjectsPanel;
 
 use window_tools::DesktopWindowTools;
@@ -62,6 +64,9 @@ pub struct Shell {
     open_commands: Rc<[Opening]>,
     /// The remote plugins' entries that add a project of another machine.
     remote_commands: Rc<[RemoteCommand]>,
+    /// Whether the view hidden last held the focus: the view shown takes it once drawn,
+    /// unless it holds it already (in a panel the views share).
+    focus_left: bool,
     /// The dialog that adds a project made from a form (a SQL server), while it is open.
     form: Option<creation::OpenForm>,
     /// Where the folder chosen in the palette goes, while a machine's flow that
@@ -87,8 +92,9 @@ impl Shell {
         let toasts = cx.new(|_| Toasts::default());
         let lead = cx.new(|_| LeadPanel::new(weak.clone(), ide.clone(), opener.clone(), ide.read().state().clone()));
         let chat = cx.new(|_| ChatPanel::new(weak.clone(), ide.clone(), opener, ide.read().state().clone()));
-        let mut this = Self { ide, projects, lead, chat, views: HashMap::new(), shown: None, toasts, open_commands, remote_commands, form: None, folder_choice: None };
+        let mut this = Self { ide, projects, lead, chat, views: HashMap::new(), shown: None, focus_left: false, toasts, open_commands, remote_commands, form: None, folder_choice: None };
         this.listen(window, cx);
+        this.keep_focus(window, cx);
         Self::open_pages(opened_pages, cx);
         this.install_close_guard(window, cx);
         cx.observe_global_in::<updates::Updates>(window, |this, window, cx| {
@@ -143,6 +149,18 @@ impl Shell {
         .detach();
     }
 
+    /// Give the keyboard to the view of the workspace shown whenever what had it is no
+    /// longer drawn (its project hidden, its panel closed), or was never drawn: with the
+    /// focus nowhere, no key reaches the window's views.
+    fn keep_focus(&self, window: &mut Window, cx: &mut Context<Self>) {
+        cx.on_focus_lost(window, |this, window, cx| {
+            if let Some(view) = this.current_view() {
+                window.focus(&view.read(cx).focus_handle(cx), cx);
+            }
+        })
+        .detach();
+    }
+
     fn on_event(&mut self, event: Event, window: &mut Window, cx: &mut Context<Self>) {
         match event {
             Event::ProjectsChanged => self.sync(window, cx),
@@ -188,6 +206,7 @@ impl Shell {
     /// Bring the views in line with the engine: a view per loaded workspace, the
     /// start page's when no project is shown, and the window's title.
     fn sync(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let before = self.current_view();
         let current = self.shown_workspace();
         let loaded = self.ide.read().loaded();
         self.views.retain(|id, _| loaded.iter().any(|w| w.id() == *id));
@@ -205,6 +224,10 @@ impl Shell {
         }
         let current = current.id();
         self.shown = Some(current);
+        let hidden = before.filter(|before| self.current_view().as_ref() != Some(before));
+        if hidden.is_some_and(|view| view.read(cx).focus_handle(cx).contains_focused(window, cx)) {
+            self.focus_left = true;
+        }
         for (id, view) in &self.views {
             let shown = *id == current;
             view.update(cx, |view, cx| view.set_shown(shown, window, cx));
@@ -235,6 +258,21 @@ impl Shell {
 
     fn current_view(&self) -> Option<Entity<WorkspaceView>> {
         self.views.get(&self.shown?).cloned()
+    }
+
+    /// Once the view shown is drawn, focus it unless it holds the focus already. The
+    /// focus was in the view hidden, no longer drawn, and while it is on something not
+    /// drawn keys go to the window's root only, past the shell's listeners (Alt with a
+    /// number, Alt let go).
+    fn focus_shown_once_drawn(&self, window: &mut Window) {
+        let Some(shown) = self.current_view() else {
+            return;
+        };
+        window.on_next_frame(move |window, cx| {
+            if !shown.read(cx).focus_handle(cx).contains_focused(window, cx) {
+                shown.update(cx, |view, cx| view.focus_default(window, cx));
+            }
+        });
     }
 
     fn on_workspace_event(&mut self, view: &Entity<WorkspaceView>, event: &WorkspaceEvent, window: &mut Window, cx: &mut Context<Self>) {
@@ -277,7 +315,10 @@ impl Shell {
 }
 
 impl Render for Shell {
-    fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-        div().relative().size_full().children(self.current_view()).children(self.render_form(cx)).child(self.toasts.clone())
+    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        if std::mem::take(&mut self.focus_left) {
+            self.focus_shown_once_drawn(window);
+        }
+        self.handle_project_keys(div(), cx).relative().size_full().children(self.current_view()).children(self.render_form(cx)).child(self.toasts.clone())
     }
 }

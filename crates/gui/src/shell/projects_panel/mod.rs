@@ -6,6 +6,7 @@
 //! there and shows its Lead.
 
 mod agents;
+mod numbers;
 mod open;
 mod rows;
 mod tree;
@@ -23,6 +24,7 @@ use super::Shell;
 use super::chat_active::ChatActiveThreads;
 use super::column::{self, ResizeDrag};
 use agents::AgentWatch;
+use numbers::Numbered;
 use code_code_chat::link::Opener;
 use code_code_core::state::{ProjectsView, SharedState};
 use loft_protocol::ThreadId;
@@ -46,6 +48,8 @@ pub struct ProjectsPanel {
     agents: AgentWatch,
     /// The remote plugins' entries that add a machine, in the header's menu.
     remote_commands: Rc<[RemoteCommand]>,
+    /// The machine whose projects show their numbers, while Alt is held alone.
+    numbered: Option<Numbered>,
 }
 
 const MIN_PANEL_WIDTH: Pixels = px(140.);
@@ -63,7 +67,7 @@ impl ProjectsPanel {
                 this.change_view(|view| view.search = text, cx);
             }
         });
-        Self { shell, state, width, search, _search_changed: search_changed, agents: AgentWatch::new(opener), remote_commands }
+        Self { shell, state, width, search, _search_changed: search_changed, agents: AgentWatch::new(opener), remote_commands, numbered: None }
     }
 
     /// Watch for agents at work on the machines of `folders`, a folder of a project
@@ -204,9 +208,9 @@ impl Render for ProjectsPanel {
         let header = self.render_header(lead.clone(), cx);
         let shown = self.rows(&view, lead.as_deref(), cx);
         let muted = cx.theme().muted_foreground;
-        let tree = Tree { view: &view, machines: &machines, lead: lead.as_deref(), shell: &self.shell, panel: cx.entity().downgrade() };
+        let tree = Tree { view: &view, machines: &machines, lead: lead.as_deref(), shell: &self.shell, panel: cx.entity().downgrade(), numbered: self.numbered.as_ref() };
         let mut items = Vec::new();
-        tree.add_level(lead.as_deref(), shown, &mut items, cx);
+        tree.add_level(tree.level(lead.as_deref(), shown), &mut items, cx);
         let nothing = (!view.search.trim().is_empty() && items.is_empty()).then(|| div().px_3().py_2().text_sm().text_color(muted).child("No projects match"));
 
         v_flex()

@@ -129,6 +129,7 @@ JavaScript code intelligence from TypeScript's. Runs on Windows and Linux.
 | Ctrl+Shift+E / Ctrl+Shift+G | Show Solution Explorer / Changes |
 | Ctrl+F4, Ctrl+Tab | Close tab, next tab |
 | Alt+Left / Alt+Right | Navigate back / forward through editor locations in the current project |
+| Alt+1 … Alt+9 / Alt+Up / Alt+Down | Show a machine's 1st…9th project (numbered on their tiles while Alt is held) / choose the previous / next machine |
 | Ctrl+` / Ctrl+Shift+` | Toggle terminal panel / new terminal |
 | Ctrl+[ | Select the current file in Solution Explorer |
 | F2, Ctrl+C, Ctrl+V, Delete | In Solution Explorer: rename, copy a file, paste it, delete |

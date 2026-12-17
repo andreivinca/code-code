@@ -60,12 +60,17 @@ pub(super) struct Row {
 
 /// The rounded square a project's row starts with: `icon` in the color of the project's
 /// kind on a tint of it; for the project shown, filled with that color.
-fn tile(icon: Icon, color: Hsla, active: bool, background: Hsla) -> Div {
+/// The project's `number` takes the icon's place while it shows.
+fn tile(icon: Icon, number: Option<usize>, color: Hsla, active: bool, background: Hsla) -> Div {
     let (fill, ink) = match active {
         true => (color, background),
         false => (color.opacity(0.16), color),
     };
-    div().relative().size(TILE_SIZE).flex_none().flex().items_center().justify_center().rounded(px(7.)).bg(fill).child(icon.with_size(TILE_ICON_SIZE).text_color(ink))
+    let mark = match number {
+        Some(number) => div().text_sm().font_weight(FontWeight::BOLD).text_color(ink).child(number.to_string()).into_any_element(),
+        None => icon.with_size(TILE_ICON_SIZE).text_color(ink).into_any_element(),
+    };
+    div().relative().size(TILE_SIZE).flex_none().flex().items_center().justify_center().rounded(px(7.)).bg(fill).child(mark)
 }
 
 /// The dots of the threads of row `ix`'s chat, as many as the chat's header shows, the
@@ -127,7 +132,8 @@ fn activity(row: &Row) -> Option<Div> {
 /// of the engine's list: the tile of its kind, its name over its chat's dots, what it is doing,
 /// and a dot while it has unsaved files. A right click edits one made from a form, and
 /// removes it. Dragged, it slides up and down its list.
-pub(super) fn project_row(mut row: Row, position: usize, list: &ProjectList, order: &Rc<[usize]>, shell: &WeakEntity<Shell>, cx: &App) -> AnyElement {
+/// Its tile shows `number` instead of its kind while Alt picks a project by its number.
+pub(super) fn project_row(mut row: Row, position: usize, number: Option<usize>, list: &ProjectList, order: &Rc<[usize]>, shell: &WeakEntity<Shell>, cx: &App) -> AnyElement {
     let theme = cx.theme();
     let (fg, muted, hover, active_bg) = (theme.foreground, theme.muted_foreground, theme.list_hover, theme.list_active);
     let ix = row.ix;
@@ -166,7 +172,7 @@ pub(super) fn project_row(mut row: Row, position: usize, list: &ProjectList, ord
         .when(row.active, |el| el.bg(active_bg))
         .when(!row.active, |el| el.hover(|s| s.bg(hover)))
         .when(held, |el| el.bg(held_bg))
-        .child(tile(icon, color, row.active, theme.sidebar))
+        .child(tile(icon, number, color, row.active, theme.sidebar))
         .child(
             v_flex()
                 .flex_1()

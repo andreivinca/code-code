@@ -13,6 +13,7 @@ use gpui_kit::*;
 
 use super::super::Shell;
 use super::ProjectsPanel;
+use super::numbers::{self, Numbered};
 use super::open::open_button;
 use super::rows::{self, ProjectList, Row};
 use code_code_core::plugin::remote::{Connection, reached_through};
@@ -44,14 +45,57 @@ pub(super) struct Tree<'a> {
     pub(super) lead: Option<&'a str>,
     pub(super) shell: &'a WeakEntity<Shell>,
     pub(super) panel: WeakEntity<ProjectsPanel>,
+    /// The machine whose projects show their numbers, while Alt is held.
+    pub(super) numbered: Option<&'a Numbered>,
 }
 
-impl Tree<'_> {
-    /// Add to `items` the level of `machine` (`None` for this one): its projects among
-    /// `shown`, then the machines it added, each followed by its own level while expanded
-    /// (or while searching finds projects in it), drawn further in, with a line down from
-    /// the machine's icon beside it.
-    pub(super) fn add_level(&self, machine: Option<&str>, shown: Vec<Row>, items: &mut Vec<AnyElement>, cx: &App) {
+/// A machine's level of the tree: its projects, then the machines it added, each with
+/// its own level while it shows one.
+pub(super) struct Level<'a> {
+    /// The machine; `None` for this one.
+    pub(super) machine: Option<&'a str>,
+    /// Its projects, in the list's order.
+    pub(super) own: Vec<Row>,
+    /// The machines it added that the tree shows, each with its level while expanded.
+    pub(super) added: Vec<(&'a Machine, Option<Level<'a>>)>,
+}
+
+impl Level<'_> {
+    /// The machines whose rows the tree shows from this level down, this level's first,
+    /// in the tree's order.
+    pub(super) fn machines(&self) -> Vec<Option<String>> {
+        let mut machines = vec![self.machine.map(str::to_string)];
+        for (entry, level) in &self.added {
+            match level {
+                Some(level) => machines.extend(level.machines()),
+                None => machines.push(Some(entry.name.clone())),
+            }
+        }
+        machines
+    }
+
+    /// The level of `machine` (`None` for this one), when the tree shows its projects.
+    pub(super) fn of(&self, machine: Option<&str>) -> Option<&Self> {
+        if self.machine == machine {
+            return Some(self);
+        }
+        self.added.iter().filter_map(|(_, level)| level.as_ref()).find_map(|level| level.of(machine))
+    }
+
+    /// The machine of the project shown, when the tree shows its projects.
+    pub(super) fn active_machine(&self) -> Option<Option<String>> {
+        if self.own.iter().any(|row| row.active) {
+            return Some(self.machine.map(str::to_string));
+        }
+        self.added.iter().filter_map(|(_, level)| level.as_ref()).find_map(Level::active_machine)
+    }
+}
+
+impl<'a> Tree<'a> {
+    /// The level of `machine` (`None` for this one): its projects among `shown`, then the
+    /// machines it added, each with its own level while expanded (or while searching finds
+    /// projects in it).
+    pub(super) fn level(&self, machine: Option<&'a str>, shown: Vec<Row>) -> Level<'a> {
         let searching = !self.view.search.trim().is_empty();
         let (own, mut rest): (Vec<Row>, Vec<Row>) = shown.into_iter().partition(|row| row.machine.as_deref() == machine);
         let mut added = Vec::new();
@@ -59,26 +103,43 @@ impl Tree<'_> {
             let (inside, others): (Vec<Row>, Vec<Row>) = std::mem::take(&mut rest).into_iter().partition(|row| is_under(row.machine.as_deref(), Some(&entry.name)));
             rest = others;
             if !searching || !inside.is_empty() {
-                added.push((entry, inside));
+                let expanded = searching || self.view.is_expanded(&entry.name);
+                let level = expanded.then(|| self.level(Some(&entry.name), inside));
+                added.push((entry, level));
             }
         }
-        if own.is_empty() && !searching {
+        Level { machine, own, added }
+    }
+
+    /// Add `level` to `items`: its projects, then the machines it added, each followed by
+    /// its own level while expanded, drawn further in, with a line down from the machine's
+    /// icon beside it.
+    pub(super) fn add_level(&self, level: Level, items: &mut Vec<AnyElement>, cx: &App) {
+        let Level { machine, own, added } = level;
+        if own.is_empty() && self.view.search.trim().is_empty() {
             let muted = cx.theme().muted_foreground;
             items.push(div().pl(rows::INSET).py_1().text_sm().text_color(muted).child("No projects open").into_any_element());
         } else if !own.is_empty() {
             let list = ProjectList(machine.map(str::to_string));
             let order: Rc<[usize]> = own.iter().map(|row| row.ix).collect();
-            let rows: Vec<AnyElement> = own.into_iter().enumerate().map(|(position, row)| rows::project_row(row, position, &list, &order, self.shell, cx)).collect();
+            let numbered = self.numbered.is_some_and(|numbered| numbered.numbers(machine));
+            let rows: Vec<AnyElement> = own
+                .into_iter()
+                .enumerate()
+                .map(|(position, row)| {
+                    let number = numbered.then(|| numbers::number_of(position)).flatten();
+                    rows::project_row(row, position, number, &list, &order, self.shell, cx)
+                })
+                .collect();
             let id: SharedString = format!("project-list-{}", machine.unwrap_or_default()).into();
             items.push(sliding::confine(v_flex().id(id), list, px(0.)).children(rows).into_any_element());
         }
-        for (entry, inside) in added {
-            let expanded = searching || self.view.is_expanded(&entry.name);
-            items.push(self.machine_row(entry, expanded, cx));
-            if expanded {
-                let mut level = Vec::new();
-                self.add_level(Some(&entry.name), inside, &mut level, cx);
-                items.push(branch(level, cx));
+        for (entry, level) in added {
+            items.push(self.machine_row(entry, level.is_some(), cx));
+            if let Some(level) = level {
+                let mut inside = Vec::new();
+                self.add_level(level, &mut inside, cx);
+                items.push(branch(inside, cx));
             }
         }
     }
@@ -134,6 +195,10 @@ impl Tree<'_> {
             })
         });
         let chevron = buttons::icon_button(SharedString::from(format!("chevron-{name}")), tree_row::chevron_icon(expanded), "Expand or Collapse", cx).on_click(toggle);
+        let border = match self.numbered.is_some_and(|numbered| numbered.numbers(Some(&name))) {
+            true => theme.ring,
+            false => border,
+        };
         let removable = reached_through(&name).is_none().then(|| (name.clone(), machine.label.clone()));
         let remover = self.shell.clone();
         h_flex()

@@ -410,6 +410,8 @@ After a failed build, double-click an error line in the Build tab to jump to it.
 | Ctrl+F4 | Close tab |
 | Ctrl+Tab / Ctrl+Shift+Tab | Next / previous tab |
 | Alt+Left / Alt+Right | Back / forward through the current project's editor locations |
+| Alt+1 … Alt+9 | Show that project of the chosen machine: holding Alt numbers its projects on their tiles; at first it is the shown project's machine |
+| Alt+Up / Alt+Down | While Alt is held: choose the previous / next machine of the Projects panel, expanding it |
 | Ctrl+` / Ctrl+Shift+` | Toggle terminal panel / New terminal |
 | Ctrl+Alt+B | Show or hide the right panel (Solution Explorer, Search, Changes) |
 | Ctrl+[ | Select the active file in Solution Explorer |
