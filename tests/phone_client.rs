@@ -51,8 +51,10 @@ impl Computer {
         computer
     }
 
+    /// Its home, by its real path as code-code names it: macOS's temporary
+    /// folder is reached through a link.
     fn home(&self) -> PathBuf {
-        self.root.path().join("home")
+        code_code_core::paths::canonical(self.root.path()).unwrap().join("home")
     }
 
     /// The phone's session, through the relay SSH would run.

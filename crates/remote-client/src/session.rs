@@ -308,7 +308,7 @@ impl Drop for Waiting<'_> {
 impl Session {
     /// Say hello over `stream` and wait for the other code-code's welcome. Must run
     /// within a tokio runtime, where the connection's reading and writing go on.
-    /// Fails with [`Incompatible`] when the two speak different protocols.
+    /// With another protocol it connects all the same, [`Welcome::mismatch`] saying so.
     pub async fn connect<S>(stream: S) -> Result<(Session, mpsc::UnboundedReceiver<Event>)>
     where
         S: AsyncRead + AsyncWrite + Send + 'static,

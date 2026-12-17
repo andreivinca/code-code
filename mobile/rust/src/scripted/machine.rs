@@ -122,9 +122,12 @@ struct State {
 }
 
 impl ScriptedMachine {
-    /// A machine whose home is `home`, its agent taking steps `pace` apart.
-    /// Must be called within a tokio runtime.
+    /// A machine whose home is `home`, by its real path as code-code names
+    /// folders, its agent taking steps `pace` apart. Must be called within a
+    /// tokio runtime.
     pub async fn start(home: &Path, pace: Duration) -> Result<Self> {
+        std::fs::create_dir_all(home)?;
+        let home = &std::fs::canonicalize(home)?;
         let host = ScriptedHost::start(home, pace).await?;
         let changed = host.dir.join(CHANGED);
         std::fs::create_dir_all(changed.parent().expect("a file in a folder"))?;

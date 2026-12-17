@@ -292,7 +292,8 @@ fn without_commits_a_file_edited_since_it_was_staged_is_refused() {
     assert_eq!(repo.git(&["ls-files", "--stage"]), index);
 }
 
-#[cfg(unix)]
+/// macOS refuses to name a file with bytes that aren't UTF-8.
+#[cfg(all(unix, not(target_os = "macos")))]
 #[test]
 fn a_name_that_is_not_text_deletes_nothing_else() {
     use std::os::unix::ffi::OsStrExt as _;

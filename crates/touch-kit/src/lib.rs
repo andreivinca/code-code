@@ -79,7 +79,8 @@ mod tests {
     use std::cell::Cell;
     use std::rc::Rc;
 
-    use gpui_kit::{Context, InteractiveElement as _, IntoElement, Modifiers, ParentElement as _, Render, Styled as _, TestAppContext, Window, div, hsla, point, px};
+    use gpui_kit::test::TestWindowExt as _;
+    use gpui_kit::{Context, IntoElement, Modifiers, ParentElement as _, Render, Styled as _, TestAppContext, Window, div, hsla, point, px};
 
     use super::pressable;
 
@@ -91,7 +92,7 @@ mod tests {
     impl Render for Row {
         fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
             let taps = self.taps.clone();
-            let content = div().w(px(200.)).debug_selector(|| "row".into()).child("A label");
+            let content = div().w(px(200.)).child("A label");
             div().child(pressable("row", content, px(44.), hsla(0., 0., 0.5, 1.), move |_, _, _| taps.set(taps.get() + 1)))
         }
     }
@@ -101,7 +102,7 @@ mod tests {
         let taps = Rc::new(Cell::new(0));
         let (_, cx) = cx.add_window_view(|_, _| Row { taps: taps.clone() });
         cx.run_until_parked();
-        let bounds = cx.debug_bounds("row").unwrap();
+        let bounds = cx.update(|window, _| window.find("row").bounds());
         assert_eq!(bounds.size.height, px(44.));
         let near_its_bottom = point(bounds.left() + px(4.), bounds.bottom() - px(2.));
         cx.simulate_click(near_its_bottom, Modifiers::none());

@@ -47,7 +47,8 @@ mod tests {
     use std::cell::Cell;
     use std::rc::Rc;
 
-    use gpui_kit::{Context, InteractiveElement as _, IntoElement, ParentElement as _, Pixels, Render, Styled as _, TestAppContext, Window, canvas, div, px, rems};
+    use gpui_kit::test::TestWindowExt as _;
+    use gpui_kit::{Context, InteractiveElement as _, IntoElement, ParentElement as _, Pixels, Render, Styled as _, TestAppContext, TestSupportExt as _, VisualTestContext, Window, canvas, div, px, rems};
 
     use super::with_rem_size;
 
@@ -63,8 +64,8 @@ mod tests {
         fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
             let (prepainted, painted) = (self.prepainted.clone(), self.painted.clone());
             let seen = canvas(move |_, window, _| prepainted.set(Some(window.rem_size())), move |_, _, window, _| painted.set(Some(window.rem_size()))).size_full();
-            let inside = div().w(rems(1.)).h(rems(1.)).debug_selector(|| "inside".into()).child(seen);
-            let outside = div().w(rems(1.)).h(rems(1.)).debug_selector(|| "outside".into());
+            let inside = div().id("inside").w(rems(1.)).h(rems(1.)).child(seen).test_support();
+            let outside = div().id("outside").w(rems(1.)).h(rems(1.)).test_support();
             div().child(with_rem_size(self.rem_size, inside)).child(outside)
         }
     }
@@ -77,8 +78,9 @@ mod tests {
             let (_, cx) = cx.add_window_view(|_, _| wrapped);
             cx.run_until_parked();
             let window_rem = cx.update(|window, _| window.rem_size());
-            assert_eq!(cx.debug_bounds("inside").unwrap().size.width, rem_size);
-            assert_eq!(cx.debug_bounds("outside").unwrap().size.width, window_rem);
+            let width = |id: &'static str, cx: &mut VisualTestContext| cx.update(|window, _| window.find(id).bounds().size.width);
+            assert_eq!(width("inside", cx), rem_size);
+            assert_eq!(width("outside", cx), window_rem);
             assert_eq!(prepainted.get(), Some(rem_size));
             assert_eq!(painted.get(), Some(rem_size));
         }

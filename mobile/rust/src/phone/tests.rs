@@ -30,6 +30,7 @@ const IMAGE: &[u8] = include_bytes!("../../../../crates/agent-chat/chat-ui/asset
 /// The phone on a scripted machine.
 struct Fixture {
     /// The scripted machine's folder (`machine`) and the phone's (`phone`).
+    #[cfg_attr(not(unix), expect(dead_code, reason = "kept until the test ends; only a Unix test reads it"))]
     home: tempfile::TempDir,
     runtime: tokio::runtime::Runtime,
     machine: ScriptedMachine,
