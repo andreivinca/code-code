@@ -286,7 +286,12 @@ impl AskForm {
         true
     }
 
-    fn render_question(&mut self, p: &Palette, cx: &mut Context<Self>) -> AnyElement {
+    fn render_question(
+        &mut self,
+        p: &Palette,
+        max_height: gpui_kit::Pixels,
+        cx: &mut Context<Self>,
+    ) -> AnyElement {
         let count = self.questions.len();
         if count == 0 {
             return div().into_any_element();
@@ -557,11 +562,19 @@ impl AskForm {
             )
             .child(right);
 
+        // The question and its options scroll, so the footer stays in view.
+        let body = v_flex()
+            .id(SharedString::from(format!("ask-body-{id}")))
+            .gap_2()
+            .max_h(max_height)
+            .overflow_y_scroll()
+            .child(question)
+            .child(options);
+
         shell(p, "ask", &id)
             .gap_2()
             .child(top)
-            .child(question)
-            .child(options)
+            .child(body)
             .child(footer)
             .into_any_element()
     }
@@ -682,10 +695,10 @@ impl AskForm {
 impl Render for AskForm {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let p = Palette::of(cx);
-        let tall = (window.viewport_size().height * 0.6).max(px(300.));
+        let viewport = window.viewport_size().height;
         let body = match self.request.kind {
-            RequestKind::Plan => self.render_plan(&p, tall, cx),
-            _ => self.render_question(&p, cx),
+            RequestKind::Plan => self.render_plan(&p, (viewport * 0.6).max(px(300.)), cx),
+            _ => self.render_question(&p, viewport * 0.4, cx),
         };
         div()
             .track_focus(&self.focus)

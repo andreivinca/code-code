@@ -13,6 +13,7 @@ mod file;
 mod home;
 mod machine;
 mod project;
+mod subagent;
 mod terminal;
 mod ui;
 
@@ -21,6 +22,7 @@ use std::time::Duration;
 
 use agent_chat_ui::host::Runtime;
 use agent_chat_ui::layout::Layout;
+use agent_chat_ui::panel::agent::AgentView;
 use agent_chat_ui::windows;
 use code_code_core::plugin::remote::RemoteProjectInfo;
 use code_code_remote_client::Session;
@@ -93,6 +95,8 @@ pub enum Ask {
     Opened { machine: String, project: RemoteProjectInfo },
     /// A shell of `project`, on the whole screen.
     Terminal { machine: String, project: RemoteProjectInfo, terminal: crate::tools::Terminal },
+    /// A subagent of a chat's thread, on the whole screen.
+    Subagent(Entity<AgentView>),
     /// A file of the machine, at `path` there, from a project's changes or
     /// a chat; `project` is the one it was opened from (`None` from the Lead's chat).
     File { machine: String, project: Option<RemoteProjectInfo>, path: String },
@@ -320,6 +324,10 @@ impl Phone {
                 };
                 let place = self.place();
                 self.push(cx.new(|cx| terminal::TerminalScreen::new(machine, project, terminal, window, cx)), place, window, cx);
+            }
+            Ask::Subagent(subagent) => {
+                let place = self.place();
+                self.push(cx.new(|cx| subagent::SubagentScreen::new(subagent, cx)), place, window, cx);
             }
             Ask::File { machine: id, project, path } => {
                 let Some(machine) = self.machine(&id, cx) else {

@@ -386,6 +386,9 @@ pub enum StoreEvent {
         turn_id: loft_protocol::TurnId,
         path: Option<String>,
     },
+    /// Show the changes of the project `thread_id` works in, as the host
+    /// counted them ([`AppStore::set_git`]).
+    ShowChanges { thread_id: ThreadId },
     /// Show `url` in the side-panel browser.
     Browse { url: String },
     /// An agent is using one of `thread_id`'s browser tabs.
@@ -537,6 +540,18 @@ pub struct AppStore {
     pub(crate) picked_in: Option<ThreadId>,
     /// What the program showing the chat opens for it.
     host_actions: HostActions,
+    /// The git repository of the chat's folder, as the program showing the chat
+    /// reads it; `None` where it reads none.
+    git: Option<ProjectGit>,
+}
+
+/// What the program showing the chat reads of the git repository of the chat's folder.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct ProjectGit {
+    /// The branch checked out; `None` when none is (a detached head).
+    pub branch: Option<String>,
+    /// How many files are changed.
+    pub changed_files: usize,
 }
 
 /// What the program showing the chat opens for it, which the chat can't show
@@ -631,6 +646,7 @@ impl AppStore {
             agent_choices: Rc::new(crate::agent_choice::KeptInMemory::default()),
             picked_in: None,
             host_actions: HostActions::default(),
+            git: None,
         };
         this.connect(cx);
         this
@@ -1247,6 +1263,25 @@ impl AppStore {
     pub fn set_host_actions(&mut self, actions: HostActions, cx: &mut Context<Self>) {
         self.host_actions = actions;
         cx.notify();
+    }
+
+    /// The git repository of the chat's folder, as the program showing the chat reads it.
+    pub fn git(&self) -> Option<&ProjectGit> {
+        self.git.as_ref()
+    }
+
+    /// The program showing the chat read `git` of the repository of its folder;
+    /// `None` where it reads none.
+    pub fn set_git(&mut self, git: Option<ProjectGit>, cx: &mut Context<Self>) {
+        if self.git != git {
+            self.git = git;
+            cx.notify();
+        }
+    }
+
+    /// Ask the program showing the chat for the changes of the project `thread_id` works in.
+    pub fn show_changes(&mut self, thread_id: ThreadId, cx: &mut Context<Self>) {
+        cx.emit(StoreEvent::ShowChanges { thread_id });
     }
 
     /// The SSH host the agents run on, if not this computer.

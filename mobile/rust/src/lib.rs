@@ -13,6 +13,7 @@ pub mod fonts;
 pub mod keyboard;
 mod kept;
 pub mod machine;
+pub mod pages;
 pub mod phone;
 pub mod profiles;
 #[cfg(any(test, feature = "preview"))]

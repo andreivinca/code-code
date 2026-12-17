@@ -8,7 +8,7 @@ use std::rc::Rc;
 
 use agent_chat_ui::chat::ChatView;
 use agent_chat_ui::panel::agent::AgentView;
-use agent_chat_ui::store::{AppStore, Open, StoreEvent};
+use agent_chat_ui::store::{AppStore, Open, ProjectGit, StoreEvent};
 use agent_chat_ui::windows;
 use code_code_chat::link::Opener;
 use code_code_chat::runtime;
@@ -29,6 +29,8 @@ use crate::theme;
 /// A chat whose agents work in a folder of a machine.
 pub(super) struct AgentChat {
     view: Entity<ChatView>,
+    /// The chat's client of the host, which keeps its threads.
+    store: Entity<AppStore>,
     _events: Subscription,
     /// Remembers the thread shown whenever it changes.
     _shown: Subscription,
@@ -69,7 +71,7 @@ impl AgentChat {
         let events = cx.subscribe_in(&store, window, move |_, store, event: &StoreEvent, window, cx| {
             Self::follow(event, store, &shell, machine.as_deref(), window, cx);
         });
-        Self { view, _events: events, _shown: shown }
+        Self { view, store, _events: events, _shown: shown }
     }
 
     /// Do in the window what `event` of the chat's `store` asks, through `shell`: open a
@@ -95,6 +97,14 @@ impl AgentChat {
                 let first = Self::first_change(store, thread_id, turn_id, cx).map(|rel_path| Path::new(&cwd).join(rel_path));
                 window.defer(cx, move |window, cx| {
                     let _ = shell.update(cx, |shell, cx| shell.show_chat_changes(machine.as_deref(), Path::new(&cwd), first, window, cx));
+                });
+            }
+            StoreEvent::ShowChanges { thread_id } => {
+                let Some(cwd) = store.read(cx).thread_cwd(thread_id, cx) else {
+                    return;
+                };
+                window.defer(cx, move |window, cx| {
+                    let _ = shell.update(cx, |shell, cx| shell.show_chat_changes(machine.as_deref(), Path::new(&cwd), None, window, cx));
                 });
             }
             StoreEvent::OpenAgent { thread_id, item_id } => {
@@ -149,6 +159,12 @@ impl AgentChat {
     /// The chat as the panels show it, at the chats' size.
     pub(super) fn element(&self) -> WithRemSize {
         with_rem_size(theme::CHAT_REM_SIZE, self.view.clone())
+    }
+
+    /// The project of the chat's folder is on the branch and has changed the files
+    /// `git` tells (`None` outside git): its Artifacts menu lists them.
+    pub(super) fn set_git(&self, git: Option<ProjectGit>, cx: &mut App) {
+        self.store.update(cx, |store, cx| store.set_git(git, cx));
     }
 
     /// Put what `end` makes at the end of the chat's top row, beside the thread's title.

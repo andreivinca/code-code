@@ -66,7 +66,7 @@ async fn changes_of(workspace: &Model<Workspace>, with_diffs: bool, with_version
             entry
         })
         .collect();
-    Ok(json!({ "repository": repo.root, "changes": changes }))
+    Ok(json!({ "repository": repo.root, "branch": workspace.read().branch(), "changes": changes }))
 }
 
 /// Undo the changes of the files `paths` names, as Revert in the Changes panel does,

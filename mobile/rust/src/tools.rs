@@ -3,6 +3,7 @@
 
 use std::path::PathBuf;
 
+use agent_chat_ui::store::ProjectGit;
 use anyhow::Result;
 use code_code_remote_client::Session;
 use serde::{Deserialize, Serialize};
@@ -20,6 +21,9 @@ pub const OUTPUT_LINES: usize = 200;
 pub struct Changes {
     /// The repository's folder; `None` when the project isn't in git.
     pub repository: Option<String>,
+    /// The branch checked out; `None` when none is, or the machine doesn't say.
+    #[serde(default)]
+    pub branch: Option<String>,
     #[serde(default)]
     pub changes: Vec<Change>,
 }
@@ -290,11 +294,24 @@ pub async fn send_input(session: Session, project: PathBuf, terminal: String, te
     session.tool("send_terminal_input", json!({ "project": project, "terminal": terminal, "text": text, "press_enter": true })).await.map(drop)
 }
 
-/// How many files the project at `project` has changed in git; none when
-/// it isn't in git.
-pub async fn change_count(session: Session, project: PathBuf) -> Result<usize> {
+/// The branch of the project at `project` and how many files it has changed
+/// in git; `None` when it isn't in git.
+pub async fn project_git(session: Session, project: PathBuf) -> Result<Option<ProjectGit>> {
     let changes: Changes = call(&session, "get_git_changes", json!({ "project": project })).await?;
-    Ok(changes.changes.len())
+    Ok(changes.repository.map(|_| ProjectGit { branch: changes.branch, changed_files: changes.changes.len() }))
+}
+
+/// The page of the newest version of the artifact named `name` that chat
+/// thread `thread` published.
+pub async fn artifact_page(session: Session, thread: String, name: String) -> Result<String> {
+    let page: ArtifactPage = call(&session, "get_artifact", json!({ "thread": thread, "name": name })).await?;
+    Ok(page.html)
+}
+
+/// An artifact as `get_artifact` gives it, of which the phone reads its page.
+#[derive(Deserialize)]
+struct ArtifactPage {
+    html: String,
 }
 
 /// Run tool `name` with `args` there, reading its answer as `T`.

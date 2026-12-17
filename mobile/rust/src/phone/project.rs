@@ -13,9 +13,10 @@ use std::time::Duration;
 use std::rc::Rc;
 
 use agent_chat_ui::chat::ChatView;
-use agent_chat_ui::store::{AppStore, HostActions, Open, StoreEvent};
+use agent_chat_ui::panel::agent::AgentView;
+use agent_chat_ui::store::{AppStore, Open, ProjectGit, StoreEvent};
 use agent_chat_ui::windows::{self, AppEnv};
-use code_code_core::paths;
+use code_code_core::{artifacts, paths};
 use code_code_core::plugin::remote::RemoteProjectInfo;
 use code_code_touch_kit::with_rem_size;
 use gpui_kit::assets::IconName;
@@ -27,7 +28,7 @@ use super::{Ask, PhoneScreen, ui};
 use crate::chats::{KeptActiveThreads, SharedChats};
 use crate::machine::Machine;
 use crate::phone::colors::Palette;
-use crate::tools;
+use crate::{pages, tools};
 
 use self::changes::ChangesView;
 use self::explorer::ExplorerView;
@@ -36,7 +37,7 @@ use self::search::SearchView;
 
 /// The size of a rem in the chat, which measures its text, buttons and icons
 /// in rems: a fifth larger than the window's, for reading on a phone.
-const CHAT_REM_SIZE: Pixels = px(19.);
+pub(super) const CHAT_REM_SIZE: Pixels = px(19.);
 
 /// How often the seen screen reads how many files the project has changed.
 const COUNT_POLL: Duration = Duration::from_secs(5);
@@ -100,16 +101,21 @@ pub struct ProjectScreen {
     page: Page,
     /// Whether the user sees the screen.
     visible: bool,
-    /// How many files the project has changed, as last read.
-    changed: usize,
-    /// What reads how many files the project has changed, at once and every
-    /// [`COUNT_POLL`] after, while the screen is seen.
+    /// The project's branch and how many files it has changed, as last read;
+    /// `None` outside git.
+    git: Option<ProjectGit>,
+    /// What reads the project's branch and how many files it has changed, at
+    /// once and every [`COUNT_POLL`] after, while the screen is seen.
     counting: Option<Task<()>>,
+    /// The artifact being read, to open in the browser; a newer one replaces it.
+    opening: Option<Task<()>>,
 }
 
 /// The chat of a project or of the Lead, once it showed.
 struct Chat {
     view: Entity<ChatView>,
+    /// Its client of the machine's host, which keeps its threads.
+    store: Entity<AppStore>,
     /// Keeps the thread the chat shows whenever it changes.
     _shown: Subscription,
 }
@@ -166,7 +172,7 @@ impl ProjectScreen {
     /// The pages of folder `dir` of `machine`, `project`'s when it is one,
     /// none made yet.
     fn new(machine: Entity<Machine>, dir: String, project: Option<RemoteProjectInfo>, chats: SharedChats) -> Self {
-        Self { machine, dir, chats, project, chat: None, explorer: None, search: None, changes: None, run: None, page: Page::Chat, visible: false, changed: 0, counting: None }
+        Self { machine, dir, chats, project, chat: None, explorer: None, search: None, changes: None, run: None, page: Page::Chat, visible: false, git: None, counting: None, opening: None }
     }
 
     /// The chat, made the first time: on the thread it showed last, as the
@@ -189,11 +195,13 @@ impl ProjectScreen {
         }
         let shown = remember_shown(&view, self.chats.clone(), id, self.dir.clone(), cx);
         cx.subscribe_in(&store, window, Self::follow).detach();
-        self.chat = Some(Chat { view, _shown: shown });
+        store.update(cx, |store, cx| store.set_git(self.git.clone(), cx));
+        self.chat = Some(Chat { view, store, _shown: shown });
     }
 
     /// Do what the chat's `event` asks of the phone: show a file of the
-    /// machine, a turn's changes, or a link the user tapped.
+    /// machine, a turn's changes, the project's, a subagent, an artifact, or
+    /// a link the user tapped.
     fn follow(&mut self, store: &Entity<AppStore>, event: &StoreEvent, window: &mut Window, cx: &mut Context<Self>) {
         match event {
             StoreEvent::OpenFile { thread_id, rel_path } | StoreEvent::OpenTurnDiff { thread_id, path: Some(rel_path), .. } => {
@@ -203,10 +211,40 @@ impl ProjectScreen {
                 let machine = self.machine.read(cx).profile().id.clone();
                 cx.emit(Ask::File { machine, project: self.project.clone(), path: paths::spelled_join(&cwd, rel_path) });
             }
-            StoreEvent::OpenTurnDiff { path: None, .. } if self.project.is_some() => self.show(Page::Changes, window, cx),
+            StoreEvent::OpenTurnDiff { path: None, .. } | StoreEvent::ShowChanges { .. } if self.project.is_some() => self.show(Page::Changes, window, cx),
+            StoreEvent::OpenAgent { thread_id, item_id } => {
+                let subagent = cx.new(|cx| AgentView::new(store.clone(), thread_id.clone(), item_id.clone(), cx));
+                cx.emit(Ask::Subagent(subagent));
+            }
+            StoreEvent::OpenArtifact { thread_id, title } => self.open_artifact(store, thread_id.to_string(), title, cx),
             StoreEvent::Browse { url } => cx.open_url(url),
             _ => {}
         }
+    }
+
+    /// Read the page of the artifact titled `title` that `thread` published,
+    /// and open it in the browser, served from this device; why it couldn't
+    /// be, in the chat of `store`.
+    fn open_artifact(&mut self, store: &Entity<AppStore>, thread: String, title: &str, cx: &mut Context<Self>) {
+        let name = match artifacts::name_of(title) {
+            Ok(name) => name,
+            Err(err) => {
+                store.update(cx, |store, cx| store.toast_error(format!("Could not open the artifact: {err:#}"), cx));
+                return;
+            }
+        };
+        let key = format!("{thread}/{name}");
+        let reading = self.machine.read(cx).with_session(move |session| tools::artifact_page(session, thread, name));
+        let store = store.downgrade();
+        self.opening = Some(cx.spawn(async move |_, cx| {
+            let read = reading.await;
+            cx.update(|cx| match read.and_then(|html| pages::serve(&key, html, cx)) {
+                Ok(url) => cx.open_url(&url),
+                Err(err) => {
+                    let _ = store.update(cx, |store, cx| store.toast_error(format!("Could not open the artifact: {err:#}"), cx));
+                }
+            });
+        }));
     }
 
     /// Show `page`, made the first time, its view loading what it shows. The
@@ -258,7 +296,7 @@ impl ProjectScreen {
             let described = page.described();
             let id = format!("page-{}", described.name);
             let badge = match page {
-                Page::Changes => count_badge(self.changed),
+                Page::Changes => count_badge(self.git.as_ref().map_or(0, |git| git.changed_files)),
                 _ => None,
             };
             ui::bar_item(id, described.icon, described.label, self.page == page, badge, p, cx.listener(move |this, _, window, cx| this.show(page, window, cx)))
@@ -291,14 +329,18 @@ impl ProjectScreen {
         }))
     }
 
-    /// Read how many files the project has changed, into the badge.
+    /// Read the project's branch and how many files it has changed, into the
+    /// badge and the chat's Artifacts menu.
     fn count(&self, cx: &mut Context<Self>) -> Option<Task<()>> {
         let path = self.project.as_ref()?.path.clone();
-        let counting = self.machine.read(cx).with_session(move |session| tools::change_count(session, path));
+        let counting = self.machine.read(cx).with_session(move |session| tools::project_git(session, path));
         Some(cx.spawn(async move |this, cx| {
-            if let Ok(changed) = counting.await {
+            if let Ok(git) = counting.await {
                 let _ = this.update(cx, |this, cx| {
-                    this.changed = changed;
+                    if let Some(chat) = &this.chat {
+                        chat.store.update(cx, |store, cx| store.set_git(git.clone(), cx));
+                    }
+                    this.git = git;
                     cx.notify();
                 });
             }
@@ -338,11 +380,7 @@ fn chat(machine: &Entity<Machine>, dir: String, window: &mut Window, cx: &mut Co
     let runtime = cx.global::<AppEnv>().runtime.clone();
     let place = machine.read(cx).place();
     let open = Open::List { dir, harness: HarnessId(HarnessId::CLAUDE.to_owned()) };
-    let store = cx.new(|cx| {
-        let mut store = AppStore::new(runtime, place, open, cx);
-        store.set_host_actions(HostActions { open_agent: false, open_artifact: false }, cx);
-        store
-    });
+    let store = cx.new(|cx| AppStore::new(runtime, place, open, cx));
     let chat = cx.new(|cx| ChatView::new(store.clone(), true, window, cx));
     windows::embed(window.window_handle(), &store, cx);
     let screen = cx.entity().downgrade();

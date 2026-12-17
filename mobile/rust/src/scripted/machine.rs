@@ -42,6 +42,9 @@ pub const FINGERPRINT: &str = "SHA256:c2NyaXB0ZWQgbWFjaGluZSBob3N0IGtleQ";
 /// The kind of the project the agent works in, which runs.
 const API_KIND: &str = "rust";
 
+/// The branch the scripted project is on.
+const BRANCH: &str = "main";
+
 /// The file the agent changes, in the project's folder.
 const CHANGED: &str = "src/session.rs";
 
@@ -396,7 +399,7 @@ impl ScriptedMachine {
                 changes.push(json!({ "path": text(&file), "relative_path": relative, "kind": "untracked", "revert_version": version(&file)? }));
             }
         }
-        Ok(json!({ "repository": text(dir), "changes": changes }))
+        Ok(json!({ "repository": text(dir), "branch": BRANCH, "changes": changes }))
     }
 
     /// Undo the `reviewed` changes, as `revert_git_changes` does with

@@ -6,6 +6,7 @@
 
 use std::collections::HashMap;
 
+use agent_chat_ui::store::ProjectGit;
 use code_code_chat::link::Opener;
 use code_code_core::Ide;
 use code_code_core::runtime::Model;
@@ -44,6 +45,9 @@ pub struct ChatPanel {
     chats: HashMap<ChatProject, AgentChat>,
     /// The project whose chat shows; `None` while the panel is hidden.
     shown: Option<ChatProject>,
+    /// The branch of each project and how many files it changed, as its Changes panel
+    /// read them last; its chat's Artifacts menu lists them.
+    git: HashMap<ChatProject, Option<ProjectGit>>,
 }
 
 
@@ -51,7 +55,7 @@ impl ChatPanel {
     /// The panel at the width it had last time, showing nothing yet.
     pub(super) fn new(shell: WeakEntity<Shell>, ide: Model<Ide>, opener: Opener, state: SharedState) -> Self {
         let width = state.borrow().chat_width.map(px).unwrap_or(px(460.)).clamp(MIN_PANEL_WIDTH, MAX_PANEL_WIDTH);
-        Self { shell, ide, state, width, opener, chats: HashMap::new(), shown: None }
+        Self { shell, ide, state, width, opener, chats: HashMap::new(), shown: None, git: HashMap::new() }
     }
 
     pub fn width(&self) -> Pixels {
@@ -73,6 +77,7 @@ impl ChatPanel {
             && !self.chats.contains_key(&project)
         {
             let chat = AgentChat::open(&self.opener, self.shell.clone(), self.ide.clone(), project.machine.clone(), dir, window, cx);
+            chat.set_git(self.git.get(&project).cloned().flatten(), cx);
             let close_shell = self.shell.clone();
             chat.set_header_end(cx, move |cx| {
                 let close_shell = close_shell.clone();
@@ -90,6 +95,15 @@ impl ChatPanel {
         cx.notify();
     }
 
+
+    /// `project` is on the branch and has changed the files `git` tells (`None` outside
+    /// git), as its Changes panel read them last: its chat lists them.
+    pub(super) fn set_git(&mut self, project: ChatProject, git: Option<ProjectGit>, cx: &mut App) {
+        if let Some(chat) = self.chats.get(&project) {
+            chat.set_git(git.clone(), cx);
+        }
+        self.git.insert(project, git);
+    }
 
     /// Hide the panel when it shows a chat, else show the chat of the project shown;
     /// remembered.

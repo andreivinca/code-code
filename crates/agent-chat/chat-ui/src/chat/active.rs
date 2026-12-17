@@ -146,7 +146,8 @@ impl ChatView {
     }
 
     /// The switch as a phone's top bar groups its buttons, as tall as a
-    /// finger: the active threads' dots, then a new thread. They are filled
+    /// finger: the active threads' dots, at least as wide as the new thread's
+    /// button, then a new thread. They are filled
     /// with the chat's card, set on the button itself: a custom look fills
     /// with a fifth of its color only.
     fn render_phone_switch(&self, p: &Palette, cx: &mut Context<Self>) -> AnyElement {
@@ -155,7 +156,7 @@ impl ChatView {
         let look = p.ghost.color(p.background).foreground(p.foreground).hover(p.hover).active(p.hover);
         let shaped = |button: Button, ix: usize| code_code_touch_kit::grouped_button(button.custom(look).bg(p.background), ix, count, p.touch);
         let dots = (!dots.is_empty()).then(|| {
-            let trigger = shaped(Button::new("active-threads").px(PHONE_DOTS_PADDING).child(dots_label(&dots, p)), 0);
+            let trigger = shaped(Button::new("active-threads").px(PHONE_DOTS_PADDING).min_w(p.touch).child(dots_label(&dots, p)), 0);
             self.render_dots(trigger, cx)
         });
         let new_thread = shaped(Button::new("new-thread-button").icon(Icon::new(IconName::Plus).size(PHONE_ICON_SIZE)).w(p.touch), count - 1)

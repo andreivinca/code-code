@@ -15,7 +15,7 @@ use gpui_kit::component::button::{Button, ButtonVariants as _};
 use gpui_kit::component::menu::{DropdownMenu as _, PopupMenu, PopupMenuItem};
 use gpui_kit::component::{Icon, Sizable as _, h_flex};
 use gpui_kit::{
-    Animation, AnimationExt as _, AnyElement, Context, ElementId, Entity, FontWeight, IntoElement, ParentElement as _, Styled as _, div,
+    Animation, AnimationExt as _, AnyElement, Context, ElementId, Entity, FontWeight, InteractiveElement as _, IntoElement, ParentElement as _, Styled as _, TestSupportExt as _, div,
     prelude::FluentBuilder as _, px,
 };
 use loft_client::model::ThreadModel;
@@ -61,9 +61,11 @@ impl ChatView {
         }
     }
 
-    /// The Artifacts button, listing the artifacts and subagents of the thread shown, with
-    /// how many they are, each as far as the program showing the chat opens it; `None`
-    /// while it lists nothing.
+    /// The Artifacts button, listing the project's branch and how many files it
+    /// changed, where the program showing the chat reads them, and the artifacts and
+    /// subagents of the thread shown, each as far as the program showing the chat
+    /// opens it, with how many of those and the changed files it lists; `None` while
+    /// it lists nothing.
     pub(super) fn render_work_menu(&self, p: &Palette, cx: &mut Context<Self>) -> Option<AnyElement> {
         let store = self.store.read(cx);
         let actions = store.host_actions();
@@ -72,9 +74,12 @@ impl ChatView {
         let model = state.model.as_ref()?;
         let subagents = if actions.open_agent { subagents(model) } else { Vec::new() };
         let artifacts = if actions.open_artifact { crate::artifacts::of_thread(model) } else { Vec::new() };
-        if subagents.is_empty() && artifacts.is_empty() {
+        let branch = store.git().and_then(|git| git.branch.clone());
+        let changed = store.git().map(|git| git.changed_files).filter(|count| *count > 0);
+        if subagents.is_empty() && artifacts.is_empty() && changed.is_none() && branch.is_none() {
             return None;
         }
+        let listed = artifacts.len() + subagents.len() + usize::from(changed.is_some());
         let running = subagents.iter().any(|subagent| subagent.running);
         let work = work_of(&subagents, &artifacts);
         let seen = self.work_seen.get(&model.thread.id).cloned().unwrap_or_default();
@@ -85,7 +90,7 @@ impl ChatView {
             .text_xs()
             .children(running.then(|| Spinner::new().xsmall().color(p.accent)))
             .child(Icon::new(IconName::LayoutDashboard).xsmall())
-            .child((artifacts.len() + subagents.len()).to_string());
+            .child(listed.to_string());
         let (store, thread_id, palette) = (self.store.clone(), model.thread.id.clone(), p.clone());
         let (view, seen_thread) = (cx.entity().downgrade(), thread_id.clone());
         let flash = flash_id(&work);
@@ -97,7 +102,8 @@ impl ChatView {
             .dropdown_caret(true)
             .tooltip("Artifacts")
             .dropdown_menu_with_anchor(gpui_kit::Anchor::TopRight, move |menu, _, _| {
-                work_menu(menu, &store, &thread_id, &subagents, &artifacts, &seen, &palette)
+                let git = Git { branch: branch.clone(), changed };
+                work_menu(menu, &store, &thread_id, &git, &subagents, &artifacts, &seen, &palette)
             })
             .on_open_change(move |open, _, cx| {
                 let shown = open.then(|| (seen_thread.clone(), work.clone()));
@@ -183,18 +189,54 @@ fn flashed(at: f32) -> f32 {
     1. - (2. * phase - 1.).abs()
 }
 
-/// `menu` with the thread's `artifacts`, then its `subagents`, each under its heading;
-/// those not `seen` are marked new.
+/// What the menu shows of the project's repository.
+struct Git {
+    /// The branch checked out.
+    branch: Option<String>,
+    /// How many files are changed, when any are.
+    changed: Option<usize>,
+}
+
+/// `menu` with the project's branch and how many files it changed (`git`), then the
+/// thread's `artifacts`, then its `subagents`, each under its heading; those not `seen`
+/// are marked new.
+#[allow(clippy::too_many_arguments)]
 fn work_menu(
     mut menu: PopupMenu,
     store: &Entity<AppStore>,
     thread_id: &ThreadId,
+    git: &Git,
     subagents: &[Subagent],
     artifacts: &[Published],
     seen: &Seen,
     p: &Palette,
 ) -> PopupMenu {
     menu = menu.min_w(px(280.)).max_w(px(420.));
+    if let Some(branch) = git.branch.clone() {
+        let p = p.clone();
+        menu = menu.item(PopupMenuItem::element(move |_, _| {
+            let mark = Icon::new(IconName::GitBranch).xsmall().text_color(p.muted_foreground).into_any_element();
+            let shown = row(mark, branch.clone(), false, None, &p);
+            div().id("work-branch").w_full().child(shown).test_support().into_any_element()
+        }));
+    }
+    if let Some(count) = git.changed {
+        let (store, thread_id, p) = (store.clone(), thread_id.clone(), p.clone());
+        menu = menu.item(
+            PopupMenuItem::element(move |_, _| {
+                let mark = Icon::new(IconName::GitCompare).xsmall().text_color(p.muted_foreground).into_any_element();
+                let shown = row(mark, "Changed files".to_string(), false, Some(count.to_string()), &p);
+                div().id("work-changed-files").w_full().child(shown).test_support().into_any_element()
+            })
+            .on_click(move |_, _, cx| {
+                let thread_id = thread_id.clone();
+                store.update(cx, |store, cx| store.show_changes(thread_id, cx));
+            }),
+        );
+    }
+    if (git.branch.is_some() || git.changed.is_some()) && (!artifacts.is_empty() || !subagents.is_empty()) {
+        menu = menu.separator();
+    }
     if !artifacts.is_empty() {
         menu = menu.label("Artifacts");
     }

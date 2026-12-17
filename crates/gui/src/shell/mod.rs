@@ -199,6 +199,7 @@ impl Shell {
                 let state = self.ide.read().state().clone();
                 let view = cx.new(|cx| WorkspaceView::new(workspace, panels, state, open_commands, remote_commands, window, cx));
                 cx.subscribe_in(&view, window, Self::on_workspace_event).detach();
+                cx.observe(&view, Self::follow_git).detach();
                 self.views.insert(id, view);
             }
         }

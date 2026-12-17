@@ -481,6 +481,23 @@ fn answer_the_approval(layout: Layout, cx: &mut TestAppContext) {
     fixture.wait(allow, true, cx);
 }
 
+/// A thread's Artifacts menu shows its project's branch and counts the files
+/// it changed, and that row opens the project's Changes.
+#[gpui_kit::test]
+fn the_artifacts_menu_counts_the_changed_files_and_opens_the_changes(cx: &mut TestAppContext) {
+    let fixture = Fixture::start(cx, Layout::Phone, Some(FINGERPRINT), None, |_| None);
+    let watcher = fixture.runtime.block_on(Watcher::of(fixture.machine.host()));
+    let api = fixture.the_project_named(PROJECT);
+    let machine = fixture.profile.id.clone();
+    fixture.ask(Ask::Project { machine, project: api }, cx);
+    fixture.wait("bar-badge", false, cx);
+    fixture.tap(SharedString::from(format!("thread-{}", watcher.thread_id())), cx);
+    fixture.tap("thread-work", cx);
+    fixture.wait("work-branch", false, cx);
+    fixture.tap("work-changed-files", cx);
+    fixture.wait("changes-count", false, cx);
+}
+
 /// An image the keyboard pastes from its own clipboard, as Android's keyboards offer
 /// one, is attached to the message being written in the chat.
 #[gpui_kit::test]

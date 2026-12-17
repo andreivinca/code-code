@@ -36,6 +36,7 @@ use std::path::{Path, PathBuf};
 use std::rc::Rc;
 
 use agent_chat_ui::panel::agent::AgentView;
+use agent_chat_ui::store::ProjectGit;
 use code_code_core::events::{DocumentId, TerminalId, WorkspaceId};
 use code_code_core::git::{Change, ChangeKind};
 use code_code_core::handle::WorkspaceHandle;
@@ -305,6 +306,14 @@ impl WorkspaceView {
     /// The workspace this view shows.
     pub fn model(&self) -> &WorkspaceHandle {
         &self.model
+    }
+
+    /// The project's branch and how many files its repository has changed, as the
+    /// Changes panel read them last; `None` while it is in no repository.
+    pub fn git(&self, cx: &App) -> Option<ProjectGit> {
+        let changes = self.changes.read(cx);
+        let branch = self.model.read().branch().map(str::to_string);
+        changes.is_repo().then(|| ProjectGit { branch, changed_files: changes.count() })
     }
 
     /// The port the MCP server listens on, which the status bar and the menu show.

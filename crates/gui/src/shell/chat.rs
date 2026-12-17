@@ -4,6 +4,7 @@
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 
+use code_code_core::Ide;
 use code_code_core::plugin::remote::{Connection, Opening};
 use code_code_core::state::ChatProject;
 use code_code_core::workspace::Command;
@@ -12,6 +13,7 @@ use gpui_kit::*;
 
 use super::Shell;
 use super::chat_panel::ShownChat;
+use crate::workspace::WorkspaceView;
 use crate::ui::prompts;
 
 impl Shell {
@@ -162,11 +164,25 @@ impl Shell {
     /// listed, whose chats the panel keeps.
     pub(super) fn chats(&self) -> (Option<ShownChat>, Vec<ChatProject>) {
         let ide = self.ide.read();
-        let project = |ix: usize| {
-            let entry = &ide.projects()[ix];
-            ChatProject { path: entry.path().to_path_buf(), machine: entry.remote().map(|remote| remote.location()) }
-        };
+        let project = |ix: usize| chat_project(&ide, ix);
         let shown = ide.chat_shown().map(|ix| ShownChat { project: project(ix), dir: ide.projects()[ix].dir().to_string_lossy().into_owned() });
         (shown, (0..ide.projects().len()).map(project).collect())
     }
+
+    /// Tell the Chat panel the branch of the project `view` shows and how many files
+    /// it changed, for its chat's Artifacts menu.
+    pub(super) fn follow_git(&mut self, view: Entity<WorkspaceView>, cx: &mut Context<Self>) {
+        let Some(ix) = self.project_of(&view, cx) else {
+            return;
+        };
+        let project = chat_project(&self.ide.read(), ix);
+        let git = view.read(cx).git(cx);
+        self.chat.update(cx, |chat, cx| chat.set_git(project, git, cx));
+    }
+}
+
+/// How the Chat panel names the chat of project `ix` of `ide`.
+fn chat_project(ide: &Ide, ix: usize) -> ChatProject {
+    let entry = &ide.projects()[ix];
+    ChatProject { path: entry.path().to_path_buf(), machine: entry.remote().map(|remote| remote.location()) }
 }
