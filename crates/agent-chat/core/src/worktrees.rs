@@ -137,8 +137,11 @@ pub fn prepare(root: &Path, origin: &CheckoutOrigin) -> Result<Checkout> {
 /// branch chosen for it (checked out nowhere) or on its own from the pinned commit,
 /// unless it was made before; one made before is checked, and must be on the branch
 /// chosen, when one was.
-pub fn own(root: &Path, origin: &CheckoutOrigin) -> Result<Checkout> {
-    if !worktree_path(root, origin).exists() {
+pub fn own(root: &Path, origin: &CheckoutOrigin, created: bool) -> Result<Checkout> {
+    if !created {
+        if worktree_path(root, origin).exists() {
+            return adopt(root, origin);
+        }
         if let Some(branch) = &origin.worktree_branch {
             choosable(origin, branch)?;
         }
@@ -234,7 +237,11 @@ pub fn branches(origin: &CheckoutOrigin) -> Result<Vec<ThreadBranch>> {
             let (name, path) = line.split_once('\0')?;
             Some(ThreadBranch {
                 name: name.strip_prefix("refs/heads/")?.to_owned(),
-                checked_out_in: (!path.is_empty()).then(|| path.to_owned()),
+                checked_out_in: (!path.is_empty()).then(|| {
+                    canonical(Path::new(path))
+                        .map(|dir| dir.to_string_lossy().into_owned())
+                        .unwrap_or_else(|_| path.to_owned())
+                }),
             })
         })
         .collect())
@@ -305,14 +312,6 @@ pub fn switch(dir: &Path, origin: &CheckoutOrigin, branch: &str) -> Result<Optio
     Ok(before)
 }
 
-/// The top folder of the Git checkout holding `dir` and the branch checked out there
-/// (`None` on a detached head); `None` outside Git.
-pub fn checkout_of(dir: &Path) -> Option<(PathBuf, Option<String>)> {
-    let root = checkout_root(dir)?;
-    let branch = checked_out(&root).ok();
-    Some((root, branch))
-}
-
 /// The top folder of the Git checkout holding `dir`; `None` outside Git.
 pub fn checkout_root(dir: &Path) -> Option<PathBuf> {
     top_level(dir).ok()
@@ -381,7 +380,7 @@ fn join_entry(folder: &str, name: &str) -> String {
 }
 
 /// The branch checked out in `dir`'s checkout.
-fn checked_out(dir: &Path) -> Result<String> {
+pub(crate) fn checked_out(dir: &Path) -> Result<String> {
     let head = run(git(dir).args(["symbolic-ref", "-q", "HEAD"])).unwrap_or_default();
     head.trim()
         .strip_prefix("refs/heads/")

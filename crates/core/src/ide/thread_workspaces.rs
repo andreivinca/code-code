@@ -242,6 +242,22 @@ impl Ide {
         Ok(self.resolve_now(WorkspaceRequest::Bound { owner, binding: Box::new(binding.clone()) })?.handle)
     }
 
+    /// Record the host's revision even when its destination cannot be opened.
+    pub fn observe_binding(&mut self, owner: &ChatProject, binding: &ThreadBinding) -> anyhow::Result<usize> {
+        let ix = self.owner_index(owner)?;
+        let project = &mut self.projects[ix];
+        anyhow::ensure!(
+            paths::same_path(&project.path, &binding.project) && project.kind == binding.kind,
+            "Thread {} was made for {}, not {}",
+            binding.thread,
+            binding.project.display(),
+            project.path.display()
+        );
+        project.registry.check_revision(binding)?;
+        project.registry.observe(binding);
+        Ok(ix)
+    }
+
     /// Check `request` on the engine's thread: its project open, the thread made for it,
     /// its workspace one that can be opened, its binding not older than what was heard.
     fn plan(&mut self, request: WorkspaceRequest) -> anyhow::Result<Plan> {
@@ -253,17 +269,8 @@ impl Ide {
             }
             WorkspaceRequest::Bound { owner, binding } => (owner, *binding),
         };
-        let ix = self.owner_index(&owner)?;
-        let project = &mut self.projects[ix];
-        anyhow::ensure!(
-            paths::same_path(&project.path, &binding.project) && project.kind == binding.kind,
-            "Thread {} was made for {}, not {}",
-            binding.thread,
-            binding.project.display(),
-            project.path.display()
-        );
-        project.registry.check_revision(&binding)?;
-        project.registry.observe(&binding);
+        let ix = self.observe_binding(&owner, &binding)?;
+        let project = &self.projects[ix];
         match &binding.state {
             BindingState::Ready => {}
             BindingState::Draft => anyhow::bail!("Thread {}'s worktree is made when its first message is sent", binding.thread),
@@ -343,9 +350,8 @@ impl Ide {
         self.projects.get(ix)?.registry.thread_in_checkout(path)
     }
 
-    /// Show `resolved`: its project, with that workspace and its thread. Fails, changing
-    /// nothing, when it is no longer what its project holds for its thread.
-    pub fn present(&mut self, resolved: &ResolvedWorkspace) -> anyhow::Result<()> {
+    /// Reject a deferred operation after a close, move or failed newer observation.
+    pub fn validate_workspace(&self, resolved: &ResolvedWorkspace) -> anyhow::Result<usize> {
         let ix = self.owner_index(&resolved.owner)?;
         let held = match &resolved.key {
             WorkspaceKey::Original => self.projects[ix].handle(self.frontend),
@@ -356,6 +362,31 @@ impl Ide {
             let current = self.projects[ix].registry.assignment(thread).map(|(key, binding)| (key.clone(), binding.revision));
             anyhow::ensure!(current == Some((resolved.key.clone(), revision)), "Thread {thread} moved meanwhile");
         }
+        Ok(ix)
+    }
+
+    /// Show `resolved`: its project, with that workspace and its thread. Fails, changing
+    /// nothing, when it is no longer what its project holds for its thread.
+    pub fn present(&mut self, resolved: &ResolvedWorkspace) -> anyhow::Result<()> {
+        let ix = self.validate_workspace(resolved)?;
+        self.begin_selection();
+        self.install_selection(ix, resolved)?;
+        self.chat_selection = Some(match &resolved.thread {
+            Some(id) => super::ChatSelection::Reveal(id.clone()),
+            None => super::ChatSelection::Original,
+        });
+        Ok(())
+    }
+
+    /// Commit a panel request without echoing a second request to that panel.
+    pub fn commit_selection(&mut self, ticket: u64, resolved: &ResolvedWorkspace) -> anyhow::Result<()> {
+        anyhow::ensure!(ticket == self.selection_generation, "Another workspace was selected");
+        let ix = self.validate_workspace(resolved)?;
+        self.install_selection(ix, resolved)
+    }
+
+    /// Both navigation directions install the same model and focus it once.
+    fn install_selection(&mut self, ix: usize, resolved: &ResolvedWorkspace) -> anyhow::Result<()> {
         self.enter(ix)?;
         self.presented = Presented { thread: resolved.thread.clone(), key: Some(resolved.key.clone()).filter(|key| *key != WorkspaceKey::Original) };
         self.remember_selection(ix);
@@ -725,5 +756,56 @@ pub(super) mod tests {
         assert!(original.read().terminals().iter().all(|terminal| terminal.title != "Tests"), "nothing ran in the original");
         assert_eq!(ide.read().selected_thread(), None, "running showed nothing");
         own.update(Workspace::shutdown);
+    }
+
+    #[test]
+    fn returning_to_the_project_supersedes_a_pending_chat_selection() {
+        let scratch = Scratch::new("navigation");
+        let (app, checkout) = repository(&scratch);
+        let ide = Ide::in_memory(Plugins::new(Vec::new(), Vec::new()));
+        let (ix, path) = opened(&ide, &app);
+        ide.update(|ide| {
+            let ticket = ide.begin_selection();
+            let request = WorkspaceRequest::Bound {
+                owner: ide.projects()[ix].chat_project(),
+                binding: Box::new(in_checkout("t", &path, &checkout, 1)),
+            };
+            let resolved = ide.resolve_now(request).unwrap();
+            ide.show_original(ix).unwrap();
+            assert!(ide.commit_selection(ticket, &resolved).is_err());
+            assert_eq!(ide.selected_thread(), None);
+            let fresh = ide.begin_selection();
+            ide.commit_selection(fresh, &resolved).unwrap();
+            assert_eq!(ide.selected_thread(), Some("t"));
+            assert!(ide.take_chat_selection().is_none());
+        });
+    }
+
+    #[test]
+    fn an_unavailable_revision_invalidates_the_previously_resolved_workspace() {
+        let scratch = Scratch::new("stale");
+        let (app, checkout) = repository(&scratch);
+        let ide = Ide::in_memory(Plugins::new(Vec::new(), Vec::new()));
+        let (ix, path) = opened(&ide, &app);
+        let owner = ide.read().projects()[ix].chat_project();
+        let ready = in_checkout("t", &path, &checkout, 1);
+        let saved = ide
+            .update(|ide| {
+                ide.resolve_now(WorkspaceRequest::Bound {
+                    owner,
+                    binding: Box::new(ready.clone()),
+                })
+            })
+            .unwrap();
+        let gone = ThreadBinding {
+            revision: 2,
+            state: BindingState::Unavailable("missing".into()),
+            ..ready
+        };
+        assert!(ide.update(|ide| ide.thread_handle(ix, &gone)).is_err());
+        assert!(
+            ide.update(|ide| ide.present(&saved)).is_err(),
+            "presented obsolete ready revision"
+        );
     }
 }

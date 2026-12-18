@@ -127,8 +127,9 @@ pub async fn set_thread_branch(
     client: &Client,
     thread_id: ThreadId,
     branch: Option<String>,
+    expected_revision: u64,
 ) -> Result<Thread> {
-    let request = Request::SetThreadBranch { thread_id, branch };
+    let request = Request::SetThreadBranchAt { thread_id, branch, expected_revision };
     thread_of(client.request(request).await?)
 }
 

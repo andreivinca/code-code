@@ -50,7 +50,11 @@ pub(super) async fn send_chat_message(ide: &Model<Ide>, target: &Target, args: &
     let settings = Settings { agent: None, ..settings(args)? };
     if let Some(folder) = folder {
         anyhow::ensure!(new_thread && existing.is_none(), "`folder` is for a new thread: give new_thread=true and no thread");
-        let thread = Thread::New { agent, new: NewThread::InFolder };
+        let new = match target {
+            Target::Lead => NewThread::Lead,
+            _ => NewThread::InFolder,
+        };
+        let thread = Thread::New { agent, new };
         let sent = threads::send(open_here()?, Chat { dir: folder, owner: None, elsewhere: Vec::new() }, thread, message, settings).await?;
         let started = sent["thread_id"].as_str().ok_or_else(|| anyhow::anyhow!("The chat's host gave no thread_id"))?.to_string();
         ide.update(|ide| ide.add_chat_thread_elsewhere(None, &chat.dir, started));
@@ -152,6 +156,13 @@ fn chat_of(ide: &Model<Ide>, target: &Target) -> anyhow::Result<Chat> {
     Ok(Chat { dir, owner, elsewhere })
 }
 
+/// A remote branch switch is always addressed to the checked binding, never to the latest thread.
+pub(super) async fn switch_bound_branch(ide: &Model<Ide>, binding: code_code_core::ide::ThreadBinding, args: ToolArgs) -> anyhow::Result<Value> {
+    let branch = args.required_text("branch")?.to_owned();
+    switch_thread_branch(ide, open_here()?, loft_protocol::ThreadId(binding.thread), binding.revision, Some(branch)).await?;
+    Ok(Value::Null)
+}
+
 pub(super) async fn set_chat_thread(ide: &Model<Ide>, target: &Target, args: &ToolArgs) -> anyhow::Result<Value> {
     let chat = chat_of(ide, target)?;
     let thread = args.string("thread")?.map(str::to_string);
@@ -168,9 +179,10 @@ pub(super) async fn set_chat_thread(ide: &Model<Ide>, target: &Target, args: &To
         (_, Some(_)) => anyhow::bail!("worktree_path goes with workspace={}", thread_workspace::WORKTREE),
         (Some(other), None) => anyhow::bail!("workspace is {} or {}, not {other}", thread_workspace::LOCAL, thread_workspace::WORKTREE),
     };
-    let thread = control::configure(open_here()?, chat, thread, settings, title, resume_at_reset, work_in).await?;
+    anyhow::ensure!(work_in.is_none() || branch.is_none(), "Choose the destination first, then switch its branch in a separate call");
+    let (thread, revision) = control::configure(open_here()?, chat, thread, settings, title, resume_at_reset, work_in).await?;
     if let Some(branch) = branch {
-        switch_thread_branch(ide, open_here()?, thread.clone(), Some(branch)).await?;
+        switch_thread_branch(ide, open_here()?, thread.clone(), revision, Some(branch)).await?;
     }
     Ok(json!({ "thread_id": thread }))
 }

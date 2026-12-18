@@ -32,8 +32,7 @@ pub const DEFAULT_AGENT: &str = HarnessId::CLAUDE;
 pub struct Chat {
     pub dir: String,
     /// The path of the IDE project the chat is of, as code-code lists it: its threads are
-    /// those bound to it and those bound to none. `None` for the Lead's chat, and for a
-    /// folder's, which list every thread of the folder.
+    /// those bound to it and those bound to none. `None` for the Lead's chat.
     pub owner: Option<String>,
     /// The threads the chat started in other folders, which are its too.
     pub elsewhere: Vec<String>,
@@ -43,7 +42,7 @@ impl Chat {
     /// Whether `thread` is one of the chat's: started elsewhere by it, or of its folder
     /// (the host's project `folder`) and listed among its IDE project's threads.
     fn holds(&self, thread: &loft_protocol::Thread, folder: &loft_protocol::ProjectId) -> bool {
-        self.elsewhere.contains(&thread.id.0) || (thread.project_id == *folder && self.owner.as_deref().is_none_or(|owner| thread.belongs_to_project(owner, None)))
+        thread.belongs_to_chat(folder, self.owner.as_deref(), &self.elsewhere)
     }
 }
 
@@ -73,14 +72,7 @@ pub enum NewThread {
 pub async fn list(link: ChatLink, chat: Chat) -> anyhow::Result<Value> {
     runtime::run(async move {
         let client = connect(link).await?;
-        let own = threads_of(&client, &chat).await?;
-        let mut listed = match chat.elsewhere.is_empty() {
-            true => own,
-            false => {
-                let all = json_of(client.request(Request::ListThreads { query: None, project_id: None, from: None }).await?)?;
-                with_threads_elsewhere(own, &all, &chat.elsewhere)
-            }
-        };
+        let mut listed = threads_of(&client, &chat).await?;
         count_changes(&client, &mut listed).await;
         Ok(listed)
     })
@@ -105,23 +97,6 @@ async fn count_changes(client: &Client, listed: &mut Value) {
     }
 }
 
-/// The threads `own` with those of `all` whose ids are among `elsewhere`, the one that
-/// changed last first.
-fn with_threads_elsewhere(own: Value, all: &Value, elsewhere: &[String]) -> Value {
-    let id = |row: &Value| row["thread_id"].as_str().unwrap_or_default().to_string();
-    let mut rows = own.as_array().cloned().unwrap_or_default();
-    let started: Vec<Value> = all
-        .as_array()
-        .into_iter()
-        .flatten()
-        .filter(|row| elsewhere.contains(&id(row)) && !rows.iter().any(|listed| id(listed) == id(row)))
-        .cloned()
-        .collect();
-    rows.extend(started);
-    rows.sort_by_key(|row| std::cmp::Reverse(row["updated_at_ms"].as_i64().unwrap_or_default()));
-    Value::Array(rows)
-}
-
 /// A message for a thread's agent, as the composer sends it.
 pub struct Message {
     pub text: String,
@@ -139,17 +114,20 @@ pub struct Message {
 pub async fn send(link: ChatLink, chat: Chat, thread: Thread, message: Message, settings: Settings) -> anyhow::Result<Value> {
     runtime::run(async move {
         let client = connect(link).await?;
-        let (thread_id, settings) = match thread {
+        let (observed, settings) = match thread {
             Thread::Id(id) => (of_chat(&client, &chat, ThreadId(id)).await?, settings),
             Thread::Latest { agent, new } => match latest_of(&client, &chat).await? {
-                Some(latest) => (latest, settings),
+                Some(latest) => (thread_workspace(&client, latest).await?, settings),
                 None => (start(&client, &chat, agent, new).await?, Settings { agent: None, ..settings }),
             },
             Thread::New { agent, new } => (start(&client, &chat, agent, new).await?, Settings { agent: None, ..settings }),
         };
+        let thread_id = observed.id.clone();
         apply(&client, &thread_id, settings).await?;
         let Message { text, attachments, steer } = message;
-        let request = if steer {
+        let request = if observed.ide_binding.is_some() && !observed.is_started() {
+            Request::SendMessageAt { thread_id: thread_id.clone(), text, attachments, workspace_revision: observed.workspace_revision }
+        } else if steer {
             Request::Steer { thread_id: thread_id.clone(), text, attachments }
         } else {
             Request::Enqueue { thread_id: thread_id.clone(), text, attachments }
@@ -164,14 +142,17 @@ pub async fn send(link: ChatLink, chat: Chat, thread: Thread, message: Message, 
 }
 
 /// A new thread of `chat` with `agent`, made as `new` says.
-async fn start(client: &Client, chat: &Chat, agent: String, new: NewThread) -> anyhow::Result<ThreadId> {
+async fn start(client: &Client, chat: &Chat, agent: String, new: NewThread) -> anyhow::Result<loft_protocol::Thread> {
     let agent = HarnessId(agent);
     match new {
-        NewThread::InFolder => start_thread(client, chat.dir.clone(), agent).await,
-        NewThread::Lead => Ok(start_lead_thread(client, chat.dir.clone(), agent).await?.id),
+        NewThread::InFolder => {
+            let id = start_thread(client, chat.dir.clone(), agent).await?;
+            thread_workspace(client, id).await
+        }
+        NewThread::Lead => start_lead_thread(client, chat.dir.clone(), agent).await,
         NewThread::Project(prepared) => {
             let request = uuid::Uuid::new_v4().to_string();
-            Ok(make(client, chat.dir.clone(), agent, &prepared, request).await?.id)
+            make(client, chat.dir.clone(), agent, &prepared, request).await
         }
     }
 }
@@ -260,7 +241,7 @@ pub(crate) async fn connect(link: ChatLink) -> anyhow::Result<Client> {
 /// `thread`, which is to be one of `chat`'s, else the thread of `chat` that changed last.
 pub(crate) async fn thread_or_latest(client: &Client, chat: &Chat, thread: Option<String>) -> anyhow::Result<ThreadId> {
     if let Some(thread) = thread {
-        return of_chat(client, chat, ThreadId(thread)).await;
+        return Ok(of_chat(client, chat, ThreadId(thread)).await?.id);
     }
     let latest = latest_of(client, chat).await?;
     latest.ok_or_else(|| anyhow::anyhow!("{} has no chat thread yet; send_chat_message starts one", chat.owner.as_ref().unwrap_or(&chat.dir)))
@@ -268,11 +249,11 @@ pub(crate) async fn thread_or_latest(client: &Client, chat: &Chat, thread: Optio
 
 /// `thread`, when it is one of `chat`'s: of its folder and listed among its project's
 /// threads, or started elsewhere by it. A call naming another chat's thread acts on none.
-async fn of_chat(client: &Client, chat: &Chat, thread: ThreadId) -> anyhow::Result<ThreadId> {
+async fn of_chat(client: &Client, chat: &Chat, thread: ThreadId) -> anyhow::Result<loft_protocol::Thread> {
     let kept = thread_workspace(client, thread.clone()).await?;
     let folder = project_of(client, chat.dir.clone()).await?;
     anyhow::ensure!(chat.holds(&kept, &folder), "Thread {thread} is not a thread of {}: name its project", chat.owner.as_ref().unwrap_or(&chat.dir));
-    Ok(thread)
+    Ok(kept)
 }
 
 /// The thread of `chat` that changed last, if it has any.
@@ -285,10 +266,7 @@ async fn latest_of(client: &Client, chat: &Chat) -> anyhow::Result<Option<Thread
 /// folder's.
 async fn threads_of(client: &Client, chat: &Chat) -> anyhow::Result<Value> {
     let project_id = project_of(client, chat.dir.clone()).await?;
-    let request = match &chat.owner {
-        Some(owner) => Request::ListProjectThreads { project_id, owner: owner.clone(), query: None },
-        None => Request::ListThreads { query: None, project_id: Some(project_id), from: None },
-    };
+    let request = Request::ListChatThreads { project_id, owner: chat.owner.clone(), elsewhere: chat.elsewhere.clone() };
     json_of(client.request(request).await?)
 }
 
@@ -313,7 +291,7 @@ mod tests {
     use loft_protocol::{ChatRole, HarnessId, IdeBinding, ProjectId, Thread, ThreadId, ThreadStatus};
     use serde_json::json;
 
-    use super::{Chat, with_threads_elsewhere};
+    use super::Chat;
 
     /// A thread of the host's project `folder`, bound to the IDE project `owner` if any.
     fn thread(folder: &ProjectId, owner: Option<&str>, role: Option<ChatRole>) -> Thread {
@@ -354,16 +332,14 @@ mod tests {
     }
 
     #[test]
-    fn threads_started_elsewhere_join_the_folder_s_newest_first() {
-        let own = json!([{ "thread_id": "a", "updated_at_ms": 30 }, { "thread_id": "b", "updated_at_ms": 10 }]);
-        let all = json!([
-            { "thread_id": "x", "updated_at_ms": 40 },
-            { "thread_id": "a", "updated_at_ms": 30 },
-            { "thread_id": "y", "updated_at_ms": 20 },
-            { "thread_id": "b", "updated_at_ms": 10 },
-        ]);
-        let listed = with_threads_elsewhere(own, &all, &["y".to_string(), "a".to_string()]);
-        let ids: Vec<_> = listed.as_array().unwrap().iter().map(|row| row["thread_id"].as_str().unwrap()).collect();
-        assert_eq!(ids, ["a", "y", "b"]);
+    fn lead_excludes_project_threads_in_the_same_folder() {
+        let folder = ProjectId::new();
+        let lead = Chat {
+            dir: "/src/shop".into(),
+            owner: None,
+            elsewhere: Vec::new(),
+        };
+        let project = thread(&folder, Some("/src/shop/Shop.sln"), Some(ChatRole::Project));
+        assert!(!lead.holds(&project, &folder), "Lead accepted a bound project thread");
     }
 }

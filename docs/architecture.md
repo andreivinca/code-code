@@ -53,6 +53,7 @@ The workspace's crates run from the foundation up: a crate only uses the ones li
 | `crates/agent-chat/host` (`agent-chat-host`) | The program that runs `agent-chat-core` on a machine, serving its clients on a local socket, or one over stdin and stdout (`bridge`), which code-code starts. |
 | `crates/agent-chat/connect` (`agent-chat-connect`) | How the chat's client reaches a host: its socket, or a `Link` code-code gives it. |
 | `crates/agent-chat/chat-ui` (`agent-chat-ui`) | The chat's view on GPUI Kit (`ChatView`) and its store, the host's client. |
+| `crates/checkout` (`code-code-checkout`) | A shared OS lock per Git checkout for agent turns and an exclusive one for branch changes. Both the engine and the chat host use it independently. |
 | `crates/core` (`code-code-core`) | The engine. No UI dependency: it compiles and runs without a display. |
 | `crates/mcp` (`code-code-mcp`) | The MCP server and its tools, over the engine. |
 | `crates/gui` (`code-code-gui`) | The desktop app on GPUI Kit: views of the engine's state. |

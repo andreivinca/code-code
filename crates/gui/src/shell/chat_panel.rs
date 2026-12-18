@@ -14,6 +14,7 @@ use agent_chat_ui::store::ProjectGit;
 use code_code_chat::bindings::{self, Proposal};
 use code_code_chat::link::Opener;
 use code_code_core::Ide;
+use code_code_core::ide::ChatSelection;
 use code_code_core::events::WorkspaceId;
 use code_code_core::runtime::Model;
 use code_code_core::state::{ChatProject, SharedState};
@@ -106,48 +107,36 @@ impl ChatPanel {
     /// machine's host the first time, open at `thread` when one is given; else hide the
     /// panel, the title bar still naming the thread of `active`'s chat. The chats of
     /// projects no longer `listed` go.
-    pub(super) fn show(&mut self, active: Option<ShownChat>, visible: bool, thread: Option<String>, listed: &[ChatProject], window: &mut Window, cx: &mut Context<Self>) {
+    pub(super) fn show(&mut self, active: Option<ShownChat>, visible: bool, selection: Option<ChatSelection>, listed: &[ChatProject], window: &mut Window, cx: &mut Context<Self>) {
         self.chats.retain(|project, _| listed.contains(project));
-        let was_active = std::mem::replace(&mut self.active, active.as_ref().map(|chat| chat.project.clone()));
-        if self.active != was_active {
-            self.ask_for_shown_thread(window, cx);
-        }
+        self.active = active.as_ref().map(|chat| chat.project.clone());
         self.shown_workspace = active.as_ref().and_then(|chat| chat.workspace);
-        let chat = active.filter(|_| visible);
-        let before = std::mem::replace(&mut self.shown, chat.as_ref().map(|chat| chat.project.clone()));
+        let reveal = matches!(selection, Some(ChatSelection::Reveal(_)));
+        let chat = active.filter(|_| visible || reveal);
+        let before = std::mem::replace(&mut self.shown, chat.as_ref().filter(|_| visible).map(|chat| chat.project.clone()));
         if let Some(ShownChat { project, kind, dir, index, .. }) = chat {
             self.open_chat(project.clone(), kind, dir, window, cx);
             if before.as_ref() != Some(&project) {
                 self.propose_new_threads(project.clone(), index, cx);
             }
-            match self.when_shown.take_if(|(waiting, _)| *waiting == project) {
-                Some((_, WhenShown::Threads)) => self.chats[&project].show_threads(cx),
-                Some((_, WhenShown::NewThread)) => self.chats[&project].start_new_thread(cx),
+        }
+        if let Some(chat) = self.active.as_ref().and_then(|active| self.chats.get(active)) {
+            match selection {
+                Some(ChatSelection::Open(id)) => chat.open_thread(id, cx),
+                Some(ChatSelection::Reveal(id)) => chat.reveal_presented(id, cx),
+                Some(ChatSelection::Original) => chat.leave_own_workspace(cx),
                 None => {}
             }
         }
-        if let (Some(thread), Some(shown)) = (thread, self.shown.as_ref().and_then(|shown| self.chats.get(shown))) {
-            shown.open_thread(thread, cx);
+        if let Some(project) = &self.shown {
+            match self.when_shown.take_if(|(waiting, _)| waiting == project) {
+                Some((_, WhenShown::Threads)) => self.chats[project].show_threads(cx),
+                Some((_, WhenShown::NewThread)) => self.chats[project].start_new_thread(cx),
+                None => {}
+            }
         }
         self.show_git(cx);
         cx.notify();
-    }
-
-    /// Have the chat of the project shown, now that it shows, ask the window to show the
-    /// project with the workspace of the thread it shows, as it does each time it shows
-    /// another. Done once the panel's update is over, since showing a project updates
-    /// the panels.
-    fn ask_for_shown_thread(&self, window: &mut Window, cx: &mut Context<Self>) {
-        let Some(project) = self.active.clone() else {
-            return;
-        };
-        let Some((shown, store)) = self.chats.get(&project).and_then(|chat| chat.shown_request(cx)) else {
-            return;
-        };
-        let shell = self.shell.clone();
-        window.defer(cx, move |window, cx| {
-            let _ = shell.update(cx, |shell, cx| shell.select_chat_thread(project, shown, store, window, cx));
-        });
     }
 
     /// Have the chat of the project shown list the branch and changed files of the
@@ -269,17 +258,9 @@ impl ChatPanel {
         true
     }
 
-    /// Have the chat of `project`, if open, leave a thread working elsewhere than in the
-    /// project's original workspace for its list.
-    pub(super) fn leave_own_workspace(&self, project: &ChatProject, cx: &mut App) {
-        if let Some(chat) = self.chats.get(project) {
-            chat.leave_own_workspace(cx);
-        }
-    }
-
     /// Whether the chat of `project` shows its thread `thread`.
     pub(super) fn shows_thread(&self, project: &ChatProject, thread: &ThreadId, cx: &App) -> bool {
-        self.chats.get(project).and_then(|chat| chat.shown_thread(cx)).as_ref() == Some(thread)
+        self.active.as_ref() == Some(project) && self.chats.get(project).and_then(|chat| chat.shown_thread(cx)).as_ref() == Some(thread)
     }
 
     /// Open the chat of `chat`'s project at `thread`, which the project showed last with

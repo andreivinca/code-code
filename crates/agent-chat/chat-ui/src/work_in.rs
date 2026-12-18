@@ -87,6 +87,8 @@ struct Snapshot {
     /// Whether it may still move between the project's checkout and a worktree: it has
     /// sent nothing yet.
     movable: bool,
+    /// The destination the user can explicitly confirm after a refused move.
+    confirm: Option<u64>,
     /// The branch checked out in the project's checkout now.
     local_branch: String,
     /// The branch the thread works on, or will.
@@ -157,20 +159,22 @@ impl WorkInPicker {
             .iter()
             .find(|thread| thread.id == self.thread_id)?;
         let origin = thread.checkout_origin.clone()?;
-        let local_branch = store
-            .git()
-            .and_then(|git| git.branch.clone())
-            .unwrap_or_else(|| origin.base_branch.clone());
+        let checked_out = |root: &str| match &self.branches {
+            Some(Ok(branches)) => branch_at(branches, root).unwrap_or("No branch"),
+            Some(Err(_)) => "Unknown",
+            None => "…",
+        };
+        let local_branch = checked_out(&origin.repo_root).to_owned();
         let branch = match &thread.workspace {
             ThreadWorkspace::Local => local_branch.clone(),
             ThreadWorkspace::NewWorktree { .. } => origin.branch(),
-            ThreadWorkspace::Worktree { branch, .. } | ThreadWorkspace::Released { branch, .. } => {
-                branch.clone()
-            }
+            ThreadWorkspace::Worktree { path, .. } => checked_out(path).to_owned(),
+            ThreadWorkspace::Released { branch, .. } => branch.clone(),
         };
         Some(Snapshot {
             workspace: thread.workspace.clone(),
-            movable: !thread.is_started(),
+            movable: !thread.is_started() && !store.selection_loading(&thread.id),
+            confirm: store.unmoved(&thread.id).map(|_| thread.workspace_revision),
             origin,
             local_branch,
             branch,
@@ -313,6 +317,14 @@ impl WorkInPicker {
             .p_1()
             .when(!phone, |d| d.min_w(px(320.)))
             .child(heading("Work in", p))
+            .when_some(snap.confirm, |menu, revision| {
+                let confirm = Choice::new("confirm-workspace", Some("Keep current workspace"), &[]);
+                menu.child(row(confirm, phone, p).on_click(cx.listener(move |this, _, _, cx| {
+                    let thread = this.thread_id.clone();
+                    this.store.update(cx, |store, cx| store.confirm_workspace(thread, revision, cx));
+                    cx.emit(WorkInEvent::Close);
+                })).test_support())
+            })
             .child(
                 row(local_choice, phone, p)
                     .on_hover(cx.listener(|this, hovered: &bool, window, cx| {
@@ -531,6 +543,12 @@ impl Render for WorkInPicker {
             )
             .into_any_element()
     }
+}
+
+/// Match paths reported by the host. The menu may run on another machine.
+fn branch_at<'a>(branches: &'a [ThreadBranch], root: &str) -> Option<&'a str> {
+    branches.iter().find(|branch| branch.checked_out_in.as_deref() == Some(root))
+        .map(|branch| branch.name.as_str())
 }
 
 /// Whether the thread of `snap` can be put on `branch`: the one it is on, or one checked
@@ -758,4 +776,22 @@ fn row(choice: Choice, phone: bool, p: &Palette) -> Stateful<gpui_kit::Div> {
     shown
         .items_start()
         .child(lines.flex_1().min_w_0().gap_0p5())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn original_and_selected_branch_labels_follow_their_own_checkouts() {
+        let mut branches = [
+            ThreadBranch { name: "feature".into(), checked_out_in: Some("/work".into()) },
+            ThreadBranch { name: "develop".into(), checked_out_in: Some("/original".into()) },
+        ];
+        assert_eq!(branch_at(&branches, "/original"), Some("develop"));
+        branches[1].name = "release".into();
+        assert_eq!(branch_at(&branches, "/original"), Some("release"));
+        assert_eq!(branch_at(&branches, "/work"), Some("feature"));
+        assert_eq!(branch_at(&branches, "/detached"), None);
+    }
 }

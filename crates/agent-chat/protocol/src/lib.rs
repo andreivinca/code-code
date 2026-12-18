@@ -276,6 +276,12 @@ pub enum Request {
         #[serde(default, skip_serializing_if = "Option::is_none")]
         branch: Option<String>,
     },
+    /// Change the branch only in the checkout the sender observed.
+    SetThreadBranchAt {
+        thread_id: ThreadId,
+        expected_revision: u64,
+        branch: Option<String>,
+    },
     /// Have a thread made with its project's commit pinned work where `work_in`
     /// says, before its first message: a worktree of its own is made at once, or
     /// checked when it was made before. Refused when the thread is no longer at
@@ -313,6 +319,13 @@ pub enum Request {
         owner: String,
         #[serde(default)]
         query: Option<String>,
+    },
+    /// Filter a project's or the Lead's chat, including its conversations in other
+    /// folders, before picking the latest thread or applying the history limit.
+    ListChatThreads {
+        project_id: ProjectId,
+        owner: Option<String>,
+        elsewhere: Vec<String>,
     },
     SendMessage {
         thread_id: ThreadId,

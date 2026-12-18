@@ -240,6 +240,9 @@ pub struct Thread {
     /// made before the host counted.
     #[serde(default)]
     pub workspace_revision: u64,
+    /// A successful private checkout was recorded, even if the draft has since left it.
+    #[serde(default)]
+    pub private_created: bool,
     /// The branch of the checkout it works in when its agent last started a turn
     /// there; its agent is told at its next turn when another thread, the IDE or Git
     /// switched it since. `None` outside Git and before its first turn.
@@ -422,6 +425,21 @@ impl Thread {
         self.started_at_ms.is_some() || self.native_session_id.is_some()
     }
 
+    /// Lead conversations and legacy conversations without a project binding.
+    pub fn belongs_to_lead(&self) -> bool {
+        self.ide_binding.is_none() && self.role != Some(ChatRole::Project)
+    }
+
+    /// Listing, selecting the latest and addressing a thread by ID use one scope.
+    /// A remembered ID in another folder still has to belong to this chat.
+    pub fn belongs_to_chat(&self, folder: &ProjectId, owner: Option<&str>, elsewhere: &[String]) -> bool {
+        let belongs = match owner {
+            Some(owner) => self.belongs_to_project(owner, None),
+            None => self.belongs_to_lead(),
+        };
+        belongs && (self.project_id == *folder || elsewhere.contains(&self.id.0))
+    }
+
     /// Whether it is listed among the threads of the IDE project `owner`, of `kind`
     /// when that is known: bound to it, or bound to none (every project of its folder
     /// shares those), and not the Lead's.
@@ -488,6 +506,7 @@ impl Thread {
             ide_binding,
             checkout_origin,
             workspace_revision,
+            private_created,
             seen_branch,
         } = self;
         Thread {
@@ -521,6 +540,7 @@ impl Thread {
             ide_binding: ide_binding.clone(),
             checkout_origin: checkout_origin.clone(),
             workspace_revision: *workspace_revision,
+            private_created: *private_created,
             seen_branch: seen_branch.clone(),
         }
     }

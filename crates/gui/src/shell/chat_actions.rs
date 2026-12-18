@@ -11,7 +11,7 @@ use std::path::{Path, PathBuf};
 use agent_chat_ui::panel::agent::AgentView;
 use agent_chat_ui::store::AppStore;
 use code_code_core::Ide;
-use code_code_core::ide::{ResolvedWorkspace, WorkspaceRequest};
+use code_code_core::ide::ResolvedWorkspace;
 use code_code_core::state::ChatProject;
 use code_code_core::workspace::Command;
 use gpui_kit::*;
@@ -56,13 +56,14 @@ pub(super) struct ChatTarget {
     pub(super) thread: ThreadId,
     /// Where it worked then.
     pub(super) shown: ShownThread,
+    store: WeakEntity<AppStore>,
 }
 
 impl ChatTarget {
     /// The thread `thread` of the chat of `owner`, as its `store` keeps it now.
-    pub(super) fn of(owner: ChatProject, thread: &ThreadId, store: &AppStore) -> Self {
-        let shown = ShownThread::of(store.workspace.threads.iter().find(|listed| listed.id == *thread));
-        Self { owner, thread: thread.clone(), shown }
+    pub(super) fn of(owner: ChatProject, thread: &ThreadId, store: &Entity<AppStore>, cx: &App) -> Self {
+        let shown = ShownThread::of(store.read(cx), thread);
+        Self { owner, thread: thread.clone(), shown, store: store.downgrade() }
     }
 }
 
@@ -70,19 +71,16 @@ impl Shell {
     /// Do `action`, asked by the chat of a project for its thread `target`, in the
     /// workspace that thread works in.
     pub(super) fn chat_action(&mut self, target: ChatTarget, action: ChatAction, window: &mut Window, cx: &mut Context<Self>) {
-        let request = match &target.shown {
-            ShownThread::Original => WorkspaceRequest::Original(target.owner.clone()),
-            ShownThread::Own(binding) => WorkspaceRequest::Bound { owner: target.owner.clone(), binding: Box::new(binding.clone()) },
-            ShownThread::Pending(_) => {
-                self.show_error(action.failure(), "This thread's workspace is not made yet: it is once its first message is sent.", cx);
-                return;
-            }
+        let Some(request) = target.shown.request(target.owner.clone()) else {
+            self.show_error(action.failure(), "This thread's workspace is not available yet.", cx);
+            return;
         };
+        let generation = self.ide.read().selection_generation();
         let ide = self.ide.clone();
         cx.spawn_in(window, async move |this, cx| {
             let resolved = Ide::resolve_workspace(&ide, request).await;
             let _ = this.update_in(cx, |this, window, cx| match resolved {
-                Ok(resolved) => this.act_in(&target, &resolved, action, window, cx),
+                Ok(resolved) => this.act_in(generation, &target, &resolved, action, window, cx),
                 Err(error) => this.show_error(action.failure(), &format!("{error:#}"), cx),
             });
         })
@@ -92,7 +90,14 @@ impl Shell {
     /// Do `action` in `resolved`, the workspace of `target`: a command runs there; what
     /// is shown shows there, the project showing it, while the chat still shows the
     /// thread.
-    fn act_in(&mut self, target: &ChatTarget, resolved: &ResolvedWorkspace, action: ChatAction, window: &mut Window, cx: &mut Context<Self>) {
+    fn act_in(&mut self, generation: u64, target: &ChatTarget, resolved: &ResolvedWorkspace, action: ChatAction, window: &mut Window, cx: &mut Context<Self>) {
+        let Some(store) = target.store.upgrade() else {
+            return;
+        };
+        if ShownThread::of(store.read(cx), &target.thread) != target.shown || self.ide.read().validate_workspace(resolved).is_err() {
+            self.show_error(action.failure(), "The thread's workspace changed. Try again.", cx);
+            return;
+        }
         let showing = match action {
             ChatAction::Run { title, command } => {
                 let running = resolved.handle.send(Command::RunInNewTerminal { title, command });
@@ -102,23 +107,18 @@ impl Shell {
                     }
                 })
                 .detach();
-                None
-            }
-            ChatAction::Show(showing) => Some(showing),
-        };
-        if !self.chat.read(cx).shows_thread(&target.owner, &target.thread, cx) {
-            return;
-        }
-        if self.ide.read().current().map(|handle| handle.id()) != Some(resolved.handle.id()) {
-            self.selection += 1;
-            if let Err(error) = self.ide.update(|ide| ide.present(resolved)) {
-                self.show_error("Could not show the thread's workspace", &format!("{error:#}"), cx);
                 return;
             }
-            self.notice = None;
-            self.sync(window, cx);
+            ChatAction::Show(showing) => showing,
+        };
+        if self.ide.read().selection_generation() != generation
+            || self.ide.read().current().map(|handle| handle.id()) != Some(resolved.handle.id())
+            || !self.chat.read(cx).shows_thread(&target.owner, &target.thread, cx)
+            || store.read(cx).requested_thread() != Some(&target.thread)
+        {
+            return;
         }
-        let (Some(showing), Some(view)) = (showing, self.views.get(&resolved.handle.id()).cloned()) else {
+        let Some(view) = self.views.get(&resolved.handle.id()).cloned() else {
             return;
         };
         match showing {

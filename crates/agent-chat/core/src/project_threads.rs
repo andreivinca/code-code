@@ -521,7 +521,8 @@ mod tests {
         async fn set_branch(&self, id: &ThreadId, branch: Option<&str>) -> CoreResult<Thread> {
             thread(
                 self.core
-                    .handle(Request::SetThreadBranch {
+                    .handle(Request::SetThreadBranchAt {
+                        expected_revision: self.stored(id).await.workspace_revision,
                         thread_id: id.clone(),
                         branch: branch.map(str::to_owned),
                     })
@@ -1226,8 +1227,8 @@ mod tests {
         let seen = host.stored(&first.id).await.seen_branch;
         assert_eq!(seen.as_deref(), Some("develop"));
 
-        let (root, _) = crate::worktrees::checkout_of(&host.fixture.repo).unwrap();
-        let working = host.core.checkout_gates().enter_turn(root).unwrap();
+        let root = crate::worktrees::checkout_root(&host.fixture.repo).unwrap();
+        let working = crate::checkout_gates::enter_turn(root).unwrap();
         let refused = host.set_branch(&second.id, Some("feature")).await.unwrap_err();
         assert_eq!(refused.code, ErrorCode::Conflict);
         assert_eq!(host.checked_out(&host.fixture.repo), "develop");
@@ -1244,8 +1245,8 @@ mod tests {
             &item.body,
             ItemBody::Notice { text, .. } if text.contains("from develop to feature")
         )));
-        let (root, _) = crate::worktrees::checkout_of(&host.fixture.repo).unwrap();
-        drop(host.core.checkout_gates().enter_switch(root).unwrap());
+        let root = crate::worktrees::checkout_root(&host.fixture.repo).unwrap();
+        drop(crate::checkout_gates::enter_switch(root).unwrap());
     }
 
     #[tokio::test]
@@ -1325,6 +1326,14 @@ mod tests {
         .unwrap();
         assert_eq!((lead.role, lead.ide_binding), (Some(ChatRole::Lead), None));
 
+        let lead_threads = listed(host.core.handle(Request::ListChatThreads {
+            project_id: host.project.clone(),
+            owner: None,
+            elsewhere: vec![mine.id.0.clone()],
+        }).await);
+        assert!(lead_threads.contains(&lead.id.0) && lead_threads.contains(&legacy.id.0));
+        assert!(!lead_threads.contains(&mine.id.0) && !lead_threads.contains(&theirs.id.0));
+
         let owner = mine.ide_binding.clone().unwrap().project_path;
         let listed = listed(
             host.core
@@ -1361,6 +1370,73 @@ mod tests {
                 .unwrap_err()
                 .code,
             ErrorCode::BadRequest
+        );
+    }
+
+    #[tokio::test]
+    async fn a_draft_cannot_adopt_an_unrelated_checkout_at_its_reserved_path() {
+        let host = Host::new().await;
+        let draft = host.pinned_thread(REUSE_ORIGINAL, "plus-1").await.unwrap();
+        let path = host.worktree_of(&draft);
+        host.fixture
+            .git(&["worktree", "add", "-b", "unrelated", path.to_str().unwrap()]);
+        let answer = host.choose(&draft.id, 1, own()).await;
+        assert!(answer.is_err(), "adopted {:?}", answer.unwrap().workspace);
+    }
+
+    #[tokio::test]
+    async fn a_switch_refuses_all_three_ways_to_start_a_turn() {
+        let host = Host::new().await;
+        let draft = host.pinned_thread(REUSE_ORIGINAL, "plus-1").await.unwrap();
+        let root = crate::worktrees::checkout_root(Path::new(&draft.cwd)).unwrap();
+        let _busy = crate::checkout_gates::enter_switch(root).unwrap();
+        assert!(host.send_at(&draft.id, 1, "composer").await.is_err());
+        assert!(host.core.handle(Request::Steer {
+            thread_id: draft.id.clone(),
+            text: "MCP".into(),
+            attachments: Vec::new(),
+        }).await.is_err());
+        let reply = host
+            .core
+            .handle(Request::Enqueue {
+                thread_id: draft.id,
+                text: "MCP".into(),
+                attachments: Vec::new(),
+            })
+            .await;
+        assert!(
+            reply.is_err(),
+            "MCP started during branch switch, harness cwd={:?}",
+            host.agent.cwds.lock().unwrap()
+        );
+    }
+
+    #[tokio::test]
+    async fn a_delayed_branch_switch_cannot_follow_a_draft_back_to_local() {
+        let host = Host::new().await;
+        host.fixture.git(&["branch", "feature"]);
+        let draft = host.pinned_thread(REUSE_ORIGINAL, "plus-1").await.unwrap();
+        let worktree = host.choose(&draft.id, 1, own()).await.unwrap();
+        let delayed = Request::SetThreadBranchAt {
+            expected_revision: worktree.workspace_revision,
+            thread_id: draft.id.clone(),
+            branch: Some("feature".into()),
+        };
+        host.choose(&draft.id, worktree.workspace_revision, WorkIn::Local)
+            .await
+            .unwrap();
+        let legacy = Request::SetThreadBranch {
+            thread_id: draft.id.clone(),
+            branch: Some("feature".into()),
+        };
+        assert!(host.core.handle(legacy).await.is_err());
+        let reply = host.core.handle(delayed).await;
+        assert!(reply.is_err());
+        assert_eq!(
+            host.checked_out(&host.fixture.repo),
+            "develop",
+            "switch intended for W was applied to Local, request accepted={}",
+            reply.is_ok()
         );
     }
 }

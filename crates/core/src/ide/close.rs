@@ -116,21 +116,30 @@ impl Ide {
         Ok(CloseReview { owner: project.chat_project(), owner_generation: project.generation, dirty })
     }
 
+    /// Validate every reviewed document before the first write or discard.
+    fn validate_review(&self, review: &CloseReview) -> anyhow::Result<usize> {
+        let ix = self.owner_index(&review.owner)?;
+        let current = self.review_close(ix)?;
+        anyhow::ensure!(current.owner_generation == review.owner_generation, "{} was closed and opened again since it was reviewed", review.owner.path.display());
+        anyhow::ensure!(current.dirty == review.dirty, "{} changed since it was reviewed: review its unsaved files again", self.projects[ix].name);
+        Ok(ix)
+    }
+
     /// Close the project `review` reviewed as `decision` says, checked against what is
     /// unsaved in it now. Fails, and it stays open, when it was closed meanwhile (even if
     /// opened again), or something is unsaved that the decision does not cover.
     pub fn close_reviewed(&mut self, review: &CloseReview, decision: CloseDecision) -> anyhow::Result<()> {
+        if decision == CloseDecision::Discard {
+            let ix = self.validate_review(review)?;
+            return self.remove_project(ix);
+        }
         let ix = self.owner_index(&review.owner)?;
         anyhow::ensure!(self.projects[ix].generation == review.owner_generation, "{} was closed and opened again since it was reviewed", review.owner.path.display());
         let now = self.review_close(ix)?;
         let name = &self.projects[ix].name;
-        match decision {
-            CloseDecision::Clean if !now.dirty.is_empty() => {
-                let files: Vec<String> = now.dirty.iter().map(|document| document.path.display().to_string()).collect();
-                anyhow::bail!("{} file(s) of {name} have unsaved changes: {}. Save them first, or discard them", files.len(), files.join(", "));
-            }
-            CloseDecision::Discard => anyhow::ensure!(now.dirty == review.dirty, "{name} changed since it was reviewed: review its unsaved files again"),
-            CloseDecision::Clean => {}
+        if !now.dirty.is_empty() {
+            let files: Vec<String> = now.dirty.iter().map(|document| document.path.display().to_string()).collect();
+            anyhow::bail!("{} file(s) of {name} have unsaved changes: {}. Save them first, or discard them", files.len(), files.join(", "));
         }
         self.remove_project(ix)
     }
@@ -140,6 +149,7 @@ impl Ide {
     pub async fn save_and_close(ide: &Model<Ide>, review: &CloseReview) -> anyhow::Result<()> {
         let handles: Vec<WorkspaceHandle> = {
             let ide = ide.read();
+            ide.validate_review(review)?;
             let ids = review.workspaces();
             ide.loaded().into_iter().filter(|handle| ids.contains(&handle.id())).collect()
         };
@@ -292,5 +302,27 @@ mod tests {
         runtime::block_on(Ide::close_as_reviewed(&ide, &review, ReviewedClose::Save)).unwrap();
         assert!(ide.read().projects().is_empty());
         assert!(std::fs::read_to_string(checkout.worktree.join("app").join("lib.rs")).unwrap().contains("changed"));
+    }
+
+    #[test]
+    fn save_rejects_an_edit_after_review() {
+        let scratch = Scratch::new("save-after");
+        let (app, _) = repository(&scratch);
+        let ide = Ide::in_memory(Plugins::new(Vec::new(), Vec::new()));
+        let (ix, _) = opened(&ide, &app);
+        let original = ide.update(|ide| ide.loaded_workspace(ix)).unwrap();
+        let file = app.join("lib.rs");
+        edit(&original, &file);
+        let review = ide.read().review_close(ix).unwrap();
+        edit(&original, &file);
+        let answer = runtime::block_on(Ide::save_and_close(&ide, &review));
+        assert_eq!(std::fs::read_to_string(&file).unwrap(), "fn main() {}\n");
+        assert_eq!(ide.read().projects().len(), 1);
+        assert!(
+            answer.is_err(),
+            "answer={answer:?}, open={}, disk={:?}",
+            ide.read().projects().len(),
+            std::fs::read_to_string(file)
+        );
     }
 }

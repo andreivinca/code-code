@@ -6,6 +6,7 @@ edition.workspace = true
 license.workspace = true
 
 [dependencies]
+uuid.workspace = true
 code-code-core.workspace = true
 code-code-remote-protocol.workspace = true
 anyhow.workspace = true

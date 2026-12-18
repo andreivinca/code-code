@@ -27,12 +27,12 @@ impl ProjectBranches {
 }
 
 impl ThreadBranches for ProjectBranches {
-    fn switch(&self, thread: ThreadId, branch: String, cx: &mut App) -> Task<anyhow::Result<()>> {
+    fn switch(&self, thread: ThreadId, revision: u64, branch: String, cx: &mut App) -> Task<anyhow::Result<()>> {
         let Some(machine) = self.machine.upgrade() else {
             return Task::ready(Err(anyhow::anyhow!("The machine was removed")));
         };
         let project = self.project.clone();
-        let switching = machine.read(cx).with_session(move |session| tools::switch_thread_branch(session, project, thread.0, branch));
+        let switching = machine.read(cx).with_session(move |session| tools::switch_thread_branch(session, project, thread.0, revision, branch));
         cx.foreground_executor().spawn(switching)
     }
 }

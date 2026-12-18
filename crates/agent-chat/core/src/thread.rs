@@ -3,7 +3,7 @@
 //! to app ids, turns harness events into domain events, and coalesces
 //! streaming deltas into periodic item snapshots.
 
-use crate::checkout_gates::TurnPass;
+use code_code_checkout::Lease as TurnPass;
 use crate::{Core, CoreResult, internal, worktrees};
 use loft_harness::{
     HandoffContext, HarnessEvent, SessionCommand, SessionConfig, SessionHandle, TurnInput,
@@ -17,7 +17,7 @@ use loft_protocol::{
 };
 use loft_store::now_ms;
 use std::collections::{HashMap, HashSet};
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use tokio::sync::{mpsc, oneshot};
 
@@ -177,6 +177,7 @@ pub(crate) enum ThreadCmd {
     /// Have the thread work on a branch while it does not work
     /// (`Request::SetThreadBranch`).
     SetBranch {
+        expected: u64,
         branch: Option<String>,
         reply: Reply,
     },
@@ -230,7 +231,6 @@ pub(crate) fn spawn(core: Arc<Core>, thread: Thread) -> ThreadHandle {
         session_pid: None,
         restart_session: false,
         turn: None,
-        checkout_root: None,
         checkout_pass: None,
         turn_started: false,
         turn_deferred_handoff: false,
@@ -284,8 +284,6 @@ struct ThreadActor {
     /// (resuming the conversation) once it's idle.
     restart_session: bool,
     turn: Option<Turn>,
-    /// The top folder of the Git checkout the thread's last turn worked in.
-    checkout_root: Option<PathBuf>,
     /// The running turn's hold on its checkout (`checkout_gates.rs`), given back once no
     /// turn runs.
     checkout_pass: Option<TurnPass>,
@@ -328,6 +326,9 @@ impl ThreadActor {
         let mut flush = tokio::time::interval(self.core.opts().flush_interval);
         flush.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Skip);
         loop {
+            if self.turn.is_none() && self.pending_start.is_none() {
+                self.checkout_pass = None;
+            }
             tokio::select! {
                 cmd = rx.recv() => match cmd {
                     Some(ThreadCmd::Shutdown { done }) => {
@@ -348,8 +349,8 @@ impl ThreadActor {
                     }) => {
                         let _ = reply.send(self.choose_workspace(expected_revision, work_in).await);
                     }
-                    Some(ThreadCmd::SetBranch { branch, reply }) => {
-                        let _ = reply.send(self.set_branch(branch).await);
+                    Some(ThreadCmd::SetBranch { branch, expected, reply }) => {
+                        let _ = reply.send(self.set_branch(expected, branch).await);
                     }
                     Some(cmd) => {
                         if let Err(err) = self.workspace_for(&cmd).await {
@@ -407,7 +408,7 @@ impl ThreadActor {
                     }
                 },
                 event = next_event(&mut self.session) => match event {
-                    Some(event) => self.on_harness_event(event),
+                    Some(event) => self.on_harness_event(event).await,
                     None => self.on_session_lost(None, String::new()),
                 },
                 // Only while there is live text to save: an idle thread's
@@ -421,9 +422,6 @@ impl ThreadActor {
             }
             if std::mem::take(&mut self.send_next) {
                 self.send_next_queued();
-            }
-            if self.turn.is_none() && self.pending_start.is_none() {
-                self.checkout_pass = None;
             }
         }
     }
@@ -2086,7 +2084,19 @@ impl ThreadActor {
 
     // -- harness events -----------------------------------------------------
 
-    fn on_harness_event(&mut self, event: HarnessEvent) {
+    async fn on_harness_event(&mut self, event: HarnessEvent) {
+        // A harness may initiate a turn on its own, without a send command.
+        if matches!(event, HarnessEvent::TurnStarted)
+            && self.turn.is_none()
+            && self.pending_start.is_none()
+            && let Err(error) = self.hold_checkout().await
+        {
+            if let Some(session) = &self.session {
+                let _ = session.commands.send(SessionCommand::Interrupt);
+            }
+            let _ = self.notice(error.message);
+            return;
+        }
         if let Err(err) = self.apply_harness_event(event) {
             tracing::error!(thread = %self.thread.id, %err, "failed to apply harness event");
         }
@@ -2203,9 +2213,6 @@ impl ThreadActor {
                 ])?;
                 self.turn = Some(turn);
                 self.turn_started = true;
-                if let (None, Some(root)) = (&self.checkout_pass, &self.checkout_root) {
-                    self.checkout_pass = Some(self.core.checkout_gates().join_turn(root.clone()));
-                }
             }
             HarnessEvent::TurnStarted => {
                 self.turn_started = true;
@@ -2987,14 +2994,15 @@ impl ThreadActor {
             } if *revision != self.thread.workspace_revision => Err(moved()),
             ThreadCmd::SendMessage { .. }
             | ThreadCmd::SendQueued { .. }
+            | ThreadCmd::Steer { .. }
+            | ThreadCmd::Enqueue { .. }
             | ThreadCmd::LimitReset => {
-                self.ready_workspace().await?;
-                match self.turn.is_none() && self.pending_start.is_none() {
-                    true => self.hold_checkout().await,
-                    false => Ok(()),
+                if self.turn.is_none() && self.pending_start.is_none() {
+                    self.hold_checkout().await
+                } else {
+                    self.ready_workspace().await
                 }
             }
-            ThreadCmd::Steer { .. } | ThreadCmd::Enqueue { .. } => self.ready_workspace().await,
             ThreadCmd::AgentInfo { .. } => match self.thread.workspace {
                 ThreadWorkspace::NewWorktree { .. } => Err(unprepared()),
                 _ => self.ready_workspace().await,
@@ -3008,16 +3016,31 @@ impl ThreadActor {
     /// last turn: another thread, the IDE or Git switched it, maybe while the host was
     /// not running. A folder outside Git is held by nothing.
     async fn hold_checkout(&mut self) -> CoreResult<()> {
+        let draft = matches!(self.thread.workspace, ThreadWorkspace::NewWorktree { .. });
+        if draft {
+            self.ready_workspace().await?;
+        }
         let dir = PathBuf::from(&self.thread.cwd);
-        let found = tokio::task::spawn_blocking(move || worktrees::checkout_of(&dir))
-            .await
-            .map_err(internal)?;
-        let Some((root, branch)) = found else {
-            self.checkout_root = None;
+        let held = tokio::task::spawn_blocking(move || {
+            let Some(root) = worktrees::checkout_root(&dir) else {
+                return Ok::<_, ErrorBody>(None);
+            };
+            let pass = crate::checkout_gates::enter_turn(root.clone())?;
+            let branch = worktrees::checked_out(&root).ok();
+            Ok(Some((pass, branch)))
+        })
+        .await
+        .map_err(internal)??;
+        if !draft {
+            self.ready_workspace().await?;
+        }
+        let Some((pass, branch)) = held else {
+            if self.thread.checkout_origin.is_some() {
+                return Err(moved());
+            }
             return Ok(());
         };
-        self.checkout_pass = Some(self.core.checkout_gates().enter_turn(root.clone())?);
-        self.checkout_root = Some(root);
+        self.checkout_pass = Some(pass);
         if branch == self.thread.seen_branch {
             return Ok(());
         }
@@ -3080,6 +3103,11 @@ impl ThreadActor {
             return Ok(());
         };
         let mut candidate = self.thread.clone();
+        if let Some(origin) = candidate.checkout_origin.as_ref()
+            && checkout.path == worktrees::worktree_path(&self.core.opts().worktrees_dir, origin)
+        {
+            candidate.private_created = true;
+        }
         work_in(&mut candidate, checkout);
         if candidate.cwd == self.thread.cwd && candidate.workspace == self.thread.workspace {
             return Ok(());
@@ -3124,6 +3152,11 @@ impl ThreadActor {
         }
         let root = self.core.opts().worktrees_dir.clone();
         let mut candidate = self.thread.clone();
+        if let ThreadWorkspace::Worktree { path, .. } = &self.thread.workspace
+            && Path::new(path) == worktrees::worktree_path(&root, &origin)
+        {
+            candidate.private_created = true;
+        }
         match work_in {
             WorkIn::Local => {
                 let project = self
@@ -3143,10 +3176,12 @@ impl ThreadActor {
             WorkIn::NewWorktree { branch } => {
                 origin.worktree_branch = branch.filter(|branch| *branch != origin.own_branch());
                 let making = origin.clone();
-                let ready = tokio::task::spawn_blocking(move || worktrees::own(&root, &making))
+                let created = candidate.private_created;
+                let ready = tokio::task::spawn_blocking(move || worktrees::own(&root, &making, created))
                     .await
                     .map_err(internal)?
                     .map_err(refused)?;
+                candidate.private_created = true;
                 candidate.checkout_origin = Some(origin);
                 work_in_worktree(&mut candidate, ready);
             }
@@ -3173,7 +3208,10 @@ impl ThreadActor {
     /// project's checkout or its worktree, switches to it as `git switch` does, forcing
     /// nothing, while no agent works in that checkout, and the agent of a thread that
     /// has started is told with its next message.
-    async fn set_branch(&mut self, branch: Option<String>) -> CoreResult<Response> {
+    async fn set_branch(&mut self, expected: u64, branch: Option<String>) -> CoreResult<Response> {
+        if expected != self.thread.workspace_revision {
+            return Err(moved());
+        }
         let (mut origin, folder) = self.branch_switch()?;
         let Some(folder) = folder else {
             origin.worktree_branch = branch.filter(|branch| *branch != origin.own_branch());
@@ -3202,7 +3240,7 @@ impl ThreadActor {
             .ok_or_else(|| {
                 refused(anyhow::anyhow!("{} is in no Git repository", folder.display()))
             })?;
-        let switching = self.core.checkout_gates().enter_switch(root)?;
+        let switching = crate::checkout_gates::enter_switch(root)?;
         let before = tokio::task::spawn_blocking(move || worktrees::switch(&folder, &origin, &to))
             .await
             .map_err(internal)?

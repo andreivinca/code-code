@@ -115,15 +115,20 @@ impl RemoteWorkspace for CodeCodeWorkspace {
     }
 
     fn call_tool(&self, name: String, args: Value) -> LocalFuture<anyhow::Result<Value>> {
-        let host = self.reach.host(&self.machine);
-        let (path, of) = (self.project.path.clone(), self.replica.read().of().clone());
-        Box::pin(async move {
-            match of {
-                CopyOf::Project => host.call_tool(name, args).await,
-                CopyOf::Thread(Some(target)) => host.call_thread_tool(path, target, name, args).await,
-                CopyOf::Thread(None) => anyhow::bail!("No thread of the chat works in this workspace any more"),
+        match self.replica.read().of().clone() {
+            CopyOf::Project => {
+                let host = self.reach.host(&self.machine);
+                Box::pin(async move { host.call_tool(name, args).await })
             }
-        })
+            CopyOf::Thread(Some(target)) => self.call_thread_tool(target, name, args),
+            CopyOf::Thread(None) => Box::pin(async { anyhow::bail!("No thread of the chat works in this workspace any more") }),
+        }
+    }
+
+    fn call_thread_tool(&self, target: ThreadTarget, name: String, args: Value) -> LocalFuture<anyhow::Result<Value>> {
+        let host = self.reach.host(&self.machine);
+        let path = self.project.path.clone();
+        Box::pin(async move { host.call_thread_tool(path, target, name, args).await })
     }
 
     fn thread_workspace(&self, target: ThreadTarget) -> Rc<dyn RemoteWorkspace> {

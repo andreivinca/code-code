@@ -411,7 +411,9 @@ impl ProjectScreen {
         let Some(shown) = chat.view.read(cx).shown_thread(cx) else {
             return;
         };
-        let route = Route::of(&shown, chat.store.read(cx).workspace.threads.iter().find(|thread| thread.id == shown));
+        let store = chat.store.read(cx);
+        let thread = store.listed_threads().find(|thread| thread.id == shown);
+        let route = Route::of(&shown, thread.filter(|_| !store.workspace_moving(&shown)));
         if self.project.is_none() || route == self.route {
             return;
         }

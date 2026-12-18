@@ -35,6 +35,7 @@ pub use checkouts::{checkout_root, checkout_switched, switch_checkout_branch};
 pub use close::{CloseDecision, CloseReview, DirtyDocument, ProjectReview};
 pub use entries::{MachineEntry, ProjectEntry};
 pub use thread_workspaces::{BindingState, PreparedTarget, RemoteDestination, ResolvedWorkspace, ThreadBinding, ThreadCheckout, WorkspaceKey, WorkspaceRequest};
+pub use window::ChatSelection;
 pub use worktrees::WorktreeSwitch;
 
 use crate::events::{Event, Events, FrontendId};
@@ -84,7 +85,9 @@ pub struct Ide {
     not_restored: Vec<NotRestored>,
     /// The thread of the chat shown that the window's Chat panel is asked to open,
     /// until the window takes it.
-    chat_thread: Option<String>,
+    chat_selection: Option<ChatSelection>,
+    /// Changes on every navigation, including reveals originating outside the GUI.
+    selection_generation: u64,
     /// Which workspace of the project shown shows, and for which thread of its chat.
     presented: Presented,
 }
@@ -200,7 +203,8 @@ impl Ide {
             frontend: FrontendId::next(),
             activity: activity.clone(),
             not_restored,
-            chat_thread: None,
+            chat_selection: None,
+            selection_generation: 0,
             presented: Presented::default(),
         });
         activity::watch(&ide, &activity);
@@ -340,6 +344,8 @@ impl Ide {
     /// time; a remote project connects the first time.
     pub fn activate(&mut self, ix: usize) -> anyhow::Result<()> {
         let local = self.enter(ix)?;
+        self.begin_selection();
+        self.chat_selection = Some(ChatSelection::Original);
         self.presented = Presented::default();
         if let Some(workspace) = local {
             workspace.update(|w| w.request_focus(Focus::Default));
@@ -483,6 +489,7 @@ impl Ide {
     fn detach_project(&mut self, ix: usize) {
         self.projects.remove(ix).shutdown();
         if self.active == Some(ix) {
+            self.begin_selection();
             self.presented = Presented::default();
         }
         self.active = match self.active {

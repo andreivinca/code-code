@@ -74,9 +74,6 @@ pub(super) struct AgentChat {
     _events: Subscription,
     /// Remembers the thread shown whenever it changes.
     _shown: Subscription,
-    /// Has a project's chat's project show the workspace of the thread shown, whenever
-    /// that changes; `None` for the Lead's chat.
-    _follow: Option<Subscription>,
     /// The thread switch, when the window's title bar shows it rather than the chat's
     /// header (a project's chat).
     title: Option<Entity<TitleSwitch>>,
@@ -105,6 +102,9 @@ impl AgentChat {
         store.update(cx, |store, _| store.set_agent_choices(Rc::new(choices)));
         let active = ChatActiveThreads::new(ide.clone(), machine.clone(), dir.clone(), owner.clone());
         store.update(cx, |store, _| store.set_active_threads(Rc::new(active)));
+        if matches!(of, ChatOf::Project { .. }) {
+            store.update(cx, |store, _| store.coordinate_selection());
+        }
         if let Some(thread) = last {
             view.update(cx, |view, cx| view.open_listed(ThreadId(thread), cx));
         }
@@ -117,60 +117,32 @@ impl AgentChat {
             let branches = ChatBranches::new(ide.clone(), project.clone());
             store.update(cx, |store, _| store.set_thread_branches(Rc::new(branches)));
         }
-        let follow = match of {
-            ChatOf::Lead(_) => None,
-            ChatOf::Project { project, .. } => Some(Self::follow_shown(&view, &store, project, shell.clone(), window, cx)),
-        };
         windows::embed(window.window_handle(), &store, cx);
         let events = cx.subscribe_in(&store, window, move |_, store, event: &StoreEvent, window, cx| {
             Self::follow(event, store, &shell, machine.as_deref(), project.as_ref(), window, cx);
         });
-        Self { view, store, _events: events, _shown: shown, _follow: follow, title: None }
+        Self { view, store, _events: events, _shown: shown, title: None }
     }
 
-    /// Ask `shell` to show `project` with the workspace of the thread `view` shows, from
-    /// `store`, each time it changes: when the view shows another thread, and when the
-    /// host says where the thread works changed (its worktree was made, it moved). While
-    /// the view shows its list, the project goes on showing the last one's, which is
-    /// asked for again once it shows. Done once the chat's update is over, since showing
-    /// a project updates the panels holding it.
-    fn follow_shown<T: 'static>(view: &Entity<ChatView>, store: &Entity<AppStore>, project: ChatProject, shell: WeakEntity<Shell>, window: &mut Window, cx: &mut Context<T>) -> Subscription {
-        let view = view.clone();
-        let mut followed: Option<(ThreadId, ShownThread)> = None;
-        cx.observe_in(store, window, move |_, store, window, cx| {
-            let Some(id) = view.read(cx).shown_thread(cx) else {
-                followed = None;
-                return;
-            };
-            let shown = ShownThread::of(store.read(cx).workspace.threads.iter().find(|thread| thread.id == id));
-            if followed.as_ref().is_some_and(|(followed, was)| *followed == id && *was == shown) {
-                return;
-            }
-            followed = Some((id, shown.clone()));
-            let (shell, project, store) = (shell.clone(), project.clone(), store.downgrade());
-            window.defer(cx, move |window, cx| {
-                let _ = shell.update(cx, |shell, cx| shell.select_chat_thread(project, shown, store, window, cx));
-            });
-        })
+    /// A reveal from the engine is already resolved. It must not issue another request.
+    pub(super) fn reveal_presented(&self, thread: String, cx: &mut App) {
+        self.view.update(cx, |view, cx| view.reveal_presented(ThreadId(thread), cx));
     }
 
-    /// Leave the thread shown for the list when it works elsewhere than in its
-    /// project's original workspace, which the project shows now.
+    /// Explicit parent navigation leaves a child conversation, including a pending one.
     pub(super) fn leave_own_workspace(&self, cx: &mut App) {
-        let Some(id) = self.view.read(cx).shown_thread(cx) else {
+        let store = self.store.read(cx);
+        let Some(id) = store.requested_thread() else {
+            self.store.update(cx, |store, cx| store.clear_selection(cx));
             return;
         };
-        if ShownThread::of(self.store.read(cx).workspace.threads.iter().find(|thread| thread.id == id)) != ShownThread::Original {
-            self.view.update(cx, |view, cx| view.show_threads(cx));
+        match ShownThread::of(store, id) {
+            ShownThread::Original => return,
+            ShownThread::Bound(binding) if binding.shares_original() && store.selected.as_ref() == Some(id) => return,
+            _ => {}
         }
-    }
-
-    /// Where the thread the chat shows works, and the store keeping it, for the window to
-    /// show its workspace; `None` while it shows its list.
-    pub(super) fn shown_request(&self, cx: &App) -> Option<(ShownThread, WeakEntity<AppStore>)> {
-        let id = self.view.read(cx).shown_thread(cx)?;
-        let shown = ShownThread::of(self.store.read(cx).workspace.threads.iter().find(|thread| thread.id == id));
-        Some((shown, self.store.downgrade()))
+        self.store.update(cx, |store, cx| store.clear_selection(cx));
+        self.show_threads(cx);
     }
 
     /// The thread the chat shows; `None` while it shows its list.
@@ -192,6 +164,15 @@ impl AgentChat {
     fn follow<T: 'static>(event: &StoreEvent, store: &Entity<AppStore>, shell: &WeakEntity<Shell>, machine: Option<&str>, project: Option<&ChatProject>, window: &mut Window, cx: &mut Context<T>) {
         let (shell, machine) = (shell.clone(), machine.map(str::to_string));
         let (thread_id, action) = match event {
+            StoreEvent::SelectWorkspace { thread_id } => {
+                if let Some(owner) = project.cloned() {
+                    let (thread, store) = (thread_id.clone(), store.downgrade());
+                    window.defer(cx, move |window, cx| {
+                        let _ = shell.update(cx, |shell, cx| shell.select_chat_thread(owner, thread, store, window, cx));
+                    });
+                }
+                return;
+            }
             StoreEvent::OpenFile { thread_id, rel_path } | StoreEvent::OpenTurnDiff { thread_id, path: Some(rel_path), .. } => {
                 let Some(cwd) = store.read(cx).thread_cwd(thread_id, cx) else {
                     return;
@@ -231,7 +212,7 @@ impl AgentChat {
             _ => return,
         };
         if let Some(project) = project {
-            let target = ChatTarget::of(project.clone(), thread_id, store.read(cx));
+            let target = ChatTarget::of(project.clone(), thread_id, store, cx);
             window.defer(cx, move |window, cx| {
                 let _ = shell.update(cx, |shell, cx| shell.chat_action(target, action, window, cx));
             });

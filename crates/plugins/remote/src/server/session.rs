@@ -63,8 +63,6 @@ pub(super) struct Session {
     attached: HashMap<WorkspaceId, Attached>,
     /// The reviews of unsaved files the client asked for to close a project by, by id.
     reviews: HashMap<u64, CloseReview>,
-    /// The id of the next review.
-    next_review: u64,
     /// The list of projects as the client last had it, while it watches the list.
     watched_projects: Watched<Vec<RemoteProjectInfo>>,
     /// The machines added here as the client last had them, while it watches them.
@@ -102,7 +100,6 @@ impl Session {
             hosts,
             attached: HashMap::new(),
             reviews: HashMap::new(),
-            next_review: 1,
             watched_projects: Watched(None),
             watched_machines: Watched(None),
             tunnels: HashMap::new(),
@@ -386,8 +383,10 @@ impl Session {
         let ix = self.project_index(&ide, path)?;
         let review = ide.read().review_close(ix)?;
         let unsaved = review.dirty.iter().map(|document| UnsavedDocument { path: document.path.clone(), place: document.place.label() }).collect();
-        let id = self.next_review;
-        self.next_review += 1;
+        // A dialog can outlive its connection. A new session must never
+        // interpret a confirmation from the previous session as its own.
+        let id = uuid::Uuid::new_v4().as_u64_pair().1;
+        self.reviews.retain(|_, previous| previous.owner != review.owner);
         self.reviews.insert(id, review);
         Ok(Response::CloseReview(RemoteCloseReview { review: id, unsaved }))
     }
@@ -991,7 +990,14 @@ pub(super) mod tests {
         assert!(refusal(runtime::block_on(session.close_reviewed(first.review, ReviewedClose::Discard))).contains("review them again"));
         assert!(listed());
 
+        let before_reconnect = review(&mut session);
+        drop(session);
+        write("changed since reconnect");
+        let (out, _client) = smol::channel::unbounded();
+        let mut session = Session::new(ide.downgrade(), out, Rc::new(NoTools), Hosts::default());
         let second = review(&mut session);
+        assert!(runtime::block_on(session.close_reviewed(before_reconnect.review, ReviewedClose::Discard)).is_err());
+        assert!(listed());
         runtime::block_on(session.close_reviewed(second.review, ReviewedClose::Discard)).unwrap();
         assert!(!listed());
         assert_eq!(std::fs::read_to_string(&file).unwrap(), "original");

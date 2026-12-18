@@ -9,7 +9,7 @@ use agent_chat_connect::{set_thread_branch, thread_workspace};
 use code_code_core::Ide;
 use code_code_core::chat::{ChatLink, open_here};
 use code_code_core::ide::{checkout_root, checkout_switched};
-use code_code_core::plugin::remote::LocalFuture;
+use code_code_core::plugin::remote::{LocalFuture, ThreadTarget};
 use code_code_core::runtime::Model;
 use loft_protocol::ThreadId;
 use serde_json::json;
@@ -17,12 +17,15 @@ use serde_json::json;
 use crate::runtime;
 use crate::threads::connect;
 
+/// Only sent inside a revision-checked ThreadTool. Older servers reject the unknown operation.
+pub const SWITCH_THREAD_BRANCH: &str = "switch_thread_branch";
+
 /// Have the thread `thread` of the chat's host at `link`, made with its project's commit
 /// pinned, work on `branch` while it does not work: its worktree not made yet is made on
 /// it (`None`: on a new one of its own); otherwise its folder switches to it, as
 /// `git switch` does, once no workspace loaded in `ide` of that folder's Git checkout has
 /// unsaved documents, and each of them reads its branch and files again.
-pub async fn switch_thread_branch(ide: &Model<Ide>, link: ChatLink, thread: ThreadId, branch: Option<String>) -> anyhow::Result<()> {
+pub async fn switch_thread_branch(ide: &Model<Ide>, link: ChatLink, thread: ThreadId, expected: u64, branch: Option<String>) -> anyhow::Result<()> {
     let asked = thread.clone();
     let (client, record) = runtime::run(async move {
         let client = connect(link).await?;
@@ -30,6 +33,8 @@ pub async fn switch_thread_branch(ide: &Model<Ide>, link: ChatLink, thread: Thre
         Ok((client, record))
     })
     .await?;
+    let revision = record.workspace_revision;
+    anyhow::ensure!(expected == revision, "Thread {thread} moved. Check its workspace before switching branches");
     let root = match record.checkout_folder() {
         Some(folder) => checkout_root(PathBuf::from(folder)).await,
         None => None,
@@ -37,7 +42,7 @@ pub async fn switch_thread_branch(ide: &Model<Ide>, link: ChatLink, thread: Thre
     if let Some(root) = &root {
         ide.read().ensure_checkout_saved(root)?;
     }
-    runtime::run(async move { set_thread_branch(&client, thread, branch).await }).await?;
+    runtime::run(async move { set_thread_branch(&client, thread, branch, revision).await }).await?;
     if let Some(root) = root {
         checkout_switched(ide, root, None).await;
     }
@@ -45,13 +50,14 @@ pub async fn switch_thread_branch(ide: &Model<Ide>, link: ChatLink, thread: Thre
 }
 
 /// [`switch_thread_branch`] for the thread `thread` of the project at `ix` of `ide`, on
-/// the machine the project is on: through its `set_chat_thread` tool for a remote one.
-pub fn thread_branch(ide: &Model<Ide>, ix: usize, thread: ThreadId, branch: String) -> LocalFuture<anyhow::Result<()>> {
+/// the machine the project is on: through a revision-checked thread tool for a remote one.
+pub fn thread_branch(ide: &Model<Ide>, ix: usize, thread: ThreadId, revision: u64, branch: String) -> LocalFuture<anyhow::Result<()>> {
     let remote = ide.read().projects().get(ix).and_then(|project| project.remote().map(|remote| (remote.clone(), project.path().to_path_buf())));
     if let Some((remote, project)) = remote {
-        let args = json!({ "project": project, "thread": thread.0, "branch": branch });
-        return Box::pin(async move { remote.call_tool("set_chat_thread".to_string(), args).await.map(drop) });
+        let target = ThreadTarget { thread: thread.0, revision };
+        let args = json!({ "project": project, "branch": branch });
+        return Box::pin(async move { remote.call_thread_tool(target, SWITCH_THREAD_BRANCH.to_string(), args).await.map(drop) });
     }
     let ide = ide.clone();
-    Box::pin(async move { switch_thread_branch(&ide, open_here()?, thread, Some(branch)).await })
+    Box::pin(async move { switch_thread_branch(&ide, open_here()?, thread, revision, Some(branch)).await })
 }

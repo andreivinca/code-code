@@ -368,6 +368,8 @@ mod steer_tests {
 /// App-wide UI events (e.g. a timeline row asking the panel to open a file).
 #[derive(Debug, Clone)]
 pub enum StoreEvent {
+    /// A desktop project requests a selection, or the selected destination changed.
+    SelectWorkspace { thread_id: ThreadId },
     OpenFile {
         thread_id: ThreadId,
         rel_path: String,
@@ -478,6 +480,17 @@ pub enum ConnState {
     Disconnected(String),
 }
 
+/// Only an embedded project waits for the IDE to accept a selection. While a new
+/// thread is being made, a later gesture supersedes its right to take focus.
+#[derive(Default)]
+enum Selection {
+    #[default]
+    Immediate,
+    Original,
+    Creating(String),
+    Thread(ThreadId),
+}
+
 pub struct AppStore {
     runtime: crate::host::Runtime,
     /// Where `agent-chat-host` runs, and so where every thread works.
@@ -502,6 +515,10 @@ pub struct AppStore {
     pub threads: HashMap<ThreadId, Entity<ThreadState>>,
     subs: HashMap<u64, ThreadId>,
     pub selected: Option<ThreadId>,
+    /// Desktop projects wait for the IDE to resolve the requested thread before showing it.
+    selection: Selection,
+    /// Draft moves in flight. No send or editor action may target the previous checkout.
+    pub(crate) moving: HashSet<ThreadId>,
     /// Commands an agent offers in a folder, asked without a session
     /// (Codex's skills), by (harness, folder); `None` while asking.
     pub commands: HashMap<(String, String), Option<Vec<loft_protocol::SlashCommandInfo>>>,
@@ -664,6 +681,8 @@ impl AppStore {
             threads: HashMap::new(),
             subs: HashMap::new(),
             selected: None,
+            selection: Selection::Immediate,
+            moving: Default::default(),
             commands: HashMap::new(),
             unsent: HashMap::new(),
             forking: false,
@@ -791,6 +810,7 @@ impl AppStore {
                 Ok(project) => {
                     store.folder = Some(project);
                     store.keep_selection_listed(cx);
+                    store.refresh_selection(cx);
                     cx.notify();
                 }
                 Err(err) => store.fail(format!("Couldn't open the folder: {err:#}"), cx),
@@ -804,13 +824,8 @@ impl AppStore {
     /// in another folder; any, for a window with no folder.
     pub fn lists(&self, thread: &loft_protocol::Thread) -> bool {
         let elsewhere = self.other_folders.as_ref().is_some_and(|folders| folders.has(&thread.id));
-        match (&self.defaults, &self.folder) {
-            (None, _) => true,
-            (Some(_), Some(folder)) => {
-                (thread.project_id == *folder && self.scope.holds(thread)) || elsewhere
-            }
-            (Some(_), None) => elsewhere,
-        }
+        let same_folder = self.defaults.is_none() || self.folder.as_ref() == Some(&thread.project_id);
+        (same_folder || elsewhere) && self.scope.holds(thread)
     }
 
     /// The threads the list shows, of all those the host keeps ([`Self::lists`]).
@@ -865,7 +880,7 @@ impl AppStore {
             }
             Open::New { dir, harness } => {
                 let harness = self.agent_for_new_thread(harness);
-                self.make_thread(NewThreadRequest::new(dir, harness), cx);
+                self.request_creation(dir, harness, cx);
                 return;
             }
             Open::Latest { dir, harness } => {
@@ -1066,6 +1081,7 @@ impl AppStore {
                 if Some(sub_id) == self.ws_sub {
                     self.workspace.apply_snapshot(snapshot);
                     self.on_workspace_snapshot(cx);
+                    self.refresh_selection(cx);
                     cx.notify();
                 } else if let Some(id) = self.subs.get(&sub_id)
                     && let Some(entity) = self.threads.get(id)
@@ -1075,6 +1091,13 @@ impl AppStore {
             }
             ClientEvent::Event { sub_id, event } => {
                 if Some(sub_id) == self.ws_sub {
+                    let moved = match &event.event {
+                        Event::ThreadUpdated { thread } | Event::ThreadCreated { thread } if self.requested_thread() == Some(&thread.id) => {
+                            self.workspace.threads.iter().find(|old| old.id == thread.id)
+                                .is_none_or(|old| old.workspace_revision != thread.workspace_revision || old.workspace != thread.workspace)
+                        }
+                        _ => false,
+                    };
                     let had_session = match &event.event {
                         Event::ThreadUpdated { thread } => self
                             .workspace
@@ -1107,6 +1130,9 @@ impl AppStore {
                         _ => false,
                     };
                     if self.workspace.apply_event(&event) {
+                        if moved {
+                            self.refresh_selection(cx);
+                        }
                         if let Event::ThreadUpdated { thread } = &event.event {
                             self.refresh_parent(&thread.id, cx);
                             self.follow_status(thread, before);
@@ -1250,11 +1276,9 @@ impl AppStore {
         let Some((dir, harness)) = self.defaults.clone() else {
             return;
         };
-        let left = self.selected.take();
-        self.follow_selection(left);
-        cx.notify();
+        self.clear_selection(cx);
         let harness = self.agent_for_new_thread(harness);
-        self.make_thread(NewThreadRequest::new(dir, harness), cx);
+        self.request_creation(dir, harness, cx);
     }
 
     /// Start a thread in `dir` with the agent of `thread`, a new one with no
@@ -1308,7 +1332,75 @@ impl AppStore {
         )
     }
 
+    /// Have the embedding IDE coordinate both panes. Other clients select immediately.
+    pub fn coordinate_selection(&mut self) {
+        self.selection = Selection::Original;
+    }
+
+    /// Keep the gesture identity through plugin configuration and a host reconnect.
+    fn request_creation(&mut self, dir: String, harness: HarnessId, cx: &mut Context<Self>) {
+        let request = NewThreadRequest::new(dir, harness);
+        if !matches!(self.selection, Selection::Immediate) {
+            self.selection = Selection::Creating(request.request_id.clone());
+        }
+        self.make_thread(request, cx);
+    }
+
+    pub(crate) fn wants_creation(&self, request: &str) -> bool {
+        match &self.selection {
+            Selection::Immediate => true,
+            Selection::Creating(id) => id == request,
+            Selection::Original | Selection::Thread(_) => false,
+        }
+    }
+
+    pub fn requested_thread(&self) -> Option<&ThreadId> {
+        match &self.selection {
+            Selection::Thread(id) => Some(id),
+            _ => None,
+        }
+    }
+
+    /// A cached destination stays visible offline, but a pending move invalidates it.
+    pub fn workspace_moving(&self, id: &ThreadId) -> bool {
+        self.moving.contains(id)
+    }
+
+    /// A missing record during restore or a move must not be interpreted as Local.
+    pub fn selection_loading(&self, id: &ThreadId) -> bool {
+        !self.ws_ready || self.folder.is_none() || self.workspace_moving(id)
+    }
+
+    pub(crate) fn refresh_selection(&self, cx: &mut Context<Self>) {
+        if let Some(thread_id) = self.requested_thread().cloned() {
+            cx.emit(StoreEvent::SelectWorkspace { thread_id });
+        }
+    }
+
     pub fn select_thread(&mut self, id: ThreadId, cx: &mut Context<Self>) {
+        if !matches!(self.selection, Selection::Immediate) {
+            self.selection = Selection::Thread(id);
+            self.refresh_selection(cx);
+            return;
+        }
+        self.accept_selection(id, cx);
+    }
+
+    /// Leave the selection without unloading thread state or unsent messages.
+    pub fn clear_selection(&mut self, cx: &mut Context<Self>) {
+        if !matches!(self.selection, Selection::Immediate) {
+            self.selection = Selection::Original;
+        }
+        let left = self.selected.take();
+        self.follow_selection(left);
+        cx.notify();
+    }
+
+    /// Apply a verified selection without asking the embedder to resolve it again.
+    pub fn accept_selection(&mut self, id: ThreadId, cx: &mut Context<Self>) {
+        if !matches!(self.selection, Selection::Immediate) {
+            self.selection = Selection::Thread(id.clone());
+        }
         self.ensure_thread(&id, cx);
         let left = self.selected.replace(id);
         self.follow_selection(left);
@@ -1634,6 +1726,9 @@ impl AppStore {
     /// A thread is gone for good: close its pane and drop what we held for
     /// it, so nothing asks the daemon about it again.
     fn forget_thread(&mut self, thread_id: &ThreadId, cx: &mut Context<Self>) {
+        if self.requested_thread() == Some(thread_id) {
+            self.refresh_selection(cx);
+        }
         if self.selected.as_ref() == Some(thread_id) {
             self.selected = None;
         }
@@ -1700,6 +1795,10 @@ impl AppStore {
         cx: &mut Context<Self>,
         otherwise: fn(&mut Self, ThreadId, Outgoing, &mut Context<Self>) -> bool,
     ) {
+        if !self.can_send(&thread_id, cx) {
+            self.give_back(thread_id, message, cx);
+            return;
+        }
         let Some(client) = self.client.clone() else {
             self.give_back(thread_id, message, cx);
             return;
@@ -1788,6 +1887,29 @@ impl AppStore {
         }
     }
 
+    /// A failed or pending choice also holds commands, queue and steering messages.
+    fn can_send(&mut self, thread: &ThreadId, cx: &mut Context<Self>) -> bool {
+        let switching = !matches!(self.selection, Selection::Immediate) && self.requested_thread() != Some(thread);
+        if switching || self.workspace_moving(thread) {
+            self.fail("Wait for the thread's workspace to open before sending.", cx);
+            return false;
+        }
+        if let Some(reason) = self.unmoved(thread) {
+            let reason = format!("Could not change workspace ({reason}). Choose a workspace again or confirm the current one.");
+            self.fail(reason, cx);
+            return false;
+        }
+        true
+    }
+
+    /// The composer and chat commands must agree on which workspace receives a message.
+    fn message_request(&self, thread_id: ThreadId, text: String, attachments: Vec<Attachment>) -> Request {
+        match self.workspace_revision(&thread_id) {
+            Some(workspace_revision) => Request::SendMessageAt { thread_id, text, attachments, workspace_revision },
+            None => Request::SendMessage { thread_id, text, attachments },
+        }
+    }
+
     /// Send a composer message; if the daemon refuses it (or we're
     /// disconnected), put its text and images back into the composer so
     /// nothing typed is lost.
@@ -1797,25 +1919,7 @@ impl AppStore {
         message: Outgoing,
         cx: &mut Context<Self>,
     ) {
-        if let Some(reason) = self.unmoved(&thread_id) {
-            let reason = format!("Not sent: where this thread works could not be changed ({reason}). Choose where it works again.");
-            self.fail(reason, cx);
-            self.give_back(thread_id, message, cx);
-            return;
-        }
-        let body = match self.workspace_revision(&thread_id) {
-            Some(workspace_revision) => Request::SendMessageAt {
-                thread_id: thread_id.clone(),
-                text: message.text.clone(),
-                attachments: message.attachments(),
-                workspace_revision,
-            },
-            None => Request::SendMessage {
-                thread_id: thread_id.clone(),
-                text: message.text.clone(),
-                attachments: message.attachments(),
-            },
-        };
+        let body = self.message_request(thread_id.clone(), message.text.clone(), message.attachments());
         self.hand_over(thread_id, message, body, cx, |_, _, _, _| false);
     }
 
@@ -1826,12 +1930,10 @@ impl AppStore {
         attachments: Vec<Attachment>,
         cx: &mut Context<Self>,
     ) {
-        let body = Request::SendMessage {
-            thread_id,
-            text,
-            attachments,
-        };
-        self.request(body, cx, |_, _, _| {});
+        if self.can_send(&thread_id, cx) {
+            let body = self.message_request(thread_id, text, attachments);
+            self.request(body, cx, |_, _, _| {});
+        }
     }
 
     pub fn set_permission_mode(

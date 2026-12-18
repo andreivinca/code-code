@@ -1440,6 +1440,7 @@ fn a_new_thread_moves_between_checkouts_until_its_first_message(cx: &mut TestApp
     git(&api.dir, &["init", "-q", "-b", "main"]);
     git(&api.dir, &["-c", "user.name=Phone", "-c", "user.email=phone@example.com", "commit", "-q", "--allow-empty", "-m", "Start"]);
     git(&api.dir, &["worktree", "add", "-q", "-b", "other", &other.to_string_lossy()]);
+    git(&api.dir, &["branch", "feature"]);
     let dir = api.dir.to_string_lossy().into_owned();
     fixture.open_with_the_scripted_agent(api, cx);
     fixture.tap("new-thread", cx);
@@ -1449,6 +1450,11 @@ fn a_new_thread_moves_between_checkouts_until_its_first_message(cx: &mut TestApp
     fixture.tap("work-in-worktree", cx);
     fixture.tap("work-in-existing-0", cx);
     fixture.wait_until("the thread in the worktree", || pinned().is_some_and(|thread| matches!(&thread.workspace, ThreadWorkspace::Worktree { path, .. } if std::path::Path::new(path) == other)), cx);
+    fixture.tap("thread-destination", cx);
+    fixture.tap("work-in-branch", cx);
+    fixture.tap("work-in-branch-0", cx);
+    fixture.wait_until("the worktree switched to feature", || pinned().is_some_and(|thread| thread.workspace.branch() == Some("feature")), cx);
+    assert_eq!(std::fs::read_to_string(std::path::Path::new(&dir).join(".git/HEAD")).unwrap().trim(), "ref: refs/heads/main");
     fixture.tap("thread-destination", cx);
     fixture.tap("work-in-local", cx);
     fixture.wait_until("the thread back in the checkout", || pinned().is_some_and(|thread| thread.workspace == ThreadWorkspace::Local), cx);

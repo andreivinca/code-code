@@ -122,8 +122,11 @@ impl AgentTools for RemoteCalls {
         let tool = ToolId::find(&name, &self.plugin_tools);
         let ide = self.ide.upgrade();
         Box::pin(async move {
-            let tool = tool.ok_or_else(|| format!("Unknown tool: {name}"))?;
             let ide = ide.ok_or_else(|| "code-code is closing".to_string())?;
+            if name == code_code_chat::branches::SWITCH_THREAD_BRANCH {
+                return chat::switch_bound_branch(&ide, binding, ToolArgs::new(args)).await.map_err(|error| format!("{error:#}"));
+            }
+            let tool = tool.ok_or_else(|| format!("Unknown tool: {name}"))?;
             let asker = Asker::Thread { binding: Box::new(binding), confined: true };
             call_tool(&ide, None, tool, &ToolArgs::new(args), asker).await.map_err(|e| format!("{e:#}"))
         })
@@ -392,6 +395,10 @@ mod tests {
         fn call_tool(&self, _: String, _: Value) -> LocalFuture<anyhow::Result<Value>> {
             let machine = self.0;
             Box::pin(async move { Ok(json!({ "ran_on": machine })) })
+        }
+
+        fn call_thread_tool(&self, _: ThreadTarget, _: String, _: Value) -> LocalFuture<anyhow::Result<Value>> {
+            unreachable!("the test calls no thread tools")
         }
 
         fn thread_workspace(&self, _: ThreadTarget) -> Rc<dyn RemoteWorkspace> {
@@ -674,5 +681,15 @@ mod tests {
         assert_eq!(heard["closed"], json!(false));
         let heard = agent.call_as_another(Tool::WaitForEvents, json!({ "project": agent.app, "since": next, "events": ["file_edited"], "timeout_seconds": 5 })).unwrap();
         assert_eq!(edited(&heard), vec![theirs], "{heard}");
+    }
+
+    #[test]
+    fn opening_a_file_from_another_thread_also_routes_its_chat() {
+        let agent = WorktreeAgent::new();
+        agent.ide.update(|ide| ide.show_chat(Some(0), Some("t2".into()))).unwrap();
+        assert_eq!(agent.ide.update(Ide::take_chat_selection), Some(code_code_core::ide::ChatSelection::Open("t2".into())));
+        agent.call(Tool::OpenFile, json!({"path":agent.mine.join("lib.rs")})).unwrap();
+        assert_eq!(agent.ide.read().selected_thread(), Some("t1"));
+        assert_eq!(agent.ide.update(Ide::take_chat_selection), Some(code_code_core::ide::ChatSelection::Reveal("t1".into())));
     }
 }

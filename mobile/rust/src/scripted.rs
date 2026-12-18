@@ -103,6 +103,14 @@ impl ScriptedHost {
         Ok(thread_id)
     }
 
+    /// Use the same host revision check as the remote IDE when switching a branch.
+    pub(crate) async fn switch_branch(&self, thread: String, revision: u64, branch: String) -> Result<()> {
+        let stream = self.link().open().await?;
+        let (client, _events) = Client::connect_over(stream, ClientKind::LocalUi, BUILD, &[]).await?;
+        agent_chat_connect::set_thread_branch(&client, loft_protocol::ThreadId(thread), Some(branch), revision).await?;
+        Ok(())
+    }
+
     /// How many times where the thread `thread` works changed, as the host keeps it.
     pub(crate) async fn workspace_revision(&self, thread: String) -> Result<u64> {
         let stream = self.link().open().await?;

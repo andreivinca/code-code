@@ -139,7 +139,9 @@ pub fn branches(root: &Path) -> Vec<String> {
 
 /// Check out `branch` in the worktree at `root`.
 pub fn switch(root: &Path, branch: &str) -> Result<(), String> {
-    git_checked(root, &["switch", branch]).map(|_| ())
+    let _switch = code_code_checkout::Lease::switch(root)
+        .map_err(|error| format!("Cannot switch branches in {} while an agent works there or the checkout is locked: {error}", root.display()))?;
+    git_checked(root, &["switch", "--", branch]).map(|_| ())
 }
 
 /// Where `file` (inside some worktree of a repository) is in `worktree`, another
@@ -445,6 +447,9 @@ mod repo_tests {
         let mapped = same_file_in_worktree(&repo.join("src").join("App.slnx"), &list[1].path).unwrap();
         assert!(mapped.ends_with(Path::new("src").join("App.slnx")) && mapped.starts_with(&list[1].path));
 
+        let turn = code_code_checkout::Lease::turn(&root).unwrap();
+        assert!(switch(&root, "spare").is_err());
+        drop(turn);
         assert!(switch(&root, "spare").is_ok());
         // A branch checked out in another worktree cannot be switched to; git says why.
         let error = switch(&root, "feature").unwrap_err();

@@ -1,7 +1,7 @@
 [workspace]
-members = ["crates/core", "crates/chat", "crates/mcp", "crates/gui", "crates/plugins/dotnet", "crates/plugins/nodejs", "crates/plugins/go", "crates/plugins/rust", "crates/plugins/remote", "crates/remote-protocol", "crates/remote-client", "crates/touch-kit", "crates/plugins/sql", "crates/agent-chat/core", "crates/agent-chat/protocol", "crates/agent-chat/harness-acp", "crates/agent-chat/connect", "crates/agent-chat/chat-ui", "crates/agent-chat/host", "crates/agent-chat/workspace-hack", "mobile/rust", "mobile/android"]
+members = ["crates/checkout", "crates/core", "crates/chat", "crates/mcp", "crates/gui", "crates/plugins/dotnet", "crates/plugins/nodejs", "crates/plugins/go", "crates/plugins/rust", "crates/plugins/remote", "crates/remote-protocol", "crates/remote-client", "crates/touch-kit", "crates/plugins/sql", "crates/agent-chat/core", "crates/agent-chat/protocol", "crates/agent-chat/harness-acp", "crates/agent-chat/connect", "crates/agent-chat/chat-ui", "crates/agent-chat/host", "crates/agent-chat/workspace-hack", "mobile/rust", "mobile/android"]
 # Plain `cargo build` and `cargo test` cover the engine, the MCP server and the UI too.
-default-members = [".", "crates/core", "crates/chat", "crates/mcp", "crates/gui", "crates/plugins/dotnet", "crates/plugins/nodejs", "crates/plugins/go", "crates/plugins/rust", "crates/plugins/remote", "crates/remote-protocol", "crates/remote-client", "crates/touch-kit", "crates/plugins/sql", "crates/agent-chat/core", "crates/agent-chat/protocol", "crates/agent-chat/harness-acp", "crates/agent-chat/connect", "crates/agent-chat/chat-ui", "crates/agent-chat/host"]
+default-members = [".", "crates/checkout", "crates/core", "crates/chat", "crates/mcp", "crates/gui", "crates/plugins/dotnet", "crates/plugins/nodejs", "crates/plugins/go", "crates/plugins/rust", "crates/plugins/remote", "crates/remote-protocol", "crates/remote-client", "crates/touch-kit", "crates/plugins/sql", "crates/agent-chat/core", "crates/agent-chat/protocol", "crates/agent-chat/harness-acp", "crates/agent-chat/connect", "crates/agent-chat/chat-ui", "crates/agent-chat/host"]
 resolver = "3"
 
 [workspace.package]
@@ -11,6 +11,7 @@ license = "Apache-2.0"
 publish = false
 
 [workspace.dependencies]
+code-code-checkout = { path = "crates/checkout" }
 code-code-core = { path = "crates/core" }
 code-code-chat = { path = "crates/chat" }
 code-code-mcp = { path = "crates/mcp" }

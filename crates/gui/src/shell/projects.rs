@@ -62,7 +62,6 @@ impl Shell {
 
     /// Show the project at `ix`, loading it the first time.
     pub fn activate(&mut self, ix: usize, window: &mut Window, cx: &mut Context<Self>) {
-        self.selection += 1;
         if let Err(error) = self.ide.update(|ide| ide.activate(ix)) {
             let path = self.ide.read().projects().get(ix).map(|p| p.path().to_path_buf());
             if let Some(path) = path {

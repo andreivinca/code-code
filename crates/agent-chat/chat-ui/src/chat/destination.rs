@@ -99,9 +99,8 @@ impl ChatView {
         p: &Palette,
         cx: &mut Context<Self>,
     ) -> AnyElement {
-        let branch = branch.unwrap_or_else(|| origin.base_branch.clone());
         let label = match &thread.workspace {
-            ThreadWorkspace::Local => format!("Local · {branch}"),
+            ThreadWorkspace::Local => branch.map_or_else(|| "Local".to_owned(), |branch| format!("Local · {branch}")),
             ThreadWorkspace::NewWorktree { .. } => {
                 format!("New worktree · {}", origin.worktree_name)
             }

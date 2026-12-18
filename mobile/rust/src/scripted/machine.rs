@@ -387,6 +387,13 @@ impl ScriptedMachine {
             }
             Request::ThreadChoices { project_path } => Ok(Response::ThreadChoices(thread_choices(self.project(&project_path)?).await?)),
             Request::ConfigureThread { project_path, choice, values } => Ok(Response::PreparedThread(prepared(self.project(&project_path)?, Some(choice), values).await?)),
+            Request::ThreadTool { name, thread_id, expected_revision: Some(revision), args, .. }
+                if name == code_code_chat::branches::SWITCH_THREAD_BRANCH =>
+            {
+                let branch = args["branch"].as_str().context("Missing branch")?;
+                self.inner.host.switch_branch(thread_id, revision, branch.into()).await?;
+                Ok(Response::Tool(Value::Null))
+            }
             request => self.answer(request, out),
         }
     }

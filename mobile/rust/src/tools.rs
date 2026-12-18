@@ -373,8 +373,8 @@ pub async fn new_thread(session: Session, project: PathBuf) -> CreationState {
 /// Switch the folder the thread `thread` of the chat of the project at `project`
 /// works in to `branch`, as `git switch` does: there, once no editor of that folder's
 /// checkout has unsaved documents.
-pub async fn switch_thread_branch(session: Session, project: PathBuf, thread: String, branch: String) -> Result<()> {
-    session.tool("set_chat_thread", json!({ "project": project, "thread": thread, "branch": branch })).await.map(drop)
+pub async fn switch_thread_branch(session: Session, project: PathBuf, thread: String, revision: u64, branch: String) -> Result<()> {
+    session.thread_tool(project.clone(), thread, revision, code_code_chat::branches::SWITCH_THREAD_BRANCH, json!({ "project": project, "branch": branch })).await.map(drop)
 }
 
 /// Run tool `name` with `args` there, on `target`: what it answered.

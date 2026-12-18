@@ -131,7 +131,12 @@ impl WorkspaceRegistry {
     /// opened or not.
     pub(crate) fn observe(&mut self, binding: &ThreadBinding) {
         let newest = self.observed.entry(binding.thread.clone()).or_default();
-        *newest = (*newest).max(binding.revision);
+        if binding.revision > *newest {
+            *newest = binding.revision;
+            if let Some(previous) = self.assignments.get(&binding.thread) {
+                self.retarget(&previous.key);
+            }
+        }
     }
 
     /// The thread of `binding` works in the workspace `key`, which is the original or
@@ -155,7 +160,7 @@ impl WorkspaceRegistry {
         let Some(remote) = self.children.get(key).and_then(OwnWorkspace::remote) else {
             return;
         };
-        let newest = self.assignments.values().filter(|assignment| assignment.key == *key).max_by_key(|assignment| assignment.binding.revision);
+        let newest = self.assignments.values().filter(|assignment| assignment.key == *key && self.check_revision(&assignment.binding).is_ok()).max_by_key(|assignment| assignment.binding.revision);
         remote.retarget(newest.map(|assignment| ThreadTarget { thread: assignment.binding.thread.clone(), revision: assignment.binding.revision }));
     }
 
@@ -171,7 +176,9 @@ impl WorkspaceRegistry {
 
     /// Where the thread `thread` works, as heard last, with its binding.
     pub(crate) fn assignment(&self, thread: &str) -> Option<(&WorkspaceKey, &ThreadBinding)> {
-        self.assignments.get(thread).map(|assignment| (&assignment.key, &assignment.binding))
+        let assignment = self.assignments.get(thread)?;
+        self.check_revision(&assignment.binding).ok()?;
+        Some((&assignment.key, &assignment.binding))
     }
 
     /// Every workspace kept, once each.
@@ -188,6 +195,7 @@ impl WorkspaceRegistry {
     pub(crate) fn thread_in_checkout(&self, path: &std::path::Path) -> Option<&str> {
         self.assignments
             .values()
+            .filter(|assignment| self.check_revision(&assignment.binding).is_ok())
             .find(|assignment| assignment.binding.checkout.as_ref().is_some_and(|checkout| crate::paths::relative_to(path, &checkout.worktree).is_some()))
             .map(|assignment| assignment.binding.thread.as_str())
     }
@@ -267,6 +275,10 @@ mod tests {
 
         fn call_tool(&self, _: String, _: Value) -> LocalFuture<anyhow::Result<Value>> {
             unreachable!("the test calls no tool")
+        }
+
+        fn call_thread_tool(&self, _: ThreadTarget, _: String, _: Value) -> LocalFuture<anyhow::Result<Value>> {
+            unreachable!("the test calls no thread tools")
         }
 
         fn thread_workspace(&self, _: ThreadTarget) -> Rc<dyn RemoteWorkspace> {

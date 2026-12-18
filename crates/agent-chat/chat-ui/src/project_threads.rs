@@ -10,7 +10,7 @@
 
 use std::rc::Rc;
 
-use loft_protocol::{ChatRole, HarnessId, IdeBinding, Request, Thread, ThreadId, WorkIn};
+use loft_protocol::{HarnessId, IdeBinding, Request, Thread, ThreadId, WorkIn};
 
 use crate::store::{AppStore, ConnState, StoreEvent};
 use gpui_kit::{App, AsyncApp, Context, Task, WeakEntity};
@@ -23,7 +23,7 @@ use loft_client::Client;
 pub trait ThreadBranches {
     /// Switch the folder `thread` works in to `branch`, as `git switch` does; done, or
     /// why not, once the task is.
-    fn switch(&self, thread: ThreadId, branch: String, cx: &mut App) -> Task<anyhow::Result<()>>;
+    fn switch(&self, thread: ThreadId, revision: u64, branch: String, cx: &mut App) -> Task<anyhow::Result<()>>;
 }
 
 /// Whose threads a chat lists, and how its new threads are made.
@@ -46,9 +46,7 @@ impl ChatScope {
     pub fn holds(&self, thread: &Thread) -> bool {
         match self {
             ChatScope::Standalone => true,
-            ChatScope::Lead => {
-                thread.ide_binding.is_none() && thread.role != Some(ChatRole::Project)
-            }
+            ChatScope::Lead => thread.belongs_to_lead(),
             ChatScope::Project { project_path, kind } => {
                 thread.belongs_to_project(project_path, Some(kind))
             }
@@ -212,6 +210,7 @@ impl AppStore {
             self.pending = Some(request);
             return;
         }
+        let request_id = request.request_id.clone();
         let agent = request.harness.clone();
         let Some(starting) = self.starting(request, making) else {
             return;
@@ -221,7 +220,9 @@ impl AppStore {
             let _ = this.update(cx, |store, cx| match started {
                 Ok(id) => {
                     store.apply_choice(&id, &agent, cx);
-                    store.select_thread(id, cx);
+                    if store.wants_creation(&request_id) {
+                        store.select_thread(id, cx);
+                    }
                 }
                 Err(err) => store.fail(format!("Couldn't start the thread: {err:#}"), cx),
             });
@@ -248,18 +249,58 @@ impl AppStore {
             );
             return;
         };
+        if !self.moving.insert(thread.clone()) {
+            return;
+        }
+        self.refresh_selection(cx);
+        cx.notify();
         let request = Request::ChooseThreadWorkspace {
             thread_id: thread.clone(),
             expected_revision,
             work_in,
         };
-        self.request_result(request, cx, move |store, result, cx| match result {
-            Ok(_) => {
-                store.unmoved.remove(&thread);
+        self.request_result(request, cx, move |store, result, cx| {
+            store.moving.remove(&thread);
+            match result {
+                Ok(loft_protocol::Response::Thread { thread: moved }) => {
+                    if let Some(record) = store.workspace.threads.iter_mut().find(|item| item.id == thread)
+                        && record.workspace_revision < moved.workspace_revision
+                    {
+                        *record = moved;
+                    }
+                    store.unmoved.remove(&thread);
+                }
+                result => {
+                    let reason = result.err().map_or_else(|| "The host did not confirm the workspace".to_owned(), |err| err.message);
+                    store.unmoved.insert(thread, reason.clone());
+                    store.fail(reason, cx);
+                }
             }
-            Err(error) => {
-                store.unmoved.insert(thread, error.message.clone());
-                store.fail(error.message, cx);
+            store.refresh_selection(cx);
+            cx.notify();
+        });
+    }
+
+    /// Resume manual sends only after the user and host agree on the same destination.
+    /// The composer keeps any held message until the user sends it again.
+    pub(crate) fn confirm_workspace(&mut self, thread: ThreadId, revision: u64, cx: &mut Context<Self>) {
+        if self.selection_loading(&thread) || self.unmoved(&thread).is_none() {
+            return;
+        }
+        let request = Request::GetThreadWorkspace { thread_id: thread.clone() };
+        self.request_result(request, cx, move |store, result, cx| {
+            match result {
+                Ok(loft_protocol::Response::Thread { thread: current })
+                    if current.id == thread && store.lists(&current)
+                        && current.workspace_revision == revision
+                        && store.workspace_revision(&thread) == Some(revision)
+                        && !store.selection_loading(&thread) =>
+                {
+                    store.unmoved.remove(&thread);
+                    cx.notify();
+                }
+                Err(error) => store.fail(error.message, cx),
+                _ => store.fail("The workspace changed. Check where this thread works again.", cx),
             }
         });
     }
@@ -289,6 +330,10 @@ impl AppStore {
         branch: Option<String>,
         cx: &mut Context<Self>,
     ) {
+        let Some(expected_revision) = self.workspace_revision(&thread) else {
+            self.fail("Cannot confirm this thread's workspace. Refresh it before switching branches.", cx);
+            return;
+        };
         let folder_made = self
             .workspace
             .threads
@@ -297,7 +342,7 @@ impl AppStore {
             .is_some_and(|listed| listed.checkout_folder().is_some());
         match (branch, self.thread_branches.clone().filter(|_| folder_made)) {
             (Some(branch), Some(branches)) => {
-                let switching = branches.switch(thread, branch, cx);
+                let switching = branches.switch(thread, expected_revision, branch, cx);
                 cx.spawn(async move |this: WeakEntity<Self>, cx: &mut AsyncApp| {
                     if let Err(error) = switching.await {
                         let _ = this.update(cx, |store, cx| store.fail(format!("{error:#}"), cx));
@@ -306,7 +351,8 @@ impl AppStore {
                 .detach();
             }
             (branch, _) => {
-                let request = Request::SetThreadBranch {
+                let request = Request::SetThreadBranchAt {
+                    expected_revision,
                     thread_id: thread,
                     branch,
                 };
@@ -333,6 +379,7 @@ impl AppStore {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use loft_protocol::ChatRole;
 
     fn thread(role: Option<ChatRole>, bound_to: Option<(&str, &str)>) -> Thread {
         let mut thread: Thread = serde_json::from_value(serde_json::json!({

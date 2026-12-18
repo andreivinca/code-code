@@ -690,3 +690,29 @@ Short records of choices that are not obvious from the code. Newest last.
   Still open: the stricter clean-tree rule for switching, moving a started conversation, linking a
   checkout already listed as a project of its own (refused for now), and what to do with
   finished worktrees.
+
+### D-35 implementation boundaries
+
+- Desktop navigation has one generation in `Ide`. The chat requests a thread and the shell
+  resolves its owner and workspace revision. Committing the selection also accepts the chat
+  request. An MCP file reveal already has a resolved workspace and sends the panel a single
+  `Reveal` without opening a hidden panel or starting another selection. A newer observation
+  invalidates old handles even when the new destination cannot be opened. Loaded buffers stay
+  in their project's registry.
+- The host applies the same ownership check to explicit IDs and to `ListChatThreads` before
+  choosing the latest conversation or limiting the list. A thread created in another folder
+  still has to belong to the right owner. The Lead and unbound IDE operations keep working in
+  the original checkout.
+- A draft remembers whether it successfully acquired its private worktree, including after a
+  return to Local. On first adoption, recovery verifies the planned checkout and starting
+  commit. A failed move holds the unsent message until a new choice succeeds or the user
+  confirms the exact current revision. Confirmation never sends the message.
+- The IDE checks unsaved documents on the project machine. `SetThreadBranchAt` carries the
+  observed revision through to the host actor. Older clients must update to switch a versioned
+  thread. MCP clients choose Local or a pre-existing worktree separately from switching its
+  branch. A new private worktree can still be created on a chosen branch in one request.
+- Each Git checkout keeps an empty `code-code.activity` in its private Git directory. The IDE
+  and host lock that file for the duration of a switch or turn. The directory must be writable.
+  Leaving the file in place gives competing processes the same lock even across restarts.
+  Linked worktrees have separate locks. IDE branch changes do not require a running chat host.
+  Independent Git commands and external agents outside code-code do not acquire this lock.

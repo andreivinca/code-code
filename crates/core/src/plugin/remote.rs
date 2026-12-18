@@ -326,6 +326,10 @@ pub trait RemoteWorkspace {
     /// Run MCP tool `name` with `args` where it runs.
     fn call_tool(&self, name: String, args: Value) -> LocalFuture<anyhow::Result<Value>>;
 
+    /// Run a tool against an explicit thread and revision without creating or
+    /// retargeting the replica shown in the IDE.
+    fn call_thread_tool(&self, target: ThreadTarget, name: String, args: Value) -> LocalFuture<anyhow::Result<Value>>;
+
     /// The workspace the thread of `target` of its project's chat works in where it
     /// runs, as the chat's host there says: a workspace of its own here, not connected
     /// yet, attached as that thread's each time it connects, while the thread still

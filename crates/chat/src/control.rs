@@ -52,14 +52,15 @@ pub async fn configure(
     title: Option<String>,
     resume_at_reset: Option<bool>,
     work_in: Option<WorkIn>,
-) -> anyhow::Result<ThreadId> {
+) -> anyhow::Result<(ThreadId, u64)> {
     runtime::run(async move {
         let client = connect(link).await?;
         let thread_id = thread_or_latest(&client, &chat, thread).await?;
-        if let Some(work_in) = work_in {
-            let revision = thread_workspace(&client, thread_id.clone()).await?.workspace_revision;
-            choose_thread_workspace(&client, thread_id.clone(), revision, work_in).await?;
-        }
+        let observed = thread_workspace(&client, thread_id.clone()).await?;
+        let revision = match work_in {
+            Some(destination) => choose_thread_workspace(&client, thread_id.clone(), observed.workspace_revision, destination).await?.workspace_revision,
+            None => observed.workspace_revision,
+        };
         apply(&client, &thread_id, settings).await?;
         if let Some(title) = title {
             client.request(Request::RenameThread { thread_id: thread_id.clone(), title }).await?;
@@ -67,7 +68,7 @@ pub async fn configure(
         if let Some(on) = resume_at_reset {
             client.request(Request::ResumeAtReset { thread_id: thread_id.clone(), on }).await?;
         }
-        Ok(thread_id)
+        Ok((thread_id, revision))
     })
     .await
 }

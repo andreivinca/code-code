@@ -624,6 +624,7 @@ mod tests {
             ide_binding: None,
             checkout_origin: None,
             workspace_revision: 0,
+            private_created: false,
             seen_branch: None,
         };
         let items = vec![

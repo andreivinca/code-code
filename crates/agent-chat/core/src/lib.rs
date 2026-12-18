@@ -186,8 +186,6 @@ pub struct Core {
     queued_ids: std::sync::atomic::AtomicU64,
     /// Held while a project's thread is made, so a request sent twice makes one thread.
     creating: tokio::sync::Mutex<()>,
-    /// Who works in each Git checkout: the turns, or a branch switch.
-    checkout_gates: Arc<checkout_gates::CheckoutGates>,
     opts: CoreOptions,
 }
 
@@ -261,7 +259,6 @@ impl Core {
             // From the clock, so ids from before a restart aren't given again.
             queued_ids: std::sync::atomic::AtomicU64::new(now_ms().max(0) as u64),
             creating: tokio::sync::Mutex::new(()),
-            checkout_gates: Arc::default(),
             opts,
         })
     }
@@ -765,11 +762,6 @@ impl Core {
         &self.opts
     }
 
-    /// Who works in each Git checkout now.
-    pub(crate) fn checkout_gates(&self) -> &Arc<checkout_gates::CheckoutGates> {
-        &self.checkout_gates
-    }
-
     /// An id for a message joining a thread's queue.
     pub(crate) fn next_queued_id(&self) -> u64 {
         self.queued_ids
@@ -990,8 +982,15 @@ impl Core {
                 self.count_thread_changes(thread_ids).await
             }
             Request::SetThreadBranch { thread_id, branch } => {
-                self.thread_call(&thread_id, |reply| ThreadCmd::SetBranch { branch, reply })
+                self.thread_call(&thread_id, |reply| ThreadCmd::SetBranch { branch, expected: 0, reply })
                     .await
+            }
+            Request::SetThreadBranchAt { thread_id, branch, expected_revision } => {
+                self.thread_call(&thread_id, |reply| ThreadCmd::SetBranch {
+                    branch,
+                    expected: expected_revision,
+                    reply,
+                }).await
             }
             Request::SetThreadWorkspace {
                 thread_id,
@@ -1207,14 +1206,19 @@ impl Core {
             Request::ListThreads {
                 query, project_id, ..
             } => Ok(Response::Json {
-                value: self.list_threads_json(query.as_deref(), project_id.as_ref(), None)?,
+                value: self.list_threads_json(query.as_deref(), project_id.as_ref(), |_| true)?,
+            }),
+            Request::ListChatThreads { project_id, owner, elsewhere } => Ok(Response::Json {
+                value: self.list_threads_json(None, None, |thread| {
+                    thread.belongs_to_chat(&project_id, owner.as_deref(), &elsewhere)
+                })?,
             }),
             Request::ListProjectThreads {
                 project_id,
                 owner,
                 query,
             } => Ok(Response::Json {
-                value: self.list_threads_json(query.as_deref(), Some(&project_id), Some(&owner))?,
+                value: self.list_threads_json(query.as_deref(), Some(&project_id), |t| t.belongs_to_project(&owner, None))?,
             }),
             Request::ThreadOutcome { thread_id, .. } => Ok(Response::Json {
                 value: self.thread_outcome(&thread_id)?,
@@ -1375,6 +1379,7 @@ impl Core {
             ide_binding: None,
             checkout_origin: None,
             workspace_revision: 0,
+            private_created: false,
             seen_branch: None,
         })
     }

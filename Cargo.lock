@@ -253,6 +253,7 @@ name = "agent-chat-core"
 version = "0.0.26"
 dependencies = [
  "anyhow",
+ "code-code-checkout",
  "ignore",
  "loft-config",
  "loft-git",
@@ -1477,11 +1478,16 @@ dependencies = [
 ]
 
 [[package]]
+name = "code-code-checkout"
+version = "0.0.26"
+
+[[package]]
 name = "code-code-core"
 version = "0.0.26"
 dependencies = [
  "alacritty_terminal",
  "anyhow",
+ "code-code-checkout",
  "dirs 6.0.0",
  "gethostname",
  "lsp-types",
@@ -1606,6 +1612,7 @@ dependencies = [
  "serde_json",
  "smol",
  "url",
+ "uuid",
 ]
 
 [[package]]

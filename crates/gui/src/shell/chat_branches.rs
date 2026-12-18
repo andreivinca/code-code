@@ -26,9 +26,9 @@ impl ChatBranches {
 }
 
 impl ThreadBranches for ChatBranches {
-    fn switch(&self, thread: ThreadId, branch: String, cx: &mut App) -> Task<anyhow::Result<()>> {
+    fn switch(&self, thread: ThreadId, revision: u64, branch: String, cx: &mut App) -> Task<anyhow::Result<()>> {
         let switching = match self.ide.read().project_at(self.project.machine.as_deref(), &self.project.path) {
-            Some(ix) => branches::thread_branch(&self.ide, ix, thread, branch),
+            Some(ix) => branches::thread_branch(&self.ide, ix, thread, revision, branch),
             None => return Task::ready(Err(anyhow::anyhow!("The project was closed"))),
         };
         cx.foreground_executor().spawn(switching)

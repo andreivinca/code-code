@@ -79,10 +79,7 @@ pub struct Shell {
     /// What shows in place of the editors of the workspace a project shows, while that
     /// project's chat shows a thread whose workspace cannot show (yet).
     notice: Option<(ChatProject, Rc<ThreadNotice>)>,
-    /// How many times a project's chat asked to show the workspace of the thread it
-    /// shows, or a project was shown as asked for itself: a workspace found for an older
-    /// request is not shown.
-    selection: u64,
+
 }
 
 impl Shell {
@@ -103,7 +100,7 @@ impl Shell {
         let toasts = cx.new(|_| Toasts::default());
         let lead = cx.new(|_| LeadPanel::new(weak.clone(), ide.clone(), opener.clone(), ide.read().state().clone()));
         let chat = cx.new(|_| ChatPanel::new(weak.clone(), ide.clone(), opener, ide.read().state().clone()));
-        let mut this = Self { ide, projects, lead, chat, views: HashMap::new(), shown: None, focus_left: false, toasts, open_commands, remote_commands, form: None, folder_choice: None, notice: None, selection: 0 };
+        let mut this = Self { ide, projects, lead, chat, views: HashMap::new(), shown: None, focus_left: false, toasts, open_commands, remote_commands, form: None, folder_choice: None, notice: None };
         this.listen(window, cx);
         this.keep_focus(window, cx);
         Self::open_pages(opened_pages, cx);
@@ -246,6 +243,10 @@ impl Shell {
             let shown = *id == current;
             view.update(cx, |view, cx| view.set_shown(shown, window, cx));
         }
+        let selection = self.ide.update(Ide::take_chat_selection);
+        if selection.is_some() {
+            self.notice = None;
+        }
         self.show_notice(cx);
         let title = {
             let ide = self.ide.read();
@@ -255,8 +256,7 @@ impl Shell {
         let (lead, machines) = self.lead();
         self.lead.update(cx, |panel, cx| panel.show(lead, &machines, window, cx));
         let (chat, visible, listed) = self.chats();
-        let thread = self.ide.update(Ide::take_chat_thread);
-        self.chat.update(cx, |panel, cx| panel.show(chat, visible, thread, &listed, window, cx));
+        self.chat.update(cx, |panel, cx| panel.show(chat, visible, selection, &listed, window, cx));
         let folders = self.agent_folders();
         self.projects.update(cx, |panel, cx| panel.watch_agents(folders, cx));
         cx.notify();

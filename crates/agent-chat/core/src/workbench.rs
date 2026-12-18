@@ -129,14 +129,14 @@ impl Core {
         &self,
         query: Option<&str>,
         project: Option<&ProjectId>,
-        owner: Option<&str>,
+        include: impl Fn(&loft_protocol::Thread) -> bool,
     ) -> CoreResult<serde_json::Value> {
         let (threads, projects) = self.with_store(|s| Ok((s.threads()?, s.projects()?)))?;
         let q = query.map(str::to_lowercase);
         let rows: Vec<serde_json::Value> = threads
             .iter()
             .filter(|t| project.is_none_or(|p| &t.project_id == p))
-            .filter(|t| owner.is_none_or(|owner| t.belongs_to_project(owner, None)))
+            .filter(|t| include(t))
             .filter(|t| {
                 q.as_ref()
                     .is_none_or(|q| t.title.to_lowercase().contains(q))
