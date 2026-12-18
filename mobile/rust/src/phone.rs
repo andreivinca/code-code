@@ -9,6 +9,7 @@ mod add;
 mod browse;
 mod colors;
 mod create;
+mod drawer;
 mod file;
 mod form_fields;
 mod home;
@@ -124,6 +125,8 @@ trait PhoneScreen: Render + EventEmitter<Ask> {
 /// What fills the phone's screen.
 pub struct Phone {
     fleet: Entity<Fleet>,
+    home: Entity<home::HomeScreen>,
+    drawer: drawer::Drawer,
     /// The screens, the one shown last.
     screens: Vec<Screen>,
     /// Whether the app is in the foreground.
@@ -197,8 +200,16 @@ impl Phone {
                 phone.back(window, cx);
             }
         });
+        let home = cx.new(|cx| home::HomeScreen::new(fleet.clone(), cx));
+        cx.observe(&home, |phone, _, cx| {
+            if phone.drawer.active() {
+                phone.refresh_drawer(cx);
+            }
+        }).detach();
         let mut phone = Self {
-            fleet: fleet.clone(),
+            fleet,
+            home: home.clone(),
+            drawer: drawer::Drawer::default(),
             screens: Vec::new(),
             active: window.is_window_active(),
             focus,
@@ -208,7 +219,7 @@ impl Phone {
             _overlay_back: overlay_back,
             _back: back,
         };
-        phone.push(cx.new(|cx| home::HomeScreen::new(fleet, cx)), None, window, cx);
+        phone.push(home, None, window, cx);
         if let Some(last) = last {
             phone.restore(last, window, cx);
         }
@@ -225,7 +236,9 @@ impl Phone {
     /// one, while the toast shows, goes on to the system, which closes it.
     pub fn back(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         cx.stop_propagation();
-        if self.screens.len() > 1 {
+        if self.drawer.active() {
+            self.close_drawer(cx);
+        } else if self.screens.len() > 1 {
             self.ask(&Ask::Back, window, cx);
         } else if self.leaving.take().is_some() {
             cx.propagate();
@@ -442,6 +455,7 @@ impl Render for Phone {
         div()
             .relative()
             .size_full()
+            .flex().flex_col()
             .track_focus(&self.focus)
             .pt(covered.top)
             .pb(covered.bottom)
@@ -449,7 +463,10 @@ impl Render for Phone {
             .pr(covered.right)
             .bg(p.background)
             .text_color(p.foreground)
-            .children(self.screens.last().map(|screen| screen.view.clone()))
+            .child(self.edge_swipe(cx))
+            .child(div().relative().flex_1().min_h_0().w_full()
+                .children(self.screens.last().map(|screen| screen.view.clone()))
+                .children(self.thread_drawer(window, cx)))
             .children(leaving)
     }
 }

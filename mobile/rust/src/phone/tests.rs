@@ -1778,3 +1778,269 @@ fn a_machine_without_revert_versions_gets_no_revert(cx: &mut TestAppContext) {
     assert_eq!(fixture.machine.calls("revert_git_changes"), 0);
     assert!(fixture.shows(&"change-0".into(), cx));
 }
+
+impl Fixture {
+    fn touch(&self, phase: TouchPhase, x: f32, y: f32, cx: &mut TestAppContext) {
+        use gpui_kit::{TouchEvent, TouchId, point, px};
+        cx.update_window(self.window, |_, window, cx| {
+            window.render_frame(cx);
+            window.dispatch_event(PlatformInput::Touch(TouchEvent {
+                id: TouchId(123),
+                phase,
+                position: point(px(x), px(y)),
+                predicted_position: None,
+                force: None,
+            }), cx);
+        }).unwrap();
+        cx.run_until_parked();
+    }
+
+    fn pan(&self, x: f32, dx: f32, dy: f32, end: TouchPhase, cx: &mut TestAppContext) {
+        for (phase, fraction) in [(TouchPhase::Started, 0.), (TouchPhase::Moved, 0.5), (TouchPhase::Moved, 1.), (end, 1.)] {
+            self.touch(phase, x + dx * fraction, 250. + dy * fraction, cx);
+            cx.executor().advance_clock(Duration::from_millis(100));
+            cx.run_until_parked();
+        }
+    }
+
+    fn drawer_open(&self, cx: &mut TestAppContext) -> bool {
+        self.phone.read_with(cx, |phone, _| phone.drawer.open)
+    }
+}
+
+#[gpui_kit::test]
+fn the_drawer_tracks_the_finger_before_release_and_settles_from_that_position(cx: &mut TestAppContext) {
+    use gpui_kit::{px, size};
+    use TouchPhase::{Started, Moved, Ended, Cancelled};
+
+    let fixture = Fixture::start(cx, Layout::Phone, Some(FINGERPRINT), None, |_| None);
+    cx.simulate_window_resize(fixture.window, size(px(360.), px(780.)));
+    cx.run_until_parked();
+    let edge = |cx: &mut TestAppContext| {
+        cx.update_window(fixture.window, |_, window, cx| {
+            window.render_frame(cx);
+            window.try_find("thread-drawer-panel").map(|panel| {
+                assert_eq!(panel.bounds().size.width, px(304.));
+                panel.bounds().right()
+            })
+        }).unwrap()
+    };
+    fixture.touch(Started, 8., 250., cx);
+    for x in [80., 188., 100.] {
+        fixture.touch(Moved, x, 250., cx);
+        assert_eq!(edge(cx), Some(px(x - 8.)));
+    }
+    // A pause removes any fling. Below halfway the panel returns to closed.
+    cx.executor().advance_clock(Duration::from_millis(200));
+    fixture.touch(Ended, 100., 250., cx);
+    assert_eq!(edge(cx), Some(px(92.)));
+    cx.executor().advance_clock(Duration::from_secs(1));
+    assert_eq!(edge(cx), None);
+
+    fixture.touch(Started, 8., 250., cx);
+    fixture.touch(Moved, 208., 250., cx);
+    assert_eq!(edge(cx), Some(px(200.)));
+    fixture.touch(Ended, 208., 250., cx);
+    assert_eq!(edge(cx), Some(px(200.)));
+    cx.executor().advance_clock(Duration::from_millis(40));
+    let mid = edge(cx).unwrap();
+    assert!(mid > px(200.) && mid < px(304.), "settling at {mid:?}");
+    cx.executor().advance_clock(Duration::from_secs(1));
+    assert_eq!(edge(cx), Some(px(304.)));
+
+    fixture.touch(Started, 240., 250., cx);
+    fixture.touch(Moved, 40., 250., cx);
+    assert_eq!(edge(cx), Some(px(104.)));
+    fixture.touch(Cancelled, 40., 250., cx);
+    cx.executor().advance_clock(Duration::from_secs(1));
+    assert_eq!(edge(cx), Some(px(304.)));
+    // Take hold of the closing sheet away from the screen edge. Reversing
+    // the drag must still work once the panel has passed the starting point.
+    fixture.touch(Started, 330., 250., cx);
+    fixture.touch(Ended, 330., 250., cx);
+    assert!(!fixture.drawer_open(cx), "the scrim dismisses the drawer");
+    assert_eq!(edge(cx), Some(px(304.)));
+    cx.executor().advance_clock(Duration::from_millis(32));
+    let closing = edge(cx).unwrap();
+    assert!(closing > px(100.) && closing < px(304.));
+    let start = f32::from(closing) - 10.;
+    fixture.touch(Started, start, 250., cx);
+    fixture.touch(Moved, start - 40., 250., cx);
+    assert_eq!(edge(cx), Some(closing - px(40.)));
+    fixture.touch(Moved, 300., 250., cx);
+    fixture.touch(Ended, 300., 250., cx);
+    cx.executor().advance_clock(Duration::from_secs(1));
+    assert_eq!(edge(cx), Some(px(304.)));
+    fixture.pan(180., 0., -80., TouchPhase::Ended, cx);
+    assert_eq!(edge(cx), Some(px(304.)), "vertical scrolling leaves the drawer alone");
+    fixture.touch(Started, 330., 250., cx);
+    fixture.touch(Ended, 330., 250., cx);
+    assert!(!fixture.drawer_open(cx), "a tap on the scrim can also stop momentum");
+}
+
+#[gpui_kit::test]
+fn the_drawer_only_opens_on_an_inward_edge_pan_and_back_leaves_the_screen_alone(cx: &mut TestAppContext) {
+    let fixture = Fixture::start(cx, Layout::Phone, Some(FINGERPRINT), None, |_| None);
+    fixture.tap("add-machine", cx);
+    fixture.wait("add", false, cx);
+    for (x, dx, dy, end) in [
+        (90., 100., 0., TouchPhase::Ended),
+        (8., 10., 100., TouchPhase::Ended),
+        (8., 22., 0., TouchPhase::Ended),
+        (8., 100., 0., TouchPhase::Cancelled),
+    ] {
+        fixture.pan(x, dx, dy, end, cx);
+        assert!(!fixture.drawer_open(cx));
+    }
+    fixture.pan(8., 100., 0., TouchPhase::Ended, cx);
+    assert!(fixture.drawer_open(cx));
+    assert!(fixture.back(cx));
+    assert!(!fixture.drawer_open(cx));
+    assert!(fixture.shows(&"add".into(), cx));
+    fixture.pan(8., 100., 0., TouchPhase::Ended, cx);
+    assert!(fixture.drawer_open(cx));
+    fixture.pan(200., -100., 0., TouchPhase::Ended, cx);
+    assert!(!fixture.drawer_open(cx));
+}
+
+#[gpui_kit::test]
+fn the_drawer_switches_between_a_plain_list_and_project_or_machine_headings(cx: &mut TestAppContext) {
+    use gpui_kit::{px, size};
+
+    let fixture = Fixture::start(cx, Layout::Phone, Some(FINGERPRINT), None, |_| None);
+    let mut watcher = fixture.runtime.block_on(Watcher::of(fixture.machine.host()));
+    fixture.runtime.block_on(watcher.until(|model| open_request(model).is_some()));
+    let row = ElementId::NamedChild(ElementId::from("active-threads").into(), format!("{}/{}", fixture.profile.id, watcher.thread_id()).into());
+    fixture.pan(8., 100., 0., TouchPhase::Ended, cx);
+    fixture.wait(row.clone(), false, cx);
+    cx.executor().advance_clock(Duration::from_secs(1));
+    let header = ElementId::from(("thread-section", 0usize));
+    assert!(!fixture.shows(&header, cx));
+    for width in [320., 360.] {
+        cx.simulate_window_resize(fixture.window, size(px(width), px(780.)));
+        cx.run_until_parked();
+        cx.update_window(fixture.window, |_, window, cx| {
+            window.render_frame(cx);
+            let thread = window.find(row.clone()).bounds();
+            // The header has a 12px inset and the list has an 8px inset.
+            let mut edge = thread.right() - px(4.);
+            for id in ["threads-machine", "threads-project", "threads-list"] {
+                let button = window.find(id).bounds();
+                assert_eq!(button.size, size(px(44.), px(44.)), "{id}");
+                assert_eq!(button.right(), edge, "{id}");
+                assert!(button.left() >= thread.left() && button.bottom() <= thread.top());
+                edge = button.left() - px(3.);
+            }
+        }).unwrap();
+    }
+    // Compare the painted corners, since a morph leaves the tap bounds intact.
+    let segments = |window: &gpui_kit::Window| {
+        let quads = window.painted_quads();
+        [("threads-list", "List all active threads"), ("threads-project", "Group by project"), ("threads-machine", "Group by machine")].map(|(id, label)| {
+            let button = window.find(id);
+            assert_eq!(button.label(), Some(label));
+            let bounds = button.bounds().scale(window.scale_factor());
+            let surface = quads.iter().find(|q| q.bounds == bounds && q.corner_radii.top_left.0 > 0.).expect("rounded segment");
+            (bounds, surface.corner_radii)
+        })
+    };
+    let initial = cx.update_window(fixture.window, |_, window, _| segments(window)).unwrap();
+    for (mode, label) in [("threads-project", format!("{PROJECT} · Scripted")), ("threads-machine", "Scripted".to_owned())] {
+        fixture.tap(mode, cx);
+        cx.executor().advance_clock(Duration::from_secs(1));
+        cx.update_window(fixture.window, |_, window, cx| {
+            window.render_frame(cx);
+            assert_eq!(segments(window), initial);
+            let heading = window.find(header.clone());
+            assert_eq!(heading.label(), Some(label.as_str()));
+            let thread = window.find(row.clone());
+            assert!(heading.bounds().bottom() <= thread.bounds().top());
+            assert_eq!(thread.description(), Some("Approve"));
+        }).unwrap();
+    }
+    assert!(fixture.back(cx));
+    fixture.pan(8., 100., 0., TouchPhase::Ended, cx);
+    cx.executor().advance_clock(Duration::from_secs(1));
+    assert!(fixture.shows(&header, cx));
+    fixture.tap("threads-list", cx);
+    assert!(!fixture.shows(&header, cx));
+    assert!(fixture.shows(&row, cx));
+}
+
+#[gpui_kit::test]
+fn the_drawer_opens_a_working_thread_on_another_machine_even_if_collapsed(cx: &mut TestAppContext) {
+    let fixture = Fixture::start(cx, Layout::Phone, Some(FINGERPRINT), None, |_| None);
+    let mut second = fixture.profile.clone();
+    second.id = new_id();
+    second.name = "Second".into();
+    fixture.phone.update(cx, |phone, cx| phone.fleet.update(cx, |fleet, cx| fleet.put(second.clone(), cx).unwrap()));
+    let mut watcher = fixture.runtime.block_on(Watcher::of(fixture.machine.host()));
+    let model = fixture.runtime.block_on(watcher.until(|model| open_request(model).is_some()));
+    let approval = SharedString::from(format!("{}-AllowOnce", open_request(model).unwrap()));
+    let thread = watcher.thread_id().clone();
+    let row = |machine: &str| ElementId::NamedChild(ElementId::from("active-threads").into(), format!("{machine}/{}", thread.0).into());
+    fixture.wait(SharedString::from(format!("{}-project-0", second.id)), false, cx);
+    fixture.tap(SharedString::from(format!("machine-{}", second.id)), cx);
+    fixture.tap(fixture.of_machine("{id}-project-0"), cx);
+    fixture.wait("chat-back", false, cx);
+    fixture.pan(8., 130., 0., TouchPhase::Ended, cx);
+    assert!(fixture.drawer_open(cx));
+    fixture.wait(row(&fixture.profile.id), false, cx);
+    fixture.wait(row(&second.id), false, cx);
+    cx.executor().advance_clock(Duration::from_secs(1));
+    fixture.tap("threads-machine", cx);
+    fixture.tap(row(&second.id), cx);
+    assert!(!fixture.drawer_open(cx));
+    fixture.wait(approval, false, cx);
+    assert!(matches!(fixture.last(cx), Some(Place::Project { machine, project }) if machine == second.id && project.name == PROJECT));
+}
+
+#[gpui_kit::test]
+fn the_drawer_lists_all_active_threads_beyond_the_dot_limit_and_reuses_the_chat(cx: &mut TestAppContext) {
+    use agent_chat_ui::active::ActiveThread;
+
+    let fixture = Fixture::start(cx, Layout::Phone, Some(FINGERPRINT), None, |_| None);
+    let project = fixture.the_project_named(PROJECT);
+    let dir = project.dir.to_string_lossy().into_owned();
+    let owner = ChatOwner::Project(project.path.clone());
+    let mut ids = Vec::new();
+    for ix in 0..8 {
+        ids.push(fixture.runtime.block_on(fixture.machine.host().draft_thread(dir.clone(), None, &format!("Draft {ix}"))).unwrap());
+    }
+    let now = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap().as_millis() as i64;
+    let active = ids[..7].iter().map(|id| ActiveThread { id: id.clone(), touched_at_ms: now, unread: false }).collect();
+    let chats = fixture.phone.read_with(cx, |phone, cx| phone.fleet().read(cx).chats().clone());
+    chats.borrow_mut().set_active(&fixture.profile.id, &dir, &owner, active).unwrap();
+    fixture.ask(Ask::Project { machine: fixture.profile.id.clone(), project }, cx);
+    fixture.wait("chat-back", false, cx);
+    let key = |ix: usize| ElementId::NamedChild(ElementId::from("active-threads").into(), format!("{}/{}", fixture.profile.id, ids[ix].0).into());
+    fixture.wait(SharedString::from(format!("thread-{}", ids[0])), false, cx);
+    fixture.wait_until("both the home watch and project connection", || fixture.machine.calls("OpenChat") >= 2, cx);
+    let calls = fixture.machine.calls("OpenChat");
+    fixture.pan(8., 100., 0., TouchPhase::Ended, cx);
+    fixture.wait(key(6), false, cx);
+    assert!(!fixture.shows(&key(7), cx), "the inactive draft is history only");
+    cx.executor().advance_clock(Duration::from_secs(1));
+    fixture.tap(key(0), cx);
+    assert!(!fixture.drawer_open(cx));
+    fixture.settle(cx);
+    assert_eq!(chats.borrow().shown(&fixture.profile.id, &dir, &owner), Some(ids[0].clone()));
+    assert_eq!(fixture.machine.calls("OpenChat"), calls);
+    assert_eq!(fixture.phone.read_with(cx, |phone, _| phone.screens.len()), 2);
+}
+
+#[gpui_kit::test]
+fn the_drawer_follows_a_remote_approval_without_opening_a_chat(cx: &mut TestAppContext) {
+    let fixture = Fixture::start(cx, Layout::Phone, Some(FINGERPRINT), None, |_| None);
+    let mut watcher = fixture.runtime.block_on(Watcher::of(fixture.machine.host()));
+    fixture.runtime.block_on(watcher.until(|model| open_request(model).is_some()));
+    let row = ElementId::NamedChild(ElementId::from("active-threads").into(), format!("{}/{}", fixture.profile.id, watcher.thread_id()).into());
+    fixture.pan(8., 100., 0., TouchPhase::Ended, cx);
+    fixture.wait(row.clone(), false, cx);
+    fixture.runtime.block_on(watcher.decide(loft_protocol::DecisionKind::Deny));
+    fixture.wait(row, true, cx);
+    assert!(fixture.drawer_open(cx));
+    assert_eq!(fixture.machine.calls("OpenChat"), 1);
+    assert!(fixture.back(cx));
+    assert!(!fixture.drawer_open(cx));
+}

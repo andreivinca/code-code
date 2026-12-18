@@ -41,6 +41,26 @@ Run `cargo test -p code-code-touch-kit` for the controls. Try them in context
 with `cargo run -p code-code-mobile --features preview --bin code-code-mobile-preview`.
 Open a project's chat, then Changes from the thread's Artifacts menu.
 
+### Active threads
+
+Swipe right from the left edge of any phone screen to open the
+[thread drawer](../mobile/rust/src/phone/drawer.rs). The panel follows your
+finger in either direction. Release it to settle at the nearer edge, or
+flick to finish in the direction of travel. Tapping outside or using Back
+also closes it. An open dialog or sheet takes priority.
+
+The drawer starts with a flat list of active threads, each with its chat
+status dot. At the top, tap the folder to group by project, the computer
+to group by machine, or the list icon to return to the flat list.
+The choice lasts for the session. Project headings
+include the machine name to distinguish projects with the same name.
+
+The list includes Lead chats and projects on collapsed machines. It uses
+the same host watches as Projects and the chat's idle timeout. Threads
+running or awaiting approval on another device appear even before the phone
+has opened them. There is no six-dot limit in the drawer. Selecting a thread
+reuses its project chat when possible.
+
 ### Getting the shared chat running
 
 1. Mount the existing [ChatView](../crates/agent-chat/chat-ui/src/chat.rs) with
@@ -126,7 +146,7 @@ of step 1, the desktop → phone → desktop scenario on real machines, a diff
 view in Changes (the per-file diff request is still to add on the desktop),
 toasts for the chat's notices, and Back on iOS. Android's Back arrives as
 Escape. The phone handles it across the window even when nothing has focus.
-An open dialog, sheet or menu closes first. Otherwise Back follows the
+An open dialog, sheet, menu or drawer closes first. Otherwise Back follows the
 page header, from a thread to its list or up a folder in Explorer, then to the
 screen below. On Projects a toast announces that a second Back within two
 seconds closes the app.

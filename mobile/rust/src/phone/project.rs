@@ -214,6 +214,15 @@ impl ProjectScreen {
         }
     }
 
+    /// A drawer selection can target a project that is already showing another
+    /// thread or one of its tools. Keep its chat and pending drafts alive.
+    pub(super) fn open_thread(&mut self, thread: loft_protocol::ThreadId, window: &mut Window, cx: &mut Context<Self>) {
+        self.show(Page::Chat, window, cx);
+        if let Some(chat) = &self.chat {
+            chat.view.update(cx, |view, cx| view.open_listed(thread, cx));
+        }
+    }
+
     /// The chat, made the first time: on the thread it showed last, as the
     /// kept chats say, keeping the thread it shows from then on.
     fn open_chat(&mut self, window: &mut Window, cx: &mut Context<Self>) {
