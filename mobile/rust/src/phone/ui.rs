@@ -8,7 +8,7 @@ mod project;
 
 use gpui_kit::assets::IconName;
 use gpui_kit::component::{Icon, Sizable as _, StyledExt as _, h_flex, v_flex};
-use gpui_kit::{AnyElement, App, BoxShadow, ClickEvent, Div, ElementId, FontWeight, Hsla, InteractiveElement as _, IntoElement, ParentElement as _, Pixels, SharedString, StatefulInteractiveElement as _, Styled, TestSupportExt as _, Window, div, hsla, point, px};
+use gpui_kit::{AnyElement, App, ClickEvent, Div, ElementId, FontWeight, Hsla, InteractiveElement as _, IntoElement, ParentElement as _, Pixels, SharedString, StatefulInteractiveElement as _, Styled, TestSupportExt as _, Window, div, px};
 
 use crate::phone::colors::Palette;
 
@@ -50,10 +50,6 @@ const TOAST_BOTTOM: Pixels = px(48.);
 const BAR_ICON_SIZE: Pixels = px(18.);
 const BAR_LABEL_SIZE: Pixels = px(11.);
 const BAR_BUTTON_ICON_SIZE: Pixels = px(22.);
-
-/// How much of the foreground a chosen place of a bottom bar is filled with
-/// (Sabra2's `floatingSelected`).
-const SELECTED_OPACITY: f32 = 0.12;
 
 /// A screen: its header above what it shows, which scrolls up and down only:
 /// a finger's sideways swipe doesn't move it.
@@ -119,15 +115,10 @@ pub(super) fn note(text: impl Into<SharedString>, color: Hsla, p: &Palette) -> D
     div().px(p.gutter).py(SM).text_size(ROW_DETAIL_SIZE).text_color(color).child(text.into())
 }
 
-/// `element` as Sabra2 floats a surface over the page: lifted, with a soft shadow.
-fn floating<E: Styled>(element: E, p: &Palette) -> E {
-    element.bg(p.elevated).shadow(vec![BoxShadow { color: hsla(0., 0., 0., 0.4), offset: point(px(0.), px(4.)), blur_radius: px(16.), spread_radius: px(0.), inset: false }])
-}
-
 /// A short message, `id`, floating over the bottom of the screen, as the
 /// phone's own toasts do, clear of the `covered` bottom the system draws over.
 pub(super) fn toast(id: &'static str, text: impl Into<SharedString>, covered: Pixels, p: &Palette) -> Div {
-    let message = floating(div().id(id).px(LG).py(SM).rounded_full(), p).text_sm().text_color(p.foreground).child(text.into()).test_support();
+    let message = code_code_touch_kit::floating(div().id(id).px(LG).py(SM).rounded_full(), p.elevated).text_sm().text_color(p.foreground).child(text.into()).test_support();
     h_flex().absolute().left_0().right_0().bottom(covered + TOAST_BOTTOM).justify_center().child(message)
 }
 

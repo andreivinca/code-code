@@ -1,7 +1,6 @@
 //! What a form is made of: cards of fields, its buttons and text to compare
 //! or copy, measured as Sabra2's.
 
-use code_code_touch_kit::GROUP_RADIUS;
 use gpui_kit::assets::IconName;
 use gpui_kit::component::button::{Button, ButtonVariants as _};
 use gpui_kit::component::input::{Input, InputState};
@@ -18,7 +17,7 @@ const MAIN_BUTTON_HEIGHT: Pixels = px(48.);
 
 /// A card of fields, rounded as the groups of rows are.
 pub(in crate::phone) fn card(p: &Palette) -> Div {
-    v_flex().rounded(GROUP_RADIUS).bg(p.elevated).overflow_hidden()
+    code_code_touch_kit::card(p.elevated)
 }
 
 /// A field of a card: what it is (`label`) over its `input`, under a line

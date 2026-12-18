@@ -2,13 +2,12 @@
 //! and switches between ways to show them, as the desktop's.
 
 use code_code_core::plugin::FOLDER_KIND;
-use code_code_touch_kit::GROUP_RADIUS;
+use code_code_touch_kit::{Segment, Segmented, card};
 use gpui_kit::assets::IconName;
-use gpui_kit::component::{Icon, Sizable as _, h_flex, v_flex};
-use gpui_kit::prelude::FluentBuilder as _;
-use gpui_kit::{AnyElement, App, ClickEvent, Div, ElementId, Hsla, InteractiveElement as _, IntoElement, ParentElement as _, Pixels, Stateful, StatefulInteractiveElement as _, Styled as _, TestSupportExt as _, Window, div, px, rgb};
+use gpui_kit::component::{Icon, Sizable as _, h_flex};
+use gpui_kit::{AnyElement, App, ClickEvent, Div, ElementId, Hsla, InteractiveElement as _, IntoElement, ParentElement as _, Pixels, Stateful, StatefulInteractiveElement as _, Styled as _, Window, div, px, rgb};
 
-use super::{BAR_ICON_SIZE, CARD_RADIUS, LG, ROW_ICON_SIZE, ROW_TITLE_SIZE, SELECTED_OPACITY, SM, TOP_CONTROL, XS};
+use super::{BAR_ICON_SIZE, CARD_RADIUS, LG, ROW_ICON_SIZE, ROW_TITLE_SIZE, SM, TOP_CONTROL, XS};
 use crate::assets;
 use crate::phone::colors::Palette;
 
@@ -25,17 +24,13 @@ const TREE_INDENT: Pixels = px(16.);
 /// The side of a tree's arrows, and of the room one takes in a row without.
 const DISCLOSURE_SIZE: Pixels = px(14.);
 
-/// The side of a switch's buttons, in the room around them; each takes taps
-/// as wide as a header's round buttons (`TOP_CONTROL`).
-const SWITCH_BUTTON: Pixels = px(36.);
-
 /// The color of a project of a kind without its own, the desktop's accent.
 const PROJECT_COLOR: u32 = 0x8f7fe5;
 
 /// The rows of a tree on one rounded surface, as a group without the lines
 /// between them, as the desktop's trees show their rows.
 pub(in crate::phone) fn tree(rows: impl IntoIterator<Item = AnyElement>, p: &Palette) -> Div {
-    v_flex().py(XS).rounded(GROUP_RADIUS).bg(p.elevated).overflow_hidden().children(rows)
+    card(p.elevated).py(XS).children(rows)
 }
 
 /// A row of a tree, `id`, `depth` folders in, as tall as a finger needs;
@@ -72,23 +67,17 @@ pub(in crate::phone) fn folder_icon(expanded: bool) -> Icon {
 
 /// A switch between ways to show the same things, as the desktop's button
 /// groups: its `buttons` (each a [`switch_button`]) side by side.
-pub(in crate::phone) fn switch(buttons: impl IntoIterator<Item = AnyElement>, p: &Palette) -> Div {
-    h_flex().flex_none().rounded(CARD_RADIUS).bg(p.elevated).children(buttons)
+pub(in crate::phone) fn switch<const N: usize>(id: impl Into<ElementId>, buttons: [Segment; N], p: &Palette) -> Div {
+    let choices = Segmented::new(id, buttons, p.foreground, SM).inset(XS);
+    h_flex().flex_none().w(TOP_CONTROL * N as f32).rounded(CARD_RADIUS).bg(p.elevated).child(choices)
 }
 
 /// A button of a [`switch`], `id`, showing `icon`, filled while `chosen`,
 /// doing `on_click` when tapped.
-pub(in crate::phone) fn switch_button(id: impl Into<ElementId>, icon: IconName, chosen: bool, p: &Palette, on_click: impl Fn(&ClickEvent, &mut Window, &mut App) + 'static) -> AnyElement {
+pub(in crate::phone) fn switch_button(id: impl Into<ElementId>, icon: IconName, chosen: bool, p: &Palette, on_click: impl Fn(&ClickEvent, &mut Window, &mut App) + 'static) -> Segment {
     let color = if chosen { p.foreground } else { p.muted_foreground };
-    let shown = div()
-        .size(SWITCH_BUTTON)
-        .flex()
-        .items_center()
-        .justify_center()
-        .rounded(SM)
-        .when(chosen, |d| d.bg(p.foreground.opacity(SELECTED_OPACITY)))
-        .child(Icon::new(icon).with_size(BAR_ICON_SIZE).text_color(color));
-    div().id(id).size(TOP_CONTROL).flex().items_center().justify_center().cursor_pointer().child(shown).on_click(on_click).test_support().into_any_element()
+    let content = h_flex().h(TOP_CONTROL).justify_center().child(Icon::new(icon).with_size(BAR_ICON_SIZE).text_color(color));
+    Segment::new(id, chosen, content, on_click)
 }
 
 /// The rounded square a project's row starts with, as the desktop's Projects

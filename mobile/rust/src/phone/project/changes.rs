@@ -231,6 +231,7 @@ impl ChangesView {
     fn toolbar(&self, p: &Palette, cx: &mut Context<Self>) -> impl IntoElement {
         let filter = Input::new(&self.filter).large().cleanable(true).prefix(Icon::new(IconName::Search).text_color(p.muted_foreground));
         let switch = ui::switch(
+            "changes-layout",
             [
                 ui::switch_button("changes-as-list", IconName::List, self.layout == Layout::List, p, cx.listener(|this, _, _, cx| this.lay_out(Layout::List, cx))),
                 ui::switch_button("changes-as-tree", IconName::ListTree, self.layout == Layout::Tree, p, cx.listener(|this, _, _, cx| this.lay_out(Layout::Tree, cx))),

@@ -1,13 +1,13 @@
 //! The ways between the phone's screens and their pages: a header with a way
 //! back and the bottom bar of a project's pages, measured as Sabra2's.
 
+use code_code_touch_kit::{Segment, Segmented, floating};
 use gpui_kit::assets::IconName;
 use gpui_kit::component::button::{Button, ButtonVariants as _};
 use gpui_kit::component::{Icon, Sizable as _, StyledExt as _, h_flex, v_flex};
-use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::{AnyElement, App, ClickEvent, Context, Div, ElementId, EventEmitter, FontWeight, InteractiveElement as _, IntoElement, ParentElement as _, Pixels, SharedString, StatefulInteractiveElement as _, Styled as _, TestSupportExt as _, Window, div, px};
 
-use super::{BAR_BUTTON_ICON_SIZE, BAR_ICON_SIZE, BAR_LABEL_SIZE, LG, MD, SELECTED_OPACITY, SM, TOP_CONTROL, XS, floating};
+use super::{BAR_BUTTON_ICON_SIZE, BAR_ICON_SIZE, BAR_LABEL_SIZE, LG, MD, SM, TOP_CONTROL, XS};
 use crate::phone::Ask;
 use crate::phone::colors::Palette;
 
@@ -52,8 +52,9 @@ pub(in crate::phone) fn back<T: EventEmitter<Ask>>(cx: &mut Context<T>) -> Butto
 
 /// The bottom bar of a page, as Sabra2's: its `items` on a floating pill, and
 /// `button`, round and as tall, at its end.
-pub(in crate::phone) fn bar(items: impl IntoIterator<Item = AnyElement>, button: AnyElement, p: &Palette) -> Div {
-    let pill = floating(h_flex().flex_1().px(BAR_PILL_SIDE).py(BAR_PILL_PADDING).rounded_full(), p).children(items);
+pub(in crate::phone) fn bar(items: impl IntoIterator<Item = Segment>, button: AnyElement, p: &Palette) -> Div {
+    let tabs = Segmented::new("project-pages", items, p.foreground, BAR_ITEM_HEIGHT / 2.);
+    let pill = floating(h_flex().flex_1().px(BAR_PILL_SIDE).py(BAR_PILL_PADDING).rounded_full(), p.elevated).child(tabs);
     h_flex().flex_none().px(LG).py(SM).gap(BAR_BUTTON_GAP).items_center().child(pill).child(button)
 }
 
@@ -68,25 +69,18 @@ pub(in crate::phone) fn bar_item(
     badge: Option<SharedString>,
     p: &Palette,
     on_click: impl Fn(&ClickEvent, &mut Window, &mut App) + 'static,
-) -> AnyElement {
+) -> Segment {
     let color = if selected { p.foreground } else { p.muted_foreground };
     let weight = if selected { FontWeight::BOLD } else { FontWeight::MEDIUM };
-    v_flex()
-        .id(id)
-        .flex_1()
+    let content = v_flex()
         .h(BAR_ITEM_HEIGHT)
         .px(px(6.))
         .items_center()
         .justify_center()
         .gap(XS)
-        .rounded_full()
-        .cursor_pointer()
-        .when(selected, |d| d.bg(p.foreground.opacity(SELECTED_OPACITY)))
         .child(div().relative().child(Icon::new(icon).with_size(BAR_ICON_SIZE).text_color(color)).children(badge.map(|count| self::badge(count, p))))
-        .child(div().text_size(BAR_LABEL_SIZE).line_height(BAR_LABEL_SIZE).font_weight(weight).text_color(color).child(label))
-        .on_click(on_click)
-        .test_support()
-        .into_any_element()
+        .child(div().text_size(BAR_LABEL_SIZE).line_height(BAR_LABEL_SIZE).font_weight(weight).text_color(color).child(label));
+    Segment::new(id, selected, content, on_click)
 }
 
 /// A count over the top end of a bar's icon, in a red pill.
@@ -115,7 +109,7 @@ fn badge(count: SharedString, p: &Palette) -> impl IntoElement {
 /// The round button at the end of a bottom bar, `id`, showing `icon`, doing
 /// `on_click` when tapped.
 pub(in crate::phone) fn bar_button(id: impl Into<ElementId>, icon: IconName, p: &Palette, on_click: impl Fn(&ClickEvent, &mut Window, &mut App) + 'static) -> AnyElement {
-    floating(div().id(id).flex_none().size(BAR_ITEM_HEIGHT + BAR_PILL_PADDING * 2.).flex().items_center().justify_center().rounded_full(), p)
+    floating(div().id(id).flex_none().size(BAR_ITEM_HEIGHT + BAR_PILL_PADDING * 2.).flex().items_center().justify_center().rounded_full(), p.elevated)
         .cursor_pointer()
         .active(|d| d.bg(p.hover))
         .child(Icon::new(icon).with_size(BAR_BUTTON_ICON_SIZE).text_color(p.foreground))

@@ -19,6 +19,24 @@ thread on a phone, locks it while the agent works, then answers a pending
 approval exactly once. No repository, project engine, shell, local agent, plugin,
 MCP listener or local project picker belongs on the phone.
 
+### Reusable phone controls
+
+Add shared controls to [touch-kit/src/controls](../crates/touch-kit/src/controls)
+and export them from [controls.rs](../crates/touch-kit/src/controls.rs).
+The phone and chat supply colors, content, selection and actions. Keep project
+navigation and screen composition in [phone/ui](../mobile/rust/src/phone/ui.rs).
+
+- `buttons.rs` shapes adjacent buttons. `list.rs` handles grouped rows and tap targets.
+- `surface.rs` gives cards and floating surfaces their shape and elevation.
+- `segmented.rs` moves the selection behind fixed tap targets. The project bar
+  and Changes layout picker use the same control. Give each instance a stable
+  ID so GPUI Base can retarget its transition on repeated taps. The transition
+  respects GPUI's reduced-motion flag.
+
+Run `cargo test -p code-code-touch-kit` for the controls. Try them in context
+with `cargo run -p code-code-mobile --features preview --bin code-code-mobile-preview`.
+Open a project's chat, then Changes from the thread's Artifacts menu.
+
 ### Getting the shared chat running
 
 1. Mount the existing [ChatView](../crates/agent-chat/chat-ui/src/chat.rs) with
