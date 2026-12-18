@@ -14,7 +14,7 @@ use gpui_kit::{
     ScrollDelta, ScrollEvent, ScrollSource, SharedString, StatefulInteractiveElement as _, Styled as _, TestSupportExt as _, TouchPhase, Window, canvas, deferred, div, px,
 };
 use gpui_kit_material::color::ColorRole;
-use gpui_kit_material::components::{IconButton, SCRIM_OPACITY, TileScale};
+use gpui_kit_material::components::{SCRIM_OPACITY, TileScale};
 use gpui_kit_material::motion::{MotionToken, TokenTransitionState};
 use gpui_kit_material::theme::color;
 use gpui_kit_material::tokens::typography::rem;
@@ -241,19 +241,20 @@ impl Phone {
             window.defer(cx, move |window, cx| target.focus(window, cx));
         }
         let phone = cx.entity().downgrade();
-        let buttons = [
-            (Grouping::List, "threads-list", Symbol::LIST, "List all active threads"),
-            (Grouping::Project, "threads-project", Symbol::FOLDER_OPEN, "Group by project"),
-            (Grouping::Machine, "threads-machine", Symbol::COMPUTER, "Group by machine"),
-        ].map(|(mode, id, icon, label)| {
-            IconButton::new(id, icon, label)
-                .selected(self.drawer.grouping == mode)
-                .on_click(cx.listener(move |phone, _, _, cx| {
-                    phone.drawer.grouping = mode;
-                    cx.notify();
-                }))
-        });
-        let grouping = ui::icon_segments("thread-grouping", "Group active threads by", buttons);
+        let grouping = ui::icon_segments(
+            "thread-grouping",
+            "Group active threads by",
+            self.drawer.grouping,
+            [
+                (Grouping::List, "threads-list", Symbol::LIST, "List all active threads"),
+                (Grouping::Project, "threads-project", Symbol::FOLDER_OPEN, "Group by project"),
+                (Grouping::Machine, "threads-machine", Symbol::COMPUTER, "Group by machine"),
+            ],
+            cx.listener(|phone, mode: &Grouping, _, cx| {
+                phone.drawer.grouping = *mode;
+                cx.notify();
+            }),
+        );
         // MaterialSideSheet only accepts open/closed. Use its GPUI sheet
         // host directly so the surface and scrim share the finger's progress.
         let width = panel_width(window);
@@ -287,7 +288,7 @@ impl Phone {
 
     /// Listen in capture so a chat, file or terminal cannot swallow the edge
     /// swipe. GPUI still owns tap, long press and vertical scrolling.
-    pub(super) fn edge_swipe(&self, cx: &Context<Self>) -> impl IntoElement + use<> {
+    pub(super) fn edge_swipe(&self, banner_height: Pixels, cx: &Context<Self>) -> impl IntoElement + use<> {
         let phone = cx.entity().downgrade();
         let reveal = self.drawer.reveal;
         let tracking = self.drawer.open || self.drawer.pan.is_some();
@@ -296,6 +297,11 @@ impl Phone {
             move |_, _, window, _| {
                 window.on_mouse_event(move |event: &ScrollEvent, phase, window, cx| {
                     if phase != DispatchPhase::Capture || event.source != ScrollSource::Touch {
+                        return;
+                    }
+                    // Even a stationary touch that stops momentum belongs to
+                    // the banner above the drawer, not to the drawer scrim.
+                    if event.position.y < window.insets().effective().top + banner_height {
                         return;
                     }
                     // A second drag can catch a closing panel where it is.

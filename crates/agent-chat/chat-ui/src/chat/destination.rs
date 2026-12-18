@@ -5,7 +5,7 @@
 
 use std::path::Path;
 
-use gpui_kit::component::Sizable as _;
+use gpui_kit::component::{Sizable as _, WindowExt as _};
 use gpui_kit::component::button::{Button, ButtonVariants as _};
 use gpui_kit::component::popover::Popover;
 use gpui_kit::component::tooltip::Tooltip;
@@ -119,6 +119,11 @@ impl ChatView {
             .dropdown_caret(true)
             .tooltip("Where the thread works and the branch it works on");
         let id = thread.id.clone();
+        if p.phone {
+            return trigger.on_click(cx.listener(move |this, _, window, cx| {
+                this.show_work_in(id.clone(), true, window, cx);
+            })).into_any_element();
+        }
         Popover::new("thread-destination-menu")
             .anchor(Anchor::TopRight)
             .appearance(false)
@@ -143,8 +148,25 @@ impl ChatView {
         self.work_in = open.then(|| {
             let store = self.store.clone();
             let picker = cx.new(|cx| WorkInPicker::new(store, id, window, cx));
-            let closed = cx.subscribe_in(&picker, window, |this, _, event, _, cx| match event {
+            let phone = Palette::of(cx).phone;
+            if phone {
+                let view = cx.entity().downgrade();
+                let content = picker.clone();
+                code_code_touch_kit::bottom_sheet(window, cx, move |cx| {
+                    let _ = view.update(cx, |this, cx| {
+                        this.work_in = None;
+                        cx.notify();
+                    });
+                }, move |_, cx| {
+                    let (title, height) = content.update(cx, |picker, cx| picker.sheet_header(cx));
+                    (title, height, content.clone())
+                });
+            }
+            let closed = cx.subscribe_in(&picker, window, move |this, _, event, window, cx| match event {
                 WorkInEvent::Close => {
+                    if phone {
+                        window.close_sheet(cx);
+                    }
                     this.work_in = None;
                     cx.notify();
                 }

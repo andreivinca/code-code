@@ -1,13 +1,14 @@
-// Taken from Agentloft (https://github.com/agentloft/agentloft, Apache-2.0) at 3a35dcf: crates/loft-ui/src/image_preview.rs, unchanged.
+// Taken from Agentloft (https://github.com/agentloft/agentloft, Apache-2.0) at 3a35dcf: crates/loft-ui/src/image_preview.rs, adapted for phone action sheets.
 //! Images anywhere in the app: click for a large preview, right-click to
 //! copy, save or open them.
 
 use crate::theme::Palette;
 use gpui_kit::assets::IconName;
-use gpui_kit::component::menu::{PopupMenu, PopupMenuItem};
+use code_code_touch_kit::{ContextSheetExt, SheetHeader};
+use gpui_kit::component::menu::{ContextMenuExt, PopupMenuItem};
 use gpui_kit::component::{Sizable as _, h_flex};
 use gpui_kit::{
-    App, ClipboardItem, Context, Image, ObjectFit, ParentElement as _, Styled as _,
+    App, ClipboardItem, IntoElement, Image, ObjectFit, ParentElement as _, Styled as _,
     StyledImage as _, Window, div, img, px,
 };
 use std::path::PathBuf;
@@ -100,49 +101,58 @@ pub fn save_as(pic: Pic, cx: &mut App) {
     .detach();
 }
 
-/// The right-click menu for an image.
-pub fn menu(
-    pic: Pic,
-) -> impl Fn(PopupMenu, &mut Window, &mut Context<PopupMenu>) -> PopupMenu + 'static {
-    move |menu, _, _| {
-        let (a, b, c) = (pic.clone(), pic.clone(), pic.clone());
-        let mut menu = menu
-            .item(
-                PopupMenuItem::new("Open Preview")
-                    .icon(IconName::Maximize2)
-                    .on_click(move |_, window, cx| open(a.clone(), window, cx)),
-            )
-            .item(
-                PopupMenuItem::new("Copy Image")
-                    .icon(IconName::Copy)
-                    .on_click(move |_, window, cx| {
-                        copy(&b, cx);
-                        // The menu closes at once: say so in a toast.
-                        use gpui_kit::component::WindowExt as _;
-                        use gpui_kit::component::notification::{Notification, NotificationType};
-                        window.push_notification(
-                            Notification::new()
-                                .message("Image copied")
-                                .with_type(NotificationType::Success),
-                            cx,
-                        );
-                    }),
-            )
-            .item(
-                PopupMenuItem::new("Save Image As…")
-                    .icon(IconName::Download)
-                    .on_click(move |_, _, cx| save_as(c.clone(), cx)),
-            );
-        if let Pic::File { path, .. } = &pic {
-            let path = path.clone();
-            menu = menu.separator().item(
-                PopupMenuItem::new("Open in Default App")
-                    .icon(IconName::ExternalLink)
-                    .on_click(move |_, _, cx| cx.open_with_system(&path)),
-            );
+/// Keep image commands identical for attachments and inline images.
+pub(crate) trait ImageMenu: ContextMenuExt + ContextSheetExt + IntoElement + 'static {
+    fn image_menu(self, pic: Pic, phone: bool) -> gpui_kit::AnyElement {
+        if phone {
+            self.context_sheet(move |window, cx| {
+                let header = SheetHeader::new("Image", IconName::Image).subtitle(None, pic.name());
+                code_code_touch_kit::open_menu(header, actions(&pic), |_| {}, window, cx);
+            }).into_any_element()
+        } else {
+            self.context_menu(move |menu, _, _| {
+                actions(&pic).into_iter().fold(menu, |menu, item| menu.item(item))
+            }).into_any_element()
         }
-        menu
     }
+}
+
+impl<T: ContextMenuExt + ContextSheetExt + IntoElement + 'static> ImageMenu for T {}
+
+fn actions(pic: &Pic) -> Vec<PopupMenuItem> {
+    let (a, b, c) = (pic.clone(), pic.clone(), pic.clone());
+    let mut menu = vec![
+        PopupMenuItem::new("Open Preview")
+            .icon(IconName::Maximize2)
+            .on_click(move |_, window, cx| open(a.clone(), window, cx)),
+        PopupMenuItem::new("Copy Image")
+            .icon(IconName::Copy)
+            .on_click(move |_, window, cx| {
+                copy(&b, cx);
+                // The menu closes at once: say so in a toast.
+                use gpui_kit::component::WindowExt as _;
+                use gpui_kit::component::notification::{Notification, NotificationType};
+                window.push_notification(
+                    Notification::new()
+                        .message("Image copied")
+                        .with_type(NotificationType::Success),
+                    cx,
+                );
+            }),
+        PopupMenuItem::new("Save Image As…")
+            .icon(IconName::Download)
+            .on_click(move |_, _, cx| save_as(c.clone(), cx)),
+    ];
+    if let Pic::File { path, .. } = pic {
+        let path = path.clone();
+        menu.push(PopupMenuItem::separator());
+        menu.push(
+            PopupMenuItem::new("Open in Default App")
+                .icon(IconName::ExternalLink)
+                .on_click(move |_, _, cx| cx.open_with_system(&path)),
+        );
+    }
+    menu
 }
 
 /// The image, large, in a dialog.

@@ -12,8 +12,9 @@ use gpui_kit::{AnyElement, App, ClickEvent, Div, ElementId, FontWeight, Hsla, In
 
 use crate::phone::colors::Palette;
 
+pub(super) use code_code_touch_kit::icon_segments;
 pub(super) use self::forms::{action, actions, card, choice, code, field, group_label, main_button, switch_field};
-pub(super) use self::navigation::{app_bar, back, header, header_button, icon_action, icon_segments, round_button};
+pub(super) use self::navigation::{app_bar, back, header, header_button, icon_action, round_button};
 pub(super) use self::project::{disclosure, folder_icon, tile, tree, tree_row};
 
 /// Sabra2's spacing scale (its `SabraSpacing`): every padding and gap of the
@@ -23,9 +24,6 @@ const SM: Pixels = px(8.);
 const MD: Pixels = px(12.);
 const LG: Pixels = px(16.);
 const XL: Pixels = px(24.);
-
-/// The side of a header's round buttons (Sabra2's `kTopBarControl`).
-const TOP_CONTROL: Pixels = px(44.);
 
 /// The size of a row's title (Sabra2's `titleSmall`) and of what is beside
 /// and under it (its `bodyCompact`).

@@ -130,7 +130,7 @@ pub(crate) fn reply_text_view(
     cwd: String,
     thread: Option<loft_protocol::ThreadId>,
 ) -> TextView {
-    use gpui_kit::component::menu::ContextMenuExt as _;
+    use crate::image_preview::ImageMenu as _;
     use gpui_kit::component::text::MarkdownNode;
     let render_cwd = cwd.clone();
     // A Markdown link to a local file ([name](/abs/path:line)) opens in the
@@ -220,7 +220,7 @@ pub(crate) fn reply_text_view(
                         .on_click(move |_, window, cx| {
                             crate::image_preview::open(open.clone(), window, cx)
                         })
-                        .context_menu(crate::image_preview::menu(pic))
+                        .image_menu(pic, p.phone)
                         .into_any_element()
                 }
                 None => {
@@ -826,7 +826,7 @@ fn render_item_spaced(
         }
         ItemBody::UserMessage { text, attachments } => {
             use gpui_kit::StyledImage as _;
-            use gpui_kit::component::menu::ContextMenuExt as _;
+            use crate::image_preview::ImageMenu as _;
             // Threads sent along as context: chips again, not the lines
             // written for the agent (Copy still gives the message as sent).
             let sent = text;
@@ -880,13 +880,14 @@ fn render_item_spaced(
                             };
                             move |_, window, cx| crate::image_preview::open(pic.clone(), window, cx)
                         })
-                        .context_menu(crate::image_preview::menu(
+                        .image_menu(
                             crate::image_preview::Pic::File {
                                 path: path.clone(),
                                 name: a.name.clone(),
                                 thread: Some(item.thread_id.clone()),
                             },
-                        )),
+                            p.phone,
+                        ),
                 );
             }
             v_flex()
@@ -3416,28 +3417,38 @@ fn render_turn_footer(
     let fork = idle.then(|| {
         let (store, thread_id, turn_id) = (store.clone(), model.thread.id.clone(), turn.id.clone());
         let current = turn_harness.clone();
-        Button::new(SharedString::from(format!("fork-turn-{}", turn.id)))
+        let button = Button::new(SharedString::from(format!("fork-turn-{}", turn.id)))
             .cursor_pointer()
             .icon(IconName::GitFork)
             .custom(p.ghost)
             .xsmall()
-            .tooltip("Fork from here")
-            .dropdown_menu(move |mut menu, _, _| {
-                for &(id, name) in &agents {
-                    let (store, t, at) = (store.clone(), thread_id.clone(), turn_id.clone());
-                    let label = if id == current.as_str() {
-                        format!("Fork with {name} (same conversation)")
-                    } else {
-                        format!("Fork with {name} (handoff summary)")
-                    };
-                    menu = menu.item(PopupMenuItem::new(label).on_click(move |_, _, cx| {
-                        let h = loft_protocol::HarnessId(id.into());
-                        let (t, at) = (t.clone(), Some(at.clone()));
-                        store.update(cx, |s, cx| s.fork_thread(t, h, at, cx));
-                    }));
-                }
-                menu
-            })
+            .tooltip("Fork from here");
+        let choices = move || {
+            let mut menu = Vec::new();
+            for &(id, name) in &agents {
+                let (store, t, at) = (store.clone(), thread_id.clone(), turn_id.clone());
+                let label = if id == current.as_str() {
+                    format!("Fork with {name} (same conversation)")
+                } else {
+                    format!("Fork with {name} (handoff summary)")
+                };
+                menu.push(PopupMenuItem::new(label).on_click(move |_, _, cx| {
+                    let h = loft_protocol::HarnessId(id.into());
+                    let (t, at) = (t.clone(), Some(at.clone()));
+                    store.update(cx, |s, cx| s.fork_thread(t, h, at, cx));
+                }));
+            }
+            menu
+        };
+        if p.phone {
+            let agent = crate::workspace::harness_name(&turn_harness);
+            button.on_click(move |_, window, cx| {
+                let header = code_code_touch_kit::SheetHeader::new("Fork from here", IconName::GitFork).subtitle(None, agent);
+                code_code_touch_kit::open_menu(header, choices(), |_| {}, window, cx);
+            }).into_any_element()
+        } else {
+            button.dropdown_menu(move |menu, _, _| choices().into_iter().fold(menu, |menu, item| menu.item(item))).into_any_element()
+        }
     });
 
     // Retry: the last turn failed (signed out, offline, …); ask it again

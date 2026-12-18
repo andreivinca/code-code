@@ -148,6 +148,14 @@ impl Session {
         while let Some(command) = self.ends.commands.recv().await {
             match command {
                 #[cfg(test)]
+                SessionCommand::StartTurn(input) if input.text == "Publish a test artifact" => {
+                    let publish = tool("mcp__code-code__publish_artifact", ToolKind::Mcp, "Publish", json!({"title": "Session report"}));
+                    if self.call("report", publish, r#"{"name":"session-report","version":2}"#).await.is_err() {
+                        break;
+                    }
+                    self.finish(TurnStatus::Completed);
+                }
+                #[cfg(test)]
                 SessionCommand::StartTurn(input) if input.text == "Answer the async question" => {
                     self.finish(TurnStatus::Completed);
                 }

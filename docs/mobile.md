@@ -28,9 +28,38 @@ uses a GPUI Base button with a Material ripple.
 
 The floating Material toolbar pairs a GPUI Base tab list
 with a separate Material icon button for chat. The selected tab highlights both
-its icon and label. Material supplies the Changes badge, connected selection
-group and switches. The phone theme supplies the Material color roles, and the
-asset source loads Rounded symbols and the existing chat and project icons.
+its icon and label. Material supplies the Changes badge and switches.
+The phone theme supplies the Material color roles, and the asset source loads
+Rounded symbols and the existing chat and project icons.
+
+Use `icon_segments` for single-choice icon groups such as the Changes layout
+and thread drawer grouping. It uses Material icon buttons with the chat
+header's spacing and fixed corners. Selection changes only the colors.
+
+On phones, use [the shared bottom sheet](../crates/touch-kit/src/controls/sheet.rs)
+for contextual menus and pickers. Every page supplies a `SheetHeader`
+with its title, icon and optional subtitle. The [shared style](../crates/touch-kit/src/controls/sheet_style.rs)
+places the Material badge or Back button beside the title. It also owns
+the spacing, headings, rounded groups and inset dividers. Let row labels
+inherit the Material body-large size. Use `sheet_detail` for secondary text
+so notes and values match the header subtitle and Material supporting text.
+
+Use `open_menu` for flat commands, `open_grouped_menu` for sections with
+icons and `ContextSheetExt` for long-press triggers. For multi-page pickers,
+use `bottom_sheet` with `sheet_body`, `sheet_heading` and `sheet_list`
+(Material list items) or `sheet_group` (custom rows). Supply the preferred
+body height including bottom spacing. The sheet adds the header and limits
+the total height to the available space. Drag the header down to dismiss a
+sheet. Dragging its list down dismisses it only if the list was already at
+the top when the gesture started. The phone mounts `sheet_scroll_guard`
+before the screens so momentum from a dismissed sheet cannot scroll the
+page underneath. In Work in, Back returns from branch or
+worktree search to the choices before closing the sheet.
+
+The [agent and model picker](../crates/agent-chat/chat-ui/src/model_picker/sheet.rs)
+opens from the composer or `/model`. It uses Material input chips with the
+agents' logos and grouped lists for models, effort and permissions. You can
+start a downward drag on a chip without selecting that agent.
 
 Keep reusable composition in [touch-kit/src/controls](../crates/touch-kit/src/controls)
 and export it from [controls.rs](../crates/touch-kit/src/controls.rs).
@@ -67,8 +96,8 @@ The [banner](../mobile/rust/src/phone/notifications.rs) at the top of the
 phone shows one pending request at a time across connected machines.
 It skips the conversation on screen. Leave the chat and any unanswered
 request from it can show again.
-Tap it to open the corresponding thread. The close button hides the banner
-without answering the request. The next pending request then takes its place.
+Tap it to open the corresponding thread. Swipe up on the banner or tap the
+close button to hide it without answering. The next pending request takes its place.
 
 Tool and file permissions offer **Allow once** and **Allow for session**
 when the agent supports them. Tap the banner to inspect the full request

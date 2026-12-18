@@ -14,7 +14,8 @@ use code_code_core::plugin::remote::RemoteProjectInfo;
 use code_code_touch_kit::GROUP_RADIUS;
 use gpui_kit::assets::IconName;
 use gpui_kit::base::Button;
-use gpui_kit::component::menu::{ContextMenuExt as _, PopupMenuItem};
+use code_code_touch_kit::{ContextSheetExt as _, SheetHeader, open_menu};
+use gpui_kit::component::menu::PopupMenuItem;
 use gpui_kit::component::{Icon, Sizable as _, StyledExt as _, h_flex, v_flex};
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::{
@@ -156,6 +157,7 @@ impl HomeScreen {
         });
         let chevron = online.then(|| Icon::new(if expanded { IconName::ChevronDown } else { IconName::ChevronRight }).small().text_color(p.muted_foreground));
         let tapped = id.clone();
+        let header = SheetHeader::new("Machine", IconName::Monitor).subtitle(None, profile.name.clone());
         let (home, removed, label) = (cx.entity().downgrade(), id.clone(), format!("Remove {}", profile.name));
         TileScale::Regular
             .button(SharedString::from(format!("machine-{id}")), [true; 4])
@@ -185,11 +187,12 @@ impl HomeScreen {
                     cx.emit(Ask::Machine(tapped.clone()));
                 }
             }))
-            .context_menu(move |menu, _, _| {
+            .context_sheet(move |window, cx| {
                 let (home, removed) = (home.clone(), removed.clone());
-                menu.item(PopupMenuItem::new(label.clone()).danger().on_click(move |_, _, cx| {
+                let action = PopupMenuItem::new(label.clone()).icon(IconName::Trash).danger().on_click(move |_, _, cx| {
                     let _ = home.update(cx, |home, cx| home.remove(&removed, cx));
-                }))
+                });
+                open_menu(header.clone(), vec![action], |_| {}, window, cx);
             })
             .into_any_element()
     }

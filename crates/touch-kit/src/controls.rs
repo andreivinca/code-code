@@ -2,8 +2,14 @@
 
 mod buttons;
 mod list;
+mod sheet;
+mod sheet_style;
 mod surface;
+mod swipe;
 
-pub use buttons::{button_group, grouped_button};
+pub use buttons::{TOUCH_TARGET, button_group, grouped_button, icon_segments};
 pub use list::{group, group_row, pressable};
+pub use sheet::{ContextSheetExt, bottom_sheet, open_grouped_menu, open_menu, sheet_scroll_guard};
+pub use sheet_style::{SheetHeader, sheet_body, sheet_detail, sheet_group, sheet_heading, sheet_list, sheet_row};
 pub use surface::{GROUP_RADIUS, card, floating};
+pub use swipe::swipe_up_to_dismiss;

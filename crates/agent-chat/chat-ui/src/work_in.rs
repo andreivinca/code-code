@@ -3,12 +3,11 @@
 //! the thread a new one of its own unless one of the repository's worktrees made before
 //! is chosen in the list beside the menu; and, while it does not work, the branch it
 //! works on, from the list of the repository's branches. A search on top of each list
-//! filters it. On a phone, with nothing to hover, a list opens below the menu when its
-//! row is tapped, and the menu is as wide as the screen, each row saying what it names
-//! on a second line under its title.
+//! filters it. On a phone the same choices fill pages of a bottom sheet.
 
 use std::path::Path;
 
+use code_code_touch_kit::{SheetHeader, pressable, sheet_body, sheet_detail, sheet_group, sheet_row};
 use gpui_kit::assets::IconName;
 use gpui_kit::component::input::{Escape, Input, InputEvent, InputState};
 use gpui_kit::component::tooltip::Tooltip;
@@ -25,6 +24,7 @@ use loft_protocol::{
 };
 
 use crate::layout::Layout;
+use crate::press::ClaimsPress as _;
 use crate::store::{AppStore, request_in};
 use crate::theme::Palette;
 
@@ -36,9 +36,6 @@ const LIST_HEIGHT: f32 = 280.;
 
 /// The narrowest a choice's title is, so the parts after it line up.
 const TITLE_WIDTH: f32 = 140.;
-
-/// How much narrower than a phone's screen the menu is: the room left on both sides.
-const PHONE_MARGINS: f32 = 24.;
 
 pub enum WorkInEvent {
     /// A place or a branch was chosen, or the menu was left.
@@ -278,6 +275,24 @@ impl WorkInPicker {
         cx.notify();
     }
 
+    pub(crate) fn sheet_header(&self, cx: &mut Context<Self>) -> (SheetHeader, gpui_kit::Pixels) {
+        let snap = self.snapshot(cx);
+        let mut header = match self.side {
+            None => SheetHeader::new("Work in", IconName::FolderGit2),
+            Some(Side::Worktrees) => SheetHeader::new("Worktree", IconName::FolderTree),
+            Some(Side::Branches) => SheetHeader::new("Branch", IconName::GitBranch),
+        };
+        if let Some(snap) = &snap {
+            header = header.subtitle(Some(IconName::GitBranch), snap.branch.clone());
+        }
+        if self.side.is_some() {
+            let back = header.back("work-in-back", cx.listener(|this, _, window, cx| this.show(None, window, cx)));
+            return (back, px(448.));
+        }
+        let confirm = snap.is_some_and(|s| s.confirm.is_some());
+        (header, px(if confirm { 304. } else { 244. }))
+    }
+
     /// The menu: the project's checkout, then the worktree, the one the thread has or
     /// a new one, which opens the list of worktrees beside it, both only until the
     /// thread's first message; then the branch, which opens the list of branches.
@@ -291,7 +306,7 @@ impl WorkInPicker {
         };
         let note = |text: String| div().text_color(p.muted_foreground).child(text);
         let shown = |side| self.side == Some(side);
-        let phone = Layout::of(cx).is_phone();
+        let phone = p.phone;
         let local_choice = Choice {
             checked: local,
             enabled: movable,
@@ -313,64 +328,52 @@ impl WorkInPicker {
             opens: true,
             ..Choice::new("work-in-branch", Some("Branch"), &[])
         };
-        surface(cx)
-            .p_1()
-            .when(!phone, |d| d.min_w(px(320.)))
-            .child(heading("Work in", p))
-            .when_some(snap.confirm, |menu, revision| {
-                let confirm = Choice::new("confirm-workspace", Some("Keep current workspace"), &[]);
-                menu.child(row(confirm, phone, p).on_click(cx.listener(move |this, _, _, cx| {
-                    let thread = this.thread_id.clone();
-                    this.store.update(cx, |store, cx| store.confirm_workspace(thread, revision, cx));
-                    cx.emit(WorkInEvent::Close);
-                })).test_support())
+        let mut rows = Vec::new();
+        if let Some(revision) = snap.confirm {
+            let confirm = Choice::new("confirm-workspace", Some("Keep current workspace"), &[]);
+            rows.push(choice_button(confirm, p, cx.listener(move |this, _, _, cx| {
+                let thread = this.thread_id.clone();
+                this.store.update(cx, |store, cx| store.confirm_workspace(thread, revision, cx));
+                cx.emit(WorkInEvent::Close);
+            })));
+        }
+        let menu_row = |side: Option<Side>, button: AnyElement| {
+            if phone {
+                return button;
+            }
+            div().id(match side {
+                Some(Side::Worktrees) => "hover-worktree",
+                Some(Side::Branches) => "hover-branch",
+                None => "hover-local",
             })
-            .child(
-                row(local_choice, phone, p)
-                    .on_hover(cx.listener(|this, hovered: &bool, window, cx| {
-                        if *hovered {
-                            this.show(None, window, cx);
-                        }
-                    }))
-                    .when(movable, |d| {
-                        d.on_click(cx.listener(|this, _, _, cx| this.choose(WorkIn::Local, cx)))
-                    })
-                    .test_support(),
-            )
-            .child(
-                row(worktree_choice, phone, p)
-                    .when(shown(Side::Worktrees), |d| d.bg(p.hover))
-                    .on_hover(cx.listener(move |this, hovered: &bool, window, cx| {
-                        if *hovered {
-                            this.show(movable.then_some(Side::Worktrees), window, cx);
-                        }
-                    }))
-                    .when(movable, |d| {
-                        d.on_click(
-                            cx.listener(move |this, _, window, cx| match (phone, local) {
-                                (true, _) => this.show(Some(Side::Worktrees), window, cx),
-                                (false, true) => this.choose(WorkIn::NewWorktree { branch: None }, cx),
-                                (false, false) => cx.emit(WorkInEvent::Close),
-                            }),
-                        )
-                    })
-                    .test_support(),
-            )
-            .child(div().my_1().h_px().bg(p.border))
-            .child(
-                row(branch_choice, phone, p)
-                    .when(shown(Side::Branches), |d| d.bg(p.hover))
-                    .on_hover(cx.listener(|this, hovered: &bool, window, cx| {
-                        if *hovered {
-                            this.show(Some(Side::Branches), window, cx);
-                        }
-                    }))
-                    .on_click(cx.listener(|this, _, window, cx| {
-                        this.show(Some(Side::Branches), window, cx);
-                    }))
-                    .test_support(),
-            )
-            .into_any_element()
+            .when(side.is_some_and(shown), |d| d.bg(p.hover))
+            .on_hover(cx.listener(move |this, hovered: &bool, window, cx| {
+                if *hovered {
+                    this.show(side.filter(|s| *s != Side::Worktrees || movable), window, cx);
+                }
+            }))
+            .child(button).into_any_element()
+        };
+        rows.push(menu_row(None, choice_button(local_choice, p, cx.listener(|this, _, _, cx| this.choose(WorkIn::Local, cx)))));
+        rows.push(menu_row(Some(Side::Worktrees), choice_button(worktree_choice, p, cx.listener(move |this, _, window, cx| {
+            if phone {
+                this.show(Some(Side::Worktrees), window, cx);
+            } else if local {
+                this.choose(WorkIn::NewWorktree { branch: None }, cx);
+            } else {
+                cx.emit(WorkInEvent::Close);
+            }
+        }))));
+        if !phone {
+            rows.push(div().my_1().h_px().bg(p.border).into_any_element());
+        }
+        rows.push(menu_row(Some(Side::Branches), choice_button(branch_choice, p, cx.listener(|this, _, window, cx| {
+            this.show(Some(Side::Branches), window, cx);
+        }))));
+        if phone {
+            return sheet_body().child(sheet_group(rows, cx)).into_any_element();
+        }
+        surface(cx).p_1().min_w(px(320.)).child(heading("Work in", p)).children(rows).into_any_element()
     }
 
     /// The list of worktrees beside the menu: a new worktree of the thread's own, then
@@ -380,20 +383,19 @@ impl WorkInPicker {
         let new = matches!(snap.workspace, ThreadWorkspace::NewWorktree { .. })
             || (snap.workspace != ThreadWorkspace::Local && chosen.is_none());
         let found = self.found_worktrees();
-        let phone = Layout::of(cx).is_phone();
+        let phone = p.phone;
         let new_parts = new_parts(&snap.origin);
         let new_choice = Choice {
             checked: new,
             ..Choice::new("work-in-new", Some("New worktree"), &new_parts)
         };
-        let mut list = list_column()
-            .child(
-                row(new_choice, phone, p)
-                    .on_click(cx.listener(|this, _, _, cx| this.choose(WorkIn::NewWorktree { branch: None }, cx)))
-                    .test_support(),
-            )
-            .child(div().my_1().h_px().bg(p.border))
-            .child(heading("Existing worktrees", p));
+        let mut list = vec![choice_button(new_choice, p, cx.listener(|this, _, _, cx| {
+            this.choose(WorkIn::NewWorktree { branch: None }, cx);
+        }))];
+        if !phone {
+            list.push(div().my_1().h_px().bg(p.border).into_any_element());
+        }
+        list.push(heading("Existing worktrees", p).into_any_element());
         let empty = match &self.worktrees {
             None => Some("Listing the repository's worktrees…".to_owned()),
             Some(Err(error)) => Some(error.clone()),
@@ -404,7 +406,7 @@ impl WorkInPicker {
             Some(Ok(_)) => None,
         };
         if let Some(text) = empty {
-            list = list.child(said(text, p));
+            list.push(said(text, p).into_any_element());
         }
         for (ix, worktree) in found.into_iter().enumerate() {
             let parts = existing_parts(&worktree.path, &worktree.branch);
@@ -414,10 +416,10 @@ impl WorkInPicker {
                 checked,
                 ..Choice::new(format!("work-in-existing-{ix}"), None, &parts)
             };
-            let existing = row(choice, phone, p).on_click(cx.listener(move |this, _, _, cx| {
+            let existing = choice_button(choice, p, cx.listener(move |this, _, _, cx| {
                 this.choose(WorkIn::Existing { path: path.clone() }, cx);
             }));
-            list = list.child(existing.test_support());
+            list.push(existing);
         }
         self.render_side(list, p, cx)
     }
@@ -428,14 +430,14 @@ impl WorkInPicker {
     fn render_branches(&self, snap: &Snapshot, p: &Palette, cx: &mut Context<Self>) -> AnyElement {
         let unmade = matches!(snap.workspace, ThreadWorkspace::NewWorktree { .. });
         let found = self.found_branches();
-        let phone = Layout::of(cx).is_phone();
-        let mut list = list_column();
+        let phone = p.phone;
+        let mut list = Vec::new();
         if snap.workspace == ThreadWorkspace::Local {
-            list = list.child(said(
+            list.push(said(
                 "Switches the project's checkout: your files and its other local threads' too."
                     .to_owned(),
                 p,
-            ));
+            ).into_any_element());
         }
         if unmade {
             let own = [Part::new(IconName::GitBranch, &snap.origin.own_branch())];
@@ -443,13 +445,10 @@ impl WorkInPicker {
                 checked: snap.origin.worktree_branch.is_none(),
                 ..Choice::new("work-in-new-branch", Some("New branch"), &own)
             };
-            list = list
-                .child(
-                    row(own_choice, phone, p)
-                        .on_click(cx.listener(|this, _, _, cx| this.choose_branch(None, cx)))
-                        .test_support(),
-                )
-                .child(div().my_1().h_px().bg(p.border));
+            list.push(choice_button(own_choice, p, cx.listener(|this, _, _, cx| this.choose_branch(None, cx))));
+            if !phone {
+                list.push(div().my_1().h_px().bg(p.border).into_any_element());
+            }
         }
         let empty = match &self.branches {
             None => Some("Listing the repository's branches…".to_owned()),
@@ -458,7 +457,7 @@ impl WorkInPicker {
             Some(Ok(_)) => None,
         };
         if let Some(text) = empty {
-            list = list.child(said(text, p));
+            list.push(said(text, p).into_any_element());
         }
         for (ix, branch) in found.into_iter().enumerate() {
             let checked = branch.name == snap.branch;
@@ -469,7 +468,8 @@ impl WorkInPicker {
                 .filter(|_| !checked)
                 .map(|path| {
                     let said = format!("in {}", folder_name(path));
-                    div().text_xs().text_color(p.faint_foreground).child(said)
+                    div().text_xs().when(phone, sheet_detail)
+                        .text_color(if phone { p.muted_foreground } else { p.faint_foreground }).child(said)
                 });
             let parts = [Part::new(IconName::GitBranch, &branch.name)];
             let choice = Choice {
@@ -479,40 +479,30 @@ impl WorkInPicker {
                 ..Choice::new(format!("work-in-branch-{ix}"), None, &parts)
             };
             let name = branch.name;
-            let branch = row(choice, phone, p).when(enabled, |d| {
-                d.on_click(cx.listener(move |this, _, _, cx| {
-                    this.choose_branch(Some(name.clone()), cx);
-                }))
-            });
-            list = list.child(branch.test_support());
+            list.push(choice_button(choice, p, cx.listener(move |this, _, _, cx| {
+                this.choose_branch(Some(name.clone()), cx);
+            })));
         }
         self.render_side(list, p, cx)
     }
 
-    /// A list beside the menu (on a phone below it, as wide), the search on top.
-    fn render_side(&self, list: Stateful<gpui_kit::Div>, p: &Palette, cx: &App) -> AnyElement {
-        surface(cx)
-            .when(!Layout::of(cx).is_phone(), |d| d.min_w(px(LIST_WIDTH)))
-            .child(
-                div()
-                    .px_2()
-                    .py_1()
-                    .border_b_1()
-                    .border_color(p.border)
-                    .child(
-                        Input::new(&self.search)
-                            .prefix(Icon::new(IconName::Search).small())
-                            .appearance(false)
-                            .small(),
-                    ),
-            )
-            .child(list)
+    /// On a phone the sheet owns the scroll area, including search.
+    fn render_side(&self, list: Vec<AnyElement>, p: &Palette, cx: &App) -> AnyElement {
+        let input = Input::new(&self.search).prefix(Icon::new(IconName::Search).small());
+        if p.phone {
+            return sheet_body()
+                .child(input.large().cleanable(true))
+                .child(sheet_group(list, cx)).into_any_element();
+        }
+        surface(cx).min_w(px(LIST_WIDTH))
+            .child(div().px_2().py_1().border_b_1().border_color(p.border).child(input.appearance(false).small()))
+            .child(list_column().children(list))
             .into_any_element()
     }
 }
 
 impl Render for WorkInPicker {
-    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+    fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let p = Palette::of(cx);
         let Some(snap) = self.snapshot(cx) else {
             return div().into_any_element();
@@ -522,15 +512,20 @@ impl Render for WorkInPicker {
             Some(Side::Branches) => Some(self.render_branches(&snap, &p, cx)),
             None => None,
         };
+        if p.phone {
+            let page = side.unwrap_or_else(|| self.render_menu(&snap, &p, cx));
+            return v_flex().flex_none().w_full().track_focus(&self.focus)
+                .on_action(cx.listener(|this, _: &gpui_kit::base::actions::Cancel, window, cx| {
+                    if this.side.is_some() {
+                        this.show(None, window, cx);
+                    } else {
+                        cx.propagate();
+                    }
+                }))
+                .child(page).into_any_element();
+        }
         let menu = self.render_menu(&snap, &p, cx);
-        let shown = match Layout::of(cx).is_phone() {
-            true => v_flex()
-                .w(window.viewport_size().width - px(PHONE_MARGINS))
-                .child(menu)
-                .children(side),
-            false => h_flex().items_start().children(side).child(menu),
-        };
-        shown
+        h_flex().items_start().children(side).child(menu)
             .track_focus(&self.focus)
             .gap_1()
             .capture_action(cx.listener(|_, _: &Escape, _, cx| {
@@ -579,7 +574,7 @@ fn heading(text: &'static str, p: &Palette) -> gpui_kit::Div {
     div()
         .px_2()
         .py_1()
-        .text_xs()
+        .when(!p.phone, |d| d.text_xs())
         .font_weight(FontWeight::MEDIUM)
         .text_color(p.muted_foreground)
         .child(text)
@@ -591,6 +586,7 @@ fn said(text: String, p: &Palette) -> gpui_kit::Div {
         .px_2()
         .py_1()
         .text_sm()
+        .when(p.phone, sheet_detail)
         .text_color(p.muted_foreground)
         .child(text)
 }
@@ -684,10 +680,11 @@ impl<'a> Choice<'a> {
 }
 
 /// The row of `choice`: a check when it is checked, its title, its parts and what it
-/// says at its end, and a chevron when it opens a list. On one line, or on a `phone`
+/// says at its end, and a chevron when it opens a list. On one line, or on a phone
 /// with its parts and what it says on a second line under its title, cut short where
 /// the screen ends.
-fn row(choice: Choice, phone: bool, p: &Palette) -> Stateful<gpui_kit::Div> {
+fn choice_button(choice: Choice, p: &Palette, click: impl Fn(&gpui_kit::ClickEvent, &mut Window, &mut App) + 'static) -> AnyElement {
+    let phone = p.phone;
     let Choice {
         id,
         checked,
@@ -697,18 +694,20 @@ fn row(choice: Choice, phone: bool, p: &Palette) -> Stateful<gpui_kit::Div> {
         note,
         opens,
     } = choice;
+    let icon = |name| if phone { Icon::new(name).with_size(px(16.)) } else { Icon::new(name).xsmall() };
     let parts = parts.iter().enumerate().map(|(ix, part)| {
         let copied = part.copied.clone();
         let copy = div()
             .id(SharedString::from(format!("{id}-copy-{ix}")))
             .flex_none()
             .p_0p5()
+            .when(phone, |d| d.size(p.touch).flex().items_center().justify_center().claims_press())
             .rounded(px(4.))
             .cursor_pointer()
             .text_color(p.muted_foreground)
             .hover(|d| d.bg(p.selected).text_color(p.foreground))
             .tooltip(|window, cx| Tooltip::new("Copy").build(window, cx))
-            .child(Icon::new(IconName::Copy).xsmall())
+            .child(icon(IconName::Copy))
             .on_click(move |_, _, cx| {
                 cx.stop_propagation();
                 cx.write_to_clipboard(ClipboardItem::new_string(copied.clone()));
@@ -720,32 +719,27 @@ fn row(choice: Choice, phone: bool, p: &Palette) -> Stateful<gpui_kit::Div> {
             .gap_1()
             .items_center()
             .text_color(p.muted_foreground)
-            .child(Icon::new(part.icon).xsmall())
+            .child(icon(part.icon))
             .child(shown.when(phone, |d| d.min_w_0().truncate()))
-            .child(copy)
+            .child(copy.test_support())
     });
-    let chevron = opens.then(|| {
-        Icon::new(IconName::ChevronRight)
-            .xsmall()
-            .text_color(p.muted_foreground)
-    });
+    let chevron = opens.then(|| icon(IconName::ChevronRight).text_color(p.muted_foreground));
     let check = div()
         .flex_none()
         .w(px(14.))
         .when(checked, |d| d.child(Icon::new(IconName::Check).xsmall()));
     let shown = h_flex()
-        .id(id.clone())
         .gap_3()
         .px_2()
         .py_1()
         .rounded(px(6.))
         .text_sm()
-        .when(enabled, |d| d.cursor_pointer().hover(|d| d.bg(p.hover)))
+        .when(enabled && !phone, |d| d.cursor_pointer().hover(|d| d.bg(p.hover)))
         .when(!enabled, |d| d.text_color(p.faint_foreground))
         .child(check);
     if !phone {
         let ends = note.is_some() || opens;
-        return shown
+        return shown.id(id.clone()).when(enabled, |d| d.on_click(click)).test_support()
             .items_center()
             .when_some(title, |d, title| {
                 d.child(div().flex_none().min_w(px(TITLE_WIDTH)).child(title))
@@ -753,7 +747,7 @@ fn row(choice: Choice, phone: bool, p: &Palette) -> Stateful<gpui_kit::Div> {
             .children(parts)
             .when(ends, |d| d.child(div().flex_1()))
             .children(note)
-            .children(chevron);
+            .children(chevron).into_any_element();
     }
     let details = h_flex()
         .min_w_0()
@@ -770,12 +764,19 @@ fn row(choice: Choice, phone: bool, p: &Palette) -> Stateful<gpui_kit::Div> {
                     .child(div().flex_1().min_w_0().truncate().child(title))
                     .children(chevron),
             )
-            .child(details.text_xs()),
+            .child(sheet_detail(details).font_weight(FontWeight::NORMAL).id(SharedString::from(format!("{id}-detail"))).test_support()),
         None => v_flex().child(details.children(chevron)),
     };
-    shown
-        .items_start()
+    let row = sheet_row().min_h(px(56.))
+        .when(!enabled, |row| row.text_color(p.muted_foreground))
+        .when(checked, |row| row.font_weight(gpui_kit::FontWeight::SEMIBOLD))
         .child(lines.flex_1().min_w_0().gap_0p5())
+        .when(checked, |row| row.child(Icon::new(IconName::Check).with_size(px(18.)).text_color(p.accent)));
+    if enabled {
+        pressable(id, row, p.touch, p.foreground, click)
+    } else {
+        row.id(id).test_support().into_any_element()
+    }
 }
 
 #[cfg(test)]

@@ -189,7 +189,7 @@ pub fn strip(
     }
     let mut row = h_flex().gap_2().px_2().pt_1().flex_wrap();
     for (ix, image) in images.iter().enumerate() {
-        use gpui_kit::component::menu::ContextMenuExt as _;
+        use crate::image_preview::ImageMenu as _;
         let on_remove = on_remove.clone();
         let remove = div()
             .id(SharedString::from(format!("attachment-x-{ix}")))
@@ -241,7 +241,7 @@ pub fn strip(
                 })
                 .child(img(preview).size_full().object_fit(ObjectFit::Cover))
                 .child(remove)
-                .context_menu(crate::image_preview::menu(pic)),
+                .image_menu(pic, p.phone),
         );
     }
     Some(row.into_any_element())

@@ -9,11 +9,12 @@ use std::rc::Rc;
 use std::time::Duration;
 
 
+use code_code_touch_kit::{SheetHeader, sheet_body, sheet_detail, sheet_group, sheet_row};
 use gpui_kit::assets::IconName;
 use gpui_kit::component::button::{Button, ButtonVariants as _};
 use gpui_kit::component::popover::Popover;
 use gpui_kit::component::tooltip::Tooltip;
-use gpui_kit::component::{Icon, Sizable as _, h_flex, v_flex};
+use gpui_kit::component::{Icon, Sizable as _, WindowExt as _, h_flex, v_flex};
 use gpui_kit::{
     AnyElement, Context, FontWeight, InteractiveElement as _, IntoElement, ParentElement as _, SharedString,
     StatefulInteractiveElement as _, Styled as _, TestSupportExt as _, div, prelude::FluentBuilder as _, px,
@@ -171,7 +172,36 @@ impl ChatView {
         });
         let dots = (!dots.is_empty()).then(|| {
             let trigger = shaped(Button::new("active-threads").px(size.dots_padding).min_w(size.height).child(dots_label(&dots, p)), dots_ix);
-            self.render_dots(trigger, cx)
+            if p.phone {
+                trigger.on_click(cx.listener(|_, _, window, cx| {
+                    let view = cx.entity();
+                    code_code_touch_kit::bottom_sheet(window, cx, |_| {}, move |_, cx| {
+                        let p = Palette::of(cx);
+                        let (rows, close_idle) = view.update(cx, |chat, cx| {
+                            let rows = chat.dots(cx).into_iter().map(|dot| chat.render_active_row(dot, &p, cx)).collect::<Vec<_>>();
+                            let close_idle = code_code_touch_kit::pressable(
+                                "close-idle", h_flex().items_center().text_color(p.accent).child("Close idle"),
+                                p.touch, p.accent, cx.listener(|this, _, window, cx| {
+                                    window.close_sheet(cx);
+                                    this.store.update(cx, |store, cx| store.close_idle(cx));
+                                }),
+                            );
+                            (rows, close_idle)
+                        });
+                        let height = px(70. + rows.len() as f32 * 57.);
+                        let count = rows.len();
+                        let header = SheetHeader::new("Active threads", IconName::MessageSquare)
+                            .subtitle(None, if count == 1 { "1 thread".to_string() } else { format!("{count} threads") });
+                        let list = sheet_group(rows, cx);
+                        let body = sheet_body()
+                            .child(list.id("active-threads-list").test_support())
+                            .child(h_flex().justify_end().child(close_idle));
+                        (header, height, body)
+                    });
+                })).into_any_element()
+            } else {
+                self.render_dots(trigger, cx)
+            }
         });
         let plus = Icon::new(IconName::Plus);
         let plus = match p.phone {
@@ -305,23 +335,19 @@ impl ChatView {
 
     /// The row of an active thread in the drop-down.
     fn render_active_row(&self, dot_of: ActiveDot, p: &Palette, cx: &mut Context<Self>) -> AnyElement {
+        let phone = p.phone;
         let (open_id, close_id) = (dot_of.id.clone(), dot_of.id.clone());
-        let word = dot_of.state.word().map(|word| match dot_of.state {
-            DotState::Waiting => div()
-                .flex_none()
-                .px_1p5()
-                .rounded(px(5.))
-                .bg(p.warning_soft)
-                .text_xs()
-                .text_color(p.warning)
-                .child(word)
-                .into_any_element(),
-            _ => div().flex_none().text_xs().text_color(p.faint_foreground).child(word).into_any_element(),
+        let word = dot_of.state.word().map(|word| {
+            let label = div().flex_none().text_xs().when(phone, sheet_detail).child(word);
+            match dot_of.state {
+                DotState::Waiting => label.px_1p5().rounded(px(5.)).bg(p.warning_soft).text_color(p.warning),
+                _ => label.text_color(if phone { p.muted_foreground } else { p.faint_foreground }),
+            }
         });
         let close = div()
             .id(SharedString::from(format!("close-active-{}", dot_of.id)))
             .flex_none()
-            .size(px(20.))
+            .size(if phone { p.touch } else { px(20.) })
             .rounded(px(5.))
             .flex()
             .items_center()
@@ -329,23 +355,27 @@ impl ChatView {
             .text_color(p.faint_foreground)
             .hover(|d| d.bg(p.hover).text_color(p.foreground))
             .tooltip(|window, cx| Tooltip::new("Close the thread").build(window, cx))
-            .child(Icon::new(IconName::Close).xsmall())
+            .child(if phone { Icon::new(IconName::Close).with_size(px(16.)) } else { Icon::new(IconName::Close).xsmall() })
             .claims_press()
-            .on_click(cx.listener(move |this, _, _, cx| {
+            .on_click(cx.listener(move |this, _, window, cx| {
                 cx.stop_propagation();
+                if phone {
+                    window.close_sheet(cx);
+                }
                 this.close_active(&close_id, cx);
             }));
-        h_flex()
-            .id(SharedString::from(format!("active-{}", dot_of.id)))
-            .mx_1p5()
-            .px_2()
-            .py_1p5()
-            .gap_2()
+        let id = SharedString::from(format!("active-{}", dot_of.id));
+        let content = if phone {
+            sheet_row().min_h(px(56.)).pr(px(6.)).py_0()
+        } else {
+            h_flex().mx_1p5().px_2().py_1p5()
+        };
+        let content = content.gap_2()
             .items_center()
             .rounded(px(7.))
             .cursor_pointer()
-            .when(dot_of.state == DotState::Shown, |row| row.bg(p.selected))
-            .hover(|d| d.bg(p.hover))
+            .when(!phone && dot_of.state == DotState::Shown, |row| row.bg(p.selected))
+            .when(!phone, |row| row.hover(|d| d.bg(p.hover)))
             .child(dot(dot_of.state, p))
             .child(div().flex_none().child(agent_logo(&dot_of.harness, px(16.), p)))
             .child(
@@ -353,19 +383,24 @@ impl ChatView {
                     .flex_1()
                     .min_w_0()
                     .truncate()
-                    .text_sm()
-                    .when(dot_of.state == DotState::Unread, |d| d.font_weight(FontWeight::SEMIBOLD))
+                    .when(!phone, |d| d.text_sm())
+                    .when(dot_of.state == DotState::Unread || (phone && dot_of.state == DotState::Shown), |d| d.font_weight(FontWeight::SEMIBOLD))
                     .child(dot_of.title),
             )
             .children(word)
-            .child(close)
-            .claims_press()
-            .on_click(cx.listener(move |this, _, _, cx| {
-                this.active_list.close();
-                this.open_listed(open_id.clone(), cx);
-            }))
-            .test_support()
-            .into_any_element()
+            .child(close);
+        let open = cx.listener(move |this, _, window, cx| {
+            if phone {
+                window.close_sheet(cx);
+            }
+            this.active_list.close();
+            this.open_listed(open_id.clone(), cx);
+        });
+        if phone {
+            code_code_touch_kit::pressable(id, content, p.touch, p.foreground, open)
+        } else {
+            content.id(id).claims_press().on_click(open).test_support().into_any_element()
+        }
     }
 
     /// Close the active thread `id`; when it is the one shown, the next active thread

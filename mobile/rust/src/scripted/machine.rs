@@ -526,6 +526,8 @@ impl ScriptedMachine {
         let api = text(&self.inner.host.dir) == project;
         match name {
             #[cfg(test)]
+            "get_artifact" if args["name"] == "session-report" => Ok(json!({ "html": "<p>Session report</p>" })),
+            #[cfg(test)]
             "get_git_changes" if api && state.omit_versions => {
                 let mut listing = self.git_changes()?;
                 for change in listing["changes"].as_array_mut().unwrap() {

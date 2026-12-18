@@ -15,14 +15,14 @@ use code_code_remote_client::Session;
 use gpui_kit::assets::IconName;
 use gpui_kit::component::button::ButtonVariant;
 use gpui_kit::component::input::{Input, InputEvent, InputState};
-use gpui_kit::component::menu::{ContextMenuExt as _, PopupMenu, PopupMenuItem};
+use code_code_touch_kit::{ContextSheetExt as _, SheetHeader, open_menu};
+use gpui_kit::component::menu::PopupMenuItem;
 use gpui_kit::component::{Icon, Sizable as _, WindowExt as _, h_flex, v_flex};
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::{
     AnyElement, App, AppContext as _, Context, Entity, EventEmitter, Hsla, InteractiveElement as _, IntoElement, ParentElement as _, Render, SharedString, StatefulInteractiveElement as _, Styled as _,
     Subscription, Task, TestSupportExt as _, Window, div, px, rgb,
 };
-use gpui_kit_material::components::{ConnectedButtonGroup, GroupLabels};
 use gpui_material_symbols::Symbol;
 
 use crate::machine::Machine;
@@ -222,25 +222,19 @@ impl ChangesView {
     /// The filter and a required choice of list or tree layout.
     fn toolbar(&self, p: &Palette, cx: &mut Context<Self>) -> impl IntoElement {
         let filter = Input::new(&self.filter).large().cleanable(true).prefix(Icon::new(IconName::Search).text_color(p.muted_foreground));
-        let switch = ConnectedButtonGroup::new("changes-layout", "Changes layout")
-            .options([("changes-as-list", "List"), ("changes-as-tree", "Tree")])
-            .icon("changes-as-list", Symbol::LIST)
-            .icon("changes-as-tree", Symbol::ACCOUNT_TREE)
-            .labels(GroupLabels::Never)
-            .segmented()
-            .fit_content()
-            .selected(match self.layout {
-                Layout::List => "changes-as-list",
-                Layout::Tree => "changes-as-tree",
-            })
-            .on_change(cx.listener(|this, value: &SharedString, _, cx| {
-                this.layout = match value.as_ref() {
-                    "changes-as-list" => Layout::List,
-                    "changes-as-tree" => Layout::Tree,
-                    _ => return,
-                };
+        let switch = ui::icon_segments(
+            "changes-layout",
+            "Changes layout",
+            self.layout,
+            [
+                (Layout::List, "changes-as-list", Symbol::LIST, "List"),
+                (Layout::Tree, "changes-as-tree", Symbol::ACCOUNT_TREE, "Tree"),
+            ],
+            cx.listener(|this, layout: &Layout, _, cx| {
+                this.layout = *layout;
                 cx.notify();
-            }));
+            }),
+        );
         h_flex().px(p.gutter).pb_2().gap_2().items_center().child(div().flex_1().min_w_0().child(filter)).child(switch)
     }
 
@@ -304,7 +298,7 @@ impl ChangesView {
             .child(div().flex_1().min_w_0().truncate().child(label.to_owned()))
             .on_click(cx.listener(move |this, _, _, cx| this.toggle(&toggled, cx)))
             .test_support()
-            .context_menu(self.revert_menu(label.to_owned(), Picked::Folder(path.to_owned()), cx))
+            .context_sheet(self.revert_menu(label.to_owned(), Picked::Folder(path.to_owned()), cx))
             .into_any_element()
     }
 
@@ -325,19 +319,25 @@ impl ChangesView {
             .child(ui::detail(kind_letter(&change.kind), kind_color(&change.kind)).flex_none())
             .on_click(cx.listener(move |_, _, _, cx| cx.emit(ask.clone())))
             .test_support()
-            .context_menu(self.revert_menu(name.to_owned(), Picked::File(change.relative_path.clone()), cx))
+            .context_sheet(self.revert_menu(name.to_owned(), Picked::File(change.relative_path.clone()), cx))
             .into_any_element()
     }
 
     /// The menu a long press opens on a row: Revert, of what `picked` names,
     /// which `name` names to the user.
-    fn revert_menu(&self, name: String, picked: Picked, cx: &mut Context<Self>) -> impl Fn(PopupMenu, &mut Window, &mut Context<PopupMenu>) -> PopupMenu + 'static {
+    fn revert_menu(&self, name: String, picked: Picked, cx: &mut Context<Self>) -> impl Fn(&mut Window, &mut App) + 'static {
         let view = cx.entity().downgrade();
-        move |menu, _, _| {
-            let (view, name, picked) = (view.clone(), name.clone(), picked.clone());
-            menu.item(PopupMenuItem::new("Revert").danger().on_click(move |_, window: &mut Window, cx: &mut App| {
-                let _ = view.update(cx, |this, cx| this.confirm_revert(&name, &picked, window, cx));
-            }))
+        move |window, cx| {
+            let (view, title, picked) = (view.clone(), name.clone(), picked.clone());
+            let (kind, icon) = match picked {
+                Picked::File(_) => ("File changes", IconName::File),
+                Picked::Folder(_) => ("Folder changes", IconName::Folder),
+            };
+            let header = SheetHeader::new(kind, icon).subtitle(None, name.clone());
+            let action = PopupMenuItem::new("Revert").icon(IconName::RotateCcw).danger().on_click(move |_, window, cx| {
+                let _ = view.update(cx, |this, cx| this.confirm_revert(&title, &picked, window, cx));
+            });
+            open_menu(header, vec![action], |_| {}, window, cx);
         }
     }
 }

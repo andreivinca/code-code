@@ -7,7 +7,7 @@ use std::time::{Duration, Instant};
 
 use code_code_core::kept_chats::ChatOwner;
 use gpui_kit::component::input::AnyInputState;
-use gpui_kit::{KeyDownEvent, KeyUpEvent, TextInputAction, TextInputConfiguration, VisualTestContext};
+use gpui_kit::{Bounds, Corners, KeyDownEvent, KeyUpEvent, ScaledPixels, TextInputAction, TextInputConfiguration, VisualTestContext};
 use gpui_kit::test::{TestQueryExt as _, TestWindowExt as _};
 use gpui_kit::{AnyWindowHandle, ElementId, Keystroke, LongPressEvent, Modifiers, MouseButton, MouseDownEvent, MouseMoveEvent, MouseUpEvent, Pixels, PlatformInput, Point, SharedString, TestAppContext, TouchPhase};
 use loft_protocol::{HarnessId, IdeBinding, LOCAL_CHOICE, PermissionMode, REUSE_ORIGINAL, ThreadWorkspace, TurnStatus, WorkIn};
@@ -180,6 +180,29 @@ impl Fixture {
         }
     }
 
+    /// The same fixed heading on menus, pickers and their nested pages.
+    fn check_sheet_header(&self, name: &str, cx: &mut TestAppContext) {
+        use gpui_kit::{px, size};
+        self.wait("sheet-title", false, cx);
+        cx.executor().advance_clock(Duration::from_millis(200));
+        cx.update_window(self.window, |_, window, cx| {
+            window.render_frame(cx);
+            let sheet = window.find("sheet-content").bounds();
+            let handle = window.find("sheet-handle").bounds();
+            let badge = window.find("sheet-badge").bounds();
+            let title = window.find("sheet-title");
+            let subtitle = window.find("sheet-subtitle").bounds();
+            assert_eq!(title.label(), Some(name));
+            assert_eq!(handle.center().x, sheet.center().x);
+            assert_eq!(badge.size, size(px(52.), px(52.)));
+            assert!(handle.bottom() < badge.top());
+            assert_eq!(title.bounds().left() - badge.right(), px(16.));
+            assert_eq!(subtitle.left(), title.bounds().left());
+            assert!(subtitle.top() >= title.bounds().bottom());
+            assert!(subtitle.right() <= sheet.right());
+        }).unwrap();
+    }
+
     /// Tap `id`, once it shows. Each of the tap's events comes in an update
     /// of its own, and the screen is drawn after them, as the platform does:
     /// what the tap defers, such as a new field's focus listener, is done
@@ -187,6 +210,13 @@ impl Fixture {
     fn tap(&self, id: impl Into<ElementId>, cx: &mut TestAppContext) {
         let id = id.into();
         self.wait(id.clone(), false, cx);
+        // A bottom sheet starts 100px below its final position. Let the
+        // opening animation finish before aiming at one of its rows.
+        if cx.update_window(self.window, |_, window, cx| window.has_active_sheet(cx)).unwrap() {
+            cx.executor().advance_clock(Duration::from_millis(200));
+            cx.run_until_parked();
+            cx.update_window(self.window, |_, window, cx| window.render_frame(cx)).unwrap();
+        }
         let position = cx.update_window(self.window, |_, window, _| window.find(id).bounds().center()).unwrap();
         for event in tap_events(position) {
             cx.update_window(self.window, |_, window, cx| window.dispatch_event(event, cx)).unwrap();
@@ -519,6 +549,8 @@ fn a_long_press_on_a_machine_offers_to_remove_it(cx: &mut TestAppContext) {
     let fixture = Fixture::start(cx, Layout::Phone, Some(FINGERPRINT), None, |_| None);
     fixture.wait(fixture.of_machine("{id}-project-0"), false, cx);
     fixture.long_press(fixture.of_machine("machine-{id}"), cx);
+    assert!(fixture.shows(&"sheet-content".into(), cx));
+    fixture.check_sheet_header("Machine", cx);
     fixture.tap_label("Remove Scripted", cx);
     fixture.wait("add-first-machine", false, cx);
     assert!(fixture.phone.read_with(cx, |phone, cx| phone.fleet().read(cx).profiles().machines().is_empty()));
@@ -610,23 +642,91 @@ fn answer_the_approval(layout: Layout, cx: &mut TestAppContext) {
     fixture.wait(allow, true, cx);
 }
 
+#[gpui_kit::test]
+fn a_published_artifact_opens_from_the_bottom_sheet(cx: &mut TestAppContext) {
+    let fixture = Fixture::start(cx, Layout::Phone, Some(FINGERPRINT), None, |_| None);
+    let mut watcher = fixture.runtime.block_on(Watcher::of(fixture.machine.host()));
+    fixture.runtime.block_on(watcher.decide(loft_protocol::DecisionKind::Deny));
+    fixture.runtime.block_on(watcher.send("Publish a test artifact"));
+    fixture.runtime.block_on(watcher.until(|model| ended(model) && model.items.iter().any(|item| {
+        matches!(&item.body, loft_protocol::ItemBody::ToolCall { tool, .. } if tool.ends_with("publish_artifact"))
+    })));
+    let project = fixture.the_project_named(PROJECT);
+    fixture.ask(Ask::Project { machine: fixture.profile.id.clone(), project }, cx);
+    fixture.tap(fixture.conversation(), cx);
+    fixture.tap("thread-work", cx);
+    fixture.wait("sheet-content", false, cx);
+    cx.executor().advance_clock(Duration::from_millis(200));
+    cx.update_window(fixture.window, |_, window, cx| {
+        window.render_frame(cx);
+        let sheet = window.find("sheet-content").bounds();
+        let artifact = window.find_by_label("Session report").bounds();
+        assert_eq!(sheet.bottom(), window.viewport_size().height);
+        assert!(artifact.top() >= sheet.top() && artifact.bottom() <= sheet.bottom());
+        assert!(artifact.size.height >= gpui_kit::px(44.));
+    }).unwrap();
+    fixture.tap_label("Session report", cx);
+    fixture.wait("sheet-content", true, cx);
+    let deadline = Instant::now() + PATIENCE;
+    while cx.opened_url().is_none() {
+        assert!(Instant::now() < deadline, "the artifact did not open");
+        cx.run_until_parked();
+        std::thread::sleep(Duration::from_millis(10));
+    }
+    assert!(cx.opened_url().unwrap().starts_with("http://127.0.0.1:"));
+    assert_eq!(fixture.machine.calls("get_artifact"), 1);
+}
+
 /// A thread's Artifacts menu shows its project's branch, the files it changed
 /// and its other pages; the changed files open the project's Changes.
 #[gpui_kit::test]
 fn the_artifacts_menu_lists_the_project_s_pages_and_opens_the_changes(cx: &mut TestAppContext) {
+    use gpui_kit::{px, size};
     let fixture = Fixture::start(cx, Layout::Phone, Some(FINGERPRINT), None, |_| None);
+    cx.simulate_window_resize(fixture.window, size(px(360.), px(780.)));
     let api = fixture.the_project_named(PROJECT);
     let machine = fixture.profile.id.clone();
     fixture.ask(Ask::Project { machine, project: api }, cx);
     fixture.tap(fixture.conversation(), cx);
     fixture.tap("thread-work", cx);
-    fixture.wait("work-branch", false, cx);
+    fixture.check_sheet_header("Artifacts", cx);
+    assert!(fixture.shows(&"sheet-content".into(), cx));
     for page in ["work-explorer", "work-search", "work-run"] {
         assert!(fixture.shows(&page.into(), cx), "the menu doesn't list {page}");
     }
+    cx.executor().advance_clock(Duration::from_secs(1));
+    cx.update_window(fixture.window, |_, window, cx| {
+        window.render_frame(cx);
+        let sheet = window.find("sheet-content").bounds();
+        let handle = window.find("sheet-handle").bounds();
+        assert_eq!(handle.center().x, sheet.center().x);
+        assert_eq!(handle.top() - sheet.top(), px(16.));
+        let branch = window.find("sheet-subtitle").bounds();
+        let changes = window.find("work-changed-files").bounds();
+        let explorer = window.find("work-explorer").bounds();
+        let run = window.find("work-run").bounds();
+        assert!(branch.top() > handle.bottom() && branch.bottom() < changes.top());
+        assert!(explorer.top() - changes.bottom() >= px(44.));
+        assert!(run.bottom() <= sheet.bottom());
+    }).unwrap();
     fixture.tap("work-changed-files", cx);
     fixture.wait("changes-count", false, cx);
     fixture.wait_for_badge(cx);
+}
+
+#[gpui_kit::test]
+fn fork_uses_the_shared_sheet_and_back_keeps_the_conversation(cx: &mut TestAppContext) {
+    let fixture = Fixture::start(cx, Layout::Phone, Some(FINGERPRINT), None, |_| None);
+    let mut watcher = fixture.runtime.block_on(Watcher::of(fixture.machine.host()));
+    let done = fixture.runtime.block_on(watcher.decide(loft_protocol::DecisionKind::Deny));
+    let turn = &done.turns.last().unwrap().id;
+    fixture.tap(fixture.of_machine("{id}-project-0"), cx);
+    fixture.tap(fixture.conversation(), cx);
+    fixture.tap(SharedString::from(format!("fork-turn-{turn}")), cx);
+    fixture.check_sheet_header("Fork from here", cx);
+    assert!(fixture.back(cx));
+    fixture.wait("sheet-content", true, cx);
+    assert!(fixture.shows(&"model-picker".into(), cx));
 }
 
 /// An image the keyboard pastes from its own clipboard, as Android's keyboards offer
@@ -723,11 +823,50 @@ fn the_model_sheet_sets_the_thread_s_permissions(cx: &mut TestAppContext) {
     fixture.tap(SharedString::from(format!("thread-{}", watcher.thread_id())), cx);
     fixture.tap("model-picker", cx);
     fixture.wait(SharedString::from(format!("sheet-agent-{}", HarnessId::CODEX)), false, cx);
+    fixture.check_sheet_header("Agent & model", cx);
     fixture.tap("sheet-permissions", cx);
+    fixture.check_sheet_header("Permissions", cx);
     fixture.tap("sheet-mode-Plan", cx);
     fixture.wait("sheet-permissions", false, cx);
     let planned = fixture.runtime.block_on(watcher.until(|model| model.thread.permission_mode == Some(PermissionMode::ReadOnly)));
     assert_eq!(planned.thread.permission_mode, Some(PermissionMode::ReadOnly));
+}
+
+#[gpui_kit::test]
+fn dragging_an_agent_chip_dismisses_the_model_sheet_without_switching(cx: &mut TestAppContext) {
+    use gpui_kit::{px, size};
+    use TouchPhase::{Started, Moved, Ended};
+    let fixture = Fixture::start(cx, Layout::Phone, Some(FINGERPRINT), None, |_| None);
+    cx.simulate_window_resize(fixture.window, size(px(360.), px(780.)));
+    let host = fixture.machine.host();
+    let mut watcher = fixture.runtime.block_on(Watcher::of(host));
+    fixture.runtime.block_on(watcher.decide(loft_protocol::DecisionKind::AllowOnce));
+    fixture.tap(fixture.of_machine("{id}-project-0"), cx);
+    fixture.tap(fixture.conversation(), cx);
+    fixture.tap("model-picker", cx);
+    let chip = SharedString::from(format!("sheet-agent-{}", HarnessId::CODEX));
+    fixture.wait(chip.clone(), false, cx);
+    cx.executor().advance_clock(Duration::from_secs(1));
+    let (start, pos) = cx.update_window(fixture.window, |_, window, cx| {
+        window.render_frame(cx);
+        (window.find("sheet-content").bounds().top(), window.find(chip).bounds().center())
+    }).unwrap();
+    let (x, y) = (f32::from(pos.x), f32::from(pos.y));
+    fixture.touch(Started, x, y, cx);
+    fixture.touch(Moved, x, y + 100., cx);
+    cx.update_window(fixture.window, |_, window, cx| {
+        window.render_frame(cx);
+        assert_eq!(window.find("sheet-content").bounds().top(), start + px(100.));
+    }).unwrap();
+    fixture.touch(Ended, x, y + 100., cx);
+    cx.executor().advance_clock(Duration::from_secs(1));
+    fixture.wait("sheet-content", true, cx);
+    fixture.tap("model-picker", cx);
+    fixture.tap("sheet-permissions", cx);
+    fixture.tap("sheet-back", cx);
+    fixture.wait("sheet-permissions", false, cx);
+    let thread = fixture.threads_in(&host.dir()).into_iter().find(|t| &t.id == watcher.thread_id()).unwrap();
+    assert_eq!(thread.harness, host.agent());
 }
 
 /// Back with the model sheet open closes the sheet, and only it.
@@ -744,6 +883,103 @@ fn back_closes_the_model_sheet_and_stays_in_the_chat(cx: &mut TestAppContext) {
     assert!(fixture.back(cx), "Back with the sheet open closed the app");
     fixture.wait("sheet-permissions", true, cx);
     assert!(fixture.shows(&"model-picker".into(), cx), "Back left the chat");
+}
+
+#[gpui_kit::test]
+fn pulling_down_moves_the_artifacts_sheet_and_dismisses_without_selecting(cx: &mut TestAppContext) {
+    use gpui_kit::{px, size};
+    use TouchPhase::{Started, Moved, Ended, Cancelled};
+    let fixture = Fixture::start(cx, Layout::Phone, Some(FINGERPRINT), None, |_| None);
+    cx.simulate_window_resize(fixture.window, size(px(360.), px(780.)));
+    fixture.tap(fixture.of_machine("{id}-project-0"), cx);
+    fixture.tap(fixture.conversation(), cx);
+    let top = |cx: &mut TestAppContext| cx.update_window(fixture.window, |_, window, cx| {
+        window.render_frame(cx);
+        window.try_find("sheet-content").map(|sheet| f32::from(sheet.bounds().top()))
+    }).unwrap();
+    fixture.tap("thread-work", cx);
+    fixture.wait("work-explorer", false, cx);
+    cx.executor().advance_clock(Duration::from_secs(1));
+    let start = top(cx).unwrap();
+    let y = start + 14.;
+    fixture.touch(Started, 180., y, cx);
+    for drag in [24., 98., 54.] {
+        fixture.touch(Moved, 180., y + drag, cx);
+        assert_eq!(top(cx), Some(start + drag));
+    }
+    fixture.touch(Cancelled, 180., y + 54., cx);
+    cx.executor().advance_clock(Duration::from_secs(1));
+    assert_eq!(top(cx), Some(start));
+    fixture.touch(Started, 180., y, cx);
+    fixture.touch(Moved, 180., y + 20., cx);
+    fixture.touch(Ended, 180., y + 20., cx);
+    cx.executor().advance_clock(Duration::from_secs(1));
+    assert_eq!(top(cx), Some(start));
+
+    let row = cx.update_window(fixture.window, |_, window, _| window.find("work-explorer").bounds().center()).unwrap();
+    let (x, y) = (f32::from(row.x), f32::from(row.y));
+    fixture.touch(Started, x, y, cx);
+    fixture.touch(Moved, x, y + 92., cx);
+    assert_eq!(top(cx), Some(start + 92.));
+    fixture.touch(Ended, x, y + 92., cx);
+    cx.executor().advance_clock(Duration::from_secs(1));
+    fixture.wait("sheet-content", true, cx);
+    assert!(fixture.shows(&"model-picker".into(), cx));
+    fixture.tap("thread-work", cx);
+    fixture.wait("work-explorer", false, cx);
+    cx.executor().advance_clock(Duration::from_secs(1));
+    assert_eq!(top(cx), Some(start));
+}
+
+#[gpui_kit::test]
+fn pulling_down_in_a_scrolled_sheet_scrolls_back_before_dismissal(cx: &mut TestAppContext) {
+    use gpui_kit::component::menu::PopupMenuItem;
+    use gpui_kit::{px, size};
+    use TouchPhase::{Started, Moved, Ended};
+    let fixture = Fixture::start(cx, Layout::Phone, Some(FINGERPRINT), None, |_| None);
+    cx.simulate_window_resize(fixture.window, size(px(360.), px(480.)));
+    let closed = Rc::new(std::cell::Cell::new(0));
+    let count = closed.clone();
+    cx.update_window(fixture.window, |_, window, cx| {
+        let items = (0..20).map(|i| PopupMenuItem::new(format!("Entry {i}")).on_click(|_, _, _| panic!("drag selected an item"))).collect();
+        code_code_touch_kit::open_menu(code_code_touch_kit::SheetHeader::new("Test", gpui_kit::assets::IconName::List), items, move |_| count.set(count.get() + 1), window, cx);
+    }).unwrap();
+    fixture.wait("sheet-content", false, cx);
+    cx.executor().advance_clock(Duration::from_secs(1));
+    let positions = |cx: &mut TestAppContext| cx.update_window(fixture.window, |_, window, cx| {
+        window.render_frame(cx);
+        (window.find("sheet-content").bounds().top(), window.find_by_label("Entry 4").bounds().top())
+    }).unwrap();
+    let (sheet, row) = positions(cx);
+    fixture.touch(Started, 160., 300., cx);
+    fixture.touch(Moved, 160., 200., cx);
+    cx.executor().advance_clock(Duration::from_millis(200));
+    fixture.touch(Ended, 160., 200., cx);
+    let (after, scrolled) = positions(cx);
+    assert_eq!(after, sheet);
+    assert!(scrolled < row);
+    fixture.touch(Started, 160., 200., cx);
+    fixture.touch(Moved, 160., 290., cx);
+    assert_eq!(positions(cx).0, sheet);
+    fixture.touch(Moved, 160., 390., cx);
+    fixture.touch(Ended, 160., 390., cx);
+    cx.executor().advance_clock(Duration::from_secs(1));
+    assert_eq!(positions(cx), (sheet, row));
+    assert_eq!(closed.get(), 0);
+
+    // Even deep in the list the handle can always take the sheet away.
+    fixture.touch(Started, 160., 300., cx);
+    fixture.touch(Moved, 160., 175., cx);
+    cx.executor().advance_clock(Duration::from_millis(200));
+    fixture.touch(Ended, 160., 175., cx);
+    assert!(positions(cx).1 < row);
+    let handle = f32::from(sheet) + 18.;
+    fixture.touch(Started, 180., handle, cx);
+    fixture.touch(Moved, 180., handle + 110., cx);
+    fixture.touch(Ended, 180., handle + 110., cx);
+    cx.executor().advance_clock(Duration::from_secs(1));
+    fixture.wait("sheet-content", true, cx);
+    assert_eq!(closed.get(), 1);
 }
 
 #[gpui_kit::test]
@@ -862,6 +1098,19 @@ fn shells_open_on_their_own_screen_and_leave_the_list_once_closed(cx: &mut TestA
 /// The changes show as a tree of their folders or as a list, counted on the
 /// bar's Changes and over them, filtered by what their paths hold; a long
 /// press reverts a change once confirmed.
+// Compare painted corners as well as tap bounds. Material can morph the
+// selected surface inside a button without changing its layout.
+fn segment_shapes<const N: usize>(window: &gpui_kit::Window, options: [(&'static str, &'static str); N]) -> [(Bounds<ScaledPixels>, Corners<ScaledPixels>); N] {
+    let quads = window.painted_quads();
+    options.map(|(id, label)| {
+        let button = window.find(id);
+        assert_eq!(button.label(), Some(label));
+        let bounds = button.bounds().scale(window.scale_factor());
+        let surface = quads.iter().find(|q| q.bounds == bounds && q.corner_radii.top_left.0 > 0.).expect("rounded segment");
+        (bounds, surface.corner_radii)
+    })
+}
+
 #[gpui_kit::test]
 fn the_changes_show_as_a_tree_or_a_list_filter_and_revert(cx: &mut TestAppContext) {
     let fixture = Fixture::start(cx, Layout::Phone, Some(FINGERPRINT), None, |_| None);
@@ -893,14 +1142,21 @@ fn the_changes_show_as_a_tree_or_a_list_filter_and_revert(cx: &mut TestAppContex
             assert_eq!(chat.size, gpui_kit::size(gpui_kit::px(56.), gpui_kit::px(56.)));
             for id in ["changes-as-list", "changes-as-tree"] {
                 let bounds = window.find(id).bounds();
-                assert!(bounds.size.width >= gpui_kit::px(44.) && bounds.size.height >= gpui_kit::px(44.), "{id} too small at {bounds:?}");
+                assert_eq!(bounds.size, gpui_kit::size(gpui_kit::px(44.), gpui_kit::px(44.)), "{id}");
             }
         }).unwrap();
     }
+    const LAYOUTS: [(&str, &str); 2] = [("changes-as-list", "List"), ("changes-as-tree", "Tree")];
+    let initial = cx.update_window(fixture.window, |_, window, _| segment_shapes(window, LAYOUTS)).unwrap();
     fixture.tap("change-folder-src/", cx);
     fixture.wait("change-0", true, cx);
     fixture.tap("changes-as-list", cx);
     fixture.wait("change-0", false, cx);
+    cx.executor().advance_clock(Duration::from_secs(1));
+    cx.update_window(fixture.window, |_, window, cx| {
+        window.render_frame(cx);
+        assert_eq!(segment_shapes(window, LAYOUTS), initial);
+    }).unwrap();
     assert!(!fixture.shows(&"change-folder-src/".into(), cx), "the list shows folders");
 
     fixture.tap_label("Filter changes", cx);
@@ -913,6 +1169,7 @@ fn the_changes_show_as_a_tree_or_a_list_filter_and_revert(cx: &mut TestAppContex
     fixture.wait("change-0", false, cx);
 
     fixture.long_press("change-0", cx);
+    fixture.check_sheet_header("File changes", cx);
     fixture.tap_label("Revert", cx);
     fixture.tap_label("Revert", cx);
     fixture.wait("change-0", true, cx);
@@ -1362,6 +1619,7 @@ fn reverting_a_filtered_folder_leaves_its_hidden_files(cx: &mut TestAppContext) 
     fixture.wait("change-1", true, cx);
 
     fixture.long_press("change-folder-src/", cx);
+    fixture.check_sheet_header("Folder changes", cx);
     fixture.tap_label("Revert", cx);
     fixture.tap_label("Revert", cx);
     fixture.wait("change-0", true, cx);
@@ -1447,6 +1705,7 @@ fn forgetting_a_machine_ends_its_connection(cx: &mut TestAppContext) {
     fixture.wait(fixture.of_machine("{id}-project-0"), false, cx);
     assert_eq!(fixture.machine.watching(), 1);
     fixture.long_press(fixture.of_machine("machine-{id}"), cx);
+    assert!(fixture.shows(&"sheet-content".into(), cx));
     fixture.tap_label("Remove Scripted", cx);
     fixture.wait("add-first-machine", false, cx);
     fixture.wait_until("the watch ended", || fixture.machine.watching() == 0, cx);
@@ -1463,6 +1722,7 @@ fn a_machine_that_cannot_be_forgotten_stays_connected(cx: &mut TestAppContext) {
     let phone_dir = fixture.home.path().join("phone");
     std::fs::set_permissions(&phone_dir, std::fs::Permissions::from_mode(0o500)).unwrap();
     fixture.long_press(fixture.of_machine("machine-{id}"), cx);
+    assert!(fixture.shows(&"sheet-content".into(), cx));
     fixture.tap_label("Remove Scripted", cx);
     fixture.settle(cx);
     std::fs::set_permissions(&phone_dir, std::fs::Permissions::from_mode(0o700)).unwrap();
@@ -1618,6 +1878,64 @@ fn a_revert_in_flight_cannot_follow_a_draft_to_another_worktree(cx: &mut TestApp
     fixture.wait_until("the new workspace read", || fixture.machine.calls("get_git_changes in a thread") > reads, cx);
     assert_eq!(fixture.machine.calls("revert_git_changes"), 0);
     assert_eq!(std::fs::read(file).unwrap(), before);
+}
+
+#[gpui_kit::test]
+fn the_phone_shows_workspace_choices_as_pages_of_one_bottom_sheet(cx: &mut TestAppContext) {
+    use gpui_kit::{px, size};
+    let fixture = Fixture::start(cx, Layout::Phone, Some(FINGERPRINT), None, |_| None);
+    new_git_draft(&fixture, cx);
+    cx.simulate_window_resize(fixture.window, size(px(360.), px(780.)));
+    fixture.tap("thread-destination", cx);
+    fixture.wait("work-in-branch", false, cx);
+    cx.executor().advance_clock(Duration::from_millis(200));
+    let check_page = |id: &'static str, cx: &mut TestAppContext| {
+        cx.update_window(fixture.window, |_, window, cx| {
+            window.render_frame(cx);
+            let sheet = window.find("sheet-content").bounds();
+            assert_eq!(sheet.bottom(), window.viewport_size().height);
+            assert_eq!(sheet.size.width, window.viewport_size().width);
+            let row = window.find(id).bounds();
+            assert!(row.top() >= sheet.top() && row.bottom() <= sheet.bottom(), "{id}: {row:?} in {sheet:?}");
+            assert!(row.size.height >= px(44.));
+        }).unwrap();
+    };
+    fixture.check_sheet_header("Work in", cx);
+    check_page("work-in-local", cx);
+    check_page("work-in-branch", cx);
+    cx.update_window(fixture.window, |_, window, _| {
+        let subtitle = window.find("sheet-subtitle").bounds().size.height;
+        for id in ["work-in-worktree-detail", "work-in-branch-detail"] {
+            let detail = window.find(id).bounds();
+            assert_eq!(detail.size.height, subtitle, "{id} should match the header subtitle");
+        }
+        let copy = window.find("work-in-local-copy-0").bounds();
+        assert!(copy.size.width >= px(44.) && copy.size.height >= px(44.));
+    }).unwrap();
+    fixture.tap("work-in-local-copy-0", cx);
+    assert!(fixture.shows(&"work-in-branch".into(), cx), "copying must keep the menu open");
+    fixture.tap("work-in-branch", cx);
+    fixture.wait("work-in-branch-0", false, cx);
+    fixture.check_sheet_header("Branch", cx);
+    check_page("work-in-branch-0", cx);
+    assert!(!fixture.shows(&"work-in-local".into(), cx));
+    assert!(fixture.back(cx));
+    check_page("work-in-worktree", cx);
+    fixture.tap("work-in-worktree", cx);
+    fixture.wait("work-in-existing-0", false, cx);
+    fixture.check_sheet_header("Worktree", cx);
+    check_page("work-in-existing-0", cx);
+    fixture.tap("work-in-back", cx);
+    check_page("work-in-local", cx);
+    assert!(fixture.back(cx));
+    fixture.wait("sheet-content", true, cx);
+    assert!(fixture.shows(&"thread-destination".into(), cx));
+    fixture.tap("active-threads", cx);
+    fixture.wait("active-threads-list", false, cx);
+    fixture.check_sheet_header("Active threads", cx);
+    assert!(fixture.shows(&"sheet-content".into(), cx));
+    assert!(fixture.back(cx));
+    fixture.wait("sheet-content", true, cx);
 }
 
 /// A new thread of a Git project starts at once in the project's checkout, its
@@ -1808,31 +2126,80 @@ impl Fixture {
     }
 }
 
+impl Fixture {
+    /// A phone with enough threads for a small scroll in either direction.
+    fn scrolled_threads(cx: &mut TestAppContext) -> Self {
+        use gpui_kit::{px, size};
+        let fixture = Fixture::start(cx, Layout::Phone, Some(FINGERPRINT), None, |_| None);
+        cx.simulate_window_resize(fixture.window, size(px(360.), px(480.)));
+        let project = fixture.the_project_named(PROJECT);
+        for i in 0..10 {
+            fixture.runtime.block_on(fixture.machine.host().draft_thread(project.dir.to_string_lossy().into_owned(), None, &format!("Draft {i}"))).unwrap();
+        }
+        fixture.wait("request-dismiss", false, cx);
+        fixture.tap("request-dismiss", cx);
+        fixture.ask(Ask::Project { machine: fixture.profile.id.clone(), project }, cx);
+        fixture.wait(fixture.conversation(), false, cx);
+        let start = fixture.thread_list_top(cx);
+        fixture.pan(180., 0., -48., TouchPhase::Ended, cx);
+        assert!(fixture.thread_list_top(cx) < start, "the list must scroll vertically");
+        fixture
+    }
+
+    fn thread_list_top(&self, cx: &mut TestAppContext) -> Pixels {
+        cx.update_window(self.window, |_, window, cx| {
+            window.render_frame(cx);
+            window.find("new-thread").bounds().top()
+        }).unwrap()
+    }
+}
+
+#[gpui_kit::test]
+fn dismissing_a_bottom_sheet_keeps_its_momentum_off_the_thread_list(cx: &mut TestAppContext) {
+    use gpui_kit::{ScrollDelta, ScrollEvent, ScrollSource, point, px};
+    use TouchPhase::{Started, Moved, Ended};
+    let fixture = Fixture::scrolled_threads(cx);
+    let scrolled = fixture.thread_list_top(cx);
+
+    cx.update_window(fixture.window, |_, window, cx| {
+        let header = code_code_touch_kit::SheetHeader::new("Test", gpui_kit::assets::IconName::List);
+        let items = (0..4).map(|i| gpui_kit::component::menu::PopupMenuItem::new(format!("Entry {i}"))).collect();
+        code_code_touch_kit::open_menu(header, items, |_| {}, window, cx);
+    }).unwrap();
+    fixture.wait("sheet-content", false, cx);
+    cx.executor().advance_clock(Duration::from_secs(1));
+    fixture.touch(Started, 180., 250., cx);
+    fixture.touch(Moved, 180., 350., cx);
+    assert_eq!(fixture.thread_list_top(cx), scrolled, "dragging the sheet moved the list");
+    fixture.touch(Ended, 180., 350., cx);
+    cx.executor().advance_clock(Duration::from_secs(1));
+    fixture.wait("sheet-content", true, cx);
+    // GPUI sends the fling at the original touch position after finger-up.
+    for phase in [Moved, Ended] {
+        cx.update_window(fixture.window, |_, window, cx| {
+            window.dispatch_event(PlatformInput::Scroll(ScrollEvent {
+                position: point(px(180.), px(250.)),
+                delta: ScrollDelta::Pixels(point(px(0.), px(16.))),
+                modifiers: Modifiers::none(),
+                touch_phase: phase,
+                source: ScrollSource::Touch,
+            }), cx);
+        }).unwrap();
+        assert_eq!(fixture.thread_list_top(cx), scrolled, "the dismissed sheet's momentum moved the list");
+    }
+    fixture.pan(180., 0., 32., Ended, cx);
+    assert!(fixture.thread_list_top(cx) > scrolled, "a new touch must scroll the list immediately");
+}
+
 #[gpui_kit::test]
 fn sideways_swipes_and_drawer_momentum_leave_the_thread_list_in_place(cx: &mut TestAppContext) {
-    use gpui_kit::{ScrollDelta, ScrollEvent, ScrollSource, point, px, size};
-    let fixture = Fixture::start(cx, Layout::Phone, Some(FINGERPRINT), None, |_| None);
-    cx.simulate_window_resize(fixture.window, size(px(360.), px(480.)));
-    let project = fixture.the_project_named(PROJECT);
-    for i in 0..10 {
-        fixture.runtime.block_on(fixture.machine.host().draft_thread(project.dir.to_string_lossy().into_owned(), None, &format!("Draft {i}"))).unwrap();
-    }
-    fixture.wait("request-dismiss", false, cx);
-    fixture.tap("request-dismiss", cx);
-    fixture.ask(Ask::Project { machine: fixture.profile.id.clone(), project }, cx);
-    fixture.wait(fixture.conversation(), false, cx);
-    let top = |cx: &mut TestAppContext| cx.update_window(fixture.window, |_, window, cx| {
-        window.render_frame(cx);
-        window.find("new-thread").bounds().top()
-    }).unwrap();
-    let start = top(cx);
-    fixture.pan(180., 0., -32., TouchPhase::Ended, cx);
-    let scrolled = top(cx);
-    assert!(scrolled < start, "the list must scroll vertically");
+    use gpui_kit::{ScrollDelta, ScrollEvent, ScrollSource, point, px};
+    let fixture = Fixture::scrolled_threads(cx);
+    let scrolled = fixture.thread_list_top(cx);
     fixture.pan(200., -24., 2., TouchPhase::Ended, cx);
-    assert_eq!(top(cx), scrolled, "sideways swipe on the list");
+    assert_eq!(fixture.thread_list_top(cx), scrolled, "sideways swipe on the list");
     fixture.pan(180., 24., -2., TouchPhase::Ended, cx);
-    assert_eq!(top(cx), scrolled);
+    assert_eq!(fixture.thread_list_top(cx), scrolled);
 
     fixture.pan(8., 200., 0., TouchPhase::Ended, cx);
     cx.executor().advance_clock(Duration::from_secs(1));
@@ -1851,7 +2218,7 @@ fn sideways_swipes_and_drawer_momentum_leave_the_thread_list_in_place(cx: &mut T
             source: ScrollSource::Touch,
         }), cx);
     }).unwrap();
-    assert_eq!(top(cx), scrolled, "closing the drawer moved the list");
+    assert_eq!(fixture.thread_list_top(cx), scrolled, "closing the drawer moved the list");
 }
 
 #[gpui_kit::test]
@@ -1979,24 +2346,14 @@ fn the_drawer_switches_between_a_plain_list_and_project_or_machine_headings(cx: 
             }
         }).unwrap();
     }
-    // Compare the painted corners, since a morph leaves the tap bounds intact.
-    let segments = |window: &gpui_kit::Window| {
-        let quads = window.painted_quads();
-        [("threads-list", "List all active threads"), ("threads-project", "Group by project"), ("threads-machine", "Group by machine")].map(|(id, label)| {
-            let button = window.find(id);
-            assert_eq!(button.label(), Some(label));
-            let bounds = button.bounds().scale(window.scale_factor());
-            let surface = quads.iter().find(|q| q.bounds == bounds && q.corner_radii.top_left.0 > 0.).expect("rounded segment");
-            (bounds, surface.corner_radii)
-        })
-    };
-    let initial = cx.update_window(fixture.window, |_, window, _| segments(window)).unwrap();
+    const MODES: [(&str, &str); 3] = [("threads-list", "List all active threads"), ("threads-project", "Group by project"), ("threads-machine", "Group by machine")];
+    let initial = cx.update_window(fixture.window, |_, window, _| segment_shapes(window, MODES)).unwrap();
     for (mode, label) in [("threads-project", format!("{PROJECT} · Scripted")), ("threads-machine", "Scripted".to_owned())] {
         fixture.tap(mode, cx);
         cx.executor().advance_clock(Duration::from_secs(1));
         cx.update_window(fixture.window, |_, window, cx| {
             window.render_frame(cx);
-            assert_eq!(segments(window), initial);
+            assert_eq!(segment_shapes(window, MODES), initial);
             let heading = window.find(header.clone());
             assert_eq!(heading.label(), Some(label.as_str()));
             let thread = window.find(row.clone());
@@ -2217,6 +2574,42 @@ fn dismissing_a_notification_keeps_the_request_open_in_the_chat(cx: &mut TestApp
 }
 
 #[gpui_kit::test]
+fn swiping_up_on_a_notification_moves_only_that_banner_and_never_approves(cx: &mut TestAppContext) {
+    use TouchPhase::{Cancelled, Ended, Moved, Started};
+    use gpui_kit::px;
+
+    let fixture = Fixture::start(cx, Layout::Phone, Some(FINGERPRINT), None, |_| None);
+    let mut watcher = fixture.runtime.block_on(Watcher::of(fixture.machine.host()));
+    fixture.wait("request-allow", false, cx);
+    fixture.pan(8., 100., 0., TouchPhase::Ended, cx);
+    cx.executor().advance_clock(Duration::from_secs(1));
+    let button = |cx: &mut TestAppContext| cx.update_window(fixture.window, |_, window, cx| {
+        window.render_frame(cx);
+        window.find("request-allow").bounds().center()
+    }).unwrap();
+    let start = button(cx);
+    let (x, y) = (f32::from(start.x), f32::from(start.y));
+    for (dx, dy, end) in [(0., -40., Cancelled), (0., -14., Ended), (0., 40., Ended), (60., -4., Ended)] {
+        fixture.touch(Started, x, y, cx);
+        fixture.touch(Moved, x + dx, y + dy, cx);
+        fixture.touch(end, x + dx, y + dy, cx);
+        cx.executor().advance_clock(Duration::from_secs(1));
+        assert_eq!(button(cx), start);
+    }
+    fixture.touch(Started, x, y, cx);
+    for distance in [18., 48., 34.] {
+        fixture.touch(Moved, x, y - distance, cx);
+        assert_eq!(button(cx).y, start.y - px(distance));
+    }
+    fixture.touch(Ended, x, y - 34., cx);
+    cx.executor().advance_clock(Duration::from_secs(1));
+    fixture.wait("request-open", true, cx);
+    assert!(fixture.drawer_open(cx));
+    fixture.runtime.block_on(watcher.decide(loft_protocol::DecisionKind::Deny));
+    assert_eq!(fixture.machine.calls("OpenChat"), 1);
+}
+
+#[gpui_kit::test]
 fn notification_queue_distinguishes_the_same_request_id_on_two_machines(cx: &mut TestAppContext) {
     let fixture = Fixture::start(cx, Layout::Phone, Some(FINGERPRINT), None, |_| None);
     let mut second = fixture.profile.clone();
@@ -2243,9 +2636,16 @@ fn notification_queue_distinguishes_the_same_request_id_on_two_machines(cx: &mut
     }).unwrap();
     assert!(fixture.back(cx));
     fixture.wait("new-thread", false, cx);
-    fixture.tap("request-dismiss", cx);
+    let start = cx.update_window(fixture.window, |_, window, _| window.find("request-open").bounds().center()).unwrap();
+    let (x, y) = (f32::from(start.x), f32::from(start.y));
+    fixture.touch(TouchPhase::Started, x, y, cx);
+    fixture.touch(TouchPhase::Moved, x, y - 30., cx);
+    fixture.touch(TouchPhase::Ended, x, y - 30., cx);
+    cx.executor().advance_clock(Duration::from_secs(1));
+    fixture.wait("request-open", false, cx);
     let remaining = cx.update_window(fixture.window, |_, window, _| {
         let label = window.find("request-open").label().unwrap().to_owned();
+        assert!(!label.contains("1/2"), "{label}");
         if label.contains("Second") { second.id.clone() } else { fixture.profile.id.clone() }
     }).unwrap();
     fixture.tap("request-open", cx);

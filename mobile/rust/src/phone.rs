@@ -455,7 +455,7 @@ impl Render for Phone {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let p = Palette::of(cx);
         let covered = window.insets().effective();
-        let (banner_height, banner) = self.notification(&p, cx);
+        let (banner_height, banner) = self.notification(&p, window, cx);
         let leaving = self.leaving.is_some().then(|| ui::toast("leaving", "Press back again to exit", covered.bottom, &p));
         div()
             .relative()
@@ -468,7 +468,8 @@ impl Render for Phone {
             .pr(covered.right)
             .bg(p.background)
             .text_color(p.foreground)
-            .child(self.edge_swipe(cx))
+            .child(code_code_touch_kit::sheet_scroll_guard(window, cx))
+            .child(self.edge_swipe(banner_height, cx))
             .children(banner)
             .child(div().relative().flex_1().min_h_0().w_full()
                 .children(self.screens.last().map(|screen| screen.view.clone()))

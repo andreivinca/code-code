@@ -307,6 +307,7 @@ dependencies = [
  "code-code-touch-kit",
  "futures",
  "gpui-kit",
+ "gpui-kit-material",
  "imagesize 0.14.0",
  "loft-client",
  "loft-config",

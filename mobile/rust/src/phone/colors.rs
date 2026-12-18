@@ -36,9 +36,6 @@ const FAINT_OPACITY: f32 = 0.7;
 /// The room between what a screen shows and its sides.
 const GUTTER: Pixels = px(16.);
 
-/// The least side of what a finger taps.
-const TOUCH: Pixels = px(44.);
-
 /// The colors and metrics the phone's own screens are drawn with, read from
 /// the theme [`apply`] sets; the chat draws itself with its own.
 #[derive(Clone)]
@@ -89,7 +86,7 @@ impl Palette {
             mono: theme.mono_font_family.clone(),
             mono_size: theme.mono_font_size,
             gutter: GUTTER,
-            touch: TOUCH,
+            touch: code_code_touch_kit::TOUCH_TARGET,
         }
     }
 }
@@ -105,6 +102,8 @@ pub(super) fn apply(cx: &mut App) {
         .with_role(ColorRole::ON_SURFACE_VARIANT, Color::hex(FOREGROUND))
         .with_role(ColorRole::PRIMARY, Color::hex(PRIMARY))
         .with_role(ColorRole::ON_PRIMARY, Color::hex(PRIMARY_FOREGROUND))
+        .with_role(ColorRole::PRIMARY_CONTAINER, Color::hex(0x865fbe))
+        .with_role(ColorRole::ON_PRIMARY_CONTAINER, Color::hex(0xffffff))
         .with_role(ColorRole::SECONDARY_CONTAINER, Color::hex(SURFACE_LIFTED))
         .with_role(ColorRole::ON_SECONDARY_CONTAINER, Color::hex(FOREGROUND))
         .with_role(ColorRole::ERROR, Color::hex(DESTRUCTIVE))
@@ -115,6 +114,7 @@ pub(super) fn apply(cx: &mut App) {
     Theme::update(cx, |theme| {
         let colors = &mut theme.colors;
         colors.background = c(BACKGROUND);
+        colors.overlay = c(0x000000).opacity(0.6);
         colors.foreground = c(FOREGROUND);
         colors.muted_foreground = c(MUTED_FOREGROUND);
         colors.sidebar = c(CARD);

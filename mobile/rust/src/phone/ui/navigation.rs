@@ -1,14 +1,14 @@
 //! The phone's headers and back buttons.
 
-use code_code_touch_kit::{button_group, grouped_button, with_rem_size};
+use code_code_touch_kit::{TOUCH_TARGET, with_rem_size};
 use gpui_kit::assets::IconName;
 use gpui_kit::component::{StyledExt as _, h_flex};
 use gpui_kit::{AnyElement, App, ClickEvent, Context, Div, ElementId, EventEmitter, Hsla, InteractiveElement as _, IntoElement, ParentElement as _, Pixels, Role, SharedString, StatefulInteractiveElement as _, Styled as _, Window, div, px};
-use gpui_kit_material::components::{ButtonSize, IconButton, IconButtonVariant, MaterialTooltip, TOP_APP_BAR_HEIGHT, TopAppBar, TopAppBarVariant};
+use gpui_kit_material::components::{ButtonSize, IconButton, MaterialTooltip, TOP_APP_BAR_HEIGHT, TopAppBar, TopAppBarVariant};
 use gpui_kit_material::icons::Icon as MaterialIcon;
 use gpui_kit_material::tokens::typography::BASE_PX;
 
-use super::{LG, MD, SM, TOP_CONTROL};
+use super::{LG, MD, SM};
 use crate::phone::Ask;
 use crate::phone::colors::Palette;
 
@@ -21,31 +21,11 @@ pub(in crate::phone) fn round_button(id: impl Into<ElementId>, icon: impl Into<M
     IconButton::new(id, icon, label).flex_none().rounded_full().bg(surface)
 }
 
-/// Compact Material toggles with the same size, spacing and fixed corners
-/// as the chat header's thread switch.
-pub(in crate::phone) fn icon_segments<const N: usize>(
-    id: &'static str,
-    label: &'static str,
-    buttons: [IconButton; N],
-) -> impl IntoElement {
-    let segments = buttons.into_iter().enumerate().map(|(index, button)| {
-        let button = button
-            .variant(IconButtonVariant::Tonal)
-            .toggle(true)
-            .button_size(ButtonSize::ExtraSmall)
-            .flex_none()
-            .w(TOP_CONTROL)
-            .min_h(TOP_CONTROL);
-        grouped_button(button, index, N, TOP_CONTROL).into_any_element()
-    });
-    button_group(segments, TOP_CONTROL).id(id).role(Role::Group).aria_label(label)
-}
-
 /// A small Material app bar with the same title and action insets as the
 /// phone's headers. The library supplies 16dp before the title and 4dp after
 /// the action at the default scale.
 pub(in crate::phone) fn app_bar(id: &'static str, title: &'static str, action: impl IntoElement) -> impl IntoElement {
-    let scale = f32::from(TOP_CONTROL + SM * 2.) / TOP_APP_BAR_HEIGHT;
+    let scale = f32::from(TOUCH_TARGET + SM * 2.) / TOP_APP_BAR_HEIGHT;
     let title = div()
         .id((ElementId::from(id), "title"))
         .role(Role::Heading)
@@ -69,7 +49,7 @@ pub(in crate::phone) fn icon_action(
     on_click: impl Fn(&ClickEvent, &mut Window, &mut App) + 'static,
 ) -> MaterialTooltip {
     let id = id.into();
-    let button = round_button(id.clone(), icon, label, p.elevated).size(TOP_CONTROL).on_click(on_click);
+    let button = round_button(id.clone(), icon, label, p.elevated).size(TOUCH_TARGET).on_click(on_click);
     MaterialTooltip::plain((id, "tip"), label).trigger(button)
 }
 
@@ -95,7 +75,7 @@ pub(in crate::phone) fn back<T: EventEmitter<Ask>>(cx: &mut Context<T>) -> IconB
 
 /// A header action with a 20dp icon in the phone's round touch target.
 pub(in crate::phone) fn header_button(id: impl Into<ElementId>, icon: IconName, label: &'static str, p: &Palette) -> IconButton {
-    round_button(id, MaterialIcon::new(icon.path()), label, p.elevated).button_size(ButtonSize::ExtraSmall).size(TOP_CONTROL)
+    round_button(id, MaterialIcon::new(icon.path()), label, p.elevated).button_size(ButtonSize::ExtraSmall).size(TOUCH_TARGET)
 }
 
 #[cfg(test)]
@@ -112,7 +92,7 @@ mod tests {
         fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
             use InteractionPreview::{Enabled, Hovered, Pressed};
             h_flex().children([Enabled, Hovered, Pressed].map(|state| {
-                round_button(state.name(), Symbol::ADD, "Add", rgb(0x292b31).into()).size(TOP_CONTROL).preview_state(state)
+                round_button(state.name(), Symbol::ADD, "Add", rgb(0x292b31).into()).size(TOUCH_TARGET).preview_state(state)
             }))
         }
     }
@@ -123,7 +103,7 @@ mod tests {
         let (_, cx) = cx.add_window_view(|_, _| Buttons);
         cx.run_until_parked();
         cx.update(|window, _| {
-            let diameter = f32::from(TOP_CONTROL) * window.scale_factor();
+            let diameter = f32::from(TOUCH_TARGET) * window.scale_factor();
             // GPUI paints a rectangular interior and four rounded edge strips.
             // Only the top strip spans the whole width at the top edge.
             let surfaces: Vec<_> = window.painted_quads().into_iter()

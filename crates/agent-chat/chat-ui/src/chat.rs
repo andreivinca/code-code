@@ -47,14 +47,11 @@ type HeaderStart = Box<dyn Fn(&mut gpui_kit::App) -> AnyElement + 'static>;
 /// The key context the conversation's shortcuts are bound in.
 const CONTEXT: &str = "AgentChat";
 
-/// How far the model picker's sheet rises on a phone's screen.
-const PICKER_SHEET_HEIGHT: f32 = 600.;
+/// Preferred height of the phone's model list and settings below the fixed header.
+const PICKER_BODY_HEIGHT: f32 = 524.;
 
 /// The room at the sides of the model's pill in a phone's composer.
 const MODEL_PILL_PADDING: f32 = 16.;
-
-/// The rounding of the top corners of the model picker's sheet.
-const PICKER_SHEET_RADIUS: f32 = 28.;
 
 /// The line under the thread's header, counted in the header's height as the host
 /// program's panel headers count theirs.
@@ -641,26 +638,17 @@ impl ChatView {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        use gpui_kit::component::WindowExt as _;
         self.picker_open = true;
         picker.update(cx, |picker, cx| picker.reset(window, cx));
         let (picker, view) = (picker.clone(), cx.entity().downgrade());
-        window.open_sheet_at(gpui_kit::component::Placement::Bottom, cx, move |sheet, _, cx| {
-            let view = view.clone();
-            let p = Palette::of(cx);
+        code_code_touch_kit::bottom_sheet(window, cx, move |cx| {
+            let _ = view.update(cx, |this, cx| {
+                this.picker_open = false;
+                cx.notify();
+            });
+        }, move |_, cx| {
             let title = picker.update(cx, |picker, cx| picker.sheet_title(cx));
-            sheet
-                .title(title)
-                .bg(p.sidebar)
-                .rounded_t(px(PICKER_SHEET_RADIUS))
-                .size(px(PICKER_SHEET_HEIGHT))
-                .on_close(move |_, _, cx| {
-                    let _ = view.update(cx, |this, cx| {
-                        this.picker_open = false;
-                        cx.notify();
-                    });
-                })
-                .child(picker.clone())
+            (title, px(PICKER_BODY_HEIGHT), picker.clone())
         });
         cx.notify();
     }

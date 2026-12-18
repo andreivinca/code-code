@@ -1,7 +1,14 @@
 //! Adjacent buttons with a common outline.
 
+use std::rc::Rc;
+
 use gpui_kit::component::h_flex;
-use gpui_kit::{AnyElement, Div, ParentElement as _, Pixels, Styled};
+use gpui_kit::{AnyElement, App, Div, InteractiveElement as _, IntoElement, ParentElement as _, Pixels, Role, StatefulInteractiveElement as _, Styled, Window, px};
+use gpui_kit_material::components::{ButtonSize, IconButton, IconButtonVariant};
+use gpui_kit_material::icons::Icon;
+
+/// The side of a compact phone button.
+pub const TOUCH_TARGET: Pixels = px(44.);
 
 /// How far apart the buttons of a group stand, and how round the corners
 /// between them are: the group's outer ends are round.
@@ -32,4 +39,34 @@ pub fn grouped_button<E: Styled>(button: E, ix: usize, count: usize, height: Pix
         false => inner,
     };
     button.h(height).rounded_tl(start).rounded_bl(start).rounded_tr(end).rounded_br(end)
+}
+
+/// One required choice among icon buttons. Material supplies the selection
+/// colors and ripple. Only position in the group determines the corners.
+pub fn icon_segments<T: Copy + Eq + 'static, I: Into<Icon>, const N: usize>(
+    id: &'static str,
+    label: &'static str,
+    selected: T,
+    options: [(T, &'static str, I, &'static str); N],
+    on_change: impl Fn(&T, &mut Window, &mut App) + 'static,
+) -> impl IntoElement {
+    let on_change = Rc::new(on_change);
+    let segments = options.into_iter().enumerate().map(|(index, (value, id, icon, label))| {
+        let on_change = on_change.clone();
+        let button = IconButton::new(id, icon, label)
+            .variant(IconButtonVariant::Tonal)
+            .toggle(true)
+            .selected(value == selected)
+            .button_size(ButtonSize::ExtraSmall)
+            .flex_none()
+            .w(TOUCH_TARGET)
+            .min_h(TOUCH_TARGET)
+            .on_click(move |_, window, cx| {
+                if value != selected {
+                    on_change(&value, window, cx);
+                }
+            });
+        grouped_button(button, index, N, TOUCH_TARGET).into_any_element()
+    });
+    button_group(segments, TOUCH_TARGET).id(id).role(Role::Group).aria_label(label)
 }

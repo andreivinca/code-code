@@ -5,6 +5,7 @@ use std::path::Path;
 
 use agent_chat_ui::store::request_in;
 use code_code_core::paths::same_path;
+use code_code_touch_kit::swipe_up_to_dismiss;
 use gpui_kit::component::{WindowExt as _, h_flex, v_flex};
 use gpui_kit::{
     AnyElement, Context, FontWeight, InteractiveElement as _, IntoElement, ParentElement as _, Pixels,
@@ -139,8 +140,15 @@ impl Phone {
         });
     }
 
+    fn dismiss_notice(&mut self, key: &SharedString, cx: &mut Context<Self>) {
+        if let Some(n) = self.notices.iter_mut().find(|n| n.key == *key) {
+            n.state = State::Dismissed;
+            cx.notify();
+        }
+    }
+
     /// Keep the banner above the current screen without covering its controls.
-    pub(super) fn notification(&self, p: &Palette, cx: &mut Context<Self>) -> (Pixels, Option<AnyElement>) {
+    pub(super) fn notification(&self, p: &Palette, window: &mut Window, cx: &mut Context<Self>) -> (Pixels, Option<AnyElement>) {
         if self.notices.is_empty() {
             return (px(0.), None);
         }
@@ -183,13 +191,8 @@ impl Phone {
         let dismiss = n.key.clone();
         let close = ui::round_button("request-dismiss", Symbol::CLOSE, "Dismiss notification", p.elevated)
             .size(p.touch).button_size(ButtonSize::ExtraSmall)
-            .on_click(cx.listener(move |phone, _, _, cx| {
-                if let Some(n) = phone.notices.iter_mut().find(|n| n.key == dismiss) {
-                    n.state = State::Dismissed;
-                    cx.notify();
-                }
-            }));
-        let mut card = v_flex().id(n.key.clone()).occlude().rounded(px(18.)).bg(p.elevated)
+            .on_click(cx.listener(move |phone, _, _, cx| phone.dismiss_notice(&dismiss, cx)));
+        let mut card = v_flex().id(n.key.clone()).rounded(px(18.)).bg(p.elevated)
             .child(h_flex().items_center().pr(px(4.)).child(body).child(close));
         let mut height = px(68.);
         if n.state != State::Failed && approvals(&n.request).next().is_some() {
@@ -206,8 +209,14 @@ impl Phone {
             card = card.child(h_flex().h(px(48.)).items_center().justify_end().px(px(8.)).gap(px(6.)).children(buttons));
             height += px(48.);
         }
+        let key = n.key.clone();
+        let surface = swipe_up_to_dismiss(
+            key.clone(), height, card.size_full(),
+            cx.listener(move |phone, _, _, cx| phone.dismiss_notice(&key, cx)),
+            window, cx,
+        );
         let banner = div().relative().flex_none().h(height + px(12.)).mx(px(8.)).py(px(6.))
-            .child(deferred(card.w_full().h(height)).with_priority(100));
+            .child(deferred(surface).with_priority(100));
         (height + px(12.), Some(banner.into_any_element()))
     }
 }

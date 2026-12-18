@@ -13,12 +13,13 @@ use std::time::Duration;
 
 use gpui_kit::assets::IconName;
 use gpui_kit::component::button::{Button, ButtonVariants as _};
-use gpui_kit::component::menu::{DropdownMenu as _, PopupMenu, PopupMenuItem};
+use gpui_kit::component::menu::{DropdownMenu as _, PopupMenuItem};
 use gpui_kit::component::{Icon, Sizable as _, h_flex};
 use gpui_kit::{
     Animation, AnimationExt as _, AnyElement, Context, ElementId, Entity, FontWeight, InteractiveElement as _, IntoElement, ParentElement as _, Styled as _, TestSupportExt as _, div,
     prelude::FluentBuilder as _, px,
 };
+use code_code_touch_kit::{SheetHeader, sheet_detail};
 use loft_client::model::ThreadModel;
 use loft_protocol::{ItemBody, ItemId, ThreadId, ToolKind};
 
@@ -102,22 +103,48 @@ impl ChatView {
             .rounded(px(8.))
             .child(summary)
             .dropdown_caret(true)
-            .tooltip("Artifacts")
-            .dropdown_menu_with_anchor(gpui_kit::Anchor::TopRight, move |menu, _, _| {
-                let git = Git { branch: branch.clone(), changed };
-                let shown = Shown { git: &git, pages: actions.pages, subagents: &subagents, artifacts: &artifacts, seen: &seen };
-                work_menu(menu, &store, &thread_id, &shown, &palette)
-            })
-            .on_open_change(move |open, _, cx| {
-                let shown = open.then(|| (seen_thread.clone(), work.clone()));
-                let _ = view.update(cx, |view, cx| {
-                    // Seen once the menu closes: open, it marks what is new.
-                    if let Some((thread_id, work)) = std::mem::replace(&mut view.work_shown, shown) {
-                        view.work_seen.entry(thread_id).or_default().extend(work);
-                    }
-                    cx.notify();
-                });
+            .tooltip("Artifacts");
+        let header_branch = branch.clone();
+        let choices = move || {
+            let git = Git { branch: branch.clone(), changed };
+            let shown = Shown { git: &git, pages: actions.pages, subagents: &subagents, artifacts: &artifacts, seen: &seen };
+            work_menu(&store, &thread_id, &shown, &palette)
+        };
+        let changed = move |open: bool, cx: &mut gpui_kit::App| {
+            let shown = open.then(|| (seen_thread.clone(), work.clone()));
+            let _ = view.update(cx, |view, cx| {
+                // Seen once the menu closes: open, it marks what is new.
+                if let Some((thread_id, work)) = std::mem::replace(&mut view.work_shown, shown) {
+                    view.work_seen.entry(thread_id).or_default().extend(work);
+                }
+                cx.notify();
             });
+        };
+        let button = if p.phone {
+            button.on_click(move |_, window, cx| {
+                let changed = changed.clone();
+                changed(true, cx);
+                let mut header = SheetHeader::new("Artifacts", IconName::LayoutDashboard);
+                if let Some(branch) = &header_branch {
+                    header = header.subtitle(Some(IconName::GitBranch), branch.clone());
+                }
+                code_code_touch_kit::open_grouped_menu(
+                    header,
+                    |section| match section {
+                        "Project" => Some(IconName::FolderGit2),
+                        "Published" => Some(IconName::LayoutDashboard),
+                        "Subagents" => Some(IconName::Bot),
+                        _ => None,
+                    },
+                    choices(), move |cx| changed(false, cx), window, cx,
+                );
+            }).into_any_element()
+        } else {
+            button.dropdown_menu_with_anchor(gpui_kit::Anchor::TopRight, move |menu, _, _| {
+                choices().into_iter().fold(menu.min_w(px(280.)).max_w(px(420.)), |menu, item| menu.item(item))
+            })
+            .on_open_change(move |open, _, cx| changed(*open, cx)).into_any_element()
+        };
         // The flash and the dot are the button's siblings, never around it: the
         // menu keeps its state by the button's place, which must not change as
         // they come and go, or the click that opens it would close it again.
@@ -222,12 +249,12 @@ struct Shown<'a> {
 /// `menu` with the project's branch and how many files it changed, then its pages,
 /// then the thread's artifacts, then its subagents, each under its heading, as `shown`
 /// says.
-fn work_menu(mut menu: PopupMenu, store: &Entity<AppStore>, thread_id: &ThreadId, shown: &Shown, p: &Palette) -> PopupMenu {
+fn work_menu(store: &Entity<AppStore>, thread_id: &ThreadId, shown: &Shown, p: &Palette) -> Vec<PopupMenuItem> {
     let Shown { git, pages, subagents, artifacts, seen } = *shown;
-    menu = menu.min_w(px(280.)).max_w(px(420.));
-    if let Some(branch) = git.branch.clone() {
+    let mut menu = Vec::new();
+    if !p.phone && let Some(branch) = git.branch.clone() {
         let p = p.clone();
-        menu = menu.item(PopupMenuItem::element(move |_, _| {
+        menu.push(PopupMenuItem::element(move |_, _| {
             let mark = Icon::new(IconName::GitBranch).xsmall().text_color(p.muted_foreground).into_any_element();
             let shown = row(mark, branch.clone(), false, None, &p);
             div().id("work-branch").w_full().child(shown).test_support().into_any_element()
@@ -235,9 +262,9 @@ fn work_menu(mut menu: PopupMenu, store: &Entity<AppStore>, thread_id: &ThreadId
     }
     if git.changed.is_some() || pages {
         let (store, thread_id, p, count) = (store.clone(), thread_id.clone(), p.clone(), git.changed);
-        menu = menu.item(
+        menu.push(
             PopupMenuItem::element(move |_, _| {
-                let mark = Icon::new(IconName::GitCompare).xsmall().text_color(p.muted_foreground).into_any_element();
+                let mark = menu_icon(IconName::GitCompare, &p).text_color(p.muted_foreground).into_any_element();
                 let shown = row(mark, "Changed files".to_string(), false, count.map(|count| count.to_string()), &p);
                 div().id("work-changed-files").w_full().child(shown).test_support().into_any_element()
             })
@@ -248,11 +275,14 @@ fn work_menu(mut menu: PopupMenu, store: &Entity<AppStore>, thread_id: &ThreadId
         );
     }
     if pages {
+        if p.phone {
+            menu.push(PopupMenuItem::label("Project"));
+        }
         for (page, name, title, icon) in PAGES {
             let (store, thread_id, p) = (store.clone(), thread_id.clone(), p.clone());
-            menu = menu.item(
+            menu.push(
                 PopupMenuItem::element(move |_, _| {
-                    let mark = Icon::new(icon).xsmall().text_color(p.muted_foreground).into_any_element();
+                    let mark = menu_icon(icon, &p).text_color(p.muted_foreground).into_any_element();
                     div().id(name).w_full().child(row(mark, title.to_string(), false, None, &p)).test_support().into_any_element()
                 })
                 .on_click(move |_, _, cx| {
@@ -263,21 +293,26 @@ fn work_menu(mut menu: PopupMenu, store: &Entity<AppStore>, thread_id: &ThreadId
         }
     }
     if (git.branch.is_some() || git.changed.is_some() || pages) && (!artifacts.is_empty() || !subagents.is_empty()) {
-        menu = menu.separator();
+        menu.push(PopupMenuItem::separator());
     }
     if !artifacts.is_empty() {
-        menu = menu.label("Artifacts");
+        menu.push(PopupMenuItem::label(if p.phone { "Published" } else { "Artifacts" }));
     }
     for artifact in artifacts {
         let (store, thread_id, title) = (store.clone(), thread_id.clone(), artifact.title.clone());
         let (shown, p) = (artifact.clone(), p.clone());
         let new = !seen.contains(&artifact_key(artifact));
-        menu = menu.item(
+        menu.push(
             PopupMenuItem::element(move |_, _| {
-                let mark = Icon::new(IconName::LayoutDashboard).xsmall().text_color(p.accent).into_any_element();
-                let version = shown.version.map(|version| format!("v{version} ↗")).unwrap_or_else(|| "↗".to_string());
-                row(mark, shown.title.clone(), new, Some(version), &p)
+                let mark = menu_icon(IconName::LayoutDashboard, &p).text_color(p.accent).into_any_element();
+                let version = if p.phone {
+                    shown.version.map(|version| format!("v{version}"))
+                } else {
+                    Some(shown.version.map(|version| format!("v{version} ↗")).unwrap_or_else(|| "↗".to_string()))
+                };
+                row(mark, shown.title.clone(), new, version, &p)
             })
+            .accessibility_label(title.clone())
             .on_click(move |_, _, cx| {
                 let (thread_id, title) = (thread_id.clone(), title.clone());
                 store.update(cx, |store, cx| store.open_artifact(thread_id, title, cx));
@@ -285,20 +320,20 @@ fn work_menu(mut menu: PopupMenu, store: &Entity<AppStore>, thread_id: &ThreadId
         );
     }
     if !subagents.is_empty() && !artifacts.is_empty() {
-        menu = menu.separator();
+        menu.push(PopupMenuItem::separator());
     }
     if !subagents.is_empty() {
-        menu = menu.label("Subagents");
+        menu.push(PopupMenuItem::label("Subagents"));
     }
     for subagent in subagents {
         let (store, thread_id, item) = (store.clone(), thread_id.clone(), subagent.item.clone());
         let (shown, p) = (subagent.clone(), p.clone());
         let new = !seen.contains(&subagent_key(subagent));
-        menu = menu.item(
+        menu.push(
             PopupMenuItem::element(move |_, _| {
                 let mark = match shown.running {
                     true => Spinner::new().xsmall().color(p.accent).into_any_element(),
-                    false => Icon::new(IconName::Bot).xsmall().text_color(p.muted_foreground).into_any_element(),
+                    false => menu_icon(IconName::Bot, &p).text_color(p.muted_foreground).into_any_element(),
                 };
                 row(mark, shown.title.clone(), new, shown.elapsed.clone(), &p)
             })
@@ -311,6 +346,11 @@ fn work_menu(mut menu: PopupMenu, store: &Entity<AppStore>, thread_id: &ThreadId
     menu
 }
 
+fn menu_icon(name: IconName, p: &Palette) -> Icon {
+    let icon = Icon::new(name);
+    if p.phone { icon.with_size(px(20.)) } else { icon.xsmall() }
+}
+
 /// A row of the menu: `mark`, `title` (marked when `new`), and `detail` at its end.
 fn row(mark: AnyElement, title: String, new: bool, detail: Option<String>, p: &Palette) -> AnyElement {
     let new_mark = div()
@@ -319,17 +359,19 @@ fn row(mark: AnyElement, title: String, new: bool, detail: Option<String>, p: &P
         .rounded(px(5.))
         .bg(p.accent_soft)
         .text_xs()
+        .when(p.phone, sheet_detail)
         .text_color(p.accent)
         .font_weight(FontWeight::MEDIUM)
         .child("New");
     h_flex()
         .w_full()
         .gap_2()
+        .when(p.phone, |row| row.gap(px(14.)))
         .items_center()
         .child(div().flex_none().child(mark))
         .child(div().flex_1().min_w_0().truncate().when(new, |title| title.font_weight(FontWeight::SEMIBOLD)).child(title))
         .when(new, |row| row.child(new_mark))
-        .children(detail.map(|detail| div().flex_none().text_xs().text_color(p.muted_foreground).child(detail)))
+        .children(detail.map(|detail| div().flex_none().text_xs().when(p.phone, sheet_detail).text_color(p.muted_foreground).child(detail)))
         .into_any_element()
 }
 

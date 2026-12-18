@@ -136,7 +136,7 @@ impl Palette {
             row_gap: if compact { px(6.) } else { px(12.) },
             phone,
             gutter: if phone { px(16.) } else { px(24.) },
-            touch: if phone { px(44.) } else { px(30.) },
+            touch: if phone { code_code_touch_kit::TOUCH_TARGET } else { px(30.) },
             composer_button: if phone { px(36.) } else { px(30.) },
             header_height: if phone { px(60.) } else { px(36.) },
         }
