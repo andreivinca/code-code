@@ -223,6 +223,7 @@ pub(crate) fn spawn(core: Arc<Core>, thread: Thread) -> ThreadHandle {
         pending_start: None,
         after_compact: None,
         session_model: None,
+        codex_mode: None,
         pending_note: None,
         core,
         thread,
@@ -271,6 +272,8 @@ struct ThreadActor {
     after_compact: Option<(String, Vec<AttachmentRef>)>,
     /// The model the running session said it uses (recorded on each turn).
     session_model: Option<String>,
+    /// The last policy sent to Codex. Turns it starts on its own inherit it.
+    codex_mode: Option<PermissionMode>,
     /// Said to the agent ahead of the next prompt (e.g. after a revert).
     pending_note: Option<String>,
     core: Arc<Core>,
@@ -416,7 +419,12 @@ impl ThreadActor {
                 // waking four times a second for as long as the daemon runs.
                 _ = flush.tick(), if !self.dirty.is_empty() => self.flush_dirty(),
             }
-            if self.restart_session && self.turn.is_none() && self.pending_start.is_none() {
+            // Default omits the policy on turn/start. Reopen Codex so the
+            // server cannot carry an explicit override into a default turn.
+            let reset_codex = self.session_harness.as_ref().is_some_and(|id| id.as_str() == HarnessId::CODEX)
+                && self.codex_mode.is_some()
+                && self.thread.permission_mode.is_none();
+            if (self.restart_session || reset_codex) && self.turn.is_none() && self.pending_start.is_none() {
                 self.restart_session = false;
                 self.stop_session().await;
             }
@@ -645,7 +653,10 @@ impl ThreadActor {
                     self.thread.permission_mode = previous;
                 } else if restart {
                     self.restart_session = true;
-                } else if matches && let Some(s) = &self.session {
+                } else if matches
+                    && self.thread.harness.as_str() != HarnessId::CODEX
+                    && let Some(s) = &self.session
+                {
                     let _ = s.commands.send(SessionCommand::SetPermissionMode(mode));
                 }
                 let _ = reply.send(res);
@@ -1228,6 +1239,7 @@ impl ThreadActor {
             changes: None,
             context: None,
             model: None,
+            permission_mode: self.thread.permission_mode,
             harness: Some(self.thread.harness.clone()),
         };
         let mut next_ord = self.next_item_ordinal()?;
@@ -1794,6 +1806,15 @@ impl ThreadActor {
         };
         let (text, images) = crate::agent_input(text, attachments);
         let sent = self.session.as_ref().is_some_and(|s| {
+            // Keep the policy with the prompt, including through setup and
+            // compaction. Steering a running Codex turn cannot change it.
+            if self.thread.harness.as_str() == HarnessId::CODEX {
+                let mode = self.turn.as_ref().and_then(|turn| turn.permission_mode);
+                if s.commands.send(SessionCommand::SetPermissionMode(mode)).is_err() {
+                    return false;
+                }
+                self.codex_mode = mode;
+            }
             s.commands
                 .send(SessionCommand::StartTurn(TurnInput {
                     text,
@@ -1935,6 +1956,7 @@ impl ThreadActor {
             // The agent leaves plan mode for the thread's mode (one it
             // entered planning from on its own, e.g. Full access, stays).
             if mode.is_some()
+                && self.thread.harness.as_str() != HarnessId::CODEX
                 && let Some(s) = &self.session
             {
                 let _ = s.commands.send(SessionCommand::SetPermissionMode(
@@ -2055,6 +2077,7 @@ impl ThreadActor {
             self.session_pid = Some(pid);
         }
         self.session = Some(session);
+        self.codex_mode = self.thread.permission_mode;
         self.session_harness = Some(self.thread.harness.clone());
         if let Some(id) = new_session_id {
             // Persist the pre-assigned id right away so a crash can resume it.
@@ -2201,6 +2224,10 @@ impl ThreadActor {
                     changes: None,
                     context: None,
                     model: None,
+                    permission_mode: match self.thread.harness.as_str() {
+                        HarnessId::CODEX => self.codex_mode,
+                        _ => self.thread.permission_mode,
+                    },
                     harness: Some(self.thread.harness.clone()),
                 };
                 self.thread.status = ThreadStatus::Running;
@@ -3611,5 +3638,87 @@ mod reply_tests {
         );
         assert_eq!(kept.answers[0].answers, ["SQLite"]);
         assert_eq!(kept.answers[1].answers, ["•••"]);
+    }
+}
+
+#[cfg(test)]
+mod permission_tests {
+    use super::*;
+    use loft_harness::{Capabilities, Harness, SessionEnds};
+    use std::time::Duration;
+
+    struct Codex(mpsc::UnboundedSender<SessionEnds>);
+
+    impl Harness for Codex {
+        fn id(&self) -> HarnessId {
+            HarnessId(HarnessId::CODEX.into())
+        }
+
+        fn capabilities(&self) -> Capabilities {
+            Capabilities { live_mode_switch: true, ..Default::default() }
+        }
+
+        fn open_session(&self, _: SessionConfig) -> anyhow::Result<SessionHandle> {
+            let (handle, ends) = SessionHandle::pair();
+            self.0.send(ends).unwrap();
+            Ok(handle)
+        }
+    }
+
+    async fn next(commands: &mut mpsc::UnboundedReceiver<SessionCommand>) -> SessionCommand {
+        tokio::time::timeout(Duration::from_secs(5), commands.recv()).await.unwrap().unwrap()
+    }
+
+    #[tokio::test]
+    async fn codex_receives_the_chosen_permissions_with_the_next_queued_prompt() {
+        use loft_protocol::Request;
+
+        let dir = tempfile::tempdir().unwrap();
+        let mut opts = crate::CoreOptions { chats_dir: dir.path().into(), ..Default::default() };
+        opts.config.titles.generate = false;
+        let (tx, mut opened) = mpsc::unbounded_channel();
+        let agent = Arc::new(Codex(tx));
+        let harness = agent.id();
+        let core = Core::new(loft_store::Store::open_in_memory().unwrap(), vec![agent], opts);
+        let Response::Thread { thread } = core.handle(Request::CreateChat { harness }).await.unwrap() else {
+            panic!("no chat");
+        };
+        let id = thread.id;
+        let choose = |mode| Request::SetPermissionMode { thread_id: id.clone(), mode: Some(mode) };
+        core.handle(choose(PermissionMode::AskAll)).await.unwrap();
+        core.handle(Request::SendMessage { thread_id: id.clone(), text: "first".into(), attachments: vec![] })
+            .await
+            .unwrap();
+        let mut session = opened.recv().await.unwrap();
+        assert!(matches!(
+            next(&mut session.commands).await,
+            SessionCommand::SetPermissionMode(Some(PermissionMode::AskAll))
+        ));
+        assert!(matches!(next(&mut session.commands).await, SessionCommand::StartTurn(_)));
+        session.emit(HarnessEvent::TurnStarted);
+        core.handle(choose(PermissionMode::FullAccess)).await.unwrap();
+        core.handle(Request::Enqueue { thread_id: id.clone(), text: "second".into(), attachments: vec![] })
+            .await
+            .unwrap();
+        assert!(session.commands.is_empty());
+        session.emit(HarnessEvent::TurnCompleted { status: TurnStatus::Completed, usage: None, error: None });
+        assert!(matches!(
+            next(&mut session.commands).await,
+            SessionCommand::SetPermissionMode(Some(PermissionMode::FullAccess))
+        ));
+        assert!(matches!(next(&mut session.commands).await, SessionCommand::StartTurn(_)));
+        let turns = core.with_store(|store| store.turns(&id)).unwrap();
+        assert_eq!(turns[0].permission_mode, Some(PermissionMode::AskAll));
+        assert_eq!(turns[1].permission_mode, Some(PermissionMode::FullAccess));
+
+        session.emit(HarnessEvent::TurnStarted);
+        core.handle(Request::SetPermissionMode { thread_id: id.clone(), mode: None }).await.unwrap();
+        core.handle(Request::Enqueue { thread_id: id, text: "third".into(), attachments: vec![] }).await.unwrap();
+        session.emit(HarnessEvent::TurnCompleted { status: TurnStatus::Completed, usage: None, error: None });
+        assert!(matches!(next(&mut session.commands).await, SessionCommand::Shutdown));
+        drop(session);
+        let mut reopened = tokio::time::timeout(Duration::from_secs(5), opened.recv()).await.unwrap().unwrap();
+        assert!(matches!(next(&mut reopened.commands).await, SessionCommand::SetPermissionMode(None)));
+        assert!(matches!(next(&mut reopened.commands).await, SessionCommand::StartTurn(_)));
     }
 }

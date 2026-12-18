@@ -103,7 +103,7 @@ impl ModelPicker {
             };
             settings.push(setting("sheet-effort", "Effort", effort, p, cx.listener(|this, _, _, cx| this.show_page(SheetPage::Effort, cx))));
         }
-        settings.push(setting("sheet-permissions", "Permissions", mode_label(snap.current_mode), p, cx.listener(|this, _, _, cx| this.show_page(SheetPage::Permissions, cx))));
+        settings.push(setting("sheet-permissions", snap.permissions_label(), mode_label(snap.current_mode), p, cx.listener(|this, _, _, cx| this.show_page(SheetPage::Permissions, cx))));
         groups.push(group(settings, p));
         groups.extend(self.sheet_numbers(snap, p, cx));
         groups

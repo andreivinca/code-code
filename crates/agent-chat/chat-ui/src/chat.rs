@@ -1954,7 +1954,11 @@ impl ChatView {
             .effort
             .as_deref()
             .map(|e| crate::model_picker::effort_label(e).to_owned());
-        let current_mode = model.thread.permission_mode;
+        let (current_mode, permission_note) = crate::model_picker::composer_permissions(
+            &model.thread.harness,
+            model.thread.permission_mode,
+            model.running_turn(),
+        );
         let harness = model.thread.harness.clone();
         let scroller_state = state.scroller.clone();
         let following = scroller_state.read(cx).is_following_tail();
@@ -2278,6 +2282,9 @@ impl ChatView {
                                     .min_w_0()
                                     .max_w(p.content_width)
                                     .gap_2()
+                                    .when_some(permission_note, |d, note| {
+                                        d.child(div().text_xs().text_color(p.warning).child(note))
+                                    })
                                     .children(strip)
                                     .children(self.paste_chips(&thread_id, p, cx))
                                     .child(

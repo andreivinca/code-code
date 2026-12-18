@@ -57,6 +57,15 @@ struct Snapshot {
     agents: Vec<(String, String)>,
 }
 
+impl Snapshot {
+    fn permissions_label(&self) -> &'static str {
+        if self.harness.as_str() == HarnessId::CODEX && self.running {
+            return "Permissions (next turn)";
+        }
+        "Permissions"
+    }
+}
+
 impl ModelPicker {
     pub fn new(
         store: Entity<AppStore>,
@@ -685,7 +694,7 @@ impl ModelPicker {
                     .text_color(p.muted_foreground)
                     .font_weight(FontWeight::MEDIUM)
                     .child(Icon::new(IconName::ShieldCheck).xsmall())
-                    .child("Permissions"),
+                    .child(snap.permissions_label()),
             )
             .child(strip)
             .child(
@@ -720,6 +729,24 @@ pub fn mode_icon(mode: Option<PermissionMode>) -> IconName {
         Some(PermissionMode::Auto) => IconName::WandSparkles,
         Some(PermissionMode::FullAccess) => IconName::ShieldOff,
     }
+}
+
+/// Codex receives the chosen policy on turn/start. The picker edits the
+/// next turn while the composer shows the permissions of the running one.
+pub(crate) fn composer_permissions(
+    harness: &HarnessId,
+    chosen: Option<PermissionMode>,
+    running: Option<&loft_protocol::Turn>,
+) -> (Option<PermissionMode>, Option<String>) {
+    if harness.as_str() == HarnessId::CODEX
+        && let Some(turn) = running
+        && turn.permission_mode != chosen
+    {
+        let active = turn.permission_mode;
+        let note = format!("{} now · {} next turn", crate::workspace::mode_label(active), crate::workspace::mode_label(chosen));
+        return (active, Some(note));
+    }
+    (chosen, None)
 }
 
 /// A word for the composer chip.
@@ -930,6 +957,21 @@ mod tests {
         assert!(is_current(&opus, Some("claude-opus-5-5")));
         assert!(is_current(&opus, None), "the default model");
         assert!(!is_current(&model("sonnet", None, false), None));
+    }
+
+    #[test]
+    fn codex_permissions_change_at_the_turn_boundary() {
+        let codex = HarnessId(HarnessId::CODEX.into());
+        let full = Some(PermissionMode::FullAccess);
+        let mut turn: loft_protocol::Turn = serde_json::from_value(serde_json::json!({
+            "id": "turn", "thread_id": "thread", "ordinal": 1, "status": "running", "started_at_ms": 1
+        })).unwrap();
+        assert_eq!(composer_permissions(&codex, full, Some(&turn)), (None, Some("Default permissions now · Full access next turn".into())));
+        assert_eq!(composer_permissions(&codex, full, None), (full, None));
+        turn.permission_mode = full;
+        assert_eq!(composer_permissions(&codex, full, Some(&turn)), (full, None));
+        assert_eq!(composer_permissions(&codex, None, Some(&turn)), (full, Some("Full access now · Default permissions next turn".into())));
+        assert_eq!(composer_permissions(&HarnessId::claude(), None, Some(&turn)), (None, None));
     }
 
     #[test]
