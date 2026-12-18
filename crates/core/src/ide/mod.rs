@@ -38,6 +38,7 @@ pub use thread_workspaces::{BindingState, PreparedTarget, RemoteDestination, Res
 pub use window::ChatSelection;
 pub use worktrees::WorktreeSwitch;
 
+use crate::chat::ChatLink;
 use crate::events::{Event, Events, FrontendId};
 use crate::handle::WorkspaceHandle;
 use crate::paths::{self, same_path};
@@ -90,6 +91,9 @@ pub struct Ide {
     selection_generation: u64,
     /// Which workspace of the project shown shows, and for which thread of its chat.
     presented: Presented,
+    /// How this machine's agent-chat host is reached: through its bridge
+    /// ([`crate::chat::open_here`]) unless the embedder says otherwise.
+    chat_here: Rc<dyn Fn() -> anyhow::Result<ChatLink>>,
 }
 
 /// A part of the last session that could not be brought back.
@@ -152,6 +156,12 @@ impl Ide {
         Self::with_state(plugins, AppState::first(), Vec::new())
     }
 
+    /// The engine restarted from `state`, kept in memory as [`Self::in_memory`] keeps
+    /// it: for tests of what a restart brings back.
+    pub fn in_memory_from(plugins: Plugins, state: AppState) -> Model<Ide> {
+        Self::with_state(plugins, state, Vec::new())
+    }
+
     /// The engine, starting from `state`, with what of it could not be brought back.
     fn with_state(plugins: Plugins, state: AppState, mut not_restored: Vec<NotRestored>) -> Model<Ide> {
         let state: SharedState = Rc::new(RefCell::new(state));
@@ -206,6 +216,7 @@ impl Ide {
             chat_selection: None,
             selection_generation: 0,
             presented: Presented::default(),
+            chat_here: Rc::new(crate::chat::open_here),
         });
         activity::watch(&ide, &activity);
         let machines: Vec<_> = ide.read().machines.iter().map(|entry| entry.machine.clone()).collect();

@@ -23,3 +23,16 @@ unicode-width = "0.2"
 
 [target.'cfg(target_os = "linux")'.dependencies]
 fontconfig = "0.10"
+
+[dev-dependencies]
+gpui-kit = { workspace = true, features = ["test-support"] }
+agent-chat-host.workspace = true
+agent-chat-connect.workspace = true
+loft-client.workspace = true
+loft-config.workspace = true
+loft-harness.workspace = true
+tokio.workspace = true
+tokio-util.workspace = true
+futures.workspace = true
+bytes.workspace = true
+tempfile.workspace = true

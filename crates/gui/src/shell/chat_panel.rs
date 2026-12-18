@@ -69,7 +69,7 @@ pub struct ChatPanel {
     opener: Opener,
     /// The chat of each project shown since the window opened, kept with its thread,
     /// what is typed in it and its connection.
-    chats: HashMap<ChatProject, AgentChat>,
+    pub(super) chats: HashMap<ChatProject, AgentChat>,
     /// The project whose chat shows; `None` while the panel is hidden.
     shown: Option<ChatProject>,
     /// The project shown, whose chat's switch the title bar shows; `None` with no project

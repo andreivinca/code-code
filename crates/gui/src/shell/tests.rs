@@ -1,0 +1,573 @@
+//! The window on Git repositories of its own and a chat host inside the test, its
+//! agent answering every message at once: clicked through as a person does, the chat
+//! and the IDE below it show the same thread.
+
+use std::cell::RefCell;
+use std::path::{Path, PathBuf};
+use std::rc::Rc;
+use std::process::Command as Process;
+use std::sync::{Arc, Mutex};
+use std::time::{Duration, Instant};
+
+use agent_chat_host::{Host, HostOptions};
+use agent_chat_ui::project_threads::CreationState;
+use agent_chat_ui::store::{AppStore, StoreEvent};
+use bytes::Bytes;
+use code_code_chat::runtime as chat_runtime;
+use code_code_core::Ide;
+use code_code_core::chat::ChatLink;
+use code_code_core::plugin::Plugins;
+use code_code_core::runtime::Model;
+use code_code_core::state::{AppState, ChatProject};
+use futures::{SinkExt as _, StreamExt as _};
+use gpui_kit::test::TestWindowExt as _;
+use gpui_kit::{AnyWindowHandle, App, AppContext as _, Context, ElementId, Entity, TestAppContext};
+use loft_config::Paths;
+use loft_harness::{Capabilities, Harness, HarnessEvent, SessionCommand, SessionConfig, SessionHandle};
+use loft_client::Client;
+use loft_protocol::{ClientKind, DeltaChannel, HarnessId, ItemBody, ItemStatus, ThreadId, ThreadWorkspace, TurnStatus, WorkIn};
+use tokio_util::codec::{FramedRead, FramedWrite, LengthDelimitedCodec};
+
+use super::Shell;
+
+/// How long the window may take to show what the host or the engine did.
+const PATIENCE: Duration = Duration::from_secs(30);
+
+/// The bytes a connection to the host holds on its way, each way.
+const BUFFER: usize = 64 * 1024;
+
+/// What the agent answers each message with.
+const ANSWER: &str = "Done.";
+
+/// An agent that answers each message at once, and keeps the folders its sessions
+/// worked in. It is the chat's default agent, so the window's new threads use it.
+struct Agent {
+    cwds: Arc<Mutex<Vec<PathBuf>>>,
+}
+
+impl Harness for Agent {
+    fn id(&self) -> HarnessId {
+        HarnessId(code_code_chat::threads::DEFAULT_AGENT.to_owned())
+    }
+
+    fn capabilities(&self) -> Capabilities {
+        Capabilities { client_session_id: true, ..Capabilities::default() }
+    }
+
+    fn open_session(&self, config: SessionConfig) -> anyhow::Result<SessionHandle> {
+        self.cwds.lock().unwrap().push(config.cwd.clone());
+        let (handle, mut ends) = SessionHandle::pair();
+        let session = config.resume.or(config.new_session_id).unwrap_or_else(|| "session".to_owned());
+        tokio::spawn(async move {
+            ends.emit(HarnessEvent::SessionReady { native_session_id: session, model: None, slash_commands: Vec::new(), models: Vec::new() });
+            let mut turn = 0;
+            while let Some(command) = ends.commands.recv().await {
+                match command {
+                    SessionCommand::StartTurn(_) => {
+                        turn += 1;
+                        let id = format!("{turn}-answer");
+                        ends.emit(HarnessEvent::ItemStarted { native_id: id.clone(), body: ItemBody::AssistantMessage { text: String::new() }, parent: None });
+                        ends.emit(HarnessEvent::ItemDelta { native_id: id.clone(), channel: DeltaChannel::Text, text: ANSWER.to_owned() });
+                        ends.emit(HarnessEvent::ItemCompleted { native_id: id, body: None, tool_result: None, status: ItemStatus::Completed });
+                        ends.emit(HarnessEvent::TurnCompleted { status: TurnStatus::Completed, usage: None, error: None });
+                    }
+                    SessionCommand::Shutdown => {
+                        break;
+                    }
+                    _ => {}
+                }
+            }
+            ends.emit(HarnessEvent::Exited { code: Some(0), stderr_tail: String::new() });
+        });
+        Ok(handle)
+    }
+}
+
+/// A connection to `host`, inside this process, as the engine takes one: its frames
+/// as JSON texts both ways.
+fn link_to(host: &Arc<Host>) -> anyhow::Result<ChatLink> {
+    let runtime = chat_runtime::handle();
+    let _entered = runtime.enter();
+    let (ours, theirs) = tokio::io::duplex(BUFFER);
+    host.serve(theirs);
+    let (link, bridge) = ChatLink::pair();
+    let ChatLink { send: to_client, receive: from_client } = bridge;
+    let (read, write) = tokio::io::split(ours);
+    runtime.spawn(async move {
+        let mut frames = FramedRead::new(read, LengthDelimitedCodec::new());
+        while let Some(Ok(frame)) = frames.next().await {
+            if to_client.send(String::from_utf8_lossy(&frame).into_owned()).await.is_err() {
+                break;
+            }
+        }
+    });
+    runtime.spawn(async move {
+        let mut frames = FramedWrite::new(write, LengthDelimitedCodec::new());
+        while let Ok(text) = from_client.recv().await {
+            if frames.send(Bytes::from(text)).await.is_err() {
+                break;
+            }
+        }
+    });
+    Ok(link)
+}
+
+/// Run `git` with `args` in `dir`, which is to succeed; what it printed.
+fn git(dir: &Path, args: &[&str]) -> String {
+    let output = Process::new("git")
+        .args(args)
+        .current_dir(dir)
+        .env("GIT_AUTHOR_NAME", "Test")
+        .env("GIT_AUTHOR_EMAIL", "test@example.com")
+        .env("GIT_COMMITTER_NAME", "Test")
+        .env("GIT_COMMITTER_EMAIL", "test@example.com")
+        .output()
+        .unwrap();
+    assert!(output.status.success(), "git {args:?}: {}", String::from_utf8_lossy(&output.stderr));
+    String::from_utf8_lossy(&output.stdout).trim().to_owned()
+}
+
+/// A repository at `dir` on branch `main`, with one commit of `lib.rs`.
+fn repository(dir: &Path) {
+    std::fs::create_dir_all(dir).unwrap();
+    git(dir, &["init", "-q", "-b", "main"]);
+    std::fs::write(dir.join("lib.rs"), "fn main() {}\n").unwrap();
+    git(dir, &["add", "."]);
+    git(dir, &["commit", "-q", "-m", "First"]);
+}
+
+/// The window, its engine and the chat's host.
+struct Fixture {
+    /// The folder holding the projects and the host's state, removed with the fixture.
+    _home: tempfile::TempDir,
+    host: Arc<Host>,
+    /// The folders the agent's sessions worked in.
+    cwds: Arc<Mutex<Vec<PathBuf>>>,
+    ide: Model<Ide>,
+    window: AnyWindowHandle,
+    shell: Entity<Shell>,
+    /// The Git project, `app`, shown first.
+    app: PathBuf,
+    /// A folder project beside it, `notes`.
+    notes: PathBuf,
+}
+
+impl Fixture {
+    /// The window with the projects `app` (a Git repository, shown) and `notes` (a
+    /// folder), and the chat of `app` showing.
+    fn start(cx: &mut TestAppContext) -> Self {
+        cx.executor().allow_parking();
+        let home = tempfile::tempdir().unwrap();
+        let app = home.path().join("app");
+        repository(&app);
+        let notes = home.path().join("notes");
+        std::fs::create_dir_all(&notes).unwrap();
+        std::fs::write(notes.join("todo.md"), "# Todo\n").unwrap();
+        let (app, notes) = (std::fs::canonicalize(app).unwrap(), std::fs::canonicalize(notes).unwrap());
+        let cwds = Arc::new(Mutex::new(Vec::new()));
+        let host = {
+            let _entered = chat_runtime::handle().enter();
+            let options = HostOptions { paths: Paths::new(home.path().join(".agent-chat")), harnesses: vec![Arc::new(Agent { cwds: cwds.clone() })], capture_login_env: false, mcp_servers: Vec::new() };
+            Arc::new(Host::open(options).unwrap())
+        };
+        cx.update(|cx| crate::init(Vec::new(), cx));
+        let ide = Self::engine(&host, AppState::first());
+        ide.update(|ide| ide.add_project(notes.clone())).unwrap();
+        let (window, shell) = Self::open_window(&ide, Some(app.clone()), cx);
+        let this = Self { _home: home, host, cwds, ide, window, shell, app, notes };
+        let active = this.ide.read().active();
+        this.update(cx, |shell, cx| shell.show_chat(active, cx));
+        this.until("the chat of app reached its host", cx, |this, cx| this.store(&this.app, cx).is_some_and(|store| matches!(store.read(cx).creation(), CreationState::Ready { .. })));
+        this
+    }
+
+    /// The engine starting from `state`, reaching `host` as this machine's.
+    fn engine(host: &Arc<Host>, state: AppState) -> Model<Ide> {
+        let ide = Ide::in_memory_from(Plugins::new(Vec::new(), Vec::new()), state);
+        let host = host.clone();
+        ide.update(|ide| ide.reach_chat_here(move || link_to(&host)));
+        ide
+    }
+
+    /// The window showing `ide`, opened at `open`, else at what the engine restores.
+    fn open_window(ide: &Model<Ide>, open: Option<PathBuf>, cx: &mut TestAppContext) -> (AnyWindowHandle, Entity<Shell>) {
+        let built = Rc::new(RefCell::new(None));
+        let window = cx.add_window({
+            let (ide, built) = (ide.clone(), built.clone());
+            move |window, cx| {
+                let shell = cx.new(|cx| Shell::showing(ide, open, window, cx));
+                *built.borrow_mut() = Some(shell.clone());
+                gpui_kit::base::Root::new(shell, window, cx)
+            }
+        });
+        let shell = built.borrow_mut().take().expect("the window was built");
+        cx.update_window(window.into(), |_, window, _| window.activate_window()).unwrap();
+        (window.into(), shell)
+    }
+
+    /// Close the window and start anew from what the engine saved, the host running on:
+    /// the window opens at what the engine restores.
+    fn restart(self, cx: &mut TestAppContext) -> Self {
+        let state = self.ide.read().state().borrow().clone();
+        cx.update_window(self.window, |_, window, _| window.remove_window()).unwrap();
+        cx.run_until_parked();
+        let ide = Self::engine(&self.host, state);
+        let (window, shell) = Self::open_window(&ide, None, cx);
+        Self { ide, window, shell, ..self }
+    }
+
+    /// Update the shell, in its window.
+    fn update<R>(&self, cx: &mut TestAppContext, update: impl FnOnce(&mut Shell, &mut Context<Shell>) -> R) -> R {
+        cx.update_window(self.window, |_, _, cx| self.shell.update(cx, update)).unwrap()
+    }
+
+    /// Wait until `done`, which `what` says, checking each time the window is drawn.
+    fn until(&self, what: &str, cx: &mut TestAppContext, done: impl Fn(&Self, &mut App) -> bool) {
+        let deadline = Instant::now() + PATIENCE;
+        loop {
+            cx.run_until_parked();
+            cx.update_window(self.window, |_, window, cx| window.render_frame(cx)).unwrap();
+            if cx.update(|cx| done(self, cx)) {
+                return;
+            }
+            assert!(Instant::now() < deadline, "{what}: not in time");
+            std::thread::sleep(Duration::from_millis(10));
+        }
+    }
+
+    /// Whether `id` is drawn.
+    fn shows(&self, id: impl Into<ElementId>, cx: &mut TestAppContext) -> bool {
+        let id = id.into();
+        cx.run_until_parked();
+        cx.update_window(self.window, |_, window, cx| {
+            window.render_frame(cx);
+            window.try_find(id).is_some()
+        })
+        .unwrap()
+    }
+
+    /// Click `id`, once it is drawn.
+    fn click(&self, id: impl Into<ElementId>, cx: &mut TestAppContext) {
+        let id = id.into();
+        let deadline = Instant::now() + PATIENCE;
+        while !self.shows(id.clone(), cx) {
+            assert!(Instant::now() < deadline, "{id:?} was not drawn in time");
+            std::thread::sleep(Duration::from_millis(10));
+        }
+        cx.update_window(self.window, |_, window, cx| window.click(id, cx)).unwrap();
+        cx.run_until_parked();
+    }
+
+    /// The chat of the project at `path`, once opened.
+    fn store(&self, path: &Path, cx: &App) -> Option<Entity<AppStore>> {
+        let project = ChatProject { machine: None, path: path.to_path_buf() };
+        self.shell.read(cx).chat.read(cx).chats.get(&project).map(|chat| chat.store.clone())
+    }
+
+    /// The project at `path`, as its chat names it.
+    fn owner(path: &Path) -> ChatProject {
+        ChatProject { machine: None, path: path.to_path_buf() }
+    }
+
+    /// The folder of the workspace the window shows.
+    fn shown_dir(&self) -> Option<PathBuf> {
+        let current = self.ide.read().current()?;
+        current.read().project_info().map(|info| info.dir.clone())
+    }
+
+    /// The thread the IDE shows with its project.
+    fn ide_thread(&self) -> Option<String> {
+        self.ide.read().selected_thread().map(str::to_owned)
+    }
+
+    /// The thread the chat of the project at `path` shows.
+    fn chat_thread(&self, path: &Path, cx: &App) -> Option<ThreadId> {
+        let chat = self.shell.read(cx).chat.read(cx);
+        chat.chats.get(&Self::owner(path)).and_then(|chat| chat.shown_thread(cx))
+    }
+
+    /// Whether the window shows a notice in place of the editors.
+    fn notice(&self, cx: &App) -> Option<String> {
+        self.shell.read(cx).notice.as_ref().map(|(_, notice)| notice.title.to_string())
+    }
+
+    /// The thread `id` as the host keeps it.
+    fn thread(&self, id: &ThreadId) -> loft_protocol::Thread {
+        let (host, id) = (self.host.clone(), id.clone());
+        chat_runtime::handle().block_on(async move {
+            let (ours, theirs) = tokio::io::duplex(BUFFER);
+            host.serve(theirs);
+            let (client, _events) = Client::connect_over(Box::new(ours), ClientKind::LocalUi, "test", &[]).await.unwrap();
+            agent_chat_connect::thread_workspace(&client, id).await.unwrap()
+        })
+    }
+
+    /// Start a new thread of `app` from the title bar's +, and wait until the chat shows
+    /// it, made: its id.
+    fn new_thread(&self, cx: &mut TestAppContext) -> ThreadId {
+        let before: Vec<ThreadId> = cx.update(|cx| self.store(&self.app, cx).unwrap().read(cx).listed_threads().map(|thread| thread.id.clone()).collect());
+        self.click("new-thread-button", cx);
+        let mut made = None;
+        self.until("the new thread shows", cx, |this, cx| {
+            let store = this.store(&this.app, cx).unwrap();
+            let store = store.read(cx);
+            let new = store.listed_threads().find(|thread| !before.contains(&thread.id)).map(|thread| thread.id.clone());
+            new.is_some() && store.selected == new
+        });
+        cx.update(|cx| {
+            let store = self.store(&self.app, cx).unwrap();
+            made = store.read(cx).selected.clone();
+        });
+        made.unwrap()
+    }
+
+    /// Have the unstarted thread `id` work in a new worktree of its own, as its Work in
+    /// menu does, and wait until the host made it.
+    fn move_to_new_worktree(&self, id: &ThreadId, cx: &mut TestAppContext) -> PathBuf {
+        let store = cx.update(|cx| self.store(&self.app, cx).unwrap());
+        cx.update(|cx| store.update(cx, |store, cx| store.set_thread_workspace(id.clone(), WorkIn::NewWorktree { branch: None }, cx)));
+        let mut path = None;
+        self.until("the worktree is made", cx, |this, cx| {
+            let store = this.store(&this.app, cx).unwrap();
+            let thread = store.read(cx).listed_threads().find(|thread| thread.id == *id).cloned();
+            matches!(thread.map(|thread| thread.workspace), Some(ThreadWorkspace::Worktree { .. }))
+        });
+        cx.update(|cx| {
+            let store = self.store(&self.app, cx).unwrap();
+            if let Some(ThreadWorkspace::Worktree { path: made, .. }) = store.read(cx).listed_threads().find(|thread| thread.id == *id).map(|thread| thread.workspace.clone()) {
+                path = Some(PathBuf::from(made));
+            }
+        });
+        std::fs::canonicalize(path.unwrap()).unwrap()
+    }
+
+    /// Wait until the chat of `app` and the IDE both show thread `id`, in `dir`.
+    fn until_both_show(&self, id: &ThreadId, dir: &Path, cx: &mut TestAppContext) {
+        let what = format!("the chat and the IDE show {id} in {}", dir.display());
+        self.until(&what, cx, |this, cx| {
+            this.chat_thread(&this.app, cx).as_ref() == Some(id) && this.ide_thread().as_deref() == Some(id.0.as_str()) && this.shown_dir().as_deref() == Some(dir) && this.notice(cx).is_none()
+        });
+    }
+}
+
+#[gpui_kit::test]
+fn a_new_threads_worktree_shows_beside_it(cx: &mut TestAppContext) {
+    let fixture = Fixture::start(cx);
+    let first = fixture.new_thread(cx);
+    fixture.until_both_show(&first, &fixture.app, cx);
+    let worktree = fixture.move_to_new_worktree(&first, cx);
+    fixture.until_both_show(&first, &worktree, cx);
+    let kept = fixture.thread(&first);
+    assert!(matches!(&kept.workspace, ThreadWorkspace::Worktree { path, .. } if std::fs::canonicalize(path).unwrap() == worktree), "the host keeps {:?}", kept.workspace);
+    fixture.send(&first, cx);
+    let cwds = fixture.cwds.lock().unwrap().clone();
+    assert_eq!(cwds.iter().map(|cwd| std::fs::canonicalize(cwd).unwrap()).collect::<Vec<_>>(), vec![worktree], "the agent worked elsewhere");
+}
+
+impl Fixture {
+    /// The row of the project at `path` in the Projects panel.
+    fn project_row(&self, path: &Path) -> ElementId {
+        let ix = self.ide.read().projects().iter().position(|project| project.path() == path).unwrap();
+        ("project", ix).into()
+    }
+
+    /// Show the list of `app`'s threads, as the title bar's Threads button does.
+    fn show_threads(&self, cx: &mut TestAppContext) {
+        self.click("show-threads", cx);
+        self.until("the list of threads shows", cx, |this, cx| this.chat_thread(&this.app, cx).is_none());
+    }
+
+    /// Send thread `id` of `app` a message, as its chat does, and wait until its agent
+    /// answered.
+    fn send(&self, id: &ThreadId, cx: &mut TestAppContext) {
+        let store = cx.update(|cx| self.store(&self.app, cx).unwrap());
+        cx.update(|cx| store.update(cx, |store, cx| store.send_message(id.clone(), "Go".into(), Vec::new(), cx)));
+        self.until("the agent answered", cx, |this, cx| {
+            let store = this.store(&this.app, cx).unwrap();
+            let thread = store.read(cx).listed_threads().find(|thread| thread.id == *id).cloned();
+            thread.is_some_and(|thread| thread.is_started() && thread.status == loft_protocol::ThreadStatus::Idle)
+        });
+    }
+
+    /// Two threads of `app` its agent answered: the first working in a worktree of its
+    /// own, the second, shown, in the project; and that worktree.
+    fn two_threads(&self, cx: &mut TestAppContext) -> (ThreadId, PathBuf, ThreadId) {
+        let first = self.new_thread(cx);
+        let worktree = self.move_to_new_worktree(&first, cx);
+        self.until_both_show(&first, &worktree, cx);
+        self.send(&first, cx);
+        let second = self.new_thread(cx);
+        self.until_both_show(&second, &self.app, cx);
+        self.send(&second, cx);
+        (first, worktree, second)
+    }
+}
+
+#[gpui_kit::test]
+fn a_thread_picked_in_the_list_shows_in_the_chat_at_once_and_its_workspace_below(cx: &mut TestAppContext) {
+    let fixture = Fixture::start(cx);
+    let (first, worktree, second) = fixture.two_threads(cx);
+    fixture.show_threads(cx);
+    let row = format!("thread-{first}");
+    assert!(fixture.shows(row.clone(), cx));
+    cx.update_window(fixture.window, |_, window, cx| window.click(row, cx)).unwrap();
+    let shown = cx.update(|cx| fixture.chat_thread(&fixture.app, cx));
+    assert_eq!(shown.as_ref(), Some(&first), "the chat showed another thread while its workspace opened");
+    fixture.until_both_show(&first, &worktree, cx);
+    fixture.show_threads(cx);
+    fixture.click(format!("thread-{second}"), cx);
+    fixture.until_both_show(&second, &fixture.app, cx);
+}
+
+#[gpui_kit::test]
+fn the_last_thread_picked_wins_however_quickly_they_are_picked(cx: &mut TestAppContext) {
+    let fixture = Fixture::start(cx);
+    let (first, _, second) = fixture.two_threads(cx);
+    for _ in 0..3 {
+        fixture.show_threads(cx);
+        let rows = [format!("thread-{first}"), format!("thread-{second}")];
+        for row in &rows {
+            assert!(fixture.shows(row.clone(), cx));
+        }
+        cx.update_window(fixture.window, |_, window, cx| {
+            window.click(rows[0].clone(), cx);
+            let view = fixture.shell.read(cx).chat.read(cx).chats[&Fixture::owner(&fixture.app)].view.clone();
+            view.update(cx, |view, cx| view.open_listed(second.clone(), cx));
+        })
+        .unwrap();
+        fixture.until_both_show(&second, &fixture.app, cx);
+        std::thread::sleep(Duration::from_millis(200));
+        cx.run_until_parked();
+        assert_eq!(fixture.ide_thread().as_deref(), Some(second.0.as_str()), "a slower answer for the first thread took the IDE");
+        assert_eq!(fixture.shown_dir().as_deref(), Some(fixture.app.as_path()));
+    }
+}
+
+#[gpui_kit::test]
+fn another_project_and_back_shows_each_ones_own_files_then_a_thread_row_its_thread(cx: &mut TestAppContext) {
+    let fixture = Fixture::start(cx);
+    let (first, worktree, _) = fixture.two_threads(cx);
+    fixture.show_threads(cx);
+    fixture.click(format!("thread-{first}"), cx);
+    fixture.until_both_show(&first, &worktree, cx);
+    fixture.click(fixture.project_row(&fixture.notes), cx);
+    fixture.until("notes shows", cx, |this, _| this.shown_dir().as_deref() == Some(this.notes.as_path()) && this.ide_thread().is_none());
+    fixture.click(fixture.project_row(&fixture.app), cx);
+    fixture.until("app shows its own files and its chat its list", cx, |this, cx| {
+        this.shown_dir().as_deref() == Some(this.app.as_path()) && this.ide_thread().is_none() && this.chat_thread(&this.app, cx).is_none() && this.notice(cx).is_none()
+    });
+    let ix = fixture.ide.read().projects().iter().position(|project| project.path() == fixture.app).unwrap();
+    fixture.click(format!("thread-row-{ix}-{first}"), cx);
+    fixture.until_both_show(&first, &worktree, cx);
+}
+
+#[gpui_kit::test]
+fn with_the_chat_hidden_a_dot_in_the_title_bar_switches_the_ide(cx: &mut TestAppContext) {
+    let fixture = Fixture::start(cx);
+    let (first, worktree, second) = fixture.two_threads(cx);
+    fixture.update(cx, |shell, cx| shell.show_chat(None, cx));
+    fixture.until("the chat hides", cx, |this, _| this.ide.read().chat_shown().is_none());
+    fixture.click("active-threads", cx);
+    fixture.click(format!("active-{first}"), cx);
+    fixture.until_both_show(&first, &worktree, cx);
+    assert!(fixture.ide.read().chat_shown().is_none(), "the dot showed the chat");
+    fixture.click("active-threads", cx);
+    fixture.click(format!("active-{second}"), cx);
+    fixture.until_both_show(&second, &fixture.app, cx);
+}
+
+#[gpui_kit::test]
+fn what_a_threads_chat_asks_is_done_in_its_workspace(cx: &mut TestAppContext) {
+    let fixture = Fixture::start(cx);
+    let (first, worktree, _) = fixture.two_threads(cx);
+    fixture.show_threads(cx);
+    fixture.click(format!("thread-{first}"), cx);
+    fixture.until_both_show(&first, &worktree, cx);
+    let store = cx.update(|cx| fixture.store(&fixture.app, cx).unwrap());
+    cx.update(|cx| store.update(cx, |_, cx| cx.emit(StoreEvent::OpenFile { thread_id: first.clone(), rel_path: "lib.rs".into() })));
+    let file = worktree.join("lib.rs");
+    fixture.until("the worktree's file opens", cx, |this, _| {
+        this.ide.read().current().is_some_and(|current| current.read().docs().active().is_some_and(|doc| doc.path == file))
+    });
+    cx.update(|cx| store.update(cx, |_, cx| cx.emit(StoreEvent::RunCommand { thread_id: first.clone(), title: "Here".into(), command: "pwd".into() })));
+    fixture.until("the command runs in the worktree", cx, |this, _| {
+        this.ide.read().current().is_some_and(|current| current.read().terminal_tabs().iter().any(|tab| tab.title == "Here"))
+    });
+}
+
+#[gpui_kit::test]
+fn a_thread_whose_worktree_is_gone_says_why_until_the_original_is_asked_for(cx: &mut TestAppContext) {
+    let fixture = Fixture::start(cx);
+    let (first, worktree, _) = fixture.two_threads(cx);
+    assert!(fixture.shows("toggle-editor-area", cx));
+    git(&fixture.app, &["worktree", "remove", "--force", worktree.to_str().unwrap()]);
+    fixture.show_threads(cx);
+    fixture.click(format!("thread-{first}"), cx);
+    fixture.until("a notice says why", cx, |this, cx| this.notice(cx).as_deref() == Some("This thread's workspace cannot be opened"));
+    assert_eq!(cx.update(|cx| fixture.chat_thread(&fixture.app, cx)), Some(first.clone()));
+    assert_ne!(fixture.shown_dir().as_deref(), Some(worktree.as_path()), "the gone worktree shows");
+    assert!(!fixture.shows("toggle-editor-area", cx), "the status bar acts on the workspace behind the notice");
+    fixture.click(("thread-notice-action", 1usize), cx);
+    fixture.until("app shows its own files and its chat its list", cx, |this, cx| {
+        this.shown_dir().as_deref() == Some(this.app.as_path()) && this.ide_thread().is_none() && this.chat_thread(&this.app, cx).is_none() && this.notice(cx).is_none()
+    });
+}
+
+impl Fixture {
+    /// How many files are changed in the workspace shown, as its Changes panel and the
+    /// chat of `app` both count them; `None` until they agree.
+    fn changed_files(&self, cx: &App) -> Option<usize> {
+        let view = self.shell.read(cx).current_view()?;
+        let shown = view.read(cx).git(cx)?.changed_files;
+        let chat = self.store(&self.app, cx)?.read(cx).git()?.changed_files;
+        (shown == chat).then_some(shown)
+    }
+}
+
+#[gpui_kit::test]
+fn the_changes_shown_are_those_of_where_the_thread_shown_works(cx: &mut TestAppContext) {
+    let fixture = Fixture::start(cx);
+    let (first, worktree, second) = fixture.two_threads(cx);
+    std::fs::write(worktree.join("new.rs"), "fn new() {}\n").unwrap();
+    fixture.show_threads(cx);
+    fixture.click(format!("thread-{first}"), cx);
+    fixture.until_both_show(&first, &worktree, cx);
+    fixture.until("the worktree's change shows", cx, |this, cx| this.changed_files(cx) == Some(1));
+    fixture.show_threads(cx);
+    fixture.click(format!("thread-{second}"), cx);
+    fixture.until_both_show(&second, &fixture.app, cx);
+    fixture.until("the project's own changes show", cx, |this, cx| this.changed_files(cx) == Some(0));
+}
+
+#[gpui_kit::test]
+fn another_project_picked_while_a_threads_workspace_opens_stays(cx: &mut TestAppContext) {
+    let fixture = Fixture::start(cx);
+    let (first, _, _) = fixture.two_threads(cx);
+    fixture.show_threads(cx);
+    let (row, notes) = (format!("thread-{first}"), fixture.project_row(&fixture.notes));
+    assert!(fixture.shows(row.clone(), cx) && fixture.shows(notes.clone(), cx));
+    cx.update_window(fixture.window, |_, window, cx| {
+        window.click(row, cx);
+        window.click(notes, cx);
+    })
+    .unwrap();
+    fixture.until("notes shows", cx, |this, cx| this.shown_dir().as_deref() == Some(this.notes.as_path()) && this.notice(cx).is_none());
+    std::thread::sleep(Duration::from_millis(200));
+    fixture.until("notes still shows", cx, |this, _| this.shown_dir().as_deref() == Some(this.notes.as_path()) && this.ide_thread().is_none());
+}
+
+#[gpui_kit::test]
+fn a_restart_with_the_chat_hidden_shows_the_thread_shown_last_where_it_works(cx: &mut TestAppContext) {
+    let fixture = Fixture::start(cx);
+    let (first, worktree, _) = fixture.two_threads(cx);
+    fixture.show_threads(cx);
+    fixture.click(format!("thread-{first}"), cx);
+    fixture.until_both_show(&first, &worktree, cx);
+    fixture.update(cx, |shell, cx| shell.show_chat(None, cx));
+    fixture.until("the chat hides", cx, |this, _| this.ide.read().chat_shown().is_none());
+    let fixture = fixture.restart(cx);
+    fixture.until("the thread's worktree shows again", cx, |this, cx| {
+        this.ide_thread().as_deref() == Some(first.0.as_str()) && this.shown_dir().as_deref() == Some(worktree.as_path()) && this.notice(cx).is_none()
+    });
+    assert!(fixture.ide.read().chat_shown().is_none(), "the restart showed the chat");
+}

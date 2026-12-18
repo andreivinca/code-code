@@ -1524,20 +1524,30 @@ dependencies = [
 name = "code-code-gui"
 version = "0.0.26"
 dependencies = [
+ "agent-chat-connect",
+ "agent-chat-host",
  "agent-chat-ui",
  "alacritty_terminal",
  "anyhow",
+ "bytes",
  "code-code-chat",
  "code-code-core",
  "code-code-mcp",
  "code-code-touch-kit",
  "dirs 6.0.0",
  "fontconfig",
+ "futures",
  "gpui-kit",
+ "loft-client",
+ "loft-config",
+ "loft-harness",
  "loft-protocol",
  "lsp-types",
  "serde_json",
  "smol",
+ "tempfile",
+ "tokio",
+ "tokio-util",
  "unicode-width",
 ]
 

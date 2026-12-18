@@ -112,6 +112,7 @@ fn thread_dots(ix: usize, owner: &ChatProject, threads: Vec<ActiveDot>, shell: &
                 cx.stop_propagation();
                 let _ = shell.update(cx, |shell, cx| shell.show_chat_thread(&owner, id.clone(), cx));
             })
+            .test_support()
     });
     h_flex()
         .gap(px(2.))
@@ -146,6 +147,7 @@ fn thread_row(ix: usize, owner: &ChatProject, thread: ActiveDot, selected: bool,
         .on_click(move |_, _, cx| {
             let _ = shell.update(cx, |shell, cx| shell.show_chat_thread(&owner, id.clone(), cx));
         })
+        .test_support()
         .into_any_element()
 }
 
@@ -266,6 +268,7 @@ pub(super) fn project_row(mut row: Row, position: usize, number: Option<usize>, 
             let _ = s_click.update(cx, |s, cx| s.show_project(ix, window, cx));
         });
     let row_element = sliding::reorderable(row_element, list.clone(), position, Axis::Vertical, move_row, cx)
+        .test_support()
         .context_menu(move |menu, _, _| {
             let (s1, s2, path) = (s_menu.clone(), s_menu.clone(), path.clone());
             let menu = menu

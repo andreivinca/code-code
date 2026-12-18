@@ -78,6 +78,8 @@ are not committed.
 - Use `on_scroll`/`ScrollEvent` (the scroll-wheel variants are deprecated).
 - `use gpui_kit::*` brings a `test` macro that shadows the standard one; in test modules import
   only what you need instead of `use super::*`.
+- A test finds and clicks only elements registered with `.test_support()` (buttons register
+  themselves); an id that only an ancestor of registered elements has is not found.
 
 ## Adding an MCP tool
 
@@ -106,6 +108,10 @@ temporary folders and fake agents, never on the user's chat home:
 - the MCP server (`handlers/mod.rs`): what a thread's agent acts on whatever the IDE shows, and
   what an external client acts on;
 - the remote plugin and protocol: old and new layouts, two clients, late answers;
+- the window (`crates/gui/src/shell/tests.rs`): clicked through on GPUI's test platform, no
+  display needed, with a host inside the test (`Ide::reach_chat_here`) whose agent answers at
+  once: the chat and the IDE below it show the same thread, the last one picked, in the folder
+  it works in, with its Changes, files and commands there, and a notice where it cannot;
 - the phone (`mobile/rust/src/phone/tests.rs`): tapped through on the scripted machine, which
   answers threads' requests as code-code does, with core's own choices and checks.
 

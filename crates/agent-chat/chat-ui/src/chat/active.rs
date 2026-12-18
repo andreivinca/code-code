@@ -16,7 +16,7 @@ use gpui_kit::component::tooltip::Tooltip;
 use gpui_kit::component::{Icon, Sizable as _, h_flex, v_flex};
 use gpui_kit::{
     AnyElement, Context, FontWeight, InteractiveElement as _, IntoElement, ParentElement as _, SharedString,
-    StatefulInteractiveElement as _, Styled as _, div, prelude::FluentBuilder as _, px,
+    StatefulInteractiveElement as _, Styled as _, TestSupportExt as _, div, prelude::FluentBuilder as _, px,
 };
 use loft_protocol::ThreadId;
 
@@ -364,6 +364,7 @@ impl ChatView {
                 this.active_list.close();
                 this.open_listed(open_id.clone(), cx);
             }))
+            .test_support()
             .into_any_element()
     }
 

@@ -21,6 +21,8 @@ mod machines;
 mod project_keys;
 mod projects;
 mod projects_panel;
+#[cfg(test)]
+mod tests;
 mod thread_selection;
 mod window_tools;
 
@@ -84,9 +86,6 @@ pub struct Shell {
 
 impl Shell {
     pub fn new(open: Option<PathBuf>, plugins: Plugins, window: &mut Window, cx: &mut Context<Self>) -> Self {
-        let open_commands: Rc<[Opening]> = plugins.project_file_openings().into();
-        let remote_commands: Rc<[RemoteCommand]> =
-            plugins.remotes().iter().map(|plugin| RemoteCommand { kind: plugin.kind(), label: plugin.add_label() }).collect();
         let ide = Ide::new(plugins);
         let port = ide.read().state().borrow().mcp_port();
         let (pages, opened_pages) = smol::channel::unbounded();
@@ -94,6 +93,22 @@ impl Shell {
         let mcp_error = code_code_mcp::serve(&ide, port, Some(window_tools)).err();
         let remote_error = Ide::serve_remotes(&ide, code_code_mcp::agent_tools(&ide)).err().map(|error| format!("{error:#}"));
         let startup_error = mcp_error.into_iter().chain(remote_error).reduce(|first, second| format!("{first}; {second}"));
+        Self::open_pages(opened_pages, cx);
+        let this = Self::showing(ide, open, window, cx);
+        if let Some(error) = startup_error {
+            this.show_error("Agents and other machines cannot connect", &error, cx);
+        }
+        this
+    }
+
+    /// The window of `ide`, which serves neither agents nor other machines: the projects
+    /// of the last session, with `open` shown.
+    fn showing(ide: Model<Ide>, open: Option<PathBuf>, window: &mut Window, cx: &mut Context<Self>) -> Self {
+        let (open_commands, remote_commands): (Rc<[Opening]>, Rc<[RemoteCommand]>) = {
+            let ide = ide.read();
+            let remotes = ide.plugins().remotes().iter().map(|plugin| RemoteCommand { kind: plugin.kind(), label: plugin.add_label() }).collect();
+            (ide.plugins().project_file_openings().into(), remotes)
+        };
         let weak = cx.weak_entity();
         let opener = Opener::new(&ide);
         let projects = cx.new(|cx| ProjectsPanel::new(weak.clone(), ide.read().state().clone(), opener.clone(), remote_commands.clone(), window, cx));
@@ -103,7 +118,6 @@ impl Shell {
         let mut this = Self { ide, projects, lead, chat, views: HashMap::new(), shown: None, focus_left: false, toasts, open_commands, remote_commands, form: None, folder_choice: None, notice: None };
         this.listen(window, cx);
         this.keep_focus(window, cx);
-        Self::open_pages(opened_pages, cx);
         this.install_close_guard(window, cx);
         cx.observe_global_in::<updates::Updates>(window, |this, window, cx| {
             if updates::take_restart(cx) {
@@ -125,9 +139,6 @@ impl Shell {
         }
         this.sync(window, cx);
         this.restore_selection(window, cx);
-        if let Some(error) = startup_error {
-            this.show_error("Agents and other machines cannot connect", &error, cx);
-        }
         this
     }
 

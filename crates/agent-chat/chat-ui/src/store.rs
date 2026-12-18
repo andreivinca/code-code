@@ -515,7 +515,7 @@ pub struct AppStore {
     pub threads: HashMap<ThreadId, Entity<ThreadState>>,
     subs: HashMap<u64, ThreadId>,
     pub selected: Option<ThreadId>,
-    /// Desktop projects wait for the IDE to resolve the requested thread before showing it.
+    /// Desktop projects show the requested thread at once and ask the IDE to resolve where it works.
     selection: Selection,
     /// Draft moves in flight. No send or editor action may target the previous checkout.
     pub(crate) moving: HashSet<ThreadId>,
@@ -1377,13 +1377,11 @@ impl AppStore {
         }
     }
 
+    /// Show thread `id`. An embedding IDE is asked to show its workspace too, a notice
+    /// standing in place of the editors till it does.
     pub fn select_thread(&mut self, id: ThreadId, cx: &mut Context<Self>) {
-        if !matches!(self.selection, Selection::Immediate) {
-            self.selection = Selection::Thread(id);
-            self.refresh_selection(cx);
-            return;
-        }
         self.accept_selection(id, cx);
+        self.refresh_selection(cx);
     }
 
     /// Leave the selection without unloading thread state or unsent messages.

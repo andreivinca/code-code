@@ -68,9 +68,9 @@ impl ChatOf {
 
 /// A chat whose agents work in a folder of a machine.
 pub(super) struct AgentChat {
-    view: Entity<ChatView>,
+    pub(super) view: Entity<ChatView>,
     /// The chat's client of the host, which keeps its threads.
-    store: Entity<AppStore>,
+    pub(super) store: Entity<AppStore>,
     _events: Subscription,
     /// Remembers the thread shown whenever it changes.
     _shown: Subscription,

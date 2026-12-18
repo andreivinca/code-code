@@ -17,6 +17,7 @@ use std::future;
 use std::path::PathBuf;
 
 use code_code_core::plugin::Plugins;
+use code_code_core::plugin::icons::KindLook;
 use code_code_core::runtime;
 use gpui_kit::component::{Theme, ThemeMode, TitleBar};
 use gpui_kit::*;
@@ -29,18 +30,8 @@ pub fn run(open: Option<PathBuf>, plugins: Plugins) {
     gpui_kit::application()
         .with_assets(assets)
         .run(move |cx| {
-            gpui_kit::init(cx);
-            cx.set_global(ui::icons::KindLooks(looks));
-            Theme::change(ThemeMode::Dark, None, cx);
-            theme::apply(cx);
-            workspace::bind_keys(cx);
-            shell::bind_keys(cx);
-            // After the app's own keys: it keeps them, and binds the chat's in the chat's context.
-            agent_chat_ui::keymap::apply_embedded(cx);
-            agent_chat_ui::windows::init(code_code_chat::runtime::handle(), cx);
-            cx.set_global(agent_chat_ui::theme::EmbeddedBackground(rgb(theme::CHAT_BACKGROUND).into()));
+            init(looks, cx);
             updates::start(cx);
-            cx.foreground_executor().spawn(runtime::run(future::pending::<()>())).detach();
             let options = WindowOptions {
                 window_bounds: Some(WindowBounds::centered(None, size(px(1400.), px(900.)), cx)),
                 ..TitleBar::window_options()
@@ -48,4 +39,21 @@ pub fn run(open: Option<PathBuf>, plugins: Plugins) {
             gpui_kit::open_window(options, cx, move |window, cx| cx.new(|cx| shell::Shell::new(open, plugins, window, cx)))
                 .detach_and_log_err(cx);
         });
+}
+
+/// Set up what the window needs: the components, the kinds of project as `looks` draws
+/// them, the theme, the keys, the chat's runtime, and the engine's tasks, driven from the
+/// UI loop.
+fn init(looks: Vec<KindLook>, cx: &mut App) {
+    gpui_kit::init(cx);
+    cx.set_global(ui::icons::KindLooks(looks));
+    Theme::change(ThemeMode::Dark, None, cx);
+    theme::apply(cx);
+    workspace::bind_keys(cx);
+    shell::bind_keys(cx);
+    // After the app's own keys: it keeps them, and binds the chat's in the chat's context.
+    agent_chat_ui::keymap::apply_embedded(cx);
+    agent_chat_ui::windows::init(code_code_chat::runtime::handle(), cx);
+    cx.set_global(agent_chat_ui::theme::EmbeddedBackground(rgb(theme::CHAT_BACKGROUND).into()));
+    cx.foreground_executor().spawn(runtime::run(future::pending::<()>())).detach();
 }
