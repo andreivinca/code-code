@@ -626,6 +626,7 @@ mod tests {
             workspace_revision: 0,
             private_created: false,
             seen_branch: None,
+            async_question: None,
         };
         let items = vec![
             item(ItemBody::UserMessage {

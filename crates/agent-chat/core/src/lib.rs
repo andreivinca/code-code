@@ -1381,6 +1381,7 @@ impl Core {
             workspace_revision: 0,
             private_created: false,
             seen_branch: None,
+            async_question: None,
         })
     }
 

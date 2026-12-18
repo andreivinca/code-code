@@ -1,4 +1,4 @@
-// From Agentloft 3a35dcf, changed approval routing for Codex Auto. See D-10.
+// From Agentloft 3a35dcf, changed approval routing for Codex Auto and async questions. See D-10.
 //! Pure translation between `codex app-server` JSON-RPC (JSONL, no
 //! `jsonrpc` field) and canonical harness events. No I/O, so recorded
 //! sessions in `fixtures/` replay in tests.
@@ -1396,9 +1396,14 @@ impl Translator {
                     _ => HarnessEvent::Notice { level, text },
                 })]
             }
-            "item/completed" => item_completed(p.get("item").unwrap_or(&Value::Null), &self.cwd)
-                .map(|e| vec![Out::Event(e)])
-                .unwrap_or_default(),
+            "item/completed" => {
+                let item = &p["item"];
+                item_completed(item, &self.cwd)
+                    .into_iter()
+                    .chain(async_question(item))
+                    .map(Out::Event)
+                    .collect()
+            }
             "item/agentMessage/delta" => delta(p, DeltaChannel::Text),
             "item/reasoning/summaryTextDelta" | "item/reasoning/textDelta" => {
                 delta(p, DeltaChannel::Reasoning)
@@ -1903,6 +1908,26 @@ fn item_started(item: &Value, cwd: &str) -> Option<HarnessEvent> {
         native_id: id,
         body,
         parent: None,
+    })
+}
+
+/// Codex delivers nonblocking questions as completed messages. The text
+/// already contains all choices. There is no JSON-RPC call to answer.
+fn async_question(item: &Value) -> Option<HarnessEvent> {
+    if item["type"] != "agentMessage" || item["delivery"] != "async" {
+        return None;
+    }
+    let title = item["questions"].as_array()?.iter()
+        .filter_map(|q| q["title"].as_str().map(str::trim))
+        .find(|s| !s.is_empty())?;
+    let id = item["id"].as_str()?.to_owned();
+    Some(HarnessEvent::RequestOpened {
+        native_id: id.clone(),
+        kind: RequestKind::Question,
+        title: title.chars().take(161).collect(),
+        detail: json!({ "delivery": "async" }),
+        options: Vec::new(),
+        related_item: Some(id),
     })
 }
 
@@ -2736,6 +2761,24 @@ mod tests {
         let Out::Send(v) = &reply[0] else { panic!() };
         assert_eq!(v["id"], 4);
         assert_eq!(v["result"]["action"], "decline");
+    }
+
+    #[test]
+    fn only_structured_async_questions_need_a_notification() {
+        let mut t = Translator::new("/w".into(), None, None, None);
+        for (delivery, questions) in [
+            (json!("async"), Value::Null),
+            (json!("async"), json!([])),
+            (Value::Null, json!([{"title":"Choose?"}])),
+        ] {
+            let out = t.on_value(&json!({
+                "method": "item/completed", "params": {"item": {
+                    "type": "agentMessage", "id": "m", "text": "Choose?\n- a\n- b",
+                    "delivery": delivery, "questions": questions
+                }}
+            }));
+            assert!(matches!(out.as_slice(), [Out::Event(HarnessEvent::ItemCompleted { .. })]));
+        }
     }
 
     #[test]

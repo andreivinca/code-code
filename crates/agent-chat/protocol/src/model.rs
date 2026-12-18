@@ -248,6 +248,10 @@ pub struct Thread {
     /// switched it since. `None` outside Git and before its first turn.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub seen_branch: Option<String>,
+    /// Latest question answered by a normal message, even after the turn
+    /// ends. Only its preview travels with the thread. Choices stay in chat.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub async_question: Option<Box<RuntimeRequest>>,
 }
 
 /// Who started a thread, which decides what its agent is told.
@@ -508,6 +512,7 @@ impl Thread {
             workspace_revision,
             private_created,
             seen_branch,
+            async_question,
         } = self;
         Thread {
             id: id.clone(),
@@ -542,6 +547,7 @@ impl Thread {
             workspace_revision: *workspace_revision,
             private_created: *private_created,
             seen_branch: seen_branch.clone(),
+            async_question: async_question.clone(),
         }
     }
 }

@@ -1325,6 +1325,7 @@ impl ThreadActor {
             self.core.limit_changed(&self.thread.id, None);
         }
         self.thread.suggestion = None;
+        self.thread.async_question = None;
         self.suggest_after = None;
         let mut events = vec![Event::TurnStarted { turn: turn.clone() }];
         events.extend(handoff_item.map(|item| Event::ItemUpserted { item }));
@@ -1396,6 +1397,7 @@ impl ThreadActor {
             },
             ItemStatus::Completed,
         )?;
+        self.thread.async_question = None;
         self.thread.updated_at_ms = now_ms();
         self.core.commit(vec![
             Event::ItemUpserted { item },
@@ -2417,6 +2419,16 @@ impl ThreadActor {
                     opened_at_ms: now_ms(),
                     reply: None,
                 };
+                // A question delivered in a message has no pending RPC. Publish
+                // it to workspace watchers without blocking or stopping the turn.
+                if request.kind == RequestKind::Question && request.detail["delivery"] == "async" {
+                    self.thread.updated_at_ms = request.opened_at_ms;
+                    self.thread.async_question = Some(Box::new(request));
+                    self.core.commit(vec![Event::ThreadUpdated {
+                        thread: self.thread.clone(),
+                    }])?;
+                    return Ok(());
+                }
                 self.requests.insert(request.id.clone(), native_id);
                 self.thread.status = ThreadStatus::WaitingApproval;
                 self.thread.updated_at_ms = now_ms();
