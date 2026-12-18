@@ -14,7 +14,7 @@ use code_code_chat::threads::DEFAULT_AGENT;
 use code_code_core::ide::ProjectEntry;
 use code_code_core::paths::same_path;
 use gpui_kit::*;
-use loft_protocol::{HarnessId, ThreadId};
+use loft_protocol::HarnessId;
 
 /// The hosts watched, one per machine (this one under `None`).
 pub(super) struct AgentWatch {
@@ -57,15 +57,14 @@ impl AgentWatch {
         self.hosts.values().map(|watched| watched.store.read(cx).workspace.threads.iter().filter(|thread| is_working(&thread.status)).count()).sum()
     }
 
-    /// The dots of the chat of `project`, which shows `shown`: one for each of its
-    /// `active` threads, in their order, then one for each other thread at work that it
-    /// lists, those of the project's folder it holds and those it started `elsewhere`
-    /// (the ids of its threads in other folders).
-    pub(super) fn dots(&self, project: &ProjectEntry, active: &[ActiveThread], elsewhere: &[String], shown: Option<&ThreadId>, cx: &App) -> Vec<ActiveDot> {
+    /// The row highlights the selected thread, so every dot shows agent status.
+    /// Active threads come first, followed by others at work, including those
+    /// the project started in other folders.
+    pub(super) fn dots(&self, project: &ProjectEntry, active: &[ActiveThread], elsewhere: &[String], cx: &App) -> Vec<ActiveDot> {
         let Some(watched) = self.hosts.get(&project.machine()) else {
             return Vec::new();
         };
         let scope = ChatScope::Project { project_path: project.path().to_string_lossy().into_owned(), kind: project.kind().to_string() };
-        watched.store.read(cx).dots_of(&scope, |listed| same_path(Path::new(&listed.root_path), project.dir()), active, elsewhere, shown)
+        watched.store.read(cx).dots_of(&scope, |listed| same_path(Path::new(&listed.root_path), project.dir()), active, elsewhere, None)
     }
 }

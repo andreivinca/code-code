@@ -28,6 +28,8 @@ use crate::ui::{buttons, icons, menus, sliding};
 const HEIGHT: Pixels = px(40.);
 /// The height of the row of a thread at work under its project's row.
 const THREAD_HEIGHT: Pixels = px(26.);
+/// Space between thread rows and around the expanded list.
+const THREAD_GAP: Pixels = px(3.);
 /// The group of a project's row, whose buttons show while the pointer is over it.
 const ROW_GROUP: &str = "project-row";
 /// The width and height of the tile a project's row starts with.
@@ -134,15 +136,15 @@ fn thread_row(ix: usize, owner: &ChatProject, thread: ActiveDot, selected: bool,
         .id(SharedString::from(format!("thread-row-{ix}-{id}")))
         .h(THREAD_HEIGHT)
         .flex_none()
-        .pl(INSET + TILE_SIZE + GAP)
+        .pl(INSET)
         .pr_2()
-        .gap_2()
+        .gap(GAP)
         .rounded(px(6.))
         .cursor_pointer()
         .text_sm()
         .when(selected, |el| el.bg(active_bg))
         .when(!selected, |el| el.hover(|s| s.bg(hover)))
-        .child(thread_dot(thread.state, &palette))
+        .child(h_flex().w(TILE_SIZE).flex_none().justify_center().child(thread_dot(thread.state, &palette)))
         .child(div().flex_1().min_w_0().truncate().child(thread.title))
         .on_click(move |_, _, cx| {
             let _ = shell.update(cx, |shell, cx| shell.show_chat_thread(&owner, id.clone(), cx));
@@ -282,5 +284,10 @@ pub(super) fn project_row(mut row: Row, position: usize, number: Option<usize>, 
                 }));
             menus::path_items(menu, move |_| Some(path.clone()), !remote)
         });
-    sliding::lifted(v_flex().child(row_element).children(thread_rows), list, position, cx)
+    let rows = v_flex()
+        .gap(THREAD_GAP)
+        .when(!thread_rows.is_empty(), |rows| rows.pb(THREAD_GAP))
+        .child(row_element)
+        .children(thread_rows);
+    sliding::lifted(rows, list, position, cx)
 }

@@ -116,7 +116,6 @@ impl ProjectsPanel {
         };
         let engine = shell.read(cx).ide().clone();
         let ide = engine.read();
-        let state = ide.state().borrow();
         ide.projects()
             .iter()
             .enumerate()
@@ -128,8 +127,7 @@ impl ProjectsPanel {
                 let dir = p.dir().to_string_lossy().to_string();
                 let elsewhere = ide.chat_threads_elsewhere(machine.as_deref(), &dir);
                 let owner = ChatOwner::Project(p.chat_project().path);
-                let active = ChatActiveThreads::new(engine.clone(), machine.clone(), dir.clone(), owner.clone()).list();
-                let shown = state.chat_thread(machine.as_deref(), &dir, &owner).map(ThreadId);
+                let active = ChatActiveThreads::new(engine.clone(), machine.clone(), dir, owner).list();
                 Row {
                     ix,
                     name: p.name().to_string().into(),
@@ -138,7 +136,7 @@ impl ProjectsPanel {
                     active: ide.active() == Some(ix),
                     run_state: workspace.as_ref().map(|w| w.run_state()),
                     dirty: workspace.is_some_and(|w| w.dirty_count() > 0),
-                    threads: self.agents.dots(p, &active, &elsewhere, shown.as_ref(), cx),
+                    threads: self.agents.dots(p, &active, &elsewhere, cx),
                     collapsed: ide.thread_rows_collapsed(ix),
                     selected: ide.selected_thread().filter(|_| ide.active() == Some(ix)).map(|thread| ThreadId(thread.to_string())),
                     owner: p.chat_project(),
