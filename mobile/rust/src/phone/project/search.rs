@@ -8,7 +8,6 @@ use gpui_kit::component::input::{Input, InputEvent, InputState};
 use gpui_kit::component::{h_flex, v_flex};
 use gpui_kit::{AnyElement, AppContext as _, Context, Entity, EventEmitter, IntoElement, ParentElement as _, Render, SharedString, Styled as _, Subscription, Task, Window, div};
 
-use crate::keyboard::{self, Field, Followed};
 use crate::machine::Machine;
 use crate::phone::colors::Palette;
 use crate::phone::{Ask, ui};
@@ -23,7 +22,6 @@ pub(super) struct SearchView {
     /// The search on its way; a new one replaces it.
     searching: Option<Task<()>>,
     _enter: Subscription,
-    _keyboard: Followed,
 }
 
 /// What the page shows under the query.
@@ -38,14 +36,13 @@ impl EventEmitter<Ask> for SearchView {}
 
 impl SearchView {
     pub(super) fn new(machine: Entity<Machine>, target: Target, window: &mut Window, cx: &mut Context<Self>) -> Self {
-        let query = cx.new(|cx| InputState::new(window, cx).placeholder("Search in the project's files"));
+        let query = cx.new(|cx| InputState::new(window, cx).input_action(gpui_kit::TextInputAction::Search).placeholder("Search in the project's files"));
         let enter = cx.subscribe(&query, |this, _, event: &InputEvent, cx| {
             if let InputEvent::PressEnter { .. } = event {
                 this.search(cx);
             }
         });
-        let keyboard = keyboard::follow(&query, Field::Search, window, cx);
-        Self { machine, target, query, shown: Shown::Nothing, searching: None, _enter: enter, _keyboard: keyboard }
+        Self { machine, target, query, shown: Shown::Nothing, searching: None, _enter: enter }
     }
 
     /// The page is shown: the keyboard comes up in the query, the first time.

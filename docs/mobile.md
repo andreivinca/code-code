@@ -21,17 +21,21 @@ MCP listener or local project picker belongs on the phone.
 
 ### Reusable phone controls
 
-Add shared controls to [touch-kit/src/controls](../crates/touch-kit/src/controls)
-and export them from [controls.rs](../crates/touch-kit/src/controls.rs).
-The phone and chat supply colors, content, selection and actions. Keep project
-navigation and screen composition in [phone/ui](../mobile/rust/src/phone/ui.rs).
+Use GPUI Kit and [Material 3](https://github.com/mizorewww/gpui-kit-material)
+for standard controls. Projects uses a small Material app bar, icon buttons
+and interactive tiles. Each thread dot keeps the chat's status colors and
+uses a GPUI Base button with a Material ripple.
 
-- `buttons.rs` shapes adjacent buttons. `list.rs` handles grouped rows and tap targets.
-- `surface.rs` gives cards and floating surfaces their shape and elevation.
-- `segmented.rs` moves the selection behind fixed tap targets. The project bar
-  and Changes layout picker use the same control. Give each instance a stable
-  ID so GPUI Base can retarget its transition on repeated taps. The transition
-  respects GPUI's reduced-motion flag.
+The floating Material toolbar pairs a GPUI Base tab list
+with a separate Material icon button for chat. The selected tab highlights both
+its icon and label. Material supplies the Changes badge, connected selection
+group and switches. The phone theme supplies the Material color roles, and the
+asset source loads Rounded symbols and the existing chat and project icons.
+
+Keep reusable composition in [touch-kit/src/controls](../crates/touch-kit/src/controls)
+and export it from [controls.rs](../crates/touch-kit/src/controls.rs).
+The shared tap targets use Material's ripple. Screens and chat sheets supply
+their content and actions. Each screen owns its selection and navigation state.
 
 Run `cargo test -p code-code-touch-kit` for the controls. Try them in context
 with `cargo run -p code-code-mobile --features preview --bin code-code-mobile-preview`.
@@ -73,7 +77,7 @@ Open a project's chat, then Changes from the thread's Artifacts menu.
    links it names in the system browser, on the user's tap.
 4. Mount the same view in a mobile GPUI root. **iOS written, not built**:
    [the app's entry](../mobile/rust/src/bin/app.rs) runs on
-   `gpui_platform::application()` (`gpui-pre-ios` 0.3.16, our GPUI version)
+   `gpui_platform::application()` (`gpui_platform_ios` 0.3.0, our GPUI version)
    with the device key in the Keychain (this device only: never synced, never restored onto another phone);
    [mobile/ios](../mobile/ios) holds its `Info.plist` and a `build.sh` for the
    simulator or a device. It needs a Mac with Xcode: GPUI's Metal shaders are
@@ -82,7 +86,7 @@ Open a project's chat, then Changes from the thread's Artifacts menu.
    the machines again when the window becomes active. **Android: built, on a
    phone untested**: [mobile/android](../mobile/android) runs the same app on
    [gpui-mobile](../mobile/android/gpui-mobile/VENDORED.md), GPUI's Android
-   platform vendored and brought from 0.3.12 to our 0.3.16, as a NativeActivity
+   platform adapted to GPUI 0.3.0, as a NativeActivity
    with GPUI drawn by wgpu. `mobile/android/build.sh` builds the arm64 APK in
    Docker (SDK, NDK, Gradle and cargo-ndk stay in the image) into
    `mobile/android/dist`; the release workflow runs it too and attaches the APK
@@ -120,10 +124,12 @@ runs the app on a desktop against real machines over SSH.
 Left: running it on an Android phone, the Keystore there (above), building and running on an iPhone, the device checks
 of step 1, the desktop → phone → desktop scenario on real machines, a diff
 view in Changes (the per-file diff request is still to add on the desktop),
-toasts for the chat's notices, and Back on iOS (Android's Back arrives as
-Escape, bound to `GoBack`: an open dialog or sheet closes, else the page goes back within
-itself as its header's Back does (the Explorer goes up a folder), else the screen below, and on Projects a second Back
-within two seconds, announced by a toast, closes the app).
+toasts for the chat's notices, and Back on iOS. Android's Back arrives as
+Escape. The phone handles it across the window even when nothing has focus.
+An open dialog, sheet or menu closes first. Otherwise Back follows the
+page header, from a thread to its list or up a folder in Explorer, then to the
+screen below. On Projects a toast announces that a second Back within two
+seconds closes the app.
 
 Before distribution, still:
 
@@ -143,20 +149,13 @@ Before distribution, still:
 
 ### GPUI compatibility
 
-The [GPUI Kit mobile guide](https://gpui-kit.com/docs/mobile/) reports limited chat
-testing on both platforms. It documents the Swift container in detail, with less
-coverage for Android. The pinned example uses `gpui-pre 0.3.4`, whereas
-[our lockfile](../Cargo.lock) has Kit 0.13.0 and `gpui-pre 0.3.16`. Mobile also
-excludes the desktop application entry point. A successful build of the example
-alone would tell us little about reusing our views.
-
-For the trial, use an isolated Cargo manifest and lockfile. Reproduce the upstream
-example first, then align Kit, platform and renderer on a single GPUI version.
-Check the resolved packages with `cargo tree -d` for each mobile target. Test Kit
-with default features disabled and the required backend, component and asset
-features selected explicitly. Keep desktop versions fixed during the prototype.
-If the platform adapter needs a patch, isolate and pin it, record the upstream
-issue and test the patch on both platforms before adding features.
+[The workspace lockfile](../Cargo.lock) resolves GPUI Kit 1.0 and
+`gpui-kit-material` 0.7 against official GPUI 0.3.0 on desktop and phones.
+Check the platform and renderer with `cargo tree -i gpui` for each mobile target.
+The phone passes keyboard actions through the input state. Android receives
+them in `PlatformWindow::set_text_input_configuration`. The app uses Search
+for queries, Done for single-line fields, Enter for the composer and Go for
+passwords. Keep Go reserved for credentials on Android.
 
 ## What already works
 

@@ -3,9 +3,10 @@
 //! phone's screens and the chat take theirs from.
 
 use agent_chat_ui::theme::CardChat;
-use gpui_kit::component::button::ButtonCustomVariant;
 use gpui_kit::component::{ActiveTheme as _, Theme};
 use gpui_kit::{App, Hsla, Pixels, SharedString, px, rgb};
+use gpui_kit_material::color::themes::{Contrast, ThemeId, ThemeMode};
+use gpui_kit_material::color::{Color, ColorRole};
 
 /// The page behind everything, the chat's too.
 const BACKGROUND: u32 = 0x06070b;
@@ -65,8 +66,6 @@ pub(super) struct Palette {
     pub gutter: Pixels,
     /// The least side of what a finger taps.
     pub touch: Pixels,
-    /// The toolkit's own button look, for a button that sets its colors on it.
-    pub button: ButtonCustomVariant,
 }
 
 impl Palette {
@@ -91,13 +90,26 @@ impl Palette {
             mono_size: theme.mono_font_size,
             gutter: GUTTER,
             touch: TOUCH,
-            button: ButtonCustomVariant::new(cx),
         }
     }
 }
 
 /// Lay Sabra2's palette over the dark theme. Call after `Theme::change`.
 pub(super) fn apply(cx: &mut App) {
+    gpui_kit_material::init(cx);
+    let scheme = ThemeId::Baseline.scheme(ThemeMode::Dark, Contrast::Standard)
+        .with_role(ColorRole::SURFACE, Color::hex(BACKGROUND))
+        .with_role(ColorRole::SURFACE_CONTAINER_LOW, Color::hex(CARD))
+        .with_role(ColorRole::SURFACE_CONTAINER, Color::hex(SURFACE))
+        .with_role(ColorRole::ON_SURFACE, Color::hex(FOREGROUND))
+        .with_role(ColorRole::ON_SURFACE_VARIANT, Color::hex(FOREGROUND))
+        .with_role(ColorRole::PRIMARY, Color::hex(PRIMARY))
+        .with_role(ColorRole::ON_PRIMARY, Color::hex(PRIMARY_FOREGROUND))
+        .with_role(ColorRole::SECONDARY_CONTAINER, Color::hex(SURFACE_LIFTED))
+        .with_role(ColorRole::ON_SECONDARY_CONTAINER, Color::hex(FOREGROUND))
+        .with_role(ColorRole::ERROR, Color::hex(DESTRUCTIVE))
+        .with_role(ColorRole::ON_ERROR, Color::hex(BACKGROUND));
+    gpui_kit_material::theme::init_component_theme(scheme, 1., cx);
     let c = |v: u32| -> Hsla { rgb(v).into() };
     let primary = c(PRIMARY);
     Theme::update(cx, |theme| {

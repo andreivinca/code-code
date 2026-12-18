@@ -10,7 +10,7 @@ use code_code_core::plugin::icons::{self, KindLook};
 use gpui_kit::assets::icon_assets;
 use gpui_kit::{AssetSource, Result, SharedString};
 
-icon_assets!(PhoneIcons, [Crown, List, ListTree]);
+icon_assets!(PhoneIcons, [Crown]);
 
 /// How the kinds of project are drawn, as the machines connected said: the phone has
 /// none of the plugins.
@@ -66,6 +66,22 @@ mod tests {
     use gpui_kit::assets::IconName;
 
     use super::*;
+
+    #[test]
+    fn material_and_custom_icons_load_from_the_same_bundle() {
+        use gpui_material_symbols::{Style, Symbol};
+
+        let assets = gpui_kit_material::icons::Assets::with(Assets);
+        for symbol in [Symbol::ADD, Symbol::LIST, Symbol::ACCOUNT_TREE, Symbol::FOLDER_OPEN, Symbol::COMPUTER] {
+            for selected in [false, true] {
+                let path = symbol.icon().style(Style::Rounded).filled(selected).asset_path();
+                assert!(assets.load(&path).unwrap().is_some(), "missing {path}");
+            }
+        }
+        for icon in [IconName::FolderTree, IconName::Search, IconName::GitCompare, IconName::Play, IconName::MessageSquare, IconName::Crown, IconName::Monitor] {
+            assert!(assets.load(&icon.path()).unwrap().is_some(), "missing {}", icon.path());
+        }
+    }
 
     #[test]
     fn the_lead_shows_the_desktop_crown_and_the_chat_its_icons() {

@@ -26,8 +26,12 @@ use code_code_core::plugin::remote::RemoteProjectInfo;
 use code_code_core::plugin::view::FormValues;
 use code_code_touch_kit::with_rem_size;
 use gpui_kit::assets::IconName;
-use gpui_kit::component::v_flex;
-use gpui_kit::{AnyElement, AppContext as _, Context, Entity, EventEmitter, InteractiveElement as _, IntoElement, ParentElement as _, Pixels, Render, SharedString, Styled as _, Subscription, Task, TestSupportExt as _, Window, div, px};
+use gpui_kit::base::{Tab, Tabs};
+use gpui_kit::component::{h_flex, v_flex};
+use gpui_kit::{AnyElement, AppContext as _, Context, ElementId, Entity, EventEmitter, FontWeight, InteractiveElement as _, IntoElement, ParentElement as _, Pixels, Render, StatefulInteractiveElement as _, Styled as _, Subscription, Task, TestSupportExt as _, Window, div, px};
+use gpui_kit_material::components::{Badge, ButtonSize, Ripple, TOOLBAR_FAB_GAP, TOOLBAR_MARGIN, TOOLBAR_SIZE, Toolbar};
+use gpui_kit_material::icons::Icon;
+use gpui_kit_material::tokens::typography::BASE_PX;
 use loft_protocol::HarnessId;
 
 use super::thread_form::{self, NewThread};
@@ -53,7 +57,7 @@ pub(super) const CHAT_REM_SIZE: Pixels = px(19.);
 const COUNT_POLL: Duration = Duration::from_secs(5);
 
 /// The most a badge counts; above it, it says "99+".
-const MOST_COUNTED: usize = 99;
+const MOST_COUNTED: u32 = 99;
 
 /// A page of a project.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -68,7 +72,7 @@ pub enum Page {
 /// How a page shows in the bar of the pages.
 #[derive(Clone, Copy)]
 struct Described {
-    /// How its place in the bar is named (`page-…`).
+    /// Stable destination value for the navigation bar.
     name: &'static str,
     /// What its place in the bar says.
     label: &'static str,
@@ -169,7 +173,7 @@ impl PhoneScreen for ProjectScreen {
             return true;
         }
         match &self.chat {
-            Some(chat) if !self.chat_lists_threads(cx) => {
+            Some(chat) if self.shown_thread(cx).is_some() => {
                 chat.view.update(cx, |view, cx| view.show_threads(cx));
                 true
             }
@@ -376,21 +380,58 @@ impl ProjectScreen {
 
     /// The bottom bar of a project's page other than the chat: the other
     /// pages, and the chat's round button at its end.
-    fn bar(&self, p: &Palette, cx: &mut Context<Self>) -> Option<AnyElement> {
+    fn bar(&self, window: &Window, p: &Palette, cx: &mut Context<Self>) -> Option<AnyElement> {
         if self.project.is_none() || self.page == Page::Chat {
             return None;
         }
-        let pages = Page::IN_BAR.into_iter().map(|page| {
-            let described = page.described();
-            let id = format!("page-{}", described.name);
-            let badge = match page {
-                Page::Changes => count_badge(self.git.as_ref().map_or(0, |git| git.changed_files)),
-                _ => None,
+        // The floating Material toolbar hugs its contents. Size the tab list to
+        // the safe width left by the medium chat button and the toolbar insets.
+        const HEIGHT: f32 = 56.;
+        const SCALE: f32 = HEIGHT / TOOLBAR_SIZE;
+        const PADDING: f32 = 8.;
+        let insets = window.insets().effective();
+        let available = window.viewport_size().width - insets.left - insets.right;
+        let reserved = px(2. * TOOLBAR_MARGIN + HEIGHT + (2. * PADDING + TOOLBAR_FAB_GAP) * SCALE);
+        let width = (available - reserved).clamp(px(0.), px(400.));
+
+        // NavigationBar highlights only the icon. Base tabs let the selection
+        // cover the label too while the kit handles focus and activation.
+        let pages = Page::IN_BAR.into_iter().enumerate().map(|(index, page)| {
+            let item = page.described();
+            let id = ElementId::NamedChild(ElementId::from("project-pages").into(), item.name.into());
+            let selected = page == self.page;
+            let color = if selected { p.foreground } else { p.muted_foreground };
+            let icon = Icon::new(item.icon.path()).size(px(18.)).color(color);
+            let icon = if page == Page::Changes && let Some(badge) = self.git.as_ref().and_then(|git| count_badge(git.changed_files)) {
+                badge.anchor(icon).into_any_element()
+            } else {
+                icon.into_any_element()
             };
-            ui::bar_item(id, described.icon, described.label, self.page == page, badge, p, cx.listener(move |this, _, window, cx| this.show(page, window, cx)))
+            let weight = if selected { FontWeight::BOLD } else { FontWeight::MEDIUM };
+            let tab = Tab::new(id.clone())
+                .accessibility_label(item.label)
+                .set_position(index + 1, Page::IN_BAR.len())
+                .selected(selected)
+                .flex_1()
+                .min_w_0()
+                .flex_col()
+                .h(px(47.))
+                .gap(px(4.))
+                .rounded_full()
+                .styles(|styles| styles.selected(|style| style.bg(p.hover)))
+                .cursor_pointer()
+                .child(icon)
+                .child(div().text_size(px(11.)).line_height(px(11.)).font_weight(weight).text_color(color).child(item.label))
+                .on_click(cx.listener(move |this, _, window, cx| this.show(page, window, cx)));
+            Ripple::new((id, "ripple"), tab).round().ink(p.foreground.into())
         });
-        let chat = ui::bar_button("page-chat", Page::Chat.described().icon, p, cx.listener(|this, _, window, cx| this.show(Page::Chat, window, cx)));
-        Some(ui::bar(pages, chat, p).into_any_element())
+        let tabs = Tabs::new("project-pages").aria_label("Project pages").flex().w(width).children(pages);
+        let chat = Page::Chat.described();
+        let button = ui::round_button("page-chat", Icon::new(chat.icon.path()), chat.label, p.hover)
+            .button_size(ButtonSize::Medium)
+            .on_click(cx.listener(|this, _, window, cx| this.show(Page::Chat, window, cx)));
+        let bar = Toolbar::new("project-toolbar", "Project tools").item(tabs).fab(with_rem_size(px(BASE_PX), button));
+        Some(h_flex().flex_none().justify_center().py(px(8.)).child(with_rem_size(px(BASE_PX * SCALE), bar)).into_any_element())
     }
 
     /// What the pages act on: the workspace of the thread the chat showed
@@ -466,19 +507,18 @@ impl ProjectScreen {
         }))
     }
 
-    /// Whether the chat shows its list of threads rather than a thread.
-    fn chat_lists_threads(&self, cx: &Context<Self>) -> bool {
-        self.chat.as_ref().is_some_and(|chat| chat.view.read(cx).shown_thread(cx).is_none())
+    /// The conversation on screen. Tool pages keep the chat alive underneath.
+    pub(super) fn shown_thread(&self, cx: &gpui_kit::App) -> Option<loft_protocol::ThreadId> {
+        if self.page != Page::Chat {
+            return None;
+        }
+        self.chat.as_ref()?.view.read(cx).shown_thread(cx)
     }
 }
 
 /// What a badge says of `count` things: nothing for none, at most "99+".
-fn count_badge(count: usize) -> Option<SharedString> {
-    match count {
-        0 => None,
-        1..=MOST_COUNTED => Some(count.to_string().into()),
-        _ => Some(format!("{MOST_COUNTED}+").into()),
-    }
+fn count_badge(count: usize) -> Option<Badge> {
+    (count > 0).then(|| Badge::large("changes-badge", count.to_string()).max_count(MOST_COUNTED))
 }
 
 /// The page view in `slot`, made with `make` the first time, what it asks
@@ -523,11 +563,10 @@ fn chat(machine: &Entity<Machine>, dir: String, scope: ChatScope, window: &mut W
     chat.update(cx, |chat, _| {
         chat.set_header_start(move |cx| {
             let screen = screen.clone();
-            ui::header_button("chat-back", gpui_kit::assets::IconName::ArrowLeft, &Palette::of(cx))
-                .on_click(move |_, _, cx| {
-                    let _ = screen.update(cx, |_, cx| cx.emit(Ask::Back));
-                })
-                .into_any_element()
+            let back = ui::header_button("chat-back", IconName::ArrowLeft, "Back", &Palette::of(cx)).on_click(move |_, _, cx| {
+                let _ = screen.update(cx, |_, cx| cx.emit(Ask::Back));
+            });
+            with_rem_size(px(BASE_PX), back).into_any_element()
         });
     });
     (store, chat)
@@ -551,7 +590,7 @@ fn remember_shown(chat: &Entity<ChatView>, chats: SharedChats, machine: String, 
 }
 
 impl Render for ProjectScreen {
-    fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let p = Palette::of(cx);
         let shown: Option<AnyElement> = match self.page {
             Page::Explorer => self.explorer.clone().map(IntoElement::into_any_element),
@@ -564,7 +603,7 @@ impl Render for ProjectScreen {
             let (title, reason) = self.route.notice()?;
             Some(ui::page().id("route-notice").test_support().child(ui::section(title, &p)).child(ui::footnote(reason, &p)).into_any_element())
         });
-        let bar = self.bar(&p, cx);
+        let bar = self.bar(window, &p, cx);
         v_flex().size_full().child(div().flex_1().min_h_0().children(shown)).children(bar)
     }
 }
@@ -575,9 +614,9 @@ mod tests {
 
     #[test]
     fn a_badge_counts_the_changes_up_to_99_and_none_shows_nothing() {
-        assert_eq!(count_badge(0), None);
-        assert_eq!(count_badge(5), Some("5".into()));
-        assert_eq!(count_badge(99), Some("99".into()));
-        assert_eq!(count_badge(100), Some("99+".into()));
+        assert_eq!(count_badge(0).and_then(|badge| badge.text()), None);
+        assert_eq!(count_badge(5).and_then(|badge| badge.text()), Some("5".into()));
+        assert_eq!(count_badge(99).and_then(|badge| badge.text()), Some("99".into()));
+        assert_eq!(count_badge(100).and_then(|badge| badge.text()), Some("99+".into()));
     }
 }

@@ -6,7 +6,7 @@
 use std::sync::Arc;
 use std::time::Duration;
 
-use code_code_mobile::app::{self, SoftKeyboard};
+use code_code_mobile::app;
 use code_code_mobile::assets::Assets;
 use code_code_mobile::chats::Chats;
 use code_code_mobile::phone::Setup;
@@ -34,10 +34,10 @@ fn main() -> anyhow::Result<()> {
     profiles.put(Profile { id: new_id(), name: "Scripted".into(), host: "scripted.lan".into(), port: 22, user: "me".into(), fingerprint: None })?;
     let chats = Chats::load(&home.path().join("phone"))?;
     let setup = Setup { profiles, chats, dial: Arc::new(machine), runtime: runtime.handle().clone() };
-    gpui_kit::application().with_assets(Assets).run(move |cx| {
+    gpui_kit::application().with_assets(gpui_kit_material::icons::Assets::with(Assets)).run(move |cx| {
         let bounds = Bounds::centered(None, size(px(SCREEN.0), px(SCREEN.1)), cx);
         let options = WindowOptions { window_bounds: Some(WindowBounds::Windowed(bounds)), ..WindowOptions::default() };
-        app::install(setup, options, SoftKeyboard::default(), cx);
+        app::install(setup, options, None, cx);
     });
     Ok(())
 }

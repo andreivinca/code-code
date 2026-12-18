@@ -13,8 +13,8 @@ use gpui_kit::{AnyElement, App, ClickEvent, Div, ElementId, FontWeight, Hsla, In
 use crate::phone::colors::Palette;
 
 pub(super) use self::forms::{action, actions, card, choice, code, field, group_label, main_button, switch_field};
-pub(super) use self::navigation::{back, bar, bar_button, bar_item, header, header_button};
-pub(super) use self::project::{disclosure, folder_icon, switch, switch_button, tile, tree, tree_row};
+pub(super) use self::navigation::{app_bar, back, header, header_button, icon_action, icon_segments, round_button};
+pub(super) use self::project::{disclosure, folder_icon, tile, tree, tree_row};
 
 /// Sabra2's spacing scale (its `SabraSpacing`): every padding and gap of the
 /// phone's screens is one of these steps.
@@ -46,11 +46,6 @@ const HAIRLINE_INSET: Pixels = px(62.);
 /// How far above the bottom of the screen a toast floats.
 const TOAST_BOTTOM: Pixels = px(48.);
 
-/// The sizes of a bottom bar's icons and labels, and of its round button's icon.
-const BAR_ICON_SIZE: Pixels = px(18.);
-const BAR_LABEL_SIZE: Pixels = px(11.);
-const BAR_BUTTON_ICON_SIZE: Pixels = px(22.);
-
 /// A screen: its header above what it shows, which scrolls up and down only:
 /// a finger's sideways swipe doesn't move it.
 pub(super) fn screen(id: &'static str, header: impl IntoElement, body: impl IntoElement) -> Div {
@@ -76,7 +71,7 @@ pub(super) fn row(
         .child(circle)
         .child(div().flex_1().min_w_0().truncate().text_size(ROW_TITLE_SIZE).font_weight(FontWeight::MEDIUM).child(title.into()))
         .child(self::detail(detail, detail_color).flex_none());
-    code_code_touch_kit::pressable(id, content, p.touch, p.hover, on_click)
+    code_code_touch_kit::pressable(id, content, p.touch, p.foreground, on_click)
 }
 
 /// What a row says beside its title, in `color`.

@@ -37,7 +37,7 @@
 				<dict>
 					<key>UISceneConfigurationName</key>
 					<string>Default Configuration</string>
-					<!-- GPUI's scene delegate (gpui-pre-ios). -->
+					<!-- GPUI's scene delegate (gpui_platform_ios). -->
 					<key>UISceneDelegateClassName</key>
 					<string>GPUIIosSceneDelegate</string>
 				</dict>

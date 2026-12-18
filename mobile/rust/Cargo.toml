@@ -36,6 +36,8 @@ code-code-remote-client.workspace = true
 code-code-remote-protocol.workspace = true
 code-code-touch-kit.workspace = true
 gpui-kit.workspace = true
+gpui-kit-material = { workspace = true, features = ["navigation", "buttons", "selection"] }
+gpui-material-symbols = { version = "0.6", default-features = false, features = ["rounded"] }
 tokio.workspace = true
 anyhow.workspace = true
 serde.workspace = true
@@ -62,6 +64,6 @@ tempfile.workspace = true
 # GPUI's iOS platform, for the app's entry on iPhones (gpui-kit leaves the
 # platform out on phones).
 [target.'cfg(target_os = "ios")'.dependencies]
-gpui_platform = { package = "gpui-pre-platform", version = "0.3.16" }
+gpui_platform = { package = "gpui_platform", version = "0.3.0" }
 # The Keychain, where the device's key is kept on iPhones.
 security-framework = "3.7"

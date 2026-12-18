@@ -7,12 +7,8 @@
 mod android {
     use std::panic::AssertUnwindSafe;
 
-    use std::rc::Rc;
-
-    use code_code_mobile::app::{MAX_PASTED_BYTES, SoftKeyboard};
-    use code_code_mobile::keyboard::Field;
+    use code_code_mobile::app::MAX_PASTED_BYTES;
     use code_code_mobile::secrets::FileSecrets;
-    use gpui_mobile::TextField;
     use gpui_mobile::android::jni;
 
     /// The tag of the app's lines in logcat.
@@ -59,18 +55,6 @@ mod android {
                 }
             }
         });
-        let field = Rc::new(|field| gpui_mobile::set_text_field(text_field(field)));
-        let soft_keyboard = SoftKeyboard { content: Some(keyboard), field: Some(field) };
-        code_code_mobile::app::run(gpui_kit::Application::with_platform(platform.into_rc()), &dir, &secrets, soft_keyboard)
-    }
-
-    /// The keyboard's kind of field for what the app's `field` is for.
-    fn text_field(field: Field) -> TextField {
-        match field {
-            Field::Lines => TextField::MultiLine,
-            Field::Line => TextField::SingleLine,
-            Field::Search => TextField::Search,
-            Field::Password => TextField::Password,
-        }
+        code_code_mobile::app::run(gpui_kit::Application::with_platform(platform.into_rc()), &dir, &secrets, Some(keyboard))
     }
 }

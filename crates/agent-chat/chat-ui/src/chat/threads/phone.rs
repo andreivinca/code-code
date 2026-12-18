@@ -104,7 +104,7 @@ impl ChatView {
             SharedString::from(format!("thread-{}", thread.id)),
             content,
             ROW_HEIGHT,
-            p.hover,
+            p.foreground,
             cx.listener(move |this, _, _, cx| this.open_listed(id.clone(), cx)),
         )
     }
@@ -143,7 +143,7 @@ impl ChatView {
             .child(div().flex_1().text_size(TITLE_SIZE).font_weight(FontWeight::MEDIUM).text_color(p.accent).child("New thread"))
             .claims_press();
         let content = code_code_touch_kit::group_row(content, 0, 1);
-        code_code_touch_kit::pressable("new-thread", content, ROW_HEIGHT, p.hover, cx.listener(|this, _, _, cx| this.start_new(cx)))
+        code_code_touch_kit::pressable("new-thread", content, ROW_HEIGHT, p.foreground, cx.listener(|this, _, _, cx| this.start_new(cx)))
     }
 }
 

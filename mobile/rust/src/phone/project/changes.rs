@@ -22,8 +22,9 @@ use gpui_kit::{
     AnyElement, App, AppContext as _, Context, Entity, EventEmitter, Hsla, InteractiveElement as _, IntoElement, ParentElement as _, Render, SharedString, StatefulInteractiveElement as _, Styled as _,
     Subscription, Task, TestSupportExt as _, Window, div, px, rgb,
 };
+use gpui_kit_material::components::{ConnectedButtonGroup, GroupLabels};
+use gpui_material_symbols::Symbol;
 
-use crate::keyboard::{self, Field, Followed};
 use crate::machine::Machine;
 use crate::phone::colors::Palette;
 use crate::phone::{Ask, ui};
@@ -62,7 +63,6 @@ pub(super) struct ChangesView {
     /// The revert on its way, while no other may start.
     reverting: Option<Task<()>>,
     _filter: Subscription,
-    _keyboard: Followed,
 }
 
 /// What the tab shows.
@@ -99,7 +99,6 @@ impl ChangesView {
                 cx.notify();
             }
         });
-        let keyboard = keyboard::follow(&filter, Field::Line, window, cx);
         Self {
             machine,
             target,
@@ -112,7 +111,6 @@ impl ChangesView {
             loading: None,
             reverting: None,
             _filter: filtered,
-            _keyboard: keyboard,
         }
     }
 
@@ -221,23 +219,28 @@ impl ChangesView {
         cx.notify();
     }
 
-    /// Lay the changes out as `layout`.
-    fn lay_out(&mut self, layout: Layout, cx: &mut Context<Self>) {
-        self.layout = layout;
-        cx.notify();
-    }
-
-    /// The filter, and the switch between the list and the tree with the desktop's icons.
+    /// The filter and a required choice of list or tree layout.
     fn toolbar(&self, p: &Palette, cx: &mut Context<Self>) -> impl IntoElement {
         let filter = Input::new(&self.filter).large().cleanable(true).prefix(Icon::new(IconName::Search).text_color(p.muted_foreground));
-        let switch = ui::switch(
-            "changes-layout",
-            [
-                ui::switch_button("changes-as-list", IconName::List, self.layout == Layout::List, p, cx.listener(|this, _, _, cx| this.lay_out(Layout::List, cx))),
-                ui::switch_button("changes-as-tree", IconName::ListTree, self.layout == Layout::Tree, p, cx.listener(|this, _, _, cx| this.lay_out(Layout::Tree, cx))),
-            ],
-            p,
-        );
+        let switch = ConnectedButtonGroup::new("changes-layout", "Changes layout")
+            .options([("changes-as-list", "List"), ("changes-as-tree", "Tree")])
+            .icon("changes-as-list", Symbol::LIST)
+            .icon("changes-as-tree", Symbol::ACCOUNT_TREE)
+            .labels(GroupLabels::Never)
+            .segmented()
+            .fit_content()
+            .selected(match self.layout {
+                Layout::List => "changes-as-list",
+                Layout::Tree => "changes-as-tree",
+            })
+            .on_change(cx.listener(|this, value: &SharedString, _, cx| {
+                this.layout = match value.as_ref() {
+                    "changes-as-list" => Layout::List,
+                    "changes-as-tree" => Layout::Tree,
+                    _ => return,
+                };
+                cx.notify();
+            }));
         h_flex().px(p.gutter).pb_2().gap_2().items_center().child(div().flex_1().min_w_0().child(filter)).child(switch)
     }
 
@@ -439,7 +442,7 @@ impl Render for ChangesView {
             Shown::Changes(changes) => self.rows(changes, &p, cx),
             Shown::Failed(why) => vec![ui::note(why.clone(), p.danger, &p).into_any_element()],
         };
-        let refresh = ui::header_button("refresh-changes", IconName::RefreshCw, &p).on_click(cx.listener(|this, _, _, cx| this.load(cx)));
+        let refresh = ui::header_button("refresh-changes", IconName::RefreshCw, "Refresh", &p).on_click(cx.listener(|this, _, _, cx| this.load(cx)));
         let header = ui::header(Some(ui::back(cx)), format!("{} · Changes", self.target.project.name), Some(refresh.into_any_element()), &p);
         ui::screen("changes", v_flex().child(header).child(self.toolbar(&p, cx)), ui::page().children(shown))
     }

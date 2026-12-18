@@ -1841,29 +1841,35 @@ fn set_system_bar_appearance(
 /// the IME back; see [`restore_keyboard`].
 static SHOWN_KEYBOARD: std::sync::Mutex<Option<crate::KeyboardType>> = std::sync::Mutex::new(None);
 
-/// What the focused text field is for, as the app said last ([`set_text_field`]).
-static TEXT_FIELD: std::sync::Mutex<crate::TextField> = std::sync::Mutex::new(crate::TextField::MultiLine);
-
-/// How `GpuiInputActivity` names `field`.
-fn text_field_code(field: crate::TextField) -> i32 {
-    match field {
-        crate::TextField::MultiLine => 0,
-        crate::TextField::SingleLine => 1,
-        crate::TextField::Search => 2,
-        crate::TextField::Password => 3,
-    }
+/// Android input modes understood by GpuiInputActivity.
+#[derive(Clone, Copy, PartialEq, Eq)]
+#[repr(i32)]
+enum TextField {
+    MultiLine = 0,
+    SingleLine = 1,
+    Search = 2,
+    Password = 3,
 }
 
-/// The focused text field is for `field`: a keyboard shown for another kind
-/// of field starts over for this one, and the next one shown is for it.
-pub fn set_text_field(field: crate::TextField) {
+static TEXT_FIELD: std::sync::Mutex<TextField> = std::sync::Mutex::new(TextField::MultiLine);
+
+/// Apply GPUI's focused input configuration to the current and next IME session.
+/// The phone reserves Go for password entry, including when a password is revealed.
+pub(super) fn set_text_input_configuration(config: gpui::TextInputConfiguration) {
+    use gpui::TextInputAction;
+    let field = match config.input_action {
+        TextInputAction::Go => TextField::Password,
+        TextInputAction::Search => TextField::Search,
+        TextInputAction::Unspecified | TextInputAction::Enter => TextField::MultiLine,
+        _ => TextField::SingleLine,
+    };
     let changed = std::mem::replace(&mut *TEXT_FIELD.lock().expect("poisoned"), field) != field;
     if !changed || SHOWN_KEYBOARD.lock().expect("poisoned").is_none() {
         return;
     }
     if let Err(error) = with_env(|env| {
         let activity = activity(env)?;
-        env.call_method(&activity, jni::jni_str!("gpuiSetTextField"), jni::jni_sig!("(I)V"), &[JValue::Int(text_field_code(field))])
+        env.call_method(&activity, jni::jni_str!("gpuiSetTextField"), jni::jni_sig!("(I)V"), &[JValue::Int(field as i32)])
             .map_err(|e| e.to_string())?;
         Ok(())
     }) {
@@ -1901,7 +1907,7 @@ pub fn show_keyboard_android(keyboard_type: crate::KeyboardType) {
         crate::KeyboardType::URL => 4,
         crate::KeyboardType::Decimal => 5,
     };
-    let field = text_field_code(*TEXT_FIELD.lock().expect("poisoned"));
+    let field = *TEXT_FIELD.lock().expect("poisoned") as i32;
     let session = super::text_input::begin();
     if let Err(error) = with_env(|env| {
         let activity = activity(env)?;

@@ -129,7 +129,7 @@ impl Render for ExplorerView {
             _ => self.trail.last().map(|row| row.label.clone()).unwrap_or_default(),
         };
         let body = ui::page().children(self.rows(&p, cx)).children(self.error.clone().map(|error| ui::note(error, p.danger, &p)));
-        let refresh = ui::header_button("refresh-explorer", IconName::RefreshCw, &p).on_click(cx.listener(|this, _, _, cx| this.refresh(cx)));
+        let refresh = ui::header_button("refresh-explorer", IconName::RefreshCw, "Refresh", &p).on_click(cx.listener(|this, _, _, cx| this.refresh(cx)));
         let header = ui::header(Some(ui::back(cx)), title, Some(refresh.into_any_element()), &p);
         ui::screen("explorer", header, body)
     }

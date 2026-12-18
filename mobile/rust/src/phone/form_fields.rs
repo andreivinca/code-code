@@ -9,7 +9,6 @@ use gpui_kit::component::v_flex;
 use gpui_kit::{AnyElement, App, AppContext as _, Context, Div, Entity, IntoElement, ParentElement as _, Render, SharedString, Window};
 
 use super::ui;
-use crate::keyboard::{self, Field, Followed};
 use crate::phone::colors::Palette;
 
 /// What a field holds while the form shows.
@@ -25,23 +24,13 @@ pub(super) struct FormFields {
     values: Vec<FieldValue>,
     /// Whether the fields the form keeps for advanced use are shown.
     show_advanced: bool,
-    _keyboard: Vec<Followed>,
 }
 
 impl FormFields {
     /// The fields of `form`, holding the values it starts with.
     pub(super) fn new(form: Form, window: &mut Window, cx: &mut Context<Self>) -> Self {
         let values: Vec<FieldValue> = form.fields.iter().map(|field| field_value(field, window, cx)).collect();
-        let keyboard = form
-            .fields
-            .iter()
-            .zip(&values)
-            .filter_map(|(field, value)| match value {
-                FieldValue::Typed(input) => Some(keyboard::follow(input, keyboard_field(&field.kind), window, cx)),
-                FieldValue::Chosen(_) | FieldValue::Checked(_) => None,
-            })
-            .collect();
-        Self { form, values, show_advanced: false, _keyboard: keyboard }
+        Self { form, values, show_advanced: false }
     }
 
     /// The form the fields are of.
@@ -134,16 +123,15 @@ fn field_value(field: &FormField, window: &mut Window, cx: &mut Context<FormFiel
         FieldKind::Text | FieldKind::Number | FieldKind::Password => {
             let masked = field.kind == FieldKind::Password;
             let (value, placeholder) = (field.value.clone(), field.placeholder.clone());
-            FieldValue::Typed(cx.new(|cx| InputState::new(window, cx).masked(masked).placeholder(placeholder).default_value(value)))
+            FieldValue::Typed(cx.new(|cx| {
+                let input = InputState::new(window, cx).placeholder(placeholder).default_value(value);
+                if masked {
+                    input.masked(true).input_action(gpui_kit::TextInputAction::Go)
+                } else {
+                    input
+                }
+            }))
         }
-    }
-}
-
-/// What the keyboard offers for a field of `kind`.
-fn keyboard_field(kind: &FieldKind) -> Field {
-    match kind {
-        FieldKind::Password => Field::Password,
-        _ => Field::Line,
     }
 }
 

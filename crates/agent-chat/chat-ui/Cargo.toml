@@ -1,6 +1,6 @@
 [package]
 name = "agent-chat-ui"
-description = "The chat's GPUI views: Agentloft's timeline, approvals and composer, on gpui-kit 0.13"
+description = "The chat's GPUI views: Agentloft's timeline, approvals and composer, on gpui-kit 1.0"
 version.workspace = true
 edition.workspace = true
 license.workspace = true

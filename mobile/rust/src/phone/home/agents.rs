@@ -5,18 +5,21 @@
 use std::collections::HashMap;
 use std::path::Path;
 
-use agent_chat_ui::active::{ActiveDot, ActiveThread};
+use agent_chat_ui::active::ActiveDot;
 use agent_chat_ui::project_threads::ChatScope;
 use agent_chat_ui::store::{AppStore, Open};
 use agent_chat_ui::windows::AppEnv;
+use code_code_core::kept_chats::ChatOwner;
 use code_code_core::paths::same_path;
+use code_code_core::plugin::remote::RemoteProjectInfo;
 use gpui_kit::{App, AppContext as _, Context, Entity, Subscription};
-use loft_protocol::{HarnessId, ThreadId};
+use loft_protocol::HarnessId;
 
+use crate::chats::Chats;
 use crate::machine::Machine;
 
 /// The hosts watched, by the machine's profile id.
-pub(super) struct AgentWatch {
+pub(in crate::phone) struct AgentWatch {
     hosts: HashMap<String, Watched>,
 }
 
@@ -49,13 +52,23 @@ impl AgentWatch {
         }
     }
 
-    /// The dots of the chat of project `scope`, of folder `dir` of `machine`,
-    /// which shows `shown`: one for each of its `active` threads, in their
-    /// order, then one for each other thread at work of `dir` that it holds.
-    pub(super) fn dots(&self, machine: &str, scope: &ChatScope, dir: &Path, active: &[ActiveThread], shown: Option<&ThreadId>, cx: &App) -> Vec<ActiveDot> {
+    /// All active threads, before the Projects row limits its dots. In the
+    /// drawer the agent status takes precedence over the last viewed thread.
+    pub(in crate::phone) fn dots(&self, machine: &str, project: Option<&RemoteProjectInfo>, dir: &Path, chats: &Chats, mark_shown: bool, cx: &App) -> Vec<ActiveDot> {
         let Some(watched) = self.hosts.get(machine) else {
             return Vec::new();
         };
-        watched.store.read(cx).dots_of(scope, |project| same_path(Path::new(&project.root_path), dir), active, &[], shown)
+        let (owner, scope) = match project {
+            Some(project) => (
+                ChatOwner::Project(project.path.clone()),
+                ChatScope::Project { project_path: project.path.to_string_lossy().into_owned(), kind: project.kind.clone() },
+            ),
+            None => (ChatOwner::Lead, ChatScope::Lead),
+        };
+        let store = watched.store.read(cx);
+        let folder = dir.to_string_lossy();
+        let shown = chats.shown(machine, &folder, &owner);
+        let active = store.live_active_threads(chats.active(machine, &folder, &owner), shown.as_ref());
+        store.dots_of(&scope, |project| same_path(Path::new(&project.root_path), dir), &active, &[], shown.as_ref().filter(|_| mark_shown))
     }
 }

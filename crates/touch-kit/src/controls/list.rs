@@ -4,6 +4,7 @@ use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::{
     AnyElement, App, ClickEvent, Div, ElementId, Hsla, InteractiveElement as _, IntoElement, ParentElement as _, Pixels, StatefulInteractiveElement as _, Styled, TestSupportExt as _, Window, div,
 };
+use gpui_kit_material::components::Ripple;
 
 use super::{GROUP_RADIUS, card};
 
@@ -28,9 +29,11 @@ pub fn group_row(row: Div, ix: usize, count: usize) -> Div {
 }
 
 /// `content`, laid out and filled by its caller, as a row a finger taps: `id`,
-/// at least `hit` tall, `pressed` behind it while held, doing `on_click`.
-pub fn pressable(id: impl Into<ElementId>, content: Div, hit: Pixels, pressed: Hsla, on_click: impl Fn(&ClickEvent, &mut Window, &mut App) + 'static) -> AnyElement {
-    content.id(id).min_h(hit).cursor_pointer().active(move |d| d.bg(pressed)).on_click(on_click).test_support().into_any_element()
+/// at least `hit` tall, with a Material ripple in its foreground color.
+pub fn pressable(id: impl Into<ElementId>, content: Div, hit: Pixels, ink: Hsla, on_click: impl Fn(&ClickEvent, &mut Window, &mut App) + 'static) -> AnyElement {
+    let id = id.into();
+    let row = content.id(id.clone()).min_h(hit).cursor_pointer().on_click(on_click).test_support();
+    Ripple::new((id, "ripple"), row).ink(ink.into()).into_any_element()
 }
 
 #[cfg(test)]

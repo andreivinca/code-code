@@ -4,10 +4,10 @@
 use gpui_kit::assets::IconName;
 use gpui_kit::component::button::{Button, ButtonVariants as _};
 use gpui_kit::component::input::{Input, InputState};
-use gpui_kit::component::switch::Switch;
 use gpui_kit::component::{Icon, Sizable as _, h_flex, v_flex};
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::{AnyElement, App, ClickEvent, Div, ElementId, Entity, FontWeight, ParentElement as _, Pixels, SharedString, Styled as _, Window, div, px};
+use gpui_kit_material::components::MaterialSwitch;
 
 use super::{CARD_RADIUS, LG, MD, ROW_DETAIL_SIZE, ROW_TITLE_SIZE, SM, XS};
 use crate::phone::colors::Palette;
@@ -44,15 +44,12 @@ pub(in crate::phone) fn switch_field(
     p: &Palette,
     on_change: impl Fn(&bool, &mut Window, &mut App) + 'static,
 ) -> Div {
-    h_flex()
+    div()
         .ml(LG)
         .pr(LG)
-        .py(MD)
-        .gap(MD)
-        .items_center()
+        .py(XS)
         .when(!first, |d| d.border_t_1().border_color(p.border))
-        .child(div().flex_1().min_w_0().text_size(ROW_TITLE_SIZE).child(label.into()))
-        .child(Switch::new(id).checked(on).on_change(on_change))
+        .child(MaterialSwitch::new(id, label).show_label(true).checked(on).on_change(on_change))
 }
 
 /// One of the values a field chooses among, `id`, saying `label`, checked
@@ -65,7 +62,7 @@ pub(in crate::phone) fn choice(id: impl Into<ElementId>, label: impl Into<Shared
         .items_center()
         .child(div().flex_1().min_w_0().text_size(ROW_TITLE_SIZE).when(chosen, |d| d.font_weight(FontWeight::MEDIUM)).child(label.into()))
         .when(chosen, |d| d.child(Icon::new(IconName::Check).small().text_color(p.accent)));
-    code_code_touch_kit::pressable(id, content, p.touch, p.hover, on_click)
+    code_code_touch_kit::pressable(id, content, p.touch, p.foreground, on_click)
 }
 
 /// What a group of choices is for, above it.

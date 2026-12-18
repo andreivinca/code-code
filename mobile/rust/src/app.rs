@@ -13,7 +13,6 @@ use gpui_kit::{AnyWindowHandle, App, AppContext as _, Application, AsyncApp, Cli
 use crate::assets::Assets;
 use crate::chats::Chats;
 use crate::fonts;
-use crate::keyboard::{self, TellField};
 use crate::machine::SshDial;
 use crate::phone::{self, Phone, Setup};
 use crate::profiles::Profiles;
@@ -26,25 +25,16 @@ pub type KeyboardContent = Receiver<ClipboardItem>;
 /// The most the soft keyboard may paste at once, in bytes: what a chat attaches.
 pub const MAX_PASTED_BYTES: usize = agent_chat_ui::MAX_ATTACHMENT_BYTES;
 
-/// What the platform's soft keyboard does for the app beyond GPUI, where it does.
-#[derive(Default)]
-pub struct SoftKeyboard {
-    /// What it pastes from its own clipboard, for the focused composer.
-    pub content: Option<KeyboardContent>,
-    /// Tells it what the focused field is for ([`keyboard`]).
-    pub field: Option<TellField>,
-}
-
 /// Run the app on `application` (the platform's GPUI application), keeping
 /// its machines in `dir` and its key in `secrets`, its text fields typed into
 /// with `soft_keyboard`. Returns when the app ends, on a phone never.
-pub fn run(application: Application, dir: &Path, secrets: &dyn Secrets, soft_keyboard: SoftKeyboard) -> Result<()> {
+pub fn run(application: Application, dir: &Path, secrets: &dyn Secrets, soft_keyboard: Option<KeyboardContent>) -> Result<()> {
     let key = secrets::device_key(secrets)?;
     let (profiles, chats) = (Profiles::load(dir)?, Chats::load(dir)?);
     let runtime = tokio::runtime::Runtime::new()?;
     let handle = runtime.handle().clone();
     let setup = Setup { profiles, chats, dial: Arc::new(SshDial::new(key)), runtime: handle };
-    application.with_assets(Assets).run(move |cx| {
+    application.with_assets(gpui_kit_material::icons::Assets::with(Assets)).run(move |cx| {
         install(setup, WindowOptions::default(), soft_keyboard, cx);
         cx.activate(true);
     });
@@ -54,17 +44,14 @@ pub fn run(application: Application, dir: &Path, secrets: &dyn Secrets, soft_key
 /// Install the phone into `cx`, an application running with [`Assets`]: its
 /// fonts, GPUI's components, its screens working on `setup`'s runtime, the
 /// `soft_keyboard`, and one window of `options` showing `setup`'s machines.
-pub fn install(setup: Setup, options: WindowOptions, soft_keyboard: SoftKeyboard, cx: &mut App) {
+pub fn install(setup: Setup, options: WindowOptions, soft_keyboard: Option<KeyboardContent>, cx: &mut App) {
     fonts::add(cx);
     gpui_kit::init(cx);
     phone::init(setup.runtime.clone(), cx);
-    if let Some(field) = soft_keyboard.field {
-        keyboard::init(field, cx);
-    }
     let opened = gpui_kit::open_window(options, cx, move |window, cx| cx.new(|cx| Phone::new(setup, window, cx)));
     cx.spawn(async move |cx| {
         let (window, _) = opened.await?;
-        if let Some(content) = soft_keyboard.content {
+        if let Some(content) = soft_keyboard {
             paste_into(window, content, cx).await;
         }
         anyhow::Ok(())

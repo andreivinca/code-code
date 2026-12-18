@@ -449,6 +449,7 @@ impl ChatView {
             TextareaState::new(window, cx)
                 .auto_grow(3, 12)
                 .submit_on_enter(true)
+                .input_action(gpui_kit::TextInputAction::Enter)
                 .placeholder(placeholder.clone())
         });
         let thread_id = id.clone();

@@ -31,8 +31,8 @@ use code_code_remote_client::Session;
 use gpui_kit::base::actions::Cancel;
 use gpui_kit::component::{Theme, ThemeMode, WindowExt as _};
 use gpui_kit::{
-    AnyView, App, AppContext as _, Context, Entity, EventEmitter, FocusHandle, InteractiveElement as _, IntoElement, KeyBinding, KeystrokeEvent, ParentElement as _, Render, Styled as _, Subscription, Task,
-    Window, actions, div,
+    AnyView, App, AppContext as _, Context, Entity, EventEmitter, FocusHandle, InteractiveElement as _, IntoElement, KeystrokeEvent, ParentElement as _, Render, Styled as _, Subscription, Task,
+    Window, div,
 };
 
 use self::colors::Palette;
@@ -45,17 +45,6 @@ use crate::profiles::{Place, Profiles};
 /// How long after a Back on the first screen another one closes the app.
 const LEAVING: Duration = Duration::from_secs(2);
 
-/// The key context of the phone's screens.
-const CONTEXT: &str = "Phone";
-
-actions!(
-    phone,
-    [
-        /// The system's back: Android's button or gesture, which GPUI hears as Escape.
-        GoBack
-    ]
-);
-
 /// Set the app up for the phone's screens, their connections running on
 /// `runtime`, code in the carried [`fonts::MONO`]. Call once at startup,
 /// after `gpui_kit::init`.
@@ -66,7 +55,6 @@ pub fn init(runtime: Runtime, cx: &mut App) {
     agent_chat_ui::keymap::apply_embedded(cx);
     windows::init(runtime, cx);
     cx.set_global(Layout::Phone);
-    cx.bind_keys([KeyBinding::new("escape", GoBack, Some(CONTEXT))]);
 }
 
 /// What a screen asks the phone to show.
@@ -140,7 +128,7 @@ pub struct Phone {
     screens: Vec<Screen>,
     /// Whether the app is in the foreground.
     active: bool,
-    /// Holds the keys while no field of a screen does, so that Back reaches the phone.
+    /// Holds the keys while no field of a screen does.
     focus: FocusHandle,
     /// Runs for [`LEAVING`] after a Back on the first screen: meanwhile a
     /// toast says that another one closes the app.
@@ -149,8 +137,10 @@ pub struct Phone {
     _foreground: Subscription,
     /// Takes the keys back when the field holding them goes with its screen.
     _focus_lost: Subscription,
-    /// Has Back close the dialog or sheet on top, and only it ([`close_overlay_on_back`]).
+    /// Has Back close the dialog or sheet on top, and only it.
     _overlay_back: Subscription,
+    /// Handles system Back even when no focused element routes keys through the phone.
+    _back: Subscription,
 }
 
 /// Tells a screen whether the user sees it ([`PhoneScreen::set_visible`]).
@@ -191,7 +181,22 @@ impl Phone {
         let focus = cx.focus_handle();
         focus.focus(window, cx);
         let focus_lost = cx.on_focus_lost(window, |phone, window, cx| phone.focus.focus(window, cx));
-        let overlay_back = cx.intercept_keystrokes(close_overlay_on_back);
+        let handle = window.window_handle();
+        // A sheet's own Escape handler closes it but lets the key continue.
+        // Consume Back here so it cannot also leave the screen underneath.
+        let overlay_back = cx.intercept_keystrokes(move |event, window, cx| {
+            if window.window_handle() == handle && is_back(event) && (window.has_active_dialog(cx) || window.has_active_sheet(cx)) {
+                window.dispatch_action(Box::new(Cancel), cx);
+                cx.stop_propagation();
+            }
+        });
+        // Without focus GPUI starts dispatch above the phone. Let controls handle
+        // Escape first, then take any unclaimed Back anywhere in this window.
+        let back = cx.observe_keystrokes(move |phone, event, window, cx| {
+            if window.window_handle() == handle && event.action.is_none() && is_back(event) {
+                phone.back(window, cx);
+            }
+        });
         let mut phone = Self {
             fleet: fleet.clone(),
             screens: Vec::new(),
@@ -201,6 +206,7 @@ impl Phone {
             _foreground: foreground,
             _focus_lost: focus_lost,
             _overlay_back: overlay_back,
+            _back: back,
         };
         phone.push(cx.new(|cx| home::HomeScreen::new(fleet, cx)), None, window, cx);
         if let Some(last) = last {
@@ -218,6 +224,7 @@ impl Phone {
     /// the first screen, a toast saying that another Back closes the app; that
     /// one, while the toast shows, goes on to the system, which closes it.
     pub fn back(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        cx.stop_propagation();
         if self.screens.len() > 1 {
             self.ask(&Ask::Back, window, cx);
         } else if self.leaving.take().is_some() {
@@ -436,8 +443,6 @@ impl Render for Phone {
             .relative()
             .size_full()
             .track_focus(&self.focus)
-            .key_context(CONTEXT)
-            .on_action(cx.listener(|phone, _: &GoBack, window, cx| phone.back(window, cx)))
             .pt(covered.top)
             .pb(covered.bottom)
             .pl(covered.left)
@@ -449,15 +454,9 @@ impl Render for Phone {
     }
 }
 
-/// Back (Escape) while a dialog or a sheet is open closes the one on top,
-/// through what holds the keys there, and the key stays with the app. A
-/// sheet's own Escape closes it too, but then lets the key go on as if nothing
-/// took it, and Android closes the app for a Back nothing took.
-fn close_overlay_on_back(event: &KeystrokeEvent, window: &mut Window, cx: &mut App) {
-    if event.keystroke.key == "escape" && (window.has_active_dialog(cx) || window.has_active_sheet(cx)) {
-        window.dispatch_action(Box::new(Cancel), cx);
-        cx.stop_propagation();
-    }
+/// Android sends the system Back button and gesture as plain Escape.
+fn is_back(event: &KeystrokeEvent) -> bool {
+    event.keystroke.key == "escape" && !event.keystroke.modifiers.modified()
 }
 
 /// The folder the Lead of the machine `session` reaches works in, its home

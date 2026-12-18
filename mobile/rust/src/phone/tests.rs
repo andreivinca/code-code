@@ -6,13 +6,14 @@ use std::rc::Rc;
 use std::time::{Duration, Instant};
 
 use code_code_core::kept_chats::ChatOwner;
+use gpui_kit::component::input::AnyInputState;
+use gpui_kit::{KeyDownEvent, KeyUpEvent, TextInputAction, TextInputConfiguration, VisualTestContext};
 use gpui_kit::test::{TestQueryExt as _, TestWindowExt as _};
 use gpui_kit::{AnyWindowHandle, ElementId, Keystroke, LongPressEvent, Modifiers, MouseButton, MouseDownEvent, MouseMoveEvent, MouseUpEvent, Pixels, PlatformInput, Point, SharedString, TestAppContext, TouchPhase};
 use loft_protocol::{HarnessId, IdeBinding, LOCAL_CHOICE, PermissionMode, REUSE_ORIGINAL, ThreadWorkspace, TurnStatus, WorkIn};
 
 use super::*;
 use crate::chats::Chats;
-use crate::keyboard::Field;
 use crate::machine::Connection;
 use crate::profiles::{Profile, new_id};
 use crate::scripted::machine::{FINGERPRINT, ScriptedMachine};
@@ -27,6 +28,11 @@ const PATIENCE: Duration = Duration::from_secs(20);
 
 /// An image to paste.
 const IMAGE: &[u8] = include_bytes!("../../../../crates/agent-chat/chat-ui/assets/brand/antigravity.png");
+
+/// Each tab is named under the project page list.
+fn destination(page: &'static str) -> ElementId {
+    ElementId::NamedChild(ElementId::from("project-pages").into(), page.into())
+}
 
 /// The phone on a scripted machine.
 struct Fixture {
@@ -105,6 +111,43 @@ impl Fixture {
     /// The id of the element of the machine's that `what` names (`machine-{id}`).
     fn of_machine(&self, what: &str) -> SharedString {
         SharedString::from(what.replace("{id}", &self.profile.id))
+    }
+
+    fn keyboard(&self, cx: &mut TestAppContext) -> TextInputConfiguration {
+        cx.run_until_parked();
+        cx.update_window(self.window, |_, window, cx| {
+            window.render_frame(cx);
+            match window.focused_input(cx) {
+                Some(AnyInputState::Input(input)) => input.read(cx).text_input_configuration(),
+                Some(AnyInputState::Textarea(input)) => input.read(cx).text_input_configuration(),
+                other => panic!("expected a focused text field, found {other:?}"),
+            }
+        }).unwrap()
+    }
+
+    /// Material exposes its badge to TalkBack as a label under the Changes tab.
+    fn has_badge(&self, cx: &mut TestAppContext) -> bool {
+        cx.run_until_parked();
+        let tree = cx.update_window(self.window, |_, window, cx| {
+            window.render_frame(cx);
+            window.debug_a11y_tree_json().unwrap()
+        }).unwrap();
+        let tree: serde_json::Value = serde_json::from_str(&tree).unwrap();
+        let nodes = tree["nodes"].as_object().unwrap();
+        let changes = nodes.values().find(|node| node["aria"]["role"] == "Tab" && node["aria"]["label"] == "Changes").unwrap();
+        changes["children"].as_array().is_some_and(|children| children.iter().any(|id| {
+            let label = &nodes[id.as_str().unwrap()]["aria"]["label"];
+            label.as_str().is_some_and(|text| text == "99+" || text.parse::<usize>().is_ok())
+        }))
+    }
+
+    fn wait_for_badge(&self, cx: &mut TestAppContext) {
+        VisualTestContext::from_window(self.window, cx).simulate_accessibility_activation();
+        let deadline = Instant::now() + PATIENCE;
+        while !self.has_badge(cx) {
+            assert!(Instant::now() < deadline, "Changes has no count");
+            std::thread::sleep(Duration::from_millis(10));
+        }
     }
 
     /// Type `text` where the keyboard is.
@@ -191,7 +234,13 @@ impl Fixture {
     /// Press the system's Back, which Android sends as Escape: whether the app
     /// kept it, rather than letting the system close the app.
     fn back(&self, cx: &mut TestAppContext) -> bool {
-        let kept = cx.update_window(self.window, |_, window, cx| window.dispatch_keystroke(Keystroke::parse("escape").unwrap(), cx)).unwrap();
+        let kept = cx.update_window(self.window, |_, window, cx| {
+            let keystroke = Keystroke::parse("escape").unwrap();
+            let down = KeyDownEvent { keystroke: keystroke.clone(), is_held: false, prefer_character_input: false };
+            let result = window.dispatch_event(PlatformInput::KeyDown(down), cx);
+            window.dispatch_event(PlatformInput::KeyUp(KeyUpEvent { keystroke }), cx);
+            !result.propagate
+        }).unwrap();
         cx.run_until_parked();
         kept
     }
@@ -281,7 +330,7 @@ fn a_project_opens_on_its_chat_s_threads_without_the_bar(cx: &mut TestAppContext
     let at_home = fixture.machine.calls("OpenChat");
     fixture.tap(fixture.of_machine("{id}-project-0"), cx);
     fixture.wait("chat-back", false, cx);
-    assert!(!fixture.shows(&"page-explorer".into(), cx), "the chat's list of threads shows the bar");
+    assert!(!fixture.shows(&destination("explorer"), cx), "the chat's list of threads shows the bar");
     fixture.wait_until("the project chat", || fixture.machine.calls("OpenChat") > at_home, cx);
     fixture.open_page("work-explorer", cx);
     fixture.tap("explorer-src", cx);
@@ -386,6 +435,50 @@ fn back_while_a_folder_lists_leaves_it_unlisted(cx: &mut TestAppContext) {
 }
 
 #[gpui_kit::test]
+fn projects_keeps_the_machine_actions_separate_from_expanding_the_list(cx: &mut TestAppContext) {
+    use gpui_kit::{px, size};
+
+    let fixture = Fixture::start(cx, Layout::Phone, Some(FINGERPRINT), None, |_| None);
+    let band = fixture.of_machine("machine-{id}");
+    let project = fixture.of_machine("{id}-project-0");
+    let lead = fixture.of_machine("lead-of-{id}");
+    let open = fixture.of_machine("open-on-{id}");
+    fixture.wait(project.clone(), false, cx);
+    for width in [320., 360.] {
+        cx.simulate_window_resize(fixture.window, size(px(width), px(780.)));
+        cx.run_until_parked();
+        cx.update_window(fixture.window, |_, window, cx| {
+            window.render_frame(cx);
+            let machine = window.find(band.clone()).bounds();
+            let row = window.find(project.clone()).bounds();
+            let lead = window.find(lead.clone()).bounds();
+            let open = window.find(open.clone()).bounds();
+            let add = window.find("add-machine").bounds();
+            assert_eq!(machine.size, size(px(width - 32.), px(60.)));
+            assert_eq!(row.size.height, px(56.));
+            assert!(row.left() > machine.left() && row.top() > machine.bottom());
+            assert!(add.bottom() <= machine.top());
+            assert!(lead.right() <= open.left() && open.right() <= machine.right());
+            for action in [lead, open, add] {
+                assert!(action.size.width >= px(44.) && action.size.height >= px(44.), "{action:?}");
+            }
+        }).unwrap();
+    }
+    fixture.tap(band.clone(), cx);
+    assert!(!fixture.shows(&project.clone().into(), cx));
+    fixture.tap(lead, cx);
+    fixture.tap("chat-back", cx);
+    assert!(!fixture.shows(&project.clone().into(), cx));
+    fixture.tap(open, cx);
+    fixture.wait("entry-2", false, cx);
+    fixture.tap("back", cx);
+    fixture.wait(band.clone(), false, cx);
+    assert!(!fixture.shows(&project.clone().into(), cx));
+    fixture.tap(band, cx);
+    fixture.wait(project, false, cx);
+}
+
+#[gpui_kit::test]
 fn the_first_connection_trusts_the_machine_and_the_home_shows_its_projects(cx: &mut TestAppContext) {
     let fixture = Fixture::start(cx, Layout::Phone, None, None, |_| None);
     fixture.wait(fixture.of_machine("{id}-project-0"), false, cx);
@@ -466,6 +559,9 @@ fn a_machine_that_does_not_know_the_phone_asks_for_the_password_once(cx: &mut Te
     let fixture = Fixture::start(cx, Layout::Phone, Some(FINGERPRINT), Some("secret"), |_| None);
     fixture.tap(fixture.of_machine("machine-{id}"), cx);
     fixture.wait("sign-in", false, cx);
+    let keyboard = fixture.keyboard(cx);
+    assert_eq!(keyboard.input_action, TextInputAction::Go);
+    assert!(!keyboard.suggestions && !keyboard.autocorrect);
     fixture.type_text("wrong", cx);
     fixture.tap("sign-in", cx);
     fixture.wait_connection("refused", |connection| matches!(connection, Connection::PasswordNeeded { refused: true }), cx);
@@ -530,7 +626,7 @@ fn the_artifacts_menu_lists_the_project_s_pages_and_opens_the_changes(cx: &mut T
     }
     fixture.tap("work-changed-files", cx);
     fixture.wait("changes-count", false, cx);
-    assert!(fixture.shows(&"bar-badge".into(), cx), "the bar doesn't count the changes");
+    fixture.wait_for_badge(cx);
 }
 
 /// An image the keyboard pastes from its own clipboard, as Android's keyboards offer
@@ -650,6 +746,34 @@ fn back_closes_the_model_sheet_and_stays_in_the_chat(cx: &mut TestAppContext) {
     assert!(fixture.shows(&"model-picker".into(), cx), "Back left the chat");
 }
 
+#[gpui_kit::test]
+fn back_closes_the_artifacts_menu_without_leaving_chat(cx: &mut TestAppContext) {
+    let fixture = Fixture::start(cx, Layout::Phone, Some(FINGERPRINT), None, |_| None);
+    fixture.tap(fixture.of_machine("{id}-project-0"), cx);
+    fixture.tap(fixture.conversation(), cx);
+    fixture.tap("thread-work", cx);
+    fixture.wait("work-explorer", false, cx);
+    assert!(fixture.back(cx));
+    fixture.wait("work-explorer", true, cx);
+    assert!(fixture.shows(&"model-picker".into(), cx));
+}
+
+/// System navigation still works when GPUI has no focused control.
+#[gpui_kit::test]
+fn back_from_chat_without_a_visible_focus_target_returns_to_threads(cx: &mut TestAppContext) {
+    let fixture = Fixture::start(cx, Layout::Phone, Some(FINGERPRINT), None, |_| None);
+    fixture.tap(fixture.of_machine("{id}-project-0"), cx);
+    let row = fixture.conversation();
+    fixture.tap(row.clone(), cx);
+    fixture.wait("model-picker", false, cx);
+    cx.update_window(fixture.window, |_, window, cx| window.disable_focus(cx)).unwrap();
+    assert!(fixture.back(cx), "Android would close the app from chat");
+    fixture.wait(row, false, cx);
+    assert_eq!(fixture.screens(cx), 2);
+    assert!(fixture.back(cx));
+    fixture.wait(fixture.of_machine("machine-{id}"), false, cx);
+}
+
 /// Back while the composer holds the keys leaves the thread for the chat's
 /// list of threads, and only it, as Back without them does.
 #[gpui_kit::test]
@@ -691,7 +815,7 @@ fn a_change_opens_its_file_and_run_starts_the_project(cx: &mut TestAppContext) {
     fixture.tap("change-0", cx);
     fixture.wait("file-lines", false, cx);
     fixture.tap("back", cx);
-    fixture.tap("page-run", cx);
+    fixture.tap(destination("run"), cx);
     fixture.tap("start", cx);
     fixture.wait("stop", false, cx);
     fixture.tap("stop", cx);
@@ -745,8 +869,34 @@ fn the_changes_show_as_a_tree_or_a_list_filter_and_revert(cx: &mut TestAppContex
     let machine = fixture.profile.id.clone();
     fixture.ask(Ask::Project { machine, project: api }, cx);
     fixture.open_page("work-changed-files", cx);
-    fixture.wait("bar-badge", false, cx);
+    fixture.wait_for_badge(cx);
     fixture.wait("changes-count", false, cx);
+    for width in [gpui_kit::px(320.), gpui_kit::px(360.)] {
+        cx.simulate_window_resize(fixture.window, gpui_kit::size(width, gpui_kit::px(780.)));
+        cx.run_until_parked();
+        cx.update_window(fixture.window, |_, window, cx| {
+            window.render_frame(cx);
+            let mut edge = gpui_kit::px(0.);
+            for id in [destination("explorer"), destination("search"), destination("changes"), destination("run"), "page-chat".into()] {
+                let bounds = window.find(id.clone()).bounds();
+                assert!(bounds.left() >= edge && bounds.right() <= width, "{id:?} overlaps or leaves the screen at {bounds:?}");
+                assert!(bounds.size.width >= gpui_kit::px(44.) && bounds.size.height >= gpui_kit::px(44.), "{id:?} too small at {bounds:?}");
+                edge = bounds.right();
+            }
+            let first = window.find(destination("explorer")).bounds();
+            let last = window.find(destination("run")).bounds();
+            let chat = window.find("page-chat").bounds();
+            assert_eq!(first.left(), gpui_kit::px(23.), "the toolbar needs its outer margin and inner padding");
+            assert_eq!(last.size.height, gpui_kit::px(47.));
+            assert!(chat.left() - last.right() >= gpui_kit::px(12.), "chat should float separately");
+            assert_eq!(width - chat.right(), gpui_kit::px(16.));
+            assert_eq!(chat.size, gpui_kit::size(gpui_kit::px(56.), gpui_kit::px(56.)));
+            for id in ["changes-as-list", "changes-as-tree"] {
+                let bounds = window.find(id).bounds();
+                assert!(bounds.size.width >= gpui_kit::px(44.) && bounds.size.height >= gpui_kit::px(44.), "{id} too small at {bounds:?}");
+            }
+        }).unwrap();
+    }
     fixture.tap("change-folder-src/", cx);
     fixture.wait("change-0", true, cx);
     fixture.tap("changes-as-list", cx);
@@ -789,15 +939,15 @@ fn the_pages_of_a_project_open_from_a_thread_s_artifacts_menu(cx: &mut TestAppCo
     fixture.tap("back", cx);
     fixture.wait("explorer-session.rs", true, cx);
     fixture.wait("explorer-src", false, cx);
-    assert!(fixture.shows(&"page-run".into(), cx), "back from a folder left the explorer");
+    assert!(fixture.shows(&destination("run"), cx), "back from a folder left the explorer");
 
     fixture.tap("page-chat", cx);
     fixture.wait("thread-work", false, cx);
-    assert!(!fixture.shows(&"page-run".into(), cx), "the thread shows the bar");
+    assert!(!fixture.shows(&destination("run"), cx), "the thread shows the bar");
     assert!(!fixture.shows(&"show-threads".into(), cx), "a phone's thread shows a Threads button");
     assert!(fixture.back(cx));
     fixture.wait(thread.clone(), false, cx);
-    assert!(!fixture.shows(&"page-run".into(), cx), "the chat's list of threads shows the bar");
+    assert!(!fixture.shows(&destination("run"), cx), "the chat's list of threads shows the bar");
     fixture.open_page("work-explorer", cx);
     fixture.wait("explorer-src", false, cx);
     fixture.tap("back", cx);
@@ -813,7 +963,7 @@ fn a_search_finds_the_lines_and_opens_their_file(cx: &mut TestAppContext) {
     let machine = fixture.profile.id.clone();
     fixture.ask(Ask::Project { machine, project: api }, cx);
     fixture.open_page("work-search", cx);
-    fixture.wait("page-search", false, cx);
+    fixture.wait(destination("search"), false, cx);
     fixture.type_text("LAST_USED", cx);
     cx.update_window(fixture.window, |_, window, cx| window.dispatch_keystroke(Keystroke::parse("enter").unwrap(), cx)).unwrap();
     fixture.tap("found-0-0", cx);
@@ -1076,7 +1226,7 @@ fn the_phone_comes_back_to_the_project_the_user_was_in(cx: &mut TestAppContext) 
     let home = tempfile::tempdir().unwrap();
     let fixture = Fixture::at(cx, Layout::Phone, |machine| Place::Lead { machine, home: home.path().to_string_lossy().into_owned() });
     fixture.wait("chat-back", false, cx);
-    assert!(!fixture.shows(&"page-changes".into(), cx), "the Lead has no changes of its own");
+    assert!(!fixture.shows(&destination("changes"), cx), "the Lead has no changes of its own");
     fixture.tap("chat-back", cx);
     fixture.wait(fixture.of_machine("machine-{id}"), false, cx);
     assert_eq!(fixture.last(cx), None);
@@ -1281,8 +1431,8 @@ fn changes_shown_again_while_a_revert_runs_are_what_it_left(cx: &mut TestAppCont
     fixture.long_press("change-0", cx);
     fixture.tap_label("Revert", cx);
     fixture.tap_label("Revert", cx);
-    fixture.tap("page-explorer", cx);
-    fixture.tap("page-changes", cx);
+    fixture.tap(destination("explorer"), cx);
+    fixture.tap(destination("changes"), cx);
     gate.notify_one();
     fixture.wait_until("the revert", || fixture.machine.calls("revert_git_changes") == 1, cx);
     fixture.settle(cx);
@@ -1530,15 +1680,15 @@ fn the_changes_badge_waits_for_the_count_of_the_thread_shown(cx: &mut TestAppCon
     fixture.ask(Ask::Project { machine: fixture.profile.id.clone(), project: api }, cx);
     fixture.tap(conversation.clone(), cx);
     fixture.open_from_menu("work-explorer", cx);
-    fixture.wait("bar-badge", false, cx);
+    fixture.wait_for_badge(cx);
 
     let held = fixture.machine.hold_next("get_git_changes");
     fixture.tap("page-chat", cx);
     fixture.tap("chat-back", cx);
     fixture.tap(SharedString::from(format!("thread-{bound}")), cx);
     fixture.open_from_menu("work-explorer", cx);
-    fixture.wait("page-explorer", false, cx);
-    assert!(!fixture.shows(&"bar-badge".into(), cx), "the badge of the thread shown before stayed");
+    fixture.wait(destination("explorer"), false, cx);
+    assert!(!fixture.has_badge(cx), "the badge of the thread shown before stayed");
     fixture.wait_until("the second thread's request", || fixture.machine.received_held("get_git_changes"), cx);
 
     // Return to the first thread before the other count arrives.
@@ -1549,9 +1699,9 @@ fn the_changes_badge_waits_for_the_count_of_the_thread_shown(cx: &mut TestAppCon
     fixture.open_from_menu("work-explorer", cx);
     held.notify_one();
     fixture.wait_until("the first thread's new request", || fixture.machine.received_held("get_git_changes"), cx);
-    assert!(!fixture.shows(&"bar-badge".into(), cx), "the late count of the second thread appeared");
+    assert!(!fixture.has_badge(cx), "the late count of the second thread appeared");
     returning.notify_one();
-    fixture.wait("bar-badge", false, cx);
+    fixture.wait_for_badge(cx);
 }
 
 /// A thread's row in the list says how many files it changed where it works.
@@ -1585,22 +1735,17 @@ fn the_search_button_finds_the_lines(cx: &mut TestAppContext) {
 #[gpui_kit::test]
 fn the_keyboard_follows_what_the_focused_field_is_for(cx: &mut TestAppContext) {
     let fixture = Fixture::start(cx, Layout::Phone, Some(FINGERPRINT), None, |_| None);
-    let told = Rc::new(RefCell::new(Vec::new()));
-    cx.update({
-        let told = told.clone();
-        move |cx| crate::keyboard::init(Rc::new(move |field| told.borrow_mut().push(field)), cx)
-    });
     let api = fixture.the_project_named(PROJECT);
     let machine = fixture.profile.id.clone();
     fixture.ask(Ask::Project { machine, project: api }, cx);
     fixture.open_page("work-search", cx);
-    fixture.wait_until("the search's keyboard", || told.borrow().last() == Some(&Field::Search), cx);
-    fixture.tap("page-changes", cx);
+    assert_eq!(fixture.keyboard(cx).input_action, TextInputAction::Search);
+    fixture.tap(destination("changes"), cx);
     fixture.tap_label("Filter changes", cx);
-    fixture.wait_until("the filter's keyboard", || told.borrow().last() == Some(&Field::Line), cx);
+    assert_eq!(fixture.keyboard(cx).input_action, TextInputAction::Done);
     fixture.tap("page-chat", cx);
     fixture.tap("input-state", cx);
-    fixture.wait_until("the composer's keyboard", || told.borrow().last() == Some(&Field::Lines), cx);
+    assert_eq!(fixture.keyboard(cx).input_action, TextInputAction::Enter);
 }
 
 /// Two machines of the same name are told apart by what goes to their hosts.

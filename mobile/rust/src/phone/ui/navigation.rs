@@ -1,38 +1,81 @@
-//! The ways between the phone's screens and their pages: a header with a way
-//! back and the bottom bar of a project's pages, measured as Sabra2's.
+//! The phone's headers and back buttons.
 
-use code_code_touch_kit::{Segment, Segmented, floating};
+use code_code_touch_kit::{button_group, grouped_button, with_rem_size};
 use gpui_kit::assets::IconName;
-use gpui_kit::component::button::{Button, ButtonVariants as _};
-use gpui_kit::component::{Icon, Sizable as _, StyledExt as _, h_flex, v_flex};
-use gpui_kit::{AnyElement, App, ClickEvent, Context, Div, ElementId, EventEmitter, FontWeight, InteractiveElement as _, IntoElement, ParentElement as _, Pixels, SharedString, StatefulInteractiveElement as _, Styled as _, TestSupportExt as _, Window, div, px};
+use gpui_kit::component::{StyledExt as _, h_flex};
+use gpui_kit::{AnyElement, App, ClickEvent, Context, Div, ElementId, EventEmitter, Hsla, InteractiveElement as _, IntoElement, ParentElement as _, Pixels, Role, SharedString, StatefulInteractiveElement as _, Styled as _, Window, div, px};
+use gpui_kit_material::components::{ButtonSize, IconButton, IconButtonVariant, MaterialTooltip, TOP_APP_BAR_HEIGHT, TopAppBar, TopAppBarVariant};
+use gpui_kit_material::icons::Icon as MaterialIcon;
+use gpui_kit_material::tokens::typography::BASE_PX;
 
-use super::{BAR_BUTTON_ICON_SIZE, BAR_ICON_SIZE, BAR_LABEL_SIZE, LG, MD, SM, TOP_CONTROL, XS};
+use super::{LG, MD, SM, TOP_CONTROL};
 use crate::phone::Ask;
 use crate::phone::colors::Palette;
 
 /// The size of a header's title (Sabra2's `titleLarge`).
 const TITLE_SIZE: Pixels = px(18.);
 
-/// A bottom bar's places: their height, the pill's room around them (wider at
-/// its sides), and the gap before the round button, as tall as the pill.
-const BAR_ITEM_HEIGHT: Pixels = px(47.);
-const BAR_PILL_PADDING: Pixels = px(4.);
-const BAR_PILL_SIDE: Pixels = px(7.);
-const BAR_BUTTON_GAP: Pixels = px(12.);
+/// Override Material's animated press radius and hover fill. The built-in
+/// ripple uses the same final corners as the button surface.
+pub(in crate::phone) fn round_button(id: impl Into<ElementId>, icon: impl Into<MaterialIcon>, label: &'static str, surface: Hsla) -> IconButton {
+    IconButton::new(id, icon, label).flex_none().rounded_full().bg(surface)
+}
 
-/// A bar's badge: its height (and least width), the room at its sides, and
-/// the size of its count.
-const BADGE_HEIGHT: Pixels = px(16.);
-const BADGE_PADDING: Pixels = px(4.);
-const BADGE_TEXT_SIZE: Pixels = px(10.);
+/// Compact Material toggles with the same size, spacing and fixed corners
+/// as the chat header's thread switch.
+pub(in crate::phone) fn icon_segments<const N: usize>(
+    id: &'static str,
+    label: &'static str,
+    buttons: [IconButton; N],
+) -> impl IntoElement {
+    let segments = buttons.into_iter().enumerate().map(|(index, button)| {
+        let button = button
+            .variant(IconButtonVariant::Tonal)
+            .toggle(true)
+            .button_size(ButtonSize::ExtraSmall)
+            .flex_none()
+            .w(TOP_CONTROL)
+            .min_h(TOP_CONTROL);
+        grouped_button(button, index, N, TOP_CONTROL).into_any_element()
+    });
+    button_group(segments, TOP_CONTROL).id(id).role(Role::Group).aria_label(label)
+}
 
-/// The size of the icon of a header's round button.
-const HEADER_ICON_SIZE: Pixels = px(20.);
+/// A small Material app bar with the same title and action insets as the
+/// phone's headers. The library supplies 16dp before the title and 4dp after
+/// the action at the default scale.
+pub(in crate::phone) fn app_bar(id: &'static str, title: &'static str, action: impl IntoElement) -> impl IntoElement {
+    let scale = f32::from(TOP_CONTROL + SM * 2.) / TOP_APP_BAR_HEIGHT;
+    let title = div()
+        .id((ElementId::from(id), "title"))
+        .role(Role::Heading)
+        .aria_label(title)
+        .pl(MD + LG - px(16. * scale))
+        .truncate()
+        .font_semibold()
+        .text_size(TITLE_SIZE)
+        .child(title);
+    let bar = TopAppBar::new(id, TopAppBarVariant::Small).title_content(title).action(div().mr(MD - px(4. * scale)).child(action));
+    with_rem_size(px(BASE_PX * scale), bar)
+}
+
+/// The round actions in the header and machine bands share their touch size
+/// and surface. Material supplies the tooltip, focus ring and press feedback.
+pub(in crate::phone) fn icon_action(
+    id: impl Into<ElementId>,
+    icon: impl Into<MaterialIcon>,
+    label: &'static str,
+    p: &Palette,
+    on_click: impl Fn(&ClickEvent, &mut Window, &mut App) + 'static,
+) -> MaterialTooltip {
+    let id = id.into();
+    let button = round_button(id.clone(), icon, label, p.elevated).size(TOP_CONTROL).on_click(on_click);
+    MaterialTooltip::plain((id, "tip"), label).trigger(button)
+}
 
 /// The top row, as Sabra2's: the way back (`back`) and what the screen does
 /// (`end`) as round buttons, the screen's `title` between them.
-pub(in crate::phone) fn header(back: Option<Button>, title: impl Into<SharedString>, end: Option<AnyElement>, p: &Palette) -> Div {
+pub(in crate::phone) fn header(back: Option<IconButton>, title: impl Into<SharedString>, end: Option<AnyElement>, p: &Palette) -> Div {
     h_flex()
         .flex_none()
         .px(MD)
@@ -45,83 +88,54 @@ pub(in crate::phone) fn header(back: Option<Button>, title: impl Into<SharedStri
 }
 
 /// The button back to the screen below.
-pub(in crate::phone) fn back<T: EventEmitter<Ask>>(cx: &mut Context<T>) -> Button {
+pub(in crate::phone) fn back<T: EventEmitter<Ask>>(cx: &mut Context<T>) -> IconButton {
     let p = Palette::of(cx);
-    header_button("back", IconName::ArrowLeft, &p).on_click(cx.listener(|_, _, _, cx| cx.emit(Ask::Back)))
+    header_button("back", IconName::ArrowLeft, "Back", &p).on_click(cx.listener(|_, _, _, cx| cx.emit(Ask::Back)))
 }
 
-/// The bottom bar of a page, as Sabra2's: its `items` on a floating pill, and
-/// `button`, round and as tall, at its end.
-pub(in crate::phone) fn bar(items: impl IntoIterator<Item = Segment>, button: AnyElement, p: &Palette) -> Div {
-    let tabs = Segmented::new("project-pages", items, p.foreground, BAR_ITEM_HEIGHT / 2.);
-    let pill = floating(h_flex().flex_1().px(BAR_PILL_SIDE).py(BAR_PILL_PADDING).rounded_full(), p.elevated).child(tabs);
-    h_flex().flex_none().px(LG).py(SM).gap(BAR_BUTTON_GAP).items_center().child(pill).child(button)
+/// A header action with a 20dp icon in the phone's round touch target.
+pub(in crate::phone) fn header_button(id: impl Into<ElementId>, icon: IconName, label: &'static str, p: &Palette) -> IconButton {
+    round_button(id, MaterialIcon::new(icon.path()), label, p.elevated).button_size(ButtonSize::ExtraSmall).size(TOP_CONTROL)
 }
 
-/// A place of a bottom bar, `id`, its `icon` over its `label`, in a capsule
-/// when `selected`, with `badge` on its icon when given (how many changes),
-/// doing `on_click` when tapped.
-pub(in crate::phone) fn bar_item(
-    id: impl Into<ElementId>,
-    icon: IconName,
-    label: &'static str,
-    selected: bool,
-    badge: Option<SharedString>,
-    p: &Palette,
-    on_click: impl Fn(&ClickEvent, &mut Window, &mut App) + 'static,
-) -> Segment {
-    let color = if selected { p.foreground } else { p.muted_foreground };
-    let weight = if selected { FontWeight::BOLD } else { FontWeight::MEDIUM };
-    let content = v_flex()
-        .h(BAR_ITEM_HEIGHT)
-        .px(px(6.))
-        .items_center()
-        .justify_center()
-        .gap(XS)
-        .child(div().relative().child(Icon::new(icon).with_size(BAR_ICON_SIZE).text_color(color)).children(badge.map(|count| self::badge(count, p))))
-        .child(div().text_size(BAR_LABEL_SIZE).line_height(BAR_LABEL_SIZE).font_weight(weight).text_color(color).child(label));
-    Segment::new(id, selected, content, on_click)
-}
+#[cfg(test)]
+mod tests {
+    use gpui_kit::{Render, TestAppContext, rgb};
+    use gpui_kit_material::components::InteractionPreview;
+    use gpui_material_symbols::Symbol;
 
-/// A count over the top end of a bar's icon, in a red pill.
-fn badge(count: SharedString, p: &Palette) -> impl IntoElement {
-    div()
-        .id("bar-badge")
-        .absolute()
-        .top(-BADGE_HEIGHT / 2.)
-        .left(BAR_ICON_SIZE - BADGE_HEIGHT / 2.)
-        .h(BADGE_HEIGHT)
-        .min_w(BADGE_HEIGHT)
-        .px(BADGE_PADDING)
-        .flex()
-        .items_center()
-        .justify_center()
-        .rounded_full()
-        .bg(p.danger)
-        .text_size(BADGE_TEXT_SIZE)
-        .line_height(BADGE_TEXT_SIZE)
-        .font_weight(FontWeight::BOLD)
-        .text_color(gpui_kit::white())
-        .child(count)
-        .test_support()
-}
+    use super::*;
 
-/// The round button at the end of a bottom bar, `id`, showing `icon`, doing
-/// `on_click` when tapped.
-pub(in crate::phone) fn bar_button(id: impl Into<ElementId>, icon: IconName, p: &Palette, on_click: impl Fn(&ClickEvent, &mut Window, &mut App) + 'static) -> AnyElement {
-    floating(div().id(id).flex_none().size(BAR_ITEM_HEIGHT + BAR_PILL_PADDING * 2.).flex().items_center().justify_center().rounded_full(), p.elevated)
-        .cursor_pointer()
-        .active(|d| d.bg(p.hover))
-        .child(Icon::new(icon).with_size(BAR_BUTTON_ICON_SIZE).text_color(p.foreground))
-        .on_click(on_click)
-        .test_support()
-        .into_any_element()
-}
+    struct Buttons;
 
-/// A round button of a header, `id`, showing `icon`, filled with the cards'
-/// color, set on the button itself: a custom look fills with a fifth of its
-/// color only.
-pub(in crate::phone) fn header_button(id: impl Into<ElementId>, icon: IconName, p: &Palette) -> Button {
-    let look = p.button.color(p.elevated).foreground(p.foreground).hover(p.hover).hover_foreground(p.foreground).active(p.hover);
-    Button::new(id).icon(Icon::new(icon).with_size(HEADER_ICON_SIZE)).custom(look).bg(p.elevated).rounded(TOP_CONTROL / 2.).size(TOP_CONTROL).cursor_pointer()
+    impl Render for Buttons {
+        fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
+            use InteractionPreview::{Enabled, Hovered, Pressed};
+            h_flex().children([Enabled, Hovered, Pressed].map(|state| {
+                round_button(state.name(), Symbol::ADD, "Add", rgb(0x292b31).into()).size(TOP_CONTROL).preview_state(state)
+            }))
+        }
+    }
+
+    #[gpui_kit::test]
+    fn round_buttons_keep_their_shape_and_fill_on_hover_and_press(cx: &mut TestAppContext) {
+        cx.update(gpui_kit::init);
+        let (_, cx) = cx.add_window_view(|_, _| Buttons);
+        cx.run_until_parked();
+        cx.update(|window, _| {
+            let diameter = f32::from(TOP_CONTROL) * window.scale_factor();
+            // GPUI paints a rectangular interior and four rounded edge strips.
+            // Only the top strip spans the whole width at the top edge.
+            let surfaces: Vec<_> = window.painted_quads().into_iter()
+                .filter(|q| q.bounds.size.width.0 == diameter && q.bounds.size.height.0 == diameter)
+                .filter(|q| q.content_mask.bounds.top() <= q.bounds.top() && q.content_mask.bounds.size.width.0 >= diameter)
+                .collect();
+            assert_eq!(surfaces.len(), 3);
+            for surface in &surfaces {
+                assert_eq!(surface.background, surfaces[0].background);
+                let r = surface.corner_radii;
+                assert!([r.top_left, r.top_right, r.bottom_left, r.bottom_right].iter().all(|radius| radius.0 >= diameter / 2.));
+            }
+        });
+    }
 }

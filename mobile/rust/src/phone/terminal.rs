@@ -9,14 +9,13 @@ use anyhow::Result;
 use code_code_remote_client::Session;
 use gpui_kit::assets::IconName;
 use gpui_kit::component::input::{Input, InputEvent, InputState};
-use gpui_kit::component::{Disableable as _, h_flex, v_flex};
+use gpui_kit::component::{h_flex, v_flex};
 use gpui_kit::{
     AnyElement, AppContext as _, Context, Entity, EventEmitter, InteractiveElement as _, IntoElement, ParentElement as _, Pixels, Render, ScrollHandle, StatefulInteractiveElement as _, Styled as _,
     Subscription, Task, TestSupportExt as _, Window, div, px,
 };
 
 use super::{Ask, PhoneScreen, ui};
-use crate::keyboard::{self, Field, Followed};
 use crate::machine::Machine;
 use crate::phone::colors::Palette;
 use crate::tools::{self, Output, Target, Terminal};
@@ -49,7 +48,6 @@ pub(super) struct TerminalScreen {
     /// The line, or the close, on its way.
     sending: Option<Task<()>>,
     _enter: Subscription,
-    _keyboard: Followed,
 }
 
 impl EventEmitter<Ask> for TerminalScreen {}
@@ -73,7 +71,6 @@ impl TerminalScreen {
                 this.send(window, cx);
             }
         });
-        let keyboard = keyboard::follow(&command, Field::Line, window, cx);
         Self {
             machine,
             target,
@@ -87,7 +84,6 @@ impl TerminalScreen {
             command,
             sending: None,
             _enter: enter,
-            _keyboard: keyboard,
         }
     }
 
@@ -197,7 +193,7 @@ impl TerminalScreen {
             .font_family(p.mono.clone())
             .child(Input::new(&self.command).appearance(false))
             .test_support();
-        let send = ui::header_button("send-input", IconName::ArrowUp, p).disabled(self.sending.is_some()).on_click(cx.listener(|this, _, window, cx| this.send(window, cx)));
+        let send = ui::header_button("send-input", IconName::ArrowUp, "Send input", p).disabled(self.sending.is_some()).on_click(cx.listener(|this, _, window, cx| this.send(window, cx)));
         h_flex().flex_none().px(p.gutter).py_2().gap_2().items_center().child(field).child(send).into_any_element()
     }
 }
@@ -208,7 +204,7 @@ impl Render for TerminalScreen {
         if std::mem::take(&mut self.to_end) {
             cx.on_next_frame(window, |this, _, _| this.scroll.scroll_to_bottom());
         }
-        let close = ui::header_button("close-terminal", IconName::Close, &p).disabled(self.seen.is_none() || self.sending.is_some()).on_click(cx.listener(|this, _, _, cx| this.close(cx)));
+        let close = ui::header_button("close-terminal", IconName::Close, "Close terminal", &p).disabled(self.seen.is_none() || self.sending.is_some()).on_click(cx.listener(|this, _, _, cx| this.close(cx)));
         let header = ui::header(Some(ui::back(cx)), self.terminal.title.clone(), Some(close.into_any_element()), &p);
         let output = div()
             .id("terminal-output")

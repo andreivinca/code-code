@@ -2,12 +2,12 @@
 //! and switches between ways to show them, as the desktop's.
 
 use code_code_core::plugin::FOLDER_KIND;
-use code_code_touch_kit::{Segment, Segmented, card};
+use code_code_touch_kit::card;
 use gpui_kit::assets::IconName;
 use gpui_kit::component::{Icon, Sizable as _, h_flex};
-use gpui_kit::{AnyElement, App, ClickEvent, Div, ElementId, Hsla, InteractiveElement as _, IntoElement, ParentElement as _, Pixels, Stateful, StatefulInteractiveElement as _, Styled as _, Window, div, px, rgb};
+use gpui_kit::{AnyElement, Div, ElementId, Hsla, InteractiveElement as _, IntoElement, ParentElement as _, Pixels, Stateful, StatefulInteractiveElement as _, Styled as _, div, px, rgb};
 
-use super::{BAR_ICON_SIZE, CARD_RADIUS, LG, ROW_ICON_SIZE, ROW_TITLE_SIZE, SM, TOP_CONTROL, XS};
+use super::{LG, ROW_ICON_SIZE, ROW_TITLE_SIZE, SM, XS};
 use crate::assets;
 use crate::phone::colors::Palette;
 
@@ -63,21 +63,6 @@ pub(in crate::phone) fn disclosure(expanded: Option<bool>, p: &Palette) -> AnyEl
 pub(in crate::phone) fn folder_icon(expanded: bool) -> Icon {
     let icon = if expanded { IconName::FolderOpen } else { IconName::Folder };
     Icon::new(icon).with_size(ROW_ICON_SIZE).flex_none().text_color(rgb(FOLDER_COLOR))
-}
-
-/// A switch between ways to show the same things, as the desktop's button
-/// groups: its `buttons` (each a [`switch_button`]) side by side.
-pub(in crate::phone) fn switch<const N: usize>(id: impl Into<ElementId>, buttons: [Segment; N], p: &Palette) -> Div {
-    let choices = Segmented::new(id, buttons, p.foreground, SM).inset(XS);
-    h_flex().flex_none().w(TOP_CONTROL * N as f32).rounded(CARD_RADIUS).bg(p.elevated).child(choices)
-}
-
-/// A button of a [`switch`], `id`, showing `icon`, filled while `chosen`,
-/// doing `on_click` when tapped.
-pub(in crate::phone) fn switch_button(id: impl Into<ElementId>, icon: IconName, chosen: bool, p: &Palette, on_click: impl Fn(&ClickEvent, &mut Window, &mut App) + 'static) -> Segment {
-    let color = if chosen { p.foreground } else { p.muted_foreground };
-    let content = h_flex().h(TOP_CONTROL).justify_center().child(Icon::new(icon).with_size(BAR_ICON_SIZE).text_color(color));
-    Segment::new(id, chosen, content, on_click)
 }
 
 /// The rounded square a project's row starts with, as the desktop's Projects

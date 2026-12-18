@@ -247,7 +247,7 @@ impl Render for RunView {
         let errors = [self.action_error.clone(), self.read_error.clone()].into_iter().flatten().map(|error| ui::note(error, p.danger, &p).id("run-error").test_support());
         let shells = self.seen.is_some().then(|| self.shells(&p, cx));
         let body = ui::page().children(state).children(errors).child(output).children(shells);
-        let refresh = ui::header_button("refresh-run", IconName::RefreshCw, &p).on_click(cx.listener(|this, _, _, cx| this.refresh(cx)));
+        let refresh = ui::header_button("refresh-run", IconName::RefreshCw, "Refresh", &p).on_click(cx.listener(|this, _, _, cx| this.refresh(cx)));
         let header = ui::header(Some(ui::back(cx)), format!("{} · Run", self.target.project.name), Some(refresh.into_any_element()), &p);
         ui::screen("run", header, body)
     }

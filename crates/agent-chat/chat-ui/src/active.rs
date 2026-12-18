@@ -99,6 +99,12 @@ impl ActiveDot {
 }
 
 impl AppStore {
+    /// Apply the chat's idle timeout to a saved list on a host watcher,
+    /// even when the chat itself has not been opened this session.
+    pub fn live_active_threads(&self, active: Vec<ActiveThread>, shown: Option<&ThreadId>) -> Vec<ActiveThread> {
+        without_idle(active, &self.workspace.threads, shown, now_ms())
+    }
+
     /// The dots of the chat `scope` of the folder whose host project `in_folder` tells
     /// apart, which shows `shown`: one for each of its `active` threads, in their order,
     /// then one for each other thread at work, of those it lists: of the folder, which

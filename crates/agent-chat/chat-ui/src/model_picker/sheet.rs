@@ -247,7 +247,7 @@ fn choice(
                 .children(detail.map(|detail| div().text_size(DETAIL_SIZE).text_color(detail_color).child(detail))),
         )
         .when(chosen, |d| d.child(Icon::new(IconName::Check).size(CHECK_SIZE).text_color(p.accent)));
-    code_code_touch_kit::pressable(id, content, p.touch, p.hover, on_click)
+    code_code_touch_kit::pressable(id, content, p.touch, p.foreground, on_click)
 }
 
 /// A setting, `id`, saying `label` with its `value` and a chevron to its
@@ -261,7 +261,7 @@ fn setting(id: &'static str, label: &'static str, value: &str, p: &Palette, on_c
         .child(div().flex_1().text_size(TITLE_SIZE).child(label))
         .child(div().text_size(TITLE_SIZE).text_color(p.muted_foreground).child(value.to_owned()))
         .child(Icon::new(IconName::ChevronRight).size(CHECK_SIZE).text_color(p.muted_foreground));
-    code_code_touch_kit::pressable(id, content, p.touch, p.hover, on_click)
+    code_code_touch_kit::pressable(id, content, p.touch, p.foreground, on_click)
 }
 
 /// A number of the thread's, `label` with its `value`.

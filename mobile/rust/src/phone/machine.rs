@@ -10,7 +10,6 @@ use gpui_kit::{AnyElement, AppContext as _, Context, Entity, EventEmitter, IntoE
 
 use super::{Ask, PhoneScreen, ui};
 use crate::fleet::Fleet;
-use crate::keyboard::{self, Field, Followed};
 use crate::machine::{Connection, Machine};
 use crate::phone::colors::Palette;
 
@@ -22,7 +21,6 @@ pub(super) struct MachineScreen {
     password: Entity<InputState>,
     /// Why what the user asked didn't happen.
     error: Option<String>,
-    _keyboard: Followed,
 }
 
 impl EventEmitter<Ask> for MachineScreen {}
@@ -39,15 +37,14 @@ impl MachineScreen {
             cx.notify();
         })
         .detach();
-        let password = cx.new(|cx| InputState::new(window, cx).masked(true));
+        let password = cx.new(|cx| InputState::new(window, cx).masked(true).input_action(gpui_kit::TextInputAction::Go));
         cx.subscribe_in(&password, window, |this, _, event: &InputEvent, window, cx| {
             if let InputEvent::PressEnter { .. } = event {
                 this.sign_in(window, cx);
             }
         })
         .detach();
-        let keyboard = keyboard::follow(&password, Field::Password, window, cx);
-        let screen = Self { fleet, machine, password, error: None, _keyboard: keyboard };
+        let screen = Self { fleet, machine, password, error: None };
         screen.focus_password(window, cx);
         screen
     }
@@ -138,7 +135,7 @@ impl Render for MachineScreen {
                 self.retry(format!("{} isn't reachable: {reason}.{again}", profile.name), p.danger, &p)
             }
         };
-        let forget = ui::header_button("forget", IconName::X, &p).tooltip("Forget this machine").on_click(cx.listener(|this, _, _, cx| this.forget(cx)));
+        let forget = ui::icon_action("forget", gpui_kit_material::icons::Icon::new(IconName::X.path()), "Forget this machine", &p, cx.listener(|this, _, _, cx| this.forget(cx)));
         let header = ui::header(Some(ui::back(cx)), profile.name.clone(), Some(forget.into_any_element()), &p);
         let body = ui::page().children(shown).children(self.error.clone().map(|error| ui::note(error, p.danger, &p)));
         ui::screen("machine", header, body)
