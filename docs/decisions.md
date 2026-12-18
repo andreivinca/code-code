@@ -668,3 +668,25 @@ Short records of choices that are not obvious from the code. Newest last.
   than shown the project instead. The thread switch moves to the window's title bar, since it
   chooses what the project shows as well as what the chat shows; the thread's title stays in
   the chat's header, with where the thread works.
+- **Follow-up (remediation, [plan](thread-workspaces-remediation.md)):** where a thread works has
+  a revision, which the host raises at each change. A move before the first message
+  (`ChooseThreadWorkspace`, which makes a worktree chosen at once), the first message
+  (`SendMessageAt`) and an action on the thread's workspace from another machine (`AttachThread`,
+  `ThreadTool`, remote protocol 3) name the revision they were made for, and are refused, changing
+  nothing, once it is stale; a client looks again rather than guessing. The engine keeps each
+  project's workspaces by what they are (the original, a checkout two of its threads share, a
+  plugin's instance of one thread, a destination on another machine), finds a thread's without
+  showing it, and the window shows it only while no other choice came since, saying so while it
+  opens or when it cannot (Retry, Open Original); clicking a project shows its own files. What a
+  chat asks for a thread (a file, Changes, a command) is carried out in that thread's workspace.
+  MCP calls go by what each tool acts on and who calls: a thread's agent acts on its workspace,
+  any other caller on the project shown, never on what the IDE shows by accident. Chats and what
+  is remembered of them belong to an exact owner, so two projects of one folder, and machines with
+  the same paths, keep theirs apart. The desktop, the phone and MCP make a new thread the same way:
+  the project's plugin lists and sets up its choices on the project's machine, and a person is
+  asked only when there is something to choose. Closing a project reviews what is unsaved in all
+  its workspaces, here or on its machine, and discards only what was reviewed. A branch switch of
+  a checkout and an agent's turn there exclude each other, each refused while the other runs.
+  Still open: the stricter clean-tree rule for switching, moving a started conversation, linking a
+  checkout already listed as a project of its own (refused for now), and what to do with
+  finished worktrees.

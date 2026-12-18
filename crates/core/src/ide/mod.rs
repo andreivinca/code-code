@@ -12,6 +12,8 @@ mod active_chat_threads;
 mod activity;
 mod chat;
 mod chat_agent_choices;
+mod checkouts;
+mod close;
 mod dependencies;
 mod entries;
 mod forms;
@@ -29,8 +31,10 @@ use std::rc::Rc;
 use anyhow::Context as _;
 
 pub use activity::{Activity, Happening, What};
+pub use checkouts::{checkout_root, checkout_switched, switch_checkout_branch};
+pub use close::{CloseDecision, CloseReview, DirtyDocument, ProjectReview};
 pub use entries::{MachineEntry, ProjectEntry};
-pub use thread_workspaces::{BindingState, ThreadBinding, ThreadCheckout};
+pub use thread_workspaces::{BindingState, PreparedTarget, RemoteDestination, ResolvedWorkspace, ThreadBinding, ThreadCheckout, WorkspaceKey, WorkspaceRequest};
 pub use worktrees::WorktreeSwitch;
 
 use crate::events::{Event, Events, FrontendId};
@@ -40,10 +44,11 @@ use crate::plugin::remote::{LocalFuture, reached_through};
 use crate::plugin::{FOLDER_KIND, Plugins};
 use crate::project;
 use crate::runtime::{Model, WeakModel};
-use crate::state::{AppState, SavedProject, SavedRemote, SharedState, Unreadable};
+use crate::state::{AppState, ChatProject, SavedProject, SavedRemote, SharedState, Unreadable};
 use crate::workspace::{Focus, Session, Workspace};
 use entries::describe;
 use machines::{follow_machine, restore_machine, restore_remote};
+use thread_workspaces::Presented;
 
 /// A project the engine was asked to open, and whether that added it to the list.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -80,9 +85,8 @@ pub struct Ide {
     /// The thread of the chat shown that the window's Chat panel is asked to open,
     /// until the window takes it.
     chat_thread: Option<String>,
-    /// The thread whose own workspace shows with the project shown; `None` shows the
-    /// project's original workspace.
-    selected_thread: Option<String>,
+    /// Which workspace of the project shown shows, and for which thread of its chat.
+    presented: Presented,
 }
 
 /// A part of the last session that could not be brought back.
@@ -197,7 +201,7 @@ impl Ide {
             activity: activity.clone(),
             not_restored,
             chat_thread: None,
-            selected_thread: None,
+            presented: Presented::default(),
         });
         activity::watch(&ide, &activity);
         let machines: Vec<_> = ide.read().machines.iter().map(|entry| entry.machine.clone()).collect();
@@ -269,8 +273,8 @@ impl Ide {
         self.frontend
     }
 
-    /// The workspace shown: the active project's (its selected thread's own, when that
-    /// thread works in one), else the start page's while it exists.
+    /// The workspace shown: the active project's (the one presented with it), else the
+    /// start page's while it exists.
     pub fn current(&self) -> Option<WorkspaceHandle> {
         match self.active {
             Some(ix) => self.shown_handle(ix),
@@ -332,9 +336,23 @@ impl Ide {
         project.workspace = Some(workspace);
     }
 
-    /// Show the project at `ix`, loading it the first time; a remote project
-    /// connects the first time.
+    /// Show the project at `ix` with its original workspace, loading it the first
+    /// time; a remote project connects the first time.
     pub fn activate(&mut self, ix: usize) -> anyhow::Result<()> {
+        let local = self.enter(ix)?;
+        self.presented = Presented::default();
+        if let Some(workspace) = local {
+            workspace.update(|w| w.request_focus(Focus::Default));
+        }
+        self.persist();
+        self.changed();
+        Ok(())
+    }
+
+    /// Make the project at `ix` the one shown, its original loaded (connected, for a
+    /// remote project), nothing focused or saved yet; its original, for a project of this
+    /// machine.
+    fn enter(&mut self, ix: usize) -> anyhow::Result<Option<Model<Workspace>>> {
         anyhow::ensure!(ix < self.projects.len(), "No project {ix}");
         let local = match self.projects[ix].remote() {
             Some(remote) => {
@@ -347,18 +365,11 @@ impl Ide {
             start.update(Workspace::shutdown);
         }
         self.active = Some(ix);
-        self.selected_thread = None;
-        if let Some(workspace) = local {
-            let in_files = self.plugins.works_in_files(&self.projects[ix].kind);
+        if local.is_some() && self.plugins.works_in_files(&self.projects[ix].kind) {
             let project = &mut self.projects[ix];
-            if in_files {
-                project.detail = describe(&project.path);
-            }
-            workspace.update(|w| w.request_focus(Focus::Default));
+            project.detail = describe(&project.path);
         }
-        self.persist();
-        self.changed();
-        Ok(())
+        Ok(local)
     }
 
     /// Open (or show, if open) the project at `path` and say where it is in the list:
@@ -370,18 +381,21 @@ impl Ide {
     }
 
     /// Where the project at `path` is in the list, added to it (and loaded) when it is
-    /// not there yet; the project shown stays.
+    /// not there yet; the project shown stays. Refused for a checkout a project opened for
+    /// a thread of its own, so that one file has one writer.
     pub fn add_project(&mut self, path: PathBuf) -> anyhow::Result<Opened> {
         let path = paths::canonical_or_normalized(&path);
         let here = |p: &ProjectEntry, path: &Path| !p.is_remote() && same_path(&p.path, path);
         if let Some(index) = self.projects.iter().position(|p| here(p, &path)) {
             return Ok(Opened { index, added: false });
         }
+        self.ensure_no_thread_holds(&path)?;
         let opened = self.plugins.open(&path, self.plugins.kind_of(&path))?;
         // Opening spells the path canonically, which may name a project open already.
         if let Some(index) = self.projects.iter().position(|p| here(p, opened.path())) {
             return Ok(Opened { index, added: false });
         }
+        self.ensure_no_thread_holds(opened.path())?;
         self.projects.push(ProjectEntry::new(opened.path().to_path_buf(), opened.kind(), self.plugins.works_in_files(opened.kind())));
         let index = self.projects.len() - 1;
         self.attach(index, opened);
@@ -389,6 +403,14 @@ impl Ide {
         self.changed();
         self.install_missing_tools();
         Ok(Opened { index, added: true })
+    }
+
+    /// Fail when a project opened its checkout at `path` for a thread of its own.
+    fn ensure_no_thread_holds(&self, path: &Path) -> anyhow::Result<()> {
+        match self.checkout_owner(path) {
+            Some(owner) => anyhow::bail!("{} is open as a thread's workspace of {owner}: close {owner} to open it as a project of its own", path.display()),
+            None => Ok(()),
+        }
     }
 
     /// Close the project at `ix`. One with unsaved changes closes only when `discard`
@@ -406,29 +428,30 @@ impl Ide {
         let Some(machine) = self.machine(&location) else {
             return Box::pin(ready(self.remove_project(ix)));
         };
-        let path = project.path.clone();
-        let closing = machine.close_project(path.clone(), discard);
+        let owner = project.chat_project();
+        let closing = machine.close_project(project.path.clone(), discard);
         let this = self.this.clone();
         Box::pin(async move {
             closing.await?;
-            this.update(|ide| match ide.project_at(Some(&location), &path) {
-                Some(ix) => ide.remove_project(ix),
-                None => Ok(()),
-            })?
+            this.update(|ide| ide.closed_there(&owner))?
         })
+    }
+
+    /// Take the project `owner` off the list, its machine having closed it there;
+    /// nothing when it left the list meanwhile.
+    fn closed_there(&mut self, owner: &ChatProject) -> anyhow::Result<()> {
+        match self.owner_index(owner) {
+            Ok(ix) => self.remove_project(ix),
+            Err(_) => Ok(()),
+        }
     }
 
     /// Close the project of this machine at `ix`; one with unsaved changes only when
     /// `discard` says to throw them away. The error lists the files they are in.
     pub fn close_local_project(&mut self, ix: usize, discard: bool) -> anyhow::Result<()> {
-        let project = self.projects.get(ix).ok_or_else(|| anyhow::anyhow!("No project {ix}"))?;
-        anyhow::ensure!(!project.is_remote(), "{} is a project of another machine", project.name);
-        let unsaved = project.unsaved_files();
-        if !discard && !unsaved.is_empty() {
-            let files: Vec<String> = unsaved.iter().map(|path| path.display().to_string()).collect();
-            anyhow::bail!("{} file(s) of {} have unsaved changes: {}. Save them first, or discard them", files.len(), project.name, files.join(", "));
-        }
-        self.remove_project(ix)
+        let review = self.review_close(ix)?;
+        let decision = if discard { CloseDecision::Discard } else { CloseDecision::Clean };
+        self.close_reviewed(&review, decision)
     }
 
     /// Take the project at `ix` off the list, and show its neighbour when it was shown.
@@ -460,7 +483,7 @@ impl Ide {
     fn detach_project(&mut self, ix: usize) {
         self.projects.remove(ix).shutdown();
         if self.active == Some(ix) {
-            self.selected_thread = None;
+            self.presented = Presented::default();
         }
         self.active = match self.active {
             Some(a) if a == ix => None,

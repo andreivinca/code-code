@@ -6,21 +6,20 @@
 //! anything for it.
 //!
 //! A thread its chat bound to a workspace of the project's (a worktree of its own, a model
-//! of its own) says so to the chat's host, which is asked once for each thread: its calls
+//! of its own) says so to the chat's host, which is asked at every call: its calls
 //! act on that workspace, whichever one the user is looking at. The host also says who
 //! made the thread, a machine's Lead or a project's chat, which decides what the handshake
 //! tells its agent; a caller of no thread gets the facts only.
 
-use std::cell::RefCell;
-use std::collections::HashMap;
 use std::path::PathBuf;
 
 use anyhow::Context as _;
 use code_code_chat::bindings::{self, ThreadRecord};
 use code_code_core::Ide;
 use code_code_core::chat::open_here;
-use code_code_core::ide::{BindingState, ThreadBinding};
+use code_code_core::ide::ThreadBinding;
 use code_code_core::plugin::Provisioning;
+use code_code_core::plugin::remote::LocalFuture;
 use code_code_core::runtime::Model;
 use code_code_core::workspace::{Workspace, WorkspaceState};
 use loft_protocol::ChatRole;
@@ -76,12 +75,25 @@ impl Origin {
     }
 }
 
-/// What the chat's host said of the threads of callers, kept once it can no longer
-/// change: who made each, and the workspace it works in, made or none.
-#[derive(Default)]
-pub(crate) struct Threads(RefCell<HashMap<String, ThreadRecord>>);
+/// Where what the chat's host keeps of callers' threads comes from. It is asked afresh for
+/// every call: where a thread works changes while its agent works.
+pub(crate) struct Threads(Box<dyn Fn(String) -> LocalFuture<anyhow::Result<ThreadRecord>>>);
 
 impl Threads {
+    /// This machine's chat host.
+    pub(crate) fn of_host() -> Threads {
+        Threads(Box::new(|thread| Box::pin(async move { bindings::record(open_here()?, thread).await })))
+    }
+
+    /// The records `kept`, for tests: a thread not among them is unknown to the host.
+    #[cfg(test)]
+    pub(crate) fn kept(kept: Vec<ThreadRecord>) -> Threads {
+        Threads(Box::new(move |thread| {
+            let record = kept.iter().find(|record| record.thread == thread).cloned();
+            Box::pin(async move { record.ok_or_else(|| anyhow::anyhow!("No thread {thread}")) })
+        }))
+    }
+
     /// What the host keeps of the thread of the caller from `origin`; `None` for a caller
     /// of no thread. Fails when the host cannot say: the call must not act on another
     /// workspace than its thread's.
@@ -89,19 +101,8 @@ impl Threads {
         let Some(thread) = origin.thread.clone() else {
             return Ok(None);
         };
-        if let Some(kept) = self.0.borrow().get(&thread) {
-            return Ok(Some(kept.clone()));
-        }
-        let record = bindings::record(open_here()?, thread.clone()).await.with_context(|| format!("The chat's host could not say where thread {thread} works"))?;
-        self.remember(record.clone());
+        let record = (self.0)(thread.clone()).await.with_context(|| format!("The chat's host could not say where thread {thread} works"))?;
         Ok(Some(record))
-    }
-
-    /// Keep `record`, unless the workspace of its thread may still change.
-    pub(crate) fn remember(&self, record: ThreadRecord) {
-        if record.binding.as_ref().is_none_or(|binding| binding.state == BindingState::Ready) {
-            self.0.borrow_mut().insert(record.thread.clone(), record);
-        }
     }
 }
 

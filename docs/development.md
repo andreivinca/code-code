@@ -81,13 +81,46 @@ are not committed.
 
 ## Adding an MCP tool
 
-1. Add it to `Tool` in `crates/mcp/src/tools.rs`: the variant, its entry in `Tool::ALL`, its
-   name and its definition (description, JSON schema).
+1. Add it to `Tool` in `crates/mcp/src/tools/mod.rs`: the variant, its entry in `Tool::ALL`, its
+   name, its definition (description, JSON schema) and its `Scope` in `Tool::scope`, which
+   decides what a call acts on: nothing of a project, a project's entry, its owner, the
+   workspace the caller's thread works in, or what a workspace shows here.
 2. Handle it in `call_tool` in `crates/mcp/src/handlers/mod.rs`, with a function of its own in
-   the handler file for what it acts on, reading the arguments through `ToolArgs` and calling
-   engine methods. A call that waits for the engine awaits `wait_until`. Its JSON goes in
-   `reports.rs` when another tool answers the same way.
+   the handler file for what it acts on, reading the arguments through `ToolArgs` and acting
+   on the `Target` the call was routed to, never on the project the IDE shows. Paths go
+   through the target (`Target::path`, `Target::file`), which refuses one outside it. A call
+   that waits for the engine awaits `wait_until`. Its JSON goes in `reports.rs` when another
+   tool answers the same way.
 3. Document it in [mcp.md](mcp.md) and the README's tool table.
+
+## Testing threads' workspaces
+
+What a thread works in crosses the chat's host, the engine, the MCP server, the remote protocol
+and three clients, so its tests sit where each rule is decided, on real Git repositories in
+temporary folders and fake agents, never on the user's chat home:
+
+- the host (`crates/agent-chat/core`): revisions of where a thread works, moves before the first
+  message, refusals once it started, branch switches of shared checkouts;
+- the engine (`ide/thread_workspaces`, `ide/close.rs`): which workspace a thread resolves to,
+  sharing a checkout, retargeting, closing what was reviewed;
+- the MCP server (`handlers/mod.rs`): what a thread's agent acts on whatever the IDE shows, and
+  what an external client acts on;
+- the remote plugin and protocol: old and new layouts, two clients, late answers;
+- the phone (`mobile/rust/src/phone/tests.rs`): tapped through on the scripted machine, which
+  answers threads' requests as code-code does, with core's own choices and checks.
+
+Before handing work over, run:
+
+```sh
+cargo check --locked -p code-code --no-default-features
+cargo clippy --locked --workspace --all-targets
+cargo test --locked --workspace -j 3 --no-fail-fast
+cargo test --locked -p code-code-mobile --features preview --lib
+git diff --check
+```
+
+A scripted or unit test is evidence for what it runs only: check the window, Android, iOS and
+SSH by hand, and say which were not checked.
 
 ## Adding a project plugin
 

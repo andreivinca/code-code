@@ -96,7 +96,12 @@ pub(super) fn group(rows: impl IntoIterator<Item = AnyElement>, p: &Palette) -> 
 
 /// A page of groups, one under the other, clear of the screen's sides.
 pub(super) fn page() -> Div {
-    v_flex().px(LG).pt(SM).pb(XL).gap(XL)
+    page_blocks().px(LG).pt(SM).pb(XL)
+}
+
+/// Groups one under the other, as far apart as on a page.
+pub(super) fn page_blocks() -> Div {
+    v_flex().gap(XL)
 }
 
 /// A note under a group, saying `text`.

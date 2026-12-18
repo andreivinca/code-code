@@ -12,24 +12,15 @@ use super::Shell;
 use crate::ui::prompts::{self, SaveChoice};
 use crate::updates;
 
-/// How closing goes on after the user was asked to save first.
-#[derive(Clone, Copy, PartialEq, Eq)]
-pub(super) enum Closing {
-    /// The files were saved.
-    Saved,
-    /// The user chose to throw the unsaved changes away.
-    Discarding,
-}
-
 /// Wait for the user's `answer` to "save before closing?" and, when it is to save, for
-/// `workspaces` to save all their files. Says how to go on closing; `None`, not at all,
-/// after Cancel, and while a file the user chose to save is still unsaved, which
-/// `events` tells them.
-pub(super) async fn saved_or_discarded(answer: impl Future<Output = SaveChoice>, workspaces: impl FnOnce() -> Vec<WorkspaceHandle>, events: Events) -> Option<Closing> {
+/// `workspaces` to save all their files. Says whether to go on closing: not after
+/// Cancel, nor while a file the user chose to save is still unsaved, which `events`
+/// tells them.
+async fn saved_or_discarded(answer: impl Future<Output = SaveChoice>, workspaces: impl FnOnce() -> Vec<WorkspaceHandle>, events: Events) -> bool {
     match answer.await {
-        SaveChoice::Cancel => None,
-        SaveChoice::Discard => Some(Closing::Discarding),
-        SaveChoice::Save => saved_all(&workspaces(), &events).await.then_some(Closing::Saved),
+        SaveChoice::Cancel => false,
+        SaveChoice::Discard => true,
+        SaveChoice::Save => saved_all(&workspaces(), &events).await,
     }
 }
 
@@ -105,7 +96,7 @@ fn ask_to_save_then(ide: &Model<Ide>, window: &mut Window, cx: &mut App, then: i
     let events = ide.read().events().clone();
     window
         .spawn(cx, async move |cx| {
-            if saved_or_discarded(answer, || ide.read().loaded(), events).await.is_some() {
+            if saved_or_discarded(answer, || ide.read().loaded(), events).await {
                 let _ = cx.update(|window, cx| then(window, cx));
             }
         })

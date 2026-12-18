@@ -3,28 +3,26 @@
 
 use std::time::Instant;
 
-use code_code_core::Ide;
-use code_code_core::runtime::Model;
 use code_code_core::workspace::Workspace;
 use serde_json::Value;
 
-use super::{path_and_workspace, resolve, timeout, wait_until};
+use super::{Target, timeout, wait_until};
 use crate::ToolArgs;
 use crate::reports;
 
 /// The problems the language server finds now in a file, a folder or the whole
 /// project, once it has caught up with the last changes (or the timeout passed:
 /// then it answers with what the server told so far, and says so).
-pub(super) async fn get_diagnostics(ide: &Model<Ide>, args: &ToolArgs) -> anyhow::Result<Value> {
+pub(super) async fn get_diagnostics(target: &Target, args: &ToolArgs) -> anyhow::Result<Value> {
     let filter = reports::LiveFilter::named(args.text("severity").unwrap_or("problems"))?;
     let max_diagnostics = args.count("max_diagnostics").unwrap_or(100);
     let (scope, workspace) = match args.text("path") {
         Some(_) => {
-            let (path, workspace) = path_and_workspace(ide, args)?;
+            let (path, workspace) = target.file(args)?;
             anyhow::ensure!(path.exists(), "No such file or folder: {}", path.display());
             (Some(path), workspace)
         }
-        None => (None, resolve(ide, args)?),
+        None => (None, target.workspace()?),
     };
     let scope = scope.as_deref();
     let deadline = Instant::now() + timeout(args, 120);

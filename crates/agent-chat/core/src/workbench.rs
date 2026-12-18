@@ -136,7 +136,7 @@ impl Core {
         let rows: Vec<serde_json::Value> = threads
             .iter()
             .filter(|t| project.is_none_or(|p| &t.project_id == p))
-            .filter(|t| owner.is_none_or(|owner| project_threads::belongs_to(t, owner)))
+            .filter(|t| owner.is_none_or(|owner| t.belongs_to_project(owner, None)))
             .filter(|t| {
                 q.as_ref()
                     .is_none_or(|q| t.title.to_lowercase().contains(q))

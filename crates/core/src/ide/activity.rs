@@ -31,6 +31,8 @@ pub struct Happening {
     pub seq: u64,
     /// The project it happened in: its path; `None` when no project says.
     pub project: Option<PathBuf>,
+    /// The workspace it happened in; `None` when it happened in none.
+    pub workspace: Option<WorkspaceId>,
     pub what: What,
 }
 
@@ -83,11 +85,13 @@ impl Activity {
         self.kept.front().map_or(self.next, |happening| happening.seq)
     }
 
-    fn log(&mut self, project: Option<PathBuf>, what: What) {
+    fn log(&mut self, workspace: Option<&Workspace>, what: What) {
         if self.kept.len() == KEPT {
             self.kept.pop_front();
         }
-        self.kept.push_back(Happening { seq: self.next, project, what });
+        let project = workspace.and_then(|workspace| workspace.project_info()).map(|project| project.path.clone());
+        let workspace = workspace.map(|workspace| workspace.id());
+        self.kept.push_back(Happening { seq: self.next, project, workspace, what });
         self.next += 1;
     }
 
@@ -99,15 +103,14 @@ impl Activity {
         }
         for failure in batch.errors {
             let failed_in = workspaces.iter().find(|w| Some(w.read().id()) == failure.workspace);
-            let project = failed_in.and_then(|w| w.read().project_info().map(|project| project.path.clone()));
-            self.log(project, failure.what);
+            self.log(failed_in.map(|w| w.read()).as_deref(), failure.what);
         }
         for workspace in workspaces.iter().filter(|w| batch.changed.contains(&w.read().id())) {
             let workspace = workspace.read();
             let now = Snapshot::of(&workspace);
             if let Some(before) = seen.get(&workspace.id()) {
                 for what in now.since(before) {
-                    self.log(now.project.clone(), what);
+                    self.log(Some(&workspace), what);
                 }
             }
             seen.insert(workspace.id(), now);
@@ -185,7 +188,6 @@ fn keep_up(seen: &mut HashMap<WorkspaceId, Snapshot>, workspaces: &[Model<Worksp
 
 /// What the log compares of a workspace.
 struct Snapshot {
-    project: Option<PathBuf>,
     terminals: Vec<TerminalState>,
     /// The paused app, why, and where: file and line.
     paused: Option<Pause>,
@@ -229,7 +231,6 @@ impl Snapshot {
             Pause { app: paused.app, reason: paused.reason, file, line: top.map_or(0, |frame| frame.line) }
         });
         Self {
-            project: workspace.project_info().map(|project| project.path.clone()),
             terminals,
             paused,
             unsaved: workspace.docs().iter().filter(|doc| doc.is_dirty()).map(|doc| doc.path.clone()).collect(),

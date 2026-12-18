@@ -20,6 +20,7 @@ pub mod git;
 pub mod handle;
 pub mod ide;
 pub mod install;
+pub mod kept_chats;
 pub mod language_server;
 pub mod paths;
 pub mod plugin;

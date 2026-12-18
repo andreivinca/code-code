@@ -24,6 +24,7 @@ use crate::chat::ChatLink;
 use crate::events::{Events, FrontendId, WorkspaceId};
 use crate::ide::ThreadBinding;
 use crate::plugin::view::{Form, FormValues};
+use crate::plugin::{PreparedThread, ThreadChoices};
 use crate::runtime::Model;
 use crate::workspace::{Command, Pending, WorkspaceState};
 
@@ -79,8 +80,17 @@ pub trait AgentTools {
     fn call_in_thread(&self, binding: ThreadBinding, name: String, args: Value) -> LocalFuture<Result<Value, String>>;
 
     /// What a person's new thread of the chat of `project`, open here, is made with, as
-    /// its plugin proposes it: the chat adapter's `PersonThread`, as JSON.
+    /// its plugin proposes it: the chat adapter's `PersonThread`, as JSON. For clients
+    /// as old as protocol 2, which ask nothing else.
     fn new_thread(&self, project: PathBuf) -> LocalFuture<Result<Value, String>>;
+
+    /// The workspaces a new thread of the chat of `project`, open here, can work in, as
+    /// its plugin offers them now.
+    fn thread_choices(&self, project: PathBuf) -> LocalFuture<Result<ThreadChoices, String>>;
+
+    /// The workspace of a person's new thread of the chat of `project`, open here, of
+    /// the choice `choice`, checked and set up with `values` of its form.
+    fn configure_thread(&self, project: PathBuf, choice: String, values: FormValues) -> LocalFuture<Result<PreparedThread, String>>;
 }
 
 /// A plugin's answer to an MCP tool call.
@@ -180,8 +190,18 @@ pub trait RemoteMachine {
     fn open_flow(&self, opening: Opening) -> Box<dyn Flow>;
 
     /// Close its project at `path` there. One with unsaved changes there closes only
-    /// when `discard` says to throw them away; the error lists the files they are in.
+    /// when `discard` says to throw them away, as reviewed there for this call; the
+    /// error lists the files they are in.
     fn close_project(&self, path: PathBuf, discard: bool) -> LocalFuture<anyhow::Result<()>>;
+
+    /// What its project at `path` has unsaved in all its workspaces there, those no
+    /// client shows too, reviewed there to close it by ([`Self::close_reviewed`]);
+    /// `None` when its code-code is too old to review it.
+    fn review_close(&self, path: PathBuf) -> LocalFuture<anyhow::Result<Option<RemoteCloseReview>>>;
+
+    /// Close the project the review `review` reviewed there, as `how` says, unless it
+    /// changed since: then it stays open, and is to be reviewed again.
+    fn close_reviewed(&self, review: u64, how: ReviewedClose) -> LocalFuture<anyhow::Result<()>>;
 
     /// The forms its plugins make projects from (a SQL server's), by the kind of
     /// project, once it said; empty until then.
@@ -228,6 +248,41 @@ pub struct RemoteProjectInfo {
     pub detail: String,
 }
 
+/// The thread a copy of a thread's workspace of a remote project is attached as, and the
+/// revision of where that thread works it was found at: the machine there attaches it,
+/// and runs tools on it, only while the thread still works there at that revision.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct ThreadTarget {
+    pub thread: String,
+    pub revision: u64,
+}
+
+/// What a project of another machine has unsaved in all its workspaces there, as that
+/// machine reviewed it to close the project ([`RemoteMachine::review_close`]).
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct RemoteCloseReview {
+    /// The review that machine keeps, which [`RemoteMachine::close_reviewed`] names.
+    pub review: u64,
+    pub unsaved: Vec<UnsavedDocument>,
+}
+
+/// A document with unsaved changes, as a review found it.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct UnsavedDocument {
+    pub path: PathBuf,
+    /// Which of its project's workspaces holds it, for people.
+    pub place: String,
+}
+
+/// How a project reviewed on its machine closes.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub enum ReviewedClose {
+    /// Saving the reviewed workspaces first; it stays open when one cannot be saved.
+    Save,
+    /// Throwing away what the review listed.
+    Discard,
+}
+
 /// Whether a remote workspace can be reached.
 #[derive(Clone, Debug, PartialEq)]
 pub enum Connection {
@@ -271,14 +326,30 @@ pub trait RemoteWorkspace {
     /// Run MCP tool `name` with `args` where it runs.
     fn call_tool(&self, name: String, args: Value) -> LocalFuture<anyhow::Result<Value>>;
 
-    /// The workspace thread `thread` of its project's chat works in where it runs, as
-    /// the chat's host there says: a workspace of its own here, not connected yet,
-    /// attached as that thread's each time it connects. Its path stays its project's.
-    fn thread_workspace(&self, thread: String) -> Rc<dyn RemoteWorkspace>;
+    /// The workspace the thread of `target` of its project's chat works in where it
+    /// runs, as the chat's host there says: a workspace of its own here, not connected
+    /// yet, attached as that thread's each time it connects, while the thread still
+    /// works there at that revision. Its path stays its project's.
+    fn thread_workspace(&self, target: ThreadTarget) -> Rc<dyn RemoteWorkspace>;
+
+    /// For a thread's workspace ([`Self::thread_workspace`]): the thread it is attached
+    /// as from now on, whichever of the threads working there; `None` when none works
+    /// there any more, so that it does not connect again.
+    fn retarget(&self, target: Option<ThreadTarget>);
 
     /// What a person's new thread of its project's chat is made with where it runs, as
     /// the project's plugin there proposes it: the chat adapter's `PersonThread`, as JSON.
+    /// What a code-code there too old to list its choices answers.
     fn new_thread(&self) -> LocalFuture<anyhow::Result<Value>>;
+
+    /// The workspaces a new thread of its project's chat can work in where it runs, as
+    /// the project's plugin there offers them now; `None` when code-code there is too
+    /// old to list them, which only proposes its default ([`Self::new_thread`]).
+    fn thread_choices(&self) -> LocalFuture<anyhow::Result<Option<ThreadChoices>>>;
+
+    /// The workspace of a person's new thread of its project's chat, of the choice
+    /// `choice`, checked and set up with `values` of its form where it runs.
+    fn configure_thread(&self, choice: String, values: FormValues) -> LocalFuture<anyhow::Result<PreparedThread>>;
 
     /// Open the project at `path` of the same machine (a worktree of this one, say).
     fn open_project(&self, path: PathBuf) -> LocalFuture<anyhow::Result<RemoteProject>>;

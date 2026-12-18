@@ -33,8 +33,11 @@ code-code hook post-edit       # Claude Code PostToolUse hook: the errors a file
   branch, in every machine of the list. The list is a tree that follows the Lead: the
   projects of the machine whose Lead the Lead panel shows come first, under the
   **Projects** heading below the search, then each machine it added. A project's row shows
-  its kind's icon, its name over the dots of its chat's threads, and **Running** or
-  **Building** while its program runs or builds. A machine's row is a band with a
+  its kind's icon, its name, and **Running** or **Building** while its program runs or
+  builds; below it, a row for each active thread of its chat, with its dot and title,
+  highlighted while the project shows it. The chevron at the end of the project's row folds
+  those rows into dots under its name, and unfolds them; with the pointer over the row,
+  **+** starts a new thread there. A machine's row is a band with a
   computer icon, its name and whether it is online (and through which machine it is
   reached); its projects and the machines it added hang below it, further in, with a line
   down from its icon. A machine starts collapsed; click it to expand it, which connects to it
@@ -97,13 +100,24 @@ code-code hook post-edit       # Claude Code PostToolUse hook: the errors a file
   elsewhere is greyed out, since Git checks a branch out in one place at a time. A worktree not
   made yet is made on the branch chosen, in place of a new one. Once the thread has started,
   its agent is told of the switch with its next message. Each name and branch in the menu has
-  a button that copies it. Once made, the project shows that worktree whenever the chat shows
-  the thread, with its own tabs, terminals and Changes; switching threads keeps each one's
+  a button that copies it. A branch switch is refused while an agent works in that checkout
+  (any thread's), and a message sent while the switch runs is refused, to send again. Once made, the project shows that worktree whenever
+  the chat shows the thread, with its own tabs, terminals and Changes; two threads working in
+  the same worktree share its tabs and unsaved edits. Switching threads keeps each one's
   unsaved edits and running apps, and clicking the project in the Projects panel shows its own
-  files again. Other projects' plugins say what their threads work in (a SQL server's thread
-  gets a session of its own). Worktrees are kept under the chat's home folder
-  (`~/.agent-chat/worktrees`) and never deleted by code-code. A remote project's threads work the
-  same way: its machine says what they can work in and keeps their worktrees.
+  files again. While a thread's workspace opens, the project says so in place of its editors,
+  with **Open Original** to show the project's own files instead; when it cannot be opened (its
+  worktree was deleted, its plugin is gone), it says why, with **Retry** and **Open Original**.
+  What the chat opens for a thread (a file, Changes, a subagent, a command to run) opens in the
+  workspace that thread works in, whatever the project shows; if the chat shows another thread
+  by then, nothing opens. A thread's changed-file count is of the checkout it works in, so the
+  project's local threads show the same count. Other projects' plugins say what their threads
+  work in: when a plugin offers more than one place, or settings to fill in, **+** asks where,
+  then the place's settings (a SQL server's thread gets a session of its own, a sandbox asks
+  its name), refusing a required field left empty; **Cancel** makes no thread. Worktrees are
+  kept under the chat's home folder (`~/.agent-chat/worktrees`) and never deleted by
+  code-code. A remote project's threads work the same way: its machine says what they can work
+  in and keeps their worktrees.
 - **Editor** (center) with the **terminal panel** below it: the project's terminals, which run
   where the project runs. The code icon (`</>`) at the right end of the status bar, ☰ > View >
   Editor Area or **View: Toggle Editor Area** hides the two, document tabs and all: the left
@@ -162,14 +176,22 @@ code-code hook post-edit       # Claude Code PostToolUse hook: the errors a file
   .NET SDK (`dotnet` on the `PATH`).
 - Click a project to switch to it. Everything is per project: open files, terminals, running
   apps, Solution Explorer, configuration and startup selection. Switching never stops anything.
-- Under each name: one dot per active thread of the project's chat, as its header shows
-  them (pulsing while it works, orange while it waits for you, blue when it finished unread,
-  white for the thread the chat shows, hollow when idle), then a dot for each other thread
-  working in the project's folder. Hover a dot for its thread's title; click it to open the
-  thread in the project's chat. A dot on the right means unsaved changes. Right-click for Remove Project, Copy Full Path, Open Containing Folder.
-- Closing a project asks first: about its unsaved files when it has any, otherwise
-  whether to close it. Then its processes stop. When a file you chose to save cannot be
-  saved, nothing closes, and the same holds for closing the window.
+  Clicking a project's row (or its number key) shows the project's own files: when its chat
+  showed a thread working elsewhere, the chat goes back to its list of threads.
+- Under each name, or as dots under it when folded: each active thread of the project's chat,
+  as its header shows them (pulsing while it works, orange while it waits for you, blue when it
+  finished unread, white for the thread the chat shows, hollow when idle), then each other
+  thread working in the project's folder. Hover a dot for its thread's title; click a thread's
+  row or dot to open it in the project's chat. The thread each project showed and which
+  projects' threads are folded are remembered, even after a restart. A dot on the right means
+  unsaved changes. Right-click for Remove Project, Copy Full Path, Open Containing Folder.
+- Closing a project asks first: about its unsaved files when it has any, wherever they are
+  (the project's own files, its threads' worktrees or sessions, or the machine it is on),
+  naming where, with **Save All**, **Don't Save** and **Cancel**; otherwise whether to close
+  it. Then its processes stop. When a file you chose to save cannot be saved, nothing closes,
+  and the same holds for closing the window. **Don't Save** discards only what you were
+  asked about: when a file changed while the question was open, nothing closes and an error
+  says so; close the project again to answer for it.
 
 ### SQL servers
 

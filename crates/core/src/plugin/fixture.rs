@@ -31,6 +31,9 @@ pub const SANDBOX: &str = "sandbox";
 /// The id of the sandbox's required field.
 pub const LABEL_FIELD: &str = "label";
 
+/// The id of the sandbox's password, which its thread's settings never hold.
+pub const KEY_FIELD: &str = "key";
+
 /// The agent tool that adds a page to a model and answers how many it has.
 pub const PAGE_TOOL: &str = "write_page";
 
@@ -67,7 +70,7 @@ impl ProjectPlugin for NotebookPlugin {
 
     fn thread_choices(&self, _path: &Path) -> PluginFuture<ThreadChoices> {
         let scratch = ThreadChoice { id: SCRATCH.into(), label: "Scratch".into(), description: "A blank notebook of its own".into(), form: None, provisioning: Provisioning::NewInstance, unavailable: None };
-        let form = Form { title: "Sandbox".into(), fields: vec![FormField::new(LABEL_FIELD, "Label", FieldKind::Text).required()], submit: "Start".into(), test: None };
+        let form = Form { title: "Sandbox".into(), fields: vec![FormField::new(LABEL_FIELD, "Label", FieldKind::Text).required(), FormField::new(KEY_FIELD, "Key", FieldKind::Password)], submit: "Start".into(), test: None };
         let sandbox = ThreadChoice { id: SANDBOX.into(), label: "Sandbox".into(), description: "A labelled notebook of its own".into(), form: Some(form), provisioning: Provisioning::NewInstance, unavailable: None };
         Box::pin(std::future::ready(Ok(ThreadChoices { choices: vec![scratch, sandbox], default: SCRATCH.into(), agent_default: None })))
     }

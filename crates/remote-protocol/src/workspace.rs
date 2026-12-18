@@ -33,7 +33,7 @@ macro_rules! workspace_data {
         /// documents' texts and its terminals' screens changed (they travel apart). A
         /// field that did not change is not on the wire; one that did is, even when its
         /// new value is `null` (a field that became `None`).
-        #[derive(Default, Serialize, Deserialize)]
+        #[derive(Clone, Default, Serialize, Deserialize)]
         pub struct WorkspaceUpdate {
             $(#[serde(default, skip_serializing_if = "Option::is_none", deserialize_with = "present")]
             $field: Option<$ty>,)*
@@ -130,13 +130,13 @@ impl WorkspaceUpdate {
 }
 
 /// How a document's text changed since it was last sent.
-#[derive(Debug, Serialize, Deserialize)]
+#[derive(Clone, Debug, Serialize, Deserialize)]
 struct TextUpdate {
     id: DocumentId,
     change: TextChange,
 }
 
-#[derive(Debug, Serialize, Deserialize)]
+#[derive(Clone, Debug, Serialize, Deserialize)]
 enum TextChange {
     /// The whole text: the document is new to the other side, or its copy cannot be trusted.
     Full(String),
@@ -144,7 +144,7 @@ enum TextChange {
 }
 
 /// How the screen of one of the terminals shown changed since it was last sent.
-#[derive(Debug, Serialize, Deserialize)]
+#[derive(Clone, Debug, Serialize, Deserialize)]
 enum ScreenChange {
     /// The terminal no longer shows.
     Gone(TerminalId),

@@ -9,7 +9,6 @@
 
 use std::path::Path;
 
-use agent_chat_connect::WorkIn;
 use gpui_kit::assets::IconName;
 use gpui_kit::component::input::{Escape, Input, InputEvent, InputState};
 use gpui_kit::component::tooltip::Tooltip;
@@ -18,10 +17,11 @@ use gpui_kit::{
     AnyElement, App, AppContext as _, ClipboardItem, Context, Entity, EventEmitter, FocusHandle,
     Focusable, FontWeight, InteractiveElement as _, IntoElement, MouseButton, ParentElement as _,
     Render, SharedString, Stateful, StatefulInteractiveElement as _, Styled as _, Subscription,
-    Window, div, prelude::FluentBuilder as _, px,
+    TestSupportExt as _, Window, div, prelude::FluentBuilder as _, px,
 };
 use loft_protocol::{
     CheckoutOrigin, GitWorktree, Request, Response, ThreadBranch, ThreadId, ThreadWorkspace,
+    WorkIn,
 };
 
 use crate::layout::Layout;
@@ -203,8 +203,8 @@ impl WorkInPicker {
                 let first = self
                     .found_worktrees()
                     .first()
-                    .map(|worktree| WorkIn::Existing(worktree.path.clone()));
-                self.choose(first.unwrap_or(WorkIn::NewWorktree), cx);
+                    .map(|worktree| WorkIn::Existing { path: worktree.path.clone() });
+                self.choose(first.unwrap_or(WorkIn::NewWorktree { branch: None }), cx);
             }
             Some(Side::Branches) => {
                 let Some(snap) = self.snapshot(cx) else {
@@ -322,7 +322,8 @@ impl WorkInPicker {
                     }))
                     .when(movable, |d| {
                         d.on_click(cx.listener(|this, _, _, cx| this.choose(WorkIn::Local, cx)))
-                    }),
+                    })
+                    .test_support(),
             )
             .child(
                 row(worktree_choice, phone, p)
@@ -336,11 +337,12 @@ impl WorkInPicker {
                         d.on_click(
                             cx.listener(move |this, _, window, cx| match (phone, local) {
                                 (true, _) => this.show(Some(Side::Worktrees), window, cx),
-                                (false, true) => this.choose(WorkIn::NewWorktree, cx),
+                                (false, true) => this.choose(WorkIn::NewWorktree { branch: None }, cx),
                                 (false, false) => cx.emit(WorkInEvent::Close),
                             }),
                         )
-                    }),
+                    })
+                    .test_support(),
             )
             .child(div().my_1().h_px().bg(p.border))
             .child(
@@ -353,7 +355,8 @@ impl WorkInPicker {
                     }))
                     .on_click(cx.listener(|this, _, window, cx| {
                         this.show(Some(Side::Branches), window, cx);
-                    })),
+                    }))
+                    .test_support(),
             )
             .into_any_element()
     }
@@ -374,7 +377,8 @@ impl WorkInPicker {
         let mut list = list_column()
             .child(
                 row(new_choice, phone, p)
-                    .on_click(cx.listener(|this, _, _, cx| this.choose(WorkIn::NewWorktree, cx))),
+                    .on_click(cx.listener(|this, _, _, cx| this.choose(WorkIn::NewWorktree { branch: None }, cx)))
+                    .test_support(),
             )
             .child(div().my_1().h_px().bg(p.border))
             .child(heading("Existing worktrees", p));
@@ -398,11 +402,10 @@ impl WorkInPicker {
                 checked,
                 ..Choice::new(format!("work-in-existing-{ix}"), None, &parts)
             };
-            list = list.child(row(choice, phone, p).on_click(cx.listener(
-                move |this, _, _, cx| {
-                    this.choose(WorkIn::Existing(path.clone()), cx);
-                },
-            )));
+            let existing = row(choice, phone, p).on_click(cx.listener(move |this, _, _, cx| {
+                this.choose(WorkIn::Existing { path: path.clone() }, cx);
+            }));
+            list = list.child(existing.test_support());
         }
         self.render_side(list, p, cx)
     }
@@ -431,7 +434,8 @@ impl WorkInPicker {
             list = list
                 .child(
                     row(own_choice, phone, p)
-                        .on_click(cx.listener(|this, _, _, cx| this.choose_branch(None, cx))),
+                        .on_click(cx.listener(|this, _, _, cx| this.choose_branch(None, cx)))
+                        .test_support(),
                 )
                 .child(div().my_1().h_px().bg(p.border));
         }
@@ -463,11 +467,12 @@ impl WorkInPicker {
                 ..Choice::new(format!("work-in-branch-{ix}"), None, &parts)
             };
             let name = branch.name;
-            list = list.child(row(choice, phone, p).when(enabled, |d| {
+            let branch = row(choice, phone, p).when(enabled, |d| {
                 d.on_click(cx.listener(move |this, _, _, cx| {
                     this.choose_branch(Some(name.clone()), cx);
                 }))
-            }));
+            });
+            list = list.child(branch.test_support());
         }
         self.render_side(list, p, cx)
     }

@@ -34,14 +34,17 @@ const CHANGES_POLL: Duration = Duration::from_secs(10);
 /// counted them while the list showed.
 #[derive(Default)]
 pub(super) struct ListedChanges {
-    /// Those that changed any, by thread; the threads working in no Git checkout
-    /// are left out.
+    /// By thread, those of the threads working in a Git checkout (0 when it has no
+    /// changes); the others are left out.
     counts: BTreeMap<ThreadId, u32>,
     /// A count is on its way.
     counting: bool,
-    /// The threads the host was last asked about: when the store lists others,
-    /// they are counted at once.
-    asked_for: Vec<ThreadId>,
+    /// The list was drawn since the host was last asked: it shows.
+    drawn: bool,
+    /// The threads the host was last asked about, each with the revision of where it
+    /// worked then: when the list shows others, or one of them moved, they are counted
+    /// at once.
+    asked_for: Vec<(ThreadId, u64)>,
 }
 
 /// What the window shows: the list of threads, or the chat of one.
@@ -49,6 +52,12 @@ pub(super) struct ListedChanges {
 pub(super) enum Screen {
     Threads,
     Chat,
+}
+
+/// What the host is asked to count of `threads`: each, with the revision of where it
+/// works.
+fn asked_for(threads: &[Thread]) -> Vec<(ThreadId, u64)> {
+    threads.iter().map(|thread| (thread.id.clone(), thread.workspace_revision)).collect()
 }
 
 /// The title a thread's row shows: an unsent draft names a new thread until it has a
@@ -212,57 +221,66 @@ impl ChatView {
     }
 
     /// Back to the list: from the chat's Threads button, or from the program
-    /// that shows the chat (a phone's Back).
+    /// that shows the chat (a phone's Back). Its threads are counted again once it
+    /// is drawn.
     pub fn show_threads(&mut self, cx: &mut Context<Self>) {
         self.screen = Screen::Threads;
-        self.count_listed_changes(cx);
+        self.listed_changes.asked_for.clear();
         cx.notify();
     }
 
-    /// Have the files the listed threads changed counted now and every
-    /// [`CHANGES_POLL`] after, while the view lives, whenever the list shows.
+    /// Have the files the listed threads changed counted every [`CHANGES_POLL`], while
+    /// the view lives, whenever the list was drawn since the last count.
     pub(super) fn poll_listed_changes(cx: &mut Context<Self>) -> Task<()> {
         cx.spawn(async move |this, cx| {
-            while this
-                .update(cx, |view, cx| view.count_listed_changes(cx))
-                .is_ok()
-            {
+            loop {
                 cx.background_executor().timer(CHANGES_POLL).await;
+                if this.update(cx, |view, cx| view.count_listed_changes(cx)).is_err() {
+                    break;
+                }
             }
         })
     }
 
-    /// The store changed: when it lists other threads than those last counted (it
-    /// just reached the host, say), have the files they changed counted at once.
-    pub(super) fn follow_listed_threads(&mut self, cx: &mut Context<Self>) {
-        if self.listed_thread_ids(cx) != self.listed_changes.asked_for {
-            self.count_listed_changes(cx);
+    /// The list is drawn with `threads`: have them counted at once when they are not
+    /// those last counted (the store just reached the host, say, or one moved).
+    fn drawn_with(&mut self, threads: &[Thread], cx: &mut Context<Self>) {
+        self.listed_changes.drawn = true;
+        if !self.listed_changes.counting && asked_for(threads) != self.listed_changes.asked_for {
+            let this = cx.entity().downgrade();
+            cx.defer(move |cx| {
+                let _ = this.update(cx, |view, cx| view.count_listed_changes(cx));
+            });
         }
-    }
-
-    /// The threads the store lists.
-    fn listed_thread_ids(&self, cx: &gpui_kit::App) -> Vec<ThreadId> {
-        let threads = &self.store.read(cx).workspace.threads;
-        threads.iter().map(|thread| thread.id.clone()).collect()
     }
 
     /// Ask the host how many files the listed threads changed, unless the list
-    /// doesn't show, the host isn't reached or a count is on its way.
+    /// wasn't drawn since it was last asked, the host isn't reached or a count is on its
+    /// way. What it answers of a thread that moved since is left out.
     fn count_listed_changes(&mut self, cx: &mut Context<Self>) {
-        let connected = self.store.read(cx).conn == ConnState::Connected;
-        if self.screen != Screen::Threads || !connected || self.listed_changes.counting {
+        let store = self.store.read(cx);
+        let shown = self.screen == Screen::Threads && self.listed_changes.drawn;
+        if !shown || store.conn != ConnState::Connected || self.listed_changes.counting {
             return;
         }
-        let thread_ids = self.listed_thread_ids(cx);
-        self.listed_changes.asked_for = thread_ids.clone();
+        let listed: Vec<Thread> = store.listed_threads().cloned().collect();
+        let asked = asked_for(&listed);
+        let thread_ids = asked.iter().map(|(id, _)| id.clone()).collect();
+        self.listed_changes.asked_for = asked.clone();
         self.listed_changes.counting = true;
+        self.listed_changes.drawn = false;
         let request = Request::CountThreadChanges { thread_ids };
-        request_in(&self.store, request, cx, |view: &mut Self, result, cx| {
+        request_in(&self.store, request, cx, move |view: &mut Self, result, cx| {
             view.listed_changes.counting = false;
             if let Ok(Response::ThreadChanges { changed_files }) = result {
-                view.listed_changes.counts = changed_files.into_iter().filter(|(_, count)| *count > 0).collect();
-                cx.notify();
+                let store = view.store.read(cx);
+                let unmoved = |id: &ThreadId| {
+                    let now = store.listed_threads().find(|thread| &thread.id == id);
+                    now.is_some_and(|thread| asked.contains(&(thread.id.clone(), thread.workspace_revision)))
+                };
+                view.listed_changes.counts = changed_files.into_iter().filter(|(id, _)| unmoved(id)).collect();
             }
+            cx.notify();
         });
     }
 
@@ -270,7 +288,7 @@ impl ChatView {
     /// counted them: their count after the changes' icon, which says it when hovered;
     /// `None` when it changed none, or they were not counted.
     pub(super) fn changes_mark(&self, thread: &Thread, p: &Palette) -> Option<Stateful<Div>> {
-        let count = *self.listed_changes.counts.get(&thread.id)?;
+        let count = *self.listed_changes.counts.get(&thread.id).filter(|count| **count > 0)?;
         let says = match count {
             1 => "1 file changed".to_owned(),
             _ => format!("{count} files changed"),
@@ -424,14 +442,7 @@ impl ChatView {
         let query = self.search.read(cx).value().to_string();
         let (threads, projects, conn, remote, selected, one_folder) = {
             let store = self.store.read(cx);
-            // The window's folder's only.
-            let threads: Vec<Thread> = store
-                .workspace
-                .threads
-                .iter()
-                .filter(|t| store.lists(t))
-                .cloned()
-                .collect();
+            let threads: Vec<Thread> = store.listed_threads().cloned().collect();
             (
                 threads,
                 store.workspace.projects.clone(),
@@ -441,6 +452,7 @@ impl ChatView {
                 store.has_folder(),
             )
         };
+        self.drawn_with(&threads, cx);
         let start = self.header_start(cx);
         let end = self.header_end(cx);
         let active: Vec<ThreadId> = self

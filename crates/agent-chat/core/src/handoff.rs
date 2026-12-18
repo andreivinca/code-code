@@ -623,6 +623,8 @@ mod tests {
             role: None,
             ide_binding: None,
             checkout_origin: None,
+            workspace_revision: 0,
+            seen_branch: None,
         };
         let items = vec![
             item(ItemBody::UserMessage {

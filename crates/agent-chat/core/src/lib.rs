@@ -15,6 +15,7 @@
 //! was at when the thread was made, never cleaned up here. `thread.rs` still calls into two of them
 //! (`pull_requests`, `cleanup`): those modules are kept to what it calls.
 
+mod checkout_gates;
 mod checkpoints;
 mod cleanup;
 pub mod copilot;
@@ -39,7 +40,7 @@ use loft_harness::Harness;
 use loft_protocol::{
     Delta, ErrorBody, ErrorCode, Event, EventEnvelope, HarnessId, Item, ItemId, ItemStatus,
     PermissionMode, Project, ProjectId, Request, RequestStatus, Response, Snapshot, Thread,
-    ThreadId, ThreadStatus, Topic, TurnStatus,
+    ThreadId, ThreadStatus, Topic, TurnStatus, WorkIn,
 };
 use loft_store::{Store, now_ms};
 use std::collections::HashMap;
@@ -185,6 +186,8 @@ pub struct Core {
     queued_ids: std::sync::atomic::AtomicU64,
     /// Held while a project's thread is made, so a request sent twice makes one thread.
     creating: tokio::sync::Mutex<()>,
+    /// Who works in each Git checkout: the turns, or a branch switch.
+    checkout_gates: Arc<checkout_gates::CheckoutGates>,
     opts: CoreOptions,
 }
 
@@ -258,6 +261,7 @@ impl Core {
             // From the clock, so ids from before a restart aren't given again.
             queued_ids: std::sync::atomic::AtomicU64::new(now_ms().max(0) as u64),
             creating: tokio::sync::Mutex::new(()),
+            checkout_gates: Arc::default(),
             opts,
         })
     }
@@ -338,6 +342,29 @@ impl Core {
             .read()
             .unwrap_or_else(|e| e.into_inner())
             .clone()
+    }
+
+    /// Send a message with `attachments` to the thread `thread_id`, as of the revision of
+    /// where it works the sender saw, when it says.
+    async fn send_message(
+        self: &Arc<Self>,
+        thread_id: ThreadId,
+        text: String,
+        attachments: Vec<loft_protocol::Attachment>,
+        revision: Option<u64>,
+    ) -> CoreResult<Response> {
+        if text.trim().is_empty() && attachments.is_empty() {
+            return Err(ErrorBody::new(ErrorCode::BadRequest, "empty message"));
+        }
+        let _ = self.env_async().await;
+        let attachments = self.store_attachments(&thread_id, attachments).await?;
+        self.thread_call(&thread_id, |reply| ThreadCmd::SendMessage {
+            text,
+            attachments,
+            revision,
+            reply,
+        })
+        .await
     }
 
     /// Validate and store uploaded images and files; the agent gets paths.
@@ -738,6 +765,11 @@ impl Core {
         &self.opts
     }
 
+    /// Who works in each Git checkout now.
+    pub(crate) fn checkout_gates(&self) -> &Arc<checkout_gates::CheckoutGates> {
+        &self.checkout_gates
+    }
+
     /// An id for a message joining a thread's queue.
     pub(crate) fn next_queued_id(&self) -> u64 {
         self.queued_ids
@@ -979,9 +1011,26 @@ impl Core {
                         "a worktree's path is given only to work in a worktree",
                     ));
                 }
-                self.thread_call(&thread_id, |reply| ThreadCmd::SetWorkspace {
-                    worktree,
-                    path: path.map(PathBuf::from),
+                let work_in = match (worktree, path) {
+                    (false, _) => WorkIn::Local,
+                    (true, None) => WorkIn::NewWorktree { branch: None },
+                    (true, Some(path)) => WorkIn::Existing { path },
+                };
+                self.thread_call(&thread_id, |reply| ThreadCmd::ChooseWorkspace {
+                    expected_revision: None,
+                    work_in,
+                    reply,
+                })
+                .await
+            }
+            Request::ChooseThreadWorkspace {
+                thread_id,
+                expected_revision,
+                work_in,
+            } => {
+                self.thread_call(&thread_id, |reply| ThreadCmd::ChooseWorkspace {
+                    expected_revision: Some(expected_revision),
+                    work_in,
                     reply,
                 })
                 .await
@@ -990,18 +1039,15 @@ impl Core {
                 thread_id,
                 text,
                 attachments,
+            } => self.send_message(thread_id, text, attachments, None).await,
+            Request::SendMessageAt {
+                thread_id,
+                text,
+                attachments,
+                workspace_revision,
             } => {
-                if text.trim().is_empty() && attachments.is_empty() {
-                    return Err(ErrorBody::new(ErrorCode::BadRequest, "empty message"));
-                }
-                let _ = self.env_async().await;
-                let attachments = self.store_attachments(&thread_id, attachments).await?;
-                self.thread_call(&thread_id, |reply| ThreadCmd::SendMessage {
-                    text,
-                    attachments,
-                    reply,
-                })
-                .await
+                self.send_message(thread_id, text, attachments, Some(workspace_revision))
+                    .await
             }
             Request::Steer {
                 thread_id,
@@ -1119,6 +1165,7 @@ impl Core {
                 self.thread_call(&thread_id, |reply| ThreadCmd::SendMessage {
                     text,
                     attachments,
+                    revision: None,
                     reply,
                 })
                 .await
@@ -1327,6 +1374,8 @@ impl Core {
             role: None,
             ide_binding: None,
             checkout_origin: None,
+            workspace_revision: 0,
+            seen_branch: None,
         })
     }
 

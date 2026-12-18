@@ -1,6 +1,6 @@
 # Thread workspaces implementation plan
 
-Design for implementation, based on repository revision `114778e`. Proposed names below describe new code. Existing entry points are called out explicitly. This document describes a future change.
+> **Historical design at `114778e`.** For work on the implementation at `2db5c44` and later, start with the [remediation plan](thread-workspaces-remediation.md) and D-35 in [decisions.md](decisions.md). They supersede the original defaults, header layout, worktree timing and branch controls below. Use the remaining acceptance cases as regression coverage.
 
 ## Start here
 

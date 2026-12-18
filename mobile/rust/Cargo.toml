@@ -31,6 +31,7 @@ loft-client = { workspace = true, optional = true }
 loft-config = { workspace = true, optional = true }
 loft-harness = { workspace = true, optional = true }
 code-code-core.workspace = true
+code-code-chat.workspace = true
 code-code-remote-client.workspace = true
 code-code-remote-protocol.workspace = true
 code-code-touch-kit.workspace = true

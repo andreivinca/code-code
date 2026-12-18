@@ -47,12 +47,15 @@ impl Ide {
     pub fn switch_project_worktree(&mut self, source: usize, worktree: &Path) -> anyhow::Result<WorktreeSwitch> {
         anyhow::ensure!(source < self.projects.len(), "No project {source}");
         anyhow::ensure!(
-            self.projects[source].threads.is_empty(),
+            self.projects[source].registry.is_empty(),
             "Threads of {} work in workspaces of their own: switching its worktree would leave them without their project",
             self.projects[source].name
         );
         let previous_path = self.projects[source].path.clone();
         let target = target(&previous_path, worktree)?;
+        if let Some(owner) = self.checkout_owner(&target.path) {
+            anyhow::bail!("{} is open as a thread's workspace of {owner}: one file has one writer", target.path.display());
+        }
         if paths::same_path(&previous_path, &target.path) {
             self.activate(source)?;
             return Ok(WorktreeSwitch { index: source, previous_path, worktree: target.worktree, changed: false, reused_existing: true });

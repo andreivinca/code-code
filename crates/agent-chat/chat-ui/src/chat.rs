@@ -178,10 +178,7 @@ impl ChatView {
     ) -> Self {
         let search = cx.new(|cx| InputState::new(window, cx).placeholder("Search threads"));
         let subs = vec![
-            cx.observe(&store, |view, _, cx| {
-                view.follow_listed_threads(cx);
-                cx.notify();
-            }),
+            cx.observe(&store, |_, _, cx| cx.notify()),
             cx.subscribe_in(&store, window, Self::on_store_event),
             cx.subscribe_in(&search, window, |_, _, event, _, cx| {
                 if matches!(event, InputEvent::Change) {

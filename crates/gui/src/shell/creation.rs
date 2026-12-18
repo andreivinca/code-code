@@ -1,11 +1,19 @@
 //! Adding a project its plugin makes from a form rather than from files (a SQL server),
 //! on this machine or on one added here: the menu entries of the plugins that do, and
-//! the dialog that asks for the values. The same dialog edits such a project.
+//! the dialog that asks for the values. The same dialog edits such a project, and asks
+//! where a person's new chat thread of a project works when its plugin offers a choice
+//! or settings: which choice, then its settings, set up on the project's machine.
 
 use std::future::ready;
 use std::rc::Rc;
 
+use agent_chat_ui::project_threads::NewThreadRequest;
+use agent_chat_ui::store::AppStore;
+use code_code_chat::bindings::{self, PersonThread};
+use code_code_core::plugin::ThreadChoices;
+use code_code_core::plugin::thread_workspace::CHOICE_FIELD;
 use code_code_core::plugin::view::{Form, FormValues};
+use code_code_core::state::ChatProject;
 use gpui_kit::*;
 
 use super::Shell;
@@ -26,6 +34,21 @@ enum Purpose {
     Create { machine: Option<String>, kind: String },
     /// This project.
     Edit(ProjectKey),
+    /// The choice a new thread works in ([`ThreadChoices::chooser`]).
+    ThreadChoice(NewThread),
+    /// The settings of choice `1` of a new thread.
+    ThreadSettings(NewThread, String),
+}
+
+/// A person's new chat thread of a project, being chosen where it works.
+#[derive(Clone)]
+struct NewThread {
+    project: ChatProject,
+    /// The chat that makes it once it is set up.
+    store: WeakEntity<AppStore>,
+    request: NewThreadRequest,
+    /// What its project's plugin offers, as it said when the person asked.
+    choices: ThreadChoices,
 }
 
 impl Shell {
@@ -67,6 +90,77 @@ impl Shell {
         .detach();
     }
 
+    /// Ask where the new thread of `request` of the chat `store` of `project` works, as
+    /// the project's plugin offers it now, on its machine: the chat makes it once the
+    /// person chose and its settings are set up; nothing, when they cancel.
+    pub(crate) fn configure_chat_thread(&mut self, project: ChatProject, store: WeakEntity<AppStore>, request: NewThreadRequest, window: &mut Window, cx: &mut Context<Self>) {
+        let listing = match self.ide.read().project_at(project.machine.as_deref(), &project.path) {
+            Some(ix) => bindings::thread_choices(&self.ide, ix),
+            None => Err(anyhow::anyhow!("The project was closed")),
+        };
+        cx.spawn_in(window, async move |this, cx| {
+            let listed = match listing {
+                Ok(listing) => listing.await,
+                Err(error) => Err(error),
+            };
+            let _ = this.update_in(cx, |this, window, cx| match listed {
+                Ok(Some(choices)) => this.choose_thread_workspace(NewThread { project, store, request, choices }, window, cx),
+                Ok(None) => this.show_error("Cannot start the thread", "code-code on the project's machine is too old to set up a thread's workspace: update it there", cx),
+                Err(error) => this.show_error("Cannot start the thread", &format!("{error:#}"), cx),
+            });
+        })
+        .detach();
+    }
+
+    /// Ask which choice `thread` works in, unless there is one only.
+    fn choose_thread_workspace(&mut self, thread: NewThread, window: &mut Window, cx: &mut Context<Self>) {
+        match thread.choices.chooser() {
+            Some(chooser) => self.open_form(chooser, no_test(), Purpose::ThreadChoice(thread), window, cx),
+            None => {
+                let choice = thread.choices.default.clone();
+                self.choose_thread_settings(thread, choice, window, cx);
+            }
+        }
+    }
+
+    /// Ask for the settings of choice `choice` of `thread`, unless it has none.
+    fn choose_thread_settings(&mut self, thread: NewThread, choice: String, window: &mut Window, cx: &mut Context<Self>) {
+        match thread.choices.get(&choice).and_then(|offered| offered.form.clone()) {
+            Some(form) => self.open_form(Form { test: None, ..form }, no_test(), Purpose::ThreadSettings(thread, choice), window, cx),
+            None => self.set_up_thread(thread, choice, FormValues::new(), None, window, cx),
+        }
+    }
+
+    /// Set up choice `choice` of `thread` with `values` on its project's machine, then
+    /// have its chat make it and close `dialog`; `dialog` stays open saying why when
+    /// that fails, else a toast does.
+    fn set_up_thread(&mut self, thread: NewThread, choice: String, values: FormValues, dialog: Option<Entity<FormDialog>>, window: &mut Window, cx: &mut Context<Self>) {
+        let configuring = match self.ide.read().project_at(thread.project.machine.as_deref(), &thread.project.path) {
+            Some(ix) => bindings::configure_thread(&self.ide, ix, choice, values),
+            None => Err(anyhow::anyhow!("The project was closed")),
+        };
+        cx.spawn_in(window, async move |this, cx| {
+            let configured = match configuring {
+                Ok(configuring) => configuring.await,
+                Err(error) => Err(error),
+            };
+            let _ = this.update_in(cx, |this, _, cx| match configured {
+                Ok(prepared) => {
+                    let made = PersonThread::of(&prepared);
+                    let _ = thread.store.update(cx, |store, cx| store.start_configured(thread.request, made.binding, made.pinned, cx));
+                    if this.form.as_ref().is_some_and(|open| Some(&open.dialog) == dialog.as_ref()) {
+                        this.close_form(cx);
+                    }
+                }
+                Err(error) => match &dialog {
+                    Some(dialog) => dialog.update(cx, |dialog, cx| dialog.show_error(format!("{error:#}"), cx)),
+                    None => this.show_error("Cannot start the thread", &format!("{error:#}"), cx),
+                },
+            });
+        })
+        .detach();
+    }
+
     /// What tries the values of a form of `kind`, on `machine` (this one for `None`).
     fn form_test(&self, machine: Option<String>, kind: String) -> FormTest {
         let ide = self.ide.clone();
@@ -92,6 +186,17 @@ impl Shell {
             return;
         };
         let done = match &open.purpose {
+            Purpose::ThreadChoice(thread) => {
+                let (thread, choice) = (thread.clone(), values.get(CHOICE_FIELD).cloned().unwrap_or_default());
+                self.close_form(cx);
+                self.choose_thread_settings(thread, choice, window, cx);
+                return;
+            }
+            Purpose::ThreadSettings(thread, choice) => {
+                let (thread, choice) = (thread.clone(), choice.clone());
+                self.set_up_thread(thread, choice, values.clone(), Some(dialog.clone()), window, cx);
+                return;
+            }
             Purpose::Create { machine, kind } => self.ide.update(|ide| ide.create_project(machine.as_deref(), kind, values)),
             Purpose::Edit(project) => self.ide.update(|ide| match ide.project_at(project.machine.as_deref(), &project.path) {
                 Some(ix) => ide.edit_project(ix, values),
@@ -125,4 +230,9 @@ impl Shell {
         let dismiss = cx.listener(|this, _, _, cx| this.close_form(cx));
         Some(popup::backdrop("form-backdrop", dismiss).flex().flex_col().items_center().pt(px(80.)).child(open.dialog.clone()))
     }
+}
+
+/// What tries the values of a form that has nothing to try.
+fn no_test() -> FormTest {
+    Rc::new(|_: &FormValues| Box::pin(ready(Err(anyhow::anyhow!("There is nothing to try")))))
 }

@@ -10,11 +10,11 @@ use std::time::{Duration, Instant};
 use code_code_core::Ide;
 use code_code_core::events::{DocumentId, Event, FrontendId, WorkspaceId};
 use code_code_core::paths::same_path;
-use code_code_core::ide::ThreadBinding;
-use code_code_core::plugin::remote::{AgentTools, LocalFuture, RemoteProjectInfo, reached_through, this_computer};
+use code_code_core::ide::{CloseDecision, CloseReview, ThreadBinding, switch_checkout_branch};
+use code_code_core::plugin::remote::{AgentTools, LocalFuture, RemoteCloseReview, RemoteProjectInfo, ReviewedClose, UnsavedDocument, reached_through, this_computer};
 use code_code_core::plugin::view::FormValues;
 use code_code_core::runtime::{self, Model, WeakModel};
-use code_code_core::workspace::{Reply, Workspace};
+use code_code_core::workspace::{Command, Pending, Reply, Workspace};
 use code_code_remote_protocol::text::TextDelta;
 use code_code_remote_protocol::{self as protocol, ClientMessage, Request, Response, ServerMessage};
 use serde_json::Value;
@@ -61,6 +61,10 @@ pub(super) struct Session {
     /// Where code-code is on the machines added here.
     hosts: Hosts,
     attached: HashMap<WorkspaceId, Attached>,
+    /// The reviews of unsaved files the client asked for to close a project by, by id.
+    reviews: HashMap<u64, CloseReview>,
+    /// The id of the next review.
+    next_review: u64,
     /// The list of projects as the client last had it, while it watches the list.
     watched_projects: Watched<Vec<RemoteProjectInfo>>,
     /// The machines added here as the client last had them, while it watches them.
@@ -97,6 +101,8 @@ impl Session {
             tools,
             hosts,
             attached: HashMap::new(),
+            reviews: HashMap::new(),
+            next_review: 1,
             watched_projects: Watched(None),
             watched_machines: Watched(None),
             tunnels: HashMap::new(),
@@ -215,10 +221,7 @@ impl Session {
     fn on_request(this: &Rc<RefCell<Self>>, id: u64, request: Request) {
         match request {
             Request::Command { workspace, command } => {
-                let pending = this.borrow().workspace(workspace).map(|model| {
-                    let frontend = this.borrow().frontend;
-                    model.update(|w| w.apply(frontend, command))
-                });
+                let pending = this.borrow().command(workspace, command);
                 let this = this.clone();
                 runtime::spawn(async move {
                     let result = match pending {
@@ -267,12 +270,17 @@ impl Session {
             Request::OpenTunnel { machine, hello } => Self::answer(this, id, |session| session.open_tunnel(machine, hello)),
             Request::OpenChat => Self::answer(this, id, Self::open_chat),
             Request::CloseProject { path, discard } => Self::answer(this, id, |session| session.close_project(&path, discard)),
+            Request::ReviewClose { path } => Self::answer(this, id, |session| session.review_close(&path)),
+            Request::CloseReviewed { review, how } => {
+                let closing = this.borrow_mut().close_reviewed(review, how);
+                Self::answer_later(this, id, closing);
+            }
             Request::OpenProject { path } => Self::answer(this, id, |session| session.open_project(path)),
             Request::ListDirectory { path } => Self::answer(this, id, |session| session.list_directory(path)),
             Request::Attach { path } => Self::answer(this, id, |session| session.attach(path)),
-            Request::AttachThread { project_path, thread_id } => Self::attach_thread(this, id, project_path, thread_id),
-            Request::ThreadTool { project_path, thread_id, name, args } => {
-                let (found, tools) = { (this.borrow().binding_of(project_path, thread_id), this.borrow().tools.clone()) };
+            Request::AttachThread { project_path, thread_id, expected_revision } => Self::attach_thread(this, id, project_path, thread_id, expected_revision),
+            Request::ThreadTool { project_path, thread_id, name, args, expected_revision } => {
+                let (found, tools) = { (this.borrow().binding_of(project_path, thread_id, expected_revision), this.borrow().tools.clone()) };
                 let this = this.clone();
                 runtime::spawn(async move {
                     let result = match found.await {
@@ -285,15 +293,18 @@ impl Session {
             }
             Request::NewThread { project_path } => {
                 let proposing = this.borrow().new_thread(project_path);
-                let this = this.clone();
-                runtime::spawn(async move {
-                    let result = proposing.await;
-                    this.borrow().respond(id, result);
-                })
-                .detach();
+                Self::answer_later(this, id, proposing);
+            }
+            Request::ThreadChoices { project_path } => {
+                let listing = this.borrow().thread_choices(project_path);
+                Self::answer_later(this, id, listing);
+            }
+            Request::ConfigureThread { project_path, choice, values } => {
+                let configuring = this.borrow().configure_thread(project_path, choice, values);
+                Self::answer_later(this, id, configuring);
             }
             Request::Detach { workspace } => Self::answer(this, id, |session| {
-                session.attached.remove(&workspace);
+                session.detach(workspace);
                 Ok(Response::Reply(Reply::Done))
             }),
             Request::EditDocument { workspace, id: document, base, delta } => {
@@ -308,6 +319,16 @@ impl Session {
         let result = answer(&mut session);
         session.respond(id, result);
         session.flush();
+    }
+
+    /// Answer request `id` with what `answering` answers, once it does.
+    fn answer_later(this: &Rc<RefCell<Self>>, id: u64, answering: LocalFuture<anyhow::Result<Response>>) {
+        let this = this.clone();
+        runtime::spawn(async move {
+            let result = answering.await;
+            this.borrow().respond(id, result);
+        })
+        .detach();
     }
 
     fn ide(&self) -> anyhow::Result<Model<Ide>> {
@@ -347,11 +368,43 @@ impl Session {
         Ok(Response::Chat { chat })
     }
 
+    /// Close the project at `path`, unless anything is unsaved in its workspaces: the
+    /// client throws unsaved changes away only once it reviewed them ([`Self::review_close`]).
     fn close_project(&self, path: &Path, discard: bool) -> anyhow::Result<Response> {
         let ide = self.ide()?;
         let ix = self.project_index(&ide, path)?;
-        ide.update(|ide| ide.close_local_project(ix, discard))?;
+        ide.update(|ide| ide.close_local_project(ix, false)).map_err(|error| match discard {
+            true => anyhow::anyhow!("{error:#}. They are thrown away only once reviewed: update code-code on the machine closing it"),
+            false => error,
+        })?;
         Ok(Response::Reply(Reply::Done))
+    }
+
+    /// What the project at `path` has unsaved in all its workspaces, kept to close it by.
+    fn review_close(&mut self, path: &Path) -> anyhow::Result<Response> {
+        let ide = self.ide()?;
+        let ix = self.project_index(&ide, path)?;
+        let review = ide.read().review_close(ix)?;
+        let unsaved = review.dirty.iter().map(|document| UnsavedDocument { path: document.path.clone(), place: document.place.label() }).collect();
+        let id = self.next_review;
+        self.next_review += 1;
+        self.reviews.insert(id, review);
+        Ok(Response::CloseReview(RemoteCloseReview { review: id, unsaved }))
+    }
+
+    /// Close the project the review `review` reviewed, as `how` says; the review is used
+    /// up either way.
+    fn close_reviewed(&mut self, review: u64, how: ReviewedClose) -> LocalFuture<anyhow::Result<Response>> {
+        let (ide, review) = (self.ide(), self.reviews.remove(&review));
+        Box::pin(async move {
+            let ide = ide?;
+            let review = review.ok_or_else(|| anyhow::anyhow!("That review of unsaved files is gone: review them again"))?;
+            match how {
+                ReviewedClose::Save => Ide::save_and_close(&ide, &review).await?,
+                ReviewedClose::Discard => ide.update(|ide| ide.close_reviewed(&review, CloseDecision::Discard))?,
+            }
+            Ok(Response::Reply(Reply::Done))
+        })
     }
 
     fn open_project(&self, path: PathBuf) -> anyhow::Result<Response> {
@@ -401,16 +454,34 @@ impl Session {
             let opened = ide.add_project(path)?;
             ide.loaded_workspace(opened.index)
         })?;
+        Ok(Response::Attached { workspace: self.subscribe(&workspace), revision: None })
+    }
+
+    /// The client detached `workspace` once: it is no longer sent once every attach of
+    /// it was detached.
+    fn detach(&mut self, workspace: WorkspaceId) {
+        if self.attached.get_mut(&workspace).is_some_and(|attached| !attached.detach()) {
+            self.attached.remove(&workspace);
+        }
+    }
+
+    /// The client shows `workspace` from now on, once more if it did already; its id.
+    fn subscribe(&mut self, workspace: &Model<Workspace>) -> WorkspaceId {
         let id = workspace.read().id();
-        self.attached.insert(id, Attached::new(&workspace));
-        Ok(Response::Attached { workspace: id })
+        match self.attached.get_mut(&id) {
+            Some(attached) => attached.attach_again(),
+            None => {
+                self.attached.insert(id, Attached::new(workspace));
+            }
+        }
+        id
     }
 
     /// Show the client the workspace thread `thread` of the chat of the project at
-    /// `path` works in, as the chat's host here says, from now on. Nothing this
-    /// machine shows changes.
-    fn attach_thread(this: &Rc<RefCell<Self>>, id: u64, path: PathBuf, thread: String) {
-        let found = this.borrow().binding_of(path, thread);
+    /// `path` works in, as the chat's host here says, from now on, unless it works
+    /// elsewhere than at `expected` (when given). Nothing this machine shows changes.
+    fn attach_thread(this: &Rc<RefCell<Self>>, id: u64, path: PathBuf, thread: String, expected: Option<u64>) {
+        let found = this.borrow().binding_of(path, thread, expected);
         let this = this.clone();
         runtime::spawn(async move {
             let result = match found.await {
@@ -425,9 +496,10 @@ impl Session {
     }
 
     /// What the chat's host here keeps of thread `thread`, which must work in a
-    /// workspace of the project at `path`, open here. The client names only the
-    /// project and the thread: where the thread works, the host says.
-    fn binding_of(&self, path: PathBuf, thread: String) -> LocalFuture<anyhow::Result<ThreadBinding>> {
+    /// workspace of the project at `path`, open here, where it worked at revision
+    /// `expected` when the client says one. The client names only the project and the
+    /// thread: where the thread works, the host says.
+    fn binding_of(&self, path: PathBuf, thread: String, expected: Option<u64>) -> LocalFuture<anyhow::Result<ThreadBinding>> {
         let open = self.ide().and_then(|ide| self.project_index(&ide, &path));
         let lookup = self.tools.thread_binding(thread.clone());
         Box::pin(async move {
@@ -435,6 +507,9 @@ impl Session {
             let binding = lookup.await.map_err(anyhow::Error::msg)?;
             let binding = binding.ok_or_else(|| anyhow::anyhow!("Thread {thread} works in no project's workspace"))?;
             anyhow::ensure!(same_path(&binding.project, &path), "Thread {thread} was made for {}, not {}", binding.project.display(), path.display());
+            if let Some(expected) = expected {
+                anyhow::ensure!(binding.revision == expected, "Thread {thread} works elsewhere since (revision {}, not {expected}): look again where it works", binding.revision);
+            }
             Ok(binding)
         })
     }
@@ -442,11 +517,30 @@ impl Session {
     /// What a person's new thread of the chat of the project at `path`, open here, is
     /// made with, as the project's plugin proposes it.
     fn new_thread(&self, path: PathBuf) -> LocalFuture<anyhow::Result<Response>> {
-        let open = self.ide().and_then(|ide| self.project_index(&ide, &path));
-        let proposing = self.tools.new_thread(path);
+        let proposing = self.tools.new_thread(path.clone());
+        self.of_open_project(&path, Box::pin(async move { proposing.await.map(Response::NewThread) }))
+    }
+
+    /// The workspaces a new thread of the chat of the project at `path`, open here, can
+    /// work in, as its plugin offers them now.
+    fn thread_choices(&self, path: PathBuf) -> LocalFuture<anyhow::Result<Response>> {
+        let listing = self.tools.thread_choices(path.clone());
+        self.of_open_project(&path, Box::pin(async move { listing.await.map(Response::ThreadChoices) }))
+    }
+
+    /// The workspace of a person's new thread of the chat of the project at `path`,
+    /// open here, of the choice `choice`, checked and set up with `values` of its form.
+    fn configure_thread(&self, path: PathBuf, choice: String, values: FormValues) -> LocalFuture<anyhow::Result<Response>> {
+        let configuring = self.tools.configure_thread(path.clone(), choice, values);
+        self.of_open_project(&path, Box::pin(async move { configuring.await.map(Response::PreparedThread) }))
+    }
+
+    /// What `answering` answers of the project at `path`, unless it is not open here.
+    fn of_open_project(&self, path: &Path, answering: LocalFuture<Result<Response, String>>) -> LocalFuture<anyhow::Result<Response>> {
+        let open = self.ide().and_then(|ide| self.project_index(&ide, path));
         Box::pin(async move {
             open?;
-            proposing.await.map(Response::NewThread).map_err(anyhow::Error::msg)
+            answering.await.map_err(anyhow::Error::msg)
         })
     }
 
@@ -456,13 +550,23 @@ impl Session {
         let ide = self.ide()?;
         let ix = self.project_index(&ide, &binding.project)?;
         let workspace = ide.update(|ide| ide.thread_workspace(ix, binding))?;
-        let id = workspace.read().id();
-        self.attached.insert(id, Attached::new(&workspace));
-        Ok(Response::Attached { workspace: id })
+        Ok(Response::Attached { workspace: self.subscribe(&workspace), revision: Some(binding.revision) })
     }
 
     fn workspace(&self, id: WorkspaceId) -> anyhow::Result<Model<Workspace>> {
         self.attached.get(&id).and_then(Attached::workspace).ok_or_else(project_closed)
+    }
+
+    /// Have an attached workspace do what the client asks, as its own frontend; a branch
+    /// switch changes the files of every workspace of the checkout, so it goes through
+    /// the IDE's check of them.
+    fn command(&self, id: WorkspaceId, command: Command) -> anyhow::Result<Pending> {
+        let model = self.workspace(id)?;
+        if let Command::SwitchBranch { branch } = command {
+            let ide = self.ide()?;
+            return Ok(Box::pin(async move { switch_checkout_branch(&ide, &model, branch).await.map(|()| Reply::Done) }));
+        }
+        Ok(model.update(|w| w.apply(self.frontend, command)))
     }
 
     /// Change a document's text as the client's editor did, unless someone else
@@ -613,7 +717,7 @@ impl Session {
 }
 
 #[cfg(test)]
-mod tests {
+pub(super) mod tests {
     use std::rc::Rc;
 
     use std::path::{Path, PathBuf};
@@ -621,14 +725,13 @@ mod tests {
     use code_code_core::Ide;
     use code_code_core::events::FrontendId;
     use code_code_core::paths;
-    use code_code_core::ide::{BindingState, ThreadBinding};
+    use code_code_core::ide::{BindingState, ThreadBinding, WorkspaceKey};
     use code_code_core::plugin::fixture::{self, NotebookPlugin};
-    use code_code_core::plugin::remote::{AgentTools, LocalFuture};
-    use code_code_core::plugin::Provisioning;
+    use code_code_core::plugin::remote::{AgentTools, LocalFuture, ReviewedClose, UnsavedDocument};
+    use code_code_core::plugin::{PreparedThread, Provisioning, ThreadChoices};
     use code_code_core::runtime;
     use code_code_core::plugin::view::{FieldKind, Form, FormField, FormValues};
     use code_code_core::plugin::{FolderProject, Plugins, ProjectModel, ProjectPlugin, ToolInstall};
-    use code_code_core::workspace::WorkspaceState as _;
     use code_code_remote_protocol::{Response, ServerMessage};
     use serde_json::Value;
 
@@ -715,11 +818,19 @@ mod tests {
         fn new_thread(&self, project: PathBuf) -> LocalFuture<Result<Value, String>> {
             Box::pin(async move { Err(format!("No chat for {} here", project.display())) })
         }
+
+        fn thread_choices(&self, project: PathBuf) -> LocalFuture<Result<ThreadChoices, String>> {
+            Box::pin(async move { Err(format!("No chat for {} here", project.display())) })
+        }
+
+        fn configure_thread(&self, project: PathBuf, _: String, _: FormValues) -> LocalFuture<Result<PreparedThread, String>> {
+            Box::pin(async move { Err(format!("No chat for {} here", project.display())) })
+        }
     }
 
     /// Agents' tools of a machine whose chat's host keeps the threads `0`; a tool
     /// answers which thread's workspace it ran on.
-    struct Threads(Vec<ThreadBinding>);
+    pub(crate) struct Threads(pub(crate) Vec<ThreadBinding>);
 
     impl AgentTools for Threads {
         fn call(&self, name: String, _: Value) -> LocalFuture<Result<Value, String>> {
@@ -738,6 +849,15 @@ mod tests {
         fn new_thread(&self, project: PathBuf) -> LocalFuture<Result<Value, String>> {
             Box::pin(async move { Ok(serde_json::json!({ "project": project })) })
         }
+
+        fn thread_choices(&self, _: PathBuf) -> LocalFuture<Result<ThreadChoices, String>> {
+            Box::pin(async move { Ok(ThreadChoices::original_only()) })
+        }
+
+        fn configure_thread(&self, project: PathBuf, choice: String, _: FormValues) -> LocalFuture<Result<PreparedThread, String>> {
+            let prepared = PreparedThread { project, kind: fixture::KIND.into(), files: false, choice, provisioning: Provisioning::NewInstance, configured: Default::default(), pinned: false };
+            Box::pin(async move { Ok(prepared) })
+        }
     }
 
     /// Why `result` failed; empty when it did not.
@@ -746,7 +866,7 @@ mod tests {
     }
 
     /// A notebook's thread `thread`, working in a notebook of its own.
-    fn own_notebook(thread: &str, project: &Path) -> ThreadBinding {
+    pub(crate) fn own_notebook(thread: &str, project: &Path) -> ThreadBinding {
         ThreadBinding {
             thread: thread.into(),
             project: project.to_path_buf(),
@@ -758,6 +878,7 @@ mod tests {
             cwd: project.to_path_buf(),
             checkout: None,
             state: BindingState::Ready,
+            revision: 1,
         }
     }
 
@@ -773,26 +894,33 @@ mod tests {
         let tools = Rc::new(Threads(vec![own_notebook("t1", &dir), own_notebook("t2", &dir), own_notebook("elsewhere", &dir.join("other"))]));
         let session = || Session::new(ide.downgrade(), smol::channel::unbounded().0, tools.clone(), Hosts::default());
         let attach = |session: &mut Session, thread: &str| {
-            let binding = runtime::block_on(session.binding_of(dir.clone(), thread.into()))?;
+            let binding = runtime::block_on(session.binding_of(dir.clone(), thread.into(), Some(1)))?;
             match session.attach_bound(&binding)? {
-                Response::Attached { workspace } => Ok(workspace),
+                Response::Attached { workspace, revision } => Ok((workspace, revision)),
                 _ => anyhow::bail!("not attached"),
             }
         };
         let (mut one, mut two) = (session(), session());
         let shown = ide.read().active();
 
-        let first = attach(&mut one, "t1").unwrap();
-        let second = attach(&mut two, "t2").unwrap();
+        let (first, revision) = attach(&mut one, "t1").unwrap();
+        let (second, _) = attach(&mut two, "t2").unwrap();
+        assert_eq!(revision, Some(1));
         assert_ne!(first, second);
-        assert_eq!(attach(&mut one, "t1").unwrap(), first, "the thread's workspace opened twice");
+        assert_eq!(attach(&mut one, "t1").unwrap().0, first, "the thread's workspace opened twice");
+        one.detach(first);
+        assert!(one.attached.contains_key(&first), "detaching one attach stopped the other");
+        one.detach(first);
+        assert!(!one.attached.contains_key(&first));
+        let moved = runtime::block_on(one.binding_of(dir.clone(), "t1".into(), Some(2)));
+        assert!(refusal(moved).contains("works elsewhere since"));
         assert_eq!((ide.read().active(), ide.read().selected_thread()), (shown, None), "attaching a thread's workspace showed it here");
         assert_eq!(ide.read().projects().len(), 1, "a thread's workspace was listed as a project");
-        assert_eq!(ide.read().owner_of(second), Some((0, Some("t2"))));
+        assert_eq!(ide.read().owner_of(second), Some((0, WorkspaceKey::Instance("t2".into()))));
 
         assert!(refusal(attach(&mut one, "elsewhere")).contains("was made for"));
         assert!(refusal(attach(&mut one, "unknown")).contains("no project's workspace"));
-        let closed = runtime::block_on(two.binding_of(dir.join("closed"), "t2".into()));
+        let closed = runtime::block_on(two.binding_of(dir.join("closed"), "t2".into(), None));
         assert!(refusal(closed).contains("No project"));
         let _ = std::fs::remove_dir_all(&dir);
     }
@@ -814,30 +942,57 @@ mod tests {
         assert_eq!(proposed, serde_json::json!({ "project": dir }));
         let closed = runtime::block_on(session.new_thread(dir.join("closed")));
         assert!(refusal(closed).contains("No project"));
+
+        let Ok(Response::ThreadChoices(choices)) = runtime::block_on(session.thread_choices(dir.clone())) else {
+            panic!("no choices listed for a project open here");
+        };
+        assert_eq!(choices, ThreadChoices::original_only());
+        let Ok(Response::PreparedThread(prepared)) = runtime::block_on(session.configure_thread(dir.clone(), fixture::SANDBOX.into(), FormValues::new())) else {
+            panic!("no workspace set up for a project open here");
+        };
+        assert_eq!((prepared.project, prepared.choice.as_str()), (dir.clone(), fixture::SANDBOX));
+        assert!(refusal(runtime::block_on(session.thread_choices(dir.join("closed")))).contains("No project"));
+        assert!(refusal(runtime::block_on(session.configure_thread(dir.join("closed"), fixture::SANDBOX.into(), FormValues::new()))).contains("No project"));
         let _ = std::fs::remove_dir_all(&dir);
     }
 
     #[test]
-    fn a_project_with_unsaved_changes_closes_only_when_the_client_discards_them() {
+    fn a_project_with_unsaved_changes_no_client_shows_closes_only_as_reviewed() {
         let dir = std::env::temp_dir().join(format!("code-code-host-close-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&dir);
         std::fs::create_dir_all(&dir).unwrap();
         let dir = paths::canonical(&dir).unwrap();
+        std::fs::write(dir.join(fixture::MARKER), "").unwrap();
         let file = dir.join("note.txt");
         std::fs::write(&file, "original").unwrap();
-        let ide = Ide::in_memory(Plugins::new(Vec::new(), Vec::new()));
+        let ide = Ide::in_memory(Plugins::new(vec![Box::new(NotebookPlugin)], Vec::new()));
         let index = ide.update(|ide| ide.open_project(dir.clone())).unwrap().index;
-        let workspace = ide.update(|ide| ide.loaded_workspace(index)).unwrap();
-        workspace.update(|w| w.write_file(&file, "unsaved".into(), false, FrontendId::next())).unwrap();
-        assert_eq!(workspace.read().dirty_count(), 1);
-        drop(workspace);
+        let child = ide.update(|ide| ide.thread_workspace(index, &own_notebook("t1", &dir))).unwrap();
+        let write = |text: &str| child.update(|w| w.write_file(&file, text.into(), false, FrontendId::next())).unwrap();
+        write("unsaved");
         let (out, _client) = smol::channel::unbounded();
-        let session = Session::new(ide.downgrade(), out, Rc::new(NoTools), Hosts::default());
+        let mut session = Session::new(ide.downgrade(), out, Rc::new(NoTools), Hosts::default());
         let listed = || ide.read().projects().iter().any(|project| project.path() == dir);
-        let refused = session.close_project(&dir, false).err().map(|error| error.to_string()).unwrap_or_default();
+
+        let refused = refusal(session.close_project(&dir, false));
         assert!(refused.contains("note.txt"), "the refusal does not name the unsaved file: {refused}");
+        assert!(refusal(session.close_project(&dir, true)).contains("only once reviewed"));
         assert!(listed());
-        session.close_project(&dir, true).unwrap();
+
+        let review = |session: &mut Session| match session.review_close(&dir) {
+            Ok(Response::CloseReview(review)) => review,
+            _ => panic!("no review"),
+        };
+        let first = review(&mut session);
+        assert_eq!(first.unsaved, vec![UnsavedDocument { path: file.clone(), place: "thread t1's own".into() }]);
+        write("changed after the review");
+        let stale = runtime::block_on(session.close_reviewed(first.review, ReviewedClose::Discard));
+        assert!(refusal(stale).contains("changed since it was reviewed"));
+        assert!(refusal(runtime::block_on(session.close_reviewed(first.review, ReviewedClose::Discard))).contains("review them again"));
+        assert!(listed());
+
+        let second = review(&mut session);
+        runtime::block_on(session.close_reviewed(second.review, ReviewedClose::Discard)).unwrap();
         assert!(!listed());
         assert_eq!(std::fs::read_to_string(&file).unwrap(), "original");
         let _ = std::fs::remove_dir_all(&dir);
@@ -863,7 +1018,7 @@ mod tests {
         };
         assert_eq!(form.fields[0].value, "first");
 
-        let Ok(Response::Attached { workspace }) = session.attach(made.path.clone()) else {
+        let Ok(Response::Attached { workspace, .. }) = session.attach(made.path.clone()) else {
             panic!("the note was not attached");
         };
         session.edit_project(&made.path, &note("second")).unwrap();

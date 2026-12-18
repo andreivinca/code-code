@@ -42,11 +42,23 @@ const REDIRECTING: [&str; 7] = [
 ];
 
 /// What a new thread's worktree starts from, read from the original checkout of the
-/// project folder `dir`, with a new name for the worktree under `root`. Fails, saying
-/// what to do, for a folder in no repository, a detached HEAD or a branch with no
-/// commit, and when the checkout keeps changing while it is read.
-pub fn pin(dir: &Path, root: &Path) -> Result<CheckoutOrigin> {
-    let dir = canonical(dir)?;
+/// project at `project` (its folder, or its project file), with a new name for the
+/// worktree under `root`. Fails, saying what to do, for a project in no repository, a
+/// detached HEAD or a branch with no commit, and when the checkout keeps changing while
+/// it is read.
+pub fn pin(project: &Path, root: &Path) -> Result<CheckoutOrigin> {
+    let project = canonical(project)?;
+    let (dir, project_file) = if project.is_dir() {
+        (project, None)
+    } else {
+        let name = project
+            .file_name()
+            .with_context(|| format!("{} names no file", project.display()))?;
+        let dir = project
+            .parent()
+            .with_context(|| format!("{} is in no folder", project.display()))?;
+        (dir.to_path_buf(), Some(name.to_string_lossy().into_owned()))
+    };
     let repo_root = top_level(&dir)?;
     let common_dir = common_dir(&dir)?;
     let relative_path = relative(&dir, &repo_root)?;
@@ -57,6 +69,7 @@ pub fn pin(dir: &Path, root: &Path) -> Result<CheckoutOrigin> {
         repo_root: text(&repo_root),
         common_dir: text(&common_dir),
         relative_path: relative_path.to_string_lossy().replace('\\', "/"),
+        project_file,
         base_oid,
         worktree_name,
         worktree_branch: None,
@@ -118,6 +131,29 @@ pub fn prepare(root: &Path, origin: &CheckoutOrigin) -> Result<Checkout> {
     };
     run(&mut add).with_context(|| format!("Could not make the worktree {}", worktree.display()))?;
     check(root, origin, true)
+}
+
+/// The worktree of its own a thread of `origin` works in under `root`: made now, on the
+/// branch chosen for it (checked out nowhere) or on its own from the pinned commit,
+/// unless it was made before; one made before is checked, and must be on the branch
+/// chosen, when one was.
+pub fn own(root: &Path, origin: &CheckoutOrigin) -> Result<Checkout> {
+    if !worktree_path(root, origin).exists() {
+        if let Some(branch) = &origin.worktree_branch {
+            choosable(origin, branch)?;
+        }
+        return prepare(root, origin);
+    }
+    let checkout = reopen(root, origin)?;
+    if let Some(branch) = &origin.worktree_branch {
+        ensure!(
+            checkout.branch == *branch,
+            "The thread's worktree {} is on {}; switch its branch there instead",
+            checkout.path.display(),
+            checkout.branch
+        );
+    }
+    Ok(checkout)
 }
 
 /// Check the worktree of `origin` under `root`, made before: the repository's, on a
@@ -269,6 +305,19 @@ pub fn switch(dir: &Path, origin: &CheckoutOrigin, branch: &str) -> Result<Optio
     Ok(before)
 }
 
+/// The top folder of the Git checkout holding `dir` and the branch checked out there
+/// (`None` on a detached head); `None` outside Git.
+pub fn checkout_of(dir: &Path) -> Option<(PathBuf, Option<String>)> {
+    let root = checkout_root(dir)?;
+    let branch = checked_out(&root).ok();
+    Some((root, branch))
+}
+
+/// The top folder of the Git checkout holding `dir`; `None` outside Git.
+pub fn checkout_root(dir: &Path) -> Option<PathBuf> {
+    top_level(dir).ok()
+}
+
 /// The top folder of `origin`'s original checkout, checked to be still of its repository.
 fn repository(origin: &CheckoutOrigin) -> Result<PathBuf> {
     let repo_root = canonical(Path::new(&origin.repo_root))?;
@@ -280,18 +329,55 @@ fn repository(origin: &CheckoutOrigin) -> Result<PathBuf> {
     Ok(repo_root)
 }
 
-/// Fail unless the commit `start`, `named` so for people, holds the project of `origin`.
+/// Fail unless the commit `start`, `named` so for people, holds the project of `origin`:
+/// its folder, and its project file in it, each of its own type.
 fn holds_project(dir: &Path, start: &str, named: &str, origin: &CheckoutOrigin) -> Result<()> {
-    if origin.relative_path.is_empty() {
-        return Ok(());
+    let folder = origin.relative_path.as_str();
+    let mut entries = vec![(folder.to_owned(), "tree")];
+    if let Some(file) = &origin.project_file {
+        entries.push((join_entry(folder, file), "blob"));
     }
-    let tree = format!("{start}:{}", origin.relative_path);
-    ensure!(
-        run(git(dir).args(["cat-file", "-e", &tree])).is_ok(),
-        "{} is not in {named}",
-        origin.relative_path
-    );
+    for (entry, kind) in entries {
+        let found = run(git(dir).args(["cat-file", "-t", &format!("{start}:{entry}")]))
+            .unwrap_or_default();
+        ensure!(
+            found.trim() == kind,
+            "{} is not in {named}",
+            project_entry(origin)
+        );
+    }
     Ok(())
+}
+
+/// The project of `origin` in the folder `dir` a thread of it works in, made canonical:
+/// that folder, or the project file in it. Fails when it is not there.
+pub fn check_project(dir: &Path, origin: &CheckoutOrigin) -> Result<PathBuf> {
+    ensure!(dir.is_dir(), "There is no folder {}", dir.display());
+    match &origin.project_file {
+        Some(file) => {
+            let project = dir.join(file);
+            ensure!(project.is_file(), "{} has no {file}", dir.display());
+            canonical(&project)
+        }
+        None => canonical(dir),
+    }
+}
+
+/// The project of `origin` as Git names it in a commit: its file, or its folder.
+fn project_entry(origin: &CheckoutOrigin) -> String {
+    match &origin.project_file {
+        Some(file) => join_entry(&origin.relative_path, file),
+        None if origin.relative_path.is_empty() => "The project's folder".to_owned(),
+        None => origin.relative_path.clone(),
+    }
+}
+
+/// `name` in the folder `folder` of a commit, `/` between them.
+fn join_entry(folder: &str, name: &str) -> String {
+    match folder {
+        "" => name.to_owned(),
+        folder => format!("{folder}/{name}"),
+    }
 }
 
 /// The branch checked out in `dir`'s checkout.
@@ -416,20 +502,16 @@ fn registered(worktree: &Path, origin: &CheckoutOrigin) -> Result<PathBuf> {
 }
 
 /// The folder a thread of `origin`'s project works in in the checked `worktree`: the
-/// project's folder there, which must be in it.
+/// project's folder there, holding the project, both in it.
 fn project_dir(worktree: &Path, origin: &CheckoutOrigin) -> Result<PathBuf> {
     let dir = mapped_dir(worktree, origin);
-    ensure!(
-        dir.is_dir(),
-        "{} has no {}",
-        worktree.display(),
-        origin.relative_path
-    );
+    let project = check_project(&dir, origin)
+        .with_context(|| format!("{} has no {}", worktree.display(), project_entry(origin)))?;
     let dir = canonical(&dir)?;
     ensure!(
-        dir.starts_with(worktree),
+        dir.starts_with(worktree) && project.starts_with(worktree),
         "{} leads out of the worktree",
-        origin.relative_path
+        project_entry(origin)
     );
     Ok(dir)
 }

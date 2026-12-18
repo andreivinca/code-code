@@ -59,7 +59,7 @@ pub fn serve(ide: &Model<Ide>, port: u16, window: Option<Rc<dyn WindowTools>>) -
     let offered = Feature::offered(ide.read().plugins().capabilities());
     server::serve(port, Router::new(calls, plugin_tools(ide), window_tools, offered)).map_err(|e| format!("MCP server not started: port {port} is unavailable ({e})"))?;
     let ide = ide.downgrade();
-    let threads = Rc::new(Threads::default());
+    let threads = Rc::new(Threads::of_host());
     runtime::spawn(async move {
         while let Ok(request) = incoming.recv().await {
             let Some(ide) = ide.upgrade() else {

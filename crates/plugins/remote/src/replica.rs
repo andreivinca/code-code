@@ -11,7 +11,7 @@ use code_code_core::events::{DocumentId, FrontendId, TerminalId, WorkspaceId};
 use code_code_core::explorer::Node;
 use code_code_core::plugin::RunMenu;
 use code_code_core::plugin::view::{PluginTree, TextRunner};
-use code_code_core::plugin::remote::Connection;
+use code_code_core::plugin::remote::{Connection, ThreadTarget};
 use code_code_core::terminal::TerminalScreen;
 use code_code_core::workspace::{DebugView, Document, Focus, PluginWork, ProjectInfo, RowInfo, RunState, Running, ServerWork, TabList, TerminalTab, WorkspaceState};
 use code_code_remote_protocol::text::TextDelta;
@@ -27,9 +27,7 @@ pub struct Replica {
     machine: String,
     /// The path there of the project it is the workspace of.
     path: PathBuf,
-    /// The thread of the project's chat whose workspace it is, as the other machine's
-    /// chat's host says; `None` for the project's own.
-    thread: Option<String>,
+    of: CopyOf,
     /// The connection to the other machine, once there is one.
     host: Option<Rc<Host>>,
     /// The id the other machine gave the workspace, once attached.
@@ -46,6 +44,16 @@ pub struct Replica {
     unanswered_edits: HashMap<DocumentId, usize>,
 }
 
+/// Which of its project's workspaces a copy is.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(crate) enum CopyOf {
+    /// The project's own.
+    Project,
+    /// The one threads of the project's chat work in there, attached as the thread of
+    /// the target, one of them; `None` once none works there, so it does not attach again.
+    Thread(Option<ThreadTarget>),
+}
+
 /// A change an editor of this side made to a document's text, as it travels.
 pub(crate) struct TextEdit {
     /// The version of the text the editor changed.
@@ -54,15 +62,14 @@ pub(crate) struct TextEdit {
 }
 
 impl Replica {
-    /// The copy of the workspace of the project at `path` on `machine`, or of the one
-    /// `thread` of its chat works in.
-    pub(crate) fn new(machine: &str, path: PathBuf, thread: Option<String>) -> Self {
+    /// The copy of the workspace `of` the project at `path` on `machine`.
+    pub(crate) fn new(machine: &str, path: PathBuf, of: CopyOf) -> Self {
         let data = WorkspaceData { status: format!("Connecting to {machine}..."), ..WorkspaceData::default() };
         Self {
             id: WorkspaceId::next(),
             machine: machine.to_string(),
             path,
-            thread,
+            of,
             host: None,
             remote_id: None,
             frontend: None,
@@ -82,9 +89,16 @@ impl Replica {
         &self.path
     }
 
-    /// The thread of the project's chat whose workspace it is; `None` for the project's own.
-    pub(crate) fn thread(&self) -> Option<&str> {
-        self.thread.as_deref()
+    /// Which of its project's workspaces it is.
+    pub(crate) fn of(&self) -> &CopyOf {
+        &self.of
+    }
+
+    /// For a thread's workspace: the thread it attaches as from now on.
+    pub(crate) fn retarget(&mut self, target: Option<ThreadTarget>) {
+        if let CopyOf::Thread(kept) = &mut self.of {
+            *kept = target;
+        }
     }
 
     pub fn connection(&self) -> &Connection {
@@ -318,11 +332,11 @@ mod tests {
     use code_code_remote_protocol::WorkspaceData;
     use serde_json::json;
 
-    use super::Replica;
+    use super::{CopyOf, Replica};
 
     /// A copy of a workspace of another machine with one file open, attached.
     fn one_open_file() -> Replica {
-        let mut copy = Replica::new("remote", "/project".into(), None);
+        let mut copy = Replica::new("remote", "/project".into(), CopyOf::Project);
         copy.attached(WorkspaceId::next(), Some(FrontendId::next()));
         let docs = json!({
             "items": [{

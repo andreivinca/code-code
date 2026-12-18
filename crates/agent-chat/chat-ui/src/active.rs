@@ -8,9 +8,10 @@ use std::cell::RefCell;
 use std::rc::Rc;
 
 use gpui_kit::{AnyElement, Context, IntoElement as _, Styled as _, div, px};
-use loft_protocol::{Thread, ThreadId, ThreadStatus};
+use loft_protocol::{Project, Thread, ThreadId, ThreadStatus};
 
 use crate::chat::threads::row_title;
+use crate::project_threads::ChatScope;
 use crate::store::AppStore;
 use crate::theme::Palette;
 
@@ -95,6 +96,61 @@ impl ActiveDot {
             state: DotState::of(active, thread, shown),
         }
     }
+}
+
+impl AppStore {
+    /// The dots of the chat `scope` of the folder whose host project `in_folder` tells
+    /// apart, which shows `shown`: one for each of its `active` threads, in their order,
+    /// then one for each other thread at work, of those it lists: of the folder, which
+    /// it holds, or started `elsewhere` (the ids of its threads in other folders). For
+    /// a client watching the host for every chat of the machine.
+    pub fn dots_of(
+        &self,
+        scope: &ChatScope,
+        in_folder: impl Fn(&Project) -> bool,
+        active: &[ActiveThread],
+        elsewhere: &[String],
+        shown: Option<&ThreadId>,
+    ) -> Vec<ActiveDot> {
+        let workspace = &self.workspace;
+        let listed = |thread: &Thread| {
+            let of_folder = workspace
+                .projects
+                .iter()
+                .any(|project| project.id == thread.project_id && in_folder(project));
+            thread.status != ThreadStatus::Archived
+                && ((of_folder && scope.holds(thread)) || elsewhere.contains(&thread.id.0))
+        };
+        let thread = |id: &ThreadId| {
+            workspace
+                .threads
+                .iter()
+                .find(|thread| &thread.id == id && listed(thread))
+        };
+        let held = active
+            .iter()
+            .filter_map(|active| Some(ActiveDot::of(active, thread(&active.id)?, shown)));
+        let at_work = workspace
+            .threads
+            .iter()
+            .filter(|thread| is_working(&thread.status) && listed(thread))
+            .filter(|thread| !active.iter().any(|active| active.id == thread.id))
+            .map(|thread| {
+                let active = ActiveThread {
+                    id: thread.id.clone(),
+                    unread: false,
+                    touched_at_ms: thread.updated_at_ms,
+                };
+                ActiveDot::of(&active, thread, shown)
+            });
+        held.chain(at_work).collect()
+    }
+}
+
+/// Whether a thread in `status` has its agent at work: in a turn, or waiting on an
+/// approval.
+pub fn is_working(status: &ThreadStatus) -> bool {
+    matches!(status, ThreadStatus::Running | ThreadStatus::WaitingApproval)
 }
 
 /// Which of `states` show a dot, in their order: at most `MOST_DOTS`, the idle ones

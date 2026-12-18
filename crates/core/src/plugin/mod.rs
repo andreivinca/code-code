@@ -28,7 +28,7 @@ use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
 pub use folder::{FolderProject, ProjectFolder};
-pub use thread_workspace::{ConfiguredThread, Provisioning, Requester, ThreadChoice, ThreadChoices, ThreadContext, ThreadSettings};
+pub use thread_workspace::{ConfiguredThread, PreparedThread, Provisioning, Requester, ThreadChoice, ThreadChoices, ThreadContext, ThreadSettings};
 pub use run::{
     App, BuildPlan, BuildScope, CommandLine, Configuration, DebugAdapter, DebugLaunch, DebugSetup, Diagnostic, RunChoice, RunMenu, RunSection, STARTUP_TITLE,
     StartPlan, save_text, saved_text, unknown_section,

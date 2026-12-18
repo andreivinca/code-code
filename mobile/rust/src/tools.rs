@@ -4,12 +4,13 @@
 
 use std::path::PathBuf;
 
-use agent_chat_ui::project_threads::NewThreads;
+use agent_chat_ui::project_threads::CreationState;
 use agent_chat_ui::store::ProjectGit;
 use anyhow::Result;
+use code_code_chat::bindings::{self, Proposal};
 use code_code_core::plugin::remote::RemoteProjectInfo;
+use code_code_core::plugin::view::FormValues;
 use code_code_remote_client::Session;
-use loft_protocol::IdeBinding;
 use serde::{Deserialize, Serialize};
 use serde::de::DeserializeOwned;
 use serde_json::{Value, json};
@@ -31,6 +32,9 @@ pub struct WorkingThread {
     pub id: String,
     /// The folder it works in there.
     pub dir: String,
+    /// The revision of where it works, as the chat last heard: the tools act on its
+    /// workspace only while it still works there.
+    pub revision: u64,
 }
 
 impl Target {
@@ -350,29 +354,33 @@ struct ArtifactPage {
     html: String,
 }
 
-/// What a person's new thread of the chat of the project at `project` is made
-/// with, as the project's plugin there proposes it; refused, saying why, when
-/// it can't be made now.
-pub async fn new_thread(session: Session, project: PathBuf) -> NewThreads {
-    let proposed = session.new_thread(project).await.and_then(|value| Ok(serde_json::from_value::<PersonThread>(value)?));
-    match proposed {
-        Ok(made) => NewThreads::Bound { binding: made.binding, pinned: made.pinned },
-        Err(error) => NewThreads::Refused(format!("{error:#}")),
+/// How a person's new thread of the chat of the project at `project` is made,
+/// as the project's plugin there proposes it; refused, saying why, when it
+/// can't be made now.
+pub async fn new_thread(session: Session, project: PathBuf) -> CreationState {
+    let proposed = async {
+        let choices = session.thread_choices(project.clone()).await?;
+        let configure = |choice| session.configure_thread(project.clone(), choice, FormValues::new());
+        bindings::proposal(choices, configure, || session.new_thread(project.clone())).await
+    };
+    match proposed.await {
+        Ok(Proposal::Made(made)) => CreationState::Ready { binding: made.binding, pinned: made.pinned },
+        Ok(Proposal::Asks(_)) => CreationState::Asks,
+        Err(error) => CreationState::Refused(format!("{error:#}")),
     }
 }
 
-/// A person's new thread as the machine proposes it: code-code's chat adapter's
-/// `PersonThread`.
-#[derive(Deserialize)]
-struct PersonThread {
-    binding: IdeBinding,
-    pinned: bool,
+/// Switch the folder the thread `thread` of the chat of the project at `project`
+/// works in to `branch`, as `git switch` does: there, once no editor of that folder's
+/// checkout has unsaved documents.
+pub async fn switch_thread_branch(session: Session, project: PathBuf, thread: String, branch: String) -> Result<()> {
+    session.tool("set_chat_thread", json!({ "project": project, "thread": thread, "branch": branch })).await.map(drop)
 }
 
 /// Run tool `name` with `args` there, on `target`: what it answered.
 async fn run(session: &Session, target: &Target, name: &str, args: Value) -> Result<Value> {
     match &target.thread {
-        Some(thread) => session.thread_tool(target.project.path.clone(), thread.id.clone(), name, args).await,
+        Some(thread) => session.thread_tool(target.project.path.clone(), thread.id.clone(), thread.revision, name, args).await,
         None => session.tool(name, args).await,
     }
 }

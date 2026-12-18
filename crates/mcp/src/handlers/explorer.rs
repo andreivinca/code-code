@@ -2,13 +2,12 @@
 //! entries, and searching the files for text.
 
 use code_code_core::explorer::{self, Node};
-use code_code_core::runtime::Model;
 use code_code_core::search::SearchOptions;
 use code_code_core::workspace::{Command, Reply, Workspace, WorkspaceState as _};
-use code_code_core::{Ide, paths};
+use code_code_core::paths;
 use serde_json::{Value, json};
 
-use super::{AGENTS, resolve};
+use super::{AGENTS, Target};
 use crate::ToolArgs;
 use crate::reports;
 
@@ -17,8 +16,8 @@ const DEFAULT_DEPTH: u64 = 3;
 /// Matches `search_files` returns when the call does not say.
 const DEFAULT_MAX_MATCHES: usize = 200;
 
-pub(super) fn list_files(ide: &Model<Ide>, args: &ToolArgs) -> anyhow::Result<Value> {
-    let workspace = resolve(ide, args)?;
+pub(super) fn list_files(target: &Target, args: &ToolArgs) -> anyhow::Result<Value> {
+    let workspace = target.workspace()?;
     let workspace = workspace.read();
     let root = workspace.explorer().ok_or_else(|| anyhow::anyhow!("The project's files are not listed yet"))?;
     let top = match args.path("path") {
@@ -32,8 +31,8 @@ pub(super) fn list_files(ide: &Model<Ide>, args: &ToolArgs) -> anyhow::Result<Va
 }
 
 /// Do what an entry of an explorer row's menu does, as choosing it there does.
-pub(super) fn run_explorer_action(ide: &Model<Ide>, args: &ToolArgs) -> anyhow::Result<Value> {
-    let workspace = resolve(ide, args)?;
+pub(super) fn run_explorer_action(target: &Target, args: &ToolArgs) -> anyhow::Result<Value> {
+    let workspace = target.workspace()?;
     let row = args.required_text("row")?;
     let label = args.required_text("action")?;
     let actions = workspace.read().row_info(row).actions;
@@ -47,8 +46,8 @@ pub(super) fn run_explorer_action(ide: &Model<Ide>, args: &ToolArgs) -> anyhow::
 }
 
 /// `query` in the project's files, saved text only, as the Search panel finds it.
-pub(super) async fn search_files(ide: &Model<Ide>, args: &ToolArgs) -> anyhow::Result<Value> {
-    let workspace = resolve(ide, args)?;
+pub(super) async fn search_files(target: &Target, args: &ToolArgs) -> anyhow::Result<Value> {
+    let workspace = target.workspace()?;
     let query = args.required_text("query")?.to_string();
     let options = SearchOptions {
         match_case: args.boolean("match_case", false)?,

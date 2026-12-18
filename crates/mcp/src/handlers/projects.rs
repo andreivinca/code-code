@@ -6,7 +6,7 @@ use code_code_core::runtime::Model;
 use code_code_core::{Ide, git, paths};
 use serde_json::{Value, json};
 
-use super::resolve;
+use super::Target;
 use crate::ToolArgs;
 use crate::reports;
 
@@ -14,8 +14,8 @@ pub(super) fn list_projects(ide: &Model<Ide>) -> Value {
     reports::projects_json(&ide.read())
 }
 
-pub(super) fn get_status(ide: &Model<Ide>, args: &ToolArgs) -> anyhow::Result<Value> {
-    let workspace = resolve(ide, args)?;
+pub(super) fn get_status(target: &Target) -> anyhow::Result<Value> {
+    let workspace = target.workspace()?;
     Ok(reports::status_json(&workspace.read()))
 }
 
@@ -116,10 +116,10 @@ pub(super) fn create_project(ide: &Model<Ide>, args: &ToolArgs) -> anyhow::Resul
 
 /// Change a project made from a form (a SQL server): the values given over those it has,
 /// then open it again with them.
-pub(super) fn edit_project(ide: &Model<Ide>, args: &ToolArgs) -> anyhow::Result<Value> {
+pub(super) fn edit_project(ide: &Model<Ide>, target: &Target, args: &ToolArgs) -> anyhow::Result<Value> {
     let given = form_values(args)?;
     ide.update(|ide| {
-        let ix = ide.project_index(args.text("project"))?;
+        let ix = target.index(ide)?;
         let mut values: FormValues = ide.local_edit_form(ix)?.fields.into_iter().map(|field| (field.id, field.value)).collect();
         values.extend(given);
         ide.edit_local_project(ix, &values)?;
@@ -128,9 +128,9 @@ pub(super) fn edit_project(ide: &Model<Ide>, args: &ToolArgs) -> anyhow::Result<
     })
 }
 
-pub(super) fn list_worktrees(ide: &Model<Ide>, args: &ToolArgs) -> anyhow::Result<Value> {
+pub(super) fn list_worktrees(ide: &Model<Ide>, target: &Target) -> anyhow::Result<Value> {
     let ide = ide.read();
-    let ix = ide.project_index(args.text("project"))?;
+    let ix = target.index(&ide)?;
     let dir = ide.projects()[ix].dir().to_path_buf();
     let root = git::repo_root(&dir).ok_or_else(|| anyhow::anyhow!("{} is not in a git repository", dir.display()))?;
     let worktrees: Vec<_> = git::worktrees(&root)
@@ -148,9 +148,9 @@ pub(super) fn list_worktrees(ide: &Model<Ide>, args: &ToolArgs) -> anyhow::Resul
     Ok(json!({ "worktrees": worktrees }))
 }
 
-pub(super) fn switch_worktree(ide: &Model<Ide>, args: &ToolArgs) -> anyhow::Result<Value> {
+pub(super) fn switch_worktree(ide: &Model<Ide>, target: &Target, args: &ToolArgs) -> anyhow::Result<Value> {
     ide.update(|ide| {
-        let source = ide.project_index(args.text("project"))?;
+        let source = target.index(ide)?;
         let worktree = args.required_path("worktree")?;
         let switched = ide.switch_project_worktree(source, &worktree)?;
         let project = &ide.projects()[switched.index];
@@ -170,10 +170,10 @@ pub(super) fn switch_worktree(ide: &Model<Ide>, args: &ToolArgs) -> anyhow::Resu
 
 /// Take a project out of the list, as Remove Project on its row does; one with unsaved changes
 /// only when the call says to discard them. A remote project closes on its machine too.
-pub(super) async fn close_project(ide: &Model<Ide>, args: &ToolArgs) -> anyhow::Result<Value> {
+pub(super) async fn close_project(ide: &Model<Ide>, target: &Target, args: &ToolArgs) -> anyhow::Result<Value> {
     let discard = args.boolean("discard", false)?;
     let (path, closing) = ide.update(|ide| {
-        let ix = ide.project_index(args.text("project"))?;
+        let ix = target.index(ide)?;
         let path = ide.projects()[ix].path().to_path_buf();
         anyhow::Ok((path, ide.close_project(ix, discard)))
     })?;
@@ -182,10 +182,10 @@ pub(super) async fn close_project(ide: &Model<Ide>, args: &ToolArgs) -> anyhow::
 }
 
 /// Move a project to another place in the list, as dragging its row does.
-pub(super) fn move_project(ide: &Model<Ide>, args: &ToolArgs) -> anyhow::Result<Value> {
+pub(super) fn move_project(ide: &Model<Ide>, target: &Target, args: &ToolArgs) -> anyhow::Result<Value> {
     let to = args.required_index("to", "index in the list")?;
     ide.update(|ide| {
-        let ix = ide.project_index(args.text("project"))?;
+        let ix = target.index(ide)?;
         let count = ide.projects().len();
         anyhow::ensure!(to < count, "No index {to}; there are {count} projects");
         ide.move_project(ix, to);

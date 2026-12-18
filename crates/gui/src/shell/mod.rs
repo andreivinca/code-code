@@ -6,7 +6,9 @@
 
 mod agent_chat;
 mod chat;
+mod chat_actions;
 mod chat_active;
+mod chat_branches;
 mod chat_choice;
 mod chat_folders;
 mod chat_panel;
@@ -33,6 +35,7 @@ use code_code_core::handle::WorkspaceHandle;
 use code_code_core::plugin::Plugins;
 use code_code_core::plugin::remote::{Found, Opening};
 use code_code_core::runtime::Model;
+use code_code_core::state::ChatProject;
 use code_code_core::workspace::{Command, TerminalAction};
 use gpui_kit::*;
 
@@ -73,9 +76,13 @@ pub struct Shell {
     /// Where the folder chosen in the palette goes, while a machine's flow that
     /// chooses one runs.
     folder_choice: Option<smol::channel::Sender<PathBuf>>,
-    /// What shows in place of the editors of a project's original workspace, by its
-    /// id, while the project's chat shows a thread whose workspace cannot show.
-    notice: Option<(WorkspaceId, Rc<ThreadNotice>)>,
+    /// What shows in place of the editors of the workspace a project shows, while that
+    /// project's chat shows a thread whose workspace cannot show (yet).
+    notice: Option<(ChatProject, Rc<ThreadNotice>)>,
+    /// How many times a project's chat asked to show the workspace of the thread it
+    /// shows, or a project was shown as asked for itself: a workspace found for an older
+    /// request is not shown.
+    selection: u64,
 }
 
 impl Shell {
@@ -96,7 +103,7 @@ impl Shell {
         let toasts = cx.new(|_| Toasts::default());
         let lead = cx.new(|_| LeadPanel::new(weak.clone(), ide.clone(), opener.clone(), ide.read().state().clone()));
         let chat = cx.new(|_| ChatPanel::new(weak.clone(), ide.clone(), opener, ide.read().state().clone()));
-        let mut this = Self { ide, projects, lead, chat, views: HashMap::new(), shown: None, focus_left: false, toasts, open_commands, remote_commands, form: None, folder_choice: None, notice: None };
+        let mut this = Self { ide, projects, lead, chat, views: HashMap::new(), shown: None, focus_left: false, toasts, open_commands, remote_commands, form: None, folder_choice: None, notice: None, selection: 0 };
         this.listen(window, cx);
         this.keep_focus(window, cx);
         Self::open_pages(opened_pages, cx);
@@ -120,6 +127,7 @@ impl Shell {
             this.show_error(&title, &detail, cx);
         }
         this.sync(window, cx);
+        this.restore_selection(window, cx);
         if let Some(error) = startup_error {
             this.show_error("Agents and other machines cannot connect", &error, cx);
         }
@@ -214,6 +222,8 @@ impl Shell {
         let current = self.shown_workspace();
         let loaded = self.ide.read().loaded();
         self.views.retain(|id, _| loaded.iter().any(|w| w.id() == *id));
+        let ids: Vec<WorkspaceId> = loaded.iter().map(WorkspaceHandle::id).collect();
+        self.chat.update(cx, |panel, _| panel.keep_git_of(&ids));
         for workspace in loaded {
             let id = workspace.id();
             if !self.views.contains_key(&id) {

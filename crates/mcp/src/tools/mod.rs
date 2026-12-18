@@ -154,40 +154,47 @@ impl Tool {
         name.parse().ok()
     }
 
-    /// Whether the tool acts on one project (the one `project` names, else the active
-    /// one) rather than on the list of projects. Such a call for a remote project runs
-    /// where that project runs, and one that names a `machine` runs on that machine.
-    pub fn acts_on_project(self) -> bool {
+    /// What the tool acts on, which decides where a call of it is routed.
+    pub fn scope(self) -> Scope {
         match self {
-            Tool::ListProjects | Tool::OpenProject | Tool::CloseProject | Tool::MoveProject | Tool::ListMachines
-            | Tool::RemoveMachine | Tool::GetAgentInstructions | Tool::OpenAgentInstructions | Tool::ListProjectForms | Tool::TestProjectForm
-            | Tool::CreateProject | Tool::ExportView | Tool::PublishArtifact | Tool::ListArtifacts | Tool::GetArtifact
-            | Tool::CopyToClipboard => false,
+            Tool::ListProjects | Tool::OpenProject | Tool::ListMachines | Tool::RemoveMachine | Tool::GetAgentInstructions
+            | Tool::OpenAgentInstructions | Tool::ListProjectForms | Tool::TestProjectForm | Tool::CreateProject | Tool::PublishArtifact
+            | Tool::ListArtifacts | Tool::GetArtifact | Tool::CopyToClipboard => Scope::Global,
+            Tool::CloseProject | Tool::MoveProject => Scope::Entry,
+            Tool::ListWorktrees | Tool::SwitchWorktree | Tool::EditProject | Tool::ListChatThreads | Tool::ListThreadWorkspaces
+            | Tool::SendChatMessage | Tool::GetChatThread | Tool::StopChat | Tool::SetChatThread | Tool::ListChatModels
+            | Tool::AnswerChatRequest | Tool::ManageChatQueue | Tool::RetryChatTurn | Tool::GetChatAgentInfo => Scope::Owner,
             Tool::GetStatus | Tool::Build | Tool::GetBuildErrors | Tool::Start | Tool::Stop | Tool::Restart
             | Tool::GetTerminalOutput | Tool::ListTerminals | Tool::OpenTerminal | Tool::SelectTerminal | Tool::CloseTerminal
             | Tool::ExecuteTerminalCommand | Tool::SendTerminalInput | Tool::PasteTerminalImage | Tool::RenameTerminal
             | Tool::MoveTerminal | Tool::SelectTerminalText | Tool::GetTerminalSelection | Tool::SetBottomPanelVisibility
-            | Tool::SetRunOptions | Tool::ListWorktrees | Tool::SwitchWorktree | Tool::OpenFile | Tool::NavigateBack
-            | Tool::NavigateForward | Tool::RevealInExplorer | Tool::SetBreakpoints | Tool::ListBreakpoints | Tool::GetDebugState
-            | Tool::Continue | Tool::Step | Tool::Pause | Tool::Evaluate | Tool::AddWatch | Tool::RemoveWatch | Tool::GetWatches
-            | Tool::CreateFile | Tool::CreateFolder | Tool::Rename | Tool::Move | Tool::CopyFile | Tool::Delete
-            | Tool::GoToDefinition | Tool::GoToImplementation | Tool::FindReferences | Tool::GetFileOutline | Tool::GetHover | Tool::SearchSymbols | Tool::GetSymbol | Tool::EditSymbol | Tool::RenameSymbol | Tool::GetCodeActions | Tool::ApplyCodeAction | Tool::GetDiagnostics | Tool::ReadFile
-            | Tool::EditFile | Tool::WriteFile | Tool::SaveFile | Tool::SaveAll
-            | Tool::CloseFile | Tool::ReloadFile | Tool::MoveFileTab | Tool::SetFileView | Tool::SearchFiles | Tool::ListFiles | Tool::RunExplorerAction
-            | Tool::GetGitChanges | Tool::RevertGitChanges | Tool::ListBranches | Tool::SwitchBranch | Tool::WaitForEvents | Tool::GetEditorContext
-            | Tool::ListChatThreads | Tool::ListThreadWorkspaces | Tool::SendChatMessage | Tool::GetChatThread | Tool::StopChat | Tool::SetChatThread
-            | Tool::ListChatModels | Tool::AnswerChatRequest | Tool::ManageChatQueue | Tool::RetryChatTurn
-            | Tool::GetChatAgentInfo | Tool::GetTree | Tool::RefreshTree | Tool::RunTreeAction | Tool::OpenQuery | Tool::RunQuery
+            | Tool::SetRunOptions | Tool::OpenFile | Tool::NavigateBack | Tool::NavigateForward | Tool::RevealInExplorer
+            | Tool::SetBreakpoints | Tool::ListBreakpoints | Tool::GetDebugState | Tool::Continue | Tool::Step | Tool::Pause
+            | Tool::Evaluate | Tool::AddWatch | Tool::RemoveWatch | Tool::GetWatches | Tool::CreateFile | Tool::CreateFolder
+            | Tool::Rename | Tool::Move | Tool::CopyFile | Tool::Delete | Tool::GoToDefinition | Tool::GoToImplementation
+            | Tool::FindReferences | Tool::GetFileOutline | Tool::GetHover | Tool::SearchSymbols | Tool::GetSymbol | Tool::EditSymbol
+            | Tool::RenameSymbol | Tool::GetCodeActions | Tool::ApplyCodeAction | Tool::GetDiagnostics | Tool::ReadFile
+            | Tool::EditFile | Tool::WriteFile | Tool::SaveFile | Tool::SaveAll | Tool::CloseFile | Tool::ReloadFile
+            | Tool::MoveFileTab | Tool::SetFileView | Tool::SearchFiles | Tool::ListFiles | Tool::RunExplorerAction
+            | Tool::GetGitChanges | Tool::RevertGitChanges | Tool::ListBranches | Tool::SwitchBranch | Tool::WaitForEvents
+            | Tool::GetEditorContext | Tool::GetTree | Tool::RefreshTree | Tool::RunTreeAction | Tool::OpenQuery | Tool::RunQuery
             | Tool::CancelQuery | Tool::ListQueryContexts | Tool::SetQueryContext | Tool::GetQueryCompletions | Tool::ListViews
             | Tool::GetView | Tool::EditView | Tool::GetViewChanges | Tool::ApplyViewChanges | Tool::RefreshView | Tool::SelectView
-            | Tool::CloseView | Tool::EditProject => true,
+            | Tool::CloseView => Scope::Workspace,
+            Tool::ExportView => Scope::Replica,
         }
+    }
+
+    /// Whether the tool acts on one project (the one `project` names, else the one the
+    /// caller works for, else the active one) rather than on the list of projects.
+    pub fn acts_on_project(self) -> bool {
+        self.scope() != Scope::Global
     }
 
     /// Whether a call naming a `machine` runs there: a tool that acts on a project, or
     /// one that acts on what a machine keeps (its artifacts).
     pub fn runs_on_machine(self) -> bool {
-        self.acts_on_project() || matches!(self, Tool::PublishArtifact | Tool::ListArtifacts | Tool::GetArtifact)
+        self.scope().runs_where_its_project_does() || matches!(self, Tool::PublishArtifact | Tool::ListArtifacts | Tool::GetArtifact)
     }
 
     /// Whether the tool's `thread`, when the call gives none, is the chat thread of the
@@ -258,6 +265,32 @@ impl Tool {
         } else {
             definition
         }
+    }
+}
+
+/// What a tool acts on ([`Tool::scope`]).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Scope {
+    /// No project: the list of projects, machines, settings, artifacts.
+    Global,
+    /// A project's entry in this machine's list (closing it, moving it), wherever the
+    /// project runs.
+    Entry,
+    /// A project as its chat and its configuration know it: the original, whichever
+    /// workspace the caller's thread works in. A remote project's machine runs the call.
+    Owner,
+    /// One of a project's workspaces: the one the caller's thread works in, else the
+    /// original. A remote project's machine runs the call.
+    Workspace,
+    /// What one of a project's workspaces shows, read here: a remote project's from
+    /// its copy on this machine.
+    Replica,
+}
+
+impl Scope {
+    /// Whether a call for a remote project runs on that project's machine.
+    pub fn runs_where_its_project_does(self) -> bool {
+        matches!(self, Scope::Owner | Scope::Workspace)
     }
 }
 

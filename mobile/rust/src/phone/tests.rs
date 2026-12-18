@@ -5,9 +5,10 @@ use std::path::PathBuf;
 use std::rc::Rc;
 use std::time::{Duration, Instant};
 
+use code_code_core::kept_chats::ChatOwner;
 use gpui_kit::test::{TestQueryExt as _, TestWindowExt as _};
 use gpui_kit::{AnyWindowHandle, ElementId, Keystroke, LongPressEvent, Modifiers, MouseButton, MouseDownEvent, MouseMoveEvent, MouseUpEvent, Pixels, PlatformInput, Point, SharedString, TestAppContext, TouchPhase};
-use loft_protocol::{HarnessId, IdeBinding, LOCAL_CHOICE, PermissionMode, REUSE_ORIGINAL, TurnStatus};
+use loft_protocol::{HarnessId, IdeBinding, LOCAL_CHOICE, PermissionMode, REUSE_ORIGINAL, ThreadWorkspace, TurnStatus, WorkIn};
 
 use super::*;
 use crate::chats::Chats;
@@ -30,7 +31,6 @@ const IMAGE: &[u8] = include_bytes!("../../../../crates/agent-chat/chat-ui/asset
 /// The phone on a scripted machine.
 struct Fixture {
     /// The scripted machine's folder (`machine`) and the phone's (`phone`).
-    #[cfg_attr(not(unix), expect(dead_code, reason = "kept until the test ends; only a Unix test reads it"))]
     home: tempfile::TempDir,
     runtime: tokio::runtime::Runtime,
     machine: ScriptedMachine,
@@ -199,6 +199,39 @@ impl Fixture {
     /// Where the phone keeps that the user is.
     fn last(&self, cx: &mut TestAppContext) -> Option<Place> {
         self.phone.read_with(cx, |phone, cx| phone.fleet().read(cx).profiles().last().cloned())
+    }
+
+    /// Show `project` with the scripted machine's agent picked for its new threads:
+    /// picked in a thread of its own drafted there, as a person picks it in the
+    /// model sheet, since the phone's default agent is not on the scripted machine.
+    fn open_with_the_scripted_agent(&self, project: RemoteProjectInfo, cx: &mut TestAppContext) {
+        let binding = IdeBinding {
+            project_path: project.path.to_string_lossy().into_owned(),
+            project_kind: project.kind.clone(),
+            choice: LOCAL_CHOICE.to_owned(),
+            provisioning: REUSE_ORIGINAL.to_owned(),
+            settings: None,
+            label: None,
+            files: true,
+            request_id: "picked".to_owned(),
+            made_as: None,
+        };
+        let dir = project.dir.to_string_lossy().into_owned();
+        let drafted = self.runtime.block_on(self.machine.host().draft_thread(dir, Some(binding), "Later")).unwrap();
+        self.ask(Ask::Project { machine: self.profile.id.clone(), project }, cx);
+        self.tap(SharedString::from(format!("thread-{drafted}")), cx);
+        self.tap("model-picker", cx);
+        self.tap("sheet-permissions", cx);
+        self.tap("sheet-mode-Plan", cx);
+        self.wait("sheet-permissions", false, cx);
+        assert!(self.back(cx));
+        self.wait("sheet-permissions", true, cx);
+        self.tap("chat-back", cx);
+    }
+
+    /// The threads of the folder `dir`, as the machine's host keeps them.
+    fn threads_in(&self, dir: &str) -> Vec<loft_protocol::Thread> {
+        self.runtime.block_on(self.machine.host().threads_in(dir.to_owned())).unwrap()
     }
 
     /// The machine's project named `name`.
@@ -380,7 +413,8 @@ fn a_project_shows_the_dots_of_its_threads_and_a_dot_opens_its_thread(cx: &mut T
     fixture.tap(dot.clone(), cx);
     fixture.wait(SharedString::from(format!("{}-AllowOnce", open_request(&request).unwrap())), false, cx);
     let dir = projects[ix].dir.to_string_lossy().into_owned();
-    let shown = fixture.phone.read_with(cx, |phone, cx| phone.fleet().read(cx).chats().borrow().shown(&fixture.profile.id, &dir));
+    let owner = ChatOwner::Project(projects[ix].path.clone());
+    let shown = fixture.phone.read_with(cx, |phone, cx| phone.fleet().read(cx).chats().borrow().shown(&fixture.profile.id, &dir, &owner));
     assert_eq!(shown, Some(thread));
     fixture.tap("chat-back", cx);
     fixture.tap("chat-back", cx);
@@ -1344,6 +1378,7 @@ fn the_pages_of_a_thread_act_on_the_workspace_it_works_in(cx: &mut TestAppContex
         label: None,
         files: true,
         request_id: "bound".to_owned(),
+        made_as: None,
     };
     let bound = fixture.runtime.block_on(fixture.machine.host().draft_thread(dir, Some(binding), "Look around")).unwrap();
     let machine = fixture.profile.id.clone();
@@ -1361,6 +1396,113 @@ fn the_pages_of_a_thread_act_on_the_workspace_it_works_in(cx: &mut TestAppContex
     fixture.open_from_menu("work-explorer", cx);
     fixture.wait_until("the project listed", || fixture.machine.calls("list_files") > listed, cx);
     assert_eq!(fixture.machine.calls("list_files in a thread"), in_thread, "the project was listed through a thread");
+}
+
+/// A new thread of a project whose plugin offers more than one place to work
+/// asks where, then that place's settings, the machine refusing them unfilled;
+/// the thread is made where they say, and stays there once it was sent a message.
+#[gpui_kit::test]
+fn a_new_thread_is_made_where_the_person_chose_it_works(cx: &mut TestAppContext) {
+    let fixture = Fixture::start(cx, Layout::Phone, Some(FINGERPRINT), None, |_| None);
+    let notes = fixture.runtime.block_on(async { fixture.machine.connect().await.unwrap().0.open_project(fixture.machine.home().join("notes")).await.unwrap() });
+    let dir = notes.dir.to_string_lossy().into_owned();
+    fixture.open_with_the_scripted_agent(notes, cx);
+    fixture.tap("new-thread", cx);
+    fixture.tap("form-choice-workspace-sandbox", cx);
+    fixture.tap("thread-form-submit", cx);
+    fixture.wait("form-choice-workspace-sandbox", true, cx);
+    fixture.tap("thread-form-submit", cx);
+    fixture.wait("thread-form-error", false, cx);
+    fixture.tap("input-state", cx);
+    fixture.type_text("orders", cx);
+    fixture.tap("thread-form-submit", cx);
+    fixture.wait("thread-form", true, cx);
+    fixture.tap("input-state", cx);
+    fixture.type_text("Look around", cx);
+    fixture.tap("send", cx);
+    let in_sandbox = || fixture.threads_in(&dir).into_iter().find(|thread| thread.ide_binding.as_ref().is_some_and(|binding| binding.choice == "sandbox"));
+    fixture.wait_until("the thread sent its first message", || in_sandbox().is_some_and(|thread| thread.started_at_ms.is_some()), cx);
+
+    let thread = in_sandbox().unwrap();
+    assert_eq!(thread.ide_binding.as_ref().and_then(|binding| binding.label.as_deref()), Some("Sandbox orders"));
+    let moved = fixture.runtime.block_on(fixture.machine.host().move_thread(thread.id, thread.workspace_revision, WorkIn::Local));
+    assert!(moved.is_err(), "a thread that started moved");
+}
+
+/// A new thread of a Git project starts at once in the project's checkout, its
+/// commit pinned; until its first message the menu on its title's row moves it
+/// to a worktree of the repository made before and back; once sent one, it stays.
+#[gpui_kit::test]
+fn a_new_thread_moves_between_checkouts_until_its_first_message(cx: &mut TestAppContext) {
+    let fixture = Fixture::start(cx, Layout::Phone, Some(FINGERPRINT), None, |_| None);
+    let api = fixture.the_project_named(PROJECT);
+    let other = fixture.home.path().join("api-other");
+    git(&api.dir, &["init", "-q", "-b", "main"]);
+    git(&api.dir, &["-c", "user.name=Phone", "-c", "user.email=phone@example.com", "commit", "-q", "--allow-empty", "-m", "Start"]);
+    git(&api.dir, &["worktree", "add", "-q", "-b", "other", &other.to_string_lossy()]);
+    let dir = api.dir.to_string_lossy().into_owned();
+    fixture.open_with_the_scripted_agent(api, cx);
+    fixture.tap("new-thread", cx);
+    let pinned = || fixture.threads_in(&dir).into_iter().find(|thread| thread.checkout_origin.is_some());
+    fixture.wait_until("the thread made", || pinned().is_some(), cx);
+    fixture.tap("thread-destination", cx);
+    fixture.tap("work-in-worktree", cx);
+    fixture.tap("work-in-existing-0", cx);
+    fixture.wait_until("the thread in the worktree", || pinned().is_some_and(|thread| matches!(&thread.workspace, ThreadWorkspace::Worktree { path, .. } if std::path::Path::new(path) == other)), cx);
+    fixture.tap("thread-destination", cx);
+    fixture.tap("work-in-local", cx);
+    fixture.wait_until("the thread back in the checkout", || pinned().is_some_and(|thread| thread.workspace == ThreadWorkspace::Local), cx);
+    fixture.tap("input-state", cx);
+    fixture.type_text("Look around", cx);
+    fixture.tap("send", cx);
+    fixture.wait_until("the thread sent its first message", || pinned().is_some_and(|thread| thread.started_at_ms.is_some()), cx);
+
+    let thread = pinned().unwrap();
+    assert_eq!(thread.cwd, dir, "the thread works elsewhere than its project's checkout");
+    let moved = fixture.runtime.block_on(fixture.machine.host().move_thread(thread.id, thread.workspace_revision, WorkIn::NewWorktree { branch: None }));
+    assert!(moved.is_err(), "a thread that started moved");
+}
+
+/// Run Git with `args` in `dir`.
+fn git(dir: &std::path::Path, args: &[&str]) {
+    let status = std::process::Command::new("git").arg("-C").arg(dir).args(args).status().unwrap();
+    assert!(status.success(), "git {args:?} failed");
+}
+
+/// The badge of the changes is of the workspace the pages show: shown another
+/// thread's, the badge of the one before goes until the new one's count is in.
+#[gpui_kit::test]
+fn the_changes_badge_waits_for_the_count_of_the_thread_shown(cx: &mut TestAppContext) {
+    let fixture = Fixture::start(cx, Layout::Phone, Some(FINGERPRINT), None, |_| None);
+    let conversation = fixture.conversation();
+    let api = fixture.the_project_named(PROJECT);
+    let binding = IdeBinding {
+        project_path: api.path.to_string_lossy().into_owned(),
+        project_kind: api.kind.clone(),
+        choice: LOCAL_CHOICE.to_owned(),
+        provisioning: REUSE_ORIGINAL.to_owned(),
+        settings: None,
+        label: None,
+        files: true,
+        request_id: "bound".to_owned(),
+        made_as: None,
+    };
+    let dir = api.dir.to_string_lossy().into_owned();
+    let bound = fixture.runtime.block_on(fixture.machine.host().draft_thread(dir, Some(binding), "Look around")).unwrap();
+    fixture.ask(Ask::Project { machine: fixture.profile.id.clone(), project: api }, cx);
+    fixture.tap(conversation, cx);
+    fixture.open_from_menu("work-explorer", cx);
+    fixture.wait("bar-badge", false, cx);
+
+    let held = fixture.machine.hold_next("get_git_changes");
+    fixture.tap("page-chat", cx);
+    fixture.tap("chat-back", cx);
+    fixture.tap(SharedString::from(format!("thread-{bound}")), cx);
+    fixture.open_from_menu("work-explorer", cx);
+    fixture.wait("page-explorer", false, cx);
+    assert!(!fixture.shows(&"bar-badge".into(), cx), "the badge of the thread shown before stayed");
+    held.notify_one();
+    fixture.wait("bar-badge", false, cx);
 }
 
 /// A thread's row in the list says how many files it changed where it works.

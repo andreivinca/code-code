@@ -5,14 +5,16 @@
 use std::collections::HashMap;
 use std::path::Path;
 
-use agent_chat_ui::active::{ActiveDot, ActiveThread};
+use agent_chat_ui::active::{ActiveDot, ActiveThread, is_working};
+use agent_chat_ui::project_threads::ChatScope;
 use agent_chat_ui::store::{AppStore, Open};
 use code_code_chat::link::Opener;
 use code_code_chat::runtime;
 use code_code_chat::threads::DEFAULT_AGENT;
+use code_code_core::ide::ProjectEntry;
 use code_code_core::paths::same_path;
 use gpui_kit::*;
-use loft_protocol::{HarnessId, Thread, ThreadId, ThreadStatus};
+use loft_protocol::{HarnessId, ThreadId};
 
 /// The hosts watched, one per machine (this one under `None`).
 pub(super) struct AgentWatch {
@@ -43,7 +45,7 @@ impl AgentWatch {
             }
             let place = self.opener.place(machine.clone());
             let open = Open::List { dir, harness: HarnessId(DEFAULT_AGENT.to_string()) };
-            let store = cx.new(|cx| AppStore::new(runtime::handle(), place, open, cx));
+            let store = cx.new(|cx| AppStore::new(runtime::handle(), place, open, ChatScope::Standalone, cx));
             let changed = cx.observe(&store, |_, _, cx| cx.notify());
             self.hosts.insert(machine, Watched { store, _changed: changed });
         }
@@ -55,29 +57,15 @@ impl AgentWatch {
         self.hosts.values().map(|watched| watched.store.read(cx).workspace.threads.iter().filter(|thread| is_working(&thread.status)).count()).sum()
     }
 
-    /// The dots of the chat of folder `dir` of `machine` (this one for `None`), which
-    /// shows `shown`: one for each of its `active` threads, in their order, then one for
-    /// each other thread at work that it lists, those in `dir` and those it started
-    /// `elsewhere` (the ids of its threads in other folders).
-    pub(super) fn dots(&self, machine: Option<&str>, dir: &Path, active: &[ActiveThread], elsewhere: &[String], shown: Option<&ThreadId>, cx: &App) -> Vec<ActiveDot> {
-        let Some(watched) = self.hosts.get(&machine.map(str::to_string)) else {
+    /// The dots of the chat of `project`, which shows `shown`: one for each of its
+    /// `active` threads, in their order, then one for each other thread at work that it
+    /// lists, those of the project's folder it holds and those it started `elsewhere`
+    /// (the ids of its threads in other folders).
+    pub(super) fn dots(&self, project: &ProjectEntry, active: &[ActiveThread], elsewhere: &[String], shown: Option<&ThreadId>, cx: &App) -> Vec<ActiveDot> {
+        let Some(watched) = self.hosts.get(&project.machine()) else {
             return Vec::new();
         };
-        let workspace = &watched.store.read(cx).workspace;
-        let thread = |id: &ThreadId| workspace.threads.iter().find(|thread| &thread.id == id && thread.status != ThreadStatus::Archived);
-        let in_dir = |thread: &Thread| workspace.projects.iter().any(|project| project.id == thread.project_id && same_path(Path::new(&project.root_path), dir));
-        let held = active.iter().filter_map(|active| Some(ActiveDot::of(active, thread(&active.id)?, shown)));
-        let at_work = workspace
-            .threads
-            .iter()
-            .filter(|thread| is_working(&thread.status) && !active.iter().any(|active| active.id == thread.id))
-            .filter(|thread| in_dir(thread) || elsewhere.contains(&thread.id.0))
-            .map(|thread| ActiveDot::of(&ActiveThread { id: thread.id.clone(), unread: false, touched_at_ms: thread.updated_at_ms }, thread, shown));
-        held.chain(at_work).collect()
+        let scope = ChatScope::Project { project_path: project.path().to_string_lossy().into_owned(), kind: project.kind().to_string() };
+        watched.store.read(cx).dots_of(&scope, |listed| same_path(Path::new(&listed.root_path), project.dir()), active, elsewhere, shown)
     }
-}
-
-/// Whether a thread in `status` has its agent at work: in a turn, or waiting on an approval.
-fn is_working(status: &ThreadStatus) -> bool {
-    matches!(status, ThreadStatus::Running | ThreadStatus::WaitingApproval)
 }

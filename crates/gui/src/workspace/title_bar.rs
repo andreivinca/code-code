@@ -40,7 +40,7 @@ impl WorkspaceView {
             Some(width) => (Some(self.render_left_part(width, menu, switch)), None, None),
             None => (None, Some(menu), switch),
         };
-        let doc_tabs = self.editor_area_visible().then(|| self.render_doc_tabs(cx)).flatten();
+        let doc_tabs = (self.notice.is_none() && self.editor_area_visible()).then(|| self.render_doc_tabs(cx)).flatten();
         let rest = self
             .size_beside_column(column_width, h_flex())
             .relative()
@@ -48,7 +48,7 @@ impl WorkspaceView {
             .items_center()
             .child(div().flex_1().min_w_0().h_full().overflow_hidden().children(doc_tabs))
             .children(switch.map(|switch| switch.flex_shrink_0().px_2()))
-            .child(self.render_toolbar(cx))
+            .children(self.notice.is_none().then(|| self.render_toolbar(cx)))
             .child(self.toolbar_fit.measure(|fit| &fit.rest));
         // No bottom border: the left part joins the panels below, the active tab the editor.
         TitleBar::new().pl_0().border_b_0().child(

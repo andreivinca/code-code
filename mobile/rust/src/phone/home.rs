@@ -9,6 +9,8 @@ mod agents;
 use std::collections::{HashMap, HashSet};
 
 use agent_chat_ui::active::{ActiveDot, dot as thread_dot, shown_dots};
+use agent_chat_ui::project_threads::ChatScope;
+use code_code_core::kept_chats::ChatOwner;
 use code_code_core::plugin::remote::RemoteProjectInfo;
 use gpui_kit::assets::IconName;
 use gpui_kit::component::menu::{ContextMenuExt as _, PopupMenuItem};
@@ -98,7 +100,8 @@ impl HomeScreen {
     /// Open `thread` in the chat of `project` of machine `id`.
     fn open_thread(&mut self, id: &str, project: RemoteProjectInfo, thread: ThreadId, cx: &mut Context<Self>) {
         let dir = project.dir.to_string_lossy().into_owned();
-        if let Err(err) = self.fleet.read(cx).chats().borrow_mut().set_shown(id, &dir, Some(thread)) {
+        let owner = ChatOwner::Project(project.path.clone());
+        if let Err(err) = self.fleet.read(cx).chats().borrow_mut().set_shown(id, &dir, &owner, Some(thread)) {
             tracing::warn!("couldn't keep the thread to show in the chat of {dir}: {err:#}");
         }
         cx.emit(Ask::Project { machine: id.to_owned(), project });
@@ -226,9 +229,11 @@ impl HomeScreen {
         let dir = project.dir.to_string_lossy();
         let (active, shown) = {
             let chats = self.fleet.read(cx).chats().borrow();
-            (chats.active(id, &dir), chats.shown(id, &dir))
+            let owner = ChatOwner::Project(project.path.clone());
+            (chats.active(id, &dir, &owner), chats.shown(id, &dir, &owner))
         };
-        let threads: Vec<ActiveDot> = self.agents.dots(id, &project.dir, &active, shown.as_ref(), cx);
+        let scope = ChatScope::Project { project_path: project.path.to_string_lossy().into_owned(), kind: project.kind.clone() };
+        let threads: Vec<ActiveDot> = self.agents.dots(id, &scope, &project.dir, &active, shown.as_ref(), cx);
         if threads.is_empty() {
             return None;
         }

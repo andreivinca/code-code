@@ -2,38 +2,25 @@
 
 use std::path::{Path, PathBuf};
 
-use code_code_core::ide::ThreadBinding;
 use code_code_core::paths;
 use serde_json::Value;
 
-/// The arguments of a tool call, read by name, and the workspace of the thread whose
-/// agent made the call, when it works in one its chat bound it to.
-pub struct ToolArgs(Value, Option<ThreadBinding>);
+/// The arguments of a tool call, read by name, as its caller gave them.
+pub struct ToolArgs(Value);
 
 impl ToolArgs {
     pub fn new(arguments: Value) -> Self {
-        Self(arguments, None)
-    }
-
-    /// The same arguments, from the agent of the thread bound to `binding`.
-    pub(crate) fn in_thread(self, binding: ThreadBinding) -> Self {
-        Self(self.0, Some(binding))
+        Self(arguments)
     }
 
     /// The same arguments with `key` set to `value`; arguments that are no object stay
     /// as they are.
     pub(crate) fn with_text(self, key: &str, value: String) -> Self {
-        let Self(mut arguments, thread) = self;
+        let Self(mut arguments) = self;
         if let Some(named) = arguments.as_object_mut() {
             named.insert(key.to_string(), Value::String(value));
         }
-        Self(arguments, thread)
-    }
-
-    /// The binding of the thread whose agent made the call, when it has one: calls on its
-    /// project act on the workspace the thread works in.
-    pub(crate) fn thread(&self) -> Option<&ThreadBinding> {
-        self.1.as_ref()
+        Self(arguments)
     }
 
     /// A string argument; a blank one counts as not given.

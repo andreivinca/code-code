@@ -1,4 +1,4 @@
-// Taken from Agentloft (https://github.com/agentloft/agentloft, Apache-2.0) at 3a35dcf: crates/loft-protocol/src/model.rs, and changed: a turn's outline also carries its work (`TurnOutline::work`); a thread keeps who started it (`Thread::role`), the IDE workspace code-code bound it to (`Thread::ide_binding`) and where its worktree starts (`Thread::checkout_origin`); a repository's worktrees a thread may move to (`GitWorktree`) and its branches (`ThreadBranch`).
+// Taken from Agentloft (https://github.com/agentloft/agentloft, Apache-2.0) at 3a35dcf: crates/loft-protocol/src/model.rs, and changed: a turn's outline also carries its work (`TurnOutline::work`); a thread keeps who started it (`Thread::role`), the IDE workspace code-code bound it to (`Thread::ide_binding`) where its worktree starts (`Thread::checkout_origin`) and how often where it works changed (`Thread::workspace_revision`), the branch its agent last saw (`Thread::seen_branch`), the folder of the checkout it works in (`Thread::checkout_folder`), and whether it is an IDE project's (`Thread::belongs_to_project`); where a thread is asked to work (`WorkIn`); a repository's worktrees a thread may move to (`GitWorktree`) and its branches (`ThreadBranch`).
 //! Domain model shared over the wire (PLAN §1.4).
 
 use crate::ids::*;
@@ -233,6 +233,18 @@ pub struct Thread {
     /// to the project checkout before its first message, to switch back.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub checkout_origin: Option<CheckoutOrigin>,
+    /// Counts the changes of where the thread works (its folder, its workspace, its
+    /// binding's choice), and of nothing else: a client that saw one revision asks for
+    /// a change, or sends the first message, as of it, and the host refuses when the
+    /// thread moved since. A thread bound to a workspace starts at 1; 0 for threads
+    /// made before the host counted.
+    #[serde(default)]
+    pub workspace_revision: u64,
+    /// The branch of the checkout it works in when its agent last started a turn
+    /// there; its agent is told at its next turn when another thread, the IDE or Git
+    /// switched it since. `None` outside Git and before its first turn.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub seen_branch: Option<String>,
 }
 
 /// Who started a thread, which decides what its agent is told.
@@ -273,6 +285,36 @@ pub struct IdeBinding {
     /// The gesture that made the thread (a click on +, a tool call): asking again
     /// with it finds this thread instead of making another.
     pub request_id: String,
+    /// The choice and provisioning the thread was made with, which the host keeps
+    /// as they were when the thread moves: a request sent again must ask for them.
+    /// Set by the host; `None` for a thread made before it kept them.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub made_as: Option<Box<MadeAs>>,
+}
+
+/// What a project's thread was first bound to (`IdeBinding::made_as`).
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+pub struct MadeAs {
+    pub choice: String,
+    pub provisioning: String,
+}
+
+impl IdeBinding {
+    /// Whether a request to make a thread bound to `asked` asks for what made the thread
+    /// bound to this, which may have moved since: the same project, choice and settings.
+    pub fn made_by(&self, asked: &IdeBinding) -> bool {
+        let (choice, provisioning) = match &self.made_as {
+            Some(made) => (&made.choice, &made.provisioning),
+            None => (&self.choice, &self.provisioning),
+        };
+        self.project_path == asked.project_path
+            && self.project_kind == asked.project_kind
+            && *choice == asked.choice
+            && *provisioning == asked.provisioning
+            && self.settings == asked.settings
+            && self.label == asked.label
+            && self.files == asked.files
+    }
 }
 
 /// What a binding is when it names a Git worktree of the thread's own.
@@ -317,6 +359,11 @@ pub struct CheckoutOrigin {
     /// The project's folder relative to `repo_root`; empty for the top folder.
     #[serde(default)]
     pub relative_path: String,
+    /// The name of the project file in that folder, for a project opened as a file
+    /// (`Shop.slnx`); `None` for a project that is the folder itself, and for a thread
+    /// pinned before the host kept it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub project_file: Option<String>,
     /// The commit `base_branch` was at: the worktree starts there, wherever the
     /// branch went since.
     pub base_oid: String,
@@ -375,6 +422,29 @@ impl Thread {
         self.started_at_ms.is_some() || self.native_session_id.is_some()
     }
 
+    /// Whether it is listed among the threads of the IDE project `owner`, of `kind`
+    /// when that is known: bound to it, or bound to none (every project of its folder
+    /// shares those), and not the Lead's.
+    pub fn belongs_to_project(&self, owner: &str, kind: Option<&str>) -> bool {
+        match &self.ide_binding {
+            Some(binding) => {
+                binding.project_path == owner
+                    && kind.is_none_or(|kind| binding.project_kind == kind)
+            }
+            None => self.role != Some(ChatRole::Lead),
+        }
+    }
+
+    /// The folder of the checkout it works in, once there is one: its project's, or a
+    /// worktree; `None` while its worktree is not made, or once it was removed.
+    pub fn checkout_folder(&self) -> Option<&str> {
+        match &self.workspace {
+            ThreadWorkspace::Local => Some(&self.cwd),
+            ThreadWorkspace::Worktree { path, .. } => Some(path),
+            ThreadWorkspace::NewWorktree { .. } | ThreadWorkspace::Released { .. } => None,
+        }
+    }
+
     /// The draft, if it has anything in it.
     pub fn draft_text(&self) -> Option<&str> {
         self.draft.as_deref().filter(|d| !d.trim().is_empty())
@@ -417,6 +487,8 @@ impl Thread {
             role,
             ide_binding,
             checkout_origin,
+            workspace_revision,
+            seen_branch,
         } = self;
         Thread {
             id: id.clone(),
@@ -448,6 +520,8 @@ impl Thread {
             role: *role,
             ide_binding: ide_binding.clone(),
             checkout_origin: checkout_origin.clone(),
+            workspace_revision: *workspace_revision,
+            seen_branch: seen_branch.clone(),
         }
     }
 }
@@ -728,6 +802,24 @@ pub struct GitWorktree {
     pub branch: String,
     /// The commit it is at.
     pub head: String,
+}
+
+/// Where a thread made with its project's commit pinned works, chosen before its first
+/// message (`ChooseThreadWorkspace`).
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(tag = "kind", rename_all = "snake_case")]
+pub enum WorkIn {
+    /// The project's checkout.
+    Local,
+    /// A worktree of its own, made from the pinned commit on a new branch of its own,
+    /// or on `branch`, a branch of the repository checked out nowhere.
+    NewWorktree {
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        branch: Option<String>,
+    },
+    /// The worktree of the project's repository made before at `path`, on the branch
+    /// it has (`ListThreadWorktrees`).
+    Existing { path: String },
 }
 
 /// A branch of a repository, for a thread to work on (`ListThreadBranches`).

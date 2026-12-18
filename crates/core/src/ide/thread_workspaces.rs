@@ -8,16 +8,21 @@
 //! remote project's threads work on its machine: a thread's own workspace there shows
 //! here as a copy of its own, which that machine opens and checks.
 
-use std::path::PathBuf;
-use std::rc::Rc;
+mod registry;
+
+use std::path::{Path, PathBuf};
+
+pub use registry::{RemoteDestination, WorkspaceKey};
+pub(super) use registry::{OwnWorkspace, WorkspaceRegistry};
 
 use super::Ide;
-use crate::events::{FrontendId, WorkspaceId};
+use crate::events::WorkspaceId;
 use crate::handle::WorkspaceHandle;
 use crate::paths;
-use crate::plugin::remote::RemoteWorkspace;
+use crate::plugin::remote::{LocalFuture, ThreadTarget};
 use crate::plugin::{Provisioning, ThreadContext, ThreadSettings};
-use crate::runtime::Model;
+use crate::runtime::{self, Model};
+use crate::state::ChatProject;
 use crate::workspace::{Focus, Session, Workspace};
 
 /// What the chat's host keeps of a thread bound to a project's workspace, in the
@@ -43,6 +48,9 @@ pub struct ThreadBinding {
     /// The Git checkout of its own, for a mapped checkout.
     pub checkout: Option<ThreadCheckout>,
     pub state: BindingState,
+    /// How many times where the thread works changed, as the chat's host counts: a
+    /// binding of an older revision than one seen before is stale.
+    pub revision: u64,
 }
 
 /// A thread's Git worktree: its own, made from the branch checked out in the original
@@ -78,111 +86,175 @@ impl ThreadBinding {
     }
 }
 
-/// A thread's own workspace, a project's child.
-pub(super) struct ThreadEntry {
-    pub(super) binding: ThreadBinding,
-    pub(super) workspace: OwnWorkspace,
+/// A workspace something acts on: a project's original, or the one a thread of it works
+/// in, as [`Ide::resolve_workspace`] found it.
+#[derive(Clone)]
+pub struct ResolvedWorkspace {
+    /// The project, as the chat keeps it.
+    pub owner: ChatProject,
+    /// The thread it was resolved for; `None` for the original asked for itself.
+    pub thread: Option<String>,
+    /// The revision of where that thread works it was resolved at.
+    pub revision: Option<u64>,
+    /// Which of the project's workspaces it is.
+    pub key: WorkspaceKey,
+    pub handle: WorkspaceHandle,
 }
 
-/// Where a thread's own workspace runs.
-pub(super) enum OwnWorkspace {
-    /// In this process: the thread's project is this machine's.
-    Here(Model<Workspace>),
-    /// On the machine of the thread's remote project, copied here.
-    Remote(Rc<dyn RemoteWorkspace>),
+/// What to resolve.
+#[derive(Clone, Debug)]
+pub enum WorkspaceRequest {
+    /// The original workspace of the project `owner`, for a caller of no thread.
+    Original(ChatProject),
+    /// The workspace the thread of `binding`, made for the project `owner`, works in.
+    Bound { owner: ChatProject, binding: Box<ThreadBinding> },
 }
 
-impl ThreadEntry {
-    /// The workspace, when it runs in this process.
-    pub(super) fn here(&self) -> Option<&Model<Workspace>> {
-        match &self.workspace {
-            OwnWorkspace::Here(workspace) => Some(workspace),
-            OwnWorkspace::Remote(_) => None,
-        }
-    }
+/// A request checked, its checkout inspected, ready to be installed on the engine's
+/// thread ([`Ide::resolve_prepared`]).
+pub struct PreparedTarget {
+    owner: ChatProject,
+    /// Which opening of the project it was prepared for.
+    generation: u64,
+    key: WorkspaceKey,
+    binding: Option<ThreadBinding>,
+}
 
-    /// The workspace, when it runs on the machine of a remote project.
-    pub(super) fn remote(&self) -> Option<&Rc<dyn RemoteWorkspace>> {
-        match &self.workspace {
-            OwnWorkspace::Here(_) => None,
-            OwnWorkspace::Remote(remote) => Some(remote),
-        }
-    }
+/// A request checked on the engine's thread; what is left to read off it.
+struct Plan {
+    owner: ChatProject,
+    generation: u64,
+    binding: Option<ThreadBinding>,
+    inspect: Inspect,
+}
 
-    /// The workspace as `frontend` holds it.
-    pub(super) fn handle(&self, frontend: FrontendId) -> WorkspaceHandle {
-        match &self.workspace {
-            OwnWorkspace::Here(workspace) => WorkspaceHandle::Local { workspace: workspace.clone(), frontend },
-            OwnWorkspace::Remote(remote) => WorkspaceHandle::Remote(remote.clone()),
-        }
-    }
+/// What is left to learn of where a request's workspace is.
+enum Inspect {
+    Known(WorkspaceKey),
+    /// The counterpart of the project at `project` in the checkout `worktree`, which the
+    /// thread working in `cwd` works in.
+    Checkout { thread: String, project: PathBuf, worktree: PathBuf, cwd: PathBuf },
+}
 
-    fn id(&self) -> WorkspaceId {
-        match &self.workspace {
-            OwnWorkspace::Here(workspace) => workspace.read().id(),
-            OwnWorkspace::Remote(remote) => remote.id(),
-        }
+impl Inspect {
+    /// The key of the workspace; Git and the file system are read for a checkout.
+    fn key(self) -> anyhow::Result<WorkspaceKey> {
+        let (thread, project, worktree, cwd) = match self {
+            Inspect::Known(key) => return Ok(key),
+            Inspect::Checkout { thread, project, worktree, cwd } => (thread, project, worktree, cwd),
+        };
+        let mapped = super::worktrees::counterpart(&project, &worktree)?;
+        let worktree = paths::canonical(&worktree).unwrap_or(worktree);
+        anyhow::ensure!(
+            paths::relative_to(&mapped, &worktree).is_some() && paths::relative_to(paths::folder_of(&mapped), &worktree).is_some(),
+            "{} leads out of thread {thread}'s checkout {}",
+            mapped.display(),
+            worktree.display()
+        );
+        anyhow::ensure!(
+            paths::same_path(paths::folder_of(&mapped), &cwd),
+            "Thread {thread} works in {}, not in {}",
+            cwd.display(),
+            paths::folder_of(&mapped).display()
+        );
+        Ok(WorkspaceKey::Checkout(mapped))
     }
+}
+
+/// Which of the shown project's workspaces shows, and for which of its chat's threads.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub(super) struct Presented {
+    /// The thread shown with it; `None` when no thread was asked for.
+    pub(super) thread: Option<String>,
+    /// `None` for the original.
+    pub(super) key: Option<WorkspaceKey>,
 }
 
 impl Ide {
-    /// The workspace the thread of `binding` works in, of the project at `ix`, which it
-    /// must have been made for: the original's, else the thread's own, opened the first
-    /// time. Nothing is shown.
-    pub fn thread_workspace(&mut self, ix: usize, binding: &ThreadBinding) -> anyhow::Result<Model<Workspace>> {
-        self.check_binding(ix, binding)?;
-        let project = &self.projects[ix];
-        if let Some(remote) = project.remote() {
-            anyhow::bail!("{} runs on {}: its threads' workspaces open there", project.name, remote.location());
-        }
-        if binding.shares_original() {
-            return self.loaded_workspace(ix);
-        }
-        if let Some(entry) = self.known_thread(ix, binding) {
-            return entry.here().cloned().ok_or_else(|| anyhow::anyhow!("Thread {}'s workspace runs elsewhere", binding.thread));
-        }
-        let (opened, session) = match binding.provisioning {
-            Provisioning::MappedCheckout => (self.open_checkout(ix, binding)?, Session::Checkout),
-            Provisioning::NewInstance => {
-                let context = ThreadContext { thread: binding.thread.clone(), choice: binding.choice.clone(), settings: binding.settings.clone() };
-                let opened = self.plugins.open_thread(&binding.project, &binding.kind, &context)?;
-                (opened, Session::Instance { thread: binding.thread.clone() })
-            }
-            Provisioning::ReuseOriginal => unreachable!("shares the original's, above"),
+    /// The workspace `request` asks for, loaded or opened if need be, nothing shown: its
+    /// project is found by what it is, the thread's binding checked against what the
+    /// project's workspaces were said before, a checkout inspected off the engine's
+    /// thread, then all checked again as it is installed.
+    pub async fn resolve_workspace(ide: &Model<Ide>, request: WorkspaceRequest) -> anyhow::Result<ResolvedWorkspace> {
+        let preparing = ide.update(|ide| ide.prepare_target(request))?;
+        let prepared = preparing.await?;
+        ide.update(|ide| ide.resolve_prepared(prepared))
+    }
+
+    /// Check `request` and inspect, off the engine's thread, the checkout it names.
+    pub fn prepare_target(&mut self, request: WorkspaceRequest) -> anyhow::Result<LocalFuture<anyhow::Result<PreparedTarget>>> {
+        let Plan { owner, generation, binding, inspect } = self.plan(request)?;
+        Ok(Box::pin(async move {
+            let key = runtime::background(move || inspect.key()).await?;
+            Ok(PreparedTarget { owner, generation, key, binding })
+        }))
+    }
+
+    /// [`Self::resolve_workspace`], its checkout inspected on this thread.
+    pub fn resolve_now(&mut self, request: WorkspaceRequest) -> anyhow::Result<ResolvedWorkspace> {
+        let Plan { owner, generation, binding, inspect } = self.plan(request)?;
+        let key = inspect.key()?;
+        self.resolve_prepared(PreparedTarget { owner, generation, key, binding })
+    }
+
+    /// Install `prepared`: when its project is still the one it was prepared for and the
+    /// thread's binding is still the newest heard of, the workspace it names, opened the
+    /// first time, then kept as long as the project is open. Nothing is shown.
+    pub fn resolve_prepared(&mut self, prepared: PreparedTarget) -> anyhow::Result<ResolvedWorkspace> {
+        let PreparedTarget { owner, generation, key, binding } = prepared;
+        let ix = self.owner_index(&owner)?;
+        anyhow::ensure!(self.projects[ix].generation == generation, "{} was closed meanwhile", owner.path.display());
+        let Some(binding) = binding else {
+            let handle = self.original_handle(ix)?;
+            return Ok(ResolvedWorkspace { owner, thread: None, revision: None, key: WorkspaceKey::Original, handle });
         };
-        let workspace = self.new_workspace(Some(opened), session);
-        self.projects[ix].threads.push(ThreadEntry { binding: binding.clone(), workspace: OwnWorkspace::Here(workspace.clone()) });
-        self.changed();
-        Ok(workspace)
+        self.projects[ix].registry.check_assignment(&key, &binding)?;
+        let handle = match &key {
+            WorkspaceKey::Original => self.original_handle(ix)?,
+            key => match self.projects[ix].registry.child(key) {
+                Some(child) => child.handle(self.frontend),
+                None => {
+                    let opened = self.open_child(ix, key, &binding)?;
+                    let handle = self.projects[ix].registry.insert_child(key.clone(), opened).handle(self.frontend);
+                    self.changed();
+                    handle
+                }
+            },
+        };
+        self.projects[ix].registry.bind(key.clone(), binding.clone())?;
+        Ok(ResolvedWorkspace { owner, thread: Some(binding.thread), revision: Some(binding.revision), key, handle })
+    }
+
+    /// The workspace the thread of `binding` works in, of the project of this machine at
+    /// `ix`, which it must have been made for. Nothing is shown.
+    pub fn thread_workspace(&mut self, ix: usize, binding: &ThreadBinding) -> anyhow::Result<Model<Workspace>> {
+        match self.thread_handle(ix, binding)? {
+            WorkspaceHandle::Local { workspace, .. } => Ok(workspace),
+            WorkspaceHandle::Remote(remote) => anyhow::bail!("Thread {}'s workspace runs on {}: it opens there", binding.thread, remote.location()),
+        }
     }
 
     /// The workspace the thread of `binding` works in, of the project at `ix`, as
-    /// frontends hold it: [`Self::thread_workspace`]'s for a project of this machine;
-    /// for a remote project, the project's own, else a copy of the thread's own, which
-    /// its machine opens when the copy connects. Nothing is shown.
+    /// frontends hold it: for a remote project, its own, else a copy of the thread's own,
+    /// which its machine opens when the copy connects. Nothing is shown.
     pub fn thread_handle(&mut self, ix: usize, binding: &ThreadBinding) -> anyhow::Result<WorkspaceHandle> {
-        self.check_binding(ix, binding)?;
-        let Some(remote) = self.projects[ix].remote().cloned() else {
-            let workspace = self.thread_workspace(ix, binding)?;
-            return Ok(WorkspaceHandle::Local { workspace, frontend: self.frontend });
-        };
-        if binding.shares_original() {
-            return Ok(WorkspaceHandle::Remote(remote));
-        }
-        let frontend = self.frontend;
-        if let Some(entry) = self.known_thread(ix, binding) {
-            return Ok(entry.handle(frontend));
-        }
-        let own = remote.thread_workspace(binding.thread.clone());
-        self.projects[ix].threads.push(ThreadEntry { binding: binding.clone(), workspace: OwnWorkspace::Remote(own.clone()) });
-        self.changed();
-        Ok(WorkspaceHandle::Remote(own))
+        let owner = self.projects.get(ix).ok_or_else(|| anyhow::anyhow!("No project {ix}"))?.chat_project();
+        Ok(self.resolve_now(WorkspaceRequest::Bound { owner, binding: Box::new(binding.clone()) })?.handle)
     }
 
-    /// Fail unless the thread of `binding` was made for the project at `ix` and its
-    /// workspace can be opened.
-    fn check_binding(&self, ix: usize, binding: &ThreadBinding) -> anyhow::Result<()> {
-        let project = self.projects.get(ix).ok_or_else(|| anyhow::anyhow!("No project {ix}"))?;
+    /// Check `request` on the engine's thread: its project open, the thread made for it,
+    /// its workspace one that can be opened, its binding not older than what was heard.
+    fn plan(&mut self, request: WorkspaceRequest) -> anyhow::Result<Plan> {
+        let (owner, binding) = match request {
+            WorkspaceRequest::Original(owner) => {
+                let ix = self.owner_index(&owner)?;
+                let generation = self.projects[ix].generation;
+                return Ok(Plan { owner, generation, binding: None, inspect: Inspect::Known(WorkspaceKey::Original) });
+            }
+            WorkspaceRequest::Bound { owner, binding } => (owner, *binding),
+        };
+        let ix = self.owner_index(&owner)?;
+        let project = &mut self.projects[ix];
         anyhow::ensure!(
             paths::same_path(&project.path, &binding.project) && project.kind == binding.kind,
             "Thread {} was made for {}, not {}",
@@ -190,53 +262,131 @@ impl Ide {
             binding.project.display(),
             project.path.display()
         );
+        project.registry.check_revision(&binding)?;
+        project.registry.observe(&binding);
         match &binding.state {
-            BindingState::Ready => Ok(()),
+            BindingState::Ready => {}
             BindingState::Draft => anyhow::bail!("Thread {}'s worktree is made when its first message is sent", binding.thread),
             BindingState::Unavailable(reason) => anyhow::bail!("Thread {}'s workspace cannot be opened: {reason}", binding.thread),
         }
+        let checkout = || binding.checkout.as_ref().ok_or_else(|| anyhow::anyhow!("Thread {} has no checkout of its own", binding.thread));
+        let inspect = match (project.is_remote(), binding.provisioning) {
+            (_, Provisioning::ReuseOriginal) => Inspect::Known(WorkspaceKey::Original),
+            (true, Provisioning::NewInstance) => Inspect::Known(WorkspaceKey::Remote(RemoteDestination::Instance(binding.thread.clone()))),
+            (true, Provisioning::MappedCheckout) => Inspect::Known(WorkspaceKey::Remote(RemoteDestination::Checkout(checkout()?.worktree.clone()))),
+            (false, Provisioning::NewInstance) => Inspect::Known(WorkspaceKey::Instance(binding.thread.clone())),
+            (false, Provisioning::MappedCheckout) => {
+                Inspect::Checkout { thread: binding.thread.clone(), project: project.path.clone(), worktree: checkout()?.worktree.clone(), cwd: binding.cwd.clone() }
+            }
+        };
+        let generation = project.generation;
+        Ok(Plan { owner, generation, binding: Some(binding), inspect })
     }
 
-    /// The thread of `binding`'s own workspace of the project at `ix`, when it is loaded,
-    /// its label taken from `binding`.
-    fn known_thread(&mut self, ix: usize, binding: &ThreadBinding) -> Option<&ThreadEntry> {
-        let entry = self.projects[ix].threads.iter_mut().find(|entry| entry.binding.thread == binding.thread)?;
-        entry.binding.label = binding.label.clone();
-        Some(entry)
+    /// The index of the project `owner` names: its path on its machine, exactly.
+    pub fn owner_index(&self, owner: &ChatProject) -> anyhow::Result<usize> {
+        self.projects
+            .iter()
+            .position(|project| project.machine() == owner.machine && paths::same_path(&project.path, &owner.path))
+            .ok_or_else(|| anyhow::anyhow!("{} is not open", owner.path.display()))
     }
 
-    /// The counterpart of the project at `ix` in the checkout of `binding`, which must be
-    /// a worktree of the project's repository holding it where the thread works; refused
-    /// when it is listed as a project of its own, so that one file has one writer.
-    fn open_checkout(&self, ix: usize, binding: &ThreadBinding) -> anyhow::Result<crate::project::Project> {
-        let checkout = binding.checkout.as_ref().ok_or_else(|| anyhow::anyhow!("Thread {} has no checkout of its own", binding.thread))?;
-        let mapped = super::worktrees::counterpart(&self.projects[ix].path, &checkout.worktree)?;
-        anyhow::ensure!(
-            paths::same_path(paths::folder_of(&mapped), &binding.cwd),
-            "Thread {} works in {}, not in {}",
-            binding.thread,
-            binding.cwd.display(),
-            paths::folder_of(&mapped).display()
-        );
-        if let Some(listed) = self.projects.iter().find(|project| !project.is_remote() && paths::same_path(&project.path, &mapped)) {
-            anyhow::bail!("{} is open as a project of its own ({}): close it to open it as thread {}'s", mapped.display(), listed.name, binding.thread);
+    /// The original workspace of the project at `ix` as frontends hold it, loaded if
+    /// need be.
+    fn original_handle(&mut self, ix: usize) -> anyhow::Result<WorkspaceHandle> {
+        if let Some(remote) = self.projects[ix].remote() {
+            return Ok(WorkspaceHandle::Remote(remote.clone()));
         }
-        self.plugins.open(&mapped, &binding.kind)
+        let workspace = self.loaded_workspace(ix)?;
+        Ok(WorkspaceHandle::Local { workspace, frontend: self.frontend })
+    }
+
+    /// Open the workspace `key` of the project at `ix` for the thread of `binding`.
+    fn open_child(&mut self, ix: usize, key: &WorkspaceKey, binding: &ThreadBinding) -> anyhow::Result<OwnWorkspace> {
+        let project = &self.projects[ix];
+        match key {
+            WorkspaceKey::Original => anyhow::bail!("The original is no child of its project"),
+            WorkspaceKey::Remote(_) => {
+                let remote = project.remote().ok_or_else(|| anyhow::anyhow!("{} is a project of this machine", project.name))?;
+                let target = ThreadTarget { thread: binding.thread.clone(), revision: binding.revision };
+                Ok(OwnWorkspace::Remote(remote.thread_workspace(target)))
+            }
+            WorkspaceKey::Instance(thread) => {
+                let context = ThreadContext { thread: thread.clone(), choice: binding.choice.clone(), settings: binding.settings.clone() };
+                let opened = self.plugins.open_thread(&binding.project, &binding.kind, &context)?;
+                Ok(OwnWorkspace::Here(self.new_workspace(Some(opened), Session::Instance { thread: thread.clone() })))
+            }
+            WorkspaceKey::Checkout(mapped) => {
+                if let Some(listed) = self.listed_here(mapped) {
+                    anyhow::bail!("{} is open as a project of its own ({}): close it to open it as thread {}'s", mapped.display(), listed, binding.thread);
+                }
+                let opened = self.plugins.open(mapped, &binding.kind)?;
+                Ok(OwnWorkspace::Here(self.new_workspace(Some(opened), Session::Checkout)))
+            }
+        }
+    }
+
+    /// The name of the project of this machine listed at `path`, if one is.
+    fn listed_here(&self, path: &Path) -> Option<&str> {
+        self.projects.iter().find(|project| !project.is_remote() && paths::same_path(&project.path, path)).map(|project| project.name.as_str())
+    }
+
+    /// The project of this machine that opened its checkout at `path` for a thread of its
+    /// own, if one did.
+    pub(super) fn checkout_owner(&self, path: &Path) -> Option<&str> {
+        self.projects.iter().find(|project| !project.is_remote() && project.registry.has_checkout(path)).map(|project| project.name.as_str())
+    }
+
+    /// The thread of the project at `ix` working in a checkout of its own that holds
+    /// `path`, among the threads whose workspaces were asked for.
+    pub fn thread_in_checkout(&self, ix: usize, path: &Path) -> Option<&str> {
+        self.projects.get(ix)?.registry.thread_in_checkout(path)
+    }
+
+    /// Show `resolved`: its project, with that workspace and its thread. Fails, changing
+    /// nothing, when it is no longer what its project holds for its thread.
+    pub fn present(&mut self, resolved: &ResolvedWorkspace) -> anyhow::Result<()> {
+        let ix = self.owner_index(&resolved.owner)?;
+        let held = match &resolved.key {
+            WorkspaceKey::Original => self.projects[ix].handle(self.frontend),
+            key => self.projects[ix].registry.child(key).map(|child| child.handle(self.frontend)),
+        };
+        anyhow::ensure!(held.is_some_and(|held| held.id() == resolved.handle.id()), "{}'s workspace was closed meanwhile", resolved.owner.path.display());
+        if let (Some(thread), Some(revision)) = (&resolved.thread, resolved.revision) {
+            let current = self.projects[ix].registry.assignment(thread).map(|(key, binding)| (key.clone(), binding.revision));
+            anyhow::ensure!(current == Some((resolved.key.clone(), revision)), "Thread {thread} moved meanwhile");
+        }
+        self.enter(ix)?;
+        self.presented = Presented { thread: resolved.thread.clone(), key: Some(resolved.key.clone()).filter(|key| *key != WorkspaceKey::Original) };
+        self.remember_selection(ix);
+        match &resolved.handle {
+            WorkspaceHandle::Local { workspace, .. } => workspace.update(|w| w.request_focus(Focus::Default)),
+            WorkspaceHandle::Remote(remote) => remote.connect(),
+        }
+        self.persist();
+        self.changed();
+        Ok(())
+    }
+
+    /// Whether the project shown is `owner`, with the workspace its thread `thread`
+    /// works in as of `revision`.
+    pub fn presents(&self, owner: &ChatProject, thread: &str, revision: u64) -> bool {
+        let Ok(ix) = self.owner_index(owner) else {
+            return false;
+        };
+        if self.active != Some(ix) || self.presented.thread.as_deref() != Some(thread) {
+            return false;
+        }
+        let shown = self.presented.key.clone().unwrap_or(WorkspaceKey::Original);
+        self.projects[ix].registry.assignment(thread).is_some_and(|(key, binding)| *key == shown && binding.revision == revision)
     }
 
     /// Show the project at `ix` with the workspace the thread of `binding` works in,
     /// opened the first time; remembered. Nothing changes when it cannot be opened.
     pub fn select_thread(&mut self, ix: usize, binding: &ThreadBinding) -> anyhow::Result<()> {
-        let handle = self.thread_handle(ix, binding)?;
-        self.activate(ix)?;
-        self.selected_thread = Some(binding.thread.clone());
-        self.remember_selection(ix);
-        match handle {
-            WorkspaceHandle::Local { workspace, .. } => workspace.update(|w| w.request_focus(Focus::Default)),
-            WorkspaceHandle::Remote(remote) => remote.connect(),
-        }
-        self.changed();
-        Ok(())
+        let owner = self.projects.get(ix).ok_or_else(|| anyhow::anyhow!("No project {ix}"))?.chat_project();
+        let resolved = self.resolve_now(WorkspaceRequest::Bound { owner, binding: Box::new(binding.clone()) })?;
+        self.present(&resolved)
     }
 
     /// Show the project at `ix` with its original workspace, whichever thread's showed
@@ -247,19 +397,19 @@ impl Ide {
         Ok(())
     }
 
-    /// Remember which thread's workspace the project at `ix` shows.
+    /// Remember which thread the project at `ix` shows.
     fn remember_selection(&mut self, ix: usize) {
         let project = &self.projects[ix];
         let mut state = self.state.borrow_mut();
-        if state.set_thread_selection(project.machine().as_deref(), &project.path, self.selected_thread.clone()) {
+        if state.set_thread_selection(project.machine().as_deref(), &project.path, self.presented.thread.clone()) {
             state.save_or_report(&self.events);
         }
     }
 
-    /// The thread whose workspace shows with the project shown; `None` while it shows its
-    /// original workspace.
+    /// The thread shown with the project shown; `None` while it shows its original
+    /// workspace for no thread.
     pub fn selected_thread(&self) -> Option<&str> {
-        self.selected_thread.as_deref()
+        self.presented.thread.as_deref()
     }
 
     /// The thread the project at `ix` showed last with its workspace, as the last
@@ -269,58 +419,63 @@ impl Ide {
         self.state.borrow().thread_selection(project.machine().as_deref(), &project.path)
     }
 
-    /// The thread's own workspace of the project at `ix`, when it is loaded, as
-    /// frontends hold it.
-    pub fn loaded_thread_handle(&self, ix: usize, thread: &str) -> Option<WorkspaceHandle> {
-        let entry = self.projects.get(ix)?.threads.iter().find(|entry| entry.binding.thread == thread)?;
-        Some(entry.handle(self.frontend))
+    /// Whether the Projects panel folds the rows of the threads at work of the project at
+    /// `ix` under its row.
+    pub fn thread_rows_collapsed(&self, ix: usize) -> bool {
+        self.projects.get(ix).is_some_and(|project| self.state.borrow().thread_rows_collapsed(project.machine().as_deref(), &project.path))
     }
 
-    /// The binding of the thread whose own workspace of the project at `ix` is loaded.
-    pub fn loaded_thread_binding(&self, ix: usize, thread: &str) -> Option<&ThreadBinding> {
-        let entry = self.projects.get(ix)?.threads.iter().find(|entry| entry.binding.thread == thread)?;
-        Some(&entry.binding)
+    /// Fold the rows of the threads at work of the project at `ix` under its row, or
+    /// unfold them; remembered.
+    pub fn toggle_thread_rows(&mut self, ix: usize) {
+        let Some(project) = self.projects.get(ix) else {
+            return;
+        };
+        self.state.borrow_mut().toggle_thread_rows(project.machine().as_deref(), &project.path);
+        self.state.borrow().save_or_report(&self.events);
+        self.changed();
     }
 
-    /// The project a workspace of this engine belongs to, and the thread whose own
-    /// workspace it is (`None` for the project's original).
-    pub fn owner_of(&self, id: WorkspaceId) -> Option<(usize, Option<&str>)> {
+    /// The project a workspace of this engine belongs to, and which of its workspaces it
+    /// is. Several threads may work in it: who asked for it says which one.
+    pub fn owner_of(&self, id: WorkspaceId) -> Option<(usize, WorkspaceKey)> {
         self.projects.iter().enumerate().find_map(|(ix, project)| {
             if project.handle(self.frontend).is_some_and(|handle| handle.id() == id) {
-                return Some((ix, None));
+                return Some((ix, WorkspaceKey::Original));
             }
-            let entry = project.threads.iter().find(|entry| entry.id() == id)?;
-            Some((ix, Some(entry.binding.thread.as_str())))
+            Some((ix, project.registry.key_of(id)?.clone()))
         })
     }
 
-    /// The handle of the workspace shown for the project at `ix`: the selected thread's
-    /// own, when the project is the one shown and that thread's workspace is loaded.
+    /// The handle of the workspace shown for the project at `ix`: the one presented, when
+    /// the project is the one shown, else its original.
     pub(super) fn shown_handle(&self, ix: usize) -> Option<WorkspaceHandle> {
-        let own = self.selected_thread.as_deref().filter(|_| self.active == Some(ix)).and_then(|thread| self.loaded_thread_handle(ix, thread));
-        own.or_else(|| self.projects[ix].handle(self.frontend))
+        let project = &self.projects[ix];
+        let presented = self.presented.key.as_ref().filter(|_| self.active == Some(ix)).and_then(|key| project.registry.child(key));
+        presented.map(|child| child.handle(self.frontend)).or_else(|| project.handle(self.frontend))
     }
 }
 
 #[cfg(test)]
-mod tests {
+pub(super) mod tests {
     use std::path::{Path, PathBuf};
     use std::process::Command as Git;
 
-    use super::{BindingState, ThreadBinding, ThreadCheckout};
+    use super::{BindingState, ThreadBinding, ThreadCheckout, WorkspaceKey, WorkspaceRequest};
     use crate::events::FrontendId;
+    use crate::handle::WorkspaceHandle;
     use crate::ide::Ide;
     use crate::paths;
     use crate::plugin::fixture::{self, NotebookPlugin};
     use crate::plugin::{FOLDER_KIND, Plugins, Provisioning};
-    use crate::runtime::Model;
+    use crate::runtime::{self, Model};
     use crate::workspace::{Command, Workspace, WorkspaceState as _};
 
     /// A folder of its own for one test, removed when the test ends.
-    struct Scratch(PathBuf);
+    pub(in crate::ide) struct Scratch(pub(in crate::ide) PathBuf);
 
     impl Scratch {
-        fn new(name: &str) -> Self {
+        pub(in crate::ide) fn new(name: &str) -> Self {
             let nonce = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap().as_nanos();
             let dir = std::env::temp_dir().join(format!("code-code-thread-workspaces-{name}-{}-{nonce}", std::process::id()));
             std::fs::create_dir_all(&dir).unwrap();
@@ -334,14 +489,14 @@ mod tests {
         }
     }
 
-    fn git(dir: &Path, args: &[&str]) {
+    pub(in crate::ide) fn git(dir: &Path, args: &[&str]) {
         let output = Git::new("git").arg("-C").arg(dir).args(["-c", "user.name=me", "-c", "user.email=me@here"]).args(args).output().unwrap();
         assert!(output.status.success(), "git {args:?}: {}", String::from_utf8_lossy(&output.stderr));
     }
 
     /// A repository on `main` whose folder `app` holds `lib.rs`, and a worktree of it
     /// on its own branch beside it, made as the chat's host makes a thread's.
-    fn repository(scratch: &Scratch) -> (PathBuf, ThreadCheckout) {
+    pub(in crate::ide) fn repository(scratch: &Scratch) -> (PathBuf, ThreadCheckout) {
         let repo = scratch.0.join("repo");
         std::fs::create_dir_all(repo.join("app")).unwrap();
         std::fs::write(repo.join("app").join("lib.rs"), "fn main() {}\n").unwrap();
@@ -354,26 +509,41 @@ mod tests {
         (repo.join("app"), checkout)
     }
 
-    fn binding(thread: &str, project: &Path, kind: &str, provisioning: Provisioning, cwd: PathBuf) -> ThreadBinding {
-        ThreadBinding { thread: thread.into(), project: project.to_path_buf(), kind: kind.into(), choice: String::new(), provisioning, settings: None, label: None, cwd, checkout: None, state: BindingState::Ready }
+    pub(in crate::ide) fn binding(thread: &str, project: &Path, kind: &str, provisioning: Provisioning, cwd: PathBuf) -> ThreadBinding {
+        ThreadBinding { thread: thread.into(), project: project.to_path_buf(), kind: kind.into(), choice: String::new(), provisioning, settings: None, label: None, cwd, checkout: None, state: BindingState::Ready, revision: 1 }
     }
 
-    fn opened(ide: &Model<Ide>, path: &Path) -> (usize, PathBuf) {
+    pub(in crate::ide) fn opened(ide: &Model<Ide>, path: &Path) -> (usize, PathBuf) {
         let ix = ide.update(|ide| ide.open_project(path.to_path_buf())).unwrap().index;
         (ix, ide.read().projects()[ix].path().to_path_buf())
     }
 
-    fn id_of(workspace: &Model<Workspace>) -> crate::events::WorkspaceId {
+    pub(in crate::ide) fn id_of(workspace: &Model<Workspace>) -> crate::events::WorkspaceId {
         workspace.read().id()
     }
 
     /// Open `file` in `workspace` and change its text, unsaved.
-    fn edit(workspace: &Model<Workspace>, file: &Path) {
+    pub(in crate::ide) fn edit(workspace: &Model<Workspace>, file: &Path) {
         let frontend = FrontendId::next();
         workspace.update(|w| w.open_file(file, false));
         let id = workspace.read().docs().iter().find(|doc| doc.path == file).unwrap().id();
-        drop(workspace.update(|w| w.apply(frontend, Command::SetDocumentText { id, text: "fn changed() {}\n".into() })));
-        assert_eq!(workspace.read().dirty_count(), 1);
+        let dirty = workspace.read().dirty_count();
+        drop(workspace.update(|w| w.apply(frontend, Command::SetDocumentText { id, text: format!("fn changed{dirty}() {{}}\n") })));
+        assert!(workspace.read().docs().iter().any(|doc| doc.id() == id && doc.is_dirty()));
+    }
+
+    /// The thread `thread` of the project at `path`, working in the checkout `checkout`
+    /// at the revision `revision` of where it works.
+    pub(in crate::ide) fn in_checkout(thread: &str, path: &Path, checkout: &ThreadCheckout, revision: u64) -> ThreadBinding {
+        let mapped = checkout.worktree.join("app");
+        ThreadBinding { checkout: Some(checkout.clone()), revision, ..binding(thread, path, FOLDER_KIND, Provisioning::MappedCheckout, mapped) }
+    }
+
+    /// A second worktree of the repository of `checkout`, on its branch `name`.
+    fn another_checkout(scratch: &Scratch, checkout: &ThreadCheckout, name: &str) -> ThreadCheckout {
+        let worktree = scratch.0.join("worktrees").join(name);
+        git(&checkout.worktree, &["worktree", "add", "-q", "-b", name, worktree.to_str().unwrap()]);
+        ThreadCheckout { name: name.into(), worktree: paths::canonical(&worktree).unwrap(), branch: name.into(), ..checkout.clone() }
     }
 
     #[test]
@@ -391,7 +561,8 @@ mod tests {
         assert_ne!(id_of(&own), id_of(&original));
         assert_eq!(ide.read().current().unwrap().id(), id_of(&own));
         assert!(paths::same_path(own.read().project().unwrap().path(), &checkout.worktree.join("app")));
-        assert_eq!(ide.read().owner_of(id_of(&own)), Some((ix, Some("t1"))));
+        let mapped = paths::canonical(&checkout.worktree.join("app")).unwrap();
+        assert_eq!(ide.read().owner_of(id_of(&own)), Some((ix, WorkspaceKey::Checkout(mapped))));
         assert_eq!(ide.read().projects().len(), 1);
         edit(&own, &checkout.worktree.join("app").join("lib.rs"));
 
@@ -462,5 +633,97 @@ mod tests {
         let page = |workspace: &Model<Workspace>| workspace.update(|w| w.call_agent_tool(fixture::PAGE_TOOL, &serde_json::json!({}))).unwrap()["pages"].as_u64().unwrap();
         assert_eq!((page(&one), page(&one), page(&two), page(&original)), (1, 2, 1, 1));
         assert!(!ide.read().state().borrow().recent.iter().any(|recent| recent != &path));
+    }
+
+    #[test]
+    fn a_draft_moved_between_checkouts_finds_each_with_its_edits_and_refuses_older_words() {
+        let scratch = Scratch::new("retarget");
+        let (app, w1) = repository(&scratch);
+        let w2 = another_checkout(&scratch, &w1, "other");
+        let ide = Ide::in_memory(Plugins::new(Vec::new(), Vec::new()));
+        let (ix, path) = opened(&ide, &app);
+        let original = ide.update(|ide| ide.loaded_workspace(ix)).unwrap();
+
+        ide.update(|ide| ide.select_thread(ix, &in_checkout("t", &path, &w1, 1))).unwrap();
+        let first = ide.update(|ide| ide.thread_workspace(ix, &in_checkout("t", &path, &w1, 1))).unwrap();
+        edit(&first, &w1.worktree.join("app").join("lib.rs"));
+
+        let owner = ide.read().projects()[ix].chat_project();
+        assert!(ide.read().presents(&owner, "t", 1));
+        ide.update(|ide| ide.select_thread(ix, &in_checkout("t", &path, &w2, 2))).unwrap();
+        assert!(!ide.read().presents(&owner, "t", 1) && ide.read().presents(&owner, "t", 2), "the thread moved since");
+        let second = ide.read().current().unwrap();
+        assert!(paths::same_path(&second.read().project_info().unwrap().path, &w2.worktree.join("app")));
+        assert_ne!(second.id(), id_of(&first));
+        assert!(ide.update(|ide| ide.thread_workspace(ix, &in_checkout("t", &path, &w1, 1))).is_err(), "a late word of W1 was taken");
+        assert_eq!(ide.read().current().unwrap().id(), second.id());
+
+        let local = ThreadBinding { revision: 3, ..binding("t", &path, FOLDER_KIND, Provisioning::ReuseOriginal, app.clone()) };
+        ide.update(|ide| ide.select_thread(ix, &local)).unwrap();
+        assert_eq!((ide.read().current().unwrap().id(), ide.read().selected_thread()), (id_of(&original), Some("t")));
+
+        let request = WorkspaceRequest::Bound { owner: owner.clone(), binding: Box::new(in_checkout("t", &path, &w1, 4)) };
+        let back = runtime::block_on(Ide::resolve_workspace(&ide, request)).unwrap();
+        assert!(!ide.read().presents(&owner, "t", 4), "found, not shown yet");
+        assert_eq!(back.handle.id(), id_of(&first));
+        assert_eq!(first.read().dirty_count(), 1, "W1 kept its edit");
+        assert_eq!(ide.read().current().unwrap().id(), id_of(&original), "resolving showed nothing");
+        ide.update(|ide| ide.present(&back)).unwrap();
+        assert_eq!(ide.read().current().unwrap().id(), id_of(&first));
+        assert_eq!(ide.read().loaded_here().len(), 3);
+    }
+
+    #[test]
+    fn threads_in_one_checkout_share_its_workspace_which_no_project_of_the_list_shares() {
+        let scratch = Scratch::new("shared");
+        let (app, checkout) = repository(&scratch);
+        let ide = Ide::in_memory(Plugins::new(Vec::new(), Vec::new()));
+        let (ix, path) = opened(&ide, &app);
+
+        let first = ide.update(|ide| ide.thread_workspace(ix, &in_checkout("t1", &path, &checkout, 1))).unwrap();
+        let second = ide.update(|ide| ide.thread_workspace(ix, &in_checkout("t2", &path, &checkout, 1))).unwrap();
+        assert_eq!(id_of(&first), id_of(&second));
+        assert_eq!(ide.read().loaded_here().len(), 2);
+
+        let refused = ide.update(|ide| ide.add_project(checkout.worktree.join("app"))).unwrap_err();
+        assert!(format!("{refused:#}").contains("thread's workspace"), "{refused:#}");
+        assert_eq!(ide.read().projects().len(), 1);
+    }
+
+    #[test]
+    fn a_thread_s_checkout_belongs_to_its_project_by_what_it_is_not_by_its_path() {
+        let scratch = Scratch::new("owner");
+        let (app, checkout) = repository(&scratch);
+        let ide = Ide::in_memory(Plugins::new(Vec::new(), Vec::new()));
+        let (ix, path) = opened(&ide, &app);
+        let own = ide.update(|ide| ide.thread_workspace(ix, &in_checkout("t1", &path, &checkout, 1))).unwrap();
+
+        assert!(matches!(ide.read().owner_of(id_of(&own)), Some((owner, WorkspaceKey::Checkout(_))) if owner == ix));
+        assert_eq!(ide.read().project_holding(None, &app), Some(ix));
+        assert_eq!(ide.read().project_holding(None, &checkout.worktree.join("app")), None);
+    }
+
+    #[test]
+    fn a_thread_s_command_runs_in_the_checkout_it_works_in_whatever_the_project_shows() {
+        let scratch = Scratch::new("command");
+        let (app, checkout) = repository(&scratch);
+        let ide = Ide::in_memory(Plugins::new(Vec::new(), Vec::new()));
+        let (ix, path) = opened(&ide, &app);
+        let owner = ide.read().projects()[ix].chat_project();
+        ide.update(|ide| ide.show_original(ix)).unwrap();
+
+        let request = WorkspaceRequest::Bound { owner, binding: Box::new(in_checkout("t1", &path, &checkout, 1)) };
+        let resolved = runtime::block_on(Ide::resolve_workspace(&ide, request)).unwrap();
+        runtime::block_on(resolved.handle.send(Command::RunInNewTerminal { title: "Tests".into(), command: "true".into() })).unwrap();
+
+        let WorkspaceHandle::Local { workspace: own, .. } = &resolved.handle else {
+            panic!("a checkout of this machine opens here");
+        };
+        let cwd = own.read().terminals().iter().find(|terminal| terminal.title == "Tests").and_then(|terminal| terminal.initial_cwd().map(Path::to_path_buf));
+        assert_eq!(cwd, Some(checkout.worktree.join("app")));
+        let original = ide.update(|ide| ide.loaded_workspace(ix)).unwrap();
+        assert!(original.read().terminals().iter().all(|terminal| terminal.title != "Tests"), "nothing ran in the original");
+        assert_eq!(ide.read().selected_thread(), None, "running showed nothing");
+        own.update(Workspace::shutdown);
     }
 }

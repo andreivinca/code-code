@@ -4,11 +4,13 @@
 //! project is on: a call for a remote project runs there, so these reach this
 //! machine's host.
 
-use code_code_chat::bindings::owner_and_choices;
-use code_code_chat::control::{self, Place, QueueAction, Settings, WorkIn};
+use code_code_chat::bindings::{owner_and_choices, prepare};
+use code_code_chat::branches::switch_thread_branch;
+use code_code_chat::control::{self, QueueAction, Settings, WorkIn};
 use code_code_chat::threads::{self, Chat, DEFAULT_AGENT, Message, NewThread, Thread};
 use code_code_core::Ide;
 use code_code_core::chat::open_here;
+use code_code_core::kept_chats::ChatOwner;
 use code_code_core::plugin::view::FormValues;
 use code_code_core::plugin::{Requester, thread_workspace};
 use code_code_core::runtime::Model;
@@ -20,13 +22,11 @@ use super::target::Target;
 use super::timeout;
 use crate::ToolArgs;
 
-pub(super) async fn list_chat_threads(ide: &Model<Ide>, args: &ToolArgs) -> anyhow::Result<Value> {
-    let chat = chat_of(ide, args)?;
-    let (elsewhere, active) = {
-        let ide = ide.read();
-        (ide.chat_threads_elsewhere(None, &chat.dir), ide.active_chat_threads(None, &chat.dir))
-    };
-    let mut listed = threads::list(open_here()?, chat, elsewhere).await?;
+pub(super) async fn list_chat_threads(ide: &Model<Ide>, target: &Target) -> anyhow::Result<Value> {
+    let chat = chat_of(ide, target)?;
+    let owner = chat.owner.as_ref().map_or(ChatOwner::Lead, |owner| ChatOwner::Project(owner.into()));
+    let active = ide.read().active_chat_threads(None, &chat.dir, &owner);
+    let mut listed = threads::list(open_here()?, chat).await?;
     for row in listed.as_array_mut().into_iter().flatten() {
         let id = row["thread_id"].as_str().unwrap_or_default();
         row["active"] = Value::Bool(active.iter().any(|thread| thread.thread == id));
@@ -34,8 +34,8 @@ pub(super) async fn list_chat_threads(ide: &Model<Ide>, args: &ToolArgs) -> anyh
     Ok(listed)
 }
 
-pub(super) async fn send_chat_message(ide: &Model<Ide>, args: &ToolArgs) -> anyhow::Result<Value> {
-    let chat = chat_of(ide, args)?;
+pub(super) async fn send_chat_message(ide: &Model<Ide>, target: &Target, args: &ToolArgs) -> anyhow::Result<Value> {
+    let chat = chat_of(ide, target)?;
     let text = args.required_text("text")?.to_string();
     let agent = args.string("agent")?.unwrap_or(DEFAULT_AGENT).to_string();
     let existing = args.string("thread")?.map(str::to_string);
@@ -51,7 +51,7 @@ pub(super) async fn send_chat_message(ide: &Model<Ide>, args: &ToolArgs) -> anyh
     if let Some(folder) = folder {
         anyhow::ensure!(new_thread && existing.is_none(), "`folder` is for a new thread: give new_thread=true and no thread");
         let thread = Thread::New { agent, new: NewThread::InFolder };
-        let sent = threads::send(open_here()?, Chat { dir: folder, owner: None }, thread, message, settings).await?;
+        let sent = threads::send(open_here()?, Chat { dir: folder, owner: None, elsewhere: Vec::new() }, thread, message, settings).await?;
         let started = sent["thread_id"].as_str().ok_or_else(|| anyhow::anyhow!("The chat's host gave no thread_id"))?.to_string();
         ide.update(|ide| ide.add_chat_thread_elsewhere(None, &chat.dir, started));
         return Ok(sent);
@@ -59,7 +59,7 @@ pub(super) async fn send_chat_message(ide: &Model<Ide>, args: &ToolArgs) -> anyh
     let thread = match existing {
         Some(id) => Thread::Id(id),
         None => {
-            let new = new_thread_of(ide, args, workspace.as_deref()).await?;
+            let new = new_thread_of(ide, target, args, workspace.as_deref()).await?;
             if new_thread {
                 Thread::New { agent, new }
             } else {
@@ -73,32 +73,23 @@ pub(super) async fn send_chat_message(ide: &Model<Ide>, args: &ToolArgs) -> anyh
 /// How a new thread of the chat a call names is made: the Lead's; a project's, in the
 /// workspace `workspace` names among those its plugin offers, else in the one it gives an
 /// agent's thread (a Git project's original checkout), set up with `workspace_options`.
-async fn new_thread_of(ide: &Model<Ide>, args: &ToolArgs, workspace: Option<&str>) -> anyhow::Result<NewThread> {
-    let ix = match Target::named(&ide.read(), args)? {
-        Target::Lead => {
-            anyhow::ensure!(workspace.is_none(), "The Lead's threads work in its folder: `workspace` is for a project's thread");
-            return Ok(NewThread::Lead);
-        }
-        Target::Project(ix) => ix,
-    };
-    let (owner, listing) = owner_and_choices(&ide.read(), ix)?;
-    let choices = listing.await?;
-    let choice = Box::new(choices.choose(Requester::Agent, workspace)?.clone());
-    let values = workspace_options(args)?;
-    let configuring = ide.read().plugins().configure_thread(&owner.path, &owner.kind, &choices, &choice.id, &values);
-    let configured = configuring.await?;
-    Ok(NewThread::Project { owner, choice, configured })
+async fn new_thread_of(ide: &Model<Ide>, target: &Target, args: &ToolArgs, workspace: Option<&str>) -> anyhow::Result<NewThread> {
+    if let Target::Lead = target {
+        anyhow::ensure!(workspace.is_none(), "The Lead's threads work in its folder: `workspace` is for a project's thread");
+        return Ok(NewThread::Lead);
+    }
+    let ix = target.index(&ide.read())?;
+    let preparing = prepare(ide, ix, Requester::Agent, workspace.map(str::to_string), workspace_options(args)?)?;
+    Ok(NewThread::Project(Box::new(preparing.await?)))
 }
 
 /// The workspaces a project's plugin offers its threads, which `workspace` names: each
 /// one's id, what it is, what its thread shares with others, the settings it asks for,
 /// why it cannot be chosen now; the one a person's new thread starts with, and the one
 /// an agent's does.
-pub(super) async fn list_thread_workspaces(ide: &Model<Ide>, args: &ToolArgs) -> anyhow::Result<Value> {
-    let ix = match Target::named(&ide.read(), args)? {
-        Target::Lead => anyhow::bail!("The Lead's threads work in its folder; name a project"),
-        Target::Project(ix) => ix,
-    };
+pub(super) async fn list_thread_workspaces(ide: &Model<Ide>, target: &Target) -> anyhow::Result<Value> {
+    anyhow::ensure!(!matches!(target, Target::Lead), "The Lead's threads work in its folder; name a project");
+    let ix = target.index(&ide.read())?;
     let (owner, listing) = owner_and_choices(&ide.read(), ix)?;
     let choices = listing.await?;
     Ok(json!({
@@ -124,8 +115,8 @@ fn workspace_options(args: &ToolArgs) -> anyhow::Result<FormValues> {
         .collect()
 }
 
-pub(super) async fn get_chat_thread(ide: &Model<Ide>, args: &ToolArgs) -> anyhow::Result<Value> {
-    let chat = chat_of(ide, args)?;
+pub(super) async fn get_chat_thread(ide: &Model<Ide>, target: &Target, args: &ToolArgs) -> anyhow::Result<Value> {
+    let chat = chat_of(ide, target)?;
     let thread = args.string("thread")?.map(str::to_string);
     let transcript = match args.string("transcript")?.unwrap_or("none") {
         "none" => None,
@@ -139,42 +130,49 @@ pub(super) async fn get_chat_thread(ide: &Model<Ide>, args: &ToolArgs) -> anyhow
     threads::read(open_here()?, chat, thread, transcript).await
 }
 
-pub(super) async fn stop_chat(ide: &Model<Ide>, args: &ToolArgs) -> anyhow::Result<Value> {
-    let chat = chat_of(ide, args)?;
+pub(super) async fn stop_chat(ide: &Model<Ide>, target: &Target, args: &ToolArgs) -> anyhow::Result<Value> {
+    let chat = chat_of(ide, target)?;
     let thread = args.string("thread")?.map(str::to_string);
     threads::stop(open_here()?, chat, thread).await
 }
 
 /// The chat of the project the call names: in the project's folder, where its agents
-/// work, listing that project's threads; the Lead's, in the home folder.
-fn chat_of(ide: &Model<Ide>, args: &ToolArgs) -> anyhow::Result<Chat> {
+/// work, listing that project's threads; the Lead's, in the home folder. Its threads
+/// include those it started in other folders.
+fn chat_of(ide: &Model<Ide>, target: &Target) -> anyhow::Result<Chat> {
     let ide = ide.read();
-    match Target::named(&ide, args)? {
-        Target::Lead => Ok(Chat { dir: ide.lead_dir(None)?.to_string_lossy().into_owned(), owner: None }),
-        Target::Project(ix) => {
-            let project = &ide.projects()[ix];
-            Ok(Chat { dir: project.dir().to_string_lossy().into_owned(), owner: Some(project.path().to_string_lossy().into_owned()) })
+    let (dir, owner) = match target {
+        Target::Lead => (ide.lead_dir(None)?.to_string_lossy().into_owned(), None),
+        Target::Owner(_) | Target::Workspace(_) => {
+            let project = &ide.projects()[target.index(&ide)?];
+            (project.dir().to_string_lossy().into_owned(), Some(project.path().to_string_lossy().into_owned()))
         }
-    }
+    };
+    let elsewhere = ide.chat_threads_elsewhere(None, &dir);
+    Ok(Chat { dir, owner, elsewhere })
 }
 
-pub(super) async fn set_chat_thread(ide: &Model<Ide>, args: &ToolArgs) -> anyhow::Result<Value> {
-    let chat = chat_of(ide, args)?;
+pub(super) async fn set_chat_thread(ide: &Model<Ide>, target: &Target, args: &ToolArgs) -> anyhow::Result<Value> {
+    let chat = chat_of(ide, target)?;
     let thread = args.string("thread")?.map(str::to_string);
     let settings = Settings { agent: args.text("agent").map(|agent| HarnessId(agent.to_string())), ..settings(args)? };
     let title = args.text("title").map(str::to_string);
     let resume_at_reset = args.value("resume_at_reset").map(|_| args.required_boolean("resume_at_reset")).transpose()?;
     let worktree_path = args.text("worktree_path").map(str::to_string);
+    let mut branch = args.text("branch").map(str::to_string);
     let work_in = match (args.text("workspace"), worktree_path) {
         (None, None) => None,
         (Some(thread_workspace::LOCAL), None) => Some(WorkIn::Local),
-        (Some(thread_workspace::WORKTREE), None) => Some(WorkIn::NewWorktree),
-        (Some(thread_workspace::WORKTREE), Some(path)) => Some(WorkIn::Existing(path)),
+        (Some(thread_workspace::WORKTREE), None) => Some(WorkIn::NewWorktree { branch: branch.take() }),
+        (Some(thread_workspace::WORKTREE), Some(path)) => Some(WorkIn::Existing { path }),
         (_, Some(_)) => anyhow::bail!("worktree_path goes with workspace={}", thread_workspace::WORKTREE),
         (Some(other), None) => anyhow::bail!("workspace is {} or {}, not {other}", thread_workspace::LOCAL, thread_workspace::WORKTREE),
     };
-    let place = Place { work_in, branch: args.text("branch").map(str::to_string) };
-    control::configure(open_here()?, chat, thread, settings, title, resume_at_reset, place).await
+    let thread = control::configure(open_here()?, chat, thread, settings, title, resume_at_reset, work_in).await?;
+    if let Some(branch) = branch {
+        switch_thread_branch(ide, open_here()?, thread.clone(), Some(branch)).await?;
+    }
+    Ok(json!({ "thread_id": thread }))
 }
 
 pub(super) async fn list_chat_models(args: &ToolArgs) -> anyhow::Result<Value> {
@@ -182,8 +180,8 @@ pub(super) async fn list_chat_models(args: &ToolArgs) -> anyhow::Result<Value> {
     control::models(open_here()?, agent).await
 }
 
-pub(super) async fn answer_chat_request(ide: &Model<Ide>, args: &ToolArgs) -> anyhow::Result<Value> {
-    let chat = chat_of(ide, args)?;
+pub(super) async fn answer_chat_request(ide: &Model<Ide>, target: &Target, args: &ToolArgs) -> anyhow::Result<Value> {
+    let chat = chat_of(ide, target)?;
     let thread = args.string("thread")?.map(str::to_string);
     let request = args.required_text("request_id")?.to_string();
     let decision: DecisionKind = named(args.required_text("decision")?, "decision")?;
@@ -196,8 +194,8 @@ pub(super) async fn answer_chat_request(ide: &Model<Ide>, args: &ToolArgs) -> an
     control::respond(open_here()?, chat, thread, request, decision, reply).await
 }
 
-pub(super) async fn manage_chat_queue(ide: &Model<Ide>, args: &ToolArgs) -> anyhow::Result<Value> {
-    let chat = chat_of(ide, args)?;
+pub(super) async fn manage_chat_queue(ide: &Model<Ide>, target: &Target, args: &ToolArgs) -> anyhow::Result<Value> {
+    let chat = chat_of(ide, target)?;
     let thread = args.string("thread")?.map(str::to_string);
     let id = args.number("id").ok_or_else(|| anyhow::anyhow!("`id` is required: a queued message's id, as get_chat_thread lists them"))?;
     let action = match args.required_text("action")? {
@@ -209,15 +207,15 @@ pub(super) async fn manage_chat_queue(ide: &Model<Ide>, args: &ToolArgs) -> anyh
     control::queue(open_here()?, chat, thread, action).await
 }
 
-pub(super) async fn retry_chat_turn(ide: &Model<Ide>, args: &ToolArgs) -> anyhow::Result<Value> {
-    let chat = chat_of(ide, args)?;
+pub(super) async fn retry_chat_turn(ide: &Model<Ide>, target: &Target, args: &ToolArgs) -> anyhow::Result<Value> {
+    let chat = chat_of(ide, target)?;
     let thread = args.string("thread")?.map(str::to_string);
     let turn = args.text("turn").map(str::to_string);
     control::retry(open_here()?, chat, thread, turn).await
 }
 
-pub(super) async fn get_chat_agent_info(ide: &Model<Ide>, args: &ToolArgs) -> anyhow::Result<Value> {
-    let chat = chat_of(ide, args)?;
+pub(super) async fn get_chat_agent_info(ide: &Model<Ide>, target: &Target, args: &ToolArgs) -> anyhow::Result<Value> {
+    let chat = chat_of(ide, target)?;
     let thread = args.string("thread")?.map(str::to_string);
     let kind: AgentInfoKind = named(args.text("kind").unwrap_or("context"), "kind")?;
     control::agent_info(open_here()?, chat, thread, kind).await
@@ -268,16 +266,18 @@ fn question_answers(answers: &Value) -> anyhow::Result<Vec<QuestionAnswer>> {
 
 #[cfg(test)]
 mod tests {
-    use code_code_chat::bindings;
+    use code_code_chat::bindings::{self, PersonThread, Proposal};
     use code_code_chat::threads::NewThread;
     use code_code_core::Ide;
     use code_code_core::plugin::fixture::{self, NotebookPlugin};
+    use code_code_core::plugin::view::FormValues;
     use code_code_core::plugin::{Plugins, Provisioning};
     use code_code_core::runtime::{self, Model};
     use serde_json::{Value, json};
 
+    use super::super::target::{Asker, Route, Target};
     use super::{new_thread_of, send_chat_message};
-    use crate::ToolArgs;
+    use crate::{Tool, ToolArgs, ToolId};
 
     /// A folder of its own for one test, removed when the test ends.
     struct Scratch(std::path::PathBuf);
@@ -297,11 +297,21 @@ mod tests {
         }
     }
 
+    /// What a call of `tool` with `args` from a client of no thread acts on.
+    fn target_of(ide: &Model<Ide>, tool: Tool, args: &ToolArgs) -> anyhow::Result<Target> {
+        let Route::Here(target) = runtime::block_on(Route::of(ide, &ToolId::Server(tool), args, Asker::Free { home: None }))? else {
+            anyhow::bail!("{} runs elsewhere", tool.name());
+        };
+        Ok(target)
+    }
+
     /// The choice and settings of a new thread `args` would make.
     fn made(ide: &Model<Ide>, args: Value) -> anyhow::Result<(String, Provisioning, Option<String>)> {
         let workspace = args["workspace"].as_str().map(str::to_string);
-        match runtime::block_on(new_thread_of(ide, &ToolArgs::new(args), workspace.as_deref()))? {
-            NewThread::Project { choice, configured, .. } => Ok((choice.id, choice.provisioning, configured.label)),
+        let args = ToolArgs::new(args);
+        let target = target_of(ide, Tool::SendChatMessage, &args)?;
+        match runtime::block_on(new_thread_of(ide, &target, &args, workspace.as_deref()))? {
+            NewThread::Project(prepared) => Ok((prepared.choice, prepared.provisioning, prepared.configured.label)),
             NewThread::Lead => Ok(("@lead".into(), Provisioning::ReuseOriginal, None)),
             NewThread::InFolder => anyhow::bail!("made in a folder"),
         }
@@ -323,7 +333,10 @@ mod tests {
         assert_eq!(made(&ide, json!({ "project": "@lead" })).unwrap().0, "@lead");
         assert!(made(&ide, json!({ "project": "@lead", "workspace": "local" })).is_err());
 
-        let send = |args: Value| runtime::block_on(send_chat_message(&ide, &ToolArgs::new(args)));
+        let send = |args: Value| {
+            let args = ToolArgs::new(args);
+            runtime::block_on(send_chat_message(&ide, &target_of(&ide, Tool::SendChatMessage, &args)?, &args))
+        };
         for refused in [
             json!({ "text": "go", "workspace": "worktree" }),
             json!({ "text": "go", "new_thread": true, "thread": "t1", "workspace": "worktree" }),
@@ -342,7 +355,10 @@ mod tests {
         git(&["commit", "-q", "--allow-empty", "-m", "first"]);
         let ide = Ide::in_memory(Plugins::new(Vec::new(), Vec::new()));
         let ix = ide.update(|ide| ide.open_project(scratch.0.clone())).unwrap().index;
-        let proposed = || runtime::block_on(bindings::person_thread(&ide, ix).unwrap()).unwrap();
+        let proposed = || match runtime::block_on(bindings::person_thread(&ide, ix).unwrap()).unwrap() {
+            Proposal::Made(made) => made,
+            Proposal::Asks(choices) => panic!("a Git project's + asked among {choices:?}"),
+        };
 
         let made = proposed();
         assert_eq!((made.binding.choice.as_str(), made.binding.provisioning.as_str(), made.pinned), ("local", loft_protocol::REUSE_ORIGINAL, true));
@@ -351,6 +367,34 @@ mod tests {
         git(&["checkout", "-q", "--detach"]);
         let made = proposed();
         assert_eq!((made.binding.choice.as_str(), made.pinned), ("local", false));
+    }
+
+    /// A person's + of a project whose plugin offers workspaces of its own asks which;
+    /// the one chosen is checked and set up as its plugin says, its required settings
+    /// first, never another one in its place.
+    #[test]
+    fn a_persons_new_thread_of_a_plugins_project_is_chosen_and_set_up_as_asked() {
+        let scratch = Scratch::new("person-notebook");
+        std::fs::write(scratch.0.join(fixture::MARKER), "").unwrap();
+        let ide = Ide::in_memory(Plugins::new(vec![Box::new(NotebookPlugin)], Vec::new()));
+        let ix = ide.update(|ide| ide.open_project(scratch.0.clone())).unwrap().index;
+
+        let Proposal::Asks(choices) = runtime::block_on(bindings::person_thread(&ide, ix).unwrap()).unwrap() else {
+            panic!("a plugin with settings started a thread without asking");
+        };
+        assert_eq!(choices.chooser().unwrap().fields[0].value, fixture::SCRATCH);
+        let configure = |choice: &str, values: FormValues| runtime::block_on(bindings::configure_thread(&ide, ix, choice.into(), values).unwrap());
+        let missing = configure(fixture::SANDBOX, FormValues::new()).unwrap_err();
+        assert!(format!("{missing:#}").contains("Label is required"), "{missing:#}");
+        assert!(configure("worktree", FormValues::new()).is_err());
+        let values = FormValues::from([(fixture::LABEL_FIELD.to_string(), "mine".to_string()), (fixture::KEY_FIELD.to_string(), "s3cret".to_string())]);
+        let prepared = configure(fixture::SANDBOX, values).unwrap();
+        assert_eq!((prepared.choice.as_str(), prepared.provisioning, prepared.pinned), (fixture::SANDBOX, Provisioning::NewInstance, false));
+        let made = PersonThread::of(&prepared);
+        for snapshot in [serde_json::to_string(&prepared).unwrap(), serde_json::to_string(&made).unwrap()] {
+            assert!(!snapshot.contains("s3cret"), "a password went into {snapshot}");
+        }
+        assert_eq!((made.binding.label.as_deref(), made.binding.settings.map(|settings| settings.value)), (Some("mine"), Some("mine".to_string())));
     }
 
     #[test]

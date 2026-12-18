@@ -1561,6 +1561,7 @@ dependencies = [
  "agent-chat-ui",
  "anyhow",
  "bytes",
+ "code-code-chat",
  "code-code-core",
  "code-code-remote-client",
  "code-code-remote-protocol",

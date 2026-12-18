@@ -3,38 +3,37 @@
 
 use std::path::PathBuf;
 
-use code_code_core::Ide;
 use code_code_core::runtime::Model;
 use code_code_core::workspace::{SymbolEdit, SymbolSpan, Workspace, find_symbol};
 use serde_json::{Value, json};
 
 use super::editing::line_feeds;
-use super::{AGENTS, path_and_workspace, resolve, timeout, wait_until};
+use super::{AGENTS, Target, timeout, wait_until};
 use crate::ToolArgs;
 use crate::reports;
 
 /// The symbols a file declares, once the language server has loaded the project
 /// (or the timeout passed: then it answers with what it knows).
-pub(super) async fn get_file_outline(ide: &Model<Ide>, args: &ToolArgs) -> anyhow::Result<Value> {
-    let (path, workspace) = path_with_language_server(ide, args).await?;
+pub(super) async fn get_file_outline(target: &Target, args: &ToolArgs) -> anyhow::Result<Value> {
+    let (path, workspace) = path_with_language_server(target, args).await?;
     let request = workspace.read().outline_of(&path)?;
     let symbols = request.await?;
     Ok(reports::outline_json(&workspace.read().describe_outline(&path, symbols), args.count("max_depth")))
 }
 
 /// What the symbol at a place of a file is: its signature, type and documentation.
-pub(super) async fn get_hover(ide: &Model<Ide>, args: &ToolArgs) -> anyhow::Result<Value> {
+pub(super) async fn get_hover(target: &Target, args: &ToolArgs) -> anyhow::Result<Value> {
     let line = args.count("line").ok_or_else(|| anyhow::anyhow!("`line` is required"))?;
     let column = args.count("column").ok_or_else(|| anyhow::anyhow!("`column` is required"))?;
-    let (path, workspace) = path_with_language_server(ide, args).await?;
+    let (path, workspace) = path_with_language_server(target, args).await?;
     let request = workspace.read().hover_at(&path, line, column)?;
     Ok(json!({ "contents": request.await? }))
 }
 
 /// The project's symbols whose name matches the query.
-pub(super) async fn search_symbols(ide: &Model<Ide>, args: &ToolArgs) -> anyhow::Result<Value> {
+pub(super) async fn search_symbols(target: &Target, args: &ToolArgs) -> anyhow::Result<Value> {
     let query = args.required_text("query")?;
-    let workspace = resolve(ide, args)?;
+    let workspace = target.workspace()?;
     workspace.update(Workspace::start_project_language_server)?;
     wait_until(timeout(args, 120), || workspace.read().language_server_settled()).await;
     let request = workspace.read().symbols_matching(query)?;
@@ -46,17 +45,17 @@ pub(super) async fn search_symbols(ide: &Model<Ide>, args: &ToolArgs) -> anyhow:
 }
 
 /// The text of a declaration found by its name, its whole lines, body included.
-pub(super) async fn get_symbol(ide: &Model<Ide>, args: &ToolArgs) -> anyhow::Result<Value> {
-    let (path, workspace, span) = symbol_of_call(ide, args).await?;
+pub(super) async fn get_symbol(target: &Target, args: &ToolArgs) -> anyhow::Result<Value> {
+    let (path, workspace, span) = symbol_of_call(target, args).await?;
     let text = workspace.read().symbol_text(&path, &span)?;
     Ok(reports::symbol_json(&path, &span, &text))
 }
 
 /// Replace a declaration found by its name, put lines before or after it, or delete it.
-pub(super) async fn edit_symbol(ide: &Model<Ide>, args: &ToolArgs) -> anyhow::Result<Value> {
+pub(super) async fn edit_symbol(target: &Target, args: &ToolArgs) -> anyhow::Result<Value> {
     let (action, edit) = symbol_edit(args)?;
     let save = args.boolean("save", true)?;
-    let (path, workspace, span) = symbol_of_call(ide, args).await?;
+    let (path, workspace, span) = symbol_of_call(target, args).await?;
     let placed = workspace.update(|w| w.edit_symbol(&path, &span, edit, save, *AGENTS))?;
     let mut answer = json!({ "path": path, "symbol": span.name, "action": action, "saved": save });
     if let Some((start_line, end_line)) = placed {
@@ -82,9 +81,9 @@ fn symbol_edit(args: &ToolArgs) -> anyhow::Result<(&str, SymbolEdit)> {
 
 /// The call's `path`, the workspace of its project and the declaration its `symbol`
 /// (and `line`) names, as the language server places it in the file's text now.
-async fn symbol_of_call(ide: &Model<Ide>, args: &ToolArgs) -> anyhow::Result<(PathBuf, Model<Workspace>, SymbolSpan)> {
+async fn symbol_of_call(target: &Target, args: &ToolArgs) -> anyhow::Result<(PathBuf, Model<Workspace>, SymbolSpan)> {
     let name = args.required_text("symbol")?;
-    let (path, workspace) = path_with_current_text(ide, args).await?;
+    let (path, workspace) = path_with_current_text(target, args).await?;
     let request = workspace.read().outline_of(&path)?;
     let span = find_symbol(request.await?, name, args.count("line"))?;
     Ok((path, workspace, span))
@@ -92,8 +91,8 @@ async fn symbol_of_call(ide: &Model<Ide>, args: &ToolArgs) -> anyhow::Result<(Pa
 
 /// Like [`path_with_language_server`], once the server holds the file's text as the
 /// editor has it now, the changes on the disk taken: the places it answers are of that text.
-pub(super) async fn path_with_current_text(ide: &Model<Ide>, args: &ToolArgs) -> anyhow::Result<(PathBuf, Model<Workspace>)> {
-    let (path, workspace) = path_with_language_server(ide, args).await?;
+pub(super) async fn path_with_current_text(target: &Target, args: &ToolArgs) -> anyhow::Result<(PathBuf, Model<Workspace>)> {
+    let (path, workspace) = path_with_language_server(target, args).await?;
     wait_until(timeout(args, 120), || !workspace.read().disk_changes_pending()).await;
     workspace.read().hand_current_text(&path)?;
     Ok((path, workspace))
@@ -101,8 +100,8 @@ pub(super) async fn path_with_current_text(ide: &Model<Ide>, args: &ToolArgs) ->
 
 /// The call's `path` and the workspace of its project, once the language server
 /// that reads it has loaded the project or the timeout passed.
-pub(super) async fn path_with_language_server(ide: &Model<Ide>, args: &ToolArgs) -> anyhow::Result<(PathBuf, Model<Workspace>)> {
-    let (path, workspace) = path_and_workspace(ide, args)?;
+pub(super) async fn path_with_language_server(target: &Target, args: &ToolArgs) -> anyhow::Result<(PathBuf, Model<Workspace>)> {
+    let (path, workspace) = target.file(args)?;
     workspace.update(|w| w.start_language_server_for(&path))?;
     wait_until(timeout(args, 120), || workspace.read().language_server_settled()).await;
     Ok((path, workspace))

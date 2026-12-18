@@ -1,6 +1,8 @@
 //! The rows of the Projects panel's projects: a tile of the project's kind, its name over
 //! the dots of its chat's threads (as the chat's header shows them), and at its end what
-//! it is doing (running, building) and whether it has unsaved files.
+//! it is doing (running, building) and whether it has unsaved files. Unless folded, a
+//! row of each of its chat's threads at work follows it, which shows the project with
+//! that thread.
 
 use std::path::PathBuf;
 use std::rc::Rc;
@@ -15,13 +17,19 @@ use gpui_kit::*;
 
 use super::super::Shell;
 use code_code_core::plugin::FOLDER_KIND;
+use code_code_core::state::ChatProject;
 use code_code_core::workspace::RunState;
+use loft_protocol::ThreadId;
 
 use crate::theme;
-use crate::ui::{icons, menus, sliding};
+use crate::ui::{buttons, icons, menus, sliding};
 
 /// The height of a project's row.
 const HEIGHT: Pixels = px(40.);
+/// The height of the row of a thread at work under its project's row.
+const THREAD_HEIGHT: Pixels = px(26.);
+/// The group of a project's row, whose buttons show while the pointer is over it.
+const ROW_GROUP: &str = "project-row";
 /// The width and height of the tile a project's row starts with.
 pub(super) const TILE_SIZE: Pixels = px(26.);
 /// The size of the icon in a row's tile, and of a machine's icon: whole pixels that leave
@@ -54,6 +62,12 @@ pub(super) struct Row {
     pub(super) machine: Option<String>,
     /// The dots of its chat's threads: those active, then the others at work.
     pub(super) threads: Vec<ActiveDot>,
+    /// Whether its threads' rows are folded under it, their dots shown instead.
+    pub(super) collapsed: bool,
+    /// The thread it shows with its workspace, while it is the project shown.
+    pub(super) selected: Option<ThreadId>,
+    /// The project, as its chat names it.
+    pub(super) owner: ChatProject,
     /// Whether it was made from a form, which edits it.
     pub(super) editable: bool,
 }
@@ -76,7 +90,7 @@ fn tile(icon: Icon, number: Option<usize>, color: Hsla, active: bool, background
 /// The dots of the threads of row `ix`'s chat, as many as the chat's header shows, the
 /// idle ones left out first and the others counted after them. Hovering one names its
 /// thread; clicking it opens the thread in the project's chat.
-fn thread_dots(ix: usize, threads: Vec<ActiveDot>, shell: &WeakEntity<Shell>, cx: &App) -> Div {
+fn thread_dots(ix: usize, owner: &ChatProject, threads: Vec<ActiveDot>, shell: &WeakEntity<Shell>, cx: &App) -> Div {
     let palette = Palette::of(cx);
     let states: Vec<_> = threads.iter().map(|thread| thread.state).collect();
     let shown = shown_dots(&states);
@@ -86,7 +100,7 @@ fn thread_dots(ix: usize, threads: Vec<ActiveDot>, shell: &WeakEntity<Shell>, cx
             Some(word) => format!("{} · {word}", thread.title).into(),
             None => thread.title.clone().into(),
         };
-        let shell = shell.clone();
+        let (shell, owner) = (shell.clone(), owner.clone());
         let id = thread.id.0.clone();
         div()
             .id(SharedString::from(format!("thread-dot-{ix}-{id}")))
@@ -96,7 +110,7 @@ fn thread_dots(ix: usize, threads: Vec<ActiveDot>, shell: &WeakEntity<Shell>, cx
             .tooltip(move |window, cx| Tooltip::new(says.clone()).build(window, cx))
             .on_click(move |_, _, cx| {
                 cx.stop_propagation();
-                let _ = shell.update(cx, |shell, cx| shell.show_chat_thread(ix, id.clone(), cx));
+                let _ = shell.update(cx, |shell, cx| shell.show_chat_thread(&owner, id.clone(), cx));
             })
     });
     h_flex()
@@ -104,6 +118,59 @@ fn thread_dots(ix: usize, threads: Vec<ActiveDot>, shell: &WeakEntity<Shell>, cx
         .ml(px(-2.))
         .children(dots)
         .when(hidden > 0, |row| row.child(div().pl_1().text_xs().text_color(cx.theme().muted_foreground).child(format!("+{hidden}"))))
+}
+
+/// The row of `thread`, one of the threads at work of the project `owner` at `ix`, under the
+/// project's row: its dot and its title, highlighted while the project shows it.
+/// Clicking it shows the project with the thread, in its chat.
+fn thread_row(ix: usize, owner: &ChatProject, thread: ActiveDot, selected: bool, shell: &WeakEntity<Shell>, cx: &App) -> AnyElement {
+    let palette = Palette::of(cx);
+    let theme = cx.theme();
+    let (hover, active_bg) = (theme.list_hover, theme.list_active);
+    let (shell, owner) = (shell.clone(), owner.clone());
+    let id = thread.id.0.clone();
+    h_flex()
+        .id(SharedString::from(format!("thread-row-{ix}-{id}")))
+        .h(THREAD_HEIGHT)
+        .flex_none()
+        .pl(INSET + TILE_SIZE + GAP)
+        .pr_2()
+        .gap_2()
+        .rounded(px(6.))
+        .cursor_pointer()
+        .text_sm()
+        .when(selected, |el| el.bg(active_bg))
+        .when(!selected, |el| el.hover(|s| s.bg(hover)))
+        .child(thread_dot(thread.state, &palette))
+        .child(div().flex_1().min_w_0().truncate().child(thread.title))
+        .on_click(move |_, _, cx| {
+            let _ = shell.update(cx, |shell, cx| shell.show_chat_thread(&owner, id.clone(), cx));
+        })
+        .into_any_element()
+}
+
+/// What the end of the row of the project at `ix` holds for its chat's threads: a
+/// button that starts a new one, shown while the pointer is over the row, and, with
+/// `threads` at work, one that folds their rows under it or unfolds them.
+fn thread_buttons(ix: usize, owner: &ChatProject, threads: bool, collapsed: bool, shell: &WeakEntity<Shell>, cx: &App) -> Div {
+    let (s_new, s_fold, owner) = (shell.clone(), shell.clone(), owner.clone());
+    let new_thread = buttons::icon_button(("project-new-thread", ix), IconName::Plus, "New thread", cx).on_click(move |_, _, cx| {
+        cx.stop_propagation();
+        let _ = s_new.update(cx, |shell, cx| shell.new_chat_thread(&owner, cx));
+    });
+    let fold = threads.then(|| {
+        let (icon, says) = match collapsed {
+            true => (IconName::ChevronRight, "Show its threads"),
+            false => (IconName::ChevronDown, "Hide its threads"),
+        };
+        buttons::icon_button(("project-threads-fold", ix), icon, says, cx).on_click(move |_, _, cx| {
+            cx.stop_propagation();
+            if let Some(shell) = s_fold.upgrade() {
+                shell.read(cx).ide().update(|ide| ide.toggle_thread_rows(ix));
+            }
+        })
+    });
+    h_flex().flex_none().child(div().invisible().group_hover(ROW_GROUP, |s| s.visible()).child(new_thread)).children(fold)
 }
 
 /// A short word at a row's end, in `color` on a tint of it, after `mark`.
@@ -159,9 +226,20 @@ pub(super) fn project_row(mut row: Row, position: usize, number: Option<usize>, 
         true => rgb(theme::BRIGHT).into(),
         false => fg,
     };
-    let dots = (!row.threads.is_empty()).then(|| thread_dots(ix, std::mem::take(&mut row.threads), shell, cx));
+    let threads = std::mem::take(&mut row.threads);
+    let buttons = thread_buttons(ix, &row.owner, !threads.is_empty(), row.collapsed, shell, cx);
+    let (dotted, listed) = match row.collapsed {
+        true => (threads, Vec::new()),
+        false => (Vec::new(), threads),
+    };
+    let dots = (!dotted.is_empty()).then(|| thread_dots(ix, &row.owner, dotted, shell, cx));
+    let thread_rows: Vec<AnyElement> = listed.into_iter().map(|thread| {
+        let selected = row.selected.as_ref() == Some(&thread.id);
+        thread_row(ix, &row.owner, thread, selected, shell, cx)
+    }).collect();
     let row_element = h_flex()
         .id(("project", ix))
+        .group(ROW_GROUP)
         .h(HEIGHT)
         .flex_none()
         .pl(INSET)
@@ -183,8 +261,9 @@ pub(super) fn project_row(mut row: Row, position: usize, number: Option<usize>, 
         )
         .children(activity(&row))
         .children(unsaved)
+        .child(buttons)
         .on_click(move |_, window, cx| {
-            let _ = s_click.update(cx, |s, cx| s.activate(ix, window, cx));
+            let _ = s_click.update(cx, |s, cx| s.show_project(ix, window, cx));
         });
     let row_element = sliding::reorderable(row_element, list.clone(), position, Axis::Vertical, move_row, cx)
         .context_menu(move |menu, _, _| {
@@ -200,5 +279,5 @@ pub(super) fn project_row(mut row: Row, position: usize, number: Option<usize>, 
                 }));
             menus::path_items(menu, move |_| Some(path.clone()), !remote)
         });
-    sliding::lifted(row_element, list, position, cx)
+    sliding::lifted(v_flex().child(row_element).children(thread_rows), list, position, cx)
 }

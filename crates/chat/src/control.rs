@@ -5,8 +5,8 @@
 
 use std::path::Path;
 
-pub use agent_chat_connect::WorkIn;
-use agent_chat_connect::{prepare_thread_workspace, set_thread_branch, set_thread_workspace};
+use agent_chat_connect::{choose_thread_workspace, thread_workspace};
+pub use loft_protocol::WorkIn;
 use code_code_core::chat::ChatLink;
 use loft_client::Client;
 use loft_protocol::{
@@ -28,16 +28,6 @@ pub struct Settings {
     pub permission_mode: Option<Option<PermissionMode>>,
 }
 
-/// Where a thread made with its project's commit pinned works, as the menu of its top
-/// row sets it. `None` leaves each as it is.
-#[derive(Default)]
-pub struct Place {
-    /// The project's checkout or a worktree, which it may change until its first message.
-    pub work_in: Option<WorkIn>,
-    /// The branch it works on, switched while it does not work.
-    pub branch: Option<String>,
-}
-
 /// What to do with a message waiting in a thread's queue.
 pub enum QueueAction {
     /// Take it out.
@@ -49,10 +39,11 @@ pub enum QueueAction {
 }
 
 /// Change what `thread` of `chat` runs with as `settings` say, its title to
-/// `title`, whether it carries on by itself once its agent's usage limit resets, and
-/// where it works (`place`): a worktree of its own, made at once (on the branch asked
-/// for) unless it was made before, one of its project's repository made before, or its
-/// project's checkout, and the branch its folder is on; answers the thread's id.
+/// `title`, whether it carries on by itself once its agent's usage limit resets, and,
+/// for a thread made with its project's commit pinned, where it works (`work_in`), as
+/// of where it works now, which it may change until its first message: a worktree of
+/// its own, made at once (on the branch asked for) unless it was made before, one of its
+/// project's repository made before, or its project's checkout; answers the thread.
 pub async fn configure(
     link: ChatLink,
     chat: Chat,
@@ -60,19 +51,14 @@ pub async fn configure(
     settings: Settings,
     title: Option<String>,
     resume_at_reset: Option<bool>,
-    place: Place,
-) -> anyhow::Result<Value> {
+    work_in: Option<WorkIn>,
+) -> anyhow::Result<ThreadId> {
     runtime::run(async move {
         let client = connect(link).await?;
         let thread_id = thread_or_latest(&client, &chat, thread).await?;
-        if let Some(work_in) = &place.work_in {
-            set_thread_workspace(&client, thread_id.clone(), work_in).await?;
-        }
-        if let Some(branch) = place.branch {
-            set_thread_branch(&client, thread_id.clone(), Some(branch)).await?;
-        }
-        if place.work_in == Some(WorkIn::NewWorktree) {
-            prepare_thread_workspace(&client, thread_id.clone()).await?;
+        if let Some(work_in) = work_in {
+            let revision = thread_workspace(&client, thread_id.clone()).await?.workspace_revision;
+            choose_thread_workspace(&client, thread_id.clone(), revision, work_in).await?;
         }
         apply(&client, &thread_id, settings).await?;
         if let Some(title) = title {
@@ -81,7 +67,7 @@ pub async fn configure(
         if let Some(on) = resume_at_reset {
             client.request(Request::ResumeAtReset { thread_id: thread_id.clone(), on }).await?;
         }
-        Ok(json!({ "thread_id": thread_id }))
+        Ok(thread_id)
     })
     .await
 }

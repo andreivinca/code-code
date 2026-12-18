@@ -11,11 +11,11 @@
 //! checkout, and a new Git worktree of it when the project is in a repository.
 
 use std::future::ready;
-use std::path::Path;
+use std::path::{Path, PathBuf};
 
 use serde::{Deserialize, Serialize};
 
-use super::view::{Form, FormValues, PluginFuture};
+use super::view::{FieldKind, Form, FormField, FormValues, PluginFuture};
 use crate::git::{self, CheckedOut};
 use crate::{paths, runtime};
 
@@ -24,6 +24,9 @@ pub const LOCAL: &str = "local";
 
 /// The id of the choice that works in a new Git worktree of the original checkout.
 pub const WORKTREE: &str = "worktree";
+
+/// The field of [`ThreadChoices::chooser`] holding the id of the choice picked.
+pub const CHOICE_FIELD: &str = "workspace";
 
 /// How the engine gives a thread the workspace of a choice.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -117,6 +120,44 @@ impl ThreadChoices {
         self.choices.len() > 1 || self.choices.iter().any(|choice| choice.form.is_some())
     }
 
+    /// Whether a person's **+** makes a thread at once, in the default choice: when there
+    /// is nothing to choose, or the choices are the project's checkout and a worktree of
+    /// it, without settings, the checkout first, which the thread may leave for the
+    /// worktree until its first message. Otherwise the person chooses each time.
+    pub fn starts_at_once(&self) -> bool {
+        let checkouts = self.choices.iter().all(|choice| choice.form.is_none() && choice.provisioning.works_in_files());
+        let in_original = self.get(&self.default).is_some_and(|choice| choice.provisioning == Provisioning::ReuseOriginal);
+        !self.asks() || (checkouts && in_original)
+    }
+
+    /// The form a person picks one of the choices with, the default first picked, each
+    /// one's label and what its thread shares, or why it cannot be chosen now; `None`
+    /// when there is one choice only. The choice picked asks for its settings next, with
+    /// its own form.
+    pub fn chooser(&self) -> Option<Form> {
+        if self.choices.len() < 2 {
+            return None;
+        }
+        let options = self
+            .choices
+            .iter()
+            .map(|choice| {
+                let says = choice.unavailable.as_ref().unwrap_or(&choice.description);
+                (choice.id.clone(), format!("{}: {says}", choice.label))
+            })
+            .collect();
+        let field = FormField::new(CHOICE_FIELD, "Works in", FieldKind::Choice(options)).value(&self.default).required();
+        Some(Form { title: "New thread".into(), fields: vec![field], submit: "Continue".into(), test: None })
+    }
+
+    /// Whether a thread of the choice `id` starts in the original project with the commit
+    /// of its branch pinned, so that it may move to a worktree of its own until its first
+    /// message: the choice works in the original, and a worktree can be made now.
+    pub fn pins(&self, id: &str) -> bool {
+        let worktree_possible = self.choices.iter().any(|offered| offered.provisioning == Provisioning::MappedCheckout && offered.unavailable.is_none());
+        self.get(id).is_some_and(|choice| choice.provisioning == Provisioning::ReuseOriginal) && worktree_possible
+    }
+
     /// Fail when the choices are not ones the engine can offer: none, an empty or
     /// repeated id, or a default that is not among them.
     pub fn validate(&self) -> anyhow::Result<()> {
@@ -168,6 +209,27 @@ pub struct ConfiguredThread {
     pub label: Option<String>,
 }
 
+/// A choice of where a new thread works, checked and set up on the machine of its
+/// project, ready for the chat's host to bind the thread to: what code-code's chat
+/// adapter makes the thread's binding of. It holds no secret: only what the plugin
+/// keeps of the settings typed.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct PreparedThread {
+    /// What was opened as the project (a project file or a folder), on its machine.
+    pub project: PathBuf,
+    /// The kind of project: its plugin's, or `folder`.
+    pub kind: String,
+    /// Whether the project is its folder's files.
+    pub files: bool,
+    /// The id of the choice.
+    pub choice: String,
+    pub provisioning: Provisioning,
+    pub configured: ConfiguredThread,
+    /// Whether it starts in the original project with the commit of its branch pinned
+    /// ([`ThreadChoices::pins`]): a person's new thread only.
+    pub pinned: bool,
+}
+
 /// What a plugin opens a thread's own model with.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct ThreadContext {
@@ -183,7 +245,13 @@ pub struct ThreadContext {
 /// the original unless a worktree is asked for. Git runs off the engine's thread.
 pub fn checkout_choices(path: &Path) -> PluginFuture<ThreadChoices> {
     let dir = paths::folder_of(path).to_path_buf();
-    Box::pin(async move { Ok(checkout_choices_of(runtime::background(move || inspect(&dir)).await)) })
+    Box::pin(async move { Ok(runtime::background(move || checkout_choices_in(&dir)).await) })
+}
+
+/// The choices of a project of files in the folder `dir`, as [`checkout_choices`] lists
+/// them, Git running on the caller's thread.
+pub fn checkout_choices_in(dir: &Path) -> ThreadChoices {
+    checkout_choices_of(inspect(dir))
 }
 
 /// What Git says of the checkout of `dir`; when Git cannot run, a repository is told
@@ -260,6 +328,27 @@ mod tests {
         assert_eq!(repo.choose(Requester::Person, Some(WORKTREE)).unwrap().provisioning, Provisioning::MappedCheckout);
         assert_eq!(repo.choose(Requester::Agent, Some(WORKTREE)).unwrap().provisioning, Provisioning::MappedCheckout);
         assert!(repo.choose(Requester::Agent, Some("sandbox")).is_err());
+    }
+
+    #[test]
+    fn a_git_project_starts_a_thread_at_once_and_a_plugin_with_settings_asks() {
+        let repo = checkout_choices_of(Ok(CheckedOut::Branch { root: PathBuf::from("/src"), branch: "develop".into() }));
+        assert!(repo.starts_at_once());
+        assert!(repo.pins(LOCAL) && !repo.pins(WORKTREE));
+        let no_branch = checkout_choices_of(Ok(CheckedOut::NoBranch { root: PathBuf::from("/src") }));
+        assert!(no_branch.starts_at_once() && !no_branch.pins(LOCAL));
+        assert!(ThreadChoices::original_only().starts_at_once() && ThreadChoices::original_only().chooser().is_none());
+
+        let form = Form { title: "Sandbox".into(), fields: vec![FormField::new("label", "Label", FieldKind::Text).required()], submit: "Start".into(), test: None };
+        let scratch = ThreadChoice { id: "scratch".into(), label: "Scratch".into(), description: "Its own notebook".into(), form: None, provisioning: Provisioning::NewInstance, unavailable: None };
+        let sandbox = ThreadChoice { id: "sandbox".into(), label: "Sandbox".into(), description: "A labelled one".into(), form: Some(form), provisioning: Provisioning::NewInstance, unavailable: None };
+        let plugin = ThreadChoices { choices: vec![scratch, sandbox.clone()], default: "scratch".into(), agent_default: None };
+        assert!(!plugin.starts_at_once() && !plugin.pins("scratch"));
+        let chooser = plugin.chooser().unwrap();
+        assert_eq!(chooser.fields[0].value, "scratch");
+        assert_eq!(chooser.fields[0].kind, FieldKind::Choice(vec![("scratch".into(), "Scratch: Its own notebook".into()), ("sandbox".into(), "Sandbox: A labelled one".into())]));
+        let alone = ThreadChoices { choices: vec![sandbox], default: "sandbox".into(), agent_default: None };
+        assert!(!alone.starts_at_once() && alone.chooser().is_none());
     }
 
     #[test]

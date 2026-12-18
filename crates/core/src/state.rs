@@ -12,6 +12,7 @@ use serde_json::Value;
 
 use crate::events::{Event, Events};
 use crate::ide::ProjectEntry;
+use crate::kept_chats::{ChatOwner, KeptActiveThread, KeptChat, KeptChats};
 use crate::paths;
 use crate::plugin::Settings;
 use crate::plugin::remote::{is_within, reached_through};
@@ -55,10 +56,16 @@ pub struct AppState {
     /// Whether the Chat panel shows, with the chat of the project shown.
     #[serde(default)]
     pub chat_shown: bool,
-    /// The thread each chat showed last; a chat not here showed its list of threads.
+    /// What each chat of a folder's owner (a Lead, a project) keeps: the thread it
+    /// showed last and its active threads.
+    #[serde(default, skip_serializing_if = "KeptChats::is_empty")]
+    pub chats: KeptChats<Option<String>>,
+    /// The thread each folder's chat showed last, kept before chats were told apart by
+    /// owner: what each chat of the folder starts from.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub chat_threads: Vec<ChatThread>,
-    /// The chats' active threads, each chat's in the order they became active.
+    /// The active threads of each folder's chat, kept before chats were told apart by
+    /// owner: what each chat of the folder starts from.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub active_chat_threads: Vec<ActiveChatThread>,
     /// What the user last picked in each chat for its threads, which its new threads start with.
@@ -111,7 +118,7 @@ pub struct ChatProject {
     pub machine: Option<String>,
 }
 
-/// The thread a chat showed last: the Lead's of a machine, or a project's.
+/// The thread a folder's chat showed last, as kept before chats were told apart by owner.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct ChatThread {
     /// The machine the chat's agents work on; `None` for this one.
@@ -123,7 +130,8 @@ pub struct ChatThread {
     pub thread: String,
 }
 
-/// The thread a project showed last, with the workspace that thread works in.
+/// The thread a project showed last, with the workspace that thread works in, and
+/// whether the Projects panel lists its threads under its row.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct ThreadSelection {
     /// The machine the project is on; `None` for this one.
@@ -131,8 +139,12 @@ pub struct ThreadSelection {
     pub machine: Option<String>,
     /// The project: what was opened, a project file or a folder.
     pub project: PathBuf,
-    /// The thread's id.
-    pub thread: String,
+    /// The thread's id; `None` when the project showed its original workspace.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub thread: Option<String>,
+    /// Whether the rows of the project's threads at work are folded under its row.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub collapsed: bool,
 }
 
 /// A thread a chat started in another folder than its own, whose agent works there.
@@ -147,8 +159,7 @@ pub struct ChatThreadElsewhere {
     pub thread: String,
 }
 
-/// A thread a chat holds active: one the user works with, which the chat keeps at hand
-/// until it is closed.
+/// A thread a folder's chat held active, as kept before chats were told apart by owner.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct ActiveChatThread {
     /// The machine the chat's agents work on; `None` for this one.
@@ -537,39 +548,59 @@ impl AppState {
         self.lead_hidden = !self.lead_hidden;
     }
 
-    /// The thread the chat of folder `dir` on `machine` (this one for `None`) showed
-    /// last; `None` when it showed its list of threads.
-    pub fn chat_thread(&self, machine: Option<&str>, dir: &str) -> Option<String> {
-        self.chat_threads.iter().find(|shown| shown.machine.as_deref() == machine && shown.dir == dir).map(|shown| shown.thread.clone())
+    /// The thread the chat of `owner` of folder `dir` on `machine` (this one for `None`)
+    /// showed last; `None` when it showed its list of threads.
+    pub fn chat_thread(&self, machine: Option<&str>, dir: &str, owner: &ChatOwner) -> Option<String> {
+        self.kept_chat(machine, dir, owner).shown
     }
 
-    /// Remember that the chat of folder `dir` on `machine` shows `thread`, or its list
-    /// of threads for `None`.
-    pub fn set_chat_thread(&mut self, machine: Option<&str>, dir: &str, thread: Option<String>) {
-        self.chat_threads.retain(|shown| shown.machine.as_deref() != machine || shown.dir != dir);
-        if let Some(thread) = thread {
-            self.chat_threads.push(ChatThread { machine: machine.map(str::to_string), dir: dir.to_string(), thread });
-        }
+    /// Remember that the chat of `owner` of folder `dir` on `machine` shows `thread`, or
+    /// its list of threads for `None`.
+    pub fn set_chat_thread(&mut self, machine: Option<&str>, dir: &str, owner: &ChatOwner, thread: Option<String>) {
+        self.change_chat(machine, dir, owner, |chat| chat.shown = thread);
     }
 
     /// The thread the project at `project` on `machine` (this one for `None`) showed
     /// last with its workspace.
     pub fn thread_selection(&self, machine: Option<&str>, project: &Path) -> Option<String> {
-        let shown = |selection: &&ThreadSelection| selection.machine.as_deref() == machine && paths::same_path(&selection.project, project);
-        self.thread_selections.iter().find(shown).map(|selection| selection.thread.clone())
+        self.selection_of(machine, project).and_then(|selection| selection.thread.clone())
     }
 
     /// Remember that the project at `project` on `machine` shows `thread` with its
     /// workspace, or its original workspace for `None`.
     pub fn set_thread_selection(&mut self, machine: Option<&str>, project: &Path, thread: Option<String>) -> bool {
-        let before = self.thread_selection(machine, project);
-        if before == thread {
+        self.change_selection(machine, project, |selection| selection.thread = thread)
+    }
+
+    /// Whether the rows of the threads at work of the project at `project` on `machine`
+    /// are folded under its row.
+    pub fn thread_rows_collapsed(&self, machine: Option<&str>, project: &Path) -> bool {
+        self.selection_of(machine, project).is_some_and(|selection| selection.collapsed)
+    }
+
+    /// Fold the rows of the threads at work of the project at `project` on `machine`
+    /// under its row, or unfold them.
+    pub fn toggle_thread_rows(&mut self, machine: Option<&str>, project: &Path) {
+        self.change_selection(machine, project, |selection| selection.collapsed = !selection.collapsed);
+    }
+
+    /// What is kept of the project at `project` on `machine`.
+    fn selection_of(&self, machine: Option<&str>, project: &Path) -> Option<&ThreadSelection> {
+        self.thread_selections.iter().find(|selection| selection.machine.as_deref() == machine && paths::same_path(&selection.project, project))
+    }
+
+    /// Change what is kept of the project at `project` on `machine` as `change` does,
+    /// and say whether it changed; nothing is kept of a project left as it starts.
+    fn change_selection(&mut self, machine: Option<&str>, project: &Path, change: impl FnOnce(&mut ThreadSelection)) -> bool {
+        let before = self.selection_of(machine, project).cloned();
+        let mut selection = before.clone().unwrap_or_else(|| ThreadSelection { machine: machine.map(str::to_string), project: project.to_path_buf(), thread: None, collapsed: false });
+        change(&mut selection);
+        let kept = (selection.thread.is_some() || selection.collapsed).then_some(selection);
+        if kept == before {
             return false;
         }
         self.thread_selections.retain(|selection| selection.machine.as_deref() != machine || !paths::same_path(&selection.project, project));
-        if let Some(thread) = thread {
-            self.thread_selections.push(ThreadSelection { machine: machine.map(str::to_string), project: project.to_path_buf(), thread });
-        }
+        self.thread_selections.extend(kept);
         true
     }
 
@@ -600,17 +631,42 @@ impl AppState {
         }
     }
 
-    /// The active threads of the chat of folder `dir` on `machine` (this one for
-    /// `None`), in the order they became active.
-    pub fn active_chat_threads(&self, machine: Option<&str>, dir: &str) -> Vec<ActiveChatThread> {
-        self.active_chat_threads.iter().filter(|active| active.machine.as_deref() == machine && active.dir == dir).cloned().collect()
+    /// The active threads of the chat of `owner` of folder `dir` on `machine` (this one
+    /// for `None`), in the order they became active.
+    pub fn active_chat_threads(&self, machine: Option<&str>, dir: &str, owner: &ChatOwner) -> Vec<KeptActiveThread> {
+        self.kept_chat(machine, dir, owner).active
     }
 
-    /// Make `threads` the active threads of the chat of folder `dir` on `machine`, in
-    /// their order; the other chats' stay as they are.
-    pub fn set_active_chat_threads(&mut self, machine: Option<&str>, dir: &str, threads: Vec<ActiveChatThread>) {
-        self.active_chat_threads.retain(|active| active.machine.as_deref() != machine || active.dir != dir);
-        self.active_chat_threads.extend(threads);
+    /// Make `threads` the active threads of the chat of `owner` of folder `dir` on
+    /// `machine`, in their order; the other chats' stay as they are.
+    pub fn set_active_chat_threads(&mut self, machine: Option<&str>, dir: &str, owner: &ChatOwner, threads: Vec<KeptActiveThread>) {
+        self.change_chat(machine, dir, owner, |chat| chat.active = threads);
+    }
+
+    /// What the chat of `owner` of folder `dir` on `machine` keeps.
+    fn kept_chat(&self, machine: Option<&str>, dir: &str, owner: &ChatOwner) -> KeptChat {
+        self.chats.get(&machine.map(str::to_string), dir, owner, || self.folder_chat(machine, dir))
+    }
+
+    /// Change what the chat of `owner` of folder `dir` on `machine` keeps as `change` says.
+    fn change_chat(&mut self, machine: Option<&str>, dir: &str, owner: &ChatOwner, change: impl FnOnce(&mut KeptChat)) {
+        let folder_chat = self.folder_chat(machine, dir);
+        self.chats.change(&machine.map(str::to_string), dir, owner, || folder_chat, change);
+    }
+
+    /// What the chat of folder `dir` on `machine` kept before chats were told apart by
+    /// owner.
+    fn folder_chat(&self, machine: Option<&str>, dir: &str) -> KeptChat {
+        let of_folder = |kept_machine: &Option<String>, kept_dir: &str| kept_machine.as_deref() == machine && kept_dir == dir;
+        KeptChat {
+            shown: self.chat_threads.iter().find(|shown| of_folder(&shown.machine, &shown.dir)).map(|shown| shown.thread.clone()),
+            active: self
+                .active_chat_threads
+                .iter()
+                .filter(|active| of_folder(&active.machine, &active.dir))
+                .map(|active| KeptActiveThread { thread: active.thread.clone(), unread: active.unread, touched_at_ms: active.touched_at_ms })
+                .collect(),
+        }
     }
 
     /// What the user last picked in the chat of folder `dir` on `machine` (this one for
@@ -717,7 +773,8 @@ mod tests {
 
     use serde_json::json;
 
-    use super::{ActiveChatThread, AppState, ChatAgentChoice, ProjectsView, SavedProject};
+    use super::{ActiveChatThread, AppState, ChatAgentChoice, ChatThread, ProjectsView, SavedProject};
+    use crate::kept_chats::{ChatOwner, KeptActiveThread};
 
     /// An empty folder for the state file of the test `name`.
     fn folder(name: &str) -> PathBuf {
@@ -741,20 +798,32 @@ mod tests {
 
     #[test]
     fn each_chat_keeps_its_own_active_threads() {
-        let active = |machine: Option<&str>, thread: &str| ActiveChatThread {
-            machine: machine.map(str::to_string),
-            dir: "/src/api".into(),
-            thread: thread.into(),
-            unread: false,
-            touched_at_ms: 1000,
-        };
+        let active = |thread: &str| KeptActiveThread { thread: thread.into(), unread: false, touched_at_ms: 1000 };
+        let api = ChatOwner::Project("/src/api/Api.slnx".into());
         let mut state = AppState::first();
-        state.set_active_chat_threads(None, "/src/api", vec![active(None, "first"), active(None, "second")]);
-        state.set_active_chat_threads(Some("workpc"), "/src/api", vec![active(Some("workpc"), "remote")]);
-        state.set_active_chat_threads(None, "/src/api", vec![active(None, "second")]);
-        assert_eq!(state.active_chat_threads(None, "/src/api"), vec![active(None, "second")]);
-        assert_eq!(state.active_chat_threads(Some("workpc"), "/src/api"), vec![active(Some("workpc"), "remote")]);
-        assert_eq!(state.active_chat_threads(None, "/elsewhere"), vec![]);
+        state.set_active_chat_threads(None, "/src/api", &api, vec![active("first"), active("second")]);
+        state.set_active_chat_threads(Some("workpc"), "/src/api", &api, vec![active("remote")]);
+        state.set_active_chat_threads(None, "/src/api", &api, vec![active("second")]);
+        assert_eq!(state.active_chat_threads(None, "/src/api", &api), vec![active("second")]);
+        assert_eq!(state.active_chat_threads(Some("workpc"), "/src/api", &api), vec![active("remote")]);
+        assert_eq!(state.active_chat_threads(None, "/src/api", &ChatOwner::Lead), vec![]);
+        assert_eq!(state.active_chat_threads(None, "/elsewhere", &api), vec![]);
+    }
+
+    /// What a folder's chat kept before chats were told apart by owner is where each
+    /// chat of the folder starts, and stays for the others.
+    #[test]
+    fn the_chats_of_two_solutions_of_a_folder_start_from_its_old_chat() {
+        let mut state = AppState::first();
+        state.chat_threads.push(ChatThread { machine: None, dir: "/src".into(), thread: "old".into() });
+        state.active_chat_threads.push(ActiveChatThread { machine: None, dir: "/src".into(), thread: "a".into(), unread: true, touched_at_ms: 5 });
+        let (api, web) = (ChatOwner::Project("/src/Api.slnx".into()), ChatOwner::Project("/src/Web.slnx".into()));
+        state.set_chat_thread(None, "/src", &api, None);
+        state.set_active_chat_threads(None, "/src", &api, Vec::new());
+        assert_eq!(state.chat_thread(None, "/src", &api), None);
+        assert_eq!(state.active_chat_threads(None, "/src", &api), vec![]);
+        assert_eq!(state.chat_thread(None, "/src", &web).as_deref(), Some("old"));
+        assert_eq!(state.active_chat_threads(None, "/src", &web), vec![KeptActiveThread { thread: "a".into(), unread: true, touched_at_ms: 5 }]);
     }
 
     #[test]
@@ -779,17 +848,18 @@ mod tests {
 
     #[test]
     fn each_chat_remembers_its_own_thread_until_its_list_shows() {
+        let api = ChatOwner::Project("/src/api".into());
         let mut state = AppState::first();
-        state.set_chat_thread(None, "/home/me", Some("lead".into()));
-        state.set_chat_thread(Some("workpc"), "/home/me", Some("remote".into()));
-        state.set_chat_thread(None, "/src/api", Some("first".into()));
-        state.set_chat_thread(None, "/src/api", Some("second".into()));
-        assert_eq!(state.chat_thread(None, "/home/me").as_deref(), Some("lead"));
-        assert_eq!(state.chat_thread(Some("workpc"), "/home/me").as_deref(), Some("remote"));
-        assert_eq!(state.chat_thread(None, "/src/api").as_deref(), Some("second"));
-        state.set_chat_thread(None, "/src/api", None);
-        assert_eq!(state.chat_thread(None, "/src/api"), None);
-        assert_eq!(state.chat_threads.len(), 2);
+        state.set_chat_thread(None, "/home/me", &ChatOwner::Lead, Some("lead".into()));
+        state.set_chat_thread(Some("workpc"), "/home/me", &ChatOwner::Lead, Some("remote".into()));
+        state.set_chat_thread(None, "/src/api", &api, Some("first".into()));
+        state.set_chat_thread(None, "/src/api", &api, Some("second".into()));
+        assert_eq!(state.chat_thread(None, "/home/me", &ChatOwner::Lead).as_deref(), Some("lead"));
+        assert_eq!(state.chat_thread(Some("workpc"), "/home/me", &ChatOwner::Lead).as_deref(), Some("remote"));
+        assert_eq!(state.chat_thread(None, "/src/api", &api).as_deref(), Some("second"));
+        assert_eq!(state.chat_thread(None, "/src/api", &ChatOwner::Lead), None);
+        state.set_chat_thread(None, "/src/api", &api, None);
+        assert_eq!(state.chat_thread(None, "/src/api", &api), None);
     }
 
     #[test]
@@ -846,6 +916,24 @@ mod tests {
         assert!(!path.exists());
         assert_eq!(std::fs::read_to_string(kept).unwrap(), "{ \"recent\": [");
         std::fs::remove_dir_all(folder).unwrap();
+    }
+
+    #[test]
+    fn a_project_keeps_the_thread_it_showed_and_its_folded_threads_apart() {
+        let older: AppState = serde_json::from_value(json!({ "thread_selections": [{ "project": "/src/app.sln", "thread": "t1" }] })).unwrap();
+        let mut state = older;
+        let app = Path::new("/src/app.sln");
+        assert_eq!(state.thread_selection(None, app).as_deref(), Some("t1"));
+        assert!(!state.thread_rows_collapsed(None, app));
+
+        state.toggle_thread_rows(None, app);
+        assert!(state.set_thread_selection(None, app, None));
+        assert!(state.thread_rows_collapsed(None, app), "showing the original leaves the rows folded");
+        assert_eq!(state.thread_selection(None, app), None);
+        assert!(!state.thread_rows_collapsed(Some("workpc"), app), "another machine's project is another");
+
+        state.toggle_thread_rows(None, app);
+        assert!(state.thread_selections.is_empty(), "nothing is kept of a project left as it starts");
     }
 
     #[test]

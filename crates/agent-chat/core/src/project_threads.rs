@@ -11,7 +11,7 @@ use std::path::{Path, PathBuf};
 
 use loft_protocol::{
     ChatRole, CheckoutOrigin, ErrorBody, ErrorCode, Event, HarnessId, IdeBinding, MAPPED_CHECKOUT,
-    NEW_INSTANCE, ProjectId, REUSE_ORIGINAL, Response, Thread, ThreadId, ThreadWorkspace,
+    MadeAs, NEW_INSTANCE, ProjectId, REUSE_ORIGINAL, Response, Thread, ThreadId, ThreadWorkspace,
     WorktreeBase,
 };
 
@@ -42,7 +42,7 @@ impl Core {
         binding: IdeBinding,
     ) -> CoreResult<Response> {
         let _creating = self.creating.lock().await;
-        if let Some(thread) = self.thread_made_for(&project_id, &binding)? {
+        if let Some(thread) = self.thread_made_for(&project_id, &binding, false)? {
             return Ok(Response::Thread { thread });
         }
         if ![REUSE_ORIGINAL, NEW_INSTANCE].contains(&binding.provisioning.as_str()) {
@@ -59,8 +59,7 @@ impl Core {
             std::fs::create_dir_all(&own).map_err(internal)?;
             thread.cwd = own.to_string_lossy().into_owned();
         }
-        thread.role = Some(ChatRole::Project);
-        thread.ide_binding = Some(binding);
+        bind(&mut thread, binding);
         self.commit(vec![Event::ThreadCreated {
             thread: thread.clone(),
         }])?;
@@ -79,7 +78,7 @@ impl Core {
         binding: IdeBinding,
     ) -> CoreResult<Response> {
         let _creating = self.creating.lock().await;
-        if let Some(thread) = self.thread_made_for(&project_id, &binding)? {
+        if let Some(thread) = self.thread_made_for(&project_id, &binding, true)? {
             return Ok(Response::Thread { thread });
         }
         let in_worktree = binding.provisioning == MAPPED_CHECKOUT;
@@ -89,9 +88,9 @@ impl Core {
             ));
         }
         let root = self.project_root(&project_id)?;
-        check_project_path(&binding, &root)?;
+        let project = check_project_path(&binding, &root)?;
         let worktrees_dir = self.opts().worktrees_dir.clone();
-        let pinned = tokio::task::spawn_blocking(move || worktrees::pin(&root, &worktrees_dir))
+        let pinned = tokio::task::spawn_blocking(move || worktrees::pin(&project, &worktrees_dir))
             .await
             .map_err(internal)?;
         let origin =
@@ -111,8 +110,7 @@ impl Core {
                 }),
             };
         }
-        thread.role = Some(ChatRole::Project);
-        thread.ide_binding = Some(binding);
+        bind(&mut thread, binding);
         thread.checkout_origin = Some(origin);
         self.commit(vec![Event::ThreadCreated {
             thread: thread.clone(),
@@ -148,25 +146,32 @@ impl Core {
         Ok(Response::ThreadBranches { branches })
     }
 
-    /// How many files each of `ids` has changed in the folder it works in, for those
-    /// working in a Git checkout now; a folder several of them work in is counted once.
+    /// How many files the Git checkout each of `ids` works in has changed, for those
+    /// working in a checkout of files now: not those whose worktree is not made, nor
+    /// those of a workspace without files. A checkout several of them work in is
+    /// counted once, and each of them has its count, whichever agent changed them; a
+    /// thread whose folder is in no checkout has none, which is not a count of 0.
     pub(crate) async fn count_thread_changes(&self, ids: Vec<ThreadId>) -> CoreResult<Response> {
-        let mut folders: BTreeMap<String, Vec<ThreadId>> = BTreeMap::new();
+        let mut folders: Vec<(ThreadId, PathBuf)> = Vec::new();
         for id in ids {
             let Some(thread) = self.with_store(|s| s.thread(&id))? else {
                 continue;
             };
-            if matches!(
-                thread.workspace,
-                ThreadWorkspace::Local | ThreadWorkspace::Worktree { .. }
-            ) {
-                folders.entry(thread.cwd).or_default().push(id);
+            let has_files = thread.ide_binding.as_ref().is_none_or(|binding| binding.files);
+            if let Some(folder) = thread.checkout_folder().filter(|_| has_files) {
+                folders.push((id, PathBuf::from(folder)));
             }
         }
         let changed_files = tokio::task::spawn_blocking(move || {
-            folders
+            let mut checkouts: BTreeMap<PathBuf, Vec<ThreadId>> = BTreeMap::new();
+            for (id, folder) in folders {
+                if let Some(root) = worktrees::checkout_root(&folder) {
+                    checkouts.entry(root).or_default().push(id);
+                }
+            }
+            checkouts
                 .into_iter()
-                .filter_map(|(dir, ids)| Some((worktrees::changed_files(Path::new(&dir))?, ids)))
+                .filter_map(|(root, ids)| Some((worktrees::changed_files(&root)?, ids)))
                 .flat_map(|(count, ids)| ids.into_iter().map(move |id| (id, count)))
                 .collect()
         })
@@ -199,11 +204,13 @@ impl Core {
 
     /// The thread made for the gesture of `binding` before, if one was: the same one,
     /// for a request sent again; an error when that gesture made a thread of another
-    /// project or choice.
+    /// project, choice or settings, or `pinned` (with its project's commit pinned) when
+    /// it was not, or the other way round. Where the thread moved since does not count.
     fn thread_made_for(
         &self,
         project_id: &ProjectId,
         binding: &IdeBinding,
+        pinned: bool,
     ) -> CoreResult<Option<Thread>> {
         if binding.request_id.trim().is_empty() {
             return Err(bad_request(
@@ -219,13 +226,14 @@ impl Core {
         }) else {
             return Ok(None);
         };
-        let same = made.ide_binding.as_ref().is_some_and(|made| {
-            made.project_path == binding.project_path && made.project_kind == binding.project_kind
-        });
-        if &made.project_id != project_id || !same {
+        let same = made
+            .ide_binding
+            .as_ref()
+            .is_some_and(|made| made.made_by(binding));
+        if &made.project_id != project_id || !same || made.checkout_origin.is_some() != pinned {
             return Err(ErrorBody::new(
                 ErrorCode::Conflict,
-                "This request already made a thread of another project",
+                "This request already made another thread",
             ));
         }
         Ok(Some(made))
@@ -240,9 +248,9 @@ impl Core {
     }
 }
 
-/// Fail unless the project `binding` names is in the folder `root` of the host's
-/// project: the folder itself, or a project file in it.
-fn check_project_path(binding: &IdeBinding, root: &Path) -> CoreResult<()> {
+/// The project `binding` names, made canonical, when it is in the folder `root` of the
+/// host's project: the folder itself, or a project file in it.
+fn check_project_path(binding: &IdeBinding, root: &Path) -> CoreResult<PathBuf> {
     let path = std::fs::canonicalize(&binding.project_path)
         .map_err(|error| bad_request(format!("{}: {error}", binding.project_path)))?;
     let dir = if path.is_dir() {
@@ -258,7 +266,19 @@ fn check_project_path(binding: &IdeBinding, root: &Path) -> CoreResult<()> {
             root.display()
         )));
     }
-    Ok(())
+    Ok(path)
+}
+
+/// Make `thread` a project chat's thread bound to `binding`, as first made, at the first
+/// revision of where it works.
+fn bind(thread: &mut Thread, mut binding: IdeBinding) {
+    binding.made_as = Some(Box::new(MadeAs {
+        choice: binding.choice.clone(),
+        provisioning: binding.provisioning.clone(),
+    }));
+    thread.role = Some(ChatRole::Project);
+    thread.ide_binding = Some(binding);
+    thread.workspace_revision = 1;
 }
 
 fn bad_request(message: impl Into<String>) -> ErrorBody {
@@ -267,7 +287,9 @@ fn bad_request(message: impl Into<String>) -> ErrorBody {
 
 /// What a list of threads and a thread's outcome say of where it works: the IDE project
 /// it is bound to, its choice, and for a worktree its name, its branch and where it
-/// started.
+/// started. `branch` is a branch the thread's worktree is on, as last seen; the branch
+/// a worktree not made yet will be on is only `proposed_branch`, and the project's
+/// checkout's branch, which the host does not read here, is never said.
 pub(crate) fn workspace_json(thread: &Thread) -> serde_json::Value {
     let binding = thread.ide_binding.as_ref();
     let origin = thread.checkout_origin.as_ref();
@@ -290,20 +312,13 @@ pub(crate) fn workspace_json(thread: &Thread) -> serde_json::Value {
         "project_kind": binding.map(|binding| &binding.project_kind),
         "choice": binding.map(|binding| &binding.choice),
         "label": binding.and_then(|binding| binding.label.as_ref()),
-        "branch": thread.workspace.branch().map(str::to_owned).or_else(|| origin.map(CheckoutOrigin::branch)),
+        "branch": thread.workspace.branch(),
+        "proposed_branch": thread.workspace.is_new_worktree().then(|| origin.map(CheckoutOrigin::branch)).flatten(),
+        "workspace_revision": thread.workspace_revision,
         "worktree_name": worktree_name,
         "base_branch": origin.map(|origin| &origin.base_branch),
         "base_oid": origin.map(|origin| &origin.base_oid),
     })
-}
-
-/// Whether `thread` is listed among those of the IDE project `owner`: bound to it, or
-/// bound to none (every project of its folder shares those), and not the Lead's.
-pub(crate) fn belongs_to(thread: &Thread, owner: &str) -> bool {
-    match &thread.ide_binding {
-        Some(binding) => binding.project_path == owner,
-        None => thread.role != Some(ChatRole::Lead),
-    }
 }
 
 #[cfg(test)]
@@ -314,8 +329,9 @@ mod tests {
     use loft_harness::fake::FakeHarness;
     use loft_harness::{Harness, SessionConfig, SessionHandle};
     use loft_protocol::{
-        ChatRole, ErrorCode, HarnessId, IdeBinding, MAPPED_CHECKOUT, NEW_INSTANCE, ProjectId,
-        REUSE_ORIGINAL, Request, Response, Thread, ThreadId, ThreadStatus, ThreadWorkspace,
+        ChatRole, ErrorCode, HarnessId, IdeBinding, ItemBody, MAPPED_CHECKOUT, NEW_INSTANCE,
+        ProjectId, REUSE_ORIGINAL, Request, Response, Thread, ThreadId, ThreadStatus,
+        ThreadWorkspace, WorkIn,
     };
 
     use crate::worktrees::tests::Fixture;
@@ -411,6 +427,7 @@ mod tests {
                 label: None,
                 files: true,
                 request_id: request_id.into(),
+                made_as: None,
             }
         }
 
@@ -442,6 +459,31 @@ mod tests {
                     })
                     .await,
             )
+        }
+
+        /// Have the thread `id` work where `work_in` says, as of `expected`.
+        async fn choose(&self, id: &ThreadId, expected: u64, work_in: WorkIn) -> CoreResult<Thread> {
+            thread(
+                self.core
+                    .handle(Request::ChooseThreadWorkspace {
+                        thread_id: id.clone(),
+                        expected_revision: expected,
+                        work_in,
+                    })
+                    .await,
+            )
+        }
+
+        /// Send `text` to the thread `id` as of the revision `revision` of where it works.
+        async fn send_at(&self, id: &ThreadId, revision: u64, text: &str) -> CoreResult<Response> {
+            self.core
+                .handle(Request::SendMessageAt {
+                    thread_id: id.clone(),
+                    text: text.into(),
+                    attachments: Vec::new(),
+                    workspace_revision: revision,
+                })
+                .await
         }
 
         async fn send(&self, id: &ThreadId, text: &str) -> CoreResult<Response> {
@@ -501,6 +543,14 @@ mod tests {
                 .to_owned()
         }
 
+        /// The commit checked out in `dir`'s checkout.
+        fn head_of(&self, dir: &Path) -> String {
+            self.fixture
+                .git(&["-C", dir.to_str().unwrap(), "rev-parse", "HEAD"])
+                .trim()
+                .to_owned()
+        }
+
         fn worktree_of(&self, thread: &Thread) -> PathBuf {
             self.fixture
                 .worktrees
@@ -523,6 +573,11 @@ mod tests {
             ..CoreOptions::default()
         };
         Core::new(store, vec![agent], opts)
+    }
+
+    /// A worktree of the thread's own, on its own branch.
+    fn own() -> WorkIn {
+        WorkIn::NewWorktree { branch: None }
     }
 
     fn fake() -> HarnessId {
@@ -633,11 +688,18 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn each_thread_counts_the_files_changed_where_it_works() {
+    async fn each_thread_counts_the_files_changed_in_the_checkout_where_it_works() {
         let host = Host::new().await;
         let local = host.pinned_thread(REUSE_ORIGINAL, "plus-1").await.unwrap();
         let unmade = host.worktree_thread("plus-2").await.unwrap();
         let made = host.worktree_thread("plus-3").await.unwrap();
+        let sharing = host.pinned_thread(REUSE_ORIGINAL, "plus-4").await.unwrap();
+        let without_files = IdeBinding {
+            files: false,
+            choice: "scratch".into(),
+            ..host.binding(NEW_INSTANCE, "plus-5")
+        };
+        let model = host.project_thread(without_files).await.unwrap();
         thread(
             host.core
                 .handle(Request::PrepareThreadWorkspace {
@@ -654,7 +716,13 @@ mod tests {
         let counted = host
             .core
             .handle(Request::CountThreadChanges {
-                thread_ids: vec![local.id.clone(), unmade.id.clone(), made.id.clone()],
+                thread_ids: vec![
+                    local.id.clone(),
+                    unmade.id.clone(),
+                    made.id.clone(),
+                    sharing.id.clone(),
+                    model.id.clone(),
+                ],
             })
             .await;
         let Ok(Response::ThreadChanges { changed_files }) = counted else {
@@ -662,8 +730,8 @@ mod tests {
         };
         assert_eq!(
             changed_files,
-            std::collections::BTreeMap::from([(local.id, 1), (made.id, 0)]),
-            "a worktree not made yet works nowhere"
+            std::collections::BTreeMap::from([(local.id, 1), (made.id, 0), (sharing.id, 1)]),
+            "a worktree not made yet and a workspace without files work in no checkout"
         );
     }
 
@@ -733,21 +801,15 @@ mod tests {
     async fn a_draft_works_in_the_project_folder_and_back_and_keeps_its_pin() {
         let host = Host::new().await;
         let draft = host.worktree_thread("plus-1").await.unwrap();
-        let moved = |worktree| {
-            host.core.handle(Request::SetThreadWorkspace {
-                thread_id: draft.id.clone(),
-                worktree,
-                base: None,
-                path: None,
-            })
-        };
+        assert_eq!(draft.workspace_revision, 1);
 
-        let local = thread(moved(false).await).unwrap();
+        let local = host.choose(&draft.id, 1, WorkIn::Local).await.unwrap();
         assert_eq!(
-            (local.workspace.clone(), local.cwd.as_str()),
+            (local.workspace.clone(), local.cwd.as_str(), local.workspace_revision),
             (
                 ThreadWorkspace::Local,
-                host.fixture.backend().to_string_lossy().as_ref()
+                host.fixture.backend().to_string_lossy().as_ref(),
+                2
             )
         );
         assert_eq!(
@@ -755,20 +817,21 @@ mod tests {
             Some(REUSE_ORIGINAL)
         );
         assert_eq!(local.checkout_origin, draft.checkout_origin);
-        let back = thread(moved(true).await).unwrap();
-        assert_eq!(
-            (back.workspace.clone(), back.cwd.clone()),
-            (draft.workspace.clone(), draft.cwd.clone())
-        );
-        let local = thread(moved(false).await).unwrap();
+        let back = host.choose(&draft.id, 2, own()).await.unwrap();
+        assert!(matches!(back.workspace, ThreadWorkspace::Worktree { .. }));
+        assert_eq!(back.cwd, canonical(Path::new(&draft.cwd)).to_string_lossy());
+        let local = host.choose(&draft.id, 3, WorkIn::Local).await.unwrap();
 
-        host.send(&local.id, "hello").await.unwrap();
+        host.send_at(&local.id, 4, "hello").await.unwrap();
         assert_eq!(
             host.agent.cwds.lock().unwrap().as_slice(),
             [host.fixture.backend()]
         );
-        assert!(!host.worktree_of(&draft).exists() && host.branches().is_empty());
-        assert_eq!(moved(true).await.unwrap_err().code, ErrorCode::Conflict);
+        assert!(host.worktree_of(&draft).exists(), "the worktree made is kept");
+        assert_eq!(
+            host.choose(&draft.id, 4, own()).await.unwrap_err().code,
+            ErrorCode::Conflict
+        );
         let based = host
             .core
             .handle(Request::SetThreadWorkspace {
@@ -787,6 +850,7 @@ mod tests {
     #[tokio::test]
     async fn a_pinned_thread_moves_between_the_project_folder_and_its_worktree_until_it_starts() {
         let host = Host::new().await;
+        let pinned = host.fixture.head();
         let local = host.pinned_thread(REUSE_ORIGINAL, "plus-1").await.unwrap();
         assert_eq!(
             (local.workspace.clone(), local.cwd.as_str()),
@@ -797,45 +861,19 @@ mod tests {
         );
         assert!(local.checkout_origin.is_some());
         assert!(!host.worktree_of(&local).exists() && host.branches().is_empty());
+        host.fixture.git(&["switch", "-q", "-c", "release"]);
+        host.fixture.commit("on release");
 
-        let moved = thread(
-            host.core
-                .handle(Request::SetThreadWorkspace {
-                    thread_id: local.id.clone(),
-                    worktree: true,
-                    base: None,
-                    path: None,
-                })
-                .await,
-        )
-        .unwrap();
-        assert!(matches!(
-            moved.workspace,
-            ThreadWorkspace::NewWorktree { .. }
-        ));
+        let made = host.choose(&local.id, 1, own()).await.unwrap();
+        assert!(matches!(made.workspace, ThreadWorkspace::Worktree { .. }));
         assert_eq!(
-            moved.ide_binding.as_ref().map(|b| b.provisioning.as_str()),
+            made.ide_binding.as_ref().map(|b| b.provisioning.as_str()),
             Some(MAPPED_CHECKOUT)
         );
-        let made = thread(
-            host.core
-                .handle(Request::PrepareThreadWorkspace {
-                    thread_id: local.id.clone(),
-                })
-                .await,
-        )
-        .unwrap();
-        assert!(matches!(made.workspace, ThreadWorkspace::Worktree { .. }));
-        assert!(host.worktree_of(&local).exists());
-        let set = |worktree: bool| {
-            host.core.handle(Request::SetThreadWorkspace {
-                thread_id: local.id.clone(),
-                worktree,
-                base: None,
-                path: None,
-            })
-        };
-        let back = thread(set(false).await).unwrap();
+        assert_eq!(made.workspace_revision, 2);
+        assert_eq!(host.head_of(&host.worktree_of(&local)), pinned);
+
+        let back = host.choose(&local.id, 2, WorkIn::Local).await.unwrap();
         assert_eq!(
             (back.workspace, back.cwd.as_str()),
             (
@@ -847,26 +885,147 @@ mod tests {
             host.worktree_of(&local).exists(),
             "moving back removed the worktree"
         );
-        thread(set(true).await).unwrap();
-        let again = thread(
+        let again = host.choose(&local.id, 3, own()).await.unwrap();
+        assert_eq!(
+            (again.workspace, again.cwd, again.workspace_revision),
+            (made.workspace.clone(), made.cwd.clone(), 4)
+        );
+        assert_eq!(host.branches().lines().count(), 1);
+        host.send_at(&local.id, 4, "hello").await.unwrap();
+        assert_eq!(
+            host.choose(&local.id, 4, WorkIn::Local).await.unwrap_err().code,
+            ErrorCode::Conflict
+        );
+        let refused = host.pinned_thread(NEW_INSTANCE, "plus-2").await;
+        assert_eq!(refused.unwrap_err().code, ErrorCode::BadRequest);
+    }
+
+    #[tokio::test]
+    async fn a_choice_or_first_message_made_as_of_an_older_revision_changes_nothing() {
+        let host = Host::new().await;
+        let draft = host.pinned_thread(REUSE_ORIGINAL, "plus-1").await.unwrap();
+        host.core
+            .handle(Request::SetDraft {
+                thread_id: draft.id.clone(),
+                text: "the task".into(),
+            })
+            .await
+            .unwrap();
+        let moved = host.choose(&draft.id, 1, own()).await.unwrap();
+
+        let stale = host.choose(&draft.id, 1, WorkIn::Local).await.unwrap_err();
+        assert_eq!(stale.code, ErrorCode::Conflict);
+        let stale = host.send_at(&draft.id, 1, "the task").await.unwrap_err();
+        assert_eq!(stale.code, ErrorCode::Conflict);
+        let kept = host.stored(&draft.id).await;
+        assert_eq!(
+            (kept.workspace.clone(), kept.workspace_revision, kept.draft.as_deref()),
+            (moved.workspace.clone(), 2, Some("the task"))
+        );
+        assert!(!kept.is_started() && host.agent.cwds.lock().unwrap().is_empty());
+
+        host.send_at(&draft.id, 2, "the task").await.unwrap();
+        assert_eq!(
+            host.agent.cwds.lock().unwrap().as_slice(),
+            [PathBuf::from(&moved.cwd)]
+        );
+    }
+
+    #[tokio::test]
+    async fn a_worktree_left_by_a_host_stopped_while_making_it_is_taken_as_made() {
+        let host = Host::new().await;
+        let draft = host.pinned_thread(REUSE_ORIGINAL, "plus-1").await.unwrap();
+        let origin = draft.checkout_origin.clone().unwrap();
+        crate::worktrees::prepare(&host.fixture.worktrees, &origin).unwrap();
+
+        let host = host.restarted().await;
+        let adopted = host.choose(&draft.id, 1, own()).await.unwrap();
+        assert!(matches!(adopted.workspace, ThreadWorkspace::Worktree { .. }));
+        assert_eq!(host.branches().lines().count(), 1);
+    }
+
+    #[tokio::test]
+    async fn a_project_file_missing_where_the_thread_would_work_is_refused_before_its_agent_starts()
+    {
+        let host = Host::new().await;
+        let other = host.fixture.backend().join("Other.slnx");
+        std::fs::write(&other, "<Solution />").unwrap();
+        let mut binding = host.binding(REUSE_ORIGINAL, "plus-1");
+        binding.project_path = other.to_string_lossy().into_owned();
+        let draft = thread(
             host.core
-                .handle(Request::PrepareThreadWorkspace {
-                    thread_id: local.id.clone(),
+                .handle(Request::CreateWorktreeThread {
+                    project_id: host.project.clone(),
+                    harness: fake(),
+                    ide_binding: binding,
                 })
                 .await,
         )
         .unwrap();
         assert_eq!(
-            (again.workspace, again.cwd),
-            (made.workspace.clone(), made.cwd.clone())
+            draft.checkout_origin.as_ref().unwrap().project_file.as_deref(),
+            Some("Other.slnx")
         );
-        host.send(&local.id, "hello").await.unwrap();
+
+        let refused = host.choose(&draft.id, 1, own()).await.unwrap_err();
+        assert_eq!(refused.code, ErrorCode::Conflict);
+        assert!(refused.message.contains("Other.slnx"), "{}", refused.message);
+        assert!(!host.worktree_of(&draft).exists() && host.branches().is_empty());
+        assert_eq!(host.stored(&draft.id).await.workspace_revision, 1);
+
+        let siblings = host.fixture.repo.parent().unwrap();
+        let feature = siblings.join("feature");
+        host.fixture
+            .git(&["worktree", "add", "-q", "-b", "feature", feature.to_str().unwrap()]);
+        let refused = host
+            .choose(
+                &draft.id,
+                1,
+                WorkIn::Existing {
+                    path: feature.to_string_lossy().into_owned(),
+                },
+            )
+            .await
+            .unwrap_err();
+        assert_eq!(refused.code, ErrorCode::Conflict);
+
+        std::fs::remove_file(&other).unwrap();
         assert_eq!(
-            thread(set(false).await).unwrap_err().code,
+            host.send_at(&draft.id, 1, "hello").await.unwrap_err().code,
             ErrorCode::Conflict
         );
-        let refused = host.pinned_thread(NEW_INSTANCE, "plus-2").await;
-        assert_eq!(refused.unwrap_err().code, ErrorCode::BadRequest);
+        assert!(host.agent.cwds.lock().unwrap().is_empty());
+    }
+
+    #[tokio::test]
+    async fn a_request_sent_again_after_its_thread_moved_answers_it_and_no_other_request_does() {
+        let host = Host::new().await;
+        let made = host.pinned_thread(REUSE_ORIGINAL, "plus-1").await.unwrap();
+        host.choose(&made.id, 1, own()).await.unwrap();
+        let again = host.pinned_thread(REUSE_ORIGINAL, "plus-1").await.unwrap();
+        assert_eq!(again.id, made.id);
+
+        let other_choice = host.worktree_thread("plus-1").await.unwrap_err();
+        assert_eq!(other_choice.code, ErrorCode::Conflict);
+        let unpinned = host
+            .project_thread(host.binding(REUSE_ORIGINAL, "plus-1"))
+            .await
+            .unwrap_err();
+        assert_eq!(unpinned.code, ErrorCode::Conflict);
+        let mut settings = host.binding(REUSE_ORIGINAL, "plus-1");
+        settings.settings = Some(loft_protocol::BindingSettings {
+            version: 1,
+            value: "sandbox".into(),
+        });
+        let settings = host
+            .core
+            .handle(Request::CreateWorktreeThread {
+                project_id: host.project.clone(),
+                harness: fake(),
+                ide_binding: settings,
+            })
+            .await;
+        assert_eq!(settings.unwrap_err().code, ErrorCode::Conflict);
     }
 
     #[tokio::test]
@@ -899,13 +1058,8 @@ mod tests {
                 .await,
         )
         .unwrap();
-        let set = |worktree: bool, path: Option<&Path>| {
-            host.core.handle(Request::SetThreadWorkspace {
-                thread_id: local.id.clone(),
-                worktree,
-                base: None,
-                path: path.map(|path| path.to_string_lossy().into_owned()),
-            })
+        let existing = |path: &Path| WorkIn::Existing {
+            path: path.to_string_lossy().into_owned(),
         };
         let Ok(Response::GitWorktrees { worktrees }) = host
             .core
@@ -920,7 +1074,7 @@ mod tests {
         assert_eq!(found.len(), 2, "{found:?}");
         assert!(found[0].starts_with("code-code/") && found[1] == "feature");
 
-        let moved = thread(set(true, Some(&feature)).await).unwrap();
+        let moved = host.choose(&local.id, 1, existing(&feature)).await.unwrap();
         assert_eq!(
             (moved.workspace.clone(), moved.cwd.clone()),
             (
@@ -936,50 +1090,36 @@ mod tests {
             moved.ide_binding.as_ref().map(|b| b.provisioning.as_str()),
             Some(MAPPED_CHECKOUT)
         );
-        let refused = |path: &Path| set(true, Some(path));
-        assert_eq!(
-            refused(&host.fixture.repo).await.unwrap_err().code,
-            ErrorCode::Conflict
-        );
-        assert_eq!(
-            refused(&detached).await.unwrap_err().code,
-            ErrorCode::Conflict
-        );
-        assert_eq!(
-            refused(&host.worktree_of(&local)).await.unwrap_err().code,
-            ErrorCode::Conflict
-        );
-        assert_eq!(
-            set(false, Some(&feature)).await.unwrap_err().code,
-            ErrorCode::BadRequest
-        );
-        assert!(matches!(
-            thread(set(true, None).await).unwrap().workspace,
-            ThreadWorkspace::NewWorktree { .. }
-        ));
-        thread(set(true, Some(&feature)).await).unwrap();
+        for refused in [&host.fixture.repo, &detached, &host.worktree_of(&local)] {
+            assert_eq!(
+                host.choose(&local.id, 2, existing(refused)).await.unwrap_err().code,
+                ErrorCode::Conflict
+            );
+        }
+        let legacy = host
+            .core
+            .handle(Request::SetThreadWorkspace {
+                thread_id: local.id.clone(),
+                worktree: false,
+                base: None,
+                path: Some(feature.to_string_lossy().into_owned()),
+            })
+            .await;
+        assert_eq!(legacy.unwrap_err().code, ErrorCode::BadRequest);
+        let own_made = host.choose(&local.id, 2, own()).await.unwrap();
+        assert!(matches!(own_made.workspace, ThreadWorkspace::Worktree { .. }));
+        assert_ne!(own_made.cwd, moved.cwd);
+        host.choose(&local.id, 3, existing(&feature)).await.unwrap();
 
-        host.send(&local.id, "hello").await.unwrap();
+        host.send_at(&local.id, 4, "hello").await.unwrap();
         assert_eq!(
             host.agent.cwds.lock().unwrap().as_slice(),
             [feature.join("backend")]
         );
-        assert!(!host.worktree_of(&local).exists());
-        assert_eq!(
-            host.fixture
-                .git(&[
-                    "-C",
-                    feature.to_str().unwrap(),
-                    "symbolic-ref",
-                    "--short",
-                    "HEAD"
-                ])
-                .trim(),
-            "feature"
-        );
+        assert_eq!(host.checked_out(&feature), "feature");
         assert_eq!(host.stored(&local.id).await.workspace, moved.workspace);
         assert_eq!(
-            thread(set(false, None).await).unwrap_err().code,
+            host.choose(&local.id, 4, WorkIn::Local).await.unwrap_err().code,
             ErrorCode::Conflict
         );
     }
@@ -989,6 +1129,7 @@ mod tests {
         let host = Host::new().await;
         host.fixture.git(&["branch", "feature"]);
         host.fixture.git(&["branch", "other"]);
+        host.fixture.git(&["branch", "pending"]);
         let thread_of = host.pinned_thread(REUSE_ORIGINAL, "plus-1").await.unwrap();
         let id = thread_of.id.clone();
         let Ok(Response::ThreadBranches { branches }) = host
@@ -1013,7 +1154,8 @@ mod tests {
 
         host.set_branch(&id, Some("feature")).await.unwrap();
         assert_eq!(host.checked_out(&host.fixture.repo), "feature");
-        host.set_branch(&id, Some("develop")).await.unwrap();
+        let switched_back = host.set_branch(&id, Some("develop")).await.unwrap();
+        assert_eq!(switched_back.workspace_revision, 1, "a branch is not a move");
         assert_eq!(
             host.set_branch(&id, None).await.unwrap_err().code,
             ErrorCode::BadRequest
@@ -1026,32 +1168,23 @@ mod tests {
             ErrorCode::Conflict
         );
 
-        host.core
-            .handle(Request::SetThreadWorkspace {
-                thread_id: id.clone(),
-                worktree: true,
-                base: None,
-                path: None,
-            })
-            .await
-            .unwrap();
+        let on = |branch: &str| WorkIn::NewWorktree {
+            branch: Some(branch.to_owned()),
+        };
         assert_eq!(
-            host.set_branch(&id, Some("develop"))
-                .await
-                .unwrap_err()
-                .code,
+            host.choose(&id, 1, on("develop")).await.unwrap_err().code,
             ErrorCode::Conflict,
             "develop is checked out in the project"
         );
-        let chosen = host.set_branch(&id, Some("feature")).await.unwrap();
+        let chosen = host.choose(&id, 1, on("feature")).await.unwrap();
         assert_eq!(
             chosen.checkout_origin.unwrap().worktree_branch.as_deref(),
             Some("feature")
         );
-        host.send(&id, "hello").await.unwrap();
-        host.idle(&id).await;
         let worktree = host.worktree_of(&thread_of);
         assert_eq!(host.checked_out(&worktree), "feature");
+        host.send_at(&id, 2, "hello").await.unwrap();
+        host.idle(&id).await;
         assert!(host.branches().is_empty(), "no branch of its own was made");
 
         let switched = host.set_branch(&id, Some("other")).await.unwrap();
@@ -1062,6 +1195,57 @@ mod tests {
         host.idle(&id).await;
         assert_eq!(host.stored(&id).await.workspace.branch(), Some("other"));
         assert_eq!(host.agent.cwds.lock().unwrap().len(), 1);
+
+        let pending = host.worktree_thread("plus-2").await.unwrap();
+        let chosen = host.set_branch(&pending.id, Some("pending")).await.unwrap();
+        assert_eq!(
+            chosen.checkout_origin.unwrap().worktree_branch.as_deref(),
+            Some("pending")
+        );
+        let made = thread(
+            host.core
+                .handle(Request::PrepareThreadWorkspace {
+                    thread_id: pending.id.clone(),
+                })
+                .await,
+        )
+        .unwrap();
+        assert_eq!(made.workspace.branch(), Some("pending"));
+    }
+
+    /// Two threads of one checkout: one's branch switch is refused while the other's
+    /// agent works there, and that agent hears at its next turn that the branch changed.
+    #[tokio::test]
+    async fn a_shared_checkout_switches_while_no_agent_works_there_and_its_agents_hear_of_it() {
+        let host = Host::new().await;
+        host.fixture.git(&["branch", "feature"]);
+        let first = host.pinned_thread(REUSE_ORIGINAL, "plus-1").await.unwrap();
+        let second = host.pinned_thread(REUSE_ORIGINAL, "plus-2").await.unwrap();
+        host.send(&first.id, "hello").await.unwrap();
+        host.idle(&first.id).await;
+        let seen = host.stored(&first.id).await.seen_branch;
+        assert_eq!(seen.as_deref(), Some("develop"));
+
+        let (root, _) = crate::worktrees::checkout_of(&host.fixture.repo).unwrap();
+        let working = host.core.checkout_gates().enter_turn(root).unwrap();
+        let refused = host.set_branch(&second.id, Some("feature")).await.unwrap_err();
+        assert_eq!(refused.code, ErrorCode::Conflict);
+        assert_eq!(host.checked_out(&host.fixture.repo), "develop");
+        drop(working);
+        host.set_branch(&second.id, Some("feature")).await.unwrap();
+        assert_eq!(host.checked_out(&host.fixture.repo), "feature");
+
+        host.send(&first.id, "again").await.unwrap();
+        host.idle(&first.id).await;
+        let seen = host.stored(&first.id).await.seen_branch;
+        assert_eq!(seen.as_deref(), Some("feature"));
+        let items = host.core.with_store(|s| s.items(&first.id)).unwrap();
+        assert!(items.iter().any(|item| matches!(
+            &item.body,
+            ItemBody::Notice { text, .. } if text.contains("from develop to feature")
+        )));
+        let (root, _) = crate::worktrees::checkout_of(&host.fixture.repo).unwrap();
+        drop(host.core.checkout_gates().enter_switch(root).unwrap());
     }
 
     #[tokio::test]
@@ -1086,8 +1270,8 @@ mod tests {
             )
         );
         assert_eq!(
-            (stored.role, stored.ide_binding.clone()),
-            (Some(ChatRole::Project), draft.ide_binding.clone())
+            (stored.role, stored.ide_binding.clone(), stored.workspace_revision),
+            (Some(ChatRole::Project), draft.ide_binding.clone(), ready.workspace_revision)
         );
         assert_eq!(host.worktree_thread("plus-1").await.unwrap().id, draft.id);
 

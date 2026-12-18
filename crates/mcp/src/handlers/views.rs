@@ -5,23 +5,23 @@
 
 use std::time::Duration;
 
-use code_code_core::Ide;
 use code_code_core::events::DocumentId;
+use code_code_core::handle::WorkspaceHandle;
 use code_code_core::plugin::export::ExportFormat;
 use code_code_core::plugin::view::{Grid, ItemAction, TreeNode, View, ViewBody};
 use code_code_core::runtime::Model;
 use code_code_core::workspace::{GridEdit, Unsaved, ViewTarget, Workspace, WorkspaceState, result_view_id};
 use serde_json::{Value, json};
 
-use super::{AGENTS, resolve, timeout, wait_until};
+use super::{AGENTS, Target, timeout, wait_until};
 use crate::{Tool, ToolArgs};
 
 /// The rows of a grid an answer holds unless the call asks for others.
 const DEFAULT_ROWS: usize = 100;
 
 /// The children of `item` (the top items when none is named), read the first time.
-pub(super) async fn get_tree(ide: &Model<Ide>, args: &ToolArgs) -> anyhow::Result<Value> {
-    let workspace = resolve(ide, args)?;
+pub(super) async fn get_tree(target: &Target, args: &ToolArgs) -> anyhow::Result<Value> {
+    let workspace = target.workspace()?;
     let item = args.text("item").map(str::to_string);
     if let Some(item) = &item {
         workspace.update(|w| w.expand_tree_item(item))?;
@@ -31,8 +31,8 @@ pub(super) async fn get_tree(ide: &Model<Ide>, args: &ToolArgs) -> anyhow::Resul
 }
 
 /// Read the children of `item` (the whole tree when none is named) again.
-pub(super) async fn refresh_tree(ide: &Model<Ide>, args: &ToolArgs) -> anyhow::Result<Value> {
-    let workspace = resolve(ide, args)?;
+pub(super) async fn refresh_tree(target: &Target, args: &ToolArgs) -> anyhow::Result<Value> {
+    let workspace = target.workspace()?;
     let item = args.text("item").map(str::to_string);
     workspace.update(|w| w.refresh_tree_item(item.as_deref()));
     wait_for_tree(&workspace, item.as_deref(), timeout(args, 30)).await;
@@ -40,8 +40,8 @@ pub(super) async fn refresh_tree(ide: &Model<Ide>, args: &ToolArgs) -> anyhow::R
 }
 
 /// Do an action of a tree item, then answer what it opened once it is done.
-pub(super) async fn run_tree_action(ide: &Model<Ide>, args: &ToolArgs) -> anyhow::Result<Value> {
-    let workspace = resolve(ide, args)?;
+pub(super) async fn run_tree_action(target: &Target, args: &ToolArgs) -> anyhow::Result<Value> {
+    let workspace = target.workspace()?;
     let (item, action) = (args.required_text("item")?, args.required_text("action")?);
     let before = view_targets(&workspace.read());
     workspace.update(|w| w.run_item_action(item, action))?;
@@ -52,8 +52,8 @@ pub(super) async fn run_tree_action(ide: &Model<Ide>, args: &ToolArgs) -> anyhow
 }
 
 /// Run a query document, or `text` in `context`, and answer its results once it is done.
-pub(super) async fn run_query(ide: &Model<Ide>, args: &ToolArgs) -> anyhow::Result<Value> {
-    let workspace = resolve(ide, args)?;
+pub(super) async fn run_query(target: &Target, args: &ToolArgs) -> anyhow::Result<Value> {
+    let workspace = target.workspace()?;
     let source = match args.text("document") {
         Some(name) => {
             let id = document(&workspace.read(), name)?;
@@ -78,8 +78,8 @@ pub(super) async fn run_query(ide: &Model<Ide>, args: &ToolArgs) -> anyhow::Resu
 }
 
 /// Open a new query, in `context` or the project's default one.
-pub(super) fn open_query(ide: &Model<Ide>, args: &ToolArgs) -> anyhow::Result<Value> {
-    let workspace = resolve(ide, args)?;
+pub(super) fn open_query(target: &Target, args: &ToolArgs) -> anyhow::Result<Value> {
+    let workspace = target.workspace()?;
     let text = args.text("text").unwrap_or_default().to_string();
     let id = workspace.update(|w| w.new_text(text, args.text("context").map(str::to_string), false))?;
     let w = workspace.read();
@@ -87,15 +87,15 @@ pub(super) fn open_query(ide: &Model<Ide>, args: &ToolArgs) -> anyhow::Result<Va
     Ok(json!({ "document": doc.title, "context": doc.context() }))
 }
 
-pub(super) fn cancel_query(ide: &Model<Ide>, args: &ToolArgs) -> anyhow::Result<Value> {
-    let workspace = resolve(ide, args)?;
+pub(super) fn cancel_query(target: &Target) -> anyhow::Result<Value> {
+    let workspace = target.workspace()?;
     workspace.update(Workspace::cancel_run)?;
     Ok(json!({ "cancelling": true }))
 }
 
 /// The contexts queries run in (the databases), and each open query's.
-pub(super) async fn list_query_contexts(ide: &Model<Ide>, args: &ToolArgs) -> anyhow::Result<Value> {
-    let workspace = resolve(ide, args)?;
+pub(super) async fn list_query_contexts(target: &Target) -> anyhow::Result<Value> {
+    let workspace = target.workspace()?;
     let (contexts, runner) = {
         let w = workspace.read();
         (w.contexts(), w.text_runner())
@@ -107,8 +107,8 @@ pub(super) async fn list_query_contexts(ide: &Model<Ide>, args: &ToolArgs) -> an
     Ok(json!({ "context_label": runner.context_label, "contexts": contexts, "queries": queries }))
 }
 
-pub(super) fn set_query_context(ide: &Model<Ide>, args: &ToolArgs) -> anyhow::Result<Value> {
-    let workspace = resolve(ide, args)?;
+pub(super) fn set_query_context(target: &Target, args: &ToolArgs) -> anyhow::Result<Value> {
+    let workspace = target.workspace()?;
     let id = document(&workspace.read(), args.required_text("document")?)?;
     let context = args.required_text("context")?.to_string();
     workspace.update(|w| w.set_document_context(id, Some(context.clone())))?;
@@ -116,8 +116,8 @@ pub(super) fn set_query_context(ide: &Model<Ide>, args: &ToolArgs) -> anyhow::Re
 }
 
 /// What may be typed at a place of a query.
-pub(super) async fn get_query_completions(ide: &Model<Ide>, args: &ToolArgs) -> anyhow::Result<Value> {
-    let workspace = resolve(ide, args)?;
+pub(super) async fn get_query_completions(target: &Target, args: &ToolArgs) -> anyhow::Result<Value> {
+    let workspace = target.workspace()?;
     let completions = {
         let w = workspace.read();
         let id = document(&w, args.required_text("document")?)?;
@@ -130,16 +130,16 @@ pub(super) async fn get_query_completions(ide: &Model<Ide>, args: &ToolArgs) -> 
 }
 
 /// The views open: in the editor (a table's rows, its design) and the bottom panel (results).
-pub(super) fn list_views(ide: &Model<Ide>, args: &ToolArgs) -> anyhow::Result<Value> {
-    let workspace = resolve(ide, args)?;
+pub(super) fn list_views(target: &Target) -> anyhow::Result<Value> {
+    let workspace = target.workspace()?;
     let w = workspace.read();
     let views: Vec<Value> = view_targets(&w).into_iter().filter_map(|target| view_summary(&w, target)).collect();
     Ok(json!({ "views": views }))
 }
 
 /// A view's rows (from `offset`, at most `limit`) or text.
-pub(super) fn get_view(ide: &Model<Ide>, args: &ToolArgs) -> anyhow::Result<Value> {
-    let workspace = resolve(ide, args)?;
+pub(super) fn get_view(target: &Target, args: &ToolArgs) -> anyhow::Result<Value> {
+    let workspace = target.workspace()?;
     let w = workspace.read();
     let target = view_target(&*w, args.required_text("view")?)?;
     let view = w.view(target)?;
@@ -148,8 +148,8 @@ pub(super) fn get_view(ide: &Model<Ide>, args: &ToolArgs) -> anyhow::Result<Valu
 
 /// Change cells, add and delete rows of an editable grid, or revert it; nothing is
 /// applied until apply_view_changes.
-pub(super) fn edit_view(ide: &Model<Ide>, args: &ToolArgs) -> anyhow::Result<Value> {
-    let workspace = resolve(ide, args)?;
+pub(super) fn edit_view(target: &Target, args: &ToolArgs) -> anyhow::Result<Value> {
+    let workspace = target.workspace()?;
     let target = view_target(&*workspace.read(), args.required_text("view")?)?;
     let edits = args.value("edits").and_then(Value::as_array).ok_or_else(|| anyhow::anyhow!("`edits` is required: a list of edits"))?;
     for edit in edits {
@@ -161,16 +161,16 @@ pub(super) fn edit_view(ide: &Model<Ide>, args: &ToolArgs) -> anyhow::Result<Val
 }
 
 /// The statements that would apply a grid's changes.
-pub(super) fn get_view_changes(ide: &Model<Ide>, args: &ToolArgs) -> anyhow::Result<Value> {
-    let workspace = resolve(ide, args)?;
+pub(super) fn get_view_changes(target: &Target, args: &ToolArgs) -> anyhow::Result<Value> {
+    let workspace = target.workspace()?;
     let w = workspace.read();
     let target = view_target(&*w, args.required_text("view")?)?;
     Ok(json!({ "statements": w.describe_changes(target)? }))
 }
 
 /// Apply a grid's changes, all or none, and answer the view as it is read again.
-pub(super) async fn apply_view_changes(ide: &Model<Ide>, args: &ToolArgs) -> anyhow::Result<Value> {
-    let workspace = resolve(ide, args)?;
+pub(super) async fn apply_view_changes(target: &Target, args: &ToolArgs) -> anyhow::Result<Value> {
+    let workspace = target.workspace()?;
     let target = view_target(&*workspace.read(), args.required_text("view")?)?;
     workspace.update(|w| w.apply_changes(target))?;
     let done = wait_for_plugin(&workspace, timeout(args, 120)).await;
@@ -181,8 +181,8 @@ pub(super) async fn apply_view_changes(ide: &Model<Ide>, args: &ToolArgs) -> any
     Ok(json!({ "done": done, "status": w.status(), "view": view_summary(&w, target) }))
 }
 
-pub(super) async fn refresh_view(ide: &Model<Ide>, args: &ToolArgs) -> anyhow::Result<Value> {
-    let workspace = resolve(ide, args)?;
+pub(super) async fn refresh_view(target: &Target, args: &ToolArgs) -> anyhow::Result<Value> {
+    let workspace = target.workspace()?;
     let target = view_target(&*workspace.read(), args.required_text("view")?)?;
     workspace.update(|w| w.refresh_view(target))?;
     let done = wait_for_plugin(&workspace, timeout(args, 120)).await;
@@ -191,8 +191,8 @@ pub(super) async fn refresh_view(ide: &Model<Ide>, args: &ToolArgs) -> anyhow::R
 }
 
 /// Show a view: its document's tab, or a result under the query that ran.
-pub(super) fn select_view(ide: &Model<Ide>, args: &ToolArgs) -> anyhow::Result<Value> {
-    let workspace = resolve(ide, args)?;
+pub(super) fn select_view(target: &Target, args: &ToolArgs) -> anyhow::Result<Value> {
+    let workspace = target.workspace()?;
     let target = view_target(&*workspace.read(), args.required_text("view")?)?;
     workspace.update(|w| match target {
         ViewTarget::Document(id) => {
@@ -211,8 +211,8 @@ pub(super) fn select_view(ide: &Model<Ide>, args: &ToolArgs) -> anyhow::Result<V
 }
 
 /// Close a view; a grid's changes not applied are lost.
-pub(super) fn close_view(ide: &Model<Ide>, args: &ToolArgs) -> anyhow::Result<Value> {
-    let workspace = resolve(ide, args)?;
+pub(super) fn close_view(target: &Target, args: &ToolArgs) -> anyhow::Result<Value> {
+    let workspace = target.workspace()?;
     let target = view_target(&*workspace.read(), args.required_text("view")?)?;
     workspace.update(|w| match target {
         ViewTarget::Document(id) => w.close_document(id, Unsaved::Keep, *AGENTS),
@@ -224,7 +224,7 @@ pub(super) fn close_view(ide: &Model<Ide>, args: &ToolArgs) -> anyhow::Result<Va
 /// A grid written as csv, json or text in columns: to `path` when given, else returned.
 /// The file is this machine's, unless `save_on` is `project`: then a remote project's
 /// machine writes it. Else a remote project's grid is read from its copy here.
-pub(super) async fn export_view(ide: &Model<Ide>, args: &ToolArgs) -> anyhow::Result<Value> {
+pub(super) async fn export_view(target: &Target, args: &ToolArgs) -> anyhow::Result<Value> {
     let name = args.required_text("format")?;
     let format = ExportFormat::named(name).ok_or_else(|| anyhow::anyhow!("Unknown format {name}; use csv, json or text"))?;
     let on_project_machine = match args.text("save_on").unwrap_or("local") {
@@ -233,20 +233,16 @@ pub(super) async fn export_view(ide: &Model<Ide>, args: &ToolArgs) -> anyhow::Re
         other => anyhow::bail!("Unknown save_on {other}; use local or project"),
     };
     let view = args.required_text("view")?;
-    let (remote, ix) = ide.update(|ide| {
-        let ix = ide.project_index(args.text("project"))?;
-        anyhow::Ok((ide.projects()[ix].remote().cloned(), ix))
-    })?;
-    if let Some(remote) = remote.as_ref().filter(|_| on_project_machine) {
+    let handle = target.handle()?;
+    if let WorkspaceHandle::Remote(remote) = handle.clone()
+        && on_project_machine
+    {
         let mut forwarded = args.all().as_object().cloned().unwrap_or_default();
-        forwarded.insert("project".into(), ide.read().projects()[ix].path().to_string_lossy().into());
+        forwarded.insert("project".into(), target.label());
         forwarded.insert("save_on".into(), "local".into());
         return remote.call_tool(Tool::ExportView.name().to_string(), Value::Object(forwarded)).await;
     }
-    let (text, rows) = match remote {
-        Some(remote) => export_grid(&*remote.state(), view, format)?,
-        None => ide.update(|ide| export_grid(&*super::target::project_workspace(ide, ix, args)?.read(), view, format))?,
-    };
+    let (text, rows) = export_grid(&*handle.read(), view, format)?;
     match args.path("path") {
         Some(path) => {
             std::fs::write(&path, text).map_err(|error| anyhow::anyhow!("Could not write {}: {error}", path.display()))?;

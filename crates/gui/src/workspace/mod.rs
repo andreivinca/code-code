@@ -641,12 +641,12 @@ impl Render for WorkspaceView {
         let widths = self.panels.widths(cx);
         let column = self.column_width(widths);
         let main = match (column, self.notice.clone()) {
-            (Some(ColumnWidth::Fill), _) => self.right_panel_visible().then(|| self.render_sized_right_panel(cx).into_any_element()),
             (_, Some(notice)) => Some(self.render_notice(&notice, cx).into_any_element()),
+            (Some(ColumnWidth::Fill), None) => self.right_panel_visible().then(|| self.render_sized_right_panel(cx).into_any_element()),
             (_, None) => Some(self.render_main(show_terminal, cx).into_any_element()),
         };
         let root = v_flex().relative().size_full().key_context(KEY_CONTEXT).track_focus(&self.focus).bg(background).text_color(foreground);
-        Self::handle_actions(root, cx)
+        self.handle_actions(root, cx)
             .child(
                 v_flex()
                     .relative()

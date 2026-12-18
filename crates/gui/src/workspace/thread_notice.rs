@@ -22,10 +22,13 @@ pub struct ThreadNotice {
     pub actions: Vec<NoticeAction>,
 }
 
+/// What a button of a [`ThreadNotice`] does when clicked.
+pub type NoticeRun = Rc<dyn Fn(&mut Window, &mut App)>;
+
 /// A button of a [`ThreadNotice`].
 pub struct NoticeAction {
     pub label: SharedString,
-    pub run: Rc<dyn Fn(&mut App)>,
+    pub run: NoticeRun,
 }
 
 impl WorkspaceView {
@@ -46,7 +49,7 @@ impl WorkspaceView {
     pub(super) fn render_notice(&self, notice: &ThreadNotice, cx: &mut Context<Self>) -> Div {
         let actions = notice.actions.iter().enumerate().map(|(ix, action)| {
             let run = action.run.clone();
-            buttons::filled_button(Button::new(("thread-notice-action", ix)), cx).label(action.label.clone()).small().on_click(move |_, _, cx| run(cx))
+            buttons::filled_button(Button::new(("thread-notice-action", ix)), cx).label(action.label.clone()).small().on_click(move |_, window, cx| run(window, cx))
         });
         let text = v_flex()
             .gap_2()

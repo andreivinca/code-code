@@ -86,8 +86,10 @@ project's chat (a thread the chat started in another folder, or one working in a
 of this machine) acts on that project; any other call acts on
 the project shown in the IDE, in its original checkout. The agent of a thread that works in a
 workspace of its own (a worktree, or a model its plugin made for it) acts on that workspace when it
-names its project or none, whatever the IDE shows; a write to a file of the original checkout is
-refused. Nothing a tool does for it changes what the user sees. A call with a `path` or a `machine` chooses as described below. A name shared by
+names its project or none, whatever the IDE shows; a path outside that workspace (a file of the
+original checkout, a copy's or a move's destination) is refused before anything changes. Once
+the project its thread works in is closed, its calls fail rather than act on another project.
+Nothing a tool does for it changes what the user sees. A call with a `path` or a `machine` chooses as described below. A name shared by
 several worktrees is rejected with the list of paths to use instead. Projects that are listed
 but not loaded yet are loaded on demand (without switching the UI).
 
@@ -179,9 +181,9 @@ work on workpc. Every tool that acts on a project takes it.
 | `revert_git_changes` | either `paths` (absolute, or relative to the repository) or `reviewed_changes` (each `relative_path` and `revert_version` from `get_git_changes`), `project` | Undoes those files' changes, as **Revert** in the Changes panel's context menu does: each goes back to what HEAD has, staged and unstaged alike; a file HEAD doesn't have (added, untracked, a rename's new name) is deleted, and a rename's original comes back. Nothing is reverted when a `reviewed_changes` entry changed since its version was given, a file is named twice, or a rename's original holds a file again. Returns the changes left, as `get_git_changes` (with versions for `reviewed_changes`). |
 | `list_branches` | `project` | The `current` branch, the local `branches` and the `worktrees` of the project's repository. |
 | `switch_branch` | `branch` (required), `project` | `git switch`, as the branch menu does; open files reload. Rejected while files have unsaved changes, or with git's message. Returns the `branch` now checked out. |
-| `close_project` | `project`, `discard` (default false) | Takes the project out of the list, as Remove Project on its row does: its terminals and apps end. With unsaved changes only when `discard`; the error lists the unsaved files. A remote project closes on its machine, which checks what is unsaved there, and leaves the list once it has. Returns the projects left. |
+| `close_project` | `project`, `discard` (default false) | Takes the project out of the list, as Remove Project on its row does: its terminals and apps end, with the workspaces its threads work in. With unsaved changes, in the project or in its threads' workspaces, only when `discard`; the error lists the unsaved files. A remote project closes on its machine, which checks what is unsaved there, and leaves the list once it has; with `discard` its machine discards only what it found unsaved when asked (a machine whose code-code is too old to be asked refuses). Returns the projects left. |
 | `move_project` | `to` (required: a zero-based index in the list), `project` | Moves the project to that place in code-code's list, as dragging its row in the Projects panel does; the shown project stays shown. Remembered. Returns the projects in their new order. |
-| `wait_for_events` | `project`, `events` (names to wait for; default all), `since` (a seq), `timeout_seconds` (default 60) | Waits until something happens in the project, instead of polling, and returns `events` (each with `seq`, `event`, `project` and its details), `next` (pass it as `since` next time) and `missed_some`. See [Events](#events). |
+| `wait_for_events` | `project`, `events` (names to wait for; default all), `since` (a seq), `timeout_seconds` (default 60) | Waits until something happens in the project, instead of polling, and returns `events` (each with `seq`, `event`, `project` and its details), `next` (pass it as `since` next time), `missed_some` and `closed`. A thread's agent hears only what happens in the workspace its thread works in; `closed` is true, and the wait ends, once that workspace is closed. See [Events](#events). |
 | `get_editor_context` | `project` | What the user has in front of them: `active_file` with the caret (`line`, `column`) and `selection` (`start`, `end`, `text`), `unsaved_files`, `branch`, `status`, `run` (state and last build counts), `debugger` (state, and where it `paused`), and `next_event`, the seq to wait from. |
 | `get_agent_instructions` | none | The user's suggestions for agents, as the handshake's instructions end with them: `path` (the file) and `text`. For clients that do not show server instructions. |
 | `open_agent_instructions` | none | Shows the suggestions file in an editor tab of the project shown, as **MCP: Open Agent Instructions** does, writing the default suggestions first when there is no file. Returns `opened`, its path. |
@@ -247,7 +249,7 @@ whatever project a call names:
 | `set_changes_layout` | `layout` (required: `tree` or `list`) | Lays out the changed files in the Changes panel as a tree of their folders or as a list, as the panel's List / Tree switcher does. Remembered. Returns `layout`. |
 | `set_projects_view` | `search`, `expand`, `collapse` | What the Projects panel shows, as its search box and machine rows do. The panel is a tree rooted at the machine whose Lead the Lead panel shows (`show_lead` picks it): its projects, then each machine it added, whose projects and machines show under it once expanded (`expand`, a host; expanding connects to it). A search shows the matching projects in every machine of the tree. What is not given stays; nothing is remembered. Returns the `search`, the machines `expanded` and the projects `shown`. |
 | `show_lead` | `machine` (required: `this_machine` or a host of `list_machines`, `workpc/buildbox` included) | Shows that machine's Lead in the Lead panel, connecting to it and showing the panel when it is hidden, as the Lead button on a machine's bar in the Projects panel does; a Projects panel that follows the Lead shows its projects then, and when the project shown is neither on that machine nor on one reached through it, its first project shows. Remembered. Returns the `machine` whose Lead shows. |
-| `show_chat` | `project` (required: a project, or `null` to hide), `thread` | Shows the project, with its chat in the Chat panel, right of the Projects panel: its list of threads, or the `thread` given (a `thread_id` of `send_chat_message` or `list_chat_threads`); or hides the panel. Remembered. Returns the `project` whose chat shows, or `null`. |
+| `show_chat` | `project` (required: a project, or `null` to hide), `thread` | Shows the project, with its chat in the Chat panel, right of the Projects panel: its list of threads, or the `thread` given (a `thread_id` of `send_chat_message` or `list_chat_threads`); or hides the panel. Remembered. The workspace the thread works in opens afterwards: the call does not wait for it, and the window says so if it cannot open. Returns the `project` whose chat shows, or `null`, and the thread it is `opening`. |
 | `close_chat_thread` | `project` (required), `thread` (required) | Closes an active thread of the project's chat, as its × in the drop-down of the dots beside the Chat panel's **Threads** button does: it loses its dot and stays in the list of threads, where opening it makes it active again. A thread becomes active when it shows (`show_chat` with `thread`) or starts working, and closes by itself after a day idle. Returns the chat's `active` threads left (`thread_id`, `unread`). |
 | `open_in_browser` | `path` (required: an `.html` or `.htm` file), `project` | Shows the page in the default browser of the computer the window runs on, as the **Open in Browser** button above an HTML file's tab does. A page of this computer opens from where it is, with the files it links to; a remote project's page must be open in the editor, and a copy of its text opens from a temporary folder here. Without `project`, the project on this computer holding the file, else the one shown. Returns `path`. |
 
@@ -275,7 +277,8 @@ its changes on disk, shared with the user and the other local threads) unless th
 commit the project's checkout is at when the call is made, without its uncommitted changes. The
 worktree is made when the message is sent; when it cannot be, the error names the thread to send
 it to again. Other plugins offer their own workspaces (a SQL server's thread gets a session of its
-own), some with settings given as `workspace_options`. The answer, `list_chat_threads` and
+own), some with settings given as `workspace_options`, checked by the plugin on the project's
+machine before the thread is made (a required one left out is refused). The answer, `list_chat_threads` and
 `get_chat_thread` say where each thread works (`workspace`). A follow-up keeps its thread where
 it is. The user's **+** in the Chat panel starts a thread in `local` too, which the user can move
 to a worktree before its first message.
@@ -369,7 +372,9 @@ machine). When projects of several machines (this one included) hold the path, t
 and names them: give `project` or `machine`. Only `list_projects`, `open_project`, `close_project`, `move_project`, the machine
 tools and the [window's tools](#ui-tools) act on this code-code's own list and window;
 `close_project` on a remote project closes it there first, and only if that machine has no
-unsaved changes in it (or `discard` is set), since the list follows that machine's.
+unsaved changes in it (or `discard` is set, which discards only what it found unsaved), since
+the list follows that machine's. A thread's call that runs on another machine is refused there,
+changing nothing, when the thread works elsewhere since the call was made.
 
 ### Artifacts
 

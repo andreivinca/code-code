@@ -13,6 +13,7 @@ use anyhow::{Context as _, Result, anyhow, bail};
 use code_code_core::plugin::remote::RemoteProjectInfo;
 use code_code_core::plugin::icons::KindLook;
 use code_code_core::plugin::view::{Form, FormValues};
+use code_code_core::plugin::{PreparedThread, ThreadChoices};
 use code_code_remote_protocol::codec::Codec;
 use code_code_remote_protocol::{self as protocol, ClientMessage, Listing, Request, Response, ServerMessage};
 use bytes::BytesMut;
@@ -452,13 +453,14 @@ impl Session {
 
     /// Run the MCP tool `name` there with `args`, on the workspace thread
     /// `thread` of the chat of the project at `project` works in, as the chat's
-    /// host there says: what it answered. Fails without asking when code-code
-    /// there is too old to show a thread's workspace.
-    pub async fn thread_tool(&self, project: PathBuf, thread: String, name: &str, args: Value) -> Result<Value> {
-        if !protocol::shows_threads(self.welcome().protocol) {
-            bail!("code-code {} there is too old to show a chat thread's workspace: update it there", self.welcome().version);
+    /// host there says, while it still works where it did at `revision`: what it
+    /// answered. Fails without asking when code-code there is too old to check that.
+    pub async fn thread_tool(&self, project: PathBuf, thread: String, revision: u64, name: &str, args: Value) -> Result<Value> {
+        if !protocol::validates_threads(self.welcome().protocol) {
+            bail!("code-code {} there is too old to act on a chat thread's workspace: update it there", self.welcome().version);
         }
-        match self.request(Request::ThreadTool { project_path: project, thread_id: thread, name: name.to_owned(), args }).await? {
+        let request = Request::ThreadTool { project_path: project, thread_id: thread, name: name.to_owned(), args, expected_revision: Some(revision) };
+        match self.request(request).await? {
             Response::Tool(value) => Ok(value),
             other => Err(unexpected(&other)),
         }
@@ -473,6 +475,32 @@ impl Session {
         }
         match self.request(Request::NewThread { project_path: project }).await? {
             Response::NewThread(value) => Ok(value),
+            other => Err(unexpected(&other)),
+        }
+    }
+
+    /// The workspaces a new thread of the chat of the project at `project` can
+    /// work in, as the project's plugin there offers them now; `None` when
+    /// code-code there is too old to list them, which only proposes its default
+    /// ([`Session::new_thread`]).
+    pub async fn thread_choices(&self, project: PathBuf) -> Result<Option<ThreadChoices>> {
+        if !protocol::validates_threads(self.welcome().protocol) {
+            return Ok(None);
+        }
+        match self.request(Request::ThreadChoices { project_path: project }).await? {
+            Response::ThreadChoices(choices) => Ok(Some(choices)),
+            other => Err(unexpected(&other)),
+        }
+    }
+
+    /// The workspace of a person's new thread of the chat of the project at
+    /// `project`, of the choice `choice`, set up there with `values` of its form.
+    pub async fn configure_thread(&self, project: PathBuf, choice: String, values: FormValues) -> Result<PreparedThread> {
+        if !protocol::validates_threads(self.welcome().protocol) {
+            bail!("code-code {} there is too old to set up a chat thread's workspace: update it there", self.welcome().version);
+        }
+        match self.request(Request::ConfigureThread { project_path: project, choice, values }).await? {
+            Response::PreparedThread(prepared) => Ok(prepared),
             other => Err(unexpected(&other)),
         }
     }
@@ -610,6 +638,8 @@ fn deadline(request: &Request) -> Duration {
         Request::Tool { .. }
         | Request::ThreadTool { .. }
         | Request::NewThread { .. }
+        | Request::ThreadChoices { .. }
+        | Request::ConfigureThread { .. }
         | Request::OpenChat
         | Request::OpenProject { .. }
         | Request::Attach { .. }
@@ -618,11 +648,13 @@ fn deadline(request: &Request) -> Duration {
         | Request::OpenTunnel { .. }
         | Request::TestForm { .. }
         | Request::CreateProject { .. }
+        | Request::CloseReviewed { .. }
         | Request::EditProject { .. } => SLOW_ANSWER,
         Request::ListProjects
         | Request::EditForm { .. }
         | Request::WatchProjects
         | Request::CloseProject { .. }
+        | Request::ReviewClose { .. }
         | Request::ListDirectory { .. }
         | Request::Detach { .. }
         | Request::EditDocument { .. }
@@ -847,15 +879,15 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn an_older_code_code_is_asked_nothing_of_a_threads_workspace() {
+    async fn a_code_code_that_cannot_check_where_a_thread_works_is_asked_nothing_of_its_workspace() {
         let (ours, theirs) = tokio::io::duplex(64 * 1024);
         let (input, output) = tokio::io::split(theirs);
         let mut server = Server { heard: FramedRead::new(input, Codec::default()), says: FramedWrite::new(output, Codec::default()) };
         let connecting = tokio::spawn(Session::connect(ours));
         server.next().await;
-        server.say(welcome(Some(1))).await;
+        server.say(welcome(Some(protocol::THREADS))).await;
         let (session, _) = connecting.await.unwrap().unwrap();
-        let refused = session.thread_tool("/src/shop".into(), "t1".into(), "get_git_changes", json!({})).await.unwrap_err();
+        let refused = session.thread_tool("/src/shop".into(), "t1".into(), 1, "get_git_changes", json!({})).await.unwrap_err();
         assert!(refused.to_string().contains("too old"), "{refused:#}");
         session.close();
         assert!(server.heard.next().await.is_none(), "the request went to the older code-code");

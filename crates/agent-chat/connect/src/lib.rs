@@ -10,7 +10,7 @@ pub use connection::{HostStream, Link, Linked, Stream, Where, connect};
 use anyhow::{Result, bail};
 use loft_client::Client;
 use loft_protocol::{
-    GitWorktree, HarnessId, IdeBinding, ProjectId, Request, Response, Thread, ThreadId,
+    GitWorktree, HarnessId, IdeBinding, ProjectId, Request, Response, Thread, ThreadId, WorkIn,
 };
 
 /// A new thread with `harness` in `dir` (a folder on the host's computer).
@@ -102,48 +102,22 @@ pub async fn start_bound_thread(
     }
 }
 
-/// The thread `thread_id` once its worktree is made, or checked if it was made
-/// before; a thread with no worktree as it is.
-pub async fn prepare_thread_workspace(client: &Client, thread_id: ThreadId) -> Result<Thread> {
-    let request = Request::PrepareThreadWorkspace { thread_id };
-    thread_of(client.request(request).await?)
-}
-
-/// Where a thread made with its project's commit pinned works.
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub enum WorkIn {
-    /// The project's checkout.
-    Local,
-    /// A worktree of its own, made from the pinned commit.
-    NewWorktree,
-    /// The worktree of the project's repository made before at this path, on the
-    /// branch it has ([`thread_worktrees`]).
-    Existing(String),
-}
-
-impl WorkIn {
-    /// The request having the thread `thread_id` work here.
-    pub fn request(&self, thread_id: ThreadId) -> Request {
-        Request::SetThreadWorkspace {
-            thread_id,
-            worktree: !matches!(self, Self::Local),
-            base: None,
-            path: match self {
-                Self::Existing(path) => Some(path.clone()),
-                Self::Local | Self::NewWorktree => None,
-            },
-        }
-    }
-}
-
 /// Have the unstarted thread `thread_id`, made with its project's commit pinned,
-/// work where `work_in` says.
-pub async fn set_thread_workspace(
+/// work where `work_in` says, as of the revision `expected_revision` of where it
+/// works: a worktree of its own is made at once. The host refuses, moving nothing,
+/// when the thread moved since or started.
+pub async fn choose_thread_workspace(
     client: &Client,
     thread_id: ThreadId,
-    work_in: &WorkIn,
+    expected_revision: u64,
+    work_in: WorkIn,
 ) -> Result<Thread> {
-    thread_of(client.request(work_in.request(thread_id)).await?)
+    let request = Request::ChooseThreadWorkspace {
+        thread_id,
+        expected_revision,
+        work_in,
+    };
+    thread_of(client.request(request).await?)
 }
 
 /// Have the thread `thread_id`, made with its project's commit pinned, work on

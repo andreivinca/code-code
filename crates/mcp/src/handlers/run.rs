@@ -1,23 +1,22 @@
 //! Building, starting and stopping what the project starts, choosing it, and the
 //! tools its plugin adds.
 
-use code_code_core::Ide;
 use code_code_core::runtime::{self, Model};
 use code_code_core::plugin::BuildScope;
 use code_code_core::workspace::{RunState, Workspace, WorkspaceState as _};
 use serde_json::Value;
 
-use super::{POLL, resolve, timeout, wait_until};
+use super::{POLL, Target, timeout, wait_until};
 use crate::ToolArgs;
 use crate::reports;
 
-pub(super) fn get_build_errors(ide: &Model<Ide>, args: &ToolArgs) -> anyhow::Result<Value> {
-    let workspace = resolve(ide, args)?;
+pub(super) fn get_build_errors(target: &Target, args: &ToolArgs) -> anyhow::Result<Value> {
+    let workspace = target.workspace()?;
     build_report(&workspace.read(), args)
 }
 
-pub(super) async fn build(ide: &Model<Ide>, args: &ToolArgs) -> anyhow::Result<Value> {
-    let workspace = resolve(ide, args)?;
+pub(super) async fn build(target: &Target, args: &ToolArgs) -> anyhow::Result<Value> {
+    let workspace = target.workspace()?;
     let scope = match args.text("target") {
         Some(target) if target.eq_ignore_ascii_case("startup") => BuildScope::Startup,
         _ => BuildScope::All,
@@ -27,18 +26,18 @@ pub(super) async fn build(ide: &Model<Ide>, args: &ToolArgs) -> anyhow::Result<V
 }
 
 /// Build what the project starts, then start it (F5).
-pub(super) async fn start(ide: &Model<Ide>, args: &ToolArgs) -> anyhow::Result<Value> {
-    start_apps(false, ide, args).await
+pub(super) async fn start(target: &Target, args: &ToolArgs) -> anyhow::Result<Value> {
+    start_apps(false, target, args).await
 }
 
 /// Stop what runs, then build what the project starts and start it again.
-pub(super) async fn restart(ide: &Model<Ide>, args: &ToolArgs) -> anyhow::Result<Value> {
-    start_apps(true, ide, args).await
+pub(super) async fn restart(target: &Target, args: &ToolArgs) -> anyhow::Result<Value> {
+    start_apps(true, target, args).await
 }
 
 /// Start what the project starts, stopping what runs first when `restart` is set.
-async fn start_apps(restart: bool, ide: &Model<Ide>, args: &ToolArgs) -> anyhow::Result<Value> {
-    let workspace = resolve(ide, args)?;
+async fn start_apps(restart: bool, target: &Target, args: &ToolArgs) -> anyhow::Result<Value> {
+    let workspace = target.workspace()?;
     let options = args.run_options()?;
     workspace.update(|w| {
         w.select_run_options(&options)?;
@@ -50,14 +49,14 @@ async fn start_apps(restart: bool, ide: &Model<Ide>, args: &ToolArgs) -> anyhow:
     after_build(workspace, args).await
 }
 
-pub(super) fn stop(ide: &Model<Ide>, args: &ToolArgs) -> anyhow::Result<Value> {
-    let workspace = resolve(ide, args)?;
+pub(super) fn stop(target: &Target, args: &ToolArgs) -> anyhow::Result<Value> {
+    let workspace = target.workspace()?;
     workspace.update(Workspace::stop);
     build_report(&workspace.read(), args)
 }
 
-pub(super) fn set_run_options(ide: &Model<Ide>, args: &ToolArgs) -> anyhow::Result<Value> {
-    let workspace = resolve(ide, args)?;
+pub(super) fn set_run_options(target: &Target, args: &ToolArgs) -> anyhow::Result<Value> {
+    let workspace = target.workspace()?;
     let options = args.run_options()?;
     anyhow::ensure!(!options.is_empty(), "Give the run options to choose, by section");
     workspace.update(|w| w.select_run_options(&options))?;
@@ -65,8 +64,8 @@ pub(super) fn set_run_options(ide: &Model<Ide>, args: &ToolArgs) -> anyhow::Resu
 }
 
 /// A tool of the plugin of `kind`, on a project of that kind; its result joins the project's status.
-pub(super) fn plugin_tool(kind: &str, name: &str, ide: &Model<Ide>, args: &ToolArgs) -> anyhow::Result<Value> {
-    let workspace = resolve(ide, args)?;
+pub(super) fn plugin_tool(kind: &str, name: &str, target: &Target, args: &ToolArgs) -> anyhow::Result<Value> {
+    let workspace = target.workspace()?;
     let project_kind = workspace.read().project().map(|p| p.kind()).unwrap_or_default();
     anyhow::ensure!(project_kind == kind, "{name} works on {kind} projects, and this one is a {project_kind} project");
     let created = workspace.update(|w| w.call_agent_tool(name, args.all()))?;

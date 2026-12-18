@@ -3,19 +3,22 @@
 //! thread bound to the workspace its plugin offered. The host's records stay in the
 //! host's protocol; the engine reads the plain values made of them here.
 
+use std::future::Future;
 use std::path::{Path, PathBuf};
+use std::rc::Rc;
 
 use agent_chat_connect::{start_bound_thread, start_lead_thread, thread_workspace};
 use code_code_core::Ide;
 use code_code_core::chat::ChatLink;
 use code_code_core::ide::{BindingState, ThreadBinding, ThreadCheckout};
-use code_code_core::plugin::remote::LocalFuture;
+use code_code_core::plugin::remote::{LocalFuture, RemoteWorkspace};
 use code_code_core::plugin::view::{FormValues, PluginFuture};
-use code_code_core::plugin::{ConfiguredThread, Provisioning, Requester, ThreadChoice, ThreadChoices, ThreadSettings};
+use code_code_core::plugin::{PreparedThread, Provisioning, Requester, ThreadChoices, ThreadSettings};
 use code_code_core::runtime::Model;
 use loft_client::Client;
 use loft_protocol::{BindingSettings, ChatRole, HarnessId, IdeBinding, Thread, ThreadId, ThreadWorkspace};
 use serde::{Deserialize, Serialize};
+use serde_json::Value;
 
 use crate::runtime;
 use crate::threads::connect;
@@ -55,8 +58,53 @@ pub fn owner_and_choices(ide: &Ide, ix: usize) -> anyhow::Result<(Owner, PluginF
     Ok((owner, listing))
 }
 
-/// What a person's new thread of a project is made with; the machine a remote project
-/// is on sends it as JSON.
+/// The workspace a new thread of `requester` of the project at `ix` of `ide`, open
+/// here, works in, once the future is ready: the choice `explicit` names, else the
+/// requester's default, as its plugin offers it then, checked and set up with `values`
+/// of its form. Fails, saying why, when that choice cannot be had now; it never falls
+/// back to another one.
+pub fn prepare(ide: &Model<Ide>, ix: usize, requester: Requester, explicit: Option<String>, values: FormValues) -> anyhow::Result<LocalFuture<anyhow::Result<PreparedThread>>> {
+    let (owner, listing) = owner_and_choices(&ide.read(), ix)?;
+    let ide = ide.clone();
+    Ok(Box::pin(async move {
+        let choices = listing.await?;
+        let choice = choices.choose(requester, explicit.as_deref())?.clone();
+        let configuring = ide.read().plugins().configure_thread(&owner.path, &owner.kind, &choices, &choice.id, &values);
+        let configured = configuring.await?;
+        let pinned = requester == Requester::Person && choices.pins(&choice.id);
+        Ok(PreparedThread { project: owner.path, kind: owner.kind, files: owner.files, choice: choice.id, provisioning: choice.provisioning, configured, pinned })
+    }))
+}
+
+/// The workspaces a new thread of the project at `ix` of `ide` can work in, once the
+/// future is ready: as its plugin offers them here, or on the machine a remote project
+/// is on; `None` from a code-code there too old to list them, which only proposes its
+/// default ([`RemoteWorkspace::new_thread`](code_code_core::plugin::remote::RemoteWorkspace::new_thread)).
+pub fn thread_choices(ide: &Model<Ide>, ix: usize) -> anyhow::Result<LocalFuture<anyhow::Result<Option<ThreadChoices>>>> {
+    if let Some(remote) = remote_of(ide, ix) {
+        return Ok(remote.thread_choices());
+    }
+    let (_, listing) = owner_and_choices(&ide.read(), ix)?;
+    Ok(Box::pin(async move { Ok(Some(listing.await?)) }))
+}
+
+/// The workspace of a person's new thread of the project at `ix` of `ide`, of the
+/// choice `choice`, set up with `values` of its form, once the future is ready; on the
+/// machine a remote project is on.
+pub fn configure_thread(ide: &Model<Ide>, ix: usize, choice: String, values: FormValues) -> anyhow::Result<LocalFuture<anyhow::Result<PreparedThread>>> {
+    match remote_of(ide, ix) {
+        Some(remote) => Ok(remote.configure_thread(choice, values)),
+        None => prepare(ide, ix, Requester::Person, Some(choice), values),
+    }
+}
+
+/// The remote project at `ix` of `ide`, if it is one.
+fn remote_of(ide: &Model<Ide>, ix: usize) -> Option<Rc<dyn RemoteWorkspace>> {
+    ide.read().projects().get(ix).and_then(|project| project.remote().cloned())
+}
+
+/// What a person's new thread of a project is made with: the binding the chat's host
+/// is told of; a machine as old as protocol 2 sends it as JSON.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub struct PersonThread {
     /// What it is bound to, without the request id each thread gets.
@@ -67,25 +115,55 @@ pub struct PersonThread {
     pub pinned: bool,
 }
 
-/// What a person's new thread of the project at `ix` of `ide` is made with, once the
-/// future is ready: the workspace its plugin proposes to a person, set up with no
-/// settings; for a remote project, as the machine it is on proposes it. Fails, saying
-/// why, when that workspace cannot be had now; it never falls back to another one.
-pub fn person_thread(ide: &Model<Ide>, ix: usize) -> anyhow::Result<LocalFuture<anyhow::Result<PersonThread>>> {
-    let remote = ide.read().projects().get(ix).and_then(|project| project.remote().cloned());
-    if let Some(remote) = remote {
-        let asking = remote.new_thread();
-        return Ok(Box::pin(async move { Ok(serde_json::from_value(asking.await?)?) }));
+impl PersonThread {
+    /// A person's new thread working where `prepared` says.
+    pub fn of(prepared: &PreparedThread) -> Self {
+        Self { binding: ide_binding(prepared, String::new()), pinned: prepared.pinned }
     }
-    let (owner, listing) = owner_and_choices(&ide.read(), ix)?;
-    let ide = ide.clone();
+}
+
+/// How a person's new thread of a project is made.
+#[derive(Clone, Debug, PartialEq)]
+pub enum Proposal {
+    /// At once, as this says.
+    Made(PersonThread),
+    /// As the person chooses among these, each time ([`ThreadChoices::chooser`]).
+    Asks(ThreadChoices),
+}
+
+/// How a person's new thread of a project is made, its `choices` known (`None` from a
+/// machine too old to list them): at once, in the default choice `configure` sets up,
+/// when [`ThreadChoices::starts_at_once`]; else as the person chooses. A machine too old
+/// to list them proposes its default, which `default` asks for.
+pub async fn proposal<C, D>(choices: Option<ThreadChoices>, configure: impl FnOnce(String) -> C, default: impl FnOnce() -> D) -> anyhow::Result<Proposal>
+where
+    C: Future<Output = anyhow::Result<PreparedThread>>,
+    D: Future<Output = anyhow::Result<Value>>,
+{
+    let Some(choices) = choices else {
+        return Ok(Proposal::Made(serde_json::from_value(default().await?)?));
+    };
+    if !choices.starts_at_once() {
+        return Ok(Proposal::Asks(choices));
+    }
+    let prepared = configure(choices.default.clone()).await?;
+    Ok(Proposal::Made(PersonThread::of(&prepared)))
+}
+
+/// How a person's new thread of the project at `ix` of `ide` is made, once the future
+/// is ready, as [`proposal`] says; for a remote project, as the machine it is on says.
+/// Fails, saying why, when the default workspace cannot be had now; it never falls back
+/// to another one.
+pub fn person_thread(ide: &Model<Ide>, ix: usize) -> anyhow::Result<LocalFuture<anyhow::Result<Proposal>>> {
+    let listing = thread_choices(ide, ix)?;
+    let (ide, remote) = (ide.clone(), remote_of(ide, ix));
     Ok(Box::pin(async move {
-        let choices = listing.await?;
-        let choice = choices.choose(Requester::Person, None)?.clone();
-        let configuring = ide.read().plugins().configure_thread(&owner.path, &owner.kind, &choices, &choice.id, &FormValues::new());
-        let binding = ide_binding(&owner, &choice, configuring.await?, String::new());
-        let worktree_possible = choices.choices.iter().any(|offered| offered.provisioning == Provisioning::MappedCheckout && offered.unavailable.is_none());
-        Ok(PersonThread { binding, pinned: choice.provisioning == Provisioning::ReuseOriginal && worktree_possible })
+        let configure = |choice| async move { configure_thread(&ide, ix, choice, FormValues::new())?.await };
+        let default = || async move {
+            let remote = remote.ok_or_else(|| anyhow::anyhow!("This project's choices could not be listed"))?;
+            remote.new_thread().await
+        };
+        proposal(listing.await?, configure, default).await
     }))
 }
 
@@ -109,37 +187,37 @@ pub async fn create_lead(link: ChatLink, dir: String, agent: String) -> anyhow::
     .await
 }
 
-/// A new thread of `owner`'s chat with `agent`, working where `choice` (one of the
-/// choices its plugin offers) says, with the settings the plugin kept of it. A worktree
-/// starts from the commit the project's checkout is at now. `request` names the gesture
-/// that makes it: sent again with it, the host answers the thread it made.
-pub async fn create(link: ChatLink, owner: Owner, agent: String, choice: ThreadChoice, configured: ConfiguredThread, request: String) -> anyhow::Result<ThreadRecord> {
+/// A new thread with `agent` of the chat in folder `dir`, working where `prepared` says.
+/// `request` names the gesture that makes it: sent again with it, the host answers the
+/// thread it made.
+pub async fn create(link: ChatLink, dir: String, agent: String, prepared: PreparedThread, request: String) -> anyhow::Result<ThreadRecord> {
     runtime::run(async move {
         let client = connect(link).await?;
-        let made = make(&client, &owner, HarnessId(agent), &choice, configured, request).await?;
+        let made = make(&client, dir, HarnessId(agent), &prepared, request).await?;
         Ok(record_of(&made))
     })
     .await
 }
 
-/// A new thread of `owner`'s chat with `agent`, made by `client` as [`create`] says.
-pub(crate) async fn make(client: &Client, owner: &Owner, agent: HarnessId, choice: &ThreadChoice, configured: ConfiguredThread, request: String) -> anyhow::Result<Thread> {
-    let dir = owner.dir.to_string_lossy().into_owned();
-    start_bound_thread(client, dir, agent, ide_binding(owner, choice, configured, request)).await
+/// A new thread with `agent` of the chat in folder `dir`, made by `client` as [`create`]
+/// says.
+pub(crate) async fn make(client: &Client, dir: String, agent: HarnessId, prepared: &PreparedThread, request: String) -> anyhow::Result<Thread> {
+    start_bound_thread(client, dir, agent, ide_binding(prepared, request)).await
 }
 
-/// What the host is told of a new thread of `owner` made with `choice`, made by the
+/// What the host is told of a new thread working where `prepared` says, made by the
 /// gesture `request` names.
-fn ide_binding(owner: &Owner, choice: &ThreadChoice, configured: ConfiguredThread, request: String) -> IdeBinding {
+fn ide_binding(prepared: &PreparedThread, request: String) -> IdeBinding {
     IdeBinding {
-        project_path: owner.path.to_string_lossy().into_owned(),
-        project_kind: owner.kind.clone(),
-        choice: choice.id.clone(),
-        provisioning: provisioning_name(choice.provisioning),
-        settings: configured.settings.map(|settings| BindingSettings { version: settings.version, value: settings.value }),
-        label: configured.label,
-        files: owner.files,
+        project_path: prepared.project.to_string_lossy().into_owned(),
+        project_kind: prepared.kind.clone(),
+        choice: prepared.choice.clone(),
+        provisioning: provisioning_name(prepared.provisioning),
+        settings: prepared.configured.settings.as_ref().map(|settings| BindingSettings { version: settings.version, value: settings.value.clone() }),
+        label: prepared.configured.label.clone(),
+        files: prepared.files,
         request_id: request,
+        made_as: None,
     }
 }
 
@@ -184,6 +262,7 @@ pub fn binding_of(thread: &Thread) -> Option<ThreadBinding> {
         cwd: PathBuf::from(&thread.cwd),
         checkout: checkout.filter(|_| worktree.is_some() || matches!(thread.workspace, ThreadWorkspace::NewWorktree { .. })),
         state,
+        revision: thread.workspace_revision,
     })
 }
 
@@ -223,12 +302,14 @@ mod tests {
             label: None,
             files: true,
             request_id: "r".into(),
+            made_as: None,
         });
         thread.checkout_origin = Some(CheckoutOrigin {
             base_branch: "develop".into(),
             repo_root: "/src/shop".into(),
             common_dir: "/src/shop/.git".into(),
             relative_path: "backend".into(),
+            project_file: Some("Shop.slnx".into()),
             base_oid: "a81bc42".into(),
             worktree_name: "cedar".into(),
             worktree_branch: None,

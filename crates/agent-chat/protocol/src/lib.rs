@@ -1,4 +1,4 @@
-// Taken from Agentloft (https://github.com/agentloft/agentloft, Apache-2.0) at 3a35dcf: crates/loft-protocol/src/lib.rs, and changed: it has the `work` module, and requests that make a project's threads bound to code-code's workspaces (`CreateLeadThread`, `CreateProjectThread`, `CreateWorktreeThread`, `PrepareThreadWorkspace`, `GetThreadWorkspace`, `ListThreadWorktrees`, `ListThreadBranches`, `SetThreadBranch`, `ListProjectThreads`) and that count what threads changed (`CountThreadChanges`), and `SetThreadWorkspace` may move a thread to a worktree made before (`path`).
+// Taken from Agentloft (https://github.com/agentloft/agentloft, Apache-2.0) at 3a35dcf: crates/loft-protocol/src/lib.rs, and changed: it has the `work` module, and requests that make a project's threads bound to code-code's workspaces (`CreateLeadThread`, `CreateProjectThread`, `CreateWorktreeThread`, `PrepareThreadWorkspace`, `GetThreadWorkspace`, `ListThreadWorktrees`, `ListThreadBranches`, `SetThreadBranch`, `ListProjectThreads`) and that count what threads changed (`CountThreadChanges`), `SetThreadWorkspace` may move a thread to a worktree made before (`path`), and requests checked against where a thread works (`ChooseThreadWorkspace`, `SendMessageAt`).
 //! Wire types shared by `agentloftd` and its clients (PLAN §1.6).
 //!
 //! Everything here is plain serde data: no I/O, no async, no GPUI. Frames are
@@ -275,6 +275,27 @@ pub enum Request {
         thread_id: ThreadId,
         #[serde(default, skip_serializing_if = "Option::is_none")]
         branch: Option<String>,
+    },
+    /// Have a thread made with its project's commit pinned work where `work_in`
+    /// says, before its first message: a worktree of its own is made at once, or
+    /// checked when it was made before. Refused when the thread is no longer at
+    /// `expected_revision` (`Thread::workspace_revision`), or started; a refusal
+    /// leaves the thread where it was. Answers `Response::Thread`, at its next
+    /// revision when it moved.
+    ChooseThreadWorkspace {
+        thread_id: ThreadId,
+        expected_revision: u64,
+        work_in: WorkIn,
+    },
+    /// `SendMessage` to a thread as it was at `workspace_revision`: refused, the
+    /// message left unsent, when the thread moved since. A host that predates it
+    /// answers `Unsupported`, never sending the message elsewhere.
+    SendMessageAt {
+        thread_id: ThreadId,
+        text: String,
+        #[serde(default, skip_serializing_if = "Vec::is_empty")]
+        attachments: Vec<Attachment>,
+        workspace_revision: u64,
     },
     /// How many files each of `thread_ids` has changed in the folder it works in,
     /// as `git status` lists them (untracked files too). Answers

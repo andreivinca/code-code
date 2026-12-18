@@ -6,7 +6,7 @@ use std::path::PathBuf;
 use std::rc::Rc;
 
 use code_code_core::chat::ChatLink;
-use code_code_core::plugin::remote::{Connection, Flow, LocalFuture, Opening, RemoteMachine, RemoteProject, RemoteProjectInfo, joined};
+use code_code_core::plugin::remote::{Connection, Flow, LocalFuture, Opening, RemoteCloseReview, RemoteMachine, RemoteProject, RemoteProjectInfo, ReviewedClose, joined};
 use code_code_core::plugin::view::{Form, FormValues};
 use code_code_core::runtime;
 use serde::{Deserialize, Serialize};
@@ -117,6 +117,16 @@ impl RemoteMachine for CodeCodeMachine {
     fn close_project(&self, path: PathBuf, discard: bool) -> LocalFuture<anyhow::Result<()>> {
         let host = self.reach.host(&self.name);
         Box::pin(async move { host.close_project(path, discard).await })
+    }
+
+    fn review_close(&self, path: PathBuf) -> LocalFuture<anyhow::Result<Option<RemoteCloseReview>>> {
+        let host = self.reach.host(&self.name);
+        Box::pin(async move { host.review_close(path).await })
+    }
+
+    fn close_reviewed(&self, review: u64, how: ReviewedClose) -> LocalFuture<anyhow::Result<()>> {
+        let host = self.reach.host(&self.name);
+        Box::pin(async move { host.close_reviewed(review, how).await })
     }
 
     fn creation_forms(&self) -> Vec<(String, Form)> {

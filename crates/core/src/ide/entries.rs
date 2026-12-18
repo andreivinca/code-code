@@ -3,6 +3,7 @@
 
 use std::path::{Path, PathBuf};
 use std::rc::Rc;
+use std::sync::atomic::{AtomicU64, Ordering};
 
 use crate::events::FrontendId;
 use crate::git;
@@ -10,10 +11,13 @@ use crate::handle::WorkspaceHandle;
 use crate::paths;
 use crate::plugin::remote::{RemoteMachine, RemoteProject, RemoteWorkspace, own_name};
 use crate::runtime::Model;
-use crate::state::{SavedProject, SavedRemote};
-use crate::workspace::{Workspace, WorkspaceState as _};
+use crate::state::{ChatProject, SavedProject, SavedRemote};
+use crate::workspace::Workspace;
 
-use super::thread_workspaces::ThreadEntry;
+use super::thread_workspaces::WorkspaceRegistry;
+
+/// The generation the next project entry gets.
+static NEXT_GENERATION: AtomicU64 = AtomicU64::new(1);
 
 /// A project of the list, and its workspace once loaded.
 pub struct ProjectEntry {
@@ -29,8 +33,12 @@ pub struct ProjectEntry {
     pub(super) workspace: Option<Model<Workspace>>,
     /// The workspace of a remote project, and the kind of its remote plugin.
     pub(super) remote: Option<RemoteEntry>,
-    /// The workspaces of its chat's threads that work in one of their own, once loaded.
-    pub(super) threads: Vec<ThreadEntry>,
+    /// Its workspaces besides the original, once loaded, and which of its chat's threads
+    /// work in which.
+    pub(super) registry: WorkspaceRegistry,
+    /// Which opening of the project this is: a project closed and opened again is
+    /// another, whose workspaces something prepared for the first must not take.
+    pub(super) generation: u64,
 }
 
 /// Where a remote project of the list comes from.
@@ -59,14 +67,24 @@ impl ProjectEntry {
         } else {
             String::new()
         };
-        Self { detail, name, dir, path, kind: kind.to_string(), workspace: None, remote: None, threads: Vec::new() }
+        Self { detail, name, dir, path, kind: kind.to_string(), workspace: None, remote: None, registry: WorkspaceRegistry::default(), generation: next_generation() }
     }
 
     /// A project that remote plugin `plugin` found or restored.
     pub(super) fn from_remote(plugin: &str, project: RemoteProject) -> Self {
         let RemoteProject { info, workspace } = project;
         let remote = Some(RemoteEntry { plugin: plugin.to_string(), workspace });
-        Self { path: info.path, dir: info.dir, kind: info.kind, name: info.name, detail: info.detail, workspace: None, remote, threads: Vec::new() }
+        Self {
+            path: info.path,
+            dir: info.dir,
+            kind: info.kind,
+            name: info.name,
+            detail: info.detail,
+            workspace: None,
+            remote,
+            registry: WorkspaceRegistry::default(),
+            generation: next_generation(),
+        }
     }
 
     /// What was opened: a project file, or the folder.
@@ -112,16 +130,20 @@ impl ProjectEntry {
         self.remote().map(|remote| remote.location())
     }
 
-    /// The files with unsaved changes of a project of this machine, its threads' own
-    /// workspaces' included, once loaded.
-    pub(super) fn unsaved_files(&self) -> Vec<PathBuf> {
-        self.loaded_here().iter().flat_map(|workspace| workspace.read().docs().iter().filter(|doc| doc.is_dirty()).map(|doc| doc.path.clone()).collect::<Vec<_>>()).collect()
+    /// The project as the chat keeps it: its path on its machine.
+    pub fn chat_project(&self) -> ChatProject {
+        ChatProject { path: self.path.clone(), machine: self.machine() }
     }
 
-    /// The workspaces of the project loaded in this process: the original's, then its
-    /// threads' own.
+    /// Which opening of the project this is ([`ProjectEntry::generation`]).
+    pub fn generation(&self) -> u64 {
+        self.generation
+    }
+
+    /// The workspaces of the project loaded in this process, each once: the original's,
+    /// then those its threads work in.
     pub(super) fn loaded_here(&self) -> Vec<Model<Workspace>> {
-        self.workspace.iter().cloned().chain(self.threads.iter().filter_map(ThreadEntry::here).cloned()).collect()
+        self.workspace.iter().cloned().chain(self.registry.children().filter_map(|(_, child)| child.here()).cloned()).collect()
     }
 
     /// The folder holding the project's files: the folder opened, or the project file's.
@@ -129,11 +151,11 @@ impl ProjectEntry {
         &self.dir
     }
 
-    /// Every workspace of the project as frontends hold them: the original's, once
-    /// loaded or always for a remote project, then its threads' own, once loaded;
-    /// `frontend` is the frontend that will hold them.
+    /// Every workspace of the project as frontends hold them, each once: the original's,
+    /// once loaded or always for a remote project, then those its threads work in, once
+    /// loaded; `frontend` is the frontend that will hold them.
     pub(super) fn handles(&self, frontend: FrontendId) -> Vec<WorkspaceHandle> {
-        self.handle(frontend).into_iter().chain(self.threads.iter().map(|entry| entry.handle(frontend))).collect()
+        self.handle(frontend).into_iter().chain(self.registry.children().map(|(_, child)| child.handle(frontend))).collect()
     }
 
     /// The workspace as frontends hold it: once loaded, or always for a remote
@@ -159,7 +181,7 @@ impl ProjectEntry {
         for workspace in self.loaded_here() {
             workspace.update(Workspace::shutdown);
         }
-        for remote in self.threads.iter().filter_map(ThreadEntry::remote) {
+        for remote in self.registry.children().filter_map(|(_, child)| child.remote()) {
             remote.disconnect();
         }
         if let Some(remote) = self.remote {
@@ -193,6 +215,11 @@ impl MachineEntry {
     pub fn label(&self) -> String {
         self.machine.computer().unwrap_or_else(|| own_name(&self.name()).to_string())
     }
+}
+
+/// A generation no project entry had.
+fn next_generation() -> u64 {
+    NEXT_GENERATION.fetch_add(1, Ordering::Relaxed)
 }
 
 /// The git branch of the folder holding `path` (worktrees included); empty outside a repository.

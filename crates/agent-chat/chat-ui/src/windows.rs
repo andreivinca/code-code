@@ -2,6 +2,7 @@
 //! Windows: each shows one thread, with its own connection to the host.
 
 use crate::chat::ChatView;
+use crate::project_threads::ChatScope;
 use crate::store::{AppStore, Open};
 use agent_chat_connect::Where;
 use gpui_kit::{
@@ -59,7 +60,7 @@ pub fn open_window(place: Where, open: Open, cx: &mut App) {
         None => "Agent chat".into(),
     };
     let start_on_list = matches!(open, Open::List { .. });
-    let store = cx.new(|cx| AppStore::new(runtime, place, open, cx));
+    let store = cx.new(|cx| AppStore::new(runtime, place, open, ChatScope::Standalone, cx));
     let bounds = Bounds::centered(None, size(px(920.), px(820.)), cx);
     let opening = gpui_kit::open_window(
         WindowOptions {

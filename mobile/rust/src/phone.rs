@@ -10,11 +10,13 @@ mod browse;
 mod colors;
 mod create;
 mod file;
+mod form_fields;
 mod home;
 mod machine;
 mod project;
 mod subagent;
 mod terminal;
+mod thread_form;
 mod ui;
 
 use std::sync::Arc;
@@ -98,6 +100,9 @@ pub enum Ask {
     Terminal { machine: String, target: crate::tools::Target, terminal: crate::tools::Terminal },
     /// A subagent of a chat's thread, on the whole screen.
     Subagent(Entity<AgentView>),
+    /// Where a person's new thread of a project works, asked of them as the
+    /// project's plugin on `machine` offers it.
+    NewThread { machine: String, thread: thread_form::NewThread },
     /// A file of the machine, at `path` there, from a project's changes or
     /// a chat; `target` is the project, or the workspace of a thread of its
     /// chat, it was opened from (`None` from the Lead's chat).
@@ -282,6 +287,17 @@ impl Phone {
                 };
                 let place = self.place();
                 self.push(cx.new(|cx| browse::BrowseScreen::new(machine, cx)), place, window, cx);
+            }
+            Ask::NewThread { machine: id, thread } => {
+                let Some(machine) = self.machine(&id, cx) else {
+                    return;
+                };
+                let Some(question) = thread_form::first_question(&thread.choices) else {
+                    return;
+                };
+                let place = self.place();
+                let thread = thread.clone();
+                self.push(cx.new(|cx| thread_form::ThreadFormScreen::new(machine, thread, question, window, cx)), place, window, cx);
             }
             Ask::Create { machine: id, kind } => {
                 let Some(machine) = self.machine(&id, cx) else {

@@ -10,7 +10,7 @@ use gpui_kit::{App, AppContext as _, AsyncApp, Context, Entity, Task, WeakEntity
 use loft_client::model::{ThreadModel, WorkspaceModel};
 use loft_client::{Client, ClientEvent};
 use loft_protocol::{
-    Attachment, DecisionKind, Delta, ErrorBody, Event, HarnessId, IdeBinding, ItemBody, ItemId,
+    Attachment, DecisionKind, Delta, ErrorBody, Event, HarnessId, ItemBody, ItemId,
     ItemStatus, ProjectId, Request, RequestId, Response, Snapshot, ThreadId, Topic,
 };
 use std::collections::{HashMap, HashSet};
@@ -19,6 +19,7 @@ use std::time::Duration;
 use tokio::sync::mpsc::UnboundedReceiver;
 
 use crate::agent_choice::Pick;
+use crate::project_threads::{ChatScope, CreationState, Making, NewThreadRequest};
 
 pub const BUILD: &str = env!("CARGO_PKG_VERSION");
 
@@ -420,6 +421,10 @@ pub enum StoreEvent {
     /// Show (`Some`) or take down (`None`) the "working on it" toast of a
     /// slow action, so its result doesn't sit beside a stale progress note.
     Progress { message: Option<String> },
+    /// Ask the user how the new thread of `request` is made, as the program showing
+    /// a project's chat offers ([`CreationState::Asks`]): the program answers
+    /// [`AppStore::start_configured`] once the user chose; nothing, when they cancel.
+    ConfigureThread { request: NewThreadRequest },
     /// A newly opened thread is ready for the user's next message.
     FocusComposer { thread_id: ThreadId },
     /// Archiving needs confirmation (e.g. the worktree is dirty).
@@ -533,9 +538,19 @@ pub struct AppStore {
     /// What keeps the threads started in other folders, which the list shows
     /// with the folder's own; none when the program showing the chat keeps none.
     other_folders: Option<Rc<dyn OtherFolders>>,
-    /// How the user's new threads are made when the program showing the chat binds
-    /// them to its project's workspaces (`project_threads.rs`); `None` in the folder.
-    pub(crate) new_threads: Option<crate::project_threads::NewThreads>,
+    /// Whose threads the chat lists and makes (`project_threads.rs`).
+    pub(crate) scope: ChatScope,
+    /// How the user's new threads of a project's chat are made (`project_threads.rs`).
+    pub(crate) creation: CreationState,
+    /// The user's gesture for a new thread waiting for the program to say how threads
+    /// of its project are made ([`CreationState::Loading`]).
+    pub(crate) pending: Option<NewThreadRequest>,
+    /// The threads whose last choice of where they work failed, with why: their
+    /// messages are held back until a choice succeeds (`project_threads.rs`).
+    pub(crate) unmoved: HashMap<ThreadId, String>,
+    /// What switches the branch of the folders the threads work in, when the program
+    /// showing the chat does (`project_threads.rs`).
+    pub(crate) thread_branches: Option<Rc<dyn crate::project_threads::ThreadBranches>>,
     /// What keeps the active threads (`active.rs`).
     pub(crate) active: Rc<dyn crate::active::ActiveThreads>,
     /// What keeps the user's last choice of agent, model, effort and permission
@@ -620,11 +635,13 @@ pub enum Open {
 }
 
 impl AppStore {
-    /// A store for the thread `open` on the host at `place`, connecting now.
+    /// A store for the thread `open` on the host at `place`, of the chat `scope`,
+    /// connecting now.
     pub fn new(
         runtime: crate::host::Runtime,
         place: Where,
         open: Open,
+        scope: ChatScope,
         cx: &mut Context<Self>,
     ) -> Self {
         let defaults = match &open {
@@ -662,7 +679,11 @@ impl AppStore {
             defaults,
             folder: None,
             other_folders: None,
-            new_threads: None,
+            scope,
+            creation: CreationState::Loading,
+            pending: None,
+            unmoved: HashMap::new(),
+            thread_branches: None,
             active: Rc::new(crate::active::KeptInMemory::default()),
             agent_choices: Rc::new(crate::agent_choice::KeptInMemory::default()),
             picked_in: None,
@@ -746,6 +767,9 @@ impl AppStore {
         if let Some(open) = self.open.take() {
             self.open_thread(open, cx);
         }
+        if let Some(request) = self.pending.take() {
+            self.make_thread(request, cx);
+        }
         self.find_folder(cx);
         cx.notify();
     }
@@ -766,6 +790,7 @@ impl AppStore {
             let _ = this.update(cx, |store, cx| match found {
                 Ok(project) => {
                     store.folder = Some(project);
+                    store.keep_selection_listed(cx);
                     cx.notify();
                 }
                 Err(err) => store.fail(format!("Couldn't open the folder: {err:#}"), cx),
@@ -774,15 +799,41 @@ impl AppStore {
         .detach();
     }
 
-    /// Whether the list shows `thread`: one of the window's folder, once the
-    /// host said which project that is, or one started in another folder; any,
-    /// for a window with no folder.
+    /// Whether the list shows `thread`: one of the window's folder that the chat's
+    /// scope holds, once the host said which project that folder is, or one started
+    /// in another folder; any, for a window with no folder.
     pub fn lists(&self, thread: &loft_protocol::Thread) -> bool {
         let elsewhere = self.other_folders.as_ref().is_some_and(|folders| folders.has(&thread.id));
         match (&self.defaults, &self.folder) {
             (None, _) => true,
-            (Some(_), Some(folder)) => thread.project_id == *folder || elsewhere,
+            (Some(_), Some(folder)) => {
+                (thread.project_id == *folder && self.scope.holds(thread)) || elsewhere
+            }
             (Some(_), None) => elsewhere,
+        }
+    }
+
+    /// The threads the list shows, of all those the host keeps ([`Self::lists`]).
+    pub fn listed_threads(&self) -> impl Iterator<Item = &loft_protocol::Thread> {
+        self.workspace.threads.iter().filter(|thread| self.lists(thread))
+    }
+
+    /// Let go of the thread selected when the list doesn't show it (one the program
+    /// remembered of another project of the folder, say), once the host listed its
+    /// threads and said which project the folder is.
+    fn keep_selection_listed(&mut self, cx: &mut Context<Self>) {
+        if !self.ws_ready || (self.defaults.is_some() && self.folder.is_none()) {
+            return;
+        }
+        let unlisted = self
+            .selected
+            .as_ref()
+            .and_then(|id| self.workspace.threads.iter().find(|thread| &thread.id == id))
+            .is_some_and(|thread| !self.lists(thread));
+        if unlisted {
+            let left = self.selected.take();
+            self.follow_selection(left);
+            cx.notify();
         }
     }
 
@@ -807,55 +858,20 @@ impl AppStore {
         let Some(client) = self.client.clone() else {
             return;
         };
-        let (starting, new_with) = match open {
+        let starting = match open {
             Open::Thread(id) => {
                 self.select_thread(id, cx);
                 return;
             }
             Open::New { dir, harness } => {
                 let harness = self.agent_for_new_thread(harness);
-                let agent = harness.clone();
-                let binding = match self.new_threads.clone() {
-                    None => None,
-                    Some(crate::project_threads::NewThreads::Bound { binding, pinned }) => {
-                        Some((binding, pinned))
-                    }
-                    Some(crate::project_threads::NewThreads::Refused(why)) => {
-                        self.fail(format!("Couldn't start the thread: {why}"), cx);
-                        return;
-                    }
-                };
-                let starting = self.runtime.spawn(async move {
-                    match binding {
-                        Some((binding, pinned)) => {
-                            let request_id = uuid::Uuid::new_v4().to_string();
-                            let binding = IdeBinding {
-                                request_id,
-                                ..binding
-                            };
-                            let made = if pinned {
-                                agent_chat_connect::start_worktree_thread(
-                                    &client, dir, harness, binding,
-                                )
-                                .await
-                            } else {
-                                agent_chat_connect::start_bound_thread(
-                                    &client, dir, harness, binding,
-                                )
-                                .await
-                            };
-                            made.map(|thread| thread.id)
-                        }
-                        None => agent_chat_connect::start_thread(&client, dir, harness).await,
-                    }
-                });
-                (starting, Some(agent))
+                self.make_thread(NewThreadRequest::new(dir, harness), cx);
+                return;
             }
             Open::Latest { dir, harness } => {
-                let starting = self.runtime.spawn(async move {
+                self.runtime.spawn(async move {
                     agent_chat_connect::latest_thread(&client, dir, harness).await
-                });
-                (starting, None)
+                })
             }
             // Nothing to open: the window shows its list.
             Open::List { .. } => return,
@@ -863,12 +879,7 @@ impl AppStore {
         cx.spawn(async move |this: WeakEntity<Self>, cx: &mut AsyncApp| {
             let started = starting.await.map_err(anyhow::Error::from).flatten();
             let _ = this.update(cx, |store, cx| match started {
-                Ok(id) => {
-                    if let Some(agent) = &new_with {
-                        store.apply_choice(&id, agent, cx);
-                    }
-                    store.select_thread(id, cx);
-                }
+                Ok(id) => store.select_thread(id, cx),
                 Err(err) => store.fail(format!("Couldn't start the thread: {err:#}"), cx),
             });
         })
@@ -1221,6 +1232,7 @@ impl AppStore {
         }
         self.ws_ready = true;
         self.follow_host_threads();
+        self.keep_selection_listed(cx);
         let Some(client) = &self.client else {
             return;
         };
@@ -1241,24 +1253,30 @@ impl AppStore {
         let left = self.selected.take();
         self.follow_selection(left);
         cx.notify();
-        self.open_thread(Open::New { dir, harness }, cx);
+        let harness = self.agent_for_new_thread(harness);
+        self.make_thread(NewThreadRequest::new(dir, harness), cx);
     }
 
     /// Start a thread in `dir` with the agent of `thread`, a new one with no
     /// message yet, in its place: the chat lists the new one with its own
-    /// threads, and `thread` is deleted.
+    /// threads, and `thread` is deleted. A Lead's is the Lead's; any other is
+    /// bound to no project, its folder's own.
     pub fn move_new_thread(&mut self, thread: ThreadId, dir: String, cx: &mut Context<Self>) {
         let harness = self
             .threads
             .get(&thread)
             .and_then(|state| Some(state.read(cx).model.as_ref()?.thread.harness.clone()));
-        let (Some(client), Some(harness)) = (self.client.clone(), harness) else {
+        let Some(harness) = harness else {
             return;
         };
+        let making = match self.scope {
+            ChatScope::Lead => Making::Lead,
+            ChatScope::Standalone | ChatScope::Project { .. } => Making::Unbound,
+        };
         let agent = harness.clone();
-        let starting = self.runtime.spawn(async move {
-            agent_chat_connect::start_thread(&client, dir, harness).await
-        });
+        let Some(starting) = self.starting(NewThreadRequest::new(dir, harness), making) else {
+            return;
+        };
         cx.spawn(async move |this: WeakEntity<Self>, cx: &mut AsyncApp| {
             let started = starting.await.map_err(anyhow::Error::from).flatten();
             let _ = this.update(cx, |store, cx| match started {
@@ -1274,6 +1292,20 @@ impl AppStore {
             });
         })
         .detach();
+    }
+
+    /// The host making the thread of `request` as `making` says; `None` while the
+    /// chat is not connected.
+    pub(crate) fn starting(
+        &self,
+        request: NewThreadRequest,
+        making: Making,
+    ) -> Option<tokio::task::JoinHandle<anyhow::Result<ThreadId>>> {
+        let client = self.client.clone()?;
+        Some(
+            self.runtime
+                .spawn(async move { making.start(&client, request).await }),
+        )
     }
 
     pub fn select_thread(&mut self, id: ThreadId, cx: &mut Context<Self>) {
@@ -1459,7 +1491,7 @@ impl AppStore {
     }
 
     /// Like [`Self::request`], but the callback also gets errors.
-    fn request_result(
+    pub(crate) fn request_result(
         &mut self,
         body: Request,
         cx: &mut Context<Self>,
@@ -1765,10 +1797,24 @@ impl AppStore {
         message: Outgoing,
         cx: &mut Context<Self>,
     ) {
-        let body = Request::SendMessage {
-            thread_id: thread_id.clone(),
-            text: message.text.clone(),
-            attachments: message.attachments(),
+        if let Some(reason) = self.unmoved(&thread_id) {
+            let reason = format!("Not sent: where this thread works could not be changed ({reason}). Choose where it works again.");
+            self.fail(reason, cx);
+            self.give_back(thread_id, message, cx);
+            return;
+        }
+        let body = match self.workspace_revision(&thread_id) {
+            Some(workspace_revision) => Request::SendMessageAt {
+                thread_id: thread_id.clone(),
+                text: message.text.clone(),
+                attachments: message.attachments(),
+                workspace_revision,
+            },
+            None => Request::SendMessage {
+                thread_id: thread_id.clone(),
+                text: message.text.clone(),
+                attachments: message.attachments(),
+            },
         };
         self.hand_over(thread_id, message, body, cx, |_, _, _, _| false);
     }
