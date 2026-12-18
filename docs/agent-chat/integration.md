@@ -13,7 +13,22 @@ What an agent putting this chat into code-code (`~/Projects/code-code`) needs to
 | `crates/app`, `crates/cli` | A window and a terminal chat around the above, to try it. | Not taken. They show how to start it (`crates/app/src/main.rs`). |
 | `crates/workspace-hack` | An empty crate, see below. | Taken, with the `[patch]`. |
 
-Agentloft's own crates (`loft-client`, `loft-config`, the harnesses, …) are git dependencies at rev `3a35dcf`, used unchanged. Keep them so: an update is a new `rev` plus copying the changed files again (D-04). `loft-protocol` is the exception: the chat's copy in `crates/agent-chat/protocol` takes its place (D-09).
+Agentloft's shared crates are git dependencies at rev `3a35dcf` (D-04).
+The local copies include the ACP harness (D-08), the protocol (D-09) and the
+Codex harness (D-10).
+
+## Codex Auto permissions
+
+When a user selects **Auto**, the host sends `approvalsReviewer: "auto_review"`
+to Codex for the next turn. Codex reviews eligible requests while keeping
+`workspace-write` and `on-request`. It can deny a command or ask the user for
+input. This requires a Codex version that supports
+[automatic approval reviews](https://learn.chatgpt.com/docs/agent-approvals-security?surface=cli).
+
+Other explicit modes route any approval prompts to the user. **Default**
+uses the Codex configuration. The host leaves configuration files alone.
+Update the host where the agent runs, including remote hosts, for this
+behavior to take effect.
 
 ## Things that break if missed
 

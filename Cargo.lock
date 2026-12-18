@@ -5441,8 +5441,7 @@ dependencies = [
 
 [[package]]
 name = "loft-harness-codex"
-version = "0.0.11"
-source = "git+https://github.com/agentloft/agentloft?rev=3a35dcf#3a35dcf4766e8c8abdc642863b479cfb3519b432"
+version = "0.0.26"
 dependencies = [
  "anyhow",
  "loft-config",
@@ -5451,7 +5450,6 @@ dependencies = [
  "serde_json",
  "tokio",
  "tracing",
- "workspace-hack",
 ]
 
 [[package]]
