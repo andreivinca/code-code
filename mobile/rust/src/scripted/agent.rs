@@ -147,6 +147,44 @@ impl Session {
         let mut turn = 0;
         while let Some(command) = self.ends.commands.recv().await {
             match command {
+                #[cfg(test)]
+                SessionCommand::StartTurn(input) if input.text == "Answer the async question" => {
+                    self.finish(TurnStatus::Completed);
+                }
+                #[cfg(test)]
+                SessionCommand::StartTurn(input) if input.text == "Ask an async question" => {
+                    use loft_harness_codex::translate::{Out, Translator};
+                    let mut codex = Translator::new("/test".into(), None, None, None);
+                    for method in ["item/started", "item/completed"] {
+                        let event = json!({"method": method, "params": {"item": {
+                            "type": "agentMessage", "id": "call_1", "delivery": "async",
+                            "text": "Which branch?\n- main\n- dev",
+                            "questions": [{"title": "Which branch?", "options": ["main", "dev"]}]
+                        }}});
+                        for output in codex.on_value(&event) {
+                            if let Out::Event(event) = output {
+                                self.ends.emit(event);
+                            }
+                        }
+                    }
+                    self.finish(TurnStatus::Completed);
+                }
+                #[cfg(test)]
+                SessionCommand::StartTurn(input) if input.text == "Ask a test question" => {
+                    self.ends.emit(HarnessEvent::RequestOpened {
+                        native_id: "question".into(),
+                        kind: RequestKind::Question,
+                        title: "Test question".into(),
+                        detail: json!({"questions": [{"id": "choice", "question": "Which branch?", "options": [{"label": "main"}, {"label": "dev"}]}]}),
+                        options: vec![DecisionKind::AllowOnce, DecisionKind::Deny],
+                        related_item: None,
+                    });
+                    if self.decision("question").await.is_err() {
+                        break;
+                    }
+                    self.ends.emit(HarnessEvent::RequestResolved { native_id: "question".into() });
+                    self.finish(TurnStatus::Completed);
+                }
                 SessionCommand::StartTurn(_) => {
                     turn += 1;
                     match self.play(turn).await {

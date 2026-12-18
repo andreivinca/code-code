@@ -47,9 +47,14 @@ impl AgentWatch {
             let place = machine.read(cx).place();
             let open = Open::List { dir, harness: HarnessId(HarnessId::CLAUDE.to_owned()) };
             let store = cx.new(|cx| AppStore::new(runtime, place, open, ChatScope::Standalone, cx));
+            store.update(cx, |store, _| store.watch_requests());
             let changed = cx.observe(&store, |_, _, cx| cx.notify());
             self.hosts.insert(id, Watched { store, _changed: changed });
         }
+    }
+
+    pub(in crate::phone) fn store(&self, machine: &str) -> Option<&Entity<AppStore>> {
+        Some(&self.hosts.get(machine)?.store)
     }
 
     /// All active threads, before the Projects row limits its dots. In the

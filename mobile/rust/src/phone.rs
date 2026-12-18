@@ -14,6 +14,7 @@ mod file;
 mod form_fields;
 mod home;
 mod machine;
+mod notifications;
 mod project;
 mod subagent;
 mod terminal;
@@ -127,6 +128,7 @@ pub struct Phone {
     fleet: Entity<Fleet>,
     home: Entity<home::HomeScreen>,
     drawer: drawer::Drawer,
+    notices: Vec<notifications::Notice>,
     /// The screens, the one shown last.
     screens: Vec<Screen>,
     /// Whether the app is in the foreground.
@@ -202,6 +204,7 @@ impl Phone {
         });
         let home = cx.new(|cx| home::HomeScreen::new(fleet.clone(), cx));
         cx.observe(&home, |phone, _, cx| {
+            phone.refresh_notices(cx);
             if phone.drawer.active() {
                 phone.refresh_drawer(cx);
             }
@@ -210,6 +213,7 @@ impl Phone {
             fleet,
             home: home.clone(),
             drawer: drawer::Drawer::default(),
+            notices: Vec::new(),
             screens: Vec::new(),
             active: window.is_window_active(),
             focus,
@@ -451,6 +455,7 @@ impl Render for Phone {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let p = Palette::of(cx);
         let covered = window.insets().effective();
+        let (banner_height, banner) = self.notification(&p, cx);
         let leaving = self.leaving.is_some().then(|| ui::toast("leaving", "Press back again to exit", covered.bottom, &p));
         div()
             .relative()
@@ -464,9 +469,10 @@ impl Render for Phone {
             .bg(p.background)
             .text_color(p.foreground)
             .child(self.edge_swipe(cx))
+            .children(banner)
             .child(div().relative().flex_1().min_h_0().w_full()
                 .children(self.screens.last().map(|screen| screen.view.clone()))
-                .children(self.thread_drawer(window, cx)))
+                .children(self.thread_drawer(banner_height, window, cx)))
             .children(leaving)
     }
 }

@@ -226,7 +226,7 @@ impl Phone {
         screen.update(cx, |project, cx| project.open_thread(thread, window, cx));
     }
 
-    pub(super) fn thread_drawer(&mut self, window: &mut Window, cx: &mut Context<Self>) -> Option<impl IntoElement + use<>> {
+    pub(super) fn thread_drawer(&mut self, banner_height: Pixels, window: &mut Window, cx: &mut Context<Self>) -> Option<impl IntoElement + use<>> {
         let reveal = self.drawer.reveal(window, cx);
         if !self.drawer.open && let Some(previous) = self.drawer.previous.take() {
             window.defer(cx, move |window, cx| previous.focus(window, cx));
@@ -278,9 +278,9 @@ impl Phone {
             .overlay_interactive(false)
             .overlay(scrim)
             .surface(panel)
-            .left(insets.left).top(insets.top)
+            .left(insets.left).top(insets.top + banner_height)
             .w(size.width - insets.left - insets.right)
-            .h((size.height - insets.top - insets.bottom).max(px(0.)))
+            .h((size.height - insets.top - banner_height - insets.bottom).max(px(0.)))
             .overflow_hidden();
         Some(deferred(gpui_kit_material::scope::current_scope(sheet)).with_priority(10))
     }

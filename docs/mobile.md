@@ -61,6 +61,28 @@ running or awaiting approval on another device appear even before the phone
 has opened them. There is no six-dot limit in the drawer. Selecting a thread
 reuses its project chat when possible.
 
+### In-app requests
+
+The [banner](../mobile/rust/src/phone/notifications.rs) at the top of the
+phone shows one pending request at a time across connected machines.
+It skips the conversation on screen. Leave the chat and any unanswered
+request from it can show again.
+Tap it to open the corresponding thread. The close button hides the banner
+without answering the request. The next pending request then takes its place.
+
+Tool and file permissions offer **Allow once** and **Allow for session**
+when the agent supports them. Tap the banner to inspect the full request
+before deciding. Questions and plans always open in chat. Answering on
+another device removes the request here too.
+
+The Projects host watches subscribe to waiting threads only while they need
+input. The phone retains their open requests without selecting the threads
+or marking them read. Codex also sends questions as asynchronous messages
+while continuing to work. The host includes the latest such question's
+preview in the workspace until the next user message in that thread.
+Tap the banner to read the choices and reply in chat. These notifications
+stay inside the app.
+
 ### Getting the shared chat running
 
 1. Mount the existing [ChatView](../crates/agent-chat/chat-ui/src/chat.rs) with

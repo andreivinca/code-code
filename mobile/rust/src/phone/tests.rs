@@ -2044,3 +2044,185 @@ fn the_drawer_follows_a_remote_approval_without_opening_a_chat(cx: &mut TestAppC
     assert!(fixture.back(cx));
     assert!(!fixture.drawer_open(cx));
 }
+
+#[gpui_kit::test]
+fn notifications_skip_the_visible_chat_until_leaving_it(cx: &mut TestAppContext) {
+    let fixture = Fixture::start(cx, Layout::Phone, Some(FINGERPRINT), None, |_| None);
+    let mut watcher = fixture.runtime.block_on(Watcher::of(fixture.machine.host()));
+    fixture.wait("request-allow", false, cx);
+    fixture.tap(fixture.of_machine("{id}-project-0"), cx);
+    fixture.tap(fixture.conversation(), cx);
+    fixture.wait("model-picker", false, cx);
+    assert!(!fixture.shows(&"request-open".into(), cx));
+
+    fixture.runtime.block_on(watcher.decide(loft_protocol::DecisionKind::Deny));
+    fixture.runtime.block_on(watcher.send("Ask a test question"));
+    let model = fixture.runtime.block_on(watcher.until(|m| open_request(m).is_some()));
+    let skip = SharedString::from(format!("{}-skip", open_request(model).unwrap()));
+    fixture.wait(skip.clone(), false, cx);
+    assert!(!fixture.shows(&"request-open".into(), cx));
+    fixture.open_from_menu("work-explorer", cx);
+    fixture.wait("request-open", false, cx);
+    fixture.tap("page-chat", cx);
+    fixture.wait(skip, false, cx);
+    assert!(!fixture.shows(&"request-open".into(), cx));
+    assert!(fixture.back(cx));
+    fixture.wait("new-thread", false, cx);
+    fixture.wait("request-open", false, cx);
+}
+
+#[gpui_kit::test]
+fn a_notification_approves_from_another_screen_without_opening_a_chat(cx: &mut TestAppContext) {
+    use gpui_kit::{px, size};
+
+    let fixture = Fixture::start(cx, Layout::Phone, Some(FINGERPRINT), None, |_| None);
+    let mut watcher = fixture.runtime.block_on(Watcher::of(fixture.machine.host()));
+    fixture.tap("add-machine", cx);
+    fixture.wait("add", false, cx);
+    fixture.runtime.block_on(watcher.until(|model| open_request(model).is_some()));
+    fixture.wait("request-allow", false, cx);
+    for width in [320., 360.] {
+        cx.simulate_window_resize(fixture.window, size(px(width), px(780.)));
+        cx.run_until_parked();
+        cx.update_window(fixture.window, |_, window, cx| {
+            window.render_frame(cx);
+            let banner = window.find("request-open");
+            assert!(banner.label().unwrap().contains("git commit"));
+            let allow = window.find("request-allow").bounds();
+            let session = window.find("request-session").bounds();
+            assert!(allow.left() >= px(0.) && session.right() <= px(width) && allow.right() <= session.left(), "{allow:?}, {session:?}");
+            assert!(allow.top() >= banner.bounds().bottom() && allow.size.height >= px(44.));
+        }).unwrap();
+    }
+    fixture.tap("request-allow", cx);
+    fixture.wait("request-open", true, cx);
+    let model = fixture.runtime.block_on(watcher.until(ended));
+    assert_eq!(model.requests.last().unwrap().decision, Some(loft_protocol::DecisionKind::AllowOnce));
+    assert!(fixture.shows(&"add".into(), cx));
+    assert_eq!(fixture.machine.calls("OpenChat"), 1);
+}
+
+#[gpui_kit::test]
+fn a_question_notification_only_opens_the_thread_and_does_not_answer_it(cx: &mut TestAppContext) {
+    let fixture = Fixture::start(cx, Layout::Phone, Some(FINGERPRINT), None, |_| None);
+    let mut watcher = fixture.runtime.block_on(Watcher::of(fixture.machine.host()));
+    fixture.wait("request-allow", false, cx);
+    fixture.runtime.block_on(watcher.decide(loft_protocol::DecisionKind::Deny));
+    fixture.wait("request-open", true, cx);
+    fixture.runtime.block_on(watcher.send("Ask a test question"));
+    let model = fixture.runtime.block_on(watcher.until(|model| open_request(model).is_some()));
+    let question = open_request(model).unwrap();
+    fixture.wait("request-open", false, cx);
+    for id in ["request-allow", "request-session"] {
+        assert!(!fixture.shows(&id.into(), cx));
+    }
+    cx.update_window(fixture.window, |_, window, _| {
+        assert!(window.find("request-open").label().unwrap().contains("Which branch?"));
+    }).unwrap();
+    fixture.pan(8., 100., 0., TouchPhase::Ended, cx);
+    assert!(fixture.drawer_open(cx));
+    fixture.tap("request-open", cx);
+    assert!(!fixture.drawer_open(cx));
+    fixture.wait(SharedString::from(format!("{question}-skip")), false, cx);
+    assert!(!fixture.shows(&"request-open".into(), cx));
+    assert!(matches!(fixture.last(cx), Some(Place::Project { machine, project }) if machine == fixture.profile.id && project.name == PROJECT));
+}
+
+#[gpui_kit::test]
+fn async_codex_question_notifies_after_completion_until_a_message_is_sent(cx: &mut TestAppContext) {
+    let fixture = Fixture::start(cx, Layout::Phone, Some(FINGERPRINT), None, |_| None);
+    let mut watcher = fixture.runtime.block_on(Watcher::of(fixture.machine.host()));
+    fixture.wait("request-allow", false, cx);
+    fixture.runtime.block_on(watcher.decide(loft_protocol::DecisionKind::Deny));
+    fixture.wait("request-open", true, cx);
+    fixture.tap("add-machine", cx);
+    fixture.runtime.block_on(watcher.send("Ask an async question"));
+    let model = fixture.runtime.block_on(watcher.until(|m| ended(m) && m.thread.async_question.is_some()));
+    assert!(open_request(model).is_none());
+    assert_eq!(last_said(model), "Which branch?\n- main\n- dev");
+    fixture.wait("request-open", false, cx);
+    assert!(fixture.shows(&"add".into(), cx));
+    assert!(!fixture.shows(&"request-allow".into(), cx));
+    assert!(!fixture.shows(&"request-session".into(), cx));
+    cx.update_window(fixture.window, |_, window, _| {
+        assert!(window.find("request-open").label().unwrap().contains("Which branch?"));
+    }).unwrap();
+    fixture.runtime.block_on(watcher.send("Answer the async question"));
+    let model = fixture.runtime.block_on(watcher.until(|m| ended(m) && m.thread.async_question.is_none()));
+    assert!(model.thread.async_question.is_none());
+    fixture.wait("request-open", true, cx);
+    fixture.runtime.block_on(watcher.send("Ask an async question"));
+    fixture.wait("request-open", false, cx);
+    fixture.tap("request-open", cx);
+    fixture.wait("model-picker", false, cx);
+    assert!(matches!(fixture.last(cx), Some(Place::Project { project, .. }) if project.name == PROJECT));
+    assert!(!fixture.shows(&"request-open".into(), cx));
+}
+
+#[gpui_kit::test]
+fn dismissing_a_notification_keeps_the_request_open_in_the_chat(cx: &mut TestAppContext) {
+    let fixture = Fixture::start(cx, Layout::Phone, Some(FINGERPRINT), None, |_| None);
+    let mut watcher = fixture.runtime.block_on(Watcher::of(fixture.machine.host()));
+    fixture.wait("request-session", false, cx);
+    fixture.tap("request-dismiss", cx);
+    fixture.wait("request-open", true, cx);
+    fixture.runtime.block_on(watcher.decide(loft_protocol::DecisionKind::Deny));
+    assert_eq!(fixture.machine.calls("OpenChat"), 1);
+}
+
+#[gpui_kit::test]
+fn notification_queue_distinguishes_the_same_request_id_on_two_machines(cx: &mut TestAppContext) {
+    let fixture = Fixture::start(cx, Layout::Phone, Some(FINGERPRINT), None, |_| None);
+    let mut second = fixture.profile.clone();
+    second.id = new_id();
+    second.name = "Second".into();
+    let mut watcher = fixture.runtime.block_on(Watcher::of(fixture.machine.host()));
+    let model = fixture.runtime.block_on(watcher.until(|model| open_request(model).is_some()));
+    let approval = SharedString::from(format!("{}-AllowOnce", open_request(model).unwrap()));
+    fixture.wait("request-open", false, cx);
+    fixture.phone.update(cx, |phone, cx| phone.fleet.update(cx, |fleet, cx| fleet.put(second.clone(), cx).unwrap()));
+    let deadline = Instant::now() + PATIENCE;
+    while fixture.phone.read_with(cx, |phone, _| phone.notices.len()) != 2 {
+        assert!(Instant::now() < deadline, "missing second notification");
+        cx.run_until_parked();
+        std::thread::sleep(Duration::from_millis(10));
+    }
+    fixture.tap(fixture.of_machine("{id}-project-0"), cx);
+    fixture.tap(fixture.conversation(), cx);
+    fixture.wait(approval.clone(), false, cx);
+    cx.update_window(fixture.window, |_, window, _| {
+        let banner = window.find("request-open");
+        let label = banner.label().unwrap();
+        assert!(label.contains("Second") && !label.contains("1/2"), "{label}");
+    }).unwrap();
+    assert!(fixture.back(cx));
+    fixture.wait("new-thread", false, cx);
+    fixture.tap("request-dismiss", cx);
+    let remaining = cx.update_window(fixture.window, |_, window, _| {
+        let label = window.find("request-open").label().unwrap().to_owned();
+        if label.contains("Second") { second.id.clone() } else { fixture.profile.id.clone() }
+    }).unwrap();
+    fixture.tap("request-open", cx);
+    fixture.wait(approval, false, cx);
+    assert!(matches!(fixture.last(cx), Some(Place::Project { machine, .. }) if machine == remaining));
+    assert!(!fixture.shows(&"request-open".into(), cx));
+}
+
+#[gpui_kit::test]
+fn a_session_approval_from_a_notification_preserves_the_drawer(cx: &mut TestAppContext) {
+    let fixture = Fixture::start(cx, Layout::Phone, Some(FINGERPRINT), None, |_| None);
+    let mut watcher = fixture.runtime.block_on(Watcher::of(fixture.machine.host()));
+    fixture.runtime.block_on(watcher.until(|model| open_request(model).is_some()));
+    fixture.wait("request-session", false, cx);
+    fixture.pan(8., 100., 0., TouchPhase::Ended, cx);
+    cx.executor().advance_clock(Duration::from_secs(1));
+    fixture.wait("threads-list", false, cx);
+    cx.update_window(fixture.window, |_, window, _| {
+        assert!(window.find("request-session").bounds().bottom() <= window.find("threads-list").bounds().top());
+    }).unwrap();
+    fixture.tap("request-session", cx);
+    fixture.wait("request-open", true, cx);
+    let model = fixture.runtime.block_on(watcher.until(ended));
+    assert_eq!(model.requests.last().unwrap().decision, Some(loft_protocol::DecisionKind::AllowSession));
+    assert!(fixture.drawer_open(cx));
+}

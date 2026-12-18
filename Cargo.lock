@@ -1559,6 +1559,7 @@ dependencies = [
  "loft-client",
  "loft-config",
  "loft-harness",
+ "loft-harness-codex",
  "loft-protocol",
  "security-framework",
  "serde",

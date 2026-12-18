@@ -11,7 +11,7 @@ use loft_client::model::{ThreadModel, WorkspaceModel};
 use loft_client::{Client, ClientEvent};
 use loft_protocol::{
     Attachment, DecisionKind, Delta, ErrorBody, Event, HarnessId, ItemBody, ItemId,
-    ItemStatus, ProjectId, Request, RequestId, Response, Snapshot, ThreadId, Topic,
+    ItemStatus, ProjectId, Request, RequestId, RequestStatus, Response, RuntimeRequest, Snapshot, ThreadId, ThreadStatus, Topic,
 };
 use std::collections::{HashMap, HashSet};
 use std::rc::Rc;
@@ -514,6 +514,8 @@ pub struct AppStore {
     /// Open thread views (subscribed).
     pub threads: HashMap<ThreadId, Entity<ThreadState>>,
     subs: HashMap<u64, ThreadId>,
+    /// Optional host-wide watch. Keep only open requests, never the timelines.
+    request_subs: Option<HashMap<u64, (ThreadId, Vec<RuntimeRequest>)>>,
     pub selected: Option<ThreadId>,
     /// Desktop projects show the requested thread at once and ask the IDE to resolve where it works.
     selection: Selection,
@@ -680,6 +682,7 @@ impl AppStore {
             ws_ready: false,
             threads: HashMap::new(),
             subs: HashMap::new(),
+            request_subs: None,
             selected: None,
             selection: Selection::Immediate,
             moving: Default::default(),
@@ -1060,6 +1063,9 @@ impl AppStore {
     fn on_disconnected(&mut self, cx: &mut Context<Self>) {
         self.client = None;
         self.ws_ready = false;
+        if let Some(subs) = &mut self.request_subs {
+            subs.clear();
+        }
         self.conn = ConnState::Disconnected(match self.remote() {
             Some(host) => format!("Lost the connection to {host}. Reconnecting…"),
             None => "connection to agent-chat-host lost".into(),
@@ -1075,14 +1081,57 @@ impl AppStore {
         .detach();
     }
 
+    /// Subscribe only while a thread needs input. Workspace events carry its
+    /// status, but only thread snapshots and events carry the questions and
+    /// allowed decisions. These subscriptions never select or mark a chat read.
+    pub fn watch_requests(&mut self) {
+        self.request_subs.get_or_insert_with(HashMap::new);
+        self.sync_request_subs();
+    }
+
+    pub fn pending_requests(&self) -> impl Iterator<Item = &RuntimeRequest> {
+        let blocking = self.request_subs.iter().flat_map(|subs| subs.values()).flat_map(|(_, requests)| requests);
+        let questions = self.workspace.threads.iter()
+            .filter(|t| t.status != ThreadStatus::Archived)
+            .filter_map(|t| t.async_question.as_deref().filter(|q| q.thread_id == t.id && q.kind == loft_protocol::RequestKind::Question));
+        blocking.chain(questions)
+    }
+
+    fn sync_request_subs(&mut self) {
+        let (Some(subs), Some(client)) = (&mut self.request_subs, &self.client) else { return };
+        if !self.ws_ready {
+            return;
+        }
+        let mut waiting: HashSet<_> = self.workspace.threads.iter()
+            .filter(|t| t.status == ThreadStatus::WaitingApproval)
+            .map(|t| &t.id).collect();
+        subs.retain(|sub, (id, _)| {
+            if waiting.remove(&*id) {
+                return true;
+            }
+            client.unsubscribe(*sub);
+            false
+        });
+        for id in waiting {
+            let sub = client.subscribe(Topic::Thread(id.clone()));
+            subs.insert(sub, (id.clone(), Vec::new()));
+        }
+    }
+
     fn on_client_event(&mut self, event: ClientEvent, cx: &mut Context<Self>) {
         match event {
             ClientEvent::Snapshot { sub_id, snapshot } => {
                 if Some(sub_id) == self.ws_sub {
                     self.workspace.apply_snapshot(snapshot);
                     self.on_workspace_snapshot(cx);
+                    self.sync_request_subs();
                     self.refresh_selection(cx);
                     cx.notify();
+                } else if let Some((id, pending)) = self.request_subs.as_mut().and_then(|subs| subs.get_mut(&sub_id)) {
+                    if let Snapshot::Thread { requests, .. } = snapshot {
+                        *pending = requests.into_iter().filter(|r| r.thread_id == *id && r.status == RequestStatus::Open).collect();
+                        cx.notify();
+                    }
                 } else if let Some(id) = self.subs.get(&sub_id)
                     && let Some(entity) = self.threads.get(id)
                 {
@@ -1130,6 +1179,7 @@ impl AppStore {
                         _ => false,
                     };
                     if self.workspace.apply_event(&event) {
+                        self.sync_request_subs();
                         if moved {
                             self.refresh_selection(cx);
                         }
@@ -1154,6 +1204,16 @@ impl AppStore {
                         // Deleted (here or from another window or agent).
                         if let Event::ThreadDeleted { thread_id } = &event.event {
                             self.forget_thread(thread_id, cx);
+                        }
+                        cx.notify();
+                    }
+                } else if let Some((id, pending)) = self.request_subs.as_mut().and_then(|subs| subs.get_mut(&sub_id)) {
+                    if let Event::RequestOpened { request } | Event::RequestUpdated { request } = event.event
+                        && request.thread_id == *id
+                    {
+                        pending.retain(|r| r.id != request.id);
+                        if request.status == RequestStatus::Open {
+                            pending.push(request);
                         }
                         cx.notify();
                     }
