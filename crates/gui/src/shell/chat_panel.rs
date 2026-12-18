@@ -43,8 +43,6 @@ pub struct ShownChat {
     pub dir: String,
     /// Where the project is in the engine's list.
     pub index: usize,
-    /// The workspace it shows: its original, or the one of the thread its chat shows.
-    pub workspace: Option<WorkspaceId>,
 }
 
 /// What a chat asked to show from the title bar while it was not open yet does once
@@ -110,7 +108,6 @@ impl ChatPanel {
     pub(super) fn show(&mut self, active: Option<ShownChat>, visible: bool, selection: Option<ChatSelection>, listed: &[ChatProject], window: &mut Window, cx: &mut Context<Self>) {
         self.chats.retain(|project, _| listed.contains(project));
         self.active = active.as_ref().map(|chat| chat.project.clone());
-        self.shown_workspace = active.as_ref().and_then(|chat| chat.workspace);
         let reveal = matches!(selection, Some(ChatSelection::Reveal(_)));
         let chat = active.filter(|_| visible || reveal);
         let before = std::mem::replace(&mut self.shown, chat.as_ref().filter(|_| visible).map(|chat| chat.project.clone()));
@@ -135,17 +132,22 @@ impl ChatPanel {
                 None => {}
             }
         }
-        self.show_git(cx);
         cx.notify();
+    }
+
+    /// A notice hides the previous checkout, including its branch and change count.
+    pub(super) fn show_workspace(&mut self, workspace: Option<WorkspaceId>, cx: &mut App) {
+        self.shown_workspace = workspace;
+        self.show_git(cx);
     }
 
     /// Have the chat of the project shown list the branch and changed files of the
     /// workspace the project shows, as read last.
     fn show_git(&self, cx: &mut App) {
-        let (Some(chat), Some(workspace)) = (self.active.as_ref().and_then(|active| self.chats.get(active)), self.shown_workspace) else {
-            return;
-        };
-        chat.set_git(self.git.get(&workspace).cloned().flatten(), cx);
+        if let Some(chat) = self.active.as_ref().and_then(|active| self.chats.get(active)) {
+            let git = self.shown_workspace.and_then(|id| self.git.get(&id)).cloned().flatten();
+            chat.set_git(git, cx);
+        }
     }
 
     /// Forget what was read of workspaces no longer `loaded`.

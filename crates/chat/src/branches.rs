@@ -7,7 +7,7 @@ use std::path::PathBuf;
 
 use agent_chat_connect::{set_thread_branch, thread_workspace};
 use code_code_core::Ide;
-use code_code_core::chat::{ChatLink, open_here};
+use code_code_core::chat::ChatLink;
 use code_code_core::ide::{checkout_root, checkout_switched};
 use code_code_core::plugin::remote::{LocalFuture, ThreadTarget};
 use code_code_core::runtime::Model;
@@ -59,5 +59,6 @@ pub fn thread_branch(ide: &Model<Ide>, ix: usize, thread: ThreadId, revision: u6
         return Box::pin(async move { remote.call_thread_tool(target, SWITCH_THREAD_BRANCH.to_string(), args).await.map(drop) });
     }
     let ide = ide.clone();
-    Box::pin(async move { switch_thread_branch(&ide, open_here()?, thread, revision, Some(branch)).await })
+    let link = ide.read().open_chat(None);
+    Box::pin(async move { switch_thread_branch(&ide, link.await?, thread, revision, Some(branch)).await })
 }

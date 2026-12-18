@@ -6,7 +6,7 @@ use std::future::ready;
 use std::path::PathBuf;
 use std::rc::Rc;
 
-use code_code_core::events::{Event, FrontendId, WorkspaceId};
+use code_code_core::events::{FrontendId, WorkspaceId};
 use code_code_core::plugin::remote::{Connection, LocalFuture, RemoteProject, RemoteProjectInfo, RemoteWorkspace, ThreadTarget};
 use code_code_core::plugin::view::{Form, FormValues};
 use code_code_core::plugin::{PreparedThread, ThreadChoices};
@@ -91,15 +91,7 @@ impl RemoteWorkspace for CodeCodeWorkspace {
             return;
         }
         let host = self.reach.host(&self.machine);
-        self.replica.update(Replica::reconnect);
-        let (replica, events) = (self.replica.clone(), self.reach.events.clone());
-        runtime::spawn(async move {
-            if let Err(error) = host.attach(&replica).await {
-                replica.update(|replica| replica.go_offline(format!("{error:#}")));
-                events.emit(Event::WorkspaceChanged(replica.read().id()));
-            }
-        })
-        .detach();
+        runtime::spawn(host.attach(&self.replica)).detach();
     }
 
     fn disconnect(&self) {

@@ -219,6 +219,12 @@ impl ScriptedMachine {
         gate
     }
 
+    /// Whether the request held by the last `hold_next(name)` has arrived.
+    #[cfg(test)]
+    pub fn received_held(&self, name: &str) -> bool {
+        !self.inner.lock().held.contains_key(name)
+    }
+
     /// How many times the tool `name` was run (`{name} in a thread` on the
     /// workspace of a chat's thread), a project asked to open (`OpenProject`),
     /// or a chat opened (`OpenChat`) or closed (`CloseChat`).
@@ -340,7 +346,9 @@ impl ScriptedMachine {
     /// code-code refuses it.
     async fn check_revision(&self, request: &Request) -> Result<()> {
         let (thread, expected) = match request {
-            Request::ThreadTool { thread_id, expected_revision: Some(expected), .. } | Request::AttachThread { thread_id, expected_revision: Some(expected), .. } => (thread_id, *expected),
+            Request::ThreadTool { thread_id, expected_revision, .. } | Request::AttachThread { thread_id, expected_revision, .. } => {
+                (thread_id, code_code_remote_protocol::required_revision(*expected_revision)?)
+            }
             _ => return Ok(()),
         };
         let revision = self.inner.host.workspace_revision(thread.clone()).await?;
@@ -806,6 +814,9 @@ fn files_under(dir: &Path, files: &mut Vec<PathBuf>) -> Result<()> {
     let mut inside: Vec<PathBuf> = read.filter_map(|entry| entry.ok()).map(|entry| entry.path()).collect();
     inside.sort();
     for path in inside {
+        if path.file_name().is_some_and(|name| name == ".git") {
+            continue;
+        }
         match path.is_dir() {
             true => files_under(&path, files)?,
             false => files.push(path),

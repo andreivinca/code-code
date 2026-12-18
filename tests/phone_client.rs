@@ -24,6 +24,7 @@ struct Computer {
     /// The folder by its real path, as code-code names folders: macOS's
     /// temporary folder is reached through a link.
     root: PathBuf,
+    port: u16,
     /// `code-code serve`, stopped when dropped.
     _server: Child,
 }
@@ -46,7 +47,7 @@ impl Computer {
         std::fs::create_dir_all(&config).unwrap();
         std::fs::write(config.join("state.json"), format!("{{\"mcp_port\":{port}}}")).unwrap();
         let server = code_code(&root).arg("serve").arg(root.join("home/work/api")).spawn().unwrap();
-        let computer = Self { _folder: folder, root, _server: server };
+        let computer = Self { _folder: folder, root, port, _server: server };
         let endpoint = app_dir(&computer.root, "run").join("remote.json");
         let started = tokio::time::Instant::now();
         while !endpoint.exists() {
@@ -85,6 +86,7 @@ fn code_code(root: &Path) -> Command {
     let mut command = Command::new(env!("CARGO_BIN_EXE_code-code"));
     command
         .env("HOME", dir("home"))
+        .env("AGENT_CHAT_HOME", dir("chat"))
         .env("XDG_CONFIG_HOME", dir("config"))
         .env("XDG_DATA_HOME", dir("data"))
         .env("XDG_RUNTIME_DIR", dir("run"))
@@ -95,6 +97,35 @@ fn code_code(root: &Path) -> Command {
         .stderr(Stdio::null())
         .kill_on_drop(true);
     command
+}
+
+/// An external HTTP client with no thread or folder uses the active project's
+/// original files without opening the chat host.
+#[tokio::test]
+async fn external_http_tools_need_no_chat_host() {
+    use std::io::{Read as _, Write as _};
+    use serde_json::{Value, json};
+
+    let computer = Computer::start().await;
+    let api = computer.home().join("work/api");
+    let file = api.join("external.txt");
+    let body = json!([
+        { "jsonrpc": "2.0", "id": 1, "method": "initialize" },
+        { "jsonrpc": "2.0", "id": 2, "method": "tools/call", "params": { "name": "get_status", "arguments": {} } },
+        { "jsonrpc": "2.0", "id": 3, "method": "tools/call", "params": { "name": "write_file", "arguments": { "path": file, "text": "external" } } }
+    ]).to_string();
+    let mut stream = std::net::TcpStream::connect(("127.0.0.1", computer.port)).unwrap();
+    stream.set_read_timeout(Some(PATIENCE)).unwrap();
+    write!(stream, "POST /mcp HTTP/1.1\r\nHost: localhost\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}", body.len()).unwrap();
+    let mut answer = String::new();
+    stream.read_to_string(&mut answer).unwrap();
+    let result: Value = serde_json::from_str(answer.split_once("\r\n\r\n").unwrap().1).unwrap();
+    assert!(result[0]["result"]["instructions"].is_string(), "{result}");
+    let status: Value = serde_json::from_str(result[1]["result"]["content"][0]["text"].as_str().unwrap()).unwrap();
+    assert_eq!(status["project"], json!(api));
+    assert_eq!(result[2]["result"]["isError"], false, "{result}");
+    assert_eq!(std::fs::read_to_string(file).unwrap(), "external");
+    assert!(!computer.root.join("chat").exists());
 }
 
 #[tokio::test]

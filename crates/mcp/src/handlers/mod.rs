@@ -351,7 +351,7 @@ mod tests {
 
     use loft_protocol::ChatRole;
 
-    use super::{Asker, answer, call_tool};
+    use super::{AgentTools as _, Asker, RemoteCalls, answer, call_tool};
     use crate::caller::{Origin, Threads};
     use crate::{Tool, ToolArgs, ToolId};
 
@@ -595,6 +595,39 @@ mod tests {
     }
 
     #[test]
+    fn a_remote_thread_call_writes_only_in_its_bound_workspace() {
+        let agent = WorktreeAgent::new();
+        let tools = RemoteCalls::new(&agent.ide, Vec::new());
+        let record = runtime::block_on(agent.threads.of(&agent.origin)).unwrap().unwrap();
+        let binding = record.binding.unwrap();
+        let write = |args| runtime::block_on(tools.call_in_thread(binding.clone(), Tool::WriteFile.name().into(), args));
+        let mine = agent.mine.join("lib.rs");
+        write(json!({ "project": agent.app, "path": mine, "text": "remote" })).unwrap();
+        assert_eq!(std::fs::read_to_string(&mine).unwrap(), "remote");
+        assert_eq!(std::fs::read_to_string(agent.app.join("lib.rs")).unwrap(), "original\n");
+        let other = agent.shown.join("other.rs");
+        let refused = write(json!({ "project": agent.shown, "path": other, "text": "wrong" })).unwrap_err();
+        assert!(refused.contains("another project"), "{refused}");
+        let refused = write(json!({ "machine": "other", "path": other, "text": "wrong" })).unwrap_err();
+        assert!(refused.contains("cannot name a machine"), "{refused}");
+        assert!(!other.exists());
+    }
+
+    #[test]
+    fn exporting_a_view_checks_the_destination_before_reading_the_grid() {
+        let agent = WorktreeAgent::new();
+        let args = json!({ "project": agent.app, "path": agent.app.join("rows.csv"), "format": "csv", "view": "rows" });
+        let binding = runtime::block_on(agent.threads.of(&agent.origin)).unwrap().unwrap().binding;
+        let args = ToolArgs::new(args);
+        let route = runtime::block_on(super::Route::of(&agent.ide, &ToolId::Server(Tool::ExportView), &args, Asker::of(binding, None))).unwrap();
+        let super::Route::Here(target) = route else {
+            panic!("the view must be read here");
+        };
+        let refused = runtime::block_on(super::views::export_view(&target, &args)).unwrap_err();
+        assert!(refused.to_string().contains("not in the worktree"), "{refused:#}");
+    }
+
+    #[test]
     fn a_thread_whose_project_closed_acts_on_no_other() {
         let agent = WorktreeAgent::new();
         agent.call(Tool::GetStatus, json!({})).unwrap();
@@ -681,6 +714,47 @@ mod tests {
         assert_eq!(heard["closed"], json!(false));
         let heard = agent.call_as_another(Tool::WaitForEvents, json!({ "project": agent.app, "since": next, "events": ["file_edited"], "timeout_seconds": 5 })).unwrap();
         assert_eq!(edited(&heard), vec![theirs], "{heard}");
+    }
+
+    #[test]
+    fn a_wait_distinguishes_two_plugin_instances_at_the_same_path() {
+        use code_code_core::plugin::fixture::{self, NotebookPlugin};
+
+        let scratch = Scratch::new("notebook-events");
+        std::fs::create_dir_all(&scratch.0).unwrap();
+        let dir = code_code_core::paths::canonical(&scratch.0).unwrap();
+        std::fs::write(dir.join(fixture::MARKER), "").unwrap();
+        let ide = Ide::in_memory(Plugins::new(vec![Box::new(NotebookPlugin)], Vec::new()));
+        ide.update(|ide| ide.open_project(dir.clone())).unwrap();
+        let tools = RemoteCalls::new(&ide, Vec::new());
+        let call = |thread: &str, tool: Tool, args| {
+            let binding = ThreadBinding {
+                thread: thread.into(),
+                project: dir.clone(),
+                kind: fixture::KIND.into(),
+                choice: fixture::SCRATCH.into(),
+                provisioning: Provisioning::NewInstance,
+                settings: None,
+                label: None,
+                cwd: dir.clone(),
+                checkout: None,
+                state: BindingState::Ready,
+                revision: 1,
+            };
+            runtime::block_on(tools.call_in_thread(binding, tool.name().into(), args)).unwrap()
+        };
+        let file = dir.join("note.txt");
+        std::fs::write(&file, "original").unwrap();
+        let since = ide.read().activity().read().next_seq();
+        for thread in ["a", "b"] {
+            call(thread, Tool::WriteFile, json!({ "path": file, "text": thread, "save": false }));
+        }
+        let wait = json!({ "since": since, "events": ["file_edited"], "timeout_seconds": 2 });
+        let a = call("a", Tool::WaitForEvents, wait.clone());
+        let b = call("b", Tool::WaitForEvents, wait);
+        assert_eq!(a["events"].as_array().unwrap().len(), 1, "{a}");
+        assert_eq!(b["events"].as_array().unwrap().len(), 1, "{b}");
+        assert_ne!(a["events"], b["events"]);
     }
 
     #[test]

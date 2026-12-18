@@ -112,6 +112,9 @@ temporary folders and fake agents, never on the user's chat home:
   display needed, with a host inside the test (`Ide::reach_chat_here`) whose agent answers at
   once: the chat and the IDE below it show the same thread, the last one picked, in the folder
   it works in, with its Changes, files and commands there, and a notice where it cannot;
+- the window shortcuts (`crates/gui/src/shell/tests/program.rs`) use a test plugin. Build and
+  Run execute Git in the selected checkout. F5 reaches debugger setup there and stops before
+  starting an adapter. Both run shortcuts are blocked behind a workspace notice.
 - the phone (`mobile/rust/src/phone/tests.rs`): tapped through on the scripted machine, which
   answers threads' requests as code-code does, with core's own choices and checks.
 
@@ -133,8 +136,10 @@ SSH by hand, and say which were not checked.
 See "Adding a plugin" in [architecture.md](architecture.md#adding-a-plugin): a crate under
 `crates/plugins/` implementing `ProjectPlugin` and `ProjectModel`, added to the workspace
 members and registered in `plugins()` in `src/main.rs`. Its MCP tools come from
-`ProjectPlugin::agent_tools` and `ProjectModel::call_agent_tool`; document them in
-[mcp.md](mcp.md).
+`ProjectPlugin::agent_tools` and `ProjectModel::call_agent_tool`. Document them in
+[mcp.md](mcp.md). If a tool reads or writes files directly, return their absolute paths
+from `ProjectModel::agent_tool_paths`, including destinations derived from project settings.
+MCP checks the paths against the thread's workspace before invoking the tool.
 
 ## Adding a palette or a status bar button
 

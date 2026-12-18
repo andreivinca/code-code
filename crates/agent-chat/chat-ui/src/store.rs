@@ -1371,17 +1371,35 @@ impl AppStore {
         !self.ws_ready || self.folder.is_none() || self.workspace_moving(id)
     }
 
-    pub(crate) fn refresh_selection(&self, cx: &mut Context<Self>) {
+    /// A snapshot or a folder lookup can complete a request made during restore.
+    pub(crate) fn refresh_selection(&mut self, cx: &mut Context<Self>) {
         if let Some(thread_id) = self.requested_thread().cloned() {
+            self.show_listed(&thread_id, cx);
             cx.emit(StoreEvent::SelectWorkspace { thread_id });
         }
     }
 
-    /// Show thread `id`. An embedding IDE is asked to show its workspace too, a notice
-    /// standing in place of the editors till it does.
+    /// Show a known conversation immediately while the IDE resolves its files.
     pub fn select_thread(&mut self, id: ThreadId, cx: &mut Context<Self>) {
-        self.accept_selection(id, cx);
-        self.refresh_selection(cx);
+        if matches!(self.selection, Selection::Immediate) {
+            self.display_thread(Some(id), cx);
+        } else {
+            self.selection = Selection::Thread(id);
+            self.refresh_selection(cx);
+        }
+    }
+
+    /// A file reveal already selected the IDE workspace. Do not echo it to the shell.
+    pub(crate) fn reveal_presented(&mut self, id: ThreadId, cx: &mut Context<Self>) {
+        self.selection = Selection::Thread(id.clone());
+        self.show_listed(&id, cx);
+    }
+
+    /// A requested ID may come from MCP or saved state. Only subscribe, mark read and
+    /// enable the composer once the host confirms it belongs to this project.
+    fn show_listed(&mut self, id: &ThreadId, cx: &mut Context<Self>) {
+        let listed = self.ws_ready && self.listed_threads().any(|thread| &thread.id == id);
+        self.display_thread(listed.then(|| id.clone()), cx);
     }
 
     /// Leave the selection without unloading thread state or unsent messages.
@@ -1389,18 +1407,17 @@ impl AppStore {
         if !matches!(self.selection, Selection::Immediate) {
             self.selection = Selection::Original;
         }
-        let left = self.selected.take();
-        self.follow_selection(left);
-        cx.notify();
+        self.display_thread(None, cx);
     }
 
-    /// Apply a verified selection without asking the embedder to resolve it again.
-    pub fn accept_selection(&mut self, id: ThreadId, cx: &mut Context<Self>) {
-        if !matches!(self.selection, Selection::Immediate) {
-            self.selection = Selection::Thread(id.clone());
+    fn display_thread(&mut self, id: Option<ThreadId>, cx: &mut Context<Self>) {
+        if self.selected == id {
+            return;
         }
-        self.ensure_thread(&id, cx);
-        let left = self.selected.replace(id);
+        if let Some(id) = &id {
+            self.ensure_thread(id, cx);
+        }
+        let left = std::mem::replace(&mut self.selected, id);
         self.follow_selection(left);
         cx.notify();
     }
@@ -1887,7 +1904,8 @@ impl AppStore {
 
     /// A failed or pending choice also holds commands, queue and steering messages.
     fn can_send(&mut self, thread: &ThreadId, cx: &mut Context<Self>) -> bool {
-        let switching = !matches!(self.selection, Selection::Immediate) && self.requested_thread() != Some(thread);
+        let switching = !matches!(self.selection, Selection::Immediate)
+            && (self.requested_thread() != Some(thread) || self.selected.as_ref() != Some(thread));
         if switching || self.workspace_moving(thread) {
             self.fail("Wait for the thread's workspace to open before sending.", cx);
             return false;

@@ -242,8 +242,9 @@ pub(super) async fn export_view(target: &Target, args: &ToolArgs) -> anyhow::Res
         forwarded.insert("save_on".into(), "local".into());
         return remote.call_tool(Tool::ExportView.name().to_string(), Value::Object(forwarded)).await;
     }
+    let destination = target.optional_path(args, "path")?;
     let (text, rows) = export_grid(&*handle.read(), view, format)?;
-    match args.path("path") {
+    match destination {
         Some(path) => {
             std::fs::write(&path, text).map_err(|error| anyhow::anyhow!("Could not write {}: {error}", path.display()))?;
             Ok(json!({ "path": path, "rows": rows }))

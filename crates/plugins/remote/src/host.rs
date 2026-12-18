@@ -14,7 +14,7 @@ use std::time::Duration;
 
 use code_code_core::chat::ChatLink;
 use code_code_core::events::{DocumentId, Event, Events, FrontendId, WorkspaceId};
-use code_code_core::plugin::remote::{Connection, Opening, RemoteCloseReview, RemoteProjectInfo, ReviewedClose, ThreadTarget};
+use code_code_core::plugin::remote::{Connection, LocalFuture, Opening, RemoteCloseReview, RemoteProjectInfo, ReviewedClose, ThreadTarget};
 use code_code_core::plugin::view::{Form, FormValues};
 use code_code_core::plugin::{PreparedThread, ThreadChoices};
 use code_code_core::runtime::{self, Model, WeakModel};
@@ -102,14 +102,30 @@ struct PendingRequest {
 enum Then {
     /// A request that attaches a workspace: the copy to fill once answered, and what
     /// the copy was of when asked, which it is to be still.
-    Attach(WeakModel<Replica>, CopyOf),
+    Attach(Attachment, CopyOf),
     /// A request that opens a tunnel: where what comes through it goes.
     OpenTunnel(Sender<Incoming>),
     /// A request that opens a chat: where the frames the host says go.
     OpenChat(Sender<String>),
     /// An edit of a document's text: the copy that shows the document unsaved until
     /// the edit is answered.
-    Edit(WeakModel<Replica>, DocumentId),
+    Edit(Attachment, DocumentId),
+}
+
+/// A response belongs to the attachment that sent the request.
+struct Attachment {
+    copy: WeakModel<Replica>,
+    generation: u64,
+}
+
+impl Attachment {
+    fn of(copy: &Model<Replica>) -> Self {
+        Self { copy: copy.downgrade(), generation: copy.read().generation() }
+    }
+
+    fn upgrade(&self) -> Option<Model<Replica>> {
+        self.copy.upgrade().filter(|copy| copy.read().generation() == self.generation)
+    }
 }
 
 /// Where a list the machine sends each time it changes goes, while the connection
@@ -545,11 +561,24 @@ impl Host {
 
     /// Show in `copy` the workspace it is the copy of there, kept up to date from now
     /// on; a thread's only from a machine that checks where the thread works.
-    pub(crate) async fn attach(self: &Rc<Self>, copy: &Model<Replica>) -> anyhow::Result<()> {
-        copy.update(|copy| copy.set_host(self.clone()));
+    pub(crate) fn attach(self: &Rc<Self>, copy: &Model<Replica>) -> LocalFuture<anyhow::Result<()>> {
+        copy.update(|copy| copy.reconnect(self.clone()));
+        let (host, copy, generation) = (self.clone(), copy.clone(), copy.read().generation());
+        Box::pin(async move {
+            let result = host.start_attach(&copy, generation).await;
+            if let Err(error) = &result && copy.read().generation() == generation {
+                copy.update(|copy| copy.go_offline(format!("{error:#}")));
+                host.events.emit(Event::WorkspaceChanged(copy.read().id()));
+            }
+            result
+        })
+    }
+
+    async fn start_attach(&self, copy: &Model<Replica>, generation: u64) -> anyhow::Result<()> {
         if *copy.read().of() != CopyOf::Project {
             self.ensure_validated("show a chat thread's workspace").await?;
         }
+        anyhow::ensure!(copy.read().generation() == generation, "The workspace was disconnected");
         let answer = self.request_attach(copy)?;
         self.ask_in_time(answer).await.map(|_| ())
     }
@@ -563,12 +592,14 @@ impl Host {
             CopyOf::Thread(Some(target)) => Request::AttachThread { project_path: path, thread_id: target.thread.clone(), expected_revision: Some(target.revision) },
             CopyOf::Thread(None) => anyhow::bail!("No thread of the chat works in this workspace any more"),
         };
-        Ok(self.request_then(request, Then::Attach(copy.downgrade(), asked)))
+        Ok(self.request_then(request, Then::Attach(Attachment::of(copy), asked)))
     }
 
     /// Stop showing in `copy` the workspace it was attached to.
     pub(crate) fn detach(&self, copy: &Model<Replica>) {
-        if let Some(workspace) = copy.read().remote_id() {
+        let workspace = copy.read().remote_id();
+        copy.update(Replica::disconnect);
+        if let Some(workspace) = workspace {
             self.release(workspace, Some(copy));
         }
     }
@@ -662,7 +693,7 @@ impl Host {
         let answer = match command {
             WorkspaceCommand::SetDocumentText { id, text } => {
                 let TextEdit { base, delta } = copy.update(|copy| copy.edit(id, text));
-                self.request_then(Request::EditDocument { workspace, id, base, delta }, Then::Edit(copy.downgrade(), id))
+                self.request_then(Request::EditDocument { workspace, id, base, delta }, Then::Edit(Attachment::of(copy), id))
             }
             command => self.request(Request::Command { workspace, command }),
         };
@@ -847,8 +878,11 @@ impl Host {
     /// The copy no longer matches: let go of what it shows and attach it again, which
     /// sends all of it.
     fn resync(&self, copy: &Model<Replica>) {
+        let Some(host) = copy.read().host().cloned() else {
+            return;
+        };
         self.detach(copy);
-        self.attach_again(copy);
+        runtime::spawn(host.attach(copy)).detach();
     }
 
     /// Attach `copy` again as it is now; it goes offline, saying why, when it cannot.
@@ -935,7 +969,7 @@ mod tests {
 
     use code_code_core::Ide;
     use code_code_core::events::{Events, FrontendId};
-    use code_code_core::ide::ThreadBinding;
+    use code_code_core::ide::{ThreadBinding, ThreadCheckout};
     use code_code_core::paths;
     use code_code_core::plugin::fixture::{self, NotebookPlugin};
     use code_code_core::plugin::remote::{AgentTools, Connection, ThreadTarget};
@@ -978,7 +1012,11 @@ mod tests {
 
         /// A connection to a session of the machine there, in this process.
         fn connected(&self) -> Rc<Host> {
-            let (to_session, from_session) = session_in_process(&self.ide, self.tools());
+            self.connected_with(self.tools())
+        }
+
+        fn connected_with(&self, tools: Rc<dyn AgentTools>) -> Rc<Host> {
+            let (to_session, from_session) = session_in_process(&self.ide, tools);
             let _ = to_session.try_send(protocol::hello());
             let (out, outgoing) = unbounded::<Value>();
             let (to_host, incoming) = unbounded::<Incoming>();
@@ -1048,9 +1086,58 @@ mod tests {
         let first = there.edit("first.txt");
         assert!(shows(&one, &first) && shows(&two, &first), "a copy missed a change");
         host.detach(&one);
+        assert!(runtime::block_on(host.send(&one, super::WorkspaceCommand::SaveAll)).is_err());
+        assert_eq!(std::fs::read_to_string(&first).unwrap(), "saved");
         let second = there.edit("second.txt");
         assert!(shows(&two, &second), "letting go of one copy stopped the other");
         assert!(!shows(&one, &second), "a copy let go of still followed");
+    }
+
+    #[test]
+    fn two_clients_edit_different_checkouts_of_one_project() {
+        let there = There::new("checkouts");
+        let git = |args: &[&str]| {
+            let output = std::process::Command::new("git").current_dir(&there.dir)
+                .args(["-c", "user.name=Test", "-c", "user.email=test@example.com"]).args(args).output().unwrap();
+            assert!(output.status.success(), "git {args:?}: {}", String::from_utf8_lossy(&output.stderr));
+        };
+        git(&["init", "-q", "-b", "main"]);
+        std::fs::write(there.dir.join("note.txt"), "original").unwrap();
+        git(&["add", "-A"]);
+        git(&["commit", "-q", "-m", "first"]);
+        let checkout = |name: &str| {
+            git(&["worktree", "add", "-q", "-b", name, name]);
+            let worktree = there.dir.join(name);
+            ThreadBinding {
+                provisioning: Provisioning::MappedCheckout,
+                choice: "worktree".into(),
+                cwd: worktree.clone(),
+                checkout: Some(ThreadCheckout { name: name.into(), worktree, branch: name.into(), base_branch: "main".into(), base_oid: String::new() }),
+                ..own_notebook(name, &there.dir)
+            }
+        };
+        let tools = Rc::new(Threads(vec![checkout("one"), checkout("two")]));
+        let open = |name: &str| {
+            let host = there.connected_with(tools.clone());
+            let copy = there.copy_of(name, 1);
+            runtime::block_on(host.attach(&copy)).unwrap();
+            let path = there.dir.join(name).join("note.txt");
+            runtime::block_on(host.send(&copy, super::WorkspaceCommand::OpenFile { path: path.clone(), focus: true })).unwrap();
+            assert!(shows(&copy, &path));
+            (host, copy)
+        };
+        let clients = [open("one"), open("two")];
+        assert_ne!(clients[0].1.read().remote_id(), clients[1].1.read().remote_id());
+        for ((host, copy), name) in clients.iter().zip(["one", "two"]) {
+            let id = copy.read().docs()[0].id();
+            runtime::block_on(host.send(copy, super::WorkspaceCommand::SetDocumentText { id, text: name.into() })).unwrap();
+            runtime::block_on(host.send(copy, super::WorkspaceCommand::SaveAll)).unwrap();
+        }
+        for name in ["one", "two"] {
+            assert_eq!(std::fs::read_to_string(there.dir.join(name).join("note.txt")).unwrap(), name);
+        }
+        assert_eq!(std::fs::read_to_string(there.dir.join("note.txt")).unwrap(), "original");
+        assert_eq!(there.ide.read().selected_thread(), None);
     }
 
     #[test]
@@ -1066,6 +1153,22 @@ mod tests {
         runtime::block_on(Host::ask(answer)).unwrap();
         assert!(matches!(late.read().connection(), Connection::Offline(reason) if reason.contains("No thread")), "{:?}", late.read().connection());
         assert!(host.workspaces.borrow().is_empty(), "an answer for what the copy no longer asks was kept");
+    }
+
+    #[test]
+    fn a_late_attachment_cannot_replace_the_new_connection() {
+        let there = There::new("reconnect");
+        let (old, new) = (there.connected(), there.connected());
+        let copy = there.copy_of("t1", 1);
+        let late = old.request_attach(&copy).unwrap();
+        old.detach(&copy);
+        let connecting = new.attach(&copy);
+        assert!(runtime::block_on(new.send(&copy, super::WorkspaceCommand::SaveAll)).is_err());
+        runtime::block_on(connecting).unwrap();
+        runtime::block_on(Host::ask(late)).unwrap();
+        assert!(old.workspaces.borrow().is_empty());
+        assert!(Rc::ptr_eq(copy.read().host().unwrap(), &new));
+        assert!(shows(&copy, &there.edit("current.txt")));
     }
 
     #[test]

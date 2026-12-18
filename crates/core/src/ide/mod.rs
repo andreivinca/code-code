@@ -324,7 +324,9 @@ impl Ide {
 
     fn new_workspace(&self, project: Option<project::Project>, session: Session) -> Model<Workspace> {
         let (events, state) = (self.events.clone(), self.state.clone());
-        Model::new_cyclic(|this| Workspace::new(this, project, session, events, state))
+        let workspace = Model::new_cyclic(|this| Workspace::new(this, project, session, events, state));
+        self.activity.update(|activity| activity.opened(&workspace.read()));
+        workspace
     }
 
     /// The workspace of the project at `ix`, loading it the first time. A remote

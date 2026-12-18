@@ -30,6 +30,9 @@ pub struct Replica {
     of: CopyOf,
     /// The connection to the other machine, once there is one.
     host: Option<Rc<Host>>,
+    /// Changes when the copy lets go of its attachment. Replies for an earlier
+    /// attachment cannot update the copy, even on the same connection.
+    generation: u64,
     /// The id the other machine gave the workspace, once attached.
     remote_id: Option<WorkspaceId>,
     /// Who this machine is to the other one, for the changes it makes there.
@@ -71,6 +74,7 @@ impl Replica {
             path,
             of,
             host: None,
+            generation: 0,
             remote_id: None,
             frontend: None,
             connection: Connection::Idle,
@@ -120,9 +124,18 @@ impl Replica {
         self.frontend
     }
 
-    /// `host` is the connection to the other machine from now on.
-    pub(crate) fn set_host(&mut self, host: Rc<Host>) {
-        self.host = Some(host);
+    pub(crate) fn generation(&self) -> u64 {
+        self.generation
+    }
+
+    /// Keep the last contents visible, but stop routing input through the old attachment.
+    pub(crate) fn disconnect(&mut self) {
+        self.generation += 1;
+        self.remote_id = None;
+        self.frontend = None;
+        self.unanswered_edits.clear();
+        self.host = None;
+        self.connection = Connection::Idle;
     }
 
     /// The other machine attached the workspace, which it knows as `remote_id`;
@@ -185,13 +198,16 @@ impl Replica {
     }
 
     /// Connecting again: say so where the status shows.
-    pub(crate) fn reconnect(&mut self) {
+    pub(crate) fn reconnect(&mut self, host: Rc<Host>) {
+        self.disconnect();
+        self.host = Some(host);
         self.data.status = format!("Connecting to {}...", self.machine);
         self.connection = Connection::Connecting;
     }
 
     /// The connection is gone: say so where the status shows.
     pub(crate) fn go_offline(&mut self, reason: String) {
+        self.disconnect();
         self.data.status = format!("Disconnected from {}: {reason}", self.machine);
         self.connection = Connection::Offline(reason);
     }
@@ -372,6 +388,8 @@ mod tests {
     fn attaching_again_drops_what_closed_while_away() {
         let mut copy = one_open_file();
         copy.go_offline("connection ended".into());
+        assert_eq!(copy.remote_id(), None);
+        assert_eq!(copy.frontend(), None);
         let now = WorkspaceData { status: "Ready".into(), ..WorkspaceData::default() };
         copy.attached(WorkspaceId::next(), Some(FrontendId::next()));
         copy.apply(now.update_from(&WorkspaceData::default(), &HashSet::new())).unwrap();

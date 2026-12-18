@@ -258,7 +258,6 @@ impl Shell {
         if selection.is_some() {
             self.notice = None;
         }
-        self.show_notice(cx);
         let title = {
             let ide = self.ide.read();
             ide.active().map(|ix| format!("{} - code-code", ide.projects()[ix].name()))
@@ -268,6 +267,7 @@ impl Shell {
         self.lead.update(cx, |panel, cx| panel.show(lead, &machines, window, cx));
         let (chat, visible, listed) = self.chats();
         self.chat.update(cx, |panel, cx| panel.show(chat, visible, selection, &listed, window, cx));
+        self.show_notice(cx);
         let folders = self.agent_folders();
         self.projects.update(cx, |panel, cx| panel.watch_agents(folders, cx));
         cx.notify();

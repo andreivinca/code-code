@@ -1,6 +1,6 @@
 # Thread workspaces implementation plan
 
-> **Historical design at `114778e`.** For work on the implementation at `2db5c44` and later, start with the [remediation plan](thread-workspaces-remediation.md) and D-35 in [decisions.md](decisions.md). They supersede the original defaults, header layout, worktree timing and branch controls below. Use the remaining acceptance cases as regression coverage.
+> **Historical design at `114778e`.** See D-35 in [decisions.md](decisions.md) for the current defaults, header layout, worktree creation and branch controls.
 
 ## Start here
 

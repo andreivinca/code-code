@@ -347,6 +347,13 @@ impl ProjectModel for DotNetProject {
         })
     }
 
+    fn agent_tool_paths(&self, name: &str, _args: &Value) -> anyhow::Result<Vec<PathBuf>> {
+        match name {
+            CREATE_STARTUP_CONFIGURATION => Ok(solution::launch_files(&self.solution.path).into()),
+            _ => Ok(Vec::new()),
+        }
+    }
+
     fn call_agent_tool(&mut self, name: &str, args: &Value, unsaved: &[PathBuf]) -> anyhow::Result<Value> {
         match name {
             CREATE_STARTUP_CONFIGURATION => self.create_startup_configuration(args, unsaved),

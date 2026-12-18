@@ -34,6 +34,12 @@ use smol::channel::Receiver;
 
 use crate::text::TextDelta;
 
+/// The revision a thread operation must check. Decode older clients' requests so
+/// they get an update message without losing their other operations.
+pub fn required_revision(expected: Option<u64>) -> anyhow::Result<u64> {
+    expected.ok_or_else(|| anyhow::anyhow!("Update the code-code client to send the thread's workspace revision"))
+}
+
 /// What a client says.
 #[derive(Serialize, Deserialize)]
 pub enum ClientMessage {
@@ -103,7 +109,7 @@ pub enum Request {
     /// shows the project's: the project's own when the thread shares it, else the
     /// thread's, opened if need be. The chat's host there says which; nothing shown
     /// there changes. Since protocol [`THREADS`]; since [`VALIDATED_THREADS`] refused
-    /// unless the thread still works where it did at `expected_revision`, when given.
+    /// unless the client supplies `expected_revision` and it still matches.
     AttachThread {
         project_path: PathBuf,
         thread_id: String,
@@ -453,12 +459,12 @@ mod tests {
     }
 
     #[test]
-    fn a_thread_s_workspace_is_attached_as_protocol_2_said_it_without_a_revision() {
+    fn a_protocol_2_attach_decodes_but_needs_an_update_to_run() {
         let asked = json!({ "Request": { "id": 4, "request": { "AttachThread": { "project_path": "/src/shop", "thread_id": "t1" } } } });
         let Ok(ClientMessage::Request { request: Request::AttachThread { expected_revision, .. }, .. }) = decode(asked.clone()) else {
             panic!("a protocol 2 attach did not read");
         };
-        assert_eq!(expected_revision, None);
+        assert!(super::required_revision(expected_revision).unwrap_err().to_string().contains("Update"));
         let unchecked = Request::AttachThread { project_path: "/src/shop".into(), thread_id: "t1".into(), expected_revision: None };
         assert_eq!(encode(&ClientMessage::Request { id: 4, request: unchecked }).unwrap(), asked, "a protocol 2 server reads it as it did");
 

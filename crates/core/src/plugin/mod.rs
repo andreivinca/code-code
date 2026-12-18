@@ -362,6 +362,12 @@ pub trait ProjectModel {
         None
     }
 
+    /// Files the tool reads or writes directly, including paths derived from the project.
+    /// MCP checks these against the caller's workspace before running the tool.
+    fn agent_tool_paths(&self, _name: &str, _args: &Value) -> anyhow::Result<Vec<PathBuf>> {
+        Ok(Vec::new())
+    }
+
     /// Run the plugin's agent tool `name`. `unsaved` are the files with unsaved changes.
     fn call_agent_tool(&mut self, name: &str, _args: &Value, _unsaved: &[PathBuf]) -> anyhow::Result<Value> {
         anyhow::bail!("{} has no tool {name}", self.name())

@@ -206,7 +206,7 @@ impl ChatView {
 
     /// Reveal the conversation already presented by the IDE, without a second selection.
     pub fn reveal_presented(&mut self, thread: loft_protocol::ThreadId, cx: &mut Context<Self>) {
-        self.store.update(cx, |store, cx| store.accept_selection(thread, cx));
+        self.store.update(cx, |store, cx| store.reveal_presented(thread, cx));
         self.screen = Screen::Chat;
         cx.notify();
     }

@@ -668,8 +668,8 @@ Short records of choices that are not obvious from the code. Newest last.
   than shown the project instead. The thread switch moves to the window's title bar, since it
   chooses what the project shows as well as what the chat shows; the thread's title stays in
   the chat's header, with where the thread works.
-- **Follow-up (remediation, [plan](thread-workspaces-remediation.md)):** where a thread works has
-  a revision, which the host raises at each change. A move before the first message
+- The host increments the workspace revision whenever a thread changes where it works.
+  A move before the first message
   (`ChooseThreadWorkspace`, which makes a worktree chosen at once), the first message
   (`SendMessageAt`) and an action on the thread's workspace from another machine (`AttachThread`,
   `ThreadTool`, remote protocol 3) name the revision they were made for, and are refused, changing
@@ -693,10 +693,11 @@ Short records of choices that are not obvious from the code. Newest last.
 
 ### D-35 implementation boundaries
 
-- Desktop navigation has one generation in `Ide`. The chat requests a thread and the shell
-  resolves its owner and workspace revision. Committing the selection also accepts the chat
-  request. An MCP file reveal already has a resolved workspace and sends the panel a single
-  `Reveal` without opening a hidden panel or starting another selection. A newer observation
+- Desktop navigation has one generation in `Ide`. A project chat subscribes to a requested
+  thread once the host lists it for that project. The conversation can appear while the shell
+  resolves its workspace. A notice covers the previous editors and hides their Git status
+  until the workspace opens. An MCP file reveal already has a resolved workspace and sends the
+  panel a single `Reveal` without opening a hidden panel or starting another selection. A newer observation
   invalidates old handles even when the new destination cannot be opened. Loaded buffers stay
   in their project's registry.
 - The host applies the same ownership check to explicit IDs and to `ListChatThreads` before
@@ -707,6 +708,9 @@ Short records of choices that are not obvious from the code. Newest last.
   return to Local. On first adoption, recovery verifies the planned checkout and starting
   commit. A failed move holds the unsent message until a new choice succeeds or the user
   confirms the exact current revision. Confirmation never sends the message.
+- Remote thread operations require a workspace revision. Older clients can still use ordinary
+  project tools. Each replica drops its server workspace ID on disconnect and ignores late
+  replies from the previous attachment, even when it reconnects to the same server.
 - The IDE checks unsaved documents on the project machine. `SetThreadBranchAt` carries the
   observed revision through to the host actor. Older clients must update to switch a versioned
   thread. MCP clients choose Local or a pre-existing worktree separately from switching its

@@ -157,15 +157,13 @@ impl Shell {
                         let Some(mut notice) = shown.notice(&live) else {
                             return;
                         };
-                        live.update(cx, |store, cx| store.accept_selection(thread.clone(), cx));
                         notice.actions.push(self.original_action(&project, &shell));
                         notice
                     }
                     Err(error) => self.unavailable_notice(&project, thread.clone(), store.clone(), &error, cx),
                 }
             }
-            ShownThread::Bound(binding) if self.ide.read().presents(&project, &binding.thread, binding.revision) => {
-                live.update(cx, |store, cx| store.accept_selection(thread, cx));
+            ShownThread::Bound(binding) if binding.checkout.is_none() && self.ide.read().presents(&project, &binding.thread, binding.revision) => {
                 self.notice = None;
                 self.show_notice(cx);
                 return;
@@ -202,7 +200,6 @@ impl Shell {
         {
             return;
         }
-        store.update(cx, |store, cx| store.accept_selection(ticket.thread.clone(), cx));
         match resolved.and_then(|resolved| self.ide.update(|ide| ide.commit_selection(ticket.generation, &resolved))) {
             Ok(()) => self.notice = None,
             Err(error) => {
@@ -277,6 +274,8 @@ impl Shell {
             ide.active().map(|ix| chat_project(&ide, ix))
         };
         let notice = self.notice.as_ref().filter(|(owner, _)| Some(owner) == shown.as_ref()).map(|(_, notice)| notice.clone());
+        let visible = self.shown.filter(|_| notice.is_none());
+        self.chat.update(cx, |panel, cx| panel.show_workspace(visible, cx));
         for (id, view) in &self.views {
             let notice = notice.clone().filter(|_| Some(*id) == self.shown);
             view.update(cx, |view, cx| view.set_notice(notice, cx));

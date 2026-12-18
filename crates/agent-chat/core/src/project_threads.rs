@@ -1334,7 +1334,22 @@ mod tests {
         assert!(lead_threads.contains(&lead.id.0) && lead_threads.contains(&legacy.id.0));
         assert!(!lead_threads.contains(&mine.id.0) && !lead_threads.contains(&theirs.id.0));
 
+        // A busy sibling in the same folder cannot crowd out this project's history.
+        let newer = (0..201).map(|i| {
+            let mut thread = theirs.clone();
+            thread.id = ThreadId::new();
+            thread.updated_at_ms = legacy.updated_at_ms + i + 1;
+            thread.ide_binding.as_mut().unwrap().request_id = format!("other-{i}");
+            loft_protocol::Event::ThreadCreated { thread }
+        });
+        host.core.commit(newer.collect()).unwrap();
         let owner = mine.ide_binding.clone().unwrap().project_path;
+        let chats = listed(host.core.handle(Request::ListChatThreads {
+            project_id: host.project.clone(),
+            owner: Some(owner.clone()),
+            elsewhere: Vec::new(),
+        }).await);
+        assert!(chats.contains(&mine.id.0) && chats.contains(&legacy.id.0));
         let listed = listed(
             host.core
                 .handle(Request::ListProjectThreads {

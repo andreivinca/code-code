@@ -173,8 +173,7 @@ impl Shell {
     pub(super) fn chats(&self) -> (Option<ShownChat>, bool, Vec<ChatProject>) {
         let ide = self.ide.read();
         let project = |ix: usize| chat_project(&ide, ix);
-        let workspace = ide.current().map(|handle| handle.id());
-        let active = ide.active().map(|ix| ShownChat { project: project(ix), kind: ide.projects()[ix].kind().to_string(), dir: ide.projects()[ix].dir().to_string_lossy().into_owned(), index: ix, workspace });
+        let active = ide.active().map(|ix| ShownChat { project: project(ix), kind: ide.projects()[ix].kind().to_string(), dir: ide.projects()[ix].dir().to_string_lossy().into_owned(), index: ix });
         (active, ide.chat_shown().is_some(), (0..ide.projects().len()).map(project).collect())
     }
 

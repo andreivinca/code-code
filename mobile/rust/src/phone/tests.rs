@@ -1429,12 +1429,8 @@ fn a_new_thread_is_made_where_the_person_chose_it_works(cx: &mut TestAppContext)
     assert!(moved.is_err(), "a thread that started moved");
 }
 
-/// A new thread of a Git project starts at once in the project's checkout, its
-/// commit pinned; until its first message the menu on its title's row moves it
-/// to a worktree of the repository made before and back; once sent one, it stays.
-#[gpui_kit::test]
-fn a_new_thread_moves_between_checkouts_until_its_first_message(cx: &mut TestAppContext) {
-    let fixture = Fixture::start(cx, Layout::Phone, Some(FINGERPRINT), None, |_| None);
+/// Start a draft in a repository with an existing worktree on another branch.
+fn new_git_draft(fixture: &Fixture, cx: &mut TestAppContext) -> (String, std::path::PathBuf) {
     let api = fixture.the_project_named(PROJECT);
     let other = fixture.home.path().join("api-other");
     git(&api.dir, &["init", "-q", "-b", "main"]);
@@ -1446,6 +1442,42 @@ fn a_new_thread_moves_between_checkouts_until_its_first_message(cx: &mut TestApp
     fixture.tap("new-thread", cx);
     let pinned = || fixture.threads_in(&dir).into_iter().find(|thread| thread.checkout_origin.is_some());
     fixture.wait_until("the thread made", || pinned().is_some(), cx);
+    (dir, other)
+}
+
+/// A revert sent just before a draft moved must fail on the machine, even when
+/// the phone has not received the new workspace yet.
+#[gpui_kit::test]
+fn a_revert_in_flight_cannot_follow_a_draft_to_another_worktree(cx: &mut TestAppContext) {
+    let fixture = Fixture::start(cx, Layout::Phone, Some(FINGERPRINT), None, |_| None);
+    let (dir, other) = new_git_draft(&fixture, cx);
+    let draft = fixture.threads_in(&dir).into_iter().find(|thread| thread.checkout_origin.is_some()).unwrap();
+    let file = std::path::Path::new(&dir).join("src/session.rs");
+    let before = std::fs::read(&file).unwrap();
+    fixture.open_from_menu("work-changed-files", cx);
+    fixture.wait("change-0", false, cx);
+    let gate = fixture.machine.hold_next("revert_git_changes");
+    fixture.long_press("change-0", cx);
+    fixture.tap_label("Revert", cx);
+    fixture.tap_label("Revert", cx);
+    fixture.wait_until("the pending revert", || fixture.machine.received_held("revert_git_changes"), cx);
+    let reads = fixture.machine.calls("get_git_changes in a thread");
+    let destination = WorkIn::Existing { path: other.to_string_lossy().into_owned() };
+    fixture.runtime.block_on(fixture.machine.host().move_thread(draft.id, draft.workspace_revision, destination)).unwrap();
+    gate.notify_one();
+    fixture.wait_until("the new workspace read", || fixture.machine.calls("get_git_changes in a thread") > reads, cx);
+    assert_eq!(fixture.machine.calls("revert_git_changes"), 0);
+    assert_eq!(std::fs::read(file).unwrap(), before);
+}
+
+/// A new thread of a Git project starts at once in the project's checkout, its
+/// commit pinned; until its first message the menu on its title's row moves it
+/// to a worktree of the repository made before and back; once sent one, it stays.
+#[gpui_kit::test]
+fn a_new_thread_moves_between_checkouts_until_its_first_message(cx: &mut TestAppContext) {
+    let fixture = Fixture::start(cx, Layout::Phone, Some(FINGERPRINT), None, |_| None);
+    let (dir, other) = new_git_draft(&fixture, cx);
+    let pinned = || fixture.threads_in(&dir).into_iter().find(|thread| thread.checkout_origin.is_some());
     fixture.tap("thread-destination", cx);
     fixture.tap("work-in-worktree", cx);
     fixture.tap("work-in-existing-0", cx);
@@ -1496,7 +1528,7 @@ fn the_changes_badge_waits_for_the_count_of_the_thread_shown(cx: &mut TestAppCon
     let dir = api.dir.to_string_lossy().into_owned();
     let bound = fixture.runtime.block_on(fixture.machine.host().draft_thread(dir, Some(binding), "Look around")).unwrap();
     fixture.ask(Ask::Project { machine: fixture.profile.id.clone(), project: api }, cx);
-    fixture.tap(conversation, cx);
+    fixture.tap(conversation.clone(), cx);
     fixture.open_from_menu("work-explorer", cx);
     fixture.wait("bar-badge", false, cx);
 
@@ -1507,7 +1539,18 @@ fn the_changes_badge_waits_for_the_count_of_the_thread_shown(cx: &mut TestAppCon
     fixture.open_from_menu("work-explorer", cx);
     fixture.wait("page-explorer", false, cx);
     assert!(!fixture.shows(&"bar-badge".into(), cx), "the badge of the thread shown before stayed");
+    fixture.wait_until("the second thread's request", || fixture.machine.received_held("get_git_changes"), cx);
+
+    // Return to the first thread before the other count arrives.
+    let returning = fixture.machine.hold_next("get_git_changes");
+    fixture.tap("page-chat", cx);
+    fixture.tap("chat-back", cx);
+    fixture.tap(conversation, cx);
+    fixture.open_from_menu("work-explorer", cx);
     held.notify_one();
+    fixture.wait_until("the first thread's new request", || fixture.machine.received_held("get_git_changes"), cx);
+    assert!(!fixture.shows(&"bar-badge".into(), cx), "the late count of the second thread appeared");
+    returning.notify_one();
     fixture.wait("bar-badge", false, cx);
 }
 

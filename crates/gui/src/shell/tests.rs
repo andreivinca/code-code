@@ -30,6 +30,8 @@ use tokio_util::codec::{FramedRead, FramedWrite, LengthDelimitedCodec};
 
 use super::Shell;
 
+mod program;
+
 /// How long the window may take to show what the host or the engine did.
 const PATIENCE: Duration = Duration::from_secs(30);
 
@@ -156,6 +158,10 @@ impl Fixture {
     /// The window with the projects `app` (a Git repository, shown) and `notes` (a
     /// folder), and the chat of `app` showing.
     fn start(cx: &mut TestAppContext) -> Self {
+        Self::with_plugins(Plugins::new(Vec::new(), Vec::new()), cx)
+    }
+
+    fn with_plugins(plugins: Plugins, cx: &mut TestAppContext) -> Self {
         cx.executor().allow_parking();
         let home = tempfile::tempdir().unwrap();
         let app = home.path().join("app");
@@ -171,7 +177,7 @@ impl Fixture {
             Arc::new(Host::open(options).unwrap())
         };
         cx.update(|cx| crate::init(Vec::new(), cx));
-        let ide = Self::engine(&host, AppState::first());
+        let ide = Self::engine(&host, AppState::first(), plugins);
         ide.update(|ide| ide.add_project(notes.clone())).unwrap();
         let (window, shell) = Self::open_window(&ide, Some(app.clone()), cx);
         let this = Self { _home: home, host, cwds, ide, window, shell, app, notes };
@@ -182,8 +188,8 @@ impl Fixture {
     }
 
     /// The engine starting from `state`, reaching `host` as this machine's.
-    fn engine(host: &Arc<Host>, state: AppState) -> Model<Ide> {
-        let ide = Ide::in_memory_from(Plugins::new(Vec::new(), Vec::new()), state);
+    fn engine(host: &Arc<Host>, state: AppState, plugins: Plugins) -> Model<Ide> {
+        let ide = Ide::in_memory_from(plugins, state);
         let host = host.clone();
         ide.update(|ide| ide.reach_chat_here(move || link_to(&host)));
         ide
@@ -211,7 +217,7 @@ impl Fixture {
         let state = self.ide.read().state().borrow().clone();
         cx.update_window(self.window, |_, window, _| window.remove_window()).unwrap();
         cx.run_until_parked();
-        let ide = Self::engine(&self.host, state);
+        let ide = Self::engine(&self.host, state, Plugins::new(Vec::new(), Vec::new()));
         let (window, shell) = Self::open_window(&ide, None, cx);
         Self { ide, window, shell, ..self }
     }
@@ -489,16 +495,20 @@ fn what_a_threads_chat_asks_is_done_in_its_workspace(cx: &mut TestAppContext) {
     fixture.until("the worktree's file opens", cx, |this, _| {
         this.ide.read().current().is_some_and(|current| current.read().docs().active().is_some_and(|doc| doc.path == file))
     });
-    cx.update(|cx| store.update(cx, |_, cx| cx.emit(StoreEvent::RunCommand { thread_id: first.clone(), title: "Here".into(), command: "pwd".into() })));
+    cx.update(|cx| store.update(cx, |_, cx| cx.emit(StoreEvent::RunCommand { thread_id: first.clone(), title: "Here".into(), command: "echo ok > terminal-ran.txt".into() })));
     fixture.until("the command runs in the worktree", cx, |this, _| {
-        this.ide.read().current().is_some_and(|current| current.read().terminal_tabs().iter().any(|tab| tab.title == "Here"))
+        worktree.join("terminal-ran.txt").exists()
+            && this.ide.read().current().is_some_and(|current| current.read().terminal_tabs().iter().any(|tab| tab.title == "Here"))
     });
+    assert!(!fixture.app.join("terminal-ran.txt").exists());
 }
 
 #[gpui_kit::test]
 fn a_thread_whose_worktree_is_gone_says_why_until_the_original_is_asked_for(cx: &mut TestAppContext) {
     let fixture = Fixture::start(cx);
     let (first, worktree, _) = fixture.two_threads(cx);
+    std::fs::write(fixture.app.join("local.rs"), "local").unwrap();
+    fixture.until("the original has one change", cx, |this, cx| this.changed_files(cx) == Some(1));
     assert!(fixture.shows("toggle-editor-area", cx));
     git(&fixture.app, &["worktree", "remove", "--force", worktree.to_str().unwrap()]);
     fixture.show_threads(cx);
@@ -507,10 +517,12 @@ fn a_thread_whose_worktree_is_gone_says_why_until_the_original_is_asked_for(cx: 
     assert_eq!(cx.update(|cx| fixture.chat_thread(&fixture.app, cx)), Some(first.clone()));
     assert_ne!(fixture.shown_dir().as_deref(), Some(worktree.as_path()), "the gone worktree shows");
     assert!(!fixture.shows("toggle-editor-area", cx), "the status bar acts on the workspace behind the notice");
+    assert!(cx.update(|cx| fixture.store(&fixture.app, cx).unwrap().read(cx).git().is_none()), "the chat still reports the original's changes");
     fixture.click(("thread-notice-action", 1usize), cx);
     fixture.until("app shows its own files and its chat its list", cx, |this, cx| {
         this.shown_dir().as_deref() == Some(this.app.as_path()) && this.ide_thread().is_none() && this.chat_thread(&this.app, cx).is_none() && this.notice(cx).is_none()
     });
+    fixture.until("the original's change returns", cx, |this, cx| this.changed_files(cx) == Some(1));
 }
 
 impl Fixture {
@@ -566,8 +578,65 @@ fn a_restart_with_the_chat_hidden_shows_the_thread_shown_last_where_it_works(cx:
     fixture.update(cx, |shell, cx| shell.show_chat(None, cx));
     fixture.until("the chat hides", cx, |this, _| this.ide.read().chat_shown().is_none());
     let fixture = fixture.restart(cx);
-    fixture.until("the thread's worktree shows again", cx, |this, cx| {
-        this.ide_thread().as_deref() == Some(first.0.as_str()) && this.shown_dir().as_deref() == Some(worktree.as_path()) && this.notice(cx).is_none()
-    });
+    fixture.until_both_show(&first, &worktree, cx);
     assert!(fixture.ide.read().chat_shown().is_none(), "the restart showed the chat");
+}
+
+/// A window tool can request a thread by ID. The host also knows other projects' IDs.
+#[gpui_kit::test]
+fn opening_another_projects_thread_never_subscribes_or_sends_to_it(cx: &mut TestAppContext) {
+    let fixture = Fixture::start(cx);
+    let own = fixture.new_thread(cx);
+    fixture.until_both_show(&own, &fixture.app, cx);
+    let foreign = chat_runtime::handle().block_on(async {
+        let (ours, theirs) = tokio::io::duplex(BUFFER);
+        fixture.host.serve(theirs);
+        let (client, _events) = Client::connect_over(Box::new(ours), ClientKind::LocalUi, "test", &[]).await.unwrap();
+        let harness = HarnessId(code_code_chat::threads::DEFAULT_AGENT.into());
+        agent_chat_connect::start_thread(&client, fixture.notes.to_string_lossy().into_owned(), harness).await.unwrap()
+    });
+    let store = cx.update(|cx| fixture.store(&fixture.app, cx).unwrap());
+    fixture.until("the other project has a thread", cx, |_, cx| store.read(cx).workspace.threads.iter().any(|thread| thread.id == foreign));
+    let ix = fixture.ide.read().active();
+    fixture.ide.update(|ide| ide.show_chat(ix, Some(foreign.0.clone()))).unwrap();
+    fixture.until("the IDE rejects the wrong project", cx, |this, cx| this.notice(cx).as_deref() == Some("This thread's workspace cannot be opened"));
+    cx.update(|cx| {
+        assert!(store.read(cx).selected.is_none());
+        assert!(!store.read(cx).threads.contains_key(&foreign));
+        store.update(cx, |store, cx| store.send_message(foreign.clone(), "Wrong project".into(), Vec::new(), cx));
+    });
+    fixture.ide.update(|ide| ide.show_chat(ix, Some(own.0.clone()))).unwrap();
+    fixture.until_both_show(&own, &fixture.app, cx);
+    fixture.send(&own, cx);
+    assert!(!fixture.thread(&foreign).is_started());
+}
+
+/// The same ID and revision can outlive a checkout removed outside the IDE.
+#[gpui_kit::test]
+fn picking_the_current_thread_again_checks_its_worktree(cx: &mut TestAppContext) {
+    let fixture = Fixture::start(cx);
+    let first = fixture.new_thread(cx);
+    let worktree = fixture.move_to_new_worktree(&first, cx);
+    fixture.until_both_show(&first, &worktree, cx);
+    fixture.send(&first, cx);
+    fixture.show_threads(cx);
+    git(&fixture.app, &["worktree", "remove", "--force", worktree.to_str().unwrap()]);
+    fixture.click(format!("thread-{first}"), cx);
+    fixture.until("the deleted worktree is unavailable", cx, |this, cx| this.notice(cx).as_deref() == Some("This thread's workspace cannot be opened"));
+    assert!(!worktree.exists());
+}
+
+/// The branch picker uses the same machine and chat host as the thread it shows.
+#[gpui_kit::test]
+fn a_branch_change_reaches_the_selected_worktree(cx: &mut TestAppContext) {
+    let fixture = Fixture::start(cx);
+    git(&fixture.app, &["branch", "feature"]);
+    let id = fixture.new_thread(cx);
+    let worktree = fixture.move_to_new_worktree(&id, cx);
+    fixture.until_both_show(&id, &worktree, cx);
+    let store = cx.update(|cx| fixture.store(&fixture.app, cx).unwrap());
+    cx.update(|cx| store.update(cx, |store, cx| store.set_thread_branch(id.clone(), Some("feature".into()), cx)));
+    fixture.until("the chat sees the new branch", cx, |_, cx| store.read(cx).git().and_then(|git| git.branch.as_deref()) == Some("feature"));
+    assert_eq!(git(&worktree, &["branch", "--show-current"]), "feature");
+    assert_eq!(git(&fixture.app, &["branch", "--show-current"]), "main");
 }

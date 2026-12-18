@@ -66,8 +66,14 @@ pub(super) fn set_run_options(target: &Target, args: &ToolArgs) -> anyhow::Resul
 /// A tool of the plugin of `kind`, on a project of that kind; its result joins the project's status.
 pub(super) fn plugin_tool(kind: &str, name: &str, target: &Target, args: &ToolArgs) -> anyhow::Result<Value> {
     let workspace = target.workspace()?;
-    let project_kind = workspace.read().project().map(|p| p.kind()).unwrap_or_default();
-    anyhow::ensure!(project_kind == kind, "{name} works on {kind} projects, and this one is a {project_kind} project");
+    {
+        let w = workspace.read();
+        let project = w.project().ok_or_else(|| anyhow::anyhow!("No project is open"))?;
+        anyhow::ensure!(project.kind() == kind, "{name} works on {kind} projects, and this one is a {} project", project.kind());
+        for path in project.model().agent_tool_paths(name, args.all())? {
+            target.ensure_names(&path)?;
+        }
+    }
     let created = workspace.update(|w| w.call_agent_tool(name, args.all()))?;
     let mut result = reports::status_json(&workspace.read());
     if let (Value::Object(result), Value::Object(created)) = (&mut result, created) {

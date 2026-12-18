@@ -496,19 +496,17 @@ impl Session {
 
     /// What the chat's host here keeps of thread `thread`, which must work in a
     /// workspace of the project at `path`, open here, where it worked at revision
-    /// `expected` when the client says one. The client names only the project and the
-    /// thread: where the thread works, the host says.
+    /// `expected`. Only the host decides where the thread works.
     fn binding_of(&self, path: PathBuf, thread: String, expected: Option<u64>) -> LocalFuture<anyhow::Result<ThreadBinding>> {
         let open = self.ide().and_then(|ide| self.project_index(&ide, &path));
         let lookup = self.tools.thread_binding(thread.clone());
         Box::pin(async move {
             open?;
+            let expected = protocol::required_revision(expected)?;
             let binding = lookup.await.map_err(anyhow::Error::msg)?;
             let binding = binding.ok_or_else(|| anyhow::anyhow!("Thread {thread} works in no project's workspace"))?;
             anyhow::ensure!(same_path(&binding.project, &path), "Thread {thread} was made for {}, not {}", binding.project.display(), path.display());
-            if let Some(expected) = expected {
-                anyhow::ensure!(binding.revision == expected, "Thread {thread} works elsewhere since (revision {}, not {expected}): look again where it works", binding.revision);
-            }
+            anyhow::ensure!(binding.revision == expected, "Thread {thread} works elsewhere since (revision {}, not {expected}): look again where it works", binding.revision);
             Ok(binding)
         })
     }
@@ -911,6 +909,8 @@ pub(super) mod tests {
         assert!(one.attached.contains_key(&first), "detaching one attach stopped the other");
         one.detach(first);
         assert!(!one.attached.contains_key(&first));
+        let unversioned = runtime::block_on(one.binding_of(dir.clone(), "t1".into(), None));
+        assert!(refusal(unversioned).contains("Update"));
         let moved = runtime::block_on(one.binding_of(dir.clone(), "t1".into(), Some(2)));
         assert!(refusal(moved).contains("works elsewhere since"));
         assert_eq!((ide.read().active(), ide.read().selected_thread()), (shown, None), "attaching a thread's workspace showed it here");
@@ -957,6 +957,12 @@ pub(super) mod tests {
 
     #[test]
     fn a_project_with_unsaved_changes_no_client_shows_closes_only_as_reviewed() {
+        close_hidden_workspace(ReviewedClose::Discard, "original");
+        close_hidden_workspace(ReviewedClose::Save, "changed since reconnect");
+    }
+
+    /// Close a project with an unsaved file in a hidden workspace after a reconnect.
+    fn close_hidden_workspace(how: ReviewedClose, expected: &str) {
         let dir = std::env::temp_dir().join(format!("code-code-host-close-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&dir);
         std::fs::create_dir_all(&dir).unwrap();
@@ -998,9 +1004,9 @@ pub(super) mod tests {
         let second = review(&mut session);
         assert!(runtime::block_on(session.close_reviewed(before_reconnect.review, ReviewedClose::Discard)).is_err());
         assert!(listed());
-        runtime::block_on(session.close_reviewed(second.review, ReviewedClose::Discard)).unwrap();
+        runtime::block_on(session.close_reviewed(second.review, how)).unwrap();
         assert!(!listed());
-        assert_eq!(std::fs::read_to_string(&file).unwrap(), "original");
+        assert_eq!(std::fs::read_to_string(&file).unwrap(), expected);
         let _ = std::fs::remove_dir_all(&dir);
     }
 
