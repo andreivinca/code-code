@@ -527,6 +527,8 @@ impl ChatView {
                     .flex_1()
                     .min_h_0()
                     .overflow_y_scroll()
+                    // A horizontal swipe (including drawer momentum) must not scroll the phone list.
+                    .when(p.phone, |list| list.restrict_scroll_to_axis())
                     .child(list),
             )
             .children(connection_trouble(&conn, remote.as_deref(), p))

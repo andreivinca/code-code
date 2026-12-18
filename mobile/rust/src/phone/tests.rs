@@ -1809,6 +1809,52 @@ impl Fixture {
 }
 
 #[gpui_kit::test]
+fn sideways_swipes_and_drawer_momentum_leave_the_thread_list_in_place(cx: &mut TestAppContext) {
+    use gpui_kit::{ScrollDelta, ScrollEvent, ScrollSource, point, px, size};
+    let fixture = Fixture::start(cx, Layout::Phone, Some(FINGERPRINT), None, |_| None);
+    cx.simulate_window_resize(fixture.window, size(px(360.), px(480.)));
+    let project = fixture.the_project_named(PROJECT);
+    for i in 0..10 {
+        fixture.runtime.block_on(fixture.machine.host().draft_thread(project.dir.to_string_lossy().into_owned(), None, &format!("Draft {i}"))).unwrap();
+    }
+    fixture.wait("request-dismiss", false, cx);
+    fixture.tap("request-dismiss", cx);
+    fixture.ask(Ask::Project { machine: fixture.profile.id.clone(), project }, cx);
+    fixture.wait(fixture.conversation(), false, cx);
+    let top = |cx: &mut TestAppContext| cx.update_window(fixture.window, |_, window, cx| {
+        window.render_frame(cx);
+        window.find("new-thread").bounds().top()
+    }).unwrap();
+    let start = top(cx);
+    fixture.pan(180., 0., -32., TouchPhase::Ended, cx);
+    let scrolled = top(cx);
+    assert!(scrolled < start, "the list must scroll vertically");
+    fixture.pan(200., -24., 2., TouchPhase::Ended, cx);
+    assert_eq!(top(cx), scrolled, "sideways swipe on the list");
+    fixture.pan(180., 24., -2., TouchPhase::Ended, cx);
+    assert_eq!(top(cx), scrolled);
+
+    fixture.pan(8., 200., 0., TouchPhase::Ended, cx);
+    cx.executor().advance_clock(Duration::from_secs(1));
+    assert!(fixture.drawer_open(cx));
+    fixture.pan(260., -200., 0., TouchPhase::Ended, cx);
+    cx.executor().advance_clock(Duration::from_secs(1));
+    assert!(!fixture.drawer_open(cx));
+    // GPUI continues the fling at the release point after the sheet is gone.
+    cx.update_window(fixture.window, |_, window, cx| {
+        window.render_frame(cx);
+        window.dispatch_event(PlatformInput::Scroll(ScrollEvent {
+            position: point(px(60.), px(250.)),
+            delta: ScrollDelta::Pixels(point(px(-40.), px(0.))),
+            modifiers: Modifiers::default(),
+            touch_phase: TouchPhase::Moved,
+            source: ScrollSource::Touch,
+        }), cx);
+    }).unwrap();
+    assert_eq!(top(cx), scrolled, "closing the drawer moved the list");
+}
+
+#[gpui_kit::test]
 fn the_drawer_tracks_the_finger_before_release_and_settles_from_that_position(cx: &mut TestAppContext) {
     use gpui_kit::{px, size};
     use TouchPhase::{Started, Moved, Ended, Cancelled};
