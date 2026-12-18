@@ -1239,7 +1239,7 @@ impl ThreadActor {
             changes: None,
             context: None,
             model: None,
-            permission_mode: self.thread.permission_mode,
+            permission_mode: Some(self.thread.permission_mode),
             harness: Some(self.thread.harness.clone()),
         };
         let mut next_ord = self.next_item_ordinal()?;
@@ -1809,7 +1809,7 @@ impl ThreadActor {
             // Keep the policy with the prompt, including through setup and
             // compaction. Steering a running Codex turn cannot change it.
             if self.thread.harness.as_str() == HarnessId::CODEX {
-                let mode = self.turn.as_ref().and_then(|turn| turn.permission_mode);
+                let mode = self.turn.as_ref().and_then(|turn| turn.permission_mode).flatten();
                 if s.commands.send(SessionCommand::SetPermissionMode(mode)).is_err() {
                     return false;
                 }
@@ -2224,10 +2224,10 @@ impl ThreadActor {
                     changes: None,
                     context: None,
                     model: None,
-                    permission_mode: match self.thread.harness.as_str() {
+                    permission_mode: Some(match self.thread.harness.as_str() {
                         HarnessId::CODEX => self.codex_mode,
                         _ => self.thread.permission_mode,
-                    },
+                    }),
                     harness: Some(self.thread.harness.clone()),
                 };
                 self.thread.status = ThreadStatus::Running;
@@ -3708,17 +3708,19 @@ mod permission_tests {
         ));
         assert!(matches!(next(&mut session.commands).await, SessionCommand::StartTurn(_)));
         let turns = core.with_store(|store| store.turns(&id)).unwrap();
-        assert_eq!(turns[0].permission_mode, Some(PermissionMode::AskAll));
-        assert_eq!(turns[1].permission_mode, Some(PermissionMode::FullAccess));
+        assert_eq!(turns[0].permission_mode, Some(Some(PermissionMode::AskAll)));
+        assert_eq!(turns[1].permission_mode, Some(Some(PermissionMode::FullAccess)));
 
         session.emit(HarnessEvent::TurnStarted);
         core.handle(Request::SetPermissionMode { thread_id: id.clone(), mode: None }).await.unwrap();
-        core.handle(Request::Enqueue { thread_id: id, text: "third".into(), attachments: vec![] }).await.unwrap();
+        core.handle(Request::Enqueue { thread_id: id.clone(), text: "third".into(), attachments: vec![] }).await.unwrap();
         session.emit(HarnessEvent::TurnCompleted { status: TurnStatus::Completed, usage: None, error: None });
         assert!(matches!(next(&mut session.commands).await, SessionCommand::Shutdown));
         drop(session);
         let mut reopened = tokio::time::timeout(Duration::from_secs(5), opened.recv()).await.unwrap().unwrap();
         assert!(matches!(next(&mut reopened.commands).await, SessionCommand::SetPermissionMode(None)));
         assert!(matches!(next(&mut reopened.commands).await, SessionCommand::StartTurn(_)));
+        let turns = core.with_store(|store| store.turns(&id)).unwrap();
+        assert_eq!(turns[2].permission_mode, Some(None));
     }
 }

@@ -905,6 +905,12 @@ pub enum PermissionMode {
     FullAccess,
 }
 
+/// A present null means the agent's default. Older hosts omit the field
+/// entirely, so only a missing field should deserialize to outer None.
+fn turn_permissions<'de, D: serde::Deserializer<'de>>(deserializer: D) -> Result<Option<Option<PermissionMode>>, D::Error> {
+    Option::<PermissionMode>::deserialize(deserializer).map(Some)
+}
+
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
 pub struct Turn {
     pub id: TurnId,
@@ -931,10 +937,9 @@ pub struct Turn {
     /// How full the agent's context was at its latest step in this turn.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub context: Option<ContextUse>,
-    /// The choice at the start of the turn. Codex takes permissions per turn,
-    /// so the thread's choice can already be for the next one.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub permission_mode: Option<PermissionMode>,
+    /// Permissions at turn start. None means unknown, Some(None) means default.
+    #[serde(default, deserialize_with = "turn_permissions", skip_serializing_if = "Option::is_none")]
+    pub permission_mode: Option<Option<PermissionMode>>,
     /// The model that ran the turn, as the agent named it (older turns
     /// don't have it).
     #[serde(default, skip_serializing_if = "Option::is_none")]

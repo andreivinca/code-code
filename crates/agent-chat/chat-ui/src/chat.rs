@@ -2150,6 +2150,9 @@ impl ChatView {
                                             )),
                                     )
                                 })
+                                .when_some(permission_note, |d, note| {
+                                    d.child(div().px_2().pb_1().text_xs().text_color(p.warning).child(note))
+                                })
                                 .children(
                                     self.completion
                                         .as_ref()
@@ -2282,9 +2285,6 @@ impl ChatView {
                                     .min_w_0()
                                     .max_w(p.content_width)
                                     .gap_2()
-                                    .when_some(permission_note, |d, note| {
-                                        d.child(div().text_xs().text_color(p.warning).child(note))
-                                    })
                                     .children(strip)
                                     .children(self.paste_chips(&thread_id, p, cx))
                                     .child(
