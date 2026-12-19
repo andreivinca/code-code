@@ -81,6 +81,7 @@ impl DotState {
 /// An active thread as its dot shows it.
 pub struct ActiveDot {
     pub id: ThreadId,
+    pub workspace_revision: u64,
     pub harness: String,
     pub title: String,
     pub state: DotState,
@@ -91,6 +92,7 @@ impl ActiveDot {
     pub fn of(active: &ActiveThread, thread: &Thread, shown: Option<&ThreadId>) -> Self {
         Self {
             id: thread.id.clone(),
+            workspace_revision: thread.workspace_revision,
             harness: thread.harness.as_str().to_string(),
             title: row_title(thread),
             state: DotState::of(active, thread, shown),

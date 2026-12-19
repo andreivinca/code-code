@@ -1,17 +1,18 @@
 //! The global active-thread drawer. Reuse the host watches behind Projects,
 //! including the machines whose project lists are collapsed.
 
-use std::collections::HashMap;
+use std::collections::{BTreeMap, HashMap};
 use std::path::Path;
 use std::time::{Duration, Instant};
 
 use agent_chat_ui::active::{ActiveDot, DotState, dot};
+use agent_chat_ui::store::AppStore;
+use gpui_kit::assets::IconName;
 use gpui_kit::base::Sheet;
-use gpui_kit::component::{WindowExt as _, v_flex};
-use gpui_kit::prelude::FluentBuilder as _;
+use gpui_kit::component::{Icon, Sizable as _, WindowExt as _, h_flex, v_flex};
 use gpui_kit::{
     App, Context, DispatchPhase, ElementId, Entity, FocusHandle, FontWeight, InteractiveElement as _, IntoElement, MouseButton, ParentElement as _, Pixels, RenderOnce, Role,
-    ScrollDelta, ScrollEvent, ScrollSource, SharedString, StatefulInteractiveElement as _, Styled as _, TestSupportExt as _, TouchPhase, Window, canvas, deferred, div, px,
+    ScrollDelta, ScrollEvent, ScrollSource, SharedString, StatefulInteractiveElement as _, Styled as _, Task, TestSupportExt as _, TouchPhase, Window, canvas, deferred, div, px,
 };
 use gpui_kit_material::color::ColorRole;
 use gpui_kit_material::components::{SCRIM_OPACITY, TileScale};
@@ -19,7 +20,7 @@ use gpui_kit_material::motion::{MotionToken, TokenTransitionState};
 use gpui_kit_material::theme::color;
 use gpui_kit_material::tokens::typography::rem;
 use gpui_material_symbols::Symbol;
-use loft_protocol::ThreadId;
+use loft_protocol::{Request, Response, ThreadId, ThreadWorkspace};
 
 use super::{Phone, lead_folder, project::ProjectScreen, ui};
 use crate::machine::Connection;
@@ -56,6 +57,57 @@ struct Row {
     key: SharedString,
     title: SharedString,
     state: DotState,
+    revision: u64,
+}
+
+/// One batch per host. Replacing the task cancels reads for the old workspaces.
+struct GitWatch {
+    store: Entity<AppStore>,
+    revisions: BTreeMap<ThreadId, u64>,
+    files: BTreeMap<ThreadId, u32>,
+    branches: BTreeMap<ThreadId, String>,
+    _poll: Task<()>,
+}
+
+impl GitWatch {
+    fn branch<'a>(&'a self, place: &'a Place, id: &ThreadId, cx: &'a App) -> Option<&'a str> {
+        if let Some(branch) = self.branches.get(id) {
+            return Some(branch);
+        }
+        // Older hosts send only counts. A zero count still identifies a Git checkout.
+        self.files.get(id)?;
+        let thread = self.store.read(cx).workspace.threads.iter().find(|thread| &thread.id == id)?;
+        match (&thread.workspace, place) {
+            (ThreadWorkspace::Local, Place::Project { project, .. }) if !project.detail.is_empty() => Some(&project.detail),
+            (ThreadWorkspace::Local, _) => thread.seen_branch.as_deref(),
+            (workspace, _) => workspace.branch(),
+        }
+    }
+
+    fn poll(machine: String, cx: &mut Context<Phone>) -> Task<()> {
+        cx.spawn(async move |phone, cx| {
+            loop {
+                let Ok(request) = phone.update(cx, |phone, cx| {
+                    let watch = phone.drawer.git.get(&machine)?;
+                    let client = watch.store.read(cx).client()?;
+                    let thread_ids = watch.revisions.keys().cloned().collect();
+                    Some((client, Request::CountThreadChanges { thread_ids }))
+                }) else { return };
+                if let Some((client, request)) = request
+                    && let Ok(Response::ThreadChanges { changed_files, branches }) = client.request(request).await
+                {
+                    let _ = phone.update(cx, |phone, cx| {
+                        if let Some(watch) = phone.drawer.git.get_mut(&machine) {
+                            watch.files = changed_files;
+                            watch.branches = branches;
+                            cx.notify();
+                        }
+                    });
+                }
+                cx.background_executor().timer(Duration::from_secs(5)).await;
+            }
+        })
+    }
 }
 
 #[derive(Default)]
@@ -68,6 +120,7 @@ pub(super) struct Drawer {
     previous: Option<FocusHandle>,
     grouping: Grouping,
     rows: Vec<Row>,
+    git: HashMap<String, GitWatch>,
     // The host watch already visits each machine's projects together.
     projects: Vec<(usize, SharedString)>,
     machines: Vec<(usize, SharedString)>,
@@ -75,6 +128,13 @@ pub(super) struct Drawer {
 }
 
 impl Drawer {
+    #[cfg(test)]
+    pub(super) fn omit_host_branches(&mut self) {
+        for watch in self.git.values_mut() {
+            watch.branches.clear();
+        }
+    }
+
     fn group(&mut self, machine: &str, title: String, place: Place, threads: Vec<ActiveDot>) {
         let start = self.rows.len();
         for thread in threads {
@@ -83,7 +143,7 @@ impl Drawer {
             if self.targets.contains_key(&key) {
                 continue;
             }
-            self.rows.push(Row { key: key.clone(), title: thread.title.into(), state: thread.state });
+            self.rows.push(Row { key: key.clone(), title: thread.title.into(), state: thread.state, revision: thread.workspace_revision });
             self.targets.insert(key, (place.clone(), thread.id));
         }
         if self.rows.len() > start {
@@ -168,6 +228,7 @@ impl Phone {
         drawer.projects.clear();
         drawer.machines.clear();
         drawer.targets.clear();
+        let mut watches = Vec::new();
         for profile in fleet.profiles().machines() {
             let id = &profile.id;
             let Some(machine) = fleet.connected(id) else { continue };
@@ -184,9 +245,23 @@ impl Phone {
             }
             if drawer.rows.len() > start {
                 drawer.machines.push((start, profile.name.clone().into()));
+                if let Some(store) = agents.store(id) {
+                    let revisions = drawer.rows[start..].iter()
+                        .map(|row| (drawer.targets[&row.key].1.clone(), row.revision))
+                        .collect();
+                    watches.push((id.clone(), store.clone(), revisions));
+                }
             }
         }
         drop(chats);
+        drawer.git.retain(|id, _| watches.iter().any(|(machine, ..)| machine == id));
+        for (machine, store, revisions) in watches {
+            if drawer.git.get(&machine).is_some_and(|watch| watch.store == store && watch.revisions == revisions) {
+                continue;
+            }
+            let poll = GitWatch::poll(machine.clone(), cx);
+            drawer.git.insert(machine, GitWatch { store, revisions, files: BTreeMap::new(), branches: BTreeMap::new(), _poll: poll });
+        }
         cx.notify();
     }
 
@@ -232,6 +307,7 @@ impl Phone {
             window.defer(cx, move |window, cx| previous.focus(window, cx));
         }
         if reveal == 0. && !self.drawer.active() {
+            self.drawer.git.clear();
             return None;
         }
         let focus = self.drawer.focus.get_or_insert_with(|| cx.focus_handle()).clone();
@@ -375,17 +451,37 @@ impl RenderOnce for ThreadList {
             let key = row.key.clone();
             let id = ElementId::NamedChild(ElementId::from(ID).into(), key.clone());
             let phone = self.0.downgrade();
+            let (place, thread) = &drawer.targets[&key];
+            let watch = drawer.git.get(place.machine());
+            let branch = watch.and_then(|watch| watch.branch(place, thread, cx)).unwrap_or("—");
+            let count = watch.and_then(|watch| watch.files.get(thread));
+            let changes = match count {
+                Some(1) => "1 file changed".to_owned(),
+                Some(n) => format!("{n} files changed"),
+                None => "—".to_owned(),
+            };
+            let details = format!("{branch}, {changes}");
+            let description = match row.state.word() {
+                Some(status) => format!("{status}, {details}"),
+                None => details,
+            };
             list = list.child(
                 TileScale::Compact
                     .button(id, [true; 4])
                     .accessibility_label(row.title.clone())
-                    .when_some(row.state.word(), |button, status| button.aria_description(status))
-                    .min_h(px(48.)).h(px(48.)).flex_none()
+                    .aria_description(description)
+                    .min_h(px(60.)).h(px(60.)).flex_none()
                     .py_0().px(px(12.)).gap(px(12.))
                     .rounded_full()
                     .bg(gpui_kit::transparent_black())
                     .child(dot(row.state, &palette))
-                    .child(div().min_w_0().flex_1().truncate().text_size(px(14.)).child(row.title.clone()))
+                    .child(v_flex().min_w_0().flex_1().gap(px(2.))
+                        .child(div().id(("drawer-title", index)).test_support().truncate().text_size(px(14.)).child(row.title.clone()))
+                        .child(h_flex().gap(px(8.)).text_size(px(12.)).text_color(palette.muted_foreground)
+                            .child(div().id(("drawer-branch", index)).test_support().min_w_0().flex_1().truncate().child(branch.to_owned()))
+                            .child(h_flex().id(("drawer-changes", index)).test_support().flex_none().items_center().gap(px(4.))
+                                .child(Icon::new(IconName::GitCompare).xsmall())
+                                .child(count.map_or_else(|| "—".to_owned(), u32::to_string)))))
                     .on_click(move |_, window, cx| {
                         let _ = phone.update(cx, |phone, cx| phone.select_thread(&key, window, cx));
                     }),

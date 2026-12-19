@@ -24,9 +24,8 @@ use code_code_touch_kit::with_rem_size;
 use gpui_kit::assets::IconName;
 use gpui_kit::base::{Tab, Tabs};
 use gpui_kit::component::{h_flex, v_flex};
-use gpui_kit::{AnyElement, AppContext as _, Context, ElementId, Entity, EventEmitter, InteractiveElement as _, IntoElement, ParentElement as _, Pixels, Render, StatefulInteractiveElement as _, Styled as _, Subscription, Task, TestSupportExt as _, Window, div, px};
+use gpui_kit::{AnyElement, AppContext as _, Context, ElementId, Entity, EventEmitter, InteractiveElement as _, IntoElement, ParentElement as _, Pixels, Render, StatefulInteractiveElement as _, Styled as _, Subscription, Task, TestSupportExt as _, Window, div, px, svg};
 use gpui_kit_material::components::{Badge, Ripple, TOOLBAR_MARGIN, TOOLBAR_SIZE, Toolbar};
-use gpui_kit_material::icons::Icon;
 use gpui_kit_material::tokens::typography::BASE_PX;
 use loft_protocol::HarnessId;
 
@@ -383,7 +382,9 @@ impl ProjectScreen {
             let id = ElementId::NamedChild(ElementId::from("project-pages").into(), name.into());
             let selected = destination == self.page;
             let color = if selected { p.foreground } else { p.muted_foreground };
-            let icon = Icon::new(icon.path()).size(px(18.)).color(color);
+            // Draw the bundled SVGs directly. Material remaps only Play to a much smaller glyph.
+            let size = if destination == Page::Run { 20. } else { 18. };
+            let icon = svg().path(icon.path()).size(px(size)).flex_shrink_0().text_color(color);
             let icon = if destination == Page::Changes && let Some(badge) = self.git.as_ref().and_then(|git| count_badge(git.changed_files)) {
                 badge.anchor(icon).into_any_element()
             } else {

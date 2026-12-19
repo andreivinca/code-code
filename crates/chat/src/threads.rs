@@ -87,7 +87,7 @@ async fn count_changes(client: &Client, listed: &mut Value) {
         return;
     };
     let thread_ids = rows.iter().filter_map(id).collect();
-    let Ok(Response::ThreadChanges { changed_files }) = client.request(Request::CountThreadChanges { thread_ids }).await else {
+    let Ok(Response::ThreadChanges { changed_files, .. }) = client.request(Request::CountThreadChanges { thread_ids }).await else {
         return;
     };
     for row in rows {

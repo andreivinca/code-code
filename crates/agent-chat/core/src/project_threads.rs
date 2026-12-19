@@ -162,22 +162,28 @@ impl Core {
                 folders.push((id, PathBuf::from(folder)));
             }
         }
-        let changed_files = tokio::task::spawn_blocking(move || {
+        let (changed_files, branches) = tokio::task::spawn_blocking(move || {
             let mut checkouts: BTreeMap<PathBuf, Vec<ThreadId>> = BTreeMap::new();
             for (id, folder) in folders {
                 if let Some(root) = worktrees::checkout_root(&folder) {
                     checkouts.entry(root).or_default().push(id);
                 }
             }
-            checkouts
-                .into_iter()
-                .filter_map(|(root, ids)| Some((worktrees::changed_files(&root)?, ids)))
-                .flat_map(|(count, ids)| ids.into_iter().map(move |id| (id, count)))
-                .collect()
+            let mut counts = BTreeMap::new();
+            let mut branches = BTreeMap::new();
+            for (root, ids) in checkouts {
+                if let Some((branch, count)) = worktrees::checkout_status(&root) {
+                    for id in ids {
+                        counts.insert(id.clone(), count);
+                        branches.insert(id, branch.clone());
+                    }
+                }
+            }
+            (counts, branches)
         })
         .await
         .map_err(internal)?;
-        Ok(Response::ThreadChanges { changed_files })
+        Ok(Response::ThreadChanges { changed_files, branches })
     }
 
     /// What `read` finds, off the async threads, of the repository of the thread `id`,
@@ -726,9 +732,12 @@ mod tests {
                 ],
             })
             .await;
-        let Ok(Response::ThreadChanges { changed_files }) = counted else {
+        let Ok(Response::ThreadChanges { changed_files, branches }) = counted else {
             panic!("no counts: {counted:?}");
         };
+        assert_eq!(branches[&local.id], "develop");
+        assert_eq!(branches[&sharing.id], "develop");
+        assert!(branches[&made.id].starts_with("code-code/"));
         assert_eq!(
             changed_files,
             std::collections::BTreeMap::from([(local.id, 1), (made.id, 0), (sharing.id, 1)]),

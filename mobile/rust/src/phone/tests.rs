@@ -2500,12 +2500,44 @@ fn the_drawer_switches_between_a_plain_list_and_project_or_machine_headings(cx: 
     use gpui_kit::{px, size};
 
     let fixture = Fixture::start(cx, Layout::Phone, Some(FINGERPRINT), None, |_| None);
+    let dir = fixture.the_project_named(PROJECT).dir;
+    git(&dir, &["init", "-q", "-b", "main"]);
+    git(&dir, &["add", "-A"]);
+    git(&dir, &["-c", "user.name=Phone", "-c", "user.email=phone@example.com", "commit", "-q", "--allow-empty", "-m", "Start"]);
     let mut watcher = fixture.runtime.block_on(Watcher::of(fixture.machine.host()));
     fixture.runtime.block_on(watcher.until(|model| open_request(model).is_some()));
     let row = ElementId::NamedChild(ElementId::from("active-threads").into(), format!("{}/{}", fixture.profile.id, watcher.thread_id()).into());
     fixture.pan(8., 100., 0., TouchPhase::Ended, cx);
     fixture.wait(row.clone(), false, cx);
     cx.executor().advance_clock(Duration::from_secs(1));
+    let wait_for_git = |expected: &str, cx: &mut TestAppContext| {
+        let deadline = Instant::now() + PATIENCE;
+        loop {
+            cx.run_until_parked();
+            let description = cx.update_window(fixture.window, |_, window, cx| {
+                window.render_frame(cx);
+                window.find(row.clone()).description().map(str::to_owned)
+            }).unwrap();
+            if description.as_deref() == Some(expected) {
+                break;
+            }
+            assert!(Instant::now() < deadline, "expected {expected}, got {description:?}");
+            std::thread::sleep(Duration::from_millis(10));
+        }
+    };
+    wait_for_git("Approve, main, 0 files changed", cx);
+    // Hosts predating branch reporting still supply the project's branch and a zero count.
+    fixture.phone.update(cx, |phone, cx| {
+        phone.drawer.omit_host_branches();
+        cx.notify();
+    });
+    wait_for_git("Approve, main, 0 files changed", cx);
+    let branch = "feature/a-long-branch-name-that-cannot-fit-on-a-phone";
+    git(&dir, &["switch", "-q", "-c", branch]);
+    std::fs::write(dir.join("untracked.txt"), "new").unwrap();
+    cx.executor().advance_clock(Duration::from_secs(6));
+    let expected = format!("Approve, {branch}, 1 file changed");
+    wait_for_git(&expected, cx);
     let header = ElementId::from(("thread-section", 0usize));
     assert!(!fixture.shows(&header, cx));
     for width in [320., 360.] {
@@ -2514,6 +2546,13 @@ fn the_drawer_switches_between_a_plain_list_and_project_or_machine_headings(cx: 
         cx.update_window(fixture.window, |_, window, cx| {
             window.render_frame(cx);
             let thread = window.find(row.clone()).bounds();
+            let title = window.find(("drawer-title", 0usize)).bounds();
+            let branch = window.find(("drawer-branch", 0usize)).bounds();
+            let changes = window.find(("drawer-changes", 0usize)).bounds();
+            assert!(title.bottom() <= branch.top() && branch.left() == title.left());
+            assert!(branch.size.width > px(0.) && branch.right() <= changes.left());
+            assert!(changes.size.width < px(48.), "only the icon and a single digit");
+            assert!(changes.right() <= thread.right() && changes.bottom() <= thread.bottom());
             // The header has a 12px inset and the list has an 8px inset.
             let mut edge = thread.right() - px(4.);
             for id in ["threads-machine", "threads-project", "threads-list"] {
@@ -2537,7 +2576,7 @@ fn the_drawer_switches_between_a_plain_list_and_project_or_machine_headings(cx: 
             assert_eq!(heading.label(), Some(label.as_str()));
             let thread = window.find(row.clone());
             assert!(heading.bounds().bottom() <= thread.bounds().top());
-            assert_eq!(thread.description(), Some("Approve"));
+            assert_eq!(thread.description(), Some(expected.as_str()));
         }).unwrap();
     }
     assert!(fixture.back(cx));

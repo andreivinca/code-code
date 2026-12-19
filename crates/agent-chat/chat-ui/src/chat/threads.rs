@@ -279,7 +279,7 @@ impl ChatView {
         let request = Request::CountThreadChanges { thread_ids };
         request_in(&self.store, request, cx, move |view: &mut Self, result, cx| {
             view.listed_changes.counting = false;
-            if let Ok(Response::ThreadChanges { changed_files }) = result {
+            if let Ok(Response::ThreadChanges { changed_files, .. }) = result {
                 let store = view.store.read(cx);
                 let unmoved = |id: &ThreadId| {
                     let now = store.listed_threads().find(|thread| &thread.id == id);

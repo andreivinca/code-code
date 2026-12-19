@@ -247,12 +247,17 @@ pub fn branches(origin: &CheckoutOrigin) -> Result<Vec<ThreadBranch>> {
         .collect())
 }
 
-/// How many files the checkout holding `dir` has changed, as `git status` lists them
-/// (untracked files too); `None` when `dir` is in no Git checkout.
-pub fn changed_files(dir: &Path) -> Option<u32> {
-    let listed =
-        run(git(dir).args(["status", "--porcelain=v1", "-z", "--untracked-files=all"])).ok()?;
-    Some(listed_files(&listed))
+/// Branch and changed files (including untracked) from the same Git snapshot.
+pub fn checkout_status(dir: &Path) -> Option<(String, u32)> {
+    let listed = run(git(dir).args([
+        "status", "--porcelain=v1", "--branch", "-z", "--untracked-files=all",
+    ])).ok()?;
+    let (header, files) = listed.split_once('\0')?;
+    // The branch precedes any "...upstream" and cannot contain spaces.
+    let head = header.strip_prefix("## ")?;
+    let head = head.strip_prefix("No commits yet on ").or_else(|| head.strip_prefix("Initial commit on ")).unwrap_or(head);
+    let branch = head.split("...").next()?.split_whitespace().next()?;
+    Some((branch.to_owned(), listed_files(files)))
 }
 
 /// The files `git status --porcelain=v1 -z` lists in `listed`: a renamed or copied file
@@ -725,15 +730,15 @@ pub(crate) mod tests {
     #[test]
     fn the_files_changed_are_counted_once_each_and_untracked_ones_too() {
         let fixture = Fixture::new();
-        assert_eq!(changed_files(&fixture.backend()), Some(0));
+        assert_eq!(checkout_status(&fixture.backend()), Some(("develop".into(), 0)));
         std::fs::write(fixture.repo.join("first.txt"), "one").unwrap();
         fixture.commit("a file to rename");
         fixture.git(&["mv", "first.txt", "renamed.txt"]);
         std::fs::write(fixture.backend().join("Shop.slnx"), "<Solution></Solution>").unwrap();
         std::fs::write(fixture.backend().join("new file.cs"), "class A {}").unwrap();
-        assert_eq!(changed_files(&fixture.backend()), Some(3));
+        assert_eq!(checkout_status(&fixture.backend()), Some(("develop".into(), 3)));
         let outside = tempfile::tempdir().unwrap();
-        assert_eq!(changed_files(outside.path()), None);
+        assert_eq!(checkout_status(outside.path()), None);
     }
 
     #[test]

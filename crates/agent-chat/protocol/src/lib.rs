@@ -1418,6 +1418,9 @@ pub enum Response {
     },
     ThreadChanges {
         changed_files: std::collections::BTreeMap<ThreadId, u32>,
+        /// Checked-out branch or HEAD when detached. Older hosts only send counts.
+        #[serde(default)]
+        branches: std::collections::BTreeMap<ThreadId, String>,
     },
     Json {
         value: serde_json::Value,
