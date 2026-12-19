@@ -175,7 +175,11 @@ impl ProjectsPanel {
     }
 
     /// Back goes up one machine. Add opens a project on the current machine.
-    fn render_header(&self, root: Option<String>, cx: &mut Context<Self>) -> Div {
+    fn render_header(&self, root: Option<String>, machines: &[Machine], cx: &mut Context<Self>) -> Div {
+        let title = match &root {
+            Some(name) => machines.iter().find(|machine| machine.name == *name).map_or(name, |machine| &machine.label).clone(),
+            None => "Projects".to_owned(),
+        };
         let remotes: &[RemoteCommand] = match root {
             None => &self.remote_commands,
             Some(_) => &[],
@@ -199,7 +203,7 @@ impl ProjectsPanel {
             .text_sm()
             .text_color(cx.theme().muted_foreground)
             .children(back)
-            .child(div().flex_1().min_w_0().truncate().font_weight(FontWeight::SEMIBOLD).child("Projects"))
+            .child(div().flex_1().min_w_0().truncate().font_weight(FontWeight::SEMIBOLD).child(title))
             .child(open_button("add-project", root, remotes, &self.shell, cx))
     }
 }
@@ -214,7 +218,7 @@ impl Render for ProjectsPanel {
         }
         let machines = self.machines(cx);
         let lead = self.lead_machine(cx);
-        let header = self.render_header(lead.clone(), cx);
+        let header = self.render_header(lead.clone(), &machines, cx);
         let shown = self.rows(&view, lead.as_deref(), cx);
         let muted = cx.theme().muted_foreground;
         let tree = Tree { view: &view, machines: &machines, lead: lead.as_deref(), shell: &self.shell, panel: cx.entity().downgrade(), numbered: self.numbered.as_ref() };
