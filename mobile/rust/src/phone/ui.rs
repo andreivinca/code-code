@@ -38,6 +38,11 @@ const CARD_RADIUS: Pixels = px(12.);
 const ROW_ICON_CIRCLE: Pixels = px(36.);
 const ROW_ICON_SIZE: Pixels = px(18.);
 
+/// The size of the icon in a round action (Material's extra-small icon
+/// button's), and of the icons beside them: a machine's on its band, a
+/// project's in its tile, a band's chevron.
+pub(super) const ICON_SIZE: Pixels = px(20.);
+
 /// Where the line between a group's rows starts: under the text, clear of the icon.
 const HAIRLINE_INSET: Pixels = px(62.);
 

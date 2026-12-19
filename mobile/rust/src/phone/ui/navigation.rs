@@ -49,7 +49,7 @@ pub(in crate::phone) fn icon_action(
     on_click: impl Fn(&ClickEvent, &mut Window, &mut App) + 'static,
 ) -> MaterialTooltip {
     let id = id.into();
-    let button = round_button(id.clone(), icon, label, p.elevated).size(TOUCH_TARGET).on_click(on_click);
+    let button = round_button(id.clone(), icon, label, p.elevated).button_size(ButtonSize::ExtraSmall).size(TOUCH_TARGET).on_click(on_click);
     MaterialTooltip::plain((id, "tip"), label).trigger(button)
 }
 

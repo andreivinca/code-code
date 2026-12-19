@@ -40,9 +40,6 @@ const BAND_HEIGHT: f32 = 60.;
 /// The space before a machine's icon on its band.
 const BAND_INSET: Pixels = px(16.);
 
-/// The size of a machine's icon.
-const MACHINE_ICON_SIZE: Pixels = px(14.);
-
 /// The space between the line beside a machine's projects and their rows.
 const BRANCH_GAP: Pixels = px(8.);
 
@@ -155,7 +152,7 @@ impl HomeScreen {
                 cx.emit(Ask::Browse(id.clone()));
             }))
         });
-        let chevron = online.then(|| Icon::new(if expanded { IconName::ChevronDown } else { IconName::ChevronRight }).small().text_color(p.muted_foreground));
+        let chevron = online.then(|| Icon::new(if expanded { IconName::ChevronDown } else { IconName::ChevronRight }).with_size(ui::ICON_SIZE).text_color(p.muted_foreground));
         let tapped = id.clone();
         let header = SheetHeader::new("Machine", IconName::Monitor).subtitle(None, profile.name.clone());
         let (home, removed, label) = (cx.entity().downgrade(), id.clone(), format!("Remove {}", profile.name));
@@ -173,7 +170,7 @@ impl HomeScreen {
             .gap_2()
             .rounded(GROUP_RADIUS)
             .bg(p.elevated)
-            .child(Icon::new(IconName::Monitor).with_size(MACHINE_ICON_SIZE).text_color(name_color))
+            .child(Icon::new(IconName::Monitor).with_size(ui::ICON_SIZE).text_color(name_color))
             .children(online.then(|| div().size(px(7.)).flex_none().rounded_full().bg(p.success)))
             .child(div().flex_none().font_semibold().text_color(name_color).child(profile.name.clone()))
             .child(div().flex_1().min_w_0().truncate().text_sm().text_color(state_color).child(state))
@@ -266,7 +263,7 @@ impl HomeScreen {
 /// beside them down from the middle of the machine's icon, as the desktop's
 /// Projects panel draws them.
 fn branch(rows: Vec<AnyElement>, p: &Palette) -> AnyElement {
-    v_flex().ml(BAND_INSET + MACHINE_ICON_SIZE / 2.).pl(BRANCH_GAP).gap_1().border_l_1().border_color(p.border).children(rows).into_any_element()
+    v_flex().ml(BAND_INSET + ui::ICON_SIZE / 2.).pl(BRANCH_GAP).gap_1().border_l_1().border_color(p.border).children(rows).into_any_element()
 }
 
 /// What a machine's band says of its `connection` besides its name, and in

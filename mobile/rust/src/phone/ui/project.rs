@@ -7,13 +7,12 @@ use gpui_kit::assets::IconName;
 use gpui_kit::component::{Icon, Sizable as _, h_flex};
 use gpui_kit::{AnyElement, Div, ElementId, Hsla, InteractiveElement as _, IntoElement, ParentElement as _, Pixels, Stateful, StatefulInteractiveElement as _, Styled as _, div, px, rgb};
 
-use super::{LG, ROW_ICON_SIZE, ROW_TITLE_SIZE, SM, XS};
+use super::{ICON_SIZE, LG, ROW_ICON_SIZE, ROW_TITLE_SIZE, SM, XS};
 use crate::assets;
 use crate::phone::colors::Palette;
 
-/// The side of a project's tile, and of the icon in it.
+/// The side of a project's tile.
 const TILE_SIZE: Pixels = px(32.);
-const TILE_ICON_SIZE: Pixels = px(16.);
 
 /// The color of a folder's tile, the desktop's (`code-code-gui`'s `theme::FOLDER`).
 const FOLDER_COLOR: u32 = 0xdcb67a;
@@ -77,5 +76,5 @@ pub(in crate::phone) fn tile(kind: &str) -> Div {
         Some(path) => Icon::default().path(path),
         None => Icon::new(IconName::Folder),
     };
-    div().size(TILE_SIZE).flex_none().flex().items_center().justify_center().rounded(px(8.)).bg(color.opacity(0.16)).child(icon.with_size(TILE_ICON_SIZE).text_color(color))
+    div().size(TILE_SIZE).flex_none().flex().items_center().justify_center().rounded(px(8.)).bg(color.opacity(0.16)).child(icon.with_size(ICON_SIZE).text_color(color))
 }

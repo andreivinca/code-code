@@ -21,7 +21,7 @@ pub mod host;
 // Copied from Agentloft with little or no change: the parts only its full app
 // uses stay, so taking a newer version stays a copy.
 #[allow(dead_code)]
-mod image_preview;
+pub mod image_preview;
 // Copied from Agentloft with little or no change: the parts only its full app
 // uses stay, so taking a newer version stays a copy.
 #[allow(dead_code)]
