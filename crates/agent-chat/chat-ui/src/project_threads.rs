@@ -65,7 +65,7 @@ pub enum CreationState {
     /// commit the checkout's branch is at when the thread is made.
     Ready { binding: IdeBinding, pinned: bool },
     /// As the user chooses each time, in the program
-    /// ([`StoreEvent::ConfigureThread`](crate::store::StoreEvent::ConfigureThread)),
+    /// ([`StoreEvent::ConfigureThread`]),
     /// which answers [`AppStore::start_configured`].
     Asks,
     /// None can be made now, for this reason; nothing is made in its place.

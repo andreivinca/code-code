@@ -160,6 +160,20 @@ struct Fixture {
 }
 
 impl Fixture {
+    /// Windows may keep the watched directory open. Remove the checkout's
+    /// link and registration without deleting that directory under the watcher.
+    fn remove_worktree(&self, worktree: &Path) {
+        if !cfg!(windows) {
+            git(&self.app, &["worktree", "remove", "--force", worktree.to_str().unwrap()]);
+            assert!(!worktree.exists());
+            return;
+        }
+        std::fs::remove_file(worktree.join(".git")).unwrap();
+        git(&self.app, &["worktree", "prune", "--expire", "now"]);
+        let registered = git(&self.app, &["worktree", "list", "--porcelain"]);
+        assert_eq!(registered.lines().filter(|line| line.starts_with("worktree ")).count(), 1);
+    }
+
     /// The window with the projects `app` (a Git repository, shown) and `notes` (a
     /// folder), and the chat of `app` showing.
     fn start(cx: &mut TestAppContext) -> Self {
@@ -639,7 +653,7 @@ fn a_thread_whose_worktree_is_gone_says_why_until_the_original_is_asked_for(cx: 
     std::fs::write(fixture.app.join("local.rs"), "local").unwrap();
     fixture.until("the original has one change", cx, |this, cx| this.changed_files(cx) == Some(1));
     assert!(fixture.shows("toggle-editor-area", cx));
-    git(&fixture.app, &["worktree", "remove", "--force", worktree.to_str().unwrap()]);
+    fixture.remove_worktree(&worktree);
     fixture.show_active_threads(cx);
     fixture.click(format!("active-{first}"), cx);
     fixture.until("a notice says why", cx, |this, cx| this.notice(cx).as_deref() == Some("This thread's workspace cannot be opened"));
@@ -770,10 +784,10 @@ fn picking_the_current_thread_again_checks_its_worktree(cx: &mut TestAppContext)
     fixture.until_both_show(&first, &worktree, cx);
     fixture.send(&first, cx);
     fixture.show_active_threads(cx);
-    git(&fixture.app, &["worktree", "remove", "--force", worktree.to_str().unwrap()]);
+    fixture.remove_worktree(&worktree);
     fixture.click(format!("active-{first}"), cx);
     fixture.until("the deleted worktree is unavailable", cx, |this, cx| this.notice(cx).as_deref() == Some("This thread's workspace cannot be opened"));
-    assert!(!worktree.exists());
+    assert!(!worktree.join(".git").exists());
 }
 
 #[gpui_kit::test]

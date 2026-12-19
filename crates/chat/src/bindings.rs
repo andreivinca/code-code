@@ -79,7 +79,7 @@ pub fn prepare(ide: &Model<Ide>, ix: usize, requester: Requester, explicit: Opti
 /// The workspaces a new thread of the project at `ix` of `ide` can work in, once the
 /// future is ready: as its plugin offers them here, or on the machine a remote project
 /// is on; `None` from a code-code there too old to list them, which only proposes its
-/// default ([`RemoteWorkspace::new_thread`](code_code_core::plugin::remote::RemoteWorkspace::new_thread)).
+/// default ([`RemoteWorkspace::new_thread`]).
 pub fn thread_choices(ide: &Model<Ide>, ix: usize) -> anyhow::Result<LocalFuture<anyhow::Result<Option<ThreadChoices>>>> {
     if let Some(remote) = remote_of(ide, ix) {
         return Ok(remote.thread_choices());

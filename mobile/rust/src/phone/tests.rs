@@ -1036,6 +1036,8 @@ fn back_returns_to_settings_then_closes_the_model_sheet(cx: &mut TestAppContext)
     fixture.touch(Moved, 160., 100., cx);
     cx.executor().advance_clock(Duration::from_millis(200));
     fixture.touch(Ended, 160., 100., cx);
+    // Let the overscroll bounce settle before comparing the saved position.
+    cx.executor().advance_clock(Duration::from_secs(1));
     let scrolled = body_top(cx);
     assert!(scrolled < initial);
     fixture.tap("sheet-permissions", cx);
