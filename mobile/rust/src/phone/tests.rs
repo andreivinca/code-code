@@ -2257,7 +2257,7 @@ fn a_new_thread_moves_between_checkouts_until_its_first_message(cx: &mut TestApp
     fixture.tap("thread-destination", cx);
     fixture.tap("work-in-worktree", cx);
     fixture.tap("work-in-existing-0", cx);
-    fixture.wait_until("the thread in the worktree", || pinned().is_some_and(|thread| matches!(&thread.workspace, ThreadWorkspace::Worktree { path, .. } if std::path::Path::new(path) == other)), cx);
+    fixture.wait_until("the thread in the worktree", || pinned().is_some_and(|thread| matches!(&thread.workspace, ThreadWorkspace::Worktree { path, .. } if std::fs::canonicalize(path).unwrap() == std::fs::canonicalize(&other).unwrap())), cx);
     fixture.tap("thread-destination", cx);
     fixture.tap("work-in-branch", cx);
     fixture.tap("work-in-branch-0", cx);

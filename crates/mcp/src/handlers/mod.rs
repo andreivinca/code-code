@@ -526,6 +526,7 @@ mod tests {
             std::fs::create_dir_all(&shown).unwrap();
             std::fs::write(repo.join("app").join("lib.rs"), "original\n").unwrap();
             git(&repo, &["init", "-q", "-b", "main"]);
+            git(&repo, &["config", "core.autocrlf", "false"]);
             git(&repo, &["add", "-A"]);
             git(&repo, &["commit", "-q", "-m", "first"]);
             let worktree = scratch.0.join("worktrees").join("cedar");

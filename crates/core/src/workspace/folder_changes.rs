@@ -150,7 +150,7 @@ mod tests {
 
     #[test]
     fn a_folder_discovers_nested_projects_and_reconciles_only_changed_paths() {
-        let root = scratch_dir("catalog").canonicalize().unwrap();
+        let root = crate::paths::canonical(&scratch_dir("catalog")).unwrap();
         let web = root.join("web");
         let api = web.join("api");
         fs::create_dir_all(&api).unwrap();
@@ -215,7 +215,7 @@ mod tests {
     fn registered_markers_follow_disk_changes_and_git_ignores() {
         use crate::plugin::{Plugins, fixture::{KIND, MARKER, NotebookPlugin}};
 
-        let root = scratch_dir("watched-catalog").canonicalize().unwrap();
+        let root = crate::paths::canonical(&scratch_dir("watched-catalog")).unwrap();
         assert!(std::process::Command::new("git").args(["init", "-q"]).current_dir(&root).status().unwrap().success());
         let child = root.join("child");
         let file = child.join(MARKER);

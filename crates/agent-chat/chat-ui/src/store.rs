@@ -657,6 +657,8 @@ pub enum Open {
     List { dir: String, harness: HarnessId },
 }
 
+type StartedThread = (ThreadId, Option<loft_protocol::DefaultModel>);
+
 impl AppStore {
     /// A store for the thread `open` on the host at `place`, of the chat `scope`,
     /// connecting now.
@@ -1408,7 +1410,7 @@ impl AppStore {
         &self,
         mut request: NewThreadRequest,
         making: Making,
-    ) -> Option<tokio::task::JoinHandle<anyhow::Result<(ThreadId, Option<loft_protocol::DefaultModel>)>>> {
+    ) -> Option<tokio::task::JoinHandle<anyhow::Result<StartedThread>>> {
         let client = self.client.clone()?;
         Some(self.runtime.spawn(async move {
             // Read at creation time so another client can change the default

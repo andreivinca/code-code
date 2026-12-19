@@ -16,6 +16,7 @@ use bytes::Bytes;
 use code_code_chat::runtime as chat_runtime;
 use code_code_core::Ide;
 use code_code_core::chat::ChatLink;
+use code_code_core::paths::canonical;
 use code_code_core::plugin::Plugins;
 use code_code_core::runtime::Model;
 use code_code_core::state::{AppState, ChatProject};
@@ -173,7 +174,7 @@ impl Fixture {
         let notes = home.path().join("notes");
         std::fs::create_dir_all(&notes).unwrap();
         std::fs::write(notes.join("todo.md"), "# Todo\n").unwrap();
-        let (app, notes) = (std::fs::canonicalize(app).unwrap(), std::fs::canonicalize(notes).unwrap());
+        let (app, notes) = (canonical(&app).unwrap(), canonical(&notes).unwrap());
         let cwds = Arc::new(Mutex::new(Vec::new()));
         let host = {
             let _entered = chat_runtime::handle().enter();
@@ -349,7 +350,7 @@ impl Fixture {
                 path = Some(PathBuf::from(made));
             }
         });
-        std::fs::canonicalize(path.unwrap()).unwrap()
+        canonical(&path.unwrap()).unwrap()
     }
 
     fn shows_files_only(&self, project: &Path, cx: &App) -> bool {
@@ -415,10 +416,10 @@ fn a_new_threads_worktree_shows_beside_it(cx: &mut TestAppContext) {
     let worktree = fixture.move_to_new_worktree(&first, cx);
     fixture.until_both_show(&first, &worktree, cx);
     let kept = fixture.thread(&first);
-    assert!(matches!(&kept.workspace, ThreadWorkspace::Worktree { path, .. } if std::fs::canonicalize(path).unwrap() == worktree), "the host keeps {:?}", kept.workspace);
+    assert!(matches!(&kept.workspace, ThreadWorkspace::Worktree { path, .. } if canonical(Path::new(path)).unwrap() == worktree), "the host keeps {:?}", kept.workspace);
     fixture.send(&first, cx);
     let cwds = fixture.cwds.lock().unwrap().clone();
-    assert_eq!(cwds.iter().map(|cwd| std::fs::canonicalize(cwd).unwrap()).collect::<Vec<_>>(), vec![worktree], "the agent worked elsewhere");
+    assert_eq!(cwds.iter().map(|cwd| canonical(cwd).unwrap()).collect::<Vec<_>>(), vec![worktree], "the agent worked elsewhere");
 }
 
 impl Fixture {

@@ -160,10 +160,12 @@ fn actions(pic: &Pic) -> Vec<PopupMenuItem> {
     menu
 }
 
+type ShowImage = dyn Fn(Pic, &mut Window, &mut App);
+
 /// How the program shows an image large in place of the dialog: a phone's,
 /// on a screen of its own. The program that has one sets this global.
 #[derive(Clone)]
-pub struct ImageViewer(pub Rc<dyn Fn(Pic, &mut Window, &mut App)>);
+pub struct ImageViewer(pub Rc<ShowImage>);
 
 impl Global for ImageViewer {}
 
