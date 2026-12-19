@@ -26,9 +26,9 @@ for standard controls. Projects uses a small Material app bar, icon buttons
 and interactive tiles. Each thread dot keeps the chat's status colors and
 uses a GPUI Base button with a Material ripple.
 
-The floating Material toolbar pairs a GPUI Base tab list
-with a separate Material icon button for chat. The selected tab highlights both
-its icon and label. Material supplies the Changes badge and switches.
+Chat and the floating Material toolbar use the same icon-only GPUI Base tabs.
+The icons stay in place across pages, with Chat on the right. TalkBack reads
+each tab's name. Material supplies the Changes badge and switches.
 The phone theme supplies the Material color roles, and the asset source loads
 Rounded symbols and the existing chat and project icons.
 
@@ -37,7 +37,10 @@ and thread drawer grouping. It uses Material icon buttons with the chat
 header's spacing and fixed corners. Selection changes only the colors.
 
 On phones, use [the shared bottom sheet](../crates/touch-kit/src/controls/sheet.rs)
-for contextual menus and pickers. Every page supplies a `SheetHeader`
+for contextual menus and pickers. The phone registers `init_sheets` before
+opening windows. GPUI Base supplies the modal sheet and the phone supplies
+the handle and header. Back, a tap on the backdrop or a downward drag dismiss
+the panel. Every page supplies a `SheetHeader`
 with its title, icon and optional subtitle. The [shared style](../crates/touch-kit/src/controls/sheet_style.rs)
 places the Material badge or Back button beside the title. It also owns
 the spacing, headings, rounded groups and inset dividers. Let row labels
@@ -68,7 +71,13 @@ their content and actions. Each screen owns its selection and navigation state.
 
 Run `cargo test -p code-code-touch-kit` for the controls. Try them in context
 with `cargo run -p code-code-mobile --features preview --bin code-code-mobile-preview`.
-Open a project's chat, then Changes from the thread's Artifacts menu.
+The project toolbar switches between Explorer, Changes, Run and Chat. In chat
+it shares the conversation's background and shows just the icons below the
+composer. It hides while the keyboard is open and returns when the
+keyboard closes, even if the composer retains focus. The Changes badge
+counts modified files. Artifacts in the header lists published items and
+subagents, with their combined count on its badge. Explorer's search bar
+finds text across the thread's workspace. Select a match to open its file.
 
 ### Active threads
 
@@ -132,8 +141,9 @@ stay inside the app.
    [Layout](../crates/agent-chat/chat-ui/src/layout.rs) (`Desktop`, `Phone`)
    gives the [palette](../crates/agent-chat/chat-ui/src/theme.rs) a narrower
    gutter, finger-sized round buttons and taller header rows; on a phone the
-   key hints are hidden, the copy buttons always show, the composer is full
-   size and the model picker opens in a bottom sheet. `ChatView::set_header_start`
+   key hints are hidden and the copy buttons always show. The floating composer
+   grows from one to twelve lines above its attachment, model and send controls.
+   The model picker opens in a bottom sheet. `ChatView::set_header_start`
    puts the phone's Back in the chat's header. The phone's tests answer the same
    approval in both layouts.
 3. Isolate desktop services in [host.rs](../crates/agent-chat/chat-ui/src/host.rs)
@@ -183,7 +193,7 @@ and [crates/remote-client](../crates/remote-client/src); the Android host in
 | SSH | as the desktop reaches a machine: the running code-code at the port of its `remote.json` (a forwarded channel, as `ssh -W`), else russh exec of `code-code --remote-stdio` without a PTY; host key trusted first and pinned by fingerprint, Ed25519 device key added with the account's password once, stderr kept apart, exit 127 explained | A private OpenSSH `sshd` (`cargo test -p code-code-remote-client -- --ignored`) |
 | Mobile Link | [machine.rs](../mobile/rust/src/machine.rs): chats open through whichever connection is up, waiting for one | The phone's chat tests over the scripted machine |
 | Profiles and secrets | [profiles.rs](../mobile/rust/src/profiles.rs): metadata and the last place as JSON, written whole; the key in [secrets.rs](../mobile/rust/src/secrets.rs) (Keychain on iOS, a 0600 file elsewhere) | Unit tests |
-| Screens | [phone](../mobile/rust/src/phone.rs): Projects (the machines' bands and their projects, as the desktop's panel, each project with the dots of its chat's threads: the active ones the phone keeps for that chat, then those at work that the machine's host tells; a dot opens its thread), Add machine (grouped fields), a machine not online yet (its connection state, the password once, Trust for a changed host key, Forget; it leaves for Projects once the machine is online), folders (from a band's +), a project, opening on its chat's list of threads (a thread's dot opens its thread), a thread without a bar or the chat's Threads button (Back goes to the list), where its title row says where it works (the Work in menu for a thread made with its project's commit pinned, as the machine proposes each new thread's workspace) and its Artifacts menu opens the other pages (Explorer, Search, Changes, Run) on the workspace it works in, each with a bottom bar of those pages and a round chat button back to the thread, a file with line numbers; a new thread whose project's plugin offers more than one place, or settings, asks where it works, then that place's settings, on a screen of the plugin's fields ([thread_form.rs](../mobile/rust/src/phone/thread_form.rs), the fields shared with adding a project in [form_fields.rs](../mobile/rust/src/phone/form_fields.rs)), and the machine sets it up before the chat makes it. The pages act where the thread shown works ([route.rs](../mobile/rust/src/phone/project/route.rs): loading while the machine hasn't said, the project's own files for a thread working there or made before threads had workspaces, the thread's workspace, or nowhere, saying why); each tool names the revision of where the thread works it was made for, and the machine refuses it once the thread works elsewhere. Changing thread drops the pages' views and the Changes badge, and a count asked for the thread before is dropped | [Tapped through](../mobile/rust/src/phone/tests.rs) on a [scripted machine](../mobile/rust/src/scripted/machine.rs): a code-code inside the app that speaks the protocol with the scripted host behind `OpenChat`, which offers new threads what code-code's plugins would (a Git project's checkout and worktrees; the folder `notes` a sandbox asking its name) and refuses a thread's tool once the thread works elsewhere. New threads there need the scripted agent picked first in the model sheet, as the phone's default agent is not on that host |
+| Screens | [phone](../mobile/rust/src/phone.rs): Projects (the machines' bands and their projects, as the desktop's panel, each project with the dots of its chat's threads: the active ones the phone keeps for that chat, then those at work that the machine's host tells; a dot opens its thread), Add machine (grouped fields), a machine not online yet (its connection state, the password once, Trust for a changed host key, Forget; it leaves for Projects once the machine is online), folders (from a band's +), a project, opening on its chat's list of threads (a thread's dot opens its thread), a thread without the chat's Threads button (Back goes to the list), where its title row says where it works (the Work in menu for a thread made with its project's commit pinned, as the machine proposes each new thread's workspace) with Artifacts in the header and icons under the composer for Explorer (with search), Changes, Run and Chat in the thread's workspace, a file with line numbers; a new thread whose project's plugin offers more than one place, or settings, asks where it works, then that place's settings, on a screen of the plugin's fields ([thread_form.rs](../mobile/rust/src/phone/thread_form.rs), the fields shared with adding a project in [form_fields.rs](../mobile/rust/src/phone/form_fields.rs)), and the machine sets it up before the chat makes it. The pages act where the thread shown works ([route.rs](../mobile/rust/src/phone/project/route.rs): loading while the machine hasn't said, the project's own files for a thread working there or made before threads had workspaces, the thread's workspace, or nowhere, saying why); each tool names the revision of where the thread works it was made for, and the machine refuses it once the thread works elsewhere. Changing thread drops the pages' views and the Changes badge, and a count asked for the thread before is dropped | [Tapped through](../mobile/rust/src/phone/tests.rs) on a [scripted machine](../mobile/rust/src/scripted/machine.rs): a code-code inside the app that speaks the protocol with the scripted host behind `OpenChat`, which offers new threads what code-code's plugins would (a Git project's checkout and worktrees; the folder `notes` a sandbox asking its name) and refuses a thread's tool once the thread works elsewhere. New threads there need the scripted agent picked first in the model sheet, as the phone's default agent is not on that host |
 | Recovery | Reconnect after 1 s doubling to 30 s, watches restored on each connection, the chat's store reconnecting through the Link; a send that fails goes back to the composer, never replayed; `Phone::resume` on foreground | A machine that hangs up |
 | Review and run | Typed, bounded tools: `list_files` (one level at a time), `search_files` (200 matches), `get_git_changes` (names only), `revert_git_changes`, `read_file` (2000 lines), `get_status`, `start` (not waiting for the build), `stop`, `get_terminal_output` (200 lines, every 2 s while shown) | The scripted machine's tools |
 
@@ -204,7 +214,7 @@ seconds closes the app.
 
 Before distribution, still:
 
-- The device checks: first sign-in, Search, multiline chat,
+- The device checks: first sign-in, Explorer search, multiline chat,
   attachment import, Back, rotation, backgrounding and Activity recreation
   with a draft, one answer to an approval across a reconnection.
 - The Android lifecycle: the Activity still ends the process
@@ -274,12 +284,10 @@ Projects          +       Add remote machine      api · Work PC
   unavailable. Project chat uses the remote `dir`, which may differ from the
   project file `path`. Treat both as opaque strings, including Windows paths.
 - A project opens to its chat's list of threads. Its other pages belong to a
-  thread: Explorer, Search, Changes and Run open from the thread's Artifacts
-  menu and show the workspace the thread works in. A page other than the chat
-  has a bar at the bottom, a pill of the others with the chat's round button
-  at its end, back to the thread; the chat has no bar, and its Back returns
-  to the list. In Explorer the header's back goes up a
-  folder, and leaves the page from the project's top. Changes is the desktop's panel: a tree of
+  thread. An open thread shows only navigation icons below the composer.
+  Explorer, Changes and Run show a floating toolbar with Chat on the
+  right to return to the thread. Back in the conversation returns to the list. In Explorer, Back clears the search first, then goes up a
+  folder and leaves the page from the project's top. Changes is the desktop's panel: a tree of
   the folders (or a list, the desktop's switch and icons), the letter of
   each change in its color, a long press reverting a file or a folder's
   files after the desktop's question, and a filter of their paths. The chat opens on its recent thread or

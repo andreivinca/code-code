@@ -8,8 +8,9 @@ mod surface;
 mod swipe;
 
 pub use buttons::{TOUCH_TARGET, button_group, grouped_button, icon_segments};
+pub use gpui_kit_material::tokens::shape::RADIUS_EXTRA_LARGE as SHEET_RADIUS;
 pub use list::{group, group_row, pressable};
-pub use sheet::{ContextSheetExt, bottom_sheet, open_grouped_menu, open_menu, sheet_scroll_guard};
+pub use sheet::{ContextSheetExt, bottom_sheet, bottom_sheet_focus, close_bottom_sheet, has_bottom_sheet, init_sheets, open_grouped_menu, open_menu, sheet_scroll_guard};
 pub use sheet_style::{SheetHeader, sheet_body, sheet_detail, sheet_group, sheet_heading, sheet_list, sheet_row};
 pub use surface::{GROUP_RADIUS, card, floating};
 pub use swipe::swipe_up_to_dismiss;

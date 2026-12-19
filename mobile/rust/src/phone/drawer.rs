@@ -308,7 +308,7 @@ impl Phone {
                     if !tracking && event.position.x > window.insets().effective().left + EDGE.max(panel_width(window) * reveal) {
                         return;
                     }
-                    if window.has_active_dialog(cx) || window.has_active_sheet(cx) {
+                    if window.has_active_dialog(cx) || code_code_touch_kit::has_bottom_sheet(window, cx) {
                         return;
                     }
                     let _ = phone.update(cx, |phone, cx| {

@@ -113,8 +113,8 @@ impl Phone {
         if window.has_active_dialog(cx) {
             window.close_all_dialogs(cx);
         }
-        if window.has_active_sheet(cx) {
-            window.close_sheet(cx);
+        if code_code_touch_kit::has_bottom_sheet(window, cx) {
+            code_code_touch_kit::close_bottom_sheet(window, cx);
         }
         self.show_thread(place, thread, window, cx);
     }

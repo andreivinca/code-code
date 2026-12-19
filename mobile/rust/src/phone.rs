@@ -1,6 +1,6 @@
 //! The phone's screens, one above the other: the machines with their
 //! projects, as the desktop's Projects panel shows them; a machine's own
-//! screen, a folder of it to open, a project (its chat, explorer, search,
+//! screen, a folder of it to open, a project (its chat, explorer,
 //! changes and run), a Lead's chat, a file. Back returns to the one below; going back never closes
 //! anything on the machine. On the first screen, Back pressed twice closes the
 //! app, the first time saying so.
@@ -54,6 +54,7 @@ pub fn init(runtime: Runtime, cx: &mut App) {
     Theme::change(ThemeMode::Dark, None, cx);
     Theme::update(cx, |theme| theme.mono_font_family = fonts::MONO.into());
     colors::apply(cx);
+    code_code_touch_kit::init_sheets(cx);
     agent_chat_ui::keymap::apply_embedded(cx);
     windows::init(runtime, cx);
     cx.set_global(Layout::Phone);
@@ -185,12 +186,15 @@ impl Phone {
         });
         let focus = cx.focus_handle();
         focus.focus(window, cx);
-        let focus_lost = cx.on_focus_lost(window, |phone, window, cx| phone.focus.focus(window, cx));
+        let focus_lost = cx.on_focus_lost(window, |phone, window, cx| {
+            let sheet = code_code_touch_kit::bottom_sheet_focus(window, cx);
+            sheet.as_ref().unwrap_or(&phone.focus).focus(window, cx);
+        });
         let handle = window.window_handle();
         // A sheet's own Escape handler closes it but lets the key continue.
         // Consume Back here so it cannot also leave the screen underneath.
         let overlay_back = cx.intercept_keystrokes(move |event, window, cx| {
-            if window.window_handle() == handle && is_back(event) && (window.has_active_dialog(cx) || window.has_active_sheet(cx)) {
+            if window.window_handle() == handle && is_back(event) && (window.has_active_dialog(cx) || code_code_touch_kit::has_bottom_sheet(window, cx)) {
                 window.dispatch_action(Box::new(Cancel), cx);
                 cx.stop_propagation();
             }

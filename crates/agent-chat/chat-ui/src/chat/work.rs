@@ -19,7 +19,10 @@ use gpui_kit::{
     Animation, AnimationExt as _, AnyElement, Context, ElementId, Entity, FontWeight, InteractiveElement as _, IntoElement, ParentElement as _, Styled as _, TestSupportExt as _, div,
     prelude::FluentBuilder as _, px,
 };
-use code_code_touch_kit::{SheetHeader, sheet_detail};
+use code_code_touch_kit::{SheetHeader, sheet_detail, with_rem_size};
+use gpui_kit_material::components::{Badge, BadgeColor, IconButton};
+use gpui_kit_material::icons::Icon as MaterialIcon;
+use gpui_kit_material::tokens::typography::BASE_PX;
 use loft_client::model::ThreadModel;
 use loft_protocol::{ItemBody, ItemId, ThreadId, ToolKind};
 
@@ -63,12 +66,7 @@ impl ChatView {
         }
     }
 
-    /// The Artifacts button, listing the project's branch and how many files it
-    /// changed, where the program showing the chat reads them, its pages, where the
-    /// program shows them from here ([`crate::store::HostActions::pages`]), and the
-    /// artifacts and subagents of the thread shown, each as far as the program showing
-    /// the chat opens it, with how many of those and the changed files it lists; `None`
-    /// while it lists nothing.
+    /// The thread's Artifacts menu. On phones the project toolbar owns Changes.
     pub(super) fn render_work_menu(&self, p: &Palette, cx: &mut Context<Self>) -> Option<AnyElement> {
         let store = self.store.read(cx);
         let actions = store.host_actions();
@@ -82,28 +80,14 @@ impl ChatView {
         if subagents.is_empty() && artifacts.is_empty() && changed.is_none() && branch.is_none() && !actions.pages {
             return None;
         }
-        let listed = artifacts.len() + subagents.len() + usize::from(changed.is_some());
+        let listed = artifacts.len() + subagents.len() + usize::from(!(p.phone && actions.pages) && changed.is_some());
         let running = subagents.iter().any(|subagent| subagent.running);
         let work = work_of(&subagents, &artifacts);
         let seen = self.work_seen.get(&model.thread.id).cloned().unwrap_or_default();
         let unseen = !work.is_subset(&seen);
-        let summary = h_flex()
-            .gap_1()
-            .items_center()
-            .text_xs()
-            .children(running.then(|| Spinner::new().xsmall().color(p.accent)))
-            .child(Icon::new(IconName::LayoutDashboard).xsmall())
-            .child(listed.to_string());
         let (store, thread_id, palette) = (self.store.clone(), model.thread.id.clone(), p.clone());
         let (view, seen_thread) = (cx.entity().downgrade(), thread_id.clone());
         let flash = flash_id(&work);
-        let button = Button::new("thread-work")
-            .custom(p.ghost)
-            .small()
-            .rounded(px(8.))
-            .child(summary)
-            .dropdown_caret(true)
-            .tooltip("Artifacts");
         let header_branch = branch.clone();
         let choices = move || {
             let git = Git { branch: branch.clone(), changed };
@@ -121,6 +105,8 @@ impl ChatView {
             });
         };
         let button = if p.phone {
+            let button = IconButton::new("thread-work", MaterialIcon::new(IconName::LayoutDashboard.path()), "Artifacts")
+                .size(p.touch).rounded_full().bg(p.accent_soft);
             button.on_click(move |_, window, cx| {
                 let changed = changed.clone();
                 changed(true, cx);
@@ -131,7 +117,6 @@ impl ChatView {
                 code_code_touch_kit::open_grouped_menu(
                     header,
                     |section| match section {
-                        "Project" => Some(IconName::FolderGit2),
                         "Published" => Some(IconName::LayoutDashboard),
                         "Subagents" => Some(IconName::Bot),
                         _ => None,
@@ -140,6 +125,20 @@ impl ChatView {
                 );
             }).into_any_element()
         } else {
+            let summary = h_flex()
+                .gap_1()
+                .items_center()
+                .text_xs()
+                .children(running.then(|| Spinner::new().xsmall().color(p.accent)))
+                .child(Icon::new(IconName::LayoutDashboard).xsmall())
+                .child(listed.to_string());
+            let button = Button::new("thread-work")
+                .custom(p.ghost)
+                .small()
+                .rounded(px(8.))
+                .child(summary)
+                .dropdown_caret(true)
+                .tooltip("Artifacts");
             button.dropdown_menu_with_anchor(gpui_kit::Anchor::TopRight, move |menu, _, _| {
                 choices().into_iter().fold(menu.min_w(px(280.)).max_w(px(420.)), |menu, item| menu.item(item))
             })
@@ -148,24 +147,40 @@ impl ChatView {
         // The flash and the dot are the button's siblings, never around it: the
         // menu keeps its state by the button's place, which must not change as
         // they come and go, or the click that opens it would close it again.
-        let shown = div().relative().flex_none();
-        if !unseen {
-            return Some(shown.child(button).into_any_element());
+        let mut shown = div().relative().flex_none().child(button);
+        if unseen {
+            let dot = div().absolute().right(px(2.))
+                .map(|dot| if p.phone { dot.bottom(px(3.)) } else { dot.top(px(2.)) })
+                .child(crate::items::pulsing_dot(7., p));
+            if cx.reduce_motion() {
+                shown = shown.child(dot);
+            } else {
+                let fill = p.accent;
+                let flash_surface = div().absolute().inset_0().map(|layer| {
+                    if p.phone { layer.rounded_full() } else { layer.rounded(px(8.)) }
+                });
+                let flashing = flash_surface.with_animation(
+                    ElementId::NamedChild(flash.clone().into(), "fill".into()),
+                    Animation::new(FLASH),
+                    move |layer, at| layer.bg(fill.opacity(crate::theme::GHOST_HOVER_OPACITY * flashed(at))),
+                );
+                let dot = dot.with_animation(ElementId::NamedChild(flash.into(), "dot".into()), Animation::new(FLASH), |dot, at| {
+                    dot.opacity(if at < 1. { 0. } else { 1. })
+                });
+                shown = shown.child(flashing).child(dot);
+            }
         }
-        let dot = div().absolute().top(px(2.)).right(px(2.)).child(crate::items::pulsing_dot(7., p));
-        if cx.reduce_motion() {
-            return Some(shown.child(button).child(dot).into_any_element());
+        if !p.phone {
+            return Some(shown.into_any_element());
         }
-        let fill = p.accent;
-        let flashing = div().absolute().inset_0().rounded(px(8.)).with_animation(
-            ElementId::NamedChild(flash.clone().into(), "fill".into()),
-            Animation::new(FLASH),
-            move |layer, at| layer.bg(fill.opacity(crate::theme::GHOST_HOVER_OPACITY * flashed(at))),
-        );
-        let dot = dot.with_animation(ElementId::NamedChild(flash.into(), "dot".into()), Animation::new(FLASH), |dot, at| {
-            dot.opacity(if at < 1. { 0. } else { 1. })
-        });
-        Some(shown.child(flashing).child(button).child(dot).into_any_element())
+        if running {
+            shown = shown.child(div().absolute().bottom_0().left_0().child(Spinner::new().xsmall().color(p.accent)));
+        }
+        if listed > 0 {
+            let count = Badge::large("artifacts-count", listed.to_string()).max_count(99).color(BadgeColor::Primary);
+            shown = shown.child(div().absolute().top(-px(3.)).right_0().child(count));
+        }
+        Some(with_rem_size(px(BASE_PX), shown).into_any_element())
     }
 }
 
@@ -238,7 +253,7 @@ struct Git {
 /// What the menu lists.
 struct Shown<'a> {
     git: &'a Git,
-    /// Whether it lists the project's pages, and its changes even while it has none.
+    /// Whether the host offers project pages, including Changes with no files.
     pages: bool,
     subagents: &'a [Subagent],
     artifacts: &'a [Published],
@@ -246,9 +261,7 @@ struct Shown<'a> {
     seen: &'a Seen,
 }
 
-/// `menu` with the project's branch and how many files it changed, then its pages,
-/// then the thread's artifacts, then its subagents, each under its heading, as `shown`
-/// says.
+/// Project actions for hosts without a toolbar, followed by published artifacts and subagents.
 fn work_menu(store: &Entity<AppStore>, thread_id: &ThreadId, shown: &Shown, p: &Palette) -> Vec<PopupMenuItem> {
     let Shown { git, pages, subagents, artifacts, seen } = *shown;
     let mut menu = Vec::new();
@@ -260,7 +273,8 @@ fn work_menu(store: &Entity<AppStore>, thread_id: &ThreadId, shown: &Shown, p: &
             div().id("work-branch").w_full().child(shown).test_support().into_any_element()
         }));
     }
-    if git.changed.is_some() || pages {
+    let toolbar = p.phone && pages;
+    if !toolbar && (git.changed.is_some() || pages) {
         let (store, thread_id, p, count) = (store.clone(), thread_id.clone(), p.clone(), git.changed);
         menu.push(
             PopupMenuItem::element(move |_, _| {
@@ -274,10 +288,7 @@ fn work_menu(store: &Entity<AppStore>, thread_id: &ThreadId, shown: &Shown, p: &
             }),
         );
     }
-    if pages {
-        if p.phone {
-            menu.push(PopupMenuItem::label("Project"));
-        }
+    if pages && !p.phone {
         for (page, name, title, icon) in PAGES {
             let (store, thread_id, p) = (store.clone(), thread_id.clone(), p.clone());
             menu.push(
@@ -292,7 +303,7 @@ fn work_menu(store: &Entity<AppStore>, thread_id: &ThreadId, shown: &Shown, p: &
             );
         }
     }
-    if (git.branch.is_some() || git.changed.is_some() || pages) && (!artifacts.is_empty() || !subagents.is_empty()) {
+    if !menu.is_empty() && (!artifacts.is_empty() || !subagents.is_empty()) {
         menu.push(PopupMenuItem::separator());
     }
     if !artifacts.is_empty() {
@@ -342,6 +353,12 @@ fn work_menu(store: &Entity<AppStore>, thread_id: &ThreadId, shown: &Shown, p: &
                 store.update(cx, |store, cx| store.open_agent(thread_id, item, cx));
             }),
         );
+    }
+    if p.phone && menu.is_empty() {
+        let muted = p.muted_foreground;
+        menu.push(PopupMenuItem::element(move |_, _| {
+            div().id("work-empty").w_full().text_color(muted).child("No artifacts or subagents yet.").test_support().into_any_element()
+        }));
     }
     menu
 }

@@ -20,7 +20,10 @@ use super::group;
 const BADGE: f32 = 52.;
 const TOP: f32 = 16.;
 const BOTTOM: f32 = 7.;
-pub(super) const HEADER_HEIGHT: Pixels = px(TOP + BADGE + BOTTOM);
+const HEADER_PADDING: f32 = 16.;
+const HANDLE_HEIGHT: f32 = 4.;
+const HANDLE_GAP: f32 = 12.;
+pub(super) const HEADER_HEIGHT: Pixels = px(2. * HEADER_PADDING + HANDLE_HEIGHT + HANDLE_GAP + TOP + BADGE + BOTTOM);
 pub(super) const ROW_HEIGHT: Pixels = px(50.);
 pub(super) const SECTION_HEIGHT: Pixels = px(26.);
 pub(super) const GAP: Pixels = px(10.);
@@ -96,14 +99,25 @@ impl SheetHeader {
                         .child(div().flex_1().min_w_0().truncate().child(name)),
                 )
             });
-        h_flex()
-            .h(HEADER_HEIGHT)
+        let content = h_flex()
+            .w_full()
             .pt(px(TOP))
             .pb(px(BOTTOM))
             .items_center()
             .gap(px(16.))
             .child(div().id("sheet-badge").test_support().flex_none().size(px(BADGE)).child(badge))
-            .child(title)
+            .child(title);
+        v_flex()
+            .relative()
+            .flex_none()
+            .h(HEADER_HEIGHT)
+            .items_center()
+            .p(px(HEADER_PADDING))
+            .gap(px(HANDLE_GAP))
+            .child(
+                div().id("sheet-handle").test_support().w(px(32.)).h(px(HANDLE_HEIGHT)).rounded_full().bg(c.muted_foreground.opacity(0.45)),
+            )
+            .child(content)
     }
 }
 

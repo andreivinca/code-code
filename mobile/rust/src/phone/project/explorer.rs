@@ -1,11 +1,14 @@
-//! A project's Explorer page: its files as the desktop's explorer lists them, a
-//! folder at a time. A folder opens in place, a file in the file viewer; Back,
-//! the header's or the system's, goes up to the folder above, and off the page
-//! from the top.
+//! Browse a project's folders or search the workspace without losing the
+//! current folder. Back clears search, then goes up one folder at a time.
+
+mod search;
 
 use gpui_kit::assets::IconName;
-use gpui_kit::{AnyElement, Context, Entity, EventEmitter, IntoElement, ParentElement as _, Render, SharedString, Task, Window};
+use gpui_kit::component::input::InputState;
+use gpui_kit::component::v_flex;
+use gpui_kit::{AnyElement, Context, Entity, EventEmitter, IntoElement, ParentElement as _, Render, SharedString, Styled as _, Subscription, Task, Window};
 
+use self::search::Search;
 use crate::machine::Machine;
 use crate::phone::colors::Palette;
 use crate::phone::{Ask, ui};
@@ -15,6 +18,11 @@ use crate::tools::{self, Target, TreeRow};
 pub(super) struct ExplorerView {
     machine: Entity<Machine>,
     target: Target,
+    query: Entity<InputState>,
+    /// The trimmed input the current search belongs to.
+    term: String,
+    search: Search,
+    _query_events: Subscription,
     /// The rows opened, from the project's top down, each with the rows below it:
     /// the last one shows.
     trail: Vec<TreeRow>,
@@ -27,8 +35,9 @@ pub(super) struct ExplorerView {
 impl EventEmitter<Ask> for ExplorerView {}
 
 impl ExplorerView {
-    pub(super) fn new(machine: Entity<Machine>, target: Target) -> Self {
-        Self { machine, target, trail: Vec::new(), error: None, listing: None }
+    pub(super) fn new(machine: Entity<Machine>, target: Target, window: &mut Window, cx: &mut Context<Self>) -> Self {
+        let (query, events) = Self::search_input(window, cx);
+        Self { machine, target, query, term: String::new(), search: Search::Idle, _query_events: events, trail: Vec::new(), error: None, listing: None }
     }
 
     /// The page is shown: list the project's top, the first time.
@@ -74,9 +83,16 @@ impl ExplorerView {
         self.list(Some(path), false, cx);
     }
 
-    /// Go up to the row above the one shown, the listing on its way dropped:
-    /// whether there was one, else Back leaves the page.
-    pub(super) fn go_up(&mut self, cx: &mut Context<Self>) -> bool {
+    /// Return to the folder behind the results, or go up a level.
+    pub(super) fn go_up(&mut self, window: &mut Window, cx: &mut Context<Self>) -> bool {
+        if !self.query.read(cx).value().is_empty() {
+            self.query.update(cx, |input, cx| input.set_value("", window, cx));
+            window.blur(cx);
+            self.term.clear();
+            self.search = Search::Idle;
+            cx.notify();
+            return true;
+        }
         self.listing = None;
         if self.trail.len() < 2 {
             return false;
@@ -89,6 +105,10 @@ impl ExplorerView {
 
     /// List the row shown again, as it is now.
     fn refresh(&mut self, cx: &mut Context<Self>) {
+        if !matches!(self.search, Search::Idle) {
+            self.search(cx);
+            return;
+        }
         match self.trail.last() {
             Some(shown) => self.list(shown.path.clone(), true, cx),
             None => self.list(None, false, cx),
@@ -128,9 +148,14 @@ impl Render for ExplorerView {
             0 | 1 => format!("{} · Explorer", self.target.project.name),
             _ => self.trail.last().map(|row| row.label.clone()).unwrap_or_default(),
         };
-        let body = ui::page().children(self.rows(&p, cx)).children(self.error.clone().map(|error| ui::note(error, p.danger, &p)));
+        let (id, body) = match &self.search {
+            Search::Idle => ("explorer", ui::page().children(self.rows(&p, cx)).children(self.error.clone().map(|error| ui::note(error, p.danger, &p)))),
+            Search::Waiting { .. } | Search::Searching { .. } => ("explorer-progress", ui::page().child(ui::note("Searching…", p.muted_foreground, &p))),
+            Search::Found(found) => ("explorer-results", ui::page().children(self.groups(found, &p, cx))),
+            Search::Failed(why) => ("explorer-error", ui::page().child(ui::note(why.clone(), p.danger, &p))),
+        };
         let refresh = ui::header_button("refresh-explorer", IconName::RefreshCw, "Refresh", &p).on_click(cx.listener(|this, _, _, cx| this.refresh(cx)));
         let header = ui::header(Some(ui::back(cx)), title, Some(refresh.into_any_element()), &p);
-        ui::screen("explorer", header, body)
+        ui::screen(id, v_flex().flex_none().child(header).child(self.search_bar(&p, cx)), body)
     }
 }

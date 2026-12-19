@@ -2,21 +2,24 @@
 
 use std::cell::{Cell, RefCell};
 use std::rc::Rc;
+use std::time::Duration;
 
 use gpui_kit::assets::IconName;
+use gpui_kit::base::{Root, RootPlugin, Sheet, TextSelection};
 use gpui_kit::component::menu::{PopupMenuItem, ShowContextMenu};
-use gpui_kit::component::{ActiveTheme as _, Icon, Placement, Sizable as _, WindowExt as _, h_flex};
+use gpui_kit::component::scroll::ScrollableElement as _;
+use gpui_kit::component::{ActiveTheme as _, Icon, Sizable as _, WindowExt as _, h_flex, v_flex};
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::{
-    AnyElement, App, DispatchPhase, FontWeight, HitboxBehavior, InteractiveElement, IntoElement, LongPressEvent, MouseButton,
-    ParentElement, Pixels, Role, ScrollDelta, ScrollEvent, ScrollSource, StatefulInteractiveElement as _, Styled, TestSupportExt as _,
-    TouchPhase, Window, canvas, div, px,
+    Animation, AnimationExt as _, AnyElement, App, Context, DispatchPhase, FocusHandle, HitboxBehavior, InteractiveElement, IntoElement,
+    LongPressEvent, MouseButton, ParentElement, Pixels, Render, Role, ScrollDelta, ScrollEvent, ScrollSource,
+    StatefulInteractiveElement as _, Styled, TestSupportExt as _, TouchPhase, WeakFocusHandle, Window, canvas, div, px,
 };
 
 use super::sheet_style::{
     FOOT, GAP, HEADER_HEIGHT, ROW_HEIGHT, SECTION_HEIGHT, SheetHeader, sheet_body, sheet_group, sheet_heading, sheet_row,
 };
-use super::{pressable, swipe::Swipe};
+use super::{SHEET_RADIUS, pressable, swipe::Swipe};
 
 #[derive(Default)]
 enum Gesture {
@@ -77,6 +80,61 @@ impl Pull {
     }
 }
 
+// The styled Sheet always inserts its own desktop title bar and close button.
+// Mount the phone header and body directly in GPUI Base's modal sheet instead.
+type BuildSheet = Box<dyn Fn(&FocusHandle, &mut Window, &mut App) -> AnyElement>;
+
+struct ActiveSheet {
+    build: BuildSheet,
+    previous: Option<WeakFocusHandle>,
+    focus: FocusHandle,
+}
+
+#[derive(Default)]
+struct SheetLayer(Option<ActiveSheet>);
+
+impl RootPlugin for SheetLayer {
+    fn has_open_layers(&self, _: &App) -> bool {
+        self.0.is_some()
+    }
+}
+
+impl Render for SheetLayer {
+    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        self.0.as_ref().map_or_else(|| div().into_any_element(), |active| (active.build)(&active.focus, window, cx))
+    }
+}
+
+/// Register once before opening phone windows. Each window owns its own sheet.
+pub fn init_sheets(cx: &mut App) {
+    Root::register_plugin(cx, |_, _| SheetLayer::default());
+}
+
+/// Keep Back inside the sheet if switching pages removes the focused row.
+pub fn bottom_sheet_focus(window: &Window, cx: &App) -> Option<FocusHandle> {
+    let layer = window.root::<Root>().flatten()?.read(cx).plugin::<SheetLayer>()?;
+    layer.read(cx).0.as_ref().map(|active| active.focus.clone())
+}
+
+pub fn has_bottom_sheet(window: &Window, cx: &App) -> bool {
+    bottom_sheet_focus(window, cx).is_some()
+}
+
+/// Close after a choice. The dismissal callback is reserved for cancelling.
+pub fn close_bottom_sheet(window: &mut Window, cx: &mut App) {
+    let Some(layer) = Root::read(window, cx).plugin::<SheetLayer>() else { return };
+    layer.update(cx, |layer, cx| {
+        let Some(active) = layer.0.take() else { return };
+        if let Some(previous) = active.previous.and_then(|focus| focus.upgrade()).filter(|focus| focus.is_rendered(window)) {
+            window.focus(&previous, cx);
+        } else {
+            window.blur(cx);
+        }
+        TextSelection::clear(window, cx);
+        cx.notify();
+    });
+}
+
 /// Mount before the phone's screens. GPUI sends momentum as more Moved
 /// and Ended events after finger-up, even after the sheet has unmounted.
 /// Only a new Started event gives the underlying screen a new gesture.
@@ -90,9 +148,9 @@ pub fn sheet_scroll_guard(window: &mut Window, cx: &mut App) -> impl IntoElement
                     return;
                 }
                 if event.touch_phase == TouchPhase::Started {
-                    let active = window.has_active_sheet(cx);
+                    let active = has_bottom_sheet(window, cx);
                     started_on_sheet.read(cx).set(active);
-                } else if started_on_sheet.read(cx).get() && !window.has_active_sheet(cx) {
+                } else if started_on_sheet.read(cx).get() && !has_bottom_sheet(window, cx) {
                     cx.stop_propagation();
                 }
             });
@@ -113,10 +171,14 @@ pub fn bottom_sheet<B: IntoElement>(
 ) {
     let pull = Rc::new(RefCell::new(Pull::default()));
     let on_close = Rc::new(on_close);
-    window.open_sheet_at(Placement::Bottom, cx, move |sheet, window, cx| {
+    let layer = Root::read(window, cx).plugin::<SheetLayer>().expect("init_sheets before opening a phone window");
+    let previous = window.focused(cx).map(|h| h.downgrade());
+    let focus: FocusHandle = cx.focus_handle();
+    window.focus(&focus, cx);
+    TextSelection::clear(window, cx);
+    let render: BuildSheet = Box::new(move |focus, window, cx| {
         let (title, body_height, body) = build(window, cx);
-        // GPUI adds a 1px top border and half a rem on each side of the title bar.
-        let height = HEADER_HEIGHT + px(35.) + window.rem_size() + body_height;
+        let height = HEADER_HEIGHT + body_height;
         let insets = window.insets().effective();
         let bottom = window.viewport_size().height - insets.bottom;
         let height = height.min((bottom - insets.top).max(px(0.)) * 0.9);
@@ -124,7 +186,7 @@ pub fn bottom_sheet<B: IntoElement>(
         if pull.borrow().swipe.dismissing && offset >= height {
             let close = on_close.clone();
             window.defer(cx, move |window, cx| {
-                window.close_sheet(cx);
+                close_bottom_sheet(window, cx);
                 close(cx);
             });
         }
@@ -157,43 +219,42 @@ pub fn bottom_sheet<B: IntoElement>(
         .absolute()
         .inset_0();
         let colors = cx.theme().colors;
-        // The title slot ends before GPUI's close button and starts one
-        // rem from the edge. Center the handle on the whole sheet.
-        let width = window.viewport_size().width - insets.left - insets.right;
-        let title = div()
-            .relative()
-            .flex_1()
-            .min_w_0()
-            .pt(px(24.))
-            .pb(px(10.))
-            .text_size(px(16.))
-            .font_weight(FontWeight::SEMIBOLD)
+        let surface = v_flex()
+            .id("sheet-content")
+            .test_support()
+            .absolute()
+            .occlude()
+            .role(Role::Dialog)
+            .a11y_synthetic_children(|builder| builder.parent_node().set_modal())
+            .left(insets.left)
+            .right(insets.right)
+            .h(height)
+            .bg(colors.sidebar)
+            .rounded_t(SHEET_RADIUS)
+            .child(title.render(cx).child(capture))
             .child(
                 div()
-                    .absolute()
-                    .id("sheet-handle")
-                    .test_support()
-                    .top(px(15.) - window.rem_size() / 2.)
-                    .left((width - px(32.)) / 2. - window.rem_size())
-                    .w(px(32.))
-                    .h(px(4.))
-                    .rounded_full()
-                    .bg(colors.muted_foreground.opacity(0.45)),
+                    .flex_1()
+                    .min_h_0()
+                    .overflow_hidden()
+                    .child(v_flex().size_full().overflow_y_scrollbar().px(px(16.)).child(start).child(body)),
             )
-            .child(title.render(cx))
-            .child(capture);
+            .with_animation("slide", Animation::new(Duration::from_millis(150)), move |panel, at| {
+                panel.bottom(insets.bottom - offset - px(100.) * (1. - at))
+            });
         let close = on_close.clone();
-        sheet
-            .title(title)
-            .resizable(false)
-            .bg(colors.sidebar)
-            .border_color(colors.sidebar)
-            .rounded_t(px(28.))
-            .size(height)
-            .mb(-offset)
+        Sheet::new(cx)
+            .focus_handle(focus.clone())
+            .overlay(div().absolute().inset_0().bg(colors.overlay).occlude())
+            .request_close(close_bottom_sheet)
             .on_close(move |_, _, cx| close(cx))
-            .child(start)
-            .child(body)
+            .surface(surface)
+            .into_any_element()
+    });
+    layer.update(cx, |layer, cx| {
+        let previous = layer.0.take().map_or(previous, |active| active.previous);
+        layer.0 = Some(ActiveSheet { build: render, previous, focus });
+        cx.notify();
     });
 }
 
@@ -306,7 +367,7 @@ pub fn open_grouped_menu(
                     .test_support();
                 let row = div().child(row);
                 rows.push(pressable(("sheet-action", ix), row, ROW_HEIGHT, c.foreground, move |event, window, cx| {
-                    window.close_sheet(cx);
+                    close_bottom_sheet(window, cx);
                     close(cx);
                     handler(event, window, cx);
                 }));

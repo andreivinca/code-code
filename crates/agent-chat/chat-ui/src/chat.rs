@@ -1,6 +1,6 @@
-// Taken from Agentloft (https://github.com/agentloft/agentloft, Apache-2.0) at 3a35dcf: crates/loft-ui/src/workspace.rs (`render_thread`, `composer_for`, `submit`, `steer_or_approve`, `ask_forms_for`, `answer`, `round_button`, `composer_placeholder`, the composer's attachments, pastes, completion, model picker and context ring), and changed: one thread in its own window, without sidebar, panels, dictation, notes, the Prompt Library or the app's own commands, and its shortcuts in a key context of their own (`AgentChat`), and a header with a labelled Threads button that counts the folder's threads at work while another than the one shown is, and an Artifacts menu of the thread's artifacts and subagents (`work.rs`), and the composer flat across the bottom below a line, as Zed's, rather than a floating card, and the turn map's ticks within the conversation's height, and on a phone a composer row of only a round attach button, a pill of the model that opens its sheet, and send, which takes stop's place while the agent works once a message is typed, to queue it, and the thread switch in a desktop program's title bar instead of the header (`title.rs`), and where the thread works beside its title (`destination.rs`).
+// Taken from Agentloft (https://github.com/agentloft/agentloft, Apache-2.0) at 3a35dcf: crates/loft-ui/src/workspace.rs (`render_thread`, `composer_for`, `submit`, `steer_or_approve`, `ask_forms_for`, `answer`, `round_button`, `composer_placeholder`, the composer's attachments, pastes, completion, model picker and context ring), and changed: one thread in its own window, without sidebar, panels, dictation, notes, the Prompt Library or the app's own commands, and its shortcuts in a key context of their own (`AgentChat`), and a header with a labelled Threads button that counts the folder's threads at work while another than the one shown is, and an Artifacts menu of the thread's artifacts and subagents (`work.rs`), and a flat composer on desktop and a floating composer on phones, and the turn map's ticks within the conversation's height, and on a phone a composer row of only a round attach button, a pill of the model that opens its sheet, and send, which takes stop's place while the agent works once a message is typed, to queue it, and the thread switch in a desktop program's title bar instead of the header (`title.rs`), and where the thread works beside its title (`destination.rs`).
 //! The chat window: the thread's timeline, the approvals and questions
-//! waiting for you, and the composer under them, below a line.
+//! waiting for you, and the composer under them.
 
 mod active;
 mod compose;
@@ -51,7 +51,7 @@ const CONTEXT: &str = "AgentChat";
 const PICKER_BODY_HEIGHT: f32 = 524.;
 
 /// The room at the sides of the model's pill in a phone's composer.
-const MODEL_PILL_PADDING: f32 = 16.;
+const MODEL_PILL_PADDING: f32 = 13.;
 
 /// The line under the thread's header, counted in the header's height as the host
 /// program's panel headers count theirs.
@@ -425,11 +425,12 @@ impl ChatView {
             let sub = cx.observe(thread, |_, _, cx| cx.notify());
             self.observed.insert(id.clone(), sub);
         }
+        let phone = crate::layout::Layout::of(cx).is_phone();
         let placeholder_now = thread
             .read(cx)
             .model
             .as_ref()
-            .map(|m| composer_placeholder(&m.thread));
+            .map(|m| composer_placeholder(&m.thread, phone));
         if let Some(c) = self.composers.get(&id).cloned() {
             // Keep the placeholder in sync: a suggestion came or went, or
             // the agent changed.
@@ -441,10 +442,10 @@ impl ChatView {
             }
             return c;
         }
-        let placeholder = placeholder_now.unwrap_or_else(|| placeholder_for(&HarnessId::claude()));
+        let placeholder = placeholder_now.unwrap_or_else(|| placeholder_for(&HarnessId::claude(), phone));
         let composer = cx.new(|cx| {
             TextareaState::new(window, cx)
-                .auto_grow(3, 12)
+                .auto_grow(if phone { 1 } else { 3 }, 12)
                 .submit_on_enter(true)
                 .input_action(gpui_kit::TextInputAction::Enter)
                 .placeholder(placeholder.clone())
@@ -600,8 +601,7 @@ impl ChatView {
         let sub = cx.subscribe_in(&picker, window, |this, _, event, window, cx| match event {
             crate::model_picker::PickerEvent::Close => {
                 if crate::layout::Layout::of(cx).is_phone() {
-                    use gpui_kit::component::WindowExt as _;
-                    window.close_sheet(cx);
+                    code_code_touch_kit::close_bottom_sheet(window, cx);
                 }
                 this.picker_open = false;
                 if let Some(id) = this.store.read(cx).selected.clone()
@@ -670,30 +670,34 @@ impl ChatView {
         use gpui_kit::component::popover::Popover;
         let picker = self.model_picker_for(thread_id, window, cx);
         if p.phone {
+            let name = phone_model_name(&model_name);
             let label = match effort_name {
-                Some(effort) => format!("{model_name} {effort}"),
-                None => model_name,
+                Some(effort) => format!("{name} {effort}"),
+                None => name.to_owned(),
             };
-            return div()
+            let pill = h_flex()
                 .id("model-picker")
                 .flex_shrink_1()
                 .min_w_0()
                 .h(p.composer_button)
                 .px(px(MODEL_PILL_PADDING))
-                .flex()
-                .items_center()
+                .gap(px(5.))
                 .rounded_full()
-                .bg(p.muted)
-                .text_sm()
+                .bg(p.foreground.opacity(0.09))
+                .text_size(px(15.))
                 .text_color(p.foreground)
                 .cursor_pointer()
-                .active(|d| d.bg(p.hover))
-                .child(div().truncate().child(label))
+                .child(div().min_w_0().truncate().child(label))
+                .child(Icon::new(IconName::ChevronDown).size(px(15.)))
+                .claims_press()
                 .on_click(cx.listener({
                     let thread_id = thread_id.clone();
                     move |this, _, window, cx| this.open_model_picker(&thread_id, window, cx)
                 }))
-                .test_support()
+                .test_support();
+            return gpui_kit_material::components::Ripple::new("model-picker-ripple", pill)
+                .round()
+                .ink(p.foreground.into())
                 .into_any_element();
         }
         let focus = picker.read(cx).search_focus(cx);
@@ -2041,7 +2045,7 @@ impl ChatView {
             let id = thread_id.clone();
             round_button(
                 "stop",
-                p.composer_button,
+                p,
                 IconName::Square,
                 p.danger,
                 gpui_kit::white(),
@@ -2055,9 +2059,9 @@ impl ChatView {
             let composer_h = composer.clone();
             round_button(
                 "send",
-                p.composer_button,
+                p,
                 IconName::ArrowUp,
-                p.accent,
+                if p.phone { gpui_kit::rgb(0x90caf9).into() } else { p.accent },
                 p.accent_foreground,
                 cx.listener(move |this, _, window, cx| {
                     this.submit(&id, &composer_h, window, cx, false);
@@ -2160,10 +2164,20 @@ impl ChatView {
                     .child(
                         v_flex()
                             .id("composer-card")
+                            .test_support()
                             .items_center()
-                            .p_2()
-                            .border_t_1()
-                            .border_color(p.border)
+                            .when(!p.phone, |d| d.p_2().border_t_1().border_color(p.border))
+                            .when(p.phone, |d| {
+                                d.bg(p.background.blend(p.accent.opacity(0.08)))
+                                    .mx(px(8.))
+                                    .my(px(6.))
+                                    .px(px(12.))
+                                    .pt(px(6.))
+                                    .pb(px(12.))
+                                    .rounded(code_code_touch_kit::GROUP_RADIUS)
+                                    .border_1()
+                                    .border_color(p.foreground.opacity(0.12))
+                            })
                             // While completions show, ↑/↓/⏎/⇥/esc drive them
                             // instead of the textarea.
                             // With nothing typed (or a recalled prompt
@@ -2274,6 +2288,7 @@ impl ChatView {
                                     .min_w_0()
                                     .max_w(p.content_width)
                                     .gap_2()
+                                    .when(p.phone, |d| d.gap(px(6.)))
                                     .children(strip)
                                     .children(self.paste_chips(&thread_id, p, cx))
                                     .child(
@@ -2291,7 +2306,12 @@ impl ChatView {
                                                     },
                                                 )
                                             })
-                                            .child(Textarea::new(&composer).appearance(false).when(!p.phone, |t| t.small())),
+                                            .child(
+                                                Textarea::new(&composer)
+                                                    .appearance(false)
+                                                    .when(!p.phone, |t| t.small())
+                                                    .when(p.phone, |t| t.text_size(px(17.))),
+                                            ),
                                     )
                                     .child(
                                         h_flex()
@@ -2301,7 +2321,7 @@ impl ChatView {
                                             .child(
                                                 h_flex()
                                                     .gap_1()
-                                                    .when(p.phone, |d| d.gap_2())
+                                                    .when(p.phone, |d| d.gap(px(8.)))
                                                     // In a narrow column the
                                                     // model's name gives way,
                                                     // never the send button.
@@ -2314,7 +2334,7 @@ impl ChatView {
                                                             this.pick_images(id.clone(), cx)
                                                         });
                                                         if p.phone {
-                                                            round_button("attach", p.composer_button, IconName::Plus, p.muted, p.foreground, attach)
+                                                            round_button("attach", p, IconName::Plus, p.foreground.opacity(0.09), p.foreground, attach)
                                                         } else {
                                                             icon_button("attach", IconName::Paperclip, p, attach)
                                                         }
@@ -2406,6 +2426,16 @@ impl ChatView {
         // the left edge as from the top and the bottom.
         let start = self.header_start(cx);
         let end = self.header_end(cx);
+        let mut connection = trouble.map(|(dot, status)| {
+            h_flex()
+                .flex_none()
+                .gap_1p5()
+                .items_center()
+                .text_xs()
+                .text_color(p.muted_foreground)
+                .child(div().size(px(7.)).rounded_full().bg(dot))
+                .child(status)
+        });
         let buttons = h_flex()
             .flex_none()
             .h(p.header_height - HEADER_LINE)
@@ -2430,26 +2460,28 @@ impl ChatView {
                     .items_center()
                     .children(destination)
                     // Only while the host isn't reached: connected goes without saying.
-                    .children(trouble.map(|(dot, status)| {
-                        h_flex()
-                            .flex_none()
-                            .gap_1p5()
-                            .items_center()
-                            .text_xs()
-                            .text_color(p.muted_foreground)
-                            .child(div().size(px(7.)).rounded_full().bg(dot))
-                            .child(status)
-                    }))
+                    .when(!p.phone, |d| d.children(connection.take()))
                     .children(work)
                     .children(end),
             );
         v_flex()
             .flex_none()
             .bg(p.page)
-            .border_b_1()
-            .border_color(p.border)
+            .when(!p.phone, |d| d.border_b_1().border_color(p.border))
             .child(buttons)
-            .children(below.map(|title| div().px_3().pb_2().child(title)))
+            .children(connection.map(|row| row.px_3().pb_1()))
+            .children(below.map(|row| {
+                // GPUI caps the radius at half the surface height. Clip the
+                // taller background to the title row without moving the chat.
+                let radius = code_code_touch_kit::SHEET_RADIUS;
+                let surface = div()
+                    .absolute()
+                    .inset_0()
+                    .min_h(radius * 2.)
+                    .rounded_t(radius)
+                    .bg(p.background.blend(p.page.opacity(0.15)));
+                div().relative().overflow_hidden().child(surface).child(row.min_h(p.touch).px_3().py(px(8.)))
+            }))
             .into_any_element()
     }
 
@@ -2573,15 +2605,28 @@ impl Render for ChatView {
 
 fn round_button(
     id: &'static str,
-    size: gpui_kit::Pixels,
+    p: &Palette,
     icon: IconName,
     bg: gpui_kit::Hsla,
     fg: gpui_kit::Hsla,
     on_click: impl Fn(&gpui_kit::ClickEvent, &mut Window, &mut gpui_kit::App) + 'static,
 ) -> AnyElement {
+    if p.phone {
+        use gpui_kit_material::components::{ButtonSize, IconButton};
+        use gpui_kit_material::icons::Icon as MaterialIcon;
+        use gpui_kit_material::tokens::typography::BASE_PX;
+        let button = IconButton::new(id, MaterialIcon::new(icon.path()).color(fg), id)
+            .button_size(ButtonSize::ExtraSmall)
+            .flex_none()
+            .size(p.composer_button)
+            .rounded_full()
+            .bg(bg)
+            .on_click(on_click);
+        return code_code_touch_kit::with_rem_size(px(BASE_PX), button).into_any_element();
+    }
     div()
         .id(id)
-        .size(size)
+        .size(p.composer_button)
         .rounded_full()
         .bg(bg)
         .text_color(fg)
@@ -2597,11 +2642,18 @@ fn round_button(
         .into_any_element()
 }
 
-/// Messages waiting for the current turn to end, each removable.
-fn composer_placeholder(thread: &loft_protocol::Thread) -> String {
+/// The catalog and the fallback formatter use different separators for Astra.
+fn phone_model_name(name: &str) -> &str {
+    match name.strip_prefix("GPT-").and_then(|rest| rest.split_once(['-', ' '])) {
+        Some((_, "Astra")) => "Astra",
+        _ => name,
+    }
+}
+
+fn composer_placeholder(thread: &loft_protocol::Thread, phone: bool) -> String {
     match suggestion(thread) {
         Some(text) => text.to_owned(),
-        None => placeholder_for(&thread.harness),
+        None => placeholder_for(&thread.harness, phone),
     }
 }
 
@@ -2613,7 +2665,10 @@ fn suggestion(thread: &loft_protocol::Thread) -> Option<&str> {
         .filter(|_| thread.status == loft_protocol::ThreadStatus::Idle)
 }
 
-fn placeholder_for(h: &HarnessId) -> String {
+fn placeholder_for(h: &HarnessId, phone: bool) -> String {
+    if phone {
+        return "Scrie un mesaj…".into();
+    }
     format!(
         "Ask {} to build, fix or explain something…",
         harness_name(h)
@@ -2790,7 +2845,7 @@ fn show_pasted(text: String, window: &mut Window, cx: &mut gpui_kit::App) {
     let size = human_bytes(text.len());
     let body = crate::items::plain_markdown(&text);
     window.open_dialog(cx, move |dialog, _, cx| {
-        let dialog = dialog.centered();
+        let dialog = crate::layout::Layout::of(cx).centered_dialog(dialog);
         let p = Palette::of(cx);
         let copy_text = text.clone();
         dialog
@@ -2930,7 +2985,15 @@ fn peek_text(item: &loft_protocol::Item, reply: Option<&str>) -> (String, String
 
 #[cfg(test)]
 mod tests {
-    use super::tick_spacing;
+    use super::{phone_model_name, tick_spacing};
+
+    #[test]
+    fn phone_pill_shortens_astra_but_keeps_other_model_versions() {
+        assert_eq!(phone_model_name("GPT-6.3-Astra"), "Astra");
+        assert_eq!(phone_model_name("GPT-6.3 Astra"), "Astra");
+        assert_eq!(phone_model_name("GPT-5.3 Codex"), "GPT-5.3 Codex");
+        assert_eq!(phone_model_name("Sonnet 4.5"), "Sonnet 4.5");
+    }
 
     #[test]
     fn the_turn_map_stays_within_the_conversation() {

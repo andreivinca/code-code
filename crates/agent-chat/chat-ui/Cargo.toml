@@ -15,7 +15,7 @@ agent-chat-connect.workspace = true
 uuid.workspace = true
 code-code-touch-kit.workspace = true
 gpui-kit = { workspace = true, features = ["tree-sitter-languages"] }
-gpui-kit-material = { workspace = true, features = ["buttons", "containment"] }
+gpui-kit-material = { workspace = true, features = ["buttons", "containment", "feedback"] }
 tokio.workspace = true
 anyhow.workspace = true
 futures.workspace = true

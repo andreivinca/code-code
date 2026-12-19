@@ -3597,8 +3597,8 @@ pub(crate) fn confirm_revert(
         1 => "the changes made in this turn and the one after it".to_owned(),
         n => format!("the changes made in this turn and the {n} after it"),
     };
-    window.open_dialog(cx, move |dialog, _, _| {
-        let dialog = dialog.centered();
+    window.open_dialog(cx, move |dialog, _, cx| {
+        let dialog = crate::layout::Layout::of(cx).centered_dialog(dialog);
         let (store, thread_id, turn_id) = (store.clone(), thread_id.clone(), turn_id.clone());
         dialog
             .title("Undo changes?")

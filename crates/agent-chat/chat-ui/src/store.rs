@@ -602,8 +602,8 @@ pub struct HostActions {
     /// A published artifact ([`StoreEvent::OpenArtifact`]).
     pub open_artifact: bool,
     /// The pages of the project a thread works in ([`StoreEvent::ShowPage`]), and its
-    /// changes even while it has none, listed in the Artifacts menu where the program
-    /// has no other place for them.
+    /// changes even while it has none. The phone opens these pages from the
+    /// bottom toolbar and includes search in Explorer.
     pub pages: bool,
 }
 

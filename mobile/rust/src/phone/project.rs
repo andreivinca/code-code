@@ -1,16 +1,12 @@
-//! A project of a machine, or its Lead: the chat shared with the desktop,
-//! and for a project its explorer, search, changes and run. A project opens
-//! on its chat's list of threads; a thread's Artifacts menu opens the other
-//! pages, which show the workspace the thread works in, and have a bar at the
-//! bottom, as Sabra2's, that switches between them, and the chat's own round
-//! button at its end, back to the thread. The Lead has only its chat.
+//! A project opens on its list of threads. A thread has Artifacts in its
+//! header and project icons below its composer. Explorer, Changes and
+//! Run use the thread's workspace. The machine's Lead has only its chat.
 
 mod branches;
 mod changes;
 mod explorer;
 mod route;
 mod run;
-mod search;
 
 use std::time::Duration;
 use std::rc::Rc;
@@ -28,8 +24,8 @@ use code_code_touch_kit::with_rem_size;
 use gpui_kit::assets::IconName;
 use gpui_kit::base::{Tab, Tabs};
 use gpui_kit::component::{h_flex, v_flex};
-use gpui_kit::{AnyElement, AppContext as _, Context, ElementId, Entity, EventEmitter, FontWeight, InteractiveElement as _, IntoElement, ParentElement as _, Pixels, Render, StatefulInteractiveElement as _, Styled as _, Subscription, Task, TestSupportExt as _, Window, div, px};
-use gpui_kit_material::components::{Badge, ButtonSize, Ripple, TOOLBAR_FAB_GAP, TOOLBAR_MARGIN, TOOLBAR_SIZE, Toolbar};
+use gpui_kit::{AnyElement, AppContext as _, Context, ElementId, Entity, EventEmitter, InteractiveElement as _, IntoElement, ParentElement as _, Pixels, Render, StatefulInteractiveElement as _, Styled as _, Subscription, Task, TestSupportExt as _, Window, div, px};
+use gpui_kit_material::components::{Badge, Ripple, TOOLBAR_MARGIN, TOOLBAR_SIZE, Toolbar};
 use gpui_kit_material::icons::Icon;
 use gpui_kit_material::tokens::typography::BASE_PX;
 use loft_protocol::HarnessId;
@@ -47,7 +43,6 @@ use self::changes::ChangesView;
 use self::explorer::ExplorerView;
 use self::route::Route;
 use self::run::RunView;
-use self::search::SearchView;
 
 /// The size of a rem in the chat, which measures its text, buttons and icons
 /// in rems: a fifth larger than the window's, for reading on a phone.
@@ -64,43 +59,28 @@ const MOST_COUNTED: u32 = 99;
 pub enum Page {
     Chat,
     Explorer,
-    Search,
     Changes,
     Run,
 }
 
-/// How a page shows in the bar of the pages.
-#[derive(Clone, Copy)]
-struct Described {
-    /// Stable destination value for the navigation bar.
-    name: &'static str,
-    /// What its place in the bar says.
-    label: &'static str,
-    /// The icon of its place in the bar.
-    icon: IconName,
-}
+const TOOLBAR_ITEMS: [(Page, &str, &str, IconName); 4] = [
+    (Page::Explorer, "explorer", "Explorer", IconName::FolderTree),
+    (Page::Changes, "changes", "Changes", IconName::GitCompare),
+    (Page::Run, "run", "Run", IconName::Play),
+    (Page::Chat, "chat", "Chat", IconName::MessageSquare),
+];
 
 impl Page {
-    /// The pages with a place in the bar, in its order; the chat has its own button.
-    const IN_BAR: [Page; 4] = [Page::Explorer, Page::Search, Page::Changes, Page::Run];
-
-    /// How the page shows.
-    fn described(self) -> Described {
-        let (name, label, icon) = match self {
-            Page::Chat => ("chat", "Chat", IconName::MessageSquare),
-            Page::Explorer => ("explorer", "Explorer", IconName::FolderTree),
-            Page::Search => ("search", "Search", IconName::Search),
-            Page::Changes => ("changes", "Changes", IconName::GitCompare),
-            Page::Run => ("run", "Run", IconName::Play),
-        };
-        Described { name, label, icon }
+    /// The composer may keep focus after Android dismisses the keyboard.
+    /// Use the IME inset so the toolbar returns as soon as the keyboard closes.
+    fn shows_toolbar(self, thread_open: bool, keyboard_height: Pixels) -> bool {
+        self != Page::Chat || (thread_open && keyboard_height <= Pixels::ZERO)
     }
 
     /// The page that shows `page` of a project.
     fn of(page: ProjectPage) -> Self {
         match page {
-            ProjectPage::Explorer => Page::Explorer,
-            ProjectPage::Search => Page::Search,
+            ProjectPage::Explorer | ProjectPage::Search => Page::Explorer,
             ProjectPage::Run => Page::Run,
         }
     }
@@ -124,7 +104,6 @@ pub struct ProjectScreen {
     route_generation: u64,
     chat: Option<Chat>,
     explorer: Option<Entity<ExplorerView>>,
-    search: Option<Entity<SearchView>>,
     changes: Option<Entity<ChangesView>>,
     run: Option<Entity<RunView>>,
     page: Page,
@@ -159,12 +138,12 @@ impl PhoneScreen for ProjectScreen {
         self.counting = visible.then(|| self.count_changes(cx)).flatten();
     }
 
-    /// The Explorer goes up to the folder above the one it shows; from its
+    /// Explorer clears the query before going up a folder. From its
     /// top, and from the other pages, Back goes to the chat. A thread of the
     /// chat goes back to its list of threads.
     fn go_back(&mut self, window: &mut Window, cx: &mut Context<Self>) -> bool {
         if let (Some(explorer), Page::Explorer) = (&self.explorer, self.page)
-            && explorer.update(cx, |explorer, cx| explorer.go_up(cx))
+            && explorer.update(cx, |explorer, cx| explorer.go_up(window, cx))
         {
             return true;
         }
@@ -191,7 +170,7 @@ impl ProjectScreen {
     }
 
     /// `project` of `machine`, on its chat, where its agents work in its
-    /// folder, its threads kept in `chats`; its explorer, search, changes and
+    /// folder, its threads kept in `chats`; its explorer, changes and
     /// run in the bar.
     pub(super) fn project(machine: Entity<Machine>, project: RemoteProjectInfo, chats: SharedChats, window: &mut Window, cx: &mut Context<Self>) -> Self {
         let mut screen = Self::new(machine, project.dir.to_string_lossy().into_owned(), Some(project), chats);
@@ -202,7 +181,7 @@ impl ProjectScreen {
     /// The pages of folder `dir` of `machine`, `project`'s when it is one,
     /// none made yet.
     fn new(machine: Entity<Machine>, dir: String, project: Option<RemoteProjectInfo>, chats: SharedChats) -> Self {
-        Self { machine, dir, chats, project, route: Route::Original, route_generation: 0, chat: None, explorer: None, search: None, changes: None, run: None, page: Page::Chat, visible: false, git: None, counting: None, opening: None }
+        Self { machine, dir, chats, project, route: Route::Original, route_generation: 0, chat: None, explorer: None, changes: None, run: None, page: Page::Chat, visible: false, git: None, counting: None, opening: None }
     }
 
     /// Whose chat of its folder the screen's chat is: its project's, else the
@@ -358,12 +337,8 @@ impl ProjectScreen {
         };
         match (self.page, target) {
             (Page::Explorer, Some(target)) => {
-                let explorer = made(&mut self.explorer, |cx| cx.new(|_| ExplorerView::new(machine, target)), cx);
+                let explorer = made(&mut self.explorer, |cx| cx.new(|cx| ExplorerView::new(machine, target, window, cx)), cx);
                 explorer.update(cx, |explorer, cx| explorer.load(cx));
-            }
-            (Page::Search, Some(target)) => {
-                let search = made(&mut self.search, |cx| cx.new(|cx| SearchView::new(machine, target, window, cx)), cx);
-                search.update(cx, |search, cx| search.load(window, cx));
             }
             (Page::Changes, Some(target)) => {
                 let changes = made(&mut self.changes, |cx| cx.new(|cx| ChangesView::new(machine, target, window, cx)), cx);
@@ -373,7 +348,7 @@ impl ProjectScreen {
                 made(&mut self.run, |cx| cx.new(|_| RunView::new(machine, target)), cx);
             }
             (Page::Chat, _) => self.open_chat(window, cx),
-            (Page::Explorer | Page::Search | Page::Changes | Page::Run, None) => {}
+            (Page::Explorer | Page::Changes | Page::Run, None) => {}
         }
         self.follow_run(cx);
         cx.notify();
@@ -387,60 +362,59 @@ impl ProjectScreen {
         }
     }
 
-    /// The bottom bar of a project's page other than the chat: the other
-    /// pages, and the chat's round button at its end.
+    /// Keep the same icon tabs in chat and on the floating project toolbar.
     fn bar(&self, window: &Window, p: &Palette, cx: &mut Context<Self>) -> Option<AnyElement> {
-        if self.project.is_none() || self.page == Page::Chat {
+        let insets = window.insets();
+        if self.project.is_none() || !self.page.shows_toolbar(self.shown_thread(cx).is_some(), insets.ime.bottom) {
             return None;
         }
-        // The floating Material toolbar hugs its contents. Size the tab list to
-        // the safe width left by the medium chat button and the toolbar insets.
+        // The floating Material toolbar hugs its contents. Reserve width
+        // for its insets so the icons line up across pages.
         const HEIGHT: f32 = 56.;
         const SCALE: f32 = HEIGHT / TOOLBAR_SIZE;
         const PADDING: f32 = 8.;
-        let insets = window.insets().effective();
-        let available = window.viewport_size().width - insets.left - insets.right;
-        let reserved = px(2. * TOOLBAR_MARGIN + HEIGHT + (2. * PADDING + TOOLBAR_FAB_GAP) * SCALE);
+        const MARGIN_Y: f32 = 8.;
+        let safe = insets.effective();
+        let available = window.viewport_size().width - safe.left - safe.right;
+        let reserved = px(2. * TOOLBAR_MARGIN + 2. * PADDING * SCALE);
         let width = (available - reserved).clamp(px(0.), px(400.));
 
-        // NavigationBar highlights only the icon. Base tabs let the selection
-        // cover the label too while the kit handles focus and activation.
-        let pages = Page::IN_BAR.into_iter().enumerate().map(|(index, page)| {
-            let item = page.described();
-            let id = ElementId::NamedChild(ElementId::from("project-pages").into(), item.name.into());
-            let selected = page == self.page;
+        let pages = TOOLBAR_ITEMS.into_iter().enumerate().map(|(index, (destination, name, label, icon))| {
+            let id = ElementId::NamedChild(ElementId::from("project-pages").into(), name.into());
+            let selected = destination == self.page;
             let color = if selected { p.foreground } else { p.muted_foreground };
-            let icon = Icon::new(item.icon.path()).size(px(18.)).color(color);
-            let icon = if page == Page::Changes && let Some(badge) = self.git.as_ref().and_then(|git| count_badge(git.changed_files)) {
+            let icon = Icon::new(icon.path()).size(px(18.)).color(color);
+            let icon = if destination == Page::Changes && let Some(badge) = self.git.as_ref().and_then(|git| count_badge(git.changed_files)) {
                 badge.anchor(icon).into_any_element()
             } else {
                 icon.into_any_element()
             };
-            let weight = if selected { FontWeight::BOLD } else { FontWeight::MEDIUM };
             let tab = Tab::new(id.clone())
-                .accessibility_label(item.label)
-                .set_position(index + 1, Page::IN_BAR.len())
+                .accessibility_label(label)
+                .set_position(index + 1, TOOLBAR_ITEMS.len())
                 .selected(selected)
                 .flex_1()
                 .min_w_0()
-                .flex_col()
                 .h(px(47.))
-                .gap(px(4.))
                 .rounded_full()
                 .styles(|styles| styles.selected(|style| style.bg(p.hover)))
                 .cursor_pointer()
                 .child(icon)
-                .child(div().text_size(px(11.)).line_height(px(11.)).font_weight(weight).text_color(color).child(item.label))
-                .on_click(cx.listener(move |this, _, window, cx| this.show(page, window, cx)));
+                .on_click(cx.listener(move |this, _, window, cx| {
+                    if destination != Page::Chat || this.page != Page::Chat {
+                        this.show(destination, window, cx);
+                    }
+                }));
             Ripple::new((id, "ripple"), tab).round().ink(p.foreground.into())
         });
         let tabs = Tabs::new("project-pages").aria_label("Project pages").flex().w(width).children(pages);
-        let chat = Page::Chat.described();
-        let button = ui::round_button("page-chat", Icon::new(chat.icon.path()), chat.label, p.hover)
-            .button_size(ButtonSize::Medium)
-            .on_click(cx.listener(|this, _, window, cx| this.show(Page::Chat, window, cx)));
-        let bar = Toolbar::new("project-toolbar", "Project tools").item(tabs).fab(with_rem_size(px(BASE_PX), button));
-        Some(h_flex().flex_none().justify_center().py(px(8.)).child(with_rem_size(px(BASE_PX * SCALE), bar)).into_any_element())
+        let row = h_flex().flex_none().justify_center().h(px(HEIGHT + 2. * MARGIN_Y));
+        let rem = px(BASE_PX * SCALE);
+        if self.page == Page::Chat {
+            return Some(row.w_full().bg(p.elevated).child(with_rem_size(rem, tabs)).into_any_element());
+        }
+        let bar = Toolbar::new("project-toolbar", "Project tools").item(tabs);
+        Some(row.child(with_rem_size(rem, bar)).into_any_element())
     }
 
     /// What the pages act on: the workspace of the thread the chat showed
@@ -469,7 +443,7 @@ impl ProjectScreen {
         }
         self.route = route;
         self.route_generation += 1;
-        (self.explorer, self.search, self.changes, self.run) = (None, None, None, None);
+        (self.explorer, self.changes, self.run) = (None, None, None);
         self.git = None;
         chat.store.update(cx, |store, cx| store.set_git(None, cx));
         if self.page != Page::Chat {
@@ -494,8 +468,8 @@ impl ProjectScreen {
         }))
     }
 
-    /// Read the branch of the workspace the pages show and how many files it
-    /// has changed, into the badge and the chat's Artifacts menu.
+    /// Read the workspace branch for Artifacts and the changed file count
+    /// for the header and bottom bar badges.
     fn count(&self, cx: &mut Context<Self>) -> Option<Task<()>> {
         let target = self.target()?;
         let generation = self.route_generation;
@@ -594,6 +568,7 @@ fn remember_shown(chat: &Entity<ChatView>, chats: SharedChats, machine: String, 
                 tracing::warn!("couldn't keep the thread the chat of {dir} shows: {err:#}");
             }
             remembered = shown;
+            cx.notify();
         }
     })
 }
@@ -603,7 +578,6 @@ impl Render for ProjectScreen {
         let p = Palette::of(cx);
         let shown: Option<AnyElement> = match self.page {
             Page::Explorer => self.explorer.clone().map(IntoElement::into_any_element),
-            Page::Search => self.search.clone().map(IntoElement::into_any_element),
             Page::Changes => self.changes.clone().map(IntoElement::into_any_element),
             Page::Run => self.run.clone().map(IntoElement::into_any_element),
             Page::Chat => self.chat.as_ref().map(|chat| with_rem_size(CHAT_REM_SIZE, chat.view.clone()).into_any_element()),
@@ -620,6 +594,14 @@ impl Render for ProjectScreen {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn the_toolbar_leaves_room_for_the_chat_keyboard() {
+        assert!(!Page::Chat.shows_toolbar(false, px(0.)));
+        assert!(Page::Chat.shows_toolbar(true, px(0.)));
+        assert!(!Page::Chat.shows_toolbar(true, px(280.)));
+        assert!(Page::Explorer.shows_toolbar(false, px(280.)));
+    }
 
     #[test]
     fn a_badge_counts_the_changes_up_to_99_and_none_shows_nothing() {
