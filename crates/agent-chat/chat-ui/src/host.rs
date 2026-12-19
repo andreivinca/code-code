@@ -19,6 +19,17 @@ pub const NOT_IN_BROWSER: &str = "Not available in the browser";
 
 pub use imp::*;
 
+/// Set each time a picture from another computer has come: views laid out
+/// before it came, without its size, lay out again.
+pub struct PictureArrived;
+
+impl gpui_kit::Global for PictureArrived {}
+
+/// Width ÷ height of an image of `size`; `None` for an empty one.
+fn ratio_of(size: imagesize::ImageSize) -> Option<f32> {
+    (size.width > 0 && size.height > 0).then(|| size.width as f32 / size.height as f32)
+}
+
 /// `config.toml`, parsed.
 pub fn load_config(paths: &Paths) -> anyhow::Result<Config> {
     match read_to_string(&paths.config_file()) {
@@ -185,7 +196,7 @@ mod imp {
         if let Some(thread) = thread
             && let Some(client) = elsewhere::client_of_thread(thread)
         {
-            let key = format!("{}\u{0}{}", thread.as_str(), path.display());
+            let key = picture_key(path, thread);
             let (path, thread) = (path.to_path_buf(), thread.clone());
             return elsewhere::picture(key, path.clone(), client, move || {
                 loft_protocol::Request::ReadPath {
@@ -196,6 +207,32 @@ mod imp {
             });
         }
         Some(path.to_path_buf().into())
+    }
+
+    /// Width ÷ height of the image at `path`, read from its header: this
+    /// computer's file (cached), or the picture fetched from another
+    /// computer's daemon, `None` until it has come.
+    pub fn image_ratio(path: &Path, thread: Option<&ThreadId>) -> Option<f32> {
+        if let Some(thread) = thread
+            && elsewhere::client_of_thread(thread).is_some()
+        {
+            return elsewhere::picture_ratio(&picture_key(path, thread));
+        }
+        thread_local! {
+            static RATIOS: std::cell::RefCell<std::collections::HashMap<PathBuf, Option<f32>>> =
+                Default::default();
+        }
+        RATIOS.with(|cache| {
+            *cache
+                .borrow_mut()
+                .entry(path.to_path_buf())
+                .or_insert_with(|| ratio_of(imagesize::size(path).ok()?))
+        })
+    }
+
+    /// The key a picture of `thread`'s on another computer is cached under.
+    fn picture_key(path: &Path, thread: &ThreadId) -> String {
+        format!("{}\u{0}{}", thread.as_str(), path.display())
     }
 
     /// Whether `thread` is on another computer (a window on an SSH host):
@@ -342,6 +379,15 @@ mod imp {
             })
         }
 
+        /// Width ÷ height of the picture cached under `key`, once it has
+        /// come.
+        pub fn picture_ratio(key: &str) -> Option<f32> {
+            with(|e| match e.images.get(key) {
+                Some(Picture::Ready(image, _)) => ratio_of(imagesize::blob_size(image.bytes()).ok()?),
+                _ => None,
+            })
+        }
+
         /// The picture cached under `key`; if there is none yet, `request`
         /// is sent for it and the windows redraw when it arrives.
         pub fn picture(
@@ -394,7 +440,10 @@ mod imp {
                     }
                     e.images.insert(key, picture);
                 });
-                cx.update(|cx| cx.refresh_windows());
+                cx.update(|cx| {
+                    cx.set_global(PictureArrived);
+                    cx.refresh_windows();
+                });
             })
             .detach();
             None

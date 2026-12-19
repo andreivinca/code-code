@@ -2395,6 +2395,14 @@ impl ThreadState {
             }
         })
         .detach();
+        // A picture from another computer is drawn at its size once it has
+        // come, so rows measured before then are measured again.
+        cx.observe_global::<crate::host::PictureArrived>(|this: &mut Self, cx| {
+            if this.elsewhere {
+                this.scroller.update(cx, |s, cx| s.remeasure(cx));
+            }
+        })
+        .detach();
         Self {
             id,
             asked_changes: HashSet::new(),
