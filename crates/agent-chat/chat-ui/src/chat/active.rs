@@ -171,11 +171,7 @@ impl ChatView {
                 .into_any_element()
         });
         let dots = (!dots.is_empty()).then(|| {
-            let compact = p.phone && self.store.read(cx).host_actions().pages;
-            let trigger = Button::new("active-threads").min_w(size.height).px(size.dots_padding)
-                .when(compact, |button| button.px(px(3.)).w(size.height))
-                .child(dots_label(&dots, p, compact));
-            let trigger = shaped(trigger, dots_ix);
+            let trigger = shaped(Button::new("active-threads").px(size.dots_padding).min_w(size.height).child(dots_label(&dots, p)), dots_ix);
             if p.phone {
                 trigger.on_click(cx.listener(|_, _, window, cx| {
                     let view = cx.entity();
@@ -427,18 +423,10 @@ impl ChatView {
 }
 
 /// The dots of the active threads, at most so many, with how many more there are.
-fn dots_label(dots: &[ActiveDot], p: &Palette, compact: bool) -> gpui_kit::Div {
+fn dots_label(dots: &[ActiveDot], p: &Palette) -> gpui_kit::Div {
     let states: Vec<DotState> = dots.iter().map(|dot| dot.state).collect();
     let shown = shown_dots(&states);
     let hidden = dots.len() - shown.len();
-    if compact {
-        // Two rows of three fit the same target as the plus at any thread count.
-        let line = |indices: &[usize]| h_flex().gap(px(4.)).items_center().children(indices.iter().map(|ix| dot(states[*ix], p)));
-        let (first, rest) = shown.split_at(shown.len().min(3));
-        return v_flex().items_center().gap(px(4.)).child(line(first))
-            .when(hidden == 0 && !rest.is_empty(), |d| d.child(line(rest)))
-            .when(hidden > 0, |d| d.child(div().text_size(px(12.)).line_height(px(14.)).child(format!("+{}", dots.len() - first.len()))));
-    }
     h_flex()
         .gap(px(5.))
         .items_center()

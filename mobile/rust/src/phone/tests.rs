@@ -2588,6 +2588,17 @@ fn the_drawer_lists_all_active_threads_beyond_the_dot_limit_and_reuses_the_chat(
     fixture.tap(key(0), cx);
     assert!(!fixture.drawer_open(cx));
     fixture.settle(cx);
+    cx.simulate_window_resize(fixture.window, gpui_kit::size(gpui_kit::px(320.), gpui_kit::px(780.)));
+    cx.update_window(fixture.window, |_, window, cx| {
+        window.render_frame(cx);
+        let dots = window.find("active-threads").bounds();
+        let plus = window.find("new-thread-button").bounds();
+        let artifacts = window.find("thread-work").bounds();
+        assert!(dots.size.width > plus.size.width);
+        assert_eq!(dots.size.height, plus.size.height);
+        assert!(dots.right() < plus.left() && plus.right() < artifacts.left());
+        assert!(artifacts.right() <= window.viewport_size().width);
+    }).unwrap();
     assert_eq!(chats.borrow().shown(&fixture.profile.id, &dir, &owner), Some(ids[0].clone()));
     assert_eq!(fixture.machine.calls("OpenChat"), calls);
     assert_eq!(fixture.phone.read_with(cx, |phone, _| phone.screens.len()), 2);
