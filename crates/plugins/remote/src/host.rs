@@ -1183,7 +1183,7 @@ mod tests {
             frontend: FrontendId::next(),
             computer: String::new(),
             home: None,
-            protocol: Some(protocol::THREADS),
+            protocol: Some(1),
             openings: Vec::new(),
             forms: Vec::new(),
             looks: Vec::new(),

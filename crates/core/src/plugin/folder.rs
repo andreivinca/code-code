@@ -27,14 +27,14 @@ impl Scan {
     /// The files of the folder `dir`: everything but `.git`, what git ignores and
     /// the folders in `also_ignored` (build output git may not know about).
     pub fn of_folder(dir: &Path, also_ignored: Vec<PathBuf>) -> Self {
-        let mut ignored = git::ignored_dirs(dir);
+        let (mut ignored, ignored_files) = git::ignored_under(dir, &[]);
         for folder in also_ignored {
             if !ignored.contains(&folder) {
                 ignored.push(folder);
             }
         }
         let skip: HashSet<PathBuf> = ignored.iter().cloned().collect();
-        Self { root: explorer::scan_folder(dir, &skip), ignored }
+        Self { root: explorer::scan_folder(dir, &skip), ignored, ignored_files }
     }
 }
 

@@ -73,7 +73,7 @@ impl ProjectModel for SampleProject {
                 }
                 None => "new",
             };
-            Scan { root: Node { id: "root:".into(), label: label.into(), children: Vec::new() }, ignored: Vec::new() }
+            Scan { root: Node { id: "root:".into(), label: label.into(), children: Vec::new() }, ignored: Vec::new(), ignored_files: Default::default() }
         })
     }
 

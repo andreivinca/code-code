@@ -224,13 +224,23 @@ pub fn checked_out(dir: &Path) -> Result<CheckedOut, String> {
     Ok(CheckedOut::Branch { root, branch })
 }
 
-/// The folders below `dir` that git ignores (`target`, `node_modules`, ...), as
-/// absolute paths; none outside a repository.
-pub fn ignored_dirs(dir: &Path) -> Vec<PathBuf> {
-    let Some(out) = git(dir, &["ls-files", "--others", "--ignored", "--exclude-standard", "--directory", "-z"]) else {
-        return Vec::new();
-    };
-    out.split('\0').filter_map(|p| p.strip_suffix('/')).map(|p| dir.join(native(p))).collect()
+/// Ignored folders are pruned. Individually ignored files stay editable in
+/// Explorer, but cannot introduce projects. Restrict a patch to its paths.
+pub(crate) fn ignored_under(dir: &Path, paths: &[PathBuf]) -> (Vec<PathBuf>, std::collections::HashSet<PathBuf>) {
+    let mut args = vec!["--literal-pathspecs", "ls-files", "--others", "--ignored", "--exclude-standard", "--directory", "-z", "--"];
+    args.extend(paths.iter().filter_map(|p| p.strip_prefix(dir).ok()?.to_str()));
+    let mut folders = Vec::new();
+    let mut files = std::collections::HashSet::new();
+    if let Some(out) = git(dir, &args) {
+        for name in out.split_terminator('\0') {
+            if let Some(folder) = name.strip_suffix('/') {
+                folders.push(dir.join(native(folder)));
+            } else {
+                files.insert(dir.join(native(name)));
+            }
+        }
+    }
+    (folders, files)
 }
 
 /// Git prints `/` even on Windows; use the platform's separator so paths compare

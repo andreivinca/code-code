@@ -37,6 +37,11 @@ impl ProjectPlugin for RustPlugin {
         path.is_dir() && path.join("Cargo.toml").is_file()
     }
 
+    fn markers(&self) -> &'static [code_code_core::plugin::Marker] {
+        use code_code_core::plugin::Marker::Name;
+        &[Name("Cargo.toml")]
+    }
+
     fn open(&self, path: &Path) -> anyhow::Result<Box<dyn ProjectModel>> {
         Ok(Box::new(RustProject::open(path)?))
     }

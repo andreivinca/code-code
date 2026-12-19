@@ -11,10 +11,13 @@
 //! Remote plugins ([`remote`]) give projects that run somewhere else.
 
 pub mod diagnostics;
+pub(crate) mod discovery;
+pub use discovery::{DiscoveredProject, Marker};
 pub mod export;
 #[cfg(any(test, feature = "fixture"))]
 pub mod fixture;
 mod folder;
+pub mod make;
 pub mod icons;
 pub mod remote;
 mod run;
@@ -57,6 +60,11 @@ pub trait ProjectPlugin {
 
     /// Whether `path`, a file or a folder, is one of its projects.
     fn claims(&self, path: &Path) -> bool;
+
+    /// Manifest names to recognize inside a folder, without opening it.
+    fn markers(&self) -> &'static [Marker] {
+        &[]
+    }
 
     fn open(&self, path: &Path) -> anyhow::Result<Box<dyn ProjectModel>>;
 
@@ -217,6 +225,8 @@ pub struct Scan {
     pub root: Node,
     /// Folders the file watcher ignores, as git does.
     pub ignored: Vec<PathBuf>,
+    /// Files visible in Explorer but excluded from discovery by Git.
+    pub ignored_files: std::collections::HashSet<PathBuf>,
 }
 
 /// The work that brings a [`ProjectModel`] up to date after files of its project
@@ -464,12 +474,18 @@ fn no_plugin_for<T: 'static>(kind: &str, path: &Path) -> PluginFuture<T> {
 /// The plugins the app registered when it started.
 pub struct Plugins {
     projects: Vec<Box<dyn ProjectPlugin>>,
+    markers: std::sync::Arc<discovery::Markers>,
     remotes: RemotePlugins,
 }
 
 impl Plugins {
     pub fn new(projects: Vec<Box<dyn ProjectPlugin>>, remotes: Vec<Box<dyn RemotePlugin>>) -> Self {
-        Self { projects, remotes: RemotePlugins::new(remotes) }
+        let mut markers = discovery::Markers::default();
+        markers.register(make::KIND, &make::MARKERS);
+        for plugin in &projects {
+            markers.register(plugin.kind(), plugin.markers());
+        }
+        Self { projects, markers: markers.into(), remotes: RemotePlugins::new(remotes) }
     }
 
     /// The project plugins.
@@ -517,11 +533,14 @@ impl Plugins {
 
     /// Open `path` as a project of `kind`.
     pub fn open(&self, path: &Path, kind: &str) -> anyhow::Result<Project> {
-        if kind == FOLDER_KIND {
-            return Ok(Project::new(FOLDER_KIND, Box::new(FolderProject::open(path)?)));
-        }
-        let plugin = self.by_kind(kind).ok_or_else(|| anyhow::anyhow!("code-code has no plugin for {kind} projects ({})", path.display()))?;
-        Ok(Project::new(plugin.kind(), plugin.open(path)?))
+        let mut project = if kind == FOLDER_KIND {
+            Project::new(FOLDER_KIND, Box::new(FolderProject::open(path)?))
+        } else {
+            let plugin = self.by_kind(kind).ok_or_else(|| anyhow::anyhow!("code-code has no plugin for {kind} projects ({})", path.display()))?;
+            Project::new(plugin.kind(), plugin.open(path)?)
+        };
+        project.markers = self.markers.clone();
+        Ok(project)
     }
 
     /// The plugins whose projects are made from a form, with their forms.

@@ -41,10 +41,8 @@ async fn start_apps(restart: bool, target: &Target, args: &ToolArgs) -> anyhow::
     let options = args.run_options()?;
     workspace.update(|w| {
         w.select_run_options(&options)?;
-        if restart {
-            w.stop();
-        }
-        w.start(args.flag("debug", false))
+        let debug = args.flag("debug", false);
+        if restart { w.restart_with(debug) } else { w.start(debug) }
     })?;
     after_build(workspace, args).await
 }

@@ -66,12 +66,23 @@ pub(super) fn row(
     on_click: impl Fn(&ClickEvent, &mut Window, &mut App) + 'static,
 ) -> AnyElement {
     let circle = div().size(ROW_ICON_CIRCLE).flex_none().flex().items_center().justify_center().rounded_full().bg(p.info.opacity(0.15)).child(Icon::new(icon).with_size(ROW_ICON_SIZE).text_color(p.info));
+    row_with_icon(id, circle, title, (detail, detail_color), p, on_click)
+}
+
+pub(super) fn row_with_icon(
+    id: impl Into<ElementId>,
+    icon: Div,
+    title: impl Into<SharedString>,
+    (detail, detail_color): (impl Into<SharedString>, Hsla),
+    p: &Palette,
+    on_click: impl Fn(&ClickEvent, &mut Window, &mut App) + 'static,
+) -> AnyElement {
     let content = h_flex()
         .px(LG)
         .py(MD)
         .gap(MD)
         .items_center()
-        .child(circle)
+        .child(icon)
         .child(div().flex_1().min_w_0().truncate().text_size(ROW_TITLE_SIZE).font_weight(FontWeight::MEDIUM).child(title.into()))
         .child(self::detail(detail, detail_color).flex_none());
     code_code_touch_kit::pressable(id, content, p.touch, p.foreground, on_click)

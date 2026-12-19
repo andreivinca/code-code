@@ -128,6 +128,7 @@ impl WorkspaceView {
         let (muted, drop_target) = (theme.muted_foreground, theme.drop_target);
         let weak = cx.weak_entity();
         let menu_weak = cx.weak_entity();
+        let model = self.model.clone();
         let workspace = self.model.read();
         let active_path = workspace.docs().active().map(|d| explorer::file_id(&d.path));
         let emphasized = workspace.emphasized_rows();
@@ -158,7 +159,7 @@ impl WorkspaceView {
             )
             .child(
                 div().flex_1().min_h_0().text_sm().child(
-                    tree(&self.explorer.state, move |ix, entry, selected, _, _| {
+                    tree(&self.explorer.state, move |ix, entry, selected, _, cx| {
                         let item = entry.item();
                         let id = item.id.to_string();
                         let kind = explorer::kind_of(&id);
@@ -169,7 +170,9 @@ impl WorkspaceView {
                             NodeKind::File => IconName::File,
                         };
                         // Files with nested files (appsettings.json) keep their own icon too.
-                        let icon = if kind == NodeKind::File {
+                        let icon = if kind == NodeKind::Folder && let Some(project) = model.read().discovered(&id).first() {
+                            icons::project_icon(&project.kind, cx).text_color(rgb(icons::project_color(&project.kind, cx)))
+                        } else if kind == NodeKind::File {
                             let (icon, color) = icons::file_icon(&item.label);
                             Icon::new(icon).text_color(color)
                         } else {

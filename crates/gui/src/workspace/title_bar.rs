@@ -15,7 +15,9 @@ use gpui_kit::component::{ActiveTheme as _, Disableable as _, Icon, IconName, Si
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
 
-use code_code_core::plugin::{RunChoice, RunMenu};
+use code_code_core::plugin::{RunChoice, RunMenu, make};
+use crate::ui::palette::{PaletteDelegate, PaletteRow};
+use gpui_kit::component::command::CommandItem;
 use code_code_core::workspace::{Command, RunState, Step};
 
 use super::{ColumnWidth, WorkspaceView};
@@ -233,6 +235,21 @@ impl WorkspaceView {
                         menu = menu.separator();
                     }
                     menu = menu.label(section.title.clone());
+                    if section.title == make::TASK && section.choices().count() > 8 {
+                        let choices: Vec<_> = section.choices().cloned().collect();
+                        let owner = weak.clone();
+                        menu = menu.item(PopupMenuItem::new("Search Make tasks…").on_click(move |_, window, cx| {
+                            let _ = owner.update(cx, |this, cx| {
+                                this.show_palette(MakeTasks(choices.clone()), |this, id, window, cx| {
+                                    this.send(Command::SelectRunOption { section: make::TASK.into(), choice: id.clone() }, window, cx);
+                                }, window, cx);
+                            });
+                        }));
+                        for choice in section.choices().filter(|c| c.checked || matches!(c.id.as_str(), "" | "dev" | "run" | "start" | "up" | "build" | "test" | "lint")) {
+                            menu = choice_item(menu, &section.title, choice, &weak);
+                        }
+                        continue;
+                    }
                     for (group_ix, group) in section.groups.iter().enumerate() {
                         if group_ix > 0 {
                             menu = menu.separator();
@@ -383,4 +400,27 @@ fn choice_item(menu: PopupMenu, section: &str, choice: &RunChoice, weak: &WeakEn
     menu.item(PopupMenuItem::new(choice.label.clone()).checked(choice.checked).on_click(move |_, window, cx| {
         let _ = weak.update(cx, |this, cx| this.send(Command::SelectRunOption { section: section.clone(), choice: id.clone() }, window, cx));
     }))
+}
+
+struct MakeTasks(Vec<RunChoice>);
+
+impl PaletteDelegate for MakeTasks {
+    type Choice = String;
+    const ID: &'static str = "make-tasks";
+
+    fn placeholder(&self) -> SharedString {
+        "Search Make tasks".into()
+    }
+
+    fn rows(&self, _: &str, _: &App) -> Vec<PaletteRow<String>> {
+        self.0.iter().map(|choice| {
+            let label = choice.label.clone();
+            let item = CommandItem::new().label(label.clone()).child(move |_, _| div().child(label.clone()));
+            PaletteRow { item, choice: choice.id.clone() }
+        }).collect()
+    }
+
+    fn empty_text(&self) -> &'static str {
+        "No matching Make tasks"
+    }
 }

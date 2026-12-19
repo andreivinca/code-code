@@ -40,10 +40,10 @@ impl ExplorerView {
         Self { machine, target, query, term: String::new(), search: Search::Idle, _query_events: events, trail: Vec::new(), error: None, listing: None }
     }
 
-    /// The page is shown: list the project's top, the first time.
+    /// Re-read just the visible level from the host when returning to Explorer.
     pub(super) fn load(&mut self, cx: &mut Context<Self>) {
-        if self.trail.is_empty() {
-            self.list(None, false, cx);
+        if self.listing.is_none() && matches!(self.search, Search::Idle) {
+            self.refresh(cx);
         }
     }
 
@@ -55,6 +55,7 @@ impl ExplorerView {
         self.listing = Some(cx.spawn(async move |this, cx| {
             let listed = listing.await;
             let _ = this.update(cx, |this, cx| {
+                this.listing = None;
                 match listed {
                     Ok(row) => {
                         if again {
@@ -125,14 +126,13 @@ impl ExplorerView {
             let icon = if row.is_file() { IconName::File } else { IconName::Folder };
             let detail = row.children_count.map(|count| count.to_string()).unwrap_or_default();
             let opened = row.clone();
-            rows.push(ui::row(
-                SharedString::from(format!("explorer-{}", row.label)),
-                icon,
-                row.label.clone(),
-                (detail, p.muted_foreground),
-                p,
-                cx.listener(move |this, _, _, cx| this.open(&opened, cx)),
-            ));
+            let id = SharedString::from(format!("explorer-{}", row.label));
+            let click = cx.listener(move |this, _, _, cx| this.open(&opened, cx));
+            let detail = (detail, p.muted_foreground);
+            rows.push(match row.projects.first() {
+                Some(project) => ui::row_with_icon(id, ui::tile(&project.kind), row.label.clone(), detail, p, click),
+                None => ui::row(id, icon, row.label.clone(), detail, p, click),
+            });
         }
         if rows.is_empty() {
             return vec![ui::note("Nothing here.", p.muted_foreground, p).into_any_element()];

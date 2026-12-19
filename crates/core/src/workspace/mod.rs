@@ -19,6 +19,7 @@ mod debug_view;
 mod debug_watches;
 mod documents;
 mod files;
+mod folder_changes;
 mod live_diagnostics;
 mod navigation;
 mod plugin_views;
@@ -109,10 +110,13 @@ pub struct Workspace {
     /// What frontends show of the project.
     project_info: Option<ProjectInfo>,
     /// The last scan of the project's files, and how many scans there have been.
+    catalog: crate::plugin::discovery::Catalog,
+    ignored_files: std::collections::HashSet<PathBuf>,
     explorer: Option<Node>,
     explorer_revision: u64,
     /// How many scans were asked for: only the last one asked shows, however late the
     /// earlier ones arrive.
+    scanning: bool,
     scans_asked: u64,
     /// How many refreshes of the project's model were asked for: only the last one's
     /// result is taken.
@@ -180,8 +184,11 @@ impl Workspace {
             session,
             project: None,
             project_info: None,
+            catalog: Default::default(),
+            ignored_files: Default::default(),
             explorer: None,
             explorer_revision: 0,
+            scanning: false,
             scans_asked: 0,
             refreshes_asked: 0,
             rows_revision: 0,
@@ -313,6 +320,7 @@ impl Workspace {
             saved.cloned().unwrap_or_default()
         };
         project.model_mut().restore(&saved.settings);
+        project.make.restore(&saved.settings);
         self.bottom_panel_visible = !saved.bottom_panel_hidden;
         self.marks.breakpoints = Breakpoints::from_saved(&saved.breakpoints);
         self.watches = saved.watches.clone();
@@ -321,6 +329,7 @@ impl Workspace {
         self.watch(&project);
         self.project_info = Some(ProjectInfo::of(&project));
         self.project = Some(project);
+        self.refresh_make();
         self.status = "Ready".into();
         self.watch_branch(dir);
         self.rescan_tree();
@@ -352,6 +361,7 @@ impl Workspace {
             Session::Project | Session::Checkout => state.project_mut(project.path()),
         };
         project.model().save(&mut entry.settings);
+        project.make.save(&mut entry.settings);
         entry.open_files = open_files;
         entry.active_file = active_file;
         entry.breakpoints = breakpoints;

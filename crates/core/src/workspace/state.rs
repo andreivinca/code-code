@@ -48,6 +48,8 @@ impl ProjectInfo {
 /// What the project's plugin says about an explorer row.
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
 pub struct RowInfo {
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub projects: Vec<crate::plugin::DiscoveredProject>,
     /// The entries of its context menu.
     pub actions: Vec<RowAction>,
     /// The file it stands for (a project's project file).
@@ -58,7 +60,7 @@ pub struct RowInfo {
 
 impl RowInfo {
     pub fn is_empty(&self) -> bool {
-        self.actions.is_empty() && self.file.is_none() && self.folder.is_none()
+        self.projects.is_empty() && self.actions.is_empty() && self.file.is_none() && self.folder.is_none()
     }
 }
 
@@ -150,6 +152,9 @@ pub trait WorkspaceState {
 
     /// The explorer rows drawn in bold: what F5 starts.
     fn emphasized_rows(&self) -> Vec<String>;
+
+    /// Borrow the matches for painting, without building any row actions.
+    fn discovered(&self, row: &str) -> &[crate::plugin::DiscoveredProject];
 
     /// What the project's plugin says about explorer row `row`.
     fn row_info(&self, row: &str) -> RowInfo;
@@ -268,7 +273,15 @@ impl WorkspaceState for Workspace {
     }
 
     fn run_menu(&self) -> Option<RunMenu> {
-        self.project.as_ref()?.model().run_menu()
+        let project = self.project.as_ref()?;
+        project.make.menu(project.model().run_menu()).or_else(|| {
+            // Keep Stop accessible if the running task removes its Makefile.
+            (self.run.state == RunState::Running).then(|| RunMenu {
+                label: self.running_apps().next().map(|t| t.title.clone()).unwrap_or_default(),
+                detail: "Running".into(),
+                sections: Vec::new(),
+            })
+        })
     }
 
     fn run_state(&self) -> RunState {
@@ -315,6 +328,10 @@ impl WorkspaceState for Workspace {
         self.project.as_ref().map(|p| p.model().emphasized_rows()).unwrap_or_default()
     }
 
+    fn discovered(&self, row: &str) -> &[crate::plugin::DiscoveredProject] {
+        self.catalog.get(row).map(Vec::as_slice).unwrap_or_default()
+    }
+
     fn row_info(&self, row: &str) -> RowInfo {
         let Some(model) = self.project.as_ref().map(Project::model) else {
             return RowInfo::default();
@@ -323,7 +340,15 @@ impl WorkspaceState for Workspace {
             NodeKind::Project => model.folder_of_row(row),
             _ => None,
         };
-        RowInfo { actions: model.row_actions(row), file: model.file_of_row(row), folder }
+        let projects = self.discovered(row).to_vec();
+        let mut actions = model.row_actions(row);
+        if !projects.is_empty() && let Some(dir) = explorer::folder_of(row) {
+            for project in &projects {
+                let path = dir.join(&project.manifest);
+                actions.push(RowAction::new(&format!("Open {}", project.manifest), crate::plugin::RowCommand::OpenFile(path)));
+            }
+        }
+        RowInfo { projects, actions, file: model.file_of_row(row), folder }
     }
 
     fn plugin_tree(&self) -> Option<&PluginTree> {

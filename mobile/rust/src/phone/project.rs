@@ -347,7 +347,7 @@ impl ProjectScreen {
                 changes.update(cx, |changes, cx| changes.load(cx));
             }
             (Page::Run, Some(target)) => {
-                made(&mut self.run, |cx| cx.new(|_| RunView::new(machine, target)), cx);
+                made(&mut self.run, |cx| cx.new(|cx| RunView::new(machine, target, window, cx)), cx);
             }
             (Page::Chat, _) => self.open_chat(window, cx),
             (Page::Explorer | Page::Changes | Page::Run, None) => {}

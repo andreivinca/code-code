@@ -83,7 +83,7 @@ impl ProjectModel for SqlServer {
     /// A server has no files to show.
     fn scanner(&self) -> Box<dyn FnOnce() -> Scan + Send> {
         let name = self.name.clone();
-        Box::new(move || Scan { root: Node { id: ROOT_ID.to_string(), label: name, children: Vec::new() }, ignored: Vec::new() })
+        Box::new(move || Scan { root: Node { id: ROOT_ID.to_string(), label: name, children: Vec::new() }, ignored: Vec::new(), ignored_files: Default::default() })
     }
 
     fn agent_brief(&self) -> Option<String> {

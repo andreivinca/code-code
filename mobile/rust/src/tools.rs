@@ -138,6 +138,21 @@ pub struct Run {
     /// How it starts it (`https · Debug`).
     #[serde(default)]
     pub how: String,
+    #[serde(default)]
+    pub options: Vec<RunOption>,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Deserialize)]
+pub struct RunOption {
+    pub section: String,
+    pub choices: Vec<RunChoice>,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Deserialize)]
+pub struct RunChoice {
+    pub id: String,
+    pub label: String,
+    pub selected: bool,
 }
 
 /// Whether the project's program runs.
@@ -198,6 +213,8 @@ pub const SEARCH_MATCHES: usize = 200;
 /// one level down.
 #[derive(Clone, Debug, PartialEq, Eq, Deserialize)]
 pub struct TreeRow {
+    #[serde(default)]
+    pub projects: Vec<code_code_core::plugin::DiscoveredProject>,
     pub label: String,
     /// `folder`, `file`, or what else the explorer shows: `project`, `group`, `root`.
     pub kind: String,
@@ -345,6 +362,10 @@ pub async fn start(session: Session, target: Target) -> Result<()> {
     run(&session, &target, "start", json!({ "project": target.project.path, "wait": false })).await.map(drop)
 }
 
+pub async fn select_run(session: Session, target: Target, section: String, choice: String) -> Result<()> {
+    run(&session, &target, "set_run_options", json!({ "project": target.project.path, "options": { (section): choice } })).await.map(drop)
+}
+
 /// End `target`'s build and the programs it started.
 pub async fn stop(session: Session, target: Target) -> Result<()> {
     run(&session, &target, "stop", json!({ "project": target.project.path })).await.map(drop)
@@ -440,11 +461,23 @@ mod tests {
     use super::*;
 
     #[test]
+    fn explorer_accepts_folder_projects_and_older_hosts() {
+        let row: TreeRow = serde_json::from_value(json!({
+            "kind": "folder", "label": "web",
+            "projects": [{"kind": "nodejs", "manifest": "package.json", "open_file": false}],
+            "children": [{"kind": "file", "label": "package.json"}]
+        })).unwrap();
+        assert_eq!(row.projects[0].kind, "nodejs");
+        assert!(!row.is_file());
+        assert!(row.children[0].projects.is_empty());
+    }
+
+    #[test]
     fn a_folder_has_nothing_to_run_and_a_project_says_what_it_starts() {
         let folder: RunStatus = serde_json::from_value(json!({ "project": "/home/me/notes", "kind": "folder", "status": "Ready" })).unwrap();
         assert_eq!(folder.run, None);
         let project: RunStatus = serde_json::from_value(json!({ "status": "Ready", "run": { "state": "building", "starts": "Api", "how": "https · Debug", "options": [] } })).unwrap();
-        assert_eq!(project.run, Some(Run { state: RunState::Building, starts: "Api".into(), how: "https · Debug".into() }));
+        assert_eq!(project.run, Some(Run { state: RunState::Building, starts: "Api".into(), how: "https · Debug".into(), options: vec![] }));
         let newer: Run = serde_json::from_value(json!({ "state": "paused" })).unwrap();
         assert_eq!(newer.state, RunState::Unknown);
     }

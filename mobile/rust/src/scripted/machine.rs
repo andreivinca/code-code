@@ -112,6 +112,7 @@ struct State {
     watchers: Vec<mpsc::UnboundedSender<Value>>,
     /// Whether the project runs.
     running: bool,
+    make_task: Option<String>,
     /// The connections' work; dropping it hangs them up.
     connections: JoinSet<()>,
     /// The account's password while the machine doesn't know the phone's key;
@@ -159,6 +160,7 @@ impl ScriptedMachine {
             projects: vec![api],
             watchers: Vec::new(),
             running: false,
+            make_task: None,
             connections: JoinSet::new(),
             password: None,
             host_key: FINGERPRINT.to_owned(),
@@ -232,6 +234,11 @@ impl ScriptedMachine {
     /// or a chat opened (`OpenChat`) or closed (`CloseChat`).
     pub fn calls(&self, name: &str) -> usize {
         self.inner.lock().calls.get(name).copied().unwrap_or_default()
+    }
+
+    #[cfg(test)]
+    pub fn offer_make_tasks(&self) {
+        self.inner.lock().make_task = Some("dev".into());
     }
 
     /// The lines typed in the shell `id`, if it is open.
@@ -586,10 +593,23 @@ impl ScriptedMachine {
                 Ok(json!({ "files": files, "total_matches": total, "truncated": false }))
             }
             "get_status" if api => {
-                let run = json!({ "state": if state.running { "running" } else { "idle" }, "starts": PROJECT, "how": "cargo run" });
+                let mut run = json!({ "state": if state.running { "running" } else { "idle" }, "starts": PROJECT, "how": "cargo run" });
+                if let Some(task) = &state.make_task {
+                    run["starts"] = json!(format!("make {task}"));
+                    run["how"] = json!("Make");
+                    run["options"] = json!([{"section":"Make task","choices":[
+                        {"id":"dev","label":"make dev","selected":task=="dev"},
+                        {"id":"test","label":"make test","selected":task=="test"}
+                    ]}]);
+                }
                 Ok(json!({ "project": project, "kind": API_KIND, "status": "Ready", "run": run }))
             }
             "get_status" => Ok(json!({ "project": project, "kind": FOLDER_KIND, "status": "Ready" })),
+            "set_run_options" if state.make_task.is_some() => {
+                let task = args["options"]["Make task"].as_str().context("missing Make task")?;
+                state.make_task = Some(task.into());
+                Ok(json!({}))
+            }
             "start" => {
                 state.running = true;
                 Ok(json!({ "state": "running" }))

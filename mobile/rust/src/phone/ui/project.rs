@@ -74,6 +74,7 @@ pub(in crate::phone) fn tile(kind: &str) -> Div {
     .into();
     let icon = match assets::project_icon(kind) {
         Some(path) => Icon::default().path(path),
+        None if kind == code_code_core::plugin::make::KIND => Icon::new(IconName::SquareTerminal),
         None => Icon::new(IconName::Folder),
     };
     div().size(TILE_SIZE).flex_none().flex().items_center().justify_center().rounded(px(8.)).bg(color.opacity(0.16)).child(icon.with_size(ICON_SIZE).text_color(color))

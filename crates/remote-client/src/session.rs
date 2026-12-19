@@ -1015,7 +1015,7 @@ mod tests {
         let mut server = Server { heard: FramedRead::new(input, Codec::default()), says: FramedWrite::new(output, Codec::default()) };
         let connecting = tokio::spawn(Session::connect(ours));
         server.next().await;
-        server.say(welcome(Some(protocol::THREADS))).await;
+        server.say(welcome(Some(1))).await;
         let (session, _) = connecting.await.unwrap().unwrap();
         let refused = session.thread_tool("/src/shop".into(), "t1".into(), 1, "get_git_changes", json!({})).await.unwrap_err();
         assert!(refused.to_string().contains("too old"), "{refused:#}");

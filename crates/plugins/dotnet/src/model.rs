@@ -179,7 +179,7 @@ impl ProjectModel for DotNetProject {
 
     fn scanner(&self) -> Box<dyn FnOnce() -> Scan + Send> {
         let snapshot = self.solution.clone();
-        Box::new(move || Scan { root: scan(&snapshot), ignored: Vec::new() })
+        Box::new(move || Scan { root: scan(&snapshot), ignored: Vec::new(), ignored_files: Default::default() })
     }
 
     /// The projects' folders, which may be outside the solution's.

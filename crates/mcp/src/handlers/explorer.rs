@@ -84,7 +84,8 @@ fn find<'a>(node: &'a Node, wanted: &dyn Fn(&Node) -> bool) -> Option<&'a Node> 
 
 /// A row and, `depth` levels down, the rows below it.
 fn node_json(workspace: &Workspace, node: &Node, depth: u64) -> Value {
-    let actions: Vec<String> = workspace.row_info(&node.id).actions.into_iter().map(|a| a.label).collect();
+    let info = workspace.row_info(&node.id);
+    let actions: Vec<String> = info.actions.into_iter().map(|a| a.label).collect();
     let mut row = json!({
         "row": node.id,
         "label": node.label,
@@ -92,6 +93,9 @@ fn node_json(workspace: &Workspace, node: &Node, depth: u64) -> Value {
         "path": explorer::path_of(&node.id),
         "actions": actions,
     });
+    if !info.projects.is_empty() {
+        row["projects"] = json!(info.projects);
+    }
     if node.children.is_empty() {
         return row;
     }

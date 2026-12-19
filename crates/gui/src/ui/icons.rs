@@ -45,6 +45,7 @@ impl Global for KindLooks {}
 pub fn project_icon(kind: &str, cx: &App) -> Icon {
     match look(kind, cx) {
         Some(_) => Icon::default().path(kinds::asset(kind)),
+        None if kind == code_code_core::plugin::make::KIND => Icon::new(IconName::SquareTerminal),
         None => Icon::new(IconName::Folder),
     }
 }

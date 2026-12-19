@@ -40,6 +40,11 @@ impl ProjectPlugin for DotNetPlugin {
         path.is_file() && SolutionFile::of(path).is_some()
     }
 
+    fn markers(&self) -> &'static [code_code_core::plugin::Marker] {
+        use code_code_core::plugin::Marker::Extension;
+        &[Extension("sln"), Extension("slnx"), Extension("csproj"), Extension("fsproj"), Extension("vbproj")]
+    }
+
     fn open(&self, path: &Path) -> anyhow::Result<Box<dyn ProjectModel>> {
         Ok(Box::new(DotNetProject::open(path)?))
     }

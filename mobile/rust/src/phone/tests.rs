@@ -1258,6 +1258,19 @@ fn a_change_opens_its_diff_and_run_starts_the_project(cx: &mut TestAppContext) {
     fixture.wait("start", false, cx);
 }
 
+#[gpui_kit::test]
+fn selecting_a_make_task_does_not_start_it(cx: &mut TestAppContext) {
+    let fixture = Fixture::start(cx, Layout::Phone, Some(FINGERPRINT), None, |_| None);
+    fixture.machine.offer_make_tasks();
+    let project = fixture.the_project_named(PROJECT);
+    fixture.ask(Ask::Project { machine: fixture.profile.id.clone(), project }, cx);
+    fixture.open_page("run", cx);
+    fixture.tap("Make task", cx);
+    fixture.tap("make-test", cx);
+    fixture.wait_until("selecting a Make task", || fixture.machine.calls("set_run_options") == 1, cx);
+    assert_eq!(fixture.machine.calls("start"), 0);
+}
+
 /// Run lists the project's shells: one opens on the whole screen, takes a
 /// line typed in it, and is listed when back; one closed with its × or with
 /// `exit` takes its screen back, gone from the list.

@@ -9,11 +9,13 @@ use crate::plugin::ProjectModel;
 pub struct Project {
     kind: &'static str,
     model: Box<dyn ProjectModel>,
+    pub(crate) make: crate::plugin::make::Make,
+    pub(crate) markers: std::sync::Arc<crate::plugin::discovery::Markers>,
 }
 
 impl Project {
     pub fn new(kind: &'static str, model: Box<dyn ProjectModel>) -> Self {
-        Self { kind, model }
+        Self { kind, model, make: Default::default(), markers: Default::default() }
     }
 
     /// The kind of project, as agents see it: `dotnet`, `folder`.

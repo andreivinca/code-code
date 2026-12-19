@@ -11,6 +11,44 @@ code-code context [project]    # what you have in front of you, as JSON, for age
 code-code hook post-edit       # Claude Code PostToolUse hook: the errors a file edit made
 ```
 
+## Folders with several projects
+
+Open the repository with **Open Folder**. Explorer marks folders containing
+.NET, Go, Node.js or Rust manifests or Makefiles with a project icon, including folders
+inside other projects. Right-click a marked folder on desktop to open its
+manifest. If several projects share a directory, the icon represents the
+first match and the menu lists the manifests. On the phone, tap the folder
+to browse its files.
+
+The machine hosting the workspace discovers projects when it loads the folder.
+It keeps the results in memory and watches for changes. Desktop **Refresh**
+rebuilds the listing. On the phone, **Refresh** reads the current folder
+from the host. Discovery alone doesn't start tools or change the project's
+run configuration. To build or debug a nested project, open that folder or
+solution directly.
+
+## Make tasks
+
+Open the folder containing the Makefile. On desktop, open the run menu and
+choose **Make task**. Use **Search Make tasks…** for longer lists. On the
+phone, open **Run** and tap **Make task** to filter the list. Selecting a
+task saves it for that workspace. Press **Start** to run it in a terminal
+on the host. F5 runs Make tasks without attaching a debugger.
+
+The language plugin remains the default when it offers a run menu. In plain
+folders code-code suggests `dev`, `run`, `start` or `up`, in that order.
+**Build** uses `make build` when Make is selected and that target exists.
+**Stop** ends the foreground process. To also run a shutdown command, select
+**Make stop** before starting. Each task remembers its own choice, so
+`dev` can use `down` and `dev-mt` can use `mt-down`. Restart waits for the
+shutdown task to succeed. For detached services run the shutdown task directly.
+
+The host reads the first available `GNUmakefile`, `makefile` or `Makefile`
+in the open folder and watches for edits. Discovery never runs Make. It
+lists up to 512 literal targets and `.PHONY` names from a regular UTF-8 file
+up to 1 MiB. It skips includes, variable expansion and pattern rules.
+Open a nested folder separately to use its own Makefile.
+
 ## Layout
 
 - **Title bar:** `code-code` and the ☰ menu, above the left column (before the document

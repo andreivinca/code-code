@@ -36,6 +36,11 @@ impl ProjectPlugin for GoPlugin {
         path.is_dir() && (path.join("go.mod").is_file() || path.join("go.work").is_file())
     }
 
+    fn markers(&self) -> &'static [code_code_core::plugin::Marker] {
+        use code_code_core::plugin::Marker::Name;
+        &[Name("go.mod"), Name("go.work")]
+    }
+
     fn open(&self, path: &Path) -> anyhow::Result<Box<dyn ProjectModel>> {
         Ok(Box::new(GoProject::open(path)?))
     }

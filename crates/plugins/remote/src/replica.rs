@@ -314,6 +314,10 @@ impl WorkspaceState for Replica {
         self.data.emphasized_rows.clone()
     }
 
+    fn discovered(&self, row: &str) -> &[code_code_core::plugin::DiscoveredProject] {
+        self.data.rows.get(row).map(|info| info.projects.as_slice()).unwrap_or_default()
+    }
+
     fn row_info(&self, row: &str) -> RowInfo {
         self.data.rows.get(row).cloned().unwrap_or_default()
     }

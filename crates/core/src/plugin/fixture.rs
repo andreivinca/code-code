@@ -52,6 +52,10 @@ impl ProjectPlugin for NotebookPlugin {
         path.is_dir() && path.join(MARKER).is_file()
     }
 
+    fn markers(&self) -> &'static [super::Marker] {
+        &[super::Marker::Name(MARKER)]
+    }
+
     fn open(&self, path: &Path) -> anyhow::Result<Box<dyn ProjectModel>> {
         Ok(Box::new(Notebook::open(path, None)?))
     }
@@ -131,7 +135,7 @@ impl ProjectModel for Notebook {
 
     fn scanner(&self) -> Box<dyn FnOnce() -> Scan + Send> {
         let dir = self.dir.clone();
-        Box::new(move || Scan { root: explorer::scan_folder(&dir, &Default::default()), ignored: Vec::new() })
+        Box::new(move || Scan { root: explorer::scan_folder(&dir, &Default::default()), ignored: Vec::new(), ignored_files: Default::default() })
     }
 
     /// Which thread and choice it was opened for, and the settings it got.

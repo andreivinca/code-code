@@ -387,10 +387,11 @@ pub fn version() -> String {
 /// workspace's `Command` and `Reply`). Raise it whenever any of them changes shape:
 /// two code-codes that speak different ones connect all the same, and the machine
 /// shows a warning ([`mismatch`]); what one says that the other doesn't know fails.
-pub const PROTOCOL: u32 = 4;
+/// Version 2 groups the pre-release thread and terminal changes together.
+pub const PROTOCOL: u32 = 2;
 
 /// The first protocol with independent terminal subscriptions.
-pub const TERMINAL_WATCH: u32 = 4;
+pub const TERMINAL_WATCH: u32 = 2;
 
 /// The first [`PROTOCOL`] that shows the workspaces of chat threads
 /// ([`Request::AttachThread`], [`Request::ThreadTool`], [`Request::NewThread`]).
@@ -401,7 +402,7 @@ pub const THREADS: u32 = 2;
 /// check the revision), that lists the workspaces a new chat thread can work in and sets
 /// one up as a person chooses ([`Request::ThreadChoices`], [`Request::ConfigureThread`]),
 /// and that closes a project only as reviewed ([`Request::ReviewClose`]).
-pub const VALIDATED_THREADS: u32 = 3;
+pub const VALIDATED_THREADS: u32 = 2;
 
 /// Whether a code-code that speaks protocol `theirs` (`None` from code-codes older than
 /// the number) shows the workspaces of chat threads.
@@ -461,6 +462,8 @@ mod tests {
     #[test]
     fn only_a_peer_of_this_protocol_shows_threads_workspaces() {
         assert!(shows_threads(Some(super::PROTOCOL)));
+        assert!(super::validates_threads(Some(super::PROTOCOL)));
+        assert!(!super::validates_threads(Some(1)));
         assert!(!shows_threads(Some(1)) && !shows_threads(None));
         let attach = encode(&ClientMessage::Request { id: 4, request: Request::AttachThread { project_path: "/src/shop".into(), thread_id: "t1".into(), expected_revision: None } }).unwrap();
         let Ok(ClientMessage::Request { request: Request::AttachThread { project_path, thread_id, .. }, .. }) = decode(attach) else {
@@ -470,18 +473,18 @@ mod tests {
     }
 
     #[test]
-    fn a_protocol_2_attach_decodes_but_needs_an_update_to_run() {
+    fn an_attach_without_a_revision_decodes_but_needs_an_update_to_run() {
         let asked = json!({ "Request": { "id": 4, "request": { "AttachThread": { "project_path": "/src/shop", "thread_id": "t1" } } } });
         let Ok(ClientMessage::Request { request: Request::AttachThread { expected_revision, .. }, .. }) = decode(asked.clone()) else {
-            panic!("a protocol 2 attach did not read");
+            panic!("an attach without a revision did not read");
         };
         assert!(super::required_revision(expected_revision).unwrap_err().to_string().contains("Update"));
         let unchecked = Request::AttachThread { project_path: "/src/shop".into(), thread_id: "t1".into(), expected_revision: None };
-        assert_eq!(encode(&ClientMessage::Request { id: 4, request: unchecked }).unwrap(), asked, "a protocol 2 server reads it as it did");
+        assert_eq!(encode(&ClientMessage::Request { id: 4, request: unchecked }).unwrap(), asked, "the missing revision stays omitted");
 
         let answered = json!({ "Response": { "id": 4, "result": { "Ok": { "Attached": { "workspace": 12 } } } } });
         let Ok(ServerMessage::Response { result: Ok(Response::Attached { revision, .. }), .. }) = decode(answered) else {
-            panic!("a protocol 2 attached did not read");
+            panic!("an attached response without a revision did not read");
         };
         assert_eq!(revision, None);
     }

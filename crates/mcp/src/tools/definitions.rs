@@ -648,7 +648,7 @@ impl Tool {
             Tool::ListFiles => json!({
                 "name": name,
                 "title": "List files (explorer)",
-                "description": "The project's tree as the explorer shows it: for a .NET solution its folders, projects and their files; for a folder its files. Each row has its id, label, kind, path and the actions of its context menu (run them with run_explorer_action). Rows deeper than depth give only children_count.",
+                "description": "The project's tree as the explorer shows it: for a .NET solution its folders, projects and their files; for a folder its files. Each row has its id, label, kind, path and the actions of its context menu (run them with run_explorer_action). Folder rows with detected projects include projects (kind, manifest, open_file). Rows deeper than depth give only children_count.",
                 "inputSchema": schema(json!({
                     "path": { "type": "string", "description": "Absolute path of a folder or file row to start from (default the whole tree)." },
                     "depth": { "type": "integer", "minimum": 0, "description": "Levels below the first row to include (default 3).", "default": 3 },

@@ -8,7 +8,7 @@ use serde::{Deserialize, Serialize};
 
 use super::Workspace;
 use crate::events::Event;
-use crate::plugin::{App, BuildPlan, BuildScope, Diagnostic, ProjectModel};
+use crate::plugin::{App, BuildPlan, BuildScope, Diagnostic, make};
 use crate::runtime;
 use crate::terminal::{Exit, Terminal, TerminalKind};
 
@@ -37,13 +37,15 @@ pub(super) struct RunSession {
     pub(super) pending: Option<Vec<App>>,
     /// Whether the apps start under the debugger (F5) or without it (Ctrl+F5).
     pub(super) debug: bool,
+    stop_task: Option<BuildPlan>,
+    restart_after_stop: Option<bool>,
     pub(super) errors: usize,
     pub(super) warnings: usize,
 }
 
 impl Default for RunSession {
     fn default() -> Self {
-        Self { state: RunState::Idle, pending: None, debug: false, errors: 0, warnings: 0 }
+        Self { state: RunState::Idle, pending: None, stop_task: None, restart_after_stop: None, debug: false, errors: 0, warnings: 0 }
     }
 }
 
@@ -88,15 +90,14 @@ impl Workspace {
     }
 
     /// The project's model, when nothing builds or runs yet and it can be built.
-    fn ensure_idle(&self) -> anyhow::Result<&dyn ProjectModel> {
-        let model = self
+    fn ensure_idle(&self) -> anyhow::Result<&crate::project::Project> {
+        let project = self
             .project
             .as_ref()
-            .map(|p| p.model())
-            .filter(|m| m.run_menu().is_some())
+            .filter(|p| !p.make.targets.is_empty() || p.model().run_menu().is_some())
             .ok_or_else(|| anyhow::anyhow!("Build, run and debug need a project code-code can build and run (a .NET solution, a Node.js package), and none is open"))?;
         anyhow::ensure!(self.run.state == RunState::Idle, "The project is already {}; stop it first", self.run.state.as_str());
-        Ok(model)
+        Ok(project)
     }
 
     /// Choose, for each run menu section named, the choice given (its id or label):
@@ -105,8 +106,14 @@ impl Workspace {
         if options.is_empty() {
             return Ok(());
         }
-        let model = self.project_model_mut().ok_or_else(|| anyhow::anyhow!("No project is open"))?;
-        model.select(options)?;
+        let project = self.project.as_mut().ok_or_else(|| anyhow::anyhow!("No project is open"))?;
+        if options.iter().any(|(section, _)| matches!(section.as_str(), make::TASK | make::STOP)) {
+            project.make.select(project.model().run_menu().is_some(), options)?;
+        } else {
+            project.model_mut().select(options)?;
+            project.make.native_selected();
+            self.rows_revision += 1;
+        }
         self.persist();
         self.changed();
         Ok(())
@@ -123,7 +130,18 @@ impl Workspace {
     pub fn start(&mut self, debug: bool) -> anyhow::Result<()> {
         self.ensure_idle()?;
         self.save_before_running()?;
-        let plan = self.ensure_idle()?.start_plan();
+        let project = self.ensure_idle()?;
+        match project.make.plan(project.dir(), project.model().run_menu().is_some(), false) {
+            Ok(Some((task, stop))) => {
+                self.run.debug = false;
+                self.start_make(task)?;
+                self.run.stop_task = stop;
+                return Ok(());
+            }
+            Err(error) => return Err(self.reported(error.to_string())),
+            Ok(None) => {}
+        }
+        let plan = project.model().start_plan();
         let plan = match plan {
             Ok(plan) => plan,
             Err(error) => {
@@ -147,7 +165,12 @@ impl Workspace {
     pub fn build(&mut self, scope: BuildScope, rebuild: bool) -> anyhow::Result<()> {
         self.ensure_idle()?;
         self.save_before_running()?;
-        let plan = self.ensure_idle()?.build_plan(&scope, rebuild);
+        let project = self.ensure_idle()?;
+        let plan = match project.make.plan(project.dir(), project.model().run_menu().is_some(), true) {
+            Ok(Some((task, _))) => Ok(task),
+            Ok(None) => project.model().build_plan(&scope, rebuild),
+            Err(error) => Err(error),
+        };
         self.run.pending = None;
         let plan = match plan {
             Ok(plan) => plan,
@@ -188,7 +211,25 @@ impl Workspace {
         started.map(|_| ())
     }
 
+    fn start_make(&mut self, task: BuildPlan) -> anyhow::Result<()> {
+        self.remove_managed_terminals();
+        let title = format!("make {}", task.command.args.last().unwrap());
+        let id = self.add_terminal(TerminalKind::Run(title.clone()), &title, Some(task.command), task.dir)?;
+        self.reveal_terminal(id);
+        self.run.state = RunState::Running;
+        self.status = title;
+        self.bottom_panel_visible = true;
+        self.changed();
+        Ok(())
+    }
+
     pub fn stop(&mut self) {
+        let _ = self.stop_run();
+    }
+
+    fn stop_run(&mut self) -> anyhow::Result<()> {
+        let stop = self.run.stop_task.take();
+        self.run.restart_after_stop = None;
         self.run.pending = None;
         self.end_debugging();
         for terminal in self.terminals.iter_mut() {
@@ -199,11 +240,23 @@ impl Workspace {
         self.run.state = RunState::Idle;
         self.status = "Stopped".into();
         self.changed();
+        if let Some(task) = stop {
+            self.start_make(task)?;
+        }
+        Ok(())
     }
 
     pub fn restart(&mut self) {
-        self.stop();
-        let _ = self.start(self.run.debug);
+        let _ = self.restart_with(self.run.debug);
+    }
+
+    pub fn restart_with(&mut self, debug: bool) -> anyhow::Result<()> {
+        self.stop_run()?;
+        if self.run.state == RunState::Running {
+            self.run.restart_after_stop = Some(debug);
+            return Ok(());
+        }
+        self.start(debug)
     }
 
     /// The outcome of the last build.
@@ -276,6 +329,11 @@ impl Workspace {
         let any_running = self.running_apps().next().is_some();
         if self.run.state == RunState::Running && !any_running {
             self.run.state = RunState::Idle;
+            self.run.stop_task = None;
+            if let Some(debug) = self.run.restart_after_stop.take() && exit.succeeded() {
+                let _ = self.start(debug);
+                return;
+            }
             // A debugger may not say how the app ended (js-debug does not); only a failure stays in the status bar.
             if exit.code().is_none_or(|code| code == 0) {
                 self.status = "Ready".into();
@@ -341,6 +399,52 @@ mod tests {
     use crate::project::Project;
     use crate::workspace::WorkspaceState as _;
     use crate::workspace::test_support::{SampleProject, scratch_dir, workspace};
+
+    #[cfg(unix)]
+    #[test]
+    fn make_discovery_run_stop_and_refresh() {
+        use crate::plugin::{FOLDER_KIND, Plugins, make};
+        use crate::runtime;
+        use std::time::{Duration, Instant};
+        if std::process::Command::new("make").arg("--version").output().is_err() {
+            return;
+        }
+        let dir = scratch_dir("make-run").canonicalize().unwrap();
+        let file = dir.join("Makefile");
+        fs::write(&file, "X := $(shell touch evaluated)\ndev:\n\t@echo start >> events; sleep 20\ndown:\n\t@echo stop >> events\n").unwrap();
+        let ws = workspace();
+        let project = Plugins::new(vec![], vec![]).open(&dir, FOLDER_KIND).unwrap();
+        ws.update(|w| w.load_project(project));
+        let wait = |ready: &dyn Fn() -> bool| {
+            runtime::block_on(async {
+                let start = Instant::now();
+                while !ready() {
+                    assert!(start.elapsed() < Duration::from_secs(5), "{}", ws.read().status);
+                    runtime::sleep(Duration::from_millis(10)).await;
+                }
+            })
+        };
+        wait(&|| ws.read().run_menu().is_some());
+        assert!(!dir.join("evaluated").exists());
+        ws.update(|w| {
+            assert_eq!(w.run_menu().unwrap().label, "make dev");
+            w.select_run_options(&[(make::STOP.into(), "down".into())]).unwrap();
+            w.start(false).unwrap();
+        });
+        let events = || fs::read_to_string(dir.join("events")).unwrap_or_default();
+        wait(&|| events() == "start\n");
+        ws.update(|w| w.restart());
+        wait(&|| events() == "start\nstop\nstart\n");
+        ws.update(|w| w.stop());
+        wait(&|| ws.read().run_state() == RunState::Idle);
+        assert_eq!(events(), "start\nstop\nstart\nstop\n");
+        fs::write(&file, "up:\n").unwrap();
+        wait(&|| ws.read().run_menu().is_some_and(|m| m.label == "make up"));
+        fs::remove_file(file).unwrap();
+        wait(&|| ws.read().run_menu().is_none());
+        drop(ws);
+        fs::remove_dir_all(dir).unwrap();
+    }
 
     #[test]
     fn nothing_builds_when_a_file_could_not_be_saved() {
