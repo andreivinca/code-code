@@ -671,6 +671,8 @@ impl Tool {
                 "title": "Get git changes",
                 "description": "The changes of the project's git working tree, as the Source Control panel lists them, with the repository's folder and the branch checked out (null when the head is detached): path, relative path, a rename's original_relative_path and kind (modified, added, deleted, renamed, untracked, conflicted), with diff=true each file's diff against HEAD, and with include_revert_versions=true each change's revert_version (or revert_unavailable, why it has none) for revert_git_changes' reviewed_changes.",
                 "inputSchema": schema(json!({
+                    "path": { "type": "string", "description": "Return only the change at this absolute path from a previous listing. Its diff is limited to 2000 lines and 512 KiB, with diff_truncated=true if shortened." },
+                    "context_lines": { "type": "integer", "minimum": 0, "maximum": 65535, "description": "Unchanged lines on each side of a diff hunk. Defaults to Git’s configured context." },
                     "diff": { "type": "boolean", "description": "Include each file's unified diff (default false).", "default": false },
                     "include_revert_versions": { "type": "boolean", "description": "Include each change's revert_version, which reverting by reviewed_changes checks (default false).", "default": false },
                     "project": project(),

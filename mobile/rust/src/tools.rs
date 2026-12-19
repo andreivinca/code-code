@@ -98,17 +98,23 @@ pub struct Reviewed {
     pub revert_version: String,
 }
 
-/// Some lines of a file, as the machine's editor has them.
-#[derive(Clone, Debug, PartialEq, Eq, Deserialize)]
+/// All the lines as the machine's editor has them.
 pub struct FileText {
-    pub path: String,
-    pub total_lines: usize,
-    /// The number of the first line, from 1.
-    pub start_line: usize,
     pub text: String,
+    pub unsaved: bool,
+}
+
+#[derive(Deserialize)]
+struct FilePage {
+    line_count: usize,
+    path: String,
+    total_lines: usize,
+    /// The number of the first line, from 1.
+    start_line: usize,
+    text: String,
     /// Whether the editor there holds changes not saved yet.
     #[serde(default)]
-    pub unsaved: bool,
+    unsaved: bool,
 }
 
 /// What a project runs, and how it runs.
@@ -263,6 +269,33 @@ pub async fn git_changes(session: Session, target: Target) -> Result<Changes> {
     call(&session, &target, "get_git_changes", json!({ "project": target.project.path, "include_revert_versions": true })).await
 }
 
+/// A single-file unified diff, possibly shortened for display.
+pub struct Diff {
+    pub deleted: bool,
+    pub context_lines: Option<u16>,
+    pub text: String,
+    pub truncated: bool,
+}
+
+/// Request just this patch. Older machines may return every patch.
+pub async fn git_diff(session: Session, target: Target, path: String, context_lines: u16) -> Result<Diff> {
+    let args = json!({ "project": target.project.path, "path": path, "diff": true, "context_lines": context_lines });
+    let mut listing = run(&session, &target, "get_git_changes", args).await?;
+    let change = listing["changes"].as_array_mut()
+        .and_then(|changes| changes.iter_mut().find(|change| change["path"] == path))
+        .ok_or_else(|| anyhow::anyhow!("This file is no longer listed in Changes."))?;
+    match change["diff"].take() {
+        Value::String(mut text) if !text.is_empty() => {
+            let end = code_code_core::git::diff_preview(&text).len();
+            let truncated = change["diff_truncated"] == true || end < text.len();
+            text.truncate(end);
+            let context_lines = change["context_lines"].as_u64().and_then(|n| u16::try_from(n).ok());
+            Ok(Diff { text, truncated, context_lines, deleted: change["kind"] == "deleted" })
+        }
+        _ => anyhow::bail!("No diff available for this file."),
+    }
+}
+
 /// Undo the `reviewed` changes there, in `target`, as the desktop's Revert
 /// does, unless one changed since the phone showed it; the changes left come
 /// back.
@@ -270,12 +303,33 @@ pub async fn revert_git_changes(session: Session, target: Target, reviewed: Vec<
     call(&session, &target, "revert_git_changes", json!({ "project": target.project.path, "reviewed_changes": reviewed })).await
 }
 
-/// The first [`FILE_LINES`] lines of the file at `path` there, as `target`
-/// has it when one is named.
+/// Keep each transfer bounded and use the same session and workspace throughout.
 pub async fn read_file(session: Session, target: Option<Target>, path: String) -> Result<FileText> {
-    match target {
-        Some(target) => call(&session, &target, "read_file", json!({ "project": target.project.path, "path": path, "line_count": FILE_LINES })).await,
-        None => Ok(serde_json::from_value(session.tool("read_file", json!({ "path": path, "line_count": FILE_LINES })).await?)?),
+    let mut text = String::new();
+    let mut lines = 0;
+    let mut first = None;
+    loop {
+        let start = lines + 1;
+        let mut args = json!({ "path": path, "start_line": start, "line_count": FILE_LINES });
+        let page: FilePage = match &target {
+            Some(target) => {
+                args["project"] = json!(target.project.path);
+                call(&session, target, "read_file", args).await?
+            }
+            None => serde_json::from_value(session.tool("read_file", args).await?)?,
+        };
+        let metadata = (page.path, page.total_lines, page.unsaved);
+        anyhow::ensure!(first.get_or_insert_with(|| metadata.clone()) == &metadata, "File changed while loading. Open it again.");
+        anyhow::ensure!(page.start_line == start && page.line_count == FILE_LINES.min(page.total_lines.saturating_sub(lines)), "Incomplete file response");
+        // A page may end with a blank line. Use the reported count for the next offset.
+        if lines > 0 {
+            text.push('\n');
+        }
+        text.push_str(&page.text);
+        lines += page.line_count;
+        if lines == page.total_lines {
+            return Ok(FileText { text, unsaved: page.unsaved });
+        }
     }
 }
 

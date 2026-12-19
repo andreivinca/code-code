@@ -30,9 +30,6 @@ const SUCCESS: u32 = 0x03ab62;
 const WARNING: u32 = 0xe1a035;
 const INFO: u32 = 0x5e93ca;
 
-/// How much of the foreground a muted text keeps when it is fainter still.
-const FAINT_OPACITY: f32 = 0.7;
-
 /// The room between what a screen shows and its sides.
 const GUTTER: Pixels = px(16.);
 
@@ -44,8 +41,6 @@ pub(super) struct Palette {
     pub background: Hsla,
     pub foreground: Hsla,
     pub muted_foreground: Hsla,
-    /// Text fainter than the muted.
-    pub faint_foreground: Hsla,
     /// Cards, grouped rows and the surfaces floating over the page.
     pub elevated: Hsla,
     /// What is pressed or chosen.
@@ -74,7 +69,6 @@ impl Palette {
             background: c.background,
             foreground: c.foreground,
             muted_foreground: c.muted_foreground,
-            faint_foreground: c.muted_foreground.opacity(FAINT_OPACITY),
             elevated: c.popover,
             hover: c.list_hover,
             border: c.border,

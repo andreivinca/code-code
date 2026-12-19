@@ -115,6 +115,11 @@ pub(super) fn toast(id: &'static str, text: impl Into<SharedString>, covered: Pi
     h_flex().absolute().left_0().right_0().bottom(covered + TOAST_BOTTOM).justify_center().child(message)
 }
 
+/// Let the rows share their natural width and scroll together within a vertical page.
+pub(super) fn sideways(id: &'static str, rows: Div) -> impl IntoElement {
+    h_flex().id(id).w_full().overflow_x_scroll().restrict_scroll_to_axis().child(rows.flex_none().min_w_full())
+}
+
 #[cfg(test)]
 mod tests {
     use gpui_kit::{Context, InteractiveElement as _, IntoElement, Modifiers, ParentElement as _, Pixels, Point, Render, ScrollDelta, ScrollEvent, ScrollSource, Styled as _, TestAppContext, TouchPhase, VisualTestContext, Window, div, point, px};
@@ -126,7 +131,7 @@ mod tests {
 
     impl Render for Tall {
         fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
-            screen("tall", div(), div().h(px(4000.)).debug_selector(|| "body".into()).child("A long page"))
+            screen("tall", div(), super::sideways("wide", div().h(px(4000.)).whitespace_nowrap().debug_selector(|| "body".into()).child("A long line ".repeat(500))))
         }
     }
 
@@ -141,10 +146,11 @@ mod tests {
     fn a_sideways_swipe_does_not_scroll_a_screen_up_or_down(cx: &mut TestAppContext) {
         let (_, cx) = cx.add_window_view(|_, _| Tall);
         cx.run_until_parked();
-        let top = cx.debug_bounds("body").unwrap().top();
+        let before = cx.debug_bounds("body").unwrap();
         swipe(point(px(-200.), px(0.)), cx);
-        assert_eq!(cx.debug_bounds("body").unwrap().top(), top);
+        assert_eq!(cx.debug_bounds("body").unwrap().top(), before.top());
+        assert!(cx.debug_bounds("body").unwrap().left() < before.left());
         swipe(point(px(0.), px(-200.)), cx);
-        assert!(cx.debug_bounds("body").unwrap().top() < top);
+        assert!(cx.debug_bounds("body").unwrap().top() < before.top());
     }
 }

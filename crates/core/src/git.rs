@@ -304,16 +304,43 @@ fn text_path(bytes: &[u8]) -> (String, bool) {
 
 /// The unified diff of one file against HEAD (staged and unstaged together).
 pub fn diff(root: &Path, change: &Change) -> String {
+    diff_with_context(root, change, None)
+}
+
+/// Use Git's configured context unless the caller chose a line count.
+pub fn diff_with_context(root: &Path, change: &Change, context: Option<u16>) -> String {
+    let unified = context.map(|lines| format!("--unified={lines}"));
+    let run = |args: &[&str]| {
+        let mut command = vec!["diff", "--no-color"];
+        command.extend(unified.as_deref());
+        command.extend_from_slice(args);
+        git(root, &command)
+    };
     let rel = change.rel.as_str();
     let patch = match change.kind {
         // Not in the index yet: show the whole file as added.
-        ChangeKind::Untracked => git(root, &["diff", "--no-color", "--no-index", "--", "/dev/null", rel]),
-        _ => git(root, &["diff", "--no-color", "HEAD", "--", rel])
+        ChangeKind::Untracked => run(&["--no-index", "--", "/dev/null", rel]),
+        _ => run(&["HEAD", "--", rel])
             // A repository without commits has no HEAD; compare with the index instead.
             .filter(|p| !p.is_empty())
-            .or_else(|| git(root, &["diff", "--no-color", "--cached", "--", rel])),
+            .or_else(|| run(&["--cached", "--", rel])),
     };
     patch.unwrap_or_default()
+}
+
+/// Bound a single-file preview for transfer and for the phone's row layout.
+/// Keep complete lines, even for a generated file with a very long line.
+pub fn diff_preview(patch: &str) -> &str {
+    const BYTES: usize = 512 * 1024;
+    const LINES: usize = 2000;
+    let mut end = 0;
+    for line in patch.split_inclusive('\n').take(LINES) {
+        if end + line.len() > BYTES {
+            break;
+        }
+        end += line.len();
+    }
+    &patch[..end]
 }
 
 /// A row of the tree of a repository's changes.
@@ -368,6 +395,14 @@ pub fn change_tree<'a>(paths: impl IntoIterator<Item = (usize, &'a str)>) -> Vec
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn diff_previews_end_at_complete_lines() {
+        let full = "+ș\n".repeat(2000);
+        assert_eq!(diff_preview(&format!("{full}-more")), full);
+        assert_eq!(diff_preview(&format!("@@\n+{}", "ș".repeat(256 * 1024))), "@@\n");
+        assert_eq!(diff_preview("+last"), "+last");
+    }
 
     #[test]
     fn a_chain_of_single_folders_is_one_row_and_folders_come_first() {

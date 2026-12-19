@@ -1117,14 +1117,32 @@ fn the_model_command_opens_the_model_sheet(cx: &mut TestAppContext) {
 }
 
 #[gpui_kit::test]
-fn a_change_opens_its_file_and_run_starts_the_project(cx: &mut TestAppContext) {
+fn a_change_opens_its_diff_and_run_starts_the_project(cx: &mut TestAppContext) {
     let fixture = Fixture::start(cx, Layout::Phone, Some(FINGERPRINT), None, |_| None);
     let api = fixture.the_project_named(PROJECT);
     let machine = fixture.profile.id.clone();
     fixture.ask(Ask::Project { machine, project: api }, cx);
     fixture.open_page("changes", cx);
     fixture.tap("change-0", cx);
+    fixture.wait("diff-lines", false, cx);
+    fixture.wait("diff-context-3", false, cx);
+    fixture.tap("context-more", cx);
+    fixture.wait("diff-context-4", false, cx);
+    fixture.tap("context-less", cx);
+    fixture.wait("diff-context-3", false, cx);
+    for _ in 0..4 {
+        fixture.tap("context-less", cx);
+    }
+    fixture.wait("diff-context-0", false, cx);
+    fixture.tap("back", cx);
+    fixture.tap("change-0", cx);
+    fixture.wait("diff-context-0", false, cx);
+    assert_eq!(fixture.machine.calls("read_file"), 0);
+    fixture.tap_label("View file", cx);
     fixture.wait("file-lines", false, cx);
+    assert_eq!(fixture.machine.calls("read_file"), 1);
+    fixture.tap("back", cx);
+    fixture.wait("diff-context-0", false, cx);
     fixture.tap("back", cx);
     fixture.tap(destination("run"), cx);
     fixture.tap("start", cx);

@@ -182,14 +182,32 @@ async fn a_revert_takes_only_the_changes_as_the_phone_was_given_them() {
     for file in ["a.txt", "b.txt", "c.txt", "d.txt", "e.txt"] {
         put(file, "committed");
     }
+    put("context.txt", "first\nabove\nold\nbelow\nlast\n");
     git(&["add", "."]);
     git(&["commit", "-q", "-m", "base"]);
+    put("context.txt", "first\nabove\nnew\nbelow\nlast\n");
     for file in ["a.txt", "b.txt", "c.txt", "d.txt"] {
         put(file, "edit-1");
     }
     put("new.txt", "new-1");
     let (session, _, _relay) = computer.connect().await;
     let project = api.to_string_lossy().into_owned();
+    for lines in 0..=2 {
+        let args = serde_json::json!({ "project": project, "path": api.join("context.txt"), "diff": true, "context_lines": lines });
+        let patch = session.tool("get_git_changes", args).await.unwrap();
+        let changes = patch["changes"].as_array().unwrap();
+        assert_eq!(changes.len(), 1);
+        assert_eq!(changes[0]["relative_path"], "context.txt");
+        assert_eq!(changes[0]["context_lines"], lines);
+        let diff = changes[0]["diff"].as_str().unwrap();
+        assert!(diff.contains("-old\n+new"));
+        for (i, line) in ["above", "first"].iter().enumerate() {
+            assert_eq!(diff.lines().any(|row| row == format!(" {line}")), i < lines);
+        }
+        assert_eq!(diff.contains("\n below"), lines >= 1);
+        assert_eq!(diff.contains("\n last"), lines >= 2);
+    }
+
     let versions = || async {
         let listed = session.tool("get_git_changes", serde_json::json!({ "project": project, "include_revert_versions": true })).await.unwrap();
         let changes = listed["changes"].as_array().unwrap().clone();

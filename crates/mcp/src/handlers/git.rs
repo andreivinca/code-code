@@ -21,23 +21,29 @@ pub(super) async fn get_git_changes(target: &Target, args: &ToolArgs) -> anyhow:
     let workspace = target.workspace()?;
     let with_diffs = args.boolean("diff", false)?;
     let with_versions = args.boolean("include_revert_versions", false)?;
-    changes_of(&workspace, with_diffs, with_versions).await
+    let context = args.value("context_lines").map(|value| {
+        value.as_u64().and_then(|n| u16::try_from(n).ok()).ok_or_else(|| anyhow::anyhow!("context_lines must be an integer from 0 to 65535"))
+    }).transpose()?;
+    changes_of(&workspace, with_diffs, with_versions, args.string("path")?, context).await
 }
 
 /// The working tree's changes of `workspace`, with each one's diff and the version
 /// to revert it by ([`git::revert_versions`]) when asked.
-async fn changes_of(workspace: &Model<Workspace>, with_diffs: bool, with_versions: bool) -> anyhow::Result<Value> {
+async fn changes_of(workspace: &Model<Workspace>, with_diffs: bool, with_versions: bool, path: Option<&str>, context: Option<u16>) -> anyhow::Result<Value> {
     let request = workspace.update(|w| w.apply(*AGENTS, Command::GitChanges));
     let Reply::Changes(changes) = request.await? else {
         anyhow::bail!("Git changes answered something else");
     };
-    let Some(repo) = changes else {
+    let Some(mut repo) = changes else {
         return Ok(json!({ "repository": null }));
     };
+    if let Some(path) = path {
+        repo.changes.retain(|change| change.path == Path::new(path));
+    }
     let diffs = match with_diffs {
         true => {
             let (root, changes) = (repo.root.clone(), repo.changes.clone());
-            runtime::background(move || changes.iter().map(|change| git::diff(&root, change)).collect()).await
+            runtime::background(move || changes.iter().map(|change| git::diff_with_context(&root, change, context)).collect()).await
         }
         false => Vec::new(),
     };
@@ -58,7 +64,14 @@ async fn changes_of(workspace: &Model<Workspace>, with_diffs: bool, with_version
                 entry["original_relative_path"] = json!(original);
             }
             if let Some(diff) = diffs.get(ix) {
-                entry["diff"] = json!(diff);
+                if let Some(lines) = context {
+                    entry["context_lines"] = json!(lines);
+                }
+                let shown = if path.is_some() { git::diff_preview(diff) } else { diff.as_str() };
+                entry["diff"] = json!(shown);
+                if shown.len() < diff.len() {
+                    entry["diff_truncated"] = json!(true);
+                }
             }
             match versions.get(ix) {
                 Some(Ok(version)) => entry["revert_version"] = json!(version),
@@ -85,7 +98,7 @@ pub(super) async fn revert_git_changes(target: &Target, args: &ToolArgs) -> anyh
             let reviewed = reviewed_list(reviewed)?;
             let revert = workspace.update(|w| w.revert_reviewed(reviewed));
             revert.await?;
-            changes_of(&workspace, false, true).await
+            changes_of(&workspace, false, true, None, None).await
         }
         _ => anyhow::bail!("Give either paths or reviewed_changes"),
     }

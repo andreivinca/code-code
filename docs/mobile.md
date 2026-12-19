@@ -195,7 +195,7 @@ and [crates/remote-client](../crates/remote-client/src); the Android host in
 | Profiles and secrets | [profiles.rs](../mobile/rust/src/profiles.rs): metadata and the last place as JSON, written whole; the key in [secrets.rs](../mobile/rust/src/secrets.rs) (Keychain on iOS, a 0600 file elsewhere) | Unit tests |
 | Screens | [phone](../mobile/rust/src/phone.rs): Projects (the machines' bands and their projects, as the desktop's panel, each project with the dots of its chat's threads: the active ones the phone keeps for that chat, then those at work that the machine's host tells; a dot opens its thread), Add machine (grouped fields), a machine not online yet (its connection state, the password once, Trust for a changed host key, Forget; it leaves for Projects once the machine is online), folders (from a band's +), a project, opening on its chat's list of threads (a thread's dot opens its thread), a thread without the chat's Threads button (Back goes to the list), where its title row says where it works (the Work in menu for a thread made with its project's commit pinned, as the machine proposes each new thread's workspace) with Artifacts in the header and icons under the composer for Explorer (with search), Changes, Run and Chat in the thread's workspace, a file with line numbers; a new thread whose project's plugin offers more than one place, or settings, asks where it works, then that place's settings, on a screen of the plugin's fields ([thread_form.rs](../mobile/rust/src/phone/thread_form.rs), the fields shared with adding a project in [form_fields.rs](../mobile/rust/src/phone/form_fields.rs)), and the machine sets it up before the chat makes it. The pages act where the thread shown works ([route.rs](../mobile/rust/src/phone/project/route.rs): loading while the machine hasn't said, the project's own files for a thread working there or made before threads had workspaces, the thread's workspace, or nowhere, saying why); each tool names the revision of where the thread works it was made for, and the machine refuses it once the thread works elsewhere. Changing thread drops the pages' views and the Changes badge, and a count asked for the thread before is dropped | [Tapped through](../mobile/rust/src/phone/tests.rs) on a [scripted machine](../mobile/rust/src/scripted/machine.rs): a code-code inside the app that speaks the protocol with the scripted host behind `OpenChat`, which offers new threads what code-code's plugins would (a Git project's checkout and worktrees; the folder `notes` a sandbox asking its name) and refuses a thread's tool once the thread works elsewhere. New threads there need the scripted agent picked first in the model sheet, as the phone's default agent is not on that host |
 | Recovery | Reconnect after 1 s doubling to 30 s, watches restored on each connection, the chat's store reconnecting through the Link; a send that fails goes back to the composer, never replayed; `Phone::resume` on foreground | A machine that hangs up |
-| Review and run | Typed, bounded tools: `list_files` (one level at a time), `search_files` (200 matches), `get_git_changes` (names only), `revert_git_changes`, `read_file` (2000 lines), `get_status`, `start` (not waiting for the build), `stop`, `get_terminal_output` (200 lines, every 2 s while shown) | The scripted machine's tools |
+| Review and run | Typed, bounded tools: `list_files` (one level at a time), `search_files` (200 matches), `get_git_changes` (metadata, then a single patch on tap), `revert_git_changes`, `read_file` (2000 lines per request), `get_status`, `start` (not waiting for the build), `stop`, `get_terminal_output` (200 lines, every 2 s while shown) | The scripted machine's tools |
 
 `cargo run -p code-code-mobile --features preview --bin code-code-mobile-preview` shows it all
 in a 390×844 window on the scripted machine, which asks for its password
@@ -203,8 +203,7 @@ the first time. `cargo run -p code-code-mobile --bin code-code-mobile -- <folder
 runs the app on a desktop against real machines over SSH.
 
 Left: running it on an Android phone, the Keystore there (above), building and running on an iPhone, the device checks
-of step 1, the desktop → phone → desktop scenario on real machines, a diff
-view in Changes (the per-file diff request is still to add on the desktop),
+of step 1, the desktop → phone → desktop scenario on real machines,
 toasts for the chat's notices, and Back on iOS. Android's Back arrives as
 Escape. The phone handles it across the window even when nothing has focus.
 An open dialog, sheet, menu or drawer closes first. Otherwise Back follows the
@@ -404,8 +403,18 @@ scrolling on a mid-range phone. Track failures as GPUI integration work.
 
 For step 5, [existing tools](mcp.md) include `get_git_changes`, `read_file`,
 `get_status`, `get_build_errors` and `get_terminal_output`. Use line ranges and
-tail limits. The current Git diff option can return every changed file at once.
-Start with metadata and add a bounded per-file request before enabling large diffs.
+tail limits. Changes requests a unified diff with the selected file’s absolute
+path. The preview shows up to 2000 lines and 512 KiB and warns when cut short.
+Swipe sideways to read long paths, file lines and diffs. The − and + buttons
+in the diff header adjust the number of unchanged lines on both sides of each
+change. The app starts with three and remembers the selection for the session.
+**View file** opens the full current file in the same workspace. Back returns
+to the diff. The button is disabled for deleted files. The viewer fetches
+2000 lines per request. Files use the desktop editor in read-only mode, with
+the same language detection, syntax highlighting, line numbers and tab settings.
+Changes uses the desktop unified diff component with Git’s requested context.
+If a patch cannot be parsed, the read-only editor shows the raw patch.
+Older machines that omit `context_lines` show the default patch without controls.
 Check for effects on the desktop's active editor before using each tool. Add
 build/run/stop only with a visible target and refreshed status. Leave interactive
 terminals, editing, debugging, machine tunnels and push delivery for separate decisions.

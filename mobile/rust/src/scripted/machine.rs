@@ -527,6 +527,16 @@ impl ScriptedMachine {
         match name {
             #[cfg(test)]
             "get_artifact" if args["name"] == "session-report" => Ok(json!({ "html": "<p>Session report</p>" })),
+            "get_git_changes" if api && args["diff"] == true => {
+                let mut listing = self.git_changes()?;
+                for change in listing["changes"].as_array_mut().unwrap() {
+                    if change["path"] == args["path"] {
+                        change["context_lines"] = args["context_lines"].clone();
+                        change["diff"] = json!("--- a/src/session.rs\n+++ b/src/session.rs\n@@ -1 +1 @@\n-fn before() {}\n+fn after() {}\n");
+                    }
+                }
+                Ok(listing)
+            }
             #[cfg(test)]
             "get_git_changes" if api && state.omit_versions => {
                 let mut listing = self.git_changes()?;
@@ -543,8 +553,9 @@ impl ScriptedMachine {
                 let content = std::fs::read_to_string(path).with_context(|| format!("No file {path} here"))?;
                 let lines: Vec<&str> = content.lines().collect();
                 let count = args["line_count"].as_u64().map_or(lines.len(), |count| count as usize);
-                let shown = &lines[..count.min(lines.len())];
-                Ok(json!({ "path": path, "total_lines": lines.len(), "start_line": 1, "line_count": shown.len(), "unsaved": false, "text": shown.join("\n") }))
+                let start = args["start_line"].as_u64().unwrap_or(1) as usize;
+                let shown: Vec<_> = lines.iter().skip(start - 1).take(count).copied().collect();
+                Ok(json!({ "path": path, "total_lines": lines.len(), "start_line": start, "line_count": shown.len(), "unsaved": false, "text": shown.join("\n") }))
             }
             "list_files" => {
                 let path = args["path"].as_str().map_or_else(|| PathBuf::from(project), PathBuf::from);
@@ -886,6 +897,20 @@ mod tests {
             panic!("the watcher wasn't told");
         };
         assert_eq!(now.len(), 2);
+    }
+
+    #[tokio::test(flavor = "multi_thread")]
+    async fn the_file_viewer_reads_past_a_blank_line_at_the_page_boundary() {
+        let home = tempfile::tempdir().unwrap();
+        let machine = ScriptedMachine::start(home.path(), PACE).await.unwrap();
+        let (session, _events) = machine.connect().await.unwrap();
+        let api = session.watch_projects().await.unwrap().remove(0);
+        let path = api.dir.join(CHANGED);
+        let page = crate::tools::FILE_LINES;
+        std::fs::write(&path, "x\n".repeat(page - 1) + "\nlast line\n\n").unwrap();
+        let file = crate::tools::read_file(session, Some(crate::tools::Target::project(api)), text(&path)).await.unwrap();
+        assert_eq!(file.text, "x\n".repeat(page - 1) + "\nlast line\n");
+        assert_eq!(machine.calls("read_file"), 2);
     }
 
     #[tokio::test(flavor = "multi_thread")]

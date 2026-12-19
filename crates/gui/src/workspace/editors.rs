@@ -19,7 +19,7 @@ use code_code_core::{document, paths};
 use gpui_kit::component::diff::{DiffFile, DiffState};
 use gpui_kit::component::input::{
     CompletionProvider, DefinitionProvider, EditorState, GutterColumn, InputEditsEvent, InputEvent, InputHit, InputHitArea, LineDecoration,
-    LineDecorationCollection, LineDecorationProvider, Position, Rope, RopeExt, ShowDocumentHandler, TabSize,
+    LineDecorationCollection, LineDecorationProvider, Position, Rope, RopeExt, ShowDocumentHandler,
 };
 use gpui_kit::component::text::TextViewState;
 use gpui_kit::*;
@@ -356,14 +356,7 @@ fn open_editor(
     cx: &mut Context<WorkspaceView>,
 ) -> DocEditor {
     let language = document::language_for(path);
-    let editor = cx.new(|cx| {
-        EditorState::new(window, cx)
-            .language(language)
-            .line_number(true)
-            .soft_wrap(false)
-            .tab_size(TabSize { tab_size: 4, hard_tabs: false })
-            .default_value(text)
-    });
+    let editor = cx.new(|cx| code_code_touch_kit::source_editor(language, text, window, cx));
     let marks = editor.update(cx, |state, cx| state.create_line_decorations_collection(Rc::new(EditorMarks { workspace: model.downgrade(), id }), cx));
     let changes = cx.subscribe(&editor, move |this, editor, event: &InputEvent, cx| {
         if matches!(event, InputEvent::Change) {

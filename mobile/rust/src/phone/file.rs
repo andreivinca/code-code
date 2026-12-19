@@ -1,30 +1,57 @@
-//! A file of a project, read only, with its line numbers: its first
-//! [`crate::tools::FILE_LINES`] lines as the machine's editor has them.
+//! A Git patch or a read-only file with line numbers.
 
-use code_code_core::paths;
+use std::path::Path;
+
+use code_code_core::{document, paths};
+use code_code_touch_kit::{TOUCH_TARGET, source_editor};
+use gpui_kit::assets::IconName;
+use gpui_kit::component::diff::{Diff, DiffFile, DiffParseOptions, DiffState};
+use gpui_kit::component::input::{Editor, EditorState};
 use gpui_kit::component::{h_flex, v_flex};
-use gpui_kit::{Context, Entity, EventEmitter, InteractiveElement as _, IntoElement, ParentElement as _, Render, Styled as _, Task, TestSupportExt as _, Window, div};
+use gpui_kit::{AnyElement, AppContext as _, Context, Entity, EventEmitter, Global, InteractiveElement as _, IntoElement, ParentElement as _, Render, SharedString, Styled as _, Task, TestSupportExt as _, Window, div};
+use gpui_material_symbols::Symbol;
 
 use super::{Ask, PhoneScreen, ui};
 use crate::machine::Machine;
 use crate::phone::colors::Palette;
 use crate::tools::{self, FileText, Target};
 
+/// The last choice applies to subsequent diffs while the app is running.
+struct ContextLines(u16);
+impl Global for ContextLines {}
+
+#[derive(Clone)]
+enum Source {
+    File(Option<Target>),
+    Diff { target: Target, lines: u16 },
+}
+
 /// A file's screen.
 pub(super) struct FileScreen {
-    /// The project, or the workspace of a thread of its chat, it was opened from, if any.
-    target: Option<Target>,
+    machine: Entity<Machine>,
+    source: Source,
     path: String,
     shown: Shown,
     /// The read of the file, on its way; it stops when the screen goes.
-    _reading: Task<()>,
+    reading: Option<Task<()>>,
 }
 
 /// What the screen shows.
 enum Shown {
     Loading,
-    File(FileText),
+    File { editor: Entity<EditorState>, unsaved: bool },
+    Diff { info: tools::Diff, view: PatchView },
     Failed(String),
+}
+
+enum Loaded {
+    File(FileText),
+    Diff(tools::Diff),
+}
+
+enum PatchView {
+    Parsed(Entity<DiffState>),
+    Raw(Entity<EditorState>),
 }
 
 impl EventEmitter<Ask> for FileScreen {}
@@ -33,57 +60,176 @@ impl PhoneScreen for FileScreen {}
 
 impl FileScreen {
     /// The file at `path` of `machine`, opened from `target`, read now.
-    pub(super) fn new(machine: Entity<Machine>, target: Option<Target>, path: String, cx: &mut Context<Self>) -> Self {
-        let (from, file) = (target.clone(), path.clone());
-        let reading = machine.read(cx).with_session(move |session| tools::read_file(session, from, file));
-        let reading = cx.spawn(async move |this, cx| {
+    pub(super) fn new(machine: Entity<Machine>, target: Option<Target>, path: String, window: &mut Window, cx: &mut Context<Self>) -> Self {
+        Self::open(machine, Source::File(target), path, window, cx)
+    }
+
+    pub(super) fn diff(machine: Entity<Machine>, target: Target, path: String, window: &mut Window, cx: &mut Context<Self>) -> Self {
+        let lines = cx.try_global::<ContextLines>().map_or(3, |choice| choice.0);
+        Self::open(machine, Source::Diff { target, lines }, path, window, cx)
+    }
+
+    fn open(machine: Entity<Machine>, source: Source, path: String, window: &mut Window, cx: &mut Context<Self>) -> Self {
+        let mut screen = Self { machine, source, path, shown: Shown::Loading, reading: None };
+        screen.load(window, cx);
+        screen
+    }
+
+    fn load(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let path = self.path.clone();
+        let source = self.source.clone();
+        let reading = self.machine.read(cx).with_session(move |session| async move {
+            match source {
+                Source::Diff { target, lines } => tools::git_diff(session, target, path, lines).await.map(Loaded::Diff),
+                Source::File(target) => tools::read_file(session, target, path).await.map(Loaded::File),
+            }
+        });
+        // Replacing the task cancels a previous request after rapid taps.
+        self.reading = Some(cx.spawn_in(window, async move |this, cx| {
             let read = reading.await;
-            let _ = this.update(cx, |this, cx| {
+            let _ = this.update_in(cx, |this, window, cx| {
+                let language = document::language_for(Path::new(&this.path));
                 this.shown = match read {
-                    Ok(file) => Shown::File(file),
+                    Ok(Loaded::File(file)) => {
+                        let editor = cx.new(|cx| source_editor(language, file.text, window, cx));
+                        Shown::File { editor, unsaved: file.unsaved }
+                    }
+                    Ok(Loaded::Diff(mut info)) => {
+                        let text = std::mem::take(&mut info.text);
+                        let options = DiffParseOptions::new().truncated_hunks(info.truncated);
+                        let view = match DiffFile::parse_with(&text, options) {
+                            Ok(files) if !files.is_empty() => {
+                                let files = files.into_iter().map(|file| file.with_language(language));
+                                // Git already selected the context requested by the user.
+                                PatchView::Parsed(cx.new(|cx| DiffState::new(files, cx).with_context_lines(None)))
+                            }
+                            _ => PatchView::Raw(cx.new(|cx| source_editor("diff", text, window, cx))),
+                        };
+                        Shown::Diff { info, view }
+                    }
                     Err(err) => Shown::Failed(format!("{err:#}")),
                 };
+                this.reading = None;
                 cx.notify();
             });
-        });
-        Self { target, path, shown: Shown::Loading, _reading: reading }
+        }));
+        cx.notify();
+    }
+
+    fn target(&self) -> Option<&Target> {
+        match &self.source {
+            Source::File(target) => target.as_ref(),
+            Source::Diff { target, .. } => Some(target),
+        }
+    }
+
+    fn adjust(&mut self, delta: i16, window: &mut Window, cx: &mut Context<Self>) {
+        if let Source::Diff { lines, .. } = &mut self.source {
+            *lines = lines.saturating_add_signed(delta);
+            cx.set_global(ContextLines(*lines));
+            self.load(window, cx);
+        }
+    }
+
+    fn controls(&self, p: &Palette, cx: &mut Context<Self>) -> Option<AnyElement> {
+        let Source::Diff { lines, .. } = self.source else { return None };
+        let view = ui::header_button("view-file", IconName::File, "View file", p)
+            .disabled(matches!(&self.shown, Shown::Diff { info, .. } if info.deleted))
+            .on_click(cx.listener(|this, _, _, cx| {
+                let machine = this.machine.read(cx).profile().id.clone();
+                cx.emit(Ask::File { machine, target: this.target().cloned(), path: this.path.clone() });
+            }));
+        if matches!(&self.shown, Shown::Diff { info, .. } if info.context_lines.is_none()) {
+            return Some(view.into_any_element());
+        }
+        let less = ui::round_button("context-less", Symbol::REMOVE, "Fewer context lines", p.elevated)
+            .size(TOUCH_TARGET).disabled(lines == 0).on_click(cx.listener(|this, _, window, cx| this.adjust(-1, window, cx)));
+        let more = ui::round_button("context-more", Symbol::ADD, "More context lines", p.elevated)
+            .size(TOUCH_TARGET).disabled(lines == u16::MAX).on_click(cx.listener(|this, _, window, cx| this.adjust(1, window, cx)));
+        let count = div().text_color(if self.reading.is_some() { p.muted_foreground } else { p.foreground }).child(lines.to_string());
+        Some(h_flex().flex_none().gap_2().child(less).child(count).child(more).child(view).into_any_element())
     }
 
     /// The file's name, after the folder it was opened from when it is in it.
     fn name(&self) -> &str {
-        let inside = self.target.as_ref().and_then(|target| paths::spelled_below(&self.path, &target.dir()));
+        let inside = self.target().and_then(|target| paths::spelled_below(&self.path, &target.dir()));
         inside.unwrap_or(self.path.as_str())
     }
 }
 
-/// The lines of `file`, each after its number.
-fn lines(file: &FileText, p: &Palette) -> impl IntoElement {
-    let width = (file.start_line + file.text.lines().count()).to_string().len();
-    let rows = file.text.lines().enumerate().map(|(ix, line)| {
-        h_flex()
-            .gap_3()
-            .child(div().flex_none().text_color(p.faint_foreground).child(format!("{:>width$}", file.start_line + ix)))
-            .child(div().whitespace_nowrap().child(line.to_owned()))
-    });
-    v_flex().id("file-lines").px(p.gutter).py_2().font_family(p.mono.clone()).text_size(p.mono_size).children(rows).test_support()
+fn readonly(editor: &Entity<EditorState>) -> impl IntoElement {
+    Editor::new(editor).readonly(true).bordered(false).size_full()
 }
 
 impl Render for FileScreen {
     fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let p = Palette::of(cx);
-        let body = match &self.shown {
-            Shown::Loading => ui::note("Loading…", p.muted_foreground, &p).into_any_element(),
-            Shown::File(file) => {
-                let shown = file.text.lines().count();
-                let notes = [
-                    file.unsaved.then(|| ui::note("Not saved on the machine yet: this is what its editor holds.", p.warning, &p)),
-                    (file.total_lines > shown).then(|| ui::note(format!("The first {shown} lines of {}.", file.total_lines), p.muted_foreground, &p)),
-                ];
-                v_flex().children(notes.into_iter().flatten()).child(lines(file, &p)).into_any_element()
+        let header = ui::header(Some(ui::back(cx)), self.name().to_owned(), self.controls(&p, cx), &p);
+        let screen = v_flex().size_full().child(header);
+        match &self.shown {
+            Shown::Loading => screen.child(ui::note("Loading…", p.muted_foreground, &p)),
+            Shown::File { editor, unsaved } => {
+                let note = unsaved.then(|| ui::note("Not saved on the machine yet: this is what its editor holds.", p.warning, &p));
+                screen.children(note).child(div().id("file-lines").flex_1().min_h_0().child(readonly(editor)).test_support())
             }
-            Shown::Failed(why) => ui::note(why.clone(), p.danger, &p).into_any_element(),
-        };
-        let header = ui::header(Some(ui::back(cx)), self.name().to_owned(), None, &p);
-        ui::screen("file", header, body)
+            Shown::Diff { info, view } => {
+                let warning = info.truncated.then(|| ui::note("Partial diff. Open on desktop to see all changes.", p.warning, &p));
+                let update = info.context_lines.is_none().then(|| ui::note("Update code-code on the machine to adjust diff context.", p.muted_foreground, &p));
+                let id = SharedString::from(format!("diff-context-{}", info.context_lines.unwrap_or_default()));
+                let content = match view {
+                    PatchView::Parsed(state) => Diff::new(state).header_visible(false).size_full().border_0().into_any_element(),
+                    PatchView::Raw(editor) => readonly(editor).into_any_element(),
+                };
+                let body = div().id("diff-lines").size_full().child(content).test_support();
+                screen.children(update).children(warning).child(div().id(id).flex_1().min_h_0().child(body).test_support())
+            }
+            Shown::Failed(why) => screen.child(ui::note(why.clone(), p.danger, &p)),
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use gpui_kit::{Modifiers, ScrollDelta, ScrollEvent, ScrollSource, TestAppContext, TouchPhase, point, px};
+
+    struct Viewer(Entity<EditorState>);
+
+    impl Render for Viewer {
+        fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
+            div().size_full().child(readonly(&self.0))
+        }
+    }
+
+    #[gpui_kit::test]
+    fn the_readonly_source_editor_keeps_its_language_and_scrolls_on_both_axes(cx: &mut TestAppContext) {
+        cx.update(gpui_kit::init);
+        let (view, cx) = cx.add_window_view(|window, cx| {
+            let code = format!("fn main() {{}} // {}\n", "wide".repeat(150)).repeat(120);
+            Viewer(cx.new(|cx| source_editor("rust", code, window, cx)))
+        });
+        cx.run_until_parked();
+        let editor = view.read_with(cx, |view, _| view.0.clone());
+        editor.read_with(cx, |editor, _| {
+            assert!(!editor.is_editable());
+            assert_eq!(editor.language_name().as_ref(), "rust");
+        });
+        for (x, y) in [(-120., 0.), (0., -120.)] {
+            for phase in [TouchPhase::Started, TouchPhase::Moved, TouchPhase::Ended] {
+                cx.simulate_event(ScrollEvent {
+                    position: point(px(150.), px(150.)),
+                    delta: ScrollDelta::Pixels(if phase == TouchPhase::Moved { point(px(x), px(y)) } else { point(px(0.), px(0.)) }),
+                    modifiers: Modifiers::none(),
+                    touch_phase: phase,
+                    source: ScrollSource::Touch,
+                });
+                cx.run_until_parked();
+            }
+            let offset = editor.read_with(cx, |editor, _| editor.scroll_offset());
+            assert!(offset.x < px(0.));
+            if y != 0. {
+                assert!(offset.y < px(0.));
+            }
+        }
     }
 }

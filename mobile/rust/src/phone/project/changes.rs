@@ -1,5 +1,5 @@
 //! A project's Changes tab: the files changed in git, each opening in the
-//! file viewer. Only their names come at first; a file comes when opened.
+//! diff viewer. Only the selected patch is requested.
 //! As the desktop's Changes panel shows them: in a list or a tree of their
 //! folders, each with the letter of its change, a long press reverting a
 //! file or all of a folder's; and here filtered by a part of their paths. A
@@ -267,7 +267,7 @@ impl ChangesView {
                 self.tree_rows(&tree, 0, &changes.changes, p, cx, &mut rows);
             }
         }
-        notes.chain([count, ui::tree(rows, p).into_any_element()]).collect()
+        notes.chain([count, ui::sideways("change-paths", ui::tree(rows, p)).into_any_element()]).collect()
     }
 
     /// The rows of `nodes`, `depth` folders in, and of what is in those of
@@ -295,7 +295,7 @@ impl ChangesView {
         ui::tree_row(SharedString::from(format!("change-folder-{path}")), depth, p)
             .child(ui::disclosure(Some(expanded), p))
             .child(ui::folder_icon(expanded))
-            .child(div().flex_1().min_w_0().truncate().child(label.to_owned()))
+            .child(div().whitespace_nowrap().child(label.to_owned()))
             .on_click(cx.listener(move |this, _, _, cx| this.toggle(&toggled, cx)))
             .test_support()
             .context_sheet(self.revert_menu(label.to_owned(), Picked::Folder(path.to_owned()), cx))
@@ -303,20 +303,20 @@ impl ChangesView {
     }
 
     /// The row of the `ix`th change: in the list (`depth` None) its folder
-    /// beside its name, in the tree `depth` folders in. Tapped, its file
+    /// beside its name, in the tree `depth` folders in. Tapped, its diff
     /// opens; long pressed, it offers to revert it.
     fn file_row(&self, ix: usize, change: &Change, depth: Option<usize>, p: &Palette, cx: &mut Context<Self>) -> AnyElement {
         let (folder, name) = change.relative_path.rsplit_once('/').unwrap_or(("", &change.relative_path));
         let deleted = change.kind == "deleted";
         let machine = self.machine.read(cx).profile().id.clone();
-        let ask = Ask::File { machine, target: Some(self.target.clone()), path: change.path.clone() };
+        let ask = Ask::Diff { machine, target: self.target.clone(), path: change.path.clone() };
         let in_list = depth.is_none();
         ui::tree_row(SharedString::from(format!("change-{ix}")), depth.unwrap_or_default(), p)
             .when(!in_list, |row| row.child(ui::disclosure(None, p)))
             .child(Icon::new(IconName::File).flex_none().text_color(p.muted_foreground))
-            .child(div().when(!in_list, |d| d.flex_1()).min_w_0().truncate().when(deleted, |d| d.line_through().text_color(p.muted_foreground)).child(name.to_owned()))
-            .when(in_list, |row| row.child(ui::detail(folder.to_owned(), p.muted_foreground).flex_1().min_w_0().truncate()))
-            .child(ui::detail(kind_letter(&change.kind), kind_color(&change.kind)).flex_none())
+            .child(div().whitespace_nowrap().when(deleted, |d| d.line_through().text_color(p.muted_foreground)).child(name.to_owned()))
+            .when(in_list, |row| row.child(ui::detail(folder.to_owned(), p.muted_foreground).whitespace_nowrap()))
+            .child(ui::detail(kind_letter(&change.kind), kind_color(&change.kind)).ml_auto().flex_none())
             .on_click(cx.listener(move |_, _, _, cx| cx.emit(ask.clone())))
             .test_support()
             .context_sheet(self.revert_menu(name.to_owned(), Picked::File(change.relative_path.clone()), cx))

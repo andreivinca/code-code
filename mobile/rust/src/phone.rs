@@ -94,7 +94,9 @@ pub enum Ask {
     /// Where a person's new thread of a project works, asked of them as the
     /// project's plugin on `machine` offers it.
     NewThread { machine: String, thread: thread_form::NewThread },
-    /// A file of the machine, at `path` there, from a project's changes or
+    /// The Git patch for a changed file in this workspace.
+    Diff { machine: String, target: crate::tools::Target, path: String },
+    /// A file of the machine, at `path` there, from the explorer or
     /// a chat; `target` is the project, or the workspace of a thread of its
     /// chat, it was opened from (`None` from the Lead's chat).
     File { machine: String, target: Option<crate::tools::Target>, path: String },
@@ -375,12 +377,19 @@ impl Phone {
                 let place = self.place();
                 self.push(cx.new(|cx| subagent::SubagentScreen::new(subagent, cx)), place, window, cx);
             }
+            Ask::Diff { machine: id, target, path } => {
+                let Some(machine) = self.machine(&id, cx) else {
+                    return;
+                };
+                let place = self.place();
+                self.push(cx.new(|cx| file::FileScreen::diff(machine, target, path, window, cx)), place, window, cx);
+            }
             Ask::File { machine: id, target, path } => {
                 let Some(machine) = self.machine(&id, cx) else {
                     return;
                 };
                 let place = self.place();
-                self.push(cx.new(|cx| file::FileScreen::new(machine, target, path, cx)), place, window, cx);
+                self.push(cx.new(|cx| file::FileScreen::new(machine, target, path, window, cx)), place, window, cx);
             }
         }
     }
