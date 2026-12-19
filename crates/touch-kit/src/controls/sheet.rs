@@ -2,17 +2,17 @@
 
 use std::cell::{Cell, RefCell};
 use std::rc::Rc;
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use gpui_kit::assets::IconName;
-use gpui_kit::base::{Root, RootPlugin, Sheet, TextSelection};
+use gpui_kit::base::{Root, RootPlugin, ScrollBounce, Sheet, TextSelection};
 use gpui_kit::component::menu::{PopupMenuItem, ShowContextMenu};
 use gpui_kit::component::scroll::ScrollableElement as _;
-use gpui_kit::component::{ActiveTheme as _, Icon, Sizable as _, WindowExt as _, h_flex, v_flex};
+use gpui_kit::component::{ActiveTheme as _, Icon, InteractiveElementExt as _, Sizable as _, WindowExt as _, h_flex, v_flex};
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::{
-    Animation, AnimationExt as _, AnyElement, App, Context, DispatchPhase, FocusHandle, HitboxBehavior, InteractiveElement, IntoElement,
-    LongPressEvent, MouseButton, ParentElement, Pixels, Render, Role, ScrollDelta, ScrollEvent, ScrollSource,
+    AnyElement, App, Context, DispatchPhase, FocusHandle, HitboxBehavior, InteractiveElement, IntoElement,
+    LongPressEvent, MouseButton, ParentElement, Pixels, Render, Role, ScrollDelta, ScrollEvent, ScrollHandle, ScrollSource,
     StatefulInteractiveElement as _, Styled, TestSupportExt as _, TouchPhase, WeakFocusHandle, Window, canvas, div, px,
 };
 
@@ -20,6 +20,9 @@ use super::sheet_style::{
     FOOT, GAP, HEADER_HEIGHT, ROW_HEIGHT, SECTION_HEIGHT, SheetHeader, sheet_body, sheet_group, sheet_heading, sheet_row,
 };
 use super::{SHEET_RADIUS, pressable, swipe::Swipe};
+
+const SLIDE_DURATION: Duration = Duration::from_millis(150);
+const SLIDE_DISTANCE: Pixels = px(100.);
 
 #[derive(Default)]
 enum Gesture {
@@ -34,6 +37,7 @@ enum Gesture {
 struct Pull {
     gesture: Gesture,
     swipe: Swipe,
+    close_at: Option<Instant>,
 }
 
 impl Pull {
@@ -41,7 +45,7 @@ impl Pull {
     /// ownership once, so reaching the top mid-scroll never closes the sheet.
     fn scroll(&mut self, event: &ScrollEvent, eligible: bool, height: Pixels, window: &mut Window, cx: &mut App) {
         let ScrollDelta::Pixels(delta) = event.delta else { return };
-        if self.swipe.dismissing {
+        if self.close_at.is_some() || self.swipe.dismissing {
             cx.stop_propagation();
             return;
         }
@@ -176,6 +180,9 @@ pub fn bottom_sheet<B: IntoElement>(
     let focus: FocusHandle = cx.focus_handle();
     window.focus(&focus, cx);
     TextSelection::clear(window, cx);
+    // A short subpage would clamp the main page's scroll offset to zero.
+    let main_scroll = ScrollHandle::default();
+    let opened = cx.background_executor().now();
     let render: BuildSheet = Box::new(move |focus, window, cx| {
         let (title, body_height, body) = build(window, cx);
         let height = HEADER_HEIGHT + body_height;
@@ -183,25 +190,51 @@ pub fn bottom_sheet<B: IntoElement>(
         let bottom = window.viewport_size().height - insets.bottom;
         let height = height.min((bottom - insets.top).max(px(0.)) * 0.9);
         let offset = pull.borrow().swipe.offset(height, window, cx);
-        if pull.borrow().swipe.dismissing && offset >= height {
+        let close_at = pull.borrow().close_at;
+        let now = cx.background_executor().now();
+        let visible = if cx.reduce_motion() {
+            if close_at.is_some() { 0. } else { 1. }
+        } else {
+            let time = match close_at {
+                Some(end) => end.saturating_duration_since(now),
+                None => now.saturating_duration_since(opened),
+            };
+            time.min(SLIDE_DURATION).as_secs_f32() / SLIDE_DURATION.as_secs_f32()
+        };
+        let swiping_out = pull.borrow().swipe.dismissing;
+        if (close_at.is_some() && visible == 0.) || (swiping_out && offset >= height) {
             let close = on_close.clone();
+            let focus = focus.clone();
             window.defer(cx, move |window, cx| {
-                close_bottom_sheet(window, cx);
-                close(cx);
+                if bottom_sheet_focus(window, cx).as_ref() == Some(&focus) {
+                    close_bottom_sheet(window, cx);
+                    close(cx);
+                }
             });
+        } else if visible < 1. {
+            window.request_animation_frame();
         }
-        // The sheet owns its private scroll handle. Compare the first
-        // child's top to the viewport clip after GPUI applies the scroll.
-        let at_top = Rc::new(Cell::new(false));
-        let probe = at_top.clone();
-        let start = canvas(
-            move |bounds, window, _| {
-                probe.set(bounds.top() >= window.content_mask().bounds.top() - px(0.5));
-            },
-            |_, _, _, _| {},
-        )
-        .flex_none()
-        .h_0();
+        let dismiss = pull.clone();
+        let back = title.back.as_ref().map(|(_, action)| action.clone());
+        let scroll = if back.is_some() {
+            window.use_keyed_state("sheet-subpage-scroll", cx, |_, _| ScrollHandle::default()).read(cx).clone()
+        } else {
+            main_scroll.clone()
+        };
+        let area = v_flex()
+            .id("sheet-area")
+            .size_full()
+            .overflow_y_scroll()
+            .lock_scroll_axis()
+            .track_scroll(&scroll)
+            .child(v_flex().id("sheet-body").test_support().flex_none().w_full().min_h_full().px(px(16.)).child(body));
+        let content = v_flex()
+            .relative()
+            .flex_1()
+            .min_h_0()
+            .overflow_hidden()
+            .child(ScrollBounce::new("sheet-bounce", &scroll, area))
+            .vertical_scrollbar(&scroll);
         let pull = pull.clone();
         let capture = canvas(
             |_, _, _| {},
@@ -211,7 +244,7 @@ pub fn bottom_sheet<B: IntoElement>(
                         return;
                     }
                     let y = event.position.y;
-                    let eligible = y >= bottom - height + offset && y <= bottom && (y <= bounds.bottom() || at_top.get());
+                    let eligible = y >= bottom - height + offset && y <= bottom && (y <= bounds.bottom() || scroll.offset().y >= -px(0.5));
                     pull.borrow_mut().scroll(event, eligible, height, window, cx);
                 });
             },
@@ -232,23 +265,31 @@ pub fn bottom_sheet<B: IntoElement>(
             .bg(colors.sidebar)
             .rounded_t(SHEET_RADIUS)
             .child(title.render(cx).child(capture))
-            .child(
-                div()
-                    .flex_1()
-                    .min_h_0()
-                    .overflow_hidden()
-                    .child(v_flex().size_full().overflow_y_scrollbar().px(px(16.)).child(start).child(body)),
-            )
-            .with_animation("slide", Animation::new(Duration::from_millis(150)), move |panel, at| {
-                panel.bottom(insets.bottom - offset - px(100.) * (1. - at))
-            });
-        let close = on_close.clone();
-        Sheet::new(cx)
+            .child(content)
+            .when(close_at.is_some() || swiping_out, |panel| panel.child(div().absolute().inset_0().occlude()))
+            .bottom(insets.bottom - offset - SLIDE_DISTANCE * (1. - visible))
+            .opacity(visible);
+        let sheet = Sheet::new(cx)
             .focus_handle(focus.clone())
-            .overlay(div().absolute().inset_0().bg(colors.overlay).occlude())
-            .request_close(close_bottom_sheet)
-            .on_close(move |_, _, cx| close(cx))
-            .surface(surface)
+            .overlay(div().absolute().inset_0().bg(colors.overlay).opacity(visible).occlude())
+            .request_close(move |window, cx| {
+                let mut pull = dismiss.borrow_mut();
+                if pull.close_at.is_none() && !pull.swipe.dismissing {
+                    // Reverse even a partially completed entrance from its current position.
+                    let now = cx.background_executor().now();
+                    pull.close_at = Some(now + now.saturating_duration_since(opened).min(SLIDE_DURATION));
+                    window.refresh();
+                }
+            })
+            .surface(surface);
+        div()
+            .when_some(back, |host, back| {
+                host.capture_action(move |_: &gpui_kit::base::actions::Cancel, window, cx| {
+                    cx.stop_propagation();
+                    back(&Default::default(), window, cx);
+                })
+            })
+            .child(sheet)
             .into_any_element()
     });
     layer.update(cx, |layer, cx| {

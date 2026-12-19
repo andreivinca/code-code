@@ -274,6 +274,16 @@ impl Fixture {
     /// Press the system's Back, which Android sends as Escape: whether the app
     /// kept it, rather than letting the system close the app.
     fn back(&self, cx: &mut TestAppContext) -> bool {
+        let kept = self.press_back(cx);
+        if cx.update_window(self.window, |_, window, cx| code_code_touch_kit::has_bottom_sheet(window, cx)).unwrap() {
+            cx.executor().advance_clock(Duration::from_millis(200));
+            cx.run_until_parked();
+            cx.update_window(self.window, |_, window, cx| window.render_frame(cx)).unwrap();
+        }
+        kept
+    }
+
+    fn press_back(&self, cx: &mut TestAppContext) -> bool {
         let kept = cx.update_window(self.window, |_, window, cx| {
             let keystroke = Keystroke::parse("escape").unwrap();
             let down = KeyDownEvent { keystroke: keystroke.clone(), is_held: false, prefer_character_input: false };
@@ -991,17 +1001,44 @@ fn dragging_an_agent_chip_dismisses_the_model_sheet_without_switching(cx: &mut T
     assert_eq!(thread.harness, host.agent());
 }
 
-/// Back with the model sheet open closes the sheet, and only it.
+/// Back returns to the scrolled settings before closing the sheet.
 #[gpui_kit::test]
-fn back_closes_the_model_sheet_and_stays_in_the_chat(cx: &mut TestAppContext) {
+fn back_returns_to_settings_then_closes_the_model_sheet(cx: &mut TestAppContext) {
+    use gpui_kit::{px, size};
+    use TouchPhase::{Started, Moved, Ended};
     let fixture = Fixture::start(cx, Layout::Phone, Some(FINGERPRINT), None, |_| None);
-    let watcher = fixture.runtime.block_on(Watcher::of(fixture.machine.host()));
+    let mut watcher = fixture.runtime.block_on(Watcher::of(fixture.machine.host()));
+    fixture.runtime.block_on(watcher.until(|model| open_request(model).is_some()));
     let api = fixture.the_project_named(PROJECT);
     let machine = fixture.profile.id.clone();
     fixture.ask(Ask::Project { machine, project: api }, cx);
     fixture.tap(SharedString::from(format!("thread-{}", watcher.thread_id())), cx);
+    cx.simulate_window_resize(fixture.window, size(px(360.), px(400.)));
     fixture.tap("model-picker", cx);
+    // Measure after the model list has replaced its loading placeholder.
+    fixture.wait("sheet-model-0", false, cx);
+    cx.executor().advance_clock(Duration::from_secs(1));
+    // Agent discovery can add a row above Permissions while the sheet
+    // is open. Measure the scroll offset independently of the row layout.
+    let body_top = |cx: &mut TestAppContext| cx.update_window(fixture.window, |_, window, cx| {
+        window.render_frame(cx);
+        window.find("sheet-body").bounds().top()
+    }).unwrap();
+    let initial = body_top(cx);
+    fixture.touch(Started, 160., 350., cx);
+    fixture.touch(Moved, 160., 100., cx);
+    cx.executor().advance_clock(Duration::from_millis(200));
+    fixture.touch(Ended, 160., 100., cx);
+    let scrolled = body_top(cx);
+    assert!(scrolled < initial);
+    fixture.tap("sheet-permissions", cx);
+    fixture.check_sheet_header("Permissions", cx);
+    assert!(fixture.back(cx));
     fixture.wait("sheet-permissions", false, cx);
+    assert_eq!(body_top(cx), scrolled);
+    fixture.tap("sheet-permissions", cx);
+    fixture.tap("sheet-back", cx);
+    assert_eq!(body_top(cx), scrolled);
     assert!(fixture.back(cx), "Back with the sheet open closed the app");
     fixture.wait("sheet-permissions", true, cx);
     assert!(fixture.shows(&"model-picker".into(), cx), "Back left the chat");
@@ -1057,6 +1094,8 @@ fn pulling_down_moves_the_artifacts_sheet_and_dismisses_without_selecting(cx: &m
         for event in tap_events(gpui_kit::point(px(x), px(y))) {
             cx.update_window(fixture.window, |_, window, cx| window.dispatch_event(event, cx)).unwrap();
         }
+        cx.executor().advance_clock(Duration::from_millis(200));
+        fixture.wait("sheet-content", dismissed, cx);
         assert_eq!(top(cx).is_none(), dismissed);
     }
 }
@@ -1119,7 +1158,20 @@ fn back_closes_the_artifacts_menu_without_leaving_chat(cx: &mut TestAppContext) 
     fixture.tap(fixture.conversation(), cx);
     fixture.tap("thread-work", cx);
     fixture.wait("work-empty", false, cx);
-    assert!(fixture.back(cx));
+    let top = |cx: &mut TestAppContext| cx.update_window(fixture.window, |_, window, cx| {
+        window.render_frame(cx);
+        window.find("sheet-content").bounds().top()
+    }).unwrap();
+    cx.executor().advance_clock(Duration::from_millis(75));
+    let halfway = top(cx);
+    cx.executor().advance_clock(Duration::from_millis(75));
+    let open = top(cx);
+    assert!((halfway - open - gpui_kit::px(50.)).abs() < gpui_kit::px(1.));
+    assert!(fixture.press_back(cx));
+    cx.executor().advance_clock(Duration::from_millis(75));
+    assert_eq!(top(cx), halfway);
+    assert!(fixture.press_back(cx), "another Back must not reach the chat");
+    cx.executor().advance_clock(Duration::from_millis(75));
     fixture.wait("work-empty", true, cx);
     assert!(fixture.shows(&"model-picker".into(), cx));
 }

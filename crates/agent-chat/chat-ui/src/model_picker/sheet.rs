@@ -98,7 +98,7 @@ impl ModelPicker {
             settings.push(
                 ListItem::new("sheet-effort", "Effort")
                     .leading(ListLeading::Icon(Icon::new(IconName::Brain.path())))
-                    .trailing_text(effort.to_owned())
+                    .supporting(effort.to_owned())
                     .trailing(ListTrailing::Icon(MaterialIcon::ChevronRight.into()))
                     .on_click(cx.listener(|this, _, _, cx| this.show_page(SheetPage::Effort, cx))),
             );

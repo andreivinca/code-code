@@ -29,7 +29,7 @@ pub(super) const SECTION_HEIGHT: Pixels = px(26.);
 pub(super) const GAP: Pixels = px(10.);
 pub(super) const FOOT: Pixels = px(16.);
 
-type BackAction = Rc<dyn Fn(&ClickEvent, &mut Window, &mut App)>;
+pub(super) type BackAction = Rc<dyn Fn(&ClickEvent, &mut Window, &mut App)>;
 
 /// A sheet supplies its identity and optional navigation. Layout, typography
 /// and the Material badge are owned here, including on nested pages.
@@ -38,7 +38,7 @@ pub struct SheetHeader {
     title: SharedString,
     icon: IconName,
     subtitle: Option<(Option<IconName>, SharedString)>,
-    back: Option<(&'static str, BackAction)>,
+    pub(super) back: Option<(&'static str, BackAction)>,
 }
 
 impl SheetHeader {
