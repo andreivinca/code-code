@@ -368,6 +368,7 @@ mod steer_tests {
 /// App-wide UI events (e.g. a timeline row asking the panel to open a file).
 #[derive(Debug, Clone)]
 pub enum StoreEvent {
+    ActiveThreadClosed,
     /// A desktop project requests a selection, or the selected destination changed.
     SelectWorkspace { thread_id: ThreadId },
     OpenFile {
@@ -487,6 +488,7 @@ enum Selection {
     #[default]
     Immediate,
     Original,
+    Resume(Option<ThreadId>),
     Creating(String),
     Thread(ThreadId),
 }
@@ -519,6 +521,8 @@ pub struct AppStore {
     pub selected: Option<ThreadId>,
     /// Desktop projects show the requested thread at once and ask the IDE to resolve where it works.
     selection: Selection,
+    /// Allow one automatic start per empty chat, including while + waits for the host.
+    start_when_empty: bool,
     /// Draft moves in flight. No send or editor action may target the previous checkout.
     pub(crate) moving: HashSet<ThreadId>,
     /// Commands an agent offers in a folder, asked without a session
@@ -672,6 +676,7 @@ impl AppStore {
         let mut this = Self {
             runtime,
             place,
+            start_when_empty: matches!(open, Open::List { .. }),
             open: Some(open),
             failures: 0,
             client: None,
@@ -812,6 +817,9 @@ impl AppStore {
             let _ = this.update(cx, |store, cx| match found {
                 Ok(project) => {
                     store.folder = Some(project);
+                    if store.ws_ready {
+                        store.follow_host_threads(cx);
+                    }
                     store.keep_selection_listed(cx);
                     store.refresh_selection(cx);
                     cx.notify();
@@ -850,7 +858,7 @@ impl AppStore {
             .is_some_and(|thread| !self.lists(thread));
         if unlisted {
             let left = self.selected.take();
-            self.follow_selection(left);
+            self.follow_selection(left, cx);
             cx.notify();
         }
     }
@@ -1140,6 +1148,11 @@ impl AppStore {
             }
             ClientEvent::Event { sub_id, event } => {
                 if Some(sub_id) == self.ws_sub {
+                    let activity_changed = match &event.event {
+                        Event::ThreadUpdated { thread } => self.workspace.threads.iter().find(|t| t.id == thread.id)
+                            .and_then(|t| t.active_at_ms) != thread.active_at_ms,
+                        _ => false,
+                    };
                     let moved = match &event.event {
                         Event::ThreadUpdated { thread } | Event::ThreadCreated { thread } if self.requested_thread() == Some(&thread.id) => {
                             self.workspace.threads.iter().find(|old| old.id == thread.id)
@@ -1185,7 +1198,12 @@ impl AppStore {
                         }
                         if let Event::ThreadUpdated { thread } = &event.event {
                             self.refresh_parent(&thread.id, cx);
-                            self.follow_status(thread, before);
+                            if thread.active_at_ms != Some(0) {
+                                self.follow_status(thread, before);
+                            }
+                            if activity_changed || (thread.active_at_ms.is_none() && before != Some(thread.status)) {
+                                self.follow_host_threads(cx);
+                            }
                             // A first session may have told the daemon which
                             // models this agent offers (ACP).
                             let session_started =
@@ -1317,7 +1335,7 @@ impl AppStore {
             self.forget_thread(&id, cx);
         }
         self.ws_ready = true;
-        self.follow_host_threads();
+        self.follow_host_threads(cx);
         self.keep_selection_listed(cx);
         let Some(client) = &self.client else {
             return;
@@ -1328,6 +1346,12 @@ impl AppStore {
                 self.subs.insert(sub, id.clone());
             }
         }
+    }
+
+    pub(crate) fn needs_thread(&self) -> bool {
+        self.start_when_empty && self.conn == ConnState::Connected && self.selected.is_none()
+            && matches!(self.selection, Selection::Immediate | Selection::Original)
+            && self.defaults.is_some()
     }
 
     /// Start a new thread with the folder and agent the window began with,
@@ -1409,6 +1433,7 @@ impl AppStore {
 
     /// Keep the gesture identity through plugin configuration and a host reconnect.
     fn request_creation(&mut self, dir: String, harness: HarnessId, cx: &mut Context<Self>) {
+        self.start_when_empty = false;
         let request = NewThreadRequest::new(dir, harness);
         if !matches!(self.selection, Selection::Immediate) {
             self.selection = Selection::Creating(request.request_id.clone());
@@ -1420,7 +1445,7 @@ impl AppStore {
         match &self.selection {
             Selection::Immediate => true,
             Selection::Creating(id) => id == request,
-            Selection::Original | Selection::Thread(_) => false,
+            Selection::Original | Selection::Resume(_) | Selection::Thread(_) => false,
         }
     }
 
@@ -1441,8 +1466,33 @@ impl AppStore {
         !self.ws_ready || self.folder.is_none() || self.workspace_moving(id)
     }
 
+    /// A project click may arrive before the first snapshot or folder lookup.
+    pub fn resume_project(&mut self, last: Option<ThreadId>, cx: &mut Context<Self>) {
+        if matches!(self.selection, Selection::Creating(_)) {
+            return;
+        }
+        self.selection = Selection::Resume(self.requested_thread().cloned().or(last));
+        self.refresh_selection(cx);
+    }
+
     /// A snapshot or a folder lookup can complete a request made during restore.
     pub(crate) fn refresh_selection(&mut self, cx: &mut Context<Self>) {
+        if let Selection::Resume(last) = &self.selection {
+            if !self.ws_ready || self.folder.is_none() {
+                return;
+            }
+            // Closed threads still belong to the project. Prefer the saved selection,
+            // then the most recently used thread in this project's history.
+            let resume = self.listed_threads()
+                .filter(|thread| thread.status != ThreadStatus::Archived)
+                .max_by_key(|thread| {
+                    let activity = thread.updated_at_ms.max(thread.active_at_ms.unwrap_or_default());
+                    (last.as_ref() == Some(&thread.id), activity, thread.created_at_ms)
+                })
+                .map(|thread| thread.id.clone());
+            self.selection = resume.map_or(Selection::Original, Selection::Thread);
+            cx.notify();
+        }
         if let Some(thread_id) = self.requested_thread().cloned() {
             self.show_listed(&thread_id, cx);
             cx.emit(StoreEvent::SelectWorkspace { thread_id });
@@ -1485,10 +1535,14 @@ impl AppStore {
             return;
         }
         if let Some(id) = &id {
+            self.start_when_empty = true;
             self.ensure_thread(id, cx);
+            if self.ws_ready {
+                self.publish_active(id, loft_protocol::ThreadActivity::Open, cx);
+            }
         }
         let left = std::mem::replace(&mut self.selected, id);
-        self.follow_selection(left);
+        self.follow_selection(left, cx);
         cx.notify();
     }
 

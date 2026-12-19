@@ -65,6 +65,10 @@ impl Harness for Agent {
             let mut turn = 0;
             while let Some(command) = ends.commands.recv().await {
                 match command {
+                    SessionCommand::StartTurn(input) if input.text == "Wait for interrupt" => {}
+                    SessionCommand::Interrupt => {
+                        ends.emit(HarnessEvent::TurnCompleted { status: TurnStatus::Interrupted, usage: None, error: None });
+                    }
                     SessionCommand::StartTurn(_) => {
                         turn += 1;
                         let id = format!("{turn}-answer");
@@ -184,6 +188,7 @@ impl Fixture {
         let active = this.ide.read().active();
         this.update(cx, |shell, cx| shell.show_chat(active, cx));
         this.until("the chat of app reached its host", cx, |this, cx| this.store(&this.app, cx).is_some_and(|store| matches!(store.read(cx).creation(), CreationState::Ready { .. })));
+        this.until("the chat starts a thread automatically", cx, |this, cx| this.chat_thread(&this.app, cx).is_some());
         this
     }
 
@@ -347,6 +352,18 @@ impl Fixture {
         std::fs::canonicalize(path.unwrap()).unwrap()
     }
 
+    fn shows_files_only(&self, project: &Path, cx: &App) -> bool {
+        self.shown_dir().as_deref() == Some(project) && self.notice(cx).is_none()
+            && self.ide.read().chat_shown().is_none() && self.chat_thread(project, cx).is_none()
+    }
+
+    fn shows_new_thread(&self, project: &Path, cx: &App) -> bool {
+        self.shown_dir().as_deref() == Some(project) && self.notice(cx).is_none()
+            && self.chat_thread(project, cx).is_some_and(|id| {
+                self.ide_thread().as_deref() == Some(id.0.as_str()) && !self.thread(&id).is_started()
+            })
+    }
+
     /// Wait until the chat of `app` and the IDE both show thread `id`, in `dir`.
     fn until_both_show(&self, id: &ThreadId, dir: &Path, cx: &mut TestAppContext) {
         let what = format!("the chat and the IDE show {id} in {}", dir.display());
@@ -354,6 +371,40 @@ impl Fixture {
             this.chat_thread(&this.app, cx).as_ref() == Some(id) && this.ide_thread().as_deref() == Some(id.0.as_str()) && this.shown_dir().as_deref() == Some(dir) && this.notice(cx).is_none()
         });
     }
+}
+
+#[gpui_kit::test]
+fn the_title_bar_tracks_working_agents_with_projects_hidden(cx: &mut TestAppContext) {
+    let fixture = Fixture::start(cx);
+    let id = fixture.new_thread(cx);
+    fixture.until_both_show(&id, &fixture.app, cx);
+    fixture.ide.update(|ide| ide.set_projects_panel_visible(false));
+    let store = cx.update(|cx| fixture.store(&fixture.app, cx).unwrap());
+    assert!(!fixture.shows("working-agents", cx));
+    cx.update(|cx| store.update(cx, |store, cx| store.send_message(id.clone(), "Wait for interrupt".into(), Vec::new(), cx)));
+    let count = |this: &Fixture, cx: &mut App| this.shell.read(cx).projects.read(cx).working_agents(cx);
+    fixture.until("one agent working", cx, |this, cx| count(this, cx) == 1);
+    assert!(!fixture.shows(fixture.project_row(&fixture.app), cx));
+    assert!(fixture.shows("working-agents", cx));
+    cx.update(|cx| store.update(cx, |store, cx| store.interrupt(id, cx)));
+    fixture.until("no agents working", cx, |this, cx| count(this, cx) == 0);
+    assert!(!fixture.shows("working-agents", cx));
+}
+
+#[gpui_kit::test]
+fn the_window_and_its_close_tool_share_activity_with_the_host(cx: &mut TestAppContext) {
+    use code_code_mcp::{ToolArgs, WindowTools};
+
+    let fixture = Fixture::start(cx);
+    let id = fixture.new_thread(cx);
+    fixture.until_both_show(&id, &fixture.app, cx);
+    fixture.until("the host heard the opening", cx, |this, _| this.thread(&id).active_at_ms.is_some_and(|at| at > 0));
+    let tools = super::window_tools::DesktopWindowTools::new(fixture.ide.downgrade(), smol::channel::unbounded().0);
+    let args = ToolArgs::new(serde_json::json!({ "project": fixture.app, "thread": id }));
+    let result = code_code_core::runtime::block_on(tools.call("close_chat_thread", &args)).unwrap();
+    assert_eq!(result["active"], serde_json::json!([]));
+    assert_eq!(fixture.thread(&id).active_at_ms, Some(0));
+    fixture.until("the chat left the closed thread", cx, |this, cx| this.chat_thread(&this.app, cx).is_some_and(|next| next != id));
 }
 
 #[gpui_kit::test]
@@ -377,10 +428,8 @@ impl Fixture {
         ("project", ix).into()
     }
 
-    /// Show the list of `app`'s threads, as the title bar's Threads button does.
-    fn show_threads(&self, cx: &mut TestAppContext) {
-        self.click("show-threads", cx);
-        self.until("the list of threads shows", cx, |this, cx| this.chat_thread(&this.app, cx).is_none());
+    fn show_active_threads(&self, cx: &mut TestAppContext) {
+        self.click("active-threads", cx);
     }
 
     /// Send thread `id` of `app` a message, as its chat does, and wait until its agent
@@ -410,18 +459,18 @@ impl Fixture {
 }
 
 #[gpui_kit::test]
-fn a_thread_picked_in_the_list_shows_in_the_chat_at_once_and_its_workspace_below(cx: &mut TestAppContext) {
+fn a_thread_picked_from_the_dots_shows_in_the_chat_at_once_and_its_workspace_below(cx: &mut TestAppContext) {
     let fixture = Fixture::start(cx);
     let (first, worktree, second) = fixture.two_threads(cx);
-    fixture.show_threads(cx);
-    let row = format!("thread-{first}");
+    fixture.show_active_threads(cx);
+    let row = format!("active-{first}");
     assert!(fixture.shows(row.clone(), cx));
     cx.update_window(fixture.window, |_, window, cx| window.click(row, cx)).unwrap();
     let shown = cx.update(|cx| fixture.chat_thread(&fixture.app, cx));
     assert_eq!(shown.as_ref(), Some(&first), "the chat showed another thread while its workspace opened");
     fixture.until_both_show(&first, &worktree, cx);
-    fixture.show_threads(cx);
-    fixture.click(format!("thread-{second}"), cx);
+    fixture.show_active_threads(cx);
+    fixture.click(format!("active-{second}"), cx);
     fixture.until_both_show(&second, &fixture.app, cx);
 }
 
@@ -430,8 +479,8 @@ fn the_last_thread_picked_wins_however_quickly_they_are_picked(cx: &mut TestAppC
     let fixture = Fixture::start(cx);
     let (first, _, second) = fixture.two_threads(cx);
     for _ in 0..3 {
-        fixture.show_threads(cx);
-        let rows = [format!("thread-{first}"), format!("thread-{second}")];
+        fixture.show_active_threads(cx);
+        let rows = [format!("active-{first}"), format!("active-{second}")];
         for row in &rows {
             assert!(fixture.shows(row.clone(), cx));
         }
@@ -450,21 +499,100 @@ fn the_last_thread_picked_wins_however_quickly_they_are_picked(cx: &mut TestAppC
 }
 
 #[gpui_kit::test]
-fn another_project_and_back_shows_each_ones_own_files_then_a_thread_row_its_thread(cx: &mut TestAppContext) {
+fn project_rows_resume_the_last_thread_and_its_worktree(cx: &mut TestAppContext) {
     let fixture = Fixture::start(cx);
-    let (first, worktree, _) = fixture.two_threads(cx);
-    fixture.show_threads(cx);
-    fixture.click(format!("thread-{first}"), cx);
+    let (first, worktree, second) = fixture.two_threads(cx);
+    fixture.show_active_threads(cx);
+    fixture.click(format!("active-{first}"), cx);
     fixture.until_both_show(&first, &worktree, cx);
     fixture.click(fixture.project_row(&fixture.notes), cx);
-    fixture.until("notes shows", cx, |this, _| this.shown_dir().as_deref() == Some(this.notes.as_path()) && this.ide_thread().is_none());
+    fixture.until("first visit starts a notes thread", cx, |this, cx| this.shows_new_thread(&this.notes, cx));
+    fixture.show_active_threads(cx);
+    fixture.click(format!("close-active-{first}"), cx);
+    fixture.until("the background worktree thread closed", cx, |this, cx| this.chat_thread(&this.app, cx).is_none());
     fixture.click(fixture.project_row(&fixture.app), cx);
-    fixture.until("app shows its own files and its chat its list", cx, |this, cx| {
-        this.shown_dir().as_deref() == Some(this.app.as_path()) && this.ide_thread().is_none() && this.chat_thread(&this.app, cx).is_none() && this.notice(cx).is_none()
-    });
-    let ix = fixture.ide.read().projects().iter().position(|project| project.path() == fixture.app).unwrap();
-    fixture.click(format!("thread-row-{ix}-{first}"), cx);
     fixture.until_both_show(&first, &worktree, cx);
+    let ix = fixture.ide.read().projects().iter().position(|project| project.path() == fixture.app).unwrap();
+    fixture.click(format!("thread-row-{ix}-{second}"), cx);
+    fixture.until_both_show(&second, &fixture.app, cx);
+}
+
+#[gpui_kit::test]
+fn the_title_switch_spans_projects_and_creates_in_the_current_one(cx: &mut TestAppContext) {
+    let fixture = Fixture::start(cx);
+    assert!(!fixture.shows("show-threads", cx));
+    assert!(!fixture.shows("threads-list", cx));
+    let first = fixture.new_thread(cx);
+    fixture.until_both_show(&first, &fixture.app, cx);
+    fixture.send(&first, cx);
+    fixture.update(cx, |shell, cx| shell.show_chat(None, cx));
+    fixture.click(fixture.project_row(&fixture.notes), cx);
+    fixture.until("notes with no chat open", cx, |this, _| this.shown_dir().as_deref() == Some(this.notes.as_path()));
+    assert!(!fixture.shows("closed-chat-threads", cx));
+    fixture.ide.update(|ide| ide.set_projects_panel_visible(false));
+    fixture.show_active_threads(cx);
+    assert!(fixture.shows(format!("active-{first}"), cx));
+    cx.update_window(fixture.window, |_, window, _| {
+        assert!(window.find("active-threads").bounds().right() <= window.find("new-thread-button").bounds().left());
+    }).unwrap();
+    fixture.click(format!("active-{first}"), cx);
+    fixture.until_both_show(&first, &fixture.app, cx);
+    assert!(fixture.ide.read().chat_shown().is_none());
+    fixture.ide.update(|ide| ide.set_projects_panel_visible(true));
+    fixture.click(fixture.project_row(&fixture.notes), cx);
+    fixture.click("new-thread-button", cx);
+    fixture.until("a new thread in notes", cx, |this, cx| this.chat_thread(&this.notes, cx).is_some());
+    let second = cx.update(|cx| fixture.chat_thread(&fixture.notes, cx).unwrap());
+    fixture.show_active_threads(cx);
+    let assert_above = |newer: &ThreadId, older: &ThreadId, cx: &mut TestAppContext| {
+        assert!(fixture.shows(format!("active-{newer}"), cx));
+        cx.update_window(fixture.window, |_, window, _| {
+            let top = |id: &ThreadId| window.find(format!("active-{id}")).bounds().top();
+            assert!(top(newer) < top(older));
+        }).unwrap();
+    };
+    assert_above(&second, &first, cx);
+    fixture.click(format!("active-{first}"), cx);
+    fixture.until_both_show(&first, &fixture.app, cx);
+    assert!(fixture.ide.read().chat_shown().is_some());
+    fixture.show_active_threads(cx);
+    assert_above(&first, &second, cx);
+    fixture.click(format!("active-{second}"), cx);
+    fixture.until("the notes thread and its project", cx, |this, cx| {
+        this.shown_dir().as_deref() == Some(this.notes.as_path()) && this.chat_thread(&this.notes, cx).as_ref() == Some(&second)
+    });
+}
+
+#[gpui_kit::test]
+fn the_global_switch_closes_background_and_last_threads_without_showing_history(cx: &mut TestAppContext) {
+    let fixture = Fixture::start(cx);
+    let first = fixture.new_thread(cx);
+    fixture.until_both_show(&first, &fixture.app, cx);
+    fixture.send(&first, cx);
+    fixture.click(fixture.project_row(&fixture.notes), cx);
+    fixture.until("notes starts a thread", cx, |this, cx| this.shows_new_thread(&this.notes, cx));
+    let initial = cx.update(|cx| fixture.chat_thread(&fixture.notes, cx).unwrap());
+    let ix = fixture.ide.read().active().unwrap();
+    cx.update_window(fixture.window, |_, window, cx| window.hover(("project", ix), cx)).unwrap();
+    fixture.click(("project-new-thread", ix), cx);
+    fixture.until("plus starts another notes thread", cx, |this, cx| {
+        this.shows_new_thread(&this.notes, cx) && this.chat_thread(&this.notes, cx).as_ref() != Some(&initial)
+    });
+    let current = cx.update(|cx| fixture.chat_thread(&fixture.notes, cx).unwrap());
+    fixture.show_active_threads(cx);
+    fixture.click("close-idle", cx);
+    fixture.until("idle app thread closed", cx, |this, _| this.thread(&first).active_at_ms == Some(0));
+    assert_eq!(cx.update(|cx| fixture.chat_thread(&fixture.notes, cx)), Some(current.clone()));
+    assert_eq!(fixture.shown_dir().as_deref(), Some(fixture.notes.as_path()));
+    fixture.click(format!("close-active-{current}"), cx);
+    fixture.until("a new thread replaces the closed one", cx, |this, cx| {
+        this.shows_new_thread(&this.notes, cx) && this.chat_thread(&this.notes, cx).as_ref() != Some(&current)
+    });
+    assert!(!fixture.shows("threads-list", cx));
+    assert!(fixture.shows("new-thread-button", cx));
+    fixture.click(fixture.project_row(&fixture.app), cx);
+    fixture.until_both_show(&first, &fixture.app, cx);
+    fixture.until("the closed thread reopens", cx, |this, _| this.thread(&first).active_at_ms.is_some_and(|at| at > 0));
 }
 
 #[gpui_kit::test]
@@ -486,8 +614,8 @@ fn with_the_chat_hidden_a_dot_in_the_title_bar_switches_the_ide(cx: &mut TestApp
 fn what_a_threads_chat_asks_is_done_in_its_workspace(cx: &mut TestAppContext) {
     let fixture = Fixture::start(cx);
     let (first, worktree, _) = fixture.two_threads(cx);
-    fixture.show_threads(cx);
-    fixture.click(format!("thread-{first}"), cx);
+    fixture.show_active_threads(cx);
+    fixture.click(format!("active-{first}"), cx);
     fixture.until_both_show(&first, &worktree, cx);
     let store = cx.update(|cx| fixture.store(&fixture.app, cx).unwrap());
     cx.update(|cx| store.update(cx, |_, cx| cx.emit(StoreEvent::OpenFile { thread_id: first.clone(), rel_path: "lib.rs".into() })));
@@ -511,17 +639,15 @@ fn a_thread_whose_worktree_is_gone_says_why_until_the_original_is_asked_for(cx: 
     fixture.until("the original has one change", cx, |this, cx| this.changed_files(cx) == Some(1));
     assert!(fixture.shows("toggle-editor-area", cx));
     git(&fixture.app, &["worktree", "remove", "--force", worktree.to_str().unwrap()]);
-    fixture.show_threads(cx);
-    fixture.click(format!("thread-{first}"), cx);
+    fixture.show_active_threads(cx);
+    fixture.click(format!("active-{first}"), cx);
     fixture.until("a notice says why", cx, |this, cx| this.notice(cx).as_deref() == Some("This thread's workspace cannot be opened"));
     assert_eq!(cx.update(|cx| fixture.chat_thread(&fixture.app, cx)), Some(first.clone()));
     assert_ne!(fixture.shown_dir().as_deref(), Some(worktree.as_path()), "the gone worktree shows");
     assert!(!fixture.shows("toggle-editor-area", cx), "the status bar acts on the workspace behind the notice");
     assert!(cx.update(|cx| fixture.store(&fixture.app, cx).unwrap().read(cx).git().is_none()), "the chat still reports the original's changes");
     fixture.click(("thread-notice-action", 1usize), cx);
-    fixture.until("app shows its own files and its chat its list", cx, |this, cx| {
-        this.shown_dir().as_deref() == Some(this.app.as_path()) && this.ide_thread().is_none() && this.chat_thread(&this.app, cx).is_none() && this.notice(cx).is_none()
-    });
+    fixture.until("app shows its own files without starting a thread", cx, |this, cx| this.shows_files_only(&this.app, cx));
     fixture.until("the original's change returns", cx, |this, cx| this.changed_files(cx) == Some(1));
 }
 
@@ -541,12 +667,12 @@ fn the_changes_shown_are_those_of_where_the_thread_shown_works(cx: &mut TestAppC
     let fixture = Fixture::start(cx);
     let (first, worktree, second) = fixture.two_threads(cx);
     std::fs::write(worktree.join("new.rs"), "fn new() {}\n").unwrap();
-    fixture.show_threads(cx);
-    fixture.click(format!("thread-{first}"), cx);
+    fixture.show_active_threads(cx);
+    fixture.click(format!("active-{first}"), cx);
     fixture.until_both_show(&first, &worktree, cx);
     fixture.until("the worktree's change shows", cx, |this, cx| this.changed_files(cx) == Some(1));
-    fixture.show_threads(cx);
-    fixture.click(format!("thread-{second}"), cx);
+    fixture.show_active_threads(cx);
+    fixture.click(format!("active-{second}"), cx);
     fixture.until_both_show(&second, &fixture.app, cx);
     fixture.until("the project's own changes show", cx, |this, cx| this.changed_files(cx) == Some(0));
 }
@@ -555,8 +681,8 @@ fn the_changes_shown_are_those_of_where_the_thread_shown_works(cx: &mut TestAppC
 fn another_project_picked_while_a_threads_workspace_opens_stays(cx: &mut TestAppContext) {
     let fixture = Fixture::start(cx);
     let (first, _, _) = fixture.two_threads(cx);
-    fixture.show_threads(cx);
-    let (row, notes) = (format!("thread-{first}"), fixture.project_row(&fixture.notes));
+    fixture.show_active_threads(cx);
+    let (row, notes) = (format!("active-{first}"), fixture.project_row(&fixture.notes));
     assert!(fixture.shows(row.clone(), cx) && fixture.shows(notes.clone(), cx));
     cx.update_window(fixture.window, |_, window, cx| {
         window.click(row, cx);
@@ -565,21 +691,43 @@ fn another_project_picked_while_a_threads_workspace_opens_stays(cx: &mut TestApp
     .unwrap();
     fixture.until("notes shows", cx, |this, cx| this.shown_dir().as_deref() == Some(this.notes.as_path()) && this.notice(cx).is_none());
     std::thread::sleep(Duration::from_millis(200));
-    fixture.until("notes still shows", cx, |this, _| this.shown_dir().as_deref() == Some(this.notes.as_path()) && this.ide_thread().is_none());
+    fixture.until("notes still shows", cx, |this, cx| this.shows_new_thread(&this.notes, cx));
 }
 
 #[gpui_kit::test]
 fn a_restart_with_the_chat_hidden_shows_the_thread_shown_last_where_it_works(cx: &mut TestAppContext) {
     let fixture = Fixture::start(cx);
     let (first, worktree, _) = fixture.two_threads(cx);
-    fixture.show_threads(cx);
-    fixture.click(format!("thread-{first}"), cx);
+    fixture.show_active_threads(cx);
+    fixture.click(format!("active-{first}"), cx);
     fixture.until_both_show(&first, &worktree, cx);
     fixture.update(cx, |shell, cx| shell.show_chat(None, cx));
     fixture.until("the chat hides", cx, |this, _| this.ide.read().chat_shown().is_none());
     let fixture = fixture.restart(cx);
     fixture.until_both_show(&first, &worktree, cx);
     assert!(fixture.ide.read().chat_shown().is_none(), "the restart showed the chat");
+}
+
+#[gpui_kit::test]
+fn first_visit_finds_closed_history_without_a_saved_selection(cx: &mut TestAppContext) {
+    let fixture = Fixture::start(cx);
+    let id = chat_runtime::handle().block_on(async {
+        let (ours, theirs) = tokio::io::duplex(BUFFER);
+        fixture.host.serve(theirs);
+        let (client, _events) = Client::connect_over(Box::new(ours), ClientKind::LocalUi, "test", &[]).await.unwrap();
+        let harness = HarnessId(code_code_chat::threads::DEFAULT_AGENT.into());
+        let id = agent_chat_connect::start_thread(&client, fixture.notes.to_string_lossy().into_owned(), harness).await.unwrap();
+        client.request(loft_protocol::Request::SetThreadActive {
+            thread_id: id.clone(), activity: loft_protocol::ThreadActivity::Close,
+        }).await.unwrap();
+        id
+    });
+    fixture.click(fixture.project_row(&fixture.notes), cx);
+    fixture.until("the existing thread reopens", cx, |this, cx| {
+        this.chat_thread(&this.notes, cx).as_ref() == Some(&id)
+            && this.thread(&id).active_at_ms.is_some_and(|at| at > 0)
+    });
+    assert_eq!(cx.update(|cx| fixture.store(&fixture.notes, cx).unwrap().read(cx).listed_threads().count()), 1);
 }
 
 /// A window tool can request a thread by ID. The host also knows other projects' IDs.
@@ -609,6 +757,7 @@ fn opening_another_projects_thread_never_subscribes_or_sends_to_it(cx: &mut Test
     fixture.until_both_show(&own, &fixture.app, cx);
     fixture.send(&own, cx);
     assert!(!fixture.thread(&foreign).is_started());
+    assert_eq!(fixture.thread(&foreign).active_at_ms, None);
 }
 
 /// The same ID and revision can outlive a checkout removed outside the IDE.
@@ -619,11 +768,26 @@ fn picking_the_current_thread_again_checks_its_worktree(cx: &mut TestAppContext)
     let worktree = fixture.move_to_new_worktree(&first, cx);
     fixture.until_both_show(&first, &worktree, cx);
     fixture.send(&first, cx);
-    fixture.show_threads(cx);
+    fixture.show_active_threads(cx);
     git(&fixture.app, &["worktree", "remove", "--force", worktree.to_str().unwrap()]);
-    fixture.click(format!("thread-{first}"), cx);
+    fixture.click(format!("active-{first}"), cx);
     fixture.until("the deleted worktree is unavailable", cx, |this, cx| this.notice(cx).as_deref() == Some("This thread's workspace cannot be opened"));
     assert!(!worktree.exists());
+}
+
+#[gpui_kit::test]
+fn the_chat_header_shows_the_local_branch_once(cx: &mut TestAppContext) {
+    let fixture = Fixture::start(cx);
+    let id = fixture.new_thread(cx);
+    fixture.until_both_show(&id, &fixture.app, cx);
+    let store = cx.update(|cx| fixture.store(&fixture.app, cx).unwrap());
+    fixture.until("the chat sees main", cx, |_, cx| store.read(cx).git().and_then(|git| git.branch.as_deref()) == Some("main"));
+    cx.update_window(fixture.window, |_, window, cx| {
+        window.render_frame(cx);
+        assert_eq!(window.find("thread-destination").label(), Some("main"));
+        assert!(window.try_find("chat-close").is_none());
+        assert!(window.try_find("thread-work").is_none());
+    }).unwrap();
 }
 
 /// The branch picker uses the same machine and chat host as the thread it shows.
@@ -639,4 +803,24 @@ fn a_branch_change_reaches_the_selected_worktree(cx: &mut TestAppContext) {
     fixture.until("the chat sees the new branch", cx, |_, cx| store.read(cx).git().and_then(|git| git.branch.as_deref()) == Some("feature"));
     assert_eq!(git(&worktree, &["branch", "--show-current"]), "feature");
     assert_eq!(git(&fixture.app, &["branch", "--show-current"]), "main");
+}
+
+#[gpui_kit::test]
+fn hovering_a_thread_shows_its_own_branch_and_changes(cx: &mut TestAppContext) {
+    let fixture = Fixture::start(cx);
+    let (first, worktree, second) = fixture.two_threads(cx);
+    git(&worktree, &["switch", "-c", "hover-test"]);
+    std::fs::write(worktree.join("sample.txt"), "changed").unwrap();
+    let ix = fixture.ide.read().active().unwrap();
+    let row = format!("thread-row-{ix}-{first}");
+    assert!(fixture.shows(row.clone(), cx));
+    cx.update_window(fixture.window, |_, window, cx| window.hover(row, cx)).unwrap();
+    cx.run_until_parked();
+    cx.executor().advance_clock(Duration::from_secs(1));
+    fixture.until("the background thread's checkout in the tooltip", cx, |this, cx| {
+        cx.update_window(this.window, |_, window, _| {
+            window.try_find("thread-tooltip-git").is_some_and(|git| git.label() == Some("hover-test · 1 file changed"))
+        }).unwrap()
+    });
+    fixture.until_both_show(&second, &fixture.app, cx);
 }

@@ -75,9 +75,8 @@ impl ChatView {
         let model = state.model.as_ref()?;
         let subagents = if actions.open_agent { subagents(model) } else { Vec::new() };
         let artifacts = if actions.open_artifact { crate::artifacts::of_thread(model) } else { Vec::new() };
-        let branch = store.git().and_then(|git| git.branch.clone());
         let changed = store.git().map(|git| git.changed_files).filter(|count| *count > 0);
-        if subagents.is_empty() && artifacts.is_empty() && changed.is_none() && branch.is_none() && !actions.pages {
+        if subagents.is_empty() && artifacts.is_empty() && changed.is_none() && !actions.pages {
             return None;
         }
         let listed = artifacts.len() + subagents.len() + usize::from(!(p.phone && actions.pages) && changed.is_some());
@@ -88,10 +87,8 @@ impl ChatView {
         let (store, thread_id, palette) = (self.store.clone(), model.thread.id.clone(), p.clone());
         let (view, seen_thread) = (cx.entity().downgrade(), thread_id.clone());
         let flash = flash_id(&work);
-        let header_branch = branch.clone();
         let choices = move || {
-            let git = Git { branch: branch.clone(), changed };
-            let shown = Shown { git: &git, pages: actions.pages, subagents: &subagents, artifacts: &artifacts, seen: &seen };
+            let shown = Shown { changed, pages: actions.pages, subagents: &subagents, artifacts: &artifacts, seen: &seen };
             work_menu(&store, &thread_id, &shown, &palette)
         };
         let changed = move |open: bool, cx: &mut gpui_kit::App| {
@@ -110,12 +107,8 @@ impl ChatView {
             button.on_click(move |_, window, cx| {
                 let changed = changed.clone();
                 changed(true, cx);
-                let mut header = SheetHeader::new("Artifacts", IconName::LayoutDashboard);
-                if let Some(branch) = &header_branch {
-                    header = header.subtitle(Some(IconName::GitBranch), branch.clone());
-                }
                 code_code_touch_kit::open_grouped_menu(
-                    header,
+                    SheetHeader::new("Artifacts", IconName::LayoutDashboard),
                     |section| match section {
                         "Published" => Some(IconName::LayoutDashboard),
                         "Subagents" => Some(IconName::Bot),
@@ -242,17 +235,10 @@ const PAGES: [(ProjectPage, &str, &str, IconName); 3] = [
     (ProjectPage::Run, "work-run", "Run", IconName::Play),
 ];
 
-/// What the menu shows of the project's repository.
-struct Git {
-    /// The branch checked out.
-    branch: Option<String>,
-    /// How many files are changed, when any are.
-    changed: Option<usize>,
-}
-
 /// What the menu lists.
 struct Shown<'a> {
-    git: &'a Git,
+    /// How many files are changed, when any are.
+    changed: Option<usize>,
     /// Whether the host offers project pages, including Changes with no files.
     pages: bool,
     subagents: &'a [Subagent],
@@ -263,19 +249,11 @@ struct Shown<'a> {
 
 /// Project actions for hosts without a toolbar, followed by published artifacts and subagents.
 fn work_menu(store: &Entity<AppStore>, thread_id: &ThreadId, shown: &Shown, p: &Palette) -> Vec<PopupMenuItem> {
-    let Shown { git, pages, subagents, artifacts, seen } = *shown;
+    let Shown { changed, pages, subagents, artifacts, seen } = *shown;
     let mut menu = Vec::new();
-    if !p.phone && let Some(branch) = git.branch.clone() {
-        let p = p.clone();
-        menu.push(PopupMenuItem::element(move |_, _| {
-            let mark = Icon::new(IconName::GitBranch).xsmall().text_color(p.muted_foreground).into_any_element();
-            let shown = row(mark, branch.clone(), false, None, &p);
-            div().id("work-branch").w_full().child(shown).test_support().into_any_element()
-        }));
-    }
     let toolbar = p.phone && pages;
-    if !toolbar && (git.changed.is_some() || pages) {
-        let (store, thread_id, p, count) = (store.clone(), thread_id.clone(), p.clone(), git.changed);
+    if !toolbar && (changed.is_some() || pages) {
+        let (store, thread_id, p, count) = (store.clone(), thread_id.clone(), p.clone(), changed);
         menu.push(
             PopupMenuItem::element(move |_, _| {
                 let mark = menu_icon(IconName::GitCompare, &p).text_color(p.muted_foreground).into_any_element();

@@ -224,11 +224,9 @@ impl Shell {
         self.chat.update(cx, |panel, cx| panel.restore(chat, thread, window, cx));
     }
 
-    /// Show the project at `ix` with its original workspace, as asked for itself (its
-    /// row clicked, its number pressed): its chat leaves a thread working elsewhere for
-    /// its list, so no thread shows beside a workspace it does not work in. Remembered.
+    /// Restore the project's conversation and the workspace where it works.
     pub(super) fn show_project(&mut self, ix: usize, window: &mut Window, cx: &mut Context<Self>) {
-        if let Err(error) = self.ide.update(|ide| ide.show_original(ix)) {
+        if let Err(error) = self.ide.update(|ide| ide.resume_project(ix)) {
             let path = self.ide.read().projects().get(ix).map(|project| project.path().to_path_buf());
             if let Some(path) = path {
                 self.report_open_error(&path, &error, cx);
@@ -255,13 +253,18 @@ impl Shell {
         ThreadNotice { title: "This thread's workspace cannot be opened".into(), detail: format!("{error:#}").into(), actions: vec![retry, self.original_action(project, &shell)] }
     }
 
-    /// A button that shows `project` with its original workspace ([`Self::show_project`]).
+    /// Explicitly leave the unavailable workspace without resuming its thread.
     fn original_action(&self, project: &ChatProject, shell: &WeakEntity<Shell>) -> NoticeAction {
         let project = project.clone();
         shell_action("Open Original", shell, move |shell, window, cx| {
             let ix = shell.ide.read().owner_index(&project);
             if let Ok(ix) = ix {
-                shell.show_project(ix, window, cx);
+                if let Err(error) = shell.ide.update(|ide| ide.show_original(ix)) {
+                    shell.report_open_error(&project.path, &error, cx);
+                    return;
+                }
+                shell.show_chat(None, cx);
+                shell.sync(window, cx);
             }
         })
     }

@@ -56,26 +56,30 @@ Open a nested folder separately to use its own Makefile.
   name and the window buttons.
 - **Lead** (far left): the machine's Lead, a chat with the coding agents that lead the work
   on that machine (Claude orchestrating the projects, say). They work in your home folder,
-  whichever project is shown, and go on when projects close or the window does. The chat is
-  the same as the Chat panel's, on its list of threads (those of the home folder) or the thread you left it on. It shows this machine's Lead, or another machine's, picked with the button on that
-  machine's bar in the Projects panel (which shows the panel when it is hidden): you talk to the agents working there. Its header shows where the Lead is: **This
-  Machine**, `./workpc` for a machine added here, `../buildbox` for a machine workpc added,
-  a dot more for each machine further. That name is a menu of the machines beside it, and
-  the back button before it goes one step up. **+** at the top right adds a machine. While
-  another machine cannot be reached, it says why, with **Reconnect**. The crown at the
+  whichever project is shown, and go on when projects close or the window does. Use the dots and **+** in the
+  chat to switch Lead threads or start a new one. Click the crown on a machine’s row in
+  Projects to open its Lead. **Back** at the top left of Projects returns to the parent
+  machine and keeps the Lead panel visible or hidden as you left it.
+  If the machine is unreachable, the Lead panel explains why and offers
+  **Reconnect**. The crown at the
   left of the status bar, ☰ > View > Lead or Ctrl+Alt+`
   shows or hides the panel. Drag its right edge to resize.
 - **Projects panel** (left): the open projects. Drag its right edge to resize; the folder tree
-  at the left of the status bar (or ☰ > View > Projects) shows or hides it. The box
+  at the left of the status bar (or ☰ > View > Projects) shows or hides it. The robot icon
+  after **code-code** in the title bar counts agents working or waiting for approval
+  across connected machines, even when the panel is hidden. The box
   at its top narrows the list to the projects with the typed text in their name, path or
   branch, in every machine of the list. The list is a tree that follows the Lead: the
   projects of the machine whose Lead the Lead panel shows come first, under the
-  **Projects** heading below the search, then each machine it added. A project's row shows
+  **Projects** heading and search box, then each machine it added. A project's row shows
   its kind's icon, its name, and **Running** or **Building** while its program runs or
   builds; below it, a row for each active thread of its chat, with its dot and title,
   highlighted while the project shows it. The chevron at the end of the project's row folds
   those rows into dots under its name, and unfolds them; with the pointer over the row,
-  **+** starts a new thread there. A machine's row is a band with a
+  **+** starts a new thread there. With Chat visible, clicking the project name resumes
+  its last thread and workspace, even if the thread was closed. If there is no saved
+  selection, Chat opens the most recently used thread or starts one if there is no history.
+  A machine's row is a band with a
   computer icon, its name and whether it is online (and through which machine it is
   reached); its projects and the machines it added hang below it, further in, with a line
   down from its icon. A machine starts collapsed; click it to expand it, which connects to it
@@ -88,25 +92,23 @@ Open a nested folder separately to use its own Makefile.
 - **Chat panel** (right of the Projects panel): the chat with coding agents of the project
   shown. It follows the project: switching projects switches chats, and coming back finds
   the chat as it was left, like the project's tabs and terminals. The speech bubbles at the left
-  of the status bar, ☰ > View > Chat or **View: Toggle Chat** show it or hide it for the project shown. It opens
-  where you left it, even after a restart: on the thread you had open, or else on the list
-  of threads (the first time, too): search them, click one to open its chat, or start a new one with
-  the purple **New thread** row at the top of the list. A thread's chat has its title at the top,
-  and at the right of that row where it works (its folder on the project's branch, or its worktree). The thread switch is in the
-  title bar, at the right of the part above the left column (before the run toolbar when the column
-  is hidden), since it chooses what the project shows below as well: **+**, which starts a new
-  thread, the dots, then **Threads**, which goes back to the list. One dot stands for each active thread: one you opened or that
-  started working, until you close it or it sits idle for a day. White is the thread shown, yellow one waiting
-  for you, a pulsing dot one working, blue one that finished while you were elsewhere, a hollow one idle. Hover
-  the dots for a drop-down of the active threads (it closes when the mouse leaves; click the dots to keep it open
-  until you click elsewhere): click one to switch to it, its × to close it (it stays in the
-  list), or **Close idle** for every one not working or waiting. They stay with the chat hidden: **+**
-  and **Threads** show it again, the dots switch threads without showing it. The
-  list shows the active threads first, each with its ×, then the closed ones. Its search row is like the other panels'. It lists only the threads of the project's folder: another project's chat lists its
-  own, even on the same machine. Each row shows the thread's agent, title, and how long ago it
-  changed, or that it is working, waiting for an approval, a draft or failed; before that, for a
-  thread working in a Git checkout, how many files are changed there (untracked ones too), counted
-  again every 10 seconds while the list shows. The host's
+  of the status bar, ☰ > View > Chat or **View: Toggle Chat** show it or hide it for the project shown.
+  The chat remembers the last thread you selected. When the panel is visible and no thread
+  is selected, it starts a new one automatically. The header shows the thread title
+  and where it works (the project folder or its own worktree).
+  The dots in the title bar cover all open projects, even when the Projects panel is hidden
+  or filtered. The selected thread comes first, followed by the others in order of most recent activity.
+  Hover over the dots to see each active thread with its project and, for remote
+  projects, its machine. Click the dots to keep the menu open until you click elsewhere.
+  Choose a thread to switch to its project and workspace. If Chat is hidden, it stays hidden.
+  Click **+** to the right of the dots to start a thread in the current project and show Chat.
+  The **+** is also available when there are no active threads.
+  A thread becomes active when opened or when its agent starts working. White marks the
+  selected thread, yellow means the agent is waiting for you, a pulsing dot means it is
+  working, blue marks an unread result, and a hollow dot means idle. Use **×** to remove a
+  thread from the menu without deleting it. **Close idle** removes idle threads across
+  projects and keeps the selected thread and agents that are working or waiting for you.
+  The host's
   connection shows only while it is being made or made again. Pick the agent and model
   below the composer; a new thread of the chat starts with the agent, model, effort and
   permission mode you last picked in that chat, even after a restart. Attach files and images, type `/` for the agent's commands and `@` for
@@ -122,8 +124,8 @@ Open a nested folder separately to use its own Makefile.
   leaves it running. A queued message's pencil puts it back in the composer to edit. Drag
   its right edge to resize.
 - **Threads in workspaces of their own**: in a Git project, **+** starts a thread that works in
-  the project itself, on the branch its checkout is on. Until its first message, **Local · *branch***
-  in the thread's top row opens the **Work in** menu: **Existing local checkout**, or
+  the project itself, on the branch its checkout is on. The branch icon and name
+  in the thread's top row open the **Work in** menu. Until the first message, choose **Existing local checkout** or
   **Worktree**, which is a new worktree of the thread's own, named already, on a new branch made
   from the commit the project's checkout was at when you pressed **+**, without your uncommitted
   changes. Choosing it makes the worktree then, under that name; while it is being made the
@@ -214,8 +216,8 @@ Open a nested folder separately to use its own Makefile.
   .NET SDK (`dotnet` on the `PATH`).
 - Click a project to switch to it. Everything is per project: open files, terminals, running
   apps, Solution Explorer, configuration and startup selection. Switching never stops anything.
-  Clicking a project's row (or its number key) shows the project's own files: when its chat
-  showed a thread working elsewhere, the chat goes back to its list of threads.
+  Clicking a project's row or pressing its number key restores the last thread's workspace
+  when Chat is visible. With Chat hidden, it shows the project's original files.
 - Under each name, or as dots under it when folded: each active thread of the project's chat,
   as its header shows them (pulsing while it works, orange while it waits for you, blue when it
   finished unread, white for the thread the chat shows, hollow when idle), then each other
@@ -288,8 +290,7 @@ Open a nested folder separately to use its own Makefile.
   shows this machine; also in ☰ > File and the command palette) adds another machine's code-code: pick one used before, a `Host` of
   `~/.ssh/config`, or type `user@host`. The Lead panel then shows its Lead, and the
   Projects panel its projects, which follow the ones it has open (a project it opens joins
-  the list, one it closes leaves it). Back in the Lead panel's header comes back to this
-  machine.
+  the list, one it closes leaves it). Click **Back** in the Projects header to return to this machine.
 - The machines another machine added show under it, with their own Lead buttons: go on to their Leads and projects as far as they go. That machine's code-code
   connects to them for you, so it needs to reach them (with its own keys), not this one.
 - **+** on a machine's row has that machine's plugins' entries (**Open Solution...**), as

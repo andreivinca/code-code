@@ -1,23 +1,19 @@
 // Written for agent-chat, after the thread list of Agentloft's sidebar (crates/loft-ui/src/workspace.rs: `render_sidebar`, `thread_row`), Apache-2.0, at 3a35dcf: a search row like the panels' headers of the program it is in, a row that starts a new thread, then the threads of the window's folder with the newest first, each row with its agent, title, state, how many files it changed where it works and (for a window with no folder) project, and the connection at the foot only while it is not up.
-//! The window's list of threads. It is shown when the window opens and
-//! from the chat's Threads button; a new thread or a row opens the chat.
+//! The phone's thread list, reached on opening a project or navigating back.
 //! While it shows, the host counts again every [`CHANGES_POLL`] how many
 //! files each thread changed in the folder it works in.
 
 mod phone;
 
 use super::{ChatView, ListTitle};
-use crate::brand::agent_logo;
-use crate::press::ClaimsPress as _;
-use crate::spinner::Spinner;
 use crate::store::{ConnState, request_in};
-use crate::theme::{Palette, relative_time};
+use crate::theme::Palette;
 use gpui_kit::assets::IconName;
 use gpui_kit::component::input::Input;
 use gpui_kit::component::{Icon, Sizable as _, h_flex, v_flex};
 use gpui_kit::{
     AnyElement, Context, Div, FontWeight, Stateful, Task, InteractiveElement as _, IntoElement, ParentElement as _,
-    SharedString, StatefulInteractiveElement as _, Styled as _, TestSupportExt as _, Window, div,
+    SharedString, StatefulInteractiveElement as _, Styled as _, Window, div,
     prelude::FluentBuilder as _, px,
 };
 use loft_protocol::{Project, Request, Response, Thread, ThreadId, ThreadStatus};
@@ -69,20 +65,6 @@ pub(crate) fn row_title(thread: &Thread) -> String {
         }
         _ => thread.title.clone(),
     }
-}
-
-/// Up to two letters standing for a project: "acme-landing" → "AL".
-fn initials(name: &str) -> String {
-    let words: Vec<&str> = name
-        .split(|c: char| !c.is_alphanumeric())
-        .filter(|w| !w.is_empty())
-        .collect();
-    let letters: String = match words.as_slice() {
-        [] => "?".into(),
-        [one] => one.chars().take(2).collect(),
-        [first, second, ..] => first.chars().take(1).chain(second.chars().take(1)).collect(),
-    };
-    letters.to_uppercase()
 }
 
 /// "4m", "1h 12m": short enough for a row.
@@ -227,10 +209,12 @@ impl ChatView {
         }
     }
 
-    /// Back to the list: from the chat's Threads button, or from the program
-    /// that shows the chat (a phone's Back). Its threads are counted again once it
-    /// is drawn.
+    /// Phone Back returns to the list. Desktop stays on the conversation surface.
     pub fn show_threads(&mut self, cx: &mut Context<Self>) {
+        if self.search.is_none() {
+            cx.notify();
+            return;
+        }
         self.screen = Screen::Threads;
         self.listed_changes.asked_for.clear();
         cx.notify();
@@ -312,132 +296,6 @@ impl ChatView {
         Some(mark)
     }
 
-    /// The row of `thread`; an active one ends with a button that closes it.
-    fn thread_row(
-        &self,
-        thread: &Thread,
-        project: Option<&Project>,
-        selected: bool,
-        active: bool,
-        p: &Palette,
-        cx: &mut Context<Self>,
-    ) -> AnyElement {
-        let id = thread.id.clone();
-        let close_id = thread.id.clone();
-        let trailing: AnyElement = match thread.status {
-            ThreadStatus::Running => h_flex()
-                .gap_1()
-                .items_center()
-                .text_xs()
-                .text_color(p.accent)
-                .child(Spinner::new().xsmall().color(p.accent))
-                .child(format!(
-                    "Working {}",
-                    short_duration(now_ms() - thread.updated_at_ms)
-                ))
-                .into_any_element(),
-            ThreadStatus::WaitingApproval => div()
-                .px_1p5()
-                .rounded(px(5.))
-                .bg(p.warning_soft)
-                .text_xs()
-                .text_color(p.warning)
-                .child("Approve")
-                .into_any_element(),
-            ThreadStatus::Error => Icon::new(IconName::CircleAlert)
-                .xsmall()
-                .text_color(p.danger)
-                .into_any_element(),
-            _ if !thread.is_started() => h_flex()
-                .gap_1()
-                .items_center()
-                .text_xs()
-                .text_color(p.faint_foreground)
-                .child(Icon::new(IconName::SquarePen).xsmall())
-                .child("Draft")
-                .into_any_element(),
-            _ => div()
-                .text_xs()
-                .text_color(p.faint_foreground)
-                .child(relative_time(thread.updated_at_ms))
-                .into_any_element(),
-        };
-        let title = row_title(thread);
-        let changes = self.changes_mark(thread, p).map(|mark| mark.text_xs().test_support());
-        let close = active.then(|| {
-            div()
-                .id(SharedString::from(format!("close-thread-{}", thread.id)))
-                .flex_none()
-                .size(px(22.))
-                .rounded(px(5.))
-                .flex()
-                .items_center()
-                .justify_center()
-                .text_color(p.faint_foreground)
-                .hover(|d| d.bg(p.hover).text_color(p.foreground))
-                .tooltip(|window, cx| gpui_kit::component::tooltip::Tooltip::new("Close the thread").build(window, cx))
-                .child(Icon::new(IconName::Close).xsmall())
-                .claims_press()
-                .on_click(cx.listener(move |this, _, _, cx| {
-                    cx.stop_propagation();
-                    this.close_active(&close_id, cx);
-                }))
-        });
-        h_flex()
-            .id(SharedString::from(format!("thread-{}", thread.id)))
-            .gap_3()
-            .items_center()
-            .px_3()
-            .py_2()
-            .rounded(px(8.))
-            .cursor_pointer()
-            .when(selected, |d| d.bg(p.selected))
-            .hover(|d| d.bg(p.hover))
-            .child(div().flex_none().child(agent_logo(thread.harness.as_str(), px(16.), p)))
-            .child(
-                v_flex()
-                    .flex_1()
-                    .min_w_0()
-                    .gap_0p5()
-                    .child(
-                        div()
-                            .truncate()
-                            .text_sm()
-                            .font_weight(FontWeight::MEDIUM)
-                            .child(title),
-                    )
-                    .children(project.map(|pr| {
-                        h_flex()
-                            .gap_1p5()
-                            .items_center()
-                            .text_xs()
-                            .text_color(p.muted_foreground)
-                            .child(
-                                div()
-                                    .flex_none()
-                                    .size(px(16.))
-                                    .rounded(px(4.))
-                                    .bg(p.accent_soft)
-                                    .text_color(p.accent)
-                                    .flex()
-                                    .items_center()
-                                    .justify_center()
-                                    .text_size(px(8.))
-                                    .font_weight(FontWeight::BOLD)
-                                    .child(initials(&pr.name)),
-                            )
-                            .child(div().truncate().child(pr.name.clone()))
-                    })),
-            )
-            .children(changes)
-            .child(div().flex_none().child(trailing))
-            .children(close)
-            .claims_press()
-            .on_click(cx.listener(move |this, _, _, cx| this.open_listed(id.clone(), cx)))
-            .test_support()
-            .into_any_element()
-    }
-
     /// The list of threads, with its search, a button for a new thread and
     /// the connection at the foot.
     pub(super) fn render_threads(
@@ -446,7 +304,8 @@ impl ChatView {
         _window: &mut Window,
         cx: &mut Context<Self>,
     ) -> AnyElement {
-        let query = self.search.read(cx).value().to_string();
+        let search = self.search.clone().expect("only phone chats have a thread list");
+        let query = search.read(cx).value().to_string();
         let (threads, projects, conn, remote, selected, one_folder) = {
             let store = self.store.read(cx);
             let threads: Vec<Thread> = store.listed_threads().cloned().collect();
@@ -489,11 +348,8 @@ impl ChatView {
             active,
             searching,
         };
-        let list = match p.phone {
-            true => self.phone_list(&listing, p, cx),
-            false => self.desktop_list(&listing, p, cx),
-        };
-        let search = Input::new(&self.search)
+        let list = self.phone_list(&listing, p, cx);
+        let search = Input::new(&search)
             .appearance(false)
             .flex_1()
             .px_3()
@@ -535,70 +391,8 @@ impl ChatView {
             .into_any_element()
     }
 
-    /// The list as a desktop shows it: the button for a new thread, then the
-    /// threads, under a heading for the active ones and one for the closed
-    /// ones when any is active.
-    fn desktop_list(&self, listing: &Listing, p: &Palette, cx: &mut Context<Self>) -> AnyElement {
-        let mut list = v_flex().gap_px().px_2().py_2();
-        if !listing.searching {
-            list = list.child(self.new_thread_row(p, cx));
-        }
-        let sections = !listing.on_top.is_empty();
-        if sections {
-            list = list.child(section_label("Active", p));
-        }
-        for thread in listing.on_top.iter().chain(&listing.rest) {
-            if sections && listing.rest.first() == Some(thread) {
-                list = list.child(section_label("Closed", p));
-            }
-            list = list.child(self.thread_row(thread, listing.project(thread), listing.is_selected(thread), listing.is_active(thread), p, cx));
-        }
-        if listing.none_match() {
-            list = list.child(no_match(p));
-        }
-        list.into_any_element()
-    }
-
-    /// The row at the top of the list that starts a new thread: shaped as a thread's
-    /// row, filled with the accent so it stands out as the list's action.
-    fn new_thread_row(&self, p: &Palette, cx: &mut Context<Self>) -> AnyElement {
-        let fill = p.accent.opacity(crate::theme::GHOST_HOVER_OPACITY);
-        h_flex()
-            .id("new-thread")
-            .mb_1()
-            .gap_3()
-            .items_center()
-            .px_3()
-            .py_2()
-            .rounded(px(8.))
-            .bg(p.accent_soft)
-            .cursor_pointer()
-            .text_sm()
-            .font_weight(FontWeight::MEDIUM)
-            .text_color(p.foreground)
-            .hover(move |d| d.bg(fill))
-            .child(div().flex_none().text_color(p.accent).child(Icon::new(IconName::Plus).small()))
-            .child("New thread")
-            .claims_press()
-            .on_click(cx.listener(|this, _, _, cx| this.start_new(cx)))
-            .into_any_element()
-    }
 }
 
-/// The heading of a part of the list: its active threads, or its closed ones.
-fn section_label(label: &'static str, p: &Palette) -> AnyElement {
-    div()
-        .px_3()
-        .pt_2()
-        .pb_1()
-        .text_xs()
-        .font_weight(FontWeight::MEDIUM)
-        .text_color(p.faint_foreground)
-        .child(label)
-        .into_any_element()
-}
-
-/// What the list says when a search finds no thread.
 fn no_match(p: &Palette) -> AnyElement {
     div()
         .px_3()

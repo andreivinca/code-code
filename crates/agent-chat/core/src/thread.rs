@@ -118,6 +118,10 @@ pub(crate) enum ThreadCmd {
         effort: Option<String>,
         reply: Reply,
     },
+    SetActive {
+        activity: loft_protocol::ThreadActivity,
+        reply: Reply,
+    },
     Rename {
         title: String,
         reply: Reply,
@@ -520,6 +524,25 @@ impl ThreadActor {
                         .map(|_| Response::Ok)
                 };
                 let _ = reply.send(res);
+            }
+            ThreadCmd::SetActive { activity, reply } => {
+                use loft_protocol::ThreadActivity::*;
+                if activity == Import && self.thread.active_at_ms.is_some() {
+                    let _ = reply.send(Ok(Response::Ok));
+                    return;
+                }
+                let mut thread = self.thread.clone();
+                thread.active_at_ms = Some(match activity {
+                    Open | Import => now_ms(),
+                    Close => 0,
+                });
+                let result = self.core.commit(vec![Event::ThreadUpdated {
+                    thread: thread.clone(),
+                }]).map(|_| {
+                    self.thread = thread;
+                    Response::Ok
+                });
+                let _ = reply.send(result);
             }
             ThreadCmd::Rename { title, reply } => {
                 self.thread.title = title;
@@ -1315,6 +1338,10 @@ impl ThreadActor {
         if ordinal == 1 && self.thread.title == "New thread" {
             self.thread.title = title_from(&text);
             self.generate_title(&text, &attachments);
+        }
+        // An unattended job is visible while busy. Only chats keep it afterwards.
+        if self.thread.active_at_ms.is_some() {
+            self.thread.active_at_ms = Some(now);
         }
         self.thread.status = ThreadStatus::Running;
         self.thread.updated_at_ms = now;

@@ -126,7 +126,7 @@ impl WindowTools for DesktopWindowTools {
             json!({
                 "name": CLOSE_CHAT_THREAD,
                 "title": "Close a chat thread",
-                "description": "Close a thread of a project's chat in the window's Chat panel, as its × in the drop-down of the dots beside the Threads button does: it stops being active (it loses its dot) and stays in the chat's list of threads, where opening it makes it active again; its agent, its workspace and its files stay as they are. A thread becomes active when it shows in the panel (show_chat with `thread`) or starts working; one idle for a day closes by itself. Returns the chat's active threads left.",
+                "description": "Close a thread of a project's chat in the window's Chat panel, as its × in the title bar's active threads menu does: it stops being active until reopened; its agent, its workspace and its files stay as they are. A thread becomes active when it shows in the panel (show_chat with `thread`) or starts working; one idle for a day closes by itself. Returns the chat's active threads left.",
                 "inputSchema": {
                     "type": "object",
                     "properties": {
@@ -167,7 +167,13 @@ impl WindowTools for DesktopWindowTools {
         ]
     }
 
-    fn call(&self, name: &str, args: &ToolArgs) -> anyhow::Result<Value> {
+    fn call<'a>(&'a self, name: &'a str, args: &'a ToolArgs) -> std::pin::Pin<Box<dyn Future<Output = anyhow::Result<Value>> + 'a>> {
+        Box::pin(self.run(name, args))
+    }
+}
+
+impl DesktopWindowTools {
+    async fn run(&self, name: &str, args: &ToolArgs) -> anyhow::Result<Value> {
         let ide = self.ide.upgrade().ok_or_else(|| anyhow::anyhow!("code-code is closing"))?;
         match name {
             SET_LEAD_PANEL_VISIBILITY => {
@@ -204,7 +210,7 @@ impl WindowTools for DesktopWindowTools {
             }
             SET_PROJECTS_VIEW => ide.update(|ide| set_projects_view(ide, args)),
             SHOW_CHAT => ide.update(|ide| show_chat(ide, args)),
-            CLOSE_CHAT_THREAD => ide.update(|ide| close_chat_thread(ide, args)),
+            CLOSE_CHAT_THREAD => close_chat_thread(&ide, args).await,
             SHOW_LEAD => {
                 let machine = args.required_text("machine")?;
                 let machine = match machine.trim() {
@@ -275,9 +281,33 @@ fn show_chat(ide: &mut Ide, args: &ToolArgs) -> anyhow::Result<Value> {
 
 /// Close the thread `args` names of the chat of the project it names; returns the
 /// chat's active threads left.
-fn close_chat_thread(ide: &mut Ide, args: &ToolArgs) -> anyhow::Result<Value> {
-    let ix = ide.find_project(args.required_text("project")?)?;
-    let left = ide.close_chat_thread(ix, args.required_text("thread")?.trim())?;
-    let active: Vec<_> = left.iter().map(|active| json!({ "thread_id": active.thread, "unread": active.unread })).collect();
+async fn close_chat_thread(ide: &code_code_core::runtime::Model<Ide>, args: &ToolArgs) -> anyhow::Result<Value> {
+    use code_code_chat::threads::{self, Chat};
+    use code_code_core::kept_chats::ChatOwner;
+
+    let id = args.required_text("thread")?.trim();
+    let (project, chat, opening) = {
+        let ide = ide.read();
+        let ix = ide.find_project(args.required_text("project")?)?;
+        let entry = &ide.projects()[ix];
+        let project = entry.chat_project();
+        let dir = entry.dir().to_string_lossy().into_owned();
+        let elsewhere = ide.chat_threads_elsewhere(project.machine.as_deref(), &dir);
+        let chat = Chat { dir, owner: Some(project.path.to_string_lossy().into_owned()), elsewhere };
+        let opening = ide.open_chat(project.machine.as_deref());
+        (project, chat, opening)
+    };
+    let machine = project.machine.as_deref();
+    let owner = ChatOwner::Project(project.path);
+    let local = ide.read().active_chat_threads(machine, &chat.dir, &owner);
+    let listed = threads::close(opening.await?, chat.clone(), id.to_owned(), local.iter().any(|t| t.thread == id)).await?;
+    let mut left = ide.read().active_chat_threads(machine, &chat.dir, &owner);
+    left.retain(|t| t.thread != id);
+    ide.update(|ide| ide.set_active_chat_threads(machine, &chat.dir, &owner, left.clone()));
+    let active: Vec<_> = listed.as_array().into_iter().flatten().filter_map(|row| {
+        let thread = row["thread_id"].as_str()?;
+        let kept = left.iter().find(|t| t.thread == thread);
+        row["active"].as_bool().unwrap_or(kept.is_some()).then(|| json!({ "thread_id": thread, "unread": kept.is_some_and(|t| t.unread) }))
+    }).collect();
     Ok(json!({ "active": active }))
 }

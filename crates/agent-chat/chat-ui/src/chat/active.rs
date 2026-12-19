@@ -1,13 +1,7 @@
-//! The thread switch at the start of a thread's header: a group of buttons that
-//! go back to the list of threads (not on a phone, whose Back goes there), show the active threads (one dot each, opening a
-//! drop-down of them to switch to or close) and start a new thread. The drop-down opens
-//! while the pointer is over the dots or over it, and stays open once the dots are
-//! clicked, until a click elsewhere. In a desktop program's title bar the same buttons
-//! come in the other order: a new thread, the dots, then the list.
+//! The active thread switch shared by chat headers and the desktop title bar.
+//! Hover previews the list, clicking pins it, and + starts a thread.
 
-use std::rc::Rc;
 use std::time::Duration;
-
 
 use code_code_touch_kit::{SheetHeader, sheet_body, sheet_detail, sheet_group, sheet_row};
 use gpui_kit::assets::IconName;
@@ -68,22 +62,6 @@ const ACTIVE_LIST_WIDTH: gpui_kit::Pixels = px(400.);
 /// can cross from the dots to the drop-down.
 const HOVER_CLOSE_DELAY: Duration = Duration::from_millis(250);
 
-/// What the program showing the chat does before a button of the switch in its title
-/// bar acts: show the chat, which it may hide while the switch stays.
-pub type Reveal = Rc<dyn Fn(&mut gpui_kit::Window, &mut gpui_kit::App)>;
-
-/// Where the thread switch shows.
-#[derive(Clone)]
-pub(super) enum SwitchPlace {
-    /// At the start of the thread's header: back to the list (not on a phone), the
-    /// dots, a new thread.
-    Header,
-    /// In the title bar of the program showing the chat, after the thread's title: a
-    /// new thread, the dots, the list; the chat is revealed before a new thread or the
-    /// list shows.
-    TitleBar(Reveal),
-}
-
 /// How the drop-down of the active threads is open.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 enum ListOpen {
@@ -97,7 +75,7 @@ enum ListOpen {
 
 /// The drop-down of the active threads: how it is open, and where the pointer is.
 #[derive(Default)]
-pub(super) struct ActiveList {
+pub struct ActiveList {
     open: ListOpen,
     over_dots: bool,
     over_list: bool,
@@ -110,31 +88,40 @@ impl ActiveList {
         self.open != ListOpen::Closed
     }
 
-    fn close(&mut self) {
+    pub(super) fn close(&mut self) {
         self.open = ListOpen::Closed;
         self.over_list = false;
         self.closing = None;
     }
 }
 
-impl ChatView {
-    /// The active threads as the switch shows them, the latest to become active first.
-    fn dots(&self, cx: &gpui_kit::App) -> Vec<ActiveDot> {
-        let store = self.store.read(cx);
-        let shown = store.selected.as_ref();
-        store.active_threads().into_iter().map(|(active, thread)| ActiveDot::of(&active, thread, shown)).collect()
-    }
+/// A switch can span projects, so each row carries its own navigation target.
+pub struct SwitchRow<T> {
+    pub dot: ActiveDot,
+    pub owner: T,
+    pub project: Option<String>,
+    pub key: String,
+}
 
-    /// The thread switch, as a phone's top bar groups its buttons: each part its own
-    /// surface, a gap apart, round at the group's ends. In the header: back to the list,
-    /// except on a phone, whose Back goes there; the active threads' dots, at least as
-    /// wide as the new thread's button; a new thread. In a title bar: a new thread, the
-    /// dots, the list. The parts are filled on the button itself: a custom look fills
-    /// with a fifth of its color only.
-    pub(super) fn render_thread_switch(&self, place: SwitchPlace, p: &Palette, cx: &mut Context<Self>) -> AnyElement {
+pub trait ThreadSwitch: Sized + 'static {
+    const IN_HEADER: bool;
+    type Owner: Clone + 'static;
+    fn list(&self) -> &ActiveList;
+    fn list_mut(&mut self) -> &mut ActiveList;
+    fn rows(&self, cx: &gpui_kit::App) -> Vec<SwitchRow<Self::Owner>>;
+    fn select(&mut self, owner: &Self::Owner, id: ThreadId, cx: &mut Context<Self>);
+    fn close(&mut self, owner: &Self::Owner, id: &ThreadId, cx: &mut Context<Self>);
+    fn close_idle(&mut self, cx: &mut Context<Self>);
+    fn create(&mut self, cx: &mut Context<Self>);
+
+    fn render_thread_switch(&mut self, p: &Palette, cx: &mut Context<Self>) -> AnyElement {
+        let header = Self::IN_HEADER && !p.phone;
         let size = SwitchSize::of(p);
-        let dots = self.dots(cx);
-        let count = usize::from(!p.phone) + usize::from(!dots.is_empty()) + 1;
+        let dots = self.rows(cx);
+        if dots.is_empty() {
+            self.list_mut().close();
+        }
+        let count = usize::from(!dots.is_empty()) + 1;
         let fill = match p.phone {
             true => p.background,
             false => p.foreground.opacity(DESKTOP_FILL_OPACITY),
@@ -145,45 +132,20 @@ impl ChatView {
         };
         let look = p.ghost.color(fill).foreground(p.foreground).hover(pressed).active(pressed);
         let shaped = |button: Button, ix: usize| code_code_touch_kit::grouped_button(button.custom(look).bg(fill), ix, count, size.height);
-        let reveal = match place {
-            SwitchPlace::Header => None,
-            SwitchPlace::TitleBar(reveal) => Some(reveal),
-        };
-        let in_title_bar = reveal.is_some();
-        let (list_ix, dots_ix, new_ix) = match in_title_bar {
-            false => (0, usize::from(!p.phone), count - 1),
-            true => (count - 1, 1, 0),
-        };
-        let show_threads = (!p.phone).then(|| {
-            let button = match reveal {
-                None => Button::new("show-threads").icon(Icon::new(IconName::ChevronLeft).small()).label("Threads").pl(px(8.)),
-                Some(_) => Button::new("show-threads").label("Threads").pl(px(12.)),
-            };
-            let reveal = reveal.clone();
-            shaped(button.pr(px(12.)), list_ix)
-                .tooltip("All threads")
-                .on_click(cx.listener(move |this, _, window, cx| {
-                    if let Some(reveal) = &reveal {
-                        reveal(window, cx);
-                    }
-                    this.show_threads(cx);
-                }))
-                .into_any_element()
-        });
         let dots = (!dots.is_empty()).then(|| {
-            let trigger = shaped(Button::new("active-threads").px(size.dots_padding).min_w(size.height).child(dots_label(&dots, p)), dots_ix);
+            let trigger = shaped(Button::new(if header { "header-active-threads" } else { "active-threads" }).px(size.dots_padding).min_w(size.height).child(dots_label(&dots, p)), 0);
             if p.phone {
                 trigger.on_click(cx.listener(|_, _, window, cx| {
                     let view = cx.entity();
                     code_code_touch_kit::bottom_sheet(window, cx, |_| {}, move |_, cx| {
                         let p = Palette::of(cx);
                         let (rows, close_idle) = view.update(cx, |chat, cx| {
-                            let rows = chat.dots(cx).into_iter().map(|dot| chat.render_active_row(dot, &p, cx)).collect::<Vec<_>>();
+                            let rows = chat.rows(cx).into_iter().map(|dot| chat.render_active_row(dot, &p, cx)).collect::<Vec<_>>();
                             let close_idle = code_code_touch_kit::pressable(
                                 "close-idle", h_flex().items_center().text_color(p.accent).child("Close idle"),
                                 p.touch, p.accent, cx.listener(|this, _, window, cx| {
                                     code_code_touch_kit::close_bottom_sheet(window, cx);
-                                    this.store.update(cx, |store, cx| store.close_idle(cx));
+                                    this.close_idle(cx);
                                 }),
                             );
                             (rows, close_idle)
@@ -208,19 +170,11 @@ impl ChatView {
             true => plus.size(PHONE_ICON_SIZE),
             false => plus.small(),
         };
-        let new_thread = shaped(Button::new("new-thread-button").icon(plus).w(size.height), new_ix)
+        let new_thread = shaped(Button::new(if header { "header-new-thread" } else { "new-thread-button" }).icon(plus).w(size.height), count - 1)
             .tooltip("New thread")
-            .on_click(cx.listener(move |this, _, window, cx| {
-                if let Some(reveal) = &reveal {
-                    reveal(window, cx);
-                }
-                this.start_new(cx);
-            }))
+            .on_click(cx.listener(|this, _, _, cx| this.create(cx)))
             .into_any_element();
-        let parts: Vec<AnyElement> = match in_title_bar {
-            true => [new_thread].into_iter().chain(dots).chain(show_threads).collect(),
-            false => show_threads.into_iter().chain(dots).chain([new_thread]).collect(),
-        };
+        let parts: Vec<_> = dots.into_iter().chain([new_thread]).collect();
         code_code_touch_kit::button_group(parts, size.height).into_any_element()
     }
 
@@ -230,14 +184,15 @@ impl ChatView {
         let popover = Popover::new("active-threads-popover")
             .anchor(gpui_kit::Anchor::TopLeft)
             .p_0()
-            .open(self.active_list.is_open())
+            .open(self.list().is_open())
             .on_open_change(cx.listener(|this, open: &bool, _, cx| this.on_list_open_change(*open, cx)))
             .trigger(trigger)
             .content(move |_, window, cx| {
                 let p = Palette::of(cx);
+                let height = window.viewport_size().height * 0.7;
                 let width = ACTIVE_LIST_WIDTH.min(window.viewport_size().width - p.gutter * 2.);
                 match view.upgrade() {
-                    Some(view) => view.update(cx, |view, cx| view.render_active_list(width, &p, cx)),
+                    Some(view) => view.update(cx, |view, cx| view.render_active_list(width, height, &p, cx)),
                     None => div().into_any_element(),
                 }
             });
@@ -245,7 +200,7 @@ impl ChatView {
             .id("active-threads-dots")
             .h_full()
             .on_hover(cx.listener(|this, hovered: &bool, _, cx| {
-                this.active_list.over_dots = *hovered;
+                this.list_mut().over_dots = *hovered;
                 this.follow_pointer(cx);
             }))
             .child(popover)
@@ -255,7 +210,7 @@ impl ChatView {
     /// The pointer came over the dots or the drop-down, or left them: it opens the
     /// drop-down, which closes a moment after it left both, unless it was clicked open.
     fn follow_pointer(&mut self, cx: &mut Context<Self>) {
-        let list = &mut self.active_list;
+        let list = self.list_mut();
         let over = list.over_dots || list.over_list;
         match (list.open, over) {
             (ListOpen::Closed, true) => {
@@ -267,9 +222,9 @@ impl ChatView {
                 list.closing = Some(cx.spawn(async move |this, cx| {
                     cx.background_executor().timer(HOVER_CLOSE_DELAY).await;
                     let _ = this.update(cx, |this, cx| {
-                        let list = &this.active_list;
+                        let list = this.list();
                         if list.open == ListOpen::Hovered && !list.over_dots && !list.over_list {
-                            this.active_list.close();
+                            this.list_mut().close();
                             cx.notify();
                         }
                     });
@@ -284,7 +239,7 @@ impl ChatView {
     /// or on the dots again). A click on the dots of a drop-down the pointer opened keeps
     /// it open.
     fn on_list_open_change(&mut self, open: bool, cx: &mut Context<Self>) {
-        let list = &mut self.active_list;
+        let list = self.list_mut();
         match (open, list.open) {
             (true, _) => {
                 list.open = ListOpen::Pinned;
@@ -298,8 +253,8 @@ impl ChatView {
 
     /// The drop-down of the active threads: each with its dot, agent, title and state,
     /// a click on one opens it and its × closes it; `width` wide.
-    fn render_active_list(&self, width: gpui_kit::Pixels, p: &Palette, cx: &mut Context<Self>) -> AnyElement {
-        let dots = self.dots(cx);
+    fn render_active_list(&self, width: gpui_kit::Pixels, height: gpui_kit::Pixels, p: &Palette, cx: &mut Context<Self>) -> AnyElement {
+        let dots = self.rows(cx);
         let header = h_flex()
             .items_center()
             .px_3()
@@ -310,13 +265,13 @@ impl ChatView {
             .child(div().flex_1().child("ACTIVE THREADS"))
             .child(
                 div()
-                    .id("close-idle")
+                    .id("close-idle").test_support()
                     .cursor_pointer()
                     .text_color(p.muted_foreground)
                     .hover(|d| d.text_color(p.foreground))
                     .claims_press()
                     .on_click(cx.listener(|this, _, _, cx| {
-                        this.store.update(cx, |store, cx| store.close_idle(cx));
+                        this.close_idle(cx);
                     }))
                     .child("Close idle"),
             );
@@ -325,16 +280,19 @@ impl ChatView {
             .w(width)
             .pb_1p5()
             .on_hover(cx.listener(|this, hovered: &bool, _, cx| {
-                this.active_list.over_list = *hovered;
+                this.list_mut().over_list = *hovered;
                 this.follow_pointer(cx);
             }))
             .child(header)
-            .children(dots.into_iter().map(|dot| self.render_active_row(dot, p, cx)))
+            .child(v_flex().id("active-threads-scroll").max_h(height).overflow_y_scroll()
+                .children(dots.into_iter().map(|dot| self.render_active_row(dot, p, cx))))
             .into_any_element()
     }
 
     /// The row of an active thread in the drop-down.
-    fn render_active_row(&self, dot_of: ActiveDot, p: &Palette, cx: &mut Context<Self>) -> AnyElement {
+    fn render_active_row(&self, row: SwitchRow<Self::Owner>, p: &Palette, cx: &mut Context<Self>) -> AnyElement {
+        let SwitchRow { dot: dot_of, owner, project, key } = row;
+        let close_owner = owner.clone();
         let phone = p.phone;
         let (open_id, close_id) = (dot_of.id.clone(), dot_of.id.clone());
         let word = dot_of.state.word().map(|word| {
@@ -345,7 +303,7 @@ impl ChatView {
             }
         });
         let close = div()
-            .id(SharedString::from(format!("close-active-{}", dot_of.id)))
+            .id(SharedString::from(format!("close-active-{key}"))).test_support()
             .flex_none()
             .size(if phone { p.touch } else { px(20.) })
             .rounded(px(5.))
@@ -362,13 +320,13 @@ impl ChatView {
                 if phone {
                     code_code_touch_kit::close_bottom_sheet(window, cx);
                 }
-                this.close_active(&close_id, cx);
+                this.close(&close_owner, &close_id, cx);
             }));
-        let id = SharedString::from(format!("active-{}", dot_of.id));
+        let id = SharedString::from(format!("active-{key}"));
         let content = if phone {
             sheet_row().min_h(px(56.)).pr(px(6.)).py_0()
         } else {
-            h_flex().mx_1p5().px_2().py_1p5()
+            h_flex().flex_none().mx_1p5().px_2().py_1p5()
         };
         let content = content.gap_2()
             .items_center()
@@ -378,23 +336,21 @@ impl ChatView {
             .when(!phone, |row| row.hover(|d| d.bg(p.hover)))
             .child(dot(dot_of.state, p))
             .child(div().flex_none().child(agent_logo(&dot_of.harness, px(16.), p)))
-            .child(
-                div()
-                    .flex_1()
-                    .min_w_0()
-                    .truncate()
+            .child(v_flex().flex_1().min_w_0()
+                .child(div().truncate()
                     .when(!phone, |d| d.text_sm())
                     .when(dot_of.state == DotState::Unread || (phone && dot_of.state == DotState::Shown), |d| d.font_weight(FontWeight::SEMIBOLD))
-                    .child(dot_of.title),
-            )
+                    .child(dot_of.title))
+                .children(project.map(|name| div().truncate().text_xs().text_color(p.muted_foreground).child(name))))
             .children(word)
             .child(close);
         let open = cx.listener(move |this, _, window, cx| {
             if phone {
                 code_code_touch_kit::close_bottom_sheet(window, cx);
             }
-            this.active_list.close();
-            this.open_listed(open_id.clone(), cx);
+            this.list_mut().close();
+            this.select(&owner, open_id.clone(), cx);
+            cx.notify();
         });
         if phone {
             code_code_touch_kit::pressable(id, content, p.touch, p.foreground, open)
@@ -402,10 +358,46 @@ impl ChatView {
             content.id(id).claims_press().on_click(open).test_support().into_any_element()
         }
     }
+}
 
+impl ThreadSwitch for ChatView {
+    const IN_HEADER: bool = true;
+    type Owner = ();
+
+    fn list(&self) -> &ActiveList { &self.active_list }
+    fn list_mut(&mut self) -> &mut ActiveList { &mut self.active_list }
+
+    fn rows(&self, cx: &gpui_kit::App) -> Vec<SwitchRow<()>> {
+        let store = self.store.read(cx);
+        store.active_threads().into_iter().map(|(active, thread)| SwitchRow {
+            dot: ActiveDot::of(&active, thread, store.selected.as_ref()),
+            owner: (),
+            project: None,
+            key: thread.id.0.clone(),
+        }).collect()
+    }
+
+    fn select(&mut self, _: &(), id: ThreadId, cx: &mut Context<Self>) {
+        self.open_listed(id, cx);
+    }
+
+    fn close(&mut self, _: &(), id: &ThreadId, cx: &mut Context<Self>) {
+        self.close_active(id, cx);
+    }
+
+    fn close_idle(&mut self, cx: &mut Context<Self>) {
+        self.store.update(cx, |store, cx| store.close_idle(cx));
+    }
+
+    fn create(&mut self, cx: &mut Context<Self>) {
+        self.start_new(cx);
+    }
+}
+
+impl ChatView {
     /// Close the active thread `id`; when it is the one shown, the next active thread
-    /// shows, else the list.
-    pub(super) fn close_active(&mut self, id: &ThreadId, cx: &mut Context<Self>) {
+    /// shows if there is one.
+    pub fn close_active(&mut self, id: &ThreadId, cx: &mut Context<Self>) {
         let shown = self.shown_thread(cx).as_ref() == Some(id);
         self.store.update(cx, |store, cx| store.close_active(id, cx));
         if !shown {
@@ -416,6 +408,9 @@ impl ChatView {
             Some(next) => self.open_listed(next, cx),
             None => {
                 self.active_list.close();
+                if self.search.is_none() {
+                    self.store.update(cx, |store, cx| store.clear_selection(cx));
+                }
                 self.show_threads(cx);
             }
         }
@@ -423,8 +418,8 @@ impl ChatView {
 }
 
 /// The dots of the active threads, at most so many, with how many more there are.
-fn dots_label(dots: &[ActiveDot], p: &Palette) -> gpui_kit::Div {
-    let states: Vec<DotState> = dots.iter().map(|dot| dot.state).collect();
+fn dots_label<T>(dots: &[SwitchRow<T>], p: &Palette) -> gpui_kit::Div {
+    let states: Vec<DotState> = dots.iter().map(|row| row.dot.state).collect();
     let shown = shown_dots(&states);
     let hidden = dots.len() - shown.len();
     h_flex()

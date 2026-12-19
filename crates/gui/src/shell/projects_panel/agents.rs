@@ -51,6 +51,10 @@ impl AgentWatch {
         }
     }
 
+    pub(super) fn store(&self, machine: &Option<String>) -> Option<&Entity<AppStore>> {
+        self.hosts.get(machine).map(|watch| &watch.store)
+    }
+
     /// How many agents work now, on all the machines watched: in a turn, or waiting on an
     /// approval.
     pub(super) fn working(&self, cx: &App) -> usize {

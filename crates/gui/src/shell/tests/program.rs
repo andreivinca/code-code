@@ -133,8 +133,8 @@ fn an_unavailable_worktree_blocks_f5_in_the_previous_checkout(cx: &mut TestAppCo
     let fixture = Fixture::with_plugins(Plugins::new(vec![Box::new(ProgramPlugin)], vec![]), cx);
     let (first, worktree, _) = fixture.two_threads(cx);
     git(&fixture.app, &["worktree", "remove", "--force", worktree.to_str().unwrap()]);
-    fixture.show_threads(cx);
-    fixture.click(format!("thread-{first}"), cx);
+    fixture.show_active_threads(cx);
+    fixture.click(format!("active-{first}"), cx);
     fixture.until("worktree unavailable", cx, |this, cx| this.notice(cx).as_deref() == Some("This thread's workspace cannot be opened"));
     assert!(!press(&fixture, "f5", cx));
     assert!(!press(&fixture, "ctrl-f5", cx));

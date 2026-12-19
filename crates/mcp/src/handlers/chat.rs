@@ -29,7 +29,9 @@ pub(super) async fn list_chat_threads(ide: &Model<Ide>, target: &Target) -> anyh
     let mut listed = threads::list(open_here()?, chat).await?;
     for row in listed.as_array_mut().into_iter().flatten() {
         let id = row["thread_id"].as_str().unwrap_or_default();
-        row["active"] = Value::Bool(active.iter().any(|thread| thread.thread == id));
+        if row["active"].is_null() {
+            row["active"] = Value::Bool(active.iter().any(|thread| thread.thread == id));
+        }
     }
     Ok(listed)
 }

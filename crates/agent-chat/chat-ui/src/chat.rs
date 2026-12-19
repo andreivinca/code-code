@@ -1,4 +1,4 @@
-// Taken from Agentloft (https://github.com/agentloft/agentloft, Apache-2.0) at 3a35dcf: crates/loft-ui/src/workspace.rs (`render_thread`, `composer_for`, `submit`, `steer_or_approve`, `ask_forms_for`, `answer`, `round_button`, `composer_placeholder`, the composer's attachments, pastes, completion, model picker and context ring), and changed: one thread in its own window, without sidebar, panels, dictation, notes, the Prompt Library or the app's own commands, and its shortcuts in a key context of their own (`AgentChat`), and a header with a labelled Threads button that counts the folder's threads at work while another than the one shown is, and an Artifacts menu of the thread's artifacts and subagents (`work.rs`), and a flat composer on desktop and a floating composer on phones, and the turn map's ticks within the conversation's height, and on a phone a composer row of only a round attach button, a pill of the model that opens its sheet, and send, which takes stop's place while the agent works once a message is typed, to queue it, and the thread switch in a desktop program's title bar instead of the header (`title.rs`), and where the thread works beside its title (`destination.rs`).
+// Taken from Agentloft (https://github.com/agentloft/agentloft, Apache-2.0) at 3a35dcf: crates/loft-ui/src/workspace.rs (`render_thread`, `composer_for`, `submit`, `steer_or_approve`, `ask_forms_for`, `answer`, `round_button`, `composer_placeholder`, the composer's attachments, pastes, completion, model picker and context ring), and changed: one thread in its own window, without sidebar, panels, dictation, notes, the Prompt Library or the app's own commands, and its shortcuts in a key context of their own (`AgentChat`), and a header with an Artifacts menu of the thread's artifacts and subagents (`work.rs`), and a flat composer on desktop and a floating composer on phones, and the turn map's ticks within the conversation's height, and on a phone a composer row of only a round attach button, a pill of the model that opens its sheet, and send, which takes stop's place while the agent works once a message is typed, to queue it, and the thread switch in a desktop program's title bar instead of the header (`active.rs`), and where the thread works beside its title (`destination.rs`).
 //! The chat window: the thread's timeline, the approvals and questions
 //! waiting for you, and the composer under them.
 
@@ -7,11 +7,9 @@ mod compose;
 mod destination;
 mod find;
 pub(crate) mod threads;
-mod title;
 mod work;
 
-pub use active::Reveal;
-pub use title::TitleSwitch;
+pub use active::{ActiveList, SwitchRow, ThreadSwitch};
 
 use self::threads::Screen;
 use crate::items::render_row;
@@ -132,7 +130,7 @@ pub struct ChatView {
     /// The list of threads or one thread's chat.
     screen: Screen,
     /// The list's search box.
-    search: Entity<InputState>,
+    search: Option<Entity<InputState>>,
     /// What the program that shows the chat puts at the end of the top row
     /// (the list's search row, a thread's header): a button that hides its
     /// panel, say. `None` in a window of the chat's own.
@@ -149,9 +147,9 @@ pub struct ChatView {
     /// How many files the listed threads changed (`chat/threads.rs`).
     listed_changes: threads::ListedChanges,
     /// Has those counted again while the list shows.
-    _changes_poll: gpui_kit::Task<()>,
+    _changes_poll: Option<gpui_kit::Task<()>>,
     /// Whether the program showing the chat shows the thread switch in its title bar
-    /// (`chat/title.rs`), so the header leaves it out.
+    /// so the header leaves it out.
     switch_in_title_bar: bool,
     _subs: Vec<Subscription>,
 }
@@ -173,17 +171,21 @@ impl ChatView {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> Self {
-        let search = cx.new(|cx| InputState::new(window, cx).placeholder("Search threads"));
-        let subs = vec![
+        let mut subs = vec![
             cx.observe(&store, |_, _, cx| cx.notify()),
             cx.subscribe_in(&store, window, Self::on_store_event),
-            cx.subscribe_in(&search, window, |_, _, event, _, cx| {
+        ];
+        let phone = crate::layout::Layout::of(cx).is_phone();
+        let search = phone.then(|| {
+            let search = cx.new(|cx| InputState::new(window, cx).placeholder("Search threads"));
+            subs.push(cx.subscribe_in(&search, window, |_, _, event, _, cx| {
                 if matches!(event, InputEvent::Change) {
                     cx.notify();
                 }
-            }),
-        ];
-        let changes_poll = Self::poll_listed_changes(cx);
+            }));
+            search
+        });
+        let changes_poll = phone.then(|| Self::poll_listed_changes(cx));
         Self {
             store,
             composers: HashMap::new(),
@@ -209,7 +211,7 @@ impl ChatView {
             work_seen: HashMap::new(),
             work_shown: None,
             progress: None,
-            screen: if on_list { Screen::Threads } else { Screen::Chat },
+            screen: if phone && on_list { Screen::Threads } else { Screen::Chat },
             search,
             header_end: None,
             header_start: None,
@@ -220,6 +222,11 @@ impl ChatView {
             switch_in_title_bar: false,
             _subs: subs,
         }
+    }
+
+    /// The desktop project switch lives above the panel.
+    pub fn move_switch_to_title_bar(&mut self) {
+        self.switch_in_title_bar = true;
     }
 
     /// Put what `end` makes at the end of the top row from now on: the list's
@@ -261,6 +268,10 @@ impl ChatView {
         cx: &mut Context<Self>,
     ) {
         match event {
+            StoreEvent::ActiveThreadClosed => {
+                self.active_list.close();
+                self.show_threads(cx);
+            }
             StoreEvent::Notify { message, error } => {
                 self.notice = Some((message.clone(), *error));
                 cx.notify();
@@ -2392,9 +2403,9 @@ impl ChatView {
     /// program's title bar shows it, and at the other end where the thread works (on a
     /// phone both on a row of their own below, where the header's buttons leave them
     /// room), and the host being reached while it isn't.
-    fn render_header(&self, title: String, p: &Palette, cx: &mut Context<Self>) -> AnyElement {
+    fn render_header(&mut self, title: String, p: &Palette, cx: &mut Context<Self>) -> AnyElement {
         let work = self.render_work_menu(p, cx);
-        let switch = (!self.switch_in_title_bar).then(|| self.render_thread_switch(active::SwitchPlace::Header, p, cx));
+        let switch = (!self.switch_in_title_bar).then(|| self.render_thread_switch(p, cx));
         let destination = self.render_destination(p, cx);
         let title = div()
             .min_w_0()
@@ -2547,7 +2558,16 @@ impl ChatView {
     }
 
     /// No thread yet: connecting, or why the host can't be reached.
-    fn render_waiting(&self, p: &Palette, cx: &mut Context<Self>) -> AnyElement {
+    fn render_waiting(&self, p: &Palette, window: &Window, cx: &mut Context<Self>) -> AnyElement {
+        // Only a visible desktop chat should create a thread. Recheck after
+        // rendering in case another action selected or started one meanwhile.
+        if !p.phone && self.store.read(cx).needs_thread() {
+            cx.defer_in(window, |this, _, cx| {
+                if this.store.read(cx).needs_thread() {
+                    this.start_new(cx);
+                }
+            });
+        }
         let why = match &self.store.read(cx).conn {
             ConnState::Disconnected(why) => Some(why.clone()),
             _ => None,
@@ -2575,7 +2595,7 @@ impl Render for ChatView {
                 let header = self.render_header(self.selected_title(cx), &p, cx);
                 let body = match self.store.read(cx).selected_thread() {
                     Some(thread) => self.render_thread(thread, &p, window, cx),
-                    None => self.render_waiting(&p, cx),
+                    None => self.render_waiting(&p, window, cx),
                 };
                 (Some(header), body)
             }

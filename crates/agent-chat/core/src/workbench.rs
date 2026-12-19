@@ -152,6 +152,7 @@ impl Core {
                     "thread_id": t.id, "title": t.title, "project": project,
                     "harness": t.harness, "status": t.status, "updated_at_ms": t.updated_at_ms,
                     "workspace": project_threads::workspace_json(t),
+                    "active": t.shared_activity(loft_store::now_ms()),
                 })
             })
             .collect();

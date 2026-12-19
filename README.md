@@ -39,18 +39,17 @@ JavaScript code intelligence from TypeScript's. Runs on Windows and Linux.
   is a tree that follows the Lead: the projects of the machine whose Lead you see, kept in step
   with the ones it has open, then each machine it added, with the computer's name (`user@host`)
   and a button that shows its Lead in the Lead panel, to talk to. Expanded, a machine shows its
-  projects and the machines it added, whose projects and Leads you can go on to through it (`../buildbox`, two hops away), with no keys copied anywhere. Back in the
-  Lead's header goes one step up. Its projects run there, and both machines
+  projects and the machines it added, whose projects and Leads you can go on to through it (`../buildbox`, two hops away), with no keys copied anywhere. **Back** in the
+  Projects header goes one step up. Its projects run there, and both machines
   share their live workspaces: files, terminals, builds and debugging.
 - **Chat with coding agents** (the chat button on a project's row, or **View: Toggle Chat**):
   a Chat panel right of the Projects panel with the project's conversation with Claude Code,
   Codex or another agent working in its folder: streaming answers, tool calls, approvals and
   questions, a composer with files, images, `/` commands and `@` mentions, the model picker
-  and find (Ctrl+F). It opens where it was left: the thread that was open, or the list of threads, as Agentloft's sidebar has it (search,
-  each thread's agent, title and state), with only the threads of the project's folder; the purple **New thread** row at its top starts one, a row opens its chat,
-  and the chat's Threads button goes back to the list. Beside it, one dot for each active thread (one that showed or
-  worked, until it is closed or sits idle for a day; the list shows them first) opens a drop-down to switch to one or
-  close it, and **+** starts a new thread. The agents run in agent-chat's host on the project's machine, so for a project
+  and find (Ctrl+F). The dots in the title bar open a menu of active threads across all open
+  projects. Choose a thread to switch to its project and workspace, or click its **×** to close
+  it. The **+** to the right of the dots starts a thread in the current project.
+  The agents run in agent-chat's host on the project's machine, so for a project
   of another machine only messages and events cross the network and typing never waits for
   it. The chat comes from agent-chat, which takes it from
   [Agentloft](https://github.com/agentloft/agentloft) (Apache-2.0).
@@ -211,7 +210,7 @@ The window adds tools for its own layout:
 | `set_projects_view` | Search the Projects panel, and expand or collapse its machines |
 | `show_lead` | Show this machine's Lead, or another machine's, in the Lead panel, and its projects in the Projects panel |
 | `show_chat` | Show a project's chat in the Chat panel, at one of its threads, or hide it |
-| `close_chat_thread` | Close an active thread of a project's chat (it loses its dot by the Threads button) |
+| `close_chat_thread` | Close an active thread of a project's chat (it leaves the active threads menu) |
 | `open_in_browser` | Show an HTML file in this computer's browser, as Open in Browser above its tab does |
 
 Those, and the tools that only change what a project shows (`open_file`, navigation,

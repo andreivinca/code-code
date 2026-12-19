@@ -14,5 +14,5 @@ pub trait WindowTools {
     fn definitions(&self) -> Vec<Value>;
 
     /// Run the tool called `name`.
-    fn call(&self, name: &str, args: &ToolArgs) -> anyhow::Result<Value>;
+    fn call<'a>(&'a self, name: &'a str, args: &'a ToolArgs) -> std::pin::Pin<Box<dyn Future<Output = anyhow::Result<Value>> + 'a>>;
 }

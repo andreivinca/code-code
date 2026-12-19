@@ -3,11 +3,9 @@
 //! the machine the project is on, in its folder; the view is that host's client
 //! here, so what is typed stays here and only messages and events cross to another
 //! machine. The button on a project's row shows its chat; the engine remembers which.
-//! The window's title bar shows the thread switch of the chat of the project shown,
-//! whether the panel shows or not.
+//! The title bar can switch projects and threads even while the panel is hidden.
 
 use std::collections::HashMap;
-use std::rc::Rc;
 
 use agent_chat_ui::project_threads::CreationState;
 use agent_chat_ui::store::ProjectGit;
@@ -18,9 +16,7 @@ use code_code_core::ide::ChatSelection;
 use code_code_core::events::WorkspaceId;
 use code_code_core::runtime::Model;
 use code_code_core::state::{ChatProject, SharedState};
-use agent_chat_ui::chat::Reveal;
-use gpui_kit::component::button::Button;
-use gpui_kit::component::{IconName, Sizable as _, h_flex, v_flex};
+use gpui_kit::component::v_flex;
 use gpui_kit::*;
 use loft_protocol::ThreadId;
 
@@ -28,7 +24,6 @@ use super::Shell;
 use super::agent_chat::{AgentChat, ChatOf};
 use super::column::{self, ResizeDrag};
 use crate::theme;
-use crate::ui::buttons;
 
 const MIN_PANEL_WIDTH: Pixels = px(320.);
 const MAX_PANEL_WIDTH: Pixels = px(1200.);
@@ -43,16 +38,6 @@ pub struct ShownChat {
     pub dir: String,
     /// Where the project is in the engine's list.
     pub index: usize,
-}
-
-/// What a chat asked to show from the title bar while it was not open yet does once
-/// it shows.
-#[derive(Clone, Copy, PartialEq, Eq)]
-pub(super) enum WhenShown {
-    /// Start a new thread, once it knows how to make it.
-    NewThread,
-    /// Show its list of threads.
-    Threads,
 }
 
 /// The Chat panel. Shared by every workspace view, which places it in its layout
@@ -70,12 +55,10 @@ pub struct ChatPanel {
     pub(super) chats: HashMap<ChatProject, AgentChat>,
     /// The project whose chat shows; `None` while the panel is hidden.
     shown: Option<ChatProject>,
-    /// The project shown, whose chat's switch the title bar shows; `None` with no project
-    /// shown.
+    /// The active project, even when the chat is hidden.
     active: Option<ChatProject>,
-    /// The project whose chat does what was asked of it while it was hidden and not
-    /// open yet, once it shows.
-    when_shown: Option<(ChatProject, WhenShown)>,
+    /// A new thread requested before its project chat was opened.
+    new_when_shown: Option<ChatProject>,
     /// The branch of each loaded workspace and how many files it changed, as its
     /// Changes panel read them last; the Artifacts menu of the chat whose project shows
     /// it lists them.
@@ -89,7 +72,7 @@ impl ChatPanel {
     /// The panel at the width it had last time, showing nothing yet.
     pub(super) fn new(shell: WeakEntity<Shell>, ide: Model<Ide>, opener: Opener, state: SharedState) -> Self {
         let width = state.borrow().chat_width.map(px).unwrap_or(px(460.)).clamp(MIN_PANEL_WIDTH, MAX_PANEL_WIDTH);
-        Self { shell, ide, state, width, opener, chats: HashMap::new(), shown: None, active: None, when_shown: None, git: HashMap::new(), shown_workspace: None }
+        Self { shell, ide, state, width, opener, chats: HashMap::new(), shown: None, active: None, new_when_shown: None, git: HashMap::new(), shown_workspace: None }
     }
 
     pub fn width(&self) -> Pixels {
@@ -103,12 +86,12 @@ impl ChatPanel {
 
     /// Show the chat of `active`, the project shown, when `visible`, connecting to its
     /// machine's host the first time, open at `thread` when one is given; else hide the
-    /// panel, the title bar still naming the thread of `active`'s chat. The chats of
+    /// panel while keeping the selection. The chats of
     /// projects no longer `listed` go.
     pub(super) fn show(&mut self, active: Option<ShownChat>, visible: bool, selection: Option<ChatSelection>, listed: &[ChatProject], window: &mut Window, cx: &mut Context<Self>) {
         self.chats.retain(|project, _| listed.contains(project));
         self.active = active.as_ref().map(|chat| chat.project.clone());
-        let reveal = matches!(selection, Some(ChatSelection::Reveal(_)));
+        let reveal = matches!(selection, Some(ChatSelection::Reveal(_) | ChatSelection::Open(_)));
         let chat = active.filter(|_| visible || reveal);
         let before = std::mem::replace(&mut self.shown, chat.as_ref().filter(|_| visible).map(|chat| chat.project.clone()));
         if let Some(ShownChat { project, kind, dir, index, .. }) = chat {
@@ -120,17 +103,16 @@ impl ChatPanel {
         if let Some(chat) = self.active.as_ref().and_then(|active| self.chats.get(active)) {
             match selection {
                 Some(ChatSelection::Open(id)) => chat.open_thread(id, cx),
+                Some(ChatSelection::Resume(last)) => {
+                    chat.store.update(cx, |store, cx| store.resume_project(last.map(ThreadId), cx));
+                }
                 Some(ChatSelection::Reveal(id)) => chat.reveal_presented(id, cx),
                 Some(ChatSelection::Original) => chat.leave_own_workspace(cx),
                 None => {}
             }
         }
-        if let Some(project) = &self.shown {
-            match self.when_shown.take_if(|(waiting, _)| waiting == project) {
-                Some((_, WhenShown::Threads)) => self.chats[project].show_threads(cx),
-                Some((_, WhenShown::NewThread)) => self.chats[project].start_new_thread(cx),
-                None => {}
-            }
+        if let Some(project) = self.new_when_shown.take_if(|project| Some(&*project) == self.shown.as_ref()) {
+            self.chats[&project].start_new_thread(cx);
         }
         cx.notify();
     }
@@ -184,9 +166,8 @@ impl ChatPanel {
         .detach();
     }
 
-    /// Have the chat of `project` do `then` once it shows.
-    pub(super) fn when_shown(&mut self, project: ChatProject, then: WhenShown) {
-        self.when_shown = Some((project, then));
+    pub(super) fn new_when_shown(&mut self, project: ChatProject) {
+        self.new_when_shown = Some(project);
     }
 
     /// The chat of `project`, of `kind`, whose agents work in `dir`, connecting to its
@@ -194,52 +175,11 @@ impl ChatPanel {
     fn open_chat(&mut self, project: ChatProject, kind: String, dir: String, window: &mut Window, cx: &mut Context<Self>) {
         if !self.chats.contains_key(&project) {
             let of = ChatOf::Project { project: project.clone(), kind };
-            let mut chat = AgentChat::open(&self.opener, self.shell.clone(), self.ide.clone(), of, dir, window, cx);
-            chat.move_switch_to_title_bar(self.reveal(&project), cx);
-            let close_shell = self.shell.clone();
-            chat.set_header_end(cx, move |cx| {
-                let close_shell = close_shell.clone();
-                buttons::icon_button("chat-close", IconName::Close, "Hide Chat", cx)
-                    .on_click(move |_, _, cx| {
-                        let _ = close_shell.update(cx, |shell, cx| shell.show_chat(None, cx));
-                    })
-                    .into_any_element()
-            });
+            let chat = AgentChat::open(&self.opener, self.shell.clone(), self.ide.clone(), of, dir, window, cx);
             self.chats.insert(project, chat);
         }
     }
 
-
-    /// What shows the chat of `project` when a button of its switch in the title bar
-    /// needs it to, once the chat's update is over, since showing it updates the panel.
-    fn reveal(&self, project: &ChatProject) -> Reveal {
-        let (shell, project) = (self.shell.clone(), project.clone());
-        Rc::new(move |window, cx| {
-            let (shell, project) = (shell.clone(), project.clone());
-            window.defer(cx, move |_, cx| {
-                let _ = shell.update(cx, |shell, cx| shell.reveal_chat(&project, cx));
-            });
-        })
-    }
-
-    /// What the title bar shows of the chat of the project shown: its thread switch;
-    /// while the chat was never opened, buttons that open it, on a new thread or on its
-    /// list. `None` with no project shown.
-    pub fn title_switch(&self, cx: &App) -> Option<AnyElement> {
-        let project = self.active.clone()?;
-        if let Some(chat) = self.chats.get(&project) {
-            return chat.title_switch().map(IntoElement::into_any_element);
-        }
-        let opens = |then: WhenShown| {
-            let (shell, project) = (self.shell.clone(), project.clone());
-            move |_: &ClickEvent, _: &mut Window, cx: &mut App| {
-                let _ = shell.update(cx, |shell, cx| shell.open_chat_then(&project, then, cx));
-            }
-        };
-        let new_thread = buttons::icon_button("closed-chat-new-thread", IconName::Plus, "New thread", cx).on_click(opens(WhenShown::NewThread));
-        let threads = buttons::ghost_button(Button::new("closed-chat-threads"), cx).label("Threads").small().on_click(opens(WhenShown::Threads));
-        Some(h_flex().gap_2().items_center().child(new_thread).child(threads).into_any_element())
-    }
 
     /// The workspace `workspace` is on the branch and has changed the files `git` tells
     /// (`None` outside git), as its Changes panel read them last: the chat of the
@@ -251,8 +191,12 @@ impl ChatPanel {
         }
     }
 
-    /// Start a new thread in the chat of `project`, when it is open; say whether it is.
+    /// Wait for project navigation to finish before starting a thread in a hidden chat.
+    /// Otherwise the original workspace selection can cancel the creation request.
     pub(super) fn start_new_thread(&self, project: &ChatProject, cx: &mut App) -> bool {
+        if self.shown.as_ref() != Some(project) {
+            return false;
+        }
         let Some(chat) = self.chats.get(project) else {
             return false;
         };

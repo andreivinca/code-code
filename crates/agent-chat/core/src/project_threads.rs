@@ -1279,6 +1279,27 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn a_close_survives_restart_and_a_stale_clients_import() {
+        use loft_protocol::ThreadActivity::{Close, Import, Open};
+
+        let host = Host::new().await;
+        let draft = host.worktree_thread("activity").await.unwrap();
+        let change = |activity| Request::SetThreadActive { thread_id: draft.id.clone(), activity };
+        host.core.handle(change(Open)).await.unwrap();
+        let opened = host.stored(&draft.id).await;
+        assert!(opened.active_at_ms.is_some_and(|at| at > 0));
+        assert_eq!(opened.updated_at_ms, draft.updated_at_ms);
+        host.core.handle(change(Close)).await.unwrap();
+        let host = host.restarted().await;
+        host.core.handle(change(Import)).await.unwrap();
+        let closed = host.stored(&draft.id).await;
+        assert_eq!(closed.active_at_ms, Some(0));
+        assert_eq!(closed.updated_at_ms, draft.updated_at_ms);
+        host.core.handle(change(Open)).await.unwrap();
+        assert!(host.stored(&draft.id).await.active_at_ms.is_some_and(|at| at > 0));
+    }
+
+    #[tokio::test]
     async fn a_restarted_host_knows_its_threads_and_checks_their_worktrees() {
         let host = Host::new().await;
         let draft = host.worktree_thread("plus-1").await.unwrap();

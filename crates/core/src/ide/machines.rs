@@ -20,11 +20,17 @@ impl Ide {
     /// remembered. When the project shown is neither on that machine nor on one reached
     /// through it, the first project there shows instead.
     pub fn show_lead(&mut self, machine: Option<&str>) -> anyhow::Result<()> {
+        self.select_lead_machine(machine)?;
+        self.set_lead_panel_visible(true);
+        Ok(())
+    }
+
+    /// Navigate the Projects tree without changing the Lead panel's visibility.
+    pub fn select_lead_machine(&mut self, machine: Option<&str>) -> anyhow::Result<()> {
         if let Some(name) = machine {
             anyhow::ensure!(self.machine(name).is_some(), "No machine {name} is added");
         }
         self.set_lead_machine(machine.map(str::to_string));
-        self.set_lead_panel_visible(true);
         self.show_project_on(machine)
     }
 
@@ -278,4 +284,26 @@ pub(super) fn restore_remote(plugins: &Plugins, saved: &SavedRemote, events: &Ev
 /// The remote plugin that saved `saved`.
 fn saved_by<'a>(plugins: &'a Plugins, saved: &SavedRemote) -> anyhow::Result<&'a dyn RemotePlugin> {
     plugins.remotes().by_kind(&saved.plugin).ok_or_else(|| anyhow::anyhow!("This code-code has no {} plugin", saved.plugin))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn back_from_a_remote_preserves_lead_visibility() {
+        let ide = Ide::in_memory(Plugins::new(Vec::new(), Vec::new()));
+        ide.update(|ide| {
+            for visible in [false, true] {
+                ide.state.borrow_mut().lead_machine = Some("remote".into());
+                ide.set_lead_panel_visible(visible);
+                ide.select_lead_machine(None).unwrap();
+                assert!(ide.state.borrow().lead_machine.is_none());
+                assert_eq!(ide.lead_panel_visible(), visible);
+            }
+            ide.set_lead_panel_visible(false);
+            ide.show_lead(None).unwrap();
+            assert!(ide.lead_panel_visible());
+        });
+    }
 }

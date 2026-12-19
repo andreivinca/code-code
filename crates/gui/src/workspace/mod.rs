@@ -260,7 +260,16 @@ impl WorkspaceView {
             ChangesEvent::LayoutChosen(layout) => cx.emit(WorkspaceEvent::SetChangesLayout(*layout)),
         });
         // Its badge and tab follow the panel's state.
-        let subscriptions = vec![search_events, changes_events, cx.observe(&changes, |_, _, cx| cx.notify())];
+        let subscriptions = vec![
+            search_events,
+            changes_events,
+            cx.observe(&changes, |_, _, cx| cx.notify()),
+            cx.observe(&panels.projects, |this, _, cx| {
+                if this.shown {
+                    cx.notify();
+                }
+            }),
+        ];
         let mut this = Self {
             model,
             focus: cx.focus_handle(),
