@@ -673,9 +673,9 @@ mod tests {
             let refused = agent.call(tool, json!({ "project": agent.app, "path": mine, "to_folder": agent.app })).unwrap_err();
             assert!(format!("{refused:#}").contains("not in the worktree"), "{}: {refused:#}", tool.name());
         }
-        let escape = agent.mine.join("escape");
         #[cfg(unix)]
         {
+            let escape = agent.mine.join("escape");
             std::os::unix::fs::symlink(&agent.app, &escape).unwrap();
             let refused = agent.call(Tool::CopyFile, json!({ "path": mine, "to_folder": escape })).unwrap_err();
             assert!(format!("{refused:#}").contains("not in the worktree"), "{refused:#}");
