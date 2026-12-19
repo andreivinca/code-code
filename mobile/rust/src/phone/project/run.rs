@@ -40,8 +40,8 @@ pub(super) struct RunView {
     polling: Option<Task<()>>,
     /// The Start or Stop on its way.
     changing: Option<Task<()>>,
-    /// The project's shells, as last read.
-    shells: Vec<Terminal>,
+    /// The project's terminals, as last read.
+    terminals: Vec<Terminal>,
     /// The shell being opened.
     opening: Option<Task<()>>,
 }
@@ -61,7 +61,7 @@ impl RunView {
             shown: false,
             polling: None,
             changing: None,
-            shells: Vec::new(),
+            terminals: Vec::new(),
             opening: None,
         }
     }
@@ -96,13 +96,13 @@ impl RunView {
         }
     }
 
-    /// Read how the project runs, what it wrote, and its shells.
+    /// Read how the project runs, what it wrote, and its terminals.
     fn read(&self, cx: &mut Context<Self>) -> Task<()> {
         let target = self.target.clone();
         let reading = self.machine.read(cx).with_session(move |session| async move {
             let status = tools::run_status(session.clone(), target.clone()).await?;
-            let (output, shells) = tools::program_output(session.clone(), target).await?;
-            Ok(Read { status, output, shells, session })
+            let (output, terminals) = tools::program_output(session.clone(), target).await?;
+            Ok(Read { status, output, terminals, session })
         });
         cx.spawn(async move |this, cx| {
             let read = reading.await;
@@ -113,10 +113,10 @@ impl RunView {
     /// A read ended with `read`.
     fn read_done(&mut self, read: Result<Read>, cx: &mut Context<Self>) {
         match read {
-            Ok(Read { status, output, shells, session }) => {
+            Ok(Read { status, output, terminals, session }) => {
                 self.status = Some(status);
                 self.output = output;
-                self.shells = shells;
+                self.terminals = terminals;
                 self.seen = Some(session);
                 self.read_error = None;
             }
@@ -169,7 +169,7 @@ impl RunView {
             let _ = this.update(cx, |this, cx| {
                 this.opening = None;
                 match opened {
-                    Ok(terminal) => this.show_shell(terminal, cx),
+                    Ok(terminal) => this.show_terminal(terminal, cx),
                     Err(err) => this.action_error = Some(format!("{err:#}")),
                 }
                 this.refresh(cx);
@@ -180,19 +180,22 @@ impl RunView {
     }
 
     /// Show `terminal` on a screen of its own.
-    fn show_shell(&self, terminal: Terminal, cx: &mut Context<Self>) {
+    fn show_terminal(&self, terminal: Terminal, cx: &mut Context<Self>) {
         let machine = self.machine.read(cx).profile().id.clone();
         cx.emit(Ask::Terminal { machine, target: self.target.clone(), terminal });
     }
 
-    /// The project's shells, each opening on a screen of its own, under the
+    /// The project's terminals, each opening on a screen of its own, under the
     /// row that opens another.
-    fn shells(&self, p: &Palette, cx: &mut Context<Self>) -> AnyElement {
+    fn terminals(&self, p: &Palette, cx: &mut Context<Self>) -> AnyElement {
+        if self.seen.as_ref().and_then(|s| s.welcome().protocol) < Some(code_code_remote_protocol::TERMINAL_WATCH) {
+            return ui::note("Update code-code on the computer to use interactive terminals.", p.muted_foreground, p).into_any_element();
+        }
         let open = ui::row("open-terminal", IconName::Plus, "Open terminal", ("", p.muted_foreground), p, cx.listener(|this, _, _, cx| this.open_shell(cx)));
-        let rows = self.shells.iter().map(|terminal| {
+        let rows = self.terminals.iter().map(|terminal| {
             let shown = terminal.clone();
             let id = SharedString::from(format!("terminal-{}", terminal.id));
-            ui::row(id, IconName::SquareTerminal, terminal.title.clone(), ("", p.muted_foreground), p, cx.listener(move |this, _, _, cx| this.show_shell(shown.clone(), cx)))
+            ui::row(id, IconName::SquareTerminal, terminal.title.clone(), ("", p.muted_foreground), p, cx.listener(move |this, _, _, cx| this.show_terminal(shown.clone(), cx)))
         });
         v_flex().child(ui::section("Terminals", p)).child(ui::group(std::iter::once(open).chain(rows), p)).into_any_element()
     }
@@ -226,7 +229,7 @@ impl RunView {
 struct Read {
     status: RunStatus,
     output: Output,
-    shells: Vec<Terminal>,
+    terminals: Vec<Terminal>,
     session: Session,
 }
 
@@ -245,8 +248,8 @@ impl Render for RunView {
             .when(more > 0, |d| d.child(ui::note(format!("The last {shown_lines} lines of {}.", self.output.total_lines), p.muted_foreground, &p)))
             .when(!self.output.text.is_empty(), |d| d.child(ui::code(self.output.text.clone(), &p)));
         let errors = [self.action_error.clone(), self.read_error.clone()].into_iter().flatten().map(|error| ui::note(error, p.danger, &p).id("run-error").test_support());
-        let shells = self.seen.is_some().then(|| self.shells(&p, cx));
-        let body = ui::page().children(state).children(errors).child(output).children(shells);
+        let terminals = self.seen.is_some().then(|| self.terminals(&p, cx));
+        let body = ui::page().children(state).children(errors).child(output).children(terminals);
         let refresh = ui::header_button("refresh-run", IconName::RefreshCw, "Refresh", &p).on_click(cx.listener(|this, _, _, cx| this.refresh(cx)));
         let header = ui::header(Some(ui::back(cx)), format!("{} · Run", self.target.project.name), Some(refresh.into_any_element()), &p);
         ui::screen("run", header, body)

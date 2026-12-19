@@ -1849,6 +1849,7 @@ enum TextField {
     SingleLine = 1,
     Search = 2,
     Password = 3,
+    Terminal = 4,
 }
 
 static TEXT_FIELD: std::sync::Mutex<TextField> = std::sync::Mutex::new(TextField::MultiLine);
@@ -1858,6 +1859,9 @@ static TEXT_FIELD: std::sync::Mutex<TextField> = std::sync::Mutex::new(TextField
 pub(super) fn set_text_input_configuration(config: gpui::TextInputConfiguration) {
     use gpui::TextInputAction;
     let field = match config.input_action {
+        // The terminal sends committed text directly to the PTY. Its
+        // keyboard has no editable document to mirror or learn from.
+        TextInputAction::Send if !config.suggestions && !config.autocorrect => TextField::Terminal,
         TextInputAction::Go => TextField::Password,
         TextInputAction::Search => TextField::Search,
         TextInputAction::Unspecified | TextInputAction::Enter => TextField::MultiLine,
@@ -2014,6 +2018,27 @@ pub unsafe extern "C" fn Java_dev_gpui_mobile_GpuiInputActivity_nativeImeDone(
     session: i64,
 ) {
     super::host::ime_done(session as u64);
+}
+
+/// A terminal commit, or Backspace when the IME has no local text left.
+///
+/// # Safety
+/// Called by JNI with a Java string or null for Backspace.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn Java_dev_gpui_mobile_GpuiInputActivity_nativeTerminalInput(
+    _env: *mut c_void,
+    _class: *mut c_void,
+    session: i64,
+    text: *mut c_void,
+) {
+    let _ = with_env(|env| {
+        let text = (!text.is_null()).then(|| {
+            let text = unsafe { JObject::from_raw(env, text as jni::sys::jobject) };
+            get_string(env, &text)
+        });
+        super::text_input::enqueue(super::text_input::ImeEvent::Terminal { session: session as u64, text });
+        Ok(())
+    });
 }
 
 /// Receive the keyboard's action key (Search, Go), or Enter in a field of one line.

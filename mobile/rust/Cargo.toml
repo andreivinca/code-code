@@ -23,6 +23,7 @@ required-features = ["preview"]
 preview = ["dep:agent-chat-host", "dep:loft-client", "dep:loft-config", "dep:loft-harness", "dep:bytes", "dep:tokio-util", "dep:tempfile"]
 
 [dependencies]
+code-code-terminal-ui.workspace = true
 agent-chat-ui.workspace = true
 agent-chat-connect.workspace = true
 agent-chat-host = { workspace = true, optional = true }

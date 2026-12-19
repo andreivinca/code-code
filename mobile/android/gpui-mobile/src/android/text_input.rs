@@ -43,12 +43,13 @@ pub(super) enum ImeEvent {
     /// The keyboard's action key (Search, Go), or Enter in a field of one
     /// line: GPUI's field hears Enter, as from a hardware keyboard.
     Action { session: u64 },
+    Terminal { session: u64, text: Option<String> },
 }
 
 impl ImeEvent {
     fn session(&self) -> u64 {
         match self {
-            ImeEvent::State { session, .. } | ImeEvent::Done { session } | ImeEvent::Action { session } => *session,
+            ImeEvent::State { session, .. } | ImeEvent::Terminal { session, .. } | ImeEvent::Done { session } | ImeEvent::Action { session } => *session,
         }
     }
 }
@@ -118,6 +119,16 @@ pub(super) fn drain(
             ImeEvent::Action { .. } => {
                 finish_composition(slot);
                 input(key_down("enter"));
+                continue;
+            }
+            ImeEvent::Terminal { text, .. } => {
+                if let Some(text) = text {
+                    let Some(mut handler) = slot.borrow_mut().take() else { continue };
+                    handler.replace_text_in_range(None, &text);
+                    put_back(slot, handler);
+                } else {
+                    input(key_down("backspace"));
+                }
                 continue;
             }
             ImeEvent::State { mirror, .. } => mirror,

@@ -416,8 +416,17 @@ Changes uses the desktop unified diff component with Git’s requested context.
 If a patch cannot be parsed, the read-only editor shows the raw patch.
 Older machines that omit `context_lines` show the default patch without controls.
 Check for effects on the desktop's active editor before using each tool. Add
-build/run/stop only with a visible target and refreshed status. Leave interactive
-terminals, editing, debugging, machine tunnels and push delivery for separate decisions.
+build/run/stop only with a visible target and refreshed status. Leave editing, debugging, machine tunnels and push delivery for separate decisions.
+
+**Interactive terminals.** Run lists shells and programs that accept input.
+Tap a terminal to see its live grid, then tap the grid to bring up the keyboard.
+Ctrl applies to the next key. Back leaves the process running and × closes it.
+The phone and desktop share a PTY, including its dimensions and scroll position.
+Use **Fit to screen** when another window has resized it. Protocol 4 adds
+`WatchTerminal` for one tab, with incremental screen updates independent of
+the desktop selection. The Run summary still reads the last 200 lines.
+The Android keyboard sends committed text directly and keeps composition
+in the IME. It disables suggestions and personalized learning for this view.
 
 **First pull request.** Add the scripted Link and a narrow GPUI preview that
 exercises the shared ChatView. Verify streaming, a tool call and a pending

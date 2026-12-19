@@ -157,6 +157,8 @@ pub enum RunState {
 pub struct Terminal {
     pub id: String,
     pub title: String,
+    #[serde(default)]
+    pub accepts_input: bool,
     /// `shell`, `build`, `app` or `debug`.
     pub kind: String,
 }
@@ -172,8 +174,8 @@ struct Panel {
 }
 
 impl Panel {
-    fn shells(self) -> Vec<Terminal> {
-        self.tabs.into_iter().filter(|tab| tab.kind == "shell").collect()
+    fn interactive(self) -> Vec<Terminal> {
+        self.tabs.into_iter().filter(|tab| tab.kind == "shell" || tab.accepts_input).collect()
     }
 }
 
@@ -350,7 +352,7 @@ pub async fn stop(session: Session, target: Target) -> Result<()> {
 
 /// The last [`OUTPUT_LINES`] lines its program wrote in `target` (its build's
 /// or its app's tab, the one shown on the desktop first), or nothing when it
-/// has written none; and its shells.
+/// has written none; and its interactive terminals.
 pub async fn program_output(session: Session, target: Target) -> Result<(Output, Vec<Terminal>)> {
     let panel: Panel = call(&session, &target, "list_terminals", json!({ "project": target.project.path })).await?;
     let program = |tab: &&Terminal| tab.kind == "build" || tab.kind == "app";
@@ -359,13 +361,7 @@ pub async fn program_output(session: Session, target: Target) -> Result<(Output,
         Some(tab) => terminal_output(session, target, tab.id.clone()).await?,
         None => Output::default(),
     };
-    Ok((output, panel.shells()))
-}
-
-/// The shells of `target`, in the order of its panel's tabs.
-pub async fn shells(session: Session, target: Target) -> Result<Vec<Terminal>> {
-    let panel: Panel = call(&session, &target, "list_terminals", json!({ "project": target.project.path })).await?;
-    Ok(panel.shells())
+    Ok((output, panel.interactive()))
 }
 
 /// Open a shell in `target`, leaving the desktop's panel on the tab it shows.
@@ -381,11 +377,6 @@ pub async fn close_terminal(session: Session, target: Target, terminal: String) 
 /// The last [`OUTPUT_LINES`] lines of the terminal `terminal` of `target`.
 pub async fn terminal_output(session: Session, target: Target, terminal: String) -> Result<Output> {
     call(&session, &target, "get_terminal_output", json!({ "project": target.project.path, "terminal": terminal, "tail_lines": OUTPUT_LINES })).await
-}
-
-/// Type `text` in the terminal `terminal` of `target`, then Enter.
-pub async fn send_input(session: Session, target: Target, terminal: String, text: String) -> Result<()> {
-    run(&session, &target, "send_terminal_input", json!({ "project": target.project.path, "terminal": terminal, "text": text, "press_enter": true })).await.map(drop)
 }
 
 /// The branch of `target` and how many files it has changed in git; `None`

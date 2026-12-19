@@ -17,6 +17,9 @@ use code_code_core::plugin::{PreparedThread, ThreadChoices};
 use code_code_remote_protocol::codec::Codec;
 use code_code_remote_protocol::{self as protocol, ClientMessage, Listing, Request, Response, ServerMessage};
 use bytes::BytesMut;
+use code_code_core::terminal::{TerminalScreen, TerminalSize};
+use code_code_core::workspace::{Reply, TerminalAction};
+use tokio::sync::watch;
 use futures::{SinkExt as _, StreamExt as _};
 use serde_json::Value;
 use tokio::io::{AsyncRead, AsyncWrite, AsyncWriteExt as _};
@@ -131,10 +134,73 @@ struct Shared {
 struct Routes {
     /// The requests waiting for their answer.
     answers: HashMap<u64, Waiter>,
+    terminals: HashMap<u64, watch::Sender<Option<(TerminalSize, TerminalScreen)>>>,
     /// The open chats, each taking the host's frames.
     chats: HashMap<u64, ChatRoute>,
     /// Why the connection ended, once it has.
     ended: Option<String>,
+}
+
+/// A live view of a single terminal. The reader applies every delta, so a
+/// slow renderer can skip frames without losing changes or building a queue.
+pub struct TerminalWatch {
+    session: Session,
+    id: u64,
+    frames: watch::Receiver<Option<(TerminalSize, TerminalScreen)>>,
+    input: mpsc::Sender<TerminalAction>,
+    writing: tokio::task::JoinHandle<Result<()>>,
+}
+
+impl TerminalWatch {
+    pub async fn next_frame(&mut self) -> Result<Option<(TerminalSize, TerminalScreen)>> {
+        tokio::select! {
+            biased;
+            frame = self.frames.changed() => {
+                frame.context("The terminal connection ended")?;
+                Ok(self.frames.borrow_and_update().clone())
+            }
+            result = &mut self.writing => {
+                result??;
+                bail!("The terminal input stream ended")
+            }
+        }
+    }
+
+    pub fn input(&self) -> mpsc::Sender<TerminalAction> {
+        self.input.clone()
+    }
+
+    /// Keep input ordered, with several requests in flight to avoid waiting
+    /// a network round trip between keystrokes.
+    async fn write(session: Session, watch: u64, mut actions: mpsc::Receiver<TerminalAction>) -> Result<()> {
+        let mut pending = futures::stream::FuturesOrdered::new();
+        loop {
+            tokio::select! {
+                result = pending.next(), if !pending.is_empty() => {
+                    match result.unwrap()? {
+                        Response::Reply(Reply::Done) => {}
+                        other => return Err(unexpected(&other)),
+                    }
+                }
+                action = actions.recv(), if pending.len() < 8 => {
+                    let Some(action) = action else { return Ok(()) };
+                    pending.push_back(session.request(Request::TerminalInput { watch, action }));
+                }
+            }
+        }
+    }
+}
+
+impl Drop for TerminalWatch {
+    fn drop(&mut self) {
+        self.writing.abort();
+        lock(&self.session.inner.shared.routes).terminals.remove(&self.id);
+        // Use the ordinary FIFO so cancellation cannot overtake the watch.
+        let message = protocol::encode(&ClientMessage::UnwatchTerminal { watch: self.id }).expect("numeric watch id");
+        if let Err(mpsc::error::TrySendError::Full(_)) = self.session.inner.outgoing.try_send(Outgoing::Message(message)) {
+            self.session.inner.shared.end("The terminal connection stalled".into());
+        }
+    }
 }
 
 /// A request waiting for its answer.
@@ -505,6 +571,20 @@ impl Session {
         }
     }
 
+    pub async fn watch_terminal(&self, path: PathBuf, thread: Option<(String, u64)>, tab: String) -> Result<TerminalWatch> {
+        anyhow::ensure!(self.welcome().protocol >= Some(protocol::TERMINAL_WATCH), "Update code-code on the computer to use interactive terminals");
+        let id = self.inner.next_id.fetch_add(1, Ordering::Relaxed);
+        let (sender, frames) = watch::channel(None);
+        lock(&self.inner.shared.routes).terminals.insert(id, sender);
+        let (input, actions) = mpsc::channel(256);
+        let writing = tokio::spawn(TerminalWatch::write(self.clone(), id, actions));
+        let view = TerminalWatch { session: self.clone(), id, frames, input, writing };
+        match self.request(Request::WatchTerminal { watch: id, path, thread, tab }).await? {
+            Response::Reply(Reply::Done) => Ok(view),
+            other => Err(unexpected(&other)),
+        }
+    }
+
     /// Connect to the agent-chat host there, starting it when none runs: the
     /// chat opened, whose frames come through what is returned from now on.
     pub(crate) async fn open_chat_route(&self) -> Result<(ChatClaim, ChatFrames)> {
@@ -622,6 +702,7 @@ impl Shared {
             return;
         }
         routes.ended = Some(why.clone());
+        routes.terminals.clear();
         let answers: Vec<Waiter> = routes.answers.drain().map(|(_, waiter)| waiter).collect();
         let chats: Vec<ChatRoute> = routes.chats.drain().map(|(_, route)| route).collect();
         drop(routes);
@@ -642,6 +723,7 @@ fn deadline(request: &Request) -> Duration {
         | Request::ConfigureThread { .. }
         | Request::OpenChat
         | Request::OpenProject { .. }
+        | Request::WatchTerminal { .. }
         | Request::Attach { .. }
         | Request::AttachThread { .. }
         | Request::Command { .. }
@@ -651,6 +733,7 @@ fn deadline(request: &Request) -> Duration {
         | Request::CloseReviewed { .. }
         | Request::EditProject { .. } => SLOW_ANSWER,
         Request::ListProjects
+        | Request::TerminalInput { .. }
         | Request::EditForm { .. }
         | Request::WatchProjects
         | Request::CloseProject { .. }
@@ -777,6 +860,22 @@ where
         };
         match message {
             ServerMessage::Response { id, result } => shared.answer(id, result.map_err(Failure::Refused)),
+            ServerMessage::TerminalFrame { watch, frame } => {
+                let routes = lock(&shared.routes);
+                let Some(sender) = routes.terminals.get(&watch) else { continue };
+                match frame {
+                    Some((size, delta)) => {
+                        let mut valid = true;
+                        sender.send_modify(|current| {
+                            let (grid, screen) = current.get_or_insert_with(|| (size, TerminalScreen::default()));
+                            *grid = size;
+                            valid = delta.lines == size.lines && delta.lines <= u16::MAX as usize && delta.apply(screen).is_ok();
+                        });
+                        if !valid { break "Invalid terminal update".to_owned() }
+                    }
+                    None => { sender.send_replace(None); }
+                }
+            }
             ServerMessage::Projects(projects) => shared.publish(Event::Projects(projects)),
             ServerMessage::ChatFrame { chat, frame } => shared.deliver(chat, frame),
             ServerMessage::ChatEnded { chat } => {
@@ -857,6 +956,37 @@ mod tests {
 
     fn project(name: &str) -> Value {
         json!({ "name": name, "path": format!("C:\\work\\{name}.sln"), "dir": "C:\\work", "kind": "dotnet", "detail": "main" })
+    }
+
+    #[tokio::test]
+    async fn terminal_keeps_changes_between_paints_and_unsubscribes_on_drop() {
+        use code_code_core::terminal::ScreenLine;
+        use protocol::screen::ScreenDelta;
+
+        let (session, _, mut server) = connected().await;
+        let opening = tokio::spawn(async move {
+            session.watch_terminal("/project".into(), Some(("thread".into(), 5)), "terminal:1".into()).await.unwrap()
+        });
+        let request = server.next().await;
+        let id = request["Request"]["id"].as_u64().unwrap();
+        let watch = request["Request"]["request"]["WatchTerminal"]["watch"].as_u64().unwrap();
+        assert_eq!(request["Request"]["request"]["WatchTerminal"]["thread"], json!(["thread", 5]));
+        let size = TerminalSize { lines: 2, ..Default::default() };
+        let mut screen = TerminalScreen::default();
+        for (row, text) in ["first", "second"].into_iter().enumerate() {
+            let old = screen.clone();
+            screen.lines.resize_with(2, ScreenLine::default);
+            screen.lines[row].text = text.into();
+            let delta = ScreenDelta::between(&old, &screen);
+            server.say(protocol::encode(&ServerMessage::TerminalFrame { watch, frame: Some((size, delta)) }).unwrap()).await;
+        }
+        server.say(protocol::encode(&ServerMessage::Response { id, result: Ok(Response::Reply(Reply::Done)) }).unwrap()).await;
+        let mut view = opening.await.unwrap();
+        assert_eq!(view.next_frame().await.unwrap(), Some((size, screen)));
+        let keep = view.session.clone();
+        drop(view);
+        assert_eq!(server.next().await, json!({"UnwatchTerminal": {"watch": watch}}));
+        assert!(lock(&keep.inner.shared.routes).terminals.is_empty());
     }
 
     #[tokio::test]

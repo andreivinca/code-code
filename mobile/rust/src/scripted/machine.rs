@@ -21,7 +21,9 @@ use code_code_core::plugin::{ConfiguredThread, FOLDER_KIND, PreparedThread, Prov
 use code_code_core::plugin::icons::KindLook;
 use code_code_core::plugin::remote::{RemoteCloseReview, RemoteProjectInfo};
 use code_code_core::plugin::view::{FieldKind, Form, FormField, FormValues};
-use code_code_core::workspace::Reply;
+use code_code_core::workspace::{Reply, TerminalAction};
+use code_code_core::terminal::{TerminalScreen, TerminalSize, ScreenLine, ScreenRun, ScreenColor, CellStyle};
+use code_code_remote_protocol::screen::ScreenDelta;
 use code_code_remote_client::ssh::{PasswordNeeded, Reached, Untrusted};
 use code_code_remote_client::{Event, Session};
 use code_code_remote_protocol::codec::Codec;
@@ -238,6 +240,11 @@ impl ScriptedMachine {
         self.inner.lock().shells.iter().find(|shell| shell.id == id).map(|shell| shell.typed.clone())
     }
 
+    #[cfg(test)]
+    pub fn terminal_line(&self, id: &str) -> Option<String> {
+        self.inner.lock().shells.iter().find(|shell| shell.id == id).map(|shell| shell.line.clone())
+    }
+
     /// Let the phone in, the host key it trusts being `pinned`: at once when
     /// the machine knows its key, else with the account's password (`given`),
     /// which adds the key. Fails with [`Untrusted`] when the machine shows
@@ -284,6 +291,7 @@ impl ScriptedMachine {
         });
         let mut chats: HashMap<u64, mpsc::UnboundedSender<String>> = HashMap::new();
         let mut next_chat = 1;
+        let mut watches = HashMap::new();
         while let Some(Ok(message)) = heard.next().await {
             let Ok(message) = serde_json::from_value::<ClientMessage>(message) else {
                 continue;
@@ -321,7 +329,14 @@ impl ScriptedMachine {
                         gate.notified().await;
                     }
                     let result = match self.check_revision(&request).await {
-                        Ok(()) => self.respond(request, &out).await,
+                        Ok(()) => match request {
+                            Request::WatchTerminal { watch, tab, .. } => {
+                                watches.insert(watch, tab);
+                                self.terminal_frame(&watches, watch, None, &out)
+                            }
+                            Request::TerminalInput { watch, action } => self.terminal_frame(&watches, watch, Some(action), &out),
+                            request => self.respond(request, &out).await,
+                        },
                         Err(err) => Err(err),
                     }
                     .map_err(|err| format!("{err:#}"));
@@ -332,6 +347,7 @@ impl ScriptedMachine {
                         let _ = chat.send(frame);
                     }
                 }
+                ClientMessage::UnwatchTerminal { watch } => { watches.remove(&watch); }
                 ClientMessage::CloseChat { chat } => {
                     *self.inner.lock().calls.entry("CloseChat".to_owned()).or_default() += 1;
                     chats.remove(&chat);
@@ -346,6 +362,7 @@ impl ScriptedMachine {
     /// code-code refuses it.
     async fn check_revision(&self, request: &Request) -> Result<()> {
         let (thread, expected) = match request {
+            Request::WatchTerminal { thread: Some((thread, revision)), .. } => (thread, *revision),
             Request::ThreadTool { thread_id, expected_revision, .. } | Request::AttachThread { thread_id, expected_revision, .. } => {
                 (thread_id, code_code_remote_protocol::required_revision(*expected_revision)?)
             }
@@ -463,7 +480,7 @@ impl ScriptedMachine {
             Request::EditForm { .. } | Request::EditProject { .. } => bail!("The scripted machine changes no projects made from forms"),
             Request::NewThread { .. } | Request::ThreadChoices { .. } | Request::ConfigureThread { .. } => unreachable!("answered in respond"),
             Request::Attach { .. } | Request::AttachThread { .. } | Request::Detach { .. } | Request::Command { .. } | Request::EditDocument { .. } => bail!("The scripted machine has no workspaces to attach"),
-            Request::OpenChat => unreachable!("chats open in serve"),
+            Request::WatchTerminal { .. } | Request::TerminalInput { .. } | Request::OpenChat => unreachable!("chats open in serve"),
         }
     }
 
@@ -597,19 +614,10 @@ impl ScriptedMachine {
             "open_terminal" => {
                 let number = state.next_shell;
                 state.next_shell += 1;
-                let shell = Shell { id: format!("terminal-{number}"), title: format!("Terminal {number}"), typed: Vec::new() };
+                let shell = Shell { id: format!("terminal-{number}"), title: format!("Terminal {number}"), typed: Vec::new(), line: String::new(), size: TerminalSize::default() };
                 let tab = shell.tab();
                 state.shells.push(shell);
                 Ok(tab)
-            }
-            "send_terminal_input" => {
-                let id = state.shell(&args["terminal"])?.id.clone();
-                let text = args["text"].as_str().unwrap_or_default().to_owned();
-                match text.as_str() {
-                    "exit" => state.shells.retain(|shell| shell.id != id),
-                    _ => state.shells.iter_mut().filter(|shell| shell.id == id).for_each(|shell| shell.typed.push(text.clone())),
-                }
-                Ok(json!({ "id": id }))
             }
             "close_terminal" => {
                 let id = state.shell(&args["terminal"])?.id.clone();
@@ -619,6 +627,41 @@ impl ScriptedMachine {
             _ => Err(anyhow!("No tool {name} here")),
         }
     }
+    fn terminal_frame(&self, watches: &HashMap<u64, String>, watch: u64, action: Option<TerminalAction>, out: &mpsc::UnboundedSender<Value>) -> Result<Response> {
+        let id = watches.get(&watch).context("Not watching this shell")?;
+        let mut state = self.inner.lock();
+        let shell = state.shells.iter_mut().find(|s| s.id == *id).context("Shell closed")?;
+        match action {
+            Some(TerminalAction::Resize(size)) => shell.size = size,
+            Some(TerminalAction::Paste(text)) => shell.line.push_str(&text),
+            Some(TerminalAction::Type(bytes)) => {
+                for ch in String::from_utf8(bytes)?.chars() {
+                    match ch {
+                        '\r' => shell.typed.push(std::mem::take(&mut shell.line)),
+                        '\x7f' => { shell.line.pop(); }
+                        '\x03' => shell.line.clear(),
+                        ch => shell.line.push(ch),
+                    }
+                }
+            }
+            _ => {}
+        }
+        let frame = if shell.typed.last().is_some_and(|line| line == "exit") {
+            state.shells.retain(|shell| shell.id != *id);
+            None
+        } else {
+            let mut screen = TerminalScreen::default();
+            for text in shell.typed.iter().chain([&shell.line]).map(|line| format!("$ {line}")) {
+                let run = ScreenRun { len: text.len(), fg: ScreenColor::Foreground, bg: ScreenColor::Background, style: CellStyle::default() };
+                screen.lines.push(ScreenLine { text, runs: vec![run] });
+            }
+            screen.lines.resize_with(shell.size.lines, ScreenLine::default);
+            Some((shell.size, ScreenDelta::between(&TerminalScreen::default(), &screen)))
+        };
+        say(out, &ServerMessage::TerminalFrame { watch, frame });
+        Ok(Response::Reply(Reply::Done))
+    }
+
 }
 
 impl Inner {
@@ -633,6 +676,8 @@ struct Shell {
     title: String,
     /// The lines typed in it, each with Enter.
     typed: Vec<String>,
+    line: String,
+    size: TerminalSize,
 }
 
 impl Shell {

@@ -757,6 +757,7 @@ impl Host {
                     let _ = to.try_send(Incoming::Message(message));
                 }
             }
+            ServerMessage::TerminalFrame { .. } => {}
             ServerMessage::TunnelEnded { tunnel, reason, program_missing } => {
                 if let Some(to) = self.tunnels.borrow_mut().remove(&tunnel) {
                     let _ = to.try_send(Incoming::Ended(Ending { reason, program_missing }));

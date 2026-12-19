@@ -7,4 +7,4 @@ mod chat;
 mod session;
 pub mod ssh;
 
-pub use session::{Event, OutcomeUnknown, Session, Welcome};
+pub use session::{Event, OutcomeUnknown, Session, TerminalWatch, Welcome};

@@ -43,6 +43,8 @@ pub fn required_revision(expected: Option<u64>) -> anyhow::Result<u64> {
 /// What a client says.
 #[derive(Serialize, Deserialize)]
 pub enum ClientMessage {
+    /// Stop following this grid without closing its process.
+    UnwatchTerminal { watch: u64 },
     /// The first message: which code-code is asking, and the [`PROTOCOL`] it speaks
     /// (`None` from code-codes older than the number).
     Hello {
@@ -64,6 +66,10 @@ pub enum ClientMessage {
 /// What a client asks; each is answered by a [`ServerMessage::Response`] with its id.
 #[derive(Serialize, Deserialize)]
 pub enum Request {
+    /// Follow one tab independently of the desktop selection. A thread is
+    /// addressed by its id and the revision of its workspace binding.
+    WatchTerminal { watch: u64, path: PathBuf, thread: Option<(String, u64)>, tab: String },
+    TerminalInput { watch: u64, action: code_code_core::workspace::TerminalAction },
     /// Answers [`Response::Projects`]: the projects of the server's list.
     ListProjects,
     /// Answers [`Response::Projects`]: the projects of the server's list; a
@@ -169,6 +175,8 @@ pub enum Request {
 /// What a server says.
 #[derive(Serialize, Deserialize)]
 pub enum ServerMessage {
+    /// The first delta starts from an empty screen. None ends the watch.
+    TerminalFrame { watch: u64, frame: Option<(code_code_core::terminal::TerminalSize, screen::ScreenDelta)> },
     /// The answer to [`ClientMessage::Hello`]: who the client is to the server.
     Welcome {
         version: String,
@@ -379,7 +387,10 @@ pub fn version() -> String {
 /// workspace's `Command` and `Reply`). Raise it whenever any of them changes shape:
 /// two code-codes that speak different ones connect all the same, and the machine
 /// shows a warning ([`mismatch`]); what one says that the other doesn't know fails.
-pub const PROTOCOL: u32 = 3;
+pub const PROTOCOL: u32 = 4;
+
+/// The first protocol with independent terminal subscriptions.
+pub const TERMINAL_WATCH: u32 = 4;
 
 /// The first [`PROTOCOL`] that shows the workspaces of chat threads
 /// ([`Request::AttachThread`], [`Request::ThreadTool`], [`Request::NewThread`]).

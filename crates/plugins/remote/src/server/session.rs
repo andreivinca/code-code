@@ -8,13 +8,15 @@ use std::rc::Rc;
 use std::time::{Duration, Instant};
 
 use code_code_core::Ide;
-use code_code_core::events::{DocumentId, Event, FrontendId, WorkspaceId};
+use code_code_core::events::{DocumentId, Event, FrontendId, TerminalId, WorkspaceId};
 use code_code_core::paths::same_path;
 use code_code_core::ide::{CloseDecision, CloseReview, ThreadBinding, switch_checkout_branch};
 use code_code_core::plugin::remote::{AgentTools, LocalFuture, RemoteCloseReview, RemoteProjectInfo, ReviewedClose, UnsavedDocument, reached_through, this_computer};
 use code_code_core::plugin::view::FormValues;
 use code_code_core::runtime::{self, Model, WeakModel};
-use code_code_core::workspace::{Command, Pending, Reply, Workspace};
+use code_code_core::workspace::{Command, Pending, Reply, Workspace, terminal_tab_id};
+use code_code_core::terminal::{TerminalScreen, TerminalSize};
+use code_code_remote_protocol::screen::ScreenDelta;
 use code_code_remote_protocol::text::TextDelta;
 use code_code_remote_protocol::{self as protocol, ClientMessage, Request, Response, ServerMessage};
 use serde_json::Value;
@@ -61,6 +63,8 @@ pub(super) struct Session {
     /// Where code-code is on the machines added here.
     hosts: Hosts,
     attached: HashMap<WorkspaceId, Attached>,
+    /// None while a thread binding is being looked up.
+    terminals: HashMap<u64, Option<WatchedTerminal>>,
     /// The reviews of unsaved files the client asked for to close a project by, by id.
     reviews: HashMap<u64, CloseReview>,
     /// The list of projects as the client last had it, while it watches the list.
@@ -81,6 +85,15 @@ pub(super) struct Session {
     last_flush: Option<Instant>,
 }
 
+struct WatchedTerminal {
+    workspace: WeakModel<Workspace>,
+    id: WorkspaceId,
+    terminal: TerminalId,
+    sent: TerminalScreen,
+    size: Option<TerminalSize>,
+    dirty: bool,
+}
+
 /// What a session acts on next.
 enum Input {
     Client(ClientMessage),
@@ -99,6 +112,7 @@ impl Session {
             tools,
             hosts,
             attached: HashMap::new(),
+            terminals: HashMap::new(),
             reviews: HashMap::new(),
             watched_projects: Watched(None),
             watched_machines: Watched(None),
@@ -209,6 +223,9 @@ impl Session {
                     chat.say(frame);
                 }
             }
+            ClientMessage::UnwatchTerminal { watch } => {
+                this.borrow_mut().terminals.remove(&watch);
+            }
             ClientMessage::CloseChat { chat } => {
                 this.borrow_mut().chats.remove(&chat);
             }
@@ -217,6 +234,37 @@ impl Session {
 
     fn on_request(this: &Rc<RefCell<Self>>, id: u64, request: Request) {
         match request {
+            Request::WatchTerminal { watch, path, thread, tab } => {
+                let mut session = this.borrow_mut();
+                if session.terminals.contains_key(&watch) {
+                    session.respond(id, Err(anyhow::anyhow!("Already watching this terminal")));
+                    return;
+                }
+                session.terminals.insert(watch, None);
+                let binding = thread.map(|(thread, revision)| session.binding_of(path.clone(), thread, Some(revision)));
+                let this = this.clone();
+                runtime::spawn(async move {
+                    let found = match binding {
+                        Some(found) => found.await.map(Some),
+                        None => Ok(None),
+                    };
+                    Self::answer(&this, id, |session| {
+                        anyhow::ensure!(session.terminals.remove(&watch).is_some(), "Watch cancelled");
+                        session.watch_terminal(watch, path, found?, tab)
+                    });
+                }).detach();
+            }
+            Request::TerminalInput { watch, action } => {
+                let session = this.borrow();
+                let Some(view) = session.terminals.get(&watch).and_then(Option::as_ref) else {
+                    return session.respond(id, Err(anyhow::anyhow!("The terminal closed")));
+                };
+                let Some(workspace) = view.workspace.upgrade() else {
+                    return session.respond(id, Err(project_closed()));
+                };
+                let pending = workspace.update(|w| w.apply(session.frontend, Command::Terminal { id: view.terminal, action }));
+                Self::answer_later(this, id, Box::pin(async move { pending.await.map(Response::Reply) }));
+            }
             Request::Command { workspace, command } => {
                 let pending = this.borrow().command(workspace, command);
                 let this = this.clone();
@@ -574,24 +622,77 @@ impl Session {
         self.attached.get_mut(&workspace).ok_or_else(project_closed)?.edit(frontend, id, base, delta)
     }
 
+    fn watch_terminal(&mut self, watch: u64, path: PathBuf, binding: Option<ThreadBinding>, tab: String) -> anyhow::Result<Response> {
+        let ide = self.ide()?;
+        let ix = self.project_index(&ide, &path)?;
+        let model = ide.update(|ide| match binding {
+            Some(binding) => ide.thread_workspace(ix, &binding),
+            None => ide.loaded_workspace(ix),
+        })?;
+        let workspace = model.read();
+        let terminal = workspace.terminals().iter().find(|t| terminal_tab_id(t.id()) == tab)
+            .ok_or_else(|| anyhow::anyhow!("The terminal closed"))?;
+        self.terminals.insert(watch, Some(WatchedTerminal {
+            workspace: model.downgrade(), id: workspace.id(), terminal: terminal.id(),
+            sent: TerminalScreen::default(), size: None, dirty: true,
+        }));
+        Ok(Response::Reply(Reply::Done))
+    }
+
+    fn flush_terminals(&mut self) {
+        self.terminals.retain(|watch, slot| {
+            let Some(view) = slot else { return true };
+            if !std::mem::take(&mut view.dirty) { return true }
+            let now = view.workspace.upgrade().and_then(|w| {
+                let w = w.read();
+                let terminal = w.terminal(view.terminal)?;
+                Some((terminal.size(), terminal.screen()))
+            });
+            let frame = if let Some((size, screen)) = now {
+                if view.size == Some(size) && screen == view.sent { return true }
+                let delta = ScreenDelta::between(&view.sent, &screen);
+                view.sent = screen;
+                view.size = Some(size);
+                Some((size, delta))
+            } else {
+                None
+            };
+            let open = frame.is_some();
+            let message = ServerMessage::TerminalFrame { watch: *watch, frame };
+            if let Ok(value) = protocol::encode(&message) {
+                return self.out.try_send(value).is_ok() && open;
+            }
+            if let Ok(value) = protocol::encode(&ServerMessage::TerminalFrame { watch: *watch, frame: None }) {
+                let _ = self.out.try_send(value);
+            }
+            false
+        });
+    }
+
     fn on_event(this: &Rc<RefCell<Self>>, event: Event) {
         let mut session = this.borrow_mut();
         match event {
-            Event::WorkspaceChanged(workspace) => {
-                let Some(attached) = session.attached.get_mut(&workspace) else {
-                    return;
-                };
-                attached.mark_changed();
+            Event::WorkspaceChanged(workspace) | Event::TerminalChanged { workspace, .. } => {
+                let mut changed = false;
+                for view in session.terminals.values_mut().flatten().filter(|v| v.id == workspace) {
+                    if matches!(event, Event::TerminalChanged { terminal, .. } if terminal != view.terminal) {
+                        continue;
+                    }
+                    view.dirty = true;
+                    changed = true;
+                }
+                if let Some(attached) = session.attached.get_mut(&workspace) {
+                    if matches!(event, Event::WorkspaceChanged(_)) {
+                        attached.mark_changed();
+                    } else {
+                        attached.mark_screen_changed();
+                    }
+                    changed = true;
+                }
                 drop(session);
-                Self::batch(this);
-            }
-            Event::TerminalChanged { workspace, .. } => {
-                let Some(attached) = session.attached.get_mut(&workspace) else {
-                    return;
-                };
-                attached.mark_screen_changed();
-                drop(session);
-                Self::batch(this);
+                if changed {
+                    Self::batch(this);
+                }
             }
             Event::DiskChanged { workspace, structure } => {
                 if session.attached.contains_key(&workspace) {
@@ -648,6 +749,7 @@ impl Session {
     fn flush(&mut self) {
         self.batching = false;
         self.last_flush = Some(Instant::now());
+        self.flush_terminals();
         let ids: Vec<WorkspaceId> = self.attached.keys().copied().collect();
         for id in ids {
             self.flush_one(id);
@@ -705,6 +807,15 @@ impl Session {
             return;
         };
         let loaded: Vec<WorkspaceId> = ide.read().loaded_here().iter().map(|w| w.read().id()).collect();
+        self.terminals.retain(|watch, view| {
+            if view.as_ref().is_some_and(|view| !loaded.contains(&view.id)) {
+                if let Ok(value) = protocol::encode(&ServerMessage::TerminalFrame { watch: *watch, frame: None }) {
+                    let _ = self.out.try_send(value);
+                }
+                return false;
+            }
+            true
+        });
         let closed: Vec<WorkspaceId> = self.attached.keys().filter(|id| !loaded.contains(id)).copied().collect();
         for workspace in closed {
             self.attached.remove(&workspace);
@@ -877,6 +988,66 @@ pub(super) mod tests {
             state: BindingState::Ready,
             revision: 1,
         }
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn watches_an_inactive_pty_without_selecting_it_or_attaching_documents() {
+        use code_code_core::terminal::{TerminalScreen, TerminalSize};
+        use code_code_core::workspace::TerminalAction;
+        use code_code_remote_protocol::{ClientMessage, Request, decode, encode};
+        use std::time::Duration;
+
+        let dir = std::env::temp_dir().join(format!("code-code-pty-{}", uuid::Uuid::new_v4()));
+        std::fs::create_dir(&dir).unwrap();
+        let dir = paths::canonical(&dir).unwrap();
+        let ide = Ide::in_memory(Plugins::new(Vec::new(), Vec::new()));
+        ide.update(|ide| ide.open_project(dir.clone())).unwrap();
+        let workspace = ide.update(|ide| ide.loaded_workspace(0)).unwrap();
+        let (shown, other) = workspace.update(|w| {
+            w.open_terminal(None, None, true).unwrap();
+            let shown = w.active_panel_tab();
+            let ix = w.open_terminal(None, None, false).unwrap();
+            (shown, w.panel_tabs()[ix].id.clone())
+        });
+        let (send, receive) = crate::server::session_in_process(&ide, Rc::new(Threads(Vec::new())));
+        let ask = |id, request| send.try_send(encode(&ClientMessage::Request { id, request }).unwrap()).unwrap();
+        ask(1, Request::WatchTerminal { watch: 7, path: dir.clone(), thread: None, tab: other });
+        let fit = TerminalSize { columns: 64, lines: 12, ..Default::default() };
+        let run = async {
+            let mut screen = TerminalScreen::default();
+            let mut sent = false;
+            let mut closed = false;
+            loop {
+                match decode::<ServerMessage>(receive.recv().await.unwrap()).unwrap() {
+                    ServerMessage::Response { result, .. } => { result.unwrap(); }
+                    ServerMessage::TerminalFrame { watch: 7, frame: Some((size, delta)) } => {
+                        delta.apply(&mut screen).unwrap();
+                        if !sent {
+                            ask(2, Request::TerminalInput { watch: 7, action: TerminalAction::Resize(fit) });
+                            ask(3, Request::TerminalInput { watch: 7, action: TerminalAction::Type(b"printf 'cc%s\\n' terminal\r".to_vec()) });
+                            sent = true;
+                        }
+                        if !closed && size == fit && screen.lines.iter().any(|line| line.text.contains("ccterminal")) {
+                            assert_eq!(workspace.read().active_panel_tab(), shown);
+                            ask(4, Request::TerminalInput { watch: 7, action: TerminalAction::Type(b"exit\r".to_vec()) });
+                            closed = true;
+                        }
+                    }
+                    ServerMessage::TerminalFrame { watch: 7, frame: None } => {
+                        assert!(closed);
+                        break;
+                    }
+                    _ => panic!("unexpected message while watching just a terminal"),
+                }
+            }
+        };
+        runtime::block_on(smol::future::or(run, async {
+            runtime::sleep(Duration::from_secs(10)).await;
+            panic!("Timed out waiting for the PTY");
+        }));
+        workspace.update(|w| w.close_panel_tab(shown.unwrap())).unwrap();
+        std::fs::remove_dir(&dir).unwrap();
     }
 
     #[test]

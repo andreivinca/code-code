@@ -1502,6 +1502,7 @@ dependencies = [
  "code-code-chat",
  "code-code-core",
  "code-code-mcp",
+ "code-code-terminal-ui",
  "code-code-touch-kit",
  "dirs 6.0.0",
  "fontconfig",
@@ -1517,7 +1518,6 @@ dependencies = [
  "tempfile",
  "tokio",
  "tokio-util",
- "unicode-width",
 ]
 
 [[package]]
@@ -1550,6 +1550,7 @@ dependencies = [
  "code-code-core",
  "code-code-remote-client",
  "code-code-remote-protocol",
+ "code-code-terminal-ui",
  "code-code-touch-kit",
  "futures",
  "getrandom 0.3.4",
@@ -1659,6 +1660,16 @@ dependencies = [
  "tokio-postgres-rustls",
  "tokio-util",
  "uuid",
+]
+
+[[package]]
+name = "code-code-terminal-ui"
+version = "0.0.26"
+dependencies = [
+ "alacritty_terminal",
+ "code-code-core",
+ "gpui-kit",
+ "unicode-width",
 ]
 
 [[package]]
