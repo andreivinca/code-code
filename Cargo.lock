@@ -228,7 +228,7 @@ dependencies = [
 
 [[package]]
 name = "agent-chat-connect"
-version = "0.0.27"
+version = "0.0.28"
 dependencies = [
  "anyhow",
  "loft-client",
@@ -238,7 +238,7 @@ dependencies = [
 
 [[package]]
 name = "agent-chat-core"
-version = "0.0.27"
+version = "0.0.28"
 dependencies = [
  "anyhow",
  "code-code-checkout",
@@ -259,7 +259,7 @@ dependencies = [
 
 [[package]]
 name = "agent-chat-harness-acp"
-version = "0.0.27"
+version = "0.0.28"
 dependencies = [
  "anyhow",
  "base64 0.22.1",
@@ -273,7 +273,7 @@ dependencies = [
 
 [[package]]
 name = "agent-chat-host"
-version = "0.0.27"
+version = "0.0.28"
 dependencies = [
  "agent-chat-core",
  "agent-chat-harness-acp",
@@ -299,7 +299,7 @@ dependencies = [
 
 [[package]]
 name = "agent-chat-ui"
-version = "0.0.27"
+version = "0.0.28"
 dependencies = [
  "agent-chat-connect",
  "anyhow",
@@ -1391,7 +1391,7 @@ checksum = "0c9ea0ac24bc397ab3c98583a3c9ba74fa56b09a4449bbe172b9b1ddb016027a"
 
 [[package]]
 name = "code-code"
-version = "0.0.27"
+version = "0.0.28"
 dependencies = [
  "anyhow",
  "code-code-core",
@@ -1415,7 +1415,7 @@ dependencies = [
 
 [[package]]
 name = "code-code-android"
-version = "0.0.27"
+version = "0.0.28"
 dependencies = [
  "android-activity",
  "android_logger",
@@ -1429,7 +1429,7 @@ dependencies = [
 
 [[package]]
 name = "code-code-chat"
-version = "0.0.27"
+version = "0.0.28"
 dependencies = [
  "agent-chat-connect",
  "anyhow",
@@ -1448,11 +1448,11 @@ dependencies = [
 
 [[package]]
 name = "code-code-checkout"
-version = "0.0.27"
+version = "0.0.28"
 
 [[package]]
 name = "code-code-core"
-version = "0.0.27"
+version = "0.0.28"
 dependencies = [
  "alacritty_terminal",
  "anyhow",
@@ -1472,7 +1472,7 @@ dependencies = [
 
 [[package]]
 name = "code-code-dotnet"
-version = "0.0.27"
+version = "0.0.28"
 dependencies = [
  "anyhow",
  "code-code-core",
@@ -1483,7 +1483,7 @@ dependencies = [
 
 [[package]]
 name = "code-code-go"
-version = "0.0.27"
+version = "0.0.28"
 dependencies = [
  "anyhow",
  "code-code-core",
@@ -1492,7 +1492,7 @@ dependencies = [
 
 [[package]]
 name = "code-code-gui"
-version = "0.0.27"
+version = "0.0.28"
 dependencies = [
  "agent-chat-connect",
  "agent-chat-host",
@@ -1523,7 +1523,7 @@ dependencies = [
 
 [[package]]
 name = "code-code-mcp"
-version = "0.0.27"
+version = "0.0.28"
 dependencies = [
  "anyhow",
  "base64 0.22.1",
@@ -1540,7 +1540,7 @@ dependencies = [
 
 [[package]]
 name = "code-code-mobile"
-version = "0.0.27"
+version = "0.0.28"
 dependencies = [
  "agent-chat-connect",
  "agent-chat-host",
@@ -1576,7 +1576,7 @@ dependencies = [
 
 [[package]]
 name = "code-code-nodejs"
-version = "0.0.27"
+version = "0.0.28"
 dependencies = [
  "anyhow",
  "code-code-core",
@@ -1586,7 +1586,7 @@ dependencies = [
 
 [[package]]
 name = "code-code-remote"
-version = "0.0.27"
+version = "0.0.28"
 dependencies = [
  "anyhow",
  "code-code-core",
@@ -1601,7 +1601,7 @@ dependencies = [
 
 [[package]]
 name = "code-code-remote-client"
-version = "0.0.27"
+version = "0.0.28"
 dependencies = [
  "anyhow",
  "bytes",
@@ -1619,7 +1619,7 @@ dependencies = [
 
 [[package]]
 name = "code-code-remote-protocol"
-version = "0.0.27"
+version = "0.0.28"
 dependencies = [
  "anyhow",
  "bytes",
@@ -1633,7 +1633,7 @@ dependencies = [
 
 [[package]]
 name = "code-code-rust"
-version = "0.0.27"
+version = "0.0.28"
 dependencies = [
  "anyhow",
  "code-code-core",
@@ -1644,7 +1644,7 @@ dependencies = [
 
 [[package]]
 name = "code-code-sql-plugin"
-version = "0.0.27"
+version = "0.0.28"
 dependencies = [
  "anyhow",
  "chrono",
@@ -1665,7 +1665,7 @@ dependencies = [
 
 [[package]]
 name = "code-code-terminal-ui"
-version = "0.0.27"
+version = "0.0.28"
 dependencies = [
  "alacritty_terminal",
  "code-code-core",
@@ -1675,7 +1675,7 @@ dependencies = [
 
 [[package]]
 name = "code-code-touch-kit"
-version = "0.0.27"
+version = "0.0.28"
 dependencies = [
  "gpui-kit",
  "gpui-kit-material",
@@ -5429,7 +5429,7 @@ dependencies = [
 
 [[package]]
 name = "loft-harness-codex"
-version = "0.0.27"
+version = "0.0.28"
 dependencies = [
  "anyhow",
  "loft-config",
