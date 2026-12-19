@@ -648,7 +648,7 @@ impl Tool {
             Tool::ListFiles => json!({
                 "name": name,
                 "title": "List files (explorer)",
-                "description": "The project's tree as the explorer shows it: for a .NET solution its folders, projects and their files; for a folder its files. Each row has its id, label, kind, path and the actions of its context menu (run them with run_explorer_action). Rows deeper than depth give only children_count.",
+                "description": "The project's tree as the explorer shows it: for a .NET solution its folders, projects and their files; for a folder its files. Each row has its id, label, kind, path and the actions of its context menu (run them with run_explorer_action). Folder rows with detected projects include projects (kind, manifest, open_file). Rows deeper than depth give only children_count.",
                 "inputSchema": schema(json!({
                     "path": { "type": "string", "description": "Absolute path of a folder or file row to start from (default the whole tree)." },
                     "depth": { "type": "integer", "minimum": 0, "description": "Levels below the first row to include (default 3).", "default": 3 },
@@ -671,6 +671,8 @@ impl Tool {
                 "title": "Get git changes",
                 "description": "The changes of the project's git working tree, as the Source Control panel lists them, with the repository's folder and the branch checked out (null when the head is detached): path, relative path, a rename's original_relative_path and kind (modified, added, deleted, renamed, untracked, conflicted), with diff=true each file's diff against HEAD, and with include_revert_versions=true each change's revert_version (or revert_unavailable, why it has none) for revert_git_changes' reviewed_changes.",
                 "inputSchema": schema(json!({
+                    "path": { "type": "string", "description": "Return only the change at this absolute path from a previous listing. Its diff is limited to 2000 lines and 512 KiB, with diff_truncated=true if shortened." },
+                    "context_lines": { "type": "integer", "minimum": 0, "maximum": 65535, "description": "Unchanged lines on each side of a diff hunk. Defaults to Git’s configured context." },
                     "diff": { "type": "boolean", "description": "Include each file's unified diff (default false).", "default": false },
                     "include_revert_versions": { "type": "boolean", "description": "Include each change's revert_version, which reverting by reviewed_changes checks (default false).", "default": false },
                     "project": project(),
@@ -703,7 +705,7 @@ impl Tool {
             Tool::SwitchBranch => json!({
                 "name": name,
                 "title": "Switch git branch",
-                "description": "git switch the project's checkout to another branch, as the branch menu does; open files reload. Rejected while files have unsaved changes, or with git's message when git refuses. Use switch_worktree for a branch checked out in another worktree.",
+                "description": "git switch the project's checkout to another branch, as the branch menu does; the files open in every project and thread workspace of that checkout reload. Rejected while any of them has unsaved changes, or with git's message when git refuses. Use switch_worktree for a branch checked out in another worktree.",
                 "inputSchema": schema(json!({ "branch": { "type": "string", "minLength": 1 }, "project": project() }), &["branch"]),
                 "annotations": { "destructiveHint": true },
             }),
@@ -741,7 +743,7 @@ impl Tool {
             Tool::WaitForEvents => json!({
                 "name": name,
                 "title": "Wait for events",
-                "description": "Wait until something happens in a project, instead of polling, and report it: build_started, build_finished (result, errors, warnings), app_started, app_exited (exit_code), app_ready (url), debugger_paused (app, reason, file, line), debugger_resumed, terminal_closed (a shell's tab closed), file_edited (got unsaved changes, in a window or by an agent), file_saved, branch_switched, diagnostics_changed (errors, warnings: the language server finds another number of them in the code; get_diagnostics lists them), error (title, message: something failed and the window showed it). Returns as soon as there are events, or at the timeout with none. Each event has a seq; pass the returned next as since in the following call so nothing is missed in between (without since, only what happens after the call counts). missed_some says events older than since were dropped.",
+                "description": "Wait until something happens in a project, in the workspace the call acts on (a thread's agent's own), instead of polling, and report it: build_started, build_finished (result, errors, warnings), app_started, app_exited (exit_code), app_ready (url), debugger_paused (app, reason, file, line), debugger_resumed, terminal_closed (a shell's tab closed), file_edited (got unsaved changes, in a window or by an agent), file_saved, branch_switched, diagnostics_changed (errors, warnings: the language server finds another number of them in the code; get_diagnostics lists them), error (title, message: something failed and the window showed it). Returns as soon as there are events, or at the timeout with none. Each event has a seq; pass the returned next as since in the following call so nothing is missed in between (without since, only what happens after the call counts). missed_some says events older than since were dropped. closed says the workspace closed, which ends the wait.",
                 "inputSchema": schema(json!({
                     "project": project(),
                     "events": { "type": "array", "items": { "type": "string", "enum": ["build_started", "build_finished", "app_started", "app_exited", "app_ready", "debugger_paused", "debugger_resumed", "terminal_closed", "file_edited", "file_saved", "branch_switched", "diagnostics_changed", "error"] }, "description": "Only these events (default all)." },
@@ -753,14 +755,14 @@ impl Tool {
             Tool::GetEditorContext => json!({
                 "name": name,
                 "title": "Get editor context",
-                "description": "What the user has in front of them in a project, to understand 'this' and 'here': the active file with the caret (1-based line and column) and the selected text with its range, the files with unsaved changes, the branch, the run state and the last build's counts, and the debugger's state with where it paused. next_event is the seq to pass as since to wait_for_events.",
+                "description": "The editor state of the workspace the call acts on: the project shown when the call names none and comes from no project's agent, and then what the user has in front of them, to understand 'this' and 'here'; for a thread's agent, its own workspace, which the user may not be looking at. It gives the active file with the caret (1-based line and column) and the selected text with its range, the files with unsaved changes, the branch, the run state and the last build's counts, and the debugger's state with where it paused. next_event is the seq to pass as since to wait_for_events.",
                 "inputSchema": schema(json!({ "project": project() }), &[]),
                 "annotations": { "readOnlyHint": true },
             }),
             Tool::GetAgentInstructions => json!({
                 "name": name,
                 "title": "Get agent instructions",
-                "description": "The user's suggestions on how to work with code-code, the same text the server's instructions end with. Read them first when your client does not show server instructions. Returns path (the file the user edits) and text.",
+                "description": "The server's instructions for you and the user's suggestions for agents. Read it first when your client does not show server instructions. Returns path (the file of suggestions the user edits), text (what the user wrote there, empty when there is no file or it is an unchanged copy of the suggestions earlier versions wrote), retired (true for that copy, which no agent is given) and instructions (everything the server tells you, as it starts: the facts of the project and workspace you work for and the suggestions).",
                 "inputSchema": schema(json!({}), &[]),
                 "annotations": { "readOnlyHint": true },
             }),
@@ -774,18 +776,27 @@ impl Tool {
             Tool::ListChatThreads => json!({
                 "name": name,
                 "title": "List chat threads",
-                "description": "The project's chat threads with coding agents, as its Chat panel shows them, the one that changed last first: thread_id, title, harness (the agent), status, updated_at_ms and active (a thread the user works with, one dot by the panel's Threads button, until closed: close_chat_thread). The agents run in agent-chat's host on the machine the project is on, in the project's folder.",
+                "description": "The project's chat threads with coding agents, as its Chat panel shows them, the one that changed last first: thread_id, title, harness (the agent), status, updated_at_ms, workspace (where the thread works: kind local, new_worktree or worktree, the choice it was made with, and for a worktree its branch, base_branch and base_oid), changed_files (how many files are changed in the Git checkout it works in, untracked ones too, by whoever changed them: threads sharing a checkout have its count; 0 when it has none, left out when it works in no Git checkout of files) and active (a thread the user works with, one dot by the panel's Threads button, until closed: close_chat_thread). A project's threads are those made for it and those of its folder made for no project; the Lead's are its own. The agents run in agent-chat's host on the machine the project is on.",
+                "inputSchema": schema(json!({ "project": project() }), &[]),
+                "annotations": { "readOnlyHint": true },
+            }),
+            Tool::ListThreadWorkspaces => json!({
+                "name": name,
+                "title": "List thread workspaces",
+                "description": "Where a new thread of the project's chat can work, as its plugin offers: each workspace's id (send_chat_message's `workspace`), label, description (what the thread shares with others), provisioning (reuse_original: the project itself; mapped_checkout: a Git worktree of its own, made from the commit the project's checkout is at; new_instance: a model of its own), form (the settings it asks for, as workspace_options) and unavailable (why it cannot be chosen now). default is where a new thread the user starts works; agent_default where one send_chat_message starts works when it names none: for a Git project, the project's own checkout (local).",
                 "inputSchema": schema(json!({ "project": project() }), &[]),
                 "annotations": { "readOnlyHint": true },
             }),
             Tool::SendChatMessage => json!({
                 "name": name,
                 "title": "Send a chat message",
-                "description": "Send a message to a coding agent in the project's chat, as typing it in the Chat panel does: it is queued while the agent works on an earlier one, or with steer=true taken into the running turn (the panel's Ctrl+Enter). It goes to `thread`, else to the thread that changed last, else (or with new_thread) to a new thread of `agent` in the project's folder, or in `folder`: the chat lists such a thread with its own, as when the user picks another folder over a new thread in the panel. model, effort and permission_mode set the thread's pickers first, as set_chat_thread does. Returns thread_id; get_chat_thread with wait=true gives the answer.",
+                "description": "Send a message to a coding agent in the project's chat, as typing it in the Chat panel does: it is queued while the agent works on an earlier one, or with steer=true taken into the running turn (the panel's Ctrl+Enter). It goes to `thread`, else to the project's thread that changed last, else (or with new_thread) to a new thread of `agent`. A new thread of a project works where `workspace` says, else where list_thread_workspaces' agent_default says: for a Git project, its own checkout (local), on the branch checked out there with the changes on disk, shared with the user and its other local threads; workspace=\"worktree\" gives it a Git worktree of its own, from the commit the project's checkout is at now, without its uncommitted changes, made when the message is sent. With `folder` the new thread works in that folder instead, for no workspace of the project: the chat lists it with its own, as when the user picks another folder over a new thread in the panel. Nothing the user sees changes. model, effort and permission_mode set the thread's pickers first, as set_chat_thread does. Returns thread_id and workspace (its kind, cwd, and for a worktree its branch, base_branch and base_oid); when its worktree cannot be made, the error names the thread to send the message to again. get_chat_thread with wait=true gives the answer.",
                 "inputSchema": schema(json!({
                     "text": { "type": "string", "minLength": 1, "description": "The message; a /command of the agent works as typed in the panel." },
                     "thread": chat_thread(),
                     "new_thread": { "type": "boolean", "description": "Start a new thread for it (default false).", "default": false },
+                    "workspace": { "type": "string", "description": "With new_thread, for a project's thread: where it works, a workspace id list_thread_workspaces lists. For a Git project, local (the default here) or worktree." },
+                    "workspace_options": { "type": "object", "additionalProperties": { "type": "string" }, "description": "With workspace: the settings its form asks for, field id to value." },
                     "agent": { "type": "string", "description": "The agent of a new thread: claude, codex, opencode, antigravity, kiro, copilot (default claude).", "default": "claude" },
                     "folder": { "type": "string", "description": "With new_thread: the folder on the project's machine the new thread's agent works in, instead of the project's (the home folder for the Lead)." },
                     "model": chat_model(),
@@ -800,7 +811,7 @@ impl Tool {
             Tool::GetChatThread => json!({
                 "name": name,
                 "title": "Get a chat thread",
-                "description": "How a thread of the project's chat stands: status (idle, running, waiting_for_approval, error...), agent, model, effort, permission_mode, turns, the last turn's turn_id, timing and tokens, latest_reply (the agent's last answer), open_requests (the approvals and questions it waits on: request_id, kind, title, detail with the questions, options) and queued (the messages waiting: id, text). With transcript, what was said: summary (the messages) or full (with the tools the agent used). With wait=true it first waits until the agent stops working or timeout_seconds passes; an agent waiting for an approval has stopped. answer_chat_request answers what it waits on.",
+                "description": "How a thread of the project's chat stands: status (idle, running, waiting_on_background_work, waiting_for_approval, error...), workspace (where it works, as list_chat_threads gives it), agent, model, effort, permission_mode, turns, the last turn's turn_id, timing and tokens, latest_reply (the agent's last answer), open_requests (the approvals and questions it waits on: request_id, kind, title, detail with the questions, options) and queued (the messages waiting: id, text). With transcript, what was said: summary (the messages) or full (with the tools the agent used). With wait=true it first waits until the agent stops working or timeout_seconds passes; an agent waiting for an approval has stopped. A wait that returns does not mean the work is done: status running or waiting_on_background_work after the timeout means it still works, while open_requests needs an answer before it goes on (answer_chat_request). Name the thread_id send_chat_message returned, since without `thread` this reads the thread that changed last, which may be another task's.",
                 "inputSchema": schema(json!({
                     "thread": chat_thread(),
                     "transcript": { "type": "string", "enum": ["none", "summary", "full"], "description": "What of the conversation to include (default none).", "default": "none" },
@@ -813,14 +824,14 @@ impl Tool {
             Tool::StopChat => json!({
                 "name": name,
                 "title": "Stop a chat's agent",
-                "description": "Stop what the agent of a thread of the project's chat is doing, as the Chat panel's stop button does.",
+                "description": "Stop what the agent of a thread of the project's chat is doing, as the Chat panel's stop button does: the thread `thread` names, else the thread that changed last, which may be another task's. The thread and its workspace stay.",
                 "inputSchema": schema(json!({ "thread": chat_thread(), "project": project() }), &[]),
                 "annotations": { "destructiveHint": false, "idempotentHint": true },
             }),
             Tool::SetChatThread => json!({
                 "name": name,
                 "title": "Set up a chat thread",
-                "description": "Change a thread of the project's chat as the Chat panel's pickers and title do: its agent (switched between turns, the context handed over), model, reasoning effort, permission mode, title, and whether it carries on by itself when its agent's usage limit resets. What is not given stays; \"default\" puts the model, effort or permission mode back to the agent's default. list_chat_models gives an agent's models and the efforts each accepts. Returns thread_id.",
+                "description": "Change a thread of the project's chat as the Chat panel's pickers and title do: its agent (switched between turns, the context handed over), model, reasoning effort, permission mode, title, and whether it carries on by itself when its agent's usage limit resets; and, for a thread the user started with + in a Git project and not sent yet, whether it works in the project's checkout (local), a worktree of its own (worktree) or a worktree of the repository made before (worktree with worktree_path), and the branch it works on (branch), as the menu in the thread's top row sets them. What is not given stays; \"default\" puts the model, effort or permission mode back to the agent's default. list_chat_models gives an agent's models and the efforts each accepts. Returns thread_id.",
                 "inputSchema": schema(json!({
                     "thread": chat_thread(),
                     "agent": { "type": "string", "description": "Switch the thread to this agent: claude, codex, opencode, antigravity, kiro, copilot." },
@@ -829,6 +840,9 @@ impl Tool {
                     "permission_mode": chat_permission_mode(),
                     "title": { "type": "string", "description": "The thread's new title." },
                     "resume_at_reset": { "type": "boolean", "description": "For a thread its agent's usage limit stopped: carry on by itself when the limit resets." },
+                    "workspace": { "type": "string", "enum": ["local", "worktree"], "description": "For a thread the user started with + in a Git project, before its first message: work in the project's checkout (local) or in a Git worktree of its own (worktree), made at once from the commit pinned when the thread was made. Its worktree, once made, stays when it moves back to local, and is used again when it moves there again. Refused once the thread has sent a message." },
+                    "worktree_path": { "type": "string", "description": "With workspace=worktree: work in this worktree of the project's repository, made before, on the branch it has, in place of a worktree of its own; its root as list_worktrees gives it, other than the project's own checkout. Nothing in it is switched." },
+                    "branch": { "type": "string", "description": "For a thread the user started with + in a Git project, while it does not work: the branch it works on, a local branch of the repository. A worktree of its own not made yet is made on it in place of a new branch (one checked out elsewhere is refused); otherwise its folder switches to it as git switch does, forcing nothing: for a local thread that is the project's checkout, which the user and its other local threads share. Refused while a workspace of its folder's checkout open in code-code has unsaved changes, or while an agent works in that checkout; those workspaces reload. Its agent is told with its next message. Choose local or an existing worktree in a separate call before switching its branch." },
                     "project": project(),
                 }), &[]),
                 "annotations": { "destructiveHint": false, "idempotentHint": true },
@@ -895,40 +909,40 @@ impl Tool {
             Tool::ListProjectForms => json!({
                 "name": name,
                 "title": "List project forms",
-                "description": "The kinds of project added from a form rather than opened from files, such as a SQL server (kind sql: PostgreSQL or Microsoft SQL Server), with each form's fields: id, label, kind (text, number, password, choice, checkbox), default, required, choices and shown_when. Pass the values to test_project_form and create_project.",
+                "description": "The kinds of project added from a form rather than opened from files, with each form's fields: id, label, kind (text, number, password, choice, checkbox), default, required, choices and shown_when. Pass the values to test_project_form and create_project.",
                 "inputSchema": schema(json!({}), &[]),
                 "annotations": { "readOnlyHint": true },
             }),
             Tool::TestProjectForm => json!({
                 "name": name,
                 "title": "Test project form",
-                "description": "Try a form's values without adding the project: for a SQL server, connect and count its databases. Returns the server's answer, or fails with why it could not connect.",
+                "description": "Try a form's values without adding the project, as its plugin tries them (reaching what they name). Returns the plugin's answer, or fails with why the values do not work.",
                 "inputSchema": schema(json!({ "kind": form_kind(), "values": form_values() }), &["kind", "values"]),
                 "annotations": { "readOnlyHint": true, "openWorldHint": true },
             }),
             Tool::CreateProject => json!({
                 "name": name,
                 "title": "Create project",
-                "description": "Add a project made from a form (a SQL server) and show it. Its settings are kept in code-code's configuration folder, the password apart and readable only by the user. Returns the project's path: pass it as project to get_tree, run_query and the view tools.",
+                "description": "Add a project made from a form and show it. Its plugin keeps its settings in code-code's configuration folder, secrets apart and readable only by the user. Returns the project's path: pass it as project to the tools it takes.",
                 "inputSchema": schema(json!({ "kind": form_kind(), "values": form_values() }), &["kind", "values"]),
             }),
             Tool::GetTree => json!({
                 "name": name,
                 "title": "Get tree",
-                "description": "The tree a project shows in place of files (a SQL server's databases, then their tables, views, procedures and functions, then a table's columns, keys and indexes): the children of item (the top items when omitted), read from the server the first time. Each item has an id to pass back, its label, detail (a column's type, a table's row count), kind and the actions run_tree_action takes.",
+                "description": "The tree a project shows in place of files, as its plugin gives it: the children of item (the top items when omitted), read the first time they are asked for. Each item has an id to pass back, its label, detail, kind (what it is, in the plugin's words) and the actions run_tree_action takes.",
                 "inputSchema": schema(json!({ "project": project(), "item": tree_item(), "timeout_seconds": timeout(30) }), &[]),
                 "annotations": { "readOnlyHint": true },
             }),
             Tool::RefreshTree => json!({
                 "name": name,
                 "title": "Refresh tree",
-                "description": "Read the children of a tree item from the server again (the whole tree when item is omitted), after the database changed. Returns them as get_tree does.",
+                "description": "Read the children of a tree item again (the whole tree when item is omitted), after what they show changed. Returns them as get_tree does.",
                 "inputSchema": schema(json!({ "project": project(), "item": tree_item(), "timeout_seconds": timeout(30) }), &[]),
             }),
             Tool::RunTreeAction => json!({
                 "name": name,
                 "title": "Run tree action",
-                "description": "Do an action of a tree item, by its id or label as get_tree lists them. For a SQL server: select_top (Select Top 1000 Rows: opens and runs a query), edit_top (Edit Top 200 Rows: opens an editable grid of the table), design (the table's columns as an editable grid), new_query, modify (a view's, procedure's or function's source as a query), script_create, script_select, script_insert, script_update, script_delete, script_execute, refresh. Waits until it is done; returns the views and documents it opened.",
+                "description": "Do one of the actions get_tree lists for a tree item, by the action's id or label. Waits until it is done; returns the views and documents it opened.",
                 "inputSchema": schema(json!({
                     "project": project(),
                     "item": tree_item(),
@@ -940,16 +954,16 @@ impl Tool {
             Tool::OpenQuery => json!({
                 "name": name,
                 "title": "Open query",
-                "description": "Open a new query tab (never saved) holding text, in context (a database; the server's default when omitted). Returns its document title, which run_query, set_query_context and get_query_completions take.",
+                "description": "Open a new query tab (never saved) holding text, in context (the project's default when omitted). Returns its document title, which run_query, set_query_context and get_query_completions take.",
                 "inputSchema": schema(json!({ "project": project(), "text": { "type": "string" }, "context": query_context() }), &[]),
             }),
             Tool::RunQuery => json!({
                 "name": name,
                 "title": "Run query",
-                "description": "Run SQL on a SQL server project and wait for its results: text in context, or an open query document (all of it, or only text when given, like Execute on a selection). PostgreSQL runs statement by statement, SQL Server batch by batch (GO lines); the run stops at the first error. Returns one grid per result set (columns, the first max_rows rows; null for NULL) and the messages, also shown under the query's text. Text without document opens a new query tab for it.",
+                "description": "Run text in a project whose documents run, as its plugin runs it (the project's brief in the handshake says how), and wait for its results: text in context, or an open query document (all of it, or only text when given, like Execute on a selection). The run stops at the first error. Returns one grid per result (columns, the first max_rows rows; null for a missing value) and the messages, also shown under the query's text. Text without document opens a new query tab for it.",
                 "inputSchema": schema(json!({
                     "project": project(),
-                    "text": { "type": "string", "description": "The SQL to run; with document, the part of it to run." },
+                    "text": { "type": "string", "description": "The text to run; with document, the part of it to run." },
                     "document": query_document(),
                     "context": query_context(),
                     "title": { "type": "string", "description": "Without document: the title of the query tab it opens (default Query N)." },
@@ -961,20 +975,20 @@ impl Tool {
             Tool::CancelQuery => json!({
                 "name": name,
                 "title": "Cancel query",
-                "description": "Ask the server to stop the query that runs; it ends with an error.",
+                "description": "Stop the query that runs; it ends with an error.",
                 "inputSchema": schema(json!({ "project": project() }), &[]),
             }),
             Tool::ListQueryContexts => json!({
                 "name": name,
                 "title": "List query contexts",
-                "description": "The contexts queries run in (a SQL server's databases) and the open query documents with the context each runs in.",
+                "description": "The contexts queries run in, as the project's plugin names them, and the open query documents with the context each runs in.",
                 "inputSchema": schema(json!({ "project": project() }), &[]),
                 "annotations": { "readOnlyHint": true },
             }),
             Tool::SetQueryContext => json!({
                 "name": name,
                 "title": "Set query context",
-                "description": "Choose the context (database) an open query document runs in.",
+                "description": "Choose the context an open query document runs in.",
                 "inputSchema": schema(json!({ "project": project(), "document": query_document(), "context": query_context() }), &["document", "context"]),
             }),
             Tool::GetQueryCompletions => json!({
@@ -999,7 +1013,7 @@ impl Tool {
             Tool::GetView => json!({
                 "name": name,
                 "title": "Get view",
-                "description": "A view's columns (name, type, whether a key and editable) and rows from offset (at most limit), each with its index, state (unchanged, changed, added, deleted) and cells (null for NULL); or its text.",
+                "description": "A view's columns (name, type, whether a key and editable) and rows from offset (at most limit), each with its index, state (unchanged, changed, added, deleted) and cells (null for a missing value); or its text.",
                 "inputSchema": schema(json!({
                     "project": project(),
                     "view": view(),
@@ -1011,7 +1025,7 @@ impl Tool {
             Tool::EditView => json!({
                 "name": name,
                 "title": "Edit view",
-                "description": "Edit an editable grid (Edit Top 200 Rows, Design), in order: {\"set\": {\"row\": 0, \"column\": \"Name\", \"value\": \"x\"}} (value null for NULL), {\"add_row\": {\"Name\": \"x\"}} (columns left out get their defaults), {\"delete_rows\": [2, 5]} or {\"revert\": true}. Nothing reaches the database until apply_view_changes; get_view_changes shows the statements first.",
+                "description": "Edit an editable grid, in order: {\"set\": {\"row\": 0, \"column\": \"Name\", \"value\": \"x\"}} (value null for a missing value), {\"add_row\": {\"Name\": \"x\"}} (columns left out get their defaults), {\"delete_rows\": [2, 5]} or {\"revert\": true}. Nothing is applied until apply_view_changes; get_view_changes says first what applying does.",
                 "inputSchema": schema(json!({
                     "project": project(),
                     "view": view(),
@@ -1021,21 +1035,21 @@ impl Tool {
             Tool::GetViewChanges => json!({
                 "name": name,
                 "title": "Get view changes",
-                "description": "The statements that would apply an edited grid's changes (UPDATE, INSERT and DELETE by primary key for rows; ALTER TABLE for a design).",
+                "description": "What applying an edited grid's changes would do, as its plugin says it (the statements it would run).",
                 "inputSchema": schema(json!({ "project": project(), "view": view() }), &["view"]),
                 "annotations": { "readOnlyHint": true },
             }),
             Tool::ApplyViewChanges => json!({
                 "name": name,
                 "title": "Apply view changes",
-                "description": "Apply an edited grid's changes to the database in one transaction: all or none (each row edit must change exactly one row). Then the view is read again. Fails with the server's error when nothing was applied.",
+                "description": "Apply an edited grid's changes, as its plugin applies them: all or none. Then the view is read again. Fails with the plugin's error when nothing was applied.",
                 "inputSchema": schema(json!({ "project": project(), "view": view(), "timeout_seconds": timeout(120) }), &["view"]),
                 "annotations": { "destructiveHint": true, "openWorldHint": true },
             }),
             Tool::RefreshView => json!({
                 "name": name,
                 "title": "Refresh view",
-                "description": "Read an editor view (a table's rows, its design) from the database again; its changes not applied are lost. A query's results are read again by running it again.",
+                "description": "Read an editor view again; its changes not applied are lost. A query's results are read again by running it again.",
                 "inputSchema": schema(json!({ "project": project(), "view": view(), "timeout_seconds": timeout(120) }), &["view"]),
             }),
             Tool::SelectView => json!({
@@ -1053,7 +1067,7 @@ impl Tool {
             Tool::EditProject => json!({
                 "name": name,
                 "title": "Edit project",
-                "description": "Change a project made from a form (a SQL server): its name, connection string, password and the other fields list_project_forms lists. Only the values given change; the others keep what the project has. Its connection string wins over host, port, user and database: to change those, give a new connection_string, or an empty one with the fields. The project opens again with the new values, its tabs closed. Returns its name and path.",
+                "description": "Change a project made from a form: the fields list_project_forms lists for it. Only the values given change; the others keep what the project has. The project opens again with the new values, its tabs closed. Returns its name and path.",
                 "inputSchema": schema(json!({ "project": project(), "values": form_values() }), &["values"]),
             }),
             Tool::ExportView => json!({

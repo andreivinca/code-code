@@ -1,20 +1,22 @@
-// Taken from Agentloft (https://github.com/agentloft/agentloft, Apache-2.0) at 3a35dcf: crates/loft-ui/src/image_preview.rs, unchanged.
+// Taken from Agentloft (https://github.com/agentloft/agentloft, Apache-2.0) at 3a35dcf: crates/loft-ui/src/image_preview.rs, adapted for phone action sheets.
 //! Images anywhere in the app: click for a large preview, right-click to
 //! copy, save or open them.
 
 use crate::theme::Palette;
 use gpui_kit::assets::IconName;
-use gpui_kit::component::menu::{PopupMenu, PopupMenuItem};
+use code_code_touch_kit::{ContextSheetExt, SheetHeader};
+use gpui_kit::component::menu::{ContextMenuExt, PopupMenuItem};
 use gpui_kit::component::{Sizable as _, h_flex};
 use gpui_kit::{
-    App, ClipboardItem, Context, Image, ObjectFit, ParentElement as _, Styled as _,
+    App, ClipboardItem, Global, IntoElement, Image, ObjectFit, ParentElement as _, Styled as _,
     StyledImage as _, Window, div, img, px,
 };
 use std::path::PathBuf;
+use std::rc::Rc;
 use std::sync::Arc;
 
 /// An image to show: already in memory, or a file on disk.
-#[derive(Clone)]
+#[derive(Clone, Debug)]
 pub enum Pic {
     Loaded {
         image: Arc<Image>,
@@ -65,7 +67,8 @@ impl Pic {
         }
     }
 
-    fn element(&self) -> gpui_kit::Img {
+    /// The image, to lay out as its viewer needs.
+    pub fn element(&self) -> gpui_kit::Img {
         match self {
             Pic::Loaded { image, .. } => img(image.clone()),
             Pic::File { path, thread, .. } => {
@@ -80,6 +83,20 @@ pub fn copy(pic: &Pic, cx: &mut App) {
     if let Some(image) = pic.image() {
         cx.write_to_clipboard(ClipboardItem::new_image(&image));
     }
+}
+
+/// Put the image on the clipboard and say so in a toast, for an action whose
+/// menu closes at once.
+pub fn copy_saying_so(pic: &Pic, window: &mut Window, cx: &mut App) {
+    use gpui_kit::component::WindowExt as _;
+    use gpui_kit::component::notification::{Notification, NotificationType};
+    copy(pic, cx);
+    window.push_notification(
+        Notification::new()
+            .message("Image copied")
+            .with_type(NotificationType::Success),
+        cx,
+    );
 }
 
 /// Ask where to save a copy, then write it.
@@ -100,53 +117,62 @@ pub fn save_as(pic: Pic, cx: &mut App) {
     .detach();
 }
 
-/// The right-click menu for an image.
-pub fn menu(
-    pic: Pic,
-) -> impl Fn(PopupMenu, &mut Window, &mut Context<PopupMenu>) -> PopupMenu + 'static {
-    move |menu, _, _| {
-        let (a, b, c) = (pic.clone(), pic.clone(), pic.clone());
-        let mut menu = menu
-            .item(
-                PopupMenuItem::new("Open Preview")
-                    .icon(IconName::Maximize2)
-                    .on_click(move |_, window, cx| open(a.clone(), window, cx)),
-            )
-            .item(
-                PopupMenuItem::new("Copy Image")
-                    .icon(IconName::Copy)
-                    .on_click(move |_, window, cx| {
-                        copy(&b, cx);
-                        // The menu closes at once: say so in a toast.
-                        use gpui_kit::component::WindowExt as _;
-                        use gpui_kit::component::notification::{Notification, NotificationType};
-                        window.push_notification(
-                            Notification::new()
-                                .message("Image copied")
-                                .with_type(NotificationType::Success),
-                            cx,
-                        );
-                    }),
-            )
-            .item(
-                PopupMenuItem::new("Save Image As…")
-                    .icon(IconName::Download)
-                    .on_click(move |_, _, cx| save_as(c.clone(), cx)),
-            );
-        if let Pic::File { path, .. } = &pic {
-            let path = path.clone();
-            menu = menu.separator().item(
-                PopupMenuItem::new("Open in Default App")
-                    .icon(IconName::ExternalLink)
-                    .on_click(move |_, _, cx| cx.open_with_system(&path)),
-            );
+/// Keep image commands identical for attachments and inline images.
+pub(crate) trait ImageMenu: ContextMenuExt + ContextSheetExt + IntoElement + 'static {
+    fn image_menu(self, pic: Pic, phone: bool) -> gpui_kit::AnyElement {
+        if phone {
+            self.context_sheet(move |window, cx| {
+                let header = SheetHeader::new("Image", IconName::Image).subtitle(None, pic.name());
+                code_code_touch_kit::open_menu(header, actions(&pic), |_| {}, window, cx);
+            }).into_any_element()
+        } else {
+            self.context_menu(move |menu, _, _| {
+                actions(&pic).into_iter().fold(menu, |menu, item| menu.item(item))
+            }).into_any_element()
         }
-        menu
     }
 }
 
-/// The image, large, in a dialog.
+impl<T: ContextMenuExt + ContextSheetExt + IntoElement + 'static> ImageMenu for T {}
+
+fn actions(pic: &Pic) -> Vec<PopupMenuItem> {
+    let (a, b, c) = (pic.clone(), pic.clone(), pic.clone());
+    let mut menu = vec![
+        PopupMenuItem::new("Open Preview")
+            .icon(IconName::Maximize2)
+            .on_click(move |_, window, cx| open(a.clone(), window, cx)),
+        PopupMenuItem::new("Copy Image")
+            .icon(IconName::Copy)
+            .on_click(move |_, window, cx| copy_saying_so(&b, window, cx)),
+        PopupMenuItem::new("Save Image As…")
+            .icon(IconName::Download)
+            .on_click(move |_, _, cx| save_as(c.clone(), cx)),
+    ];
+    if let Pic::File { path, .. } = pic {
+        let path = path.clone();
+        menu.push(PopupMenuItem::separator());
+        menu.push(
+            PopupMenuItem::new("Open in Default App")
+                .icon(IconName::ExternalLink)
+                .on_click(move |_, _, cx| cx.open_with_system(&path)),
+        );
+    }
+    menu
+}
+
+/// How the program shows an image large in place of the dialog: a phone's,
+/// on a screen of its own. The program that has one sets this global.
+#[derive(Clone)]
+pub struct ImageViewer(pub Rc<dyn Fn(Pic, &mut Window, &mut App)>);
+
+impl Global for ImageViewer {}
+
+/// The image, large: in the program's [`ImageViewer`], else in a dialog.
 pub fn open(pic: Pic, window: &mut Window, cx: &mut App) {
+    if let Some(ImageViewer(show)) = cx.try_global::<ImageViewer>().cloned() {
+        show(pic, window, cx);
+        return;
+    }
     use gpui_kit::component::WindowExt as _;
     use gpui_kit::component::button::{Button, ButtonVariants as _};
     use gpui_kit::component::dialog::{DialogClose, DialogFooter};
@@ -154,7 +180,7 @@ pub fn open(pic: Pic, window: &mut Window, cx: &mut App) {
     let width = (f32::from(viewport.width) * 0.8).clamp(420., 1200.);
     let height = (f32::from(viewport.height) * 0.68).max(240.);
     window.open_dialog(cx, move |dialog, _, cx| {
-        let dialog = dialog.centered();
+        let dialog = crate::layout::Layout::of(cx).centered_dialog(dialog);
         let p = Palette::of(cx);
         let (copy_pic, save_pic) = (pic.clone(), pic.clone());
         dialog

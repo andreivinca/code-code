@@ -52,6 +52,7 @@ public class GpuiInputActivity extends NativeActivity {
     private static final int FIELD_SINGLE_LINE = 1;
     private static final int FIELD_SEARCH = 2;
     private static final int FIELD_PASSWORD = 3;
+    private static final int FIELD_TERMINAL = 4;
 
     private InputProxy input;
 
@@ -198,6 +199,11 @@ public class GpuiInputActivity extends NativeActivity {
                 type = InputType.TYPE_CLASS_TEXT;
                 options |= EditorInfo.IME_ACTION_SEARCH;
                 break;
+            case FIELD_TERMINAL:
+                type = InputType.TYPE_CLASS_TEXT | InputType.TYPE_TEXT_FLAG_NO_SUGGESTIONS
+                        | InputType.TYPE_TEXT_VARIATION_VISIBLE_PASSWORD;
+                options |= EditorInfo.IME_ACTION_NONE | EditorInfo.IME_FLAG_NO_PERSONALIZED_LEARNING;
+                break;
             case FIELD_PASSWORD:
                 type = InputType.TYPE_CLASS_TEXT | InputType.TYPE_TEXT_VARIATION_PASSWORD;
                 options |= EditorInfo.IME_ACTION_GO | EditorInfo.IME_FLAG_NO_PERSONALIZED_LEARNING;
@@ -312,6 +318,17 @@ public class GpuiInputActivity extends NativeActivity {
         private void endEdit() {
             if (--depth != 0) return;
             Editable text = getText();
+            if (field == FIELD_TERMINAL) {
+                // Let the IME compose locally. Once committed, only the PTY
+                // can echo that text or decide how a subsequent key edits it.
+                if (text.length() > 0 && BaseInputConnection.getComposingSpanStart(text) < 0) {
+                    nativeTerminalInput(session, text.toString());
+                    depth++;
+                    text.clear();
+                    depth--;
+                }
+                return;
+            }
             int start = Math.max(0, Selection.getSelectionStart(text));
             int end = Math.max(0, Selection.getSelectionEnd(text));
             nativeImeState(session, text.toString(), Math.min(start, end), Math.max(start, end),
@@ -320,7 +337,7 @@ public class GpuiInputActivity extends NativeActivity {
         }
 
         @Override public boolean onKeyPreIme(int code, KeyEvent event) {
-            if (code == KeyEvent.KEYCODE_BACK && event.getAction() == KeyEvent.ACTION_UP) {
+            if (field != FIELD_TERMINAL && code == KeyEvent.KEYCODE_BACK && event.getAction() == KeyEvent.ACTION_UP) {
                 nativeImeDone(session);
             }
             return super.onKeyPreIme(code, event);
@@ -374,14 +391,21 @@ public class GpuiInputActivity extends NativeActivity {
                     try { return super.setSelection(start, end); }
                     finally { endEdit(); }
                 }
+                private boolean terminalBackspace(int before) {
+                    if (field != FIELD_TERMINAL || before < 1 || getText().length() != 0) return false;
+                    nativeTerminalInput(session, null);
+                    return true;
+                }
                 @Override public boolean deleteSurroundingText(int before, int after) {
                     if (connectionGeneration != generation) return false;
+                    if (terminalBackspace(before)) return true;
                     depth++;
                     try { return super.deleteSurroundingText(before, after); }
                     finally { endEdit(); }
                 }
                 @Override public boolean deleteSurroundingTextInCodePoints(int before, int after) {
                     if (connectionGeneration != generation) return false;
+                    if (terminalBackspace(before)) return true;
                     depth++;
                     try { return super.deleteSurroundingTextInCodePoints(before, after); }
                     finally { endEdit(); }
@@ -415,6 +439,7 @@ public class GpuiInputActivity extends NativeActivity {
                  * the space before it, or nothing when it began the text.
                  */
                 private void deleteBack(KeyEvent event) {
+                    if (terminalBackspace(1)) return;
                     depth++;
                     try { TextKeyListener.getInstance().backspace(InputProxy.this, getText(), event.getKeyCode(), event); }
                     finally { endEdit(); }
@@ -436,7 +461,7 @@ public class GpuiInputActivity extends NativeActivity {
                 }
                 @Override public boolean performEditorAction(int action) {
                     if (connectionGeneration != generation) return false;
-                    if (action == EditorInfo.IME_ACTION_DONE) {
+                    if (field != FIELD_TERMINAL && action == EditorInfo.IME_ACTION_DONE) {
                         finishComposingText();
                         hideKeyboard();
                         return true;
@@ -483,6 +508,7 @@ public class GpuiInputActivity extends NativeActivity {
     private static native void nativeImeDone(long session);
 
     private static native void nativeImeAction(long session);
+    private static native void nativeTerminalInput(long session, String text);
 
     private static native void nativeA11yClients(boolean connected);
 

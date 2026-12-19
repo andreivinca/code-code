@@ -88,6 +88,63 @@ impl ScriptedHost {
         Ok(())
     }
 
+    /// A thread of the agent in the folder `dir`, made as a desktop makes one, in
+    /// the IDE workspace `binding` names when one is given, and holding the draft
+    /// `draft`, so that the folder's chat lists it.
+    #[cfg(test)]
+    pub(crate) async fn draft_thread(&self, dir: String, binding: Option<loft_protocol::IdeBinding>, draft: &str) -> Result<loft_protocol::ThreadId> {
+        let stream = self.link().open().await?;
+        let (client, _events) = Client::connect_over(stream, ClientKind::LocalUi, BUILD, &[]).await?;
+        let thread_id = match binding {
+            Some(binding) => agent_chat_connect::start_bound_thread(&client, dir, self.agent(), binding).await?.id,
+            None => agent_chat_connect::start_thread(&client, dir, self.agent()).await?,
+        };
+        client.request(Request::SetDraft { thread_id: thread_id.clone(), text: draft.to_owned() }).await?;
+        Ok(thread_id)
+    }
+
+    /// Use the same host revision check as the remote IDE when switching a branch.
+    pub(crate) async fn switch_branch(&self, thread: String, revision: u64, branch: String) -> Result<()> {
+        let stream = self.link().open().await?;
+        let (client, _events) = Client::connect_over(stream, ClientKind::LocalUi, BUILD, &[]).await?;
+        agent_chat_connect::set_thread_branch(&client, loft_protocol::ThreadId(thread), Some(branch), revision).await?;
+        Ok(())
+    }
+
+    /// How many times where the thread `thread` works changed, as the host keeps it.
+    pub(crate) async fn workspace_revision(&self, thread: String) -> Result<u64> {
+        let stream = self.link().open().await?;
+        let (client, _events) = Client::connect_over(stream, ClientKind::LocalUi, BUILD, &[]).await?;
+        Ok(agent_chat_connect::thread_workspace(&client, loft_protocol::ThreadId(thread)).await?.workspace_revision)
+    }
+
+    /// The threads in the folder `dir`, as the host keeps them, the one that changed
+    /// last first.
+    #[cfg(test)]
+    pub(crate) async fn threads_in(&self, dir: String) -> Result<Vec<loft_protocol::Thread>> {
+        let stream = self.link().open().await?;
+        let (client, _events) = Client::connect_over(stream, ClientKind::LocalUi, BUILD, &[]).await?;
+        let project_id = agent_chat_connect::add_project(&client, dir).await?;
+        let listed = client.request(Request::ListThreads { query: None, project_id: Some(project_id), from: None }).await?;
+        let loft_protocol::Response::Json { value } = listed else {
+            anyhow::bail!("the host didn't answer with threads");
+        };
+        let mut threads = Vec::new();
+        for id in value.as_array().into_iter().flatten().filter_map(|thread| thread.get("thread_id")?.as_str()) {
+            threads.push(agent_chat_connect::thread_workspace(&client, loft_protocol::ThreadId(id.to_owned())).await?);
+        }
+        Ok(threads)
+    }
+
+    /// Have the thread `thread` work where `work_in` says, as of the revision
+    /// `expected_revision` of where it works, as a person's chat asks it.
+    #[cfg(test)]
+    pub(crate) async fn move_thread(&self, thread: loft_protocol::ThreadId, expected_revision: u64, work_in: loft_protocol::WorkIn) -> Result<loft_protocol::Thread> {
+        let stream = self.link().open().await?;
+        let (client, _events) = Client::connect_over(stream, ClientKind::LocalUi, BUILD, &[]).await?;
+        agent_chat_connect::choose_thread_workspace(&client, thread, expected_revision, work_in).await
+    }
+
     /// The way to the host.
     fn link(&self) -> InProcess {
         InProcess(self.host.clone())

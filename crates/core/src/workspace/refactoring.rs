@@ -69,9 +69,11 @@ impl Workspace {
     /// Make the changes `edit` holds, as the editor of frontend `editor` typing them,
     /// and save each file changed when `save` is set. Every file's new text is worked
     /// out before the first one changes, so a change that does not fit changes nothing.
-    pub fn apply_workspace_edit(&mut self, edit: WorkspaceEdit, save: bool, editor: FrontendId) -> anyhow::Result<Vec<EditedFile>> {
+    /// Neither does a change to a file `allowed` refuses.
+    pub fn apply_workspace_edit(&mut self, edit: WorkspaceEdit, allowed: impl Fn(&Path) -> anyhow::Result<()>, save: bool, editor: FrontendId) -> anyhow::Result<Vec<EditedFile>> {
         let mut changed = Vec::new();
         for (path, edits) in text_edits_by_file(edit)? {
+            allowed(&path)?;
             let (text, _) = self.file_text(&path)?;
             changed.push((EditedFile { path, edits: edits.len() }, apply_text_edits(&text, edits)?));
         }

@@ -1,0 +1,12 @@
+[package]
+name = "code-code-terminal-ui"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[dependencies]
+code-code-core.workspace = true
+gpui-kit.workspace = true
+unicode-width = "0.2"
+alacritty_terminal = "0.26.0"

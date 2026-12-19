@@ -84,7 +84,7 @@ pub fn folder_of(id: &str) -> Option<PathBuf> {
     path_of(id).filter(|_| kind_of(id) == NodeKind::Folder)
 }
 
-/// The files of a folder project: everything but `.git` and the folders in `skip`.
+/// The files of a folder project: everything but `.git`, `node_modules` and the folders in `skip`.
 pub fn scan_folder(dir: &Path, skip: &HashSet<PathBuf>) -> Node {
     Node { id: dir_id(dir), label: paths::file_name(dir), children: folder_nodes(dir, skip) }
 }
@@ -102,7 +102,7 @@ fn folder_nodes(dir: &Path, skip: &HashSet<PathBuf>) -> Vec<Node> {
             continue;
         };
         if ft.is_dir() {
-            if name == ".git" || skip.contains(&path) {
+            if name == ".git" || name == "node_modules" || skip.contains(&path) {
                 continue;
             }
             dirs.push(Node { id: dir_id(&path), label: name, children: folder_nodes(&path, skip) });

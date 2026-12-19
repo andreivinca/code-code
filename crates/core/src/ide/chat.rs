@@ -2,9 +2,10 @@
 //! and of its Lead.
 
 use std::path::PathBuf;
+use std::rc::Rc;
 
 use super::Ide;
-use crate::chat::{self, ChatLink};
+use crate::chat::ChatLink;
 use crate::plugin::remote::LocalFuture;
 
 impl Ide {
@@ -12,7 +13,7 @@ impl Ide {
     /// `None`), which starts the host there when none runs.
     pub fn open_chat(&self, machine: Option<&str>) -> LocalFuture<anyhow::Result<ChatLink>> {
         let Some(name) = machine else {
-            return Box::pin(std::future::ready(chat::open_here()));
+            return Box::pin(std::future::ready((self.chat_here)()));
         };
         match self.machine(name) {
             Some(machine) => machine.open_chat(),
@@ -21,6 +22,12 @@ impl Ide {
                 Box::pin(std::future::ready(Err(error)))
             }
         }
+    }
+
+    /// Reach this machine's agent-chat host with `open` from now on, rather than through
+    /// its bridge: a host running inside the process, say.
+    pub fn reach_chat_here(&mut self, open: impl Fn() -> anyhow::Result<ChatLink> + 'static) {
+        self.chat_here = Rc::new(open);
     }
 
     /// The folder the agents of the Lead of `machine` work in: the home folder there

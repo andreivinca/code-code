@@ -1,7 +1,12 @@
-//! The suggestions code-code gives coding agents on how to use its MCP server: a
-//! Markdown file the user can change, `agent-instructions.md` in code-code's folder
-//! of the user's config. It is written with [`DEFAULT`] the first time it is opened;
-//! until then agents get [`DEFAULT`].
+//! The user's suggestions for coding agents on how to use code-code's MCP server: a
+//! Markdown file the user writes, `agent-instructions.md` in code-code's folder of the
+//! user's config. It is written with [`DEFAULT`], which says nothing to agents, the first
+//! time it is opened; agents get what the user wrote there, as it is.
+//!
+//! code-code used to start the file with suggestions of its own ([`RETIRED`]), which told
+//! every agent to hand its work to another. A file still holding just those is left as it
+//! is on disk, and agents no longer get it: what an agent hears of its part now depends on
+//! who it is, and the MCP server says it.
 
 use std::path::PathBuf;
 
@@ -9,8 +14,16 @@ use anyhow::{Context as _, anyhow};
 
 use crate::paths;
 
-/// The suggestions code-code starts the file with.
+/// What code-code starts the file with: nothing for agents yet.
 pub const DEFAULT: &str = "\
+# Suggestions for coding agents
+
+Write here what every coding agent that connects to code-code should hear. code-code sends it to them,
+after what it says of its tools; while the file holds only this text, it sends nothing.
+";
+
+/// What code-code started the file with before, which agents no longer get.
+pub const RETIRED: &str = "\
 # Suggestions for coding agents
 
 These are suggestions, not rules: every tool stays available, and you may use any of them.
@@ -56,9 +69,42 @@ pub fn path() -> Option<PathBuf> {
     paths::config_dir().map(|dir| dir.join("agent-instructions.md"))
 }
 
-/// The suggestions: the file's text, else [`DEFAULT`] while there is no file.
+/// What the file holds, as agents get it.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum Suggestions {
+    /// Nothing: there is no file, or it holds [`DEFAULT`] only.
+    None,
+    /// [`RETIRED`] only, which agents no longer get.
+    Retired,
+    /// What the user wrote.
+    Text(String),
+}
+
+/// What the file holds, as agents get it.
+pub fn suggestions() -> Suggestions {
+    match path().and_then(|path| std::fs::read_to_string(path).ok()) {
+        Some(text) => of(text),
+        None => Suggestions::None,
+    }
+}
+
+/// What a file holding `text` gives agents.
+fn of(text: String) -> Suggestions {
+    if text == RETIRED {
+        return Suggestions::Retired;
+    }
+    if text == DEFAULT || text.trim().is_empty() {
+        return Suggestions::None;
+    }
+    Suggestions::Text(text)
+}
+
+/// The user's suggestions, as agents get them; empty when there are none.
 pub fn read() -> String {
-    path().and_then(|path| std::fs::read_to_string(path).ok()).unwrap_or_else(|| DEFAULT.to_string())
+    match suggestions() {
+        Suggestions::Text(text) => text,
+        Suggestions::None | Suggestions::Retired => String::new(),
+    }
 }
 
 /// The file's path, writing [`DEFAULT`] there first when there is no file yet.
@@ -71,4 +117,19 @@ pub fn ensure() -> anyhow::Result<PathBuf> {
         std::fs::write(&path, DEFAULT).with_context(|| format!("Could not write {}", path.display()))?;
     }
     Ok(path)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{DEFAULT, RETIRED, Suggestions, of};
+
+    #[test]
+    fn agents_get_only_what_the_user_wrote() {
+        assert_eq!(of(DEFAULT.to_string()), Suggestions::None);
+        assert_eq!(of(RETIRED.to_string()), Suggestions::Retired);
+        assert_eq!(of(format!("{RETIRED}\nAlso run the tests.\n")), Suggestions::Text(format!("{RETIRED}\nAlso run the tests.\n")));
+        assert_eq!(of(" \n".to_string()), Suggestions::None);
+        assert!(RETIRED.starts_with("# Suggestions for coding agents\n\nThese are suggestions, not rules"));
+        assert!(RETIRED.ends_with("then report to the user.\n"));
+    }
 }

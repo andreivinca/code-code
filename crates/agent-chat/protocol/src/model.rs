@@ -1,4 +1,4 @@
-// Taken from Agentloft (https://github.com/agentloft/agentloft, Apache-2.0) at 3a35dcf: crates/loft-protocol/src/model.rs, and changed: a turn's outline also carries its work (`TurnOutline::work`).
+// Taken from Agentloft (https://github.com/agentloft/agentloft, Apache-2.0) at 3a35dcf: crates/loft-protocol/src/model.rs, and changed: a turn's outline also carries its work (`TurnOutline::work`); a thread keeps who started it (`Thread::role`), the IDE workspace code-code bound it to (`Thread::ide_binding`) where its worktree starts (`Thread::checkout_origin`) and how often where it works changed (`Thread::workspace_revision`), the branch its agent last saw (`Thread::seen_branch`), the folder of the checkout it works in (`Thread::checkout_folder`), and whether it is an IDE project's (`Thread::belongs_to_project`); where a thread is asked to work (`WorkIn`); a repository's worktrees a thread may move to (`GitWorktree`) and its branches (`ThreadBranch`).
 //! Domain model shared over the wire (PLAN §1.4).
 
 use crate::ids::*;
@@ -221,6 +221,180 @@ pub struct Thread {
     /// mirrored in `native_session_id`.
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
     pub harness_sessions: BTreeMap<String, HarnessSessionState>,
+    /// Who started it: a machine's Lead, or a project's chat. `None` for a thread
+    /// made before the host kept it, which says nothing of who started it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub role: Option<ChatRole>,
+    /// The IDE workspace code-code bound it to when it made it. `None` for a
+    /// thread made before (it works in its project's folder) and for the Lead's.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub ide_binding: Option<IdeBinding>,
+    /// Where its worktree starts, pinned when it was made; kept when it switches
+    /// to the project checkout before its first message, to switch back.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub checkout_origin: Option<CheckoutOrigin>,
+    /// Counts the changes of where the thread works (its folder, its workspace, its
+    /// binding's choice), and of nothing else: a client that saw one revision asks for
+    /// a change, or sends the first message, as of it, and the host refuses when the
+    /// thread moved since. A thread bound to a workspace starts at 1; 0 for threads
+    /// made before the host counted.
+    #[serde(default)]
+    pub workspace_revision: u64,
+    /// A successful private checkout was recorded, even if the draft has since left it.
+    #[serde(default)]
+    pub private_created: bool,
+    /// The branch of the checkout it works in when its agent last started a turn
+    /// there; its agent is told at its next turn when another thread, the IDE or Git
+    /// switched it since. `None` outside Git and before its first turn.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub seen_branch: Option<String>,
+    /// Latest question answered by a normal message, even after the turn
+    /// ends. Only its preview travels with the thread. Choices stay in chat.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub async_question: Option<Box<RuntimeRequest>>,
+}
+
+/// Who started a thread, which decides what its agent is told.
+#[derive(Debug, Clone, Copy, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(rename_all = "snake_case")]
+pub enum ChatRole {
+    /// The Lead of a machine, which coordinates the work of its projects.
+    Lead,
+    /// A project's chat, whose agent works in the project.
+    Project,
+}
+
+/// The IDE workspace of a project a thread works in, as code-code chose it when
+/// it made the thread: the project, the plugin's choice and its settings. Plain
+/// fields, which code-code reads; the host checks what it acts on.
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+pub struct IdeBinding {
+    /// What code-code opened as the project (a project file or a folder), in this
+    /// machine's spelling: the original, even for a thread in a worktree.
+    pub project_path: String,
+    /// The kind of project: its plugin's (`dotnet`), or `folder`.
+    pub project_kind: String,
+    /// The id of the plugin's choice (`local`, `worktree`, `session`).
+    pub choice: String,
+    /// How code-code gives the thread its workspace: `reuse_original`,
+    /// `mapped_checkout` or `new_instance`.
+    pub provisioning: String,
+    /// What the plugin keeps of the choice's settings; never a secret.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub settings: Option<BindingSettings>,
+    /// What the workspace is called where threads are listed, when the choice's
+    /// name does not say enough.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub label: Option<String>,
+    /// Whether the project is its folder's files, so Git looks there.
+    #[serde(default = "files_by_default")]
+    pub files: bool,
+    /// The gesture that made the thread (a click on +, a tool call): asking again
+    /// with it finds this thread instead of making another.
+    pub request_id: String,
+    /// The choice and provisioning the thread was made with, which the host keeps
+    /// as they were when the thread moves: a request sent again must ask for them.
+    /// Set by the host; `None` for a thread made before it kept them.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub made_as: Option<Box<MadeAs>>,
+}
+
+/// What a project's thread was first bound to (`IdeBinding::made_as`).
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+pub struct MadeAs {
+    pub choice: String,
+    pub provisioning: String,
+}
+
+impl IdeBinding {
+    /// Whether a request to make a thread bound to `asked` asks for what made the thread
+    /// bound to this, which may have moved since: the same project, choice and settings.
+    pub fn made_by(&self, asked: &IdeBinding) -> bool {
+        let (choice, provisioning) = match &self.made_as {
+            Some(made) => (&made.choice, &made.provisioning),
+            None => (&self.choice, &self.provisioning),
+        };
+        self.project_path == asked.project_path
+            && self.project_kind == asked.project_kind
+            && *choice == asked.choice
+            && *provisioning == asked.provisioning
+            && self.settings == asked.settings
+            && self.label == asked.label
+            && self.files == asked.files
+    }
+}
+
+/// What a binding is when it names a Git worktree of the thread's own.
+pub const MAPPED_CHECKOUT: &str = "mapped_checkout";
+
+/// What a binding is when the thread shares the original project.
+pub const REUSE_ORIGINAL: &str = "reuse_original";
+
+/// What a binding is when the thread has a model of its own.
+pub const NEW_INSTANCE: &str = "new_instance";
+
+/// The choice of a Git project's thread that works in the project's own folder.
+pub const LOCAL_CHOICE: &str = "local";
+
+/// The choice of a Git project's thread that works in a worktree of its own.
+pub const WORKTREE_CHOICE: &str = "worktree";
+
+/// The prefix of the branch of a thread's own worktree: `code-code/<name>`.
+pub const WORKTREE_BRANCH_PREFIX: &str = "code-code/";
+
+fn files_by_default() -> bool {
+    true
+}
+
+/// A plugin's settings for a thread: opaque, read by the plugin by their version.
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+pub struct BindingSettings {
+    pub version: u32,
+    pub value: String,
+}
+
+/// Where a thread's worktree starts, as the original checkout was when the
+/// thread was made; paths in this machine's spelling.
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+pub struct CheckoutOrigin {
+    /// The branch checked out in the original then.
+    pub base_branch: String,
+    /// The original checkout's top folder.
+    pub repo_root: String,
+    /// The repository's common Git folder, which a worktree of it shares.
+    pub common_dir: String,
+    /// The project's folder relative to `repo_root`; empty for the top folder.
+    #[serde(default)]
+    pub relative_path: String,
+    /// The name of the project file in that folder, for a project opened as a file
+    /// (`Shop.slnx`); `None` for a project that is the folder itself, and for a thread
+    /// pinned before the host kept it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub project_file: Option<String>,
+    /// The commit `base_branch` was at: the worktree starts there, wherever the
+    /// branch went since.
+    pub base_oid: String,
+    /// The worktree's name, reserved when the thread was made: its folder's and
+    /// its branch's.
+    pub worktree_name: String,
+    /// A branch of the repository the worktree is made on, chosen before it is
+    /// made, in place of a new one of its own from `base_oid`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub worktree_branch: Option<String>,
+}
+
+impl CheckoutOrigin {
+    /// The branch the worktree is made on: the one chosen, else its own.
+    pub fn branch(&self) -> String {
+        self.worktree_branch
+            .clone()
+            .unwrap_or_else(|| self.own_branch())
+    }
+
+    /// The branch of the worktree's own, made with it: `code-code/<name>`.
+    pub fn own_branch(&self) -> String {
+        format!("{WORKTREE_BRANCH_PREFIX}{}", self.worktree_name)
+    }
 }
 
 /// Per-harness session state kept across cross-harness handoffs.
@@ -253,6 +427,44 @@ impl Thread {
     /// `started_at_ms` have a native session by then).
     pub fn is_started(&self) -> bool {
         self.started_at_ms.is_some() || self.native_session_id.is_some()
+    }
+
+    /// Lead conversations and legacy conversations without a project binding.
+    pub fn belongs_to_lead(&self) -> bool {
+        self.ide_binding.is_none() && self.role != Some(ChatRole::Project)
+    }
+
+    /// Listing, selecting the latest and addressing a thread by ID use one scope.
+    /// A remembered ID in another folder still has to belong to this chat.
+    pub fn belongs_to_chat(&self, folder: &ProjectId, owner: Option<&str>, elsewhere: &[String]) -> bool {
+        let belongs = match owner {
+            Some(owner) => self.belongs_to_project(owner, None),
+            None => self.belongs_to_lead(),
+        };
+        belongs && (self.project_id == *folder || elsewhere.contains(&self.id.0))
+    }
+
+    /// Whether it is listed among the threads of the IDE project `owner`, of `kind`
+    /// when that is known: bound to it, or bound to none (every project of its folder
+    /// shares those), and not the Lead's.
+    pub fn belongs_to_project(&self, owner: &str, kind: Option<&str>) -> bool {
+        match &self.ide_binding {
+            Some(binding) => {
+                binding.project_path == owner
+                    && kind.is_none_or(|kind| binding.project_kind == kind)
+            }
+            None => self.role != Some(ChatRole::Lead),
+        }
+    }
+
+    /// The folder of the checkout it works in, once there is one: its project's, or a
+    /// worktree; `None` while its worktree is not made, or once it was removed.
+    pub fn checkout_folder(&self) -> Option<&str> {
+        match &self.workspace {
+            ThreadWorkspace::Local => Some(&self.cwd),
+            ThreadWorkspace::Worktree { path, .. } => Some(path),
+            ThreadWorkspace::NewWorktree { .. } | ThreadWorkspace::Released { .. } => None,
+        }
     }
 
     /// The draft, if it has anything in it.
@@ -294,6 +506,13 @@ impl Thread {
             suggestion,
             handover,
             harness_sessions,
+            role,
+            ide_binding,
+            checkout_origin,
+            workspace_revision,
+            private_created,
+            seen_branch,
+            async_question,
         } = self;
         Thread {
             id: id.clone(),
@@ -322,6 +541,13 @@ impl Thread {
             suggestion: suggestion.clone(),
             handover: handover.clone(),
             harness_sessions: harness_sessions.clone(),
+            role: *role,
+            ide_binding: ide_binding.clone(),
+            checkout_origin: checkout_origin.clone(),
+            workspace_revision: *workspace_revision,
+            private_created: *private_created,
+            seen_branch: seen_branch.clone(),
+            async_question: async_question.clone(),
         }
     }
 }
@@ -592,6 +818,45 @@ pub struct WorktreeLeftover {
     pub dirty: bool,
 }
 
+/// A worktree of a repository, on a branch, that a thread may work in
+/// (`ListThreadWorktrees`).
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+pub struct GitWorktree {
+    /// The worktree's folder.
+    pub path: String,
+    /// The branch checked out in it.
+    pub branch: String,
+    /// The commit it is at.
+    pub head: String,
+}
+
+/// Where a thread made with its project's commit pinned works, chosen before its first
+/// message (`ChooseThreadWorkspace`).
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(tag = "kind", rename_all = "snake_case")]
+pub enum WorkIn {
+    /// The project's checkout.
+    Local,
+    /// A worktree of its own, made from the pinned commit on a new branch of its own,
+    /// or on `branch`, a branch of the repository checked out nowhere.
+    NewWorktree {
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        branch: Option<String>,
+    },
+    /// The worktree of the project's repository made before at `path`, on the branch
+    /// it has (`ListThreadWorktrees`).
+    Existing { path: String },
+}
+
+/// A branch of a repository, for a thread to work on (`ListThreadBranches`).
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+pub struct ThreadBranch {
+    pub name: String,
+    /// The folder of the checkout it is checked out in, if any: one at a time.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub checked_out_in: Option<String>,
+}
+
 /// A repository's branches (`ListBranches`).
 #[derive(Debug, Clone, Default, Serialize, Deserialize, PartialEq, Eq)]
 pub struct BranchList {
@@ -646,6 +911,12 @@ pub enum PermissionMode {
     FullAccess,
 }
 
+/// A present null means the agent's default. Older hosts omit the field
+/// entirely, so only a missing field should deserialize to outer None.
+fn turn_permissions<'de, D: serde::Deserializer<'de>>(deserializer: D) -> Result<Option<Option<PermissionMode>>, D::Error> {
+    Option::<PermissionMode>::deserialize(deserializer).map(Some)
+}
+
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
 pub struct Turn {
     pub id: TurnId,
@@ -672,6 +943,9 @@ pub struct Turn {
     /// How full the agent's context was at its latest step in this turn.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub context: Option<ContextUse>,
+    /// Permissions at turn start. None means unknown, Some(None) means default.
+    #[serde(default, deserialize_with = "turn_permissions", skip_serializing_if = "Option::is_none")]
+    pub permission_mode: Option<Option<PermissionMode>>,
     /// The model that ran the turn, as the agent named it (older turns
     /// don't have it).
     #[serde(default, skip_serializing_if = "Option::is_none")]

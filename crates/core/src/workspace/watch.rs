@@ -12,6 +12,7 @@ use super::Workspace;
 use crate::document;
 use crate::events::Event;
 use crate::explorer;
+use crate::plugin::make;
 use crate::project::Project;
 use crate::runtime::{self, Task, WeakModel};
 
@@ -55,6 +56,7 @@ impl Workspace {
         let pending = self.fs_pending.clone();
         let ignored_dirs = self.ignored_dirs.clone();
         let ignored_names = project.model().ignored_dir_names();
+        let root = project.dir().to_owned();
         let watcher = notify::recommended_watcher(move |res: notify::Result<notify::Event>| {
             let Ok(event) = res else {
                 return;
@@ -63,7 +65,7 @@ impl Workspace {
             let paths: Vec<PathBuf> = event
                 .paths
                 .into_iter()
-                .filter(|p| !document::is_partial(p) && !is_ignored(p, ignored_names) && !ignored_dirs.iter().any(|dir| p.starts_with(dir)))
+                .filter(|p| !document::is_partial(p) && !is_ignored(p.strip_prefix(&root).unwrap_or(p), ignored_names) && !ignored_dirs.iter().any(|dir| p.starts_with(dir)))
                 .collect();
             if paths.is_empty() {
                 return;
@@ -108,8 +110,13 @@ impl Workspace {
         let structure = !restructured.is_empty();
         let changed: Vec<PathBuf> = modified.iter().chain(&restructured).cloned().collect();
         self.refresh_project_model(&changed);
-        if structure {
+        if self.project.as_ref().is_some_and(|p| changed.iter().any(|path| make::matches(path) && path.parent() == Some(p.dir()))) {
+            self.refresh_make();
+        }
+        if modified.iter().any(|p| p.file_name().is_some_and(|n| n == ".gitignore")) {
             self.rescan_tree();
+        } else if structure {
+            self.refresh_paths(&restructured.iter().map(PathBuf::as_path).collect::<Vec<_>>());
         }
         self.events.emit(Event::DiskChanged { workspace: self.id, structure });
         self.reload_changed_docs(structure, &modified);
@@ -121,6 +128,32 @@ impl Workspace {
     /// yet: what it holds of those files is about to change.
     pub fn disk_changes_pending(&self) -> bool {
         self.fs_pending.load(Ordering::SeqCst) > 0
+    }
+
+    // Separate from the language refresh: a Cargo.toml edit must not
+    // supersede an in-flight Makefile edit in the same directory.
+    pub(super) fn refresh_make(&mut self) {
+        let Some(project) = self.project.as_mut() else { return };
+        if !project.model().has_terminals() {
+            return;
+        }
+        project.make.revision += 1;
+        let revision = project.make.revision;
+        let dir = project.dir().to_owned();
+        let this = self.this.clone();
+        runtime::spawn(async move {
+            let targets = runtime::background(move || make::load(&dir)).await;
+            let _ = this.update(|this| {
+                if let Some(project) = this.project.as_mut()
+                    && project.make.revision == revision
+                    && project.make.targets != targets
+                {
+                    project.make.targets = targets;
+                    this.changed();
+                }
+            });
+        })
+        .detach();
     }
 
     /// Bring the project's model up to date after the `changed` files changed, off the
@@ -159,18 +192,29 @@ impl Workspace {
         let Some(project) = &self.project else {
             return;
         };
-        let task = runtime::background(project.model().scanner());
+        let scanner = project.model().scanner();
+        let markers = project.markers.clone();
+        let task = runtime::background(move || {
+            let scan = scanner();
+            let mut catalog = crate::plugin::discovery::Catalog::new();
+            markers.collect(&scan.root, &mut catalog, &scan.ignored_files);
+            (scan, catalog)
+        });
+        self.scanning = true;
         self.scans_asked += 1;
         let scan_number = self.scans_asked;
         let this = self.this.clone();
         runtime::spawn(async move {
-            let scan = task.await;
+            let (scan, catalog) = task.await;
             let _ = this.update(|this| {
                 if scan_number != this.scans_asked {
                     return;
                 }
                 *this.ignored_dirs.lock().unwrap_or_else(|e| e.into_inner()) = scan.ignored;
                 this.rows_revision += 1;
+                this.scanning = false;
+                this.catalog = catalog;
+                this.ignored_files = scan.ignored_files;
                 this.explorer = Some(scan.root);
                 this.explorer_revision += 1;
                 this.changed();
@@ -184,7 +228,7 @@ impl Workspace {
 fn is_ignored(path: &Path, names: &[&str]) -> bool {
     path.components().any(|c| {
         let s = c.as_os_str().to_string_lossy();
-        s == ".git" || names.iter().any(|name| s.eq_ignore_ascii_case(name))
+        s == ".git" || s == "node_modules" || names.iter().any(|name| s.eq_ignore_ascii_case(name))
     })
 }
 

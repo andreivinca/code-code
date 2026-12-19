@@ -9,7 +9,7 @@ use code_code_core::workspace::{PanelTab, TabSelector, Workspace};
 use code_code_core::{Ide, paths};
 use serde_json::{Value, json};
 
-use super::{Target, resolve};
+use super::Target;
 use crate::reports;
 use crate::ToolArgs;
 
@@ -33,8 +33,8 @@ fn terminal(workspace: &Workspace, args: &ToolArgs) -> anyhow::Result<PanelTab> 
     workspace.resolve_panel_tab(selector(Some(which))?)
 }
 
-pub(super) fn get_terminal_output(ide: &Model<Ide>, args: &ToolArgs) -> anyhow::Result<Value> {
-    let workspace = resolve(ide, args)?;
+pub(super) fn get_terminal_output(target: &Target, args: &ToolArgs) -> anyhow::Result<Value> {
+    let workspace = target.workspace()?;
     let tail = match args.value("tail_lines") {
         None => 200,
         Some(_) => args.count("tail_lines").ok_or_else(|| anyhow::anyhow!("tail_lines must be a non-negative integer"))?,
@@ -45,20 +45,17 @@ pub(super) fn get_terminal_output(ide: &Model<Ide>, args: &ToolArgs) -> anyhow::
 }
 
 /// The panel a terminal tool acts on: a project's bottom panel.
-struct Panel {
-    /// Whose panel it is.
-    target: Target,
+struct Panel<'a> {
+    /// Whose panel it is, in which of the project's workspaces.
+    target: &'a Target,
     /// The workspace the panel is of.
     workspace: Model<Workspace>,
 }
 
-impl Panel {
-    /// The panel of the project a call names.
-    fn of(ide: &Model<Ide>, args: &ToolArgs) -> anyhow::Result<Panel> {
-        ide.update(|ide| {
-            let target = Target::named(ide, args)?;
-            Ok(Panel { target, workspace: target.workspace(ide)? })
-        })
+impl<'a> Panel<'a> {
+    /// The panel of the workspace a call acts in.
+    fn of(target: &'a Target) -> anyhow::Result<Panel<'a>> {
+        Ok(Panel { target, workspace: target.workspace()? })
     }
 
     /// Show the panel's project, with `tab` selected in the panel. Showing a project gives
@@ -77,22 +74,22 @@ impl Panel {
     }
 
     /// What a call answers: `result`, then the `project` it acted on.
-    fn answer(&self, ide: &Model<Ide>, mut result: Value) -> Value {
-        result["project"] = self.target.label(&ide.read());
+    fn answer(&self, mut result: Value) -> Value {
+        result["project"] = self.target.label();
         result
     }
 }
 
 /// Every tab of the bottom panel.
-pub(super) fn list_terminals(ide: &Model<Ide>, args: &ToolArgs) -> anyhow::Result<Value> {
-    let panel = Panel::of(ide, args)?;
+pub(super) fn list_terminals(target: &Target) -> anyhow::Result<Value> {
+    let panel = Panel::of(target)?;
     let listing = reports::bottom_panel_json(&panel.workspace.read());
-    Ok(panel.answer(ide, listing))
+    Ok(panel.answer(listing))
 }
 
 /// Open a shell in a project's bottom panel, and submit a command to it when the call gives one.
-pub(super) fn open_terminal(ide: &Model<Ide>, args: &ToolArgs) -> anyhow::Result<Value> {
-    let panel = Panel::of(ide, args)?;
+pub(super) fn open_terminal(ide: &Model<Ide>, target: &Target, args: &ToolArgs) -> anyhow::Result<Value> {
+    let panel = Panel::of(target)?;
     let select = args.boolean("select", true)?;
     let title = args.string("title")?;
     let cwd = args.string("cwd")?.map(|path| paths::normalize(Path::new(path)));
@@ -107,73 +104,73 @@ pub(super) fn open_terminal(ide: &Model<Ide>, args: &ToolArgs) -> anyhow::Result
     if select {
         panel.show_with(ide, tab)?;
     }
-    Ok(panel.answer(ide, opened))
+    Ok(panel.answer(opened))
 }
 
 /// Show a tab of the bottom panel, and its project.
-pub(super) fn select_terminal(ide: &Model<Ide>, args: &ToolArgs) -> anyhow::Result<Value> {
-    let panel = Panel::of(ide, args)?;
+pub(super) fn select_terminal(ide: &Model<Ide>, target: &Target, args: &ToolArgs) -> anyhow::Result<Value> {
+    let panel = Panel::of(target)?;
     let tab = terminal(&panel.workspace.read(), args)?;
     let section = args.string("section")?;
     panel.select_and_show(ide, tab, section)?;
     let selected = reports::panel_tab_json(&panel.workspace.read(), tab);
-    Ok(panel.answer(ide, selected))
+    Ok(panel.answer(selected))
 }
 
 /// Close a tab, as its close button does.
-pub(super) fn close_terminal(ide: &Model<Ide>, args: &ToolArgs) -> anyhow::Result<Value> {
-    let panel = Panel::of(ide, args)?;
+pub(super) fn close_terminal(target: &Target, args: &ToolArgs) -> anyhow::Result<Value> {
+    let panel = Panel::of(target)?;
     let tab = terminal(&panel.workspace.read(), args)?;
     let closed = reports::panel_tab_json(&panel.workspace.read(), tab);
     panel.workspace.update(|w| w.close_panel_tab(tab))?;
     let result = json!({ "closed": closed, "bottom_panel": reports::bottom_panel_json(&panel.workspace.read()) });
-    Ok(panel.answer(ide, result))
+    Ok(panel.answer(result))
 }
 
 /// Give a terminal's tab another title.
-pub(super) fn rename_terminal(ide: &Model<Ide>, args: &ToolArgs) -> anyhow::Result<Value> {
-    let panel = Panel::of(ide, args)?;
+pub(super) fn rename_terminal(target: &Target, args: &ToolArgs) -> anyhow::Result<Value> {
+    let panel = Panel::of(target)?;
     let title = args.required_text("title")?;
     let tab = terminal(&panel.workspace.read(), args)?;
     panel.workspace.update(|w| w.rename_panel_tab(tab, title))?;
     let renamed = reports::panel_tab_json(&panel.workspace.read(), tab);
-    Ok(panel.answer(ide, renamed))
+    Ok(panel.answer(renamed))
 }
 
 /// Submit a command, followed by Enter, to a terminal.
-pub(super) fn execute_terminal_command(ide: &Model<Ide>, args: &ToolArgs) -> anyhow::Result<Value> {
-    let panel = Panel::of(ide, args)?;
+pub(super) fn execute_terminal_command(target: &Target, args: &ToolArgs) -> anyhow::Result<Value> {
+    let panel = Panel::of(target)?;
     let command = args.required_text("command")?;
     let tab = terminal(&panel.workspace.read(), args)?;
     let length = panel.workspace.update(|w| w.execute_terminal_command(tab, command))?;
-    Ok(panel.answer(ide, submitted(&panel.workspace, tab, length)))
+    Ok(panel.answer(submitted(&panel.workspace, tab, length)))
 }
 
 /// Send text to a terminal as typed, followed by Enter when the call says so.
-pub(super) fn send_terminal_input(ide: &Model<Ide>, args: &ToolArgs) -> anyhow::Result<Value> {
-    let panel = Panel::of(ide, args)?;
+pub(super) fn send_terminal_input(target: &Target, args: &ToolArgs) -> anyhow::Result<Value> {
+    let panel = Panel::of(target)?;
     let text = args.string("text")?.unwrap_or_default();
     let press_enter = args.boolean("press_enter", false)?;
     let tab = terminal(&panel.workspace.read(), args)?;
     let length = panel.workspace.update(|w| w.send_terminal_input(tab, text, press_enter))?;
-    Ok(panel.answer(ide, submitted(&panel.workspace, tab, length)))
+    Ok(panel.answer(submitted(&panel.workspace, tab, length)))
 }
 
 /// Paste an image into a terminal: it is saved as a file, whose path is pasted.
-pub(super) fn paste_terminal_image(ide: &Model<Ide>, args: &ToolArgs) -> anyhow::Result<Value> {
-    let panel = Panel::of(ide, args)?;
+pub(super) fn paste_terminal_image(target: &Target, args: &ToolArgs) -> anyhow::Result<Value> {
+    let panel = Panel::of(target)?;
     let bytes = BASE64.decode(args.required_text("image_base64")?).map_err(|error| anyhow::anyhow!("`image_base64` is not base64: {error}"))?;
     let extension = args.string("extension")?.unwrap_or("png");
     let tab = terminal(&panel.workspace.read(), args)?;
     let path = panel.workspace.update(|w| w.paste_terminal_image(tab, &bytes, extension))?;
     let mut pasted = reports::panel_tab_json(&panel.workspace.read(), tab);
     pasted["path"] = json!(path);
-    Ok(panel.answer(ide, pasted))
+    Ok(panel.answer(pasted))
 }
 
 /// Select whole lines of a terminal's output, copying them when the call says so.
-pub(super) fn select_terminal_text(ide: &Model<Ide>, args: &ToolArgs) -> anyhow::Result<Value> {
-    let panel = Panel::of(ide, args)?;
+pub(super) fn select_terminal_text(target: &Target, args: &ToolArgs) -> anyhow::Result<Value> {
+    let panel = Panel::of(target)?;
     let first = line_number(args, "first_line")?.ok_or_else(|| anyhow::anyhow!("`first_line` is required"))?;
     let last = line_number(args, "last_line")?.unwrap_or(first);
     let copy = args.boolean("copy", false)?;
@@ -181,36 +178,36 @@ pub(super) fn select_terminal_text(ide: &Model<Ide>, args: &ToolArgs) -> anyhow:
     let text = panel.workspace.update(|w| w.select_terminal_lines(tab, first, last, copy))?;
     let mut selected = reports::panel_tab_json(&panel.workspace.read(), tab);
     selected["selection"] = json!(text);
-    Ok(panel.answer(ide, selected))
+    Ok(panel.answer(selected))
 }
 
 /// The text selected in a terminal: the tab shown, when the call names none.
-pub(super) fn get_terminal_selection(ide: &Model<Ide>, args: &ToolArgs) -> anyhow::Result<Value> {
-    let panel = Panel::of(ide, args)?;
+pub(super) fn get_terminal_selection(target: &Target, args: &ToolArgs) -> anyhow::Result<Value> {
+    let panel = Panel::of(target)?;
     let workspace = panel.workspace.read();
     let tab = workspace.resolve_panel_tab(selector(args.value("terminal"))?)?;
     let mut selected = reports::panel_tab_json(&workspace, tab);
     selected["selection"] = json!(workspace.terminal_selection(tab)?);
-    Ok(panel.answer(ide, selected))
+    Ok(panel.answer(selected))
 }
 
 /// Move a terminal's tab to another place among its project's terminals.
-pub(super) fn move_terminal(ide: &Model<Ide>, args: &ToolArgs) -> anyhow::Result<Value> {
-    let panel = Panel::of(ide, args)?;
+pub(super) fn move_terminal(target: &Target, args: &ToolArgs) -> anyhow::Result<Value> {
+    let panel = Panel::of(target)?;
     let tab = terminal(&panel.workspace.read(), args)?;
     let to = args.required_index("to", "terminal index")?;
     panel.workspace.update(|w| w.move_panel_tab(tab, to))?;
     let listing = reports::bottom_panel_json(&panel.workspace.read());
-    Ok(panel.answer(ide, listing))
+    Ok(panel.answer(listing))
 }
 
 /// Show or hide a project's bottom panel.
-pub(super) fn set_bottom_panel_visibility(ide: &Model<Ide>, args: &ToolArgs) -> anyhow::Result<Value> {
-    let panel = Panel::of(ide, args)?;
+pub(super) fn set_bottom_panel_visibility(target: &Target, args: &ToolArgs) -> anyhow::Result<Value> {
+    let panel = Panel::of(target)?;
     let visible = args.required_boolean("visible")?;
     panel.workspace.update(|w| w.set_bottom_panel_visible(visible));
     let listing = reports::bottom_panel_json(&panel.workspace.read());
-    Ok(panel.answer(ide, listing))
+    Ok(panel.answer(listing))
 }
 
 /// The 1-based line number argument `key`, when given.

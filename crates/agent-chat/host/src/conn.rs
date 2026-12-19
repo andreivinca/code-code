@@ -243,6 +243,11 @@ where
         };
         match msg {
             ClientMsg::Hello(_) => {}
+            // Keep rapid model picks and the next read in wire order.
+            ClientMsg::Request { id, body: body @ (Request::GetSettings | Request::ChangeSetting { .. }) } => {
+                let result = handle_local(&hub, body).await;
+                let _ = out_tx.send(ServerMsg::Response { id, result });
+            }
             ClientMsg::Request { id, body } => {
                 let hub = hub.clone();
                 let out = out_tx.clone();

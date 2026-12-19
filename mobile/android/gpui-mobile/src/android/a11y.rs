@@ -198,7 +198,15 @@ fn install_with(env: &mut jni::Env, callbacks: A11yCallbacks) -> Option<Injectin
     // loaded (an `InMemoryDexClassLoader` failure seen on Android 8.1). A
     // panic here would take the whole app down, so keep accessibility off.
     let created = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
-        InjectingAdapter::new(env, &host, Activation(shared.clone()), Action(action))
+        use accesskit_android::jni::{JNIEnv, objects::JObject};
+
+        // SAFETY: AccessKit uses jni 0.21. Transfer the local reference and
+        // borrow this thread's environment exclusively for the adapter call.
+        // Both references stay in the current JNI frame.
+        let mut adapter_env = unsafe { JNIEnv::from_raw(env.get_raw().cast()) }
+            .expect("attached thread has a JNI environment");
+        let host = unsafe { JObject::from_raw(host.into_raw().cast()) };
+        InjectingAdapter::new(&mut adapter_env, &host, Activation(shared.clone()), Action(action))
     }));
     match created {
         Ok(adapter) => {

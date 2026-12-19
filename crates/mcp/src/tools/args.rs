@@ -5,11 +5,21 @@ use std::path::{Path, PathBuf};
 use code_code_core::paths;
 use serde_json::Value;
 
-/// The arguments of a tool call, read by name.
+/// The arguments of a tool call, read by name, as its caller gave them.
 pub struct ToolArgs(Value);
 
 impl ToolArgs {
     pub fn new(arguments: Value) -> Self {
+        Self(arguments)
+    }
+
+    /// The same arguments with `key` set to `value`; arguments that are no object stay
+    /// as they are.
+    pub(crate) fn with_text(self, key: &str, value: String) -> Self {
+        let Self(mut arguments) = self;
+        if let Some(named) = arguments.as_object_mut() {
+            named.insert(key.to_string(), Value::String(value));
+        }
         Self(arguments)
     }
 

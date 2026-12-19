@@ -570,15 +570,20 @@ pub fn run_app() {
             cb(cx);
         } else {
             log::warn!("GPUI iOS: No app callback registered — opening default empty window");
-            cx.open_window(
+            let opened = cx.open_window(
                 WindowOptions {
                     window_bounds: None,
                     ..Default::default()
                 },
                 |_, cx| cx.new(|_| gpui::Empty),
-            )
-            .expect("Failed to open default window");
-            cx.activate(true);
+            );
+            cx.spawn(async move |cx| {
+                match opened.await {
+                    Ok(_) => cx.update(|cx| cx.activate(true)),
+                    Err(err) => log::error!("Failed to open default window: {err:#}"),
+                }
+            })
+            .detach();
         }
     });
 

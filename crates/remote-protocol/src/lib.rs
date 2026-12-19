@@ -22,8 +22,10 @@ use std::path::PathBuf;
 
 use code_code_core::events::{DocumentId, FrontendId, WorkspaceId};
 use code_code_core::framing;
-use code_code_core::plugin::remote::{Opening, RemoteProjectInfo};
+use code_code_core::plugin::remote::{Opening, RemoteCloseReview, RemoteProjectInfo, ReviewedClose};
+use code_code_core::plugin::icons::KindLook;
 use code_code_core::plugin::view::{Form, FormValues};
+use code_code_core::plugin::{PreparedThread, ThreadChoices};
 use code_code_core::workspace::{Command, Reply};
 use serde::de::DeserializeOwned;
 use serde::{Deserialize, Serialize};
@@ -32,9 +34,17 @@ use smol::channel::Receiver;
 
 use crate::text::TextDelta;
 
+/// The revision a thread operation must check. Decode older clients' requests so
+/// they get an update message without losing their other operations.
+pub fn required_revision(expected: Option<u64>) -> anyhow::Result<u64> {
+    expected.ok_or_else(|| anyhow::anyhow!("Update the code-code client to send the thread's workspace revision"))
+}
+
 /// What a client says.
 #[derive(Serialize, Deserialize)]
 pub enum ClientMessage {
+    /// Stop following this grid without closing its process.
+    UnwatchTerminal { watch: u64 },
     /// The first message: which code-code is asking, and the [`PROTOCOL`] it speaks
     /// (`None` from code-codes older than the number).
     Hello {
@@ -56,14 +66,30 @@ pub enum ClientMessage {
 /// What a client asks; each is answered by a [`ServerMessage::Response`] with its id.
 #[derive(Serialize, Deserialize)]
 pub enum Request {
+    /// Follow one tab independently of the desktop selection. A thread is
+    /// addressed by its id and the revision of its workspace binding.
+    WatchTerminal { watch: u64, path: PathBuf, thread: Option<(String, u64)>, tab: String },
+    TerminalInput { watch: u64, action: code_code_core::workspace::TerminalAction },
     /// Answers [`Response::Projects`]: the projects of the server's list.
     ListProjects,
     /// Answers [`Response::Projects`]: the projects of the server's list; a
     /// [`ServerMessage::Projects`] follows each change of it.
     WatchProjects,
-    /// Answers [`Response::Reply`]: close the project at `path` there. One with unsaved
-    /// changes there closes only when `discard` says to throw them away.
+    /// Answers [`Response::Reply`]: close the project at `path` there, unless anything
+    /// is unsaved in its workspaces there; since protocol [`VALIDATED_THREADS`] whatever
+    /// `discard` says, as unsaved changes are thrown away only once reviewed
+    /// ([`Request::ReviewClose`]).
     CloseProject { path: PathBuf, discard: bool },
+    /// Answers [`Response::CloseReview`]: what the project at `path` there has unsaved
+    /// in all its workspaces, those of its threads that no client shows too, as the
+    /// server keeps it for this connection to close the project by
+    /// ([`Request::CloseReviewed`]). Since protocol [`VALIDATED_THREADS`].
+    ReviewClose { path: PathBuf },
+    /// Answers [`Response::Reply`]: close the project the review `review` of this
+    /// connection reviewed, as `how` says, unless it was closed since or anything is
+    /// unsaved there that the review did not list. The review is used up either way.
+    /// Since protocol [`VALIDATED_THREADS`].
+    CloseReviewed { review: u64, how: ReviewedClose },
     /// Answers [`Response::Project`]: the project at `path`, added to the server's list if need be.
     OpenProject { path: PathBuf },
     /// Answers [`Response::Tested`]: try `values` of the creation form of the plugin of
@@ -84,6 +110,20 @@ pub enum Request {
     /// Answers [`Response::Attached`]: show the workspace of the project at `path` from
     /// now on (adding and loading it if need be); [`ServerMessage::Update`]s follow its changes.
     Attach { path: PathBuf },
+    /// Answers [`Response::Attached`]: show the workspace thread `thread_id` of the chat
+    /// of the project at `project_path` works in from now on, as [`Request::Attach`]
+    /// shows the project's: the project's own when the thread shares it, else the
+    /// thread's, opened if need be. The chat's host there says which; nothing shown
+    /// there changes. Since protocol [`THREADS`]; since [`VALIDATED_THREADS`] refused
+    /// unless the client supplies `expected_revision` and it still matches.
+    AttachThread {
+        project_path: PathBuf,
+        thread_id: String,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        expected_revision: Option<u64>,
+    },
+    /// Stop showing a workspace attached: once for each time it was, after which no
+    /// more [`ServerMessage::Update`]s of it come.
     Detach { workspace: WorkspaceId },
     /// Answers [`Response::Reply`].
     Command { workspace: WorkspaceId, command: Command },
@@ -92,6 +132,32 @@ pub enum Request {
     EditDocument { workspace: WorkspaceId, id: DocumentId, base: u64, delta: TextDelta },
     /// Answers [`Response::Tool`]: an MCP tool of the server, run on its projects.
     Tool { name: String, args: Value },
+    /// Answers [`Response::Tool`]: an MCP tool of the server, run on the workspace
+    /// thread `thread_id` of the chat of the project at `project_path` works in, as
+    /// [`Request::AttachThread`] finds it, as of `expected_revision` likewise. Since
+    /// protocol [`THREADS`].
+    ThreadTool {
+        project_path: PathBuf,
+        thread_id: String,
+        name: String,
+        args: Value,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        expected_revision: Option<u64>,
+    },
+    /// Answers [`Response::NewThread`]: what a person's new thread of the chat of the
+    /// project at `project_path` is made with, as the project's plugin there proposes
+    /// it. Since protocol [`THREADS`]; a client of protocol [`VALIDATED_THREADS`] asks
+    /// [`Request::ThreadChoices`] instead.
+    NewThread { project_path: PathBuf },
+    /// Answers [`Response::ThreadChoices`]: the workspaces a new thread of the chat of
+    /// the project at `project_path` can work in, as its plugin there offers them now.
+    /// Since protocol [`VALIDATED_THREADS`].
+    ThreadChoices { project_path: PathBuf },
+    /// Answers [`Response::PreparedThread`]: the workspace of a person's new thread of
+    /// the chat of the project at `project_path`, of the choice `choice`, checked and
+    /// set up there with `values` of its form, which are not kept. Since protocol
+    /// [`VALIDATED_THREADS`].
+    ConfigureThread { project_path: PathBuf, choice: String, values: FormValues },
     /// Answers [`Response::Machines`]: the names of the machines added there; a
     /// [`ServerMessage::Machines`] follows each change of them.
     WatchMachines,
@@ -109,6 +175,8 @@ pub enum Request {
 /// What a server says.
 #[derive(Serialize, Deserialize)]
 pub enum ServerMessage {
+    /// The first delta starts from an empty screen. None ends the watch.
+    TerminalFrame { watch: u64, frame: Option<(code_code_core::terminal::TerminalSize, screen::ScreenDelta)> },
     /// The answer to [`ClientMessage::Hello`]: who the client is to the server.
     Welcome {
         version: String,
@@ -128,6 +196,9 @@ pub enum ServerMessage {
         /// The forms its plugins make projects from (a SQL server's), by the kind of project.
         #[serde(default)]
         forms: Vec<(String, Form)>,
+        /// How its plugins' projects are drawn, for a client without those plugins.
+        #[serde(default)]
+        looks: Vec<KindLook>,
     },
     Response { id: u64, result: Result<Response, String> },
     /// What changed in an attached workspace.
@@ -165,9 +236,21 @@ pub enum Response {
     Tested(String),
     Form(Form),
     Directory(Listing),
-    Attached { workspace: WorkspaceId },
+    /// A workspace attached; for a thread's, since protocol [`VALIDATED_THREADS`], the
+    /// revision of where the thread works it was attached at.
+    Attached {
+        workspace: WorkspaceId,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        revision: Option<u64>,
+    },
     Reply(Reply),
     Tool(Value),
+    /// The binding a person's new thread is made with and whether it may move to a
+    /// worktree of its own, in the words of code-code's chat adapter.
+    NewThread(Value),
+    ThreadChoices(ThreadChoices),
+    PreparedThread(PreparedThread),
+    CloseReview(RemoteCloseReview),
     Machines(Vec<String>),
     Tunnel { tunnel: u64 },
     Chat { chat: u64 },
@@ -304,7 +387,34 @@ pub fn version() -> String {
 /// workspace's `Command` and `Reply`). Raise it whenever any of them changes shape:
 /// two code-codes that speak different ones connect all the same, and the machine
 /// shows a warning ([`mismatch`]); what one says that the other doesn't know fails.
-pub const PROTOCOL: u32 = 1;
+/// Version 2 groups the pre-release thread and terminal changes together.
+pub const PROTOCOL: u32 = 2;
+
+/// The first protocol with independent terminal subscriptions.
+pub const TERMINAL_WATCH: u32 = 2;
+
+/// The first [`PROTOCOL`] that shows the workspaces of chat threads
+/// ([`Request::AttachThread`], [`Request::ThreadTool`], [`Request::NewThread`]).
+pub const THREADS: u32 = 2;
+
+/// The first [`PROTOCOL`] whose chat threads' workspaces are found as of where the client
+/// last heard the thread works ([`Request::AttachThread`] and [`Request::ThreadTool`]
+/// check the revision), that lists the workspaces a new chat thread can work in and sets
+/// one up as a person chooses ([`Request::ThreadChoices`], [`Request::ConfigureThread`]),
+/// and that closes a project only as reviewed ([`Request::ReviewClose`]).
+pub const VALIDATED_THREADS: u32 = 2;
+
+/// Whether a code-code that speaks protocol `theirs` (`None` from code-codes older than
+/// the number) shows the workspaces of chat threads.
+pub fn shows_threads(theirs: Option<u32>) -> bool {
+    theirs.is_some_and(|theirs| theirs >= THREADS)
+}
+
+/// Whether a code-code that speaks protocol `theirs` (`None` from code-codes older than
+/// the number) speaks [`VALIDATED_THREADS`].
+pub fn validates_threads(theirs: Option<u32>) -> bool {
+    theirs.is_some_and(|theirs| theirs >= VALIDATED_THREADS)
+}
 
 /// The warning to show of a machine whose code-code `version` speaks protocol `theirs`
 /// (`None` from code-codes older than the number), unless it speaks this one's.
@@ -323,7 +433,7 @@ mod tests {
     use tokio_util::codec::{Decoder as _, Encoder as _};
 
     use super::codec::Codec;
-    use super::{ClientMessage, Request, ServerMessage, chat, chat_frame, decode, encode, hello, read, request_id, write};
+    use super::{ClientMessage, Request, Response, ServerMessage, chat, chat_frame, decode, encode, hello, read, request_id, shows_threads, write};
 
     #[test]
     fn a_request_keeps_its_id_when_the_rest_cannot_be_read() {
@@ -347,6 +457,36 @@ mod tests {
         };
         assert_eq!(heard, frame);
         assert_eq!(request_id(&encode(&ClientMessage::Request { id: 9, request: Request::OpenChat }).unwrap()), Some(9));
+    }
+
+    #[test]
+    fn only_a_peer_of_this_protocol_shows_threads_workspaces() {
+        assert!(shows_threads(Some(super::PROTOCOL)));
+        assert!(super::validates_threads(Some(super::PROTOCOL)));
+        assert!(!super::validates_threads(Some(1)));
+        assert!(!shows_threads(Some(1)) && !shows_threads(None));
+        let attach = encode(&ClientMessage::Request { id: 4, request: Request::AttachThread { project_path: "/src/shop".into(), thread_id: "t1".into(), expected_revision: None } }).unwrap();
+        let Ok(ClientMessage::Request { request: Request::AttachThread { project_path, thread_id, .. }, .. }) = decode(attach) else {
+            panic!("an attach of a thread's workspace did not read back");
+        };
+        assert_eq!((project_path.to_str(), thread_id.as_str()), (Some("/src/shop"), "t1"));
+    }
+
+    #[test]
+    fn an_attach_without_a_revision_decodes_but_needs_an_update_to_run() {
+        let asked = json!({ "Request": { "id": 4, "request": { "AttachThread": { "project_path": "/src/shop", "thread_id": "t1" } } } });
+        let Ok(ClientMessage::Request { request: Request::AttachThread { expected_revision, .. }, .. }) = decode(asked.clone()) else {
+            panic!("an attach without a revision did not read");
+        };
+        assert!(super::required_revision(expected_revision).unwrap_err().to_string().contains("Update"));
+        let unchecked = Request::AttachThread { project_path: "/src/shop".into(), thread_id: "t1".into(), expected_revision: None };
+        assert_eq!(encode(&ClientMessage::Request { id: 4, request: unchecked }).unwrap(), asked, "the missing revision stays omitted");
+
+        let answered = json!({ "Response": { "id": 4, "result": { "Ok": { "Attached": { "workspace": 12 } } } } });
+        let Ok(ServerMessage::Response { result: Ok(Response::Attached { revision, .. }), .. }) = decode(answered) else {
+            panic!("an attached response without a revision did not read");
+        };
+        assert_eq!(revision, None);
     }
 
     #[test]

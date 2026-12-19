@@ -118,6 +118,23 @@ impl Harness for ScriptedAgent {
         Capabilities { client_session_id: true, ..Capabilities::default() }
     }
 
+    #[cfg(test)]
+    fn list_models(
+        &self,
+        _: &std::collections::HashMap<String, String>,
+        _: Option<std::path::PathBuf>,
+    ) -> anyhow::Result<Vec<loft_protocol::ModelInfo>> {
+        Ok(vec![loft_protocol::ModelInfo {
+            id: "script-fast".into(),
+            display_name: "Script Fast".into(),
+            is_default: false,
+            description: None,
+            resolved_id: None,
+            efforts: Vec::new(),
+            default_effort: None,
+        }])
+    }
+
     fn open_session(&self, cfg: SessionConfig) -> anyhow::Result<SessionHandle> {
         let (handle, ends) = SessionHandle::pair();
         let session_id = cfg.resume.or(cfg.new_session_id).unwrap_or_else(|| ID.to_owned());
@@ -147,6 +164,52 @@ impl Session {
         let mut turn = 0;
         while let Some(command) = self.ends.commands.recv().await {
             match command {
+                #[cfg(test)]
+                SessionCommand::StartTurn(input) if input.text == "Publish a test artifact" => {
+                    let publish = tool("mcp__code-code__publish_artifact", ToolKind::Mcp, "Publish", json!({"title": "Session report"}));
+                    if self.call("report", publish, r#"{"name":"session-report","version":2}"#).await.is_err() {
+                        break;
+                    }
+                    self.finish(TurnStatus::Completed);
+                }
+                #[cfg(test)]
+                SessionCommand::StartTurn(input) if input.text == "Answer the async question" => {
+                    self.finish(TurnStatus::Completed);
+                }
+                #[cfg(test)]
+                SessionCommand::StartTurn(input) if input.text == "Ask an async question" => {
+                    use loft_harness_codex::translate::{Out, Translator};
+                    let mut codex = Translator::new("/test".into(), None, None, None);
+                    for method in ["item/started", "item/completed"] {
+                        let event = json!({"method": method, "params": {"item": {
+                            "type": "agentMessage", "id": "call_1", "delivery": "async",
+                            "text": "Which branch?\n- main\n- dev",
+                            "questions": [{"title": "Which branch?", "options": ["main", "dev"]}]
+                        }}});
+                        for output in codex.on_value(&event) {
+                            if let Out::Event(event) = output {
+                                self.ends.emit(event);
+                            }
+                        }
+                    }
+                    self.finish(TurnStatus::Completed);
+                }
+                #[cfg(test)]
+                SessionCommand::StartTurn(input) if input.text == "Ask a test question" => {
+                    self.ends.emit(HarnessEvent::RequestOpened {
+                        native_id: "question".into(),
+                        kind: RequestKind::Question,
+                        title: "Test question".into(),
+                        detail: json!({"questions": [{"id": "choice", "question": "Which branch?", "options": [{"label": "main"}, {"label": "dev"}]}]}),
+                        options: vec![DecisionKind::AllowOnce, DecisionKind::Deny],
+                        related_item: None,
+                    });
+                    if self.decision("question").await.is_err() {
+                        break;
+                    }
+                    self.ends.emit(HarnessEvent::RequestResolved { native_id: "question".into() });
+                    self.finish(TurnStatus::Completed);
+                }
                 SessionCommand::StartTurn(_) => {
                     turn += 1;
                     match self.play(turn).await {

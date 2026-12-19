@@ -5,7 +5,7 @@
 use std::sync::Arc;
 
 use anyhow::{Context, Result, bail};
-use code_code_core::plugin::view::TreeItem;
+use code_code_core::plugin::view::{ItemIcon, TreeItem};
 use crate::drivers::schema::{ColumnInfo, IndexInfo, ObjectKind, ObjectName};
 
 use crate::session::{Session, Use};
@@ -80,8 +80,26 @@ impl Item {
         }
     }
 
-    fn tree_item(&self, label: impl Into<String>, detail: impl Into<String>, icon: &str, expandable: bool) -> TreeItem {
-        TreeItem { id: self.id(), label: label.into(), detail: detail.into(), icon: icon.into(), expandable }
+    /// The item as the tree shows it; `kind` says what it is, which picks its icon.
+    fn tree_item(&self, label: impl Into<String>, detail: impl Into<String>, kind: &str, expandable: bool) -> TreeItem {
+        TreeItem { id: self.id(), label: label.into(), detail: detail.into(), kind: kind.into(), icon: icon_of(kind), expandable }
+    }
+}
+
+/// The icon of an item of `kind`.
+fn icon_of(kind: &str) -> ItemIcon {
+    match kind {
+        "database" => ItemIcon::Database,
+        "folder" => ItemIcon::Folder,
+        "table" => ItemIcon::Table,
+        "view" => ItemIcon::Eye,
+        "procedure" => ItemIcon::Workflow,
+        "function" => ItemIcon::Function,
+        "column" => ItemIcon::Column,
+        "key" => ItemIcon::Key,
+        "foreign_key" => ItemIcon::Link,
+        "index" => ItemIcon::List,
+        _ => ItemIcon::Other,
     }
 }
 
@@ -180,13 +198,13 @@ fn column_item(database: &str, object: &ObjectName, column: &ColumnInfo) -> Tree
     if !column.nullable {
         detail.push_str(", not null");
     }
-    let icon = match (column.primary_key, &column.references) {
+    let kind = match (column.primary_key, &column.references) {
         (Some(_), _) => "key",
         (None, Some(_)) => "foreign_key",
         (None, None) => "column",
     };
     let item = Item::Column { database: database.into(), object: object.clone(), column: column.name.clone() };
-    item.tree_item(&column.name, detail, icon, false)
+    item.tree_item(&column.name, detail, kind, false)
 }
 
 /// The primary key and the foreign keys of a table.

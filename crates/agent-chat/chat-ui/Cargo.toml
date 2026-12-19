@@ -1,6 +1,6 @@
 [package]
 name = "agent-chat-ui"
-description = "The chat's GPUI views: Agentloft's timeline, approvals and composer, on gpui-kit 0.13"
+description = "The chat's GPUI views: Agentloft's timeline, approvals and composer, on gpui-kit 1.0"
 version.workspace = true
 edition.workspace = true
 license.workspace = true
@@ -12,8 +12,10 @@ loft-view.workspace = true
 loft-client.workspace = true
 loft-config.workspace = true
 agent-chat-connect.workspace = true
+uuid.workspace = true
 code-code-touch-kit.workspace = true
 gpui-kit = { workspace = true, features = ["tree-sitter-languages"] }
+gpui-kit-material = { workspace = true, features = ["buttons", "containment", "feedback"] }
 tokio.workspace = true
 anyhow.workspace = true
 futures.workspace = true

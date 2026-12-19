@@ -78,30 +78,74 @@ are not committed.
 - Use `on_scroll`/`ScrollEvent` (the scroll-wheel variants are deprecated).
 - `use gpui_kit::*` brings a `test` macro that shadows the standard one; in test modules import
   only what you need instead of `use super::*`.
+- A test finds and clicks only elements registered with `.test_support()` (buttons register
+  themselves); an id that only an ancestor of registered elements has is not found.
 
 ## Adding an MCP tool
 
-1. Add it to `Tool` in `crates/mcp/src/tools.rs`: the variant, its entry in `Tool::ALL`, its
-   name and its definition (description, JSON schema).
+1. Add it to `Tool` in `crates/mcp/src/tools/mod.rs`: the variant, its entry in `Tool::ALL`, its
+   name, its definition (description, JSON schema) and its `Scope` in `Tool::scope`, which
+   decides what a call acts on: nothing of a project, a project's entry, its owner, the
+   workspace the caller's thread works in, or what a workspace shows here.
 2. Handle it in `call_tool` in `crates/mcp/src/handlers/mod.rs`, with a function of its own in
-   the handler file for what it acts on, reading the arguments through `ToolArgs` and calling
-   engine methods. A call that waits for the engine awaits `wait_until`. Its JSON goes in
-   `reports.rs` when another tool answers the same way.
+   the handler file for what it acts on, reading the arguments through `ToolArgs` and acting
+   on the `Target` the call was routed to, never on the project the IDE shows. Paths go
+   through the target (`Target::path`, `Target::file`), which refuses one outside it. A call
+   that waits for the engine awaits `wait_until`. Its JSON goes in `reports.rs` when another
+   tool answers the same way.
 3. Document it in [mcp.md](mcp.md) and the README's tool table.
+
+## Testing threads' workspaces
+
+What a thread works in crosses the chat's host, the engine, the MCP server, the remote protocol
+and three clients, so its tests sit where each rule is decided, on real Git repositories in
+temporary folders and fake agents, never on the user's chat home:
+
+- the host (`crates/agent-chat/core`): revisions of where a thread works, moves before the first
+  message, refusals once it started, branch switches of shared checkouts;
+- the engine (`ide/thread_workspaces`, `ide/close.rs`): which workspace a thread resolves to,
+  sharing a checkout, retargeting, closing what was reviewed;
+- the MCP server (`handlers/mod.rs`): what a thread's agent acts on whatever the IDE shows, and
+  what an external client acts on;
+- the remote plugin and protocol: old and new layouts, two clients, late answers;
+- the window (`crates/gui/src/shell/tests.rs`): clicked through on GPUI's test platform, no
+  display needed, with a host inside the test (`Ide::reach_chat_here`) whose agent answers at
+  once: the chat and the IDE below it show the same thread, the last one picked, in the folder
+  it works in, with its Changes, files and commands there, and a notice where it cannot;
+- the window shortcuts (`crates/gui/src/shell/tests/program.rs`) use a test plugin. Build and
+  Run execute Git in the selected checkout. F5 reaches debugger setup there and stops before
+  starting an adapter. Both run shortcuts are blocked behind a workspace notice.
+- the phone (`mobile/rust/src/phone/tests.rs`): tapped through on the scripted machine, which
+  answers threads' requests as code-code does, with core's own choices and checks.
+
+Before handing work over, run:
+
+```sh
+cargo check --locked -p code-code --no-default-features
+cargo clippy --locked --workspace --all-targets
+cargo test --locked --workspace -j 3 --no-fail-fast
+cargo test --locked -p code-code-mobile --features preview --lib
+git diff --check
+```
+
+A scripted or unit test is evidence for what it runs only: check the window, Android, iOS and
+SSH by hand, and say which were not checked.
 
 ## Adding a project plugin
 
 See "Adding a plugin" in [architecture.md](architecture.md#adding-a-plugin): a crate under
 `crates/plugins/` implementing `ProjectPlugin` and `ProjectModel`, added to the workspace
 members and registered in `plugins()` in `src/main.rs`. Its MCP tools come from
-`ProjectPlugin::agent_tools` and `ProjectModel::call_agent_tool`; document them in
-[mcp.md](mcp.md).
+`ProjectPlugin::agent_tools` and `ProjectModel::call_agent_tool`. Document them in
+[mcp.md](mcp.md). If a tool reads or writes files directly, return their absolute paths
+from `ProjectModel::agent_tool_paths`, including destinations derived from project settings.
+MCP checks the paths against the thread's workspace before invoking the tool.
 
 ## Adding a palette or a status bar button
 
 - A Ctrl+P-style popup is a `PaletteDelegate` (`crates/gui/src/ui/palette.rs`): it supplies the
   rows for a query and the type of a choice. Show it with `WorkspaceView::show_palette`.
   `panels/quick_open.rs` is the example.
-- A status bar button is `ui::status_bar::button`. One that opens a popup above itself is
-  `popup_button` with a `PopupAnchor` kept on the view, opened and closed with
-  `WorkspaceView::open_status_popup` / `close_status_popup`. `workspace/branch.rs` is the example.
+- A status bar button is `ui::status_bar::button`. One that opens a popup above itself keeps a
+  `PopupAnchor` on the view, opened and closed with `WorkspaceView::open_status_popup` /
+  `close_status_popup`. The status message's details (`workspace/status_bar.rs`) are the example.

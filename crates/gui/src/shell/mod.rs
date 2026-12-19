@@ -6,7 +6,9 @@
 
 mod agent_chat;
 mod chat;
+mod chat_actions;
 mod chat_active;
+mod chat_branches;
 mod chat_choice;
 mod chat_folders;
 mod chat_panel;
@@ -19,6 +21,9 @@ mod machines;
 mod project_keys;
 mod projects;
 mod projects_panel;
+#[cfg(test)]
+mod tests;
+mod thread_selection;
 mod window_tools;
 
 use std::collections::HashMap;
@@ -32,6 +37,7 @@ use code_code_core::handle::WorkspaceHandle;
 use code_code_core::plugin::Plugins;
 use code_code_core::plugin::remote::{Found, Opening};
 use code_code_core::runtime::Model;
+use code_code_core::state::ChatProject;
 use code_code_core::workspace::{Command, TerminalAction};
 use gpui_kit::*;
 
@@ -44,7 +50,7 @@ pub use projects_panel::ProjectsPanel;
 use window_tools::DesktopWindowTools;
 use crate::ui::toasts::Toasts;
 use crate::updates;
-use crate::workspace::{Panels, RemoteCommand, WorkspaceEvent, WorkspaceView};
+use crate::workspace::{Panels, RemoteCommand, ThreadNotice, WorkspaceEvent, WorkspaceView};
 
 pub struct Shell {
     ide: Model<Ide>,
@@ -72,13 +78,14 @@ pub struct Shell {
     /// Where the folder chosen in the palette goes, while a machine's flow that
     /// chooses one runs.
     folder_choice: Option<smol::channel::Sender<PathBuf>>,
+    /// What shows in place of the editors of the workspace a project shows, while that
+    /// project's chat shows a thread whose workspace cannot show (yet).
+    notice: Option<(ChatProject, Rc<ThreadNotice>)>,
+
 }
 
 impl Shell {
     pub fn new(open: Option<PathBuf>, plugins: Plugins, window: &mut Window, cx: &mut Context<Self>) -> Self {
-        let open_commands: Rc<[Opening]> = plugins.project_file_openings().into();
-        let remote_commands: Rc<[RemoteCommand]> =
-            plugins.remotes().iter().map(|plugin| RemoteCommand { kind: plugin.kind(), label: plugin.add_label() }).collect();
         let ide = Ide::new(plugins);
         let port = ide.read().state().borrow().mcp_port();
         let (pages, opened_pages) = smol::channel::unbounded();
@@ -86,16 +93,31 @@ impl Shell {
         let mcp_error = code_code_mcp::serve(&ide, port, Some(window_tools)).err();
         let remote_error = Ide::serve_remotes(&ide, code_code_mcp::agent_tools(&ide)).err().map(|error| format!("{error:#}"));
         let startup_error = mcp_error.into_iter().chain(remote_error).reduce(|first, second| format!("{first}; {second}"));
+        Self::open_pages(opened_pages, cx);
+        let this = Self::showing(ide, open, window, cx);
+        if let Some(error) = startup_error {
+            this.show_error("Agents and other machines cannot connect", &error, cx);
+        }
+        this
+    }
+
+    /// The window of `ide`, which serves neither agents nor other machines: the projects
+    /// of the last session, with `open` shown.
+    fn showing(ide: Model<Ide>, open: Option<PathBuf>, window: &mut Window, cx: &mut Context<Self>) -> Self {
+        let (open_commands, remote_commands): (Rc<[Opening]>, Rc<[RemoteCommand]>) = {
+            let ide = ide.read();
+            let remotes = ide.plugins().remotes().iter().map(|plugin| RemoteCommand { kind: plugin.kind(), label: plugin.add_label() }).collect();
+            (ide.plugins().project_file_openings().into(), remotes)
+        };
         let weak = cx.weak_entity();
         let opener = Opener::new(&ide);
         let projects = cx.new(|cx| ProjectsPanel::new(weak.clone(), ide.read().state().clone(), opener.clone(), remote_commands.clone(), window, cx));
         let toasts = cx.new(|_| Toasts::default());
         let lead = cx.new(|_| LeadPanel::new(weak.clone(), ide.clone(), opener.clone(), ide.read().state().clone()));
         let chat = cx.new(|_| ChatPanel::new(weak.clone(), ide.clone(), opener, ide.read().state().clone()));
-        let mut this = Self { ide, projects, lead, chat, views: HashMap::new(), shown: None, focus_left: false, toasts, open_commands, remote_commands, form: None, folder_choice: None };
+        let mut this = Self { ide, projects, lead, chat, views: HashMap::new(), shown: None, focus_left: false, toasts, open_commands, remote_commands, form: None, folder_choice: None, notice: None };
         this.listen(window, cx);
         this.keep_focus(window, cx);
-        Self::open_pages(opened_pages, cx);
         this.install_close_guard(window, cx);
         cx.observe_global_in::<updates::Updates>(window, |this, window, cx| {
             if updates::take_restart(cx) {
@@ -116,9 +138,7 @@ impl Shell {
             this.show_error(&title, &detail, cx);
         }
         this.sync(window, cx);
-        if let Some(error) = startup_error {
-            this.show_error("Agents and other machines cannot connect", &error, cx);
-        }
+        this.restore_selection(window, cx);
         this
     }
 
@@ -210,6 +230,8 @@ impl Shell {
         let current = self.shown_workspace();
         let loaded = self.ide.read().loaded();
         self.views.retain(|id, _| loaded.iter().any(|w| w.id() == *id));
+        let ids: Vec<WorkspaceId> = loaded.iter().map(WorkspaceHandle::id).collect();
+        self.chat.update(cx, |panel, _| panel.keep_git_of(&ids));
         for workspace in loaded {
             let id = workspace.id();
             if !self.views.contains_key(&id) {
@@ -232,6 +254,10 @@ impl Shell {
             let shown = *id == current;
             view.update(cx, |view, cx| view.set_shown(shown, window, cx));
         }
+        let selection = self.ide.update(Ide::take_chat_selection);
+        if selection.is_some() {
+            self.notice = None;
+        }
         let title = {
             let ide = self.ide.read();
             ide.active().map(|ix| format!("{} - code-code", ide.projects()[ix].name()))
@@ -239,9 +265,9 @@ impl Shell {
         window.set_window_title(title.as_deref().unwrap_or("code-code"));
         let (lead, machines) = self.lead();
         self.lead.update(cx, |panel, cx| panel.show(lead, &machines, window, cx));
-        let (chat, listed) = self.chats();
-        let thread = self.ide.update(Ide::take_chat_thread);
-        self.chat.update(cx, |panel, cx| panel.show(chat, thread, &listed, window, cx));
+        let (chat, visible, listed) = self.chats();
+        self.chat.update(cx, |panel, cx| panel.show(chat, visible, selection, &listed, window, cx));
+        self.show_notice(cx);
         let folders = self.agent_folders();
         self.projects.update(cx, |panel, cx| panel.watch_agents(folders, cx));
         cx.notify();

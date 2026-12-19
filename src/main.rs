@@ -10,7 +10,7 @@
 use std::path::{Path, PathBuf};
 
 use code_code_core::events::Event;
-use code_code_core::plugin::{Plugins, ProjectPlugin as _};
+use code_code_core::plugin::{Plugins, ProjectPlugin};
 use code_code_core::{Ide, explorer, runtime, state, update};
 use code_code_dotnet::DotNetPlugin;
 use code_code_dotnet::solution::Solution;
@@ -18,11 +18,24 @@ use code_code_go::GoPlugin;
 use code_code_nodejs::NodePlugin;
 use code_code_remote::RemoteCodeCodePlugin;
 use code_code_rust::RustPlugin;
-use code_code_sql_plugin::SqlPlugin;
 
 /// The kinds of project code-code knows, and of remote project, registered at start.
 fn plugins() -> Plugins {
-    Plugins::new(vec![Box::new(DotNetPlugin), Box::new(NodePlugin), Box::new(GoPlugin), Box::new(RustPlugin), Box::new(SqlPlugin)], vec![Box::new(RemoteCodeCodePlugin::default())])
+    let mut projects: Vec<Box<dyn ProjectPlugin>> = vec![Box::new(DotNetPlugin), Box::new(NodePlugin), Box::new(GoPlugin), Box::new(RustPlugin)];
+    projects.extend(optional_plugins());
+    Plugins::new(projects, vec![Box::new(RemoteCodeCodePlugin::default())])
+}
+
+/// The plugins of the optional features this build has: SQL servers with `sql`.
+#[cfg(feature = "sql")]
+fn optional_plugins() -> Vec<Box<dyn ProjectPlugin>> {
+    vec![Box::new(code_code_sql_plugin::SqlPlugin)]
+}
+
+/// The plugins of the optional features this build has: none.
+#[cfg(not(feature = "sql"))]
+fn optional_plugins() -> Vec<Box<dyn ProjectPlugin>> {
+    Vec::new()
 }
 
 /// `code-code --dump <solution>` prints what the .NET plugin's parser sees (a quick diagnostic).

@@ -1,20 +1,23 @@
-// Taken from Agentloft (https://github.com/agentloft/agentloft, Apache-2.0) at 3a35dcf: crates/loft-core/src/thread.rs, and changed: the agent also gets the MCP servers of `CoreOptions::mcp_servers`, told its thread (`CoreOptions::mcp_servers_for`), and the checkpoints are code-code's (`crate::checkpoints`).
+// Taken from Agentloft (https://github.com/agentloft/agentloft, Apache-2.0) at 3a35dcf: crates/loft-core/src/thread.rs, and changed: the agent also gets the MCP servers of `CoreOptions::mcp_servers`, told its thread (`CoreOptions::mcp_servers_for`), and the checkpoints are code-code's (`crate::checkpoints`); a code-code project thread's worktree is made, or checked, before its agent starts (`crate::worktrees`), and an unstarted one can be moved to the project's folder and back, or to a worktree of the repository made before, and its branch switched while it does not work.
 //! One actor per active thread. It owns the harness session, maps native ids
 //! to app ids, turns harness events into domain events, and coalesces
 //! streaming deltas into periodic item snapshots.
 
-use crate::{Core, CoreResult, internal};
+use code_code_checkout::Lease as TurnPass;
+use crate::{Core, CoreResult, internal, worktrees};
 use loft_harness::{
     HandoffContext, HarnessEvent, SessionCommand, SessionConfig, SessionHandle, TurnInput,
 };
 use loft_protocol::{
-    AttachmentRef, DecisionKind, Delta, DeltaChannel, ErrorBody, ErrorCode, Event, ForkKind,
-    HandoffDelivery, HandoffStrategy, HarnessId, Item, ItemBody, ItemId, ItemStatus, LimitStop,
-    PermissionMode, QueuedMessage, RequestId, RequestKind, RequestStatus, Response, RuntimeRequest,
-    Thread, ThreadStatus, Turn, TurnId, TurnStatus,
+    AttachmentRef, CheckoutOrigin, DecisionKind, Delta, DeltaChannel, ErrorBody, ErrorCode, Event,
+    ForkKind, HandoffDelivery, HandoffStrategy, HarnessId, Item, ItemBody, ItemId, ItemStatus,
+    LOCAL_CHOICE, LimitStop, MAPPED_CHECKOUT, PermissionMode, QueuedMessage, REUSE_ORIGINAL,
+    RequestId, RequestKind, RequestStatus, Response, RuntimeRequest, Thread, ThreadStatus,
+    ThreadWorkspace, Turn, TurnId, TurnStatus, WORKTREE_CHOICE, WorkIn,
 };
 use loft_store::now_ms;
 use std::collections::{HashMap, HashSet};
+use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use tokio::sync::{mpsc, oneshot};
 
@@ -32,6 +35,9 @@ pub(crate) enum ThreadCmd {
     SendMessage {
         text: String,
         attachments: Vec<AttachmentRef>,
+        /// The revision of where the thread works the sender saw
+        /// (`Request::SendMessageAt`): refused once the thread moved since.
+        revision: Option<u64>,
         reply: Reply,
     },
     Steer {
@@ -155,6 +161,26 @@ pub(crate) enum ThreadCmd {
     Shutdown {
         done: oneshot::Sender<()>,
     },
+    /// Make the worktree the thread will work in if it has none yet, or check the one
+    /// it has (`Request::PrepareThreadWorkspace`).
+    PrepareWorkspace {
+        reply: Reply,
+    },
+    /// Have an unstarted thread made with its project's commit pinned work where
+    /// `work_in` says, as of `expected_revision` (`None` for a request that predates
+    /// revisions) (`Request::ChooseThreadWorkspace`, `Request::SetThreadWorkspace`).
+    ChooseWorkspace {
+        expected_revision: Option<u64>,
+        work_in: WorkIn,
+        reply: Reply,
+    },
+    /// Have the thread work on a branch while it does not work
+    /// (`Request::SetThreadBranch`).
+    SetBranch {
+        expected: u64,
+        branch: Option<String>,
+        reply: Reply,
+    },
     /// Internal: a checkpoint around a turn was captured (ADR-0008).
     Checkpoint {
         turn_id: TurnId,
@@ -197,6 +223,7 @@ pub(crate) fn spawn(core: Arc<Core>, thread: Thread) -> ThreadHandle {
         pending_start: None,
         after_compact: None,
         session_model: None,
+        codex_mode: None,
         pending_note: None,
         core,
         thread,
@@ -205,6 +232,7 @@ pub(crate) fn spawn(core: Arc<Core>, thread: Thread) -> ThreadHandle {
         session_pid: None,
         restart_session: false,
         turn: None,
+        checkout_pass: None,
         turn_started: false,
         turn_deferred_handoff: false,
         active_handoff: None,
@@ -244,6 +272,8 @@ struct ThreadActor {
     after_compact: Option<(String, Vec<AttachmentRef>)>,
     /// The model the running session said it uses (recorded on each turn).
     session_model: Option<String>,
+    /// The last policy sent to Codex. Turns it starts on its own inherit it.
+    codex_mode: Option<PermissionMode>,
     /// Said to the agent ahead of the next prompt (e.g. after a revert).
     pending_note: Option<String>,
     core: Arc<Core>,
@@ -257,6 +287,9 @@ struct ThreadActor {
     /// (resuming the conversation) once it's idle.
     restart_session: bool,
     turn: Option<Turn>,
+    /// The running turn's hold on its checkout (`checkout_gates.rs`), given back once no
+    /// turn runs.
+    checkout_pass: Option<TurnPass>,
     /// Whether the harness acknowledged `TurnStarted` for the running turn.
     turn_started: bool,
     /// True when the running turn is a slash command that deferred any
@@ -296,6 +329,9 @@ impl ThreadActor {
         let mut flush = tokio::time::interval(self.core.opts().flush_interval);
         flush.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Skip);
         loop {
+            if self.turn.is_none() && self.pending_start.is_none() {
+                self.checkout_pass = None;
+            }
             tokio::select! {
                 cmd = rx.recv() => match cmd {
                     Some(ThreadCmd::Shutdown { done }) => {
@@ -303,7 +339,27 @@ impl ThreadActor {
                         let _ = done.send(());
                         return;
                     }
+                    Some(ThreadCmd::PrepareWorkspace { reply }) => {
+                        let res = self.ready_workspace().await.map(|_| Response::Thread {
+                            thread: self.thread.without_commands(),
+                        });
+                        let _ = reply.send(res);
+                    }
+                    Some(ThreadCmd::ChooseWorkspace {
+                        expected_revision,
+                        work_in,
+                        reply,
+                    }) => {
+                        let _ = reply.send(self.choose_workspace(expected_revision, work_in).await);
+                    }
+                    Some(ThreadCmd::SetBranch { branch, expected, reply }) => {
+                        let _ = reply.send(self.set_branch(expected, branch).await);
+                    }
                     Some(cmd) => {
+                        if let Err(err) = self.workspace_for(&cmd).await {
+                            refuse(cmd, err);
+                            continue;
+                        }
                         if self.session.is_some()
                             && self.session_harness.as_ref() != Some(&self.thread.harness)
                             && self.turn.is_none()
@@ -355,7 +411,7 @@ impl ThreadActor {
                     }
                 },
                 event = next_event(&mut self.session) => match event {
-                    Some(event) => self.on_harness_event(event),
+                    Some(event) => self.on_harness_event(event).await,
                     None => self.on_session_lost(None, String::new()),
                 },
                 // Only while there is live text to save: an idle thread's
@@ -363,7 +419,12 @@ impl ThreadActor {
                 // waking four times a second for as long as the daemon runs.
                 _ = flush.tick(), if !self.dirty.is_empty() => self.flush_dirty(),
             }
-            if self.restart_session && self.turn.is_none() && self.pending_start.is_none() {
+            // Default omits the policy on turn/start. Reopen Codex so the
+            // server cannot carry an explicit override into a default turn.
+            let reset_codex = self.session_harness.as_ref().is_some_and(|id| id.as_str() == HarnessId::CODEX)
+                && self.codex_mode.is_some()
+                && self.thread.permission_mode.is_none();
+            if (self.restart_session || reset_codex) && self.turn.is_none() && self.pending_start.is_none() {
                 self.restart_session = false;
                 self.stop_session().await;
             }
@@ -390,6 +451,7 @@ impl ThreadActor {
                 text,
                 attachments,
                 reply,
+                ..
             } => {
                 let _ = reply.send(self.send_message(text, attachments));
             }
@@ -591,7 +653,10 @@ impl ThreadActor {
                     self.thread.permission_mode = previous;
                 } else if restart {
                     self.restart_session = true;
-                } else if matches && let Some(s) = &self.session {
+                } else if matches
+                    && self.thread.harness.as_str() != HarnessId::CODEX
+                    && let Some(s) = &self.session
+                {
                     let _ = s.commands.send(SessionCommand::SetPermissionMode(mode));
                 }
                 let _ = reply.send(res);
@@ -689,7 +754,12 @@ impl ThreadActor {
                 };
                 let _ = reply.send(res);
             }
-            ThreadCmd::Shutdown { .. } => unreachable!("handled in run loop"),
+            ThreadCmd::Shutdown { .. }
+            | ThreadCmd::PrepareWorkspace { .. }
+            | ThreadCmd::ChooseWorkspace { .. }
+            | ThreadCmd::SetBranch { .. } => {
+                unreachable!("handled in run loop")
+            }
         }
     }
 
@@ -1169,6 +1239,7 @@ impl ThreadActor {
             changes: None,
             context: None,
             model: None,
+            permission_mode: Some(self.thread.permission_mode),
             harness: Some(self.thread.harness.clone()),
         };
         let mut next_ord = self.next_item_ordinal()?;
@@ -1254,6 +1325,7 @@ impl ThreadActor {
             self.core.limit_changed(&self.thread.id, None);
         }
         self.thread.suggestion = None;
+        self.thread.async_question = None;
         self.suggest_after = None;
         let mut events = vec![Event::TurnStarted { turn: turn.clone() }];
         events.extend(handoff_item.map(|item| Event::ItemUpserted { item }));
@@ -1325,6 +1397,7 @@ impl ThreadActor {
             },
             ItemStatus::Completed,
         )?;
+        self.thread.async_question = None;
         self.thread.updated_at_ms = now_ms();
         self.core.commit(vec![
             Event::ItemUpserted { item },
@@ -1735,6 +1808,15 @@ impl ThreadActor {
         };
         let (text, images) = crate::agent_input(text, attachments);
         let sent = self.session.as_ref().is_some_and(|s| {
+            // Keep the policy with the prompt, including through setup and
+            // compaction. Steering a running Codex turn cannot change it.
+            if self.thread.harness.as_str() == HarnessId::CODEX {
+                let mode = self.turn.as_ref().and_then(|turn| turn.permission_mode).flatten();
+                if s.commands.send(SessionCommand::SetPermissionMode(mode)).is_err() {
+                    return false;
+                }
+                self.codex_mode = mode;
+            }
             s.commands
                 .send(SessionCommand::StartTurn(TurnInput {
                     text,
@@ -1876,6 +1958,7 @@ impl ThreadActor {
             // The agent leaves plan mode for the thread's mode (one it
             // entered planning from on its own, e.g. Full access, stays).
             if mode.is_some()
+                && self.thread.harness.as_str() != HarnessId::CODEX
                 && let Some(s) = &self.session
             {
                 let _ = s.commands.send(SessionCommand::SetPermissionMode(
@@ -1925,6 +2008,9 @@ impl ThreadActor {
     fn ensure_session(&mut self) -> CoreResult<()> {
         if self.session.is_some() {
             return Ok(());
+        }
+        if matches!(self.thread.workspace, ThreadWorkspace::NewWorktree { .. }) {
+            return Err(unprepared());
         }
         let harness = self.core.harness(&self.thread.harness).ok_or_else(|| {
             ErrorBody::new(
@@ -1993,6 +2079,7 @@ impl ThreadActor {
             self.session_pid = Some(pid);
         }
         self.session = Some(session);
+        self.codex_mode = self.thread.permission_mode;
         self.session_harness = Some(self.thread.harness.clone());
         if let Some(id) = new_session_id {
             // Persist the pre-assigned id right away so a crash can resume it.
@@ -2022,7 +2109,19 @@ impl ThreadActor {
 
     // -- harness events -----------------------------------------------------
 
-    fn on_harness_event(&mut self, event: HarnessEvent) {
+    async fn on_harness_event(&mut self, event: HarnessEvent) {
+        // A harness may initiate a turn on its own, without a send command.
+        if matches!(event, HarnessEvent::TurnStarted)
+            && self.turn.is_none()
+            && self.pending_start.is_none()
+            && let Err(error) = self.hold_checkout().await
+        {
+            if let Some(session) = &self.session {
+                let _ = session.commands.send(SessionCommand::Interrupt);
+            }
+            let _ = self.notice(error.message);
+            return;
+        }
         if let Err(err) = self.apply_harness_event(event) {
             tracing::error!(thread = %self.thread.id, %err, "failed to apply harness event");
         }
@@ -2127,6 +2226,10 @@ impl ThreadActor {
                     changes: None,
                     context: None,
                     model: None,
+                    permission_mode: Some(match self.thread.harness.as_str() {
+                        HarnessId::CODEX => self.codex_mode,
+                        _ => self.thread.permission_mode,
+                    }),
                     harness: Some(self.thread.harness.clone()),
                 };
                 self.thread.status = ThreadStatus::Running;
@@ -2316,6 +2419,16 @@ impl ThreadActor {
                     opened_at_ms: now_ms(),
                     reply: None,
                 };
+                // A question delivered in a message has no pending RPC. Publish
+                // it to workspace watchers without blocking or stopping the turn.
+                if request.kind == RequestKind::Question && request.detail["delivery"] == "async" {
+                    self.thread.updated_at_ms = request.opened_at_ms;
+                    self.thread.async_question = Some(Box::new(request));
+                    self.core.commit(vec![Event::ThreadUpdated {
+                        thread: self.thread.clone(),
+                    }])?;
+                    return Ok(());
+                }
                 self.requests.insert(request.id.clone(), native_id);
                 self.thread.status = ThreadStatus::WaitingApproval;
                 self.thread.updated_at_ms = now_ms();
@@ -2907,6 +3020,478 @@ impl ThreadActor {
     }
 }
 
+impl ThreadActor {
+    /// Get the thread's workspace ready for `cmd` when it may start the agent: make the
+    /// worktree a new worktree thread works in, or check the folder it works in. Asking
+    /// the agent about itself never makes a worktree, and a message sent as of where the
+    /// thread worked before it moved is refused.
+    async fn workspace_for(&mut self, cmd: &ThreadCmd) -> CoreResult<()> {
+        match cmd {
+            ThreadCmd::SendMessage {
+                revision: Some(revision),
+                ..
+            } if *revision != self.thread.workspace_revision => Err(moved()),
+            ThreadCmd::SendMessage { .. }
+            | ThreadCmd::SendQueued { .. }
+            | ThreadCmd::Steer { .. }
+            | ThreadCmd::Enqueue { .. }
+            | ThreadCmd::LimitReset => {
+                if self.turn.is_none() && self.pending_start.is_none() {
+                    self.hold_checkout().await
+                } else {
+                    self.ready_workspace().await
+                }
+            }
+            ThreadCmd::AgentInfo { .. } => match self.thread.workspace {
+                ThreadWorkspace::NewWorktree { .. } => Err(unprepared()),
+                _ => self.ready_workspace().await,
+            },
+            _ => Ok(()),
+        }
+    }
+
+    /// Hold the checkout the thread works in for the turn it starts, refused while its
+    /// branch is being switched, and tell its agent when that branch changed since its
+    /// last turn: another thread, the IDE or Git switched it, maybe while the host was
+    /// not running. A folder outside Git is held by nothing.
+    async fn hold_checkout(&mut self) -> CoreResult<()> {
+        let draft = matches!(self.thread.workspace, ThreadWorkspace::NewWorktree { .. });
+        if draft {
+            self.ready_workspace().await?;
+        }
+        let dir = PathBuf::from(&self.thread.cwd);
+        let held = tokio::task::spawn_blocking(move || {
+            let Some(root) = worktrees::checkout_root(&dir) else {
+                return Ok::<_, ErrorBody>(None);
+            };
+            let pass = crate::checkout_gates::enter_turn(root.clone())?;
+            let branch = worktrees::checked_out(&root).ok();
+            Ok(Some((pass, branch)))
+        })
+        .await
+        .map_err(internal)??;
+        if !draft {
+            self.ready_workspace().await?;
+        }
+        let Some((pass, branch)) = held else {
+            if self.thread.checkout_origin.is_some() {
+                return Err(moved());
+            }
+            return Ok(());
+        };
+        self.checkout_pass = Some(pass);
+        if branch == self.thread.seen_branch {
+            return Ok(());
+        }
+        let before = std::mem::replace(&mut self.thread.seen_branch, branch.clone());
+        self.save_thread()?;
+        match before {
+            Some(before) if self.thread.is_started() => {
+                self.tell_branch_changed(&before, branch.as_deref())
+            }
+            _ => Ok(()),
+        }
+    }
+
+    /// Say in the conversation that the branch of the thread's checkout changed from
+    /// `before` to `now` since its last turn, by another hand than the thread's, and tell
+    /// its agent with its next message.
+    fn tell_branch_changed(&mut self, before: &str, now: Option<&str>) -> CoreResult<()> {
+        let now = now.unwrap_or("no branch");
+        self.note_for_agent(format!(
+            "[code-code: since your last turn the checkout this thread works in was switched from the branch {before} to {now}, by another thread, the IDE or Git. Files may differ from what you saw; read them again before relying on earlier reads.]"
+        ));
+        self.notice(format!(
+            "The checkout was switched from {before} to {now} since the last turn."
+        ))
+    }
+
+    /// Make the worktree a new worktree thread works in, or check, before each turn,
+    /// where a thread made with its project's commit pinned works: its worktree (its own,
+    /// or one made before it was) or its project's checkout, holding its project. The
+    /// thread's folder and workspace are saved together once a worktree is ready. Other
+    /// threads are always ready.
+    async fn ready_workspace(&mut self) -> CoreResult<()> {
+        let ready = match &self.thread.workspace {
+            ThreadWorkspace::NewWorktree { .. } => Ready::Make,
+            ThreadWorkspace::Worktree { path, .. } => Ready::Worktree(PathBuf::from(path)),
+            ThreadWorkspace::Local if self.thread.checkout_origin.is_some() => {
+                Ready::Local(PathBuf::from(&self.thread.cwd))
+            }
+            _ => return Ok(()),
+        };
+        let origin = self.thread.checkout_origin.clone().ok_or_else(|| {
+            ErrorBody::new(
+                ErrorCode::Conflict,
+                "This thread doesn't know where its worktree starts; open the original project instead.",
+            )
+        })?;
+        let root = self.core.opts().worktrees_dir.clone();
+        let checked = tokio::task::spawn_blocking(move || match ready {
+            Ready::Make => worktrees::prepare(&root, &origin).map(Some),
+            Ready::Worktree(path) if path == worktrees::worktree_path(&root, &origin) => {
+                worktrees::reopen(&root, &origin).map(Some)
+            }
+            Ready::Worktree(path) => worktrees::existing(&root, &origin, &path).map(Some),
+            Ready::Local(dir) => worktrees::check_project(&dir, &origin).map(|_| None),
+        })
+        .await
+        .map_err(internal)?
+        .map_err(refused)?;
+        let Some(checkout) = checked else {
+            return Ok(());
+        };
+        let mut candidate = self.thread.clone();
+        if let Some(origin) = candidate.checkout_origin.as_ref()
+            && checkout.path == worktrees::worktree_path(&self.core.opts().worktrees_dir, origin)
+        {
+            candidate.private_created = true;
+        }
+        work_in(&mut candidate, checkout);
+        if candidate.cwd == self.thread.cwd && candidate.workspace == self.thread.workspace {
+            return Ok(());
+        }
+        self.commit_thread(candidate)
+    }
+
+    /// Have the unstarted thread, made with its project's commit pinned, work where
+    /// `work_in` says, as of the revision `expected` of where it works (`None`: as it is
+    /// now): in a worktree of its own, made now (on the branch asked for) unless it was
+    /// made before, checked then; in the worktree of the repository made before at a
+    /// path, checked; or in its project's checkout, any worktree it had kept as it is.
+    /// Where its own worktree starts stays pinned. Everything is checked before anything
+    /// of the thread changes: refused, it stays where it was, at the revision it was.
+    async fn choose_workspace(
+        &mut self,
+        expected: Option<u64>,
+        work_in: WorkIn,
+    ) -> CoreResult<Response> {
+        if expected.is_some_and(|expected| expected != self.thread.workspace_revision) {
+            return Err(moved());
+        }
+        let started = self.thread.started_at_ms.is_some()
+            || self.turn.is_some()
+            || self.session.is_some()
+            || self.pending_start.is_some()
+            || !self.queue.is_empty();
+        let movable = matches!(
+            self.thread.workspace,
+            ThreadWorkspace::Local
+                | ThreadWorkspace::NewWorktree { .. }
+                | ThreadWorkspace::Worktree { .. }
+        );
+        let (Some(mut origin), Some(_)) = (
+            self.thread.checkout_origin.clone(),
+            self.thread.ide_binding.as_ref(),
+        ) else {
+            return Err(unmovable());
+        };
+        if started || !movable {
+            return Err(unmovable());
+        }
+        let root = self.core.opts().worktrees_dir.clone();
+        let mut candidate = self.thread.clone();
+        if let ThreadWorkspace::Worktree { path, .. } = &self.thread.workspace
+            && Path::new(path) == worktrees::worktree_path(&root, &origin)
+        {
+            candidate.private_created = true;
+        }
+        match work_in {
+            WorkIn::Local => {
+                let project = self
+                    .core
+                    .with_store(|s| s.project(&self.thread.project_id))?
+                    .ok_or_else(|| ErrorBody::new(ErrorCode::NotFound, "project not found"))?;
+                let dir = PathBuf::from(&project.root_path);
+                let checking = origin.clone();
+                tokio::task::spawn_blocking(move || worktrees::check_project(&dir, &checking))
+                    .await
+                    .map_err(internal)?
+                    .map_err(refused)?;
+                candidate.cwd = project.root_path;
+                candidate.workspace = ThreadWorkspace::Local;
+                bind_to(&mut candidate, LOCAL_CHOICE, REUSE_ORIGINAL);
+            }
+            WorkIn::NewWorktree { branch } => {
+                origin.worktree_branch = branch.filter(|branch| *branch != origin.own_branch());
+                let making = origin.clone();
+                let created = candidate.private_created;
+                let ready = tokio::task::spawn_blocking(move || worktrees::own(&root, &making, created))
+                    .await
+                    .map_err(internal)?
+                    .map_err(refused)?;
+                candidate.private_created = true;
+                candidate.checkout_origin = Some(origin);
+                work_in_worktree(&mut candidate, ready);
+            }
+            WorkIn::Existing { path } => {
+                let path = PathBuf::from(path);
+                let ready =
+                    tokio::task::spawn_blocking(move || worktrees::existing(&root, &origin, &path))
+                        .await
+                        .map_err(internal)?
+                        .map_err(refused)?;
+                work_in_worktree(&mut candidate, ready);
+            }
+        }
+        if candidate != self.thread {
+            self.commit_thread(candidate)?;
+        }
+        Ok(Response::Thread {
+            thread: self.thread.without_commands(),
+        })
+    }
+
+    /// Have the thread work on `branch` while it does not work: its worktree, not made
+    /// yet, is made on it (`None`: on a new branch of its own); otherwise its folder, its
+    /// project's checkout or its worktree, switches to it as `git switch` does, forcing
+    /// nothing, while no agent works in that checkout, and the agent of a thread that
+    /// has started is told with its next message.
+    async fn set_branch(&mut self, expected: u64, branch: Option<String>) -> CoreResult<Response> {
+        if expected != self.thread.workspace_revision {
+            return Err(moved());
+        }
+        let (mut origin, folder) = self.branch_switch()?;
+        let Some(folder) = folder else {
+            origin.worktree_branch = branch.filter(|branch| *branch != origin.own_branch());
+            let chosen = origin.clone();
+            tokio::task::spawn_blocking(move || match &chosen.worktree_branch {
+                Some(branch) => worktrees::choosable(&chosen, branch),
+                None => Ok(()),
+            })
+            .await
+            .map_err(internal)?
+            .map_err(refused)?;
+            let mut candidate = self.thread.clone();
+            candidate.checkout_origin = Some(origin);
+            self.commit_thread(candidate)?;
+            return Ok(Response::Thread {
+                thread: self.thread.without_commands(),
+            });
+        };
+        let branch = branch.ok_or_else(|| {
+            ErrorBody::new(ErrorCode::BadRequest, "Name the branch to switch to.")
+        })?;
+        let (to, held) = (branch.clone(), folder.clone());
+        let root = tokio::task::spawn_blocking(move || worktrees::checkout_root(&held))
+            .await
+            .map_err(internal)?
+            .ok_or_else(|| {
+                refused(anyhow::anyhow!("{} is in no Git repository", folder.display()))
+            })?;
+        let switching = crate::checkout_gates::enter_switch(root)?;
+        let before = tokio::task::spawn_blocking(move || worktrees::switch(&folder, &origin, &to))
+            .await
+            .map_err(internal)?
+            .map_err(refused)?;
+        drop(switching);
+        let mut candidate = self.thread.clone();
+        if let ThreadWorkspace::Worktree { branch: switched, .. } = &mut candidate.workspace {
+            switched.clone_from(&branch);
+        }
+        if self.thread.seen_branch.is_some() {
+            candidate.seen_branch = Some(branch.clone());
+        }
+        if candidate.workspace != self.thread.workspace {
+            self.commit_thread(candidate)?;
+        } else if candidate.seen_branch != self.thread.seen_branch {
+            self.thread.seen_branch = candidate.seen_branch;
+            self.save_thread()?;
+        }
+        if self.thread.started_at_ms.is_some() && before.as_deref() != Some(branch.as_str()) {
+            self.tell_switched(before, &branch)?;
+        }
+        Ok(Response::Thread {
+            thread: self.thread.without_commands(),
+        })
+    }
+
+    /// Where the thread's branch is switched, when it can be now: its pinned origin, and
+    /// the folder that switches (`None` for a worktree not made yet, which is made on
+    /// the branch chosen). Refused while it works, and for a thread not made with its
+    /// project's commit pinned or whose worktree was removed.
+    fn branch_switch(&self) -> CoreResult<(CheckoutOrigin, Option<PathBuf>)> {
+        if self.turn.is_some() || self.pending_start.is_some() || !self.queue.is_empty() {
+            return Err(ErrorBody::new(
+                ErrorCode::Conflict,
+                "Wait for the thread to stop working before switching its branch.",
+            ));
+        }
+        let Some(origin) = self.thread.checkout_origin.clone() else {
+            return Err(ErrorBody::new(
+                ErrorCode::Conflict,
+                "Only a thread made with its project's commit pinned switches its branch here.",
+            ));
+        };
+        if let ThreadWorkspace::Released { .. } = &self.thread.workspace {
+            return Err(ErrorBody::new(
+                ErrorCode::Conflict,
+                "This thread's worktree was removed.",
+            ));
+        }
+        Ok((origin, self.thread.checkout_folder().map(PathBuf::from)))
+    }
+
+    /// Say in the conversation that the thread's folder switched from the branch `before`
+    /// to `branch`, and tell its agent with its next message.
+    fn tell_switched(&mut self, before: Option<String>, branch: &str) -> CoreResult<()> {
+        let before = before.unwrap_or_else(|| "no branch".to_owned());
+        self.note_for_agent(format!(
+            "[code-code: the user switched the branch this thread works on from {before} to {branch}. Files may differ from what you saw; read them again before relying on earlier reads.]"
+        ));
+        self.notice(format!("Switched from {before} to {branch}."))
+    }
+
+    /// Tell the thread's agent `note` with its next message, after the notes waiting.
+    fn note_for_agent(&mut self, note: String) {
+        self.pending_note = Some(match self.pending_note.take() {
+            Some(earlier) => format!("{earlier}\n{note}"),
+            None => note,
+        });
+    }
+
+    /// Say `text` in the conversation, as a notice.
+    fn notice(&mut self, text: String) -> CoreResult<()> {
+        let notice = self.new_item(
+            None,
+            ItemBody::Notice {
+                level: loft_protocol::NoticeLevel::Info,
+                text,
+            },
+            ItemStatus::Completed,
+        )?;
+        self.core
+            .commit(vec![Event::ItemUpserted { item: notice }])?;
+        Ok(())
+    }
+
+    /// Save `candidate` as the thread, then have it: at the next revision of where it
+    /// works when that changed. Nothing of the thread changes when saving fails.
+    fn commit_thread(&mut self, mut candidate: Thread) -> CoreResult<()> {
+        if Place::of(&candidate) != Place::of(&self.thread) {
+            candidate.workspace_revision += 1;
+        }
+        candidate.updated_at_ms = now_ms();
+        self.core.commit(vec![Event::ThreadUpdated {
+            thread: candidate.clone(),
+        }])?;
+        self.thread = candidate;
+        Ok(())
+    }
+}
+
+/// What a thread's workspace is checked for before a turn (`ThreadActor::ready_workspace`).
+enum Ready {
+    /// Its worktree, not made yet: made now.
+    Make,
+    /// The worktree it works in, at this path.
+    Worktree(PathBuf),
+    /// Its project's checkout, the folder it works in.
+    Local(PathBuf),
+}
+
+/// Where a thread works, as its workspace revision counts it: its folder, its workspace
+/// but for a worktree's branch, and the choice it is bound to.
+#[derive(PartialEq)]
+struct Place<'a> {
+    cwd: &'a str,
+    workspace: std::mem::Discriminant<ThreadWorkspace>,
+    worktree: Option<&'a str>,
+    choice: Option<(&'a str, &'a str)>,
+}
+
+impl<'a> Place<'a> {
+    fn of(thread: &'a Thread) -> Self {
+        let worktree = match &thread.workspace {
+            ThreadWorkspace::Worktree { path, .. } | ThreadWorkspace::Released { path, .. } => {
+                Some(path.as_str())
+            }
+            ThreadWorkspace::Local | ThreadWorkspace::NewWorktree { .. } => None,
+        };
+        Self {
+            cwd: &thread.cwd,
+            workspace: std::mem::discriminant(&thread.workspace),
+            worktree,
+            choice: thread
+                .ide_binding
+                .as_ref()
+                .map(|binding| (binding.choice.as_str(), binding.provisioning.as_str())),
+        }
+    }
+}
+
+/// Have `thread` work in the worktree `ready`, made for its project's worktree choice.
+fn work_in_worktree(thread: &mut Thread, ready: worktrees::Checkout) {
+    work_in(thread, ready);
+    bind_to(thread, WORKTREE_CHOICE, MAPPED_CHECKOUT);
+}
+
+/// Have `thread` work in the worktree `ready`, its base the branch pinned when it was made.
+fn work_in(thread: &mut Thread, ready: worktrees::Checkout) {
+    let base = thread
+        .checkout_origin
+        .as_ref()
+        .map(|origin| origin.base_branch.clone())
+        .unwrap_or_default();
+    thread.cwd = ready.dir.to_string_lossy().into_owned();
+    thread.workspace = ThreadWorkspace::Worktree {
+        path: ready.path.to_string_lossy().into_owned(),
+        branch: ready.branch,
+        base,
+    };
+}
+
+/// Bind `thread` to its project's workspace `choice`, provisioned as `provisioning` says.
+fn bind_to(thread: &mut Thread, choice: &str, provisioning: &str) {
+    if let Some(binding) = thread.ide_binding.as_mut() {
+        binding.choice = choice.to_owned();
+        binding.provisioning = provisioning.to_owned();
+    }
+}
+
+/// The error for what Git or a check of a worktree refused, as it says.
+fn refused(error: anyhow::Error) -> ErrorBody {
+    ErrorBody::new(ErrorCode::Conflict, format!("{error:#}"))
+}
+
+/// The error for a thread whose worktree is not made yet: its first message makes it.
+fn unprepared() -> ErrorBody {
+    ErrorBody::new(
+        ErrorCode::Conflict,
+        "The thread's worktree is made when its first message is sent.",
+    )
+}
+
+/// The error for a request made as of where a thread worked before it moved.
+fn moved() -> ErrorBody {
+    ErrorBody::new(
+        ErrorCode::Conflict,
+        "Where this thread works changed meanwhile; check where it works now and try again.",
+    )
+}
+
+/// The error for a thread asked to change where it works when it can't.
+fn unmovable() -> ErrorBody {
+    ErrorBody::new(
+        ErrorCode::Conflict,
+        "Only a thread made for a worktree, before its first message, can change where it works.",
+    )
+}
+
+/// Answer `cmd` with `err`, when it waits for an answer.
+fn refuse(cmd: ThreadCmd, err: ErrorBody) {
+    match cmd {
+        ThreadCmd::SendMessage { reply, .. }
+        | ThreadCmd::Steer { reply, .. }
+        | ThreadCmd::Enqueue { reply, .. }
+        | ThreadCmd::SendQueued { reply, .. }
+        | ThreadCmd::AgentInfo { reply, .. } => {
+            let _ = reply.send(Err(err));
+        }
+        _ => tracing::warn!(?err, "the thread's workspace is not ready"),
+    }
+}
+
 async fn next_event(session: &mut Option<SessionHandle>) -> Option<HarnessEvent> {
     match session {
         Some(s) => s.events.recv().await,
@@ -3065,5 +3650,89 @@ mod reply_tests {
         );
         assert_eq!(kept.answers[0].answers, ["SQLite"]);
         assert_eq!(kept.answers[1].answers, ["•••"]);
+    }
+}
+
+#[cfg(test)]
+mod permission_tests {
+    use super::*;
+    use loft_harness::{Capabilities, Harness, SessionEnds};
+    use std::time::Duration;
+
+    struct Codex(mpsc::UnboundedSender<SessionEnds>);
+
+    impl Harness for Codex {
+        fn id(&self) -> HarnessId {
+            HarnessId(HarnessId::CODEX.into())
+        }
+
+        fn capabilities(&self) -> Capabilities {
+            Capabilities { live_mode_switch: true, ..Default::default() }
+        }
+
+        fn open_session(&self, _: SessionConfig) -> anyhow::Result<SessionHandle> {
+            let (handle, ends) = SessionHandle::pair();
+            self.0.send(ends).unwrap();
+            Ok(handle)
+        }
+    }
+
+    async fn next(commands: &mut mpsc::UnboundedReceiver<SessionCommand>) -> SessionCommand {
+        tokio::time::timeout(Duration::from_secs(5), commands.recv()).await.unwrap().unwrap()
+    }
+
+    #[tokio::test]
+    async fn codex_receives_the_chosen_permissions_with_the_next_queued_prompt() {
+        use loft_protocol::Request;
+
+        let dir = tempfile::tempdir().unwrap();
+        let mut opts = crate::CoreOptions { chats_dir: dir.path().into(), ..Default::default() };
+        opts.config.titles.generate = false;
+        let (tx, mut opened) = mpsc::unbounded_channel();
+        let agent = Arc::new(Codex(tx));
+        let harness = agent.id();
+        let core = Core::new(loft_store::Store::open_in_memory().unwrap(), vec![agent], opts);
+        let Response::Thread { thread } = core.handle(Request::CreateChat { harness }).await.unwrap() else {
+            panic!("no chat");
+        };
+        let id = thread.id;
+        let choose = |mode| Request::SetPermissionMode { thread_id: id.clone(), mode: Some(mode) };
+        core.handle(choose(PermissionMode::AskAll)).await.unwrap();
+        core.handle(Request::SendMessage { thread_id: id.clone(), text: "first".into(), attachments: vec![] })
+            .await
+            .unwrap();
+        let mut session = opened.recv().await.unwrap();
+        assert!(matches!(
+            next(&mut session.commands).await,
+            SessionCommand::SetPermissionMode(Some(PermissionMode::AskAll))
+        ));
+        assert!(matches!(next(&mut session.commands).await, SessionCommand::StartTurn(_)));
+        session.emit(HarnessEvent::TurnStarted);
+        core.handle(choose(PermissionMode::FullAccess)).await.unwrap();
+        core.handle(Request::Enqueue { thread_id: id.clone(), text: "second".into(), attachments: vec![] })
+            .await
+            .unwrap();
+        assert!(session.commands.is_empty());
+        session.emit(HarnessEvent::TurnCompleted { status: TurnStatus::Completed, usage: None, error: None });
+        assert!(matches!(
+            next(&mut session.commands).await,
+            SessionCommand::SetPermissionMode(Some(PermissionMode::FullAccess))
+        ));
+        assert!(matches!(next(&mut session.commands).await, SessionCommand::StartTurn(_)));
+        let turns = core.with_store(|store| store.turns(&id)).unwrap();
+        assert_eq!(turns[0].permission_mode, Some(Some(PermissionMode::AskAll)));
+        assert_eq!(turns[1].permission_mode, Some(Some(PermissionMode::FullAccess)));
+
+        session.emit(HarnessEvent::TurnStarted);
+        core.handle(Request::SetPermissionMode { thread_id: id.clone(), mode: None }).await.unwrap();
+        core.handle(Request::Enqueue { thread_id: id.clone(), text: "third".into(), attachments: vec![] }).await.unwrap();
+        session.emit(HarnessEvent::TurnCompleted { status: TurnStatus::Completed, usage: None, error: None });
+        assert!(matches!(next(&mut session.commands).await, SessionCommand::Shutdown));
+        drop(session);
+        let mut reopened = tokio::time::timeout(Duration::from_secs(5), opened.recv()).await.unwrap().unwrap();
+        assert!(matches!(next(&mut reopened.commands).await, SessionCommand::SetPermissionMode(None)));
+        assert!(matches!(next(&mut reopened.commands).await, SessionCommand::StartTurn(_)));
+        let turns = core.with_store(|store| store.turns(&id)).unwrap();
+        assert_eq!(turns[2].permission_mode, Some(None));
     }
 }

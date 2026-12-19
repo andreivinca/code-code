@@ -7,33 +7,67 @@ use code_code_core::agent_instructions;
 use serde_json::{Value, json};
 use smol::channel::{Sender, bounded};
 
-use super::caller::{Caller, Origin};
-use super::tools::{PluginTool, ToolArgs, ToolId, catalog};
+use super::caller::{Calling, Origin, Role};
+use super::tools::{Feature, PluginTool, ToolArgs, ToolId, catalog};
 
 const PROTOCOL_VERSIONS: &[&str] = &["2025-06-18", "2025-03-26", "2024-11-05"];
 
+/// What every caller hears first: what code-code is, and what a call acts on.
 const INSTRUCTIONS: &str = "code-code is a minimal Visual Studio-like IDE. Each open solution or folder is a \
 project; plugins add what a kind of project builds, runs and debugs (.NET solutions, Node.js packages). Most tools take an \
-optional `project` (its name, git branch or path); without it they act on the project shown in the IDE. \
-`build` compiles and returns the compiler errors and warnings. `start` is Visual Studio's F5: it builds what \
-the project starts (`get_status` run.options) and runs it, each app in its own terminal tab; read their \
-output with `get_terminal_output` and end them with `stop`. Use `list_terminals` for every bottom-panel \
-tab and its stable id, `open_terminal` for a new shell, and `execute_terminal_command` or \
-`send_terminal_input` for an existing live PTY. Submitted input runs asynchronously; read its output \
-separately. Debugger output-only tabs cannot accept terminal input. `project: \"@lead\"` is the machine's Lead, the \
+optional `project` (its name, git branch or path). A call that names no `project`, `path` or `machine` acts on the project \
+you work in when you are the agent of a project's chat thread, in the workspace your thread works in; otherwise on the \
+project shown in the IDE, in its original checkout. Name the project (its path, as `list_projects` gives it) to keep a \
+sequence of calls on it while the user shows another. `project: \"@lead\"` is the machine's Lead, the \
 chat whose coding agents lead the work on that machine, in its home folder; a project's chat runs agents in its folder. \
 `list_machines` lists the other machines added; any tool given `machine` runs there, so `send_chat_message` and \
 `get_chat_thread` with `project: \"@lead\"` and `machine` talk to the agents leading the work on that machine. Tools whose description starts with \"UI tool:\" only \
 change what the user sees in the code-code window (a panel, a tab, a highlight): use them to show the user what is \
 happening or when the user asks to see something, never to get the work done; the other tools read and do everything \
-the work needs. The user's suggestions for agents follow; `get_agent_instructions` reads them again.";
+the work needs, and leave what the window shows as it is.";
+
+/// What a caller whose project builds and runs hears of it.
+const RUNS: &str = "`build` compiles and returns the compiler errors and warnings. `start` is Visual Studio's F5: it builds what \
+the project starts (`get_status` run.options) and runs it, each app in its own terminal tab; read their \
+output with `get_terminal_output` and end them with `stop`.";
+
+/// What a caller whose project has terminals hears of them.
+const TERMINALS: &str = "Use `list_terminals` for every bottom-panel tab and its stable id, `open_terminal` for a new shell, and \
+`execute_terminal_command` or `send_terminal_input` for an existing live PTY. Submitted input runs asynchronously; read its output \
+separately. Debugger output-only tabs cannot accept terminal input.";
+
+/// What a caller in no project hears of the tools it gets.
+const UNSCOPED: &str = "Not every kind of project takes every tool: a call a project's kind does not take is refused, saying so.";
+
+/// What the agent of a project's thread is told of its part.
+const PROJECT_ROLE: &str = "You are the agent of a thread of this project's chat: carry out the task you were given yourself, \
+in the workspace your thread works in, and check it there as the task calls for.";
+
+/// What the agent of a machine's Lead is told of its part: it coordinates the work of the projects' agents.
+const LEAD_ROLE: &str = "You are the agent of this machine's Lead, which coordinates the work on its projects. \
+Identify the target project with list_projects. For a distinct delegated task, use send_chat_message with the target project, \
+new_thread=true and the context the receiving agent needs. Keep the machine, project and returned thread_id. Pass that exact ID \
+as thread for follow-ups on the same task.
+
+Follow delegated work with get_chat_thread and wait=true. Check open_requests and report any decision that needs the user. \
+Answer only within the authority the user gave you. If still running or waiting_on_background_work after a timeout, continue \
+monitoring as needed. Verify the result in the workspace that produced it: have the assigned agent run the checks in its own \
+workspace and report them, since a build naming only the original project may test other files. Use show_chat when available \
+and the user wants to see that thread.
+
+A new project thread works in the project's original checkout unless you ask otherwise: list_thread_workspaces lists a \
+project's choices. For a Git project omit workspace, or give workspace=\"local\", even for implementation tasks; give \
+workspace=\"worktree\" only when isolation is asked for. Local threads share the files on disk, so coordinate overlapping edits. \
+A new worktree starts at the original checkout's committed HEAD, without its uncommitted changes. To go on with work already in \
+a thread, send a follow-up to that thread. Never use folder, switch_worktree or a branch switch in place of a thread's own worktree.";
 
 /// What the server thread asks the engine's thread.
 pub enum Request {
     /// Run a tool.
-    Tool(ToolCall),
-    /// Say which project a caller from `origin` works for ([`Caller::of`]).
-    Caller { origin: Origin, reply: Sender<Option<Caller>> },
+    Tool(Box<ToolCall>),
+    /// Say who a caller from `origin` is and which project it works for
+    /// ([`Caller::of`](super::caller::Caller::of)).
+    Caller { origin: Origin, reply: Sender<Calling> },
 }
 
 /// A `tools/call` for the engine's thread to run.
@@ -53,11 +87,14 @@ pub struct Router {
     plugin_tools: Arc<[PluginTool]>,
     /// What `tools/list` says of the window's tools.
     window_tools: Arc<[Value]>,
+    /// What some project of the plugins registered can have, which the tools listed to a
+    /// caller in no project need.
+    offered: Arc<[Feature]>,
 }
 
 impl Router {
-    pub fn new(calls: Sender<Request>, plugin_tools: Vec<PluginTool>, window_tools: Vec<Value>) -> Self {
-        Self { calls, plugin_tools: plugin_tools.into(), window_tools: window_tools.into() }
+    pub fn new(calls: Sender<Request>, plugin_tools: Vec<PluginTool>, window_tools: Vec<Value>, offered: Vec<Feature>) -> Self {
+        Self { calls, plugin_tools: plugin_tools.into(), window_tools: window_tools.into(), offered: offered.into() }
     }
 
     fn tool(&self, name: &str) -> Option<ToolId> {
@@ -71,21 +108,24 @@ impl Router {
     /// wait for its answer; fails when the engine is gone.
     pub(super) fn run(&self, tool: ToolId, arguments: Value, origin: Origin) -> Result<Result<Value, String>, String> {
         let (reply, answer) = bounded(1);
-        let call = ToolCall { tool, args: ToolArgs::new(arguments), origin, reply };
+        let call = Box::new(ToolCall { tool, args: ToolArgs::new(arguments), origin, reply });
         self.calls.send_blocking(Request::Tool(call)).map_err(|_| "code-code is shutting down".to_string())?;
         answer.recv_blocking().map_err(|_| "code-code dropped the request".to_string())
     }
 
-    /// The project the caller of a request with `params` works for, when its client says
-    /// where it works and that is a project of this machine ([`Origin::project`]).
-    fn caller(&self, params: &Value) -> Option<Caller> {
+    /// Who the caller of a request with `params` is, and the project it works for when
+    /// its client says where it works and that is a project of this machine
+    /// ([`Origin::project`]).
+    fn calling(&self, params: &Value) -> Calling {
         let origin = Origin::of(params);
         if origin.is_unknown() {
-            return None;
+            return Calling::external();
         }
         let (reply, answer) = bounded(1);
-        self.calls.send_blocking(Request::Caller { origin, reply }).ok()?;
-        answer.recv_blocking().ok().flatten()
+        if self.calls.send_blocking(Request::Caller { origin, reply }).is_err() {
+            return Calling::external();
+        }
+        answer.recv_blocking().unwrap_or_else(|_| Calling::external())
     }
 }
 
@@ -112,11 +152,11 @@ fn handle_message(message: Value, router: &Router) -> Option<Value> {
                 "protocolVersion": version,
                 "capabilities": { "tools": { "listChanged": false } },
                 "serverInfo": { "name": "code-code", "title": "code-code", "version": env!("CARGO_PKG_VERSION") },
-                "instructions": instructions(router.caller(&params).as_ref()),
+                "instructions": instructions(&router.calling(&params)),
             }))
         }
         "ping" => Ok(json!({})),
-        "tools/list" => Ok(json!({ "tools": catalog(&router.plugin_tools, &router.window_tools, router.caller(&params).as_ref()) })),
+        "tools/list" => Ok(json!({ "tools": catalog(&router.plugin_tools, &router.window_tools, router.calling(&params).caller.as_ref(), &router.offered) })),
         "tools/call" => call_tool(&params, router),
         _ => Err((-32601, format!("Method not found: {method}"))),
     };
@@ -126,14 +166,36 @@ fn handle_message(message: Value, router: &Router) -> Option<Value> {
     })
 }
 
-/// What the server tells agents at the handshake: how its tools fit together, then, for
-/// an agent of a project's chat, its project, then the user's suggestions, read again for
-/// each session so changes to the file count at once.
-fn instructions(caller: Option<&Caller>) -> String {
-    match caller {
-        Some(caller) => format!("{INSTRUCTIONS}\n\n{}\n\n{}", caller.instructions(), agent_instructions::read()),
-        None => format!("{INSTRUCTIONS}\n\n{}", agent_instructions::read()),
+/// What the server tells a caller at the handshake ([`get_agent_instructions`] says it
+/// too): how its tools fit together, what its project takes of them and, for an agent of
+/// a project's chat, its project; then what its part is, for the agent of a thread whose
+/// host says who made it; then the user's suggestions, read again for each session so
+/// changes to the file count at once.
+///
+/// [`get_agent_instructions`]: crate::Tool::GetAgentInstructions
+pub(crate) fn instructions(calling: &Calling) -> String {
+    let has = |feature: Feature| calling.caller.as_ref().is_none_or(|caller| caller.has(feature));
+    let mut parts = vec![INSTRUCTIONS.to_string()];
+    if has(Feature::Runs) {
+        parts.push(RUNS.to_string());
     }
+    if has(Feature::Terminals) {
+        parts.push(TERMINALS.to_string());
+    }
+    match &calling.caller {
+        Some(caller) => parts.push(caller.instructions()),
+        None => parts.push(UNSCOPED.to_string()),
+    }
+    match calling.role {
+        Role::Lead => parts.push(LEAD_ROLE.to_string()),
+        Role::Project => parts.push(PROJECT_ROLE.to_string()),
+        Role::External => {}
+    }
+    let suggestions = agent_instructions::read();
+    if !suggestions.trim().is_empty() {
+        parts.push(format!("The user's suggestions for agents follow; `get_agent_instructions` reads them again.\n\n{suggestions}"));
+    }
+    parts.join("\n\n")
 }
 
 pub(super) fn error_response(id: Value, code: i64, message: &str) -> Value {
@@ -165,7 +227,8 @@ fn call_tool(params: &Value, router: &Router) -> Result<Value, (i64, String)> {
 mod tests {
     use std::path::PathBuf;
 
-    use super::{Caller, Origin, PluginTool, Request, Router, ToolCall, ToolId, handle_payload};
+    use super::{Calling, Origin, PluginTool, Request, Role, Router, ToolCall, ToolId, handle_payload};
+    use crate::caller::Caller;
     use crate::tools::Feature;
     use serde_json::json;
     use smol::channel::Receiver;
@@ -173,7 +236,7 @@ mod tests {
     /// The next tool call the router hands the engine.
     fn next_call(rx: &Receiver<Request>) -> ToolCall {
         match rx.recv_blocking().unwrap() {
-            Request::Tool(call) => call,
+            Request::Tool(call) => *call,
             Request::Caller { origin, .. } => panic!("asked who works from {origin:?}"),
         }
     }
@@ -185,29 +248,31 @@ mod tests {
             PluginTool::project("sql", json!({ "name": "explain_plan", "inputSchema": { "type": "object", "properties": {} } })),
             PluginTool::project("dotnet", json!({ "name": "create_startup_configuration", "inputSchema": { "type": "object", "properties": {} } })),
         ];
-        let router = Router::new(tx, plugin_tools, Vec::new());
+        let router = Router::new(tx, plugin_tools, Vec::new(), Feature::ALL.to_vec());
         let worker = std::thread::spawn(move || {
             for _ in 0..2 {
                 let Ok(Request::Caller { origin, reply }) = rx.recv_blocking() else {
                     panic!("expected to be asked who the caller is");
                 };
                 assert_eq!(origin, Origin { thread: Some("t1".into()), folder: Some(PathBuf::from("/servers/crm")) });
-                reply
-                    .send_blocking(Some(Caller {
-                        name: "crm".into(),
-                        path: PathBuf::from("/servers/crm"),
-                        kind: "sql".into(),
-                        noun: "SQL Server".into(),
-                        brief: Some("It is a PostgreSQL server.".into()),
-                        features: vec![Feature::Tree, Feature::Queries, Feature::Views],
-                    }))
-                    .unwrap();
+                let caller = Caller {
+                    name: "crm".into(),
+                    path: PathBuf::from("/servers/crm"),
+                    kind: "sql".into(),
+                    noun: "SQL Server".into(),
+                    brief: Some("It is a PostgreSQL server.".into()),
+                    features: vec![Feature::Tree, Feature::Queries, Feature::Views],
+                    thread: None,
+                };
+                reply.send_blocking(Calling { role: Role::Project, caller: Some(caller) }).unwrap();
             }
         });
         let meta = json!({ "code-code/folder": "/servers/crm", "code-code/thread": "t1" });
         let init = handle_payload(json!({ "jsonrpc": "2.0", "id": 1, "method": "initialize", "params": { "_meta": meta } }), &router).unwrap();
         let instructions = init["result"]["instructions"].as_str().unwrap();
         assert!(instructions.contains("You work in the project crm, a SQL Server (`sql`)") && instructions.contains("It is a PostgreSQL server."), "{instructions}");
+        assert!(instructions.contains(super::PROJECT_ROLE) && !instructions.contains(super::LEAD_ROLE), "{instructions}");
+        assert!(!instructions.contains("`build` compiles") && !instructions.contains("list_terminals"), "{instructions}");
         let list = handle_payload(json!({ "jsonrpc": "2.0", "id": 2, "method": "tools/list", "params": { "_meta": meta } }), &router).unwrap();
         let names: Vec<&str> = list["result"]["tools"].as_array().unwrap().iter().filter_map(|tool| tool["name"].as_str()).collect();
         for listed in ["run_query", "get_tree", "get_view", "get_editor_context", "explain_plan"] {
@@ -222,7 +287,7 @@ mod tests {
     #[test]
     fn answers_protocol_messages_without_the_engine() {
         let (tx, _rx) = smol::channel::unbounded();
-        let router = Router::new(tx, Vec::new(), Vec::new());
+        let router = Router::new(tx, Vec::new(), Vec::new(), Feature::ALL.to_vec());
         let init = handle_payload(json!({"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocolVersion":"2025-03-26"}}), &router).unwrap();
         assert_eq!(init["result"]["protocolVersion"], "2025-03-26");
         assert!(handle_payload(json!({"jsonrpc":"2.0","method":"notifications/initialized"}), &router).is_none());
@@ -235,7 +300,7 @@ mod tests {
     #[test]
     fn the_handshake_ends_with_the_users_suggestions() {
         let (tx, _rx) = smol::channel::unbounded();
-        let router = Router::new(tx, Vec::new(), Vec::new());
+        let router = Router::new(tx, Vec::new(), Vec::new(), Feature::ALL.to_vec());
         let init = handle_payload(json!({"jsonrpc":"2.0","id":1,"method":"initialize","params":{}}), &router).unwrap();
         let instructions = init["result"]["instructions"].as_str().unwrap();
         assert!(instructions.starts_with(super::INSTRUCTIONS));
@@ -245,9 +310,22 @@ mod tests {
     }
 
     #[test]
+    fn only_a_lead_hears_how_to_hand_work_over() {
+        let calling = |role| super::instructions(&Calling { role, caller: None });
+        let (external, project, lead) = (calling(Role::External), calling(Role::Project), calling(Role::Lead));
+        assert!(lead.contains(super::LEAD_ROLE) && lead.contains("list_thread_workspaces"));
+        for not_lead in [&external, &project] {
+            assert!(!not_lead.contains("new_thread=true") && !not_lead.contains("delegat"), "{not_lead}");
+        }
+        assert!(project.contains(super::PROJECT_ROLE) && !external.contains(super::PROJECT_ROLE));
+        assert!(external.contains("`build` compiles") && external.contains(super::UNSCOPED));
+        assert!(!external.contains(code_code_core::agent_instructions::RETIRED));
+    }
+
+    #[test]
     fn navigation_tools_are_listed_and_routed_with_project_scope() {
         let (tx, rx) = smol::channel::unbounded::<Request>();
-        let router = Router::new(tx, Vec::new(), Vec::new());
+        let router = Router::new(tx, Vec::new(), Vec::new(), Feature::ALL.to_vec());
         let worker = std::thread::spawn(move || {
             for expected in [crate::Tool::NavigateBack, crate::Tool::NavigateForward] {
                 let call = next_call(&rx);
@@ -276,7 +354,7 @@ mod tests {
             "name": "create_startup_configuration",
             "inputSchema": { "type": "object", "properties": { "name": { "type": "string" } }, "required": ["name"] },
         });
-        let router = Router::new(tx, vec![PluginTool::project("dotnet", definition)], Vec::new());
+        let router = Router::new(tx, vec![PluginTool::project("dotnet", definition)], Vec::new(), Feature::ALL.to_vec());
         let list = handle_payload(json!({ "jsonrpc": "2.0", "id": 1, "method": "tools/list" }), &router).unwrap();
         let tools = list["result"]["tools"].as_array().unwrap();
         let create = tools.iter().find(|tool| tool["name"] == "create_startup_configuration").unwrap();
@@ -317,7 +395,7 @@ mod tests {
     #[test]
     fn worktree_switch_is_a_separate_tool_with_explicit_replacement_semantics() {
         let (tx, rx) = smol::channel::unbounded::<Request>();
-        let router = Router::new(tx, Vec::new(), Vec::new());
+        let router = Router::new(tx, Vec::new(), Vec::new(), Feature::ALL.to_vec());
         let list = handle_payload(json!({ "jsonrpc": "2.0", "id": 1, "method": "tools/list" }), &router).unwrap();
         let tools = list["result"]["tools"].as_array().unwrap();
         let switch = tools.iter().find(|tool| tool["name"] == "switch_worktree").unwrap();
@@ -349,7 +427,7 @@ mod tests {
         use crate::Tool;
 
         let (tx, rx) = smol::channel::unbounded::<Request>();
-        let router = Router::new(tx, Vec::new(), Vec::new());
+        let router = Router::new(tx, Vec::new(), Vec::new(), Feature::ALL.to_vec());
         let list = handle_payload(json!({ "jsonrpc": "2.0", "id": 1, "method": "tools/list" }), &router).unwrap();
         let tools = list["result"]["tools"].as_array().unwrap();
         for (name, required) in [

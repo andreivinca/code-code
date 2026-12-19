@@ -1,6 +1,6 @@
 //! Which tool a call is for: one of the server's, a plugin's or the window's.
 
-use super::{PluginTool, Tool};
+use super::{Feature, PluginTool, Scope, Tool};
 
 /// Which tool a call is for.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -44,12 +44,20 @@ impl ToolId {
         }
     }
 
-    /// Whether the call acts on one project; see [`Tool::acts_on_project`].
-    pub(crate) fn acts_on_project(&self) -> bool {
+    /// What a project needs for the tool to act on it; see [`Tool::needs`].
+    pub(crate) fn needs(&self) -> Option<Feature> {
         match self {
-            ToolId::Server(tool) => tool.acts_on_project(),
-            ToolId::Plugin { .. } => true,
-            ToolId::Remote { .. } | ToolId::Window(_) => false,
+            ToolId::Server(tool) => tool.needs(),
+            ToolId::Plugin { .. } | ToolId::Remote { .. } | ToolId::Window(_) => None,
+        }
+    }
+
+    /// What the call acts on; see [`Tool::scope`].
+    pub(crate) fn scope(&self) -> Scope {
+        match self {
+            ToolId::Server(tool) => tool.scope(),
+            ToolId::Plugin { .. } => Scope::Workspace,
+            ToolId::Remote { .. } | ToolId::Window(_) => Scope::Global,
         }
     }
 }

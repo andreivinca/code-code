@@ -3,9 +3,10 @@
 //! phone's screens and the chat take theirs from.
 
 use agent_chat_ui::theme::CardChat;
-use gpui_kit::component::button::ButtonCustomVariant;
 use gpui_kit::component::{ActiveTheme as _, Theme};
 use gpui_kit::{App, Hsla, Pixels, SharedString, px, rgb};
+use gpui_kit_material::color::themes::{Contrast, ThemeId, ThemeMode};
+use gpui_kit_material::color::{Color, ColorRole};
 
 /// The page behind everything, the chat's too.
 const BACKGROUND: u32 = 0x06070b;
@@ -29,14 +30,8 @@ const SUCCESS: u32 = 0x03ab62;
 const WARNING: u32 = 0xe1a035;
 const INFO: u32 = 0x5e93ca;
 
-/// How much of the foreground a muted text keeps when it is fainter still.
-const FAINT_OPACITY: f32 = 0.7;
-
 /// The room between what a screen shows and its sides.
 const GUTTER: Pixels = px(16.);
-
-/// The least side of what a finger taps.
-const TOUCH: Pixels = px(44.);
 
 /// The colors and metrics the phone's own screens are drawn with, read from
 /// the theme [`apply`] sets; the chat draws itself with its own.
@@ -46,8 +41,6 @@ pub(super) struct Palette {
     pub background: Hsla,
     pub foreground: Hsla,
     pub muted_foreground: Hsla,
-    /// Text fainter than the muted.
-    pub faint_foreground: Hsla,
     /// Cards, grouped rows and the surfaces floating over the page.
     pub elevated: Hsla,
     /// What is pressed or chosen.
@@ -65,8 +58,6 @@ pub(super) struct Palette {
     pub gutter: Pixels,
     /// The least side of what a finger taps.
     pub touch: Pixels,
-    /// The toolkit's own button look, for a button that sets its colors on it.
-    pub button: ButtonCustomVariant,
 }
 
 impl Palette {
@@ -78,7 +69,6 @@ impl Palette {
             background: c.background,
             foreground: c.foreground,
             muted_foreground: c.muted_foreground,
-            faint_foreground: c.muted_foreground.opacity(FAINT_OPACITY),
             elevated: c.popover,
             hover: c.list_hover,
             border: c.border,
@@ -90,19 +80,35 @@ impl Palette {
             mono: theme.mono_font_family.clone(),
             mono_size: theme.mono_font_size,
             gutter: GUTTER,
-            touch: TOUCH,
-            button: ButtonCustomVariant::new(cx),
+            touch: code_code_touch_kit::TOUCH_TARGET,
         }
     }
 }
 
 /// Lay Sabra2's palette over the dark theme. Call after `Theme::change`.
 pub(super) fn apply(cx: &mut App) {
+    gpui_kit_material::init(cx);
+    let scheme = ThemeId::Baseline.scheme(ThemeMode::Dark, Contrast::Standard)
+        .with_role(ColorRole::SURFACE, Color::hex(BACKGROUND))
+        .with_role(ColorRole::SURFACE_CONTAINER_LOW, Color::hex(CARD))
+        .with_role(ColorRole::SURFACE_CONTAINER, Color::hex(SURFACE))
+        .with_role(ColorRole::ON_SURFACE, Color::hex(FOREGROUND))
+        .with_role(ColorRole::ON_SURFACE_VARIANT, Color::hex(FOREGROUND))
+        .with_role(ColorRole::PRIMARY, Color::hex(PRIMARY))
+        .with_role(ColorRole::ON_PRIMARY, Color::hex(PRIMARY_FOREGROUND))
+        .with_role(ColorRole::PRIMARY_CONTAINER, Color::hex(0x865fbe))
+        .with_role(ColorRole::ON_PRIMARY_CONTAINER, Color::hex(0xffffff))
+        .with_role(ColorRole::SECONDARY_CONTAINER, Color::hex(SURFACE_LIFTED))
+        .with_role(ColorRole::ON_SECONDARY_CONTAINER, Color::hex(FOREGROUND))
+        .with_role(ColorRole::ERROR, Color::hex(DESTRUCTIVE))
+        .with_role(ColorRole::ON_ERROR, Color::hex(BACKGROUND));
+    gpui_kit_material::theme::init_component_theme(scheme, 1., cx);
     let c = |v: u32| -> Hsla { rgb(v).into() };
     let primary = c(PRIMARY);
     Theme::update(cx, |theme| {
         let colors = &mut theme.colors;
         colors.background = c(BACKGROUND);
+        colors.overlay = c(0x000000).opacity(0.6);
         colors.foreground = c(FOREGROUND);
         colors.muted_foreground = c(MUTED_FOREGROUND);
         colors.sidebar = c(CARD);

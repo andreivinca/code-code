@@ -11,7 +11,7 @@ use code_code_core::events::{DocumentId, FrontendId, TerminalId, WorkspaceId};
 use code_code_core::explorer::Node;
 use code_code_core::plugin::RunMenu;
 use code_code_core::plugin::view::{PluginTree, TextRunner};
-use code_code_core::plugin::remote::Connection;
+use code_code_core::plugin::remote::{Connection, ThreadTarget};
 use code_code_core::terminal::TerminalScreen;
 use code_code_core::workspace::{DebugView, Document, Focus, PluginWork, ProjectInfo, RowInfo, RunState, Running, ServerWork, TabList, TerminalTab, WorkspaceState};
 use code_code_remote_protocol::text::TextDelta;
@@ -27,8 +27,12 @@ pub struct Replica {
     machine: String,
     /// The path there of the project it is the workspace of.
     path: PathBuf,
+    of: CopyOf,
     /// The connection to the other machine, once there is one.
     host: Option<Rc<Host>>,
+    /// Changes when the copy lets go of its attachment. Replies for an earlier
+    /// attachment cannot update the copy, even on the same connection.
+    generation: u64,
     /// The id the other machine gave the workspace, once attached.
     remote_id: Option<WorkspaceId>,
     /// Who this machine is to the other one, for the changes it makes there.
@@ -43,6 +47,16 @@ pub struct Replica {
     unanswered_edits: HashMap<DocumentId, usize>,
 }
 
+/// Which of its project's workspaces a copy is.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(crate) enum CopyOf {
+    /// The project's own.
+    Project,
+    /// The one threads of the project's chat work in there, attached as the thread of
+    /// the target, one of them; `None` once none works there, so it does not attach again.
+    Thread(Option<ThreadTarget>),
+}
+
 /// A change an editor of this side made to a document's text, as it travels.
 pub(crate) struct TextEdit {
     /// The version of the text the editor changed.
@@ -51,13 +65,16 @@ pub(crate) struct TextEdit {
 }
 
 impl Replica {
-    pub(crate) fn new(machine: &str, path: PathBuf) -> Self {
+    /// The copy of the workspace `of` the project at `path` on `machine`.
+    pub(crate) fn new(machine: &str, path: PathBuf, of: CopyOf) -> Self {
         let data = WorkspaceData { status: format!("Connecting to {machine}..."), ..WorkspaceData::default() };
         Self {
             id: WorkspaceId::next(),
             machine: machine.to_string(),
             path,
+            of,
             host: None,
+            generation: 0,
             remote_id: None,
             frontend: None,
             connection: Connection::Idle,
@@ -74,6 +91,18 @@ impl Replica {
     /// The path there of the project it is the workspace of.
     pub(crate) fn path(&self) -> &Path {
         &self.path
+    }
+
+    /// Which of its project's workspaces it is.
+    pub(crate) fn of(&self) -> &CopyOf {
+        &self.of
+    }
+
+    /// For a thread's workspace: the thread it attaches as from now on.
+    pub(crate) fn retarget(&mut self, target: Option<ThreadTarget>) {
+        if let CopyOf::Thread(kept) = &mut self.of {
+            *kept = target;
+        }
     }
 
     pub fn connection(&self) -> &Connection {
@@ -95,9 +124,18 @@ impl Replica {
         self.frontend
     }
 
-    /// `host` is the connection to the other machine from now on.
-    pub(crate) fn set_host(&mut self, host: Rc<Host>) {
-        self.host = Some(host);
+    pub(crate) fn generation(&self) -> u64 {
+        self.generation
+    }
+
+    /// Keep the last contents visible, but stop routing input through the old attachment.
+    pub(crate) fn disconnect(&mut self) {
+        self.generation += 1;
+        self.remote_id = None;
+        self.frontend = None;
+        self.unanswered_edits.clear();
+        self.host = None;
+        self.connection = Connection::Idle;
     }
 
     /// The other machine attached the workspace, which it knows as `remote_id`;
@@ -160,13 +198,16 @@ impl Replica {
     }
 
     /// Connecting again: say so where the status shows.
-    pub(crate) fn reconnect(&mut self) {
+    pub(crate) fn reconnect(&mut self, host: Rc<Host>) {
+        self.disconnect();
+        self.host = Some(host);
         self.data.status = format!("Connecting to {}...", self.machine);
         self.connection = Connection::Connecting;
     }
 
     /// The connection is gone: say so where the status shows.
     pub(crate) fn go_offline(&mut self, reason: String) {
+        self.disconnect();
         self.data.status = format!("Disconnected from {}: {reason}", self.machine);
         self.connection = Connection::Offline(reason);
     }
@@ -273,6 +314,10 @@ impl WorkspaceState for Replica {
         self.data.emphasized_rows.clone()
     }
 
+    fn discovered(&self, row: &str) -> &[code_code_core::plugin::DiscoveredProject] {
+        self.data.rows.get(row).map(|info| info.projects.as_slice()).unwrap_or_default()
+    }
+
     fn row_info(&self, row: &str) -> RowInfo {
         self.data.rows.get(row).cloned().unwrap_or_default()
     }
@@ -307,11 +352,11 @@ mod tests {
     use code_code_remote_protocol::WorkspaceData;
     use serde_json::json;
 
-    use super::Replica;
+    use super::{CopyOf, Replica};
 
     /// A copy of a workspace of another machine with one file open, attached.
     fn one_open_file() -> Replica {
-        let mut copy = Replica::new("remote", "/project".into());
+        let mut copy = Replica::new("remote", "/project".into(), CopyOf::Project);
         copy.attached(WorkspaceId::next(), Some(FrontendId::next()));
         let docs = json!({
             "items": [{
@@ -347,6 +392,8 @@ mod tests {
     fn attaching_again_drops_what_closed_while_away() {
         let mut copy = one_open_file();
         copy.go_offline("connection ended".into());
+        assert_eq!(copy.remote_id(), None);
+        assert_eq!(copy.frontend(), None);
         let now = WorkspaceData { status: "Ready".into(), ..WorkspaceData::default() };
         copy.attached(WorkspaceId::next(), Some(FrontendId::next()));
         copy.apply(now.update_from(&WorkspaceData::default(), &HashSet::new())).unwrap();

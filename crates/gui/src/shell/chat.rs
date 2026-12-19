@@ -12,7 +12,7 @@ use agent_chat_ui::panel::agent::AgentView;
 use gpui_kit::*;
 
 use super::Shell;
-use super::chat_panel::ShownChat;
+use super::chat_panel::{ShownChat, WhenShown};
 use crate::workspace::WorkspaceView;
 use crate::ui::prompts;
 
@@ -25,9 +25,10 @@ impl Shell {
         }
     }
 
-    /// Show the project at `ix` with its chat in the Chat panel, open at `thread`; remembered.
-    pub fn show_chat_thread(&mut self, ix: usize, thread: String, cx: &mut Context<Self>) {
-        if let Err(error) = self.ide.update(|ide| ide.show_chat(Some(ix), Some(thread))) {
+    /// Show the project `project` with its chat in the Chat panel, open at `thread`;
+    /// remembered.
+    pub fn show_chat_thread(&mut self, project: &ChatProject, thread: String, cx: &mut Context<Self>) {
+        if let Err(error) = self.ide.update(|ide| ide.owner_index(project).and_then(|ix| ide.show_chat(Some(ix), Some(thread)))) {
             self.show_error("Could not show the thread", &format!("{error:#}"), cx);
         }
     }
@@ -138,9 +139,16 @@ impl Shell {
             let ide = self.ide.read();
             ide.projects()[ix].handle(ide.frontend())
         };
-        if let Some(workspace) = workspace {
-            drop(workspace.send(Command::RunInNewTerminal { title, command }));
-        }
+        let Some(workspace) = workspace else {
+            return;
+        };
+        let running = workspace.send(Command::RunInNewTerminal { title, command });
+        cx.spawn(async move |this, cx| {
+            if let Err(error) = running.await {
+                let _ = this.update(cx, |this, cx| this.show_error("Could not open a terminal", &format!("{error:#}"), cx));
+            }
+        })
+        .detach();
     }
 
     /// A folder of a project listed on each machine with projects, where the Projects
@@ -160,29 +168,55 @@ impl Shell {
         folders
     }
 
-    /// The chat the Chat panel shows, the project shown's while it shows, and every project
-    /// listed, whose chats the panel keeps.
-    pub(super) fn chats(&self) -> (Option<ShownChat>, Vec<ChatProject>) {
+    /// The chat of the project shown, whose switch the title bar shows, and whether the
+    /// Chat panel shows it; every project listed, whose chats the panel keeps.
+    pub(super) fn chats(&self) -> (Option<ShownChat>, bool, Vec<ChatProject>) {
         let ide = self.ide.read();
         let project = |ix: usize| chat_project(&ide, ix);
-        let shown = ide.chat_shown().map(|ix| ShownChat { project: project(ix), dir: ide.projects()[ix].dir().to_string_lossy().into_owned() });
-        (shown, (0..ide.projects().len()).map(project).collect())
+        let active = ide.active().map(|ix| ShownChat { project: project(ix), kind: ide.projects()[ix].kind().to_string(), dir: ide.projects()[ix].dir().to_string_lossy().into_owned(), index: ix });
+        (active, ide.chat_shown().is_some(), (0..ide.projects().len()).map(project).collect())
     }
 
-    /// Tell the Chat panel the branch of the project `view` shows and how many files
-    /// it changed, for its chat's Artifacts menu.
-    pub(super) fn follow_git(&mut self, view: Entity<WorkspaceView>, cx: &mut Context<Self>) {
-        let Some(ix) = self.project_of(&view, cx) else {
-            return;
+    /// Show the Chat panel with the chat of `project`, unless it shows it already.
+    pub(super) fn reveal_chat(&mut self, project: &ChatProject, cx: &mut Context<Self>) {
+        let ix = {
+            let ide = self.ide.read();
+            (0..ide.projects().len()).find(|&ix| chat_project(&ide, ix) == *project)
         };
-        let project = chat_project(&self.ide.read(), ix);
-        let git = view.read(cx).git(cx);
-        self.chat.update(cx, |chat, cx| chat.set_git(project, git, cx));
+        if let Some(ix) = ix.filter(|&ix| self.ide.read().chat_shown() != Some(ix)) {
+            self.show_chat(Some(ix), cx);
+        }
+    }
+
+    /// Start a new thread in the chat of `project`, showing the project and its chat,
+    /// whether it was shown or not.
+    pub(super) fn new_chat_thread(&mut self, project: &ChatProject, cx: &mut Context<Self>) {
+        if self.chat.update(cx, |panel, cx| panel.start_new_thread(project, cx)) {
+            self.reveal_chat(project, cx);
+        } else {
+            self.open_chat_then(project, WhenShown::NewThread, cx);
+        }
+    }
+
+    /// Show the Chat panel with the chat of `project`, not open yet, which does `then`
+    /// once it shows.
+    pub(super) fn open_chat_then(&mut self, project: &ChatProject, then: WhenShown, cx: &mut Context<Self>) {
+        self.chat.update(cx, |panel, _| panel.when_shown(project.clone(), then));
+        self.reveal_chat(project, cx);
+    }
+
+    /// Tell the Chat panel the branch of the workspace `view` shows and how many files
+    /// it changed, for the Artifacts menu of the chat whose project shows it.
+    pub(super) fn follow_git(&mut self, view: Entity<WorkspaceView>, cx: &mut Context<Self>) {
+        let (id, git) = {
+            let view = view.read(cx);
+            (view.model().id(), view.git(cx))
+        };
+        self.chat.update(cx, |chat, cx| chat.set_git(id, git, cx));
     }
 }
 
 /// How the Chat panel names the chat of project `ix` of `ide`.
-fn chat_project(ide: &Ide, ix: usize) -> ChatProject {
-    let entry = &ide.projects()[ix];
-    ChatProject { path: entry.path().to_path_buf(), machine: entry.remote().map(|remote| remote.location()) }
+pub(super) fn chat_project(ide: &Ide, ix: usize) -> ChatProject {
+    ide.projects()[ix].chat_project()
 }

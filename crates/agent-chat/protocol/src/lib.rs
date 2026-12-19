@@ -1,4 +1,4 @@
-// Taken from Agentloft (https://github.com/agentloft/agentloft, Apache-2.0) at 3a35dcf: crates/loft-protocol/src/lib.rs, and changed: it has the `work` module.
+// Taken from Agentloft (https://github.com/agentloft/agentloft, Apache-2.0) at 3a35dcf: crates/loft-protocol/src/lib.rs, and changed: it has the `work` module, and requests that make a project's threads bound to code-code's workspaces (`CreateLeadThread`, `CreateProjectThread`, `CreateWorktreeThread`, `PrepareThreadWorkspace`, `GetThreadWorkspace`, `ListThreadWorktrees`, `ListThreadBranches`, `SetThreadBranch`, `ListProjectThreads`) and that count what threads changed (`CountThreadChanges`), `SetThreadWorkspace` may move a thread to a worktree made before (`path`), and requests checked against where a thread works (`ChooseThreadWorkspace`, `SendMessageAt`).
 //! Wire types shared by `agentloftd` and its clients (PLAN §1.6).
 //!
 //! Everything here is plain serde data: no I/O, no async, no GPUI. Frames are
@@ -115,6 +115,15 @@ pub enum ClientKind {
     Test,
 }
 
+/// The last model selected in the UI on this host. Model ids are agent-specific.
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+pub struct DefaultModel {
+    pub agent: HarnessId,
+    pub model: String,
+}
+
+pub const DEFAULT_MODEL_SETTING: &str = "chat.default_model";
+
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
 #[serde(tag = "op", rename_all = "snake_case")]
 pub enum Request {
@@ -215,6 +224,117 @@ pub enum Request {
         harness: HarnessId,
         #[serde(default)]
         title: Option<String>,
+    },
+    /// A thread of a machine's Lead in the project's folder (its home, or one
+    /// it chose), with no IDE workspace. Answers `Response::Thread`.
+    CreateLeadThread {
+        project_id: ProjectId,
+        harness: HarnessId,
+    },
+    /// A project chat's thread working in the project's folder, bound to the
+    /// IDE workspace `ide_binding` says (the original project, or a model of
+    /// its own). Asking again with the binding's request id answers the thread
+    /// it made. Answers `Response::Thread`.
+    CreateProjectThread {
+        project_id: ProjectId,
+        harness: HarnessId,
+        ide_binding: IdeBinding,
+    },
+    /// A project chat's thread that may work in a new Git worktree of its own,
+    /// from the commit the branch checked out in the original project is at
+    /// now: in it for a binding to a mapped checkout, else in the original
+    /// project until it moves there (`SetThreadWorkspace`), before its first
+    /// message. The worktree is made when its first message is sent, or when
+    /// asked (`PrepareThreadWorkspace`). Asking again with the binding's
+    /// request id answers the thread it made. Answers `Response::Thread`.
+    CreateWorktreeThread {
+        project_id: ProjectId,
+        harness: HarnessId,
+        ide_binding: IdeBinding,
+    },
+    /// Make the worktree of a thread that will work in one, if it is not made
+    /// yet; a worktree already made is checked. Sends no message. Answers
+    /// `Response::Thread`.
+    PrepareThreadWorkspace {
+        thread_id: ThreadId,
+    },
+    /// A thread as the host keeps it, without starting its agent or making
+    /// anything. Answers `Response::Thread`.
+    GetThreadWorkspace {
+        thread_id: ThreadId,
+    },
+    /// The worktrees a thread made for a worktree may move to: those of its
+    /// project's repository on a branch, other than its original checkout.
+    /// Answers `Response::GitWorktrees`.
+    ListThreadWorktrees {
+        thread_id: ThreadId,
+    },
+    /// The branches of the repository of a thread made with its project's
+    /// commit pinned, most recently committed first, with where each is
+    /// checked out. Answers `Response::ThreadBranches`.
+    ListThreadBranches {
+        thread_id: ThreadId,
+    },
+    /// The branch a thread made with its project's commit pinned works on,
+    /// while it does not work: a worktree not made yet is made on `branch`
+    /// (`None`: a new one of its own); otherwise its folder switches to
+    /// `branch`, as `git switch` does without forcing anything. Answers
+    /// `Response::Thread`.
+    SetThreadBranch {
+        thread_id: ThreadId,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        branch: Option<String>,
+    },
+    /// Change the branch only in the checkout the sender observed.
+    SetThreadBranchAt {
+        thread_id: ThreadId,
+        expected_revision: u64,
+        branch: Option<String>,
+    },
+    /// Have a thread made with its project's commit pinned work where `work_in`
+    /// says, before its first message: a worktree of its own is made at once, or
+    /// checked when it was made before. Refused when the thread is no longer at
+    /// `expected_revision` (`Thread::workspace_revision`), or started; a refusal
+    /// leaves the thread where it was. Answers `Response::Thread`, at its next
+    /// revision when it moved.
+    ChooseThreadWorkspace {
+        thread_id: ThreadId,
+        expected_revision: u64,
+        work_in: WorkIn,
+    },
+    /// `SendMessage` to a thread as it was at `workspace_revision`: refused, the
+    /// message left unsent, when the thread moved since. A host that predates it
+    /// answers `Unsupported`, never sending the message elsewhere.
+    SendMessageAt {
+        thread_id: ThreadId,
+        text: String,
+        #[serde(default, skip_serializing_if = "Vec::is_empty")]
+        attachments: Vec<Attachment>,
+        workspace_revision: u64,
+    },
+    /// How many files each of `thread_ids` has changed in the folder it works in,
+    /// as `git status` lists them (untracked files too). Answers
+    /// `Response::ThreadChanges`, which leaves out the threads working in no Git
+    /// checkout now (outside Git, or their worktree not made yet or removed).
+    CountThreadChanges {
+        thread_ids: Vec<ThreadId>,
+    },
+    /// The threads of a project's folder that belong to the IDE project `owner`
+    /// (its path, as `IdeBinding::project_path`): those bound to it, and those
+    /// bound to none, which every project of the folder shares. Answers
+    /// `Response::Json`, as `ListThreads`.
+    ListProjectThreads {
+        project_id: ProjectId,
+        owner: String,
+        #[serde(default)]
+        query: Option<String>,
+    },
+    /// Filter a project's or the Lead's chat, including its conversations in other
+    /// folders, before picking the latest thread or applying the history limit.
+    ListChatThreads {
+        project_id: ProjectId,
+        owner: Option<String>,
+        elsewhere: Vec<String>,
     },
     SendMessage {
         thread_id: ThreadId,
@@ -327,13 +447,20 @@ pub enum Request {
         effort: Option<String>,
     },
     /// Work in the project checkout or in a new worktree (created on the
-    /// first message); only allowed before the first message.
+    /// first message); only allowed before the first message, for a thread
+    /// made to work in a worktree, which keeps where it starts.
     SetThreadWorkspace {
         thread_id: ThreadId,
         worktree: bool,
-        /// Where the worktree starts; `None` = the main branch.
+        /// Where the worktree starts: always `None`, the commit pinned when the
+        /// thread was made.
         #[serde(default)]
         base: Option<WorktreeBase>,
+        /// With `worktree`: a worktree of the project's repository made before
+        /// (`ListThreadWorktrees`), to work in on the branch it has, in place
+        /// of a new one.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        path: Option<String>,
     },
     /// A project's branches, for choosing where a worktree starts.
     ListBranches {
@@ -1291,6 +1418,18 @@ pub enum Response {
     },
     WorktreeLeftovers {
         leftovers: Vec<WorktreeLeftover>,
+    },
+    GitWorktrees {
+        worktrees: Vec<GitWorktree>,
+    },
+    ThreadBranches {
+        branches: Vec<ThreadBranch>,
+    },
+    ThreadChanges {
+        changed_files: std::collections::BTreeMap<ThreadId, u32>,
+        /// Checked-out branch or HEAD when detached. Older hosts only send counts.
+        #[serde(default)]
+        branches: std::collections::BTreeMap<ThreadId, String>,
     },
     Json {
         value: serde_json::Value,

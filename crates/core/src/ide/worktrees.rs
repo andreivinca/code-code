@@ -36,12 +36,26 @@ fn target(source: &Path, worktree: &Path) -> anyhow::Result<Target> {
     Ok(Target { path, worktree })
 }
 
+/// The counterpart of the project at `source` in `worktree`, a registered worktree of
+/// its repository.
+pub(super) fn counterpart(source: &Path, worktree: &Path) -> anyhow::Result<PathBuf> {
+    Ok(target(source, worktree)?.path)
+}
+
 impl Ide {
     /// Replace the source row, or merge into an already-open target, after validating everything.
     pub fn switch_project_worktree(&mut self, source: usize, worktree: &Path) -> anyhow::Result<WorktreeSwitch> {
         anyhow::ensure!(source < self.projects.len(), "No project {source}");
+        anyhow::ensure!(
+            self.projects[source].registry.is_empty(),
+            "Threads of {} work in workspaces of their own: switching its worktree would leave them without their project",
+            self.projects[source].name
+        );
         let previous_path = self.projects[source].path.clone();
         let target = target(&previous_path, worktree)?;
+        if let Some(owner) = self.checkout_owner(&target.path) {
+            anyhow::bail!("{} is open as a thread's workspace of {owner}: one file has one writer", target.path.display());
+        }
         if paths::same_path(&previous_path, &target.path) {
             self.activate(source)?;
             return Ok(WorktreeSwitch { index: source, previous_path, worktree: target.worktree, changed: false, reused_existing: true });
@@ -59,7 +73,7 @@ impl Ide {
         } else {
             let kind = self.projects[source].kind.clone();
             let opened = self.plugins.open(&target.path, &kind)?;
-            let replacement = ProjectEntry::new(opened.path().to_path_buf(), &kind);
+            let replacement = ProjectEntry::new(opened.path().to_path_buf(), &kind, self.plugins.works_in_files(&kind));
             std::mem::replace(&mut self.projects[source], replacement).shutdown();
             self.attach(source, opened);
             source

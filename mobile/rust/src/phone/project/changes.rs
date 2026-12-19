@@ -1,5 +1,5 @@
 //! A project's Changes tab: the files changed in git, each opening in the
-//! file viewer. Only their names come at first; a file comes when opened.
+//! diff viewer. Only the selected patch is requested.
 //! As the desktop's Changes panel shows them: in a list or a tree of their
 //! folders, each with the letter of its change, a long press reverting a
 //! file or all of a folder's; and here filtered by a part of their paths. A
@@ -11,24 +11,24 @@
 use std::collections::HashSet;
 
 use code_code_core::git::{ChangeNode, change_tree};
-use code_code_core::plugin::remote::RemoteProjectInfo;
 use code_code_remote_client::Session;
 use gpui_kit::assets::IconName;
 use gpui_kit::component::button::ButtonVariant;
 use gpui_kit::component::input::{Input, InputEvent, InputState};
-use gpui_kit::component::menu::{ContextMenuExt as _, PopupMenu, PopupMenuItem};
+use code_code_touch_kit::{ContextSheetExt as _, SheetHeader, open_menu};
+use gpui_kit::component::menu::PopupMenuItem;
 use gpui_kit::component::{Icon, Sizable as _, WindowExt as _, h_flex, v_flex};
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::{
     AnyElement, App, AppContext as _, Context, Entity, EventEmitter, Hsla, InteractiveElement as _, IntoElement, ParentElement as _, Render, SharedString, StatefulInteractiveElement as _, Styled as _,
     Subscription, Task, TestSupportExt as _, Window, div, px, rgb,
 };
+use gpui_material_symbols::Symbol;
 
-use crate::keyboard::{self, Field, Followed};
 use crate::machine::Machine;
 use crate::phone::colors::Palette;
 use crate::phone::{Ask, ui};
-use crate::tools::{self, Change, Changes, Reviewed};
+use crate::tools::{self, Target, Change, Changes, Reviewed};
 
 /// The desktop's colors of the kinds of change (`code-code-gui`'s `theme`).
 const MODIFIED: u32 = 0xe2c08d;
@@ -47,7 +47,7 @@ const EFFECTS_HEIGHT: f32 = 160.;
 /// The project's changes.
 pub(super) struct ChangesView {
     machine: Entity<Machine>,
-    project: RemoteProjectInfo,
+    target: Target,
     shown: Shown,
     /// The connection the changes shown were read through, which a revert goes through.
     seen: Option<Session>,
@@ -63,7 +63,6 @@ pub(super) struct ChangesView {
     /// The revert on its way, while no other may start.
     reverting: Option<Task<()>>,
     _filter: Subscription,
-    _keyboard: Followed,
 }
 
 /// What the tab shows.
@@ -93,17 +92,16 @@ enum Picked {
 impl EventEmitter<Ask> for ChangesView {}
 
 impl ChangesView {
-    pub(super) fn new(machine: Entity<Machine>, project: RemoteProjectInfo, window: &mut Window, cx: &mut Context<Self>) -> Self {
+    pub(super) fn new(machine: Entity<Machine>, target: Target, window: &mut Window, cx: &mut Context<Self>) -> Self {
         let filter = cx.new(|cx| InputState::new(window, cx).placeholder("Filter changes"));
         let filtered = cx.subscribe(&filter, |_, _, event: &InputEvent, cx| {
             if let InputEvent::Change = event {
                 cx.notify();
             }
         });
-        let keyboard = keyboard::follow(&filter, Field::Line, window, cx);
         Self {
             machine,
-            project,
+            target,
             shown: Shown::Loading,
             seen: None,
             filter,
@@ -113,7 +111,6 @@ impl ChangesView {
             loading: None,
             reverting: None,
             _filter: filtered,
-            _keyboard: keyboard,
         }
     }
 
@@ -125,8 +122,8 @@ impl ChangesView {
             return;
         }
         self.error = None;
-        let path = self.project.path.clone();
-        let loading = self.machine.read(cx).with_session(move |session| async move { Ok((tools::git_changes(session.clone(), path).await?, session)) });
+        let target = self.target.clone();
+        let loading = self.machine.read(cx).with_session(move |session| async move { Ok((tools::git_changes(session.clone(), target).await?, session)) });
         self.loading = Some(cx.spawn(async move |this, cx| {
             let loaded = loading.await;
             let _ = this.update(cx, |this, cx| {
@@ -193,8 +190,8 @@ impl ChangesView {
         if self.reverting.is_some() {
             return;
         }
-        let project = self.project.path.clone();
-        let reverting = self.machine.read(cx).change(seen, move |session| tools::revert_git_changes(session, project, reviewed));
+        let target = self.target.clone();
+        let reverting = self.machine.read(cx).change(seen, move |session| tools::revert_git_changes(session, target, reviewed));
         self.error = None;
         self.loading = None;
         self.reverting = Some(cx.spawn(async move |this, cx| {
@@ -222,21 +219,21 @@ impl ChangesView {
         cx.notify();
     }
 
-    /// Lay the changes out as `layout`.
-    fn lay_out(&mut self, layout: Layout, cx: &mut Context<Self>) {
-        self.layout = layout;
-        cx.notify();
-    }
-
-    /// The filter, and the switch between the list and the tree with the desktop's icons.
+    /// The filter and a required choice of list or tree layout.
     fn toolbar(&self, p: &Palette, cx: &mut Context<Self>) -> impl IntoElement {
         let filter = Input::new(&self.filter).large().cleanable(true).prefix(Icon::new(IconName::Search).text_color(p.muted_foreground));
-        let switch = ui::switch(
+        let switch = ui::icon_segments(
+            "changes-layout",
+            "Changes layout",
+            self.layout,
             [
-                ui::switch_button("changes-as-list", IconName::List, self.layout == Layout::List, p, cx.listener(|this, _, _, cx| this.lay_out(Layout::List, cx))),
-                ui::switch_button("changes-as-tree", IconName::ListTree, self.layout == Layout::Tree, p, cx.listener(|this, _, _, cx| this.lay_out(Layout::Tree, cx))),
+                (Layout::List, "changes-as-list", Symbol::LIST, "List"),
+                (Layout::Tree, "changes-as-tree", Symbol::ACCOUNT_TREE, "Tree"),
             ],
-            p,
+            cx.listener(|this, layout: &Layout, _, cx| {
+                this.layout = *layout;
+                cx.notify();
+            }),
         );
         h_flex().px(p.gutter).pb_2().gap_2().items_center().child(div().flex_1().min_w_0().child(filter)).child(switch)
     }
@@ -270,7 +267,7 @@ impl ChangesView {
                 self.tree_rows(&tree, 0, &changes.changes, p, cx, &mut rows);
             }
         }
-        notes.chain([count, ui::tree(rows, p).into_any_element()]).collect()
+        notes.chain([count, ui::sideways("change-paths", ui::tree(rows, p)).into_any_element()]).collect()
     }
 
     /// The rows of `nodes`, `depth` folders in, and of what is in those of
@@ -298,43 +295,49 @@ impl ChangesView {
         ui::tree_row(SharedString::from(format!("change-folder-{path}")), depth, p)
             .child(ui::disclosure(Some(expanded), p))
             .child(ui::folder_icon(expanded))
-            .child(div().flex_1().min_w_0().truncate().child(label.to_owned()))
+            .child(div().whitespace_nowrap().child(label.to_owned()))
             .on_click(cx.listener(move |this, _, _, cx| this.toggle(&toggled, cx)))
             .test_support()
-            .context_menu(self.revert_menu(label.to_owned(), Picked::Folder(path.to_owned()), cx))
+            .context_sheet(self.revert_menu(label.to_owned(), Picked::Folder(path.to_owned()), cx))
             .into_any_element()
     }
 
     /// The row of the `ix`th change: in the list (`depth` None) its folder
-    /// beside its name, in the tree `depth` folders in. Tapped, its file
+    /// beside its name, in the tree `depth` folders in. Tapped, its diff
     /// opens; long pressed, it offers to revert it.
     fn file_row(&self, ix: usize, change: &Change, depth: Option<usize>, p: &Palette, cx: &mut Context<Self>) -> AnyElement {
         let (folder, name) = change.relative_path.rsplit_once('/').unwrap_or(("", &change.relative_path));
         let deleted = change.kind == "deleted";
         let machine = self.machine.read(cx).profile().id.clone();
-        let ask = Ask::File { machine, project: Some(self.project.clone()), path: change.path.clone() };
+        let ask = Ask::Diff { machine, target: self.target.clone(), path: change.path.clone() };
         let in_list = depth.is_none();
         ui::tree_row(SharedString::from(format!("change-{ix}")), depth.unwrap_or_default(), p)
             .when(!in_list, |row| row.child(ui::disclosure(None, p)))
             .child(Icon::new(IconName::File).flex_none().text_color(p.muted_foreground))
-            .child(div().when(!in_list, |d| d.flex_1()).min_w_0().truncate().when(deleted, |d| d.line_through().text_color(p.muted_foreground)).child(name.to_owned()))
-            .when(in_list, |row| row.child(ui::detail(folder.to_owned(), p.muted_foreground).flex_1().min_w_0().truncate()))
-            .child(ui::detail(kind_letter(&change.kind), kind_color(&change.kind)).flex_none())
+            .child(div().whitespace_nowrap().when(deleted, |d| d.line_through().text_color(p.muted_foreground)).child(name.to_owned()))
+            .when(in_list, |row| row.child(ui::detail(folder.to_owned(), p.muted_foreground).whitespace_nowrap()))
+            .child(ui::detail(kind_letter(&change.kind), kind_color(&change.kind)).ml_auto().flex_none())
             .on_click(cx.listener(move |_, _, _, cx| cx.emit(ask.clone())))
             .test_support()
-            .context_menu(self.revert_menu(name.to_owned(), Picked::File(change.relative_path.clone()), cx))
+            .context_sheet(self.revert_menu(name.to_owned(), Picked::File(change.relative_path.clone()), cx))
             .into_any_element()
     }
 
     /// The menu a long press opens on a row: Revert, of what `picked` names,
     /// which `name` names to the user.
-    fn revert_menu(&self, name: String, picked: Picked, cx: &mut Context<Self>) -> impl Fn(PopupMenu, &mut Window, &mut Context<PopupMenu>) -> PopupMenu + 'static {
+    fn revert_menu(&self, name: String, picked: Picked, cx: &mut Context<Self>) -> impl Fn(&mut Window, &mut App) + 'static {
         let view = cx.entity().downgrade();
-        move |menu, _, _| {
-            let (view, name, picked) = (view.clone(), name.clone(), picked.clone());
-            menu.item(PopupMenuItem::new("Revert").danger().on_click(move |_, window: &mut Window, cx: &mut App| {
-                let _ = view.update(cx, |this, cx| this.confirm_revert(&name, &picked, window, cx));
-            }))
+        move |window, cx| {
+            let (view, title, picked) = (view.clone(), name.clone(), picked.clone());
+            let (kind, icon) = match picked {
+                Picked::File(_) => ("File changes", IconName::File),
+                Picked::Folder(_) => ("Folder changes", IconName::Folder),
+            };
+            let header = SheetHeader::new(kind, icon).subtitle(None, name.clone());
+            let action = PopupMenuItem::new("Revert").icon(IconName::RotateCcw).danger().on_click(move |_, window, cx| {
+                let _ = view.update(cx, |this, cx| this.confirm_revert(&title, &picked, window, cx));
+            });
+            open_menu(header, vec![action], |_| {}, window, cx);
         }
     }
 }
@@ -439,8 +442,8 @@ impl Render for ChangesView {
             Shown::Changes(changes) => self.rows(changes, &p, cx),
             Shown::Failed(why) => vec![ui::note(why.clone(), p.danger, &p).into_any_element()],
         };
-        let refresh = ui::header_button("refresh-changes", IconName::RefreshCw, &p).on_click(cx.listener(|this, _, _, cx| this.load(cx)));
-        let header = ui::header(Some(ui::back(cx)), format!("{} · Changes", self.project.name), Some(refresh.into_any_element()), &p);
+        let refresh = ui::header_button("refresh-changes", IconName::RefreshCw, "Refresh", &p).on_click(cx.listener(|this, _, _, cx| this.load(cx)));
+        let header = ui::header(Some(ui::back(cx)), format!("{} · Changes", self.target.project.name), Some(refresh.into_any_element()), &p);
         ui::screen("changes", v_flex().child(header).child(self.toolbar(&p, cx)), ui::page().children(shown))
     }
 }

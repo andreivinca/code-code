@@ -1,6 +1,6 @@
 //! The phone's screens, one above the other: the machines with their
 //! projects, as the desktop's Projects panel shows them; a machine's own
-//! screen, a folder of it to open, a project (its chat, explorer, search,
+//! screen, a folder of it to open, a project (its chat, explorer,
 //! changes and run), a Lead's chat, a file. Back returns to the one below; going back never closes
 //! anything on the machine. On the first screen, Back pressed twice closes the
 //! app, the first time saying so.
@@ -9,18 +9,25 @@ mod add;
 mod browse;
 mod colors;
 mod create;
+mod drawer;
 mod file;
+mod form_fields;
 mod home;
+mod image;
 mod machine;
+mod notifications;
 mod project;
 mod subagent;
 mod terminal;
+mod thread_form;
 mod ui;
 
+use std::rc::Rc;
 use std::sync::Arc;
 use std::time::Duration;
 
 use agent_chat_ui::host::Runtime;
+use agent_chat_ui::image_preview::{ImageViewer, Pic};
 use agent_chat_ui::layout::Layout;
 use agent_chat_ui::panel::agent::AgentView;
 use agent_chat_ui::windows;
@@ -29,9 +36,10 @@ use code_code_remote_client::Session;
 use gpui_kit::base::actions::Cancel;
 use gpui_kit::component::{Theme, ThemeMode, WindowExt as _};
 use gpui_kit::{
-    AnyView, App, AppContext as _, Context, Entity, EventEmitter, FocusHandle, InteractiveElement as _, IntoElement, KeyBinding, KeystrokeEvent, ParentElement as _, Render, Styled as _, Subscription, Task,
-    Window, actions, div,
+    AnyView, App, AppContext as _, Context, Entity, EventEmitter, FocusHandle, InteractiveElement as _, IntoElement, KeystrokeEvent, ParentElement as _, Render, Styled as _, Subscription, Task,
+    Window, div,
 };
+use gpui_kit_material::motion::page_enter;
 
 use self::colors::Palette;
 use crate::chats::Chats;
@@ -43,17 +51,6 @@ use crate::profiles::{Place, Profiles};
 /// How long after a Back on the first screen another one closes the app.
 const LEAVING: Duration = Duration::from_secs(2);
 
-/// The key context of the phone's screens.
-const CONTEXT: &str = "Phone";
-
-actions!(
-    phone,
-    [
-        /// The system's back: Android's button or gesture, which GPUI hears as Escape.
-        GoBack
-    ]
-);
-
 /// Set the app up for the phone's screens, their connections running on
 /// `runtime`, code in the carried [`fonts::MONO`]. Call once at startup,
 /// after `gpui_kit::init`.
@@ -61,10 +58,10 @@ pub fn init(runtime: Runtime, cx: &mut App) {
     Theme::change(ThemeMode::Dark, None, cx);
     Theme::update(cx, |theme| theme.mono_font_family = fonts::MONO.into());
     colors::apply(cx);
+    code_code_touch_kit::init_sheets(cx);
     agent_chat_ui::keymap::apply_embedded(cx);
     windows::init(runtime, cx);
     cx.set_global(Layout::Phone);
-    cx.bind_keys([KeyBinding::new("escape", GoBack, Some(CONTEXT))]);
 }
 
 /// What a screen asks the phone to show.
@@ -93,13 +90,22 @@ pub enum Ask {
     Project { machine: String, project: RemoteProjectInfo },
     /// A project opened from the folders: its screen, in place of them.
     Opened { machine: String, project: RemoteProjectInfo },
-    /// A shell of `project`, on the whole screen.
-    Terminal { machine: String, project: RemoteProjectInfo, terminal: crate::tools::Terminal },
+    /// A shell of `target`, a project or the workspace of a thread of its chat, on
+    /// the whole screen.
+    Terminal { machine: String, target: crate::tools::Target, terminal: crate::tools::Terminal },
     /// A subagent of a chat's thread, on the whole screen.
     Subagent(Entity<AgentView>),
-    /// A file of the machine, at `path` there, from a project's changes or
-    /// a chat; `project` is the one it was opened from (`None` from the Lead's chat).
-    File { machine: String, project: Option<RemoteProjectInfo>, path: String },
+    /// An image of a chat, on the whole screen.
+    Image(Pic),
+    /// Where a person's new thread of a project works, asked of them as the
+    /// project's plugin on `machine` offers it.
+    NewThread { machine: String, thread: thread_form::NewThread },
+    /// The Git patch for a changed file in this workspace.
+    Diff { machine: String, target: crate::tools::Target, path: String },
+    /// A file of the machine, at `path` there, from the explorer or
+    /// a chat; `target` is the project, or the workspace of a thread of its
+    /// chat, it was opened from (`None` from the Lead's chat).
+    File { machine: String, target: Option<crate::tools::Target>, path: String },
 }
 
 /// What the phone needs from its platform.
@@ -115,6 +121,9 @@ pub struct Setup {
 
 /// A screen of the phone, which asks the phone what to show next.
 trait PhoneScreen: Render + EventEmitter<Ask> {
+    /// Screens with their own page transitions keep navigation controls stationary.
+    const ANIMATE_WHOLE_SCREEN: bool = true;
+
     /// The user sees the screen now, or no longer: another went above it, or
     /// the app went to the background.
     fn set_visible(&mut self, _visible: bool, _cx: &mut Context<Self>) {}
@@ -129,11 +138,14 @@ trait PhoneScreen: Render + EventEmitter<Ask> {
 /// What fills the phone's screen.
 pub struct Phone {
     fleet: Entity<Fleet>,
+    home: Entity<home::HomeScreen>,
+    drawer: drawer::Drawer,
+    notices: Vec<notifications::Notice>,
     /// The screens, the one shown last.
     screens: Vec<Screen>,
     /// Whether the app is in the foreground.
     active: bool,
-    /// Holds the keys while no field of a screen does, so that Back reaches the phone.
+    /// Holds the keys while no field of a screen does.
     focus: FocusHandle,
     /// Runs for [`LEAVING`] after a Back on the first screen: meanwhile a
     /// toast says that another one closes the app.
@@ -142,8 +154,10 @@ pub struct Phone {
     _foreground: Subscription,
     /// Takes the keys back when the field holding them goes with its screen.
     _focus_lost: Subscription,
-    /// Has Back close the dialog or sheet on top, and only it ([`close_overlay_on_back`]).
+    /// Has Back close the dialog or sheet on top, and only it.
     _overlay_back: Subscription,
+    /// Handles system Back even when no focused element routes keys through the phone.
+    _back: Subscription,
 }
 
 /// Tells a screen whether the user sees it ([`PhoneScreen::set_visible`]).
@@ -155,6 +169,7 @@ type GoBackWithin = Box<dyn Fn(&mut Window, &mut App) -> bool>;
 /// A screen on the stack.
 struct Screen {
     view: AnyView,
+    animate_whole_screen: bool,
     /// Where the user is on it, to come back to next time.
     place: Option<Place>,
     /// Whether the user sees it, as it was last told.
@@ -162,6 +177,15 @@ struct Screen {
     tell_visible: TellVisible,
     go_back: GoBackWithin,
     _asks: Subscription,
+}
+
+impl Screen {
+    fn content(&self) -> gpui_kit::AnyElement {
+        if !self.animate_whole_screen {
+            return self.view.clone().into_any_element();
+        }
+        page_enter(("screen", self.view.entity_id()), div().size_full().child(self.view.clone()))
+    }
 }
 
 impl Phone {
@@ -183,10 +207,42 @@ impl Phone {
         });
         let focus = cx.focus_handle();
         focus.focus(window, cx);
-        let focus_lost = cx.on_focus_lost(window, |phone, window, cx| phone.focus.focus(window, cx));
-        let overlay_back = cx.intercept_keystrokes(close_overlay_on_back);
+        let focus_lost = cx.on_focus_lost(window, |phone, window, cx| {
+            let sheet = code_code_touch_kit::bottom_sheet_focus(window, cx);
+            sheet.as_ref().unwrap_or(&phone.focus).focus(window, cx);
+        });
+        let handle = window.window_handle();
+        // A sheet's own Escape handler closes it but lets the key continue.
+        // Consume Back here so it cannot also leave the screen underneath.
+        let overlay_back = cx.intercept_keystrokes(move |event, window, cx| {
+            if window.window_handle() == handle && is_back(event) && (window.has_active_dialog(cx) || code_code_touch_kit::has_bottom_sheet(window, cx)) {
+                window.dispatch_action(Box::new(Cancel), cx);
+                cx.stop_propagation();
+            }
+        });
+        // Without focus GPUI starts dispatch above the phone. Let controls handle
+        // Escape first, then take any unclaimed Back anywhere in this window.
+        let back = cx.observe_keystrokes(move |phone, event, window, cx| {
+            if window.window_handle() == handle && event.action.is_none() && is_back(event) {
+                phone.back(window, cx);
+            }
+        });
+        let viewer = cx.entity().downgrade();
+        cx.set_global(ImageViewer(Rc::new(move |pic, window, cx| {
+            let _ = viewer.update(cx, |phone, cx| phone.ask(&Ask::Image(pic), window, cx));
+        })));
+        let home = cx.new(|cx| home::HomeScreen::new(fleet.clone(), cx));
+        cx.observe(&home, |phone, _, cx| {
+            phone.refresh_notices(cx);
+            if phone.drawer.active() {
+                phone.refresh_drawer(cx);
+            }
+        }).detach();
         let mut phone = Self {
-            fleet: fleet.clone(),
+            fleet,
+            home: home.clone(),
+            drawer: drawer::Drawer::default(),
+            notices: Vec::new(),
             screens: Vec::new(),
             active: window.is_window_active(),
             focus,
@@ -194,8 +250,9 @@ impl Phone {
             _foreground: foreground,
             _focus_lost: focus_lost,
             _overlay_back: overlay_back,
+            _back: back,
         };
-        phone.push(cx.new(|cx| home::HomeScreen::new(fleet, cx)), None, window, cx);
+        phone.push(home, None, window, cx);
         if let Some(last) = last {
             phone.restore(last, window, cx);
         }
@@ -211,7 +268,10 @@ impl Phone {
     /// the first screen, a toast saying that another Back closes the app; that
     /// one, while the toast shows, goes on to the system, which closes it.
     pub fn back(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        if self.screens.len() > 1 {
+        cx.stop_propagation();
+        if self.drawer.active() {
+            self.close_drawer(cx);
+        } else if self.screens.len() > 1 {
             self.ask(&Ask::Back, window, cx);
         } else if self.leaving.take().is_some() {
             cx.propagate();
@@ -281,6 +341,17 @@ impl Phone {
                 let place = self.place();
                 self.push(cx.new(|cx| browse::BrowseScreen::new(machine, cx)), place, window, cx);
             }
+            Ask::NewThread { machine: id, thread } => {
+                let Some(machine) = self.machine(&id, cx) else {
+                    return;
+                };
+                let Some(question) = thread_form::first_question(&thread.choices) else {
+                    return;
+                };
+                let place = self.place();
+                let thread = thread.clone();
+                self.push(cx.new(|cx| thread_form::ThreadFormScreen::new(machine, thread, question, window, cx)), place, window, cx);
+            }
             Ask::Create { machine: id, kind } => {
                 let Some(machine) = self.machine(&id, cx) else {
                     return;
@@ -318,23 +389,34 @@ impl Phone {
                 self.pop(cx);
                 self.ask(&Ask::Project { machine, project }, window, cx);
             }
-            Ask::Terminal { machine: id, project, terminal } => {
+            Ask::Terminal { machine: id, target, terminal } => {
                 let Some(machine) = self.machine(&id, cx) else {
                     return;
                 };
                 let place = self.place();
-                self.push(cx.new(|cx| terminal::TerminalScreen::new(machine, project, terminal, window, cx)), place, window, cx);
+                self.push(cx.new(|cx| terminal::TerminalScreen::new(machine, target, terminal, window, cx)), place, window, cx);
             }
             Ask::Subagent(subagent) => {
                 let place = self.place();
                 self.push(cx.new(|cx| subagent::SubagentScreen::new(subagent, cx)), place, window, cx);
             }
-            Ask::File { machine: id, project, path } => {
+            Ask::Image(pic) => {
+                let place = self.place();
+                self.push(cx.new(|_| image::ImageScreen::new(pic)), place, window, cx);
+            }
+            Ask::Diff { machine: id, target, path } => {
                 let Some(machine) = self.machine(&id, cx) else {
                     return;
                 };
                 let place = self.place();
-                self.push(cx.new(|cx| file::FileScreen::new(machine, project, path, cx)), place, window, cx);
+                self.push(cx.new(|cx| file::FileScreen::diff(machine, target, path, window, cx)), place, window, cx);
+            }
+            Ask::File { machine: id, target, path } => {
+                let Some(machine) = self.machine(&id, cx) else {
+                    return;
+                };
+                let place = self.place();
+                self.push(cx.new(|cx| file::FileScreen::new(machine, target, path, window, cx)), place, window, cx);
             }
         }
     }
@@ -353,7 +435,7 @@ impl Phone {
         });
         let backed = screen.downgrade();
         let go_back = Box::new(move |window: &mut Window, cx: &mut App| backed.update(cx, |screen, cx| screen.go_back(window, cx)).unwrap_or(false));
-        self.screens.push(Screen { view: screen.into(), place, visible: false, tell_visible, go_back, _asks: asks });
+        self.screens.push(Screen { view: screen.into(), animate_whole_screen: S::ANIMATE_WHOLE_SCREEN, place, visible: false, tell_visible, go_back, _asks: asks });
         self.visited(cx);
     }
 
@@ -413,33 +495,32 @@ impl Render for Phone {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let p = Palette::of(cx);
         let covered = window.insets().effective();
+        let (banner_height, banner) = self.notification(&p, window, cx);
         let leaving = self.leaving.is_some().then(|| ui::toast("leaving", "Press back again to exit", covered.bottom, &p));
         div()
             .relative()
             .size_full()
+            .flex().flex_col()
             .track_focus(&self.focus)
-            .key_context(CONTEXT)
-            .on_action(cx.listener(|phone, _: &GoBack, window, cx| phone.back(window, cx)))
             .pt(covered.top)
             .pb(covered.bottom)
             .pl(covered.left)
             .pr(covered.right)
             .bg(p.background)
             .text_color(p.foreground)
-            .children(self.screens.last().map(|screen| screen.view.clone()))
+            .child(code_code_touch_kit::sheet_scroll_guard(window, cx))
+            .child(self.edge_swipe(banner_height, cx))
+            .children(banner)
+            .child(div().relative().flex_1().min_h_0().w_full()
+                .children(self.screens.last().map(Screen::content))
+                .children(self.thread_drawer(banner_height, window, cx)))
             .children(leaving)
     }
 }
 
-/// Back (Escape) while a dialog or a sheet is open closes the one on top,
-/// through what holds the keys there, and the key stays with the app. A
-/// sheet's own Escape closes it too, but then lets the key go on as if nothing
-/// took it, and Android closes the app for a Back nothing took.
-fn close_overlay_on_back(event: &KeystrokeEvent, window: &mut Window, cx: &mut App) {
-    if event.keystroke.key == "escape" && (window.has_active_dialog(cx) || window.has_active_sheet(cx)) {
-        window.dispatch_action(Box::new(Cancel), cx);
-        cx.stop_propagation();
-    }
+/// Android sends the system Back button and gesture as plain Escape.
+fn is_back(event: &KeystrokeEvent) -> bool {
+    event.keystroke.key == "escape" && !event.keystroke.modifiers.modified()
 }
 
 /// The folder the Lead of the machine `session` reaches works in, its home

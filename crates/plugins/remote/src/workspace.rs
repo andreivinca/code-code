@@ -6,9 +6,10 @@ use std::future::ready;
 use std::path::PathBuf;
 use std::rc::Rc;
 
-use code_code_core::events::{Event, FrontendId, WorkspaceId};
-use code_code_core::plugin::remote::{Connection, LocalFuture, RemoteProject, RemoteProjectInfo, RemoteWorkspace};
+use code_code_core::events::{FrontendId, WorkspaceId};
+use code_code_core::plugin::remote::{Connection, LocalFuture, RemoteProject, RemoteProjectInfo, RemoteWorkspace, ThreadTarget};
 use code_code_core::plugin::view::{Form, FormValues};
+use code_code_core::plugin::{PreparedThread, ThreadChoices};
 use code_code_core::runtime::{self, Model};
 use code_code_core::workspace::{Command, Pending, WorkspaceState};
 use serde::{Deserialize, Serialize};
@@ -16,9 +17,10 @@ use serde_json::Value;
 
 use crate::host::Host;
 use crate::hosts::Reach;
-use crate::replica::Replica;
+use crate::replica::{CopyOf, Replica};
 
-/// A project's workspace of another machine's code-code.
+/// A project's workspace of another machine's code-code, or the one a thread of the
+/// project's chat works in there.
 pub(crate) struct CodeCodeWorkspace {
     replica: Model<Replica>,
     /// The machine's name here: as `ssh` names it, after the machines it is reached through.
@@ -42,7 +44,7 @@ pub(crate) struct Saved {
 impl CodeCodeWorkspace {
     /// Project `project` of `machine`, for the project list; it connects when shown.
     pub(crate) fn project(machine: &str, project: RemoteProjectInfo, reach: &Reach) -> RemoteProject {
-        let replica = Model::new(Replica::new(machine, project.path.clone()));
+        let replica = Model::new(Replica::new(machine, project.path.clone(), CopyOf::Project));
         let workspace = Rc::new(Self { replica, machine: machine.to_string(), project: project.clone(), reach: reach.clone() });
         RemoteProject { info: project, workspace }
     }
@@ -89,21 +91,13 @@ impl RemoteWorkspace for CodeCodeWorkspace {
             return;
         }
         let host = self.reach.host(&self.machine);
-        self.replica.update(Replica::reconnect);
-        let (replica, events) = (self.replica.clone(), self.reach.events.clone());
-        runtime::spawn(async move {
-            if let Err(error) = host.attach(&replica).await {
-                replica.update(|replica| replica.go_offline(format!("{error:#}")));
-                events.emit(Event::WorkspaceChanged(replica.read().id()));
-            }
-        })
-        .detach();
+        runtime::spawn(host.attach(&self.replica)).detach();
     }
 
     fn disconnect(&self) {
-        let replica = self.replica.read();
-        if let (Some(host), Some(id)) = (replica.host(), replica.remote_id()) {
-            host.detach(id);
+        let host = self.replica.read().host().cloned();
+        if let Some(host) = host {
+            host.detach(&self.replica);
         }
     }
 
@@ -113,8 +107,47 @@ impl RemoteWorkspace for CodeCodeWorkspace {
     }
 
     fn call_tool(&self, name: String, args: Value) -> LocalFuture<anyhow::Result<Value>> {
+        match self.replica.read().of().clone() {
+            CopyOf::Project => {
+                let host = self.reach.host(&self.machine);
+                Box::pin(async move { host.call_tool(name, args).await })
+            }
+            CopyOf::Thread(Some(target)) => self.call_thread_tool(target, name, args),
+            CopyOf::Thread(None) => Box::pin(async { anyhow::bail!("No thread of the chat works in this workspace any more") }),
+        }
+    }
+
+    fn call_thread_tool(&self, target: ThreadTarget, name: String, args: Value) -> LocalFuture<anyhow::Result<Value>> {
         let host = self.reach.host(&self.machine);
-        Box::pin(async move { host.call_tool(name, args).await })
+        let path = self.project.path.clone();
+        Box::pin(async move { host.call_thread_tool(path, target, name, args).await })
+    }
+
+    fn thread_workspace(&self, target: ThreadTarget) -> Rc<dyn RemoteWorkspace> {
+        let replica = Model::new(Replica::new(&self.machine, self.project.path.clone(), CopyOf::Thread(Some(target))));
+        Rc::new(Self { replica, machine: self.machine.clone(), project: self.project.clone(), reach: self.reach.clone() })
+    }
+
+    fn retarget(&self, target: Option<ThreadTarget>) {
+        self.replica.update(|replica| replica.retarget(target));
+    }
+
+    fn new_thread(&self) -> LocalFuture<anyhow::Result<Value>> {
+        let host = self.reach.host(&self.machine);
+        let path = self.project.path.clone();
+        Box::pin(async move { host.new_thread(path).await })
+    }
+
+    fn thread_choices(&self) -> LocalFuture<anyhow::Result<Option<ThreadChoices>>> {
+        let host = self.reach.host(&self.machine);
+        let path = self.project.path.clone();
+        Box::pin(async move { host.thread_choices(path).await })
+    }
+
+    fn configure_thread(&self, choice: String, values: FormValues) -> LocalFuture<anyhow::Result<PreparedThread>> {
+        let host = self.reach.host(&self.machine);
+        let path = self.project.path.clone();
+        Box::pin(async move { host.configure_thread(path, choice, values).await })
     }
 
     fn open_project(&self, path: PathBuf) -> LocalFuture<anyhow::Result<RemoteProject>> {

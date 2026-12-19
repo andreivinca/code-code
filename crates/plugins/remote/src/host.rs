@@ -14,8 +14,9 @@ use std::time::Duration;
 
 use code_code_core::chat::ChatLink;
 use code_code_core::events::{DocumentId, Event, Events, FrontendId, WorkspaceId};
-use code_code_core::plugin::remote::{Connection, Opening, RemoteProjectInfo};
+use code_code_core::plugin::remote::{Connection, LocalFuture, Opening, RemoteCloseReview, RemoteProjectInfo, ReviewedClose, ThreadTarget};
 use code_code_core::plugin::view::{Form, FormValues};
+use code_code_core::plugin::{PreparedThread, ThreadChoices};
 use code_code_core::runtime::{self, Model, WeakModel};
 use code_code_core::workspace::{Command as WorkspaceCommand, Pending, WorkspaceState as _};
 use code_code_remote_protocol::{self as protocol, ClientMessage, Listing, Request, Response, ServerMessage};
@@ -25,7 +26,7 @@ use smol::channel::{Receiver, Sender, bounded, unbounded};
 use crate::askpass::Askpass;
 use crate::connect::{Ending, Ssh};
 use crate::forward::{local_port, wait_for_port};
-use crate::replica::{Replica, TextEdit};
+use crate::replica::{CopyOf, Replica, TextEdit};
 use crate::transport::{Incoming, SshConnection, SshLink, Transport, TunnelLink, spawn_connection};
 
 /// How long the machine gets to answer a request that it answers at once, once
@@ -45,10 +46,17 @@ pub struct Host {
     next_request: Cell<u64>,
     /// The requests the machine has not answered yet, by request id.
     pending: RefCell<HashMap<u64, PendingRequest>>,
-    /// The copies of the attached workspaces, by the ids the other machine gave them.
-    workspaces: RefCell<HashMap<WorkspaceId, WeakModel<Replica>>>,
+    /// The copies of the attached workspaces, by the ids the other machine gave them:
+    /// one each, unless copies of different places there were attached to what turned
+    /// out to be one workspace, which then all take its changes. The machine sends a
+    /// workspace's changes until each attach of it was detached.
+    workspaces: RefCell<HashMap<WorkspaceId, Vec<WeakModel<Replica>>>>,
     /// Who this machine is to the other one, once it said so.
     frontend: Cell<Option<FrontendId>>,
+    /// Closed once the machine said who it is, or the connection ended: what waits for
+    /// that ([`Self::welcomed`]) waits on it.
+    welcoming: Sender<()>,
+    welcomed: Receiver<()>,
     /// Why the connection ended, once it has.
     ended: RefCell<Option<Ending>>,
     /// The computer the machine is, once it said (`me@workpc`).
@@ -61,6 +69,9 @@ pub struct Host {
     forms: RefCell<Vec<(String, Form)>>,
     /// The warning to show when its code-code speaks another protocol, once it said.
     mismatch: RefCell<Option<String>>,
+    /// The protocol its code-code speaks, once it said; `None` too from code-codes
+    /// older than the number.
+    protocol: Cell<Option<u32>>,
     /// Where the machine's list of projects goes each time it changes, while this
     /// connection follows it.
     projects: Followed<Vec<RemoteProjectInfo>>,
@@ -89,15 +100,32 @@ struct PendingRequest {
 /// What the answer to a request does here as soon as it arrives, before whatever
 /// the machine says next is read.
 enum Then {
-    /// A request that attaches a workspace: the copy to fill once answered.
-    Attach(WeakModel<Replica>),
+    /// A request that attaches a workspace: the copy to fill once answered, and what
+    /// the copy was of when asked, which it is to be still.
+    Attach(Attachment, CopyOf),
     /// A request that opens a tunnel: where what comes through it goes.
     OpenTunnel(Sender<Incoming>),
     /// A request that opens a chat: where the frames the host says go.
     OpenChat(Sender<String>),
     /// An edit of a document's text: the copy that shows the document unsaved until
     /// the edit is answered.
-    Edit(WeakModel<Replica>, DocumentId),
+    Edit(Attachment, DocumentId),
+}
+
+/// A response belongs to the attachment that sent the request.
+struct Attachment {
+    copy: WeakModel<Replica>,
+    generation: u64,
+}
+
+impl Attachment {
+    fn of(copy: &Model<Replica>) -> Self {
+        Self { copy: copy.downgrade(), generation: copy.read().generation() }
+    }
+
+    fn upgrade(&self) -> Option<Model<Replica>> {
+        self.copy.upgrade().filter(|copy| copy.read().generation() == self.generation)
+    }
 }
 
 /// Where a list the machine sends each time it changes goes, while the connection
@@ -156,6 +184,7 @@ impl Host {
     /// The connection to `machine` that sends what goes to `out`, `transport` carrying it,
     /// and takes what comes from `incoming`.
     fn start_with(machine: &str, out: Sender<Value>, incoming: Receiver<Incoming>, transport: Transport, events: Events) -> Rc<Self> {
+        let (welcoming, welcomed) = bounded(1);
         let host = Rc::new(Self {
             machine: machine.to_string(),
             out,
@@ -163,12 +192,15 @@ impl Host {
             pending: RefCell::new(HashMap::new()),
             workspaces: RefCell::new(HashMap::new()),
             frontend: Cell::new(None),
+            welcoming,
+            welcomed,
             ended: RefCell::new(None),
             computer: RefCell::new(None),
             home: RefCell::new(None),
             openings: RefCell::new(Vec::new()),
             forms: RefCell::new(Vec::new()),
             mismatch: RefCell::new(None),
+            protocol: Cell::new(None),
             projects: Followed::new(),
             machines: Followed::new(),
             tunnels: RefCell::new(HashMap::new()),
@@ -290,6 +322,29 @@ impl Host {
             }
         }
         answer
+    }
+
+    /// Wait until the machine said who it is, and so which protocol it speaks; fails
+    /// when the connection ended first.
+    async fn welcomed(&self) -> anyhow::Result<()> {
+        let _ = self.welcomed.recv().await;
+        match self.ended_because() {
+            Some(reason) => anyhow::bail!("{reason}"),
+            None => Ok(()),
+        }
+    }
+
+    /// Whether the machine's code-code speaks [`protocol::VALIDATED_THREADS`], once it said.
+    async fn validates_threads(&self) -> anyhow::Result<bool> {
+        self.welcomed().await?;
+        Ok(protocol::validates_threads(self.protocol.get()))
+    }
+
+    /// Fail without asking anything when the machine's code-code is too old for
+    /// `doing`, which needs [`protocol::VALIDATED_THREADS`].
+    async fn ensure_validated(&self, doing: &str) -> anyhow::Result<()> {
+        anyhow::ensure!(self.validates_threads().await?, "{} runs a code-code too old to {doing}: update code-code there", self.machine);
+        Ok(())
     }
 
     async fn ask(answer: Answer) -> anyhow::Result<Response> {
@@ -430,9 +485,31 @@ impl Host {
     }
 
     /// Close the project at `path` there; one with unsaved changes only when `discard`
-    /// says to throw them away.
+    /// says to throw them away, as a review there for this call finds them, when the
+    /// machine reviews them.
     pub async fn close_project(&self, path: PathBuf, discard: bool) -> anyhow::Result<()> {
+        if discard && let Some(review) = self.review_close(path.clone()).await? {
+            return self.close_reviewed(review.review, ReviewedClose::Discard).await;
+        }
         self.ask_in_time(self.request(Request::CloseProject { path, discard })).await.map(|_| ())
+    }
+
+    /// What the project at `path` there has unsaved in all its workspaces, reviewed
+    /// there to close it by; `None` when the machine's code-code is too old to review.
+    pub async fn review_close(&self, path: PathBuf) -> anyhow::Result<Option<RemoteCloseReview>> {
+        if !self.validates_threads().await? {
+            return Ok(None);
+        }
+        match self.ask_in_time(self.request(Request::ReviewClose { path })).await? {
+            Response::CloseReview(review) => Ok(Some(review)),
+            _ => anyhow::bail!("Unexpected answer to a review"),
+        }
+    }
+
+    /// Close the project the review `review` reviewed there, as `how` says.
+    pub async fn close_reviewed(&self, review: u64, how: ReviewedClose) -> anyhow::Result<()> {
+        self.ensure_validated("close a project as reviewed").await?;
+        Self::ask(self.request(Request::CloseReviewed { review, how })).await.map(drop)
     }
 
     /// The project at `path` there, added to that machine's list if need be.
@@ -482,23 +559,64 @@ impl Host {
         }
     }
 
-    /// Show in `copy` the workspace it is the copy of there, kept up to date from now on.
-    pub(crate) async fn attach(self: &Rc<Self>, copy: &Model<Replica>) -> anyhow::Result<()> {
-        copy.update(|copy| copy.set_host(self.clone()));
-        let answer = self.request_attach(copy);
+    /// Show in `copy` the workspace it is the copy of there, kept up to date from now
+    /// on; a thread's only from a machine that checks where the thread works.
+    pub(crate) fn attach(self: &Rc<Self>, copy: &Model<Replica>) -> LocalFuture<anyhow::Result<()>> {
+        copy.update(|copy| copy.reconnect(self.clone()));
+        let (host, copy, generation) = (self.clone(), copy.clone(), copy.read().generation());
+        Box::pin(async move {
+            let result = host.start_attach(&copy, generation).await;
+            if let Err(error) = &result && copy.read().generation() == generation {
+                copy.update(|copy| copy.go_offline(format!("{error:#}")));
+                host.events.emit(Event::WorkspaceChanged(copy.read().id()));
+            }
+            result
+        })
+    }
+
+    async fn start_attach(&self, copy: &Model<Replica>, generation: u64) -> anyhow::Result<()> {
+        if *copy.read().of() != CopyOf::Project {
+            self.ensure_validated("show a chat thread's workspace").await?;
+        }
+        anyhow::ensure!(copy.read().generation() == generation, "The workspace was disconnected");
+        let answer = self.request_attach(copy)?;
         self.ask_in_time(answer).await.map(|_| ())
     }
 
     /// Ask for the workspace `copy` is the copy of; the answer fills the copy as soon
-    /// as it arrives.
-    fn request_attach(&self, copy: &Model<Replica>) -> Answer {
-        let path = copy.read().path().to_path_buf();
-        self.request_then(Request::Attach { path }, Then::Attach(copy.downgrade()))
+    /// as it arrives. A thread's is asked as of the revision the copy was found at.
+    fn request_attach(&self, copy: &Model<Replica>) -> anyhow::Result<Answer> {
+        let (path, asked) = (copy.read().path().to_path_buf(), copy.read().of().clone());
+        let request = match &asked {
+            CopyOf::Project => Request::Attach { path },
+            CopyOf::Thread(Some(target)) => Request::AttachThread { project_path: path, thread_id: target.thread.clone(), expected_revision: Some(target.revision) },
+            CopyOf::Thread(None) => anyhow::bail!("No thread of the chat works in this workspace any more"),
+        };
+        Ok(self.request_then(request, Then::Attach(Attachment::of(copy), asked)))
     }
 
-    /// Stop showing the workspace the other machine knows as `workspace`.
-    pub(crate) fn detach(&self, workspace: WorkspaceId) {
-        self.workspaces.borrow_mut().remove(&workspace);
+    /// Stop showing in `copy` the workspace it was attached to.
+    pub(crate) fn detach(&self, copy: &Model<Replica>) {
+        let workspace = copy.read().remote_id();
+        copy.update(Replica::disconnect);
+        if let Some(workspace) = workspace {
+            self.release(workspace, Some(copy));
+        }
+    }
+
+    /// Detach the workspace the other machine knows as `workspace` once, for `copy`, if
+    /// it was attached for a copy still here: the machine goes on sending it while
+    /// another attach of it holds.
+    fn release(&self, workspace: WorkspaceId, copy: Option<&Model<Replica>>) {
+        {
+            let mut workspaces = self.workspaces.borrow_mut();
+            if let (Some(copies), Some(copy)) = (workspaces.get_mut(&workspace), copy) {
+                copies.retain(|kept| kept.upgrade().is_some_and(|kept| kept != *copy));
+                if copies.is_empty() {
+                    workspaces.remove(&workspace);
+                }
+            }
+        }
         drop(self.request(Request::Detach { workspace }));
     }
 
@@ -510,6 +628,62 @@ impl Host {
         }
     }
 
+    /// Run MCP tool `name` there, on the workspace the thread of `target` of the chat of
+    /// the project at `path` works in, while it still works there at that revision.
+    pub async fn call_thread_tool(&self, path: PathBuf, target: ThreadTarget, name: String, args: Value) -> anyhow::Result<Value> {
+        self.ensure_validated("run a tool in a chat thread's workspace").await?;
+        let ThreadTarget { thread, revision } = target;
+        let answer = self.request(Request::ThreadTool { project_path: path, thread_id: thread, name, args, expected_revision: Some(revision) });
+        match Self::ask(answer).await? {
+            Response::Tool(value) => Ok(value),
+            _ => anyhow::bail!("Unexpected answer to a tool call"),
+        }
+    }
+
+    /// What a person's new thread of the chat of the project at `path` there is made
+    /// with, as the project's plugin there proposes it.
+    pub async fn new_thread(&self, path: PathBuf) -> anyhow::Result<Value> {
+        let answer = self.request(Request::NewThread { project_path: path });
+        match Self::ask(answer).await.map_err(|error| self.explained(error, true))? {
+            Response::NewThread(value) => Ok(value),
+            _ => anyhow::bail!("Unexpected answer to a new thread"),
+        }
+    }
+
+    /// The workspaces a new thread of the chat of the project at `path` there can work
+    /// in, as the project's plugin there offers them now; `None` when code-code there is
+    /// too old to list them.
+    pub async fn thread_choices(&self, path: PathBuf) -> anyhow::Result<Option<ThreadChoices>> {
+        if !self.validates_threads().await? {
+            return Ok(None);
+        }
+        let answer = self.request(Request::ThreadChoices { project_path: path });
+        match Self::ask(answer).await? {
+            Response::ThreadChoices(choices) => Ok(Some(choices)),
+            _ => anyhow::bail!("Unexpected answer to a thread's choices"),
+        }
+    }
+
+    /// The workspace of a person's new thread of the chat of the project at `path`
+    /// there, of the choice `choice`, set up there with `values` of its form.
+    pub async fn configure_thread(&self, path: PathBuf, choice: String, values: FormValues) -> anyhow::Result<PreparedThread> {
+        self.ensure_validated("set up a thread's workspace").await?;
+        let answer = self.request(Request::ConfigureThread { project_path: path, choice, values });
+        match Self::ask(answer).await? {
+            Response::PreparedThread(prepared) => Ok(prepared),
+            _ => anyhow::bail!("Unexpected answer to a thread's workspace"),
+        }
+    }
+
+    /// Why a request failed, `error` as the machine said it: for a request about a
+    /// chat thread's workspace (`of_thread`) to a code-code too old to show one, that.
+    fn explained(&self, error: anyhow::Error, of_thread: bool) -> anyhow::Error {
+        if !of_thread || protocol::shows_threads(self.protocol.get()) {
+            return error;
+        }
+        anyhow::anyhow!("{} runs a code-code too old to show a chat thread's workspace: update code-code there ({error:#})", self.machine)
+    }
+
     /// Send a frontend's command to the workspace `copy` shows. An editor's new text
     /// travels as the change it made, and the copy takes it at once.
     pub(crate) fn send(&self, copy: &Model<Replica>, command: WorkspaceCommand) -> Pending {
@@ -519,7 +693,7 @@ impl Host {
         let answer = match command {
             WorkspaceCommand::SetDocumentText { id, text } => {
                 let TextEdit { base, delta } = copy.update(|copy| copy.edit(id, text));
-                self.request_then(Request::EditDocument { workspace, id, base, delta }, Then::Edit(copy.downgrade(), id))
+                self.request_then(Request::EditDocument { workspace, id, base, delta }, Then::Edit(Attachment::of(copy), id))
             }
             command => self.request(Request::Command { workspace, command }),
         };
@@ -533,41 +707,44 @@ impl Host {
 
     fn on_message(&self, message: ServerMessage) {
         match message {
-            ServerMessage::Welcome { version, frontend, computer, home, protocol, openings, forms } => {
+            ServerMessage::Welcome { version, frontend, computer, home, protocol, openings, forms, .. } => {
                 *self.mismatch.borrow_mut() = protocol::mismatch(&version, protocol);
+                self.protocol.set(protocol);
                 self.frontend.set(Some(frontend));
                 *self.computer.borrow_mut() = Some(computer).filter(|computer| !computer.is_empty());
                 *self.home.borrow_mut() = home;
                 *self.openings.borrow_mut() = openings;
                 *self.forms.borrow_mut() = forms;
+                self.welcoming.close();
                 self.events.emit(Event::ProjectsChanged);
             }
             ServerMessage::Response { id, result } => self.on_response(id, result),
             ServerMessage::Update { workspace, update } => {
-                let Some(copy) = self.copy(workspace) else {
-                    return;
-                };
                 let workspace_changed = update.changes_more_than_the_screens();
                 let screened = update.screened_terminals();
-                let applied = copy.update(|copy| copy.apply(*update));
-                let local = copy.read().id();
-                if applied.is_err() {
-                    self.resync(&copy);
-                }
-                if workspace_changed || applied.is_err() {
-                    self.events.emit(Event::WorkspaceChanged(local));
-                }
-                for terminal in screened {
-                    self.events.emit(Event::TerminalChanged { workspace: local, terminal });
+                let copies = self.copies(workspace);
+                let count = copies.len();
+                for (copy, update) in copies.into_iter().zip(std::iter::repeat_n(*update, count)) {
+                    let applied = copy.update(|copy| copy.apply(update));
+                    let local = copy.read().id();
+                    if applied.is_err() {
+                        self.resync(&copy);
+                    }
+                    if workspace_changed || applied.is_err() {
+                        self.events.emit(Event::WorkspaceChanged(local));
+                    }
+                    for terminal in &screened {
+                        self.events.emit(Event::TerminalChanged { workspace: local, terminal: *terminal });
+                    }
                 }
             }
             ServerMessage::DiskChanged { workspace, structure } => {
-                if let Some(copy) = self.copy(workspace) {
+                for copy in self.copies(workspace) {
                     self.events.emit(Event::DiskChanged { workspace: copy.read().id(), structure });
                 }
             }
             ServerMessage::Closed { workspace } => {
-                if let Some(copy) = self.copy(workspace) {
+                for copy in self.copies(workspace) {
                     copy.update(|copy| copy.go_offline("the project was closed there".into()));
                     self.events.emit(Event::WorkspaceChanged(copy.read().id()));
                 }
@@ -580,6 +757,7 @@ impl Host {
                     let _ = to.try_send(Incoming::Message(message));
                 }
             }
+            ServerMessage::TerminalFrame { .. } => {}
             ServerMessage::TunnelEnded { tunnel, reason, program_missing } => {
                 if let Some(to) = self.tunnels.borrow_mut().remove(&tunnel) {
                     let _ = to.try_send(Incoming::Ended(Ending { reason, program_missing }));
@@ -596,7 +774,7 @@ impl Host {
             ServerMessage::OpenUrl(url) => self.open_url(url),
             ServerMessage::CopyToClipboard(text) => self.events.emit(Event::CopyToClipboard(text)),
             ServerMessage::Error { workspace, title, message } => {
-                if let Some(copy) = self.copy(workspace) {
+                if let Some(copy) = self.copies(workspace).first() {
                     self.events.emit(Event::Error { workspace: Some(copy.read().id()), title, message });
                 }
             }
@@ -610,11 +788,14 @@ impl Host {
             return;
         };
         match then {
-            Some(Then::Attach(copy)) => {
-                if let Some(copy) = copy.upgrade() {
-                    self.on_attached(&copy, &result);
+            Some(Then::Attach(copy, asked)) => match copy.upgrade() {
+                Some(copy) => self.on_attached(&copy, &asked, &result),
+                None => {
+                    if let Ok(Response::Attached { workspace, .. }) = &result {
+                        self.release(*workspace, None);
+                    }
                 }
-            }
+            },
             Some(Then::OpenTunnel(to)) => self.on_tunnel_opened(to, &result),
             Some(Then::OpenChat(to)) => {
                 if let Ok(Response::Chat { chat }) = &result {
@@ -643,11 +824,31 @@ impl Host {
         }
     }
 
-    /// The other machine answered an attach: the copy shows that workspace from now on.
-    fn on_attached(&self, copy: &Model<Replica>, result: &Result<Response, String>) {
+    /// The other machine answered an attach of `copy` as `asked`: the copy shows that
+    /// workspace from now on, unless it no longer attaches as it asked, or the answer is
+    /// of another revision: then it lets go of it and attaches again as it is now.
+    fn on_attached(&self, copy: &Model<Replica>, asked: &CopyOf, result: &Result<Response, String>) {
         match result {
-            Ok(Response::Attached { workspace }) => {
-                self.workspaces.borrow_mut().insert(*workspace, copy.downgrade());
+            Ok(Response::Attached { workspace, revision }) => {
+                let answered = match asked {
+                    CopyOf::Project => true,
+                    CopyOf::Thread(target) => target.as_ref().map(|target| target.revision) == *revision,
+                };
+                if !answered || copy.read().of() != asked {
+                    self.release(*workspace, None);
+                    self.attach_again(copy);
+                    return;
+                }
+                let before = copy.read().remote_id().filter(|before| before != workspace);
+                if let Some(before) = before {
+                    self.release(before, Some(copy));
+                }
+                let mut workspaces = self.workspaces.borrow_mut();
+                let copies = workspaces.entry(*workspace).or_default();
+                if !copies.iter().any(|kept| kept.upgrade().is_some_and(|kept| kept == *copy)) {
+                    copies.push(copy.downgrade());
+                }
+                drop(workspaces);
                 copy.update(|copy| copy.attached(*workspace, self.frontend.get()));
             }
             Ok(_) => copy.update(|copy| copy.go_offline("unexpected answer".into())),
@@ -675,13 +876,27 @@ impl Host {
         }
     }
 
-    /// The copy no longer matches: attach again, which sends all of it.
+    /// The copy no longer matches: let go of what it shows and attach it again, which
+    /// sends all of it.
     fn resync(&self, copy: &Model<Replica>) {
-        drop(self.request_attach(copy));
+        let Some(host) = copy.read().host().cloned() else {
+            return;
+        };
+        self.detach(copy);
+        runtime::spawn(host.attach(copy)).detach();
     }
 
-    fn copy(&self, workspace: WorkspaceId) -> Option<Model<Replica>> {
-        self.workspaces.borrow().get(&workspace).and_then(WeakModel::upgrade)
+    /// Attach `copy` again as it is now; it goes offline, saying why, when it cannot.
+    fn attach_again(&self, copy: &Model<Replica>) {
+        if let Err(error) = self.request_attach(copy) {
+            copy.update(|copy| copy.go_offline(format!("{error:#}")));
+            self.events.emit(Event::WorkspaceChanged(copy.read().id()));
+        }
+    }
+
+    /// The copies of the workspace the other machine knows as `workspace`.
+    fn copies(&self, workspace: WorkspaceId) -> Vec<Model<Replica>> {
+        self.workspaces.borrow().get(&workspace).map(|copies| copies.iter().filter_map(WeakModel::upgrade).collect()).unwrap_or_default()
     }
 
     /// The connection ended: requests fail and the attached workspaces go offline.
@@ -697,7 +912,7 @@ impl Host {
         for PendingRequest { reply, then } in pending {
             let _ = reply.try_send(Err(reason.clone()));
             match then {
-                Some(Then::Attach(copy)) => attaching.extend(copy.upgrade()),
+                Some(Then::Attach(copy, _)) => attaching.extend(copy.upgrade()),
                 Some(Then::OpenTunnel(to)) => opening.push(to),
                 Some(Then::Edit(copy, id)) => {
                     if let Some(copy) = copy.upgrade() {
@@ -713,7 +928,8 @@ impl Host {
         for to in tunnels {
             let _ = to.try_send(Incoming::Ended(Ending::because(through_it.clone())));
         }
-        let copies: Vec<_> = self.workspaces.borrow_mut().drain().filter_map(|(_, weak)| weak.upgrade()).collect();
+        self.welcoming.close();
+        let copies: Vec<_> = self.workspaces.borrow_mut().drain().flat_map(|(_, copies)| copies).filter_map(|weak| weak.upgrade()).collect();
         let shown = !copies.is_empty() || !attaching.is_empty();
         for copy in copies.into_iter().chain(attaching) {
             copy.update(|copy| copy.go_offline(reason.clone()));
@@ -743,5 +959,244 @@ impl Host {
             events.emit(Event::OpenUrl(url));
         })
         .detach();
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use std::path::{Path, PathBuf};
+    use std::rc::Rc;
+    use std::time::Duration;
+
+    use code_code_core::Ide;
+    use code_code_core::events::{Events, FrontendId};
+    use code_code_core::ide::{ThreadBinding, ThreadCheckout};
+    use code_code_core::paths;
+    use code_code_core::plugin::fixture::{self, NotebookPlugin};
+    use code_code_core::plugin::remote::{AgentTools, Connection, ThreadTarget};
+    use code_code_core::plugin::{Plugins, Provisioning};
+    use code_code_core::runtime::{self, Model};
+    use code_code_core::workspace::WorkspaceState as _;
+    use code_code_remote_protocol::{self as protocol, ServerMessage};
+    use serde_json::Value;
+    use smol::channel::{Receiver, unbounded};
+
+    use super::Host;
+    use crate::replica::{CopyOf, Replica};
+    use crate::server::{Threads, own_notebook, session_in_process};
+    use crate::transport::{Incoming, Transport};
+
+    /// A notebook project open on the machine there, whose threads `t1` and `t2` share
+    /// its own workspace.
+    struct There {
+        dir: PathBuf,
+        ide: Model<Ide>,
+    }
+
+    impl There {
+        fn new(name: &str) -> Self {
+            let dir = std::env::temp_dir().join(format!("code-code-host-{name}-{}", std::process::id()));
+            let _ = std::fs::remove_dir_all(&dir);
+            std::fs::create_dir_all(&dir).unwrap();
+            let dir = paths::canonical(&dir).unwrap();
+            std::fs::write(dir.join(fixture::MARKER), "").unwrap();
+            let ide = Ide::in_memory(Plugins::new(vec![Box::new(NotebookPlugin)], Vec::new()));
+            ide.update(|ide| ide.open_project(dir.clone())).unwrap();
+            Self { dir, ide }
+        }
+
+        /// The threads of the project's chat, as the chat's host there keeps them.
+        fn tools(&self) -> Rc<dyn AgentTools> {
+            let shared = |thread: &str| ThreadBinding { provisioning: Provisioning::ReuseOriginal, ..own_notebook(thread, &self.dir) };
+            Rc::new(Threads(vec![shared("t1"), shared("t2")]))
+        }
+
+        /// A connection to a session of the machine there, in this process.
+        fn connected(&self) -> Rc<Host> {
+            self.connected_with(self.tools())
+        }
+
+        fn connected_with(&self, tools: Rc<dyn AgentTools>) -> Rc<Host> {
+            let (to_session, from_session) = session_in_process(&self.ide, tools);
+            let _ = to_session.try_send(protocol::hello());
+            let (out, outgoing) = unbounded::<Value>();
+            let (to_host, incoming) = unbounded::<Incoming>();
+            runtime::spawn(async move {
+                while let Ok(message) = outgoing.recv().await {
+                    if to_session.send(message).await.is_err() {
+                        break;
+                    }
+                }
+            })
+            .detach();
+            runtime::spawn(async move {
+                while let Ok(message) = from_session.recv().await {
+                    if to_host.send(Incoming::Message(message)).await.is_err() {
+                        break;
+                    }
+                }
+            })
+            .detach();
+            Host::start_with("box", out, incoming, Transport::InProcess, Events::default())
+        }
+
+        /// A copy here of the workspace thread `thread` works in there, at `revision`.
+        fn copy_of(&self, thread: &str, revision: u64) -> Model<Replica> {
+            Model::new(Replica::new("box", self.dir.clone(), CopyOf::Thread(Some(ThreadTarget { thread: thread.into(), revision }))))
+        }
+
+        /// Change a file of the project there, unsaved.
+        fn edit(&self, name: &str) -> PathBuf {
+            let file = self.dir.join(name);
+            std::fs::write(&file, "saved").unwrap();
+            let workspace = self.ide.update(|ide| ide.loaded_workspace(0)).unwrap();
+            workspace.update(|w| w.write_file(&file, "unsaved".into(), false, FrontendId::next())).unwrap();
+            file
+        }
+    }
+
+    impl Drop for There {
+        fn drop(&mut self) {
+            let _ = std::fs::remove_dir_all(&self.dir);
+        }
+    }
+
+    /// Whether `copy` shows the document at `path`, once the machine sent it, waiting
+    /// a while for it.
+    fn shows(copy: &Model<Replica>, path: &Path) -> bool {
+        runtime::block_on(async {
+            for _ in 0..100 {
+                if copy.read().docs().iter().any(|doc| doc.path == path) {
+                    return true;
+                }
+                runtime::sleep(Duration::from_millis(10)).await;
+            }
+            false
+        })
+    }
+
+    #[test]
+    fn copies_attached_to_one_workspace_there_follow_it_until_the_last_lets_go() {
+        let there = There::new("shared");
+        let host = there.connected();
+        let (one, two) = (there.copy_of("t1", 1), there.copy_of("t2", 1));
+        runtime::block_on(host.attach(&one)).unwrap();
+        runtime::block_on(host.attach(&two)).unwrap();
+        assert_eq!(one.read().remote_id(), two.read().remote_id(), "the threads share the project's workspace there");
+
+        let first = there.edit("first.txt");
+        assert!(shows(&one, &first) && shows(&two, &first), "a copy missed a change");
+        host.detach(&one);
+        assert!(runtime::block_on(host.send(&one, super::WorkspaceCommand::SaveAll)).is_err());
+        assert_eq!(std::fs::read_to_string(&first).unwrap(), "saved");
+        let second = there.edit("second.txt");
+        assert!(shows(&two, &second), "letting go of one copy stopped the other");
+        assert!(!shows(&one, &second), "a copy let go of still followed");
+    }
+
+    #[test]
+    fn two_clients_edit_different_checkouts_of_one_project() {
+        let there = There::new("checkouts");
+        let git = |args: &[&str]| {
+            let output = std::process::Command::new("git").current_dir(&there.dir)
+                .args(["-c", "user.name=Test", "-c", "user.email=test@example.com"]).args(args).output().unwrap();
+            assert!(output.status.success(), "git {args:?}: {}", String::from_utf8_lossy(&output.stderr));
+        };
+        git(&["init", "-q", "-b", "main"]);
+        std::fs::write(there.dir.join("note.txt"), "original").unwrap();
+        git(&["add", "-A"]);
+        git(&["commit", "-q", "-m", "first"]);
+        let checkout = |name: &str| {
+            git(&["worktree", "add", "-q", "-b", name, name]);
+            let worktree = there.dir.join(name);
+            ThreadBinding {
+                provisioning: Provisioning::MappedCheckout,
+                choice: "worktree".into(),
+                cwd: worktree.clone(),
+                checkout: Some(ThreadCheckout { name: name.into(), worktree, branch: name.into(), base_branch: "main".into(), base_oid: String::new() }),
+                ..own_notebook(name, &there.dir)
+            }
+        };
+        let tools = Rc::new(Threads(vec![checkout("one"), checkout("two")]));
+        let open = |name: &str| {
+            let host = there.connected_with(tools.clone());
+            let copy = there.copy_of(name, 1);
+            runtime::block_on(host.attach(&copy)).unwrap();
+            let path = there.dir.join(name).join("note.txt");
+            runtime::block_on(host.send(&copy, super::WorkspaceCommand::OpenFile { path: path.clone(), focus: true })).unwrap();
+            assert!(shows(&copy, &path));
+            (host, copy)
+        };
+        let clients = [open("one"), open("two")];
+        assert_ne!(clients[0].1.read().remote_id(), clients[1].1.read().remote_id());
+        for ((host, copy), name) in clients.iter().zip(["one", "two"]) {
+            let id = copy.read().docs()[0].id();
+            runtime::block_on(host.send(copy, super::WorkspaceCommand::SetDocumentText { id, text: name.into() })).unwrap();
+            runtime::block_on(host.send(copy, super::WorkspaceCommand::SaveAll)).unwrap();
+        }
+        for name in ["one", "two"] {
+            assert_eq!(std::fs::read_to_string(there.dir.join(name).join("note.txt")).unwrap(), name);
+        }
+        assert_eq!(std::fs::read_to_string(there.dir.join("note.txt")).unwrap(), "original");
+        assert_eq!(there.ide.read().selected_thread(), None);
+    }
+
+    #[test]
+    fn a_thread_is_attached_only_where_it_works_as_the_copy_still_asks() {
+        let there = There::new("moved");
+        let host = there.connected();
+        let moved = runtime::block_on(host.attach(&there.copy_of("t1", 2))).unwrap_err();
+        assert!(format!("{moved:#}").contains("works elsewhere since"), "{moved:#}");
+
+        let late = there.copy_of("t1", 1);
+        let answer = host.request_attach(&late).unwrap();
+        late.update(|copy| copy.retarget(None));
+        runtime::block_on(Host::ask(answer)).unwrap();
+        assert!(matches!(late.read().connection(), Connection::Offline(reason) if reason.contains("No thread")), "{:?}", late.read().connection());
+        assert!(host.workspaces.borrow().is_empty(), "an answer for what the copy no longer asks was kept");
+    }
+
+    #[test]
+    fn a_late_attachment_cannot_replace_the_new_connection() {
+        let there = There::new("reconnect");
+        let (old, new) = (there.connected(), there.connected());
+        let copy = there.copy_of("t1", 1);
+        let late = old.request_attach(&copy).unwrap();
+        old.detach(&copy);
+        let connecting = new.attach(&copy);
+        assert!(runtime::block_on(new.send(&copy, super::WorkspaceCommand::SaveAll)).is_err());
+        runtime::block_on(connecting).unwrap();
+        runtime::block_on(Host::ask(late)).unwrap();
+        assert!(old.workspaces.borrow().is_empty());
+        assert!(Rc::ptr_eq(copy.read().host().unwrap(), &new));
+        assert!(shows(&copy, &there.edit("current.txt")));
+    }
+
+    #[test]
+    fn an_older_code_code_is_asked_nothing_of_a_threads_workspace() {
+        let there = There::new("older");
+        let (out, outgoing) = unbounded::<Value>();
+        let (to_host, incoming) = unbounded::<Incoming>();
+        let host = Host::start_with("box", out, incoming, Transport::InProcess, Events::default());
+        let welcome = ServerMessage::Welcome {
+            version: "0.0.25".into(),
+            frontend: FrontendId::next(),
+            computer: String::new(),
+            home: None,
+            protocol: Some(1),
+            openings: Vec::new(),
+            forms: Vec::new(),
+            looks: Vec::new(),
+        };
+        to_host.try_send(Incoming::Message(serde_json::to_value(welcome).unwrap())).unwrap();
+
+        let refused = runtime::block_on(host.attach(&there.copy_of("t1", 1))).unwrap_err();
+        assert!(format!("{refused:#}").contains("too old"), "{refused:#}");
+        assert!(nothing_sent(&outgoing), "the older code-code was asked");
+    }
+
+    /// Whether nothing was sent through `outgoing`.
+    fn nothing_sent(outgoing: &Receiver<Value>) -> bool {
+        outgoing.try_recv().is_err()
     }
 }

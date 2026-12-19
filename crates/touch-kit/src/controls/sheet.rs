@@ -1,0 +1,422 @@
+//! Phone menus share GPUI's modal sheet, Back handling and scrolling.
+
+use std::cell::{Cell, RefCell};
+use std::rc::Rc;
+use std::time::{Duration, Instant};
+
+use gpui_kit::assets::IconName;
+use gpui_kit::base::{Root, RootPlugin, ScrollBounce, Sheet, TextSelection};
+use gpui_kit::component::menu::{PopupMenuItem, ShowContextMenu};
+use gpui_kit::component::scroll::ScrollableElement as _;
+use gpui_kit::component::{ActiveTheme as _, Icon, InteractiveElementExt as _, Sizable as _, WindowExt as _, h_flex, v_flex};
+use gpui_kit::prelude::FluentBuilder as _;
+use gpui_kit::{
+    AnyElement, App, Context, DispatchPhase, FocusHandle, HitboxBehavior, InteractiveElement, IntoElement,
+    LongPressEvent, MouseButton, ParentElement, Pixels, Render, Role, ScrollDelta, ScrollEvent, ScrollHandle, ScrollSource,
+    StatefulInteractiveElement as _, Styled, TestSupportExt as _, TouchPhase, WeakFocusHandle, Window, canvas, div, px,
+};
+
+use super::sheet_style::{
+    FOOT, GAP, HEADER_HEIGHT, ROW_HEIGHT, SECTION_HEIGHT, SheetHeader, sheet_body, sheet_group, sheet_heading, sheet_row,
+};
+use super::{SHEET_RADIUS, pressable, swipe::Swipe};
+
+const SLIDE_DURATION: Duration = Duration::from_millis(150);
+const SLIDE_DISTANCE: Pixels = px(100.);
+
+#[derive(Default)]
+enum Gesture {
+    #[default]
+    Idle,
+    Pending,
+    Dragging,
+    Released,
+}
+
+#[derive(Default)]
+struct Pull {
+    gesture: Gesture,
+    swipe: Swipe,
+    close_at: Option<Instant>,
+}
+
+impl Pull {
+    /// GPUI sends the original touch position throughout a scroll. Decide
+    /// ownership once, so reaching the top mid-scroll never closes the sheet.
+    fn scroll(&mut self, event: &ScrollEvent, eligible: bool, height: Pixels, window: &mut Window, cx: &mut App) {
+        let ScrollDelta::Pixels(delta) = event.delta else { return };
+        if self.close_at.is_some() || self.swipe.dismissing {
+            cx.stop_propagation();
+            return;
+        }
+        let mut phase = event.touch_phase;
+        if phase == TouchPhase::Started {
+            self.gesture = if eligible { Gesture::Pending } else { Gesture::Idle };
+        }
+        match self.gesture {
+            Gesture::Pending => {
+                if matches!(phase, TouchPhase::Cancelled | TouchPhase::Ended) || delta.x != px(0.) || delta.y < px(0.) {
+                    self.gesture = Gesture::Idle;
+                    return;
+                }
+                // A finger stopping momentum can start with zero movement.
+                if delta.y == px(0.) {
+                    return;
+                }
+                self.gesture = Gesture::Dragging;
+                phase = TouchPhase::Started;
+            }
+            Gesture::Dragging => {}
+            Gesture::Released => {
+                // Inertial packets after release belong to this drag, too.
+                cx.stop_propagation();
+                return;
+            }
+            Gesture::Idle => return,
+        }
+        cx.stop_propagation();
+        let threshold = (height * 0.2).clamp(px(32.), px(72.));
+        self.swipe.pan(phase, delta.y, height, threshold, window, cx);
+        if matches!(phase, TouchPhase::Ended | TouchPhase::Cancelled) {
+            self.gesture = Gesture::Released;
+        }
+        window.refresh();
+    }
+}
+
+// The styled Sheet always inserts its own desktop title bar and close button.
+// Mount the phone header and body directly in GPUI Base's modal sheet instead.
+type BuildSheet = Box<dyn Fn(&FocusHandle, &mut Window, &mut App) -> AnyElement>;
+
+struct ActiveSheet {
+    build: BuildSheet,
+    previous: Option<WeakFocusHandle>,
+    focus: FocusHandle,
+}
+
+#[derive(Default)]
+struct SheetLayer(Option<ActiveSheet>);
+
+impl RootPlugin for SheetLayer {
+    fn has_open_layers(&self, _: &App) -> bool {
+        self.0.is_some()
+    }
+}
+
+impl Render for SheetLayer {
+    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        self.0.as_ref().map_or_else(|| div().into_any_element(), |active| (active.build)(&active.focus, window, cx))
+    }
+}
+
+/// Register once before opening phone windows. Each window owns its own sheet.
+pub fn init_sheets(cx: &mut App) {
+    Root::register_plugin(cx, |_, _| SheetLayer::default());
+}
+
+/// Keep Back inside the sheet if switching pages removes the focused row.
+pub fn bottom_sheet_focus(window: &Window, cx: &App) -> Option<FocusHandle> {
+    let layer = window.root::<Root>().flatten()?.read(cx).plugin::<SheetLayer>()?;
+    layer.read(cx).0.as_ref().map(|active| active.focus.clone())
+}
+
+pub fn has_bottom_sheet(window: &Window, cx: &App) -> bool {
+    bottom_sheet_focus(window, cx).is_some()
+}
+
+/// Close after a choice. The dismissal callback is reserved for cancelling.
+pub fn close_bottom_sheet(window: &mut Window, cx: &mut App) {
+    let Some(layer) = Root::read(window, cx).plugin::<SheetLayer>() else { return };
+    layer.update(cx, |layer, cx| {
+        let Some(active) = layer.0.take() else { return };
+        if let Some(previous) = active.previous.and_then(|focus| focus.upgrade()).filter(|focus| focus.is_rendered(window)) {
+            window.focus(&previous, cx);
+        } else {
+            window.blur(cx);
+        }
+        TextSelection::clear(window, cx);
+        cx.notify();
+    });
+}
+
+/// Mount before the phone's screens. GPUI sends momentum as more Moved
+/// and Ended events after finger-up, even after the sheet has unmounted.
+/// Only a new Started event gives the underlying screen a new gesture.
+pub fn sheet_scroll_guard(window: &mut Window, cx: &mut App) -> impl IntoElement {
+    let started_on_sheet = window.use_state(cx, |_, _| Cell::new(false));
+    canvas(
+        |_, _, _| {},
+        move |_, _, window, _| {
+            window.on_mouse_event(move |event: &ScrollEvent, phase, window, cx| {
+                if phase != DispatchPhase::Capture || event.source != ScrollSource::Touch {
+                    return;
+                }
+                if event.touch_phase == TouchPhase::Started {
+                    let active = has_bottom_sheet(window, cx);
+                    started_on_sheet.read(cx).set(active);
+                } else if started_on_sheet.read(cx).get() && !has_bottom_sheet(window, cx) {
+                    cx.stop_propagation();
+                }
+            });
+        },
+    )
+    .absolute()
+    .inset_0()
+}
+
+/// A phone sheet with a fixed header and GPUI's scrollable body. Its
+/// gesture and closing callback live only as long as this presentation.
+/// The caller provides the preferred body height, including bottom spacing.
+pub fn bottom_sheet<B: IntoElement>(
+    window: &mut Window,
+    cx: &mut App,
+    on_close: impl Fn(&mut App) + 'static,
+    build: impl Fn(&mut Window, &mut App) -> (SheetHeader, Pixels, B) + 'static,
+) {
+    let pull = Rc::new(RefCell::new(Pull::default()));
+    let on_close = Rc::new(on_close);
+    let layer = Root::read(window, cx).plugin::<SheetLayer>().expect("init_sheets before opening a phone window");
+    let previous = window.focused(cx).map(|h| h.downgrade());
+    let focus: FocusHandle = cx.focus_handle();
+    window.focus(&focus, cx);
+    TextSelection::clear(window, cx);
+    // A short subpage would clamp the main page's scroll offset to zero.
+    let main_scroll = ScrollHandle::default();
+    let opened = cx.background_executor().now();
+    let render: BuildSheet = Box::new(move |focus, window, cx| {
+        let (title, body_height, body) = build(window, cx);
+        let height = HEADER_HEIGHT + body_height;
+        let insets = window.insets().effective();
+        let bottom = window.viewport_size().height - insets.bottom;
+        let height = height.min((bottom - insets.top).max(px(0.)) * 0.9);
+        let offset = pull.borrow().swipe.offset(height, window, cx);
+        let close_at = pull.borrow().close_at;
+        let now = cx.background_executor().now();
+        let visible = if cx.reduce_motion() {
+            if close_at.is_some() { 0. } else { 1. }
+        } else {
+            let time = match close_at {
+                Some(end) => end.saturating_duration_since(now),
+                None => now.saturating_duration_since(opened),
+            };
+            time.min(SLIDE_DURATION).as_secs_f32() / SLIDE_DURATION.as_secs_f32()
+        };
+        let swiping_out = pull.borrow().swipe.dismissing;
+        if (close_at.is_some() && visible == 0.) || (swiping_out && offset >= height) {
+            let close = on_close.clone();
+            let focus = focus.clone();
+            window.defer(cx, move |window, cx| {
+                if bottom_sheet_focus(window, cx).as_ref() == Some(&focus) {
+                    close_bottom_sheet(window, cx);
+                    close(cx);
+                }
+            });
+        } else if visible < 1. {
+            window.request_animation_frame();
+        }
+        let dismiss = pull.clone();
+        let back = title.back.as_ref().map(|(_, action)| action.clone());
+        let scroll = if back.is_some() {
+            window.use_keyed_state("sheet-subpage-scroll", cx, |_, _| ScrollHandle::default()).read(cx).clone()
+        } else {
+            main_scroll.clone()
+        };
+        let area = v_flex()
+            .id("sheet-area")
+            .size_full()
+            .overflow_y_scroll()
+            .lock_scroll_axis()
+            .track_scroll(&scroll)
+            .child(v_flex().id("sheet-body").test_support().flex_none().w_full().min_h_full().px(px(16.)).child(body));
+        let content = v_flex()
+            .relative()
+            .flex_1()
+            .min_h_0()
+            .overflow_hidden()
+            .child(ScrollBounce::new("sheet-bounce", &scroll, area))
+            .vertical_scrollbar(&scroll);
+        let pull = pull.clone();
+        let capture = canvas(
+            |_, _, _| {},
+            move |bounds, _, window, _| {
+                window.on_mouse_event(move |event: &ScrollEvent, phase, window, cx| {
+                    if phase != DispatchPhase::Capture || event.source != ScrollSource::Touch || window.has_active_dialog(cx) {
+                        return;
+                    }
+                    let y = event.position.y;
+                    let eligible = y >= bottom - height + offset && y <= bottom && (y <= bounds.bottom() || scroll.offset().y >= -px(0.5));
+                    pull.borrow_mut().scroll(event, eligible, height, window, cx);
+                });
+            },
+        )
+        .absolute()
+        .inset_0();
+        let colors = cx.theme().colors;
+        let surface = v_flex()
+            .id("sheet-content")
+            .test_support()
+            .absolute()
+            .occlude()
+            .role(Role::Dialog)
+            .a11y_synthetic_children(|builder| builder.parent_node().set_modal())
+            .left(insets.left)
+            .right(insets.right)
+            .h(height)
+            .bg(colors.sidebar)
+            .rounded_t(SHEET_RADIUS)
+            .child(title.render(cx).child(capture))
+            .child(content)
+            .when(close_at.is_some() || swiping_out, |panel| panel.child(div().absolute().inset_0().occlude()))
+            .bottom(insets.bottom - offset - SLIDE_DISTANCE * (1. - visible))
+            .opacity(visible);
+        let sheet = Sheet::new(cx)
+            .focus_handle(focus.clone())
+            .overlay(div().absolute().inset_0().bg(colors.overlay).opacity(visible).occlude())
+            .request_close(move |window, cx| {
+                let mut pull = dismiss.borrow_mut();
+                if pull.close_at.is_none() && !pull.swipe.dismissing {
+                    // Reverse even a partially completed entrance from its current position.
+                    let now = cx.background_executor().now();
+                    pull.close_at = Some(now + now.saturating_duration_since(opened).min(SLIDE_DURATION));
+                    window.refresh();
+                }
+            })
+            .surface(surface);
+        div()
+            .when_some(back, |host, back| {
+                host.capture_action(move |_: &gpui_kit::base::actions::Cancel, window, cx| {
+                    cx.stop_propagation();
+                    back(&Default::default(), window, cx);
+                })
+            })
+            .child(sheet)
+            .into_any_element()
+    });
+    layer.update(cx, |layer, cx| {
+        let previous = layer.0.take().map_or(previous, |active| active.previous);
+        layer.0 = Some(ActiveSheet { build: render, previous, focus });
+        cx.notify();
+    });
+}
+
+/// Long press on touch, secondary click or the context-menu key with a keyboard.
+pub trait ContextSheetExt: InteractiveElement + ParentElement + Styled + Sized {
+    fn context_sheet(self, show: impl Fn(&mut Window, &mut App) + 'static) -> Self {
+        let show = Rc::new(show);
+        let (keyboard, mouse) = (show.clone(), show.clone());
+        self.relative()
+            .on_action(move |_: &ShowContextMenu, window, cx| keyboard(window, cx))
+            .on_mouse_down(MouseButton::Right, move |_, window, cx| {
+                cx.stop_propagation();
+                mouse(window, cx);
+            })
+            .child(
+                canvas(
+                    |bounds, window, _| window.insert_hitbox(bounds, HitboxBehavior::Normal),
+                    move |_, hit, window, _| {
+                        window.on_mouse_event(move |event: &LongPressEvent, phase, window, cx| {
+                            if phase.bubble() && event.phase == TouchPhase::Started && !window.default_prevented() && hit.is_hovered(window)
+                            {
+                                window.prevent_default();
+                                cx.stop_propagation();
+                                show(window, cx);
+                            }
+                        });
+                    },
+                )
+                .absolute()
+                .inset_0(),
+            )
+    }
+}
+
+impl<T: InteractiveElement + ParentElement + Styled> ContextSheetExt for T {}
+
+/// Render the same flat, callback-based commands as the desktop popup.
+/// Labels and separators start a new group. A row without an action is information.
+pub fn open_menu(header: SheetHeader, items: Vec<PopupMenuItem>, on_close: impl Fn(&mut App) + 'static, window: &mut Window, cx: &mut App) {
+    open_grouped_menu(header, |_| None, items, on_close, window, cx);
+}
+
+/// A menu with icons for its section labels.
+pub fn open_grouped_menu(
+    header: SheetHeader,
+    section_icon: impl Fn(&str) -> Option<IconName> + 'static,
+    items: Vec<PopupMenuItem>,
+    on_close: impl Fn(&mut App) + 'static,
+    window: &mut Window,
+    cx: &mut App,
+) {
+    let on_close = Rc::new(on_close);
+    let close = on_close.clone();
+    bottom_sheet(
+        window,
+        cx,
+        move |cx| close(cx),
+        move |window, cx| {
+            let c = cx.theme().colors;
+            let mut body = sheet_body();
+            let mut rows: Vec<AnyElement> = Vec::new();
+            let mut height = FOOT;
+            for (ix, item) in items.iter().enumerate() {
+                let (content, disabled, handler) = match item {
+                    PopupMenuItem::Separator | PopupMenuItem::Label(_) => {
+                        if !rows.is_empty() {
+                            body = body.child(sheet_group(std::mem::take(&mut rows), cx));
+                            height += GAP;
+                        }
+                        if let PopupMenuItem::Label(label) = item {
+                            body = body.child(sheet_heading(label.clone(), section_icon(label), cx));
+                            height += SECTION_HEIGHT + GAP;
+                        }
+                        continue;
+                    }
+                    PopupMenuItem::Item { icon, label, danger, disabled, handler, .. } => {
+                        let content = h_flex()
+                            .gap(px(14.))
+                            .items_center()
+                            .text_color(if *danger { c.danger } else { c.foreground })
+                            .children(icon.clone().map(|icon| icon.with_size(px(20.))))
+                            .child(div().flex_1().min_w_0().child(label.clone()));
+                        (content.into_any_element(), *disabled, handler)
+                    }
+                    PopupMenuItem::ElementItem { render, disabled, handler, .. } => (render(window, cx), *disabled, handler),
+                    PopupMenuItem::Submenu { .. } => continue,
+                };
+                height += ROW_HEIGHT + if rows.is_empty() { px(0.) } else { px(1.) };
+                let opens = matches!(item, PopupMenuItem::ElementItem { handler: Some(_), .. });
+                let row = sheet_row()
+                    .when(disabled, |d| d.opacity(0.5))
+                    .child(div().min_w_0().flex_1().child(content))
+                    .when(opens, |row| row.child(Icon::new(IconName::ChevronRight).with_size(px(16.)).text_color(c.muted_foreground)));
+                let Some(handler) = handler.clone().filter(|_| !disabled) else {
+                    rows.push(row.into_any_element());
+                    continue;
+                };
+                let close = on_close.clone();
+                let row = row
+                    .id(("sheet-item", ix))
+                    .role(Role::Button)
+                    .when_some(
+                        match item {
+                            PopupMenuItem::Item { label, .. } => Some(label.clone()),
+                            PopupMenuItem::ElementItem { accessibility_label, .. } => accessibility_label.clone(),
+                            _ => None,
+                        },
+                        |row, label| row.aria_label(label),
+                    )
+                    .test_support();
+                let row = div().child(row);
+                rows.push(pressable(("sheet-action", ix), row, ROW_HEIGHT, c.foreground, move |event, window, cx| {
+                    close_bottom_sheet(window, cx);
+                    close(cx);
+                    handler(event, window, cx);
+                }));
+            }
+            if !rows.is_empty() {
+                body = body.child(sheet_group(rows, cx));
+            }
+            (header.clone(), height, body)
+        },
+    );
+}

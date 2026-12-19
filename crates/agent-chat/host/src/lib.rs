@@ -1,6 +1,7 @@
 // Taken from Agentloft (https://github.com/agentloft/agentloft, Apache-2.0) at 3a35dcf:
 // crates/loftd/src/lib.rs, and changed: the chat's core, without web access,
-// devices, automations, prices, pull requests or archive cleanup.
+// devices, automations, prices, pull requests or archive cleanup; its project
+// threads' worktrees are made in the chat home's `worktrees` folder.
 
 //! `agent-chat-host`: owns the store, the agents' sessions and the local
 //! socket clients connect to, on the computer where the agents run. A client
@@ -98,6 +99,7 @@ impl Host {
                 chats_dir: paths.chats_dir(),
                 config_file: Some(paths.config_file()),
                 attachments_dir: paths.attachments_dir(),
+                worktrees_dir: paths.worktrees_dir(),
                 env_ready: env_ready_rx,
                 mcp_servers: opts.mcp_servers,
                 ..CoreOptions::default()

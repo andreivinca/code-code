@@ -5,7 +5,31 @@
 use super::Ide;
 use crate::state::{AppState, ChangesLayout, ProjectsView, RightPanelTab};
 
+/// One-shot handoff to the panel of the active owner. Only Open needs resolution.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum ChatSelection {
+    Open(String),
+    Reveal(String),
+    Original,
+}
+
 impl Ide {
+    /// Supersede any outstanding resolution and return the new navigation ticket.
+    pub fn begin_selection(&mut self) -> u64 {
+        self.chat_selection = None;
+        self.selection_generation += 1;
+        self.selection_generation
+    }
+
+    pub fn selection_generation(&self) -> u64 {
+        self.selection_generation
+    }
+
+    /// Take a request once, even when the chat is currently hidden.
+    pub fn take_chat_selection(&mut self) -> Option<ChatSelection> {
+        self.chat_selection.take()
+    }
+
     /// How the Projects panel shows the list.
     pub fn projects_view(&self) -> ProjectsView {
         self.state.borrow().projects_view.clone()
@@ -86,17 +110,15 @@ impl Ide {
         {
             self.activate(ix)?;
         }
-        self.chat_thread = thread.filter(|_| ix.is_some());
-        let opens_thread = self.chat_thread.is_some();
+        let opens_thread = thread.is_some() && ix.is_some();
+        if let Some(thread) = thread.filter(|_| ix.is_some()) {
+            self.begin_selection();
+            self.chat_selection = Some(ChatSelection::Open(thread));
+        }
         if !self.remember(|state| state.show_chat(ix.is_some())) && opens_thread {
             self.changed();
         }
         Ok(())
-    }
-
-    /// The thread the window's Chat panel is asked to open, taken: asked once.
-    pub fn take_chat_thread(&mut self) -> Option<String> {
-        self.chat_thread.take()
     }
 
     /// How the window's Changes panel lays out the changed files.

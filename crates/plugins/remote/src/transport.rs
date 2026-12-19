@@ -55,6 +55,9 @@ pub(crate) enum Transport {
     /// Through a tunnel of the machine that added this one, open for as long as the
     /// link lives.
     Tunnel { _link: TunnelLink },
+    /// Over channels to a session of this process, in tests.
+    #[cfg(test)]
+    InProcess,
 }
 
 /// A connection over `ssh` from this machine.

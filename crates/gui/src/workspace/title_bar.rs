@@ -1,7 +1,7 @@
-//! The title bar: the main menu, the document tabs and the run toolbar (one
-//! chip for the project plugin's run menu, such as the startup, launch profile
-//! and configuration; Run and Debug, and while something runs, stepping,
-//! Restart and Stop).
+//! The title bar: the main menu, the thread switch of the chat of the project shown
+//! (which chooses the workspace below as well), the document tabs and the run toolbar
+//! (one chip for the project plugin's run menu, such as the startup, launch profile and
+//! configuration; Run and Debug, and while something runs, stepping, Restart and Stop).
 //!
 //! The toolbar keeps its buttons in the window: when it does not fit beside the
 //! tabs, its chip shrinks to its icon, the menu still under it.
@@ -15,7 +15,9 @@ use gpui_kit::component::{ActiveTheme as _, Disableable as _, Icon, IconName, Si
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
 
-use code_code_core::plugin::{RunChoice, RunMenu};
+use code_code_core::plugin::{RunChoice, RunMenu, make};
+use crate::ui::palette::{PaletteDelegate, PaletteRow};
+use gpui_kit::component::command::CommandItem;
 use code_code_core::workspace::{Command, RunState, Step};
 
 use super::{ColumnWidth, WorkspaceView};
@@ -30,22 +32,25 @@ const TRAFFIC_LIGHTS: Pixels = px(80.);
 impl WorkspaceView {
     pub(super) fn render_title_bar(&self, cx: &mut Context<Self>) -> impl IntoElement {
         // The left column has one part at the top, as wide as it is, so it runs from the
-        // top of the window to the bottom. The main menu is in it; with every panel of the
-        // column hidden, before the document tabs.
+        // top of the window to the bottom. The main menu and the thread switch are in it;
+        // with every panel of the column hidden, the menu before the document tabs and the
+        // switch before the run toolbar.
         let menu = self.render_main_menu(cx);
+        let switch = self.panels.chat.read(cx).title_switch(cx).map(|switch| div().occlude().min_w_0().child(switch));
         let column_width = self.column_width(self.panels.widths(cx));
-        let (column, menu) = match column_width {
-            Some(width) => (Some(self.render_left_part(width, menu)), None),
-            None => (None, Some(menu)),
+        let (column, menu, switch) = match column_width {
+            Some(width) => (Some(self.render_left_part(width, menu, switch)), None, None),
+            None => (None, Some(menu), switch),
         };
-        let doc_tabs = self.editor_area_visible().then(|| self.render_doc_tabs(cx)).flatten();
+        let doc_tabs = (self.notice.is_none() && self.editor_area_visible()).then(|| self.render_doc_tabs(cx)).flatten();
         let rest = self
             .size_beside_column(column_width, h_flex())
             .relative()
             .h_full()
             .items_center()
             .child(div().flex_1().min_w_0().h_full().overflow_hidden().children(doc_tabs))
-            .child(self.render_toolbar(cx))
+            .children(switch.map(|switch| switch.flex_shrink_0().px_2()))
+            .children(self.notice.is_none().then(|| self.render_toolbar(cx)))
             .child(self.toolbar_fit.measure(|fit| &fit.rest));
         // No bottom border: the left part joins the panels below, the active tab the editor.
         TitleBar::new().pl_0().border_b_0().child(
@@ -68,14 +73,18 @@ impl WorkspaceView {
     }
 
     /// The part of the title bar above the left column, as wide as it, holding the main
-    /// menu and leaving room for the traffic lights on macOS.
-    fn render_left_part(&self, width: ColumnWidth, menu: AnyElement) -> Div {
+    /// menu, leaving room for the traffic lights on macOS, and the thread switch at its
+    /// right end.
+    fn render_left_part(&self, width: ColumnWidth, menu: AnyElement, switch: Option<Div>) -> Div {
         width
             .apply(h_flex())
             .h_full()
             .px_2()
+            .gap_2()
             .when(cfg!(target_os = "macos"), |el| el.pl(TRAFFIC_LIGHTS))
-            .child(menu)
+            .child(div().flex_none().child(menu))
+            .child(div().flex_1())
+            .children(switch)
     }
 
     /// The main menu's button and the app's name.
@@ -226,6 +235,21 @@ impl WorkspaceView {
                         menu = menu.separator();
                     }
                     menu = menu.label(section.title.clone());
+                    if section.title == make::TASK && section.choices().count() > 8 {
+                        let choices: Vec<_> = section.choices().cloned().collect();
+                        let owner = weak.clone();
+                        menu = menu.item(PopupMenuItem::new("Search Make tasks…").on_click(move |_, window, cx| {
+                            let _ = owner.update(cx, |this, cx| {
+                                this.show_palette(MakeTasks(choices.clone()), |this, id, window, cx| {
+                                    this.send(Command::SelectRunOption { section: make::TASK.into(), choice: id.clone() }, window, cx);
+                                }, window, cx);
+                            });
+                        }));
+                        for choice in section.choices().filter(|c| c.checked || matches!(c.id.as_str(), "" | "dev" | "run" | "start" | "up" | "build" | "test" | "lint")) {
+                            menu = choice_item(menu, &section.title, choice, &weak);
+                        }
+                        continue;
+                    }
                     for (group_ix, group) in section.groups.iter().enumerate() {
                         if group_ix > 0 {
                             menu = menu.separator();
@@ -376,4 +400,27 @@ fn choice_item(menu: PopupMenu, section: &str, choice: &RunChoice, weak: &WeakEn
     menu.item(PopupMenuItem::new(choice.label.clone()).checked(choice.checked).on_click(move |_, window, cx| {
         let _ = weak.update(cx, |this, cx| this.send(Command::SelectRunOption { section: section.clone(), choice: id.clone() }, window, cx));
     }))
+}
+
+struct MakeTasks(Vec<RunChoice>);
+
+impl PaletteDelegate for MakeTasks {
+    type Choice = String;
+    const ID: &'static str = "make-tasks";
+
+    fn placeholder(&self) -> SharedString {
+        "Search Make tasks".into()
+    }
+
+    fn rows(&self, _: &str, _: &App) -> Vec<PaletteRow<String>> {
+        self.0.iter().map(|choice| {
+            let label = choice.label.clone();
+            let item = CommandItem::new().label(label.clone()).child(move |_, _| div().child(label.clone()));
+            PaletteRow { item, choice: choice.id.clone() }
+        }).collect()
+    }
+
+    fn empty_text(&self) -> &'static str {
+        "No matching Make tasks"
+    }
 }

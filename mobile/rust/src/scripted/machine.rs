@@ -1,7 +1,8 @@
 //! A computer without the computer: a code-code inside the app that speaks
 //! the remote protocol as `code-code --remote-stdio` does, with a few
-//! folders, a project list, the tools the phone uses and, behind `OpenChat`,
-//! the [`ScriptedHost`]. The phone dials it as it dials a machine over SSH, so
+//! folders, a project list, the tools the phone uses, what a project's new
+//! thread is made with and, behind `OpenChat`, the [`ScriptedHost`]. The
+//! phone dials it as it dials a machine over SSH, so
 //! all of the phone runs as it will with one, without SSH or a computer.
 
 use std::collections::HashMap;
@@ -14,10 +15,15 @@ use std::time::Duration;
 use anyhow::{Context as _, Result, anyhow, bail};
 use bytes::Bytes;
 use code_code_core::events::FrontendId;
-use code_code_core::plugin::FOLDER_KIND;
-use code_code_core::plugin::remote::RemoteProjectInfo;
-use code_code_core::plugin::view::{FieldKind, Form, FormField};
-use code_code_core::workspace::Reply;
+use code_code_chat::bindings::PersonThread;
+use code_code_core::plugin::thread_workspace::{LOCAL, checkout_choices_in, ensure_choosable};
+use code_code_core::plugin::{ConfiguredThread, FOLDER_KIND, PreparedThread, Provisioning, Requester, ThreadChoice, ThreadChoices, ThreadSettings};
+use code_code_core::plugin::icons::KindLook;
+use code_code_core::plugin::remote::{RemoteCloseReview, RemoteProjectInfo};
+use code_code_core::plugin::view::{FieldKind, Form, FormField, FormValues};
+use code_code_core::workspace::{Reply, TerminalAction};
+use code_code_core::terminal::{TerminalScreen, TerminalSize, ScreenLine, ScreenRun, ScreenColor, CellStyle};
+use code_code_remote_protocol::screen::ScreenDelta;
 use code_code_remote_client::ssh::{PasswordNeeded, Reached, Untrusted};
 use code_code_remote_client::{Event, Session};
 use code_code_remote_protocol::codec::Codec;
@@ -58,6 +64,15 @@ const PACKAGE_KIND: &str = "nodejs";
 /// The id of the tab of the project's app while it runs.
 const APP_TAB: &str = "app-1";
 
+/// The folder whose threads choose where they work: the project, or a sandbox.
+const CHOOSING: &str = "notes";
+
+/// The choice of a sandbox of a thread's own.
+const SANDBOX: &str = "sandbox";
+
+/// The field of a sandbox's settings that names it.
+const SANDBOX_NAME: &str = "name";
+
 /// The kind of the SQL servers its form adds, as the SQL plugin has it.
 const SQL_KIND: &str = "sql";
 
@@ -97,6 +112,7 @@ struct State {
     watchers: Vec<mpsc::UnboundedSender<Value>>,
     /// Whether the project runs.
     running: bool,
+    make_task: Option<String>,
     /// The connections' work; dropping it hangs them up.
     connections: JoinSet<()>,
     /// The account's password while the machine doesn't know the phone's key;
@@ -115,6 +131,8 @@ struct State {
     /// What waits for its gate before it is answered, by name (a tool's, or
     /// `OpenProject`): the next one asked.
     held: HashMap<String, Arc<Notify>>,
+    /// The projects reviewed to close by, by the review's id: nothing is unsaved in them.
+    reviews: HashMap<u64, PathBuf>,
     /// Whether `get_git_changes` gives no versions to revert by, as a
     /// code-code from before them.
     #[cfg(test)]
@@ -142,6 +160,7 @@ impl ScriptedMachine {
             projects: vec![api],
             watchers: Vec::new(),
             running: false,
+            make_task: None,
             connections: JoinSet::new(),
             password: None,
             host_key: FINGERPRINT.to_owned(),
@@ -149,6 +168,7 @@ impl ScriptedMachine {
             next_shell: 1,
             calls: HashMap::new(),
             held: HashMap::new(),
+            reviews: HashMap::new(),
             #[cfg(test)]
             omit_versions: false,
         };
@@ -203,16 +223,33 @@ impl ScriptedMachine {
         gate
     }
 
-    /// How many times the tool `name` was run, a project asked to open
-    /// (`OpenProject`), or a chat opened (`OpenChat`) or closed (`CloseChat`).
+    /// Whether the request held by the last `hold_next(name)` has arrived.
+    #[cfg(test)]
+    pub fn received_held(&self, name: &str) -> bool {
+        !self.inner.lock().held.contains_key(name)
+    }
+
+    /// How many times the tool `name` was run (`{name} in a thread` on the
+    /// workspace of a chat's thread), a project asked to open (`OpenProject`),
+    /// or a chat opened (`OpenChat`) or closed (`CloseChat`).
     pub fn calls(&self, name: &str) -> usize {
         self.inner.lock().calls.get(name).copied().unwrap_or_default()
+    }
+
+    #[cfg(test)]
+    pub fn offer_make_tasks(&self) {
+        self.inner.lock().make_task = Some("dev".into());
     }
 
     /// The lines typed in the shell `id`, if it is open.
     #[cfg(test)]
     pub fn typed(&self, id: &str) -> Option<Vec<String>> {
         self.inner.lock().shells.iter().find(|shell| shell.id == id).map(|shell| shell.typed.clone())
+    }
+
+    #[cfg(test)]
+    pub fn terminal_line(&self, id: &str) -> Option<String> {
+        self.inner.lock().shells.iter().find(|shell| shell.id == id).map(|shell| shell.line.clone())
     }
 
     /// Let the phone in, the host key it trusts being `pinned`: at once when
@@ -261,6 +298,7 @@ impl ScriptedMachine {
         });
         let mut chats: HashMap<u64, mpsc::UnboundedSender<String>> = HashMap::new();
         let mut next_chat = 1;
+        let mut watches = HashMap::new();
         while let Some(Ok(message)) = heard.next().await {
             let Ok(message) = serde_json::from_value::<ClientMessage>(message) else {
                 continue;
@@ -275,6 +313,7 @@ impl ScriptedMachine {
                         protocol: Some(PROTOCOL),
                         openings: Vec::new(),
                         forms: vec![(SQL_KIND.to_owned(), sql_form())],
+                        looks: looks(),
                     };
                     say(&out, &welcome);
                 }
@@ -296,7 +335,18 @@ impl ScriptedMachine {
                     if let Some(gate) = held {
                         gate.notified().await;
                     }
-                    let result = self.answer(request, &out).map_err(|err| format!("{err:#}"));
+                    let result = match self.check_revision(&request).await {
+                        Ok(()) => match request {
+                            Request::WatchTerminal { watch, tab, .. } => {
+                                watches.insert(watch, tab);
+                                self.terminal_frame(&watches, watch, None, &out)
+                            }
+                            Request::TerminalInput { watch, action } => self.terminal_frame(&watches, watch, Some(action), &out),
+                            request => self.respond(request, &out).await,
+                        },
+                        Err(err) => Err(err),
+                    }
+                    .map_err(|err| format!("{err:#}"));
                     say(&out, &ServerMessage::Response { id, result });
                 }
                 ClientMessage::Chat { chat, frame } => {
@@ -304,6 +354,7 @@ impl ScriptedMachine {
                         let _ = chat.send(frame);
                     }
                 }
+                ClientMessage::UnwatchTerminal { watch } => { watches.remove(&watch); }
                 ClientMessage::CloseChat { chat } => {
                     *self.inner.lock().calls.entry("CloseChat".to_owned()).or_default() += 1;
                     chats.remove(&chat);
@@ -311,6 +362,22 @@ impl ScriptedMachine {
                 ClientMessage::Tunnel { .. } | ClientMessage::CloseTunnel { .. } => {}
             }
         }
+    }
+
+    /// Refuse `request`, about a chat's thread's workspace as of a revision of where
+    /// it works, when the thread works elsewhere since, as the host keeps it: as
+    /// code-code refuses it.
+    async fn check_revision(&self, request: &Request) -> Result<()> {
+        let (thread, expected) = match request {
+            Request::WatchTerminal { thread: Some((thread, revision)), .. } => (thread, *revision),
+            Request::ThreadTool { thread_id, expected_revision, .. } | Request::AttachThread { thread_id, expected_revision, .. } => {
+                (thread_id, code_code_remote_protocol::required_revision(*expected_revision)?)
+            }
+            _ => return Ok(()),
+        };
+        let revision = self.inner.host.workspace_revision(thread.clone()).await?;
+        anyhow::ensure!(revision == expected, "Thread {thread} works elsewhere since (revision {revision}, not {expected}): look again where it works");
+        Ok(())
     }
 
     /// A connection to the agents' host as chat `chat`: the host's frames go
@@ -342,6 +409,32 @@ impl ScriptedMachine {
         to_host
     }
 
+    /// The answer to `request`, from the connection whose messages go to `out`: about
+    /// a new thread's workspace once Git said what the project's checkout is.
+    async fn respond(&self, request: Request, out: &mpsc::UnboundedSender<Value>) -> Result<Response> {
+        match request {
+            Request::NewThread { project_path } => {
+                let prepared = prepared(self.project(&project_path)?, None, FormValues::new()).await?;
+                Ok(Response::NewThread(serde_json::to_value(PersonThread::of(&prepared))?))
+            }
+            Request::ThreadChoices { project_path } => Ok(Response::ThreadChoices(thread_choices(self.project(&project_path)?).await?)),
+            Request::ConfigureThread { project_path, choice, values } => Ok(Response::PreparedThread(prepared(self.project(&project_path)?, Some(choice), values).await?)),
+            Request::ThreadTool { name, thread_id, expected_revision: Some(revision), args, .. }
+                if name == code_code_chat::branches::SWITCH_THREAD_BRANCH =>
+            {
+                let branch = args["branch"].as_str().context("Missing branch")?;
+                self.inner.host.switch_branch(thread_id, revision, branch.into()).await?;
+                Ok(Response::Tool(Value::Null))
+            }
+            request => self.answer(request, out),
+        }
+    }
+
+    /// The open project at `path`.
+    fn project(&self, path: &Path) -> Result<RemoteProjectInfo> {
+        self.inner.lock().project(path).cloned()
+    }
+
     /// The answer to `request`, from the connection whose messages go to `out`.
     fn answer(&self, request: Request, out: &mpsc::UnboundedSender<Value>) -> Result<Response> {
         let mut state = self.inner.lock();
@@ -361,11 +454,25 @@ impl ScriptedMachine {
                 Ok(Response::Project(opened))
             }
             Request::CloseProject { path, .. } => {
-                state.projects.retain(|project| project.path != path);
-                state.tell_watchers();
+                state.close(&path);
+                Ok(Response::Reply(Reply::Done))
+            }
+            Request::ReviewClose { path } => {
+                state.project(&path)?;
+                let review = state.reviews.keys().max().map_or(1, |last| last + 1);
+                state.reviews.insert(review, path);
+                Ok(Response::CloseReview(RemoteCloseReview { review, unsaved: Vec::new() }))
+            }
+            Request::CloseReviewed { review, .. } => {
+                let path = state.reviews.remove(&review).ok_or_else(|| anyhow!("That review of unsaved files is gone: review them again"))?;
+                state.close(&path);
                 Ok(Response::Reply(Reply::Done))
             }
             Request::Tool { name, args } => self.tool(&mut state, &name, &args).map(Response::Tool),
+            Request::ThreadTool { name, args, .. } => {
+                *state.calls.entry(format!("{name} in a thread")).or_default() += 1;
+                self.tool(&mut state, &name, &args).map(Response::Tool)
+            }
             Request::WatchMachines => Ok(Response::Machines(Vec::new())),
             Request::OpenTunnel { machine, .. } => bail!("No machine {machine} added here"),
             Request::TestForm { kind, values } if kind == SQL_KIND => Ok(Response::Tested(format!("Reached {} from {COMPUTER}", values.get("engine").map_or("", String::as_str)))),
@@ -378,8 +485,9 @@ impl ScriptedMachine {
             }
             Request::TestForm { kind, .. } | Request::CreateProject { kind, .. } => bail!("No form makes {kind} projects here"),
             Request::EditForm { .. } | Request::EditProject { .. } => bail!("The scripted machine changes no projects made from forms"),
-            Request::Attach { .. } | Request::Detach { .. } | Request::Command { .. } | Request::EditDocument { .. } => bail!("The scripted machine has no workspaces to attach"),
-            Request::OpenChat => unreachable!("chats open in serve"),
+            Request::NewThread { .. } | Request::ThreadChoices { .. } | Request::ConfigureThread { .. } => unreachable!("answered in respond"),
+            Request::Attach { .. } | Request::AttachThread { .. } | Request::Detach { .. } | Request::Command { .. } | Request::EditDocument { .. } => bail!("The scripted machine has no workspaces to attach"),
+            Request::WatchTerminal { .. } | Request::TerminalInput { .. } | Request::OpenChat => unreachable!("chats open in serve"),
         }
     }
 
@@ -442,6 +550,18 @@ impl ScriptedMachine {
         let api = text(&self.inner.host.dir) == project;
         match name {
             #[cfg(test)]
+            "get_artifact" if args["name"] == "session-report" => Ok(json!({ "html": "<p>Session report</p>" })),
+            "get_git_changes" if api && args["diff"] == true => {
+                let mut listing = self.git_changes()?;
+                for change in listing["changes"].as_array_mut().unwrap() {
+                    if change["path"] == args["path"] {
+                        change["context_lines"] = args["context_lines"].clone();
+                        change["diff"] = json!("--- a/src/session.rs\n+++ b/src/session.rs\n@@ -1 +1 @@\n-fn before() {}\n+fn after() {}\n");
+                    }
+                }
+                Ok(listing)
+            }
+            #[cfg(test)]
             "get_git_changes" if api && state.omit_versions => {
                 let mut listing = self.git_changes()?;
                 for change in listing["changes"].as_array_mut().unwrap() {
@@ -457,8 +577,9 @@ impl ScriptedMachine {
                 let content = std::fs::read_to_string(path).with_context(|| format!("No file {path} here"))?;
                 let lines: Vec<&str> = content.lines().collect();
                 let count = args["line_count"].as_u64().map_or(lines.len(), |count| count as usize);
-                let shown = &lines[..count.min(lines.len())];
-                Ok(json!({ "path": path, "total_lines": lines.len(), "start_line": 1, "line_count": shown.len(), "unsaved": false, "text": shown.join("\n") }))
+                let start = args["start_line"].as_u64().unwrap_or(1) as usize;
+                let shown: Vec<_> = lines.iter().skip(start - 1).take(count).copied().collect();
+                Ok(json!({ "path": path, "total_lines": lines.len(), "start_line": start, "line_count": shown.len(), "unsaved": false, "text": shown.join("\n") }))
             }
             "list_files" => {
                 let path = args["path"].as_str().map_or_else(|| PathBuf::from(project), PathBuf::from);
@@ -472,10 +593,23 @@ impl ScriptedMachine {
                 Ok(json!({ "files": files, "total_matches": total, "truncated": false }))
             }
             "get_status" if api => {
-                let run = json!({ "state": if state.running { "running" } else { "idle" }, "starts": PROJECT, "how": "cargo run" });
+                let mut run = json!({ "state": if state.running { "running" } else { "idle" }, "starts": PROJECT, "how": "cargo run" });
+                if let Some(task) = &state.make_task {
+                    run["starts"] = json!(format!("make {task}"));
+                    run["how"] = json!("Make");
+                    run["options"] = json!([{"section":"Make task","choices":[
+                        {"id":"dev","label":"make dev","selected":task=="dev"},
+                        {"id":"test","label":"make test","selected":task=="test"}
+                    ]}]);
+                }
                 Ok(json!({ "project": project, "kind": API_KIND, "status": "Ready", "run": run }))
             }
             "get_status" => Ok(json!({ "project": project, "kind": FOLDER_KIND, "status": "Ready" })),
+            "set_run_options" if state.make_task.is_some() => {
+                let task = args["options"]["Make task"].as_str().context("missing Make task")?;
+                state.make_task = Some(task.into());
+                Ok(json!({}))
+            }
             "start" => {
                 state.running = true;
                 Ok(json!({ "state": "running" }))
@@ -500,19 +634,10 @@ impl ScriptedMachine {
             "open_terminal" => {
                 let number = state.next_shell;
                 state.next_shell += 1;
-                let shell = Shell { id: format!("terminal-{number}"), title: format!("Terminal {number}"), typed: Vec::new() };
+                let shell = Shell { id: format!("terminal-{number}"), title: format!("Terminal {number}"), typed: Vec::new(), line: String::new(), size: TerminalSize::default() };
                 let tab = shell.tab();
                 state.shells.push(shell);
                 Ok(tab)
-            }
-            "send_terminal_input" => {
-                let id = state.shell(&args["terminal"])?.id.clone();
-                let text = args["text"].as_str().unwrap_or_default().to_owned();
-                match text.as_str() {
-                    "exit" => state.shells.retain(|shell| shell.id != id),
-                    _ => state.shells.iter_mut().filter(|shell| shell.id == id).for_each(|shell| shell.typed.push(text.clone())),
-                }
-                Ok(json!({ "id": id }))
             }
             "close_terminal" => {
                 let id = state.shell(&args["terminal"])?.id.clone();
@@ -522,6 +647,41 @@ impl ScriptedMachine {
             _ => Err(anyhow!("No tool {name} here")),
         }
     }
+    fn terminal_frame(&self, watches: &HashMap<u64, String>, watch: u64, action: Option<TerminalAction>, out: &mpsc::UnboundedSender<Value>) -> Result<Response> {
+        let id = watches.get(&watch).context("Not watching this shell")?;
+        let mut state = self.inner.lock();
+        let shell = state.shells.iter_mut().find(|s| s.id == *id).context("Shell closed")?;
+        match action {
+            Some(TerminalAction::Resize(size)) => shell.size = size,
+            Some(TerminalAction::Paste(text)) => shell.line.push_str(&text),
+            Some(TerminalAction::Type(bytes)) => {
+                for ch in String::from_utf8(bytes)?.chars() {
+                    match ch {
+                        '\r' => shell.typed.push(std::mem::take(&mut shell.line)),
+                        '\x7f' => { shell.line.pop(); }
+                        '\x03' => shell.line.clear(),
+                        ch => shell.line.push(ch),
+                    }
+                }
+            }
+            _ => {}
+        }
+        let frame = if shell.typed.last().is_some_and(|line| line == "exit") {
+            state.shells.retain(|shell| shell.id != *id);
+            None
+        } else {
+            let mut screen = TerminalScreen::default();
+            for text in shell.typed.iter().chain([&shell.line]).map(|line| format!("$ {line}")) {
+                let run = ScreenRun { len: text.len(), fg: ScreenColor::Foreground, bg: ScreenColor::Background, style: CellStyle::default() };
+                screen.lines.push(ScreenLine { text, runs: vec![run] });
+            }
+            screen.lines.resize_with(shell.size.lines, ScreenLine::default);
+            Some((shell.size, ScreenDelta::between(&TerminalScreen::default(), &screen)))
+        };
+        say(out, &ServerMessage::TerminalFrame { watch, frame });
+        Ok(Response::Reply(Reply::Done))
+    }
+
 }
 
 impl Inner {
@@ -536,6 +696,8 @@ struct Shell {
     title: String,
     /// The lines typed in it, each with Enter.
     typed: Vec<String>,
+    line: String,
+    size: TerminalSize,
 }
 
 impl Shell {
@@ -546,6 +708,11 @@ impl Shell {
 }
 
 impl State {
+    /// The project of the list at `path`.
+    fn project(&self, path: &Path) -> Result<&RemoteProjectInfo> {
+        self.projects.iter().find(|project| project.path == path).ok_or_else(|| anyhow!("No project {} is open here", path.display()))
+    }
+
     /// The shell `id` names, if it is open.
     fn shell(&self, id: &Value) -> Result<&Shell> {
         self.shells.iter().find(|shell| shell.id == *id).ok_or_else(|| anyhow!("No terminal {id} here"))
@@ -555,6 +722,12 @@ impl State {
     fn tell_watchers(&mut self) {
         let projects = ServerMessage::Projects(self.projects.clone());
         self.watchers.retain(|watcher| watcher.send(json!(projects)).is_ok());
+    }
+
+    /// Take the project at `path` off the list.
+    fn close(&mut self, path: &Path) {
+        self.projects.retain(|project| project.path != path);
+        self.tell_watchers();
     }
 }
 
@@ -574,6 +747,39 @@ impl Dial for ScriptedMachine {
     }
 }
 
+/// Where a new thread of `project` can work, as code-code's plugins offer it: the
+/// project itself, and in a Git repository a worktree of its own; for the folder
+/// [`CHOOSING`], a sandbox of its own in place of the worktree, asked its name.
+async fn thread_choices(project: RemoteProjectInfo) -> Result<ThreadChoices> {
+    if project.name != CHOOSING {
+        return Ok(tokio::task::spawn_blocking(move || checkout_choices_in(&project.dir)).await?);
+    }
+    let name = FormField::new(SANDBOX_NAME, "Name", FieldKind::Text).required();
+    let form = Form { title: "Sandbox".into(), fields: vec![name], submit: "Start".into(), test: None };
+    let sandbox = ThreadChoice { id: SANDBOX.into(), label: "Sandbox".into(), description: "A model of its own, shared with no other thread".into(), form: Some(form), provisioning: Provisioning::NewInstance, unavailable: None };
+    Ok(ThreadChoices { choices: vec![ThreadChoice::local("The project itself, shared with the other threads"), sandbox], default: LOCAL.into(), agent_default: None })
+}
+
+/// The workspace of a person's new thread of `project`, in the choice `choice`
+/// (the default when `None`), set up with `values`, as code-code's plugins check
+/// and set it up.
+async fn prepared(project: RemoteProjectInfo, choice: Option<String>, values: FormValues) -> Result<PreparedThread> {
+    let (path, kind) = (project.path.clone(), project.kind.clone());
+    let files = kind != SQL_KIND;
+    let choices = thread_choices(project).await?;
+    let chosen = choices.choose(Requester::Person, choice.as_deref())?;
+    ensure_choosable(chosen, &values)?;
+    let configured = match chosen.provisioning {
+        Provisioning::NewInstance => {
+            let name = &values[SANDBOX_NAME];
+            ConfiguredThread { settings: Some(ThreadSettings { version: 1, value: json!({ "name": name }).to_string() }), label: Some(format!("Sandbox {name}")) }
+        }
+        Provisioning::ReuseOriginal | Provisioning::MappedCheckout => ConfiguredThread::default(),
+    };
+    let pinned = choices.pins(&chosen.id);
+    Ok(PreparedThread { project: path, kind, files, choice: chosen.id.clone(), provisioning: chosen.provisioning, configured, pinned })
+}
+
 /// Send `message` to the connection.
 fn say(out: &mpsc::UnboundedSender<Value>, message: &ServerMessage) {
     let _ = out.send(json!(message));
@@ -585,6 +791,14 @@ fn project(dir: &Path) -> RemoteProjectInfo {
     let name = dir.file_name().map(|name| name.to_string_lossy().into_owned()).unwrap_or_default();
     let kind = if name == PROJECT { API_KIND } else { kind_of(dir).unwrap_or(FOLDER_KIND) };
     RemoteProjectInfo { name, path: dir.to_path_buf(), dir: dir.to_path_buf(), kind: kind.into(), detail: "main".into() }
+}
+
+/// How the scripted machine draws its kinds of project: a square in each kind's color,
+/// as a machine with those plugins would say.
+fn looks() -> Vec<KindLook> {
+    let square = r##"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><rect x="4" y="4" width="16" height="16" rx="3"/></svg>"##;
+    let look = |kind: &str, color: Option<u32>| KindLook { kind: kind.to_owned(), icon: square.to_owned(), color };
+    vec![look(API_KIND, Some(0xe8936f)), look(PACKAGE_KIND, Some(0x8fcf6e)), look(SOLUTION_KIND, None), look(SQL_KIND, None)]
 }
 
 /// The form that adds a SQL server, as the SQL plugin's asks: which server,
@@ -603,7 +817,7 @@ fn sql_form() -> Form {
 fn named(request: &Request) -> Option<&str> {
     match request {
         Request::OpenProject { .. } => Some("OpenProject"),
-        Request::Tool { name, .. } => Some(name),
+        Request::Tool { name, .. } | Request::ThreadTool { name, .. } => Some(name),
         _ => None,
     }
 }
@@ -678,6 +892,9 @@ fn files_under(dir: &Path, files: &mut Vec<PathBuf>) -> Result<()> {
     let mut inside: Vec<PathBuf> = read.filter_map(|entry| entry.ok()).map(|entry| entry.path()).collect();
     inside.sort();
     for path in inside {
+        if path.file_name().is_some_and(|name| name == ".git") {
+            continue;
+        }
         match path.is_dir() {
             true => files_under(&path, files)?,
             false => files.push(path),
@@ -745,6 +962,36 @@ mod tests {
             panic!("the watcher wasn't told");
         };
         assert_eq!(now.len(), 2);
+    }
+
+    #[tokio::test(flavor = "multi_thread")]
+    async fn the_file_viewer_reads_past_a_blank_line_at_the_page_boundary() {
+        let home = tempfile::tempdir().unwrap();
+        let machine = ScriptedMachine::start(home.path(), PACE).await.unwrap();
+        let (session, _events) = machine.connect().await.unwrap();
+        let api = session.watch_projects().await.unwrap().remove(0);
+        let path = api.dir.join(CHANGED);
+        let page = crate::tools::FILE_LINES;
+        std::fs::write(&path, "x\n".repeat(page - 1) + "\nlast line\n\n").unwrap();
+        let file = crate::tools::read_file(session, Some(crate::tools::Target::project(api)), text(&path)).await.unwrap();
+        assert_eq!(file.text, "x\n".repeat(page - 1) + "\nlast line\n");
+        assert_eq!(machine.calls("read_file"), 2);
+    }
+
+    #[tokio::test(flavor = "multi_thread")]
+    async fn a_thread_s_tool_runs_only_while_the_thread_works_where_it_was_seen() {
+        let home = tempfile::tempdir().unwrap();
+        let machine = ScriptedMachine::start(home.path(), PACE).await.unwrap();
+        let (session, _events) = machine.connect().await.unwrap();
+        let api = session.watch_projects().await.unwrap().remove(0);
+        let dir = text(&api.dir);
+        let thread = machine.host().draft_thread(dir.clone(), None, "Look around").await.unwrap();
+        let revision = machine.host().workspace_revision(thread.0.clone()).await.unwrap();
+        let args = json!({ "project": dir });
+        session.thread_tool(api.path.clone(), thread.0.clone(), revision, "list_files", args.clone()).await.unwrap();
+        let stale = session.thread_tool(api.path, thread.0, revision + 1, "list_files", args).await.unwrap_err();
+        assert!(format!("{stale:#}").contains("works elsewhere since"), "{stale:#}");
+        assert_eq!(machine.calls("list_files in a thread"), 1);
     }
 
     #[tokio::test(flavor = "multi_thread")]

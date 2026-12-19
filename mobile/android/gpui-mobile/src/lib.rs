@@ -12,10 +12,10 @@
 //!
 //! ## Integration with GPUI
 //!
-//! This crate depends on the `gpui-pre` snapshot (imported as `gpui`) for all
+//! This crate depends on the official `gpui` crate for all
 //! core types: `Platform`, `PlatformWindow`, `PlatformDisplay`, `Pixels`,
 //! `DevicePixels`, `Size`, `Point`, `Bounds`, event types, text system traits,
-//! etc. It also depends on `gpui-pre-wgpu` for the GPU renderer (`WgpuRenderer`)
+//! etc. It also depends on `gpui_renderer_wgpu` for the GPU renderer (`WgpuRenderer`)
 //! and text system (`CosmicTextSystem`) on both platforms.
 //!
 //! ## iOS
@@ -246,39 +246,6 @@ pub enum KeyboardType {
     URL,
     /// Decimal number pad (digits and decimal point).
     Decimal,
-}
-
-/// What the focused text field is for, beyond the keys it takes: what the
-/// keyboard's action key does, and whether what is typed is a secret.
-///
-/// The app says it as the focus moves ([`set_text_field`]): GPUI's text input
-/// doesn't. Maps to `InputType` and `EditorInfo.imeOptions` on Android.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
-pub enum TextField {
-    /// Lines of text: Enter breaks the line, as in a chat's composer.
-    #[default]
-    MultiLine,
-    /// A line of text: the action key is Done, which hides the keyboard.
-    SingleLine,
-    /// A line that seeks: the action key is Search, which presses Enter in the field.
-    Search,
-    /// A secret: the keyboard suggests and learns nothing, takes no images,
-    /// and its action key (Go) presses Enter in the field.
-    Password,
-}
-
-/// The focused text field is for `field`: the keyboard shown follows it at
-/// once, and the next one shown is for it.
-/// On platforms other than Android this is a no-op.
-pub fn set_text_field(field: TextField) {
-    #[cfg(target_os = "android")]
-    {
-        android::jni::set_text_field(field);
-    }
-    #[cfg(not(target_os = "android"))]
-    {
-        let _ = field;
-    }
 }
 
 /// Show the software keyboard with the default keyboard type.

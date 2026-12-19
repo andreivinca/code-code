@@ -620,6 +620,13 @@ mod tests {
             suggestion: None,
             handover: None,
             harness_sessions: Default::default(),
+            role: None,
+            ide_binding: None,
+            checkout_origin: None,
+            workspace_revision: 0,
+            private_created: false,
+            seen_branch: None,
+            async_question: None,
         };
         let items = vec![
             item(ItemBody::UserMessage {
@@ -672,6 +679,7 @@ mod tests {
             changes: None,
             context: None,
             model: Some("model-a".into()),
+            permission_mode: None,
             harness: Some(harness),
         }
     }

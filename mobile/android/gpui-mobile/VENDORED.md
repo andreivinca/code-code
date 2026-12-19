@@ -4,18 +4,21 @@ GPUI's Android (and iOS) platform, from
 [itsbalamurali/gpui-mobile](https://github.com/itsbalamurali/gpui-mobile) at
 `391d8b5bf9803020cf6eba09c5d0758d21fd17f5` (10 December 2026), used under its
 Apache-2.0 option. code-code's phone app runs on it on Android
-([docs/mobile.md](../../../docs/mobile.md)); upstream is on GPUI 0.3.12, code-code on 0.3.16.
+([docs/mobile.md](../../../docs/mobile.md)).
 
-Changed from upstream, to build on GPUI 0.3.16:
+Changes for GPUI Kit 1.0
 
-- `Cargo.toml`: `gpui-pre` and `gpui-pre-wgpu` 0.3.16, `wgpu` 30.0.1 and
-  `accesskit_android` 0.10.0 (accesskit 0.25, as gpui-pre 0.3.16); the
-  `[profile.*]` sections removed (only a workspace root's apply), and
-  `homepage`, the same as `repository`.
-- `src/android/window.rs`: the fallback atlas implements `remove_where` and
-  `texture_bytes`, which GPUI's `PlatformAtlas` gained.
-- `src/android/a11y.rs`: attaching the AccessKit adapter uses jni 0.22, as
-  `accesskit_android` 0.10 does.
+- The platform and renderer use official `gpui` and `gpui_renderer_wgpu` 0.3.0
+  with `wgpu` 31.0.1. Upstream used the `gpui-pre` snapshots. Only the workspace
+  root sets build profiles.
+- When the renderer has no surface, GPUI's `HeadlessAtlas` handles
+  sprite allocation and invalidation.
+- The vendored iOS backend opens windows asynchronously and collects Core
+  Text glyphs in GPUI's `ShapedGlyphs`. The iPhone app uses the official
+  `gpui_platform_ios` backend.
+- GPUI 0.3.0 uses AccessKit 0.24. `accesskit_android` 0.7.5 matches its tree
+  format and reexports JNI 0.21. The Android host uses JNI 0.22. The adapter
+  receives the local view reference and environment in the same JNI frame.
 
 Changed to fix what code-code's app ran into:
 
@@ -55,15 +58,11 @@ Changed to fix what code-code's app ran into:
   vibrated only on its first press (keyboards give that feedback only while
   there is text to delete), and its suggestions and capitals had no context.
   `host::ime_event` became `ime_state` and `ime_done`.
-- `src/lib.rs`, `GpuiInputActivity.java`, `src/android/jni.rs`,
-  `src/android/host.rs` and `src/android/text_input.rs`: the app says what the
-  focused field is for (`set_text_field`: lines of text, a line, a search, a
-  password), and the keyboard follows: Enter breaks the line only in lines of
-  text; Search and Go, and Enter in a field of one line, reach GPUI as Enter
-  (`nativeImeAction`); Done hides the keyboard; a password field asks for
-  password input, without suggestions or learning, and takes no images. Every
-  field was lines of text before, so Search inserted a line break and a
-  password was typed as ordinary text.
+- GPUI sends the focused input configuration to the Android window.
+  The host maps Enter to multiline input, Done to single-line input and
+  Search to the search action. The phone reserves Go for password fields,
+  which disable learning, suggestions and image pasting. GPUI 0.3.0 has
+  no dedicated password property in `TextInputConfiguration`.
 - `GpuiInputActivity.java`, `src/android/jni.rs`, `src/android/platform.rs`
   and `src/android/text_input.rs`: what the keyboard pastes is read up to the
   limit the app gives `AndroidPlatform::on_keyboard_content`

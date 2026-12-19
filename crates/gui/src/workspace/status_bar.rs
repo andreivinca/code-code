@@ -1,5 +1,5 @@
 //! The status bar: a part under the left column (a toggle for each of its panels and
-//! the MCP server), then the branch, the last status message, the build's counts, what the
+//! the MCP server), then the last status message, the build's counts, what the
 //! language server is doing while it loads and indexes the project, the caret
 //! position and the toggles of the editor area and the right panel.
 
@@ -34,16 +34,23 @@ struct PanelToggle {
 }
 
 impl WorkspaceView {
+    /// The status bar. While a notice stands in place of the editors, only the window's
+    /// parts show: nothing of the workspace behind it.
     pub(super) fn render_status_bar(&self, cx: &mut Context<Self>) -> impl IntoElement {
         let theme = cx.theme();
         let workspace = self.model.read();
-        let (bg, fg) = match workspace.run_state() {
+        let behind_notice = self.notice.is_some();
+        let run_state = match behind_notice {
+            true => RunState::Idle,
+            false => workspace.run_state(),
+        };
+        let (bg, fg) = match run_state {
             RunState::Idle => (theme.primary, theme.primary_foreground),
             RunState::Building | RunState::Running => (rgb(theme::BUSY).into(), rgb(theme::BRIGHT).into()),
         };
         let bg = theme::bar_color(theme.sidebar, bg);
         let editor_visible = self.editor_area_visible();
-        let position = workspace.docs().active().filter(|_| editor_visible).and_then(|doc| match doc.content() {
+        let position = workspace.docs().active().filter(|_| editor_visible && !behind_notice).and_then(|doc| match doc.content() {
             Content::Text { format, .. } => {
                 let pos = doc.cursor();
                 let eol = if format.crlf {
@@ -106,22 +113,26 @@ impl WorkspaceView {
             .child(div().w_2())
             .child(mcp);
         let right_visible = self.right_panel_visible();
-        let ide_toggles = h_flex()
-            .flex_none()
-            .h_full()
-            .gap_0p5()
-            .items_center()
-            .mr(-OUTSET)
-            .child(
-                status_bar::toggle_button("toggle-editor-area", Icon::new(IconName::SquareCode), editor_visible, fg)
-                    .tooltip(move |window, cx| Tooltip::new(toggle_label(editor_visible, "Editor Area")).action(&ToggleEditorArea, None).build(window, cx))
-                    .on_click(cx.listener(|this, _, _, cx| this.toggle_editor_area(cx))),
-            )
-            .child(
-                status_bar::toggle_button("toggle-right-panel", Icon::new(IconName::Files), right_visible, fg)
-                    .tooltip(move |window, cx| Tooltip::new(toggle_label(right_visible, "Right Panel")).action(&ToggleRightPanel, None).build(window, cx))
-                    .on_click(cx.listener(|this, _, _, cx| this.toggle_right_panel(cx))),
-            );
+        let ide_toggles = (!behind_notice).then(|| {
+            h_flex()
+                .flex_none()
+                .h_full()
+                .gap_0p5()
+                .items_center()
+                .mr(-OUTSET)
+                .child(
+                    status_bar::toggle_button("toggle-editor-area", Icon::new(IconName::SquareCode), editor_visible, fg)
+                        .tooltip(move |window, cx| Tooltip::new(toggle_label(editor_visible, "Editor Area")).action(&ToggleEditorArea, None).build(window, cx))
+                        .on_click(cx.listener(|this, _, _, cx| this.toggle_editor_area(cx)))
+                        .test_support(),
+                )
+                .child(
+                    status_bar::toggle_button("toggle-right-panel", Icon::new(IconName::Files), right_visible, fg)
+                        .tooltip(move |window, cx| Tooltip::new(toggle_label(right_visible, "Right Panel")).action(&ToggleRightPanel, None).build(window, cx))
+                        .on_click(cx.listener(|this, _, _, cx| this.toggle_right_panel(cx)))
+                        .test_support(),
+                )
+        });
         // Everything before the toggles gives way to them when the bar is narrow.
         let details = h_flex()
             .flex_1()
@@ -129,24 +140,16 @@ impl WorkspaceView {
             .h_full()
             .gap_4()
             .overflow_hidden()
-            .when_some(workspace.branch().map(str::to_string), |this, branch| {
-                // The branch / worktree picker opens above it.
-                let (anchor, icon) = (&self.branch_anchor, Icon::new(gpui_kit::assets::IconName::GitBranch));
+            .when(!behind_notice, |this| {
                 this.child(
-                    status_bar::popup_button("branch-button", icon, branch, fg, anchor, self.has_status_popup(anchor))
-                        .ml(-OUTSET)
-                        .tooltip(|window, cx| Tooltip::new("Switch branch or worktree").build(window, cx))
-                        .on_click(cx.listener(|this, _, window, cx| this.toggle_branch_picker(window, cx))),
+                    status_bar::message_button(workspace.status(), fg, &self.status_details_anchor, self.has_status_popup(&self.status_details_anchor))
+                        .tooltip(|window, cx| Tooltip::new("Click to view full status details").build(window, cx))
+                        .on_click(cx.listener(|this, _, window, cx| this.toggle_status_details(window, cx))),
                 )
             })
-            .child(
-                status_bar::message_button(workspace.status(), fg, &self.status_details_anchor, self.has_status_popup(&self.status_details_anchor))
-                    .tooltip(|window, cx| Tooltip::new("Click to view full status details").build(window, cx))
-                    .on_click(cx.listener(|this, _, window, cx| this.toggle_status_details(window, cx))),
-            )
-            .when(errors + warnings > 0, |this| this.child(format!("{errors} errors, {warnings} warnings")))
+            .when(errors + warnings > 0 && !behind_notice, |this| this.child(format!("{errors} errors, {warnings} warnings")))
             .child(div().flex_1())
-            .when_some(workspace.server_work(), |this, work| {
+            .when_some(workspace.server_work().filter(|_| !behind_notice), |this, work| {
                 let label = div().min_w_0().max_w(px(420.)).truncate().child(server_work_label(&work));
                 this.child(h_flex().min_w_0().gap_1().child(Icon::new(IconName::LoaderCircle).xsmall().flex_none()).child(label))
             })
@@ -164,7 +167,7 @@ impl WorkspaceView {
             .border_color(fg.opacity(0.25))
             .text_color(fg)
             .child(details)
-            .child(ide_toggles);
+            .children(ide_toggles);
         h_flex().h(px(24.)).flex_none().text_xs().child(column).child(right)
     }
 

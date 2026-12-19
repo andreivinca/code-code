@@ -179,7 +179,7 @@ impl ProjectModel for DotNetProject {
 
     fn scanner(&self) -> Box<dyn FnOnce() -> Scan + Send> {
         let snapshot = self.solution.clone();
-        Box::new(move || Scan { root: scan(&snapshot), ignored: Vec::new() })
+        Box::new(move || Scan { root: scan(&snapshot), ignored: Vec::new(), ignored_files: Default::default() })
     }
 
     /// The projects' folders, which may be outside the solution's.
@@ -345,6 +345,13 @@ impl ProjectModel for DotNetProject {
             "project_details": solution.startable_projects().map(|(_, project)| json!({ "name": project.name, "path": project.path })).collect::<Vec<_>>(),
             "launch_profile_details": solution.launch_profiles.iter().map(|profile| json!({ "name": profile.name, "projects": profile.projects })).collect::<Vec<_>>(),
         })
+    }
+
+    fn agent_tool_paths(&self, name: &str, _args: &Value) -> anyhow::Result<Vec<PathBuf>> {
+        match name {
+            CREATE_STARTUP_CONFIGURATION => Ok(solution::launch_files(&self.solution.path).into()),
+            _ => Ok(Vec::new()),
+        }
     }
 
     fn call_agent_tool(&mut self, name: &str, args: &Value, unsaved: &[PathBuf]) -> anyhow::Result<Value> {

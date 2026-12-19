@@ -7,7 +7,6 @@ use gpui_kit::{AppContext as _, Context, Entity, EventEmitter, IntoElement, Pare
 
 use super::{Ask, PhoneScreen, ui};
 use crate::fleet::Fleet;
-use crate::keyboard::{self, Field, Followed};
 use crate::phone::colors::Palette;
 use crate::profiles::{Profile, new_id};
 
@@ -23,7 +22,6 @@ pub(super) struct AddScreen {
     user: Entity<InputState>,
     /// Why the machine wasn't added.
     error: Option<String>,
-    _keyboard: [Followed; 4],
 }
 
 impl EventEmitter<Ask> for AddScreen {}
@@ -37,8 +35,7 @@ impl AddScreen {
             cx.new(|cx| InputState::new(window, cx).placeholder(placeholder))
         };
         let (name, host, port, user) = (input("Work PC"), input("Host name or IP address"), input("22"), input("User name"));
-        let keyboard = [&name, &host, &port, &user].map(|field| keyboard::follow(field, Field::Line, window, cx));
-        Self { name, host, port, user, fleet, error: None, _keyboard: keyboard }
+        Self { name, host, port, user, fleet, error: None }
     }
 
     /// Add the machine the form describes, or say what is missing.

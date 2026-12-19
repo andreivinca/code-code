@@ -12,9 +12,13 @@ mod typescript;
 
 use std::path::Path;
 
-use code_code_core::plugin::{icons, InstallStep, ProjectModel, ProjectPlugin, ToolInstall};
+use code_code_core::plugin::view::PluginFuture;
+use code_code_core::plugin::{InstallStep, ProjectModel, ProjectPlugin, ThreadChoices, ToolInstall, thread_workspace};
 
 pub use model::NodeProject;
+
+/// The icon of its projects: the Node.js logo from Simple Icons (CC0).
+const ICON: &str = include_str!("icon.svg");
 
 pub struct NodePlugin;
 
@@ -33,12 +37,26 @@ impl ProjectPlugin for NodePlugin {
         path.is_dir() && path.join("package.json").is_file()
     }
 
+    fn markers(&self) -> &'static [code_code_core::plugin::Marker] {
+        use code_code_core::plugin::Marker::Name;
+        &[Name("package.json")]
+    }
+
     fn open(&self, path: &Path) -> anyhow::Result<Box<dyn ProjectModel>> {
         Ok(Box::new(NodeProject::open(path)?))
     }
 
     fn icon(&self) -> &'static str {
-        icons::NODEJS
+        ICON
+    }
+
+    /// The original checkout, and a new worktree of it in a Git repository.
+    fn thread_choices(&self, path: &Path) -> PluginFuture<ThreadChoices> {
+        thread_workspace::checkout_choices(path)
+    }
+
+    fn color(&self) -> Option<u32> {
+        Some(0x8fcf6e)
     }
 
     /// js-debug to debug, and TypeScript for code intelligence.

@@ -2,13 +2,14 @@
 
 use std::path::{Path, PathBuf};
 
-use code_code_core::handle::WorkspaceHandle;
-use code_code_core::plugin::remote::Opening;
+use code_code_core::Ide;
+use code_code_core::ide::ProjectReview;
+use code_code_core::plugin::remote::{Opening, ReviewedClose};
+use code_code_core::state::ChatProject;
 use gpui_kit::*;
 
-use super::close_guard::{self, Closing};
 use super::Shell;
-use crate::ui::prompts;
+use crate::ui::prompts::{self, SaveChoice};
 use crate::workspace::WorkspaceView;
 
 /// Which project of the list a dialog is about, whatever happens to the list while it
@@ -30,11 +31,11 @@ impl Shell {
         }
     }
 
-    /// The project `view` shows; `None` for the start page.
+    /// The project `view` shows a workspace of: its original or one its threads work
+    /// in; `None` for the start page.
     pub(super) fn project_of(&self, view: &Entity<WorkspaceView>, cx: &App) -> Option<usize> {
-        let ide = self.ide.read();
-        let workspace = view.read(cx).model();
-        ide.projects().iter().position(|p| p.handle(ide.frontend()).as_ref() == Some(workspace))
+        let id = view.read(cx).model().id();
+        self.ide.read().owner_of(id).map(|(ix, _)| ix)
     }
 
     /// Open the project at `path` of the machine remote project `ix` runs on.
@@ -83,83 +84,76 @@ impl Shell {
         self.show_error(&format!("Could not open {}", path.display()), &format!("{error:#}"), cx);
     }
 
-    /// Close a project, asking first: whether to save its unsaved changes, or else
-    /// whether to close it at all. The project asked about is the one closed, however
-    /// the list changes meanwhile.
+    /// Close a project, asking first: whether to save the unsaved changes of all its
+    /// workspaces, as its machine reviewed them, or else whether to close it at all.
+    /// The project asked about is the one closed, however the list changes meanwhile,
+    /// and only as the user answered about what was reviewed.
     pub fn close_project_at(&mut self, ix: usize, window: &mut Window, cx: &mut Context<Self>) {
-        let (dirty, name, project) = {
-            let ide = self.ide.read();
-            let Some(project) = ide.projects().get(ix) else {
+        let Some((name, owner)) = self.ide.read().projects().get(ix).map(|project| (project.name().to_string(), project.chat_project())) else {
+            return;
+        };
+        let ide = self.ide.clone();
+        cx.spawn_in(window, async move |this, cx| {
+            let review = match Ide::review_project(&ide, owner.clone()).await {
+                Ok(review) => review,
+                Err(error) => {
+                    let _ = this.update(cx, |this, cx| this.show_error(&format!("Could not close {name}"), &format!("{error:#}"), cx));
+                    return;
+                }
+            };
+            let Ok(asked) = this.update_in(cx, |_, window, cx| ask_to_close(&name, &review, window, cx)) else {
                 return;
             };
-            let dirty = project.handle(ide.frontend()).map_or(0, |w| w.read().dirty_count());
-            (dirty, project.name().to_string(), ProjectKey { machine: project.machine(), path: project.path().to_path_buf() })
-        };
-        if dirty == 0 {
-            let confirmed = prompts::confirm_close_project(&name, window, cx);
-            cx.spawn_in(window, async move |this, cx| {
-                if confirmed.await {
-                    let _ = this.update_in(cx, |this, window, cx| this.remove_project(&project, false, window, cx));
-                }
-            })
-            .detach();
-            return;
-        }
-        let message = format!("Save changes to {dirty} file(s) in {name} before closing it?");
-        let answer = prompts::ask_to_save(&message, "Save All", window, cx);
-        let events = self.ide.read().events().clone();
-        cx.spawn_in(window, async move |this, cx| {
-            let workspace = || this.update(cx, |this, _| this.handle_of(&project)).ok().flatten().into_iter().collect();
-            if let Some(closing) = close_guard::saved_or_discarded(answer, workspace, events).await {
-                let discard = closing == Closing::Discarding;
-                let _ = this.update_in(cx, |this, window, cx| this.remove_project(&project, discard, window, cx));
-            }
-        })
-        .detach();
-    }
-
-    /// The workspace of `project`, as this window holds it.
-    fn handle_of(&self, project: &ProjectKey) -> Option<WorkspaceHandle> {
-        let ide = self.ide.read();
-        let ix = ide.project_at(project.machine.as_deref(), &project.path)?;
-        ide.projects()[ix].handle(ide.frontend())
-    }
-
-    /// Take `project` off the list, if it is still there, throwing its unsaved changes
-    /// away when `discard` says so. A remote project leaves once its machine closed it;
-    /// the user is told when it does not.
-    fn remove_project(&mut self, project: &ProjectKey, discard: bool, window: &mut Window, cx: &mut Context<Self>) {
-        let closing = self.ide.update(|ide| {
-            let ix = ide.project_at(project.machine.as_deref(), &project.path)?;
-            Some((ide.projects()[ix].name().to_string(), ide.close_project(ix, discard)))
-        });
-        let Some((name, closing)) = closing else {
-            return;
-        };
-        let project = project.clone();
-        cx.spawn_in(window, async move |this, cx| {
-            let closed = closing.await;
+            let Some(how) = asked.await else {
+                return;
+            };
+            let closed = Ide::close_as_reviewed(&ide, &review, how).await;
             let _ = this.update_in(cx, |this, window, cx| {
                 if let Err(error) = closed {
-                    this.report_close_error(&project, &name, &error, cx);
+                    this.report_close_error(&owner, &name, &error, cx);
                 }
                 this.sync(window, cx);
             });
         })
         .detach();
-        self.sync(window, cx);
     }
 
     /// Tell the user closing `project` failed: it is still listed, or it closed but the
     /// project shown after it could not open.
-    fn report_close_error(&self, project: &ProjectKey, name: &str, error: &anyhow::Error, cx: &mut App) {
+    fn report_close_error(&self, project: &ChatProject, name: &str, error: &anyhow::Error, cx: &mut App) {
         let ide = self.ide.read();
-        match ide.project_at(project.machine.as_deref(), &project.path) {
-            Some(_) => self.show_error(&format!("Could not close {name}"), &format!("{error:#}"), cx),
-            None => {
+        match ide.owner_index(project) {
+            Ok(_) => self.show_error(&format!("Could not close {name}"), &format!("{error:#}"), cx),
+            Err(_) => {
                 let shown = ide.active().map(|ix| ide.projects()[ix].path().to_path_buf()).unwrap_or_default();
                 self.report_open_error(&shown, error, cx);
             }
+        }
+    }
+}
+
+/// Ask whether to close the project `name` as `review` found it: with nothing unsaved,
+/// whether to close it at all; else whether to save what is unsaved first, naming where
+/// it is. `None` when the user cancels.
+fn ask_to_close(name: &str, review: &ProjectReview, window: &mut Window, cx: &mut App) -> impl Future<Output = Option<ReviewedClose>> + use<> {
+    let unsaved = review.unsaved();
+    let mut places: Vec<String> = Vec::new();
+    for document in &unsaved {
+        if !places.contains(&document.place) {
+            places.push(document.place.clone());
+        }
+    }
+    let message = format!("Save changes to {} file(s) in {name} ({}) before closing it?", unsaved.len(), places.join(", "));
+    let confirmed = unsaved.is_empty().then(|| prompts::confirm_close_project(name, window, cx));
+    let answer = (!unsaved.is_empty()).then(|| prompts::ask_to_save(&message, "Save All", window, cx));
+    async move {
+        if let Some(confirmed) = confirmed {
+            return confirmed.await.then_some(ReviewedClose::Save);
+        }
+        match answer?.await {
+            SaveChoice::Save => Some(ReviewedClose::Save),
+            SaveChoice::Discard => Some(ReviewedClose::Discard),
+            SaveChoice::Cancel => None,
         }
     }
 }

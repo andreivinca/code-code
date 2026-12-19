@@ -1,19 +1,39 @@
 //! The icons the phone draws: the chat's (`agent-chat-ui`), the few more the
 //! desktop's Projects and Changes panels show that the chat's bundle doesn't carry, and
-//! the icons of the kinds of project, from the desktop's catalog of them.
+//! the icons of the kinds of project, as the machines connected said them.
 
 use std::borrow::Cow;
+use std::sync::RwLock;
 
 use agent_chat_ui::assets::Assets as ChatAssets;
-use code_code_core::plugin::icons;
+use code_code_core::plugin::icons::{self, KindLook};
 use gpui_kit::assets::icon_assets;
 use gpui_kit::{AssetSource, Result, SharedString};
 
-icon_assets!(PhoneIcons, [Crown, List, ListTree]);
+icon_assets!(PhoneIcons, [Crown]);
 
-/// Where the icon of the projects of `kind` is, when the phone carries one.
+/// How the kinds of project are drawn, as the machines connected said: the phone has
+/// none of the plugins.
+static LOOKS: RwLock<Vec<KindLook>> = RwLock::new(Vec::new());
+
+/// Remember how a machine draws its kinds of project; a kind told of again takes the
+/// latest look.
+pub fn learn(looks: &[KindLook]) {
+    let mut known = LOOKS.write().unwrap_or_else(|poisoned| poisoned.into_inner());
+    for look in looks {
+        known.retain(|old| old.kind != look.kind);
+        known.push(look.clone());
+    }
+}
+
+/// How the projects of `kind` are drawn, when a machine said it.
+pub fn look(kind: &str) -> Option<KindLook> {
+    LOOKS.read().unwrap_or_else(|poisoned| poisoned.into_inner()).iter().find(|look| look.kind == kind).cloned()
+}
+
+/// Where the icon of the projects of `kind` is, when a machine said it.
 pub fn project_icon(kind: &str) -> Option<String> {
-    icons::of(kind).map(|_| icons::asset(kind))
+    look(kind).map(|_| icons::asset(kind))
 }
 
 /// The chat's assets, `PhoneIcons` and the icons of the kinds of project.
@@ -22,8 +42,9 @@ pub struct Assets;
 
 impl AssetSource for Assets {
     fn load(&self, path: &str) -> Result<Option<Cow<'static, [u8]>>> {
-        if let Some(kind) = icons::KINDS.iter().find(|kind| icons::asset(kind.name) == path) {
-            return Ok(Some(Cow::Borrowed(kind.icon.as_bytes())));
+        let looks = LOOKS.read().unwrap_or_else(|poisoned| poisoned.into_inner());
+        if let Some(look) = looks.iter().find(|look| icons::asset(&look.kind) == path) {
+            return Ok(Some(Cow::Owned(look.icon.clone().into_bytes())));
         }
         match PhoneIcons.load(path)? {
             Some(data) => Ok(Some(data)),
@@ -34,7 +55,8 @@ impl AssetSource for Assets {
     fn list(&self, path: &str) -> Result<Vec<SharedString>> {
         let mut all = ChatAssets.list(path)?;
         all.extend(PhoneIcons.list(path)?);
-        all.extend(icons::KINDS.iter().map(|kind| icons::asset(kind.name)).filter(|icon| icon.starts_with(path)).map(SharedString::from));
+        let looks = LOOKS.read().unwrap_or_else(|poisoned| poisoned.into_inner());
+        all.extend(looks.iter().map(|look| icons::asset(&look.kind)).filter(|icon| icon.starts_with(path)).map(SharedString::from));
         Ok(all)
     }
 }
@@ -46,17 +68,33 @@ mod tests {
     use super::*;
 
     #[test]
+    fn material_and_custom_icons_load_from_the_same_bundle() {
+        use gpui_material_symbols::{Style, Symbol};
+
+        let assets = gpui_kit_material::icons::Assets::with(Assets);
+        for symbol in [Symbol::ADD, Symbol::LIST, Symbol::ACCOUNT_TREE, Symbol::FOLDER_OPEN, Symbol::COMPUTER] {
+            for selected in [false, true] {
+                let path = symbol.icon().style(Style::Rounded).filled(selected).asset_path();
+                assert!(assets.load(&path).unwrap().is_some(), "missing {path}");
+            }
+        }
+        for icon in [IconName::FolderTree, IconName::Search, IconName::GitCompare, IconName::Play, IconName::MessageSquare, IconName::Crown, IconName::Monitor] {
+            assert!(assets.load(&icon.path()).unwrap().is_some(), "missing {}", icon.path());
+        }
+    }
+
+    #[test]
     fn the_lead_shows_the_desktop_crown_and_the_chat_its_icons() {
         assert!(Assets.load(&IconName::Crown.path()).unwrap().is_some(), "no crown for the Lead");
         assert!(Assets.load(&IconName::Monitor.path()).unwrap().is_some(), "the chat's icons are gone");
     }
 
     #[test]
-    fn a_project_of_a_plugin_shows_its_icon() {
-        for kind in icons::KINDS {
-            let icon = project_icon(kind.name).unwrap();
-            assert!(Assets.load(&icon).unwrap().is_some(), "no icon for {} projects", kind.name);
-        }
+    fn a_project_of_a_kind_a_machine_drew_shows_its_icon() {
+        learn(&[KindLook { kind: "fortran".into(), icon: "<svg/>".into(), color: Some(0x123456) }]);
+        let icon = project_icon("fortran").unwrap();
+        assert_eq!(Assets.load(&icon).unwrap().as_deref(), Some("<svg/>".as_bytes()));
+        assert_eq!(look("fortran").and_then(|look| look.color), Some(0x123456));
         assert_eq!(project_icon("folder"), None);
         assert_eq!(project_icon("cobol"), None);
     }

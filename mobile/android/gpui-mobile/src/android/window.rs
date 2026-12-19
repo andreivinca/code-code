@@ -35,7 +35,7 @@
 use anyhow::{Context as _, Result};
 use futures::channel::oneshot;
 use gpui::{
-    self, AtlasKey, AtlasTile, Capslock, DispatchEventResult, GpuSpecs, Modifiers, PlatformAtlas,
+    self, Capslock, DispatchEventResult, GpuSpecs, Modifiers, PlatformAtlas,
     PlatformDisplay, PlatformInputHandler, PlatformWindow, PromptButton, PromptLevel,
     RequestFrameOptions, WindowBackgroundAppearance, WindowBounds, WindowControlArea,
     WindowVisibility,
@@ -1512,6 +1512,10 @@ impl PlatformWindow for AndroidPlatformWindow {
         Capslock::default()
     }
 
+    fn set_text_input_configuration(&mut self, configuration: gpui::TextInputConfiguration) {
+        super::jni::set_text_input_configuration(configuration);
+    }
+
     fn set_input_handler(&mut self, input_handler: PlatformInputHandler) {
         *self.input_handler.borrow_mut() = Some(input_handler);
     }
@@ -1923,7 +1927,7 @@ impl PlatformWindow for AndroidPlatformWindow {
     fn sprite_atlas(&self) -> Arc<dyn PlatformAtlas> {
         self.window
             .sprite_atlas()
-            .unwrap_or_else(|| Arc::new(FallbackAtlas::new()))
+            .unwrap_or_else(|| Arc::new(gpui::HeadlessAtlas::default()))
     }
 
     fn is_subpixel_rendering_supported(&self) -> bool {
@@ -2056,85 +2060,6 @@ impl PlatformWindow for AndroidPlatformWindow {
 
             Ok(())
         });
-    }
-}
-
-// ── Fallback atlas ────────────────────────────────────────────────────────────
-
-/// A minimal fallback `PlatformAtlas` used only when the renderer is not
-/// available (e.g. before the wgpu surface is created).  Once the
-/// `gpui_wgpu::WgpuRenderer` is initialised, `sprite_atlas()` returns the
-/// real `WgpuAtlas` from the renderer instead.
-struct FallbackAtlas {
-    state: Mutex<FallbackAtlasState>,
-}
-
-struct FallbackAtlasState {
-    next_id: u32,
-    tiles: HashMap<AtlasKey, AtlasTile>,
-}
-
-impl FallbackAtlas {
-    fn new() -> Self {
-        Self {
-            state: Mutex::new(FallbackAtlasState {
-                next_id: 1,
-                tiles: HashMap::new(),
-            }),
-        }
-    }
-}
-
-impl PlatformAtlas for FallbackAtlas {
-    fn get_or_insert_with<'a>(
-        &self,
-        key: AtlasKey,
-        build: &mut dyn FnMut() -> anyhow::Result<
-            Option<(gpui::Size<gpui::DevicePixels>, std::borrow::Cow<'a, [u8]>)>,
-        >,
-    ) -> anyhow::Result<Option<AtlasTile>> {
-        let mut state = self.state.lock();
-
-        if let Some(tile) = state.tiles.get(&key) {
-            return Ok(Some(tile.clone()));
-        }
-
-        let data = build()?;
-        if let Some((size, _pixels)) = data {
-            let id = state.next_id;
-            state.next_id += 1;
-
-            let tile = AtlasTile {
-                texture_id: gpui::AtlasTextureId {
-                    index: 0,
-                    kind: gpui::AtlasTextureKind::Monochrome,
-                },
-                tile_id: gpui::TileId(id),
-                padding: 0,
-                bounds: gpui::Bounds {
-                    origin: gpui::point(gpui::DevicePixels(0), gpui::DevicePixels(0)),
-                    size,
-                },
-            };
-
-            state.tiles.insert(key, tile.clone());
-            Ok(Some(tile))
-        } else {
-            Ok(None)
-        }
-    }
-
-    fn remove(&self, key: &AtlasKey) {
-        self.state.lock().tiles.remove(key);
-    }
-
-    fn remove_where(&self, predicate: &mut dyn FnMut(&AtlasKey) -> bool) {
-        self.state.lock().tiles.retain(|key, _| !predicate(key));
-    }
-
-    /// The fallback atlas keeps no pixels, only tile bounds.
-    fn texture_bytes(&self, _texture_id: gpui::AtlasTextureId) -> usize {
-        0
     }
 }
 

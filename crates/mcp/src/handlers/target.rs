@@ -1,96 +1,385 @@
-//! What a call acts on: the project it names, the one that holds its `path`, or this
-//! machine's Lead.
+//! What a call acts on, found once for the call before its handler runs: the machine or
+//! the remote project's machine that runs it, this machine's Lead, a project as its list
+//! and its chat know it, or one of a project's workspaces. The agent of a thread its chat
+//! bound to a workspace of a project's acts in that workspace, whichever one the user is
+//! looking at, and names files there only, unless it names another project.
 
-use std::path::PathBuf;
+use std::path::{Component, Path, PathBuf};
+use std::rc::Rc;
 
+use code_code_core::handle::WorkspaceHandle;
+use code_code_core::ide::{ResolvedWorkspace, ThreadBinding, WorkspaceRequest};
+use code_code_core::plugin::Provisioning;
+use code_code_core::plugin::remote::{RemoteMachine, RemoteWorkspace};
 use code_code_core::runtime::Model;
+use code_code_core::state::ChatProject;
 use code_code_core::workspace::Workspace;
-use code_code_core::Ide;
+use code_code_core::{Ide, paths};
 use serde_json::{Value, json};
 
-use crate::ToolArgs;
+use crate::caller::features_of;
+use crate::tools::Scope;
+use crate::{ToolArgs, ToolId};
 
 /// What `project` is for this machine's Lead: the left panel's chat, in no project.
 pub(super) const LEAD: &str = "@lead";
 
-/// What a call acts on: this machine's Lead, or the project at an index of the list.
-#[derive(Clone, Copy)]
+/// Whom a call acts for: what decides what it acts on when it names nothing.
+pub(super) enum Asker {
+    /// A caller bound to no thread's workspace, working for the project `home` when it
+    /// works for one ([`crate::caller::Origin::project`]).
+    Free { home: Option<ChatProject> },
+    /// The agent of a thread its chat bound to a workspace of a project of this machine.
+    /// A `confined` call acts on that workspace only: another machine's code-code asked
+    /// for it on the thread's behalf.
+    Thread { binding: Box<ThreadBinding>, confined: bool },
+}
+
+/// Where a call goes.
+pub(super) enum Route {
+    /// Nowhere in particular: the tool acts on no project.
+    Global,
+    /// The machine added as `machine` runs the call, with `args`.
+    Machine { machine: Rc<dyn RemoteMachine>, args: Value },
+    /// The machine of a remote project runs the call, with `args`, which name the project.
+    Remote { workspace: Rc<dyn RemoteWorkspace>, args: Value },
+    /// The call runs here, on what the target is.
+    Here(Target),
+}
+
+/// What a call that runs here acts on.
 pub(super) enum Target {
+    /// This machine's Lead: a chat, in no project.
     Lead,
+    /// A project as the list and its chat know it: the original, whichever workspace the
+    /// caller's thread works in.
+    Owner(ChatProject),
+    /// One of a project's workspaces.
+    Workspace(Place),
+}
+
+/// A workspace a call acts in, and where its caller may name files.
+pub(super) struct Place {
+    resolved: ResolvedWorkspace,
+    /// What the caller's thread may name files in; `None` for a caller of no thread, which
+    /// names any.
+    files: Option<Files>,
+}
+
+/// The folder a thread's agent names files in.
+struct Files {
+    root: PathBuf,
+    /// What the folder is, to the agent: its worktree, or the project's folder.
+    noun: &'static str,
+    thread: String,
+}
+
+/// What a call aims at, before its workspace is resolved.
+enum Aim {
+    Lead,
+    /// The project at this index, in its original workspace.
     Project(usize),
+    /// The project at `ix`, in the workspace the thread of `binding` works in.
+    Own { ix: usize, binding: Box<ThreadBinding>, files: Files },
+}
+
+impl Asker {
+    /// Whom a call from the caller whose thread's record is `record` acts for; `home` is
+    /// the project of this machine it works for, if any.
+    pub(super) fn of(binding: Option<ThreadBinding>, home: Option<ChatProject>) -> Asker {
+        match binding {
+            Some(binding) => Asker::Thread { binding: Box::new(binding), confined: false },
+            None => Asker::Free { home },
+        }
+    }
+}
+
+impl Route {
+    /// Where a call of `tool` with `args`, for `asker`, goes: the workspace it acts in
+    /// resolved, a thread's opened the first time; nothing is shown.
+    pub(super) async fn of(ide: &Model<Ide>, tool: &ToolId, args: &ToolArgs, asker: Asker) -> anyhow::Result<Route> {
+        let confined = matches!(asker, Asker::Thread { confined: true, .. });
+        if let Some(name) = args.text("machine").filter(|_| tool.runs_on_machine()) {
+            anyhow::ensure!(!confined, "This call acts in its thread's workspace: it cannot name a machine");
+            let machine = ide.read().machine(name).cloned().ok_or_else(|| anyhow::anyhow!("No machine {name} is added; list_machines lists them"))?;
+            return Ok(Route::Machine { machine, args: without(args, "machine") });
+        }
+        let scope = tool.scope();
+        if scope == Scope::Global {
+            return Ok(Route::Global);
+        }
+        let aim = aim(&ide.read(), args, &asker)?;
+        anyhow::ensure!(!confined || matches!(aim, Aim::Own { .. }), "This call acts in its thread's workspace: it cannot name another project");
+        let (request, files) = {
+            let ide = ide.read();
+            match aim {
+                Aim::Lead => return Ok(Route::Here(Target::Lead)),
+                Aim::Project(ix) => {
+                    let project = &ide.projects()[ix];
+                    if let Some(remote) = project.remote().filter(|_| scope.runs_where_its_project_does()) {
+                        let args = naming(args, project.path());
+                        return Ok(Route::Remote { workspace: remote.clone(), args });
+                    }
+                    if matches!(scope, Scope::Entry | Scope::Owner) {
+                        return Ok(Route::Here(Target::Owner(project.chat_project())));
+                    }
+                    (WorkspaceRequest::Original(project.chat_project()), None)
+                }
+                Aim::Own { ix, binding, files } => {
+                    let owner = ide.projects()[ix].chat_project();
+                    if matches!(scope, Scope::Entry | Scope::Owner) {
+                        return Ok(Route::Here(Target::Owner(owner)));
+                    }
+                    (WorkspaceRequest::Bound { owner, binding }, Some(files))
+                }
+            }
+        };
+        let resolved = Ide::resolve_workspace(ide, request).await?;
+        Ok(Route::Here(Target::Workspace(Place { resolved, files })))
+    }
 }
 
 impl Target {
-    /// What `project` names: the Lead for [`LEAD`], else a project (the active one when
-    /// the call names none).
-    pub(super) fn named(ide: &Ide, args: &ToolArgs) -> anyhow::Result<Target> {
-        match args.text("project") {
-            Some(LEAD) => Ok(Target::Lead),
-            project => Ok(Target::Project(ide.project_index(project)?)),
-        }
-    }
-
-    /// Its workspace, loaded if needed.
-    pub(super) fn workspace(self, ide: &mut Ide) -> anyhow::Result<Model<Workspace>> {
+    /// The project acted on: as the list holds it; `None` for the Lead.
+    pub(super) fn owner(&self) -> Option<&ChatProject> {
         match self {
-            Target::Lead => anyhow::bail!("The Lead is a chat, in no project: use the chat tools (send_chat_message, get_chat_thread...) with project \"@lead\""),
-            Target::Project(index) => ide.loaded_workspace(index),
+            Target::Lead => None,
+            Target::Owner(owner) => Some(owner),
+            Target::Workspace(place) => Some(&place.resolved.owner),
         }
     }
 
-    /// Show its project; the Lead is in no project, so nothing changes for it.
-    pub(super) fn show(self, ide: &mut Ide) -> anyhow::Result<()> {
+    /// The index of the project acted on in the list; the Lead is in no project.
+    pub(super) fn index(&self, ide: &Ide) -> anyhow::Result<usize> {
+        match self.owner() {
+            Some(owner) => ide.owner_index(owner),
+            None => Err(in_no_project()),
+        }
+    }
+
+    /// The workspace acted in, in this process.
+    pub(super) fn workspace(&self) -> anyhow::Result<Model<Workspace>> {
+        match &self.handle()? {
+            WorkspaceHandle::Local { workspace, .. } => Ok(workspace.clone()),
+            WorkspaceHandle::Remote(remote) => anyhow::bail!("This workspace runs on {}", remote.location()),
+        }
+    }
+
+    /// The workspace acted in, as frontends hold it: a remote project's is its copy here.
+    pub(super) fn handle(&self) -> anyhow::Result<&WorkspaceHandle> {
+        match self {
+            Target::Lead => Err(in_no_project()),
+            Target::Owner(owner) => anyhow::bail!("{} is acted on as a project here, not in one of its workspaces", owner.path.display()),
+            Target::Workspace(place) => Ok(&place.resolved.handle),
+        }
+    }
+
+    /// The file `path` names, which must be absolute, and the workspace acted in.
+    pub(super) fn file(&self, args: &ToolArgs) -> anyhow::Result<(PathBuf, Model<Workspace>)> {
+        let path = self.path(args, "path")?;
+        anyhow::ensure!(path.is_absolute(), "`path` must be absolute: {}", path.display());
+        Ok((path, self.workspace()?))
+    }
+
+    /// The file or folder the argument `key` names, when the call gives it, checked as
+    /// [`Self::path`] checks it.
+    pub(super) fn optional_path(&self, args: &ToolArgs, key: &str) -> anyhow::Result<Option<PathBuf>> {
+        match args.text(key) {
+            Some(_) => self.path(args, key).map(Some),
+            None => Ok(None),
+        }
+    }
+
+    /// The file or folder the argument `key` names. A thread's agent acting in its own
+    /// workspace names one there, by an absolute path, which the file system resolves
+    /// there too.
+    pub(super) fn path(&self, args: &ToolArgs, key: &str) -> anyhow::Result<PathBuf> {
+        let path = args.required_path(key)?;
+        if self.files().is_some() {
+            anyhow::ensure!(path.is_absolute(), "`{key}` must be absolute: {}", path.display());
+            self.ensure_names(Path::new(args.required_text(key)?))?;
+        }
+        Ok(path)
+    }
+
+    /// Fail when a thread's agent acting in its own workspace would change `path`, which
+    /// is not there.
+    pub(super) fn ensure_names(&self, path: &Path) -> anyhow::Result<()> {
+        match self.files() {
+            Some(files) => files.ensure_holds(path),
+            None => Ok(()),
+        }
+    }
+
+    /// Show the project acted on, in the workspace acted in; the Lead is in no project,
+    /// so nothing changes for it.
+    pub(super) fn show(&self, ide: &mut Ide) -> anyhow::Result<()> {
         match self {
             Target::Lead => Ok(()),
-            Target::Project(index) => ide.activate(index),
+            Target::Owner(owner) => ide.show_original(ide.owner_index(owner)?),
+            Target::Workspace(place) => ide.present(&place.resolved),
         }
     }
 
     /// What an answer gives as its `project`: the project's path, or [`LEAD`].
-    pub(super) fn label(self, ide: &Ide) -> Value {
+    pub(super) fn label(&self) -> Value {
+        match self.owner() {
+            Some(owner) => json!(owner.path),
+            None => json!(LEAD),
+        }
+    }
+
+    /// Fail when the project acted on lacks what `tool` needs ([`crate::Tool::needs`]): a
+    /// tool listed for some kind of project is refused for another.
+    pub(super) fn ensure_takes(&self, ide: &Model<Ide>, tool: &ToolId) -> anyhow::Result<()> {
+        let Some(feature) = tool.needs() else {
+            return Ok(());
+        };
+        let workspace = match self {
+            Target::Lead => return Ok(()),
+            Target::Owner(owner) => ide.update(|ide| ide.loaded_workspace(ide.owner_index(owner)?))?,
+            Target::Workspace(place) => match &place.resolved.handle {
+                WorkspaceHandle::Local { workspace, .. } => workspace.clone(),
+                WorkspaceHandle::Remote(_) => return Ok(()),
+            },
+        };
+        if features_of(&workspace.read()).contains(&feature) {
+            return Ok(());
+        }
+        let ide = ide.read();
+        let name = ide.projects()[self.index(&ide)?].name();
+        anyhow::bail!("{name} has no {}, which {} needs", feature.noun(), tool.name())
+    }
+
+    fn files(&self) -> Option<&Files> {
         match self {
-            Target::Lead => json!(LEAD),
-            Target::Project(index) => json!(ide.projects()[index].path()),
+            Target::Workspace(place) => place.files.as_ref(),
+            Target::Lead | Target::Owner(_) => None,
         }
     }
 }
 
-/// The project a call acts on: the one `project` names; else, for a call with a
-/// `path`, the project holding it on the only machine with one (see
-/// [`Ide::project_holding_on_any_machine`]); else the active one. `None` for [`LEAD`],
-/// and when there is no such project.
-pub(super) fn project_of_call(ide: &Ide, args: &ToolArgs) -> anyhow::Result<Option<usize>> {
-    if let (None, Some(path)) = (args.text("project"), args.text("path"))
-        && let Some(holding) = ide.project_holding_on_any_machine(path)?
-    {
-        return Ok(Some(holding));
+impl Files {
+    /// The folder the thread of `binding`, working for the project at `ix`, names files in.
+    fn of(ide: &Ide, ix: usize, binding: &ThreadBinding) -> Files {
+        let thread = binding.thread.clone();
+        match (&binding.checkout, binding.provisioning) {
+            (Some(checkout), Provisioning::MappedCheckout) => Files { root: checkout.worktree.clone(), noun: "worktree", thread },
+            _ => Files { root: ide.projects()[ix].dir().to_path_buf(), noun: "project folder", thread },
+        }
     }
-    match Target::named(ide, args) {
-        Ok(Target::Project(index)) => Ok(Some(index)),
-        Ok(Target::Lead) | Err(_) => Ok(None),
+
+    /// Whether `path`, as spelled, is in the folder.
+    fn holds(&self, path: &Path) -> bool {
+        paths::relative_to(path, &self.root).is_some()
+    }
+
+    /// Fail unless `raw` is in the folder as spelled and as the file system resolves it:
+    /// its nearest existing ancestor followed through links, the rest of it climbing out
+    /// of none.
+    fn ensure_holds(&self, raw: &Path) -> anyhow::Result<()> {
+        anyhow::ensure!(self.holds(&paths::normalize(raw)), self.outside(raw));
+        let existing = raw.ancestors().find(|ancestor| std::fs::symlink_metadata(ancestor).is_ok()).ok_or_else(|| self.outside(raw))?;
+        let real = paths::canonical(existing).ok_or_else(|| self.outside(raw))?;
+        let rest = raw.strip_prefix(existing).map_err(|_| self.outside(raw))?;
+        anyhow::ensure!(rest.components().all(|component| matches!(component, Component::Normal(_))), self.outside(raw));
+        let root = paths::canonical(&self.root).unwrap_or_else(|| self.root.clone());
+        anyhow::ensure!(paths::relative_to(&real.join(rest), &root).is_some(), self.outside(raw));
+        Ok(())
+    }
+
+    fn outside(&self, path: &Path) -> anyhow::Error {
+        anyhow::anyhow!(
+            "{} is not in the {} thread {} works in ({}): name a file there, or the project it is in",
+            path.display(),
+            self.noun,
+            self.thread,
+            self.root.display()
+        )
     }
 }
 
-/// The workspace of the project a call names (the active one when it names none), loaded
-/// if needed; [`LEAD`] has none.
-pub(super) fn resolve(ide: &Model<Ide>, args: &ToolArgs) -> anyhow::Result<Model<Workspace>> {
-    ide.update(|ide| Target::named(ide, args)?.workspace(ide))
+/// Why the Lead is no target of a tool that acts on a project.
+fn in_no_project() -> anyhow::Error {
+    anyhow::anyhow!("The Lead is a chat, in no project: use the chat tools (send_chat_message, get_chat_thread...) with project \"{LEAD}\"")
 }
 
-/// The `path` a file tool acts on, and the project it acts in: the one named, else
-/// the one whose folder holds the path.
-pub(super) fn path_and_workspace(ide: &Model<Ide>, args: &ToolArgs) -> anyhow::Result<(PathBuf, Model<Workspace>)> {
-    let path = args.required_path("path")?;
-    anyhow::ensure!(path.is_absolute(), "`path` must be absolute: {}", path.display());
-    let workspace = ide.update(|ide| {
-        let ix = ide.project_for_path(&path, args.text("project"))?;
-        ide.loaded_workspace(ix)
+/// What a call with `args` for `asker` aims at.
+fn aim(ide: &Ide, args: &ToolArgs, asker: &Asker) -> anyhow::Result<Aim> {
+    match asker {
+        Asker::Free { home } => free_aim(ide, args, home.as_ref()),
+        Asker::Thread { binding, .. } => thread_aim(ide, args, binding),
+    }
+}
+
+/// What a call of a caller of no thread aims at: the project `project` names; else, for
+/// a call with a `path`, the project holding it on the only machine with one (see
+/// [`Ide::project_holding_on_any_machine`]); else the caller's `home`; else the active one.
+fn free_aim(ide: &Ide, args: &ToolArgs, home: Option<&ChatProject>) -> anyhow::Result<Aim> {
+    let path = args.text("path");
+    match args.text("project") {
+        Some(LEAD) => Ok(Aim::Lead),
+        Some(query) => Ok(Aim::Project(ide.find_project(query)?)),
+        None => {
+            if let Some(holding) = path.map(|path| ide.project_holding_on_any_machine(path)).transpose()?.flatten() {
+                return Ok(Aim::Project(holding));
+            }
+            match home.filter(|_| path.is_none()).and_then(|home| ide.owner_index(home).ok()) {
+                Some(home) => Ok(Aim::Project(home)),
+                None => Ok(Aim::Project(ide.project_index(None)?)),
+            }
+        }
+    }
+}
+
+/// What a call of the agent of the thread of `binding` aims at: its own workspace, unless
+/// the call names another project, or a `path` another project holds; a path in its
+/// project's folder or another thread's worktree, out of its own, is refused. Its project
+/// is to be open.
+fn thread_aim(ide: &Ide, args: &ToolArgs, binding: &ThreadBinding) -> anyhow::Result<Aim> {
+    let owner = ChatProject { path: binding.project.clone(), machine: None };
+    let ix = ide.owner_index(&owner).map_err(|_| {
+        anyhow::anyhow!("Thread {} works for {}, which is not open in code-code: open it, or name the project to act on", binding.thread, binding.project.display())
     })?;
-    Ok((path, workspace))
+    let files = Files::of(ide, ix, binding);
+    let path = args.path("path");
+    match args.text("project") {
+        Some(LEAD) => Ok(Aim::Lead),
+        Some(query) => match ide.find_project(query) {
+            Ok(named) if named == ix => Ok(Aim::Own { ix, binding: Box::new(binding.clone()), files }),
+            Ok(named) => Ok(Aim::Project(named)),
+            Err(_) if files.holds(&paths::normalize(Path::new(query))) => Ok(Aim::Own { ix, binding: Box::new(binding.clone()), files }),
+            Err(error) => Err(error),
+        },
+        None => match path {
+            Some(path) if !files.holds(&path) => {
+                if let Some(other) = ide.thread_in_checkout(ix, &path) {
+                    anyhow::bail!("{} is in thread {other}'s worktree: {}", path.display(), files.outside(&path));
+                }
+                anyhow::ensure!(paths::relative_to(&path, ide.projects()[ix].dir()).is_none(), files.outside(&path));
+                match ide.project_holding_on_any_machine(&path.to_string_lossy())? {
+                    Some(holding) => Ok(Aim::Project(holding)),
+                    None => {
+                        anyhow::ensure!(binding.provisioning != Provisioning::MappedCheckout, files.outside(&path));
+                        Ok(Aim::Own { ix, binding: Box::new(binding.clone()), files })
+                    }
+                }
+            }
+            _ => Ok(Aim::Own { ix, binding: Box::new(binding.clone()), files }),
+        },
+    }
 }
 
-/// Show the project at `ix`; its workspace, loaded if needed, and its name.
-pub(super) fn shown_project(ide: &mut Ide, ix: usize) -> anyhow::Result<(Model<Workspace>, String)> {
-    ide.activate(ix)?;
-    Ok((ide.loaded_workspace(ix)?, ide.projects()[ix].name().to_string()))
+/// `args` without the argument `key`.
+fn without(args: &ToolArgs, key: &str) -> Value {
+    let mut args = args.all().as_object().cloned().unwrap_or_default();
+    args.remove(key);
+    Value::Object(args)
+}
+
+/// `args` with `project` naming the project at `path`.
+fn naming(args: &ToolArgs, path: &Path) -> Value {
+    let mut args = args.all().as_object().cloned().unwrap_or_default();
+    args.insert("project".into(), path.to_string_lossy().into());
+    Value::Object(args)
 }

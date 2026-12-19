@@ -59,6 +59,12 @@ impl Watcher {
         self.model.as_ref().unwrap()
     }
 
+    pub(crate) async fn send(&mut self, text: &str) {
+        self.client.request(Request::SendMessage {
+            thread_id: self.thread_id.clone(), text: text.into(), attachments: vec![],
+        }).await.unwrap();
+    }
+
     /// Answer the approval the thread waits for with `decision`, and wait
     /// for the turn to end.
     pub(crate) async fn decide(&mut self, decision: DecisionKind) -> &ThreadModel {

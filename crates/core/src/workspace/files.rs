@@ -46,7 +46,7 @@ impl Workspace {
         anyhow::ensure!(!to.exists() || same_path(&to, from), "'{name}' already exists");
         fs::rename(from, &to).map_err(|e| anyhow::anyhow!("Could not rename {}: {e}", paths::file_name(from)))?;
         self.follow_move(from, &to);
-        self.rescan_tree();
+        self.refresh_paths(&[from, &to]);
         Ok(to)
     }
 
@@ -62,7 +62,7 @@ impl Workspace {
             fs::OpenOptions::new().write(true).create_new(true).open(&path).map_err(|e| anyhow::anyhow!("Could not create {name}: {e}"))?;
             self.open_file(&path, true);
         }
-        self.rescan_tree();
+        self.refresh_paths(&[&path]);
         Ok(path)
     }
 
@@ -77,7 +77,7 @@ impl Workspace {
         anyhow::ensure!(!to.exists(), "'{name}' already exists in {}", paths::file_name(folder));
         fs::rename(from, &to).map_err(|e| anyhow::anyhow!("Could not move {name}: {e}"))?;
         self.follow_move(from, &to);
-        self.rescan_tree();
+        self.refresh_paths(&[from, &to]);
         Ok(to)
     }
 
@@ -88,7 +88,7 @@ impl Workspace {
         let name = explorer::paste_name(&paths::file_name(from), |name| folder.join(name).exists());
         let to = folder.join(&name);
         fs::copy(from, &to).map_err(|e| anyhow::anyhow!("Could not copy to {name}: {e}"))?;
-        self.rescan_tree();
+        self.refresh_paths(&[&to]);
         Ok(to)
     }
 
@@ -107,7 +107,7 @@ impl Workspace {
             self.refresh_debug_marks();
         }
         self.persist();
-        self.rescan_tree();
+        self.refresh_paths(&[path]);
         Ok(())
     }
 }

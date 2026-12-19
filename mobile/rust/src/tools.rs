@@ -1,14 +1,56 @@
-//! The machine's code-code tools the phone's Explorer, Search, Changes, Files
-//! and Run pages use, typed, and bounded so that a large project sends little.
+//! The machine's code-code tools the phone's Explorer, Changes, Files
+//! and Run pages use, typed, and bounded so that a large project sends little;
+//! each on a project there or on the workspace a thread of its chat works in.
 
 use std::path::PathBuf;
 
+use agent_chat_ui::project_threads::CreationState;
 use agent_chat_ui::store::ProjectGit;
 use anyhow::Result;
+use code_code_chat::bindings::{self, Proposal};
+use code_code_core::plugin::remote::RemoteProjectInfo;
+use code_code_core::plugin::view::FormValues;
 use code_code_remote_client::Session;
 use serde::{Deserialize, Serialize};
 use serde::de::DeserializeOwned;
 use serde_json::{Value, json};
+
+/// What the tools of a project's pages act on: the project, or the workspace one of
+/// its chat's threads works in, a worktree of its own or the project itself.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Target {
+    pub project: RemoteProjectInfo,
+    /// The thread whose workspace they act on; `None` for the project's own.
+    pub thread: Option<WorkingThread>,
+}
+
+/// A thread of a project's chat, made in a workspace of the project, whose
+/// workspace the project's pages show.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct WorkingThread {
+    /// Its id, as the chat's host knows it.
+    pub id: String,
+    /// The folder it works in there.
+    pub dir: String,
+    /// The revision of where it works, as the chat last heard: the tools act on its
+    /// workspace only while it still works there.
+    pub revision: u64,
+}
+
+impl Target {
+    /// `project` itself.
+    pub fn project(project: RemoteProjectInfo) -> Self {
+        Self { project, thread: None }
+    }
+
+    /// The folder the tools act in there: the thread's, else the project's.
+    pub fn dir(&self) -> String {
+        match &self.thread {
+            Some(thread) => thread.dir.clone(),
+            None => self.project.dir.to_string_lossy().into_owned(),
+        }
+    }
+}
 
 /// The most lines of a file the phone reads at once.
 pub const FILE_LINES: usize = 2000;
@@ -56,17 +98,23 @@ pub struct Reviewed {
     pub revert_version: String,
 }
 
-/// Some lines of a file, as the machine's editor has them.
-#[derive(Clone, Debug, PartialEq, Eq, Deserialize)]
+/// All the lines as the machine's editor has them.
 pub struct FileText {
-    pub path: String,
-    pub total_lines: usize,
-    /// The number of the first line, from 1.
-    pub start_line: usize,
     pub text: String,
+    pub unsaved: bool,
+}
+
+#[derive(Deserialize)]
+struct FilePage {
+    line_count: usize,
+    path: String,
+    total_lines: usize,
+    /// The number of the first line, from 1.
+    start_line: usize,
+    text: String,
     /// Whether the editor there holds changes not saved yet.
     #[serde(default)]
-    pub unsaved: bool,
+    unsaved: bool,
 }
 
 /// What a project runs, and how it runs.
@@ -90,6 +138,21 @@ pub struct Run {
     /// How it starts it (`https · Debug`).
     #[serde(default)]
     pub how: String,
+    #[serde(default)]
+    pub options: Vec<RunOption>,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Deserialize)]
+pub struct RunOption {
+    pub section: String,
+    pub choices: Vec<RunChoice>,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Deserialize)]
+pub struct RunChoice {
+    pub id: String,
+    pub label: String,
+    pub selected: bool,
 }
 
 /// Whether the project's program runs.
@@ -109,6 +172,8 @@ pub enum RunState {
 pub struct Terminal {
     pub id: String,
     pub title: String,
+    #[serde(default)]
+    pub accepts_input: bool,
     /// `shell`, `build`, `app` or `debug`.
     pub kind: String,
 }
@@ -124,8 +189,8 @@ struct Panel {
 }
 
 impl Panel {
-    fn shells(self) -> Vec<Terminal> {
-        self.tabs.into_iter().filter(|tab| tab.kind == "shell").collect()
+    fn interactive(self) -> Vec<Terminal> {
+        self.tabs.into_iter().filter(|tab| tab.kind == "shell" || tab.accepts_input).collect()
     }
 }
 
@@ -148,6 +213,8 @@ pub const SEARCH_MATCHES: usize = 200;
 /// one level down.
 #[derive(Clone, Debug, PartialEq, Eq, Deserialize)]
 pub struct TreeRow {
+    #[serde(default)]
+    pub projects: Vec<code_code_core::plugin::DiscoveredProject>,
     pub label: String,
     /// `folder`, `file`, or what else the explorer shows: `project`, `group`, `root`.
     pub kind: String,
@@ -200,111 +267,150 @@ pub struct Match {
     pub text: String,
 }
 
-/// The row at `path` of the project at `project` there (its top when `None`),
-/// with the rows one level below it.
-pub async fn list_files(session: Session, project: PathBuf, path: Option<String>) -> Result<TreeRow> {
-    let mut args = json!({ "project": project, "depth": 1 });
+/// The row at `path` of `target` (its top when `None`), with the rows one level
+/// below it.
+pub async fn list_files(session: Session, target: Target, path: Option<String>) -> Result<TreeRow> {
+    let mut args = json!({ "project": target.project.path, "depth": 1 });
     if let Some(path) = path {
         args["path"] = json!(path);
     }
-    let tree: Tree = call(&session, "list_files", args).await?;
+    let tree: Tree = call(&session, &target, "list_files", args).await?;
     Ok(tree.tree)
 }
 
-/// The first [`SEARCH_MATCHES`] lines of the project at `project` there holding `query`.
-pub async fn search_files(session: Session, project: PathBuf, query: String) -> Result<Found> {
-    call(&session, "search_files", json!({ "project": project, "query": query, "max_matches": SEARCH_MATCHES })).await
+/// The first [`SEARCH_MATCHES`] lines of `target`'s files holding `query`.
+pub async fn search_files(session: Session, target: Target, query: String) -> Result<Found> {
+    call(&session, &target, "search_files", json!({ "project": target.project.path, "query": query, "max_matches": SEARCH_MATCHES })).await
 }
 
-/// The changes of the project at `project` there.
-pub async fn git_changes(session: Session, project: PathBuf) -> Result<Changes> {
-    call(&session, "get_git_changes", json!({ "project": project, "include_revert_versions": true })).await
+/// The changes of `target`.
+pub async fn git_changes(session: Session, target: Target) -> Result<Changes> {
+    call(&session, &target, "get_git_changes", json!({ "project": target.project.path, "include_revert_versions": true })).await
 }
 
-/// Undo the `reviewed` changes there, in the project at `project`, as the
-/// desktop's Revert does, unless one changed since the phone showed it; the
-/// changes left come back.
-pub async fn revert_git_changes(session: Session, project: PathBuf, reviewed: Vec<Reviewed>) -> Result<Changes> {
-    call(&session, "revert_git_changes", json!({ "project": project, "reviewed_changes": reviewed })).await
+/// A single-file unified diff, possibly shortened for display.
+pub struct Diff {
+    pub deleted: bool,
+    pub context_lines: Option<u16>,
+    pub text: String,
+    pub truncated: bool,
 }
 
-/// The first [`FILE_LINES`] lines of the file at `path` there, as the
-/// project at `project` has it when one is named.
-pub async fn read_file(session: Session, project: Option<PathBuf>, path: String) -> Result<FileText> {
-    let mut args = json!({ "path": path, "line_count": FILE_LINES });
-    if let Some(project) = project {
-        args["project"] = json!(project);
+/// Request just this patch. Older machines may return every patch.
+pub async fn git_diff(session: Session, target: Target, path: String, context_lines: u16) -> Result<Diff> {
+    let args = json!({ "project": target.project.path, "path": path, "diff": true, "context_lines": context_lines });
+    let mut listing = run(&session, &target, "get_git_changes", args).await?;
+    let change = listing["changes"].as_array_mut()
+        .and_then(|changes| changes.iter_mut().find(|change| change["path"] == path))
+        .ok_or_else(|| anyhow::anyhow!("This file is no longer listed in Changes."))?;
+    match change["diff"].take() {
+        Value::String(mut text) if !text.is_empty() => {
+            let end = code_code_core::git::diff_preview(&text).len();
+            let truncated = change["diff_truncated"] == true || end < text.len();
+            text.truncate(end);
+            let context_lines = change["context_lines"].as_u64().and_then(|n| u16::try_from(n).ok());
+            Ok(Diff { text, truncated, context_lines, deleted: change["kind"] == "deleted" })
+        }
+        _ => anyhow::bail!("No diff available for this file."),
     }
-    call(&session, "read_file", args).await
 }
 
-/// How the project at `project` runs.
-pub async fn run_status(session: Session, project: PathBuf) -> Result<RunStatus> {
-    call(&session, "get_status", json!({ "project": project })).await
+/// Undo the `reviewed` changes there, in `target`, as the desktop's Revert
+/// does, unless one changed since the phone showed it; the changes left come
+/// back.
+pub async fn revert_git_changes(session: Session, target: Target, reviewed: Vec<Reviewed>) -> Result<Changes> {
+    call(&session, &target, "revert_git_changes", json!({ "project": target.project.path, "reviewed_changes": reviewed })).await
 }
 
-/// Build and start what the project at `project` starts, without waiting for the build.
-pub async fn start(session: Session, project: PathBuf) -> Result<()> {
-    session.tool("start", json!({ "project": project, "wait": false })).await.map(drop)
+/// Keep each transfer bounded and use the same session and workspace throughout.
+pub async fn read_file(session: Session, target: Option<Target>, path: String) -> Result<FileText> {
+    let mut text = String::new();
+    let mut lines = 0;
+    let mut first = None;
+    loop {
+        let start = lines + 1;
+        let mut args = json!({ "path": path, "start_line": start, "line_count": FILE_LINES });
+        let page: FilePage = match &target {
+            Some(target) => {
+                args["project"] = json!(target.project.path);
+                call(&session, target, "read_file", args).await?
+            }
+            None => serde_json::from_value(session.tool("read_file", args).await?)?,
+        };
+        let metadata = (page.path, page.total_lines, page.unsaved);
+        anyhow::ensure!(first.get_or_insert_with(|| metadata.clone()) == &metadata, "File changed while loading. Open it again.");
+        anyhow::ensure!(page.start_line == start && page.line_count == FILE_LINES.min(page.total_lines.saturating_sub(lines)), "Incomplete file response");
+        // A page may end with a blank line. Use the reported count for the next offset.
+        if lines > 0 {
+            text.push('\n');
+        }
+        text.push_str(&page.text);
+        lines += page.line_count;
+        if lines == page.total_lines {
+            return Ok(FileText { text, unsaved: page.unsaved });
+        }
+    }
 }
 
-/// End the project's build and the programs it started.
-pub async fn stop(session: Session, project: PathBuf) -> Result<()> {
-    session.tool("stop", json!({ "project": project })).await.map(drop)
+/// How `target` runs.
+pub async fn run_status(session: Session, target: Target) -> Result<RunStatus> {
+    call(&session, &target, "get_status", json!({ "project": target.project.path })).await
 }
 
-/// The last [`OUTPUT_LINES`] lines its program wrote in the project at
-/// `project` (its build's or its app's tab, the one shown on the desktop
-/// first), or nothing when it has written none; and the project's shells.
-pub async fn program_output(session: Session, project: PathBuf) -> Result<(Output, Vec<Terminal>)> {
-    let panel: Panel = call(&session, "list_terminals", json!({ "project": project })).await?;
+/// Build and start what `target` starts, without waiting for the build.
+pub async fn start(session: Session, target: Target) -> Result<()> {
+    run(&session, &target, "start", json!({ "project": target.project.path, "wait": false })).await.map(drop)
+}
+
+pub async fn select_run(session: Session, target: Target, section: String, choice: String) -> Result<()> {
+    run(&session, &target, "set_run_options", json!({ "project": target.project.path, "options": { (section): choice } })).await.map(drop)
+}
+
+/// End `target`'s build and the programs it started.
+pub async fn stop(session: Session, target: Target) -> Result<()> {
+    run(&session, &target, "stop", json!({ "project": target.project.path })).await.map(drop)
+}
+
+/// The last [`OUTPUT_LINES`] lines its program wrote in `target` (its build's
+/// or its app's tab, the one shown on the desktop first), or nothing when it
+/// has written none; and its interactive terminals.
+pub async fn program_output(session: Session, target: Target) -> Result<(Output, Vec<Terminal>)> {
+    let panel: Panel = call(&session, &target, "list_terminals", json!({ "project": target.project.path })).await?;
     let program = |tab: &&Terminal| tab.kind == "build" || tab.kind == "app";
     let shown = panel.tabs.iter().filter(program).find(|tab| panel.active_tab.as_ref() == Some(&tab.id));
     let output = match shown.or_else(|| panel.tabs.iter().rfind(program)) {
-        Some(tab) => terminal_output(session, project, tab.id.clone()).await?,
+        Some(tab) => terminal_output(session, target, tab.id.clone()).await?,
         None => Output::default(),
     };
-    Ok((output, panel.shells()))
+    Ok((output, panel.interactive()))
 }
 
-/// The shells of the project at `project`, in the order of its panel's tabs.
-pub async fn shells(session: Session, project: PathBuf) -> Result<Vec<Terminal>> {
-    let panel: Panel = call(&session, "list_terminals", json!({ "project": project })).await?;
-    Ok(panel.shells())
+/// Open a shell in `target`, leaving the desktop's panel on the tab it shows.
+pub async fn open_shell(session: Session, target: Target) -> Result<Terminal> {
+    call(&session, &target, "open_terminal", json!({ "project": target.project.path, "select": false })).await
 }
 
-/// Open a shell in the project at `project`, leaving the desktop's panel on
-/// the tab it shows.
-pub async fn open_shell(session: Session, project: PathBuf) -> Result<Terminal> {
-    call(&session, "open_terminal", json!({ "project": project, "select": false })).await
+/// Close the terminal `terminal` of `target`.
+pub async fn close_terminal(session: Session, target: Target, terminal: String) -> Result<()> {
+    run(&session, &target, "close_terminal", json!({ "project": target.project.path, "terminal": terminal })).await.map(drop)
 }
 
-/// Close the terminal `terminal` of the project at `project`.
-pub async fn close_terminal(session: Session, project: PathBuf, terminal: String) -> Result<()> {
-    session.tool("close_terminal", json!({ "project": project, "terminal": terminal })).await.map(drop)
+/// The last [`OUTPUT_LINES`] lines of the terminal `terminal` of `target`.
+pub async fn terminal_output(session: Session, target: Target, terminal: String) -> Result<Output> {
+    call(&session, &target, "get_terminal_output", json!({ "project": target.project.path, "terminal": terminal, "tail_lines": OUTPUT_LINES })).await
 }
 
-/// The last [`OUTPUT_LINES`] lines of the terminal `terminal` of the project at `project`.
-pub async fn terminal_output(session: Session, project: PathBuf, terminal: String) -> Result<Output> {
-    call(&session, "get_terminal_output", json!({ "project": project, "terminal": terminal, "tail_lines": OUTPUT_LINES })).await
-}
-
-/// Type `text` in the terminal `terminal` of the project at `project`, then Enter.
-pub async fn send_input(session: Session, project: PathBuf, terminal: String, text: String) -> Result<()> {
-    session.tool("send_terminal_input", json!({ "project": project, "terminal": terminal, "text": text, "press_enter": true })).await.map(drop)
-}
-
-/// The branch of the project at `project` and how many files it has changed
-/// in git; `None` when it isn't in git.
-pub async fn project_git(session: Session, project: PathBuf) -> Result<Option<ProjectGit>> {
-    let changes: Changes = call(&session, "get_git_changes", json!({ "project": project })).await?;
+/// The branch of `target` and how many files it has changed in git; `None`
+/// when it isn't in git.
+pub async fn project_git(session: Session, target: Target) -> Result<Option<ProjectGit>> {
+    let changes: Changes = call(&session, &target, "get_git_changes", json!({ "project": target.project.path })).await?;
     Ok(changes.repository.map(|_| ProjectGit { branch: changes.branch, changed_files: changes.changes.len() }))
 }
 
 /// The page of the newest version of the artifact named `name` that chat
 /// thread `thread` published.
 pub async fn artifact_page(session: Session, thread: String, name: String) -> Result<String> {
-    let page: ArtifactPage = call(&session, "get_artifact", json!({ "thread": thread, "name": name })).await?;
+    let page: ArtifactPage = serde_json::from_value(session.tool("get_artifact", json!({ "thread": thread, "name": name })).await?)?;
     Ok(page.html)
 }
 
@@ -314,9 +420,40 @@ struct ArtifactPage {
     html: String,
 }
 
-/// Run tool `name` with `args` there, reading its answer as `T`.
-async fn call<T: DeserializeOwned>(session: &Session, name: &str, args: Value) -> Result<T> {
-    Ok(serde_json::from_value(session.tool(name, args).await?)?)
+/// How a person's new thread of the chat of the project at `project` is made,
+/// as the project's plugin there proposes it; refused, saying why, when it
+/// can't be made now.
+pub async fn new_thread(session: Session, project: PathBuf) -> CreationState {
+    let proposed = async {
+        let choices = session.thread_choices(project.clone()).await?;
+        let configure = |choice| session.configure_thread(project.clone(), choice, FormValues::new());
+        bindings::proposal(choices, configure, || session.new_thread(project.clone())).await
+    };
+    match proposed.await {
+        Ok(Proposal::Made(made)) => CreationState::Ready { binding: made.binding, pinned: made.pinned },
+        Ok(Proposal::Asks(_)) => CreationState::Asks,
+        Err(error) => CreationState::Refused(format!("{error:#}")),
+    }
+}
+
+/// Switch the folder the thread `thread` of the chat of the project at `project`
+/// works in to `branch`, as `git switch` does: there, once no editor of that folder's
+/// checkout has unsaved documents.
+pub async fn switch_thread_branch(session: Session, project: PathBuf, thread: String, revision: u64, branch: String) -> Result<()> {
+    session.thread_tool(project.clone(), thread, revision, code_code_chat::branches::SWITCH_THREAD_BRANCH, json!({ "project": project, "branch": branch })).await.map(drop)
+}
+
+/// Run tool `name` with `args` there, on `target`: what it answered.
+async fn run(session: &Session, target: &Target, name: &str, args: Value) -> Result<Value> {
+    match &target.thread {
+        Some(thread) => session.thread_tool(target.project.path.clone(), thread.id.clone(), thread.revision, name, args).await,
+        None => session.tool(name, args).await,
+    }
+}
+
+/// Run tool `name` with `args` there, on `target`, reading its answer as `T`.
+async fn call<T: DeserializeOwned>(session: &Session, target: &Target, name: &str, args: Value) -> Result<T> {
+    Ok(serde_json::from_value(run(session, target, name, args).await?)?)
 }
 
 #[cfg(test)]
@@ -324,11 +461,23 @@ mod tests {
     use super::*;
 
     #[test]
+    fn explorer_accepts_folder_projects_and_older_hosts() {
+        let row: TreeRow = serde_json::from_value(json!({
+            "kind": "folder", "label": "web",
+            "projects": [{"kind": "nodejs", "manifest": "package.json", "open_file": false}],
+            "children": [{"kind": "file", "label": "package.json"}]
+        })).unwrap();
+        assert_eq!(row.projects[0].kind, "nodejs");
+        assert!(!row.is_file());
+        assert!(row.children[0].projects.is_empty());
+    }
+
+    #[test]
     fn a_folder_has_nothing_to_run_and_a_project_says_what_it_starts() {
         let folder: RunStatus = serde_json::from_value(json!({ "project": "/home/me/notes", "kind": "folder", "status": "Ready" })).unwrap();
         assert_eq!(folder.run, None);
         let project: RunStatus = serde_json::from_value(json!({ "status": "Ready", "run": { "state": "building", "starts": "Api", "how": "https · Debug", "options": [] } })).unwrap();
-        assert_eq!(project.run, Some(Run { state: RunState::Building, starts: "Api".into(), how: "https · Debug".into() }));
+        assert_eq!(project.run, Some(Run { state: RunState::Building, starts: "Api".into(), how: "https · Debug".into(), options: vec![] }));
         let newer: Run = serde_json::from_value(json!({ "state": "paused" })).unwrap();
         assert_eq!(newer.state, RunState::Unknown);
     }

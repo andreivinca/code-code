@@ -5,17 +5,21 @@
 use std::collections::HashMap;
 use std::path::Path;
 
-use agent_chat_ui::active::{ActiveDot, ActiveThread};
+use agent_chat_ui::active::ActiveDot;
+use agent_chat_ui::project_threads::ChatScope;
 use agent_chat_ui::store::{AppStore, Open};
 use agent_chat_ui::windows::AppEnv;
+use code_code_core::kept_chats::ChatOwner;
 use code_code_core::paths::same_path;
+use code_code_core::plugin::remote::RemoteProjectInfo;
 use gpui_kit::{App, AppContext as _, Context, Entity, Subscription};
-use loft_protocol::{HarnessId, Thread, ThreadId, ThreadStatus};
+use loft_protocol::HarnessId;
 
+use crate::chats::Chats;
 use crate::machine::Machine;
 
 /// The hosts watched, by the machine's profile id.
-pub(super) struct AgentWatch {
+pub(in crate::phone) struct AgentWatch {
     hosts: HashMap<String, Watched>,
 }
 
@@ -42,34 +46,34 @@ impl AgentWatch {
             let runtime = cx.global::<AppEnv>().runtime.clone();
             let place = machine.read(cx).place();
             let open = Open::List { dir, harness: HarnessId(HarnessId::CLAUDE.to_owned()) };
-            let store = cx.new(|cx| AppStore::new(runtime, place, open, cx));
+            let store = cx.new(|cx| AppStore::new(runtime, place, open, ChatScope::Standalone, cx));
+            store.update(cx, |store, _| store.watch_requests());
             let changed = cx.observe(&store, |_, _, cx| cx.notify());
             self.hosts.insert(id, Watched { store, _changed: changed });
         }
     }
 
-    /// The dots of the chat of folder `dir` of `machine`, which shows `shown`:
-    /// one for each of its `active` threads, in their order, then one for each
-    /// other thread at work in `dir`.
-    pub(super) fn dots(&self, machine: &str, dir: &Path, active: &[ActiveThread], shown: Option<&ThreadId>, cx: &App) -> Vec<ActiveDot> {
+    pub(in crate::phone) fn store(&self, machine: &str) -> Option<&Entity<AppStore>> {
+        Some(&self.hosts.get(machine)?.store)
+    }
+
+    /// All active threads, before the Projects row limits its dots. In the
+    /// drawer the agent status takes precedence over the last viewed thread.
+    pub(in crate::phone) fn dots(&self, machine: &str, project: Option<&RemoteProjectInfo>, dir: &Path, chats: &Chats, mark_shown: bool, cx: &App) -> Vec<ActiveDot> {
         let Some(watched) = self.hosts.get(machine) else {
             return Vec::new();
         };
-        let workspace = &watched.store.read(cx).workspace;
-        let thread = |id: &ThreadId| workspace.threads.iter().find(|thread| &thread.id == id && thread.status != ThreadStatus::Archived);
-        let in_dir = |thread: &Thread| workspace.projects.iter().any(|project| project.id == thread.project_id && same_path(Path::new(&project.root_path), dir));
-        let held = active.iter().filter_map(|active| Some(ActiveDot::of(active, thread(&active.id)?, shown)));
-        let at_work = workspace
-            .threads
-            .iter()
-            .filter(|thread| is_working(&thread.status) && !active.iter().any(|active| active.id == thread.id))
-            .filter(|thread| in_dir(thread))
-            .map(|thread| ActiveDot::of(&ActiveThread { id: thread.id.clone(), unread: false, touched_at_ms: thread.updated_at_ms }, thread, shown));
-        held.chain(at_work).collect()
+        let (owner, scope) = match project {
+            Some(project) => (
+                ChatOwner::Project(project.path.clone()),
+                ChatScope::Project { project_path: project.path.to_string_lossy().into_owned(), kind: project.kind.clone() },
+            ),
+            None => (ChatOwner::Lead, ChatScope::Lead),
+        };
+        let store = watched.store.read(cx);
+        let folder = dir.to_string_lossy();
+        let shown = chats.shown(machine, &folder, &owner);
+        let active = store.live_active_threads(chats.active(machine, &folder, &owner), shown.as_ref());
+        store.dots_of(&scope, |project| same_path(Path::new(&project.root_path), dir), &active, &[], shown.as_ref().filter(|_| mark_shown))
     }
-}
-
-/// Whether a thread in `status` has its agent at work: in a turn, or waiting on an approval.
-fn is_working(status: &ThreadStatus) -> bool {
-    matches!(status, ThreadStatus::Running | ThreadStatus::WaitingApproval)
 }

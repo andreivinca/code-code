@@ -4,19 +4,17 @@
 use std::path::Path;
 
 use code_code_core::events::DocumentId;
-use code_code_core::runtime::Model;
 use code_code_core::workspace::{FileView, SaveError, SaveFailure, Unsaved, Workspace, WorkspaceState as _};
-use code_code_core::Ide;
 use serde_json::{Value, json};
 
-use super::{AGENTS, path_and_workspace, resolve};
+use super::{AGENTS, Target};
 use crate::ToolArgs;
 
 /// Lines `read_file` returns when the call does not say.
 const DEFAULT_LINE_COUNT: usize = 2000;
 
-pub(super) fn read_file(ide: &Model<Ide>, args: &ToolArgs) -> anyhow::Result<Value> {
-    let (path, workspace) = path_and_workspace(ide, args)?;
+pub(super) fn read_file(target: &Target, args: &ToolArgs) -> anyhow::Result<Value> {
+    let (path, workspace) = target.file(args)?;
     let (text, unsaved) = workspace.read().file_text(&path)?;
     let lines: Vec<&str> = text.lines().collect();
     let start = args.count("start_line").unwrap_or(1).max(1);
@@ -33,8 +31,8 @@ pub(super) fn read_file(ide: &Model<Ide>, args: &ToolArgs) -> anyhow::Result<Val
 }
 
 /// Replace `old_text` with `new_text` in a file: its only occurrence, or every one.
-pub(super) fn edit_file(ide: &Model<Ide>, args: &ToolArgs) -> anyhow::Result<Value> {
-    let (path, workspace) = path_and_workspace(ide, args)?;
+pub(super) fn edit_file(target: &Target, args: &ToolArgs) -> anyhow::Result<Value> {
+    let (path, workspace) = target.file(args)?;
     let old = line_feeds(args.required_string("old_text")?);
     let new = line_feeds(args.required_string("new_text")?);
     anyhow::ensure!(!old.is_empty(), "`old_text` must not be empty");
@@ -57,8 +55,8 @@ pub(super) fn edit_file(ide: &Model<Ide>, args: &ToolArgs) -> anyhow::Result<Val
 }
 
 /// Give a file all of its text, creating it when it does not exist.
-pub(super) fn write_file(ide: &Model<Ide>, args: &ToolArgs) -> anyhow::Result<Value> {
-    let (path, workspace) = path_and_workspace(ide, args)?;
+pub(super) fn write_file(target: &Target, args: &ToolArgs) -> anyhow::Result<Value> {
+    let (path, workspace) = target.file(args)?;
     let text = line_feeds(args.required_string("text")?);
     let save = args.boolean("save", true)?;
     let created = workspace.update(|w| w.write_file(&path, text, save, *AGENTS))?;
@@ -67,8 +65,8 @@ pub(super) fn write_file(ide: &Model<Ide>, args: &ToolArgs) -> anyhow::Result<Va
 
 /// Save an open file; over what something else wrote to it meanwhile only when the
 /// call says to overwrite.
-pub(super) fn save_file(ide: &Model<Ide>, args: &ToolArgs) -> anyhow::Result<Value> {
-    let (path, workspace) = path_and_workspace(ide, args)?;
+pub(super) fn save_file(target: &Target, args: &ToolArgs) -> anyhow::Result<Value> {
+    let (path, workspace) = target.file(args)?;
     let overwrite = args.boolean("overwrite", false)?;
     workspace.update(|w| {
         let id = open_document(w, &path)?;
@@ -83,8 +81,8 @@ pub(super) fn save_file(ide: &Model<Ide>, args: &ToolArgs) -> anyhow::Result<Val
     Ok(json!({ "saved": path }))
 }
 
-pub(super) fn save_all(ide: &Model<Ide>, args: &ToolArgs) -> anyhow::Result<Value> {
-    let workspace = resolve(ide, args)?;
+pub(super) fn save_all(target: &Target) -> anyhow::Result<Value> {
+    let workspace = target.workspace()?;
     let unsaved = workspace.read().dirty_count();
     let failures = workspace.update(|w| w.save_all()).err().unwrap_or_default();
     let not_saved: Vec<Value> = failures.iter().map(failure_json).collect();
@@ -101,8 +99,8 @@ fn failure_json(failure: &SaveFailure) -> Value {
 }
 
 /// Close a file's tab; one with unsaved changes only when the call says to discard them.
-pub(super) fn close_file(ide: &Model<Ide>, args: &ToolArgs) -> anyhow::Result<Value> {
-    let (path, workspace) = path_and_workspace(ide, args)?;
+pub(super) fn close_file(target: &Target, args: &ToolArgs) -> anyhow::Result<Value> {
+    let (path, workspace) = target.file(args)?;
     let discard = args.boolean("discard", false)?;
     workspace.update(|w| {
         let id = open_document(w, &path)?;
@@ -117,8 +115,8 @@ pub(super) fn close_file(ide: &Model<Ide>, args: &ToolArgs) -> anyhow::Result<Va
 }
 
 /// Read an open file again from disk, throwing its unsaved changes away.
-pub(super) fn reload_file(ide: &Model<Ide>, args: &ToolArgs) -> anyhow::Result<Value> {
-    let (path, workspace) = path_and_workspace(ide, args)?;
+pub(super) fn reload_file(target: &Target, args: &ToolArgs) -> anyhow::Result<Value> {
+    let (path, workspace) = target.file(args)?;
     workspace.update(|w| {
         let id = open_document(w, &path)?;
         w.reload_document(id)
@@ -132,8 +130,8 @@ fn open_document(workspace: &Workspace, path: &Path) -> anyhow::Result<DocumentI
     Ok(workspace.docs()[ix].id())
 }
 
-pub(super) fn move_file_tab(ide: &Model<Ide>, args: &ToolArgs) -> anyhow::Result<Value> {
-    let (path, workspace) = path_and_workspace(ide, args)?;
+pub(super) fn move_file_tab(target: &Target, args: &ToolArgs) -> anyhow::Result<Value> {
+    let (path, workspace) = target.file(args)?;
     let to = args.required_index("to", "tab index")?;
     workspace.update(|w| {
         let ix = w.file_document(&path).ok_or_else(|| anyhow::anyhow!("{} is not open in the editor", path.display()))?;
@@ -147,8 +145,8 @@ pub(super) fn move_file_tab(ide: &Model<Ide>, args: &ToolArgs) -> anyhow::Result
 }
 
 /// Show an open Markdown or SVG file's tab as its source or rendered.
-pub(super) fn set_file_view(ide: &Model<Ide>, args: &ToolArgs) -> anyhow::Result<Value> {
-    let (path, workspace) = path_and_workspace(ide, args)?;
+pub(super) fn set_file_view(target: &Target, args: &ToolArgs) -> anyhow::Result<Value> {
+    let (path, workspace) = target.file(args)?;
     let name = args.required_string("view")?;
     let view = match name {
         "source" => FileView::Source,

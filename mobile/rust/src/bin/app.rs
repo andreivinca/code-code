@@ -8,7 +8,7 @@ fn main() -> anyhow::Result<()> {
     use code_code_mobile::secrets::KeychainSecrets;
     let home = std::env::var_os("HOME").ok_or_else(|| anyhow::anyhow!("the app has no home folder"))?;
     let dir = std::path::Path::new(&home).join("Library/Application Support/code-code");
-    code_code_mobile::app::run(gpui_platform::application(), &dir, &KeychainSecrets::new("code-code"), code_code_mobile::app::SoftKeyboard::default())
+    code_code_mobile::app::run(gpui_platform::application(), &dir, &KeychainSecrets::new("code-code"), None)
 }
 
 #[cfg(target_os = "android")]
@@ -21,5 +21,5 @@ fn main() -> anyhow::Result<()> {
     use code_code_mobile::secrets::FileSecrets;
     tracing_subscriber::fmt().with_env_filter(tracing_subscriber::EnvFilter::from_default_env()).init();
     let dir = std::env::args_os().nth(1).map(std::path::PathBuf::from).ok_or_else(|| anyhow::anyhow!("usage: code-code-mobile <folder for its machines and key>"))?;
-    code_code_mobile::app::run(gpui_kit::application(), &dir, &FileSecrets::new(dir.join("secrets")), code_code_mobile::app::SoftKeyboard::default())
+    code_code_mobile::app::run(gpui_kit::application(), &dir, &FileSecrets::new(dir.join("secrets")), None)
 }

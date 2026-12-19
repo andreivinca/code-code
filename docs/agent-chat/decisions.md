@@ -70,3 +70,16 @@
 **Why.** A thread over 1,500 items comes as its last turns and an outline of the earlier ones (D-05), so the Artifacts button missed the subagents and artifacts of those turns, and showed nothing at all when only they had any. Loading every earlier page to find them would cost a long thread's whole history; the outline carries only the few items the button lists. The field is optional on the wire, so a client or host without it still works with one that has it.
 
 **Cost.** An update of Agentloft needs a diff of `model.rs` and `lib.rs` against upstream, and a new version in the copy's `Cargo.toml`. D-04 no longer holds for `loft-protocol`.
+
+## D-10: Codex reviews eligible requests in Auto (2026-12-18)
+
+**Decision.** Copy Agentloft's `loft-harness-codex` at `3a35dcf` into
+`crates/agent-chat/harness-codex`. Set `approvalsReviewer` on thread start,
+resume, fork and turn start for explicit modes. Auto uses `auto_review`.
+The other modes use `user` and keep their existing sandbox and approval policy.
+
+**Why.** The upstream adapter gives Auto and Accept Edits the same policy.
+Codex can also retain a previous reviewer across process restarts. On resume
+or fork in Default, read the configured reviewer for the working directory
+and fall back to manual review if unavailable. When updating Agentloft,
+check whether its adapter handles these transitions before dropping the copy.

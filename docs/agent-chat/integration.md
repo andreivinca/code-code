@@ -13,7 +13,22 @@ What an agent putting this chat into code-code (`~/Projects/code-code`) needs to
 | `crates/app`, `crates/cli` | A window and a terminal chat around the above, to try it. | Not taken. They show how to start it (`crates/app/src/main.rs`). |
 | `crates/workspace-hack` | An empty crate, see below. | Taken, with the `[patch]`. |
 
-Agentloft's own crates (`loft-client`, `loft-config`, the harnesses, …) are git dependencies at rev `3a35dcf`, used unchanged. Keep them so: an update is a new `rev` plus copying the changed files again (D-04). `loft-protocol` is the exception: the chat's copy in `crates/agent-chat/protocol` takes its place (D-09).
+Agentloft's shared crates are git dependencies at rev `3a35dcf` (D-04).
+The local copies include the ACP harness (D-08), the protocol (D-09) and the
+Codex harness (D-10).
+
+## Codex Auto permissions
+
+When a user selects **Auto**, the host sends `approvalsReviewer: "auto_review"`
+to Codex for the next turn. Codex reviews eligible requests while keeping
+`workspace-write` and `on-request`. It can deny a command or ask the user for
+input. This requires a Codex version that supports
+[automatic approval reviews](https://learn.chatgpt.com/docs/agent-approvals-security?surface=cli).
+
+Other explicit modes route any approval prompts to the user. **Default**
+uses the Codex configuration. The host leaves configuration files alone.
+Update the host where the agent runs, including remote hosts, for this
+behavior to take effect.
 
 ## Things that break if missed
 
@@ -49,11 +64,45 @@ Today the chat opens its own window (`agent_chat_ui::windows::open_window`) with
 
 code-code has no `LICENSE` file yet: add Apache-2.0's text first. Credit Agentloft in the README and in third-party notices. Check the licenses of what comes along (Agentloft's `THIRD_PARTY_NOTICES.md` and `deny.toml`). The icon assets come with theirs: Material Icon Theme (MIT) and Simple Icons (CC0). See [licensing.md](licensing.md).
 
+## Threads bound to a project's workspace
+
+code-code's threads carry what they were made for (`Thread.ide_binding`, `role`,
+`checkout_origin`, all serde-defaulted so older records load). The host makes them with
+`CreateLeadThread`, `CreateProjectThread` and `CreateWorktreeThread` (deduplicated by the
+binding's `request_id`), answers `GetThreadWorkspace` and `ListProjectThreads`, and makes a
+thread's worktree (`core/src/worktrees.rs`) in its actor before the first message's turn, or
+on `PrepareThreadWorkspace`. Each change of where a thread works raises its
+`workspace_revision`. `ChooseThreadWorkspace` moves an unstarted thread made with its project's
+commit pinned, as of the revision the client last heard, to its project's checkout, a worktree
+of its own made at once, or a worktree of the repository made before (`WorkIn`), in one command
+of its actor; it is refused, moving nothing, once the thread started or moved since. The older
+`SetThreadWorkspace` goes to the same command unchecked. A client sends with `SendMessageAt`,
+naming the revision it saw, so a first message never goes where the thread no longer works.
+Before each turn the actor checks the workspace is still there and holds the project
+(`worktrees::check_project`). A binding retried with the same `request_id` answers the thread
+made, and says what it was made as (`made_as`). `SetThreadBranch` switches the folder of a
+thread that is not working; turns of threads in the same checkout run together, a switch holds it
+alone, and each is refused while the other holds it (`checkout_gates.rs`, per checkout root), and a thread whose branch changed
+under it is told with its next message (`seen_branch`). `CountThreadChanges` counts each Git
+checkout once and gives the count to each thread working there, never to a thread with no files
+or whose worktree is not made. `Thread::belongs_to_project` (`loft-protocol`) is the one rule of
+which threads a project's chat lists, by exact project and kind, older unbound threads by folder.
+
+The window's store knows whose chat it is (`ChatScope`: standalone, a machine's Lead, or a
+project) and how its new threads are made (`CreationState`, which the embedder sets: bound at
+once, ask the person, or refused saying why); a person's **+** is a `NewThreadRequest` with its
+id made at the gesture, kept through retries. When the project asks,
+`StoreEvent::ConfigureThread` hands the request to the embedder, which asks where the thread
+works and has the project's machine set it up (code-code's dialog, the phone's screen), then
+gives the store the binding (`AppStore::start_configured`); a cancelled question makes nothing
+(`chat-ui/src/project_threads.rs`). After a refused move the store holds the thread's messages
+back until a move succeeds. `connect` has a function for each request.
+
 ## What the host doesn't do yet
 
 The buttons are there, but the host answers with an error for:
-- forking a thread and reverting a turn (they need Agentloft's checkpoints and worktrees: `loft-core/src/forks.rs`, `worktrees.rs`);
-- worktree cleanup.
+- forking a thread and reverting a turn (they need Agentloft's checkpoints: `loft-core/src/forks.rs`);
+- deleting a thread that works in a worktree, and worktree cleanup.
 
 The window also lacks:
 - agents' views (`show_ui`, which need Agentloft's browser);

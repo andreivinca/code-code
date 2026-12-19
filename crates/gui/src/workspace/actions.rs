@@ -187,11 +187,20 @@ fn palette_commands() -> Vec<(&'static str, Box<dyn Action>)> {
 }
 
 impl WorkspaceView {
-    /// Route the workspace's actions to their handlers.
-    pub(super) fn handle_actions(root: Div, cx: &mut Context<Self>) -> Div {
-        root.on_action(cx.listener(Self::on_show_commands))
+    /// Route the workspace's actions to their handlers. While a notice shows in place
+    /// of the editors, only the window's act: nothing reaches the workspace behind it.
+    pub(super) fn handle_actions(&self, root: Div, cx: &mut Context<Self>) -> Div {
+        let root = root
+            .on_action(cx.listener(Self::on_show_commands))
             .on_action(cx.listener(Self::on_open_project_file))
-            .on_action(cx.listener(Self::on_open_file))
+            .on_action(cx.listener(Self::on_close_project))
+            .on_action(cx.listener(Self::on_toggle_lead))
+            .on_action(cx.listener(Self::on_toggle_projects))
+            .on_action(cx.listener(Self::on_toggle_chat));
+        if self.notice.is_some() {
+            return root;
+        }
+        root.on_action(cx.listener(Self::on_open_file))
             .on_action(cx.listener(Self::on_go_to_file))
             .on_action(cx.listener(Self::on_find_in_files))
             .on_action(cx.listener(Self::on_next_search_result))
@@ -199,7 +208,6 @@ impl WorkspaceView {
             .on_action(cx.listener(Self::on_show_explorer))
             .on_action(cx.listener(Self::on_show_changes))
             .on_action(cx.listener(Self::on_show_debug))
-            .on_action(cx.listener(Self::on_close_project))
             .on_action(cx.listener(Self::on_save))
             .on_action(cx.listener(Self::on_save_all))
             .on_action(cx.listener(Self::on_close_tab))
@@ -221,9 +229,6 @@ impl WorkspaceView {
             .on_action(cx.listener(Self::on_build_startup))
             .on_action(cx.listener(Self::on_toggle_terminal))
             .on_action(cx.listener(Self::on_new_terminal))
-            .on_action(cx.listener(Self::on_toggle_lead))
-            .on_action(cx.listener(Self::on_toggle_projects))
-            .on_action(cx.listener(Self::on_toggle_chat))
             .on_action(cx.listener(Self::on_toggle_right_panel))
             .on_action(cx.listener(Self::on_toggle_editor_area))
             .on_action(cx.listener(Self::on_reveal))

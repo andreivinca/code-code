@@ -139,7 +139,9 @@ pub fn branches(root: &Path) -> Vec<String> {
 
 /// Check out `branch` in the worktree at `root`.
 pub fn switch(root: &Path, branch: &str) -> Result<(), String> {
-    git_checked(root, &["switch", branch]).map(|_| ())
+    let _switch = code_code_checkout::Lease::switch(root)
+        .map_err(|error| format!("Cannot switch branches in {} while an agent works there or the checkout is locked: {error}", root.display()))?;
+    git_checked(root, &["switch", "--", branch]).map(|_| ())
 }
 
 /// Where `file` (inside some worktree of a repository) is in `worktree`, another
@@ -193,13 +195,52 @@ pub fn repo_root(dir: &Path) -> Option<PathBuf> {
     (!root.is_empty()).then(|| native(root))
 }
 
-/// The folders below `dir` that git ignores (`target`, `node_modules`, ...), as
-/// absolute paths; none outside a repository.
-pub fn ignored_dirs(dir: &Path) -> Vec<PathBuf> {
-    let Some(out) = git(dir, &["ls-files", "--others", "--ignored", "--exclude-standard", "--directory", "-z"]) else {
-        return Vec::new();
-    };
-    out.split('\0').filter_map(|p| p.strip_suffix('/')).map(|p| dir.join(native(p))).collect()
+/// What the checkout holding a folder has checked out, as a new worktree would start
+/// from it.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum CheckedOut {
+    /// The folder is in no repository.
+    Nothing,
+    /// A branch with at least one commit.
+    Branch { root: PathBuf, branch: String },
+    /// A detached HEAD, or a branch with no commit yet: nothing a worktree can start from.
+    NoBranch { root: PathBuf },
+}
+
+/// What the checkout holding `dir` has checked out; an error when git could not run.
+pub fn checked_out(dir: &Path) -> Result<CheckedOut, String> {
+    let run = |args: &[&str]| command(dir, args).output().map_err(|e| format!("Could not run git: {e}"));
+    let top = run(&["rev-parse", "--show-toplevel"])?;
+    if !top.status.success() {
+        return Ok(CheckedOut::Nothing);
+    }
+    let root = native(String::from_utf8_lossy(&top.stdout).trim());
+    let branch = run(&["symbolic-ref", "-q", "--short", "HEAD"])?;
+    let commit = run(&["rev-parse", "-q", "--verify", "HEAD^{commit}"])?;
+    let branch = String::from_utf8_lossy(&branch.stdout).trim().to_string();
+    if branch.is_empty() || !commit.status.success() {
+        return Ok(CheckedOut::NoBranch { root });
+    }
+    Ok(CheckedOut::Branch { root, branch })
+}
+
+/// Ignored folders are pruned. Individually ignored files stay editable in
+/// Explorer, but cannot introduce projects. Restrict a patch to its paths.
+pub(crate) fn ignored_under(dir: &Path, paths: &[PathBuf]) -> (Vec<PathBuf>, std::collections::HashSet<PathBuf>) {
+    let mut args = vec!["--literal-pathspecs", "ls-files", "--others", "--ignored", "--exclude-standard", "--directory", "-z", "--"];
+    args.extend(paths.iter().filter_map(|p| p.strip_prefix(dir).ok()?.to_str()));
+    let mut folders = Vec::new();
+    let mut files = std::collections::HashSet::new();
+    if let Some(out) = git(dir, &args) {
+        for name in out.split_terminator('\0') {
+            if let Some(folder) = name.strip_suffix('/') {
+                folders.push(dir.join(native(folder)));
+            } else {
+                files.insert(dir.join(native(name)));
+            }
+        }
+    }
+    (folders, files)
 }
 
 /// Git prints `/` even on Windows; use the platform's separator so paths compare
@@ -273,16 +314,43 @@ fn text_path(bytes: &[u8]) -> (String, bool) {
 
 /// The unified diff of one file against HEAD (staged and unstaged together).
 pub fn diff(root: &Path, change: &Change) -> String {
+    diff_with_context(root, change, None)
+}
+
+/// Use Git's configured context unless the caller chose a line count.
+pub fn diff_with_context(root: &Path, change: &Change, context: Option<u16>) -> String {
+    let unified = context.map(|lines| format!("--unified={lines}"));
+    let run = |args: &[&str]| {
+        let mut command = vec!["diff", "--no-color"];
+        command.extend(unified.as_deref());
+        command.extend_from_slice(args);
+        git(root, &command)
+    };
     let rel = change.rel.as_str();
     let patch = match change.kind {
         // Not in the index yet: show the whole file as added.
-        ChangeKind::Untracked => git(root, &["diff", "--no-color", "--no-index", "--", "/dev/null", rel]),
-        _ => git(root, &["diff", "--no-color", "HEAD", "--", rel])
+        ChangeKind::Untracked => run(&["--no-index", "--", "/dev/null", rel]),
+        _ => run(&["HEAD", "--", rel])
             // A repository without commits has no HEAD; compare with the index instead.
             .filter(|p| !p.is_empty())
-            .or_else(|| git(root, &["diff", "--no-color", "--cached", "--", rel])),
+            .or_else(|| run(&["--cached", "--", rel])),
     };
     patch.unwrap_or_default()
+}
+
+/// Bound a single-file preview for transfer and for the phone's row layout.
+/// Keep complete lines, even for a generated file with a very long line.
+pub fn diff_preview(patch: &str) -> &str {
+    const BYTES: usize = 512 * 1024;
+    const LINES: usize = 2000;
+    let mut end = 0;
+    for line in patch.split_inclusive('\n').take(LINES) {
+        if end + line.len() > BYTES {
+            break;
+        }
+        end += line.len();
+    }
+    &patch[..end]
 }
 
 /// A row of the tree of a repository's changes.
@@ -337,6 +405,14 @@ pub fn change_tree<'a>(paths: impl IntoIterator<Item = (usize, &'a str)>) -> Vec
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn diff_previews_end_at_complete_lines() {
+        let full = "+ș\n".repeat(2000);
+        assert_eq!(diff_preview(&format!("{full}-more")), full);
+        assert_eq!(diff_preview(&format!("@@\n+{}", "ș".repeat(256 * 1024))), "@@\n");
+        assert_eq!(diff_preview("+last"), "+last");
+    }
 
     #[test]
     fn a_chain_of_single_folders_is_one_row_and_folders_come_first() {
@@ -416,6 +492,9 @@ mod repo_tests {
         let mapped = same_file_in_worktree(&repo.join("src").join("App.slnx"), &list[1].path).unwrap();
         assert!(mapped.ends_with(Path::new("src").join("App.slnx")) && mapped.starts_with(&list[1].path));
 
+        let turn = code_code_checkout::Lease::turn(&root).unwrap();
+        assert!(switch(&root, "spare").is_err());
+        drop(turn);
         assert!(switch(&root, "spare").is_ok());
         // A branch checked out in another worktree cannot be switched to; git says why.
         let error = switch(&root, "feature").unwrap_err();

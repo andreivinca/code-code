@@ -1,7 +1,7 @@
 //! The list of threads as a phone shows it, as Sabra2's "Action required"
 //! (its `ActionGroup` and `ActionRow`): rounded groups of rows under a
 //! heading, each row with its agent in a circle tinted by the thread's
-//! state, its title, its state in that tint, and a chevron.
+//! state, its title, how many files it changed and its state in that tint.
 
 use super::{Listing, no_match, now_ms, row_title, short_duration};
 use crate::brand::agent_logo;
@@ -13,7 +13,7 @@ use gpui_kit::assets::IconName;
 use gpui_kit::component::{Icon, Sizable as _, h_flex, v_flex};
 use gpui_kit::{
     AnyElement, Context, Div, FontWeight, Hsla, InteractiveElement as _, IntoElement, ParentElement as _,
-    Pixels, SharedString, StatefulInteractiveElement as _, Styled as _, div, prelude::FluentBuilder as _, px,
+    Pixels, SharedString, StatefulInteractiveElement as _, Styled as _, TestSupportExt as _, div, prelude::FluentBuilder as _, px,
 };
 use loft_protocol::{Thread, ThreadStatus};
 
@@ -42,12 +42,8 @@ const HEADING_SIZE: Pixels = px(18.);
 const TITLE_SIZE: Pixels = px(15.);
 const DETAIL_SIZE: Pixels = px(13.);
 
-/// The side of a row's chevron, and of its button that closes the thread.
-const CHEVRON_SIZE: Pixels = px(16.);
+/// The side of a row's button that closes the thread.
 const CLOSE_BUTTON: Pixels = px(32.);
-
-/// How much of the muted color a chevron keeps (Sabra2's alpha 0x99).
-const CHEVRON_OPACITY: f32 = 0.6;
 
 impl ChatView {
     /// The list as a phone shows it: a group with the row that starts a new
@@ -80,13 +76,15 @@ impl ChatView {
     }
 
     /// The row of `thread`: its agent in a circle tinted by its state, its
-    /// title over its project, its state, a button that closes it when it is
-    /// active, and a chevron; `(ix, count)`: where it is in its group.
+    /// title over its project, how many files it changed, its state, and a
+    /// button that closes it when it is active; `(ix, count)`: where it is in
+    /// its group.
     fn phone_row(&self, thread: &Thread, (ix, count): (usize, usize), listing: &Listing, p: &Palette, cx: &mut Context<Self>) -> AnyElement {
         let id = thread.id.clone();
         let tone = tone(thread, p);
         let title = div().truncate().text_size(TITLE_SIZE).font_weight(FontWeight::MEDIUM).text_color(p.foreground).child(row_title(thread));
         let project = listing.project(thread).map(|project| div().truncate().text_size(DETAIL_SIZE).text_color(p.muted_foreground).child(project.name.clone()));
+        let changes = self.changes_mark(thread, p).map(|mark| mark.text_size(DETAIL_SIZE).test_support());
         let close = listing.is_active(thread).then(|| self.close_button(thread, p, cx));
         let content = h_flex()
             .pl(MD)
@@ -97,16 +95,16 @@ impl ChatView {
             .when(listing.is_selected(thread), |d| d.bg(p.selected))
             .child(circle(tone).child(agent_logo(thread.harness.as_str(), ICON_SIZE, p)))
             .child(v_flex().flex_1().min_w_0().child(title).children(project))
+            .children(changes)
             .child(div().flex_none().child(state(thread, tone, p)))
             .children(close)
-            .child(Icon::new(IconName::ChevronRight).with_size(CHEVRON_SIZE).text_color(p.muted_foreground.opacity(CHEVRON_OPACITY)))
             .claims_press();
         let content = code_code_touch_kit::group_row(content, ix, count);
         code_code_touch_kit::pressable(
             SharedString::from(format!("thread-{}", thread.id)),
             content,
             ROW_HEIGHT,
-            p.hover,
+            p.foreground,
             cx.listener(move |this, _, _, cx| this.open_listed(id.clone(), cx)),
         )
     }
@@ -145,7 +143,7 @@ impl ChatView {
             .child(div().flex_1().text_size(TITLE_SIZE).font_weight(FontWeight::MEDIUM).text_color(p.accent).child("New thread"))
             .claims_press();
         let content = code_code_touch_kit::group_row(content, 0, 1);
-        code_code_touch_kit::pressable("new-thread", content, ROW_HEIGHT, p.hover, cx.listener(|this, _, _, cx| this.start_new(cx)))
+        code_code_touch_kit::pressable("new-thread", content, ROW_HEIGHT, p.foreground, cx.listener(|this, _, _, cx| this.start_new(cx)))
     }
 }
 

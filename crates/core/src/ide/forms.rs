@@ -66,7 +66,7 @@ impl Ide {
     pub fn add_created_project(&mut self, kind: &str, values: &FormValues) -> anyhow::Result<Opened> {
         let plugin = self.plugins.by_kind(kind).ok_or_else(|| no_plugin(kind))?;
         let form = plugin.creation_form().ok_or_else(|| anyhow::anyhow!("{kind} projects are opened, not created"))?;
-        ensure_required(&form, values)?;
+        form.ensure_required(values)?;
         let path = plugin.create(values)?;
         self.add_project(path)
     }
@@ -123,7 +123,7 @@ impl Ide {
     /// open it again with them; its open tabs close.
     pub fn edit_local_project(&mut self, ix: usize, values: &FormValues) -> anyhow::Result<()> {
         let (plugin, path) = self.editable_project(ix)?;
-        ensure_required(&plugin.edit_form(path)?, values)?;
+        plugin.edit_form(path)?.ensure_required(values)?;
         plugin.edit(path, values)?;
         let opened = self.plugins.open(&self.projects[ix].path, &self.projects[ix].kind)?;
         if let Some(workspace) = self.projects[ix].workspace.take() {
@@ -144,15 +144,6 @@ impl Ide {
         let plugin = plugin.ok_or_else(|| anyhow::anyhow!("{} is not made from a form, so it is not edited", project.name))?;
         Ok((plugin, &project.path))
     }
-}
-
-/// Fail, naming the field, when a required field of `form` that `values` show is empty.
-fn ensure_required(form: &Form, values: &FormValues) -> anyhow::Result<()> {
-    for field in form.fields.iter().filter(|field| field.required) {
-        let shown = field.shown_when.as_ref().is_none_or(|(other, value)| values.get(other) == Some(value));
-        anyhow::ensure!(!shown || values.get(&field.id).is_some_and(|value| !value.trim().is_empty()), "{} is required", field.label);
-    }
-    Ok(())
 }
 
 /// A future that fails with `error` at once.

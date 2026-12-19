@@ -8,13 +8,14 @@ mod project;
 
 use gpui_kit::assets::IconName;
 use gpui_kit::component::{Icon, Sizable as _, StyledExt as _, h_flex, v_flex};
-use gpui_kit::{AnyElement, App, BoxShadow, ClickEvent, Div, ElementId, FontWeight, Hsla, InteractiveElement as _, IntoElement, ParentElement as _, Pixels, SharedString, StatefulInteractiveElement as _, Styled, TestSupportExt as _, Window, div, hsla, point, px};
+use gpui_kit::{AnyElement, App, ClickEvent, Div, ElementId, FontWeight, Hsla, InteractiveElement as _, IntoElement, ParentElement as _, Pixels, SharedString, StatefulInteractiveElement as _, Styled, TestSupportExt as _, Window, div, px};
 
 use crate::phone::colors::Palette;
 
+pub(super) use code_code_touch_kit::icon_segments;
 pub(super) use self::forms::{action, actions, card, choice, code, field, group_label, main_button, switch_field};
-pub(super) use self::navigation::{back, bar, bar_button, bar_item, header, header_button};
-pub(super) use self::project::{disclosure, folder_icon, switch, switch_button, tile, tree, tree_row};
+pub(super) use self::navigation::{app_bar, back, header, header_button, icon_action, round_button};
+pub(super) use self::project::{disclosure, folder_icon, tile, tree, tree_row};
 
 /// Sabra2's spacing scale (its `SabraSpacing`): every padding and gap of the
 /// phone's screens is one of these steps.
@@ -23,9 +24,6 @@ const SM: Pixels = px(8.);
 const MD: Pixels = px(12.);
 const LG: Pixels = px(16.);
 const XL: Pixels = px(24.);
-
-/// The side of a header's round buttons (Sabra2's `kTopBarControl`).
-const TOP_CONTROL: Pixels = px(44.);
 
 /// The size of a row's title (Sabra2's `titleSmall`) and of what is beside
 /// and under it (its `bodyCompact`).
@@ -40,20 +38,16 @@ const CARD_RADIUS: Pixels = px(12.);
 const ROW_ICON_CIRCLE: Pixels = px(36.);
 const ROW_ICON_SIZE: Pixels = px(18.);
 
+/// The size of the icon in a round action (Material's extra-small icon
+/// button's), and of the icons beside them: a machine's on its band, a
+/// project's in its tile, a band's chevron.
+pub(super) const ICON_SIZE: Pixels = px(20.);
+
 /// Where the line between a group's rows starts: under the text, clear of the icon.
 const HAIRLINE_INSET: Pixels = px(62.);
 
 /// How far above the bottom of the screen a toast floats.
 const TOAST_BOTTOM: Pixels = px(48.);
-
-/// The sizes of a bottom bar's icons and labels, and of its round button's icon.
-const BAR_ICON_SIZE: Pixels = px(18.);
-const BAR_LABEL_SIZE: Pixels = px(11.);
-const BAR_BUTTON_ICON_SIZE: Pixels = px(22.);
-
-/// How much of the foreground a chosen place of a bottom bar is filled with
-/// (Sabra2's `floatingSelected`).
-const SELECTED_OPACITY: f32 = 0.12;
 
 /// A screen: its header above what it shows, which scrolls up and down only:
 /// a finger's sideways swipe doesn't move it.
@@ -72,15 +66,26 @@ pub(super) fn row(
     on_click: impl Fn(&ClickEvent, &mut Window, &mut App) + 'static,
 ) -> AnyElement {
     let circle = div().size(ROW_ICON_CIRCLE).flex_none().flex().items_center().justify_center().rounded_full().bg(p.info.opacity(0.15)).child(Icon::new(icon).with_size(ROW_ICON_SIZE).text_color(p.info));
+    row_with_icon(id, circle, title, (detail, detail_color), p, on_click)
+}
+
+pub(super) fn row_with_icon(
+    id: impl Into<ElementId>,
+    icon: Div,
+    title: impl Into<SharedString>,
+    (detail, detail_color): (impl Into<SharedString>, Hsla),
+    p: &Palette,
+    on_click: impl Fn(&ClickEvent, &mut Window, &mut App) + 'static,
+) -> AnyElement {
     let content = h_flex()
         .px(LG)
         .py(MD)
         .gap(MD)
         .items_center()
-        .child(circle)
+        .child(icon)
         .child(div().flex_1().min_w_0().truncate().text_size(ROW_TITLE_SIZE).font_weight(FontWeight::MEDIUM).child(title.into()))
         .child(self::detail(detail, detail_color).flex_none());
-    code_code_touch_kit::pressable(id, content, p.touch, p.hover, on_click)
+    code_code_touch_kit::pressable(id, content, p.touch, p.foreground, on_click)
 }
 
 /// What a row says beside its title, in `color`.
@@ -96,7 +101,12 @@ pub(super) fn group(rows: impl IntoIterator<Item = AnyElement>, p: &Palette) -> 
 
 /// A page of groups, one under the other, clear of the screen's sides.
 pub(super) fn page() -> Div {
-    v_flex().px(LG).pt(SM).pb(XL).gap(XL)
+    page_blocks().px(LG).pt(SM).pb(XL)
+}
+
+/// Groups one under the other, as far apart as on a page.
+pub(super) fn page_blocks() -> Div {
+    v_flex().gap(XL)
 }
 
 /// A note under a group, saying `text`.
@@ -114,16 +124,16 @@ pub(super) fn note(text: impl Into<SharedString>, color: Hsla, p: &Palette) -> D
     div().px(p.gutter).py(SM).text_size(ROW_DETAIL_SIZE).text_color(color).child(text.into())
 }
 
-/// `element` as Sabra2 floats a surface over the page: lifted, with a soft shadow.
-fn floating<E: Styled>(element: E, p: &Palette) -> E {
-    element.bg(p.elevated).shadow(vec![BoxShadow { color: hsla(0., 0., 0., 0.4), offset: point(px(0.), px(4.)), blur_radius: px(16.), spread_radius: px(0.), inset: false }])
-}
-
 /// A short message, `id`, floating over the bottom of the screen, as the
 /// phone's own toasts do, clear of the `covered` bottom the system draws over.
 pub(super) fn toast(id: &'static str, text: impl Into<SharedString>, covered: Pixels, p: &Palette) -> Div {
-    let message = floating(div().id(id).px(LG).py(SM).rounded_full(), p).text_sm().text_color(p.foreground).child(text.into()).test_support();
+    let message = code_code_touch_kit::floating(div().id(id).px(LG).py(SM).rounded_full(), p.elevated).text_sm().text_color(p.foreground).child(text.into()).test_support();
     h_flex().absolute().left_0().right_0().bottom(covered + TOAST_BOTTOM).justify_center().child(message)
+}
+
+/// Let the rows share their natural width and scroll together within a vertical page.
+pub(super) fn sideways(id: &'static str, rows: Div) -> impl IntoElement {
+    h_flex().id(id).w_full().overflow_x_scroll().restrict_scroll_to_axis().child(rows.flex_none().min_w_full())
 }
 
 #[cfg(test)]
@@ -137,7 +147,7 @@ mod tests {
 
     impl Render for Tall {
         fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
-            screen("tall", div(), div().h(px(4000.)).debug_selector(|| "body".into()).child("A long page"))
+            screen("tall", div(), super::sideways("wide", div().h(px(4000.)).whitespace_nowrap().debug_selector(|| "body".into()).child("A long line ".repeat(500))))
         }
     }
 
@@ -152,10 +162,11 @@ mod tests {
     fn a_sideways_swipe_does_not_scroll_a_screen_up_or_down(cx: &mut TestAppContext) {
         let (_, cx) = cx.add_window_view(|_, _| Tall);
         cx.run_until_parked();
-        let top = cx.debug_bounds("body").unwrap().top();
+        let before = cx.debug_bounds("body").unwrap();
         swipe(point(px(-200.), px(0.)), cx);
-        assert_eq!(cx.debug_bounds("body").unwrap().top(), top);
+        assert_eq!(cx.debug_bounds("body").unwrap().top(), before.top());
+        assert!(cx.debug_bounds("body").unwrap().left() < before.left());
         swipe(point(px(0.), px(-200.)), cx);
-        assert!(cx.debug_bounds("body").unwrap().top() < top);
+        assert!(cx.debug_bounds("body").unwrap().top() < before.top());
     }
 }

@@ -6,9 +6,6 @@
 //! A terminal several windows show (another machine's, say) has one grid: the last
 //! view to fit it sizes it. The others offer to fit it to themselves again.
 
-mod blocks;
-mod colors;
-mod keys;
 mod mouse;
 mod scrollbar;
 
@@ -27,8 +24,7 @@ use gpui_kit::component::Sizable as _;
 use gpui_kit::*;
 
 use crate::theme;
-use colors::to_hsla;
-use keys::key_to_bytes;
+use code_code_terminal_ui::{GridStyle, key_to_bytes};
 use scrollbar::TerminalScroll;
 
 /// The key context of a focused terminal, which takes Tab and Shift+Tab as input
@@ -286,46 +282,10 @@ impl Render for TerminalView {
         self.mode = TermMode::from_bits_truncate(screen.mode);
         self.has_selection = screen.lines.iter().flat_map(|line| &line.runs).any(|run| run.style.selected);
         self.scroll.update(screen.lines.len(), screen.history, screen.scrolled_back);
-        let (rows, blocks): (Vec<_>, Vec<_>) = screen
-            .lines
-            .into_iter()
-            .map(|line| {
-                let mut runs: Vec<TextRun> = line
-                    .runs
-                    .iter()
-                    .map(|run| {
-                        let mut fg = to_hsla(run.fg, default_fg, default_bg);
-                        let mut bg = to_hsla(run.bg, default_fg, default_bg);
-                        if run.style.dim {
-                            fg = fg.opacity(0.7);
-                        }
-                        if run.style.selected {
-                            bg = selection_bg;
-                        }
-                        if run.style.cursor && focused {
-                            fg = default_bg;
-                            bg = default_fg;
-                        }
-                        let mut run_font = font.clone();
-                        if run.style.bold {
-                            run_font.weight = FontWeight::BOLD;
-                        }
-                        if run.style.italic {
-                            run_font.style = FontStyle::Italic;
-                        }
-                        let background = (bg != default_bg).then_some(bg);
-                        let underline = (run.style.underline || (run.style.cursor && !focused))
-                            .then(|| UnderlineStyle { thickness: px(1.), color: Some(fg), wavy: false });
-                        TextRun { len: run.len, font: run_font, color: fg, background_color: background, underline, strikethrough: None }
-                    })
-                    .collect();
-                let (text, blocks) = blocks::take_blocks(line.text, &mut runs);
-                ((text, runs), blocks)
-            })
-            .unzip();
-
-        let grid_bounds = self.bounds.clone();
-        let cell_width = f32::from(self.cell_width);
+        let style = GridStyle {
+            font, font_size: theme::MONO_FONT_SIZE, cell_width: f32::from(self.cell_width), line_height: LINE_HEIGHT,
+            foreground: default_fg, background: default_bg, selection: selection_bg,
+        };
         let bounds = self.bounds.clone();
         let view = cx.entity().downgrade();
         let grid = div()
@@ -337,29 +297,7 @@ impl Render for TerminalView {
                     .absolute()
                     .size_full(),
             )
-            .children(rows.into_iter().map(|(text, runs)| {
-                let element: AnyElement = if text.is_empty() {
-                    div().h(px(LINE_HEIGHT)).into_any_element()
-                } else {
-                    div()
-                        .h(px(LINE_HEIGHT))
-                        .text_size(theme::MONO_FONT_SIZE)
-                        .line_height(px(LINE_HEIGHT))
-                        .whitespace_nowrap()
-                        .child(StyledText::new(text).with_runs(runs))
-                        .into_any_element()
-                };
-                element
-            }))
-            .child(
-                canvas(|_, _, _| {}, move |_, _, window, _| {
-                    if let Some(bounds) = grid_bounds.get() {
-                        blocks::paint(&blocks, bounds, cell_width, LINE_HEIGHT, window);
-                    }
-                })
-                .absolute()
-                .size_full(),
-            );
+            .child(style.draw(screen, focused));
         div()
             .id("terminal")
             .key_context(KEY_CONTEXT)

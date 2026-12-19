@@ -13,6 +13,9 @@ use code_code_remote_protocol::{RowInfos, WorkspaceData, WorkspaceUpdate, shown_
 /// A workspace a client shows, and what it was sent of it.
 pub(super) struct Attached {
     workspace: WeakModel<Workspace>,
+    /// How many times the client attached it and has not detached it since: it is sent
+    /// once, whichever of the client's copies take it.
+    references: usize,
     /// What the client has: what it was sent, and its own edits.
     sent: WorkspaceData,
     /// Documents whose whole text goes with the next update.
@@ -52,7 +55,22 @@ pub(super) fn project_closed() -> anyhow::Error {
 impl Attached {
     /// `workspace`, of which the client has nothing yet.
     pub(super) fn new(workspace: &Model<Workspace>) -> Self {
-        Self { workspace: workspace.downgrade(), sent: WorkspaceData::default(), resend: HashSet::new(), changed: true, screen_changed: false, behind: false, rows: RowInfos::default() }
+        Self { workspace: workspace.downgrade(), references: 1, sent: WorkspaceData::default(), resend: HashSet::new(), changed: true, screen_changed: false, behind: false, rows: RowInfos::default() }
+    }
+
+    /// The client attached it once more, for a copy of its own that has nothing of it
+    /// yet: the next update is all of it, which every copy can take.
+    pub(super) fn attach_again(&mut self) {
+        self.references += 1;
+        self.sent = WorkspaceData::default();
+        self.resend.clear();
+        self.changed = true;
+    }
+
+    /// The client detached it once: whether it still shows it.
+    pub(super) fn detach(&mut self) -> bool {
+        self.references = self.references.saturating_sub(1);
+        self.references > 0
     }
 
     /// The workspace, while its project is open.

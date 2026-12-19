@@ -48,7 +48,7 @@ impl Shell {
     /// Show the project at `ix` and focus its view: a key leaves the focus in the view it
     /// hid, where no later key (nor Alt let go) reaches the window's listeners.
     fn activate_focused(&mut self, ix: usize, window: &mut Window, cx: &mut Context<Self>) {
-        self.activate(ix, window, cx);
+        self.show_project(ix, window, cx);
         if let Some(view) = self.current_view() {
             view.update(cx, |view, cx| view.focus_default(window, cx));
         }

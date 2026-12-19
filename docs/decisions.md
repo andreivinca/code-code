@@ -633,3 +633,90 @@ Short records of choices that are not obvious from the code. Newest last.
   engine of its own.
 - **Consequences** A message changes in one place for both. The phone app is
   larger by the engine crate's dependencies (the terminal, file watching, zip).
+
+## D-35 A thread works in a workspace of its project, which the host records
+
+- **Context:** every thread of a project's chat worked in the project's folder, so two agents,
+  or an agent and the user, edited the same files; and the MCP server found a thread's project
+  by its folder (D-28, D-30) and acted on the project the IDE showed, which the user changes.
+  A project that is not files (a SQL server) had nothing to give a thread of its own.
+- **Decision:** a project's plugin offers the workspaces its threads can work in
+  (`ProjectPlugin::thread_choices`): the original project, shared (`reuse_original`); a Git
+  worktree of the thread's own, opened where the project is in it (`mapped_checkout`, which
+  files projects and folders offer, with `local`); or a model the plugin makes for the thread
+  (`new_instance`, a SQL server's session). The host records the choice with the thread
+  (`Thread.ide_binding`, through `CreateProjectThread` / `CreateWorktreeThread`, which an older
+  host refuses rather than ignores), and for a worktree the branch and commit the original's
+  checkout was at when the thread was made (`checkout_origin`). The worktree is made under the
+  chat's home, on a branch `code-code/<name>`, when the first message is sent or the user opens
+  it; until then the thread can work in the project instead. The engine opens a thread's
+  workspace as its project's child, never listed. MCP calls of the thread's agent act on it,
+  found by the thread from the host, whatever the IDE shows. A new thread works in the project
+  unless a worktree is asked for: an agent's by `workspace`; a person's **+** pins the commit, so
+  the thread can move to a worktree from it until its first message, or to one of the
+  repository's worktrees made before (`ListThreadWorktrees`), on the branch it has, which the host
+  checks and never switches unless asked. While the thread does not work, the user may switch
+  the branch its folder is on (`SetThreadBranch`, `git switch` forcing nothing; a worktree not
+  made yet is made on the branch chosen), and its agent is told with its next message; a
+  thread's own worktree may thus be on another branch than `code-code/<name>`. The host
+  also records who made a thread (`ChatRole`): only the Lead's agents are told how to hand work
+  over (D-30's delegation advice leaves the editable suggestions, whose old default is retired).
+- **Consequences:** a worktree is never deleted, reset or moved by code-code, and a thread working
+  in one cannot be deleted yet: what to do with finished work is left to the user. The remote
+  protocol is 2 (`AttachThread`, `ThreadTool`, `NewThread`, which has a remote project's
+  machine say what a person's new thread is made with); an older machine is told to update rather
+  than shown the project instead. The thread switch moves to the window's title bar, since it
+  chooses what the project shows as well as what the chat shows; the thread's title stays in
+  the chat's header, with where the thread works.
+- The host increments the workspace revision whenever a thread changes where it works.
+  A move before the first message
+  (`ChooseThreadWorkspace`, which makes a worktree chosen at once), the first message
+  (`SendMessageAt`) and an action on the thread's workspace from another machine (`AttachThread`,
+  `ThreadTool`, remote protocol 3) name the revision they were made for, and are refused, changing
+  nothing, once it is stale; a client looks again rather than guessing. The engine keeps each
+  project's workspaces by what they are (the original, a checkout two of its threads share, a
+  plugin's instance of one thread, a destination on another machine), finds a thread's without
+  showing it, and the window shows it only while no other choice came since, saying so while it
+  opens or when it cannot (Retry, Open Original); clicking a project shows its own files. What a
+  chat asks for a thread (a file, Changes, a command) is carried out in that thread's workspace.
+  MCP calls go by what each tool acts on and who calls: a thread's agent acts on its workspace,
+  any other caller on the project shown, never on what the IDE shows by accident. Chats and what
+  is remembered of them belong to an exact owner, so two projects of one folder, and machines with
+  the same paths, keep theirs apart. The desktop, the phone and MCP make a new thread the same way:
+  the project's plugin lists and sets up its choices on the project's machine, and a person is
+  asked only when there is something to choose. Closing a project reviews what is unsaved in all
+  its workspaces, here or on its machine, and discards only what was reviewed. A branch switch of
+  a checkout and an agent's turn there exclude each other, each refused while the other runs.
+  Still open: the stricter clean-tree rule for switching, moving a started conversation, linking a
+  checkout already listed as a project of its own (refused for now), and what to do with
+  finished worktrees.
+
+### D-35 implementation boundaries
+
+- Desktop navigation has one generation in `Ide`. A project chat subscribes to a requested
+  thread once the host lists it for that project. The conversation can appear while the shell
+  resolves its workspace. A notice covers the previous editors and hides their Git status
+  until the workspace opens. An MCP file reveal already has a resolved workspace and sends the
+  panel a single `Reveal` without opening a hidden panel or starting another selection. A newer observation
+  invalidates old handles even when the new destination cannot be opened. Loaded buffers stay
+  in their project's registry.
+- The host applies the same ownership check to explicit IDs and to `ListChatThreads` before
+  choosing the latest conversation or limiting the list. A thread created in another folder
+  still has to belong to the right owner. The Lead and unbound IDE operations keep working in
+  the original checkout.
+- A draft remembers whether it successfully acquired its private worktree, including after a
+  return to Local. On first adoption, recovery verifies the planned checkout and starting
+  commit. A failed move holds the unsent message until a new choice succeeds or the user
+  confirms the exact current revision. Confirmation never sends the message.
+- Remote thread operations require a workspace revision. Older clients can still use ordinary
+  project tools. Each replica drops its server workspace ID on disconnect and ignores late
+  replies from the previous attachment, even when it reconnects to the same server.
+- The IDE checks unsaved documents on the project machine. `SetThreadBranchAt` carries the
+  observed revision through to the host actor. Older clients must update to switch a versioned
+  thread. MCP clients choose Local or a pre-existing worktree separately from switching its
+  branch. A new private worktree can still be created on a chosen branch in one request.
+- Each Git checkout keeps an empty `code-code.activity` in its private Git directory. The IDE
+  and host lock that file for the duration of a switch or turn. The directory must be writable.
+  Leaving the file in place gives competing processes the same lock even across restarts.
+  Linked worktrees have separate locks. IDE branch changes do not require a running chat host.
+  Independent Git commands and external agents outside code-code do not acquire this lock.

@@ -31,6 +31,8 @@ pub struct Happening {
     pub seq: u64,
     /// The project it happened in: its path; `None` when no project says.
     pub project: Option<PathBuf>,
+    /// The workspace it happened in; `None` when it happened in none.
+    pub workspace: Option<WorkspaceId>,
     pub what: What,
 }
 
@@ -65,6 +67,7 @@ pub enum What {
 pub struct Activity {
     kept: VecDeque<Happening>,
     next: u64,
+    seen: HashMap<WorkspaceId, Snapshot>,
 }
 
 impl Activity {
@@ -83,34 +86,40 @@ impl Activity {
         self.kept.front().map_or(self.next, |happening| happening.seq)
     }
 
-    fn log(&mut self, project: Option<PathBuf>, what: What) {
+    /// Capture the initial state before a caller can edit a newly opened workspace.
+    pub(super) fn opened(&mut self, workspace: &Workspace) {
+        self.seen.insert(workspace.id(), Snapshot::of(workspace));
+    }
+
+    fn log(&mut self, workspace: Option<WorkspaceId>, project: Option<PathBuf>, what: What) {
         if self.kept.len() == KEPT {
             self.kept.pop_front();
         }
-        self.kept.push_back(Happening { seq: self.next, project, what });
+        self.kept.push_back(Happening { seq: self.next, project, workspace, what });
         self.next += 1;
     }
 
     /// Log what `batch` says happened in `workspaces`: the pages apps asked for, what
-    /// failed, then what changed in each workspace since `seen`, which follows them.
-    fn record(&mut self, batch: Batch, workspaces: &[Model<Workspace>], seen: &mut HashMap<WorkspaceId, Snapshot>) {
+    /// failed, then what changed since the last snapshot of each workspace.
+    fn record(&mut self, batch: Batch, workspaces: &[Model<Workspace>]) {
+        self.seen.retain(|id, _| workspaces.iter().any(|w| w.read().id() == *id));
         for url in batch.urls {
-            self.log(None, What::AppReady { url });
+            self.log(None, None, What::AppReady { url });
         }
         for failure in batch.errors {
             let failed_in = workspaces.iter().find(|w| Some(w.read().id()) == failure.workspace);
             let project = failed_in.and_then(|w| w.read().project_info().map(|project| project.path.clone()));
-            self.log(project, failure.what);
+            self.log(failure.workspace, project, failure.what);
         }
         for workspace in workspaces.iter().filter(|w| batch.changed.contains(&w.read().id())) {
             let workspace = workspace.read();
             let now = Snapshot::of(&workspace);
-            if let Some(before) = seen.get(&workspace.id()) {
+            if let Some(before) = self.seen.get(&workspace.id()) {
                 for what in now.since(before) {
-                    self.log(now.project.clone(), what);
+                    self.log(Some(workspace.id()), workspace.project_info().map(|project| project.path.clone()), what);
                 }
             }
-            seen.insert(workspace.id(), now);
+            self.seen.insert(workspace.id(), now);
         }
     }
 }
@@ -156,7 +165,6 @@ pub(super) fn watch(ide: &Model<Ide>, activity: &Model<Activity>) {
     let events = ide.read().events().subscribe();
     let (ide, activity) = (ide.downgrade(), activity.downgrade());
     runtime::spawn(async move {
-        let mut seen: HashMap<WorkspaceId, Snapshot> = HashMap::new();
         while let Ok(first) = events.recv().await {
             runtime::sleep(SETTLE).await;
             let batch = Batch::drain(first, &events);
@@ -164,28 +172,14 @@ pub(super) fn watch(ide: &Model<Ide>, activity: &Model<Activity>) {
                 return;
             };
             let workspaces = ide.read().loaded_here();
-            keep_up(&mut seen, &workspaces, &batch.changed);
-            activity.update(|activity| activity.record(batch, &workspaces, &mut seen));
+            activity.update(|activity| activity.record(batch, &workspaces));
         }
     })
     .detach();
 }
 
-/// Forget in `seen` the workspaces no longer among `workspaces`, and note how each one
-/// new to it is now, unless it `changed`: those are compared with what was seen before.
-fn keep_up(seen: &mut HashMap<WorkspaceId, Snapshot>, workspaces: &[Model<Workspace>], changed: &[WorkspaceId]) {
-    seen.retain(|id, _| workspaces.iter().any(|w| w.read().id() == *id));
-    for workspace in workspaces {
-        let workspace = workspace.read();
-        if !changed.contains(&workspace.id()) {
-            seen.entry(workspace.id()).or_insert_with(|| Snapshot::of(&workspace));
-        }
-    }
-}
-
 /// What the log compares of a workspace.
 struct Snapshot {
-    project: Option<PathBuf>,
     terminals: Vec<TerminalState>,
     /// The paused app, why, and where: file and line.
     paused: Option<Pause>,
@@ -229,7 +223,6 @@ impl Snapshot {
             Pause { app: paused.app, reason: paused.reason, file, line: top.map_or(0, |frame| frame.line) }
         });
         Self {
-            project: workspace.project_info().map(|project| project.path.clone()),
             terminals,
             paused,
             unsaved: workspace.docs().iter().filter(|doc| doc.is_dirty()).map(|doc| doc.path.clone()).collect(),

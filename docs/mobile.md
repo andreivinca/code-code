@@ -19,6 +19,108 @@ thread on a phone, locks it while the agent works, then answers a pending
 approval exactly once. No repository, project engine, shell, local agent, plugin,
 MCP listener or local project picker belongs on the phone.
 
+### Reusable phone controls
+
+Use GPUI Kit and [Material 3](https://github.com/mizorewww/gpui-kit-material)
+for standard controls. Projects uses a small Material app bar, icon buttons
+and interactive tiles. Each thread dot keeps the chat's status colors and
+uses a GPUI Base button with a Material ripple.
+
+Chat and the floating Material toolbar use the same icon-only GPUI Base tabs.
+The icons stay in place across pages, with Chat on the right. TalkBack reads
+each tab's name. Material supplies the Changes badge and switches.
+The phone theme supplies the Material color roles, and the asset source loads
+Rounded symbols and the existing chat and project icons.
+
+Use `icon_segments` for single-choice icon groups such as the Changes layout
+and thread drawer grouping. It uses Material icon buttons with the chat
+header's spacing and fixed corners. Selection changes only the colors.
+
+On phones, use [the shared bottom sheet](../crates/touch-kit/src/controls/sheet.rs)
+for contextual menus and pickers. The phone registers `init_sheets` before
+opening windows. GPUI Base supplies the modal sheet and the phone supplies
+the handle and header. Back, a tap on the backdrop or a downward drag dismiss
+the panel. Every page supplies a `SheetHeader`
+with its title, icon and optional subtitle. The [shared style](../crates/touch-kit/src/controls/sheet_style.rs)
+places the Material badge or Back button beside the title. It also owns
+the spacing, headings, rounded groups and inset dividers. Let row labels
+inherit the Material body-large size. Use `sheet_detail` for secondary text
+so notes and values match the header subtitle and Material supporting text.
+
+Use `open_menu` for flat commands, `open_grouped_menu` for sections with
+icons and `ContextSheetExt` for long-press triggers. For multi-page pickers,
+use `bottom_sheet` with `sheet_body`, `sheet_heading` and `sheet_list`
+(Material list items) or `sheet_group` (custom rows). Supply the preferred
+body height including bottom spacing. The sheet adds the header and limits
+the total height to the available space. Drag the header down to dismiss a
+sheet. Dragging its list down dismisses it only if the list was already at
+the top when the gesture started. The phone mounts `sheet_scroll_guard`
+before the screens so momentum from a dismissed sheet cannot scroll the
+page underneath. In Work in, Back returns from branch or
+worktree search to the choices before closing the sheet.
+
+The [agent and model picker](../crates/agent-chat/chat-ui/src/model_picker/sheet.rs)
+opens from the composer or `/model`. It uses Material input chips with the
+agents' logos and grouped lists for models, effort and permissions. You can
+start a downward drag on a chip without selecting that agent.
+
+Keep reusable composition in [touch-kit/src/controls](../crates/touch-kit/src/controls)
+and export it from [controls.rs](../crates/touch-kit/src/controls.rs).
+The shared tap targets use Material's ripple. Screens and chat sheets supply
+their content and actions. Each screen owns its selection and navigation state.
+
+Run `cargo test -p code-code-touch-kit` for the controls. Try them in context
+with `cargo run -p code-code-mobile --features preview --bin code-code-mobile-preview`.
+The project toolbar switches between Explorer, Changes, Run and Chat. In chat
+it shares the conversation's background and shows just the icons below the
+composer. It hides while the keyboard is open and returns when the
+keyboard closes, even if the composer retains focus. The Changes badge
+counts modified files. Artifacts in the header lists published items and
+subagents, with their combined count on its badge. Explorer's search bar
+finds text across the thread's workspace. Select a match to open its file.
+
+### Active threads
+
+Swipe right from the left edge of any phone screen to open the
+[thread drawer](../mobile/rust/src/phone/drawer.rs). The panel follows your
+finger in either direction. Release it to settle at the nearer edge, or
+flick to finish in the direction of travel. Tapping outside or using Back
+also closes it. An open dialog or sheet takes priority.
+
+The drawer starts with a flat list of active threads, each with its chat
+status dot. At the top, tap the folder to group by project, the computer
+to group by machine, or the list icon to return to the flat list.
+The choice lasts for the session. Project headings
+include the machine name to distinguish projects with the same name.
+
+The list includes Lead chats and projects on collapsed machines. It uses
+the same host watches as Projects and the chat's idle timeout. Threads
+running or awaiting approval on another device appear even before the phone
+has opened them. There is no six-dot limit in the drawer. Selecting a thread
+reuses its project chat when possible.
+
+### In-app requests
+
+The [banner](../mobile/rust/src/phone/notifications.rs) at the top of the
+phone shows one pending request at a time across connected machines.
+It skips the conversation on screen. Leave the chat and any unanswered
+request from it can show again.
+Tap it to open the corresponding thread. Swipe up on the banner or tap the
+close button to hide it without answering. The next pending request takes its place.
+
+Tool and file permissions offer **Allow once** and **Allow for session**
+when the agent supports them. Tap the banner to inspect the full request
+before deciding. Questions and plans always open in chat. Answering on
+another device removes the request here too.
+
+The Projects host watches subscribe to waiting threads only while they need
+input. The phone retains their open requests without selecting the threads
+or marking them read. Codex also sends questions as asynchronous messages
+while continuing to work. The host includes the latest such question's
+preview in the workspace until the next user message in that thread.
+Tap the banner to read the choices and reply in chat. These notifications
+stay inside the app.
+
 ### Getting the shared chat running
 
 1. Mount the existing [ChatView](../crates/agent-chat/chat-ui/src/chat.rs) with
@@ -39,8 +141,9 @@ MCP listener or local project picker belongs on the phone.
    [Layout](../crates/agent-chat/chat-ui/src/layout.rs) (`Desktop`, `Phone`)
    gives the [palette](../crates/agent-chat/chat-ui/src/theme.rs) a narrower
    gutter, finger-sized round buttons and taller header rows; on a phone the
-   key hints are hidden, the copy buttons always show, the composer is full
-   size and the model picker opens in a bottom sheet. `ChatView::set_header_start`
+   key hints are hidden and the copy buttons always show. The floating composer
+   grows from one to twelve lines above its attachment, model and send controls.
+   The model picker opens in a bottom sheet. `ChatView::set_header_start`
    puts the phone's Back in the chat's header. The phone's tests answer the same
    approval in both layouts.
 3. Isolate desktop services in [host.rs](../crates/agent-chat/chat-ui/src/host.rs)
@@ -55,7 +158,7 @@ MCP listener or local project picker belongs on the phone.
    links it names in the system browser, on the user's tap.
 4. Mount the same view in a mobile GPUI root. **iOS written, not built**:
    [the app's entry](../mobile/rust/src/bin/app.rs) runs on
-   `gpui_platform::application()` (`gpui-pre-ios` 0.3.16, our GPUI version)
+   `gpui_platform::application()` (`gpui_platform_ios` 0.3.0, our GPUI version)
    with the device key in the Keychain (this device only: never synced, never restored onto another phone);
    [mobile/ios](../mobile/ios) holds its `Info.plist` and a `build.sh` for the
    simulator or a device. It needs a Mac with Xcode: GPUI's Metal shaders are
@@ -64,7 +167,7 @@ MCP listener or local project picker belongs on the phone.
    the machines again when the window becomes active. **Android: built, on a
    phone untested**: [mobile/android](../mobile/android) runs the same app on
    [gpui-mobile](../mobile/android/gpui-mobile/VENDORED.md), GPUI's Android
-   platform vendored and brought from 0.3.12 to our 0.3.16, as a NativeActivity
+   platform adapted to GPUI 0.3.0, as a NativeActivity
    with GPUI drawn by wgpu. `mobile/android/build.sh` builds the arm64 APK in
    Docker (SDK, NDK, Gradle and cargo-ndk stay in the image) into
    `mobile/android/dist`; the release workflow runs it too and attaches the APK
@@ -86,13 +189,13 @@ and [crates/remote-client](../crates/remote-client/src); the Android host in
 | Part | State | Tested by |
 | --- | --- | --- |
 | Wire protocol | `code-code-remote-protocol`: the one definition of the messages, for the desktop's plugin and the phone alike (D-34), with the engine's types and the workspace data they carry; async framing bounded before allocating (4 KiB header, 512 MiB message) | Split and oversized frames; the async frames read as the blocking ones |
-| Session | `code-code-remote-client`: handshake that tells another protocol (`Welcome::mismatch`, the warning on the machine's band), requests by id, live project list, chats as length-prefixed streams, `ChatEnded` per chat | A fake server; a real `code-code serve` through `--remote-stdio` ([tests/phone_client.rs](../tests/phone_client.rs)) |
+| Session | `code-code-remote-client`: handshake that tells another protocol (`Welcome::mismatch`, the warning on the machine's band; `Welcome::protocol`, so a tool on a thread's workspace, `Session::thread_tool`, is not asked of a code-code older than protocol 3, which checks it against where the thread works), requests by id, live project list, chats as length-prefixed streams, `ChatEnded` per chat | A fake server; a real `code-code serve` through `--remote-stdio` ([tests/phone_client.rs](../tests/phone_client.rs)) |
 | SSH | as the desktop reaches a machine: the running code-code at the port of its `remote.json` (a forwarded channel, as `ssh -W`), else russh exec of `code-code --remote-stdio` without a PTY; host key trusted first and pinned by fingerprint, Ed25519 device key added with the account's password once, stderr kept apart, exit 127 explained | A private OpenSSH `sshd` (`cargo test -p code-code-remote-client -- --ignored`) |
 | Mobile Link | [machine.rs](../mobile/rust/src/machine.rs): chats open through whichever connection is up, waiting for one | The phone's chat tests over the scripted machine |
 | Profiles and secrets | [profiles.rs](../mobile/rust/src/profiles.rs): metadata and the last place as JSON, written whole; the key in [secrets.rs](../mobile/rust/src/secrets.rs) (Keychain on iOS, a 0600 file elsewhere) | Unit tests |
-| Screens | [phone](../mobile/rust/src/phone.rs): Projects (the machines' bands and their projects, as the desktop's panel, each project with the dots of its chat's threads: the active ones the phone keeps for that chat, then those at work that the machine's host tells; a dot opens its thread), Add machine (grouped fields), a machine not online yet (its connection state, the password once, Trust for a changed host key, Forget; it leaves for Projects once the machine is online), folders (from a band's +), a project, opening on its chat's list of threads (a thread's dot opens its thread), that list and the other pages (Explorer, Search, Changes, Run) with a bottom bar of those pages and a round chat button, a thread without the bar or the chat's Threads button (Back goes to the list), a file with line numbers | [Tapped through](../mobile/rust/src/phone/tests.rs) on a [scripted machine](../mobile/rust/src/scripted/machine.rs): a code-code inside the app that speaks the protocol with the scripted host behind `OpenChat` |
+| Screens | [phone](../mobile/rust/src/phone.rs): Projects (the machines' bands and their projects, as the desktop's panel, each project with the dots of its chat's threads: the active ones the phone keeps for that chat, then those at work that the machine's host tells; a dot opens its thread), Add machine (grouped fields), a machine not online yet (its connection state, the password once, Trust for a changed host key, Forget; it leaves for Projects once the machine is online), folders (from a band's +), a project, opening on its chat's list of threads (a thread's dot opens its thread), a thread without the chat's Threads button (Back goes to the list), where its title row says where it works (the Work in menu for a thread made with its project's commit pinned, as the machine proposes each new thread's workspace) with Artifacts in the header and icons under the composer for Explorer (with search), Changes, Run and Chat in the thread's workspace, a file with line numbers; a new thread whose project's plugin offers more than one place, or settings, asks where it works, then that place's settings, on a screen of the plugin's fields ([thread_form.rs](../mobile/rust/src/phone/thread_form.rs), the fields shared with adding a project in [form_fields.rs](../mobile/rust/src/phone/form_fields.rs)), and the machine sets it up before the chat makes it. The pages act where the thread shown works ([route.rs](../mobile/rust/src/phone/project/route.rs): loading while the machine hasn't said, the project's own files for a thread working there or made before threads had workspaces, the thread's workspace, or nowhere, saying why); each tool names the revision of where the thread works it was made for, and the machine refuses it once the thread works elsewhere. Changing thread drops the pages' views and the Changes badge, and a count asked for the thread before is dropped | [Tapped through](../mobile/rust/src/phone/tests.rs) on a [scripted machine](../mobile/rust/src/scripted/machine.rs): a code-code inside the app that speaks the protocol with the scripted host behind `OpenChat`, which offers new threads what code-code's plugins would (a Git project's checkout and worktrees; the folder `notes` a sandbox asking its name) and refuses a thread's tool once the thread works elsewhere. New threads there need the scripted agent picked first in the model sheet, as the phone's default agent is not on that host |
 | Recovery | Reconnect after 1 s doubling to 30 s, watches restored on each connection, the chat's store reconnecting through the Link; a send that fails goes back to the composer, never replayed; `Phone::resume` on foreground | A machine that hangs up |
-| Review and run | Typed, bounded tools: `list_files` (one level at a time), `search_files` (200 matches), `get_git_changes` (names only), `revert_git_changes`, `read_file` (2000 lines), `get_status`, `start` (not waiting for the build), `stop`, `get_terminal_output` (200 lines, every 2 s while shown) | The scripted machine's tools |
+| Review and run | Typed, bounded tools: `list_files` (one level at a time), `search_files` (200 matches), `get_git_changes` (metadata, then a single patch on tap), `revert_git_changes`, `read_file` (2000 lines per request), `get_status`, `start` (not waiting for the build), `stop`, `get_terminal_output` (200 lines, every 2 s while shown) | The scripted machine's tools |
 
 `cargo run -p code-code-mobile --features preview --bin code-code-mobile-preview` shows it all
 in a 390×844 window on the scripted machine, which asks for its password
@@ -100,16 +203,17 @@ the first time. `cargo run -p code-code-mobile --bin code-code-mobile -- <folder
 runs the app on a desktop against real machines over SSH.
 
 Left: running it on an Android phone, the Keystore there (above), building and running on an iPhone, the device checks
-of step 1, the desktop → phone → desktop scenario on real machines, a diff
-view in Changes (the per-file diff request is still to add on the desktop),
-toasts for the chat's notices, and Back on iOS (Android's Back arrives as
-Escape, bound to `GoBack`: an open dialog or sheet closes, else the page goes back within
-itself as its header's Back does (the Explorer goes up a folder), else the screen below, and on Projects a second Back
-within two seconds, announced by a toast, closes the app).
+of step 1, the desktop → phone → desktop scenario on real machines,
+toasts for the chat's notices, and Back on iOS. Android's Back arrives as
+Escape. The phone handles it across the window even when nothing has focus.
+An open dialog, sheet, menu or drawer closes first. Otherwise Back follows the
+page header, from a thread to its list or up a folder in Explorer, then to the
+screen below. On Projects a toast announces that a second Back within two
+seconds closes the app.
 
 Before distribution, still:
 
-- The device checks: first sign-in, Search, multiline chat,
+- The device checks: first sign-in, Explorer search, multiline chat,
   attachment import, Back, rotation, backgrounding and Activity recreation
   with a draft, one answer to an approval across a reconnection.
 - The Android lifecycle: the Activity still ends the process
@@ -125,20 +229,13 @@ Before distribution, still:
 
 ### GPUI compatibility
 
-The [GPUI Kit mobile guide](https://gpui-kit.com/docs/mobile/) reports limited chat
-testing on both platforms. It documents the Swift container in detail, with less
-coverage for Android. The pinned example uses `gpui-pre 0.3.4`, whereas
-[our lockfile](../Cargo.lock) has Kit 0.13.0 and `gpui-pre 0.3.16`. Mobile also
-excludes the desktop application entry point. A successful build of the example
-alone would tell us little about reusing our views.
-
-For the trial, use an isolated Cargo manifest and lockfile. Reproduce the upstream
-example first, then align Kit, platform and renderer on a single GPUI version.
-Check the resolved packages with `cargo tree -d` for each mobile target. Test Kit
-with default features disabled and the required backend, component and asset
-features selected explicitly. Keep desktop versions fixed during the prototype.
-If the platform adapter needs a patch, isolate and pin it, record the upstream
-issue and test the patch on both platforms before adding features.
+[The workspace lockfile](../Cargo.lock) resolves GPUI Kit 1.0 and
+`gpui-kit-material` 0.7 against official GPUI 0.3.0 on desktop and phones.
+Check the platform and renderer with `cargo tree -i gpui` for each mobile target.
+The phone passes keyboard actions through the input state. Android receives
+them in `PlatformWindow::set_text_input_configuration`. The app uses Search
+for queries, Done for single-line fields, Enter for the composer and Go for
+passwords. Keep Go reserved for credentials on Android.
 
 ## What already works
 
@@ -185,11 +282,11 @@ Projects          +       Add remote machine      api · Work PC
   and remains useful with zero projects. If home is missing, explain why Lead is
   unavailable. Project chat uses the remote `dir`, which may differ from the
   project file `path`. Treat both as opaque strings, including Windows paths.
-- A project opens to the list of its pages: Chat, Explorer, Search, Changes,
-  Run. A page other than the chat has a bar at the bottom, a pill of the
-  others with the chat's round button at its end; the chat has no bar, and
-  its Back returns to the list. In Explorer the header's back goes up a
-  folder, and leaves the page from the project's top. Changes is the desktop's panel: a tree of
+- A project opens to its chat's list of threads. Its other pages belong to a
+  thread. An open thread shows only navigation icons below the composer.
+  Explorer, Changes and Run show a floating toolbar with Chat on the
+  right to return to the thread. Back in the conversation returns to the list. In Explorer, Back clears the search first, then goes up a
+  folder and leaves the page from the project's top. Changes is the desktop's panel: a tree of
   the folders (or a list, the desktop's switch and icons), the letter of
   each change in its color, a long press reverting a file or a folder's
   files after the desktop's question, and a filter of their paths. The chat opens on its recent thread or
@@ -306,11 +403,30 @@ scrolling on a mid-range phone. Track failures as GPUI integration work.
 
 For step 5, [existing tools](mcp.md) include `get_git_changes`, `read_file`,
 `get_status`, `get_build_errors` and `get_terminal_output`. Use line ranges and
-tail limits. The current Git diff option can return every changed file at once.
-Start with metadata and add a bounded per-file request before enabling large diffs.
+tail limits. Changes requests a unified diff with the selected file’s absolute
+path. The preview shows up to 2000 lines and 512 KiB and warns when cut short.
+Swipe sideways to read long paths, file lines and diffs. The − and + buttons
+in the diff header adjust the number of unchanged lines on both sides of each
+change. The app starts with three and remembers the selection for the session.
+**View file** opens the full current file in the same workspace. Back returns
+to the diff. The button is disabled for deleted files. The viewer fetches
+2000 lines per request. Files use the desktop editor in read-only mode, with
+the same language detection, syntax highlighting, line numbers and tab settings.
+Changes uses the desktop unified diff component with Git’s requested context.
+If a patch cannot be parsed, the read-only editor shows the raw patch.
+Older machines that omit `context_lines` show the default patch without controls.
 Check for effects on the desktop's active editor before using each tool. Add
-build/run/stop only with a visible target and refreshed status. Leave interactive
-terminals, editing, debugging, machine tunnels and push delivery for separate decisions.
+build/run/stop only with a visible target and refreshed status. Leave editing, debugging, machine tunnels and push delivery for separate decisions.
+
+**Interactive terminals.** Run lists shells and programs that accept input.
+Tap a terminal to see its live grid, then tap the grid to bring up the keyboard.
+Ctrl applies to the next key. Back leaves the process running and × closes it.
+The phone and desktop share a PTY, including its dimensions and scroll position.
+Use **Fit to screen** when another window has resized it. Protocol 4 adds
+`WatchTerminal` for one tab, with incremental screen updates independent of
+the desktop selection. The Run summary still reads the last 200 lines.
+The Android keyboard sends committed text directly and keeps composition
+in the IME. It disables suggestions and personalized learning for this view.
 
 **First pull request.** Add the scripted Link and a narrow GPUI preview that
 exercises the shared ChatView. Verify streaming, a tool call and a pending

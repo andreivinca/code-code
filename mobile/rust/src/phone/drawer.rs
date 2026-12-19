@@ -1,0 +1,492 @@
+//! The global active-thread drawer. Reuse the host watches behind Projects,
+//! including the machines whose project lists are collapsed.
+
+use std::collections::{BTreeMap, HashMap};
+use std::path::Path;
+use std::time::{Duration, Instant};
+
+use agent_chat_ui::active::{ActiveDot, DotState, dot};
+use agent_chat_ui::store::AppStore;
+use gpui_kit::assets::IconName;
+use gpui_kit::base::Sheet;
+use gpui_kit::component::{Icon, Sizable as _, WindowExt as _, h_flex, v_flex};
+use gpui_kit::{
+    App, Context, DispatchPhase, ElementId, Entity, FocusHandle, FontWeight, InteractiveElement as _, IntoElement, MouseButton, ParentElement as _, Pixels, RenderOnce, Role,
+    ScrollDelta, ScrollEvent, ScrollSource, SharedString, StatefulInteractiveElement as _, Styled as _, Task, TestSupportExt as _, TouchPhase, Window, canvas, deferred, div, px,
+};
+use gpui_kit_material::color::ColorRole;
+use gpui_kit_material::components::{SCRIM_OPACITY, TileScale};
+use gpui_kit_material::motion::{MotionToken, TokenTransitionState};
+use gpui_kit_material::theme::color;
+use gpui_kit_material::tokens::typography::rem;
+use gpui_material_symbols::Symbol;
+use loft_protocol::{Request, Response, ThreadId, ThreadWorkspace};
+
+use super::{Phone, lead_folder, project::ProjectScreen, ui};
+use crate::machine::Connection;
+use crate::profiles::Place;
+
+const ID: &str = "active-threads";
+/// Include the strip just inside Android's system Back gesture.
+const EDGE: Pixels = px(36.);
+/// A quick flick commits in its direction even before the halfway point.
+const FLING_PX_PER_SECOND: f32 = 400.;
+const STOPPED: Duration = Duration::from_millis(110);
+
+fn panel_width(window: &Window) -> Pixels {
+    let insets = window.insets().effective();
+    let available = window.viewport_size().width - insets.left - insets.right;
+    rem(360.).to_pixels(window.rem_size()).min(available - px(56.)).max(px(0.))
+}
+
+struct Pan {
+    last_move: Instant,
+    velocity: Option<f32>,
+    scrim_tap: bool,
+}
+
+#[derive(Clone, Copy, Default, PartialEq, Eq)]
+enum Grouping {
+    #[default]
+    List,
+    Project,
+    Machine,
+}
+
+struct Row {
+    key: SharedString,
+    title: SharedString,
+    state: DotState,
+    revision: u64,
+}
+
+/// One batch per host. Replacing the task cancels reads for the old workspaces.
+struct GitWatch {
+    store: Entity<AppStore>,
+    revisions: BTreeMap<ThreadId, u64>,
+    files: BTreeMap<ThreadId, u32>,
+    branches: BTreeMap<ThreadId, String>,
+    _poll: Task<()>,
+}
+
+impl GitWatch {
+    fn branch<'a>(&'a self, place: &'a Place, id: &ThreadId, cx: &'a App) -> Option<&'a str> {
+        if let Some(branch) = self.branches.get(id) {
+            return Some(branch);
+        }
+        // Older hosts send only counts. A zero count still identifies a Git checkout.
+        self.files.get(id)?;
+        let thread = self.store.read(cx).workspace.threads.iter().find(|thread| &thread.id == id)?;
+        match (&thread.workspace, place) {
+            (ThreadWorkspace::Local, Place::Project { project, .. }) if !project.detail.is_empty() => Some(&project.detail),
+            (ThreadWorkspace::Local, _) => thread.seen_branch.as_deref(),
+            (workspace, _) => workspace.branch(),
+        }
+    }
+
+    fn poll(machine: String, cx: &mut Context<Phone>) -> Task<()> {
+        cx.spawn(async move |phone, cx| {
+            loop {
+                let Ok(request) = phone.update(cx, |phone, cx| {
+                    let watch = phone.drawer.git.get(&machine)?;
+                    let client = watch.store.read(cx).client()?;
+                    let thread_ids = watch.revisions.keys().cloned().collect();
+                    Some((client, Request::CountThreadChanges { thread_ids }))
+                }) else { return };
+                if let Some((client, request)) = request
+                    && let Ok(Response::ThreadChanges { changed_files, branches }) = client.request(request).await
+                {
+                    let _ = phone.update(cx, |phone, cx| {
+                        if let Some(watch) = phone.drawer.git.get_mut(&machine) {
+                            watch.files = changed_files;
+                            watch.branches = branches;
+                            cx.notify();
+                        }
+                    });
+                }
+                cx.background_executor().timer(Duration::from_secs(5)).await;
+            }
+        })
+    }
+}
+
+#[derive(Default)]
+pub(super) struct Drawer {
+    pub(super) open: bool,
+    pan: Option<Pan>,
+    reveal: f32,
+    motion: Option<TokenTransitionState<f32>>,
+    focus: Option<FocusHandle>,
+    previous: Option<FocusHandle>,
+    grouping: Grouping,
+    rows: Vec<Row>,
+    git: HashMap<String, GitWatch>,
+    // The host watch already visits each machine's projects together.
+    projects: Vec<(usize, SharedString)>,
+    machines: Vec<(usize, SharedString)>,
+    targets: HashMap<SharedString, (Place, ThreadId)>,
+}
+
+impl Drawer {
+    #[cfg(test)]
+    pub(super) fn omit_host_branches(&mut self) {
+        for watch in self.git.values_mut() {
+            watch.branches.clear();
+        }
+    }
+
+    fn group(&mut self, machine: &str, title: String, place: Place, threads: Vec<ActiveDot>) {
+        let start = self.rows.len();
+        for thread in threads {
+            // A legacy thread in a shared folder can be listed by two projects.
+            let key = SharedString::from(format!("{machine}/{}", thread.id.0));
+            if self.targets.contains_key(&key) {
+                continue;
+            }
+            self.rows.push(Row { key: key.clone(), title: thread.title.into(), state: thread.state, revision: thread.workspace_revision });
+            self.targets.insert(key, (place.clone(), thread.id));
+        }
+        if self.rows.len() > start {
+            self.projects.push((start, title.into()));
+        }
+    }
+
+    pub(super) fn active(&self) -> bool {
+        self.open || (self.pan.is_some() && self.reveal > 0.)
+    }
+
+    fn reveal(&mut self, window: &mut Window, cx: &mut App) -> f32 {
+        if self.pan.is_none() {
+            // Start the spring exactly where the finger left the panel.
+            let motion = self.motion.get_or_insert_with(|| {
+                let motion = TokenTransitionState::default();
+                motion.follow(self.reveal, MotionToken::FastSpatial, window, cx);
+                motion
+            });
+            let target = if self.open { 1. } else { 0. };
+            self.reveal = motion.follow(target, MotionToken::FastSpatial, window, cx).clamp(0., 1.);
+        }
+        self.reveal
+    }
+
+    /// GPUI locks a touch pan to its starting axis. Its first scroll delta
+    /// includes the travel up to that point. Momentum has no new start.
+    fn swipe(&mut self, event: &ScrollEvent, window: &Window, cx: &mut App) -> bool {
+        let ScrollDelta::Pixels(delta) = event.delta else { return false };
+        let width = panel_width(window);
+        // A touch stopping momentum can start with zero delta, before GPUI
+        // knows whether it will become a vertical scroll.
+        if delta.y != px(0.) || width <= px(0.) {
+            self.pan = None;
+            return false;
+        }
+        let now = cx.background_executor().now();
+        if event.touch_phase == TouchPhase::Started {
+            if (self.reveal == 0. && delta.x < px(0.)) || (self.reveal == 1. && delta.x > px(0.)) {
+                return false;
+            }
+            self.motion = None;
+            // GPUI reports a tap that stops momentum as a zero-distance
+            // pan instead of a click. A stationary tap outside still closes.
+            let scrim_tap = self.open && event.position.x > window.insets().effective().left + width;
+            self.pan = Some(Pan { last_move: now, velocity: None, scrim_tap });
+        }
+        let Some(pan) = &mut self.pan else { return false };
+        cx.stop_propagation();
+        pan.scrim_tap &= delta.x == px(0.);
+        self.reveal = (self.reveal + delta.x / width).clamp(0., 1.);
+        let elapsed = now.duration_since(pan.last_move);
+        match event.touch_phase {
+            TouchPhase::Moved if delta.x != px(0.) => {
+                // Smooth closely spaced samples without carrying velocity
+                // across a pause or a change of direction.
+                let dt = elapsed.as_secs_f32().max(0.008);
+                let speed = f32::from(delta.x) / dt;
+                let previous = pan.velocity.filter(|v| v.signum() == speed.signum()).unwrap_or(speed);
+                pan.velocity = Some(previous + (speed - previous) * (dt / 0.05).min(1.));
+                pan.last_move = now;
+            }
+            TouchPhase::Ended => {
+                let fling = pan.velocity.filter(|v| elapsed <= STOPPED && v.abs() >= FLING_PX_PER_SECOND);
+                self.open = !pan.scrim_tap && fling.map_or(self.reveal >= 0.5, |v| v > 0.);
+                self.pan = None;
+            }
+            TouchPhase::Cancelled => self.pan = None,
+            _ => {}
+        }
+        true
+    }
+}
+
+impl Phone {
+    pub(super) fn refresh_drawer(&mut self, cx: &mut Context<Self>) {
+        let fleet = self.fleet.read(cx);
+        let agents = &self.home.read(cx).agents;
+        let chats = fleet.chats().borrow();
+        let drawer = &mut self.drawer;
+        drawer.rows.clear();
+        drawer.projects.clear();
+        drawer.machines.clear();
+        drawer.targets.clear();
+        let mut watches = Vec::new();
+        for profile in fleet.profiles().machines() {
+            let id = &profile.id;
+            let Some(machine) = fleet.connected(id) else { continue };
+            let Connection::Connected { session, projects } = machine.read(cx).connection() else { continue };
+            let start = drawer.rows.len();
+            for project in projects {
+                let threads = agents.dots(id, Some(project), &project.dir, &chats, false, cx);
+                let place = Place::Project { machine: id.clone(), project: project.clone() };
+                drawer.group(id, format!("{} · {}", project.name, profile.name), place, threads);
+            }
+            if let Some(home) = lead_folder(session) {
+                let threads = agents.dots(id, None, Path::new(&home), &chats, false, cx);
+                drawer.group(id, format!("Lead · {}", profile.name), Place::Lead { machine: id.clone(), home }, threads);
+            }
+            if drawer.rows.len() > start {
+                drawer.machines.push((start, profile.name.clone().into()));
+                if let Some(store) = agents.store(id) {
+                    let revisions = drawer.rows[start..].iter()
+                        .map(|row| (drawer.targets[&row.key].1.clone(), row.revision))
+                        .collect();
+                    watches.push((id.clone(), store.clone(), revisions));
+                }
+            }
+        }
+        drop(chats);
+        drawer.git.retain(|id, _| watches.iter().any(|(machine, ..)| machine == id));
+        for (machine, store, revisions) in watches {
+            if drawer.git.get(&machine).is_some_and(|watch| watch.store == store && watch.revisions == revisions) {
+                continue;
+            }
+            let poll = GitWatch::poll(machine.clone(), cx);
+            drawer.git.insert(machine, GitWatch { store, revisions, files: BTreeMap::new(), branches: BTreeMap::new(), _poll: poll });
+        }
+        cx.notify();
+    }
+
+    pub(super) fn close_drawer(&mut self, cx: &mut Context<Self>) {
+        self.drawer.open = false;
+        self.drawer.pan = None;
+        cx.notify();
+    }
+
+    fn select_thread(&mut self, key: &SharedString, window: &mut Window, cx: &mut Context<Self>) {
+        if !self.drawer.open {
+            return;
+        }
+        // A host update may have removed the thread since the press began.
+        let Some((place, thread)) = self.drawer.targets.get(key).cloned() else { return };
+        self.show_thread(place, thread, window, cx);
+    }
+
+    pub(super) fn show_thread(&mut self, place: Place, thread: ThreadId, window: &mut Window, cx: &mut Context<Self>) {
+        self.close_drawer(cx);
+        let existing = self.screens.iter().enumerate().rev().find_map(|(index, screen)| {
+            if screen.place.as_ref() != Some(&place) {
+                return None;
+            }
+            Some((index, screen.view.clone().downcast::<ProjectScreen>().ok()?))
+        });
+        let screen = if let Some((index, screen)) = existing {
+            self.keep_screens(index + 1, cx);
+            self.visited(cx);
+            screen
+        } else {
+            self.restore(place.clone(), window, cx);
+            let Some(top) = self.screens.last().filter(|screen| screen.place.as_ref() == Some(&place)) else { return };
+            let Ok(screen) = top.view.clone().downcast::<ProjectScreen>() else { return };
+            screen
+        };
+        screen.update(cx, |project, cx| project.open_thread(thread, window, cx));
+    }
+
+    pub(super) fn thread_drawer(&mut self, banner_height: Pixels, window: &mut Window, cx: &mut Context<Self>) -> Option<impl IntoElement + use<>> {
+        let reveal = self.drawer.reveal(window, cx);
+        if !self.drawer.open && let Some(previous) = self.drawer.previous.take() {
+            window.defer(cx, move |window, cx| previous.focus(window, cx));
+        }
+        if reveal == 0. && !self.drawer.active() {
+            self.drawer.git.clear();
+            return None;
+        }
+        let focus = self.drawer.focus.get_or_insert_with(|| cx.focus_handle()).clone();
+        if self.drawer.open && self.drawer.previous.is_none() {
+            self.drawer.previous = Some(window.focused(cx).unwrap_or_else(|| self.focus.clone()));
+            let target = focus.clone();
+            window.defer(cx, move |window, cx| target.focus(window, cx));
+        }
+        let phone = cx.entity().downgrade();
+        let grouping = ui::icon_segments(
+            "thread-grouping",
+            "Group active threads by",
+            self.drawer.grouping,
+            [
+                (Grouping::List, "threads-list", Symbol::LIST, "List all active threads"),
+                (Grouping::Project, "threads-project", Symbol::FOLDER_OPEN, "Group by project"),
+                (Grouping::Machine, "threads-machine", Symbol::COMPUTER, "Group by machine"),
+            ],
+            cx.listener(|phone, mode: &Grouping, _, cx| {
+                phone.drawer.grouping = *mode;
+                cx.notify();
+            }),
+        );
+        // MaterialSideSheet only accepts open/closed. Use its GPUI sheet
+        // host directly so the surface and scrim share the finger's progress.
+        let width = panel_width(window);
+        let insets = window.insets().effective();
+        let size = window.viewport_size();
+        let scrim = div()
+            .absolute().inset_0().occlude()
+            .bg(color(ColorRole::SCRIM).opacity(SCRIM_OPACITY * reveal))
+            .on_mouse_down(MouseButton::Left, move |_, _, cx| {
+                cx.stop_propagation();
+                let _ = phone.update(cx, |phone, cx| phone.close_drawer(cx));
+            });
+        let panel = v_flex()
+            .id("thread-drawer-panel").role(Role::Dialog).aria_label("Active threads").test_support()
+            .absolute().top_0().bottom_0().left(width * (reveal - 1.)).w(width)
+            .overflow_hidden().occlude().rounded_r(px(16.))
+            .bg(color(ColorRole::SURFACE_CONTAINER_LOW))
+            .child(div().flex().flex_none().justify_end().px(px(12.)).py(px(8.)).child(grouping))
+            .child(ThreadList(cx.entity()));
+        let sheet = Sheet::new(cx)
+            .focus_handle(focus)
+            .overlay_interactive(false)
+            .overlay(scrim)
+            .surface(panel)
+            .left(insets.left).top(insets.top + banner_height)
+            .w(size.width - insets.left - insets.right)
+            .h((size.height - insets.top - banner_height - insets.bottom).max(px(0.)))
+            .overflow_hidden();
+        Some(deferred(gpui_kit_material::scope::current_scope(sheet)).with_priority(10))
+    }
+
+    /// Listen in capture so a chat, file or terminal cannot swallow the edge
+    /// swipe. GPUI still owns tap, long press and vertical scrolling.
+    pub(super) fn edge_swipe(&self, banner_height: Pixels, cx: &Context<Self>) -> impl IntoElement + use<> {
+        let phone = cx.entity().downgrade();
+        let reveal = self.drawer.reveal;
+        let tracking = self.drawer.open || self.drawer.pan.is_some();
+        canvas(
+            |_, _, _| {},
+            move |_, _, window, _| {
+                window.on_mouse_event(move |event: &ScrollEvent, phase, window, cx| {
+                    if phase != DispatchPhase::Capture || event.source != ScrollSource::Touch {
+                        return;
+                    }
+                    // Even a stationary touch that stops momentum belongs to
+                    // the banner above the drawer, not to the drawer scrim.
+                    if event.position.y < window.insets().effective().top + banner_height {
+                        return;
+                    }
+                    // A second drag can catch a closing panel where it is.
+                    if !tracking && event.position.x > window.insets().effective().left + EDGE.max(panel_width(window) * reveal) {
+                        return;
+                    }
+                    if window.has_active_dialog(cx) || code_code_touch_kit::has_bottom_sheet(window, cx) {
+                        return;
+                    }
+                    let _ = phone.update(cx, |phone, cx| {
+                        let was_active = phone.drawer.active();
+                        if phone.drawer.swipe(event, window, cx) {
+                            if !was_active && phone.drawer.active() {
+                                phone.leaving = None;
+                                phone.refresh_drawer(cx);
+                            } else {
+                                cx.notify();
+                            }
+                        }
+                    });
+                });
+            },
+        )
+        .absolute()
+        .inset_0()
+    }
+}
+
+/// The list stays mounted during a drag and its settling animation.
+#[derive(IntoElement)]
+struct ThreadList(Entity<Phone>);
+
+impl RenderOnce for ThreadList {
+    fn render(self, _: &mut Window, cx: &mut App) -> impl IntoElement {
+        let drawer = &self.0.read(cx).drawer;
+        let palette = agent_chat_ui::theme::Palette::of(cx);
+        let mut list = v_flex()
+            .id(("active-thread-list", drawer.grouping as usize))
+            .flex_1()
+            .min_h_0()
+            .overflow_y_scroll()
+            .restrict_scroll_to_axis()
+            .px(px(8.))
+            .pb(px(12.));
+        if drawer.rows.is_empty() {
+            return list.child(div().p(px(12.)).text_color(palette.muted_foreground).child("No active threads"));
+        }
+        let sections: &[_] = match drawer.grouping {
+            Grouping::List => &[],
+            Grouping::Project => &drawer.projects,
+            Grouping::Machine => &drawer.machines,
+        };
+        let mut sections = sections.iter().peekable();
+        for (index, row) in drawer.rows.iter().enumerate() {
+            if let Some((_, heading)) = sections.next_if(|(at, _)| *at == index) {
+                list = list.child(
+                    div()
+                        .id(("thread-section", index))
+                        .role(Role::Heading)
+                        .aria_label(heading.clone())
+                        .test_support()
+                        .flex_none()
+                        .px(px(12.)).pt(px(12.)).pb(px(4.))
+                        .text_size(px(13.))
+                        .font_weight(FontWeight::SEMIBOLD)
+                        .text_color(palette.muted_foreground)
+                        .truncate()
+                        .child(heading.clone()),
+                );
+            }
+            let key = row.key.clone();
+            let id = ElementId::NamedChild(ElementId::from(ID).into(), key.clone());
+            let phone = self.0.downgrade();
+            let (place, thread) = &drawer.targets[&key];
+            let watch = drawer.git.get(place.machine());
+            let branch = watch.and_then(|watch| watch.branch(place, thread, cx)).unwrap_or("—");
+            let count = watch.and_then(|watch| watch.files.get(thread));
+            let changes = match count {
+                Some(1) => "1 file changed".to_owned(),
+                Some(n) => format!("{n} files changed"),
+                None => "—".to_owned(),
+            };
+            let details = format!("{branch}, {changes}");
+            let description = match row.state.word() {
+                Some(status) => format!("{status}, {details}"),
+                None => details,
+            };
+            list = list.child(
+                TileScale::Compact
+                    .button(id, [true; 4])
+                    .accessibility_label(row.title.clone())
+                    .aria_description(description)
+                    .min_h(px(60.)).h(px(60.)).flex_none()
+                    .py_0().px(px(12.)).gap(px(12.))
+                    .rounded_full()
+                    .bg(gpui_kit::transparent_black())
+                    .child(dot(row.state, &palette))
+                    .child(v_flex().min_w_0().flex_1().gap(px(2.))
+                        .child(div().id(("drawer-title", index)).test_support().truncate().text_size(px(14.)).child(row.title.clone()))
+                        .child(h_flex().gap(px(8.)).text_size(px(12.)).text_color(palette.muted_foreground)
+                            .child(div().id(("drawer-branch", index)).test_support().min_w_0().flex_1().truncate().child(branch.to_owned()))
+                            .child(h_flex().id(("drawer-changes", index)).test_support().flex_none().items_center().gap(px(4.))
+                                .child(Icon::new(IconName::GitCompare).xsmall())
+                                .child(count.map_or_else(|| "—".to_owned(), u32::to_string)))))
+                    .on_click(move |_, window, cx| {
+                        let _ = phone.update(cx, |phone, cx| phone.select_thread(&key, window, cx));
+                    }),
+            );
+        }
+        list
+    }
+}

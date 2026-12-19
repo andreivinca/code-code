@@ -1,7 +1,7 @@
 [workspace]
-members = ["crates/core", "crates/chat", "crates/mcp", "crates/gui", "crates/plugins/dotnet", "crates/plugins/nodejs", "crates/plugins/go", "crates/plugins/rust", "crates/plugins/remote", "crates/remote-protocol", "crates/remote-client", "crates/touch-kit", "crates/plugins/sql", "crates/agent-chat/core", "crates/agent-chat/protocol", "crates/agent-chat/harness-acp", "crates/agent-chat/connect", "crates/agent-chat/chat-ui", "crates/agent-chat/host", "crates/agent-chat/workspace-hack", "mobile/rust", "mobile/android"]
+members = ["crates/checkout", "crates/core", "crates/chat", "crates/mcp", "crates/gui", "crates/terminal-ui", "crates/plugins/dotnet", "crates/plugins/nodejs", "crates/plugins/go", "crates/plugins/rust", "crates/plugins/remote", "crates/remote-protocol", "crates/remote-client", "crates/touch-kit", "crates/plugins/sql", "crates/agent-chat/core", "crates/agent-chat/protocol", "crates/agent-chat/harness-acp", "crates/agent-chat/harness-codex", "crates/agent-chat/connect", "crates/agent-chat/chat-ui", "crates/agent-chat/host", "crates/agent-chat/workspace-hack", "mobile/rust", "mobile/android"]
 # Plain `cargo build` and `cargo test` cover the engine, the MCP server and the UI too.
-default-members = [".", "crates/core", "crates/chat", "crates/mcp", "crates/gui", "crates/plugins/dotnet", "crates/plugins/nodejs", "crates/plugins/go", "crates/plugins/rust", "crates/plugins/remote", "crates/remote-protocol", "crates/remote-client", "crates/touch-kit", "crates/plugins/sql", "crates/agent-chat/core", "crates/agent-chat/protocol", "crates/agent-chat/harness-acp", "crates/agent-chat/connect", "crates/agent-chat/chat-ui", "crates/agent-chat/host"]
+default-members = [".", "crates/checkout", "crates/core", "crates/chat", "crates/mcp", "crates/gui", "crates/terminal-ui", "crates/plugins/dotnet", "crates/plugins/nodejs", "crates/plugins/go", "crates/plugins/rust", "crates/plugins/remote", "crates/remote-protocol", "crates/remote-client", "crates/touch-kit", "crates/plugins/sql", "crates/agent-chat/core", "crates/agent-chat/protocol", "crates/agent-chat/harness-acp", "crates/agent-chat/harness-codex", "crates/agent-chat/connect", "crates/agent-chat/chat-ui", "crates/agent-chat/host"]
 resolver = "3"
 
 [workspace.package]
@@ -11,9 +11,11 @@ license = "Apache-2.0"
 publish = false
 
 [workspace.dependencies]
+code-code-checkout = { path = "crates/checkout" }
 code-code-core = { path = "crates/core" }
 code-code-chat = { path = "crates/chat" }
 code-code-mcp = { path = "crates/mcp" }
+code-code-terminal-ui = { path = "crates/terminal-ui" }
 code-code-gui = { path = "crates/gui" }
 code-code-dotnet = { path = "crates/plugins/dotnet" }
 code-code-nodejs = { path = "crates/plugins/nodejs" }
@@ -25,7 +27,8 @@ code-code-remote-client = { path = "crates/remote-client" }
 code-code-touch-kit = { path = "crates/touch-kit" }
 code-code-sql-plugin = { path = "crates/plugins/sql" }
 # The GPUI toolkit every view is drawn with; each consumer adds the features it needs.
-gpui-kit = "0.13"
+gpui-kit = "1.0"
+gpui-kit-material = { version = "0.7", default-features = false }
 anyhow = "1"
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
@@ -35,6 +38,8 @@ lsp-types = "0.97"
 # The chat with coding agents, taken from Agentloft (docs/agent-chat): its host, which
 # runs the agents, the host's connections, and the chat's view.
 agent-chat-core = { path = "crates/agent-chat/core" }
+# Local Codex adapter for per-turn approval review (D-10).
+loft-harness-codex = { path = "crates/agent-chat/harness-codex" }
 # Agentloft's ACP harness, copied to apply a thread's model or fail its turn (docs/agent-chat/decisions.md, D-08).
 agent-chat-harness-acp = { path = "crates/agent-chat/harness-acp" }
 # Agentloft's protocol, copied so a long thread's outline carries the work of the turns it
@@ -51,7 +56,6 @@ loft-store = { git = "https://github.com/agentloft/agentloft", rev = "3a35dcf" }
 loft-git = { git = "https://github.com/agentloft/agentloft", rev = "3a35dcf" }
 loft-harness = { git = "https://github.com/agentloft/agentloft", rev = "3a35dcf" }
 loft-harness-claude = { git = "https://github.com/agentloft/agentloft", rev = "3a35dcf" }
-loft-harness-codex = { git = "https://github.com/agentloft/agentloft", rev = "3a35dcf" }
 loft-client = { git = "https://github.com/agentloft/agentloft", rev = "3a35dcf" }
 # The chat and its host run on tokio; the engine stays on smol.
 tokio = { version = "1", features = ["rt-multi-thread", "macros", "net", "io-util", "io-std", "process", "sync", "time", "signal", "fs"] }
@@ -79,11 +83,17 @@ code-code-dotnet.workspace = true
 code-code-nodejs.workspace = true
 code-code-go.workspace = true
 code-code-rust.workspace = true
-code-code-sql-plugin.workspace = true
+code-code-sql-plugin = { workspace = true, optional = true }
 code-code-remote.workspace = true
 anyhow.workspace = true
 smol.workspace = true
 ctrlc = "3"
+
+# The plugins left out of a build without their feature (`--no-default-features`).
+[features]
+default = ["sql"]
+# SQL servers (PostgreSQL, Microsoft SQL Server) as projects.
+sql = ["dep:code-code-sql-plugin"]
 
 # The phone's client, tried against this code-code (tests/phone_client.rs).
 [dev-dependencies]

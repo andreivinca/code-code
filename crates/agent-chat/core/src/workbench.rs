@@ -1,8 +1,8 @@
-// Taken from Agentloft (https://github.com/agentloft/agentloft, Apache-2.0) at 3a35dcf: crates/loft-core/src/workbench.rs, and changed: only finding files (`FindFiles`), what the composer's `@` needs, and the agent-facing thread queries (`ListThreads`, `ThreadOutcome`, `ReadThread`), without agents' read limits; a thread's outcome also has its open approvals and questions, its queue, and its last turn's id.
+// Taken from Agentloft (https://github.com/agentloft/agentloft, Apache-2.0) at 3a35dcf: crates/loft-core/src/workbench.rs, and changed: only finding files (`FindFiles`), what the composer's `@` needs, and the agent-facing thread queries (`ListThreads`, `ThreadOutcome`, `ReadThread`), without agents' read limits; a thread's outcome also has its open approvals and questions, its queue, and its last turn's id; listed threads and outcomes say where the thread works, a list can keep to one IDE project's threads, and a thread whose worktree is not made yet has no files.
 //! Workbench services on the core: scoped file access, diffs from
 //! checkpoints, and agent-facing thread queries (ADR-0013).
 
-use crate::{Core, CoreResult};
+use crate::{Core, CoreResult, project_threads};
 use loft_protocol::{
     ErrorBody, ErrorCode, FsRoot, ItemBody, ItemStatus, ProjectId, ReadDetail, ThreadId, Turn,
     TurnStatus,
@@ -108,22 +108,35 @@ impl Core {
                 if released {
                     return self.root_dir(&FsRoot::Project(thread.project_id));
                 }
+                if matches!(
+                    thread.workspace,
+                    loft_protocol::ThreadWorkspace::NewWorktree { .. }
+                ) {
+                    return Err(ErrorBody::new(
+                        ErrorCode::Conflict,
+                        "the thread's worktree is made when its first message is sent",
+                    ));
+                }
                 thread.cwd
             }
         };
         Ok(PathBuf::from(path))
     }
 
+    /// The threads, at most 200: of `project` only, and of those only the
+    /// IDE project `owner`'s, when given.
     pub(crate) fn list_threads_json(
         &self,
         query: Option<&str>,
         project: Option<&ProjectId>,
+        include: impl Fn(&loft_protocol::Thread) -> bool,
     ) -> CoreResult<serde_json::Value> {
         let (threads, projects) = self.with_store(|s| Ok((s.threads()?, s.projects()?)))?;
         let q = query.map(str::to_lowercase);
         let rows: Vec<serde_json::Value> = threads
             .iter()
             .filter(|t| project.is_none_or(|p| &t.project_id == p))
+            .filter(|t| include(t))
             .filter(|t| {
                 q.as_ref()
                     .is_none_or(|q| t.title.to_lowercase().contains(q))
@@ -138,6 +151,7 @@ impl Core {
                 serde_json::json!({
                     "thread_id": t.id, "title": t.title, "project": project,
                     "harness": t.harness, "status": t.status, "updated_at_ms": t.updated_at_ms,
+                    "workspace": project_threads::workspace_json(t),
                 })
             })
             .collect();
@@ -206,6 +220,7 @@ impl Core {
             "effort": thread.effort,
             "permission_mode": thread.permission_mode,
             "cwd": thread.cwd,
+            "workspace": project_threads::workspace_json(&thread),
             "turns": turns.len(),
             "last_turn": last.map(|t| turn_stats(t, now)),
             "total_cost_usd": total_cost,

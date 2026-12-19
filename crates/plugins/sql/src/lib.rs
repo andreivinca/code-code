@@ -19,11 +19,17 @@ mod view_key;
 use std::path::{Path, PathBuf};
 
 use code_code_core::plugin::view::{FieldKind, Form, FormField, FormValues, PluginFuture};
-use code_code_core::plugin::{icons, ProjectModel, ProjectPlugin, ToolInstall};
+use code_code_core::plugin::{Capabilities, ProjectModel, ProjectPlugin, Provisioning, ThreadChoice, ThreadChoices, ToolInstall};
 
 pub use model::SqlServer;
 use drivers::Engine;
 use settings::{SETTINGS_FILE, ServerSettings};
+
+/// The id of a thread's own session, the one workspace a SQL server's threads work in.
+const SESSION_CHOICE: &str = "session";
+
+/// The icon of its projects: a database, drawn as a cylinder.
+const ICON: &str = include_str!("icon.svg");
 
 pub struct SqlPlugin;
 
@@ -47,7 +53,21 @@ impl ProjectPlugin for SqlPlugin {
     }
 
     fn icon(&self) -> &'static str {
-        icons::SQL
+        ICON
+    }
+
+    /// Its databases in place of files, and queries that run; its folder holds only its
+    /// settings.
+    fn capabilities(&self) -> Capabilities {
+        Capabilities { files: false, tree: true, runs_text: true }
+    }
+
+    /// A session of its own for each thread: its query tabs, results, tree and connections,
+    /// on the same server, with the same login. The databases are the same for everyone.
+    fn thread_choices(&self, _path: &Path) -> PluginFuture<ThreadChoices> {
+        let description = "Its own query tabs, results and connections, to the same server with the same login: what it changes in the databases, everyone sees";
+        let session = ThreadChoice { id: SESSION_CHOICE.into(), label: "Own session".into(), description: description.into(), form: None, provisioning: Provisioning::NewInstance, unavailable: None };
+        Box::pin(std::future::ready(Ok(ThreadChoices { choices: vec![session], default: SESSION_CHOICE.into(), agent_default: None })))
     }
 
     /// The drivers are part of code-code.

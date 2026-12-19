@@ -28,6 +28,8 @@ use smol::channel::{Receiver, Sender, unbounded};
 use crate::hosts::Hosts;
 
 use session::Session;
+#[cfg(test)]
+pub(crate) use session::tests::{Threads, own_notebook};
 
 /// Take connections from code-codes of other machines, straight from ssh or as the
 /// relay hands them over; `hosts` says where code-code is on the machines added here. Fails when no
@@ -62,6 +64,19 @@ pub(crate) fn serve(ide: &Model<Ide>, tools: Rc<dyn AgentTools>, hosts: &Hosts) 
     })
     .detach();
     Ok(())
+}
+
+/// A session of `ide`, whose agents' tools are `tools`, at the end of channels, as a
+/// client's connection would be: what goes to the first is what the client says, what
+/// comes from the second what the session says.
+#[cfg(test)]
+pub(crate) fn session_in_process(ide: &Model<Ide>, tools: Rc<dyn AgentTools>) -> (Sender<Value>, Receiver<Value>) {
+    let (to_session, incoming) = unbounded::<Value>();
+    let (out, from_session) = unbounded::<Value>();
+    let events = ide.read().events().subscribe();
+    let session = Rc::new(RefCell::new(Session::new(ide.downgrade(), out, tools, Hosts::default())));
+    runtime::spawn(Session::run(session, incoming, events)).detach();
+    (to_session, from_session)
 }
 
 /// A client's connection, once it gave the token: its messages and the way back,

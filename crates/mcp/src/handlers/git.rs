@@ -3,39 +3,47 @@
 
 use std::path::Path;
 
+use code_code_core::Ide;
+use code_code_core::ide::switch_checkout_branch;
 use code_code_core::paths::same_path;
 use code_code_core::runtime::{self, Model};
 use code_code_core::workspace::{Command, Reply, Workspace, WorkspaceState as _};
-use code_code_core::{Ide, git};
+use code_code_core::git;
 use serde_json::{Value, json};
 
-use super::{AGENTS, resolve};
+use super::{AGENTS, Target};
 use crate::ToolArgs;
 use crate::reports;
 
 /// The working tree's changes, as the Source Control panel lists them, with their diffs
 /// and the versions to revert them by when asked.
-pub(super) async fn get_git_changes(ide: &Model<Ide>, args: &ToolArgs) -> anyhow::Result<Value> {
-    let workspace = resolve(ide, args)?;
+pub(super) async fn get_git_changes(target: &Target, args: &ToolArgs) -> anyhow::Result<Value> {
+    let workspace = target.workspace()?;
     let with_diffs = args.boolean("diff", false)?;
     let with_versions = args.boolean("include_revert_versions", false)?;
-    changes_of(&workspace, with_diffs, with_versions).await
+    let context = args.value("context_lines").map(|value| {
+        value.as_u64().and_then(|n| u16::try_from(n).ok()).ok_or_else(|| anyhow::anyhow!("context_lines must be an integer from 0 to 65535"))
+    }).transpose()?;
+    changes_of(&workspace, with_diffs, with_versions, args.string("path")?, context).await
 }
 
 /// The working tree's changes of `workspace`, with each one's diff and the version
 /// to revert it by ([`git::revert_versions`]) when asked.
-async fn changes_of(workspace: &Model<Workspace>, with_diffs: bool, with_versions: bool) -> anyhow::Result<Value> {
+async fn changes_of(workspace: &Model<Workspace>, with_diffs: bool, with_versions: bool, path: Option<&str>, context: Option<u16>) -> anyhow::Result<Value> {
     let request = workspace.update(|w| w.apply(*AGENTS, Command::GitChanges));
     let Reply::Changes(changes) = request.await? else {
         anyhow::bail!("Git changes answered something else");
     };
-    let Some(repo) = changes else {
+    let Some(mut repo) = changes else {
         return Ok(json!({ "repository": null }));
     };
+    if let Some(path) = path {
+        repo.changes.retain(|change| change.path == Path::new(path));
+    }
     let diffs = match with_diffs {
         true => {
             let (root, changes) = (repo.root.clone(), repo.changes.clone());
-            runtime::background(move || changes.iter().map(|change| git::diff(&root, change)).collect()).await
+            runtime::background(move || changes.iter().map(|change| git::diff_with_context(&root, change, context)).collect()).await
         }
         false => Vec::new(),
     };
@@ -56,7 +64,14 @@ async fn changes_of(workspace: &Model<Workspace>, with_diffs: bool, with_version
                 entry["original_relative_path"] = json!(original);
             }
             if let Some(diff) = diffs.get(ix) {
-                entry["diff"] = json!(diff);
+                if let Some(lines) = context {
+                    entry["context_lines"] = json!(lines);
+                }
+                let shown = if path.is_some() { git::diff_preview(diff) } else { diff.as_str() };
+                entry["diff"] = json!(shown);
+                if shown.len() < diff.len() {
+                    entry["diff_truncated"] = json!(true);
+                }
             }
             match versions.get(ix) {
                 Some(Ok(version)) => entry["revert_version"] = json!(version),
@@ -72,18 +87,18 @@ async fn changes_of(workspace: &Model<Workspace>, with_diffs: bool, with_version
 /// Undo the changes of the files `paths` names, as Revert in the Changes panel does,
 /// or those of `reviewed_changes` as long as none changed since their versions were
 /// given; returns the changes left, with their versions for `reviewed_changes`.
-pub(super) async fn revert_git_changes(ide: &Model<Ide>, args: &ToolArgs) -> anyhow::Result<Value> {
-    let workspace = resolve(ide, args)?;
+pub(super) async fn revert_git_changes(target: &Target, args: &ToolArgs) -> anyhow::Result<Value> {
+    let workspace = target.workspace()?;
     match (args.value("paths"), args.value("reviewed_changes")) {
         (Some(paths), None) => {
             revert_paths(&workspace, text_list(paths)?).await?;
-            get_git_changes(ide, args).await
+            get_git_changes(target, args).await
         }
         (None, Some(reviewed)) => {
             let reviewed = reviewed_list(reviewed)?;
             let revert = workspace.update(|w| w.revert_reviewed(reviewed));
             revert.await?;
-            changes_of(&workspace, false, true).await
+            changes_of(&workspace, false, true, None, None).await
         }
         _ => anyhow::bail!("Give either paths or reviewed_changes"),
     }
@@ -155,8 +170,8 @@ async fn revert_paths(workspace: &Model<Workspace>, paths: Vec<String>) -> anyho
     Ok(())
 }
 
-pub(super) async fn list_branches(ide: &Model<Ide>, args: &ToolArgs) -> anyhow::Result<Value> {
-    let workspace = resolve(ide, args)?;
+pub(super) async fn list_branches(target: &Target) -> anyhow::Result<Value> {
+    let workspace = target.workspace()?;
     let request = workspace.update(|w| w.apply(*AGENTS, Command::GitBranches));
     let Reply::Branches(branches) = request.await? else {
         anyhow::bail!("Git branches answered something else");
@@ -174,12 +189,9 @@ pub(super) async fn list_branches(ide: &Model<Ide>, args: &ToolArgs) -> anyhow::
 }
 
 /// `git switch` the project's checkout to another branch, as the branch menu does.
-pub(super) async fn switch_branch(ide: &Model<Ide>, args: &ToolArgs) -> anyhow::Result<Value> {
-    let workspace = resolve(ide, args)?;
+pub(super) async fn switch_branch(ide: &Model<Ide>, target: &Target, args: &ToolArgs) -> anyhow::Result<Value> {
+    let workspace = target.workspace()?;
     let branch = args.required_text("branch")?.to_string();
-    let unsaved = workspace.read().dirty_count();
-    anyhow::ensure!(unsaved == 0, "{unsaved} file(s) have unsaved changes: save or close them before switching branches");
-    let switch = workspace.update(|w| w.switch_branch(branch));
-    switch.await?;
+    switch_checkout_branch(ide, &workspace, branch).await?;
     Ok(json!({ "branch": workspace.read().branch() }))
 }

@@ -6,6 +6,7 @@ edition.workspace = true
 license.workspace = true
 
 [dependencies]
+uuid.workspace = true
 code-code-core.workspace = true
 code-code-remote-protocol.workspace = true
 anyhow.workspace = true
@@ -14,3 +15,6 @@ serde_json.workspace = true
 smol.workspace = true
 dirs = "6"
 url = "2"
+
+[dev-dependencies]
+code-code-core = { workspace = true, features = ["fixture"] }
