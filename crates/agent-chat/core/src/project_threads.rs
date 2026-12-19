@@ -574,6 +574,7 @@ mod tests {
         std::fs::create_dir_all(&home).unwrap();
         let store = loft_store::Store::open(&home.join("store.db")).unwrap();
         let opts = CoreOptions {
+            config_file: Some(home.join("config.toml")),
             chats_dir: home.join("chats"),
             attachments_dir: home.join("attachments"),
             worktrees_dir: fixture.worktrees.clone(),
@@ -612,6 +613,25 @@ mod tests {
 
     fn canonical(path: &Path) -> PathBuf {
         std::fs::canonicalize(path).unwrap()
+    }
+
+    #[tokio::test]
+    async fn the_last_model_is_kept_on_its_host_across_restarts() {
+        let host = Host::new().await;
+        let key = loft_protocol::DEFAULT_MODEL_SETTING;
+        for model in ["first", "last"] {
+            host.core.handle(Request::ChangeSetting {
+                key: key.into(),
+                value: serde_json::json!({ "agent": fake(), "model": model }),
+                from: None,
+            }).await.unwrap();
+        }
+        let host = host.restarted().await;
+        let other = Host::new().await;
+        for (host, expected) in [(&host, Some("last")), (&other, None)] {
+            let Response::Json { value } = host.core.handle(Request::GetSettings).await.unwrap() else { panic!() };
+            assert_eq!(value[key]["model"].as_str(), expected);
+        }
     }
 
     #[tokio::test]

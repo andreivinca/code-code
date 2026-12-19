@@ -269,6 +269,12 @@ impl ModelPicker {
         if let Some(model) = snap.models.get(ix).cloned() {
             self.highlighted = ix;
             self.effort_cursor = None;
+            // Tapping the current model also chooses it for future threads.
+            if is_current(&model, snap.current_model.as_deref()) {
+                self.store.update(cx, |store, cx| {
+                    store.remember_pick(&self.thread_id, crate::agent_choice::Pick::Model(Some(model.id.clone())), cx);
+                });
+            }
             self.apply(&model, None, &snap, cx);
             // Stay open when there's an effort to choose next.
             if model.efforts.is_empty() {

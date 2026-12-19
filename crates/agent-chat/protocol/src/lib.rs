@@ -115,6 +115,15 @@ pub enum ClientKind {
     Test,
 }
 
+/// The last model selected in the UI on this host. Model ids are agent-specific.
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+pub struct DefaultModel {
+    pub agent: HarnessId,
+    pub model: String,
+}
+
+pub const DEFAULT_MODEL_SETTING: &str = "chat.default_model";
+
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
 #[serde(tag = "op", rename_all = "snake_case")]
 pub enum Request {

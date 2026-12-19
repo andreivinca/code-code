@@ -904,6 +904,35 @@ fn typing_while_the_agent_works_turns_stop_into_send(cx: &mut TestAppContext) {
     assert!(!fixture.shows(&"send".into(), cx), "the emptied composer still offers to send");
 }
 
+#[gpui_kit::test]
+fn a_new_thread_uses_the_model_picked_in_another_project_on_that_machine(cx: &mut TestAppContext) {
+    let fixture = Fixture::start(cx, Layout::Phone, Some(FINGERPRINT), None, |_| None);
+    let host = fixture.machine.host();
+    let mut watcher = fixture.runtime.block_on(Watcher::of(host));
+    fixture.runtime.block_on(watcher.decide(loft_protocol::DecisionKind::Deny));
+    fixture.runtime.block_on(watcher.until(ended));
+    fixture.ask(Ask::Project { machine: fixture.profile.id.clone(), project: fixture.the_project_named(PROJECT) }, cx);
+    let row = SharedString::from(format!("thread-{}", watcher.thread_id()));
+    fixture.tap(row.clone(), cx);
+    fixture.tap("model-picker", cx);
+    fixture.tap("sheet-model-0", cx);
+    fixture.wait("sheet-content", true, cx);
+    fixture.tap("chat-back", cx);
+    fixture.wait(row, false, cx);
+    fixture.tap("chat-back", cx);
+    fixture.wait("chat-back", true, cx);
+
+    let web = fixture.runtime.block_on(async {
+        fixture.machine.connect().await.unwrap().0.open_project(fixture.machine.home().join("web")).await.unwrap()
+    });
+    let dir = web.dir.to_string_lossy().into_owned();
+    fixture.ask(Ask::Project { machine: fixture.profile.id.clone(), project: web }, cx);
+    fixture.tap("new-thread", cx);
+    fixture.wait_until("the new project uses Script Fast", || {
+        fixture.threads_in(&dir).iter().any(|thread| thread.harness == host.agent() && thread.model.as_deref() == Some("script-fast"))
+    }, cx);
+}
+
 /// The composer's pill opens the sheet of the agents, the models and the
 /// other settings, where a setting's own page sets it on the thread.
 #[gpui_kit::test]

@@ -1358,14 +1358,14 @@ impl AppStore {
             ChatScope::Standalone | ChatScope::Project { .. } => Making::Unbound,
         };
         let agent = harness.clone();
-        let Some(starting) = self.starting(NewThreadRequest::new(dir, harness), making) else {
-            return;
-        };
+        let Some(client) = self.client.clone() else { return };
+        let request = NewThreadRequest::new(dir, harness);
+        let starting = self.runtime.spawn(async move { making.start(&client, request).await });
         cx.spawn(async move |this: WeakEntity<Self>, cx: &mut AsyncApp| {
             let started = starting.await.map_err(anyhow::Error::from).flatten();
             let _ = this.update(cx, |store, cx| match started {
                 Ok(id) => {
-                    store.apply_choice(&id, &agent, cx);
+                    store.apply_choice(&id, &agent, None, cx);
                     if let Some(folders) = &store.other_folders {
                         folders.add(&id);
                     }
@@ -1382,14 +1382,24 @@ impl AppStore {
     /// chat is not connected.
     pub(crate) fn starting(
         &self,
-        request: NewThreadRequest,
+        mut request: NewThreadRequest,
         making: Making,
-    ) -> Option<tokio::task::JoinHandle<anyhow::Result<ThreadId>>> {
+    ) -> Option<tokio::task::JoinHandle<anyhow::Result<(ThreadId, Option<loft_protocol::DefaultModel>)>>> {
         let client = self.client.clone()?;
-        Some(
-            self.runtime
-                .spawn(async move { making.start(&client, request).await }),
-        )
+        Some(self.runtime.spawn(async move {
+            // Read at creation time so another client can change the default
+            // while this chat stays open. Older hosts have no settings API.
+            let default = match client.request(Request::GetSettings).await {
+                Ok(Response::Json { value }) => value.get(loft_protocol::DEFAULT_MODEL_SETTING)
+                    .and_then(|value| serde_json::from_value::<loft_protocol::DefaultModel>(value.clone()).ok()),
+                _ => None,
+            };
+            if let Some(choice) = &default {
+                request.harness = choice.agent.clone();
+            }
+            let id = making.start(&client, request).await?;
+            Ok((id, default))
+        }))
     }
 
     /// Have the embedding IDE coordinate both panes. Other clients select immediately.

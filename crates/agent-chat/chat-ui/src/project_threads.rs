@@ -218,8 +218,8 @@ impl AppStore {
         cx.spawn(async move |this: WeakEntity<Self>, cx: &mut AsyncApp| {
             let started = starting.await.map_err(anyhow::Error::from).flatten();
             let _ = this.update(cx, |store, cx| match started {
-                Ok(id) => {
-                    store.apply_choice(&id, &agent, cx);
+                Ok((id, default)) => {
+                    store.apply_choice(&id, &agent, default, cx);
                     if store.wants_creation(&request_id) {
                         store.select_thread(id, cx);
                     }

@@ -174,6 +174,7 @@ pub struct Core {
     /// The worktree setup command the user allowed per project (by id),
     /// kept in `<home>/setup-approved.json`.
     setup_approved: Mutex<HashMap<String, String>>,
+    default_model: Mutex<Option<loft_protocol::DefaultModel>>,
     /// For a thread whose worktree was just made again: a notice for the
     /// conversation and a note for the agent. Empty in the chat, which
     /// makes no worktrees.
@@ -253,6 +254,9 @@ impl Core {
             file_walk: tokio::sync::Mutex::new(()),
             pending_setup: Mutex::new(HashMap::new()),
             setup_approved: Mutex::new(HashMap::new()),
+            default_model: Mutex::new(opts.config_file.as_ref()
+                .and_then(|path| std::fs::read(path.with_file_name("default-model.json")).ok())
+                .and_then(|bytes| serde_json::from_slice(&bytes).ok())),
             pending_notes: Mutex::new(HashMap::new()),
             limit_resumes: Mutex::new(HashMap::new()),
             limit_wake: Arc::new(tokio::sync::Notify::new()),
@@ -940,6 +944,27 @@ impl Core {
     pub async fn handle(self: &Arc<Self>, req: Request) -> CoreResult<Response> {
         match req {
             Request::Ping => Ok(Response::Pong),
+            Request::GetSettings => {
+                let saved = lock(&self.default_model);
+                let choice = saved.as_ref().filter(|choice| self.harness(&choice.agent).is_some());
+                Ok(Response::Json { value: serde_json::json!({ (loft_protocol::DEFAULT_MODEL_SETTING): choice }) })
+            }
+            Request::ChangeSetting { key, value, from: None } if key == loft_protocol::DEFAULT_MODEL_SETTING => {
+                let choice: loft_protocol::DefaultModel = serde_json::from_value(value)
+                    .map_err(|err| ErrorBody::new(ErrorCode::BadRequest, err.to_string()))?;
+                if self.harness(&choice.agent).is_none() || choice.model.trim().is_empty() {
+                    return Err(ErrorBody::new(ErrorCode::BadRequest, "unknown agent or empty model"));
+                }
+                let mut saved = lock(&self.default_model);
+                if let Some(path) = &self.opts().config_file {
+                    let file = path.with_file_name("default-model.json");
+                    let tmp = file.with_extension("json.tmp");
+                    let bytes = serde_json::to_vec(&choice).map_err(internal)?;
+                    std::fs::write(&tmp, bytes).and_then(|()| std::fs::rename(tmp, file)).map_err(internal)?;
+                }
+                *saved = Some(choice);
+                Ok(Response::Text { text: key })
+            }
             Request::AddProject { path, name } => self.add_project(path, name),
             Request::CreateChat { harness } => self.create_chat(harness),
             Request::CreateThread {

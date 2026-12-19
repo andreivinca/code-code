@@ -118,6 +118,23 @@ impl Harness for ScriptedAgent {
         Capabilities { client_session_id: true, ..Capabilities::default() }
     }
 
+    #[cfg(test)]
+    fn list_models(
+        &self,
+        _: &std::collections::HashMap<String, String>,
+        _: Option<std::path::PathBuf>,
+    ) -> anyhow::Result<Vec<loft_protocol::ModelInfo>> {
+        Ok(vec![loft_protocol::ModelInfo {
+            id: "script-fast".into(),
+            display_name: "Script Fast".into(),
+            is_default: false,
+            description: None,
+            resolved_id: None,
+            efforts: Vec::new(),
+            default_effort: None,
+        }])
+    }
+
     fn open_session(&self, cfg: SessionConfig) -> anyhow::Result<SessionHandle> {
         let (handle, ends) = SessionHandle::pair();
         let session_id = cfg.resume.or(cfg.new_session_id).unwrap_or_else(|| ID.to_owned());
