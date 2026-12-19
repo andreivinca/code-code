@@ -10,7 +10,7 @@ use agent_chat_ui::project_threads::ChatScope;
 use agent_chat_ui::store::{AppStore, Open};
 use agent_chat_ui::windows::AppEnv;
 use code_code_core::kept_chats::ChatOwner;
-use code_code_core::paths::same_path;
+use code_code_core::paths::same_remote_folder;
 use code_code_core::plugin::remote::RemoteProjectInfo;
 use gpui_kit::{App, AppContext as _, Context, Entity, Subscription};
 use loft_protocol::HarnessId;
@@ -74,6 +74,6 @@ impl AgentWatch {
         let folder = dir.to_string_lossy();
         let shown = chats.shown(machine, &folder, &owner);
         let active = store.live_active_threads(chats.active(machine, &folder, &owner), shown.as_ref());
-        store.dots_of(&scope, |project| same_path(Path::new(&project.root_path), dir), &active, &[], shown.as_ref().filter(|_| mark_shown))
+        store.dots_of(&scope, |project| same_remote_folder(&project.root_path, dir), &active, &[], shown.as_ref().filter(|_| mark_shown))
     }
 }

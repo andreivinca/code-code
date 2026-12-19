@@ -39,6 +39,18 @@ pub fn same_path(a: &Path, b: &Path) -> bool {
     same_text(normalize(a).as_os_str(), normalize(b).as_os_str())
 }
 
+/// Compare absolute folders reported by a remote host. Windows canonicalization
+/// adds an extended prefix that the IDE's project directory may omit.
+pub fn same_remote_folder(root: &str, dir: &Path) -> bool {
+    let dir = dir.to_string_lossy();
+    if root.starts_with("//") || root.starts_with(r"\\") || root.as_bytes().get(1) == Some(&b':') {
+        let windows = |path: &str| strip_unc(PathBuf::from(path.replace('/', "\\")));
+        let (root, dir) = (windows(root), windows(&dir));
+        return root.to_string_lossy().trim_end_matches('\\').eq_ignore_ascii_case(dir.to_string_lossy().trim_end_matches('\\'));
+    }
+    root.trim_end_matches('/') == dir.trim_end_matches('/')
+}
+
 /// A form of `path` that equals another's exactly when [`same_path`] says they name
 /// the same file, to look paths up in maps: normalized, and lowercased on Windows.
 pub fn key(path: &Path) -> PathBuf {
@@ -195,7 +207,7 @@ pub fn find_program(name: &str) -> Option<PathBuf> {
 mod tests {
     use std::path::{Path, PathBuf};
 
-    use super::{can_move_into, canonical, key, moved, normalize, relative_to, same_path, spelled_below, spelled_join, spelled_within};
+    use super::{can_move_into, canonical, key, moved, normalize, relative_to, same_path, same_remote_folder, spelled_below, spelled_join, spelled_within};
 
     #[test]
     fn normalizes_dot_segments_without_losing_relative_parents() {
@@ -223,6 +235,17 @@ mod tests {
     fn unix_identity_preserves_case_and_literal_backslashes() {
         assert!(!same_path(Path::new("/repo/App"), Path::new("/repo/app")));
         assert!(!same_path(Path::new(r"/repo/a\b"), Path::new("/repo/a/b")));
+    }
+
+    #[test]
+    fn remote_chat_roots_match_the_project_folder_on_any_client() {
+        assert!(same_remote_folder(r"\\?\C:\Repo\App", Path::new("c:/repo/app/")));
+        assert!(same_remote_folder(r"\\?\UNC\Server\Share\App", Path::new(r"\\server\share\App")));
+        assert!(!same_remote_folder(r"\\?\C:\Repo\App", Path::new(r"C:\Repo")));
+        assert!(!same_remote_folder(r"\\?\C:\Repo", Path::new(r"D:\Repo")));
+        assert!(same_remote_folder("/repo/App", Path::new("/repo/App/")));
+        assert!(!same_remote_folder("/repo/App", Path::new("/repo/app")));
+        assert!(!same_remote_folder(r"/repo/a\b", Path::new("/repo/a/b")));
     }
 
     #[test]

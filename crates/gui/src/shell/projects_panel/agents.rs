@@ -12,7 +12,7 @@ use code_code_chat::link::Opener;
 use code_code_chat::runtime;
 use code_code_chat::threads::DEFAULT_AGENT;
 use code_code_core::ide::ProjectEntry;
-use code_code_core::paths::same_path;
+use code_code_core::paths::{same_path, same_remote_folder};
 use gpui_kit::*;
 use loft_protocol::HarnessId;
 
@@ -69,6 +69,13 @@ impl AgentWatch {
             return Vec::new();
         };
         let scope = ChatScope::Project { project_path: project.path().to_string_lossy().into_owned(), kind: project.kind().to_string() };
-        watched.store.read(cx).dots_of(&scope, |listed| same_path(Path::new(&listed.root_path), project.dir()), active, elsewhere, None)
+        let in_folder = |listed: &loft_protocol::Project| {
+            if project.is_remote() {
+                same_remote_folder(&listed.root_path, project.dir())
+            } else {
+                same_path(Path::new(&listed.root_path), project.dir())
+            }
+        };
+        watched.store.read(cx).dots_of(&scope, in_folder, active, elsewhere, None)
     }
 }
