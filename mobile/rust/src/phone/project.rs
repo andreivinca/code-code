@@ -26,6 +26,7 @@ use gpui_kit::base::{Tab, Tabs};
 use gpui_kit::component::{h_flex, v_flex};
 use gpui_kit::{AnyElement, AppContext as _, Context, ElementId, Entity, EventEmitter, InteractiveElement as _, IntoElement, ParentElement as _, Pixels, Render, StatefulInteractiveElement as _, Styled as _, Subscription, Task, TestSupportExt as _, Window, div, px, svg};
 use gpui_kit_material::components::{Badge, Ripple, TOOLBAR_MARGIN, TOOLBAR_SIZE, Toolbar};
+use gpui_kit_material::motion::page_enter;
 use gpui_kit_material::tokens::typography::BASE_PX;
 use loft_protocol::HarnessId;
 
@@ -131,6 +132,8 @@ struct Chat {
 impl EventEmitter<Ask> for ProjectScreen {}
 
 impl PhoneScreen for ProjectScreen {
+    const ANIMATE_WHOLE_SCREEN: bool = false;
+
     fn set_visible(&mut self, visible: bool, cx: &mut Context<Self>) {
         self.visible = visible;
         self.follow_run(cx);
@@ -587,8 +590,13 @@ impl Render for ProjectScreen {
             let (title, reason) = self.route.notice()?;
             Some(ui::page().id("route-notice").test_support().child(ui::section(title, &p)).child(ui::footnote(reason, &p)).into_any_element())
         });
+        let destination = match self.shown_thread(cx) {
+            Some(thread) => ElementId::from(format!("thread-{}", thread.0)),
+            None => ElementId::from(("project-page", self.page as usize)),
+        };
+        let content = page_enter(destination, div().flex_1().min_h_0().children(shown));
         let bar = self.bar(window, &p, cx);
-        v_flex().size_full().child(div().flex_1().min_h_0().children(shown)).children(bar)
+        v_flex().size_full().child(content).children(bar)
     }
 }
 

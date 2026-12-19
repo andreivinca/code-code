@@ -36,6 +36,7 @@ use gpui_kit::{
     AnyView, App, AppContext as _, Context, Entity, EventEmitter, FocusHandle, InteractiveElement as _, IntoElement, KeystrokeEvent, ParentElement as _, Render, Styled as _, Subscription, Task,
     Window, div,
 };
+use gpui_kit_material::motion::page_enter;
 
 use self::colors::Palette;
 use crate::chats::Chats;
@@ -115,6 +116,9 @@ pub struct Setup {
 
 /// A screen of the phone, which asks the phone what to show next.
 trait PhoneScreen: Render + EventEmitter<Ask> {
+    /// Screens with their own page transitions keep navigation controls stationary.
+    const ANIMATE_WHOLE_SCREEN: bool = true;
+
     /// The user sees the screen now, or no longer: another went above it, or
     /// the app went to the background.
     fn set_visible(&mut self, _visible: bool, _cx: &mut Context<Self>) {}
@@ -160,6 +164,7 @@ type GoBackWithin = Box<dyn Fn(&mut Window, &mut App) -> bool>;
 /// A screen on the stack.
 struct Screen {
     view: AnyView,
+    animate_whole_screen: bool,
     /// Where the user is on it, to come back to next time.
     place: Option<Place>,
     /// Whether the user sees it, as it was last told.
@@ -167,6 +172,15 @@ struct Screen {
     tell_visible: TellVisible,
     go_back: GoBackWithin,
     _asks: Subscription,
+}
+
+impl Screen {
+    fn content(&self) -> gpui_kit::AnyElement {
+        if !self.animate_whole_screen {
+            return self.view.clone().into_any_element();
+        }
+        page_enter(("screen", self.view.entity_id()), div().size_full().child(self.view.clone()))
+    }
 }
 
 impl Phone {
@@ -408,7 +422,7 @@ impl Phone {
         });
         let backed = screen.downgrade();
         let go_back = Box::new(move |window: &mut Window, cx: &mut App| backed.update(cx, |screen, cx| screen.go_back(window, cx)).unwrap_or(false));
-        self.screens.push(Screen { view: screen.into(), place, visible: false, tell_visible, go_back, _asks: asks });
+        self.screens.push(Screen { view: screen.into(), animate_whole_screen: S::ANIMATE_WHOLE_SCREEN, place, visible: false, tell_visible, go_back, _asks: asks });
         self.visited(cx);
     }
 
@@ -485,7 +499,7 @@ impl Render for Phone {
             .child(self.edge_swipe(banner_height, cx))
             .children(banner)
             .child(div().relative().flex_1().min_h_0().w_full()
-                .children(self.screens.last().map(|screen| screen.view.clone()))
+                .children(self.screens.last().map(Screen::content))
                 .children(self.thread_drawer(banner_height, window, cx)))
             .children(leaving)
     }

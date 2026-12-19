@@ -180,6 +180,15 @@ impl Fixture {
         }
     }
 
+    /// Finish the Material page entrance before inspecting painted surfaces.
+    fn finish_page_entrance(&self, cx: &mut TestAppContext) {
+        use gpui_kit_material::motion::{MotionToken, curve};
+        let duration = curve(MotionToken::DefaultSpatial).duration().max(curve(MotionToken::DefaultEffects).duration());
+        cx.executor().advance_clock(duration);
+        cx.run_until_parked();
+        cx.update_window(self.window, |_, window, cx| window.render_frame(cx)).unwrap();
+    }
+
     /// The same fixed heading on menus, pickers and their nested pages.
     fn check_sheet_header(&self, name: &str, cx: &mut TestAppContext) {
         use gpui_kit::{px, size};
@@ -369,6 +378,22 @@ fn a_project_opens_on_its_chat_s_threads_without_the_bar(cx: &mut TestAppContext
     fixture.wait("file-lines", false, cx);
     fixture.settle(cx);
     assert_eq!(fixture.machine.calls("OpenChat"), at_home + 1);
+}
+
+#[gpui_kit::test]
+fn the_project_page_rises_without_moving_the_toolbar(cx: &mut TestAppContext) {
+    let fixture = Fixture::start(cx, Layout::Phone, Some(FINGERPRINT), None, |_| None);
+    fixture.tap(fixture.of_machine("{id}-project-0"), cx);
+    fixture.open_page("explorer", cx);
+    fixture.wait("back", false, cx);
+    let positions = |cx: &mut TestAppContext| cx.update_window(fixture.window, |_, window, _| {
+        (window.find("back").bounds().top(), window.find(destination("explorer")).bounds())
+    }).unwrap();
+    let (start, toolbar) = positions(cx);
+    fixture.finish_page_entrance(cx);
+    let (end, settled_toolbar) = positions(cx);
+    assert!(end < start);
+    assert_eq!(toolbar, settled_toolbar);
 }
 
 /// Back, the system's or the header's, goes up to the folder above in the Explorer.
@@ -789,6 +814,7 @@ fn the_phone_composer_grows_above_a_single_row_of_controls(cx: &mut TestAppConte
     fixture.ask(Ask::Project { machine, project: fixture.the_project_named(PROJECT) }, cx);
     fixture.tap(fixture.conversation(), cx);
     fixture.wait("model-picker", false, cx);
+    fixture.finish_page_entrance(cx);
     let measure = |cx: &mut TestAppContext| cx.update_window(fixture.window, |_, window, cx| {
         window.render_frame(cx);
         let card = window.find("composer-card").bounds();
@@ -1213,6 +1239,7 @@ fn the_changes_show_as_a_tree_or_a_list_filter_and_revert(cx: &mut TestAppContex
     fixture.open_page("changes", cx);
     fixture.wait_for_badge(cx);
     fixture.wait("changes-count", false, cx);
+    fixture.finish_page_entrance(cx);
     for width in [gpui_kit::px(320.), gpui_kit::px(360.)] {
         cx.simulate_window_resize(fixture.window, gpui_kit::size(width, gpui_kit::px(780.)));
         cx.run_until_parked();
@@ -2038,6 +2065,7 @@ fn the_phone_shows_workspace_choices_as_pages_of_one_bottom_sheet(cx: &mut TestA
     new_git_draft(&fixture, cx);
     cx.simulate_window_resize(fixture.window, size(px(360.), px(780.)));
     fixture.wait_for_badge(cx);
+    fixture.finish_page_entrance(cx);
     cx.update_window(fixture.window, |_, window, cx| {
         window.render_frame(cx);
         let branch = window.find("thread-destination");
