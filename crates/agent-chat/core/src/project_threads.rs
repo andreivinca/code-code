@@ -558,6 +558,12 @@ mod tests {
                 .to_owned()
         }
 
+        fn assert_agent_started_in(&self, expected: &Path) {
+            let dirs = self.agent.cwds.lock().unwrap();
+            assert_eq!(dirs.len(), 1);
+            assert_eq!(canonical(&dirs[0]), canonical(expected));
+        }
+
         fn worktree_of(&self, thread: &Thread) -> PathBuf {
             self.fixture
                 .worktrees
@@ -652,13 +658,10 @@ mod tests {
         host.send(&draft.id, "hello").await.unwrap();
 
         let ready = host.stored(&draft.id).await;
+        host.assert_agent_started_in(&worktree.join("backend"));
         assert_eq!(
-            host.agent.cwds.lock().unwrap().as_slice(),
-            [canonical(&worktree.join("backend"))]
-        );
-        assert_eq!(
-            ready.cwd,
-            canonical(&worktree.join("backend")).to_string_lossy()
+            canonical(Path::new(&ready.cwd)),
+            canonical(&worktree.join("backend"))
         );
         assert!(
             matches!(&ready.workspace, ThreadWorkspace::Worktree { branch, base, .. } if branch.starts_with("code-code/") && base == "develop")
@@ -838,7 +841,7 @@ mod tests {
             (local.workspace.clone(), local.cwd.as_str(), local.workspace_revision),
             (
                 ThreadWorkspace::Local,
-                host.fixture.backend().to_string_lossy().as_ref(),
+                canonical(&host.fixture.backend()).to_string_lossy().as_ref(),
                 2
             )
         );
@@ -849,14 +852,11 @@ mod tests {
         assert_eq!(local.checkout_origin, draft.checkout_origin);
         let back = host.choose(&draft.id, 2, own()).await.unwrap();
         assert!(matches!(back.workspace, ThreadWorkspace::Worktree { .. }));
-        assert_eq!(back.cwd, canonical(Path::new(&draft.cwd)).to_string_lossy());
+        assert_eq!(canonical(Path::new(&back.cwd)), canonical(Path::new(&draft.cwd)));
         let local = host.choose(&draft.id, 3, WorkIn::Local).await.unwrap();
 
         host.send_at(&local.id, 4, "hello").await.unwrap();
-        assert_eq!(
-            host.agent.cwds.lock().unwrap().as_slice(),
-            [host.fixture.backend()]
-        );
+        host.assert_agent_started_in(&host.fixture.backend());
         assert!(host.worktree_of(&draft).exists(), "the worktree made is kept");
         assert_eq!(
             host.choose(&draft.id, 4, own()).await.unwrap_err().code,
@@ -886,7 +886,7 @@ mod tests {
             (local.workspace.clone(), local.cwd.as_str()),
             (
                 ThreadWorkspace::Local,
-                host.fixture.backend().to_string_lossy().as_ref()
+                canonical(&host.fixture.backend()).to_string_lossy().as_ref()
             )
         );
         assert!(local.checkout_origin.is_some());
@@ -908,7 +908,7 @@ mod tests {
             (back.workspace, back.cwd.as_str()),
             (
                 ThreadWorkspace::Local,
-                host.fixture.backend().to_string_lossy().as_ref()
+                canonical(&host.fixture.backend()).to_string_lossy().as_ref()
             )
         );
         assert!(
@@ -1326,7 +1326,15 @@ mod tests {
         );
         assert_eq!(host.worktree_thread("plus-1").await.unwrap().id, draft.id);
 
-        std::fs::remove_dir_all(host.worktree_of(&draft)).unwrap();
+        // A background Git process can briefly hold the directory open on Windows.
+        let worktree = host.worktree_of(&draft);
+        let deadline = std::time::Instant::now() + std::time::Duration::from_secs(5);
+        while let Err(error) = std::fs::remove_dir_all(&worktree) {
+            if !cfg!(windows) || error.raw_os_error() != Some(32) || std::time::Instant::now() >= deadline {
+                panic!("could not remove worktree: {error}");
+            }
+            tokio::time::sleep(std::time::Duration::from_millis(50)).await;
+        }
         assert_eq!(
             host.send(&draft.id, "again").await.unwrap_err().code,
             ErrorCode::Conflict

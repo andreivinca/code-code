@@ -10,3 +10,6 @@ code-code-core.workspace = true
 anyhow.workspace = true
 serde_json.workspace = true
 quick-xml = "0.38"
+
+[dev-dependencies]
+tempfile.workspace = true

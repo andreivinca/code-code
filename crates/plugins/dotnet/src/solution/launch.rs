@@ -113,44 +113,35 @@ mod tests {
     use super::*;
 
     struct Fixture {
-        dir: PathBuf,
+        dir: tempfile::TempDir,
     }
 
     impl Fixture {
         fn new() -> Self {
-            let nonce = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap().as_nanos();
-            let dir = std::env::temp_dir().join(format!("code-code-startup-{}-{nonce}", std::process::id()));
+            let dir = tempfile::tempdir().unwrap();
             for name in ["Api", "Worker", "Library"] {
-                fs::create_dir_all(dir.join(name)).unwrap();
+                fs::create_dir_all(dir.path().join(name)).unwrap();
                 let text = if name == "Library" {
                     "<Project />"
                 } else {
                     "<Project><PropertyGroup><OutputType>Exe</OutputType></PropertyGroup></Project>"
                 };
-                fs::write(dir.join(name).join(format!("{name}.csproj")), text).unwrap();
+                fs::write(dir.path().join(name).join(format!("{name}.csproj")), text).unwrap();
             }
-            fs::write(dir.join("App.slnx"), r#"<Solution><Project Path="Api/Api.csproj" /><Project Path="Worker/Worker.csproj" /><Project Path="Library/Library.csproj" /></Solution>"#).unwrap();
+            fs::write(dir.path().join("App.slnx"), r#"<Solution><Project Path="Api/Api.csproj" /><Project Path="Worker/Worker.csproj" /><Project Path="Library/Library.csproj" /></Solution>"#).unwrap();
             Self { dir }
         }
 
         fn solution(&self) -> Solution {
-            Solution::open(&self.dir.join("App.slnx")).unwrap()
-        }
-    }
-
-    impl Drop for Fixture {
-        fn drop(&mut self) {
-            let temp = std::env::temp_dir();
-            assert!(self.dir.starts_with(&temp) && self.dir != temp);
-            let _ = fs::remove_dir_all(&self.dir);
+            Solution::open(&self.dir.path().join("App.slnx")).unwrap()
         }
     }
 
     #[test]
     fn creates_a_persistent_multi_project_profile_and_preserves_existing_fields() {
         let fixture = Fixture::new();
-        fs::write(fixture.dir.join("App.slnLaunch"), r#"[{"Name":"Existing","Projects":[],"Extra":{"Keep":true}}]"#).unwrap();
-        fs::write(fixture.dir.join("App.slnLaunch.user"), r#"[{"Name":"Personal","Projects":[]}]"#).unwrap();
+        fs::write(fixture.dir.path().join("App.slnLaunch"), r#"[{"Name":"Existing","Projects":[],"Extra":{"Keep":true}}]"#).unwrap();
+        fs::write(fixture.dir.path().join("App.slnLaunch.user"), r#"[{"Name":"Personal","Projects":[]}]"#).unwrap();
         let mut solution = fixture.solution();
         let file = solution.create_startup_configuration(" API and Worker ", &["Api".into(), "Worker/Worker.csproj".into()]).unwrap();
         let saved: Value = serde_json::from_slice(&fs::read(&file).unwrap()).unwrap();
@@ -167,8 +158,8 @@ mod tests {
     #[test]
     fn rejects_duplicate_names_in_shared_and_user_files_without_changing_them() {
         let fixture = Fixture::new();
-        let shared = fixture.dir.join("App.slnLaunch");
-        let personal = fixture.dir.join("App.slnLaunch.user");
+        let shared = fixture.dir.path().join("App.slnLaunch");
+        let personal = fixture.dir.path().join("App.slnLaunch.user");
         let mut solution = fixture.solution();
         solution.create_startup_configuration("Web", &["Api".into()]).unwrap();
         fs::write(&personal, r#"[{"Name":"Personal","Projects":[]}]"#).unwrap();
@@ -189,7 +180,7 @@ mod tests {
         assert!(solution.create_startup_configuration("Unknown", &["Missing".into()]).is_err());
         assert!(solution.create_startup_configuration("Library", &["Library".into()]).is_err());
         assert!(solution.create_startup_configuration("Duplicate", &["Api".into(), "Api/Api.csproj".into()]).is_err());
-        assert!(!fixture.dir.join("App.slnLaunch").exists());
+        assert!(!fixture.dir.path().join("App.slnLaunch").exists());
         assert!(solution.launch_profiles.is_empty());
     }
 
@@ -197,7 +188,7 @@ mod tests {
     fn malformed_existing_launch_files_are_not_overwritten() {
         let fixture = Fixture::new();
         let mut solution = fixture.solution();
-        let file = fixture.dir.join("App.slnLaunch");
+        let file = fixture.dir.path().join("App.slnLaunch");
         for text in ["broken json", "{}"] {
             fs::write(&file, text).unwrap();
             assert!(solution.create_startup_configuration("Web", &["Api".into()]).is_err());

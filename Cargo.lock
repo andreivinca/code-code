@@ -1478,6 +1478,7 @@ dependencies = [
  "code-code-core",
  "quick-xml 0.38.4",
  "serde_json",
+ "tempfile",
 ]
 
 [[package]]
