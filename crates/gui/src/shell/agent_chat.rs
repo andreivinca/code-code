@@ -1,13 +1,13 @@
 //! A chat with coding agents in one folder of one machine, as the Lead panel and the
 //! Chat panel show it: agent-chat's view (taken from Agentloft), which starts where it
-//! was left last time (its list of threads, or a thread), and its store, the client of
+//! was left last time (its last selected thread), and its store, the client of
 //! agent-chat's host on that machine. A project's chat has its project show the
 //! workspace of the thread it shows ([`ShownThread`]).
 
 use std::path::Path;
 use std::rc::Rc;
 
-use agent_chat_ui::chat::{ChatView, Reveal, TitleSwitch};
+use agent_chat_ui::chat::ChatView;
 use agent_chat_ui::project_threads::{ChatScope, CreationState};
 use agent_chat_ui::panel::agent::AgentView;
 use agent_chat_ui::store::{AppStore, Open, ProjectGit, StoreEvent};
@@ -74,15 +74,12 @@ pub(super) struct AgentChat {
     _events: Subscription,
     /// Remembers the thread shown whenever it changes.
     _shown: Subscription,
-    /// The thread switch, when the window's title bar shows it rather than the chat's
-    /// header (a project's chat).
-    title: Option<Entity<TitleSwitch>>,
 }
 
 impl AgentChat {
     /// The chat `of` a machine's Lead or a project, whose agents work in folder `dir`
     /// of its machine, shown in `window` on the thread it showed last as `ide`
-    /// remembers it, else on its list of threads, where a new thread starts in `dir`;
+    /// remembers it, else ready to start a new thread in `dir`;
     /// the files it names, those its turns changed, the turns' changes and its
     /// subagents open in the projects of that machine through `shell`. A project's chat
     /// has the project show the workspace of the thread it shows.
@@ -95,7 +92,13 @@ impl AgentChat {
         let open = Open::List { dir: dir.clone(), harness: HarnessId(DEFAULT_AGENT.to_string()) };
         let scope = of.scope();
         let store = cx.new(|cx| AppStore::new(runtime::handle(), place, open, scope, cx));
-        let view = cx.new(|cx| ChatView::new(store.clone(), true, window, cx));
+        let view = cx.new(|cx| {
+            let mut view = ChatView::new(store.clone(), false, window, cx);
+            if matches!(of, ChatOf::Project { .. }) {
+                view.move_switch_to_title_bar();
+            }
+            view
+        });
         let folders = ChatFolders::new(shell.clone(), ide.clone(), machine.clone(), dir.clone());
         store.update(cx, |store, _| store.set_other_folders(Rc::new(folders)));
         let choices = ChatAgentChoices::new(ide.clone(), machine.clone(), dir.clone());
@@ -121,7 +124,7 @@ impl AgentChat {
         let events = cx.subscribe_in(&store, window, move |_, store, event: &StoreEvent, window, cx| {
             Self::follow(event, store, &shell, machine.as_deref(), project.as_ref(), window, cx);
         });
-        Self { view, store, _events: events, _shown: shown, title: None }
+        Self { view, store, _events: events, _shown: shown }
     }
 
     /// A reveal from the engine is already resolved. It must not issue another request.
@@ -142,10 +145,9 @@ impl AgentChat {
             _ => {}
         }
         self.store.update(cx, |store, cx| store.clear_selection(cx));
-        self.show_threads(cx);
     }
 
-    /// The thread the chat shows; `None` while it shows its list.
+    /// The thread the chat shows; `None` when none is selected.
     pub(super) fn shown_thread(&self, cx: &App) -> Option<ThreadId> {
         self.view.read(cx).shown_thread(cx)
     }
@@ -252,38 +254,15 @@ impl AgentChat {
         with_rem_size(theme::CHAT_REM_SIZE, self.view.clone())
     }
 
-    /// Show the thread switch in the window's title bar from now on, not in the chat's
-    /// header; `reveal` shows the chat before a new thread or the list shows.
-    pub(super) fn move_switch_to_title_bar(&mut self, reveal: Reveal, cx: &mut App) {
-        let view = self.view.clone();
-        self.title = Some(cx.new(|cx| TitleSwitch::new(view, reveal, cx)));
-    }
-
-    /// The thread switch as the title bar shows it, at the chats' size; `None` while the
-    /// chat's header shows it.
-    pub(super) fn title_switch(&self) -> Option<WithRemSize> {
-        self.title.clone().map(|title| with_rem_size(theme::CHAT_REM_SIZE, title))
-    }
-
     /// Start a new thread and show it.
     pub(super) fn start_new_thread(&self, cx: &mut App) {
         self.view.update(cx, |view, cx| view.start_new(cx));
-    }
-
-    /// Show the list of threads.
-    pub(super) fn show_threads(&self, cx: &mut App) {
-        self.view.update(cx, |view, cx| view.show_threads(cx));
     }
 
     /// The project of the chat's folder is on the branch and has changed the files
     /// `git` tells (`None` outside git): its Artifacts menu lists them.
     pub(super) fn set_git(&self, git: Option<ProjectGit>, cx: &mut App) {
         self.store.update(cx, |store, cx| store.set_git(git, cx));
-    }
-
-    /// Put what `end` makes at the end of the chat's top row, beside the thread's title.
-    pub(super) fn set_header_end(&self, cx: &mut App, end: impl Fn(&mut App) -> AnyElement + 'static) {
-        self.view.update(cx, |view, _| view.set_header_end(end));
     }
 
     /// Open the thread `thread` of its folder, leaving the list.

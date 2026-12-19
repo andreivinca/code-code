@@ -79,13 +79,11 @@ impl ChatView {
                 .find(|thread| &thread.id == id)
         })?;
         let thread = thread.clone();
-        let local_label = store.git().and_then(|git| git.branch.as_ref()).map(|branch| {
-            if p.phone { branch.clone() } else { format!("Local · {branch}") }
-        });
+        let local_label = store.git().and_then(|git| git.branch.clone());
         match thread.checkout_origin.as_ref() {
             Some(origin) => Some(self.render_pinned_place(&thread, origin, local_label, p, cx)),
             None => {
-                unpinned_place(&thread, local_label).map(|(label, says)| fixed_place(label, says, p.phone, p))
+                unpinned_place(&thread, local_label).map(|(label, says)| fixed_place(label, says, true, p))
             }
         }
     }
@@ -102,10 +100,9 @@ impl ChatView {
         p: &Palette,
         cx: &mut Context<Self>,
     ) -> AnyElement {
-        let branch_icon = p.phone && matches!(thread.workspace, ThreadWorkspace::Local);
+        let branch_icon = matches!(thread.workspace, ThreadWorkspace::Local);
         let label = match &thread.workspace {
-            ThreadWorkspace::Local if branch_icon => local_label.unwrap_or_default(),
-            ThreadWorkspace::Local => local_label.unwrap_or_else(|| "Local".to_owned()),
+            ThreadWorkspace::Local => local_label.unwrap_or_default(),
             ThreadWorkspace::NewWorktree { .. } => {
                 format!("New worktree · {}", origin.worktree_name)
             }

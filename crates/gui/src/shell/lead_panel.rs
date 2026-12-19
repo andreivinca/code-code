@@ -1,29 +1,23 @@
 //! The Lead panel, left of the Projects panel: the chat with the coding agents that
 //! lead the work on a machine, in its home folder. It shows this machine's Lead, or
 //! the Lead of the machine chosen last; the agents run in agent-chat's host on that
-//! machine. Its header goes from machine to machine, as a path that starts at this
-//! machine (`../buildbox` is a machine buildbox, added by a machine added here).
+//! machine. The Projects panel handles machine navigation.
 
 use std::collections::HashMap;
 
 use code_code_chat::link::Opener;
-use code_code_core::plugin::remote::{Connection, reached_through, through_all};
+use code_code_core::plugin::remote::Connection;
 use code_code_core::Ide;
 use code_code_core::runtime::Model;
 use code_code_core::state::SharedState;
 use gpui_kit::component::button::{Button, ButtonVariants as _};
-use gpui_kit::component::menu::{DropdownMenu as _, PopupMenuItem};
-use gpui_kit::component::{ActiveTheme as _, IconName, Sizable as _, v_flex};
+use gpui_kit::component::{ActiveTheme as _, Sizable as _, v_flex};
 use gpui_kit::*;
 
 use super::Shell;
 use super::agent_chat::{AgentChat, ChatOf};
 use super::column::{self, ResizeDrag};
 use crate::theme;
-use crate::ui::{buttons, panel_header};
-
-/// What the header calls this machine.
-const THIS_MACHINE: &str = "This Machine";
 
 const MIN_PANEL_WIDTH: Pixels = px(200.);
 const MAX_PANEL_WIDTH: Pixels = px(1200.);
@@ -54,25 +48,6 @@ pub struct ShownLead {
     pub connection: Option<Connection>,
     /// The folder its agents work in, the home folder there, once known.
     pub dir: Option<String>,
-}
-
-/// The machine whose Lead shows, and where the header's menu goes instead.
-struct LeadPlaces {
-    /// The machine whose Lead shows; `None` for this one.
-    lead: Option<String>,
-    /// What people call it.
-    label: String,
-    /// The machines the menu goes to.
-    places: Vec<Place>,
-}
-
-/// A machine the header's menu shows the Lead of.
-#[derive(Clone)]
-struct Place {
-    /// Its name; `None` for this one.
-    machine: Option<String>,
-    /// What people call it.
-    label: String,
 }
 
 impl LeadPanel {
@@ -122,64 +97,10 @@ impl LeadPanel {
         Self::is_reached(&self.shown).then(|| self.chats.get(&self.shown.machine)).flatten()
     }
 
-
     /// Connect to the Lead's machine again, after the connection ended.
     fn reconnect(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let machine = self.shown.machine.clone();
         let _ = self.shell.update(cx, |shell, cx| shell.connect_machine(machine.as_deref(), window, cx));
-    }
-
-    /// The machine whose Lead shows, with what people call it, and the machines the
-    /// header's menu goes to instead: the one that added it (this one for a machine
-    /// added here) and the machines that one added, each with its label.
-    fn places(&self, cx: &App) -> LeadPlaces {
-        let Some(shell) = self.shell.upgrade() else {
-            return LeadPlaces { lead: None, label: THIS_MACHINE.to_string(), places: Vec::new() };
-        };
-        let ide = shell.read(cx).ide().read();
-        let lead = ide.lead_machine().map(|machine| machine.name());
-        let label_of = |name: Option<&str>| {
-            name.and_then(|name| ide.machines().iter().find(|entry| entry.name() == name)).map_or_else(|| THIS_MACHINE.to_string(), |entry| entry.label())
-        };
-        let base = lead.as_deref().and_then(reached_through);
-        let places = std::iter::once(Place { machine: base.map(str::to_string), label: label_of(base) })
-            .chain(ide.machines().iter().filter(|entry| reached_through(&entry.name()) == base).map(|entry| Place { machine: Some(entry.name()), label: entry.label() }))
-            .collect();
-        let label = label_of(lead.as_deref());
-        LeadPlaces { lead, label, places }
-    }
-
-    /// The way back to the machine that added the Lead's machine, where the Lead shown
-    /// is (a menu of the machines beside it, across the header) and the buttons that add machines.
-    fn render_header(&self, cx: &App) -> Div {
-        let LeadPlaces { lead, label, places } = self.places(cx);
-        let path = match &lead {
-            Some(name) => format!("{}/{label}", ".".repeat(through_all(name).count() + 1)),
-            None => label,
-        };
-        let back = lead.as_deref().map(|name| {
-            let (shell, up) = (self.shell.clone(), reached_through(name).map(str::to_string));
-            buttons::icon_button("lead-back", IconName::ChevronLeft, "Back", cx).rounded(px(14.)).on_click(move |_, window, cx| {
-                let _ = shell.update(cx, |s, cx| s.show_lead(up.as_deref(), window, cx));
-            })
-        });
-        let shell = self.shell.clone();
-        let switch = buttons::filled_button(Button::new("lead-machine"), cx).label(path).small().w_full().dropdown_caret(true).dropdown_menu(move |mut menu, _, _| {
-            for Place { machine, label } in places.iter().cloned() {
-                let (shell, checked) = (shell.clone(), machine == lead);
-                menu = menu.item(PopupMenuItem::new(label).checked(checked).on_click(move |_, window, cx| {
-                    let _ = shell.update(cx, |s, cx| s.show_lead(machine.as_deref(), window, cx));
-                }));
-            }
-            menu
-        });
-        panel_header::header(cx)
-            .pl_1()
-            .pr_1()
-            .gap_1()
-            .text_sm()
-            .children(back)
-            .child(div().flex_1().min_w_0().child(switch))
     }
 
     /// What shows while there is no chat to show: the Lead's machine being reached, or
@@ -215,7 +136,6 @@ impl Render for LeadPanel {
                 this.state.borrow_mut().lead_width = Some(f32::from(this.width));
                 cx.notify();
             }))
-            .child(self.render_header(cx))
-            .child(div().flex_1().min_h_0().child(body))
+            .child(body)
     }
 }

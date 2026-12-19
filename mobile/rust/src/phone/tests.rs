@@ -667,7 +667,12 @@ fn answer_the_approval(layout: Layout, cx: &mut TestAppContext) {
     let api = fixture.the_project_named(PROJECT);
     let machine = fixture.profile.id.clone();
     fixture.ask(Ask::Project { machine, project: api }, cx);
-    fixture.tap(SharedString::from(format!("thread-{}", watcher.thread_id())), cx);
+    if layout.is_phone() {
+        fixture.tap(SharedString::from(format!("thread-{}", watcher.thread_id())), cx);
+    } else {
+        fixture.tap("header-active-threads", cx);
+        fixture.tap(SharedString::from(format!("active-{}", watcher.thread_id())), cx);
+    }
 
     let request = fixture.runtime.block_on(watcher.until(|model| open_request(model).is_some())).clone();
     let allow = SharedString::from(format!("{}-AllowOnce", open_request(&request).unwrap()));
@@ -756,7 +761,7 @@ fn the_empty_artifacts_menu_omits_project_tools(cx: &mut TestAppContext) {
         }).unwrap();
     }
     fixture.tap("thread-work", cx);
-    fixture.check_sheet_header("Artifacts", cx);
+    fixture.wait("sheet-title", false, cx);
     assert!(fixture.shows(&"sheet-content".into(), cx));
     for page in ["work-explorer", "work-search", "work-changed-files", "work-run"] {
         assert!(!fixture.shows(&page.into(), cx), "the menu repeats {page}");
@@ -768,9 +773,11 @@ fn the_empty_artifacts_menu_omits_project_tools(cx: &mut TestAppContext) {
         let handle = window.find("sheet-handle").bounds();
         assert_eq!(handle.center().x, sheet.center().x);
         assert_eq!(handle.top() - sheet.top(), px(16.));
-        let branch = window.find("sheet-subtitle").bounds();
+        let title = window.find("sheet-title");
+        assert_eq!(title.label(), Some("Artifacts"));
+        assert!(window.try_find("sheet-subtitle").is_none());
         let empty = window.find("work-empty").bounds();
-        assert!(branch.top() > handle.bottom() && branch.bottom() < empty.top());
+        assert!(title.bounds().top() > handle.bottom() && title.bounds().bottom() < empty.top());
         assert!(empty.bottom() <= sheet.bottom());
     }).unwrap();
     assert!(fixture.back(cx));
@@ -2744,6 +2751,40 @@ fn the_drawer_opens_a_working_thread_on_another_machine_even_if_collapsed(cx: &m
     assert!(!fixture.drawer_open(cx));
     fixture.wait(approval, false, cx);
     assert!(matches!(fixture.last(cx), Some(Place::Project { machine, project }) if machine == second.id && project.name == PROJECT));
+}
+
+#[gpui_kit::test]
+fn shared_activity_opens_and_closes_a_draft_across_devices(cx: &mut TestAppContext) {
+    let fixture = Fixture::start(cx, Layout::Phone, Some(FINGERPRINT), None, |_| None);
+    let project = fixture.the_project_named(PROJECT);
+    let dir = project.dir.to_string_lossy().into_owned();
+    let host = fixture.machine.host();
+    let id = fixture.runtime.block_on(host.draft_thread(dir.clone(), None, "Shared draft")).unwrap();
+    let (desktop, _events) = fixture.runtime.block_on(agent_chat_connect::connect(&host.place(), loft_protocol::ClientKind::LocalUi, "test")).unwrap();
+    use loft_protocol::ThreadActivity::{Close, Open};
+    let set = |activity| {
+        fixture.runtime.block_on(desktop.request(loft_protocol::Request::SetThreadActive { thread_id: id.clone(), activity })).unwrap();
+    };
+    let row = ElementId::NamedChild(ElementId::from("active-threads").into(), format!("{}/{}", fixture.profile.id, id).into());
+    fixture.pan(8., 100., 0., TouchPhase::Ended, cx);
+    set(Open);
+    fixture.wait(row.clone(), false, cx);
+    set(Close);
+    fixture.wait(row.clone(), true, cx);
+    set(Open);
+    fixture.wait(row.clone(), false, cx);
+    cx.executor().advance_clock(Duration::from_secs(1));
+    fixture.tap(row, cx);
+    fixture.wait("model-picker", false, cx);
+    set(Close);
+    fixture.wait("model-picker", true, cx);
+    fixture.settle(cx);
+    cx.executor().advance_clock(Duration::from_secs(1));
+    fixture.tap(SharedString::from(format!("thread-{id}")), cx);
+    fixture.wait("model-picker", false, cx);
+    fixture.wait_until("the phone reopened the thread", || {
+        fixture.threads_in(&dir).iter().any(|t| t.id == id && t.active_at_ms.is_some_and(|at| at > 0))
+    }, cx);
 }
 
 #[gpui_kit::test]

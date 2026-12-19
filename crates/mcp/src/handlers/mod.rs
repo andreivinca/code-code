@@ -186,7 +186,7 @@ async fn call_tool(ide: &Model<Ide>, window: Option<&dyn WindowTools>, tool: Too
         ToolId::Server(server) => server_tool(ide, *server, target.as_ref(), args).await,
         ToolId::Plugin { kind, name } => run::plugin_tool(kind, name, here()?, args),
         ToolId::Remote { kind, name } => projects::remote_plugin_tool(kind, name, ide, args).await,
-        ToolId::Window(name) => window.ok_or_else(|| anyhow::anyhow!("No window shows code-code; {name} needs one"))?.call(name, args),
+        ToolId::Window(name) => window.ok_or_else(|| anyhow::anyhow!("No window shows code-code; {name} needs one"))?.call(name, args).await,
     }
 }
 

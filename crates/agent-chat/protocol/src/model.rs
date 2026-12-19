@@ -153,6 +153,10 @@ pub fn codex_builtin_commands() -> Vec<SlashCommandInfo> {
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
 pub struct Thread {
     pub id: ThreadId,
+    /// Host time of the last opening, zero when closed. Older threads have
+    /// no shared state until a client first opens or closes them.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub active_at_ms: Option<i64>,
     pub project_id: ProjectId,
     pub title: String,
     pub harness: HarnessId,
@@ -415,7 +419,19 @@ pub struct HarnessSessionState {
     pub effort: Option<String>,
 }
 
+/// A chat releases a thread after one day without activity.
+pub const IDLE_CLOSE_MS: i64 = 24 * 60 * 60 * 1000;
+
 impl Thread {
+    /// Shared membership, or no decision yet for a legacy thread.
+    pub fn shared_activity(&self, now: i64) -> Option<bool> {
+        match (self.active_at_ms, self.status) {
+            (Some(0), _) | (_, ThreadStatus::Archived) => Some(false),
+            (_, ThreadStatus::Running | ThreadStatus::WaitingApproval) => Some(true),
+            (at, _) => at.map(|at| now.saturating_sub(at.max(self.updated_at_ms)) < IDLE_CLOSE_MS),
+        }
+    }
+
     /// Idle, but waiting on background work it started.
     pub fn is_waiting(&self) -> bool {
         !self.waiting_on.is_empty() && matches!(self.status, ThreadStatus::Idle)
@@ -481,6 +497,7 @@ impl Thread {
         // value that goes missing from the copy.
         let Thread {
             id,
+            active_at_ms,
             project_id,
             title,
             harness,
@@ -516,6 +533,7 @@ impl Thread {
         } = self;
         Thread {
             id: id.clone(),
+            active_at_ms: *active_at_ms,
             project_id: project_id.clone(),
             title: title.clone(),
             harness: harness.clone(),

@@ -8,6 +8,7 @@ use std::path::PathBuf;
 use std::rc::Rc;
 
 use agent_chat_ui::active::{ActiveDot, dot as thread_dot, shown_dots};
+use agent_chat_ui::store::request_in;
 use agent_chat_ui::theme::Palette;
 use gpui_kit::component::menu::{ContextMenuExt as _, PopupMenuItem};
 use gpui_kit::component::tooltip::Tooltip;
@@ -19,7 +20,7 @@ use super::super::Shell;
 use code_code_core::plugin::FOLDER_KIND;
 use code_code_core::state::ChatProject;
 use code_code_core::workspace::RunState;
-use loft_protocol::ThreadId;
+use loft_protocol::{Request, Response, ThreadId};
 
 use crate::theme;
 use crate::ui::{buttons, icons, menus, sliding};
@@ -89,6 +90,60 @@ fn tile(icon: Icon, number: Option<usize>, color: Hsla, active: bool, background
     div().relative().size(TILE_SIZE).flex_none().flex().items_center().justify_center().rounded(px(7.)).bg(fill).child(mark)
 }
 
+/// Ask only when the tooltip opens, using the hovered thread's machine and checkout.
+fn thread_tooltip(shell: &WeakEntity<Shell>, owner: &ChatProject, thread: &ActiveDot) -> impl Fn(&mut Window, &mut App) -> AnyView + 'static {
+    let (shell, machine) = (shell.clone(), owner.machine.clone());
+    let (id, revision) = (thread.id.clone(), thread.workspace_revision);
+    let title: SharedString = match thread.state.word() {
+        Some(word) => format!("{} · {word}", thread.title).into(),
+        None => thread.title.clone().into(),
+    };
+    move |window, cx| {
+        let store = shell.upgrade().and_then(|shell| shell.read(cx).projects.read(cx).agents.store(&machine).cloned());
+        let details = cx.new(|cx| {
+            if let Some(store) = store {
+                let id = id.clone();
+                let request = Request::CountThreadChanges { thread_ids: vec![id.clone()] };
+                let source = store.downgrade();
+                request_in(&store, request, cx, move |tip: &mut ThreadTip, result, cx| {
+                    let Ok(Response::ThreadChanges { changed_files, branches }) = result else { return };
+                    let Some(store) = source.upgrade() else { return };
+                    if !store.read(cx).workspace.threads.iter().any(|t| t.id == id && t.workspace_revision == revision) {
+                        return;
+                    }
+                    let Some(count) = changed_files.get(&id) else { return };
+                    let files = match count {
+                        1 => "1 file changed".to_owned(),
+                        _ => format!("{count} files changed"),
+                    };
+                    tip.git = Some(match branches.get(&id) {
+                        Some(branch) => format!("{branch} · {files}").into(),
+                        None => files.into(),
+                    });
+                    cx.notify();
+                });
+            }
+            ThreadTip { title: title.clone(), git: None }
+        });
+        Tooltip::element(move |_, _| details.clone()).build(window, cx)
+    }
+}
+
+struct ThreadTip {
+    title: SharedString,
+    git: Option<SharedString>,
+}
+
+impl Render for ThreadTip {
+    fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        v_flex().max_w(px(420.)).py_1().gap_1()
+            .child(self.title.clone())
+            .when_some(self.git.clone(), |tip, git| {
+                tip.child(div().id("thread-tooltip-git").aria_label(git.clone()).text_xs().text_color(cx.theme().muted_foreground).child(git).test_support())
+            })
+    }
+}
+
 /// The dots of the threads of row `ix`'s chat, as many as the chat's header shows, the
 /// idle ones left out first and the others counted after them. Hovering one names its
 /// thread; clicking it opens the thread in the project's chat.
@@ -98,10 +153,7 @@ fn thread_dots(ix: usize, owner: &ChatProject, threads: Vec<ActiveDot>, shell: &
     let shown = shown_dots(&states);
     let hidden = threads.len() - shown.len();
     let dots = threads.into_iter().enumerate().filter(|(at, _)| shown.contains(at)).map(|(_, thread)| {
-        let says: SharedString = match thread.state.word() {
-            Some(word) => format!("{} · {word}", thread.title).into(),
-            None => thread.title.clone().into(),
-        };
+        let tooltip = thread_tooltip(shell, owner, &thread);
         let (shell, owner) = (shell.clone(), owner.clone());
         let id = thread.id.0.clone();
         div()
@@ -109,7 +161,7 @@ fn thread_dots(ix: usize, owner: &ChatProject, threads: Vec<ActiveDot>, shell: &
             .p(px(2.))
             .cursor_pointer()
             .child(thread_dot(thread.state, &palette))
-            .tooltip(move |window, cx| Tooltip::new(says.clone()).build(window, cx))
+            .tooltip(tooltip)
             .on_click(move |_, _, cx| {
                 cx.stop_propagation();
                 let _ = shell.update(cx, |shell, cx| shell.show_chat_thread(&owner, id.clone(), cx));
@@ -130,10 +182,12 @@ fn thread_row(ix: usize, owner: &ChatProject, thread: ActiveDot, selected: bool,
     let palette = Palette::of(cx);
     let theme = cx.theme();
     let (hover, active_bg) = (theme.list_hover, theme.list_active);
+    let tooltip = thread_tooltip(shell, owner, &thread);
     let (shell, owner) = (shell.clone(), owner.clone());
     let id = thread.id.0.clone();
     h_flex()
         .id(SharedString::from(format!("thread-row-{ix}-{id}")))
+        .tooltip(tooltip)
         .h(THREAD_HEIGHT)
         .flex_none()
         .pl(INSET)

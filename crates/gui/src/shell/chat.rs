@@ -12,7 +12,7 @@ use agent_chat_ui::panel::agent::AgentView;
 use gpui_kit::*;
 
 use super::Shell;
-use super::chat_panel::{ShownChat, WhenShown};
+use super::chat_panel::ShownChat;
 use crate::workspace::WorkspaceView;
 use crate::ui::prompts;
 
@@ -194,15 +194,9 @@ impl Shell {
         if self.chat.update(cx, |panel, cx| panel.start_new_thread(project, cx)) {
             self.reveal_chat(project, cx);
         } else {
-            self.open_chat_then(project, WhenShown::NewThread, cx);
+            self.chat.update(cx, |panel, _| panel.new_when_shown(project.clone()));
+            self.reveal_chat(project, cx);
         }
-    }
-
-    /// Show the Chat panel with the chat of `project`, not open yet, which does `then`
-    /// once it shows.
-    pub(super) fn open_chat_then(&mut self, project: &ChatProject, then: WhenShown, cx: &mut Context<Self>) {
-        self.chat.update(cx, |panel, _| panel.when_shown(project.clone(), then));
-        self.reveal_chat(project, cx);
     }
 
     /// Tell the Chat panel the branch of the workspace `view` shows and how many files

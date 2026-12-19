@@ -1,4 +1,4 @@
-//! The title bar: the main menu, the thread switch of the chat of the project shown
+//! The title bar: the main menu, the switch for all active project threads
 //! (which chooses the workspace below as well), the document tabs and the run toolbar
 //! (one chip for the project plugin's run menu, such as the startup, launch profile and
 //! configuration; Run and Debug, and while something runs, stepping, Restart and Stop).
@@ -36,7 +36,7 @@ impl WorkspaceView {
         // with every panel of the column hidden, the menu before the document tabs and the
         // switch before the run toolbar.
         let menu = self.render_main_menu(cx);
-        let switch = self.panels.chat.read(cx).title_switch(cx).map(|switch| div().occlude().min_w_0().child(switch));
+        let switch = self.panels.projects.update(cx, |panel, cx| panel.title_switch(cx)).map(|switch| div().occlude().min_w_0().child(switch));
         let column_width = self.column_width(self.panels.widths(cx));
         let (column, menu, switch) = match column_width {
             Some(width) => (Some(self.render_left_part(width, menu, switch)), None, None),
@@ -87,8 +87,9 @@ impl WorkspaceView {
             .children(switch)
     }
 
-    /// The main menu's button and the app's name.
+    /// The main menu, app name and number of agents at work.
     fn render_main_menu(&self, cx: &mut Context<Self>) -> AnyElement {
+        let agents = self.panels.projects.read(cx).working_agents(cx);
         let mcp_url = code_code_mcp::local_url(self.mcp_port());
         let open_commands = self.open_commands.clone();
         let remote_commands = self.remote_commands.clone();
@@ -182,6 +183,17 @@ impl WorkspaceView {
                             .item(PopupMenuItem::new("Check for Updates").on_click(|_, _, cx| updates::check_now(cx)))
                         })))
             .child(div().px_1().font_weight(FontWeight::NORMAL).text_color(rgb(theme::BRIGHT)).child("code-code"))
+            .children((agents > 0).then(|| {
+                h_flex()
+                    .id("working-agents")
+                    .test_support()
+                    .flex_none()
+                    .gap_1()
+                    .text_sm()
+                    .text_color(rgb(theme::BADGE_TEXT))
+                    .child(Icon::new(gpui_kit::assets::IconName::Bot).xsmall())
+                    .child(agents.to_string())
+            }))
             .into_any_element()
     }
 

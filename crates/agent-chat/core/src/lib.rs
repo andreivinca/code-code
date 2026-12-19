@@ -1253,6 +1253,10 @@ impl Core {
             } => Ok(Response::Text {
                 text: self.read_thread_text(&thread_id, detail)?,
             }),
+            Request::SetThreadActive { thread_id, activity } => {
+                self.thread_call(&thread_id, |reply| ThreadCmd::SetActive { activity, reply })
+                    .await
+            }
             Request::RenameThread { thread_id, title } => {
                 let title = title.trim().to_owned();
                 if title.is_empty() {
@@ -1403,6 +1407,7 @@ impl Core {
             role: None,
             ide_binding: None,
             checkout_origin: None,
+            active_at_ms: None,
             workspace_revision: 0,
             private_created: false,
             seen_branch: None,

@@ -220,6 +220,18 @@ pub async fn wait(link: ChatLink, chat: Chat, thread: Option<String>, timeout: D
     .await
 }
 
+/// Close a thread on the host without interrupting its agent.
+pub async fn close(link: ChatLink, chat: Chat, thread: String, locally_active: bool) -> anyhow::Result<Value> {
+    runtime::run(async move {
+        let client = connect(link).await?;
+        let kept = of_chat(&client, &chat, ThreadId(thread)).await?;
+        let now = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH)?.as_millis() as i64;
+        anyhow::ensure!(kept.shared_activity(now).unwrap_or(locally_active), "Thread {} is not active", kept.id);
+        client.request(Request::SetThreadActive { thread_id: kept.id, activity: loft_protocol::ThreadActivity::Close }).await?;
+        threads_of(&client, &chat).await
+    }).await
+}
+
 /// Stop what the agent of `thread` of `chat` is doing, the thread that changed last
 /// when it names none.
 pub async fn stop(link: ChatLink, chat: Chat, thread: Option<String>) -> anyhow::Result<Value> {

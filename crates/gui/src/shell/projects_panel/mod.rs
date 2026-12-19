@@ -6,6 +6,7 @@
 //! there and shows its Lead.
 
 mod agents;
+mod switch;
 mod numbers;
 mod open;
 mod rows;
@@ -13,9 +14,10 @@ mod tree;
 
 use agent_chat_ui::active::ActiveThreads as _;
 use code_code_core::kept_chats::ChatOwner;
+use code_code_core::plugin::remote::reached_through;
 use gpui_kit::assets::IconName as AssetIcon;
 use gpui_kit::component::input::{Input, InputEvent, InputState};
-use gpui_kit::component::{ActiveTheme as _, Icon, Sizable as _, h_flex, v_flex};
+use gpui_kit::component::{ActiveTheme as _, Icon, IconName, Sizable as _, v_flex};
 use gpui_kit::*;
 
 use std::collections::HashMap;
@@ -30,8 +32,7 @@ use code_code_chat::link::Opener;
 use code_code_core::state::{ProjectsView, SharedState};
 use loft_protocol::ThreadId;
 
-use crate::theme;
-use crate::ui::panel_header;
+use crate::ui::{buttons, panel_header};
 use crate::workspace::RemoteCommand;
 use open::open_button;
 use rows::Row;
@@ -47,6 +48,7 @@ pub struct ProjectsPanel {
     _search_changed: Subscription,
     /// Which projects have coding agents at work, for their rows' dots.
     agents: AgentWatch,
+    active_list: agent_chat_ui::chat::ActiveList,
     /// The remote plugins' entries that add a machine, in the header's menu.
     remote_commands: Rc<[RemoteCommand]>,
     /// The machine whose projects show their numbers, while Alt is held alone.
@@ -68,7 +70,7 @@ impl ProjectsPanel {
                 this.change_view(|view| view.search = text, cx);
             }
         });
-        Self { shell, state, width, search, _search_changed: search_changed, agents: AgentWatch::new(opener), remote_commands, numbered: None }
+        Self { shell, state, width, search, _search_changed: search_changed, agents: AgentWatch::new(opener), active_list: Default::default(), remote_commands, numbered: None }
     }
 
     /// Watch for agents at work on the machines of `folders`, a folder of a project
@@ -167,33 +169,37 @@ impl ProjectsPanel {
         self.change_view(|view| view.toggle(name), cx);
     }
 
-    /// The panel's header, above the search: the heading of the tree's root, with how
-    /// many agents work beside it, and the button that opens a project on `root`, the
-    /// machine whose Lead shows (`None` for this one), and adds a machine while that is
-    /// this one: machines are added from here only.
+    /// The title bar counts agents across all watched machines, even with this panel hidden.
+    pub(crate) fn working_agents(&self, cx: &App) -> usize {
+        self.agents.working(cx)
+    }
+
+    /// Back goes up one machine. Add opens a project on the current machine.
     fn render_header(&self, root: Option<String>, cx: &mut Context<Self>) -> Div {
         let remotes: &[RemoteCommand] = match root {
             None => &self.remote_commands,
             Some(_) => &[],
         };
-        let agents = self.agents.working(cx);
-        let working = (agents > 0).then(|| {
-            h_flex()
-                .flex_none()
-                .gap_1()
-                .text_color(rgb(theme::BADGE_TEXT))
-                .child(Icon::new(AssetIcon::Bot).xsmall())
-                .child(agents.to_string())
+        let back = root.as_deref().map(|name| {
+            let shell = self.shell.clone();
+            let parent = reached_through(name).map(str::to_owned);
+            buttons::icon_button("lead-back", IconName::ChevronLeft, "Back", cx).on_click(move |_, window, cx| {
+                let _ = shell.update(cx, |shell, cx| {
+                    if let Err(error) = shell.ide().update(|ide| ide.select_lead_machine(parent.as_deref())) {
+                        shell.show_error("Could not go back to the parent machine", &format!("{error:#}"), cx);
+                    }
+                    shell.sync(window, cx);
+                });
+            })
         });
         panel_header::header(cx)
-            .pl_3()
+            .pl(if back.is_some() { px(4.) } else { px(12.) })
             .pr_2()
-            .gap_2()
+            .gap_1()
             .text_sm()
             .text_color(cx.theme().muted_foreground)
-            .child(div().flex_none().font_weight(FontWeight::SEMIBOLD).child("Projects"))
-            .children(working)
-            .child(div().flex_1())
+            .children(back)
+            .child(div().flex_1().min_w_0().truncate().font_weight(FontWeight::SEMIBOLD).child("Projects"))
             .child(open_button("add-project", root, remotes, &self.shell, cx))
     }
 }

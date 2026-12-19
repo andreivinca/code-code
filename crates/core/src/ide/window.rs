@@ -5,10 +5,11 @@
 use super::Ide;
 use crate::state::{AppState, ChangesLayout, ProjectsView, RightPanelTab};
 
-/// One-shot handoff to the panel of the active owner. Only Open needs resolution.
+/// One-shot handoff to the panel of the active owner. Open and Resume need workspace resolution.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum ChatSelection {
     Open(String),
+    Resume(Option<String>),
     Reveal(String),
     Original,
 }
@@ -118,6 +119,26 @@ impl Ide {
         if !self.remember(|state| state.show_chat(ix.is_some())) && opens_thread {
             self.changed();
         }
+        Ok(())
+    }
+
+    /// A project row resumes its last conversation when Chat is visible.
+    pub fn resume_project(&mut self, ix: usize) -> anyhow::Result<()> {
+        self.activate(ix)?;
+        if self.chat_shown().is_some() {
+            self.chat_selection = Some(ChatSelection::Resume(self.saved_thread_selection(ix)));
+        }
+        Ok(())
+    }
+
+    /// Select a thread from the title bar without changing panel visibility.
+    pub fn switch_chat_thread(&mut self, ix: usize, thread: String) -> anyhow::Result<()> {
+        if self.active != Some(ix) {
+            self.activate(ix)?;
+        }
+        self.begin_selection();
+        self.chat_selection = Some(ChatSelection::Open(thread));
+        self.changed();
         Ok(())
     }
 

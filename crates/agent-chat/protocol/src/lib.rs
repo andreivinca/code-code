@@ -122,6 +122,15 @@ pub struct DefaultModel {
     pub model: String,
 }
 
+/// An import from a device's old list must never undo a newer close.
+#[derive(Debug, Clone, Copy, Serialize, Deserialize, PartialEq)]
+#[serde(rename_all = "snake_case")]
+pub enum ThreadActivity {
+    Open,
+    Close,
+    Import,
+}
+
 pub const DEFAULT_MODEL_SETTING: &str = "chat.default_model";
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
@@ -502,6 +511,11 @@ pub enum Request {
     RetryTurn {
         thread_id: ThreadId,
         turn_id: TurnId,
+    },
+    /// Change membership in the active list without changing the conversation.
+    SetThreadActive {
+        thread_id: ThreadId,
+        activity: ThreadActivity,
     },
     RenameThread {
         thread_id: ThreadId,

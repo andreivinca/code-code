@@ -623,6 +623,7 @@ mod tests {
             role: None,
             ide_binding: None,
             checkout_origin: None,
+            active_at_ms: None,
             workspace_revision: 0,
             private_created: false,
             seen_branch: None,
