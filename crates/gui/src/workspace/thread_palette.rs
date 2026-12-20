@@ -3,7 +3,7 @@
 
 use std::collections::HashMap;
 
-use agent_chat_ui::active::{DotState, ThreadSet};
+use agent_chat_ui::active::ThreadSet;
 use agent_chat_ui::chat::{ActiveList, SwitchRow, ThreadSwitch};
 use agent_chat_ui::theme::Palette;
 use code_code_core::state::ChatProject;
@@ -73,7 +73,7 @@ impl ThreadPalette {
         if self.order.is_none() {
             let rows = self.projects.read(cx).switch_rows(ThreadSet::Active, cx);
             let count = rows.len();
-            let current = rows.iter().position(|row| row.dot.state == DotState::Shown);
+            let current = rows.iter().position(|row| row.dot.state.shown);
             self.order = Some(rows.into_iter().enumerate().map(|(index, row)| (row.key, index)).collect());
             // Keep the keyboard gesture on the palette, outside the text input.
             self.open_list(false, window, cx);

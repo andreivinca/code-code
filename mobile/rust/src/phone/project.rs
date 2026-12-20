@@ -513,6 +513,10 @@ impl ProjectScreen {
         }))
     }
 
+    pub(super) fn chat_view(&self) -> Option<&Entity<ChatView>> {
+        self.chat.as_ref().map(|chat| &chat.view)
+    }
+
     /// The conversation on screen. Tool pages keep the chat alive underneath.
     pub(super) fn shown_thread(&self, cx: &gpui_kit::App) -> Option<loft_protocol::ThreadId> {
         if self.page != Page::Chat {

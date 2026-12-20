@@ -399,10 +399,18 @@ fn the_title_bar_tracks_working_agents_with_projects_hidden(cx: &mut TestAppCont
     cx.update(|cx| store.update(cx, |store, cx| store.send_message(id.clone(), "Wait for interrupt".into(), Vec::new(), cx)));
     let count = |this: &Fixture, cx: &mut App| this.shell.read(cx).projects.read(cx).working_agents(cx);
     fixture.until("one agent working", cx, |this, cx| count(this, cx) == 1);
+    let current_dot = |cx: &mut App| {
+        let rows = fixture.shell.read(cx).projects.read(cx).switch_rows(agent_chat_ui::active::ThreadSet::Active, cx);
+        assert_eq!(rows[0].dot.id, id);
+        assert!(rows[0].dot.state.shown);
+        rows[0].dot.state.status
+    };
+    assert_eq!(cx.update(current_dot), loft_protocol::ThreadStatus::Running);
     assert!(!fixture.shows(fixture.project_row(&fixture.app), cx));
     assert!(fixture.shows("working-agents", cx));
-    cx.update(|cx| store.update(cx, |store, cx| store.interrupt(id, cx)));
+    cx.update(|cx| store.update(cx, |store, cx| store.interrupt(id.clone(), cx)));
     fixture.until("no agents working", cx, |this, cx| count(this, cx) == 0);
+    assert_eq!(cx.update(current_dot), loft_protocol::ThreadStatus::Idle);
     assert!(!fixture.shows("working-agents", cx));
 }
 

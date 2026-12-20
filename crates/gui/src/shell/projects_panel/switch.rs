@@ -1,7 +1,7 @@
 //! The title bar uses the Projects watches even when the tree is hidden or filtered.
 use std::collections::HashSet;
 
-use agent_chat_ui::active::{ActiveThreads as _, DotState, ThreadSet};
+use agent_chat_ui::active::{ActiveThreads as _, ThreadSet};
 use agent_chat_ui::chat::{SwitchRow, thread_buttons};
 use agent_chat_ui::theme::Palette;
 use code_code_core::kept_chats::ChatOwner;
@@ -16,7 +16,8 @@ impl ProjectsPanel {
     pub(crate) fn title_switch(&mut self, cx: &mut Context<Self>) -> Option<AnyElement> {
         self.shell.upgrade()?.read(cx).ide().read().active()?;
         let rows = self.switch_rows(ThreadSet::Active, cx);
-        let switch = thread_buttons(rows, false, &Palette::of(cx), |trigger, _| {
+        let dots: Vec<_> = rows.iter().map(|row| row.dot.state).collect();
+        let switch = thread_buttons(&dots, false, &Palette::of(cx), |trigger, _| {
             trigger.tooltip("Switch threads (Ctrl+Tab)").on_click(|_, window, cx| {
                 window.dispatch_action(Box::new(agent_chat_ui::workspace::ShowActiveThreads), cx);
             }).into_any_element()
@@ -55,7 +56,7 @@ impl ProjectsPanel {
                     continue;
                 }
                 if set == ThreadSet::Active && ide.active() == Some(ix) && shown.as_ref() == Some(&dot.id) {
-                    dot.state = DotState::Shown;
+                    dot.state.shown = true;
                 }
                 let key = match &owner.machine {
                     Some(machine) => format!("{machine}/{}", dot.id),
@@ -66,7 +67,7 @@ impl ProjectsPanel {
         }
         // Returning to a project can reuse its selection without updating its timestamp.
         if set == ThreadSet::Active {
-            rows.sort_by_key(|row| (row.dot.state != DotState::Shown, std::cmp::Reverse(row.dot.touched_at_ms)));
+            rows.sort_by_key(|row| (!row.dot.state.shown, std::cmp::Reverse(row.dot.touched_at_ms)));
         }
         rows
     }
@@ -115,7 +116,7 @@ impl ProjectsPanel {
 
     pub(crate) fn close_idle(&mut self, cx: &mut Context<Self>) {
         for row in self.switch_rows(ThreadSet::Active, cx) {
-            if matches!(row.dot.state, DotState::Idle | DotState::Unread) {
+            if row.dot.state.can_close_as_idle() {
                 self.close(&row.owner, &row.dot.id, cx);
             }
         }

@@ -144,6 +144,8 @@ pub struct ChatView {
     /// the list then has it in its top row, and its search in a row of its own
     /// under it. `None`: the search is the top row.
     list_title: Option<ListTitle>,
+    /// The phone's global drawer, with IDs only for threads on this chat's machine.
+    drawer_dots: Option<Vec<(Option<ThreadId>, crate::active::DotState)>>,
     /// How the drop-down of the active threads is open (`chat/active.rs`).
     active_list: active::ActiveList,
     /// How many files the listed threads changed (`chat/threads.rs`).
@@ -219,6 +221,7 @@ impl ChatView {
             header_end: None,
             header_start: None,
             list_title: None,
+            drawer_dots: None,
             active_list: Default::default(),
             listed_changes: Default::default(),
             _changes_poll: changes_poll,

@@ -15,7 +15,7 @@ use gpui_kit::{
     AnyElement, AppContext as _, Context, Entity, ScrollHandle, Subscription, Window, FontWeight, InteractiveElement as _, IntoElement, ParentElement as _, SharedString,
     StatefulInteractiveElement as _, Styled as _, TestSupportExt as _, div, prelude::FluentBuilder as _, px,
 };
-use loft_protocol::ThreadId;
+use loft_protocol::{ThreadId, ThreadStatus};
 
 use super::ChatView;
 use crate::active::{ActiveDot, DotState, ThreadSet, dot, shown_dots};
@@ -160,8 +160,8 @@ pub struct SwitchRow<T> {
     pub key: String,
 }
 
-pub fn thread_buttons<T: 'static, O>(
-    dots: Vec<SwitchRow<O>>,
+pub fn thread_buttons<T: 'static>(
+    dots: &[DotState],
     header: bool,
     p: &Palette,
     open: impl FnOnce(Button, &mut Context<T>) -> AnyElement,
@@ -182,7 +182,10 @@ pub fn thread_buttons<T: 'static, O>(
     let look = p.ghost.color(fill).foreground(p.foreground).hover(pressed).active(pressed);
     let shaped = |button: Button, ix: usize| code_code_touch_kit::grouped_button(button.custom(look).bg(fill), ix, count, size.height);
     let dots = show_switch.then(|| {
-        let trigger = shaped(Button::new(if header { "header-active-threads" } else { "active-threads" }).px(size.dots_padding).min_w(size.height).child(dots_label(&dots, p)), 0);
+        let trigger = Button::new(if header { "header-active-threads" } else { "active-threads" })
+            .accessibility_label(format!("Switch threads ({} active)", dots.len()))
+            .px(size.dots_padding).min_w(size.height).child(dots_label(dots, p));
+        let trigger = shaped(trigger, 0);
         if p.phone {
             trigger.on_click(|_, window, cx| {
                 window.dispatch_action(Box::new(crate::workspace::ShowActiveThreads), cx);
@@ -205,12 +208,31 @@ pub fn thread_buttons<T: 'static, O>(
 }
 
 impl ChatView {
+    /// The phone opens a single drawer across projects and machines.
+    pub fn set_drawer_dots(&mut self, dots: Vec<(Option<ThreadId>, DotState)>, cx: &mut Context<Self>) {
+        if self.drawer_dots.as_ref() != Some(&dots) {
+            self.drawer_dots = Some(dots);
+            cx.notify();
+        }
+    }
+
     pub(super) fn render_thread_switch(&mut self, p: &Palette, cx: &mut Context<Self>) -> AnyElement {
-        let dots = self.rows(ThreadSet::Active, cx);
+        let dots: Vec<_> = if let Some(drawer) = self.drawer_dots.as_ref().filter(|_| p.phone) {
+            let selected = self.store.read(cx).selected.as_ref();
+            let mut dots: Vec<_> = drawer.iter().map(|(id, state)| {
+                let mut dot = *state;
+                dot.shown = id.is_some() && id.as_ref() == selected;
+                dot
+            }).collect();
+            dots.sort_by_key(|dot| !dot.shown);
+            dots
+        } else {
+            self.rows(ThreadSet::Active, cx).into_iter().map(|row| row.dot.state).collect()
+        };
         if p.phone && dots.is_empty() {
             self.active_list.close();
         }
-        thread_buttons(dots, !p.phone, p, |trigger, cx| self.render_dots(trigger, cx), Self::start_new, cx)
+        thread_buttons(&dots, !p.phone, p, |trigger, cx| self.render_dots(trigger, cx), Self::start_new, cx)
     }
 
     /// The popover of the active threads, opened by `trigger`.
@@ -392,7 +414,7 @@ pub trait ThreadSwitch: Sized + 'static {
             .child(v_flex().id("active-threads-scroll").max_h(height - px(44.)).overflow_y_scroll().track_scroll(&scroll)
                 .when(!dots.is_empty(), |list| list.child(header))
                 .children(dots.into_iter().enumerate().map(|(ix, row)| {
-                    let selected = cursor.map_or(row.dot.state == DotState::Shown, |at| at == ix);
+                    let selected = cursor.map_or(row.dot.state.shown, |at| at == ix);
                     self.render_switch_row(row, false, selected, p, cx)
                 }))
                 .when(!history.is_empty(), |list| list.child(heading().child("CLOSED THREADS")))
@@ -417,8 +439,8 @@ pub trait ThreadSwitch: Sized + 'static {
         let (open_id, close_id) = (dot_of.id.clone(), dot_of.id.clone());
         let word = dot_of.state.word().map(|word| {
             let label = div().flex_none().text_xs().child(word);
-            match dot_of.state {
-                DotState::Waiting => label.px_1p5().rounded(px(5.)).bg(p.warning_soft).text_color(p.warning),
+            match dot_of.state.status {
+                ThreadStatus::WaitingApproval => label.px_1p5().rounded(px(5.)).bg(p.warning_soft).text_color(p.warning),
                 _ => label.text_color(p.faint_foreground),
             }
         });
@@ -457,7 +479,7 @@ pub trait ThreadSwitch: Sized + 'static {
             .child(v_flex().flex_1().min_w_0()
                 .child(div().truncate()
                     .text_sm()
-                    .when(dot_of.state == DotState::Unread, |d| d.font_weight(FontWeight::SEMIBOLD))
+                    .when(dot_of.state.unread(), |d| d.font_weight(FontWeight::SEMIBOLD))
                     .child(dot_of.title))
                 .children(project.map(|name| div().truncate().text_xs().text_color(p.muted_foreground).child(name))))
             .children(word)
@@ -545,13 +567,12 @@ impl ChatView {
 }
 
 /// The dots of the active threads, at most so many, with how many more there are.
-fn dots_label<T>(dots: &[SwitchRow<T>], p: &Palette) -> gpui_kit::Div {
-    if dots.is_empty() {
+fn dots_label(states: &[DotState], p: &Palette) -> gpui_kit::Div {
+    if states.is_empty() {
         return h_flex().child(Icon::new(IconName::Clock).small());
     }
-    let states: Vec<DotState> = dots.iter().map(|row| row.dot.state).collect();
-    let shown = shown_dots(&states);
-    let hidden = dots.len() - shown.len();
+    let shown = shown_dots(states);
+    let hidden = states.len() - shown.len();
     h_flex()
         .gap(px(5.))
         .items_center()

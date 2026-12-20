@@ -235,9 +235,7 @@ impl Phone {
         let home = cx.new(|cx| home::HomeScreen::new(fleet.clone(), cx));
         cx.observe(&home, |phone, _, cx| {
             phone.refresh_notices(cx);
-            if phone.drawer.active() {
-                phone.refresh_drawer(cx);
-            }
+            phone.refresh_thread_switch(cx);
         }).detach();
         let mut phone = Self {
             fleet,
@@ -486,6 +484,7 @@ impl Phone {
     fn visited(&mut self, cx: &mut Context<Self>) {
         let place = self.place();
         self.fleet.update(cx, |fleet, _| fleet.visit(place));
+        self.refresh_thread_switch(cx);
         self.tell_visible(cx);
         cx.notify();
     }

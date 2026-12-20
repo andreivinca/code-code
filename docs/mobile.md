@@ -87,6 +87,12 @@ finger in either direction. Release it to settle at the nearer edge, or
 flick to finish in the direction of travel. Tapping outside or using Back
 also closes it. An open dialog or sheet takes priority.
 
+The dots in a conversation header cover the same active threads as the
+drawer, across all connected machines, projects and Lead chats. The current
+thread comes first. The header shows up to six dots and counts the rest
+as +N. Tap the dots to open the drawer. The + button starts a conversation
+in the current project or Lead chat.
+
 The drawer starts with a flat list of active threads, each with its chat
 status dot. At the top, tap the folder to group by project, the computer
 to group by machine, or the list icon to return to the flat list.

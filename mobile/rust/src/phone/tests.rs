@@ -2786,6 +2786,53 @@ fn the_drawer_switches_between_a_plain_list_and_project_or_machine_headings(cx: 
 }
 
 #[gpui_kit::test]
+fn chat_header_counts_active_threads_across_projects_lead_and_machines_with_the_drawer_closed(cx: &mut TestAppContext) {
+    let fixture = Fixture::start(cx, Layout::Phone, Some(FINGERPRINT), None, |_| None);
+    fixture.wait("request-dismiss", false, cx);
+    fixture.tap("request-dismiss", cx);
+    fixture.tap(fixture.of_machine("{id}-project-0"), cx);
+    fixture.tap(fixture.conversation(), cx);
+    fixture.wait("active-threads", false, cx);
+    let count = |expected: usize, cx: &mut TestAppContext| {
+        let deadline = Instant::now() + PATIENCE;
+        let expected = format!("Switch threads ({expected} active)");
+        loop {
+            cx.run_until_parked();
+            let label = cx.update_window(fixture.window, |_, window, cx| {
+                window.render_frame(cx);
+                window.find("active-threads").label().map(str::to_owned)
+            }).unwrap();
+            if label.as_deref() == Some(&expected) { break; }
+            assert!(Instant::now() < deadline, "expected {expected}, got {label:?}");
+            std::thread::sleep(Duration::from_millis(10));
+        }
+    };
+    count(1, cx);
+    // Both profiles serve the same thread ID. Only the machine differs.
+    let mut second = fixture.profile.clone();
+    second.id = new_id();
+    second.name = "Second".into();
+    fixture.phone.update(cx, |phone, cx| phone.fleet.update(cx, |fleet, cx| fleet.put(second.clone(), cx).unwrap()));
+    count(2, cx);
+    assert!(!fixture.drawer_open(cx));
+    fixture.phone.update(cx, |phone, cx| phone.fleet.update(cx, |fleet, cx| fleet.forget(&second.id, cx).unwrap()));
+    count(1, cx);
+
+    let host = fixture.machine.host();
+    let home = fixture.machine.home();
+    let notes = fixture.runtime.block_on(async { fixture.machine.connect().await.unwrap().0.open_project(home.join("notes")).await.unwrap() });
+    let (desktop, _events) = fixture.runtime.block_on(agent_chat_connect::connect(&host.place(), loft_protocol::ClientKind::LocalUi, "test")).unwrap();
+    for (dir, total) in [(notes.dir.as_path(), 2), (home, 3)] {
+        let thread_id = fixture.runtime.block_on(host.draft_thread(dir.to_string_lossy().into_owned(), None, "Draft")).unwrap();
+        fixture.runtime.block_on(desktop.request(loft_protocol::Request::SetThreadActive {
+            thread_id, activity: loft_protocol::ThreadActivity::Open,
+        })).unwrap();
+        count(total, cx);
+    }
+    assert!(!fixture.drawer_open(cx));
+}
+
+#[gpui_kit::test]
 fn the_drawer_opens_a_working_thread_on_another_machine_even_if_collapsed(cx: &mut TestAppContext) {
     let fixture = Fixture::start(cx, Layout::Phone, Some(FINGERPRINT), None, |_| None);
     let mut second = fixture.profile.clone();

@@ -7,7 +7,7 @@
 use std::cell::RefCell;
 use std::rc::Rc;
 
-use gpui_kit::{AnyElement, Context, IntoElement as _, Styled as _, div, px};
+use gpui_kit::{AnyElement, Context, IntoElement as _, ParentElement as _, Styled as _, div, px};
 use loft_protocol::{IDLE_CLOSE_MS, Project, Thread, ThreadActivity, ThreadId, ThreadStatus};
 
 use crate::chat::threads::row_title;
@@ -37,39 +37,32 @@ pub trait ActiveThreads {
 /// The most dots shown for the active threads; the others are counted after them.
 const MOST_DOTS: usize = 6;
 
-/// What the dot of an active thread says.
+/// Selection is independent of the agent's status. The title bar marks the
+/// current thread after collecting dots from all projects.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum DotState {
-    /// It is the thread shown.
-    Shown,
-    /// It waits for the user (an approval, an answer).
-    Waiting,
-    Working,
-    /// It finished working while another thread showed.
-    Unread,
-    Idle,
+pub struct DotState {
+    pub shown: bool,
+    pub status: ThreadStatus,
+    unread: bool,
 }
 
 impl DotState {
-    fn of(active: &ActiveThread, thread: &Thread, shown: Option<&ThreadId>) -> Self {
-        if shown == Some(&thread.id) {
-            return DotState::Shown;
-        }
-        match thread.status {
-            ThreadStatus::WaitingApproval => DotState::Waiting,
-            ThreadStatus::Running => DotState::Working,
-            _ if active.unread => DotState::Unread,
-            _ => DotState::Idle,
-        }
+    pub fn can_close_as_idle(self) -> bool {
+        !self.shown && !is_busy(self.status)
+    }
+
+    pub fn unread(self) -> bool {
+        !self.shown && self.status == ThreadStatus::Idle && self.unread
     }
 
     /// What is said of it after its title.
     pub fn word(self) -> Option<&'static str> {
-        match self {
-            DotState::Shown | DotState::Idle => None,
-            DotState::Waiting => Some("Approve"),
-            DotState::Working => Some("working"),
-            DotState::Unread => Some("unread"),
+        match self.status {
+            ThreadStatus::WaitingApproval => Some("Approve"),
+            ThreadStatus::Running => Some("working"),
+            ThreadStatus::Error => Some("error"),
+            _ if self.unread() => Some("unread"),
+            _ => None,
         }
     }
 }
@@ -95,7 +88,7 @@ impl ActiveDot {
     pub fn of(active: &ActiveThread, thread: &Thread, shown: Option<&ThreadId>) -> Self {
         Self {
             touched_at_ms: active.touched_at_ms,
-            state: DotState::of(active, thread, shown),
+            state: DotState { shown: shown == Some(&thread.id), status: thread.status, unread: active.unread },
             ..Self::from_thread(thread)
         }
     }
@@ -111,7 +104,7 @@ impl ActiveDot {
             workspace_revision: thread.workspace_revision,
             harness: thread.harness.as_str().to_string(),
             title: row_title(thread),
-            state: DotState::Idle,
+            state: DotState { shown: false, status: ThreadStatus::Idle, unread: false },
         }
     }
 }
@@ -172,11 +165,12 @@ pub fn is_working(status: &ThreadStatus) -> bool {
 /// Which of `states` show a dot, in their order: at most `MOST_DOTS`, the idle ones
 /// left out first.
 pub fn shown_dots(states: &[DotState]) -> Vec<usize> {
-    let busy = states.iter().filter(|state| **state != DotState::Idle).count();
+    let idle = |state: &DotState| !state.shown && state.status == ThreadStatus::Idle && !state.unread;
+    let busy = states.iter().filter(|state| !idle(state)).count();
     let mut idle_room = MOST_DOTS.saturating_sub(busy);
     let mut shown = Vec::new();
     for (ix, state) in states.iter().enumerate() {
-        if *state != DotState::Idle {
+        if !idle(state) {
             shown.push(ix);
         } else if idle_room > 0 {
             idle_room -= 1;
@@ -190,13 +184,22 @@ pub fn shown_dots(states: &[DotState]) -> Vec<usize> {
 /// The dot of a thread in `state`.
 pub fn dot(state: DotState, p: &Palette) -> AnyElement {
     let dot = div().flex_none().size(px(8.)).rounded_full();
-    match state {
-        DotState::Shown => dot.bg(p.foreground).into_any_element(),
-        DotState::Waiting => dot.bg(p.warning).into_any_element(),
-        DotState::Working => crate::items::pulsing_dot(8., p),
-        DotState::Unread => dot.bg(p.info).into_any_element(),
-        DotState::Idle => dot.border_1().border_color(p.muted_foreground).into_any_element(),
+    let center = match state.status {
+        ThreadStatus::WaitingApproval => dot.bg(p.warning).into_any_element(),
+        ThreadStatus::Running => crate::items::pulsing_dot(8., p),
+        ThreadStatus::Error => dot.bg(p.danger).into_any_element(),
+        _ if state.shown => return dot.bg(p.foreground).into_any_element(),
+        _ if state.unread() => return dot.bg(p.info).into_any_element(),
+        _ => return dot.border_1().border_color(p.muted_foreground).into_any_element(),
+    };
+    if !state.shown {
+        return center;
     }
+    // Draw the selection ring outside the dot without shifting its neighbours.
+    div().relative().flex_none().size(px(8.))
+        .child(center)
+        .child(div().absolute().top(px(-2.)).left(px(-2.)).size(px(12.)).rounded_full().border_1().border_color(p.foreground))
+        .into_any_element()
 }
 
 /// Active threads kept for as long as the chat is open: for a program that keeps none.
@@ -443,9 +446,34 @@ mod tests {
     }
 
     #[test]
+    fn selection_preserves_the_agent_status_in_chat_and_in_the_title_bar() {
+        let active = active("a", true, 1);
+        for (status, word) in [
+            (ThreadStatus::Running, Some("working")),
+            (ThreadStatus::WaitingApproval, Some("Approve")),
+            (ThreadStatus::Error, Some("error")),
+            (ThreadStatus::Idle, None),
+        ] {
+            let thread = thread("a", status, 1);
+            let chat = ActiveDot::of(&active, &thread, Some(&thread.id));
+            let mut title = ActiveDot::of(&active, &thread, None);
+            title.state.shown = true;
+            assert_eq!(title.state, chat.state);
+            assert_eq!(chat.state.status, status);
+            assert_eq!(chat.state.word(), word);
+            assert!(!chat.state.unread());
+            assert!(!chat.state.can_close_as_idle());
+        }
+    }
+
+    #[test]
     fn the_idle_dots_are_left_out_first() {
-        use DotState::*;
-        let states = [Idle, Shown, Idle, Working, Idle, Waiting, Idle, Unread, Idle];
+        let idle = DotState { shown: false, status: ThreadStatus::Idle, unread: false };
+        let shown = DotState { shown: true, ..idle };
+        let working = DotState { status: ThreadStatus::Running, ..idle };
+        let waiting = DotState { status: ThreadStatus::WaitingApproval, ..idle };
+        let unread = DotState { unread: true, ..idle };
+        let states = [idle, shown, idle, working, idle, waiting, idle, unread, idle];
         assert_eq!(shown_dots(&states), vec![0, 1, 2, 3, 5, 7]);
     }
 

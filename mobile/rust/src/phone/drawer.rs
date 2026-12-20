@@ -61,6 +61,7 @@ struct Row {
     project: SharedString,
     state: DotState,
     revision: u64,
+    touched_at_ms: i64,
 }
 
 struct HistoryRow {
@@ -160,7 +161,7 @@ impl Drawer {
                 };
                 self.history.swap_remove(index);
             }
-            self.rows.push(Row { key: key.clone(), title: thread.title.into(), project: title.clone(), state: thread.state, revision: thread.workspace_revision });
+            self.rows.push(Row { key: key.clone(), title: thread.title.into(), project: title.clone(), state: thread.state, revision: thread.workspace_revision, touched_at_ms: thread.touched_at_ms });
             self.targets.insert(key, (place.clone(), thread.id));
         }
         if self.rows.len() > start {
@@ -244,7 +245,17 @@ impl Drawer {
 }
 
 impl Phone {
-    pub(super) fn refresh_drawer(&mut self, cx: &mut Context<Self>) {
+    /// The button and drawer share the same active rows. History and Git
+    /// polling are only needed while the drawer is visible.
+    pub(super) fn refresh_thread_switch(&mut self, cx: &mut Context<Self>) {
+        let header = self.screens.last().and_then(|screen| {
+            let project = screen.view.clone().downcast::<ProjectScreen>().ok()?;
+            Some((screen.place.as_ref()?.machine(), project.read(cx).chat_view()?.clone()))
+        });
+        let open = self.drawer.active();
+        if !open && header.is_none() {
+            return;
+        }
         let fleet = self.fleet.read(cx);
         let agents = &self.home.read(cx).agents;
         let chats = fleet.chats().borrow();
@@ -262,16 +273,16 @@ impl Phone {
             let start = drawer.rows.len();
             for project in projects {
                 let threads = agents.dots(id, Some(project), &project.dir, &chats, false, cx);
-                let history = agents.history(id, Some(project), &project.dir, cx);
+                let history = if open { agents.history(id, Some(project), &project.dir, cx) } else { Vec::new() };
                 let place = Place::Project { machine: id.clone(), project: project.clone() };
                 drawer.group(id, format!("{} · {}", project.name, profile.name), place, threads, history);
             }
             if let Some(home) = lead_folder(session) {
                 let threads = agents.dots(id, None, Path::new(&home), &chats, false, cx);
-                let history = agents.history(id, None, Path::new(&home), cx);
+                let history = if open { agents.history(id, None, Path::new(&home), cx) } else { Vec::new() };
                 drawer.group(id, format!("Lead · {}", profile.name), Place::Lead { machine: id.clone(), home }, threads, history);
             }
-            if drawer.rows.len() > start {
+            if open && drawer.rows.len() > start {
                 drawer.machines.push((start, profile.name.clone().into()));
                 if let Some(store) = agents.store(id) {
                     let revisions = drawer.rows[start..].iter()
@@ -282,6 +293,18 @@ impl Phone {
             }
         }
         drop(chats);
+        if let Some((machine, view)) = header {
+            let mut rows: Vec<_> = drawer.rows.iter().collect();
+            rows.sort_by_key(|row| std::cmp::Reverse(row.touched_at_ms));
+            let dots = rows.into_iter().map(|row| {
+                let (place, id) = &drawer.targets[&row.key];
+                ((place.machine() == machine).then(|| id.clone()), row.state)
+            }).collect();
+            view.update(cx, |view, cx| view.set_drawer_dots(dots, cx));
+        }
+        if !open {
+            return;
+        }
         drawer.history.sort_by(|a, b| b.updated.cmp(&a.updated).then_with(|| b.key.cmp(&a.key)));
         drawer.git.retain(|id, _| watches.iter().any(|(machine, ..)| machine == id));
         for (machine, store, revisions) in watches {
@@ -298,7 +321,7 @@ impl Phone {
         self.drawer.open = true;
         self.drawer.pan = None;
         self.leaving = None;
-        self.refresh_drawer(cx);
+        self.refresh_thread_switch(cx);
     }
 
     pub(super) fn close_drawer(&mut self, cx: &mut Context<Self>) {
@@ -439,7 +462,7 @@ impl Phone {
                         if phone.drawer.swipe(event, window, cx) {
                             if !was_active && phone.drawer.active() {
                                 phone.leaving = None;
-                                phone.refresh_drawer(cx);
+                                phone.refresh_thread_switch(cx);
                             } else {
                                 cx.notify();
                             }
