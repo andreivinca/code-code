@@ -502,6 +502,7 @@ impl Render for Phone {
             .size_full()
             .flex().flex_col()
             .track_focus(&self.focus)
+            .on_action(cx.listener(|phone, _: &agent_chat_ui::workspace::ShowActiveThreads, _, cx| phone.open_drawer(cx)))
             .pt(covered.top)
             .pb(covered.bottom)
             .pl(covered.left)

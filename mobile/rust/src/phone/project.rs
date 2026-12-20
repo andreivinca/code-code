@@ -127,6 +127,7 @@ struct Chat {
     store: Entity<AppStore>,
     /// Keeps the thread the chat shows whenever it changes.
     _shown: Subscription,
+    opening: Option<Subscription>,
 }
 
 impl EventEmitter<Ask> for ProjectScreen {}
@@ -199,9 +200,27 @@ impl ProjectScreen {
     /// thread or one of its tools. Keep its chat and pending drafts alive.
     pub(super) fn open_thread(&mut self, thread: loft_protocol::ThreadId, window: &mut Window, cx: &mut Context<Self>) {
         self.show(Page::Chat, window, cx);
-        if let Some(chat) = &self.chat {
+        let Some(chat) = &mut self.chat else {
+            return;
+        };
+        chat.opening = None;
+        if !chat.store.read(cx).selection_loading(&thread) {
             chat.view.update(cx, |view, cx| view.open_listed(thread, cx));
+            return;
         }
+        // Open after the initial snapshot so its saved close cannot cancel the tap.
+        chat.opening = Some(cx.observe(&chat.store, move |screen, store, cx| {
+            if store.read(cx).selection_loading(&thread) {
+                return;
+            }
+            let Some(chat) = &mut screen.chat else {
+                return;
+            };
+            chat.opening = None;
+            if store.read(cx).listed_threads().any(|entry| entry.id == thread) {
+                chat.view.update(cx, |view, cx| view.open_listed(thread.clone(), cx));
+            }
+        }));
     }
 
     /// The chat, made the first time: on the thread it showed last, as the
@@ -235,7 +254,7 @@ impl ProjectScreen {
         let shown = remember_shown(&view, self.chats.clone(), id, self.dir.clone(), self.owner(), window, cx);
         cx.subscribe_in(&store, window, Self::follow).detach();
         store.update(cx, |store, cx| store.set_git(self.git.clone(), cx));
-        self.chat = Some(Chat { view, store, _shown: shown });
+        self.chat = Some(Chat { view, store, _shown: shown, opening: None });
         self.follow_thread(window, cx);
     }
 

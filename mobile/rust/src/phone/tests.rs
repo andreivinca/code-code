@@ -2240,12 +2240,6 @@ fn the_phone_shows_workspace_choices_as_pages_of_one_bottom_sheet(cx: &mut TestA
     assert!(fixture.back(cx));
     fixture.wait("sheet-content", true, cx);
     assert!(fixture.shows(&"thread-destination".into(), cx));
-    fixture.tap("active-threads", cx);
-    fixture.wait("active-threads-list", false, cx);
-    fixture.check_sheet_header("Active threads", cx);
-    assert!(fixture.shows(&"sheet-content".into(), cx));
-    assert!(fixture.back(cx));
-    fixture.wait("sheet-content", true, cx);
 }
 
 /// A new thread of a Git project starts at once in the project's checkout, its
@@ -2790,6 +2784,45 @@ fn shared_activity_opens_and_closes_a_draft_across_devices(cx: &mut TestAppConte
 }
 
 #[gpui_kit::test]
+fn the_drawer_pages_searches_and_reopens_closed_threads(cx: &mut TestAppContext) {
+    let fixture = Fixture::start(cx, Layout::Phone, Some(FINGERPRINT), None, |_| None);
+    let dir = fixture.the_project_named(PROJECT).dir.to_string_lossy().into_owned();
+    let host = fixture.machine.host();
+    let (desktop, _events) = fixture.runtime.block_on(agent_chat_connect::connect(&host.place(), loft_protocol::ClientKind::LocalUi, "test")).unwrap();
+    let mut ids = Vec::new();
+    for index in 0..7 {
+        let thread_id = fixture.runtime.block_on(host.draft_thread(dir.clone(), None, &format!("Draft {index}"))).unwrap();
+        fixture.runtime.block_on(desktop.request(loft_protocol::Request::SetThreadActive {
+            thread_id: thread_id.clone(), activity: loft_protocol::ThreadActivity::Close,
+        })).unwrap();
+        ids.push(thread_id);
+    }
+    let row = |index: usize| ElementId::NamedChild(ElementId::from("closed-threads").into(), format!("{}/{}", fixture.profile.id, ids[index]).into());
+    fixture.pan(8., 100., 0., TouchPhase::Ended, cx);
+    fixture.wait("drawer-load-more", false, cx);
+    cx.executor().advance_clock(Duration::from_secs(1));
+    assert!(fixture.shows(&row(6), cx));
+    assert!(!fixture.shows(&row(0), cx));
+    fixture.tap("drawer-load-more", cx);
+    fixture.wait(row(0), false, cx);
+    assert!(!fixture.shows(&"drawer-load-more".into(), cx));
+    fixture.tap("drawer-search", cx);
+    fixture.type_text("DRAFT 0", cx);
+    fixture.wait(row(6), true, cx);
+    fixture.tap(row(0), cx);
+    assert!(!fixture.drawer_open(cx));
+    fixture.wait_until("the selected draft reopened on its host", || {
+        fixture.threads_in(&dir).iter().any(|t| t.id == ids[0] && t.active_at_ms.is_some_and(|at| at > 0))
+    }, cx);
+    cx.executor().advance_clock(Duration::from_secs(1));
+    fixture.wait("thread-drawer-panel", true, cx);
+    fixture.wait("model-picker", false, cx);
+    fixture.pan(8., 100., 0., TouchPhase::Ended, cx);
+    fixture.wait(row(6), false, cx);
+    assert!(!fixture.shows(&row(0), cx));
+}
+
+#[gpui_kit::test]
 fn the_drawer_lists_all_active_threads_beyond_the_dot_limit_and_reuses_the_chat(cx: &mut TestAppContext) {
     use agent_chat_ui::active::ActiveThread;
 
@@ -2829,6 +2862,15 @@ fn the_drawer_lists_all_active_threads_beyond_the_dot_limit_and_reuses_the_chat(
         assert!(dots.right() < plus.left() && plus.right() < artifacts.left());
         assert!(artifacts.right() <= window.viewport_size().width);
     }).unwrap();
+    cx.executor().advance_clock(Duration::from_secs(1));
+    fixture.wait("thread-drawer-panel", true, cx);
+    fixture.tap("active-threads", cx);
+    fixture.wait("thread-drawer-panel", false, cx);
+    assert!(fixture.drawer_open(cx));
+    assert!(fixture.shows(&key(6), cx));
+    assert!(!fixture.shows(&"sheet-content".into(), cx));
+    assert!(fixture.back(cx));
+    assert!(!fixture.drawer_open(cx));
     assert_eq!(chats.borrow().shown(&fixture.profile.id, &dir, &owner), Some(ids[0].clone()));
     assert_eq!(fixture.machine.calls("OpenChat"), calls);
     assert_eq!(fixture.phone.read_with(cx, |phone, _| phone.screens.len()), 2);

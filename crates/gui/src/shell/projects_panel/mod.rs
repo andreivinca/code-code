@@ -48,7 +48,6 @@ pub struct ProjectsPanel {
     _search_changed: Subscription,
     /// Which projects have coding agents at work, for their rows' dots.
     agents: AgentWatch,
-    active_list: agent_chat_ui::chat::ActiveList,
     /// The remote plugins' entries that add a machine, in the header's menu.
     remote_commands: Rc<[RemoteCommand]>,
     /// The machine whose projects show their numbers, while Alt is held alone.
@@ -70,7 +69,7 @@ impl ProjectsPanel {
                 this.change_view(|view| view.search = text, cx);
             }
         });
-        Self { shell, state, width, search, _search_changed: search_changed, agents: AgentWatch::new(opener), active_list: Default::default(), remote_commands, numbered: None }
+        Self { shell, state, width, search, _search_changed: search_changed, agents: AgentWatch::new(opener), remote_commands, numbered: None }
     }
 
     /// Watch for agents at work on the machines of `folders`, a folder of a project
@@ -138,7 +137,7 @@ impl ProjectsPanel {
                     active: ide.active() == Some(ix),
                     run_state: workspace.as_ref().map(|w| w.run_state()),
                     dirty: workspace.is_some_and(|w| w.dirty_count() > 0),
-                    threads: self.agents.dots(p, &active, &elsewhere, cx),
+                    threads: self.agents.dots(p, agent_chat_ui::active::ThreadSet::Active, &active, &elsewhere, cx),
                     collapsed: ide.thread_rows_collapsed(ix),
                     selected: ide.selected_thread().filter(|_| ide.active() == Some(ix)).map(|thread| ThreadId(thread.to_string())),
                     owner: p.chat_project(),

@@ -611,6 +611,174 @@ fn the_global_switch_closes_background_and_last_threads_without_showing_history(
 }
 
 #[gpui_kit::test]
+fn ctrl_tab_previews_active_threads_until_control_is_released(cx: &mut TestAppContext) {
+    use gpui_kit::Modifiers;
+    use gpui_kit::test::TestEventExt as _;
+
+    let fixture = Fixture::start(cx);
+    let (first, worktree, second) = fixture.two_threads(cx);
+    let third = fixture.new_thread(cx);
+    fixture.until_both_show(&third, &fixture.app, cx);
+    let hold = |modifiers, cx: &mut TestAppContext| {
+        cx.update_window(fixture.window, |_, window, cx| window.change_modifiers(modifiers, cx)).unwrap();
+    };
+    let tab = |cx: &mut TestAppContext| {
+        cx.update_window(fixture.window, |_, window, cx| {
+            window.key_down("tab", false, cx);
+            window.key_up("tab", cx);
+        }).unwrap();
+        assert!(fixture.shows("thread-palette", cx));
+    };
+    let release = |cx: &mut TestAppContext| {
+        cx.update_window(fixture.window, |_, window, cx| window.change_modifiers(Modifiers::default(), cx)).unwrap();
+        assert!(!fixture.shows("thread-palette", cx));
+    };
+    hold(Modifiers::control(), cx);
+    tab(cx);
+    assert_eq!(cx.update(|cx| fixture.chat_thread(&fixture.app, cx)), Some(third.clone()));
+    tab(cx);
+    hold(Modifiers::control_shift(), cx);
+    tab(cx);
+    cx.update_window(fixture.window, |_, window, cx| window.change_modifiers(Modifiers::control(), cx)).unwrap();
+    assert!(fixture.shows("thread-palette", cx));
+    assert_eq!(cx.update(|cx| fixture.chat_thread(&fixture.app, cx)), Some(third.clone()));
+    release(cx);
+    fixture.until_both_show(&second, &fixture.app, cx);
+
+    hold(Modifiers::control_shift(), cx);
+    tab(cx);
+    release(cx);
+    fixture.until_both_show(&first, &worktree, cx);
+
+    hold(Modifiers::control(), cx);
+    tab(cx);
+    cx.update_window(fixture.window, |_, window, cx| window.press("escape", cx)).unwrap();
+    release(cx);
+    assert_eq!(cx.update(|cx| fixture.chat_thread(&fixture.app, cx)), Some(first));
+}
+
+#[gpui_kit::test]
+fn ctrl_tab_repeats_until_control_is_released_before_tab(cx: &mut TestAppContext) {
+    use gpui_kit::Modifiers;
+    use gpui_kit::test::TestEventExt as _;
+
+    let fixture = Fixture::start(cx);
+    let (first, worktree, _) = fixture.two_threads(cx);
+    let third = fixture.new_thread(cx);
+    fixture.until_both_show(&third, &fixture.app, cx);
+    cx.update_window(fixture.window, |_, window, cx| {
+        window.change_modifiers(Modifiers::control(), cx);
+        window.key_down("tab", false, cx);
+        window.key_down("tab", true, cx);
+    }).unwrap();
+    assert!(fixture.shows("thread-palette", cx));
+    assert_eq!(cx.update(|cx| fixture.chat_thread(&fixture.app, cx)), Some(third));
+    cx.update_window(fixture.window, |_, window, cx| {
+        window.change_modifiers(Modifiers::default(), cx);
+        // Wayland repeats can carry the modifiers of the original press.
+        window.key_down("ctrl-tab", true, cx);
+        window.key_up("tab", cx);
+    }).unwrap();
+    assert!(!fixture.shows("thread-palette", cx));
+    fixture.until_both_show(&first, &worktree, cx);
+}
+
+#[gpui_kit::test]
+fn ctrl_tab_switches_projects_without_revealing_hidden_chat(cx: &mut TestAppContext) {
+    use gpui_kit::Modifiers;
+    use gpui_kit::test::TestEventExt as _;
+
+    let fixture = Fixture::start(cx);
+    let first = fixture.new_thread(cx);
+    fixture.until_both_show(&first, &fixture.app, cx);
+    fixture.send(&first, cx);
+    fixture.click(fixture.project_row(&fixture.notes), cx);
+    fixture.until("notes starts a thread", cx, |this, cx| this.shows_new_thread(&this.notes, cx));
+    fixture.update(cx, |shell, cx| shell.show_chat(None, cx));
+    fixture.until("the chat hides", cx, |this, _| this.ide.read().chat_shown().is_none());
+    cx.update_window(fixture.window, |_, window, cx| {
+        window.change_modifiers(Modifiers::control(), cx);
+        window.key_down("tab", false, cx);
+        window.key_up("tab", cx);
+        assert!(window.try_find("thread-palette").is_some());
+        assert_eq!(fixture.shown_dir().as_deref(), Some(fixture.notes.as_path()));
+        window.change_modifiers(Modifiers::default(), cx);
+    }).unwrap();
+    fixture.until_both_show(&first, &fixture.app, cx);
+    assert!(fixture.ide.read().chat_shown().is_none());
+}
+
+#[gpui_kit::test]
+fn the_command_palette_opens_thread_search(cx: &mut TestAppContext) {
+    let fixture = Fixture::start(cx);
+    let (first, worktree, second) = fixture.two_threads(cx);
+    let command = cx.update_window(fixture.window, |_, window, cx| {
+        window.press("ctrl-shift-p", cx);
+        let bounds = window.find("command").bounds();
+        window.input("Switch Threads", cx);
+        window.press("enter", cx);
+        bounds
+    }).unwrap();
+    assert!(fixture.shows("thread-palette", cx));
+    assert!(fixture.shows(format!("active-{first}"), cx));
+    assert!(fixture.shows(format!("active-{second}"), cx));
+    cx.update_window(fixture.window, |_, window, cx| {
+        let search = window.find("thread-search").bounds();
+        assert_eq!(search.origin, command.origin);
+        assert_eq!(search.size.width, command.size.width);
+        window.press("down", cx);
+        window.press("enter", cx);
+    }).unwrap();
+    fixture.until_both_show(&first, &worktree, cx);
+}
+
+#[gpui_kit::test]
+fn the_title_switch_pages_searches_and_reopens_closed_threads(cx: &mut TestAppContext) {
+    let fixture = Fixture::start(cx);
+    let active = fixture.new_thread(cx);
+    fixture.until_both_show(&active, &fixture.app, cx);
+    let ids = chat_runtime::handle().block_on(async {
+        let (ours, theirs) = tokio::io::duplex(BUFFER);
+        fixture.host.serve(theirs);
+        let (client, _events) = Client::connect_over(Box::new(ours), ClientKind::LocalUi, "test", &[]).await.unwrap();
+        let mut ids = Vec::new();
+        for index in 0..7 {
+            let harness = HarnessId(code_code_chat::threads::DEFAULT_AGENT.into());
+            let id = agent_chat_connect::start_thread(&client, fixture.notes.to_string_lossy().into_owned(), harness).await.unwrap();
+            client.request(loft_protocol::Request::SetDraft {
+                thread_id: id.clone(), text: format!("Plan {index}"),
+            }).await.unwrap();
+            client.request(loft_protocol::Request::SetThreadActive {
+                thread_id: id.clone(), activity: loft_protocol::ThreadActivity::Close,
+            }).await.unwrap();
+            ids.push(id);
+        }
+        ids
+    });
+    fixture.show_active_threads(cx);
+    fixture.until("a second page of closed threads", cx, |this, cx| cx.update_window(this.window, |_, window, _| window.try_find("load-more-threads").is_some()).unwrap());
+    let oldest = format!("closed-{}", ids[0]);
+    assert!(!fixture.shows(oldest.clone(), cx));
+    assert!(fixture.shows(format!("active-{active}"), cx));
+    fixture.click("load-more-threads", cx);
+    assert!(!fixture.shows("load-more-threads", cx));
+    assert!(fixture.shows(oldest.clone(), cx));
+    fixture.click("thread-search", cx);
+    cx.update_window(fixture.window, |_, window, cx| window.input("PLAN 0", cx)).unwrap();
+    fixture.until("only the matching draft remains", cx, |this, cx| {
+        cx.update_window(this.window, |_, window, _| {
+            window.try_find(oldest.clone()).is_some() && window.try_find(format!("closed-{}", ids[6])).is_none() && window.try_find(format!("active-{active}")).is_none()
+        }).unwrap()
+    });
+    fixture.click(oldest, cx);
+    fixture.until("the closed thread opens in notes", cx, |this, cx| this.chat_thread(&this.notes, cx).as_ref() == Some(&ids[0]));
+    fixture.show_active_threads(cx);
+    fixture.until("the reopened thread is active", cx, |this, cx| cx.update_window(this.window, |_, window, _| window.try_find(format!("active-{}", ids[0])).is_some()).unwrap());
+    assert!(!fixture.shows(format!("closed-{}", ids[0]), cx));
+    assert!(fixture.shows(format!("active-{active}"), cx));
+}
+
+#[gpui_kit::test]
 fn with_the_chat_hidden_a_dot_in_the_title_bar_switches_the_ide(cx: &mut TestAppContext) {
     let fixture = Fixture::start(cx);
     let (first, worktree, second) = fixture.two_threads(cx);

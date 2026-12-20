@@ -63,17 +63,29 @@ impl AgentWatch {
         let Some(watched) = self.hosts.get(machine) else {
             return Vec::new();
         };
-        let (owner, scope) = match project {
-            Some(project) => (
-                ChatOwner::Project(project.path.clone()),
-                ChatScope::Project { project_path: project.path.to_string_lossy().into_owned(), kind: project.kind.clone() },
-            ),
-            None => (ChatOwner::Lead, ChatScope::Lead),
-        };
+        let (owner, scope) = Self::scope(project);
         let store = watched.store.read(cx);
         let folder = dir.to_string_lossy();
         let shown = chats.shown(machine, &folder, &owner);
         let active = store.live_active_threads(chats.active(machine, &folder, &owner), shown.as_ref());
         store.dots_of(&scope, |project| same_remote_folder(&project.root_path, dir), &active, &[], shown.as_ref().filter(|_| mark_shown))
+    }
+
+    pub(in crate::phone) fn history(&self, machine: &str, project: Option<&RemoteProjectInfo>, dir: &Path, cx: &App) -> Vec<ActiveDot> {
+        let Some(store) = self.store(machine) else {
+            return Vec::new();
+        };
+        let (_, scope) = Self::scope(project);
+        store.read(cx).history_of(&scope, |project| same_remote_folder(&project.root_path, dir), &[])
+    }
+
+    fn scope(project: Option<&RemoteProjectInfo>) -> (ChatOwner, ChatScope) {
+        match project {
+            Some(project) => (
+                ChatOwner::Project(project.path.clone()),
+                ChatScope::Project { project_path: project.path.to_string_lossy().into_owned(), kind: project.kind.clone() },
+            ),
+            None => (ChatOwner::Lead, ChatScope::Lead),
+        }
     }
 }

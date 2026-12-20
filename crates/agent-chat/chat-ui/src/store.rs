@@ -1200,6 +1200,9 @@ impl AppStore {
                         }
                         if let Event::ThreadUpdated { thread } = &event.event {
                             self.refresh_parent(&thread.id, cx);
+                            if activity_changed && thread.active_at_ms == Some(0) && self.selected.as_ref() == Some(&thread.id) {
+                                self.follow_close(cx);
+                            }
                             if thread.active_at_ms != Some(0) {
                                 self.follow_status(thread, before);
                             }
@@ -1322,6 +1325,12 @@ impl AppStore {
         entity
     }
 
+    /// Only a close for this thread can dismiss it. Other updates can arrive while a reopen is in flight.
+    fn follow_close(&mut self, cx: &mut Context<Self>) {
+        self.clear_selection(cx);
+        cx.emit(StoreEvent::ActiveThreadClosed);
+    }
+
     /// The daemon's thread list is in: let go of threads it no longer has
     /// (one deleted since this window last showed it, say), then watch the
     /// open ones.
@@ -1338,6 +1347,11 @@ impl AppStore {
         }
         self.ws_ready = true;
         self.follow_host_threads(cx);
+        if let Some(id) = self.selected.as_ref()
+            && self.workspace.threads.iter().any(|t| &t.id == id && t.active_at_ms == Some(0))
+        {
+            self.follow_close(cx);
+        }
         self.keep_selection_listed(cx);
         let Some(client) = &self.client else {
             return;

@@ -32,6 +32,10 @@ pub struct PaletteLayout {
 }
 
 impl PaletteLayout {
+    pub(crate) fn frame(&self, id: &'static str, cx: &App) -> Stateful<Div> {
+        popup::frame(id, cx).w(self.width).when(self.shrinks_with_window, |frame| frame.max_w(relative(0.9)))
+    }
+
     /// The layout of the palettes shown across the window (Go to File, the commands).
     pub const ACROSS_WINDOW: Self = Self { width: px(640.), max_height: px(420.), large: true, shrinks_with_window: true };
 }
@@ -197,11 +201,7 @@ impl<D: PaletteDelegate> Palette<D> {
 
 impl<D: PaletteDelegate> Render for Palette<D> {
     fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-        let mut frame = popup::frame(D::ID, cx).w(D::LAYOUT.width);
-        if D::LAYOUT.shrinks_with_window {
-            frame = frame.max_w(relative(0.9));
-        }
-        frame
+        D::LAYOUT.frame(D::ID, cx)
             // Escape closes at once, as in VS Code (the palette alone would first clear the query).
             .capture_key_down(cx.listener(|_, event: &KeyDownEvent, _, cx| {
                 if event.keystroke.key == "escape" {

@@ -28,6 +28,7 @@ mod status_bar;
 mod terminal_panel;
 mod terminal_tabs;
 mod thread_notice;
+mod thread_palette;
 mod title_bar;
 pub(crate) mod web_page;
 

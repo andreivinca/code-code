@@ -18,6 +18,7 @@ actions!(
         ApproveSession,
         DenyRequest,
         SteerMessage,
+        ShowActiveThreads,
         /// Find text in the conversation (`chat/find.rs`).
         FindInThread
     ]

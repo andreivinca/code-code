@@ -74,6 +74,12 @@ impl DotState {
     }
 }
 
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub enum ThreadSet {
+    Active,
+    History,
+}
+
 /// An active thread as its dot shows it.
 pub struct ActiveDot {
     pub touched_at_ms: i64,
@@ -88,12 +94,24 @@ impl ActiveDot {
     /// The dot of `thread`, held `active`, when the chat shows `shown`.
     pub fn of(active: &ActiveThread, thread: &Thread, shown: Option<&ThreadId>) -> Self {
         Self {
-            id: thread.id.clone(),
             touched_at_ms: active.touched_at_ms,
+            state: DotState::of(active, thread, shown),
+            ..Self::from_thread(thread)
+        }
+    }
+
+    pub fn history(thread: &Thread) -> Option<Self> {
+        crate::chat::threads::in_history(thread).then(|| Self::from_thread(thread))
+    }
+
+    fn from_thread(thread: &Thread) -> Self {
+        Self {
+            id: thread.id.clone(),
+            touched_at_ms: thread.updated_at_ms,
             workspace_revision: thread.workspace_revision,
             harness: thread.harness.as_str().to_string(),
             title: row_title(thread),
-            state: DotState::of(active, thread, shown),
+            state: DotState::Idle,
         }
     }
 }
@@ -103,6 +121,15 @@ impl AppStore {
     /// even when the chat itself has not been opened this session.
     pub fn live_active_threads(&self, active: Vec<ActiveThread>, shown: Option<&ThreadId>) -> Vec<ActiveThread> {
         without_idle(active, &self.workspace.threads, shown, now_ms())
+    }
+
+    /// Includes active threads so the switch can exclude them across all projects on the same host.
+    pub fn history_of(&self, scope: &ChatScope, in_folder: impl Fn(&Project) -> bool, elsewhere: &[String]) -> Vec<ActiveDot> {
+        let folders: std::collections::HashSet<_> = self.workspace.projects.iter().filter(|project| in_folder(project)).map(|project| &project.id).collect();
+        self.workspace.threads.iter()
+            .filter(|thread| (folders.contains(&thread.project_id) && scope.holds(thread)) || elsewhere.contains(&thread.id.0))
+            .filter_map(ActiveDot::history)
+            .collect()
     }
 
     /// The dots of the chat `scope` of the folder whose host project `in_folder` tells
@@ -376,12 +403,6 @@ impl AppStore {
         }
         if current != active {
             self.active.set(active);
-        }
-        if let Some(id) = self.requested_thread().or(self.selected.as_ref())
-            && self.workspace.threads.iter().any(|t| &t.id == id && t.active_at_ms == Some(0))
-        {
-            self.clear_selection(cx);
-            cx.emit(crate::store::StoreEvent::ActiveThreadClosed);
         }
     }
 }

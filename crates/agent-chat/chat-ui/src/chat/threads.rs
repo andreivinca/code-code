@@ -77,14 +77,17 @@ fn short_duration(ms: i64) -> String {
     }
 }
 
+pub(crate) fn in_history(thread: &Thread) -> bool {
+    thread.status != ThreadStatus::Archived && thread.parent.is_none() && (thread.is_started() || thread.draft_text().is_some())
+}
+
 /// The threads to list, newest first: not archived, not a fork's side
 /// thread, started (or holding a draft), and matching the search.
 fn listed<'a>(threads: &'a [Thread], projects: &[Project], query: &str) -> Vec<&'a Thread> {
     let query = query.trim().to_lowercase();
     let mut rows: Vec<&Thread> = threads
         .iter()
-        .filter(|t| t.status != ThreadStatus::Archived && t.parent.is_none())
-        .filter(|t| t.is_started() || t.draft_text().is_some())
+        .filter(|t| in_history(t))
         .filter(|t| {
             query.is_empty()
                 || t.title.to_lowercase().contains(&query)

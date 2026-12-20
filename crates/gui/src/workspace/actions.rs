@@ -3,6 +3,7 @@
 
 use std::path::PathBuf;
 
+use agent_chat_ui::workspace::ShowActiveThreads;
 use code_code_core::agent_instructions;
 use code_code_core::plugin::BuildScope;
 use code_code_core::plugin::remote::Opening;
@@ -105,8 +106,6 @@ pub fn bind_keys(cx: &mut App) {
         KeyBinding::new(m!("s"), Save, None),
         KeyBinding::new(m!("shift-s"), SaveAll, None),
         KeyBinding::new("ctrl-f4", CloseTab, None),
-        KeyBinding::new("ctrl-tab", NextTab, None),
-        KeyBinding::new("ctrl-shift-tab", PreviousTab, None),
         KeyBinding::new("alt-left", NavigateBack, Some(KEY_CONTEXT)),
         KeyBinding::new("alt-right", NavigateForward, Some(KEY_CONTEXT)),
         KeyBinding::new("alt-left", NavigateBack, Some(document_editor.as_str())),
@@ -160,6 +159,7 @@ fn palette_commands() -> Vec<(&'static str, Box<dyn Action>)> {
         ("View: Show Changes", Box::new(ShowChanges)),
         ("View: Show Debug", Box::new(ShowDebug)),
         ("View: Reveal Active File in Explorer", Box::new(RevealInExplorer)),
+        ("View: Switch Threads...", Box::new(ShowActiveThreads)),
         ("View: Close Tab", Box::new(CloseTab)),
         ("View: Next Tab", Box::new(NextTab)),
         ("View: Previous Tab", Box::new(PreviousTab)),
@@ -192,6 +192,8 @@ impl WorkspaceView {
     pub(super) fn handle_actions(&self, root: Div, cx: &mut Context<Self>) -> Div {
         let root = root
             .on_action(cx.listener(Self::on_show_commands))
+            .on_action(cx.listener(|this, _: &ShowActiveThreads, window, cx| this.show_threads(None, window, cx)))
+            .capture_key_down(cx.listener(Self::on_thread_tab))
             .on_action(cx.listener(Self::on_open_project_file))
             .on_action(cx.listener(Self::on_close_project))
             .on_action(cx.listener(Self::on_toggle_lead))

@@ -34,7 +34,18 @@ impl WorkspaceView {
         cx: &mut Context<Self>,
     ) {
         let palette = cx.new(|cx| Palette::new(delegate, window, cx));
-        let subscription = cx.subscribe_in(&palette, window, move |this, _, event: &PaletteEvent<D::Choice>, window, cx| {
+        palette.update(cx, |palette, cx| palette.focus(window, cx));
+        self.show_palette_view(palette, on_choice, window, cx);
+    }
+
+    pub(super) fn show_palette_view<C: 'static, V: Render + EventEmitter<PaletteEvent<C>>>(
+        &mut self,
+        palette: Entity<V>,
+        on_choice: impl Fn(&mut Self, &C, &mut Window, &mut Context<Self>) + 'static,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let subscription = cx.subscribe_in(&palette, window, move |this, _, event: &PaletteEvent<C>, window, cx| {
             this.palette = None;
             match event {
                 PaletteEvent::Chosen(choice) => on_choice(this, choice, window, cx),
@@ -42,7 +53,6 @@ impl WorkspaceView {
             }
             cx.notify();
         });
-        palette.update(cx, |palette, cx| palette.focus(window, cx));
         self.palette = Some(OpenPalette { view: palette.into(), _subscription: subscription });
         cx.notify();
     }
@@ -59,9 +69,13 @@ impl WorkspaceView {
         cx.notify();
     }
 
+    pub(super) fn palette_view<V: Render>(&self) -> Option<Entity<V>> {
+        self.palette.as_ref()?.view.clone().downcast::<V>().ok()
+    }
+
     /// Focus the open palette if it is the one `D` fills, and say whether it was.
     pub(super) fn refocus_palette<D: PaletteDelegate>(&self, window: &mut Window, cx: &mut Context<Self>) -> bool {
-        let open = self.palette.as_ref().and_then(|open| open.view.clone().downcast::<Palette<D>>().ok());
+        let open = self.palette_view::<Palette<D>>();
         let Some(palette) = open else {
             return false;
         };

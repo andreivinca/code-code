@@ -1,22 +1,24 @@
 //! The active thread switch shared by chat headers and the desktop title bar.
 //! Hover previews the list, clicking pins it, and + starts a thread.
 
+use std::collections::HashSet;
 use std::time::Duration;
 
-use code_code_touch_kit::{SheetHeader, sheet_body, sheet_detail, sheet_group, sheet_row};
 use gpui_kit::assets::IconName;
 use gpui_kit::component::button::{Button, ButtonVariants as _};
+use gpui_kit::component::input::{Input, InputEvent, InputState};
 use gpui_kit::component::popover::Popover;
+use gpui_kit::component::scroll::{Scrollbar, ScrollbarMode};
 use gpui_kit::component::tooltip::Tooltip;
-use gpui_kit::component::{Icon, Sizable as _, h_flex, v_flex};
+use gpui_kit::component::{ActiveTheme as _, Icon, Sizable as _, h_flex, v_flex};
 use gpui_kit::{
-    AnyElement, Context, FontWeight, InteractiveElement as _, IntoElement, ParentElement as _, SharedString,
+    AnyElement, AppContext as _, Context, Entity, ScrollHandle, Subscription, Window, FontWeight, InteractiveElement as _, IntoElement, ParentElement as _, SharedString,
     StatefulInteractiveElement as _, Styled as _, TestSupportExt as _, div, prelude::FluentBuilder as _, px,
 };
 use loft_protocol::ThreadId;
 
 use super::ChatView;
-use crate::active::{ActiveDot, DotState, dot, shown_dots};
+use crate::active::{ActiveDot, DotState, ThreadSet, dot, shown_dots};
 use crate::brand::agent_logo;
 use crate::press::ClaimsPress as _;
 use crate::theme::Palette;
@@ -73,10 +75,64 @@ enum ListOpen {
     Pinned,
 }
 
+const HISTORY_PAGE: usize = 6;
+
+pub struct ThreadSearch {
+    input: Entity<InputState>,
+    _changed: Subscription,
+    limit: usize,
+    scroll: ScrollHandle,
+    cursor: Option<usize>,
+}
+
+impl ThreadSearch {
+    pub fn new<T: 'static>(window: &mut Window, cx: &mut Context<T>, current: fn(&mut T) -> Option<&mut Self>) -> Self {
+        let input = cx.new(|cx| InputState::new(window, cx).input_action(gpui_kit::TextInputAction::Search).placeholder("Search threads"));
+        let changed = cx.subscribe(&input, move |this, _, event: &InputEvent, cx| {
+            if matches!(event, InputEvent::Change) && let Some(search) = current(this) {
+                search.limit = HISTORY_PAGE;
+                search.cursor = search.cursor.map(|_| 0);
+                search.scroll = ScrollHandle::new();
+                cx.notify();
+            }
+        });
+        Self { input, _changed: changed, limit: HISTORY_PAGE, scroll: ScrollHandle::new(), cursor: None }
+    }
+
+    pub fn input(&self) -> Input {
+        Input::new(&self.input).cleanable(true).prefix(Icon::new(IconName::Search).xsmall())
+    }
+
+    pub fn query(&self, cx: &gpui_kit::App) -> String {
+        self.input.read(cx).value().trim().to_lowercase()
+    }
+
+    pub fn matches(query: &str, title: &str, project: &str) -> bool {
+        query.is_empty() || title.to_lowercase().contains(query) || project.to_lowercase().contains(query)
+    }
+
+    pub fn scroll(&self) -> &ScrollHandle {
+        &self.scroll
+    }
+
+    pub fn scrollbar(&self) -> Scrollbar {
+        Scrollbar::vertical(&self.scroll).mode(ScrollbarMode::Always)
+    }
+
+    pub fn limit(&self) -> usize {
+        self.limit
+    }
+
+    pub fn load_more(&mut self) {
+        self.limit += HISTORY_PAGE;
+    }
+}
+
 /// The drop-down of the active threads: how it is open, and where the pointer is.
 #[derive(Default)]
 pub struct ActiveList {
     open: ListOpen,
+    search: Option<ThreadSearch>,
     over_dots: bool,
     over_list: bool,
     /// Closes the drop-down the pointer left, once [`HOVER_CLOSE_DELAY`] has passed.
@@ -90,6 +146,7 @@ impl ActiveList {
 
     pub(super) fn close(&mut self) {
         self.open = ListOpen::Closed;
+        self.search = None;
         self.over_list = false;
         self.closing = None;
     }
@@ -103,79 +160,57 @@ pub struct SwitchRow<T> {
     pub key: String,
 }
 
-pub trait ThreadSwitch: Sized + 'static {
-    const IN_HEADER: bool;
-    type Owner: Clone + 'static;
-    fn list(&self) -> &ActiveList;
-    fn list_mut(&mut self) -> &mut ActiveList;
-    fn rows(&self, cx: &gpui_kit::App) -> Vec<SwitchRow<Self::Owner>>;
-    fn select(&mut self, owner: &Self::Owner, id: ThreadId, cx: &mut Context<Self>);
-    fn close(&mut self, owner: &Self::Owner, id: &ThreadId, cx: &mut Context<Self>);
-    fn close_idle(&mut self, cx: &mut Context<Self>);
-    fn create(&mut self, cx: &mut Context<Self>);
-
-    fn render_thread_switch(&mut self, p: &Palette, cx: &mut Context<Self>) -> AnyElement {
-        let header = Self::IN_HEADER && !p.phone;
-        let size = SwitchSize::of(p);
-        let dots = self.rows(cx);
-        if dots.is_empty() {
-            self.list_mut().close();
+pub fn thread_buttons<T: 'static, O>(
+    dots: Vec<SwitchRow<O>>,
+    header: bool,
+    p: &Palette,
+    open: impl FnOnce(Button, &mut Context<T>) -> AnyElement,
+    create: impl Fn(&mut T, &mut Context<T>) + 'static,
+    cx: &mut Context<T>,
+) -> AnyElement {
+    let size = SwitchSize::of(p);
+    let show_switch = !p.phone || !dots.is_empty();
+    let count = usize::from(show_switch) + 1;
+    let fill = match p.phone {
+        true => p.background,
+        false => p.foreground.opacity(DESKTOP_FILL_OPACITY),
+    };
+    let pressed = match p.phone {
+        true => p.hover,
+        false => p.foreground.opacity(DESKTOP_PRESSED_OPACITY),
+    };
+    let look = p.ghost.color(fill).foreground(p.foreground).hover(pressed).active(pressed);
+    let shaped = |button: Button, ix: usize| code_code_touch_kit::grouped_button(button.custom(look).bg(fill), ix, count, size.height);
+    let dots = show_switch.then(|| {
+        let trigger = shaped(Button::new(if header { "header-active-threads" } else { "active-threads" }).px(size.dots_padding).min_w(size.height).child(dots_label(&dots, p)), 0);
+        if p.phone {
+            trigger.on_click(|_, window, cx| {
+                window.dispatch_action(Box::new(crate::workspace::ShowActiveThreads), cx);
+            }).into_any_element()
+        } else {
+            open(trigger, cx)
         }
-        let count = usize::from(!dots.is_empty()) + 1;
-        let fill = match p.phone {
-            true => p.background,
-            false => p.foreground.opacity(DESKTOP_FILL_OPACITY),
-        };
-        let pressed = match p.phone {
-            true => p.hover,
-            false => p.foreground.opacity(DESKTOP_PRESSED_OPACITY),
-        };
-        let look = p.ghost.color(fill).foreground(p.foreground).hover(pressed).active(pressed);
-        let shaped = |button: Button, ix: usize| code_code_touch_kit::grouped_button(button.custom(look).bg(fill), ix, count, size.height);
-        let dots = (!dots.is_empty()).then(|| {
-            let trigger = shaped(Button::new(if header { "header-active-threads" } else { "active-threads" }).px(size.dots_padding).min_w(size.height).child(dots_label(&dots, p)), 0);
-            if p.phone {
-                trigger.on_click(cx.listener(|_, _, window, cx| {
-                    let view = cx.entity();
-                    code_code_touch_kit::bottom_sheet(window, cx, |_| {}, move |_, cx| {
-                        let p = Palette::of(cx);
-                        let (rows, close_idle) = view.update(cx, |chat, cx| {
-                            let rows = chat.rows(cx).into_iter().map(|dot| chat.render_active_row(dot, &p, cx)).collect::<Vec<_>>();
-                            let close_idle = code_code_touch_kit::pressable(
-                                "close-idle", h_flex().items_center().text_color(p.accent).child("Close idle"),
-                                p.touch, p.accent, cx.listener(|this, _, window, cx| {
-                                    code_code_touch_kit::close_bottom_sheet(window, cx);
-                                    this.close_idle(cx);
-                                }),
-                            );
-                            (rows, close_idle)
-                        });
-                        let height = px(70. + rows.len() as f32 * 57.);
-                        let count = rows.len();
-                        let header = SheetHeader::new("Active threads", IconName::MessageSquare)
-                            .subtitle(None, if count == 1 { "1 thread".to_string() } else { format!("{count} threads") });
-                        let list = sheet_group(rows, cx);
-                        let body = sheet_body()
-                            .child(list.id("active-threads-list").test_support())
-                            .child(h_flex().justify_end().child(close_idle));
-                        (header, height, body)
-                    });
-                })).into_any_element()
-            } else {
-                self.render_dots(trigger, cx)
-            }
-        });
-        let plus = Icon::new(IconName::Plus);
-        let plus = match p.phone {
-            true => plus.size(PHONE_ICON_SIZE),
-            false => plus.small(),
-        };
-        let new_thread = shaped(Button::new(if header { "header-new-thread" } else { "new-thread-button" }).icon(plus).w(size.height), count - 1)
-            .tooltip("New thread")
-            .on_click(cx.listener(|this, _, _, cx| this.create(cx)))
-            .into_any_element();
-        let parts: Vec<_> = dots.into_iter().chain([new_thread]).collect();
-        code_code_touch_kit::button_group(parts, size.height).into_any_element()
+    });
+    let plus = Icon::new(IconName::Plus);
+    let plus = match p.phone {
+        true => plus.size(PHONE_ICON_SIZE),
+        false => plus.small(),
+    };
+    let new_thread = shaped(Button::new(if header { "header-new-thread" } else { "new-thread-button" }).icon(plus).w(size.height), count - 1)
+        .tooltip("New thread")
+        .on_click(cx.listener(move |this, _, _, cx| create(this, cx)))
+        .into_any_element();
+    let parts: Vec<_> = dots.into_iter().chain([new_thread]).collect();
+    code_code_touch_kit::button_group(parts, size.height).into_any_element()
+}
+
+impl ChatView {
+    pub(super) fn render_thread_switch(&mut self, p: &Palette, cx: &mut Context<Self>) -> AnyElement {
+        let dots = self.rows(ThreadSet::Active, cx);
+        if p.phone && dots.is_empty() {
+            self.active_list.close();
+        }
+        thread_buttons(dots, !p.phone, p, |trigger, cx| self.render_dots(trigger, cx), Self::start_new, cx)
     }
 
     /// The popover of the active threads, opened by `trigger`.
@@ -192,7 +227,7 @@ pub trait ThreadSwitch: Sized + 'static {
                 let height = window.viewport_size().height * 0.7;
                 let width = ACTIVE_LIST_WIDTH.min(window.viewport_size().width - p.gutter * 2.);
                 match view.upgrade() {
-                    Some(view) => view.update(cx, |view, cx| view.render_active_list(width, height, &p, cx)),
+                    Some(view) => view.update(cx, |view, cx| view.render_active_list(width.into(), height, &p, window, cx)),
                     None => div().into_any_element(),
                 }
             });
@@ -250,20 +285,89 @@ pub trait ThreadSwitch: Sized + 'static {
         }
         cx.notify();
     }
+}
 
-    /// The drop-down of the active threads: each with its dot, agent, title and state,
-    /// a click on one opens it and its × closes it; `width` wide.
-    fn render_active_list(&self, width: gpui_kit::Pixels, height: gpui_kit::Pixels, p: &Palette, cx: &mut Context<Self>) -> AnyElement {
-        let dots = self.rows(cx);
-        let header = h_flex()
-            .items_center()
-            .px_3()
-            .pt_2p5()
-            .pb_1()
-            .text_xs()
-            .text_color(p.faint_foreground)
+pub trait ThreadSwitch: Sized + 'static {
+    type Owner: Clone + 'static;
+    fn list(&self) -> &ActiveList;
+    fn list_mut(&mut self) -> &mut ActiveList;
+    fn rows(&self, set: ThreadSet, cx: &gpui_kit::App) -> Vec<SwitchRow<Self::Owner>>;
+    fn select(&mut self, owner: &Self::Owner, id: ThreadId, cx: &mut Context<Self>);
+    fn close(&mut self, owner: &Self::Owner, id: &ThreadId, cx: &mut Context<Self>);
+    fn close_idle(&mut self, cx: &mut Context<Self>);
+    fn hover_list(&mut self, _: bool, _: &mut Context<Self>) {
+    }
+    fn pin_list(&mut self, _: &mut Context<Self>) {
+    }
+
+    fn open_list(&mut self, focus_search: bool, window: &mut Window, cx: &mut Context<Self>) {
+        let mut search = ThreadSearch::new(window, cx, |this| this.list_mut().search.as_mut());
+        search.cursor = Some(0);
+        if focus_search {
+            search.input.update(cx, |input, cx| input.focus(window, cx));
+        }
+        self.list_mut().search = Some(search);
+    }
+
+    fn visible_rows(&self, cx: &gpui_kit::App) -> (Vec<SwitchRow<Self::Owner>>, Vec<SwitchRow<Self::Owner>>, bool) {
+        let search = self.list().search.as_ref().expect("open list");
+        let query = search.query(cx);
+        let limit = search.limit();
+        let mut dots = self.rows(ThreadSet::Active, cx);
+        let mut history = self.rows(ThreadSet::History, cx);
+        let active: HashSet<_> = dots.iter().map(|row| row.key.as_str()).collect();
+        let matches = |row: &SwitchRow<Self::Owner>| ThreadSearch::matches(&query, &row.dot.title, row.project.as_deref().unwrap_or_default());
+        history.retain(|row| !active.contains(row.key.as_str()) && matches(row));
+        history.sort_by(|a, b| b.dot.touched_at_ms.cmp(&a.dot.touched_at_ms).then_with(|| b.key.cmp(&a.key)));
+        dots.retain(matches);
+        let more = history.len() > limit;
+        history.truncate(limit);
+        (dots, history, more)
+    }
+
+    fn highlight(&mut self, index: usize, active: usize, cx: &mut Context<Self>) {
+        if let Some(search) = &mut self.list_mut().search {
+            search.cursor = Some(index);
+            search.scroll.scroll_to_item(index + 1 + usize::from(active > 0 && index >= active));
+            cx.notify();
+        }
+    }
+
+    fn cursor(&self) -> usize {
+        self.list().search.as_ref().and_then(|search| search.cursor).unwrap_or_default()
+    }
+
+    fn render_active_list(&mut self, width: gpui_kit::Length, height: gpui_kit::Pixels, p: &Palette, window: &mut Window, cx: &mut Context<Self>) -> AnyElement {
+        let search = self.list_mut().search.get_or_insert_with(|| ThreadSearch::new(window, cx, |this| this.list_mut().search.as_mut()));
+        let query = search.query(cx);
+        let cursor = search.cursor;
+        let scroll = search.scroll().clone();
+        let scrollbar = search.scrollbar();
+        let field = div().id("thread-search").test_support().flex_none();
+        let input = match cursor {
+            // Match gpui-kit's Command query box, including its divider.
+            Some(_) => field.px_3().border_b_1().border_color(cx.theme().border).child(
+                Input::new(&search.input).large()
+                    .prefix(Icon::new(gpui_kit::component::IconName::Search).text_color(cx.theme().muted_foreground))
+                    .appearance(false).p_0(),
+            ),
+            None => field.px_2().pt_2().child(search.input().small()),
+        };
+        let (dots, history, more) = self.visible_rows(cx);
+        let active = dots.len();
+        let cursor = cursor.map(|ix| ix.min((active + history.len()).saturating_sub(1)));
+        let empty = dots.is_empty() && history.is_empty();
+        let muted = cx.theme().muted_foreground;
+        let heading = || {
+            let row = h_flex().flex_none().items_center().px_3().text_xs();
+            match cursor {
+                Some(_) => row.py_1p5().font_weight(FontWeight::MEDIUM).text_color(muted),
+                None => row.pt_2p5().pb_1().text_color(p.faint_foreground),
+            }
+        };
+        let header = heading()
             .child(div().flex_1().child("ACTIVE THREADS"))
-            .child(
+            .when(query.is_empty(), |header| header.child(
                 div()
                     .id("close-idle").test_support()
                     .cursor_pointer()
@@ -274,38 +378,54 @@ pub trait ThreadSwitch: Sized + 'static {
                         this.close_idle(cx);
                     }))
                     .child("Close idle"),
-            );
+            ));
         v_flex()
             .id("active-threads-list")
+            .relative()
             .w(width)
-            .pb_1p5()
+            .when(cursor.is_some(), |list| list.overflow_hidden().bg(cx.theme().popover).text_color(cx.theme().popover_foreground))
+            .when(cursor.is_none(), |list| list.pb_1p5())
             .on_hover(cx.listener(|this, hovered: &bool, _, cx| {
-                this.list_mut().over_list = *hovered;
-                this.follow_pointer(cx);
+                this.hover_list(*hovered, cx);
             }))
-            .child(header)
-            .child(v_flex().id("active-threads-scroll").max_h(height).overflow_y_scroll()
-                .children(dots.into_iter().map(|dot| self.render_active_row(dot, p, cx))))
+            .child(input.on_mouse_down(gpui_kit::MouseButton::Left, cx.listener(|this, _, _, cx| this.pin_list(cx))))
+            .child(v_flex().id("active-threads-scroll").max_h(height - px(44.)).overflow_y_scroll().track_scroll(&scroll)
+                .when(!dots.is_empty(), |list| list.child(header))
+                .children(dots.into_iter().enumerate().map(|(ix, row)| {
+                    let selected = cursor.map_or(row.dot.state == DotState::Shown, |at| at == ix);
+                    self.render_switch_row(row, false, selected, p, cx)
+                }))
+                .when(!history.is_empty(), |list| list.child(heading().child("CLOSED THREADS")))
+                .children(history.into_iter().enumerate().map(|(ix, row)| self.render_switch_row(row, true, cursor == Some(active + ix), p, cx)))
+                .when(more, |list| list.child(div().id("load-more-threads").test_support()
+                    .flex_none().mx_1p5().py_2().rounded(px(7.)).text_center().text_sm().text_color(p.accent)
+                    .cursor_pointer().hover(|d| d.bg(p.hover)).claims_press()
+                    .on_click(cx.listener(|this, _, _, cx| {
+                        if let Some(search) = &mut this.list_mut().search {
+                            search.load_more();
+                            cx.notify();
+                        }
+                    })).child("Load more")))
+                .when(empty, |list| list.child(div().p_3().text_sm().text_color(p.muted_foreground).child("No threads found"))))
+            .child(scrollbar)
             .into_any_element()
     }
 
-    /// The row of an active thread in the drop-down.
-    fn render_active_row(&self, row: SwitchRow<Self::Owner>, p: &Palette, cx: &mut Context<Self>) -> AnyElement {
+    fn render_switch_row(&self, row: SwitchRow<Self::Owner>, closed: bool, selected: bool, p: &Palette, cx: &mut Context<Self>) -> AnyElement {
         let SwitchRow { dot: dot_of, owner, project, key } = row;
         let close_owner = owner.clone();
-        let phone = p.phone;
         let (open_id, close_id) = (dot_of.id.clone(), dot_of.id.clone());
         let word = dot_of.state.word().map(|word| {
-            let label = div().flex_none().text_xs().when(phone, sheet_detail).child(word);
+            let label = div().flex_none().text_xs().child(word);
             match dot_of.state {
                 DotState::Waiting => label.px_1p5().rounded(px(5.)).bg(p.warning_soft).text_color(p.warning),
-                _ => label.text_color(if phone { p.muted_foreground } else { p.faint_foreground }),
+                _ => label.text_color(p.faint_foreground),
             }
         });
-        let close = div()
+        let close = (!closed).then(|| div()
             .id(SharedString::from(format!("close-active-{key}"))).test_support()
             .flex_none()
-            .size(if phone { p.touch } else { px(20.) })
+            .size(px(20.))
             .rounded(px(5.))
             .flex()
             .items_center()
@@ -313,62 +433,72 @@ pub trait ThreadSwitch: Sized + 'static {
             .text_color(p.faint_foreground)
             .hover(|d| d.bg(p.hover).text_color(p.foreground))
             .tooltip(|window, cx| Tooltip::new("Close the thread").build(window, cx))
-            .child(if phone { Icon::new(IconName::Close).with_size(px(16.)) } else { Icon::new(IconName::Close).xsmall() })
+            .child(Icon::new(IconName::Close).xsmall())
             .claims_press()
-            .on_click(cx.listener(move |this, _, window, cx| {
+            .on_click(cx.listener(move |this, _, _, cx| {
                 cx.stop_propagation();
-                if phone {
-                    code_code_touch_kit::close_bottom_sheet(window, cx);
-                }
                 this.close(&close_owner, &close_id, cx);
-            }));
-        let id = SharedString::from(format!("active-{key}"));
-        let content = if phone {
-            sheet_row().min_h(px(56.)).pr(px(6.)).py_0()
-        } else {
-            h_flex().flex_none().mx_1p5().px_2().py_1p5()
+            })));
+        let id = match closed {
+            true => SharedString::from(format!("closed-{key}")),
+            false => SharedString::from(format!("active-{key}")),
         };
-        let content = content.gap_2()
+        let palette = self.list().search.as_ref().is_some_and(|search| search.cursor.is_some());
+        let content = h_flex().id(id).role(gpui_kit::Role::ListBoxOption).aria_label(dot_of.title.clone()).aria_selected(selected)
+            .flex_none().px_2().py_1p5().gap_2()
             .items_center()
-            .rounded(px(7.))
             .cursor_pointer()
-            .when(!phone && dot_of.state == DotState::Shown, |row| row.bg(p.selected))
-            .when(!phone, |row| row.hover(|d| d.bg(p.hover)))
-            .child(dot(dot_of.state, p))
+            .when(palette, |row| row.mx_1().rounded(cx.theme().radius)
+                .when(selected, |row| row.bg(cx.theme().accent).text_color(cx.theme().accent_foreground)))
+            .when(!palette, |row| row.mx_1p5().rounded(px(7.)).when(selected, |row| row.bg(p.selected)))
+            .when(!selected, |row| row.hover(|d| d.bg(p.hover)))
+            .when(!closed, |row| row.child(dot(dot_of.state, p)))
             .child(div().flex_none().child(agent_logo(&dot_of.harness, px(16.), p)))
             .child(v_flex().flex_1().min_w_0()
                 .child(div().truncate()
-                    .when(!phone, |d| d.text_sm())
-                    .when(dot_of.state == DotState::Unread || (phone && dot_of.state == DotState::Shown), |d| d.font_weight(FontWeight::SEMIBOLD))
+                    .text_sm()
+                    .when(dot_of.state == DotState::Unread, |d| d.font_weight(FontWeight::SEMIBOLD))
                     .child(dot_of.title))
                 .children(project.map(|name| div().truncate().text_xs().text_color(p.muted_foreground).child(name))))
             .children(word)
-            .child(close);
-        let open = cx.listener(move |this, _, window, cx| {
-            if phone {
-                code_code_touch_kit::close_bottom_sheet(window, cx);
-            }
-            this.list_mut().close();
+            .children(close);
+        content.claims_press().on_click(cx.listener(move |this, _, _, cx| {
             this.select(&owner, open_id.clone(), cx);
             cx.notify();
-        });
-        if phone {
-            code_code_touch_kit::pressable(id, content, p.touch, p.foreground, open)
-        } else {
-            content.id(id).claims_press().on_click(open).test_support().into_any_element()
-        }
+        })).test_support().into_any_element()
     }
 }
 
 impl ThreadSwitch for ChatView {
-    const IN_HEADER: bool = true;
+    fn hover_list(&mut self, hovered: bool, cx: &mut Context<Self>) {
+        self.active_list.over_list = hovered;
+        self.follow_pointer(cx);
+    }
+
+    fn pin_list(&mut self, cx: &mut Context<Self>) {
+        self.on_list_open_change(true, cx);
+    }
+
     type Owner = ();
 
-    fn list(&self) -> &ActiveList { &self.active_list }
-    fn list_mut(&mut self) -> &mut ActiveList { &mut self.active_list }
+    fn list(&self) -> &ActiveList {
+        &self.active_list
+    }
 
-    fn rows(&self, cx: &gpui_kit::App) -> Vec<SwitchRow<()>> {
+    fn list_mut(&mut self) -> &mut ActiveList {
+        &mut self.active_list
+    }
+
+    fn rows(&self, set: ThreadSet, cx: &gpui_kit::App) -> Vec<SwitchRow<()>> {
         let store = self.store.read(cx);
+        if set == ThreadSet::History {
+            return store.listed_threads().filter_map(ActiveDot::history).map(|dot| SwitchRow {
+                key: dot.id.0.clone(),
+                dot,
+                owner: (),
+                project: None,
+            }).collect();
+        }
         store.active_threads().into_iter().map(|(active, thread)| SwitchRow {
             dot: ActiveDot::of(&active, thread, store.selected.as_ref()),
             owner: (),
@@ -378,6 +508,7 @@ impl ThreadSwitch for ChatView {
     }
 
     fn select(&mut self, _: &(), id: ThreadId, cx: &mut Context<Self>) {
+        self.active_list.close();
         self.open_listed(id, cx);
     }
 
@@ -387,10 +518,6 @@ impl ThreadSwitch for ChatView {
 
     fn close_idle(&mut self, cx: &mut Context<Self>) {
         self.store.update(cx, |store, cx| store.close_idle(cx));
-    }
-
-    fn create(&mut self, cx: &mut Context<Self>) {
-        self.start_new(cx);
     }
 }
 
@@ -419,6 +546,9 @@ impl ChatView {
 
 /// The dots of the active threads, at most so many, with how many more there are.
 fn dots_label<T>(dots: &[SwitchRow<T>], p: &Palette) -> gpui_kit::Div {
+    if dots.is_empty() {
+        return h_flex().child(Icon::new(IconName::Clock).small());
+    }
     let states: Vec<DotState> = dots.iter().map(|row| row.dot.state).collect();
     let shown = shown_dots(&states);
     let hidden = dots.len() - shown.len();

@@ -3,9 +3,11 @@
 
 use std::collections::{BTreeMap, HashMap};
 use std::path::Path;
+use std::rc::Rc;
 use std::time::{Duration, Instant};
 
 use agent_chat_ui::active::{ActiveDot, DotState, dot};
+use agent_chat_ui::chat::ThreadSearch;
 use agent_chat_ui::store::AppStore;
 use gpui_kit::assets::IconName;
 use gpui_kit::base::Sheet;
@@ -56,8 +58,16 @@ enum Grouping {
 struct Row {
     key: SharedString,
     title: SharedString,
+    project: SharedString,
     state: DotState,
     revision: u64,
+}
+
+struct HistoryRow {
+    key: SharedString,
+    title: SharedString,
+    project: SharedString,
+    updated: i64,
 }
 
 /// One batch per host. Replacing the task cancels reads for the old workspaces.
@@ -120,11 +130,13 @@ pub(super) struct Drawer {
     previous: Option<FocusHandle>,
     grouping: Grouping,
     rows: Vec<Row>,
+    history: Vec<HistoryRow>,
+    search: Option<ThreadSearch>,
     git: HashMap<String, GitWatch>,
     // The host watch already visits each machine's projects together.
     projects: Vec<(usize, SharedString)>,
     machines: Vec<(usize, SharedString)>,
-    targets: HashMap<SharedString, (Place, ThreadId)>,
+    targets: HashMap<SharedString, (Rc<Place>, ThreadId)>,
 }
 
 impl Drawer {
@@ -135,19 +147,32 @@ impl Drawer {
         }
     }
 
-    fn group(&mut self, machine: &str, title: String, place: Place, threads: Vec<ActiveDot>) {
+    fn group(&mut self, machine: &str, title: String, place: Place, threads: Vec<ActiveDot>, history: Vec<ActiveDot>) {
+        let title = SharedString::from(title);
+        let place = Rc::new(place);
         let start = self.rows.len();
         for thread in threads {
             // A legacy thread in a shared folder can be listed by two projects.
             let key = SharedString::from(format!("{machine}/{}", thread.id.0));
             if self.targets.contains_key(&key) {
-                continue;
+                let Some(index) = self.history.iter().position(|row| row.key == key) else {
+                    continue;
+                };
+                self.history.swap_remove(index);
             }
-            self.rows.push(Row { key: key.clone(), title: thread.title.into(), state: thread.state, revision: thread.workspace_revision });
+            self.rows.push(Row { key: key.clone(), title: thread.title.into(), project: title.clone(), state: thread.state, revision: thread.workspace_revision });
             self.targets.insert(key, (place.clone(), thread.id));
         }
         if self.rows.len() > start {
-            self.projects.push((start, title.into()));
+            self.projects.push((start, title.clone()));
+        }
+        for thread in history {
+            let key = SharedString::from(format!("{machine}/{}", thread.id.0));
+            if self.targets.contains_key(&key) {
+                continue;
+            }
+            self.history.push(HistoryRow { key: key.clone(), title: thread.title.into(), project: title.clone(), updated: thread.touched_at_ms });
+            self.targets.insert(key, (place.clone(), thread.id));
         }
     }
 
@@ -225,6 +250,7 @@ impl Phone {
         let chats = fleet.chats().borrow();
         let drawer = &mut self.drawer;
         drawer.rows.clear();
+        drawer.history.clear();
         drawer.projects.clear();
         drawer.machines.clear();
         drawer.targets.clear();
@@ -236,12 +262,14 @@ impl Phone {
             let start = drawer.rows.len();
             for project in projects {
                 let threads = agents.dots(id, Some(project), &project.dir, &chats, false, cx);
+                let history = agents.history(id, Some(project), &project.dir, cx);
                 let place = Place::Project { machine: id.clone(), project: project.clone() };
-                drawer.group(id, format!("{} · {}", project.name, profile.name), place, threads);
+                drawer.group(id, format!("{} · {}", project.name, profile.name), place, threads, history);
             }
             if let Some(home) = lead_folder(session) {
                 let threads = agents.dots(id, None, Path::new(&home), &chats, false, cx);
-                drawer.group(id, format!("Lead · {}", profile.name), Place::Lead { machine: id.clone(), home }, threads);
+                let history = agents.history(id, None, Path::new(&home), cx);
+                drawer.group(id, format!("Lead · {}", profile.name), Place::Lead { machine: id.clone(), home }, threads, history);
             }
             if drawer.rows.len() > start {
                 drawer.machines.push((start, profile.name.clone().into()));
@@ -254,6 +282,7 @@ impl Phone {
             }
         }
         drop(chats);
+        drawer.history.sort_by(|a, b| b.updated.cmp(&a.updated).then_with(|| b.key.cmp(&a.key)));
         drawer.git.retain(|id, _| watches.iter().any(|(machine, ..)| machine == id));
         for (machine, store, revisions) in watches {
             if drawer.git.get(&machine).is_some_and(|watch| watch.store == store && watch.revisions == revisions) {
@@ -263,6 +292,13 @@ impl Phone {
             drawer.git.insert(machine, GitWatch { store, revisions, files: BTreeMap::new(), branches: BTreeMap::new(), _poll: poll });
         }
         cx.notify();
+    }
+
+    pub(super) fn open_drawer(&mut self, cx: &mut Context<Self>) {
+        self.drawer.open = true;
+        self.drawer.pan = None;
+        self.leaving = None;
+        self.refresh_drawer(cx);
     }
 
     pub(super) fn close_drawer(&mut self, cx: &mut Context<Self>) {
@@ -277,7 +313,7 @@ impl Phone {
         }
         // A host update may have removed the thread since the press began.
         let Some((place, thread)) = self.drawer.targets.get(key).cloned() else { return };
-        self.show_thread(place, thread, window, cx);
+        self.show_thread((*place).clone(), thread, window, cx);
     }
 
     pub(super) fn show_thread(&mut self, place: Place, thread: ThreadId, window: &mut Window, cx: &mut Context<Self>) {
@@ -308,6 +344,10 @@ impl Phone {
         }
         if reveal == 0. && !self.drawer.active() {
             self.drawer.git.clear();
+            self.drawer.search = None;
+            self.drawer.history.clear();
+            self.drawer.rows.clear();
+            self.drawer.targets.clear();
             return None;
         }
         let focus = self.drawer.focus.get_or_insert_with(|| cx.focus_handle()).clone();
@@ -317,6 +357,9 @@ impl Phone {
             window.defer(cx, move |window, cx| target.focus(window, cx));
         }
         let phone = cx.entity().downgrade();
+        let search = self.drawer.search.get_or_insert_with(|| ThreadSearch::new(window, cx, |phone| phone.drawer.search.as_mut()));
+        let input = search.input().large();
+        let scrollbar = search.scrollbar();
         let grouping = ui::icon_segments(
             "thread-grouping",
             "Group active threads by",
@@ -344,12 +387,16 @@ impl Phone {
                 let _ = phone.update(cx, |phone, cx| phone.close_drawer(cx));
             });
         let panel = v_flex()
-            .id("thread-drawer-panel").role(Role::Dialog).aria_label("Active threads").test_support()
+            .id("thread-drawer-panel").role(Role::Dialog).aria_label("Threads").test_support()
             .absolute().top_0().bottom_0().left(width * (reveal - 1.)).w(width)
             .overflow_hidden().occlude().rounded_r(px(16.))
             .bg(color(ColorRole::SURFACE_CONTAINER_LOW))
-            .child(div().flex().flex_none().justify_end().px(px(12.)).py(px(8.)).child(grouping))
-            .child(ThreadList(cx.entity()));
+            .child(div().id("drawer-search").test_support().flex_none().px(px(12.)).pt(px(12.)).child(input))
+            .child(h_flex().flex_none().items_center().px(px(12.)).py(px(8.)).gap(px(8.))
+                .child(div().flex_1().min_w_0().truncate().text_size(px(15.)).font_weight(FontWeight::SEMIBOLD).child("Active threads"))
+                .child(grouping))
+            .child(ThreadList(cx.entity()))
+            .child(scrollbar);
         let sheet = Sheet::new(cx)
             .focus_handle(focus)
             .overlay_interactive(false)
@@ -414,25 +461,34 @@ impl RenderOnce for ThreadList {
     fn render(self, _: &mut Window, cx: &mut App) -> impl IntoElement {
         let drawer = &self.0.read(cx).drawer;
         let palette = agent_chat_ui::theme::Palette::of(cx);
+        let search = drawer.search.as_ref().expect("mounted drawer has search");
+        let query = search.query(cx);
         let mut list = v_flex()
             .id(("active-thread-list", drawer.grouping as usize))
             .flex_1()
             .min_h_0()
             .overflow_y_scroll()
+            .track_scroll(search.scroll())
             .restrict_scroll_to_axis()
             .px(px(8.))
             .pb(px(12.));
-        if drawer.rows.is_empty() {
-            return list.child(div().p(px(12.)).text_color(palette.muted_foreground).child("No active threads"));
-        }
         let sections: &[_] = match drawer.grouping {
             Grouping::List => &[],
             Grouping::Project => &drawer.projects,
             Grouping::Machine => &drawer.machines,
         };
         let mut sections = sections.iter().peekable();
+        let mut pending_heading = None;
+        let mut has_active = false;
         for (index, row) in drawer.rows.iter().enumerate() {
             if let Some((_, heading)) = sections.next_if(|(at, _)| *at == index) {
+                pending_heading = Some(heading);
+            }
+            if !ThreadSearch::matches(&query, &row.title, &row.project) {
+                continue;
+            }
+            has_active = true;
+            if let Some(heading) = pending_heading.take() {
                 list = list.child(
                     div()
                         .id(("thread-section", index))
@@ -486,6 +542,46 @@ impl RenderOnce for ThreadList {
                         let _ = phone.update(cx, |phone, cx| phone.select_thread(&key, window, cx));
                     }),
             );
+        }
+        let mut history = drawer.history.iter().filter(|row| ThreadSearch::matches(&query, &row.title, &row.project)).peekable();
+        if history.peek().is_none() {
+            if !has_active {
+                list = list.child(ui::note("No threads found", palette.muted_foreground, &super::colors::Palette::of(cx)));
+            }
+            return list;
+        }
+        list = list.child(ui::section("Closed threads", &super::colors::Palette::of(cx)).flex_none());
+        for row in history.by_ref().take(search.limit()) {
+            let phone = self.0.downgrade();
+            let key = row.key.clone();
+            let id = ElementId::NamedChild(ElementId::from("closed-threads").into(), key.clone());
+            list = list.child(
+                TileScale::Compact.button(id, [true; 4])
+                    .accessibility_label(row.title.clone()).aria_description(row.project.clone())
+                    .h(px(60.)).flex_none().py_0().px(px(12.)).gap(px(12.)).rounded_full()
+                    .bg(gpui_kit::transparent_black())
+                    .child(Icon::new(IconName::Clock).small().text_color(palette.muted_foreground))
+                    .child(v_flex().min_w_0().flex_1().gap(px(2.))
+                        .child(div().truncate().text_size(px(14.)).child(row.title.clone()))
+                        .child(div().truncate().text_size(px(12.)).text_color(palette.muted_foreground).child(row.project.clone())))
+                    .on_click(move |_, window, cx| {
+                        let _ = phone.update(cx, |phone, cx| phone.select_thread(&key, window, cx));
+                    }),
+            );
+        }
+        if history.next().is_some() {
+            let phone = self.0.downgrade();
+            list = list.child(TileScale::Compact.button("drawer-load-more", [true; 4])
+                .accessibility_label("Load more").flex_none().h(px(48.)).justify_center().rounded_full()
+                .child("Load more")
+                .on_click(move |_, _, cx| {
+                    let _ = phone.update(cx, |phone, cx| {
+                        if let Some(search) = &mut phone.drawer.search {
+                            search.load_more();
+                            cx.notify();
+                        }
+                    });
+                }));
         }
         list
     }

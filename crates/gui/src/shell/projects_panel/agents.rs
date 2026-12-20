@@ -5,7 +5,7 @@
 use std::collections::HashMap;
 use std::path::Path;
 
-use agent_chat_ui::active::{ActiveDot, ActiveThread, is_working};
+use agent_chat_ui::active::{ActiveDot, ActiveThread, ThreadSet, is_working};
 use agent_chat_ui::project_threads::ChatScope;
 use agent_chat_ui::store::{AppStore, Open};
 use code_code_chat::link::Opener;
@@ -64,7 +64,7 @@ impl AgentWatch {
     /// The row highlights the selected thread, so every dot shows agent status.
     /// Active threads come first, followed by others at work, including those
     /// the project started in other folders.
-    pub(super) fn dots(&self, project: &ProjectEntry, active: &[ActiveThread], elsewhere: &[String], cx: &App) -> Vec<ActiveDot> {
+    pub(super) fn dots(&self, project: &ProjectEntry, set: ThreadSet, active: &[ActiveThread], elsewhere: &[String], cx: &App) -> Vec<ActiveDot> {
         let Some(watched) = self.hosts.get(&project.machine()) else {
             return Vec::new();
         };
@@ -76,6 +76,10 @@ impl AgentWatch {
                 same_path(Path::new(&listed.root_path), project.dir())
             }
         };
-        watched.store.read(cx).dots_of(&scope, in_folder, active, elsewhere, None)
+        let store = watched.store.read(cx);
+        match set {
+            ThreadSet::Active => store.dots_of(&scope, in_folder, active, elsewhere, None),
+            ThreadSet::History => store.history_of(&scope, in_folder, elsewhere),
+        }
     }
 }

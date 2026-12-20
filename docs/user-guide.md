@@ -98,8 +98,11 @@ Open a nested folder separately to use its own Makefile.
   and where it works (the project folder or its own worktree).
   The dots in the title bar cover all open projects, even when the Projects panel is hidden
   or filtered. The selected thread comes first, followed by the others in order of most recent activity.
-  Hover over the dots to see each active thread with its project and, for remote
-  projects, its machine. Click the dots to keep the menu open until you click elsewhere.
+  Click the dots or choose **View: Switch Threads...** in the command palette to search
+  by title, project or machine. Below the active threads, **Load more** shows six more
+  closed threads at a time. Select one to reopen it.
+  Hold **Ctrl** and press **Tab** to cycle through active threads, or **Shift+Tab** to go
+  backwards. Release **Ctrl** to open the highlighted thread or press **Escape** to cancel.
   Choose a thread to switch to its project and workspace. If Chat is hidden, it stays hidden.
   Click **+** to the right of the dots to start a thread in the current project and show Chat.
   The **+** is also available when there are no active threads.
@@ -499,7 +502,7 @@ After a failed build, double-click an error line in the Build tab to jump to it.
 | F4 / Shift+F4 | Next / previous search result |
 | Ctrl+Shift+E / Ctrl+Shift+G | Show Solution Explorer / Changes (git) |
 | Ctrl+F4 | Close tab |
-| Ctrl+Tab / Ctrl+Shift+Tab | Next / previous tab |
+| Ctrl+Tab / Ctrl+Shift+Tab | Next / previous active thread |
 | Alt+Left / Alt+Right | Back / forward through the current project's editor locations |
 | Alt+1 … Alt+9 | Show that project of the chosen machine: holding Alt numbers its projects on their tiles; at first it is the shown project's machine |
 | Alt+Up / Alt+Down | While Alt is held: choose the previous / next machine of the Projects panel, expanding it |

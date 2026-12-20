@@ -46,9 +46,10 @@ JavaScript code intelligence from TypeScript's. Runs on Windows and Linux.
   a Chat panel right of the Projects panel with the project's conversation with Claude Code,
   Codex or another agent working in its folder: streaming answers, tool calls, approvals and
   questions, a composer with files, images, `/` commands and `@` mentions, the model picker
-  and find (Ctrl+F). The dots in the title bar open a menu of active threads across all open
-  projects. Choose a thread to switch to its project and workspace, or click its **×** to close
-  it. The **+** to the right of the dots starts a thread in the current project.
+  and find (Ctrl+F). Click the dots in the title bar to search active and closed threads across
+  open projects. Hold Ctrl and press Tab or Shift+Tab to cycle through active threads.
+  Release Ctrl to switch to the highlighted thread and its workspace. Click **×** to close a thread.
+  The **+** to the right of the dots starts a thread in the current project.
   The agents run in agent-chat's host on the project's machine, so for a project
   of another machine only messages and events cross the network and typing never waits for
   it. The chat comes from agent-chat, which takes it from
@@ -126,7 +127,8 @@ JavaScript code intelligence from TypeScript's. Runs on Windows and Linux.
 | Ctrl+Shift+F | Search in all files |
 | F4 / Shift+F4 | Next / previous search result |
 | Ctrl+Shift+E / Ctrl+Shift+G | Show Solution Explorer / Changes |
-| Ctrl+F4, Ctrl+Tab | Close tab, next tab |
+| Ctrl+F4 | Close tab |
+| Ctrl+Tab / Ctrl+Shift+Tab | Next / previous active thread |
 | Alt+Left / Alt+Right | Navigate back / forward through editor locations in the current project |
 | Alt+1 … Alt+9 / Alt+Up / Alt+Down | Show a machine's 1st…9th project (numbered on their tiles while Alt is held) / choose the previous / next machine |
 | Ctrl+` / Ctrl+Shift+` | Toggle terminal panel / new terminal |
