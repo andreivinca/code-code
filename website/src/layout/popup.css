@@ -1,0 +1,20 @@
+.popup,
+.dismiss {
+  position: absolute;
+  inset: 0;
+  z-index: 4;
+}
+.popup {
+  inset: 34px auto auto 6px;
+  background: #29292c;
+  border: var(--border);
+  padding: 5px;
+  border-radius: 8px;
+  width: 195px;
+  box-shadow: 0 10px 25px #0007;
+}
+.popup button {
+  justify-content: space-between;
+  width: 100%;
+  padding: 7px 12px;
+}

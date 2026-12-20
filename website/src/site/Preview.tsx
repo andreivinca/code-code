@@ -1,0 +1,98 @@
+import { useEffect, useRef, useState } from "react";
+import { Expand, RotateCcw } from "lucide-react";
+
+const modes = [
+  {
+    id: "chat",
+    label: "Chat",
+    src: "./demo.html?chat",
+    hint: "Pick a thread in Projects or open a file in Explorer to bring up the editor.",
+  },
+  {
+    id: "workspace",
+    label: "All panels",
+    src: "./demo.html",
+    hint: "Open a file in Explorer or click the five dots to switch threads.",
+  },
+  {
+    id: "debug",
+    label: "Debug",
+    src: "./demo.html?debug",
+    hint: "Try Step over in Debug, then open Watch and enter stations.Length.",
+  },
+] as const;
+export type PreviewMode = (typeof modes)[number]["id"];
+
+export function Preview({ preset = "chat" }: { preset?: PreviewMode }) {
+  const frame = useRef<HTMLDivElement>(null);
+  const [width, measure] = useState(0);
+  const [mode, select] = useState(() => modes.find((m) => m.id === preset)!);
+  const [session, reset] = useState(0);
+  useEffect(() => {
+    const resize = new ResizeObserver(([entry]) =>
+      measure(entry.contentRect.width),
+    );
+    resize.observe(frame.current!);
+    return () => resize.disconnect();
+  }, []);
+  const compact = width < 620;
+  const scrollPanels = compact && mode.id === "workspace";
+  const scale = compact ? 1 : Math.min(1, width / 1260);
+  const height = compact ? 540 : 740;
+  return (
+    <div className="preview" id="demo">
+      <div className="previewHead">
+        <strong>
+          <i />
+          <span>Interactive</span> demo
+        </strong>
+        <div>
+          {modes.map((item) => (
+            <button
+              key={item.id}
+              aria-pressed={mode === item}
+              onClick={() => select(item)}
+            >
+              {item.label}
+            </button>
+          ))}
+        </div>
+        <button title="Reset demo" onClick={() => reset(session + 1)}>
+          <RotateCcw />
+        </button>
+        <a
+          href={mode.src}
+          target="_blank"
+          rel="noreferrer"
+          title="Open full demo"
+        >
+          <Expand />
+        </a>
+      </div>
+      <div
+        className={scrollPanels ? "frame scrollPanels" : "frame"}
+        ref={frame}
+        style={{ height: Math.round(height * scale) }}
+      >
+        {width > 0 && (
+          <iframe
+            key={session + mode.id}
+            title="Interactive code-code IDE"
+            src={mode.src}
+            style={{
+              width: scrollPanels ? 1260 : width / scale,
+              height,
+              transform: "scale(" + scale + ")",
+            }}
+          />
+        )}
+      </div>
+      <p>
+        {scrollPanels
+          ? "Swipe sideways to explore all five panels."
+          : mode.hint}{" "}
+        <span>Simulated locally. Resetting clears edits.</span>
+      </p>
+    </div>
+  );
+}

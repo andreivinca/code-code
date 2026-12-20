@@ -1,0 +1,65 @@
+.threadPalette {
+  margin: clamp(44px, 6dvh, 72px) auto 0;
+  padding: 0;
+  width: min(640px, 96vw);
+  border: var(--border);
+  border-radius: 10px;
+  background: #252526;
+  color: var(--light);
+  box-shadow: 0 14px 36px #0006;
+}
+.threadPalette::backdrop {
+  background: transparent;
+}
+.threadPalette label {
+  height: 40px;
+  padding: 0 13px;
+  color: var(--muted);
+  border-bottom: var(--border);
+}
+.threadPalette input {
+  flex: 1;
+  color: var(--light);
+}
+.threadPalette [role="listbox"] {
+  max-height: min(440px, 70dvh);
+  overflow: auto;
+  padding: 4px;
+  scrollbar-width: thin;
+}
+.threadPalette button {
+  width: 100%;
+  height: 32px;
+  gap: 10px;
+  justify-content: flex-start;
+  padding: 0 10px;
+  font-size: 12px;
+}
+.threadPalette button[aria-selected="true"] {
+  background: #3a3a41;
+  color: white;
+}
+.threadPalette span {
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.threadPalette small {
+  margin-left: auto;
+  color: #aaa;
+  flex: none;
+}
+.threadPalette .logo {
+  width: 18px;
+}
+.threadPalette svg:last-of-type:not(:first-child) {
+  color: #b4a1ff;
+}
+.threadPalette p {
+  text-align: center;
+  color: #aaa;
+}
+@media (max-width: 899px) {
+  .threadPalette button {
+    height: 42px;
+  }
+}

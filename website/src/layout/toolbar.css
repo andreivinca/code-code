@@ -1,0 +1,114 @@
+.top {
+  height: 34px;
+  background: linear-gradient(#252525, #2d2d2f);
+  padding: 0 10px 0 6px;
+  gap: 4px;
+  color: #fafafa;
+  flex: none;
+}
+.aiBar > button:first-child svg {
+  width: 12px;
+}
+.top .purple {
+  gap: 2px;
+  color: #bbaef4;
+  padding: 2px;
+}
+.top .purple svg {
+  width: 10px;
+}
+.threadSwitch {
+  display: flex;
+  background: #ffffff13;
+  margin-left: auto;
+  border-radius: 16px 7px 7px 16px;
+  padding: 0 9px;
+  gap: 5px;
+  height: 28px;
+  align-items: center;
+}
+.threadSwitch:hover,
+.threadSwitch[aria-expanded="true"] {
+  background: #ffffff23;
+}
+.dot {
+  display: inline-block;
+  width: 8px;
+  height: 8px;
+  border-radius: 50%;
+  background: var(--accent);
+  flex: none;
+}
+.dot.outline {
+  border: 1px solid #999;
+  background: transparent;
+}
+.threadSwitch .dot:first-child,
+.leadHead .dot {
+  background: #ddd;
+  border: none;
+}
+.plus,
+.leadHead button {
+  width: 28px;
+  height: 28px;
+  background: #ffffff12;
+  border-radius: 6px 15px 15px 6px;
+}
+.top .plus {
+  margin-left: -2px;
+  margin-right: 3px;
+}
+.top .tabs {
+  flex: 1;
+}
+.tabs {
+  gap: 2px;
+  overflow: auto;
+  scrollbar-width: none;
+  align-items: end;
+  height: 100%;
+  padding: 4px 7px 0;
+}
+.tab {
+  padding: 0 4px 0 6px;
+  gap: 0;
+  flex: none;
+  border-radius: 9px 9px 0 0;
+  font-size: 12px;
+  height: 100%;
+  color: #aaa;
+}
+.active {
+  background: #1e1e1e;
+  color: #ddd;
+}
+.tab svg {
+  width: 11px;
+}
+.tab button:last-child {
+  color: #999;
+}
+.config {
+  flex-shrink: 1;
+  background: #ffffff09;
+  margin-right: 8px;
+  font-size: 12px;
+  border-radius: 8px;
+}
+.config svg:first-child,
+.purple {
+  color: #a48af5;
+}
+.configMode {
+  flex: none;
+  color: #999;
+  border-left: var(--border);
+  padding-left: 6px;
+}
+.run {
+  color: #46db4a;
+}
+.run svg {
+  width: 12px;
+}

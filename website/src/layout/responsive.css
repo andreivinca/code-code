@@ -1,0 +1,144 @@
+@media (min-width: 900px) and (max-width: 1240px) {
+  .Lead .tools > button:first-child,
+  .machine button:first-of-type,
+  .steps small {
+    display: none;
+  }
+  .history {
+    font-size: 14px;
+    padding: 0 6% 14px;
+  }
+  .views {
+    gap: 2px;
+    font-size: 11px;
+    justify-content: space-around;
+  }
+  .views button {
+    padding: 2px;
+  }
+  .machine {
+    padding-left: 5px;
+    gap: 2px;
+  }
+  .nested {
+    margin-left: 10px;
+  }
+}
+@media (max-width: 899px) {
+  footer {
+    height: 44px;
+    justify-content: space-around;
+  }
+  footer span,
+  footer .spacer,
+  .config,
+  .top:has(.tabs) .aiBar > span,
+  .top:has(.tabs) .aiBar > .purple {
+    display: none;
+  }
+  footer button {
+    width: 18%;
+    height: 34px;
+  }
+  .top {
+    height: 42px;
+  }
+  .top .tabs {
+    flex: 1;
+  }
+  .history {
+    padding: 0 6% 20px;
+  }
+  .composer {
+    height: 106px;
+  }
+  .steps small {
+    font-size: 10px;
+  }
+  .head {
+    height: 42px;
+  }
+  .row {
+    height: 32px;
+  }
+}
+.popup.branch {
+  left: auto;
+  right: 30%;
+  top: 68px;
+}
+.popup.projects {
+  left: 15%;
+  top: 68px;
+}
+section {
+  container-type: inline-size;
+}
+@container (max-width:185px) {
+  .leadHead {
+    font-size: 11px;
+  }
+  .leadHead button + button {
+    margin-right: 2px;
+  }
+  .empty {
+    font-size: 15px;
+  }
+  .tools > button:first-child {
+    display: none;
+  }
+}
+@container (max-width:310px) {
+  .tools small,
+  .steps small,
+  .machine button:first-of-type {
+    display: none;
+  }
+  .machine {
+    padding-left: 6px;
+    gap: 3px;
+  }
+  .previous {
+    font-size: 10px;
+  }
+}
+@container (max-width:245px) {
+  .tools > button:has(.lucide-wand-sparkles) {
+    display: none;
+  }
+  .machine > svg {
+    margin-right: 0;
+  }
+}
+@media (max-width: 899px) {
+  .popup.branch,
+  .popup.projects {
+    top: 84px;
+    right: 8px;
+    left: auto;
+  }
+}
+@media (max-width: 899px) {
+  .top:has(.tabs) .plus {
+    display: none;
+  }
+}
+
+.split .top .aiBar {
+  container-type: inline-size;
+}
+@container (max-width:265px) {
+  .aiBar > span,
+  .aiBar > .purple {
+    display: none;
+  }
+}
+@container (max-width:145px) {
+  .aiBar .threadSwitch {
+    padding: 0 6px;
+    gap: 3px;
+  }
+  .aiBar .threadSwitch i:nth-child(n + 4) {
+    display: none;
+  }
+}

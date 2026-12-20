@@ -1,0 +1,90 @@
+* {
+  box-sizing: border-box;
+  min-width: 0;
+}
+:root {
+  color-scheme: dark;
+  --border: 1px solid #404047;
+  --light: #ddd;
+  --muted: #9c9c9c;
+  --panel: #202020;
+  --accent: #9180e5;
+  font:
+    13.5px Inter,
+    sans-serif;
+  color: var(--light);
+}
+main {
+  display: grid;
+  grid-template-rows: auto minmax(0, 1fr) auto;
+  height: 100dvh;
+  overflow: hidden;
+  background: #191919;
+}
+button,
+input,
+textarea,
+select {
+  background: none;
+  color: inherit;
+  font: inherit;
+  border: 0;
+  padding: 0;
+}
+button,
+label,
+.top,
+.head,
+footer,
+.tabs,
+.tab,
+.tools,
+.machine,
+summary,
+.previous,
+.shell,
+footer span {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  white-space: nowrap;
+}
+button {
+  cursor: pointer;
+  justify-content: center;
+  flex: none;
+  border-radius: 5px;
+  padding: 5px;
+  color: inherit;
+}
+button:hover,
+summary:hover,
+label:has(select):hover {
+  background: #ffffff10;
+  color: white;
+}
+button:active {
+  background: #ffffff20;
+}
+button:focus-visible,
+summary:focus-visible {
+  outline: 1px solid var(--accent);
+  outline-offset: -1px;
+}
+input,
+textarea {
+  outline: none;
+}
+textarea {
+  resize: none;
+}
+svg,
+.logo {
+  width: 14px;
+  height: 14px;
+  flex: none;
+  stroke-width: 1.9;
+}
+.spacer {
+  flex: 1;
+}

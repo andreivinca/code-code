@@ -1,0 +1,33 @@
+footer {
+  height: 24px;
+  background: #6c60a7;
+  gap: 2px;
+  padding: 0 3px;
+  color: white;
+  font-size: 10px;
+  flex: none;
+}
+footer button {
+  padding: 2px 5px;
+  height: 20px;
+  border-radius: 4px;
+}
+footer button[aria-pressed="true"] {
+  background: #ffffff36;
+}
+footer button:hover {
+  background: #ffffff55;
+}
+footer svg {
+  width: 16px;
+  height: 16px;
+}
+footer span {
+  margin: 0 8px;
+  white-space: pre;
+  overflow: hidden;
+  gap: 3px;
+}
+footer span svg {
+  width: 10px;
+}

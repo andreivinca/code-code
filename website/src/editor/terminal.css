@@ -1,0 +1,37 @@
+.terminal {
+  display: flex;
+  flex-direction: column;
+  height: 35.5%;
+  border-top: var(--border);
+}
+.terminal .tabs {
+  height: 35px;
+  background: #2c2c2e;
+  flex: none;
+}
+.console {
+  padding: 7px 9px;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  flex: 1;
+  cursor: text;
+}
+.console strong {
+  color: #ff9933;
+}
+.console span {
+  color: #70d7ff;
+}
+.console em {
+  font-style: normal;
+  color: #19ae13;
+}
+.console input {
+  width: calc(100% - 55px);
+}
+.console span {
+  word-break: break-all;
+}
+.console input:placeholder-shown:not(:focus)::placeholder {
+  color: #ddd;
+}

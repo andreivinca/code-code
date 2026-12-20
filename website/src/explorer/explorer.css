@@ -1,0 +1,61 @@
+.views {
+  padding: 0 6px;
+  gap: 8px;
+}
+.views button {
+  position: relative;
+  height: 100%;
+  flex-shrink: 1;
+}
+.views .current {
+  color: #ddd;
+}
+.current:after {
+  content: "";
+  height: 2px;
+  background: var(--accent);
+  position: absolute;
+  bottom: 0;
+  left: 4px;
+  right: 4px;
+  border-radius: 3px;
+}
+.actions {
+  justify-content: end;
+}
+.actions svg {
+  width: 12px;
+}
+.row {
+  height: 22px;
+  border-radius: 0;
+  padding: 0 5px;
+  gap: 3px;
+}
+.row svg,
+.row .logo {
+  width: 12px;
+  color: #bbb;
+}
+.row svg:first-child:not(:only-of-type) {
+  width: 10px;
+  color: #999;
+}
+.gold,
+.folder,
+.row svg.gold {
+  color: #dfb46c;
+}
+.row .logo {
+  color: #ef996b;
+}
+.row svg.red {
+  color: #fa5638;
+}
+.row svg.purple {
+  color: #aa78db;
+}
+.Explorer p {
+  padding: 0 10px;
+  color: #999;
+}

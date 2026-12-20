@@ -1,0 +1,165 @@
+.projectsHead,
+.filter,
+.views,
+.actions {
+  font-size: 11.8px;
+  color: var(--muted);
+}
+.projectsHead button,
+.actions button {
+  color: white;
+}
+.filter {
+  padding: 0 9px;
+}
+.filter input {
+  width: 100%;
+  color: #ddd;
+}
+.filter svg {
+  width: 10px;
+}
+::placeholder {
+  color: #999;
+  opacity: 1;
+}
+.scroll,
+.history,
+.console {
+  overflow: auto;
+  scrollbar-width: thin;
+  scrollbar-color: #555 transparent;
+}
+.projectList {
+  padding: 5px 6px;
+}
+.project,
+.thread,
+.row {
+  width: 100%;
+  justify-content: flex-start;
+  overflow: hidden;
+}
+.project {
+  height: 40px;
+  padding: 0 15px 0 10px;
+  gap: 10px;
+  border-radius: 8px;
+}
+.project > svg {
+  width: 12px;
+}
+.badge {
+  width: 26px;
+  height: 26px;
+  flex: none;
+  border-radius: 7px;
+  display: grid;
+  place-items: center;
+  background: #40392f;
+}
+.badge svg {
+  width: 15px;
+  height: 15px;
+}
+.logo {
+  display: inline-block;
+  background: currentColor;
+  mask: center/contain no-repeat;
+}
+.badge.rust {
+  background: #ed9970;
+}
+.badge.rust .logo {
+  color: #212020;
+}
+.badge.go {
+  background: #193b42;
+}
+.badge.dotnet {
+  background: #332c4b;
+}
+.logo.rust {
+  color: #ed9970;
+}
+.logo.go,
+.row .logo.go {
+  color: #53d9ed;
+  width: 20px;
+}
+.logo.dotnet,
+.row .logo.dotnet {
+  color: #ad91ff;
+}
+.badge .logo {
+  width: 16px;
+  height: 16px;
+}
+.badge .logo.go {
+  width: 21px;
+}
+.project small {
+  color: #999;
+  font-size: 10px;
+}
+.projectName {
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+@container (max-width:235px) {
+  .project small {
+    display: none;
+  }
+}
+.thread {
+  height: 26px;
+  font-size: 11.8px;
+  gap: 19px;
+  padding: 0 8px 0 19px;
+  margin: 3px 0;
+  border-radius: 6px;
+}
+.thread span,
+.row span,
+.chatHead span {
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.selected {
+  background: #37373d;
+  color: #fafafa;
+}
+.machine {
+  height: 34px;
+  border: var(--border);
+  border-radius: 8px;
+  background: #242525;
+  font-size: 11.5px;
+  padding: 0 6px 0 16px;
+  margin: 8px 0 2px;
+  overflow: hidden;
+}
+.machine:first-of-type {
+  color: #999;
+}
+.machine > svg {
+  margin-right: 10px;
+}
+.machine i {
+  width: 6px;
+  height: 6px;
+  background: #51c857;
+  border-radius: 50%;
+}
+.machine button {
+  font-size: 10px;
+  color: white;
+}
+.machine button svg {
+  width: 12px;
+}
+.nested {
+  border-left: var(--border);
+  margin-left: 23px;
+  padding-left: 8px;
+}
