@@ -1,4 +1,4 @@
-// Taken from Agentloft (https://github.com/agentloft/agentloft, Apache-2.0) at 3a35dcf: crates/loft-core/src/limits.rs, unchanged.
+// Taken from Agentloft (https://github.com/agentloft/agentloft, Apache-2.0) at 3a35dcf: crates/loft-core/src/limits.rs.
 //! Threads their agent's usage limit stopped (`Thread::limit`) carry on
 //! when the limit resets, if they were told to: each on its own
 //! (`Request::ResumeAtReset`) or all of them (`threads.resume_at_reset`).
@@ -40,20 +40,6 @@ impl Core {
     /// Start the scheduler: it sleeps until the next reset (or a change
     /// wakes it) and tells the threads whose limit has reset to carry on.
     pub fn spawn_limit_resumes(self: &Arc<Self>) -> tokio::task::JoinHandle<()> {
-        // What was waiting when the daemon last stopped.
-        match self.with_store(|s| s.threads()) {
-            Ok(threads) => {
-                let mut resumes = lock(&self.limit_resumes);
-                for t in threads {
-                    if t.status != ThreadStatus::Archived
-                        && let Some(at) = t.limit.filter(|l| l.resume).and_then(|l| l.resets_at_ms)
-                    {
-                        resumes.insert(t.id, at);
-                    }
-                }
-            }
-            Err(err) => tracing::warn!(err = %err.message, "limit resumes: read failed"),
-        }
         let core = Arc::downgrade(self);
         let wake = self.limit_wake.clone();
         tokio::spawn(async move {

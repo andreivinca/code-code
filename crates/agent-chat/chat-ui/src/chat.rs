@@ -129,6 +129,8 @@ pub struct ChatView {
     progress: Option<String>,
     /// The list of threads or one thread's chat.
     screen: Screen,
+    /// Keep the list offset while the conversation replaces it.
+    thread_list_scroll: gpui_kit::ScrollHandle,
     /// The list's search box.
     search: Option<Entity<InputState>>,
     /// What the program that shows the chat puts at the end of the top row
@@ -211,6 +213,7 @@ impl ChatView {
             work_seen: HashMap::new(),
             work_shown: None,
             progress: None,
+            thread_list_scroll: Default::default(),
             screen: if phone && on_list { Screen::Threads } else { Screen::Chat },
             search,
             header_end: None,

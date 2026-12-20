@@ -252,8 +252,8 @@ pub struct Thread {
     /// switched it since. `None` outside Git and before its first turn.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub seen_branch: Option<String>,
-    /// Latest question answered by a normal message, even after the turn
-    /// ends. Only its preview travels with the thread. Choices stay in chat.
+    /// Question answered by a normal message. It survives the turn only as
+    /// the last assistant message. Choices stay in chat.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub async_question: Option<Box<RuntimeRequest>>,
 }

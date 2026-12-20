@@ -613,9 +613,10 @@ impl Render for ProjectScreen {
             Some(thread) => ElementId::from(format!("thread-{}", thread.0)),
             None => ElementId::from(("project-page", self.page as usize)),
         };
+        let guard = code_code_touch_kit::page_scroll_guard(destination.clone(), window, cx);
         let content = page_enter(destination, div().flex_1().min_h_0().children(shown));
         let bar = self.bar(window, &p, cx);
-        v_flex().size_full().child(content).children(bar)
+        v_flex().size_full().child(guard).child(content).children(bar)
     }
 }
 

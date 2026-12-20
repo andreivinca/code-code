@@ -2,6 +2,7 @@
 //! Dismissing a banner only hides it here and never sends an answer.
 
 use std::path::Path;
+use std::time::Duration;
 
 use agent_chat_ui::store::request_in;
 use code_code_core::paths::same_path;
@@ -67,6 +68,7 @@ impl Phone {
     /// Keep a stable order even if the hosts deliver snapshots in different orders.
     pub(super) fn refresh_notices(&mut self, cx: &mut Context<Self>) {
         let fleet = self.fleet.read(cx);
+        let chats = fleet.chats().borrow();
         let agents = &self.home.read(cx).agents;
         let mut notices = Vec::new();
         for profile in fleet.profiles().machines() {
@@ -76,6 +78,7 @@ impl Phone {
             let Some(store) = agents.store(id) else { continue };
             let store = store.read(cx);
             for request in store.pending_requests() {
+                if chats.dismissed(id, request.id.as_str()) { continue; }
                 let Some(thread) = store.workspace.thread(&request.thread_id) else { continue };
                 let Some(folder) = store.workspace.projects.iter().find(|p| p.id == thread.project_id) else { continue };
                 let root = Path::new(&folder.root_path);
@@ -99,6 +102,7 @@ impl Phone {
                 });
             }
         }
+        drop(chats);
         notices.sort_by(|a, b| a.request.opened_at_ms.cmp(&b.request.opened_at_ms).then(a.key.cmp(&b.key)));
         if notices != self.notices {
             self.notices = notices;
@@ -107,9 +111,9 @@ impl Phone {
     }
 
     fn open_notice(&mut self, key: &SharedString, window: &mut Window, cx: &mut Context<Self>) {
-        let Some(notice) = self.notices.iter_mut().find(|n| n.key == *key && n.state != State::Dismissed) else { return };
-        notice.state = State::Dismissed;
+        let Some(notice) = self.notices.iter().find(|n| n.key == *key && n.state != State::Dismissed) else { return };
         let (place, thread) = (notice.place.clone(), notice.request.thread_id.clone());
+        self.dismiss_notice(key, cx);
         if window.has_active_dialog(cx) {
             window.close_all_dialogs(cx);
         }
@@ -143,15 +147,15 @@ impl Phone {
     fn dismiss_notice(&mut self, key: &SharedString, cx: &mut Context<Self>) {
         if let Some(n) = self.notices.iter_mut().find(|n| n.key == *key) {
             n.state = State::Dismissed;
+            if let Err(err) = self.fleet.read(cx).chats().borrow_mut().dismiss(n.place.machine(), n.request.id.as_str()) {
+                tracing::warn!("couldn't save dismissed notification: {err:#}");
+            }
             cx.notify();
         }
     }
 
-    /// Keep the banner above the current screen without covering its controls.
-    pub(super) fn notification(&self, p: &Palette, window: &mut Window, cx: &mut Context<Self>) -> (Pixels, Option<AnyElement>) {
-        if self.notices.is_empty() {
-            return (px(0.), None);
-        }
+    /// Overlay the current screen without moving its content.
+    pub(super) fn notification(&mut self, p: &Palette, window: &mut Window, cx: &mut Context<Self>) -> (Pixels, Option<AnyElement>) {
         // Filter at render time so navigating away can reveal a still-open
         // request without waiting for another event from the host.
         let shown = self.screens.last().and_then(|screen| {
@@ -164,7 +168,18 @@ impl Phone {
                 *machine == n.place.machine() && *thread == n.request.thread_id
             })
         });
-        let Some(n) = pending.next() else { return (px(0.), None) };
+        let Some(n) = pending.next() else {
+            self.notice_timer = None;
+            return (px(0.), None);
+        };
+        // Start only when visible. Dropping the task cancels the previous timer.
+        if self.notice_timer.as_ref().is_none_or(|(key, _)| key != &n.key) {
+            let key = n.key.clone();
+            self.notice_timer = Some((key.clone(), cx.spawn(async move |phone, cx| {
+                cx.background_executor().timer(Duration::from_secs(5)).await;
+                let _ = phone.update(cx, |phone, cx| phone.dismiss_notice(&key, cx));
+            })));
+        }
         let count = pending.count() + 1;
         let kind = match n.request.kind {
             RequestKind::Question => "Question",
@@ -215,7 +230,7 @@ impl Phone {
             cx.listener(move |phone, _, _, cx| phone.dismiss_notice(&key, cx)),
             window, cx,
         );
-        let banner = div().relative().flex_none().h(height + px(12.)).mx(px(8.)).py(px(6.))
+        let banner = div().absolute().top(px(6.)).left(px(8.)).right(px(8.)).h(height)
             .child(deferred(surface).with_priority(100));
         (height + px(12.), Some(banner.into_any_element()))
     }

@@ -778,6 +778,26 @@ impl Core {
 
     // -- startup ------------------------------------------------------------
 
+    /// A nonblocking question can outlive its turn only as the last reply.
+    /// Check saved turns too, including questions kept by older hosts.
+    fn expire_question(&self, thread: &mut Thread) -> CoreResult<bool> {
+        let Some(question) = &thread.async_question else {
+            return Ok(false);
+        };
+        let latest = self.with_store(|s| {
+            s.find_item_newest_first(&thread.id, |item| match item.body {
+                loft_protocol::ItemBody::AssistantMessage { text }
+                    if item.parent_id.is_none() && !text.trim().is_empty() => Some(item.id),
+                _ => None,
+            })
+        })?;
+        if latest.is_some() && latest == question.item_id {
+            return Ok(false);
+        }
+        thread.async_question = None;
+        Ok(true)
+    }
+
     /// Crash recovery (PLAN §5.6): turns left running become interrupted,
     /// open approvals expire, streaming items are closed, threads go idle.
     pub fn recover(&self) -> CoreResult<usize> {
@@ -786,7 +806,7 @@ impl Core {
                 s.running_turns()?,
                 s.open_requests()?,
                 s.in_progress_items()?,
-                s.threads_needing_recovery()?,
+                s.threads()?,
             ))
         })?;
         let now = now_ms();
@@ -808,6 +828,11 @@ impl Core {
             events.push(Event::TurnUpdated { turn });
         }
         for mut thread in threads {
+            // Restore the scheduler from the same scan of saved threads.
+            if thread.status != ThreadStatus::Archived && thread.limit.is_some() {
+                self.limit_changed(&thread.id, thread.limit);
+            }
+            let expired = self.expire_question(&mut thread)?;
             let busy = matches!(
                 thread.status,
                 ThreadStatus::Running | ThreadStatus::WaitingApproval
@@ -820,7 +845,7 @@ impl Core {
                 thread.status = ThreadStatus::Idle;
                 thread.updated_at_ms = now;
             }
-            if busy || waiting || handed {
+            if busy || waiting || handed || expired {
                 thread.waiting_on.clear();
                 thread.handover = None;
                 events.push(Event::ThreadUpdated { thread });

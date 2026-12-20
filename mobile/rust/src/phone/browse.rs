@@ -200,7 +200,7 @@ impl BrowseScreen {
 }
 
 impl Render for BrowseScreen {
-    fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let p = Palette::of(cx);
         let name = self.machine.read(cx).profile().name.clone();
         let error = self.error.clone().map(|why| ui::note(why, p.danger, &p).id("open-error").test_support().into_any_element());
@@ -216,6 +216,12 @@ impl Render for BrowseScreen {
             Shown::Failed(why) => vec![ui::note(why.clone(), p.danger, &p).into_any_element()],
         };
         let header = ui::header(Some(ui::back(cx)), format!("Open on {name}"), None, &p);
-        ui::screen("browse", header, ui::page().children(error).children(shown))
+        let guard = match &self.shown {
+            Shown::Folder(listing, _) => Some(code_code_touch_kit::page_scroll_guard(
+                SharedString::from(listing.path.to_string_lossy().into_owned()), window, cx,
+            )),
+            _ => None,
+        };
+        ui::screen("browse", header, ui::page().children(guard).children(error).children(shown))
     }
 }

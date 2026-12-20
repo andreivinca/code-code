@@ -457,6 +457,8 @@ fn a_project_s_chat_lives_as_long_as_its_screen(cx: &mut TestAppContext) {
     let closed = fixture.machine.calls("CloseChat");
     fixture.tap("chat-back", cx);
     fixture.wait(thread, false, cx);
+    // Leaving the thread reveals its pending approval over the app bar.
+    fixture.tap("request-dismiss", cx);
     fixture.tap("chat-back", cx);
     fixture.wait("chat-back", true, cx);
     fixture.wait_until("the chat closed there", || fixture.machine.calls("CloseChat") > closed, cx);
@@ -569,6 +571,7 @@ fn a_project_shows_the_dots_of_its_threads_and_a_dot_opens_its_thread(cx: &mut T
     let ix = projects.iter().position(|project| project.name == PROJECT).unwrap();
     let dot = fixture.of_machine(&format!("{{id}}-project-{ix}-thread-{}", thread.0));
 
+    fixture.tap("request-dismiss", cx);
     fixture.tap(dot.clone(), cx);
     fixture.wait(SharedString::from(format!("{}-AllowOnce", open_request(&request).unwrap())), false, cx);
     let dir = projects[ix].dir.to_string_lossy().into_owned();
@@ -2458,12 +2461,73 @@ impl Fixture {
         fixture
     }
 
+    fn scroll(&self, phase: TouchPhase, dy: f32, cx: &mut TestAppContext) {
+        use gpui_kit::{ScrollDelta, ScrollEvent, ScrollSource, point, px};
+        cx.update_window(self.window, |_, window, cx| {
+            window.dispatch_event(PlatformInput::Scroll(ScrollEvent {
+                position: point(px(180.), px(250.)),
+                delta: ScrollDelta::Pixels(point(px(0.), px(dy))),
+                modifiers: Modifiers::none(),
+                touch_phase: phase,
+                source: ScrollSource::Touch,
+            }), cx);
+        }).unwrap();
+    }
+
     fn thread_list_top(&self, cx: &mut TestAppContext) -> Pixels {
         cx.update_window(self.window, |_, window, cx| {
             window.render_frame(cx);
             window.find("new-thread").bounds().top()
         }).unwrap()
     }
+}
+
+#[gpui_kit::test]
+fn back_to_threads_keeps_the_list_position_and_ignores_chat_momentum(cx: &mut TestAppContext) {
+    use TouchPhase::{Started, Moved, Ended};
+
+    let fixture = Fixture::scrolled_threads(cx);
+    fixture.finish_page_entrance(cx);
+    let scrolled = fixture.thread_list_top(cx);
+    let place = fixture.last(cx).unwrap();
+    let thread = fixture.runtime.block_on(Watcher::of(fixture.machine.host())).thread_id().clone();
+    cx.update_window(fixture.window, |_, window, cx| {
+        fixture.phone.update(cx, |phone, cx| phone.show_thread(place, thread, window, cx));
+    }).unwrap();
+    fixture.wait("model-picker", false, cx);
+    fixture.scroll(Started, 0., cx);
+    fixture.scroll(Moved, -60., cx);
+    fixture.scroll(Ended, 0., cx);
+    assert!(fixture.back(cx));
+    fixture.wait("new-thread", false, cx);
+    fixture.finish_page_entrance(cx);
+    let returned = fixture.thread_list_top(cx);
+    assert_eq!(returned, scrolled, "Back lost the list position");
+    for phase in [Moved, Moved, Ended] {
+        fixture.scroll(phase, -160., cx);
+        assert_eq!(fixture.thread_list_top(cx), returned, "chat momentum moved the list");
+    }
+    fixture.pan(180., 0., -32., Ended, cx);
+    assert!(fixture.thread_list_top(cx) < scrolled, "a fresh swipe must work immediately");
+}
+
+#[gpui_kit::test]
+fn back_from_another_screen_drops_its_momentum(cx: &mut TestAppContext) {
+    use TouchPhase::{Started, Moved, Ended};
+    let fixture = Fixture::scrolled_threads(cx);
+    fixture.ask(Ask::AddMachine, cx);
+    fixture.wait("add", false, cx);
+    fixture.scroll(Started, 0., cx);
+    fixture.scroll(Moved, -60., cx);
+    fixture.scroll(Ended, 0., cx);
+    assert!(fixture.back(cx));
+    fixture.wait("new-thread", false, cx);
+    fixture.finish_page_entrance(cx);
+    let returned = fixture.thread_list_top(cx);
+    fixture.scroll(Moved, -120., cx);
+    assert_eq!(fixture.thread_list_top(cx), returned);
+    fixture.pan(180., 0., -32., Ended, cx);
+    assert!(fixture.thread_list_top(cx) < returned);
 }
 
 #[gpui_kit::test]
@@ -2969,6 +3033,8 @@ fn a_question_notification_only_opens_the_thread_and_does_not_answer_it(cx: &mut
     fixture.pan(8., 100., 0., TouchPhase::Ended, cx);
     assert!(fixture.drawer_open(cx));
     fixture.tap("request-open", cx);
+    let saved = Chats::load(&fixture.home.path().join("phone")).unwrap();
+    assert!(saved.dismissed(&fixture.profile.id, question.as_str()));
     assert!(!fixture.drawer_open(cx));
     fixture.wait(SharedString::from(format!("{question}-skip")), false, cx);
     assert!(!fixture.shows(&"request-open".into(), cx));
@@ -2982,6 +3048,11 @@ fn async_codex_question_notifies_after_completion_until_a_message_is_sent(cx: &m
     fixture.wait("request-allow", false, cx);
     fixture.runtime.block_on(watcher.decide(loft_protocol::DecisionKind::Deny));
     fixture.wait("request-open", true, cx);
+    fixture.runtime.block_on(watcher.send("Ask then continue"));
+    let model = fixture.runtime.block_on(watcher.until(|m| {
+        last_said(m) == "Done." && ended(m) && m.thread.status == loft_protocol::ThreadStatus::Idle
+    }));
+    assert!(model.thread.async_question.is_none());
     fixture.tap("add-machine", cx);
     fixture.runtime.block_on(watcher.send("Ask an async question"));
     let model = fixture.runtime.block_on(watcher.until(|m| ended(m) && m.thread.async_question.is_some()));
@@ -3004,6 +3075,26 @@ fn async_codex_question_notifies_after_completion_until_a_message_is_sent(cx: &m
     fixture.wait("model-picker", false, cx);
     assert!(matches!(fixture.last(cx), Some(Place::Project { project, .. }) if project.name == PROJECT));
     assert!(!fixture.shows(&"request-open".into(), cx));
+}
+
+#[gpui_kit::test]
+fn notification_expires_after_five_seconds_without_moving_content(cx: &mut TestAppContext) {
+    let fixture = Fixture::start(cx, Layout::Phone, Some(FINGERPRINT), None, |_| None);
+    let mut watcher = fixture.runtime.block_on(Watcher::of(fixture.machine.host()));
+    fixture.wait("request-open", false, cx);
+    let request = open_request(fixture.runtime.block_on(watcher.until(|m| open_request(m).is_some()))).unwrap();
+    let bounds = |cx: &mut TestAppContext| cx.update_window(fixture.window, |_, window, _| {
+        window.find("add-machine").bounds()
+    }).unwrap();
+    cx.executor().advance_clock(Duration::from_secs(4));
+    assert!(fixture.shows(&"request-open".into(), cx));
+    let before = bounds(cx);
+    cx.executor().advance_clock(Duration::from_secs(1));
+    fixture.wait("request-open", true, cx);
+    assert_eq!(before, bounds(cx));
+    let saved = Chats::load(&fixture.home.path().join("phone")).unwrap();
+    assert!(saved.dismissed(&fixture.profile.id, request.as_str()));
+    fixture.runtime.block_on(watcher.decide(loft_protocol::DecisionKind::Deny));
 }
 
 #[gpui_kit::test]
@@ -3037,7 +3128,7 @@ fn swiping_up_on_a_notification_moves_only_that_banner_and_never_approves(cx: &m
         fixture.touch(Started, x, y, cx);
         fixture.touch(Moved, x + dx, y + dy, cx);
         fixture.touch(end, x + dx, y + dy, cx);
-        cx.executor().advance_clock(Duration::from_secs(1));
+        cx.executor().advance_clock(Duration::from_millis(500));
         assert_eq!(button(cx), start);
     }
     fixture.touch(Started, x, y, cx);
@@ -3049,6 +3140,9 @@ fn swiping_up_on_a_notification_moves_only_that_banner_and_never_approves(cx: &m
     cx.executor().advance_clock(Duration::from_secs(1));
     fixture.wait("request-open", true, cx);
     assert!(fixture.drawer_open(cx));
+    let request = open_request(fixture.runtime.block_on(watcher.until(|m| open_request(m).is_some()))).unwrap();
+    let saved = Chats::load(&fixture.home.path().join("phone")).unwrap();
+    assert!(saved.dismissed(&fixture.profile.id, request.as_str()));
     fixture.runtime.block_on(watcher.decide(loft_protocol::DecisionKind::Deny));
     assert_eq!(fixture.machine.calls("OpenChat"), 1);
 }
@@ -3108,7 +3202,7 @@ fn a_session_approval_from_a_notification_preserves_the_drawer(cx: &mut TestAppC
     cx.executor().advance_clock(Duration::from_secs(1));
     fixture.wait("threads-list", false, cx);
     cx.update_window(fixture.window, |_, window, _| {
-        assert!(window.find("request-session").bounds().bottom() <= window.find("threads-list").bounds().top());
+        assert!(window.find("request-session").bounds().bottom() > window.find("threads-list").bounds().top());
     }).unwrap();
     fixture.tap("request-session", cx);
     fixture.wait("request-open", true, cx);

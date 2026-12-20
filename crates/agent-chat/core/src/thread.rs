@@ -2689,6 +2689,7 @@ impl ThreadActor {
             item.updated_at_ms = now_ms();
             events.push(Event::ItemUpserted { item });
         }
+        self.core.expire_question(&mut self.thread)?;
         let mut finished = None;
         if let Some(mut turn) = self.turn.take() {
             turn.status = status;

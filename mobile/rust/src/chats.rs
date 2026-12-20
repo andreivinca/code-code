@@ -5,6 +5,7 @@
 //! folder, beside the machines.
 
 use std::cell::RefCell;
+use std::collections::{BTreeMap, BTreeSet};
 use std::path::{Path, PathBuf};
 use std::rc::Rc;
 
@@ -47,6 +48,9 @@ struct KeptShown {
 /// What the file holds.
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 struct Saved {
+    /// Request IDs per machine. Never store commands or question text.
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    dismissed: BTreeMap<String, BTreeSet<String>>,
     /// What each chat keeps, by machine (a profile id), folder and owner.
     #[serde(default)]
     chats: KeptChats<String>,
@@ -100,6 +104,16 @@ impl Chats {
         Ok(Self { path, saved })
     }
 
+    pub fn dismissed(&self, machine: &str, request: &str) -> bool {
+        self.saved.dismissed.get(machine).is_some_and(|ids| ids.contains(request))
+    }
+
+    pub fn dismiss(&mut self, machine: &str, request: &str) -> Result<()> {
+        self.change(|saved| {
+            saved.dismissed.entry(machine.to_owned()).or_default().insert(request.to_owned());
+        })
+    }
+
     /// The active threads of the chat of `owner` of folder `dir` of `machine`,
     /// the latest to become active first.
     pub fn active(&self, machine: &str, dir: &str, owner: &ChatOwner) -> Vec<ActiveThread> {
@@ -133,6 +147,7 @@ impl Chats {
     /// Forget the chats of `machine`, which the phone forgets.
     pub fn forget(&mut self, machine: &str) -> Result<()> {
         self.change(|saved| {
+            saved.dismissed.remove(machine);
             saved.chats.retain_machines(|kept| kept != machine);
             saved.active.retain(|active| active.machine != machine);
             saved.shown.retain(|shown| shown.machine != machine);
@@ -142,11 +157,12 @@ impl Chats {
     /// Forget the chats of the machines `known` doesn't hold: those the phone
     /// forgot while their chats couldn't be written.
     pub fn forget_unknown(&mut self, known: impl Fn(&str) -> bool) -> Result<()> {
-        let unknown = self.saved.chats.machines().chain(self.saved.active.iter().map(|active| &active.machine)).chain(self.saved.shown.iter().map(|shown| &shown.machine)).any(|machine| !known(machine));
+        let unknown = self.saved.chats.machines().chain(self.saved.dismissed.keys()).chain(self.saved.active.iter().map(|active| &active.machine)).chain(self.saved.shown.iter().map(|shown| &shown.machine)).any(|machine| !known(machine));
         if !unknown {
             return Ok(());
         }
         self.change(|saved| {
+            saved.dismissed.retain(|machine, _| known(machine));
             saved.chats.retain_machines(|machine| known(machine));
             saved.active.retain(|active| known(&active.machine));
             saved.shown.retain(|shown| known(&shown.machine));

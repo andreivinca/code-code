@@ -177,7 +177,7 @@ impl Session {
                     self.finish(TurnStatus::Completed);
                 }
                 #[cfg(test)]
-                SessionCommand::StartTurn(input) if input.text == "Ask an async question" => {
+                SessionCommand::StartTurn(input) if matches!(input.text.as_str(), "Ask an async question" | "Ask then continue") => {
                     use loft_harness_codex::translate::{Out, Translator};
                     let mut codex = Translator::new("/test".into(), None, None, None);
                     for method in ["item/started", "item/completed"] {
@@ -191,6 +191,11 @@ impl Session {
                                 self.ends.emit(event);
                             }
                         }
+                    }
+                    if input.text == "Ask then continue"
+                        && self.write("summary", message(), DeltaChannel::Text, "Done.").await.is_err()
+                    {
+                        break;
                     }
                     self.finish(TurnStatus::Completed);
                 }

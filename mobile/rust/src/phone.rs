@@ -141,6 +141,7 @@ pub struct Phone {
     home: Entity<home::HomeScreen>,
     drawer: drawer::Drawer,
     notices: Vec<notifications::Notice>,
+    notice_timer: Option<(gpui_kit::SharedString, Task<()>)>,
     /// The screens, the one shown last.
     screens: Vec<Screen>,
     /// Whether the app is in the foreground.
@@ -243,6 +244,7 @@ impl Phone {
             home: home.clone(),
             drawer: drawer::Drawer::default(),
             notices: Vec::new(),
+            notice_timer: None,
             screens: Vec::new(),
             active: window.is_window_active(),
             focus,
@@ -510,11 +512,12 @@ impl Render for Phone {
             .bg(p.background)
             .text_color(p.foreground)
             .child(code_code_touch_kit::sheet_scroll_guard(window, cx))
+            .children(self.screens.last().map(|screen| code_code_touch_kit::page_scroll_guard(("screen", screen.view.entity_id()), window, cx)))
             .child(self.edge_swipe(banner_height, cx))
-            .children(banner)
             .child(div().relative().flex_1().min_h_0().w_full()
                 .children(self.screens.last().map(Screen::content))
-                .children(self.thread_drawer(banner_height, window, cx)))
+                .children(self.thread_drawer(window, cx))
+                .children(banner))
             .children(leaving)
     }
 }

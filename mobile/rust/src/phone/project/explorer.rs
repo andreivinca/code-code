@@ -142,7 +142,7 @@ impl ExplorerView {
 }
 
 impl Render for ExplorerView {
-    fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let p = Palette::of(cx);
         let title = match self.trail.len() {
             0 | 1 => format!("{} · Explorer", self.target.project.name),
@@ -156,6 +156,8 @@ impl Render for ExplorerView {
         };
         let refresh = ui::header_button("refresh-explorer", IconName::RefreshCw, "Refresh", &p).on_click(cx.listener(|this, _, _, cx| this.refresh(cx)));
         let header = ui::header(Some(ui::back(cx)), title, Some(refresh.into_any_element()), &p);
-        ui::screen(id, v_flex().flex_none().child(header).child(self.search_bar(&p, cx)), body)
+        let folder = self.trail.last().and_then(|row| row.path.as_deref()).unwrap_or_default();
+        let guard = code_code_touch_kit::page_scroll_guard(SharedString::from(format!("{id}/{folder}")), window, cx);
+        ui::screen(id, v_flex().child(guard).flex_none().child(header).child(self.search_bar(&p, cx)), body)
     }
 }
