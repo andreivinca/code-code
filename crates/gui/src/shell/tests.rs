@@ -403,6 +403,14 @@ fn the_title_bar_tracks_working_agents_with_projects_hidden(cx: &mut TestAppCont
         let rows = fixture.shell.read(cx).projects.read(cx).switch_rows(agent_chat_ui::active::ThreadSet::Active, cx);
         assert_eq!(rows[0].dot.id, id);
         assert!(rows[0].dot.state.shown);
+        cx.update_window(fixture.window, |_, window, cx| {
+            window.render_frame(cx);
+            let button = window.find("active-threads").bounds().scale(window.scale_factor());
+            let foreground = agent_chat_ui::theme::Palette::of(cx).foreground;
+            assert!(!window.painted_quads().iter().any(|q| {
+                button.contains(&q.bounds.center()) && q.border_color == foreground && q.border_widths.left.0 > 0.
+            }), "unexpected selection ring while {:?}", rows[0].dot.state.status);
+        }).unwrap();
         rows[0].dot.state.status
     };
     assert_eq!(cx.update(current_dot), loft_protocol::ThreadStatus::Running);
@@ -994,6 +1002,33 @@ fn a_branch_change_reaches_the_selected_worktree(cx: &mut TestAppContext) {
     fixture.until("the chat sees the new branch", cx, |_, cx| store.read(cx).git().and_then(|git| git.branch.as_deref()) == Some("feature"));
     assert_eq!(git(&worktree, &["branch", "--show-current"]), "feature");
     assert_eq!(git(&fixture.app, &["branch", "--show-current"]), "main");
+}
+
+#[gpui_kit::test]
+fn only_the_hovered_project_thread_shows_a_close_button(cx: &mut TestAppContext) {
+    let fixture = Fixture::start(cx);
+    let (first, _, second) = fixture.two_threads(cx);
+    let ix = fixture.ide.read().active().unwrap();
+    let row = |id: &ThreadId| format!("thread-row-{ix}-{id}");
+    let close = |id: &ThreadId| format!("thread-close-{ix}-{id}");
+    for (hovered, other) in [(&second, &first), (&first, &second)] {
+        cx.update_window(fixture.window, |_, window, cx| window.hover(row(hovered), cx)).unwrap();
+        cx.update_window(fixture.window, |_, window, cx| {
+            window.render_frame(cx);
+            assert!(window.find(close(hovered)).visible());
+            assert!(!window.find(close(other)).visible());
+            let bounds = window.find(row(hovered)).bounds();
+            let button = window.find(close(hovered)).bounds();
+            assert!(button.left() > bounds.center().x && button.right() <= bounds.right());
+            assert!(button.top() >= bounds.top() && button.bottom() <= bounds.bottom());
+        }).unwrap();
+    }
+    fixture.click(close(&first), cx);
+    fixture.until("the other thread closed", cx, |this, cx| {
+        cx.update_window(this.window, |_, window, _| window.try_find(row(&first)).is_none()).unwrap()
+    });
+    fixture.until_both_show(&second, &fixture.app, cx);
+    assert_eq!(fixture.thread(&first).active_at_ms, Some(0));
 }
 
 #[gpui_kit::test]

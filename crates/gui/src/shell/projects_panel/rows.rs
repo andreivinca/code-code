@@ -10,6 +10,7 @@ use std::rc::Rc;
 use agent_chat_ui::active::{ActiveDot, dot as thread_dot, shown_dots};
 use agent_chat_ui::store::request_in;
 use agent_chat_ui::theme::Palette;
+use gpui_kit::component::button::Button;
 use gpui_kit::component::menu::{ContextMenuExt as _, PopupMenuItem};
 use gpui_kit::component::tooltip::Tooltip;
 use gpui_kit::component::{ActiveTheme as _, Icon, IconName, Sizable as _, h_flex, v_flex};
@@ -17,6 +18,7 @@ use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
 
 use super::super::Shell;
+use super::tree::Tree;
 use code_code_core::plugin::FOLDER_KIND;
 use code_code_core::state::ChatProject;
 use code_code_core::workspace::RunState;
@@ -33,6 +35,7 @@ const THREAD_HEIGHT: Pixels = px(26.);
 const THREAD_GAP: Pixels = px(3.);
 /// The group of a project's row, whose buttons show while the pointer is over it.
 const ROW_GROUP: &str = "project-row";
+const THREAD_GROUP: &str = "project-thread-row";
 /// The width and height of the tile a project's row starts with.
 pub(super) const TILE_SIZE: Pixels = px(26.);
 /// The size of the icon in a row's tile, and of a machine's icon: whole pixels that leave
@@ -177,29 +180,38 @@ fn thread_dots(ix: usize, owner: &ChatProject, threads: Vec<ActiveDot>, shell: &
 
 /// The row of `thread`, one of the threads at work of the project `owner` at `ix`, under the
 /// project's row: its dot and its title, highlighted while the project shows it.
-/// Clicking it shows the project with the thread, in its chat.
-fn thread_row(ix: usize, owner: &ChatProject, thread: ActiveDot, selected: bool, shell: &WeakEntity<Shell>, cx: &App) -> AnyElement {
+/// Clicking the row opens the thread. Its close button appears on hover.
+fn thread_row(ix: usize, owner: &ChatProject, thread: ActiveDot, selected: bool, tree: &Tree<'_>, cx: &App) -> AnyElement {
     let palette = Palette::of(cx);
     let theme = cx.theme();
     let (hover, active_bg) = (theme.list_hover, theme.list_active);
-    let tooltip = thread_tooltip(shell, owner, &thread);
-    let (shell, owner) = (shell.clone(), owner.clone());
-    let id = thread.id.0.clone();
+    let tooltip = thread_tooltip(tree.shell, owner, &thread);
+    let (panel, close_owner) = (tree.panel.clone(), owner.clone());
+    let close_id = thread.id;
+    let id = close_id.0.clone();
+    let close = buttons::ghost_button(Button::new(SharedString::from(format!("thread-close-{ix}-{id}"))), cx)
+        .xsmall().icon(IconName::Close).tooltip("Close thread")
+        .on_click(move |_, _, cx| {
+            cx.stop_propagation();
+            let _ = panel.update(cx, |panel, cx| panel.close(&close_owner, &close_id, cx));
+        });
+    let (shell, owner) = (tree.shell.clone(), owner.clone());
     h_flex()
         .id(SharedString::from(format!("thread-row-{ix}-{id}")))
+        .group(THREAD_GROUP)
         .tooltip(tooltip)
         .h(THREAD_HEIGHT)
         .flex_none()
         .pl(INSET)
-        .pr_2()
-        .gap(GAP)
+        .pr_1()
         .rounded(px(6.))
         .cursor_pointer()
         .text_sm()
         .when(selected, |el| el.bg(active_bg))
         .when(!selected, |el| el.hover(|s| s.bg(hover)))
-        .child(h_flex().w(TILE_SIZE).flex_none().justify_center().child(thread_dot(thread.state, &palette)))
-        .child(div().flex_1().min_w_0().truncate().child(thread.title))
+        .child(h_flex().w(TILE_SIZE).mr(GAP).flex_none().justify_center().child(thread_dot(thread.state, &palette)))
+        .child(div().flex_1().min_w_0().mr_1().truncate().child(thread.title))
+        .child(div().flex_none().invisible().group_hover(THREAD_GROUP, |s| s.visible()).child(close))
         .on_click(move |_, _, cx| {
             let _ = shell.update(cx, |shell, cx| shell.show_chat_thread(&owner, id.clone(), cx));
         })
@@ -258,7 +270,8 @@ fn activity(row: &Row) -> Option<Div> {
 /// and a dot while it has unsaved files. A right click edits one made from a form, and
 /// removes it. Dragged, it slides up and down its list.
 /// Its tile shows `number` instead of its kind while Alt picks a project by its number.
-pub(super) fn project_row(mut row: Row, position: usize, number: Option<usize>, list: &ProjectList, order: &Rc<[usize]>, shell: &WeakEntity<Shell>, cx: &App) -> AnyElement {
+pub(super) fn project_row(mut row: Row, position: usize, number: Option<usize>, list: &ProjectList, order: &Rc<[usize]>, tree: &Tree<'_>, cx: &App) -> AnyElement {
+    let shell = tree.shell;
     let theme = cx.theme();
     let (fg, muted, hover, active_bg) = (theme.foreground, theme.muted_foreground, theme.list_hover, theme.list_active);
     let ix = row.ix;
@@ -293,7 +306,7 @@ pub(super) fn project_row(mut row: Row, position: usize, number: Option<usize>, 
     let dots = (!dotted.is_empty()).then(|| thread_dots(ix, &row.owner, dotted, shell, cx));
     let thread_rows: Vec<AnyElement> = listed.into_iter().map(|thread| {
         let selected = row.selected.as_ref() == Some(&thread.id);
-        thread_row(ix, &row.owner, thread, selected, shell, cx)
+        thread_row(ix, &row.owner, thread, selected, tree, cx)
     }).collect();
     let row_element = h_flex()
         .id(("project", ix))

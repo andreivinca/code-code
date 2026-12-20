@@ -128,7 +128,7 @@ impl<'a> Tree<'a> {
                 .enumerate()
                 .map(|(position, row)| {
                     let number = numbered.then(|| numbers::number_of(position)).flatten();
-                    rows::project_row(row, position, number, &list, &order, self.shell, cx)
+                    rows::project_row(row, position, number, &list, &order, self, cx)
                 })
                 .collect();
             let id: SharedString = format!("project-list-{}", machine.unwrap_or_default()).into();

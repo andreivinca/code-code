@@ -7,7 +7,7 @@
 use std::cell::RefCell;
 use std::rc::Rc;
 
-use gpui_kit::{AnyElement, Context, IntoElement as _, ParentElement as _, Styled as _, div, px};
+use gpui_kit::{AnyElement, Context, IntoElement as _, Styled as _, div, px};
 use loft_protocol::{IDLE_CLOSE_MS, Project, Thread, ThreadActivity, ThreadId, ThreadStatus};
 
 use crate::chat::threads::row_title;
@@ -181,25 +181,16 @@ pub fn shown_dots(states: &[DotState]) -> Vec<usize> {
     shown
 }
 
-/// The dot of a thread in `state`.
+/// The dot shows status. The switch puts the selected thread first.
 pub fn dot(state: DotState, p: &Palette) -> AnyElement {
     let dot = div().flex_none().size(px(8.)).rounded_full();
-    let center = match state.status {
+    match state.status {
         ThreadStatus::WaitingApproval => dot.bg(p.warning).into_any_element(),
         ThreadStatus::Running => crate::items::pulsing_dot(8., p),
         ThreadStatus::Error => dot.bg(p.danger).into_any_element(),
-        _ if state.shown => return dot.bg(p.foreground).into_any_element(),
-        _ if state.unread() => return dot.bg(p.info).into_any_element(),
-        _ => return dot.border_1().border_color(p.muted_foreground).into_any_element(),
-    };
-    if !state.shown {
-        return center;
+        _ if state.unread() => dot.bg(p.info).into_any_element(),
+        _ => dot.border_1().border_color(p.muted_foreground).into_any_element(),
     }
-    // Draw the selection ring outside the dot without shifting its neighbours.
-    div().relative().flex_none().size(px(8.))
-        .child(center)
-        .child(div().absolute().top(px(-2.)).left(px(-2.)).size(px(12.)).rounded_full().border_1().border_color(p.foreground))
-        .into_any_element()
 }
 
 /// Active threads kept for as long as the chat is open: for a program that keeps none.

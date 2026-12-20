@@ -94,8 +94,9 @@ as +N. Tap the dots to open the drawer. In the flat list the first rows
 match the dots from left to right, followed by the threads counted in +N.
 The + button starts a conversation in the current project or Lead chat.
 
-The drawer starts with a flat list of active threads, each with its chat
-status dot. Tap × on a row to move that thread to Closed threads across
+The drawer highlights the row of the current conversation in both the
+flat list and grouped views. Its dot still shows the agent's status.
+Tap × on a row to move that thread to Closed threads across
 devices. The drawer stays open and any running agent continues working.
 Tap a closed thread to reopen it.
 

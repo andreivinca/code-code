@@ -609,6 +609,7 @@ impl RenderOnce for ThreadList {
                 .button(id, [true; 4])
                 .accessibility_label(row.title.clone())
                 .aria_description(description)
+                .aria_selected(row.state.shown)
                 .min_h(px(60.)).h(px(60.)).flex_1().min_w_0()
                 .py_0().pl(px(12.)).pr(px(4.)).gap(px(12.))
                 .rounded_full()
@@ -632,7 +633,8 @@ impl RenderOnce for ThreadList {
                 .on_click(move |_, _, cx| {
                     let _ = phone.update(cx, |phone, cx| phone.close_drawer_thread(&key, cx));
                 });
-            list = list.child(h_flex().flex_none().items_center().child(open).child(close));
+            let background = if row.state.shown { palette.selected } else { gpui_kit::transparent_black() };
+            list = list.child(h_flex().flex_none().items_center().rounded_full().bg(background).child(open).child(close));
         }
         let mut history = drawer.history.iter().filter(|row| ThreadSearch::matches(&query, &row.title, &row.project)).peekable();
         if history.peek().is_none() {

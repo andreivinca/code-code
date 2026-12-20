@@ -106,10 +106,11 @@ Open a nested folder separately to use its own Makefile.
   Choose a thread to switch to its project and workspace. If Chat is hidden, it stays hidden.
   Click **+** to the right of the dots to start a thread in the current project and show Chat.
   The **+** is also available when there are no active threads.
-  A thread becomes active when opened or when its agent starts working. White marks the
-  selected thread, yellow means the agent is waiting for you, a pulsing dot means it is
-  working, blue marks an unread result, and a hollow dot means idle. Use **×** to remove a
-  thread from the menu without deleting it. **Close idle** removes idle threads across
+  A thread becomes active when opened or when its agent starts working.
+  A yellow dot means the agent is waiting
+  for you, a pulsing dot means it is working, blue marks an unread result, and a hollow dot
+  means idle. To close a thread without deleting it, click **×** in the menu or hover over
+  the thread in **Projects** and click **×** on the right. **Close idle** removes idle threads across
   projects and keeps the selected thread and agents that are working or waiting for you.
   The host's
   connection shows only while it is being made or made again. Pick the agent and model

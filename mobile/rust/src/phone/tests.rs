@@ -2820,6 +2820,18 @@ fn chat_header_counts_active_threads_across_projects_lead_and_machines_with_the_
     fixture.phone.update(cx, |phone, cx| phone.fleet.update(cx, |fleet, cx| fleet.put(second.clone(), cx).unwrap()));
     count(2, cx);
     assert!(!fixture.drawer_open(cx));
+    cx.executor().advance_clock(Duration::from_secs(1));
+    cx.update_window(fixture.window, |_, window, cx| {
+        window.render_frame(cx);
+        let button = window.find("active-threads").bounds().scale(window.scale_factor());
+        let palette = agent_chat_ui::theme::Palette::of(cx);
+        let quads = window.painted_quads();
+        assert!(quads.iter().any(|q| button.contains(&q.bounds.center()) && q.background == palette.warning.into()),
+            "the selected thread keeps its approval color");
+        assert!(!quads.iter().any(|q| {
+            button.contains(&q.bounds.center()) && q.border_color == palette.foreground && q.border_widths.left.0 > 0.
+        }), "selection must not add a ring around the status dot");
+    }).unwrap();
     fixture.phone.update(cx, |phone, cx| phone.fleet.update(cx, |fleet, cx| fleet.forget(&second.id, cx).unwrap()));
     count(1, cx);
 
@@ -2866,6 +2878,24 @@ fn the_drawer_opens_a_working_thread_on_another_machine_even_if_collapsed(cx: &m
     let approval = SharedString::from(format!("{}-AllowOnce", open_request(model).unwrap()));
     let thread = watcher.thread_id().clone();
     let row = |machine: &str| ElementId::NamedChild(ElementId::from("active-threads").into(), format!("{machine}/{}", thread.0).into());
+    // Both machines list the same thread ID. Only the one in the viewer
+    // should have a selected background across the whole row.
+    let check_selection = |shown: Option<&str>, cx: &mut TestAppContext| {
+        cx.update_window(fixture.window, |_, window, cx| {
+            window.render_frame(cx);
+            let selected = agent_chat_ui::theme::Palette::of(cx).selected;
+            for machine in [&fixture.profile.id, &second.id] {
+                let button = window.find(row(machine));
+                let bounds = button.bounds().scale(window.scale_factor());
+                let highlighted = window.painted_quads().iter().any(|q| {
+                    q.background == selected.into() && q.bounds.contains(&bounds.center()) && q.bounds.right() > bounds.right()
+                });
+                let expected = shown == Some(machine.as_str());
+                assert_eq!(button.selected(), Some(expected));
+                assert_eq!(highlighted, expected);
+            }
+        }).unwrap();
+    };
     fixture.wait(SharedString::from(format!("{}-project-0", second.id)), false, cx);
     fixture.tap(SharedString::from(format!("machine-{}", second.id)), cx);
     fixture.tap(fixture.of_machine("{id}-project-0"), cx);
@@ -2876,10 +2906,26 @@ fn the_drawer_opens_a_working_thread_on_another_machine_even_if_collapsed(cx: &m
     fixture.wait(row(&second.id), false, cx);
     cx.executor().advance_clock(Duration::from_secs(1));
     fixture.tap("threads-machine", cx);
+    check_selection(None, cx);
     fixture.tap(row(&second.id), cx);
     assert!(!fixture.drawer_open(cx));
     fixture.wait(approval, false, cx);
     assert!(matches!(fixture.last(cx), Some(Place::Project { machine, project }) if machine == second.id && project.name == PROJECT));
+    let reopen = |cx: &mut TestAppContext| {
+        cx.executor().advance_clock(Duration::from_secs(1));
+        fixture.wait("thread-drawer-panel", true, cx);
+        fixture.pan(8., 130., 0., TouchPhase::Ended, cx);
+        fixture.wait(row(&second.id), false, cx);
+        cx.executor().advance_clock(Duration::from_secs(1));
+    };
+    reopen(cx);
+    check_selection(Some(&second.id), cx);
+    fixture.tap("threads-list", cx);
+    check_selection(Some(&second.id), cx);
+    fixture.tap(row(&fixture.profile.id), cx);
+    fixture.wait("model-picker", false, cx);
+    reopen(cx);
+    check_selection(Some(&fixture.profile.id), cx);
 }
 
 #[gpui_kit::test]
@@ -3032,6 +3078,8 @@ fn the_drawer_lists_all_active_threads_beyond_the_dot_limit_and_reuses_the_chat(
     assert!(!fixture.drawer_open(cx));
     fixture.settle(cx);
     cx.simulate_window_resize(fixture.window, gpui_kit::size(gpui_kit::px(320.), gpui_kit::px(780.)));
+    cx.executor().advance_clock(Duration::from_secs(1));
+    fixture.wait("thread-drawer-panel", true, cx);
     cx.update_window(fixture.window, |_, window, cx| {
         window.render_frame(cx);
         let dots = window.find("active-threads").bounds();
@@ -3041,9 +3089,17 @@ fn the_drawer_lists_all_active_threads_beyond_the_dot_limit_and_reuses_the_chat(
         assert_eq!(dots.size.height, plus.size.height);
         assert!(dots.right() < plus.left() && plus.right() < artifacts.left());
         assert!(artifacts.right() <= window.viewport_size().width);
+        // The selected draft is idle, even though another thread needs approval.
+        let button = dots.scale(window.scale_factor());
+        let palette = agent_chat_ui::theme::Palette::of(cx);
+        let quads = window.painted_quads();
+        let first = quads.iter().filter(|q| button.contains(&q.bounds.center()) && q.bounds.size.height < button.size.height)
+            .min_by(|a, b| a.bounds.left().0.total_cmp(&b.bounds.left().0)).expect("a hollow idle dot");
+        assert!(first.border_widths.left.0 > 0.);
+        assert_eq!(first.border_color, palette.muted_foreground);
+        assert!(!quads.iter().any(|q| q.bounds.center() == first.bounds.center() && q.bounds.size != first.bounds.size),
+            "the selected idle dot has no extra ring");
     }).unwrap();
-    cx.executor().advance_clock(Duration::from_secs(1));
-    fixture.wait("thread-drawer-panel", true, cx);
     fixture.tap("active-threads", cx);
     fixture.wait("thread-drawer-panel", false, cx);
     assert!(fixture.drawer_open(cx));
