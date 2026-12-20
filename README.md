@@ -8,7 +8,7 @@ Rust on [GPUI Kit](https://gpui-kit.com) (Zed's GPU UI framework). Each kind of 
 plugin. C# code intelligence comes from Microsoft's Roslyn language server, TypeScript and
 JavaScript code intelligence from TypeScript's. Runs on Windows and Linux.
 
-![code-code debugging a Node.js package: projects on the left, the editor paused at a breakpoint, the app's output below, the Explorer on the right](docs/screenshot.png)
+![code-code debugging a .NET project with Program.cs paused at line 6, local variables below the editor, projects and agent chat on the left, and Solution Explorer on the right](docs/screenshot.png)
 
 ## What works
 
