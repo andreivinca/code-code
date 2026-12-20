@@ -344,7 +344,12 @@ export const guides: Topic[] = [
         "Explore the results",
         "Shift+click selects a range and Ctrl+click toggles a row. Ctrl+C copies the selection with tab-separated cells. Use the server row’s Edit command to change connection settings.",
       ],
+      [
+        "Try Orbit SQL",
+        "The demo runs PostgreSQL in your browser. Change DESC to ASC and press Ctrl+Enter. Open public.night_log in Databases to see individual observations. Use Reset demo to restore the sample data.",
+      ],
     ],
+    demo: "sql",
   },
   {
     id: "mcp",

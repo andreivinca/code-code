@@ -9,6 +9,7 @@ export function Popup() {
     toggle,
     visible,
     toggleTerminal,
+    isSql,
     resetLayout,
     update,
     choose,
@@ -25,14 +26,16 @@ export function Popup() {
           <>
             {panels.map((p) => (
               <button key={p} onClick={() => toggle(p)}>
-                {p}
+                {isSql && p === "Explorer" ? "Databases" : p}
                 {visible.includes(p) && <Check />}
               </button>
             ))}
-            <button onClick={toggleTerminal}>
-              <SquareTerminal />
-              Terminal
-            </button>
+            {!isSql && (
+              <button onClick={toggleTerminal}>
+                <SquareTerminal />
+                Terminal
+              </button>
+            )}
             <button onClick={resetLayout}>Reset layout</button>
           </>
         ) : menu === "branch" ? (

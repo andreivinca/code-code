@@ -1,0 +1,187 @@
+.dbHead,
+.queryBar,
+.dbTree,
+.gridBar,
+.resultTabs {
+  font-size: 12px;
+}
+.dbHead,
+.queryBar,
+.gridBar {
+  gap: 4px;
+}
+.queryBar,
+.gridBar,
+.queryResults p,
+.dbColumn small {
+  color: var(--muted);
+}
+.queryBar svg:first-child,
+.dbTree > .row svg:last-child {
+  color: #80c4ff;
+}
+.queryBar button svg {
+  color: var(--light);
+}
+.queryBar small {
+  margin-right: 5px;
+  font-size: 11px;
+}
+.dbTree {
+  padding-block: 4px;
+}
+.dbGroup {
+  padding-left: 12px;
+}
+.dbTree .row,
+.relation,
+.dbColumn {
+  height: 25px;
+  gap: 5px;
+}
+.relation,
+.dbColumn,
+.resultTabs,
+.gridBar {
+  display: flex;
+  align-items: center;
+}
+.relation {
+  padding-left: 14px;
+  gap: 0;
+}
+.relation button {
+  height: 100%;
+  padding: 2px;
+  gap: 5px;
+  justify-content: flex-start;
+}
+.relation button:last-child {
+  flex: 1;
+}
+.relation button:first-child,
+.dbColumn svg {
+  color: var(--muted);
+}
+.relation span,
+.dbColumn small,
+.sqlGrid td,
+.sqlGrid th {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.relation svg,
+.dbColumn svg {
+  width: 12px;
+}
+.relation button:last-child svg {
+  color: #8bcac1;
+}
+.dbColumn {
+  padding: 0 6px 0 47px;
+  white-space: nowrap;
+  overflow: hidden;
+}
+.sqlCode textarea {
+  padding-left: 43px;
+}
+.sqlCode pre b {
+  width: 43px;
+  padding-right: 13px;
+}
+.queryResults {
+  min-height: 0;
+  height: 49%;
+  border-top: var(--border);
+  display: flex;
+  flex-direction: column;
+}
+.resultTabs {
+  background: #2c2c2e;
+  height: 34px;
+  padding-right: 6px;
+  flex: none;
+}
+.resultTabs .tabs {
+  flex: 1;
+}
+.resultTabs .tab {
+  padding: 0 10px;
+  gap: 5px;
+}
+.resultTabs .tab[aria-pressed="true"] {
+  background: #1e1e1e;
+  color: var(--light);
+}
+.queryResults pre,
+.queryResults p {
+  margin: 0;
+  padding: 12px;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+.queryResults [role="alert"],
+.dbTree [role="alert"] {
+  color: #f59494;
+}
+.gridBar {
+  padding: 4px 9px;
+}
+.gridBar button {
+  color: var(--light);
+}
+.sqlGrid {
+  min-height: 0;
+}
+.sqlGrid table {
+  border-collapse: separate;
+  border-spacing: 0;
+  width: 100%;
+  font:
+    12px/1.5 "JetBrains Mono",
+    monospace;
+}
+.sqlGrid th,
+.sqlGrid td {
+  max-width: 35ch;
+  text-align: left;
+  padding: 4px 10px;
+  border-right: var(--border);
+  border-bottom: var(--border);
+  font-weight: normal;
+}
+.sqlGrid thead th {
+  position: sticky;
+  top: 0;
+  background: #29292b;
+  color: #b6cdef;
+  border-top: var(--border);
+}
+.sqlGrid th:first-child {
+  width: 34px;
+  text-align: center;
+  color: var(--muted);
+}
+.sqlGrid tbody th {
+  padding: 0;
+}
+.sqlGrid th button {
+  width: 100%;
+}
+.sqlGrid tbody tr:hover {
+  background-color: #ffffff10;
+}
+.sqlGrid em {
+  color: var(--muted);
+}
+@media (max-width: 899px) {
+  .dbTree .row,
+  .relation,
+  .dbColumn {
+    height: 34px;
+  }
+  .relation button:first-child {
+    padding-inline: 8px;
+  }
+}

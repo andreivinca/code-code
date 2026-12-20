@@ -69,7 +69,7 @@ test("Back keeps the active project and restores independent Lead conversations"
   await expect(lead).toBeVisible();
   await expect(lead).toContainText("My local task");
   await expect(prompt).toHaveValue("");
-  await expect(page.locator(".project")).toHaveCount(4);
+  await expect(page.locator(".project")).toHaveCount(5);
   await expect(page.locator(".top .active")).toContainText("main.rs");
   await page.getByTitle("Show Lead on ops@relay").click();
   await expect(lead).not.toContainText("My observatory task");

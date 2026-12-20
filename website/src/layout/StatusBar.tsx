@@ -2,6 +2,7 @@ import { catalog } from "../data";
 import type { Panel } from "../state";
 import {
   Crown,
+  Database,
   Files,
   FolderTree,
   LoaderCircle,
@@ -12,14 +13,20 @@ import {
 
 import { useDemo, panels } from "../state";
 export function StatusBar() {
-  const { visible, toggle, position, project } = useDemo();
-  const icons = [Crown, FolderTree, MessagesSquare, SquareCode, Files];
+  const { visible, toggle, position, project, isSql } = useDemo();
+  const icons = [
+    Crown,
+    FolderTree,
+    MessagesSquare,
+    SquareCode,
+    isSql ? Database : Files,
+  ];
   function control(p: Panel) {
     const Icon = icons[panels.indexOf(p)];
     return (
       <button
         key={p}
-        title={p}
+        title={isSql && p === "Explorer" ? "Databases" : p}
         aria-pressed={visible.includes(p)}
         onClick={() => toggle(p)}
       >

@@ -6,11 +6,13 @@ import {
   remoteMachines,
   projects,
   projectsOn,
+  sqlProject,
   workspace,
   type MachineName,
   type RemoteMachine,
   type Workspace,
 } from "./data";
+import { useDatabase } from "./sql/useDatabase";
 export const panels = [
   "Lead",
   "Projects",
@@ -23,10 +25,12 @@ type Menu = "" | "menu" | "branch" | "threads" | { projects: MachineName };
 
 const params = new URLSearchParams(location.search);
 const debugPreview = params.has("debug");
+const sqlPreview = !debugPreview && params.has("sql");
 const compact = matchMedia("(max-width: 899px)");
 function initialPanels(mobile: boolean): Panel[] {
-  if (mobile) return [debugPreview ? "Editor" : "Chat"];
-  if (debugPreview) return panels.filter((panel) => panel !== "Lead");
+  if (mobile) return [debugPreview || sqlPreview ? "Editor" : "Chat"];
+  if (debugPreview || sqlPreview)
+    return panels.filter((panel) => panel !== "Lead");
   if (params.has("chat")) return ["Projects", "Chat", "Explorer"];
   return [...panels];
 }
@@ -40,8 +44,10 @@ export function useDemoState() {
   const [terminal, setTerminal] = useState(true);
   const [menu, popup] = useState<Menu>("");
   const [project, select] = useState(() =>
-    debugPreview ? apiProject : initialProject,
+    debugPreview ? apiProject : sqlPreview ? sqlProject : initialProject,
   );
+  const isSql = project === sqlProject;
+  const database = useDatabase(isSql);
   const [spaces, setSpaces] = useState(() =>
     Object.fromEntries(names.map((n) => [n, workspace(n)])),
   );
@@ -81,12 +87,38 @@ export function useDemoState() {
     else if (visible.length === 1 && visible.includes(panel)) show([...panels]);
     else show(toggleItem(visible, panel));
   }
-  function open(path: string) {
+  function open(path: string, text?: string) {
     update({
       active: path,
+      ...(text !== undefined && { files: { ...ws.files, [path]: text } }),
       tabs: ws.tabs.includes(path) ? ws.tabs : [...ws.tabs, path],
     });
     reveal("Editor");
+  }
+  function newQuery() {
+    let number = 1;
+    while (ws.tabs.includes(`Query ${number}.sql`)) number++;
+    open(`Query ${number}.sql`, "");
+  }
+  function selectRows(name: string) {
+    const tab = `public.${name} · Top 1000.sql`;
+    if (ws.tabs.includes(tab)) return open(tab);
+    const text = `SELECT *\nFROM public."${name.replaceAll('"', '""')}"\nLIMIT 1000;`;
+    open(tab, text);
+    database.run(tab, text);
+  }
+  function closeTab(path: string) {
+    const tabs = ws.tabs.filter((p) => p !== path);
+    const files = { ...ws.files };
+    if (isSql) {
+      database.dismiss(path);
+      delete files[path];
+    }
+    update({
+      files,
+      tabs,
+      active: ws.active === path ? tabs.at(-1) || "" : ws.active,
+    });
   }
   function debugAt(debugLine: number) {
     if (debugLine) open(catalog[apiProject].entry);
@@ -94,6 +126,11 @@ export function useDemoState() {
     setTerminal(true);
   }
   function launch(debug = false) {
+    if (isSql) {
+      reveal("Editor");
+      database.runEditor(ws.active);
+      return;
+    }
     if (project === apiProject && debug) {
       debugAt(ws.debugLine === 0 ? 12 : ws.debugLine < 0 ? 12 : -1);
       return;
@@ -129,7 +166,7 @@ export function useDemoState() {
       if (menu === "threads") return;
       if (e.ctrlKey && e.key === ".")
         document.querySelector<HTMLButtonElement>(".Chat .stop")?.click();
-      if (e.ctrlKey && e.key === "`") {
+      if (!isSql && e.ctrlKey && e.key === "`") {
         e.preventDefault();
         toggleTerminal();
       }
@@ -137,7 +174,13 @@ export function useDemoState() {
         e.preventDefault();
         toggle("Projects");
       }
-      if (e.key === "F5") {
+      if (
+        e.key === "F5" ||
+        (isSql &&
+          (e.ctrlKey || e.metaKey) &&
+          e.key === "Enter" &&
+          e.target === database.editor.current)
+      ) {
         e.preventDefault();
         launch(true);
       }
@@ -154,6 +197,10 @@ export function useDemoState() {
       setTerminal(true);
       reveal("Editor");
     }
+    if (name === sqlProject) {
+      reveal("Editor");
+      if (!mobile) reveal("Explorer");
+    }
     popup("");
     const parent = catalog[name].machine;
     expand((prev) => {
@@ -166,7 +213,7 @@ export function useDemoState() {
     if (thread) {
       setSpaces((s) => ({ ...s, [name]: { ...s[name], thread } }));
       reveal("Chat");
-    } else {
+    } else if (name !== sqlProject) {
       if (!spaces[name].debugLine || !mobile) reveal("Explorer");
     }
   }
@@ -188,6 +235,11 @@ export function useDemoState() {
     menu,
     popup,
     project,
+    isSql,
+    database,
+    newQuery,
+    selectRows,
+    closeTab,
     ws,
     update,
     expanded,

@@ -2,7 +2,7 @@ import { ChevronDown, GitBranch } from "lucide-react";
 import { Chat } from "./Chat";
 import { useDemo } from "../state";
 export function ProjectChat() {
-  const { project, ws, popup } = useDemo();
+  const { project, ws, popup, isSql } = useDemo();
   return (
     <Chat
       project={project}
@@ -11,11 +11,13 @@ export function ProjectChat() {
       header={
         <div className="head chatHead">
           <span>{ws.thread}</span>
-          <button onClick={() => popup("branch")}>
-            <GitBranch />
-            {ws.branch}
-            <ChevronDown />
-          </button>
+          {!isSql && (
+            <button onClick={() => popup("branch")}>
+              <GitBranch />
+              {ws.branch}
+              <ChevronDown />
+            </button>
+          )}
         </div>
       }
     />

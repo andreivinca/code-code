@@ -750,8 +750,21 @@ dialog .filter {
     margin-left: 0;
   }
 }
-@container (max-width:380px) {
+@container (max-width:440px) {
   .previewHead strong span {
     display: none;
+  }
+}
+@container (max-width:355px) {
+  .previewHead strong {
+    display: none;
+  }
+  .previewHead div {
+    flex: 1;
+  }
+  .previewHead div button {
+    flex: 1 auto;
+    white-space: nowrap;
+    padding-inline: 5px;
   }
 }

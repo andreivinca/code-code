@@ -20,6 +20,12 @@ const modes = [
     src: "./demo.html?debug",
     hint: "Try Step over in Debug, then open Watch and enter stations.Length.",
   },
+  {
+    id: "sql",
+    label: "SQL",
+    src: "./demo.html?sql",
+    hint: "Change DESC to ASC and choose Run, or open a table in Databases.",
+  },
 ] as const;
 export type PreviewMode = (typeof modes)[number]["id"];
 
@@ -93,7 +99,11 @@ export function Preview({ preset = "chat" }: { preset?: PreviewMode }) {
           : compact && mode.id === "chat"
             ? "Open Projects from the bottom bar, then tap a machine’s crown to open its Lead."
             : mode.hint}{" "}
-        <span>Simulated locally. Resetting clears edits.</span>
+        <span>
+          {mode.id === "sql"
+            ? "PostgreSQL runs in your browser. Reset restores the sample data."
+            : "Simulated locally. Resetting clears edits."}
+        </span>
       </p>
     </div>
   );

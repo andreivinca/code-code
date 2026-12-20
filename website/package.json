@@ -9,6 +9,7 @@
     "test": "npm run build && playwright test"
   },
   "dependencies": {
+    "@electric-sql/pglite": "^0.6.3",
     "@fontsource/inter": "^5.3.2",
     "@fontsource/jetbrains-mono": "^5.3.1",
     "lucide-react": "^1.94.0",

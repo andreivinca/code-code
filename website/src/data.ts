@@ -1,3 +1,5 @@
+import { exampleQuery, exampleTab } from "./sql/example";
+
 export const remoteMachines = ["dev@observatory", "ops@relay"] as const;
 export type RemoteMachine = (typeof remoteMachines)[number];
 export type MachineName = "local" | RemoteMachine;
@@ -8,7 +10,7 @@ export function homeDirectory(machine: string) {
 
 type Project = {
   machine: MachineName;
-  kind: "dotnet" | "go" | "rust" | "folder";
+  kind: "dotnet" | "go" | "rust" | "folder" | "sql";
   label: string;
   entry: string;
   files: Record<string, string>;
@@ -16,6 +18,7 @@ type Project = {
   commands: Record<string, string>;
 };
 export const apiProject = "Orbit.dotNet.Api";
+export const sqlProject = "Orbit SQL";
 export const initialProject = "starlight";
 export const featuredThread = "Rank the brightest stars";
 export const catalog: Record<string, Project> = {
@@ -71,6 +74,20 @@ app.Run();`,
       "dotnet run": "Listening on http://localhost:5050",
       "dotnet build": "Build succeeded. 0 warnings, 0 errors.",
     },
+  },
+  [sqlProject]: {
+    machine: "local",
+    kind: "sql",
+    label: "PostgreSQL",
+    entry: exampleTab,
+    files: { [exampleTab]: exampleQuery },
+    chats: {
+      "Compare station activity": [
+        "Which observatory captured the most frames?",
+        "La Palma leads with 84 frames. I joined observations to stations and summed the frames for each site. Try changing DESC to ASC and press Ctrl+Enter to see the quietest site first.",
+      ],
+    },
+    commands: {},
   },
   "sky-relay": {
     machine: "ops@relay",

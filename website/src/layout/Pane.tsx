@@ -2,10 +2,10 @@ import type { ReactNode } from "react";
 import type { Panel } from "../state";
 import { useDemo, panels } from "../state";
 export function Pane({ name, children }: { name: Panel; children: ReactNode }) {
-  const { visible, mobile, resize } = useDemo();
+  const { visible, mobile, resize, isSql } = useDemo();
   return (
     <section
-      aria-label={name}
+      aria-label={isSql && name === "Explorer" ? "Databases" : name}
       hidden={!visible.includes(name)}
       className={name}
       style={{ gridColumn: panels.indexOf(name) + 1 }}

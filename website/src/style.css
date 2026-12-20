@@ -6,6 +6,7 @@
 @import "./explorer/explorer.css";
 @import "./editor/editor.css";
 @import "./editor/terminal.css";
+@import "./sql/sql.css";
 @import "./layout/status.css";
 @import "./layout/popup.css";
 @import "./layout/responsive.css";

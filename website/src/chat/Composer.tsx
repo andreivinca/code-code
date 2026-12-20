@@ -30,13 +30,16 @@ export function Composer({
   const [auto, setAuto] = useState(true);
   function send() {
     if (!text.trim()) return;
-    const answer = /test|build|run/i.test(text)
-      ? "Simulated build completed. Open Terminal and type help to try more commands."
-      : file
-        ? "You’re viewing " +
-          file +
-          ". Edit the file, then open Changes to review your edits."
-        : "Open a file from Explorer to try the editor.";
+    const answer =
+      !lead && file.endsWith(".sql")
+        ? "Run the query with Ctrl+Enter. Open Databases to inspect the tables or choose one to preview its rows."
+        : /test|build|run/i.test(text)
+          ? "Simulated build completed. Open Terminal and type help to try more commands."
+          : file
+            ? "You’re viewing " +
+              file +
+              ". Edit the file, then open Changes to review your edits."
+            : "Open a file from Explorer to try the editor.";
     onSend(text + (attached ? " · " + file : ""), answer);
     attach(false);
   }

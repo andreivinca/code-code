@@ -9,7 +9,9 @@ npm run dev
 
 Open the URL Vite prints. The home page combines the product tour and an embedded IDE. Documentation uses shareable hash links such as `/#debugging` and `/#shortcuts`.
 
-The demo opens in **Chat** (`/demo.html?chat`) with Projects, Chat and Explorer. Choose **All panels** (`/demo.html`) for the full workspace or **Debug** (`/demo.html?debug`) for the paused .NET example. The five status bar buttons toggle panels on desktop and switch panels on phones. Drag a divider to resize adjacent panels. Use the menu to restore the selected layout.
+The demo opens in **Chat** (`/demo.html?chat`) with Projects, Chat and Explorer. Choose **All panels** (`/demo.html`) for the full workspace, **Debug** (`/demo.html?debug`) for the paused .NET example or **SQL** (`/demo.html?sql`) for Orbit SQL. The status bar buttons toggle panels on desktop and switch panels on phones. Drag a divider to resize adjacent panels. Use the menu to restore the selected layout.
+
+Orbit SQL loads PostgreSQL in a browser worker using PGlite when you open the project. Browse the sample tables in Databases or press Ctrl+Enter to run a selection or the full query. The database stays in memory as you switch projects. Refreshing the demo or stopping a running query resets the database.
 
 Try opening `src/main.rs`, editing a line, then switching to Changes. Type `help` in the terminal for simulated commands. Files, agent replies, machine connections, Git operations and build output are all simulated locally. Refreshing resets the demo.
 
@@ -21,6 +23,7 @@ Try opening `src/main.rs`, editing a line, then switching to Changes. Type `help
 - `src/Demo.tsx` composes the panels. Shared interaction state lives in `src/state.ts` and sample files in `src/data.ts`.
 - `src/layout/` contains the toolbar, resizable panes, popup menus and status bar.
 - `src/editor/` contains code input, highlighting, file tabs and the terminal. The toolbar hosts the file tabs.
+- `src/sql/` contains the sample database, query worker, database tree and results grid.
 - `src/explorer/`, `src/projects/` and `src/chat/` contain their respective panels and child components.
 - `src/style.css` loads the styles in cascade order.
 

@@ -24,6 +24,8 @@ export function Toolbar() {
     mode,
     setMode,
     project,
+    isSql,
+    database,
     launch,
   } = useDemo();
   const editor = visible.includes("Editor");
@@ -54,7 +56,27 @@ export function Toolbar() {
       </div>
       <div className="ideBar">
         {editor && <FileTabs />}
-        {(editor || (!mobile && visible.includes("Explorer"))) && (
+        {isSql &&
+          editor &&
+          (database.pending !== null ? (
+            <button
+              title="Stop query"
+              className="debugStop"
+              onClick={database.stop}
+            >
+              <Square /> Stop
+            </button>
+          ) : (
+            <button
+              title="Run query (Ctrl+Enter or F5)"
+              disabled={!ws.active}
+              className="run"
+              onClick={() => launch()}
+            >
+              <Play /> Run
+            </button>
+          ))}
+        {!isSql && (editor || (!mobile && visible.includes("Explorer"))) && (
           <>
             <button
               className="config"

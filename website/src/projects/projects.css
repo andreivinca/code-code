@@ -106,6 +106,12 @@
 .row .logo.dotnet {
   color: #ad91ff;
 }
+.badge.sql {
+  background: #20394c;
+}
+.logo.sql {
+  color: #80c4ff;
+}
 .badge .logo {
   width: 16px;
   height: 16px;

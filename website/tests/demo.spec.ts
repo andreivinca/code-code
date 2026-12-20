@@ -111,11 +111,11 @@ test("phone explorer navigates to editor", async ({ page }) => {
   await expect(page.getByLabel("Code editor")).toHaveValue(/Getting started/);
   await expect(page.locator("section:visible")).toHaveCount(1);
 });
-test("four distinct projects switch examples and terminal commands", async ({
+test("the four non-SQL projects switch examples and terminal commands", async ({
   page,
 }) => {
   const rows = page.locator(".project");
-  await expect(rows).toHaveCount(4);
+  await expect(rows).toHaveCount(5);
   for (const [name, file, command, output] of [
     ["Orbit.dotNet.Api", "Program.cs", "dotnet build", "Build succeeded"],
     ["sky-relay", "main.go", "go run .", "42 frames"],
@@ -173,7 +173,7 @@ test("thread palette searches across projects and includes new threads", async (
   await page.getByPlaceholder("Search projects").fill("Orbit");
   await dots.click();
   await expect(search).toBeFocused();
-  await expect(page.locator("#threadList").getByRole("option")).toHaveCount(9);
+  await expect(page.locator("#threadList").getByRole("option")).toHaveCount(10);
   await search.fill("sky-relay");
   await search.press("ArrowDown");
   await search.press("Enter");
@@ -181,7 +181,7 @@ test("thread palette searches across projects and includes new threads", async (
   await expect(page.locator(".top .active")).toContainText("main.go");
   await page.getByTitle("New thread", { exact: true }).click();
   await dots.click();
-  await expect(page.locator("#threadList").getByRole("option")).toHaveCount(10);
+  await expect(page.locator("#threadList").getByRole("option")).toHaveCount(11);
   await page.getByRole("option", { name: /Rank the brightest/ }).click();
   await expect(page.locator(".chatHead")).toContainText("Rank the brightest");
   await dots.click();

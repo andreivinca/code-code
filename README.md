@@ -1,5 +1,7 @@
 # code-code
 
+[Website, interactive demo and guides](https://andreivinca.github.io/code-code/)
+
 A minimal, fast Visual Studio-style IDE for .NET solutions, Node.js packages, Go modules and
 Cargo packages, written in
 Rust on [GPUI Kit](https://gpui-kit.com) (Zed's GPU UI framework). Each kind of project is a

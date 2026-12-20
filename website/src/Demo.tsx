@@ -8,6 +8,7 @@ import { Lead } from "./chat/Lead";
 import { ProjectChat } from "./chat/ProjectChat";
 import { Editor } from "./editor/Editor";
 import { Explorer } from "./explorer/Explorer";
+import { Databases } from "./sql/Databases";
 const defaultWeights = {
   Lead: 200,
   Projects: 343,
@@ -30,7 +31,8 @@ const debugWeights = {
 export function Demo() {
   const state = useDemoState();
   const { visible, widths } = state;
-  const editorLayout = state.ws.debugLine ? debugWeights : defaultWeights;
+  const editorLayout =
+    state.ws.debugLine || state.isSql ? debugWeights : defaultWeights;
   const chatLayout = visible.includes("Lead")
     ? leadAndChatWeights
     : chatWeights;
@@ -60,7 +62,7 @@ export function Demo() {
             <Editor />
           </Pane>
           <Pane name="Explorer">
-            <Explorer />
+            {state.isSql ? <Databases /> : <Explorer />}
           </Pane>
         </article>
         <StatusBar />

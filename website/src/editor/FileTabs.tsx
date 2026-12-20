@@ -1,9 +1,9 @@
 import { useLayoutEffect, useRef } from "react";
-import { X, File } from "lucide-react";
+import { X, File, Database } from "lucide-react";
 import { basename, projects } from "../data";
 import { useDemo } from "../state";
 export function FileTabs() {
-  const { ws, project, open, update } = useDemo();
+  const { ws, project, open, isSql, database, closeTab } = useDemo();
   const strip = useRef<HTMLDivElement>(null);
   useLayoutEffect(() => {
     // Scroll only the tab strip. The host page may embed the IDE below a guide.
@@ -24,19 +24,14 @@ export function FileTabs() {
           className={"tab " + (path === ws.active ? "active" : "")}
         >
           <button title={path} onClick={() => open(path)}>
-            <File />
-            {basename(path)}
-            {projects[project][path] !== ws.files[path] ? " •" : ""}
+            {isSql ? <Database className="gold" /> : <File />}
+            {isSql ? path : basename(path)}
+            {!isSql && projects[project][path] !== ws.files[path] ? " •" : ""}
           </button>
           <button
             title={"Close " + path}
-            onClick={() => {
-              const tabs = ws.tabs.filter((p) => p !== path);
-              update({
-                tabs,
-                active: ws.active === path ? tabs.at(-1) || "" : ws.active,
-              });
-            }}
+            disabled={isSql && database.pending === path}
+            onClick={() => closeTab(path)}
           >
             <X />
           </button>

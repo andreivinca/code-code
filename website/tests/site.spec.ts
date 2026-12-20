@@ -1,5 +1,5 @@
 import { test, expect } from "@playwright/test";
-test("home starts in Chat and switches to All panels and Debug", async ({
+test("home starts in Chat and switches to All panels, Debug and SQL", async ({
   page,
 }) => {
   await page.goto("/");
@@ -8,6 +8,7 @@ test("home starts in Chat and switches to All panels and Debug", async ({
     "Chat",
     "All panels",
     "Debug",
+    "SQL",
   ]);
   await expect(
     page.getByRole("button", { name: "Chat", exact: true }),
@@ -36,6 +37,12 @@ test("home starts in Chat and switches to All panels and Debug", async ({
     "href",
     "./demo.html?debug",
   );
+  await page.getByRole("button", { name: "SQL", exact: true }).click();
+  await expect(page.getByTitle("Open full demo")).toHaveAttribute(
+    "href",
+    "./demo.html?sql",
+  );
+  await expect(demo.getByLabel("SQL editor")).toHaveValue(/FROM stations/);
   await page.getByTitle("light theme").click();
   await page.reload();
   await expect(page.locator("html")).toHaveAttribute("data-theme", "light");
