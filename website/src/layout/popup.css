@@ -18,3 +18,30 @@
   width: 100%;
   padding: 7px 12px;
 }
+.popup.projects {
+  width: max-content;
+  max-width: calc(100vw - 8px);
+  max-height: calc(100dvh - 8px);
+  overflow: auto;
+  background: #252526;
+  border-color: #303031;
+  border-radius: 6px;
+  box-shadow: 0 4px 12px #0003;
+  font-size: 11.8px;
+  padding: 2px;
+}
+.popup.projects button {
+  min-height: 22.5px;
+  padding: 0 7px;
+  letter-spacing: -0.01em;
+  white-space: normal;
+  text-align: left;
+  cursor: default;
+  color: var(--light);
+  opacity: 1;
+}
+.popup.projects hr {
+  border: 0;
+  border-top: var(--border);
+  margin: 3px -2px;
+}

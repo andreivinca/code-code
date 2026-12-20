@@ -1,6 +1,46 @@
 import { expect, test } from "@playwright/test";
 
-test("the crown opens the remote Lead and scopes Projects, search and the picker", async ({
+const projectActions = [
+  "Open Solution...",
+  "Open Folder...",
+  "Add SQL Server...",
+];
+
+test("the Projects + menu shows the desktop actions without changing the demo", async ({
+  page,
+}) => {
+  await page.goto("/demo.html?chat");
+  const add = page.getByTitle("Add Project", { exact: true });
+  const menu = page.getByRole("menu", { name: "Add Project" });
+  const items = menu.getByRole("menuitem");
+  await add.click();
+  await expect(add).toHaveAttribute("aria-expanded", "true");
+  await expect(items).toHaveText([
+    ...projectActions,
+    "Add Remote code-code Machine...",
+  ]);
+  await expect(menu.getByRole("separator")).toBeVisible();
+  const trigger = (await add.boundingBox())!;
+  const list = (await menu.boundingBox())!;
+  expect(Math.abs(list.x - trigger.x)).toBeLessThan(3);
+  expect(list.y).toBeGreaterThanOrEqual(trigger.y + trigger.height);
+  for (const item of await items.all()) {
+    await expect(item).toBeDisabled();
+    await item.click({ force: true });
+    await expect(menu).toBeVisible();
+  }
+  await expect(page.locator(".chatHead")).toContainText(
+    "Rank the brightest stars",
+  );
+  await expect(page.getByRole("region")).toHaveCount(3);
+  await add.click();
+  await expect(menu).toBeHidden();
+  await add.click();
+  await page.mouse.click(10, 200);
+  await expect(add).toHaveAttribute("aria-expanded", "false");
+});
+
+test("the crown opens the remote Lead and scopes Projects, search and the add menu", async ({
   page,
 }) => {
   await page.setViewportSize({ width: 1024, height: 768 });
@@ -26,11 +66,10 @@ test("the crown opens the remote Lead and scopes Projects, search and the picker
     "Summarize incoming frames",
   );
   await expect(page.locator(".Explorer")).toContainText("main.go");
-  await projects.getByTitle("Choose project").click();
-  await expect(page.locator(".popup.projects button")).toHaveText([
-    "sky-relay",
-  ]);
+  await projects.getByTitle("Add Project").click();
+  await expect(page.getByRole("menuitem")).toHaveText(projectActions);
   await page.keyboard.press("Escape");
+  await expect(page.getByRole("menu")).toBeHidden();
   await filter.fill("Orbit");
   await expect(projects).toContainText("No projects match");
   await page.locator("footer").getByTitle("Lead").click();
@@ -88,6 +127,16 @@ test("on phones the crown opens Lead and Projects has a way back", async ({
   await page.goto("/demo.html?chat");
   const projects = page.locator("footer").getByTitle("Projects");
   await projects.click();
+  const menu = page.getByRole("menu", { name: "Add Project" });
+  await page.getByTitle("Add Project", { exact: true }).click();
+  await expect(menu.getByRole("menuitem")).toHaveCount(4);
+  const box = (await menu.boundingBox())!;
+  expect(box.x + box.width).toBeLessThanOrEqual(390);
+  await page.keyboard.press("Escape");
+  await page.getByTitle("Open project on dev@observatory").click();
+  await expect(menu.getByRole("menuitem")).toHaveText(projectActions);
+  await expect(menu.getByRole("separator")).toHaveCount(0);
+  await page.keyboard.press("Escape");
   await page.getByTitle("Show Lead on dev@observatory").click();
   await expect(page.getByRole("region", { name: "Lead" })).toBeVisible();
   await projects.click();

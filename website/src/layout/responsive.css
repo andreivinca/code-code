@@ -62,10 +62,6 @@
   right: 30%;
   top: 68px;
 }
-.popup.projects {
-  left: 15%;
-  top: 68px;
-}
 section {
   container-type: inline-size;
 }
@@ -98,8 +94,7 @@ section {
   }
 }
 @media (max-width: 899px) {
-  .popup.branch,
-  .popup.projects {
+  .popup.branch {
     top: 84px;
     right: 8px;
     left: auto;

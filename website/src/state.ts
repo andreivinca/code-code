@@ -21,7 +21,8 @@ export const panels = [
   "Explorer",
 ] as const;
 export type Panel = (typeof panels)[number];
-type Menu = "" | "menu" | "branch" | "threads" | { projects: MachineName };
+export type ProjectMenu = { machine: MachineName; anchor: HTMLButtonElement };
+type Menu = "" | "menu" | "branch" | "threads" | ProjectMenu;
 
 const params = new URLSearchParams(location.search);
 const debugPreview = params.has("debug");
@@ -206,7 +207,7 @@ export function useDemoState() {
     expand((prev) => {
       const list = new Set(prev);
       if (parent !== "local") list.add(parent);
-      if (thread || menu || !list.has(name)) list.add(name);
+      if (thread || !list.has(name)) list.add(name);
       else list.delete(name);
       return [...list];
     });

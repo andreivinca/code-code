@@ -1,11 +1,12 @@
-import { ChevronLeft, Plus, Search } from "lucide-react";
+import { ChevronLeft, Search } from "lucide-react";
 import { useState } from "react";
 import { projectsOn, remoteMachines, type MachineName } from "../data";
+import { AddProjectButton } from "./AddProject";
 import { Machine } from "./Machine";
 import { ProjectRow } from "./ProjectRow";
 import { useDemo } from "../state";
 export function Projects() {
-  const { popup, focused, backToLocal } = useDemo();
+  const { focused, backToLocal } = useDemo();
   const [filters, setFilters] = useState<Record<string, string>>({});
   const filter = filters[focused] ?? "";
   const query = filter.trim().toLowerCase();
@@ -36,12 +37,7 @@ export function Projects() {
           </button>
         )}
         <span className="spacer">{local ? "Projects" : focused}</span>
-        <button
-          title="Choose project"
-          onClick={() => popup({ projects: focused })}
-        >
-          <Plus />
-        </button>
+        <AddProjectButton machine={focused} />
       </div>
       <label className="head filter">
         <Search />

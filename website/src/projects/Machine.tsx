@@ -1,7 +1,8 @@
-import { ChevronDown, ChevronRight, Crown, Monitor, Plus } from "lucide-react";
+import { ChevronDown, ChevronRight, Crown, Monitor } from "lucide-react";
 import type { ReactNode } from "react";
 import type { RemoteMachine } from "../data";
 import { useDemo } from "../state";
+import { AddProjectButton } from "./AddProject";
 export function Machine({
   name,
   searching,
@@ -11,7 +12,7 @@ export function Machine({
   searching: boolean;
   children: ReactNode;
 }) {
-  const { expanded, expand, showLead, popup } = useDemo();
+  const { expanded, expand, showLead } = useDemo();
   const open = searching || expanded.includes(name);
   function toggle() {
     expand((items) =>
@@ -35,12 +36,7 @@ export function Machine({
         <button title={"Show Lead on " + name} onClick={() => showLead(name)}>
           <Crown />
         </button>
-        <button
-          title={"Open project on " + name}
-          onClick={() => popup({ projects: name })}
-        >
-          <Plus />
-        </button>
+        <AddProjectButton machine={name} title={"Open project on " + name} />
         <button
           title={"Toggle " + name}
           onClick={toggle}

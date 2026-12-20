@@ -9,6 +9,24 @@
 .actions button {
   color: white;
 }
+.projectsHead {
+  padding-right: 7px;
+}
+.projectsHead .addProject {
+  width: 28px;
+  height: 28px;
+}
+.addProject {
+  border-radius: 8px;
+}
+.addProject svg {
+  width: 12px;
+  height: 12px;
+}
+.addProject[aria-expanded="true"] {
+  background: #4c456f;
+  z-index: 5;
+}
 .projectsHead:has(button:first-child) {
   padding-left: 4px;
   gap: 4px;
