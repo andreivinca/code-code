@@ -309,6 +309,9 @@ impl ChatView {
     }
 }
 
+/// Active rows, closed rows and whether more closed rows are available.
+type VisibleRows<T> = (Vec<SwitchRow<T>>, Vec<SwitchRow<T>>, bool);
+
 pub trait ThreadSwitch: Sized + 'static {
     type Owner: Clone + 'static;
     fn list(&self) -> &ActiveList;
@@ -331,7 +334,7 @@ pub trait ThreadSwitch: Sized + 'static {
         self.list_mut().search = Some(search);
     }
 
-    fn visible_rows(&self, cx: &gpui_kit::App) -> (Vec<SwitchRow<Self::Owner>>, Vec<SwitchRow<Self::Owner>>, bool) {
+    fn visible_rows(&self, cx: &gpui_kit::App) -> VisibleRows<Self::Owner> {
         let search = self.list().search.as_ref().expect("open list");
         let query = search.query(cx);
         let limit = search.limit();
