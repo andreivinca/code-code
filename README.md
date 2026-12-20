@@ -2,11 +2,12 @@
 
 [Website, interactive demo and guides](https://andreivinca.github.io/code-code/)
 
-A minimal, fast Visual Studio-style IDE for .NET solutions, Node.js packages, Go modules and
-Cargo packages, written in
-Rust on [GPUI Kit](https://gpui-kit.com) (Zed's GPU UI framework). Each kind of project is a
+A minimal, fast Visual Studio-style IDE for .NET solutions, Node.js packages, Go modules,
+Cargo packages and SQL databases. It's written in Rust on
+[GPUI Kit](https://gpui-kit.com) (Zed's GPU UI framework). Each kind of project is a
 plugin. C# code intelligence comes from Microsoft's Roslyn language server, TypeScript and
-JavaScript code intelligence from TypeScript's. Runs on Windows and Linux.
+JavaScript code intelligence from TypeScript's. The desktop app runs on Windows, Linux and
+macOS. The [Android companion](https://andreivinca.github.io/code-code/#mobile) connects over SSH.
 
 ![code-code debugging a .NET project with Program.cs paused at line 6, local variables below the editor, projects and agent chat on the left, and Solution Explorer on the right](docs/code-code-dotnet-debug.png)
 
@@ -16,6 +17,10 @@ JavaScript code intelligence from TypeScript's. Runs on Windows and Linux.
   or pass the path), a folder with a `package.json` as a Node.js package, one with a `go.mod`
   or `go.work` as a Go module, one with a `Cargo.toml` as a Cargo package or workspace, and
   any other folder as a folder project (**+** > Open Folder): its files, git, search and terminals.
+- **SQL databases** — choose **+** > **Add SQL Server...** in Projects to connect to PostgreSQL
+  or Microsoft SQL Server. Browse tables, run a query with Ctrl+Enter and inspect the results.
+  [Try Orbit SQL in your browser](https://andreivinca.github.io/code-code/demo.html?sql) with an
+  in-memory PostgreSQL database and sample data.
 - **Projects** panel on the left: each opened solution or folder is a project with its own open files, terminals, running apps,
   Solution Explorer and run settings. Switching keeps everything alive in the
   background; each row shows its kind's icon, its branch, and labels for a project

@@ -64,9 +64,9 @@ export function Home() {
           Keep your context.
         </h1>
         <p>
-          An open-source IDE for .NET, Node.js, Go and Rust. Switch between
-          projects with your terminals, debuggers and AI conversations right
-          where you left them.
+          An open-source IDE for .NET, Node.js, Go, Rust and SQL. Run a query
+          while your API is paused at a breakpoint, then return to the same line
+          with your terminal and agent chat open.
         </p>
         <div className="actions">
           <a href="#download" className="primary">

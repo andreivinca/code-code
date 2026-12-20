@@ -112,7 +112,7 @@ test("the SQL guide opens an interactive database on mobile", async ({
   await page.goto("/#sql");
   await expect(page.getByTitle("Open full demo")).toHaveAttribute(
     "href",
-    "./demo.html?sql",
+    /^\.\/demo\.html\?sql(&v=[a-f0-9]{12})?$/,
   );
   const demo = page.frameLocator("iframe");
   const grid = demo.getByRole("table");

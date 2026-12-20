@@ -1,4 +1,18 @@
-import { test, expect } from "@playwright/test";
+import { test, expect, type Page } from "@playwright/test";
+
+async function expectDemo(page: Page, mode: string) {
+  const link = page.getByTitle("Open full demo");
+  const href = await link.getAttribute("href");
+  const url = new URL(href!, page.url());
+  expect(url.pathname).toBe("/demo.html");
+  expect(url.searchParams.get("v")).toBe(
+    process.env.GITHUB_SHA?.slice(0, 12) ?? null,
+  );
+  url.searchParams.delete("v");
+  expect([...url.searchParams.keys()]).toEqual(mode ? [mode] : []);
+  await expect(page.locator("iframe")).toHaveAttribute("src", href!);
+}
+
 test("home starts in Chat and switches to All panels, Debug and SQL", async ({
   page,
 }) => {
@@ -13,16 +27,14 @@ test("home starts in Chat and switches to All panels, Debug and SQL", async ({
   await expect(
     page.getByRole("button", { name: "Chat", exact: true }),
   ).toHaveAttribute("aria-pressed", "true");
-  await expect(page.getByTitle("Open full demo")).toHaveAttribute(
-    "href",
-    "./demo.html?chat",
-  );
+  await expectDemo(page, "chat");
   await expect(demo.getByRole("region")).toHaveCount(3);
   await demo.getByTitle("src/main.rs", { exact: true }).click();
   await expect(demo.getByLabel("Code editor")).toBeVisible();
   await page.getByTitle("Reset demo").click();
   await expect(demo.getByRole("region")).toHaveCount(3);
   await page.getByRole("button", { name: "All panels" }).click();
+  await expectDemo(page, "");
   await expect(demo.getByRole("region")).toHaveCount(5);
   await expect(demo.getByRole("region", { name: "Lead" })).toBeVisible();
   await expect(demo.getByLabel("Terminal command")).toBeVisible();
@@ -33,19 +45,36 @@ test("home starts in Chat and switches to All panels, Debug and SQL", async ({
   );
   await expect(demo.getByRole("region")).toHaveCount(4);
   await expect(demo.getByRole("region", { name: "Lead" })).toBeHidden();
-  await expect(page.getByTitle("Open full demo")).toHaveAttribute(
-    "href",
-    "./demo.html?debug",
-  );
+  await expectDemo(page, "debug");
   await page.getByRole("button", { name: "SQL", exact: true }).click();
-  await expect(page.getByTitle("Open full demo")).toHaveAttribute(
-    "href",
-    "./demo.html?sql",
-  );
+  await expectDemo(page, "sql");
   await expect(demo.getByLabel("SQL editor")).toHaveValue(/FROM stations/);
   await page.getByTitle("light theme").click();
   await page.reload();
   await expect(page.locator("html")).toHaveAttribute("data-theme", "light");
+});
+test("the Projects guide covers the commands in the demo menu", async ({
+  page,
+}) => {
+  await page.goto("/#projects");
+  await expectDemo(page, "");
+  const demo = page.frameLocator("iframe");
+  await demo.getByTitle("Add Project", { exact: true }).click();
+  const commands = demo.getByRole("menuitem");
+  await expect(commands).toHaveCount(4);
+  for (const command of await commands.allTextContents()) {
+    await expect(page.locator(".docs")).toContainText(
+      command.replace(/\.\.\.$/, ""),
+    );
+  }
+  await page.keyboard.press("Escape");
+  await demo
+    .locator(".project")
+    .filter({ hasText: "Orbit.dotNet.Api" })
+    .click();
+  await expect(demo.locator(".debugPanel")).toContainText(
+    "Paused at breakpoint",
+  );
 });
 test("guides, keyboard search and shortcut filters", async ({ page }) => {
   await page.goto("/");

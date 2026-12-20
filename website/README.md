@@ -13,6 +13,8 @@ The demo opens in **Chat** (`/demo.html?chat`) with Projects, Chat and Explorer.
 
 Orbit SQL loads PostgreSQL in a browser worker using PGlite when you open the project. Browse the sample tables in Databases or press Ctrl+Enter to run a selection or the full query. The database stays in memory as you switch projects. Refreshing the demo or stopping a running query resets the database.
 
+Select a project by name. The **+** menu in Projects previews the desktop commands with disabled items. Only the local menu includes **Add Remote code-code Machine...**. Click the crown on a remote machine to open its Lead, then use **Back** to return to the local list.
+
 Try opening `src/main.rs`, editing a line, then switching to Changes. Type `help` in the terminal for simulated commands. Files, agent replies, machine connections, Git operations and build output are all simulated locally. Refreshing resets the demo.
 
 ## Structure
@@ -43,3 +45,5 @@ The Playwright tests build the site and start a temporary preview server on port
 The [public website](https://andreivinca.github.io/code-code/) and [standalone demo](https://andreivinca.github.io/code-code/demo.html?chat) share one deployment. The [Publish website workflow](../.github/workflows/pages.yml) runs on pushes to `main` that change the website, shared icons or the workflow itself. It runs `npm ci` and `npm test`, then publishes only `website/dist/` after the tests pass.
 
 To redeploy the current version, open **Actions → Publish website → Run workflow** and select `main`. Keep **Settings → Pages → Source** set to **GitHub Actions**. Vite uses relative URLs so both HTML entry points and the guide links work under `/code-code/`.
+
+The Pages build uses the first 12 characters of `GITHUB_SHA` to version the embedded demo and its full-screen link. This keeps the browser from reusing a cached `demo.html` from an earlier deployment. The standalone URLs above still work.

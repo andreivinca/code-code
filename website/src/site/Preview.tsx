@@ -5,35 +5,41 @@ const modes = [
   {
     id: "chat",
     label: "Chat",
-    src: "./demo.html?chat",
     hint: "Click the crown beside a remote machine to open its Lead and see its projects.",
   },
   {
     id: "workspace",
     label: "All panels",
-    src: "./demo.html",
-    hint: "Open a file in Explorer or click the five dots to switch threads.",
+    hint: "Click a project name to switch. The + menu in Projects previews the desktop commands.",
   },
   {
     id: "debug",
     label: "Debug",
-    src: "./demo.html?debug",
     hint: "Try Step over in Debug, then open Watch and enter stations.Length.",
   },
   {
     id: "sql",
     label: "SQL",
-    src: "./demo.html?sql",
     hint: "Change DESC to ASC and choose Run, or open a table in Databases.",
   },
 ] as const;
 export type PreviewMode = (typeof modes)[number]["id"];
+
+// Keep both the embedded and full-screen demo on the same Pages build.
+function demoUrl(mode: PreviewMode) {
+  const revision = import.meta.env.DEMO_REVISION;
+  const query = [mode === "workspace" ? "" : mode, revision && "v=" + revision]
+    .filter(Boolean)
+    .join("&");
+  return "./demo.html" + (query ? "?" + query : "");
+}
 
 export function Preview({ preset = "chat" }: { preset?: PreviewMode }) {
   const frame = useRef<HTMLDivElement>(null);
   const [width, measure] = useState(0);
   const [mode, select] = useState(() => modes.find((m) => m.id === preset)!);
   const [session, reset] = useState(0);
+  const src = demoUrl(mode.id);
   useEffect(() => {
     const resize = new ResizeObserver(([entry]) =>
       measure(entry.contentRect.width),
@@ -66,12 +72,7 @@ export function Preview({ preset = "chat" }: { preset?: PreviewMode }) {
         <button title="Reset demo" onClick={() => reset(session + 1)}>
           <RotateCcw />
         </button>
-        <a
-          href={mode.src}
-          target="_blank"
-          rel="noreferrer"
-          title="Open full demo"
-        >
+        <a href={src} target="_blank" rel="noreferrer" title="Open full demo">
           <Expand />
         </a>
       </div>
@@ -84,7 +85,7 @@ export function Preview({ preset = "chat" }: { preset?: PreviewMode }) {
           <iframe
             key={session + mode.id}
             title="Interactive code-code IDE"
-            src={mode.src}
+            src={src}
             style={{
               width: scrollPanels ? 1260 : width / scale,
               height,

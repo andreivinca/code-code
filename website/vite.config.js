@@ -1,6 +1,11 @@
 import { defineConfig } from "vite";
 export default defineConfig({
   base: "./",
+  define: {
+    "import.meta.env.DEMO_REVISION": JSON.stringify(
+      process.env.GITHUB_SHA?.slice(0, 12) ?? "",
+    ),
+  },
   build: { rolldownOptions: { input: ["index.html", "demo.html"] } },
   worker: { format: "es" },
   optimizeDeps: { exclude: ["@electric-sql/pglite"] },

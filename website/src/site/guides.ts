@@ -82,8 +82,12 @@ export const guides: Topic[] = [
       "Each project keeps its own files, terminals, run configuration and agent threads.",
     steps: [
       [
-        "Choose the right entry point",
-        "For .NET, use + → Open Solution with a .sln, .slnx or project file. For Node.js, Go and Rust, use Open Folder on the directory with package.json, go.mod, go.work or Cargo.toml. Other directories open as folder projects.",
+        "Open a solution or folder",
+        "Click + in the Projects header. Choose Open Solution for a .sln, .slnx or .NET project file. Choose Open Folder for a directory containing package.json, go.mod, go.work or Cargo.toml. Other directories open as folder projects.",
+      ],
+      [
+        "Add a database or remote machine",
+        "Use Add SQL Server for PostgreSQL or Microsoft SQL Server. To connect over SSH, choose Add Remote code-code Machine. This option appears in the local Projects list. If the header shows a remote host, use Back to return to your computer.",
       ],
       [
         "Navigate a monorepo",
@@ -96,6 +100,10 @@ export const guides: Topic[] = [
       [
         "Switch without stopping",
         "Hold Alt to see project numbers. Press Alt+1 through Alt+9 to switch. Running programs and terminals stay with their project. Reopening the IDE restores your projects, tabs and breakpoints.",
+      ],
+      [
+        "Try the sample projects",
+        "In the demo, the + menu previews the desktop commands. Click a project name to switch. Choose Orbit.dotNet.Api to inspect a breakpoint or Orbit SQL to run a query. Click a machine’s crown to see its Lead and projects.",
       ],
     ],
     demo: "workspace",
@@ -290,7 +298,7 @@ export const guides: Topic[] = [
       ],
       [
         "Open a remote project",
-        "Expand the machine and select + on its row. Choose Open Folder or Open Solution and browse the remote filesystem. The toolchain and agent must be available on that host.",
+        "Click + on the machine’s row. Open Folder and Open Solution browse files on that host. Add SQL Server connects from the remote machine and saves the settings there. The toolchain and agent also run on that host.",
       ],
       [
         "Open a machine’s Lead",
@@ -333,7 +341,7 @@ export const guides: Topic[] = [
     steps: [
       [
         "Add a server",
-        "Select + → Add SQL Server. Paste your connection string or use Advanced to enter the host, database and authentication details. Choose Test Connection before saving.",
+        "In Projects, select + → Add SQL Server. Use the + on a remote machine’s row to connect from that host. Paste your connection string or use Advanced to enter the host, database and authentication details. Choose Test Connection before saving.",
       ],
       [
         "Run a query",
