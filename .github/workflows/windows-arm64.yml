@@ -1,0 +1,39 @@
+name: Windows ARM64 portable build
+
+on: workflow_dispatch
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    runs-on: windows-11-arm
+    env:
+      TARGET: aarch64-pc-windows-msvc
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: aarch64-pc-windows-msvc
+      - uses: Swatinem/rust-cache@v2
+      - name: Build IDE and chat host
+        run: cargo build --release --locked --target $env:TARGET
+      - name: Verify ARM64 executables and stage portable files
+        shell: pwsh
+        run: |
+          New-Item -ItemType Directory portable | Out-Null
+          foreach ($exe in 'code-code.exe', 'agent-chat-host.exe') {
+            $path = "target/$env:TARGET/release/$exe"
+            $bytes = [IO.File]::ReadAllBytes((Resolve-Path $path).Path)
+            $pe = [BitConverter]::ToInt32($bytes, 0x3c)
+            if ([BitConverter]::ToUInt16($bytes, $pe + 4) -ne 0xaa64) {
+              throw "$exe is not an ARM64 executable"
+            }
+            Copy-Item $path portable
+          }
+          Copy-Item README.md, LICENSE, THIRD_PARTY_NOTICES.md portable
+      - uses: actions/upload-artifact@v4
+        with:
+          name: code-code-windows-arm64
+          path: portable/
+          if-no-files-found: error
