@@ -6,9 +6,10 @@ use std::path::Path;
 use std::rc::Rc;
 use std::time::{Duration, Instant};
 
-use agent_chat_ui::active::{ActiveDot, DotState, dot};
+use agent_chat_ui::active::{ActiveDot, DotState, dot, shown_dots};
 use agent_chat_ui::chat::ThreadSearch;
 use agent_chat_ui::store::AppStore;
+use code_code_touch_kit::TOUCH_TARGET;
 use gpui_kit::assets::IconName;
 use gpui_kit::base::Sheet;
 use gpui_kit::component::{Icon, Sizable as _, WindowExt as _, h_flex, v_flex};
@@ -17,7 +18,7 @@ use gpui_kit::{
     ScrollDelta, ScrollEvent, ScrollSource, SharedString, StatefulInteractiveElement as _, Styled as _, Task, TestSupportExt as _, TouchPhase, Window, canvas, deferred, div, px,
 };
 use gpui_kit_material::color::ColorRole;
-use gpui_kit_material::components::{SCRIM_OPACITY, TileScale};
+use gpui_kit_material::components::{ButtonSize, IconButton, SCRIM_OPACITY, TileScale};
 use gpui_kit_material::motion::{MotionToken, TokenTransitionState};
 use gpui_kit_material::theme::color;
 use gpui_kit_material::tokens::typography::rem;
@@ -131,6 +132,8 @@ pub(super) struct Drawer {
     previous: Option<FocusHandle>,
     grouping: Grouping,
     rows: Vec<Row>,
+    // Keep the original indices for project and machine boundaries.
+    order: Vec<usize>,
     history: Vec<HistoryRow>,
     search: Option<ThreadSearch>,
     git: HashMap<String, GitWatch>,
@@ -179,6 +182,44 @@ impl Drawer {
 
     pub(super) fn active(&self) -> bool {
         self.open || (self.pan.is_some() && self.reveal > 0.)
+    }
+
+    fn sections(&self) -> &[(usize, SharedString)] {
+        match self.grouping {
+            Grouping::List => &[],
+            Grouping::Project => &self.projects,
+            Grouping::Machine => &self.machines,
+        }
+    }
+
+    /// Selection belongs to the current machine, even if another machine
+    /// advertises the same thread ID.
+    fn thread_order(&mut self, selected: Option<(&str, ThreadId)>) -> Vec<usize> {
+        for row in &mut self.rows {
+            let (place, id) = &self.targets[&row.key];
+            row.state.shown = selected.as_ref().is_some_and(|(machine, thread)| *machine == place.machine() && thread == id);
+        }
+        let mut order: Vec<_> = (0..self.rows.len()).collect();
+        order.sort_by_key(|&ix| {
+            let row = &self.rows[ix];
+            (!row.state.shown, std::cmp::Reverse(row.touched_at_ms))
+        });
+        order
+    }
+
+    /// The switch skips idle threads first when space runs out. Keep those
+    /// behind the visible dots, preserving the order within each section.
+    fn arrange_list(&mut self, order: Vec<usize>) {
+        let states: Vec<_> = order.iter().map(|&ix| self.rows[ix].state).collect();
+        let visible = shown_dots(&states);
+        let mut rows = Vec::with_capacity(order.len());
+        rows.extend(visible.iter().map(|&ix| order[ix]));
+        rows.extend(order.into_iter().enumerate().filter_map(|(ix, row)| (!visible.contains(&ix)).then_some(row)));
+        let sections = self.sections();
+        if !sections.is_empty() {
+            rows.sort_by_key(|ix| sections.partition_point(|(start, _)| start <= ix));
+        }
+        self.order = rows;
     }
 
     fn reveal(&mut self, window: &mut Window, cx: &mut App) -> f32 {
@@ -252,7 +293,9 @@ impl Phone {
             let project = screen.view.clone().downcast::<ProjectScreen>().ok()?;
             Some((screen.place.as_ref()?.machine(), project.read(cx).chat_view()?.clone()))
         });
-        let open = self.drawer.active();
+        // The list still renders during the closing animation. Keep its indices
+        // in sync if the host removes a thread before the drawer slides away.
+        let open = self.drawer.active() || self.drawer.reveal > 0.;
         if !open && header.is_none() {
             return;
         }
@@ -293,10 +336,11 @@ impl Phone {
             }
         }
         drop(chats);
+        let selected = header.as_ref().and_then(|(machine, view)| view.read(cx).shown_thread(cx).map(|id| (*machine, id)));
+        let order = drawer.thread_order(selected);
         if let Some((machine, view)) = header {
-            let mut rows: Vec<_> = drawer.rows.iter().collect();
-            rows.sort_by_key(|row| std::cmp::Reverse(row.touched_at_ms));
-            let dots = rows.into_iter().map(|row| {
+            let dots = order.iter().map(|&ix| {
+                let row = &drawer.rows[ix];
                 let (place, id) = &drawer.targets[&row.key];
                 ((place.machine() == machine).then(|| id.clone()), row.state)
             }).collect();
@@ -305,6 +349,7 @@ impl Phone {
         if !open {
             return;
         }
+        drawer.arrange_list(order);
         drawer.history.sort_by(|a, b| b.updated.cmp(&a.updated).then_with(|| b.key.cmp(&a.key)));
         drawer.git.retain(|id, _| watches.iter().any(|(machine, ..)| machine == id));
         for (machine, store, revisions) in watches {
@@ -339,6 +384,25 @@ impl Phone {
         self.show_thread((*place).clone(), thread, window, cx);
     }
 
+    fn close_drawer_thread(&mut self, key: &SharedString, cx: &mut Context<Self>) {
+        // The same key can already have moved to history since the press began.
+        if !self.drawer.open || !self.drawer.rows.iter().any(|row| &row.key == key) {
+            return;
+        }
+        let Some((place, thread)) = self.drawer.targets.get(key) else { return };
+        // Let the visible chat pick its next thread as it does from its own list.
+        // For other projects the machine watch can close it without opening a chat.
+        if let Some(screen) = self.screens.last()
+            && screen.place.as_ref() == Some(place.as_ref())
+            && let Ok(project) = screen.view.clone().downcast::<ProjectScreen>()
+            && let Some(view) = project.read(cx).chat_view().cloned()
+        {
+            view.update(cx, |view, cx| view.close_active(thread, cx));
+        } else if let Some(store) = self.home.read(cx).agents.store(place.machine()).cloned() {
+            store.update(cx, |store, cx| store.close_active(thread, cx));
+        }
+    }
+
     pub(super) fn show_thread(&mut self, place: Place, thread: ThreadId, window: &mut Window, cx: &mut Context<Self>) {
         self.close_drawer(cx);
         let existing = self.screens.iter().enumerate().rev().find_map(|(index, screen)| {
@@ -370,6 +434,7 @@ impl Phone {
             self.drawer.search = None;
             self.drawer.history.clear();
             self.drawer.rows.clear();
+            self.drawer.order.clear();
             self.drawer.targets.clear();
             return None;
         }
@@ -394,7 +459,7 @@ impl Phone {
             ],
             cx.listener(|phone, mode: &Grouping, _, cx| {
                 phone.drawer.grouping = *mode;
-                cx.notify();
+                phone.refresh_thread_switch(cx);
             }),
         );
         // MaterialSideSheet only accepts open/closed. Use its GPUI sheet
@@ -495,15 +560,11 @@ impl RenderOnce for ThreadList {
             .restrict_scroll_to_axis()
             .px(px(8.))
             .pb(px(12.));
-        let sections: &[_] = match drawer.grouping {
-            Grouping::List => &[],
-            Grouping::Project => &drawer.projects,
-            Grouping::Machine => &drawer.machines,
-        };
-        let mut sections = sections.iter().peekable();
+        let mut sections = drawer.sections().iter().peekable();
         let mut pending_heading = None;
         let mut has_active = false;
-        for (index, row) in drawer.rows.iter().enumerate() {
+        for (index, &ix) in drawer.order.iter().enumerate() {
+            let row = &drawer.rows[ix];
             if let Some((_, heading)) = sections.next_if(|(at, _)| *at == index) {
                 pending_heading = Some(heading);
             }
@@ -544,27 +605,34 @@ impl RenderOnce for ThreadList {
                 Some(status) => format!("{status}, {details}"),
                 None => details,
             };
-            list = list.child(
-                TileScale::Compact
-                    .button(id, [true; 4])
-                    .accessibility_label(row.title.clone())
-                    .aria_description(description)
-                    .min_h(px(60.)).h(px(60.)).flex_none()
-                    .py_0().px(px(12.)).gap(px(12.))
-                    .rounded_full()
-                    .bg(gpui_kit::transparent_black())
-                    .child(dot(row.state, &palette))
-                    .child(v_flex().min_w_0().flex_1().gap(px(2.))
-                        .child(div().id(("drawer-title", index)).test_support().truncate().text_size(px(14.)).child(row.title.clone()))
-                        .child(h_flex().gap(px(8.)).text_size(px(12.)).text_color(palette.muted_foreground)
-                            .child(div().id(("drawer-branch", index)).test_support().min_w_0().flex_1().truncate().child(branch.to_owned()))
-                            .child(h_flex().id(("drawer-changes", index)).test_support().flex_none().items_center().gap(px(4.))
-                                .child(Icon::new(IconName::GitCompare).xsmall())
-                                .child(count.map_or_else(|| "—".to_owned(), u32::to_string)))))
-                    .on_click(move |_, window, cx| {
-                        let _ = phone.update(cx, |phone, cx| phone.select_thread(&key, window, cx));
-                    }),
-            );
+            let open = TileScale::Compact
+                .button(id, [true; 4])
+                .accessibility_label(row.title.clone())
+                .aria_description(description)
+                .min_h(px(60.)).h(px(60.)).flex_1().min_w_0()
+                .py_0().pl(px(12.)).pr(px(4.)).gap(px(12.))
+                .rounded_full()
+                .bg(gpui_kit::transparent_black())
+                .child(dot(row.state, &palette))
+                .child(v_flex().min_w_0().flex_1().gap(px(2.))
+                    .child(div().id(("drawer-title", index)).test_support().truncate().text_size(px(14.)).child(row.title.clone()))
+                    .child(h_flex().gap(px(8.)).text_size(px(12.)).text_color(palette.muted_foreground)
+                        .child(div().id(("drawer-branch", index)).test_support().min_w_0().flex_1().truncate().child(branch.to_owned()))
+                        .child(h_flex().id(("drawer-changes", index)).test_support().flex_none().items_center().gap(px(4.))
+                            .child(Icon::new(IconName::GitCompare).xsmall())
+                            .child(count.map_or_else(|| "—".to_owned(), u32::to_string)))))
+                .on_click(move |_, window, cx| {
+                    let _ = phone.update(cx, |phone, cx| phone.select_thread(&key, window, cx));
+                });
+            let phone = self.0.downgrade();
+            let key = row.key.clone();
+            let close_id = ElementId::NamedChild(ElementId::from("drawer-close-thread").into(), key.clone());
+            let close = IconButton::new(close_id, Symbol::CLOSE, format!("Close thread {}", row.title))
+                .button_size(ButtonSize::ExtraSmall).size(TOUCH_TARGET).min_h(TOUCH_TARGET).flex_none()
+                .on_click(move |_, _, cx| {
+                    let _ = phone.update(cx, |phone, cx| phone.close_drawer_thread(&key, cx));
+                });
+            list = list.child(h_flex().flex_none().items_center().child(open).child(close));
         }
         let mut history = drawer.history.iter().filter(|row| ThreadSearch::matches(&query, &row.title, &row.project)).peekable();
         if history.peek().is_none() {

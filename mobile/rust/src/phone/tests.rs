@@ -2703,7 +2703,9 @@ fn the_drawer_switches_between_a_plain_list_and_project_or_machine_headings(cx: 
     git(&dir, &["-c", "user.name=Phone", "-c", "user.email=phone@example.com", "commit", "-q", "--allow-empty", "-m", "Start"]);
     let mut watcher = fixture.runtime.block_on(Watcher::of(fixture.machine.host()));
     fixture.runtime.block_on(watcher.until(|model| open_request(model).is_some()));
-    let row = ElementId::NamedChild(ElementId::from("active-threads").into(), format!("{}/{}", fixture.profile.id, watcher.thread_id()).into());
+    let key = SharedString::from(format!("{}/{}", fixture.profile.id, watcher.thread_id()));
+    let row = ElementId::NamedChild(ElementId::from("active-threads").into(), key.clone());
+    let close_id = ElementId::NamedChild(ElementId::from("drawer-close-thread").into(), key);
     fixture.pan(8., 100., 0., TouchPhase::Ended, cx);
     fixture.wait(row.clone(), false, cx);
     cx.executor().advance_clock(Duration::from_secs(1));
@@ -2746,12 +2748,15 @@ fn the_drawer_switches_between_a_plain_list_and_project_or_machine_headings(cx: 
             let title = window.find(("drawer-title", 0usize)).bounds();
             let branch = window.find(("drawer-branch", 0usize)).bounds();
             let changes = window.find(("drawer-changes", 0usize)).bounds();
+            let close = window.find(close_id.clone()).bounds();
             assert!(title.bottom() <= branch.top() && branch.left() == title.left());
             assert!(branch.size.width > px(0.) && branch.right() <= changes.left());
             assert!(changes.size.width < px(48.), "only the icon and a single digit");
             assert!(changes.right() <= thread.right() && changes.bottom() <= thread.bottom());
             // The header has a 12px inset and the list has an 8px inset.
-            let mut edge = thread.right() - px(4.);
+            assert_eq!(close.size, size(px(44.), px(44.)));
+            assert!(thread.right() <= close.left() && close.bottom() <= thread.bottom());
+            let mut edge = close.right() - px(4.);
             for id in ["threads-machine", "threads-project", "threads-list"] {
                 let button = window.find(id).bounds();
                 assert_eq!(button.size, size(px(44.), px(44.)), "{id}");
@@ -2822,14 +2827,31 @@ fn chat_header_counts_active_threads_across_projects_lead_and_machines_with_the_
     let home = fixture.machine.home();
     let notes = fixture.runtime.block_on(async { fixture.machine.connect().await.unwrap().0.open_project(home.join("notes")).await.unwrap() });
     let (desktop, _events) = fixture.runtime.block_on(agent_chat_connect::connect(&host.place(), loft_protocol::ClientKind::LocalUi, "test")).unwrap();
+    let current = fixture.runtime.block_on(Watcher::of(host)).thread_id().clone();
+    let mut drafts = Vec::new();
     for (dir, total) in [(notes.dir.as_path(), 2), (home, 3)] {
         let thread_id = fixture.runtime.block_on(host.draft_thread(dir.to_string_lossy().into_owned(), None, "Draft")).unwrap();
+        drafts.push(thread_id.clone());
         fixture.runtime.block_on(desktop.request(loft_protocol::Request::SetThreadActive {
             thread_id, activity: loft_protocol::ThreadActivity::Open,
         })).unwrap();
         count(total, cx);
     }
     assert!(!fixture.drawer_open(cx));
+    fixture.tap("active-threads", cx);
+    cx.executor().advance_clock(Duration::from_secs(1));
+    let row = |id: &loft_protocol::ThreadId| ElementId::NamedChild(ElementId::from("active-threads").into(), format!("{}/{}", fixture.profile.id, id).into());
+    fixture.wait(row(&drafts[1]), false, cx);
+    cx.update_window(fixture.window, |_, window, _| {
+        let top = |id| window.find(row(id)).bounds().top();
+        assert!(top(&current) < top(&drafts[1]), "the selected thread comes first");
+        assert!(top(&drafts[1]) < top(&drafts[0]), "the newer Lead thread precedes the older project thread");
+    }).unwrap();
+    fixture.tap("threads-project", cx);
+    fixture.tap("threads-list", cx);
+    cx.update_window(fixture.window, |_, window, _| {
+        assert!(window.find(row(&drafts[1])).bounds().top() < window.find(row(&drafts[0])).bounds().top());
+    }).unwrap();
 }
 
 #[gpui_kit::test]
@@ -2895,6 +2917,41 @@ fn shared_activity_opens_and_closes_a_draft_across_devices(cx: &mut TestAppConte
 }
 
 #[gpui_kit::test]
+fn the_drawer_closes_background_and_visible_threads_without_leaving_the_list(cx: &mut TestAppContext) {
+    let fixture = Fixture::start(cx, Layout::Phone, Some(FINGERPRINT), None, |_| None);
+    let dir = fixture.the_project_named(PROJECT).dir.to_string_lossy().into_owned();
+    let host = fixture.machine.host();
+    let id = fixture.runtime.block_on(host.draft_thread(dir.clone(), None, "Close from drawer")).unwrap();
+    let (desktop, _events) = fixture.runtime.block_on(agent_chat_connect::connect(&host.place(), loft_protocol::ClientKind::LocalUi, "test")).unwrap();
+    fixture.runtime.block_on(desktop.request(loft_protocol::Request::SetThreadActive {
+        thread_id: id.clone(), activity: loft_protocol::ThreadActivity::Open,
+    })).unwrap();
+    let key = |list: &'static str| ElementId::NamedChild(ElementId::from(list).into(), format!("{}/{}", fixture.profile.id, id).into());
+    for visible in [false, true] {
+        fixture.pan(8., 100., 0., TouchPhase::Ended, cx);
+        fixture.wait(key("drawer-close-thread"), false, cx);
+        cx.executor().advance_clock(Duration::from_secs(1));
+        if visible {
+            fixture.tap("threads-project", cx);
+        }
+        let calls = fixture.machine.calls("OpenChat");
+        fixture.tap(key("drawer-close-thread"), cx);
+        fixture.wait(key("closed-threads"), false, cx);
+        assert!(fixture.drawer_open(cx));
+        assert!(!fixture.shows(&key("active-threads"), cx));
+        assert!(!fixture.shows(&key("drawer-close-thread"), cx));
+        assert_eq!(fixture.machine.calls("OpenChat"), calls);
+        assert!(fixture.threads_in(&dir).iter().any(|t| t.id == id && t.active_at_ms == Some(0)));
+        if !visible {
+            fixture.tap(key("closed-threads"), cx);
+            fixture.wait("model-picker", false, cx);
+            cx.executor().advance_clock(Duration::from_secs(1));
+            fixture.wait("thread-drawer-panel", true, cx);
+        }
+    }
+}
+
+#[gpui_kit::test]
 fn the_drawer_pages_searches_and_reopens_closed_threads(cx: &mut TestAppContext) {
     let fixture = Fixture::start(cx, Layout::Phone, Some(FINGERPRINT), None, |_| None);
     let dir = fixture.the_project_named(PROJECT).dir.to_string_lossy().into_owned();
@@ -2938,6 +2995,11 @@ fn the_drawer_lists_all_active_threads_beyond_the_dot_limit_and_reuses_the_chat(
     use agent_chat_ui::active::ActiveThread;
 
     let fixture = Fixture::start(cx, Layout::Phone, Some(FINGERPRINT), None, |_| None);
+    let mut watcher = fixture.runtime.block_on(Watcher::of(fixture.machine.host()));
+    fixture.runtime.block_on(watcher.until(|model| open_request(model).is_some()));
+    let waiting = ElementId::NamedChild(ElementId::from("active-threads").into(), format!("{}/{}", fixture.profile.id, watcher.thread_id()).into());
+    fixture.tap("request-dismiss", cx);
+    fixture.wait("request-dismiss", true, cx);
     let project = fixture.the_project_named(PROJECT);
     let dir = project.dir.to_string_lossy().into_owned();
     let owner = ChatOwner::Project(project.path.clone());
@@ -2946,7 +3008,8 @@ fn the_drawer_lists_all_active_threads_beyond_the_dot_limit_and_reuses_the_chat(
         ids.push(fixture.runtime.block_on(fixture.machine.host().draft_thread(dir.clone(), None, &format!("Draft {ix}"))).unwrap());
     }
     let now = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap().as_millis() as i64;
-    let active = ids[..7].iter().map(|id| ActiveThread { id: id.clone(), touched_at_ms: now, unread: false }).collect();
+    // All seven idle drafts are newer than the approval, but only five get dots.
+    let active = ids[..7].iter().enumerate().map(|(ix, id)| ActiveThread { id: id.clone(), touched_at_ms: now + 1000 - ix as i64, unread: false }).collect();
     let chats = fixture.phone.read_with(cx, |phone, cx| phone.fleet().read(cx).chats().clone());
     chats.borrow_mut().set_active(&fixture.profile.id, &dir, &owner, active).unwrap();
     fixture.ask(Ask::Project { machine: fixture.profile.id.clone(), project }, cx);
@@ -2959,6 +3022,12 @@ fn the_drawer_lists_all_active_threads_beyond_the_dot_limit_and_reuses_the_chat(
     fixture.wait(key(6), false, cx);
     assert!(!fixture.shows(&key(7), cx), "the inactive draft is history only");
     cx.executor().advance_clock(Duration::from_secs(1));
+    cx.update_window(fixture.window, |_, window, cx| {
+        window.render_frame(cx);
+        let approval = window.find(waiting).bounds().top();
+        assert!(window.find(key(4)).bounds().top() < approval);
+        assert!(approval < window.find(key(5)).bounds().top(), "the sixth dot must be the sixth row");
+    }).unwrap();
     fixture.tap(key(0), cx);
     assert!(!fixture.drawer_open(cx));
     fixture.settle(cx);

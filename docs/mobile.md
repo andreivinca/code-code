@@ -90,11 +90,16 @@ also closes it. An open dialog or sheet takes priority.
 The dots in a conversation header cover the same active threads as the
 drawer, across all connected machines, projects and Lead chats. The current
 thread comes first. The header shows up to six dots and counts the rest
-as +N. Tap the dots to open the drawer. The + button starts a conversation
-in the current project or Lead chat.
+as +N. Tap the dots to open the drawer. In the flat list the first rows
+match the dots from left to right, followed by the threads counted in +N.
+The + button starts a conversation in the current project or Lead chat.
 
 The drawer starts with a flat list of active threads, each with its chat
-status dot. At the top, tap the folder to group by project, the computer
+status dot. Tap × on a row to move that thread to Closed threads across
+devices. The drawer stays open and any running agent continues working.
+Tap a closed thread to reopen it.
+
+At the top, tap the folder to group by project, the computer
 to group by machine, or the list icon to return to the flat list.
 The choice lasts for the session. Project headings
 include the machine name to distinguish projects with the same name.
