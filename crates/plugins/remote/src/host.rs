@@ -33,6 +33,9 @@ use crate::transport::{Incoming, SshConnection, SshLink, Transport, TunnelLink, 
 /// connected; a machine that does not has stopped answering, and the connection ends.
 const ANSWER_TIMEOUT: Duration = Duration::from_secs(30);
 
+/// Avoid flashing a message during an ordinary round trip.
+const OPEN_DELAY: Duration = Duration::from_secs(1);
+
 /// Where the answer to a request comes, or why none will.
 type Answer = Receiver<Result<Response, String>>;
 
@@ -110,6 +113,8 @@ enum Then {
     /// An edit of a document's text: the copy that shows the document unsaved until
     /// the edit is answered.
     Edit(Attachment, DocumentId),
+    /// Dropping the timer on a quick reply cancels the waiting message.
+    Opening(Attachment, runtime::Task<()>),
 }
 
 /// A response belongs to the attachment that sent the request.
@@ -695,6 +700,21 @@ impl Host {
                 let TextEdit { base, delta } = copy.update(|copy| copy.edit(id, text));
                 self.request_then(Request::EditDocument { workspace, id, base, delta }, Then::Edit(Attachment::of(copy), id))
             }
+            WorkspaceCommand::OpenFile { .. } | WorkspaceCommand::OpenAt { .. } | WorkspaceCommand::OpenUri { .. }
+            | WorkspaceCommand::OpenDiff { .. } | WorkspaceCommand::NewTerminalTab | WorkspaceCommand::ToggleTerminalPanel => {
+                // A slow command may already have run on the server. Keep waiting
+                // for its reply without retrying it or opening a second shell.
+                let attachment = Attachment::of(copy);
+                let events = self.events.clone();
+                let timer = runtime::spawn(async move {
+                    runtime::sleep(OPEN_DELAY).await;
+                    if let Some(copy) = attachment.upgrade() {
+                        copy.update(Replica::open_delayed);
+                        events.emit(Event::WorkspaceChanged(copy.read().id()));
+                    }
+                });
+                self.request_then(Request::Command { workspace, command }, Then::Opening(Attachment::of(copy), timer))
+            }
             command => self.request(Request::Command { workspace, command }),
         };
         Box::pin(async move {
@@ -805,6 +825,12 @@ impl Host {
             Some(Then::Edit(copy, id)) => {
                 if let Some(copy) = copy.upgrade() {
                     self.on_edit_answered(&copy, id, &result);
+                }
+            }
+            Some(Then::Opening(copy, timer)) => {
+                if timer.is_finished() && let Some(copy) = copy.upgrade() {
+                    copy.update(Replica::delayed_open_answered);
+                    self.events.emit(Event::WorkspaceChanged(copy.read().id()));
                 }
             }
             None => {}
@@ -919,7 +945,7 @@ impl Host {
                         copy.update(|copy| copy.edit_answered(id));
                     }
                 }
-                Some(Then::OpenChat(_)) | None => {}
+                Some(Then::Opening(..) | Then::OpenChat(_)) | None => {}
             }
         }
         self.chats.borrow_mut().clear();
@@ -1073,6 +1099,59 @@ mod tests {
             }
             false
         })
+    }
+
+    #[test]
+    fn slow_file_and_terminal_opens_show_the_wait_until_the_last_answer() {
+        use code_code_core::events::WorkspaceId;
+        use code_code_core::workspace::{Command, Reply};
+        use code_code_remote_protocol::{Response, WorkspaceData};
+
+        let (out, outgoing) = unbounded();
+        let (_to_host, incoming) = unbounded();
+        let host = Host::start_with("box", out, incoming, Transport::InProcess, Events::default());
+        let copy = Model::new(Replica::new("box", "app".into(), CopyOf::Project));
+        copy.update(|copy| {
+            copy.reconnect(host.clone());
+            copy.attached(WorkspaceId::next(), Some(FrontendId::next()));
+        });
+        let status = |message: &str| {
+            let data = WorkspaceData { status: message.into(), ..WorkspaceData::default() };
+            copy.update(|copy| copy.apply(data.update_from(&WorkspaceData::default(), &Default::default()))).unwrap();
+        };
+        status("Stopped");
+        let events = host.events.subscribe();
+        let quick_id = host.next_request.get();
+        let quick = host.send(&copy, Command::NewTerminalTab);
+        host.on_response(quick_id, Ok(Response::Reply(Reply::Done)));
+        runtime::block_on(quick).unwrap();
+        outgoing.try_recv().unwrap();
+
+        let file_id = host.next_request.get();
+        let file = host.send(&copy, Command::OpenFile { path: "lib.rs".into(), focus: false });
+        let terminal_id = host.next_request.get();
+        let terminal = host.send(&copy, Command::NewTerminalTab);
+        assert_eq!(copy.read().status(), "Stopped");
+        runtime::block_on(async {
+            let both_delayed = async {
+                events.recv().await.unwrap();
+                events.recv().await.unwrap();
+            };
+            let timeout = async {
+                runtime::sleep(super::OPEN_DELAY * 3).await;
+                panic!("no waiting message");
+            };
+            smol::future::or(both_delayed, timeout).await;
+        });
+        assert_eq!(copy.read().status(), "Waiting for the remote workspace...");
+        assert_eq!(outgoing.len(), 2, "a delayed command was sent again");
+        host.on_response(terminal_id, Ok(Response::Reply(Reply::Done)));
+        runtime::block_on(terminal).unwrap();
+        status("Ready");
+        assert_eq!(copy.read().status(), "Waiting for the remote workspace...");
+        host.on_response(file_id, Ok(Response::Reply(Reply::Done)));
+        runtime::block_on(file).unwrap();
+        assert_eq!(copy.read().status(), "Ready");
     }
 
     #[test]

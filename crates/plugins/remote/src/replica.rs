@@ -38,6 +38,8 @@ pub struct Replica {
     /// Who this machine is to the other one, for the changes it makes there.
     frontend: Option<FrontendId>,
     connection: Connection,
+    /// File and terminal requests still waiting after the initial grace period.
+    slow_opens: usize,
     data: WorkspaceData,
     /// What the terminals showed last, so a tab shows its text again at once.
     screens: HashMap<TerminalId, TerminalScreen>,
@@ -78,6 +80,7 @@ impl Replica {
             remote_id: None,
             frontend: None,
             connection: Connection::Idle,
+            slow_opens: 0,
             data,
             screens: HashMap::new(),
             unanswered_edits: HashMap::new(),
@@ -133,9 +136,19 @@ impl Replica {
         self.generation += 1;
         self.remote_id = None;
         self.frontend = None;
+        self.slow_opens = 0;
         self.unanswered_edits.clear();
         self.host = None;
         self.connection = Connection::Idle;
+    }
+
+    /// Keep the remote status intact while the client shows that it is waiting.
+    pub(crate) fn open_delayed(&mut self) {
+        self.slow_opens += 1;
+    }
+
+    pub(crate) fn delayed_open_answered(&mut self) {
+        self.slow_opens -= 1;
     }
 
     /// The other machine attached the workspace, which it knows as `remote_id`;
@@ -219,7 +232,7 @@ impl WorkspaceState for Replica {
     }
 
     fn status(&self) -> &str {
-        &self.data.status
+        if self.slow_opens > 0 { "Waiting for the remote workspace..." } else { &self.data.status }
     }
 
     fn branch(&self) -> Option<&str> {
@@ -391,7 +404,9 @@ mod tests {
     #[test]
     fn attaching_again_drops_what_closed_while_away() {
         let mut copy = one_open_file();
+        copy.open_delayed();
         copy.go_offline("connection ended".into());
+        assert!(copy.status().contains("connection ended"));
         assert_eq!(copy.remote_id(), None);
         assert_eq!(copy.frontend(), None);
         let now = WorkspaceData { status: "Ready".into(), ..WorkspaceData::default() };
