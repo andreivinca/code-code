@@ -3,6 +3,9 @@ import { catalog, homeDirectory, projects } from "../data";
 import { DebugPanel } from "./DebugPanel";
 import { TerminalTabs } from "./TerminalTabs";
 import { useDemo } from "../state";
+
+const shellPrompt = "$ ";
+
 export function Terminal() {
   const { ws, project, update } = useDemo();
   const machine = catalog[project].machine;
@@ -46,7 +49,7 @@ export function Terminal() {
           ? t
           : cmd === "clear"
             ? ""
-            : t + "❯ " + cmd + "\n" + output + "\n",
+            : t + shellPrompt + cmd + "\n" + output + "\n",
       ),
     });
     setInput("");
@@ -62,18 +65,21 @@ export function Terminal() {
           ref={log}
           onClick={() => log.current?.querySelector("input")?.focus()}
         >
-          {terminals[terminal]}╭─ <strong>{machine}</strong>{" "}
-          <span>~/Projects/{project}</span> <em>⑂[{ws.branch}]</em>
-          {"\n"}╰──❯{" "}
-          <input
-            aria-label="Terminal command"
-            placeholder="▁"
-            value={input}
-            onChange={(e) => setInput(e.target.value)}
-            onKeyDown={(e) => {
-              if (e.key === "Enter") submit();
-            }}
-          />
+          {terminals[terminal]}
+          <div className="terminalPrompt">
+            {shellPrompt}
+            <input
+              aria-label="Terminal command"
+              placeholder="█"
+              autoCapitalize="none"
+              spellCheck={false}
+              value={input}
+              onChange={(e) => setInput(e.target.value)}
+              onKeyDown={(e) => {
+                if (e.key === "Enter") submit();
+              }}
+            />
+          </div>
         </div>
       )}
     </div>

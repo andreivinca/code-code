@@ -16,22 +16,13 @@
   flex: 1;
   cursor: text;
 }
-.console strong {
-  color: #ff9933;
+.terminalPrompt {
+  display: flex;
+  white-space: pre;
 }
-.console span {
-  color: #70d7ff;
+.terminalPrompt input {
+  flex: 1;
 }
-.console em {
-  font-style: normal;
-  color: #19ae13;
-}
-.console input {
-  width: calc(100% - 55px);
-}
-.console span {
-  word-break: break-all;
-}
-.console input:placeholder-shown:not(:focus)::placeholder {
-  color: #ddd;
+.terminalPrompt input:focus::placeholder {
+  color: transparent;
 }

@@ -75,13 +75,20 @@ test("opens, edits, searches, switches project and closes tabs", async ({
   await expect(editor).toHaveValue("fn example() {}");
 });
 test("simulated shell and chat history", async ({ page }) => {
+  const terminal = page.locator(".console");
+  await expect(terminal).toHaveText("$");
   await page.getByTitle("Close terminal").click();
   await page.getByTitle("Run", { exact: true }).click();
-  await expect(page.locator(".console")).toContainText("code 0");
+  await expect(terminal).toContainText("code 0");
   const command = page.getByLabel("Terminal command");
   await command.fill("git status");
   await command.press("Enter");
-  await expect(page.locator(".console")).toContainText("Working tree clean");
+  await expect(terminal).toContainText(
+    "$ git status\nOn branch main\nWorking tree clean\n$",
+  );
+  await command.fill("clear");
+  await command.press("Enter");
+  await expect(terminal).toHaveText("$");
   await page.getByText("Ran 2 commands").click();
   await expect(page.getByText(/head data/)).toBeVisible();
   await page.getByTitle("Stop", { exact: true }).click();
