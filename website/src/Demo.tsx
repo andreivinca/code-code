@@ -16,6 +16,10 @@ const defaultWeights = {
   Explorer: 228,
 };
 const chatWeights = { ...defaultWeights, Projects: 242, Chat: 723 };
+const leadAndChatWeights = {
+  ...chatWeights,
+  Chat: chatWeights.Chat - chatWeights.Lead,
+};
 const debugWeights = {
   Lead: 165,
   Projects: 276,
@@ -26,12 +30,11 @@ const debugWeights = {
 export function Demo() {
   const state = useDemoState();
   const { visible, widths } = state;
-  const weights =
-    !visible.includes("Editor") && !visible.includes("Lead")
-      ? chatWeights
-      : state.ws.debugLine
-        ? debugWeights
-        : defaultWeights;
+  const editorLayout = state.ws.debugLine ? debugWeights : defaultWeights;
+  const chatLayout = visible.includes("Lead")
+    ? leadAndChatWeights
+    : chatWeights;
+  const weights = visible.includes("Editor") ? editorLayout : chatLayout;
   const split =
     visible.some((p) => p === "Editor" || p === "Explorer") &&
     visible.some((p) => p === "Chat" || p === "Projects" || p === "Lead");

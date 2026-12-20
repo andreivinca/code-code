@@ -1,6 +1,5 @@
 @media (min-width: 900px) and (max-width: 1240px) {
   .Lead .tools > button:first-child,
-  .machine button:first-of-type,
   .steps small {
     display: none;
   }
@@ -15,10 +14,6 @@
   }
   .views button {
     padding: 2px;
-  }
-  .machine {
-    padding-left: 5px;
-    gap: 2px;
   }
   .nested {
     margin-left: 10px;
@@ -90,13 +85,8 @@ section {
 }
 @container (max-width:310px) {
   .tools small,
-  .steps small,
-  .machine button:first-of-type {
+  .steps small {
     display: none;
-  }
-  .machine {
-    padding-left: 6px;
-    gap: 3px;
   }
   .previous {
     font-size: 10px;
@@ -105,9 +95,6 @@ section {
 @container (max-width:245px) {
   .tools > button:has(.lucide-wand-sparkles) {
     display: none;
-  }
-  .machine > svg {
-    margin-right: 0;
   }
 }
 @media (max-width: 899px) {

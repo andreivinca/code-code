@@ -1,6 +1,6 @@
 import { ThreadPalette } from "./ThreadPalette";
 import { Check, SquareTerminal } from "lucide-react";
-import { projects } from "../data";
+import { projectsOn } from "../data";
 import { useDemo, panels } from "../state";
 export function Popup() {
   const {
@@ -13,13 +13,14 @@ export function Popup() {
     update,
     choose,
   } = useDemo();
-  const names = Object.keys(projects);
   if (!menu) return null;
   if (menu === "threads") return <ThreadPalette />;
   return (
     <>
       <div className="dismiss" onClick={() => popup("")} />
-      <div className={"popup " + menu}>
+      <div
+        className={"popup " + (typeof menu === "string" ? menu : "projects")}
+      >
         {menu === "menu" ? (
           <>
             {panels.map((p) => (
@@ -47,7 +48,7 @@ export function Popup() {
             </button>
           ))
         ) : (
-          names.map((n) => (
+          projectsOn(menu.projects).map((n) => (
             <button
               key={n}
               onClick={() => {

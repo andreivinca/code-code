@@ -12,16 +12,19 @@ export function Composer({
   working,
   lead,
   file,
+  text,
+  setText,
   onSend,
   onStop,
 }: {
   working: boolean;
   lead: boolean;
   file: string;
+  text: string;
+  setText: (text: string) => void;
   onSend: (prompt: string, answer: string) => void;
   onStop: () => void;
 }) {
-  const [text, setText] = useState("");
   const [attached, attach] = useState(false);
   const [model, setModel] = useState(lead ? "Opus 5.5" : "GPT-6.3-Astra");
   const [auto, setAuto] = useState(true);
@@ -35,7 +38,6 @@ export function Composer({
           ". Edit the file, then open Changes to review your edits."
         : "Open a file from Explorer to try the editor.";
     onSend(text + (attached ? " · " + file : ""), answer);
-    setText("");
     attach(false);
   }
   return (

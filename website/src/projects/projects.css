@@ -9,6 +9,21 @@
 .actions button {
   color: white;
 }
+.projectsHead:has(button:first-child) {
+  padding-left: 4px;
+  gap: 4px;
+}
+.projectsHead span,
+.leadHead span,
+.machineLabel span {
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.projectList p {
+  padding: 0 10px;
+  font-size: 12px;
+  color: var(--muted);
+}
 .filter {
   padding: 0 9px;
 }
@@ -135,28 +150,64 @@
   border-radius: 8px;
   background: #242525;
   font-size: 11.5px;
-  padding: 0 6px 0 16px;
+  padding: 0 5px 0 10px;
+  gap: 4px;
   margin: 8px 0 2px;
   overflow: hidden;
 }
-.machine:first-of-type {
-  color: #999;
+.machine button {
+  color: white;
+  height: 28px;
 }
-.machine > svg {
-  margin-right: 10px;
+.machine .machineLabel {
+  flex: 1;
+  justify-content: flex-start;
+  color: var(--light);
+  padding-inline: 5px 0;
+  gap: 6px;
+}
+.machineLabel svg {
+  margin-right: 8px;
+}
+.machine button:disabled {
+  cursor: default;
+  background: none;
 }
 .machine i {
+  flex: none;
   width: 6px;
   height: 6px;
   background: #51c857;
   border-radius: 50%;
 }
-.machine button {
-  font-size: 10px;
-  color: white;
+@container (max-width: 280px) {
+  .machine {
+    padding-inline: 4px;
+    gap: 1px;
+  }
+  .machineLabel svg {
+    margin-right: 0;
+  }
 }
-.machine button svg {
-  width: 12px;
+@container (max-width: 220px) {
+  .machine .machineLabel {
+    gap: 3px;
+    padding-left: 2px;
+  }
+  .machine button {
+    padding-inline: 3px;
+  }
+}
+@media (max-width: 899px) {
+  .machine {
+    height: 42px;
+    gap: 2px;
+  }
+  .machine button,
+  .projectsHead button {
+    height: 38px;
+    min-width: 36px;
+  }
 }
 .nested {
   border-left: var(--border);

@@ -6,7 +6,7 @@ const modes = [
     id: "chat",
     label: "Chat",
     src: "./demo.html?chat",
-    hint: "Pick a thread in Projects or open a file in Explorer to bring up the editor.",
+    hint: "Click the crown beside a remote machine to open its Lead and see its projects.",
   },
   {
     id: "workspace",
@@ -90,7 +90,9 @@ export function Preview({ preset = "chat" }: { preset?: PreviewMode }) {
       <p>
         {scrollPanels
           ? "Swipe sideways to explore all five panels."
-          : mode.hint}{" "}
+          : compact && mode.id === "chat"
+            ? "Open Projects from the bottom bar, then tap a machine’s crown to open its Lead."
+            : mode.hint}{" "}
         <span>Simulated locally. Resetting clears edits.</span>
       </p>
     </div>

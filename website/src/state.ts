@@ -3,12 +3,14 @@ import {
   apiProject,
   catalog,
   initialProject,
-  remoteMachine,
+  remoteMachines,
   projects,
+  projectsOn,
   workspace,
+  type MachineName,
+  type RemoteMachine,
   type Workspace,
 } from "./data";
-import type { Conversation } from "./chat/Chat";
 export const panels = [
   "Lead",
   "Projects",
@@ -17,6 +19,7 @@ export const panels = [
   "Explorer",
 ] as const;
 export type Panel = (typeof panels)[number];
+type Menu = "" | "menu" | "branch" | "threads" | { projects: MachineName };
 
 const params = new URLSearchParams(location.search);
 const debugPreview = params.has("debug");
@@ -27,7 +30,6 @@ function initialPanels(mobile: boolean): Panel[] {
   if (params.has("chat")) return ["Projects", "Chat", "Explorer"];
   return [...panels];
 }
-export const remoteProjects = [initialProject];
 const names = Object.keys(projects);
 const toggleItem = <T>(all: T[], item: T) =>
   all.includes(item) ? all.filter((x) => x !== item) : [...all, item];
@@ -36,7 +38,7 @@ export function useDemoState() {
   const [mobile, setMobile] = useState(compact.matches);
   const [visible, show] = useState(() => initialPanels(mobile));
   const [terminal, setTerminal] = useState(true);
-  const [menu, popup] = useState("");
+  const [menu, popup] = useState<Menu>("");
   const [project, select] = useState(() =>
     debugPreview ? apiProject : initialProject,
   );
@@ -47,23 +49,12 @@ export function useDemoState() {
   function update(patch: Partial<Workspace>) {
     setSpaces((s) => ({ ...s, [project]: { ...s[project], ...patch } }));
   }
-  const [expanded, expand] = useState([...names, remoteMachine]);
+  const [expanded, expand] = useState([...names, ...remoteMachines]);
 
   const [position, setPosition] = useState("Ln: 1   Ch: 1");
   const [mode, setMode] = useState("Debug");
-  const [conversations, setConversations] = useState<
-    Record<string, Conversation>
-  >({});
-  function conversation(id: string) {
-    return {
-      conversation: conversations[id],
-      save: (value: Conversation) =>
-        setConversations((c) => ({ ...c, [id]: value })),
-    };
-  }
-  const [lead, resetLead] = useState(0);
   const [extra, addThread] = useState<Record<string, string[]>>({});
-  const [focused, focus] = useState("local");
+  const [focused, focus] = useState<MachineName>("local");
   const [widths, resize] = useState<Record<string, number>>({});
   function resetLayout() {
     show(initialPanels(compact.matches));
@@ -73,6 +64,16 @@ export function useDemoState() {
   }
   function reveal(panel: Panel) {
     show((v) => (mobile ? [panel] : v.includes(panel) ? v : [...v, panel]));
+  }
+  function showLead(machine: RemoteMachine) {
+    focus(machine);
+    const [first] = projectsOn(machine);
+    if (catalog[project].machine !== machine && first) select(first);
+    reveal("Lead");
+  }
+  function backToLocal() {
+    // The local tree still contains the active remote project.
+    focus("local");
   }
   function toggle(panel: Panel) {
     popup("");
@@ -154,10 +155,10 @@ export function useDemoState() {
       reveal("Editor");
     }
     popup("");
-    const parent = remoteProjects.includes(name) ? remoteMachine : null;
+    const parent = catalog[name].machine;
     expand((prev) => {
       const list = new Set(prev);
-      if (parent) list.add(parent);
+      if (parent !== "local") list.add(parent);
       if (thread || menu || !list.has(name)) list.add(name);
       else list.delete(name);
       return [...list];
@@ -195,12 +196,10 @@ export function useDemoState() {
     setPosition,
     mode,
     setMode,
-    conversation,
-    lead,
-    resetLead,
     projectThreads,
     focused,
-    focus,
+    showLead,
+    backToLocal,
     widths,
     resize,
     reveal,

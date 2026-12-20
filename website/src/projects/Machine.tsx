@@ -1,51 +1,56 @@
 import { ChevronDown, ChevronRight, Crown, Monitor, Plus } from "lucide-react";
 import type { ReactNode } from "react";
+import type { RemoteMachine } from "../data";
 import { useDemo } from "../state";
 export function Machine({
-  name: n,
-  filter,
+  name,
+  searching,
   children,
 }: {
-  name: string;
-  filter: string;
+  name: RemoteMachine;
+  searching: boolean;
   children: ReactNode;
 }) {
-  const { expanded, expand, focus, reveal, popup } = useDemo();
-  const active = expanded.includes(n);
+  const { expanded, expand, showLead, popup } = useDemo();
+  const open = searching || expanded.includes(name);
+  function toggle() {
+    expand((items) =>
+      items.includes(name) ? items.filter((n) => n !== name) : [...items, name],
+    );
+  }
   return (
     <>
       <div className="machine">
-        <Monitor />
-        <i />
-        {n}
-        <span className="spacer" />
-        {!active && (
-          <button onClick={() => expand([...expanded, n])}>Reconnect</button>
-        )}
         <button
-          title={"Show Lead on " + n}
-          onClick={() => {
-            focus(n);
-            reveal("Lead");
-          }}
+          className="machineLabel"
+          title={name}
+          onClick={toggle}
+          aria-expanded={open}
+          disabled={searching}
         >
+          <Monitor />
+          <i />
+          <span>{name}</span>
+        </button>
+        <button title={"Show Lead on " + name} onClick={() => showLead(name)}>
           <Crown />
         </button>
-        <button title="Open project" onClick={() => popup("projects")}>
+        <button
+          title={"Open project on " + name}
+          onClick={() => popup({ projects: name })}
+        >
           <Plus />
         </button>
         <button
-          title={"Toggle " + n}
-          onClick={() =>
-            expand(
-              active ? expanded.filter((item) => item !== n) : [...expanded, n],
-            )
-          }
+          title={"Toggle " + name}
+          onClick={toggle}
+          aria-expanded={open}
+          disabled={searching}
         >
-          {active ? <ChevronDown /> : <ChevronRight />}
+          {open ? <ChevronDown /> : <ChevronRight />}
         </button>
       </div>
-      {(active || filter) && <div className="nested">{children}</div>}
+      {open && <div className="nested">{children}</div>}
     </>
   );
 }

@@ -1,4 +1,13 @@
+export const remoteMachines = ["dev@observatory", "ops@relay"] as const;
+export type RemoteMachine = (typeof remoteMachines)[number];
+export type MachineName = "local" | RemoteMachine;
+
+export function homeDirectory(machine: string) {
+  return machine === "local" ? "/home/demo" : "/home/" + machine.split("@")[0];
+}
+
 type Project = {
+  machine: MachineName;
   kind: "dotnet" | "go" | "rust" | "folder";
   label: string;
   entry: string;
@@ -9,9 +18,9 @@ type Project = {
 export const apiProject = "Orbit.dotNet.Api";
 export const initialProject = "starlight";
 export const featuredThread = "Rank the brightest stars";
-export const remoteMachine = "dev@observatory";
 export const catalog: Record<string, Project> = {
   [apiProject]: {
+    machine: "local",
     kind: "dotnet",
     label: ".NET",
     entry: "Program.cs",
@@ -64,6 +73,7 @@ app.Run();`,
     },
   },
   "sky-relay": {
+    machine: "ops@relay",
     kind: "go",
     label: "Go",
     entry: "main.go",
@@ -118,6 +128,7 @@ func main() {
     },
   },
   "Field Notes": {
+    machine: "local",
     kind: "folder",
     label: "Folder",
     entry: "Checklist.md",
@@ -157,6 +168,7 @@ func main() {
     commands: {},
   },
   starlight: {
+    machine: "dev@observatory",
     kind: "rust",
     label: "Rust",
     entry: "src/lib.rs",
@@ -250,6 +262,11 @@ fn negative_magnitudes_first() {
     },
   },
 };
+export function projectsOn(machine: MachineName) {
+  return Object.keys(catalog).filter(
+    (name) => catalog[name].machine === machine,
+  );
+}
 export const projects = Object.fromEntries(
   Object.entries(catalog).map(([name, p]) => [name, p.files]),
 );

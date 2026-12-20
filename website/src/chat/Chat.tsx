@@ -1,31 +1,39 @@
-import { useEffect, useRef, type ReactNode } from "react";
-import { catalog, featuredThread } from "../data";
+import { useEffect, useRef, useState, type ReactNode } from "react";
+import { catalog, featuredThread, homeDirectory } from "../data";
 import { Composer } from "./Composer";
 import { Ranking } from "./Ranking";
-export type Conversation = {
+type Conversation = {
   messages: { prompt: string; answer: string }[];
   working: boolean;
+  draft?: string;
 };
 export function Chat({
-  conversation,
-  save,
   lead = false,
   thread,
   header,
   file,
   project,
 }: {
-  conversation?: Conversation;
-  save: (c: Conversation) => void;
   lead?: boolean;
   thread: string;
   header: ReactNode;
   file: string;
   project: string;
 }) {
+  const id = project + ":" + thread;
+  const [conversations, setConversations] = useState<
+    Record<string, Conversation>
+  >({});
+  function save(value: Conversation) {
+    setConversations((all) => ({ ...all, [id]: value }));
+  }
   const example = lead ? undefined : catalog[project].chats[thread];
   const release = thread === featuredThread;
-  const { working, messages } = conversation ?? {
+  const {
+    working,
+    messages,
+    draft = "",
+  } = conversations[id] ?? {
     working: release,
     messages: [],
   };
@@ -37,7 +45,11 @@ export function Chat({
   return (
     <>
       {header}
-      <div className={"history " + (lead ? "narrow" : "")} ref={history}>
+      <div
+        key={id}
+        className={"history " + (lead ? "narrow" : "")}
+        ref={history}
+      >
         {release ? (
           <Ranking working={working} />
         ) : example ? (
@@ -51,7 +63,7 @@ export function Chat({
               What should we
               <br /> work on?
               <small>{lead ? "Claude works in" : "Working in"}</small>
-              <u>{lead ? "/home/demo" : project}</u>
+              <u>{lead ? homeDirectory(project) : project}</u>
             </div>
           )
         )}
@@ -63,10 +75,13 @@ export function Chat({
         ))}
       </div>
       <Composer
+        key={"composer:" + id}
         working={working}
         lead={lead}
         file={file}
-        onStop={() => save({ working: false, messages })}
+        text={draft}
+        setText={(text) => save({ working, messages, draft: text })}
+        onStop={() => save({ working: false, messages, draft })}
         onSend={(prompt, answer) =>
           save({ working: false, messages: [...messages, { prompt, answer }] })
         }

@@ -1,10 +1,11 @@
 import { useState, useEffect, useRef } from "react";
-import { catalog, projects } from "../data";
+import { catalog, homeDirectory, projects } from "../data";
 import { DebugPanel } from "./DebugPanel";
 import { TerminalTabs } from "./TerminalTabs";
 import { useDemo } from "../state";
 export function Terminal() {
   const { ws, project, update } = useDemo();
+  const machine = catalog[project].machine;
   const [input, setInput] = useState("");
   const log = useRef<HTMLDivElement>(null);
   const { terminals, terminal } = ws;
@@ -23,7 +24,7 @@ export function Terminal() {
         "clear",
       ].join(" · "),
       ls: Object.keys(ws.files).join("  "),
-      pwd: "/home/demo/Projects/" + project,
+      pwd: homeDirectory(machine) + "/Projects/" + project,
       "git status":
         "On branch " +
         ws.branch +
@@ -61,7 +62,7 @@ export function Terminal() {
           ref={log}
           onClick={() => log.current?.querySelector("input")?.focus()}
         >
-          {terminals[terminal]}╭─ <strong>dev</strong>{" "}
+          {terminals[terminal]}╭─ <strong>{machine}</strong>{" "}
           <span>~/Projects/{project}</span> <em>⑂[{ws.branch}]</em>
           {"\n"}╰──❯{" "}
           <input

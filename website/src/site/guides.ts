@@ -293,10 +293,11 @@ export const guides: Topic[] = [
         "Expand the machine and select + on its row. Choose Open Folder or Open Solution and browse the remote filesystem. The toolchain and agent must be available on that host.",
       ],
       [
-        "Return to local work",
-        "Use the crown on a machine to open its Lead. Click Back in the Projects header to return to your own machine.",
+        "Open a machine’s Lead",
+        "Click the crown beside a machine to open its Lead and see its projects. In the demo, try dev@observatory and ops@relay. Click Back in the Projects header to return to the parent machine. Lead stays open or hidden as you left it.",
       ],
     ],
+    demo: "chat",
   },
   {
     id: "mobile",

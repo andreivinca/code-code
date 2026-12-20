@@ -2,11 +2,9 @@ import { ChevronDown, GitBranch } from "lucide-react";
 import { Chat } from "./Chat";
 import { useDemo } from "../state";
 export function ProjectChat() {
-  const { project, ws, conversation, popup } = useDemo();
+  const { project, ws, popup } = useDemo();
   return (
     <Chat
-      key={project + ws.thread}
-      {...conversation(project + ws.thread)}
       project={project}
       thread={ws.thread}
       file={ws.active}
