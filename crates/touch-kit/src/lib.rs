@@ -10,3 +10,6 @@ mod rem_size;
 pub use controls::*;
 pub use image::{file_image, image_format};
 pub use rem_size::{WithRemSize, with_rem_size};
+
+#[cfg(target_os = "android")]
+pub use image::android_image_actions;

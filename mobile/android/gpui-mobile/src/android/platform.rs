@@ -1307,11 +1307,10 @@ impl Platform for AndroidPlatform {
     }
 
     fn write_to_clipboard(&self, item: ClipboardItem) {
-        // Only text reaches the system clipboard; an image-only item would
-        // otherwise replace whatever the user copied with an empty string.
-        match item.text() {
-            Some(text) => AndroidPlatform::write_to_clipboard(self, text),
-            None => log::debug!("clipboard: item has no text, nothing written"),
+        if let Some(text) = item.text() {
+            AndroidPlatform::write_to_clipboard(self, text);
+        } else if let Some(gpui::ClipboardEntry::Image(image)) = item.entries().first() {
+            super::images::ImageAction::Copy.run("image".into(), Arc::new(image.clone()));
         }
     }
 

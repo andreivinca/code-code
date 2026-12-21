@@ -151,7 +151,11 @@ impl FileScreen {
 
     fn controls(&self, p: &Palette, cx: &mut Context<Self>) -> Option<AnyElement> {
         match &self.shown {
-            Shown::Image(_) => return Some(self.zoom.controls(p, cx, |screen| &mut screen.zoom)),
+            Shown::Image(pic) => {
+                let picture = agent_chat_ui::image_preview::Pic::Loaded { image: pic.image.clone(), name: self.name().to_owned() };
+                let zoom = self.zoom.controls(p, cx, |screen| &mut screen.zoom);
+                return Some(gpui_kit::component::h_flex().gap_2().child(zoom).child(image::more(picture, p)).into_any_element());
+            }
             Shown::File(file) => return file.controls(&self.path, &self.zoom, p, cx),
             _ => {}
         }
@@ -192,7 +196,7 @@ impl Render for FileScreen {
         match &self.shown {
             Shown::Loading => screen.child(ui::note("Loading…", p.muted_foreground, &p)),
             Shown::File(file) => screen.child(file.render(&self.path, &self.zoom, &p, cx)),
-            Shown::Image(pic) => screen.child(self.zoom.picture(img(pic.image.clone()), &p)),
+            Shown::Image(pic) => screen.child(self.zoom.picture(img(pic.image.clone()), &p, cx, |screen| &mut screen.zoom)),
             Shown::Diff { info, view } => {
                 let warning = info.truncated.then(|| ui::note("Partial diff. Open on desktop to see all changes.", p.warning, &p));
                 let update = info.context_lines.is_none().then(|| ui::note("Update code-code on the machine to adjust diff context.", p.muted_foreground, &p));

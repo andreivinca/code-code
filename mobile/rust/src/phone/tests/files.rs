@@ -102,6 +102,10 @@ fn a_raster_file_zooms_around_the_center_without_another_read(cx: &mut TestAppCo
     }).unwrap();
     let fit = bounds(cx);
     assert!(fit.size.width > gpui_kit::px(100.) && fit.size.height > gpui_kit::px(100.));
+    fixture.pinch("file-image", 0.5, cx);
+    assert_eq!(bounds(cx).size.width, fit.size.width * 1.5);
+    fixture.pinch("file-image", -0.5, cx);
+    assert_eq!(bounds(cx), fit);
     fixture.tap("image-more", cx);
     let large = bounds(cx);
     assert_eq!(large.size.width, fit.size.width * 2.);

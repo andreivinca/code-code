@@ -84,6 +84,12 @@ buttons to zoom out, fit the picture or zoom in. When several pictures are
 available, tap an arrow or a thumbnail to change pictures. The back arrow
 and Android's Back both return to the conversation.
 
+On Android, pinch with two fingers to zoom in chat, in raster images opened
+from the project and in SVG previews. Double-tap a chat image to zoom in
+or fit it again. In the gallery or a raster file, tap **⋮** to copy, save,
+share or open the image in another app. **Save Image As** opens Android's
+document picker. The other actions use a temporary copy in the app cache.
+
 ### File previews
 
 Markdown (`.md`, `.markdown`) and SVG open in preview. Tap **Show source**

@@ -1694,6 +1694,7 @@ impl PlatformWindow for AndroidPlatformWindow {
                 id
             };
             let mut active_touches = HashMap::new();
+            let mut pinch = crate::pinch::Pinch::default();
             let mut fling_guard = crate::fling_guard::FlingGuard::new();
             self.window.on_touch(move |touch| {
                 let phase = match touch.action {
@@ -1726,9 +1727,13 @@ impl PlatformWindow for AndroidPlatformWindow {
                     force: None,
                 };
                 let mut cb = cb.lock();
-                fling_guard.relay(event, &mut next_touch_id, |event| {
-                    cb(gpui::PlatformInput::Touch(event));
-                });
+                if let Some(event) = pinch.relay(event, |pinch| {
+                    !cb(gpui::PlatformInput::Pinch(pinch)).propagate
+                }) {
+                    fling_guard.relay(event, &mut next_touch_id, |event| {
+                        cb(gpui::PlatformInput::Touch(event));
+                    });
+                }
                 if matches!(phase, gpui::TouchPhase::Ended | gpui::TouchPhase::Cancelled) {
                     active_touches.remove(&touch.id);
                 }

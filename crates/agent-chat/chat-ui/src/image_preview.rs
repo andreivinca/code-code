@@ -83,6 +83,11 @@ impl Pic {
         }
     }
 
+    pub fn open_actions(&self, window: &mut Window, cx: &mut App) {
+        let header = SheetHeader::new("Image", IconName::Image).subtitle(None, self.name());
+        code_code_touch_kit::open_menu(header, export_actions(self), |_| {}, window, cx);
+    }
+
     /// Width over height, when it can be told from here.
     pub fn ratio(&self) -> Option<f32> {
         match self {
@@ -173,11 +178,26 @@ pub(crate) trait ImageMenu:
 impl<T: ContextMenuExt + ContextSheetExt + IntoElement + 'static> ImageMenu for T {}
 
 fn actions(pic: &Pic) -> Vec<PopupMenuItem> {
-    let (a, b, c) = (pic.clone(), pic.clone(), pic.clone());
+    let a = pic.clone();
     let mut menu = vec![
         PopupMenuItem::new("Open Preview")
             .icon(IconName::Maximize2)
             .on_click(move |_, window, cx| open(a.clone(), window, cx)),
+    ];
+    menu.extend(export_actions(pic));
+    menu
+}
+
+#[cfg(target_os = "android")]
+fn export_actions(pic: &Pic) -> Vec<PopupMenuItem> {
+    let pic = pic.clone();
+    code_code_touch_kit::android_image_actions(pic.name(), move || pic.image())
+}
+
+#[cfg(not(target_os = "android"))]
+fn export_actions(pic: &Pic) -> Vec<PopupMenuItem> {
+    let (b, c) = (pic.clone(), pic.clone());
+    let mut menu = vec![
         PopupMenuItem::new("Copy Image")
             .icon(IconName::Copy)
             .on_click(move |_, window, cx| copy_saying_so(&b, window, cx)),
@@ -286,6 +306,10 @@ impl Gallery {
             stage: Default::default(),
             focus: cx.focus_handle(),
         }
+    }
+
+    pub fn current(&self) -> &Pic {
+        &self.pics[self.ix]
     }
 
     pub fn title(&self) -> String {
@@ -501,7 +525,9 @@ impl Gallery {
                 .h(px(h)),
             None => div().absolute().inset_0(),
         }
-        .child(pic.element().size_full().object_fit(ObjectFit::Contain));
+        .id("gallery-picture")
+        .child(pic.element().size_full().object_fit(ObjectFit::Contain))
+        .test_support();
         let zoomed = self.zoom > 1.;
         let grabbing = self.drag.is_some();
         let many = self.pics.len() > 1;
@@ -533,7 +559,7 @@ impl Gallery {
                 }))
                 .test_support()
         };
-        div()
+        let surface = div()
             .id("gallery-stage")
             .relative()
             .w_full()
@@ -565,7 +591,15 @@ impl Gallery {
                 d.child(arrow("gallery-prev", IconName::ChevronLeft, false))
                     .child(arrow("gallery-next", IconName::ChevronRight, true))
             })
-            .image_menu(pic.clone(), p.phone)
+            .test_support();
+        if p.phone {
+            let pic = pic.clone();
+            surface
+                .context_sheet(move |window, cx| pic.open_actions(window, cx))
+                .into_any_element()
+        } else {
+            surface.image_menu(pic.clone(), false)
+        }
     }
 
     fn render_strip(&self, p: &Palette, cx: &mut Context<Self>) -> impl IntoElement {

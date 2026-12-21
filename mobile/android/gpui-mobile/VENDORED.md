@@ -22,6 +22,16 @@ Changes for GPUI Kit 1.0
 
 Changed to fix what code-code's app ran into:
 
+- `src/pinch.rs` and `src/android/window.rs` offer a pinch to GPUI at the
+  midpoint of two contacts. A listener claims it with `stop_propagation`
+  on the start event. Only then is the pending single contact cancelled.
+- `src/android/images.rs` and `GpuiImages.java` export encoded pictures.
+  The application registers a private activity for the document picker
+  and a FileProvider scoped to `cache/image-exports/`. The clipboard,
+  share sheet and external viewer receive read access to one URI.
+  `platform.rs` handles image clipboard writes. `GpuiInputActivity.java`
+  uses the same bounded reader for keyboard images and pasted content URIs.
+
 - `src/android/window.rs`: the window answers GPUI's requests for the software
   keyboard (`show_soft_keyboard`, `hide_soft_keyboard`), as GPUI's iOS window
   does. A text field asks for it when tapped; without them, a keyboard the user

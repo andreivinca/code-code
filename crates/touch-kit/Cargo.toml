@@ -12,3 +12,6 @@ gpui-kit-material = { workspace = true, features = ["buttons", "containment"] }
 
 [dev-dependencies]
 gpui-kit = { workspace = true, features = ["test-support"] }
+
+[target.'cfg(target_os = "android")'.dependencies]
+gpui-mobile = { path = "../../mobile/android/gpui-mobile", default-features = false, features = ["clipboard"] }

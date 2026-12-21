@@ -74,7 +74,7 @@ impl TextFile {
                 let text = markdown::render(Path::new(path), state, cx).px_4().py_3();
                 body.child(div().id("file-markdown").flex_1().min_h_0().child(text).test_support())
             }
-            Some(Preview::Svg(pic)) => body.child(zoom.picture(img(pic.clone()), p)),
+            Some(Preview::Svg(pic)) => body.child(zoom.picture(img(pic.clone()), p, cx, |screen| &mut screen.zoom)),
             None => body.child(div().id("file-lines").flex_1().min_h_0().child(readonly(&self.editor)).test_support()),
         }
     }

@@ -62,3 +62,39 @@ pub fn image_format(path: &Path, bytes: &[u8]) -> Option<ImageFormat> {
         },
     })
 }
+
+/// Resolve remote images at tap time, after the thumbnail has loaded.
+#[cfg(target_os = "android")]
+pub fn android_image_actions(
+    name: String,
+    load: impl Fn() -> Option<std::sync::Arc<Image>> + Clone + 'static,
+) -> Vec<gpui_kit::component::menu::PopupMenuItem> {
+    use gpui_kit::assets::IconName;
+    use gpui_kit::component::menu::PopupMenuItem;
+    use gpui_kit::component::notification::{Notification, NotificationType};
+    use gpui_kit::component::WindowExt as _;
+    use gpui_mobile::android::images::ImageAction;
+
+    [
+        ("Copy Image", IconName::Copy, ImageAction::Copy),
+        ("Save Image As", IconName::Download, ImageAction::Save),
+        ("Share Image", IconName::Share2, ImageAction::Share),
+        ("Open With", IconName::ExternalLink, ImageAction::Open),
+    ]
+    .into_iter()
+    .map(|(label, icon, action)| {
+        let name = name.clone();
+        let load = load.clone();
+        PopupMenuItem::new(label).icon(icon).on_click(move |_, window, cx| {
+            if let Some(image) = load() {
+                action.run(name.clone(), image);
+            } else {
+                window.push_notification(
+                    Notification::new().message("Image unavailable").with_type(NotificationType::Error),
+                    cx,
+                );
+            }
+        })
+    })
+    .collect()
+}

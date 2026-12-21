@@ -906,14 +906,27 @@ fn back_closes_the_chat_gallery_after_browsing_images(cx: &mut TestAppContext) {
     assert!(!fixture.dialog_open(cx));
     assert_eq!(fixture.screens(cx), screens + 1);
     cx.update_window(fixture.window, |_, window, _| {
-        for id in ["back", "gallery-less", "gallery-fit", "gallery-more"] {
+        for id in ["back", "gallery-less", "gallery-fit", "gallery-more", "image-actions"] {
             let size = window.find(id).bounds().size;
             assert!(size.width >= gpui_kit::px(48.) && size.height >= gpui_kit::px(48.), "{id}: {size:?}");
         }
     }).unwrap();
+    let width = |cx: &mut TestAppContext| cx.update_window(fixture.window, |_, window, cx| {
+        window.render_frame(cx);
+        window.find("gallery-picture").bounds().size.width
+    }).unwrap();
+    let fit = width(cx);
+    fixture.pinch("gallery-stage", 1., cx);
+    assert!(width(cx) > fit);
+    fixture.tap("gallery-fit", cx);
+    assert_eq!(width(cx), fit);
     fixture.tap("gallery-more", cx);
     fixture.tap("gallery-fit", cx);
     fixture.tap("gallery-next", cx);
+    fixture.tap("image-actions", cx);
+    fixture.check_sheet_header("Image", cx);
+    assert!(fixture.back(cx));
+    assert_eq!(fixture.screens(cx), screens + 1);
     assert!(fixture.back(cx));
     assert!(!fixture.dialog_open(cx));
     assert_eq!(fixture.screens(cx), screens);
@@ -2620,6 +2633,20 @@ fn a_machine_without_revert_versions_gets_no_revert(cx: &mut TestAppContext) {
 }
 
 impl Fixture {
+    fn pinch(&self, id: &'static str, delta: f32, cx: &mut TestAppContext) {
+        cx.update_window(self.window, |_, window, cx| {
+            window.render_frame(cx);
+            let position = window.find(id).bounds().center();
+            for (phase, delta) in [(TouchPhase::Started, 0.), (TouchPhase::Moved, delta), (TouchPhase::Ended, 0.)] {
+                let event = gpui_kit::PinchEvent { phase, position, delta, modifiers: Modifiers::default() };
+                let result = window.dispatch_event(PlatformInput::Pinch(event), cx);
+                assert!(!result.propagate, "{id} ignored {phase:?}");
+            }
+            window.render_frame(cx);
+        }).unwrap();
+        cx.run_until_parked();
+    }
+
     fn touch(&self, phase: TouchPhase, x: f32, y: f32, cx: &mut TestAppContext) {
         use gpui_kit::{TouchEvent, TouchId, point, px};
         cx.update_window(self.window, |_, window, cx| {

@@ -2,6 +2,8 @@ package dev.gpui.mobile;
 
 import android.app.NativeActivity;
 import android.content.ActivityNotFoundException;
+import android.content.ClipData;
+import android.content.ClipboardManager;
 import android.content.Intent;
 import android.content.pm.PackageManager;
 import android.net.Uri;
@@ -274,6 +276,22 @@ public class GpuiInputActivity extends NativeActivity {
             });
         }
 
+        @Override public boolean onTextContextMenuItem(int id) {
+            if (id == android.R.id.paste && field == FIELD_MULTI_LINE) {
+                ClipboardManager clipboard = getSystemService(ClipboardManager.class);
+                ClipData clip = clipboard == null ? null : clipboard.getPrimaryClip();
+                if (clip != null && clip.getItemCount() > 0 && clip.getDescription().hasMimeType("image/*")) {
+                    Uri uri = clip.getItemAt(0).getUri();
+                    if (uri != null && "content".equals(uri.getScheme())) {
+                        long pastedIn = session;
+                        new Thread(() -> pasteImage(uri, null, pastedIn)).start();
+                        return true;
+                    }
+                }
+            }
+            return super.onTextContextMenuItem(id);
+        }
+
         void reset(long nextSession) {
             depth++;
             getText().clear();
@@ -480,8 +498,22 @@ public class GpuiInputActivity extends NativeActivity {
      * drops it if the keyboard has moved to another field meanwhile.
      */
     private void pasteContent(InputContentInfo content, String type, long session) {
+        try {
+            pasteImage(content.getContentUri(), type, session);
+        } finally {
+            content.releasePermission();
+        }
+    }
+
+    private void pasteImage(Uri uri, String type, long session) {
         long max = nativeMaxPastedBytes();
-        try (InputStream in = getContentResolver().openInputStream(content.getContentUri())) {
+        try (InputStream in = getContentResolver().openInputStream(uri)) {
+            if (type == null) {
+                type = getContentResolver().getType(uri);
+                if (type == null || !type.startsWith("image/")) {
+                    return;
+                }
+            }
             if (in == null || max == 0) {
                 return;
             }
@@ -496,9 +528,7 @@ public class GpuiInputActivity extends NativeActivity {
             }
             nativeKeyboardContent(session, type, bytes.toByteArray());
         } catch (IOException | SecurityException error) {
-            Log.w(TAG, "couldn't read what the keyboard pasted", error);
-        } finally {
-            content.releasePermission();
+            Log.w(TAG, "couldn't read the pasted image", error);
         }
     }
 
