@@ -698,7 +698,7 @@ fn the_thread_project_picker_moves_an_unsent_message_and_closes_the_empty_source
     let target = cx.update(|cx| fixture.chat_thread(&fixture.notes, cx).unwrap());
     assert_eq!(fixture.thread(&id).active_at_ms, Some(0));
     assert!(fixture.thread(&id).draft_text().is_none());
-    assert_eq!(Path::new(&fixture.thread(&target).cwd), fixture.notes);
+    assert_eq!(canonical(Path::new(&fixture.thread(&target).cwd)).unwrap(), fixture.notes);
     assert!(fixture.shows("thread-project", cx));
     fixture.click(format!("thread-composer-{target}"), cx);
     cx.update_window(fixture.window, |_, window, cx| window.press("enter", cx)).unwrap();
