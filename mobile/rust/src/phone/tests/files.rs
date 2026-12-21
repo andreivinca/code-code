@@ -68,6 +68,29 @@ fn a_markdown_link_opens_a_sibling_file_and_back_returns_to_the_preview(cx: &mut
 }
 
 #[gpui_kit::test]
+fn explorer_decodes_the_largest_frame_of_a_windows_icon(cx: &mut TestAppContext) {
+    let bytes = include_bytes!("../../../../../assets/code-code.ico");
+    let fixture = explorer(&[("code-code.ico", bytes)], cx);
+    fixture.tap("explorer-code-code.ico", cx);
+    fixture.wait("file-image", false, cx);
+    fixture.finish_page_entrance(cx);
+    assert!(!fixture.shows(&"image-error".into(), cx));
+    assert_eq!(fixture.machine.calls("read_file"), 0);
+    assert_eq!(fixture.machine.calls("ImageBytes"), 1);
+
+    cx.update(|cx| {
+        let icon = code_code_touch_kit::file_image(std::path::Path::new("code-code.ico"), bytes.to_vec()).unwrap();
+        let decoded = icon.to_image_data(cx.svg_renderer()).unwrap();
+        assert_eq!(decoded.size(0), gpui_kit::size(256u32.into(), 256u32.into()));
+        assert!(gpui_kit::ImageSource::from(std::sync::Arc::new(icon)).is_asset_cached(cx));
+    });
+    fixture.tap("back", cx);
+    fixture.finish_page_entrance(cx);
+    fixture.wait_until("the image tab closed", || fixture.machine.calls("Detach") == 1, cx);
+    assert_eq!(fixture.machine.calls("CloseDocument"), 1);
+}
+
+#[gpui_kit::test]
 fn a_raster_file_zooms_around_the_center_without_another_read(cx: &mut TestAppContext) {
     let fixture = explorer(&[("logo.PNG", IMAGE)], cx);
     fixture.tap("explorer-logo.PNG", cx);
@@ -91,7 +114,7 @@ fn a_raster_file_zooms_around_the_center_without_another_read(cx: &mut TestAppCo
     fixture.tap("image-less", cx);
     assert_eq!(bounds(cx), fit);
     assert!(!fixture.shows(&"file-source".into(), cx));
-    assert_eq!(fixture.machine.calls("read_file"), 1);
+    assert_eq!(fixture.machine.calls("ImageBytes"), 1);
     fixture.tap("back", cx);
     fixture.wait("explorer-logo.PNG", false, cx);
 }
@@ -102,7 +125,7 @@ fn changes_opens_the_current_picture_for_an_added_image(cx: &mut TestAppContext)
     fixture.tap(destination("changes"), cx);
     fixture.tap("change-1", cx);
     fixture.wait("file-image", false, cx);
-    assert_eq!(fixture.machine.calls("read_file"), 1);
+    assert_eq!(fixture.machine.calls("ImageBytes"), 1);
     fixture.tap("back", cx);
     fixture.wait("change-1", false, cx);
 }

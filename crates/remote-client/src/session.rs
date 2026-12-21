@@ -2,6 +2,10 @@
 //! any byte stream: the handshake, requests and their answers, the project list
 //! as it changes, and chats with the agent-chat host there ([`crate::chat`]).
 
+mod images;
+
+pub use images::ImageTab;
+
 use std::collections::HashMap;
 use std::fmt;
 use std::path::PathBuf;
@@ -107,6 +111,7 @@ struct Inner {
     outgoing: mpsc::Sender<Outgoing>,
     next_id: AtomicU64,
     shared: Arc<Shared>,
+    images: images::OpenImages,
 }
 
 impl Drop for Inner {
@@ -134,6 +139,7 @@ struct Shared {
 struct Routes {
     /// The requests waiting for their answer.
     answers: HashMap<u64, Waiter>,
+    documents: images::Documents,
     terminals: HashMap<u64, watch::Sender<Option<(TerminalSize, TerminalScreen)>>>,
     /// The open chats, each taking the host's frames.
     chats: HashMap<u64, ChatRoute>,
@@ -397,7 +403,7 @@ impl Session {
         let shared = Arc::new(Shared { routes: Mutex::default(), events, in_flight: Semaphore::new(IN_FLIGHT), control, stop: CancellationToken::new() });
         tokio::spawn(write(frames_out.into_inner(), to_send, to_control, shared.clone()));
         tokio::spawn(read(frames_in, shared.clone()));
-        let inner = Inner { welcome, outgoing, next_id: AtomicU64::new(1), shared };
+        let inner = Inner { welcome, outgoing, next_id: AtomicU64::new(1), shared, images: Default::default() };
         Ok((Session { inner: Arc::new(inner) }, heard))
     }
 
@@ -649,6 +655,9 @@ impl Shared {
             }
             return;
         };
+        if let Ok(Response::Attached { workspace, .. }) = &result {
+            routes.documents.attached(*workspace);
+        }
         let opened = match (&result, waiter.chat) {
             (Ok(Response::Chat { chat }), Some(route)) => {
                 routes.chats.insert(*chat, route);
@@ -703,6 +712,7 @@ impl Shared {
         }
         routes.ended = Some(why.clone());
         routes.terminals.clear();
+        routes.documents.clear();
         let answers: Vec<Waiter> = routes.answers.drain().map(|(_, waiter)| waiter).collect();
         let chats: Vec<ChatRoute> = routes.chats.drain().map(|(_, route)| route).collect();
         drop(routes);
@@ -882,10 +892,10 @@ where
                 let route = lock(&shared.routes).chats.remove(&chat);
                 drop(route);
             }
+            ServerMessage::Update { workspace, update } => lock(&shared.routes).documents.update(workspace, *update),
+            ServerMessage::Closed { workspace } => lock(&shared.routes).documents.closed(workspace),
             ServerMessage::Welcome { .. }
-            | ServerMessage::Update { .. }
             | ServerMessage::DiskChanged { .. }
-            | ServerMessage::Closed { .. }
             | ServerMessage::OpenUrl(_)
             | ServerMessage::CopyToClipboard(_)
             | ServerMessage::Error { .. }

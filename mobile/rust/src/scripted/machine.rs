@@ -16,20 +16,20 @@ use anyhow::{Context as _, Result, anyhow, bail};
 use base64::Engine as _;
 use base64::engine::general_purpose::STANDARD as BASE64;
 use bytes::Bytes;
-use code_code_core::events::FrontendId;
+use code_code_core::events::{FrontendId, WorkspaceId};
 use code_code_chat::bindings::PersonThread;
 use code_code_core::plugin::thread_workspace::{LOCAL, checkout_choices_in, ensure_choosable};
 use code_code_core::plugin::{ConfiguredThread, FOLDER_KIND, PreparedThread, Provisioning, Requester, ThreadChoice, ThreadChoices, ThreadSettings};
 use code_code_core::plugin::icons::KindLook;
 use code_code_core::plugin::remote::{RemoteCloseReview, RemoteProjectInfo};
 use code_code_core::plugin::view::{FieldKind, Form, FormField, FormValues};
-use code_code_core::workspace::{Reply, TerminalAction};
+use code_code_core::workspace::{Command, Reply, TerminalAction};
 use code_code_core::terminal::{TerminalScreen, TerminalSize, ScreenLine, ScreenRun, ScreenColor, CellStyle};
 use code_code_remote_protocol::screen::ScreenDelta;
 use code_code_remote_client::ssh::{PasswordNeeded, Reached, Untrusted};
 use code_code_remote_client::{Event, Session};
 use code_code_remote_protocol::codec::Codec;
-use code_code_remote_protocol::{ClientMessage, Entry, Listing, PROTOCOL, Request, Response, ServerMessage};
+use code_code_remote_protocol::{ClientMessage, Entry, Listing, PROTOCOL, Request, Response, ServerMessage, WorkspaceData};
 use futures::{SinkExt as _, StreamExt as _};
 use serde_json::{Value, json};
 use tokio::io::DuplexStream;
@@ -110,6 +110,8 @@ struct Inner {
 /// What the machine's code-code holds.
 struct State {
     projects: Vec<RemoteProjectInfo>,
+    /// The document tabs the explorer opens, by project and thread.
+    workspaces: HashMap<(PathBuf, Option<String>), (WorkspaceId, WorkspaceData)>,
     /// The connections watching the projects, each by what goes to it.
     watchers: Vec<mpsc::UnboundedSender<Value>>,
     /// Whether the project runs.
@@ -160,6 +162,7 @@ impl ScriptedMachine {
         let api = project(&host.dir);
         let state = State {
             projects: vec![api],
+            workspaces: HashMap::new(),
             watchers: Vec::new(),
             running: false,
             make_task: None,
@@ -329,8 +332,10 @@ impl ScriptedMachine {
                 ClientMessage::Request { id, request } => {
                     let held = {
                         let mut state = self.inner.lock();
-                        if let Request::OpenProject { .. } = request {
-                            *state.calls.entry("OpenProject".to_owned()).or_default() += 1;
+                        if let Some(name) = named(&request)
+                            && !matches!(request, Request::Tool { .. } | Request::ThreadTool { .. })
+                        {
+                            *state.calls.entry(name.to_owned()).or_default() += 1;
                         }
                         named(&request).and_then(|name| state.held.remove(name))
                     };
@@ -349,7 +354,14 @@ impl ScriptedMachine {
                         Err(err) => Err(err),
                     }
                     .map_err(|err| format!("{err:#}"));
+                    let attached = match &result {
+                        Ok(Response::Attached { workspace, .. }) => Some(*workspace),
+                        _ => None,
+                    };
                     say(&out, &ServerMessage::Response { id, result });
+                    if let Some(workspace) = attached {
+                        self.inner.lock().send_tabs(workspace, &out);
+                    }
                 }
                 ClientMessage::Chat { chat, frame } => {
                     if let Some(chat) = chats.get(&chat) {
@@ -488,7 +500,11 @@ impl ScriptedMachine {
             Request::TestForm { kind, .. } | Request::CreateProject { kind, .. } => bail!("No form makes {kind} projects here"),
             Request::EditForm { .. } | Request::EditProject { .. } => bail!("The scripted machine changes no projects made from forms"),
             Request::NewThread { .. } | Request::ThreadChoices { .. } | Request::ConfigureThread { .. } => unreachable!("answered in respond"),
-            Request::Attach { .. } | Request::AttachThread { .. } | Request::Detach { .. } | Request::Command { .. } | Request::EditDocument { .. } => bail!("The scripted machine has no workspaces to attach"),
+            Request::Attach { path } => state.attach(path, None, None),
+            Request::AttachThread { project_path, thread_id, expected_revision } => state.attach(project_path, Some(thread_id), expected_revision),
+            Request::Detach { .. } => Ok(Response::Reply(Reply::Done)),
+            Request::Command { workspace, command } => state.command(workspace, command, out).map(Response::Reply),
+            Request::EditDocument { .. } => bail!("The scripted machine has no editor"),
             Request::WatchTerminal { .. } | Request::TerminalInput { .. } | Request::OpenChat => unreachable!("chats open in serve"),
         }
     }
@@ -714,6 +730,41 @@ impl Shell {
 }
 
 impl State {
+    fn attach(&mut self, project: PathBuf, thread: Option<String>, revision: Option<u64>) -> Result<Response> {
+        self.project(&project)?;
+        let (workspace, _) = self.workspaces.entry((project, thread)).or_insert_with(|| (WorkspaceId::next(), WorkspaceData::default()));
+        Ok(Response::Attached { workspace: *workspace, revision })
+    }
+
+    fn send_tabs(&self, workspace: WorkspaceId, out: &mpsc::UnboundedSender<Value>) {
+        let (_, data) = self.workspaces.values().find(|(id, _)| *id == workspace).unwrap();
+        let update = data.update_from(&WorkspaceData::default(), &Default::default());
+        say(out, &ServerMessage::Update { workspace, update: Box::new(update) });
+    }
+
+    fn command(&mut self, workspace: WorkspaceId, command: Command, out: &mpsc::UnboundedSender<Value>) -> Result<Reply> {
+        let (_, data) = self.workspaces.values_mut().find(|(id, _)| *id == workspace).context("The project was closed")?;
+        let docs = &mut data.docs;
+        match command {
+            Command::OpenFile { path, .. } if code_code_core::document::is_image(&path) => {
+                if !docs.iter().any(|doc| doc.is_file(&path)) {
+                    docs.add_image(path);
+                }
+            }
+            Command::ImageBytes { id } => {
+                let doc = docs.iter().find(|doc| doc.id() == id).context("The image was closed")?;
+                return Ok(Reply::Bytes(std::fs::read(&doc.path)?));
+            }
+            Command::CloseDocument { id, .. } => {
+                let ix = docs.position(|doc| doc.id() == id).context("The image was closed")?;
+                docs.remove(ix);
+            }
+            _ => bail!("Unknown workspace command"),
+        }
+        self.send_tabs(workspace, out);
+        Ok(Reply::Done)
+    }
+
     /// The project of the list at `path`.
     fn project(&self, path: &Path) -> Result<&RemoteProjectInfo> {
         self.projects.iter().find(|project| project.path == path).ok_or_else(|| anyhow!("No project {} is open here", path.display()))
@@ -823,6 +874,10 @@ fn sql_form() -> Form {
 fn named(request: &Request) -> Option<&str> {
     match request {
         Request::OpenProject { .. } => Some("OpenProject"),
+        Request::Command { command: Command::OpenFile { .. }, .. } => Some("OpenFile"),
+        Request::Command { command: Command::ImageBytes { .. }, .. } => Some("ImageBytes"),
+        Request::Command { command: Command::CloseDocument { .. }, .. } => Some("CloseDocument"),
+        Request::Detach { .. } => Some("Detach"),
         Request::Tool { name, .. } | Request::ThreadTool { name, .. } => Some(name),
         _ => None,
     }
@@ -985,6 +1040,31 @@ mod tests {
     }
 
     #[tokio::test(flavor = "multi_thread")]
+    async fn leaving_during_open_releases_the_image_tab_and_attachment() {
+        let home = tempfile::tempdir().unwrap();
+        let machine = ScriptedMachine::start(home.path(), PACE).await.unwrap();
+        let (session, _events) = machine.connect().await.unwrap();
+        let api = session.list_projects().await.unwrap().remove(0);
+        let gate = machine.hold_next("OpenFile");
+        let opening = tokio::spawn(async move {
+            session.open_image(api.path, None, api.dir.join("logo.ico")).await
+        });
+        tokio::time::timeout(Duration::from_secs(5), async {
+            while !machine.received_held("OpenFile") {
+                tokio::task::yield_now().await;
+            }
+            opening.abort();
+            assert!(opening.await.is_err());
+            gate.notify_one();
+            while machine.calls("Detach") == 0 {
+                tokio::task::yield_now().await;
+            }
+        }).await.unwrap();
+        assert_eq!(machine.calls("CloseDocument"), 1);
+        assert_eq!(machine.calls("ImageBytes"), 0);
+    }
+
+    #[tokio::test(flavor = "multi_thread")]
     async fn a_thread_s_tool_runs_only_while_the_thread_works_where_it_was_seen() {
         let home = tempfile::tempdir().unwrap();
         let machine = ScriptedMachine::start(home.path(), PACE).await.unwrap();
@@ -995,6 +1075,10 @@ mod tests {
         let revision = machine.host().workspace_revision(thread.0.clone()).await.unwrap();
         let args = json!({ "project": dir });
         session.thread_tool(api.path.clone(), thread.0.clone(), revision, "list_files", args.clone()).await.unwrap();
+        let path = api.dir.join("logo.ico");
+        let stale_image = session.open_image(api.path.clone(), Some((thread.0.clone(), revision + 1)), path).await;
+        assert!(stale_image.is_err_and(|error| error.to_string().contains("works elsewhere since")));
+        assert_eq!(machine.calls("OpenFile"), 0);
         let stale = session.thread_tool(api.path, thread.0, revision + 1, "list_files", args).await.unwrap_err();
         assert!(format!("{stale:#}").contains("works elsewhere since"), "{stale:#}");
         assert_eq!(machine.calls("list_files in a thread"), 1);

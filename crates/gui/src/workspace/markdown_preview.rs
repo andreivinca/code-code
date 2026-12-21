@@ -75,7 +75,7 @@ impl markdown::Host for WorkspaceView {
                 let remote = remote.clone();
                 let project = remote.state().project_info().map(|project| project.path.clone());
                 runtime::spawn(async move {
-                    let bytes = files::read_image(&path.to_string_lossy(), |mut args| {
+                    let bytes = files::inline_image(&path.to_string_lossy(), |mut args| {
                         if let Some(project) = &project {
                             args["project"] = serde_json::json!(project);
                         }

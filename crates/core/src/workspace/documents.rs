@@ -408,6 +408,11 @@ fn file_view_for(path: &Path, content: &Content, current: Option<FileView>) -> O
 }
 
 impl TabList<Document> {
+    /// Add the tab of an image, whose bytes are requested separately by id.
+    pub fn add_image(&mut self, path: PathBuf) -> usize {
+        self.push(Document::new(path, Content::Image))
+    }
+
     pub(super) fn position_of(&self, id: DocumentId) -> Option<usize> {
         self.position(|doc| doc.id() == id)
     }
@@ -435,7 +440,7 @@ impl Workspace {
             return;
         }
         if document::is_image(path) {
-            let ix = self.docs.push(Document::new(path.to_path_buf(), Content::Image));
+            let ix = self.docs.add_image(path.to_path_buf());
             self.activate_document(ix, focus);
             self.persist();
             return;

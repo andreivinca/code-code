@@ -10,7 +10,7 @@ use anyhow::Result;
 use code_code_chat::bindings::{self, Proposal};
 use code_code_core::plugin::remote::RemoteProjectInfo;
 use code_code_core::plugin::view::FormValues;
-use code_code_remote_client::Session;
+use code_code_remote_client::{ImageTab, Session};
 use code_code_remote_protocol::files;
 pub use code_code_remote_protocol::files::FileText;
 use serde::{Deserialize, Serialize};
@@ -314,9 +314,25 @@ async fn file_request(session: &Session, target: Option<&Target>, mut args: Valu
     }
 }
 
+/// An image document in the explorer's workspace. Links from the machine's
+/// Lead have no project selected, so find the innermost project holding it.
+pub async fn open_image(session: Session, target: Option<Target>, path: &str) -> Result<ImageTab> {
+    let (project, thread) = match target {
+        Some(target) => (target.project.path, target.thread.map(|thread| (thread.id, thread.revision))),
+        None => {
+            let project = session.list_projects().await?.into_iter()
+                .filter(|project| code_code_core::paths::spelled_within(path, &project.dir.to_string_lossy()))
+                .max_by_key(|project| project.dir.as_os_str().len())
+                .ok_or_else(|| anyhow::anyhow!("Open the project containing this image first"))?;
+            (project.path, None)
+        }
+    };
+    session.open_image(project, thread, path.into()).await
+}
+
 /// A raster file or an SVG embedded in Markdown, read in the current workspace.
-pub async fn read_image(session: Session, target: Option<Target>, path: String) -> Result<Vec<u8>> {
-    files::read_image(&path, |args| file_request(&session, target.as_ref(), args)).await
+pub async fn inline_image(session: Session, target: Option<Target>, path: String) -> Result<Vec<u8>> {
+    files::inline_image(&path, |args| file_request(&session, target.as_ref(), args)).await
 }
 
 /// The text of the file in the machine's editor, including unsaved edits.

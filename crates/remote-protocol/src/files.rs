@@ -1,9 +1,11 @@
-//! Reading a file with the machine's `read_file` tool. The caller supplies
-//! the connection and project or thread binding for all pages of that file.
+//! Reading documents from a workspace. The caller supplies the connection
+//! and the project or thread binding.
 
 use anyhow::Result;
 use base64::Engine as _;
 use base64::engine::general_purpose::STANDARD as BASE64;
+use code_code_core::events::DocumentId;
+use code_code_core::workspace::{Command, Reply};
 use serde::Deserialize;
 use serde_json::{Value, json};
 
@@ -29,9 +31,18 @@ struct FilePage {
     unsaved: bool,
 }
 
+/// The original bytes of an image tab in either frontend.
+pub async fn image_bytes<F: Future<Output = Result<Reply>>>(id: DocumentId, send: impl FnOnce(Command) -> F) -> Result<Vec<u8>> {
+    match send(Command::ImageBytes { id }).await? {
+        Reply::Bytes(bytes) => Ok(bytes),
+        _ => anyhow::bail!("The workspace did not send the image"),
+    }
+}
+
+/// An inline Markdown resource has no tab of its own.
 /// SVG uses the editor's text. Raster files use their original bytes.
 /// Request no lines from older machines that ignore the image option.
-pub async fn read_image<F: Future<Output = Result<Value>>>(path: &str, mut request: impl FnMut(Value) -> F) -> Result<Vec<u8>> {
+pub async fn inline_image<F: Future<Output = Result<Value>>>(path: &str, mut request: impl FnMut(Value) -> F) -> Result<Vec<u8>> {
     if code_code_core::document::is_svg(std::path::Path::new(path)) {
         return Ok(read_text(path, request).await?.text.into_bytes());
     }

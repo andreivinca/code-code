@@ -75,7 +75,7 @@ impl<T> TabList<T> {
 
     /// Take the tab at `ix` out. When it was the active one, its right neighbour
     /// (or the new last tab) becomes active.
-    pub(crate) fn remove(&mut self, ix: usize) -> Option<T> {
+    pub fn remove(&mut self, ix: usize) -> Option<T> {
         if ix >= self.items.len() {
             return None;
         }

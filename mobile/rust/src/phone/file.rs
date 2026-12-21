@@ -7,7 +7,8 @@ use std::sync::Arc;
 
 use code_code_core::{document, paths};
 use code_code_document_ui::source_editor;
-use code_code_touch_kit::TOUCH_TARGET;
+use code_code_remote_client::ImageTab;
+use code_code_touch_kit::{TOUCH_TARGET, file_image};
 use gpui_kit::assets::IconName;
 use gpui_kit::component::diff::{Diff, DiffFile, DiffParseOptions, DiffState};
 use gpui_kit::component::input::{Editor, EditorState};
@@ -46,15 +47,21 @@ pub(super) struct FileScreen {
 enum Shown {
     Loading,
     File(TextFile),
-    Image(Arc<Image>),
+    Image(Picture),
     Diff { info: tools::Diff, view: PatchView },
     Failed(String),
 }
 
 enum Loaded {
     File(FileText),
-    Image(Image),
+    Image(Picture),
     Diff(tools::Diff),
+}
+
+/// Keep the workspace tab until the viewer goes away.
+struct Picture {
+    image: Arc<Image>,
+    _tab: ImageTab,
 }
 
 enum PatchView {
@@ -90,7 +97,9 @@ impl FileScreen {
             match source {
                 Source::Diff { target, lines } => tools::git_diff(session, target, path, lines).await.map(Loaded::Diff),
                 Source::File(target) if document::is_image(Path::new(&path)) => {
-                    preview::read_image(session, target, path).await.map(Loaded::Image)
+                    let tab = tools::open_image(session, target, &path).await?;
+                    let image = file_image(Path::new(&path), tab.bytes().await?)?;
+                    Ok(Loaded::Image(Picture { image: Arc::new(image), _tab: tab }))
                 }
                 Source::File(target) => tools::read_file(session, target, path).await.map(Loaded::File),
             }
@@ -101,7 +110,7 @@ impl FileScreen {
             let _ = this.update_in(cx, |this, window, cx| {
                 this.shown = match read {
                     Ok(Loaded::File(file)) => Shown::File(TextFile::new(&this.path, file, window, cx)),
-                    Ok(Loaded::Image(image)) => Shown::Image(Arc::new(image)),
+                    Ok(Loaded::Image(image)) => Shown::Image(image),
                     Ok(Loaded::Diff(mut info)) => {
                         let language = document::language_for(Path::new(&this.path));
                         let text = std::mem::take(&mut info.text);
@@ -183,7 +192,7 @@ impl Render for FileScreen {
         match &self.shown {
             Shown::Loading => screen.child(ui::note("Loading…", p.muted_foreground, &p)),
             Shown::File(file) => screen.child(file.render(&self.path, &self.zoom, &p, cx)),
-            Shown::Image(pic) => screen.child(self.zoom.picture(img(pic.clone()), &p)),
+            Shown::Image(pic) => screen.child(self.zoom.picture(img(pic.image.clone()), &p)),
             Shown::Diff { info, view } => {
                 let warning = info.truncated.then(|| ui::note("Partial diff. Open on desktop to see all changes.", p.warning, &p));
                 let update = info.context_lines.is_none().then(|| ui::note("Update code-code on the machine to adjust diff context.", p.muted_foreground, &p));

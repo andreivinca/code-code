@@ -90,9 +90,15 @@ document's folder or its subfolders load inline.
 PNG, JPEG, GIF, WebP, BMP, ICO and TIFF open in the full-screen image viewer.
 Use **Zoom in** and **Zoom out** in the header and drag to pan. These
 controls also work in the SVG preview. In Changes, tapping an added or
-modified raster image opens its current picture. Raster images require
-a machine with support for `read_file`'s `image` option and can be up to
-16 MiB each.
+modified raster image opens its current picture. Desktop and phone both
+request the document's original bytes with `ImageBytes`. The phone reuses
+an existing tab or opens one in the project's or thread's workspace. Leaving
+the last viewer closes a tab opened by that connection and keeps any tab
+that was already open.
+
+Inline Markdown images load without selecting a different tab. On both
+clients, a remote inline raster image uses the machine's `read_file`
+`image` option and can be up to 16 MiB.
 
 HTML opens as source. Tap **Open in browser** to view the current page
 through the phone's loopback server. Only the HTML file is served, so use

@@ -108,6 +108,11 @@ workspace_data! {
 }
 
 impl WorkspaceUpdate {
+    /// Only the tab metadata, for clients that do not keep a copy of the editors.
+    pub fn into_documents(self) -> Option<TabList<Document>> {
+        self.docs
+    }
+
     pub fn is_empty(&self) -> bool {
         !self.changes_fields() && self.texts.is_empty() && self.screens.is_empty()
     }

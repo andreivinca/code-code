@@ -23,9 +23,9 @@ pub(super) struct TextFile {
     browser_error: Option<String>,
 }
 
-/// The picture of a file or of a Markdown image reference on the same machine.
-pub(super) async fn read_image(session: Session, target: Option<Target>, path: String) -> anyhow::Result<Image> {
-    let bytes = tools::read_image(session, target, path.clone()).await?;
+/// A Markdown image reference on the same machine.
+async fn inline_image(session: Session, target: Option<Target>, path: String) -> anyhow::Result<Image> {
+    let bytes = tools::inline_image(session, target, path.clone()).await?;
     file_image(Path::new(&path), bytes)
 }
 
@@ -104,6 +104,6 @@ impl markdown::Host for FileScreen {
 
     fn read_picture(&self, path: PathBuf, cx: &App) -> impl Future<Output = anyhow::Result<Image>> + Send + 'static + use<> {
         let target = self.target().cloned();
-        self.machine.read(cx).with_session(move |session| read_image(session, target, path.to_string_lossy().into_owned()))
+        self.machine.read(cx).with_session(move |session| inline_image(session, target, path.to_string_lossy().into_owned()))
     }
 }

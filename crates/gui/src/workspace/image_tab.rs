@@ -1,5 +1,5 @@
 //! An image file's tab: the picture, centered, made smaller to fit the tab but never
-//! larger than it is. Its bytes come from the workspace ([`Command::ImageBytes`]), which
+//! larger than it is. Its bytes come from the workspace ([`files::image_bytes`]), which
 //! may be on another machine, and come again when the file changes. Double-clicking the
 //! picture of a file on this machine opens it in the system's default app.
 
@@ -8,7 +8,7 @@ use std::sync::Arc;
 
 use code_code_core::events::DocumentId;
 use code_code_core::handle::WorkspaceHandle;
-use code_code_core::workspace::{Command, Reply};
+use code_code_remote_protocol::files;
 use code_code_touch_kit::file_image;
 use gpui_kit::component::ActiveTheme as _;
 use gpui_kit::component::tooltip::Tooltip;
@@ -30,14 +30,11 @@ pub(super) enum Picture {
 /// `revision`, and show them in its tab once they come.
 pub(super) fn load(model: &WorkspaceHandle, id: DocumentId, path: &Path, revision: u64, cx: &mut Context<WorkspaceView>) {
     let path = path.to_path_buf();
-    let request = model.send(Command::ImageBytes { id });
+    let model = model.clone();
     cx.spawn(async move |this, cx| {
-        let picture = match request.await {
-            Ok(Reply::Bytes(bytes)) => match file_image(&path, bytes) {
-                Ok(image) => Picture::Shown(Arc::new(image)),
-                Err(error) => Picture::Failed(error.to_string()),
-            },
-            Ok(_) => Picture::Failed("The workspace did not send the image".into()),
+        let bytes = files::image_bytes(id, |command| model.send(command)).await;
+        let picture = match bytes.and_then(|bytes| file_image(&path, bytes)) {
+            Ok(image) => Picture::Shown(Arc::new(image)),
             Err(error) => Picture::Failed(error.to_string()),
         };
         let _ = this.update(cx, |this, cx| {
