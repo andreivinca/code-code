@@ -20,6 +20,7 @@ mod debug_watches;
 mod documents;
 mod files;
 mod folder_changes;
+mod frontends;
 mod live_diagnostics;
 mod navigation;
 mod plugin_views;
@@ -46,6 +47,7 @@ pub use command::{Command, Pending, RepoBranches, RepoChanges, Reply, SearchResu
 pub use debug_control::{DebugApp, DebugState, DebugStatus, FrameValues, PausedApp, Step};
 pub use debug_view::{DebugSection, DebugView, VariableRow, VariableTree};
 pub use debug_watches::{WatchValue, WatchesReport};
+pub use frontends::Navigate;
 pub use documents::{Content, Document, FileView, ResultView, SaveError, SaveFailure, TextChanges, TextSource, Unsaved};
 pub use live_diagnostics::{LiveDiagnostic, LiveDiagnostics, LiveSeverity};
 pub use navigation::NavigationStatus;
@@ -58,7 +60,7 @@ pub use symbols::{FoundSymbol, OutlineSymbol};
 pub use tab_list::TabList;
 
 use crate::debugger::Breakpoints;
-use crate::events::{Event, Events, WorkspaceId};
+use crate::events::{Event, Events, FrontendId, WorkspaceId};
 use crate::explorer::{self, Node};
 use crate::plugin::ProjectModel;
 use crate::plugin::view::PluginTree;
@@ -124,7 +126,12 @@ pub struct Workspace {
     /// Grows whenever what the project's plugin says about the explorer's rows may
     /// have changed: a scan arrived, or its model changed.
     rows_revision: u64,
-    docs: TabList<Document>,
+    docs: frontends::Documents,
+    clients: std::collections::HashMap<FrontendId, frontends::Editors>,
+    local_editors: Option<(FrontendId, frontends::Editors)>,
+    recent_editors: Vec<FrontendId>,
+    debug_owner: Option<FrontendId>,
+    viewers: std::collections::HashMap<FrontendId, std::rc::Weak<Navigate>>,
     navigation: NavigationHistory,
     terminals: TabList<Terminal>,
     bottom_panel_visible: bool,
@@ -192,7 +199,12 @@ impl Workspace {
             scans_asked: 0,
             refreshes_asked: 0,
             rows_revision: 0,
-            docs: TabList::default(),
+            docs: frontends::Documents::default(),
+            clients: Default::default(),
+            local_editors: None,
+            recent_editors: Vec::new(),
+            debug_owner: None,
+            viewers: Default::default(),
             navigation: NavigationHistory::default(),
             terminals: TabList::default(),
             bottom_panel_visible: true,
@@ -259,7 +271,7 @@ impl Workspace {
     pub fn reveal_in_explorer(&mut self, path: Option<&Path>) -> anyhow::Result<PathBuf> {
         let path = match path {
             Some(path) => path.to_path_buf(),
-            None => self.docs.active().map(|doc| doc.path.clone()).ok_or_else(|| anyhow::anyhow!("No file is open; give a `path`"))?,
+            None => self.docs.tabs.active().map(|doc| doc.path.clone()).ok_or_else(|| anyhow::anyhow!("No file is open; give a `path`"))?,
         };
         let root = self.explorer.as_ref().ok_or_else(|| anyhow::anyhow!("The explorer has not listed the project's files yet"))?;
         anyhow::ensure!(explorer::ancestors_of(root, &explorer::file_id(&path), &mut Vec::new()), "The explorer does not list {}", path.display());
@@ -338,8 +350,8 @@ impl Workspace {
         for file in saved.open_files.iter().filter(|f| f.exists()) {
             self.open_file(file, false);
         }
-        if let Some(active) = saved.active_file && let Some(ix) = self.docs.position(|d| d.path == active) {
-            self.docs.activate(ix);
+        if let Some(active) = saved.active_file && let Some(ix) = self.docs.tabs.position(|d| d.path == active) {
+            self.docs.tabs.activate(ix);
         }
         self.navigation = NavigationHistory::default();
         self.state.borrow().save_or_report(&self.events);
@@ -351,8 +363,7 @@ impl Workspace {
             return;
         };
         // Diff tabs, views and scratch texts are not files; they are not restored.
-        let open_files = self.docs.iter().filter(|d| d.is_on_disk()).map(|d| d.path.clone()).collect();
-        let active_file = self.docs.active().filter(|d| d.is_on_disk()).map(|d| d.path.clone());
+        let (open_files, active_file) = self.local_files();
         let breakpoints = self.marks.breakpoints.to_saved();
         let watches = self.watches.clone();
         let mut state = self.state.borrow_mut();

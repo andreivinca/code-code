@@ -225,7 +225,7 @@ impl Snapshot {
         Self {
             terminals,
             paused,
-            unsaved: workspace.docs().iter().filter(|doc| doc.is_dirty()).map(|doc| doc.path.clone()).collect(),
+            unsaved: workspace.buffers().filter(|doc| doc.is_dirty()).map(|doc| doc.path.clone()).collect(),
             branch: workspace.branch().map(str::to_string),
             build_counts: workspace.last_build_counts(),
             live_counts: workspace.live_diagnostic_counts(),

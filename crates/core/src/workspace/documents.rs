@@ -207,7 +207,31 @@ impl TextChanges {
     }
 }
 
+#[derive(Clone, Copy)]
+pub(super) struct Presentation {
+    pub id: DocumentId,
+    pub(super) cursor: Position,
+    pub(super) selection: Option<Range>,
+    revision: u64,
+    view: Option<FileView>,
+}
+
 impl Document {
+    pub(super) fn presentation(&self) -> Presentation {
+        Presentation { id: self.id, cursor: self.cursor, selection: self.selection, revision: self.cursor_revision, view: self.file_view }
+    }
+
+    pub(super) fn present(&mut self, state: &Presentation) {
+        self.cursor = state.cursor;
+        self.selection = state.selection;
+        self.cursor_revision = state.revision;
+        self.file_view = file_view_for(&self.path, &self.content, state.view);
+    }
+
+    pub(super) fn reset_presentation(&mut self) {
+        self.present(&Presentation { id: self.id, cursor: Position::default(), selection: None, revision: 0, view: None });
+    }
+
     fn new(path: PathBuf, content: Content) -> Self {
         let title = paths::file_name(&path);
         let file_view = file_view_for(&path, &content, None);
@@ -350,6 +374,22 @@ impl Document {
         self.is_on_disk() && same_path(&self.path, path)
     }
 
+    /// Check the version the user confirmed, including when a remote client
+    /// projects a close while the host is still processing earlier edits.
+    pub fn check_close(&self, unsaved: Unsaved, origin: FrontendId) -> anyhow::Result<()> {
+        if self.dirty {
+            match unsaved {
+                Unsaved::Keep => anyhow::bail!("{} has unsaved changes, so it stays open", self.title),
+                Unsaved::Discard { version } => anyhow::ensure!(
+                    !self.changes.changed_by_others_since(version, TextSource::Frontend(origin)),
+                    "{} changed after it was asked to close, so it stays open",
+                    self.title
+                ),
+            }
+        }
+        Ok(())
+    }
+
     /// Whether it has changes not saved yet.
     pub fn is_dirty(&self) -> bool {
         self.dirty
@@ -419,8 +459,18 @@ impl TabList<Document> {
 }
 
 impl Workspace {
+    fn persist_tabs(&mut self) {
+        if self.local_editors.is_none() {
+            self.persist();
+        }
+    }
+
     /// The tab of the file `path`, when it is open (diff tabs aside).
     pub fn file_document(&self, path: &Path) -> Option<usize> {
+        self.docs.tabs.position(|d| d.is_file(path))
+    }
+
+    pub(super) fn file_buffer(&self, path: &Path) -> Option<usize> {
         self.docs.position(|d| d.is_file(path))
     }
 
@@ -430,19 +480,24 @@ impl Workspace {
 
     /// The tab of document `id`; an error when it was closed.
     fn document_index(&self, id: DocumentId) -> anyhow::Result<usize> {
-        self.docs.position_of(id).ok_or_else(|| anyhow::anyhow!("The document was closed"))
+        self.docs.tabs.position_of(id).ok_or_else(|| anyhow::anyhow!("The document was closed"))
     }
 
     /// Open `path` in a tab, or show its tab when it is open already.
     pub fn open_file(&mut self, path: &Path, focus: bool) {
-        if let Some(ix) = self.file_document(path) {
+        if let Some(ix) = self.file_buffer(path) {
+            let already_visible = ix < self.docs.tabs.len();
+            let ix = self.docs.show(ix);
             self.activate_document(ix, focus);
+            if !already_visible {
+                self.persist_tabs();
+            }
             return;
         }
         if document::is_image(path) {
-            let ix = self.docs.add_image(path.to_path_buf());
+            let ix = self.docs.tabs.add_image(path.to_path_buf());
             self.activate_document(ix, focus);
-            self.persist();
+            self.persist_tabs();
             return;
         }
         let loaded = match document::read(path) {
@@ -454,10 +509,10 @@ impl Workspace {
         };
         let mut doc = Document::new(path.to_path_buf(), Content::Text { text: loaded.text, format: loaded.format });
         doc.disk = Some(loaded.version);
-        let ix = self.docs.push(doc);
+        let ix = self.docs.tabs.push(doc);
         self.server_doc_opened(path);
         self.activate_document(ix, focus);
-        self.persist();
+        self.persist_tabs();
     }
 
     /// Open `path` with the caret on one-based `line` and `column` (in characters).
@@ -468,11 +523,11 @@ impl Workspace {
 
     /// Show the tab at `ix`, giving it the keyboard when `focus` is set.
     pub fn activate_document(&mut self, ix: usize, focus: bool) {
-        if self.docs.active_index() != Some(ix) {
+        if self.docs.tabs.active_index() != Some(ix) {
             self.remember_location();
         }
-        self.docs.activate(ix);
-        if focus && let Some(doc) = self.docs.get(ix) {
+        self.docs.tabs.activate(ix);
+        if focus && let Some(doc) = self.docs.tabs.get(ix) {
             self.request_focus(Focus::Document(doc.id));
         }
         self.changed();
@@ -525,18 +580,16 @@ impl Workspace {
     /// it has unsaved changes it is not to throw away.
     pub fn close_document(&mut self, id: DocumentId, unsaved: Unsaved, origin: FrontendId) -> anyhow::Result<()> {
         let ix = self.document_index(id)?;
-        let doc = &self.docs[ix];
-        if doc.dirty {
-            match unsaved {
-                Unsaved::Keep => anyhow::bail!("{} has unsaved changes, so it stays open", doc.title),
-                Unsaved::Discard { version } => anyhow::ensure!(
-                    !doc.changes.changed_by_others_since(version, TextSource::Frontend(origin)),
-                    "{} changed after it was asked to close, so it stays open",
-                    doc.title
-                ),
-            }
+        self.docs[ix].check_close(unsaved, origin)?;
+        if self.docs.tabs.active_index() == Some(ix) {
+            self.remember_location();
         }
-        self.remove_document(ix, true);
+        self.release_tab(ix);
+        if let Some(a) = self.docs.tabs.active_index() {
+            self.activate_document(a, true);
+        }
+        self.persist_tabs();
+        self.changed();
         Ok(())
     }
 
@@ -557,41 +610,42 @@ impl Workspace {
     /// Close the tab at `ix`, saved or not; the tab shown next takes the keyboard when
     /// `focus` says so.
     pub(super) fn remove_document(&mut self, ix: usize, focus: bool) {
-        if self.docs.active_index() == Some(ix) {
+        if self.docs.tabs.active_index() == Some(ix) {
             self.remember_location();
         }
-        let Some(doc) = self.docs.remove(ix) else {
+        let visible = ix < self.docs.tabs.len();
+        self.drop_buffer(ix);
+        if !visible {
+            self.changed();
             return;
-        };
-        if !doc.is_diff() {
-            self.server_doc_closed(&doc.path);
         }
-        if let Some(a) = self.docs.active_index() {
+        if let Some(a) = self.docs.tabs.active_index() {
             self.activate_document(a, focus);
         }
-        self.persist();
+        self.persist_tabs();
         self.changed();
     }
 
     /// Move the document tab at `from` to `to`; the open files are remembered in that order.
     pub fn move_document(&mut self, from: usize, to: usize) {
-        self.docs.move_item(from, to);
-        self.persist();
+        self.docs.tabs.move_item(from, to);
+        self.persist_tabs();
         self.changed();
     }
 
     /// Close every tab but document `keep`'s; tabs with unsaved changes stay too.
     pub fn close_others(&mut self, keep: DocumentId) {
-        let clean: Vec<usize> = (0..self.docs.len()).rev().filter(|&i| self.docs[i].id != keep && !self.docs[i].dirty).collect();
-        for ix in clean {
-            if let Some(doc) = self.docs.remove(ix) && !doc.is_diff() {
-                self.server_doc_closed(&doc.path);
-            }
+        if self.docs.tabs.position_of(keep).is_none() {
+            return;
         }
-        if let Some(ix) = self.docs.position_of(keep) {
+        let clean: Vec<usize> = (0..self.docs.tabs.len()).rev().filter(|&i| self.docs[i].id != keep && !self.docs[i].dirty).collect();
+        for ix in clean {
+            self.release_tab(ix);
+        }
+        if let Some(ix) = self.docs.tabs.position_of(keep) {
             self.activate_document(ix, true);
         }
-        self.persist();
+        self.persist_tabs();
     }
 
     /// The editor of frontend `editor` changed the text: the document has unsaved
@@ -607,6 +661,9 @@ impl Workspace {
         doc.changes.record(TextSource::Frontend(editor));
         doc.dirty = !doc.scratch;
         let path = doc.path.clone();
+        if self.clients.contains_key(&editor) {
+            self.remember_editor(Some(editor));
+        }
         self.server_text_changed(&path);
         self.changed();
     }
@@ -631,7 +688,7 @@ impl Workspace {
     /// The text of the file `path` and whether it has unsaved changes: its tab's
     /// text when it is open, unsaved changes included, else the file's on disk.
     pub fn file_text(&self, path: &Path) -> anyhow::Result<(String, bool)> {
-        if let Some(doc) = self.file_document(path).map(|ix| &self.docs[ix]) {
+        if let Some(doc) = self.file_buffer(path).map(|ix| &self.docs[ix]) {
             return Ok((doc.text().unwrap_or_default().to_string(), doc.dirty));
         }
         let (text, _) = document::load(path).map_err(|e| anyhow::anyhow!("Cannot read {}: {e}", path.display()))?;
@@ -649,7 +706,7 @@ impl Workspace {
             let dir = path.parent().ok_or_else(|| anyhow::anyhow!("{} has no folder", path.display()))?;
             self.create_path(dir, &paths::file_name(path), false)?;
         }
-        let ix = match self.file_document(path) {
+        let ix = match self.file_buffer(path) {
             Some(ix) => ix,
             None if save => {
                 let (_, format) = document::load(path).map_err(|e| anyhow::anyhow!("Cannot read {}: {e}", path.display()))?;
@@ -659,7 +716,7 @@ impl Workspace {
             }
             None => {
                 self.open_file(path, false);
-                self.file_document(path).ok_or_else(|| anyhow::anyhow!("Cannot open {}", path.display()))?
+                self.file_buffer(path).ok_or_else(|| anyhow::anyhow!("Cannot open {}", path.display()))?
             }
         };
         let id = self.docs[ix].id;
@@ -678,7 +735,7 @@ impl Workspace {
             self.open_file(&change.path, true);
             return;
         }
-        let existing = self.docs.position(|d| d.is_diff() && d.path == change.path);
+        let existing = self.docs.tabs.position(|d| d.is_diff() && d.path == change.path);
         let ix = match existing {
             Some(ix) => {
                 if let Content::Diff { change: c, root: r, .. } = &mut self.docs[ix].content {
@@ -687,7 +744,7 @@ impl Workspace {
                 }
                 ix
             }
-            None => self.docs.push(Document::new(change.path.clone(), Content::Diff { change, root, patch: None })),
+            None => self.docs.tabs.push(Document::new(change.path.clone(), Content::Diff { change, root, patch: None })),
         };
         self.reload_diff(ix);
         self.activate_document(ix, true);
@@ -709,9 +766,7 @@ impl Workspace {
 
     /// Read the diff of a diff tab again, in the background.
     fn reload_diff(&mut self, ix: usize) {
-        let Some(doc) = self.docs.get(ix) else {
-            return;
-        };
+        let doc = &self.docs[ix];
         let Content::Diff { change, root, .. } = &doc.content else {
             return;
         };
@@ -809,7 +864,7 @@ impl Workspace {
     /// Put the caret of the document at `ix` on `position` (characters, or UTF-16
     /// code units when `utf16` is set, as language servers count).
     pub(super) fn move_cursor(&mut self, ix: usize, position: Position, utf16: bool) {
-        let Some(doc) = self.docs.get_mut(ix) else {
+        let Some(doc) = self.docs.tabs.get_mut(ix) else {
             return;
         };
         let Some(text) = doc.text() else {

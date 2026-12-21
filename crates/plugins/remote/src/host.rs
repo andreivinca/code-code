@@ -113,6 +113,7 @@ enum Then {
     /// An edit of a document's text: the copy that shows the document unsaved until
     /// the edit is answered.
     Edit(Attachment, DocumentId),
+    Tab(Attachment, u64),
     /// Dropping the timer on a quick reply cancels the waiting message.
     Opening(Attachment, runtime::Task<()>),
 }
@@ -736,11 +737,16 @@ impl Host {
 
     /// Send a frontend's command to the workspace `copy` shows. An editor's new text
     /// travels as the change it made, and the copy takes it at once.
-    pub(crate) fn send(&self, copy: &Model<Replica>, command: WorkspaceCommand) -> Pending {
+    pub(crate) fn send(&self, copy: &Model<Replica>, mut command: WorkspaceCommand) -> Pending {
         let Some(workspace) = copy.read().remote_id() else {
             return Box::pin(std::future::ready(Err(anyhow::anyhow!("Not connected to {}", self.machine))));
         };
+        let tab = self.protocol.get().filter(|v| *v >= protocol::PRIVATE_EDITORS)
+            .and_then(|_| copy.update(|replica| replica.tab_gesture(&mut command)));
         let answer = match command {
+            command if let Some(serial) = tab => {
+                self.request_then(Request::Command { workspace, command }, Then::Tab(Attachment::of(copy), serial))
+            }
             WorkspaceCommand::SetDocumentText { id, text } => {
                 let TextEdit { base, delta } = copy.update(|copy| copy.edit(id, text));
                 self.request_then(Request::EditDocument { workspace, id, base, delta }, Then::Edit(Attachment::of(copy), id))
@@ -822,7 +828,7 @@ impl Host {
                     let _ = to.try_send(Incoming::Message(message));
                 }
             }
-            ServerMessage::TerminalFrame { .. } => {}
+            ServerMessage::TerminalFrame { .. } | ServerMessage::Navigate { .. } => {}
             ServerMessage::TunnelEnded { tunnel, reason, program_missing } => {
                 if let Some(to) = self.tunnels.borrow_mut().remove(&tunnel) {
                     let _ = to.try_send(Incoming::Ended(Ending { reason, program_missing }));
@@ -870,6 +876,12 @@ impl Host {
             Some(Then::Edit(copy, id)) => {
                 if let Some(copy) = copy.upgrade() {
                     self.on_edit_answered(&copy, id, &result);
+                }
+            }
+            Some(Then::Tab(copy, serial)) => {
+                if let Some(copy) = copy.upgrade() {
+                    copy.update(|copy| copy.tab_answered(serial, result.is_err()));
+                    self.events.emit(Event::WorkspaceChanged(copy.read().id()));
                 }
             }
             Some(Then::Opening(copy, timer)) => {
@@ -920,7 +932,14 @@ impl Host {
                     copies.push(copy.downgrade());
                 }
                 drop(workspaces);
-                copy.update(|copy| copy.attached(*workspace, self.frontend.get()));
+                let restore = copy.update(|copy| {
+                    copy.attached(*workspace, self.frontend.get());
+                    std::mem::take(&mut copy.restore)
+                });
+                if !restore.paths.is_empty() && self.protocol.get() >= Some(protocol::PRIVATE_EDITORS) {
+                    let command = WorkspaceCommand::RestoreFiles { paths: restore.paths, active: restore.active };
+                    drop(self.request(Request::Command { workspace: *workspace, command }));
+                }
             }
             Ok(_) => copy.update(|copy| copy.go_offline("unexpected answer".into())),
             Err(error) => {
@@ -990,7 +1009,7 @@ impl Host {
                         copy.update(|copy| copy.edit_answered(id));
                     }
                 }
-                Some(Then::Opening(..) | Then::OpenChat(_)) | None => {}
+                Some(Then::Opening(..) | Then::Tab(..) | Then::OpenChat(_)) | None => {}
             }
         }
         self.chats.borrow_mut().clear();
@@ -1209,13 +1228,110 @@ mod tests {
         assert_eq!(one.read().remote_id(), two.read().remote_id(), "the threads share the project's workspace there");
 
         let first = there.edit("first.txt");
+        let open = |copy: &Model<Replica>, path: &Path| {
+            runtime::block_on(host.send(copy, super::WorkspaceCommand::OpenFile { path: path.into(), focus: false })).unwrap();
+        };
+        open(&one, &first);
         assert!(shows(&one, &first) && shows(&two, &first), "a copy missed a change");
+        assert_eq!(two.read().docs()[0].text(), Some("unsaved"));
         host.detach(&one);
         assert!(runtime::block_on(host.send(&one, super::WorkspaceCommand::SaveAll)).is_err());
         assert_eq!(std::fs::read_to_string(&first).unwrap(), "saved");
         let second = there.edit("second.txt");
+        open(&two, &second);
         assert!(shows(&two, &second), "letting go of one copy stopped the other");
         assert!(!shows(&one, &second), "a copy let go of still followed");
+    }
+
+    #[test]
+    fn tabs_are_private_and_closing_requires_no_server_turn() {
+        use super::WorkspaceCommand as Command;
+        use code_code_core::workspace::Unsaved;
+
+        let there = There::new("private");
+        let (a, b) = (there.connected(), there.connected());
+        let (one, two) = (there.copy_of("t1", 1), there.copy_of("t2", 1));
+        runtime::block_on(a.attach(&one)).unwrap();
+        runtime::block_on(b.attach(&two)).unwrap();
+        let host = there.ide.update(|ide| ide.loaded_workspace(0)).unwrap();
+        let path = there.dir.join("buffer.txt");
+        std::fs::write(&path, "original").unwrap();
+        let open = Command::OpenFile { path: path.clone(), focus: true };
+        runtime::block_on(a.send(&one, open.clone())).unwrap();
+        runtime::block_on(b.send(&two, Command::SetStatus { status: "barrier".into() })).unwrap();
+        assert!(host.read().docs().is_empty() && two.read().docs().is_empty());
+        runtime::block_on(b.send(&two, open)).unwrap();
+        let id = one.read().docs()[0].id();
+        assert_eq!(two.read().docs()[0].id(), id);
+        let closing = a.send(&one, Command::CloseDocument { id, unsaved: Unsaved::Keep });
+        assert!(one.read().docs().is_empty(), "close waited for the server");
+        assert!(two.read().document(id).is_some());
+        runtime::block_on(closing).unwrap();
+        runtime::block_on(b.send(&two, Command::SetDocumentText { id, text: "shared".into() })).unwrap();
+        assert_eq!(host.read().file_text(&path).unwrap(), ("shared".into(), true));
+        assert!(one.read().docs().is_empty());
+        assert!(host.read().docs().is_empty());
+    }
+
+    #[test]
+    fn a_concurrent_edit_restores_a_locally_closed_tab_without_losing_text() {
+        use super::WorkspaceCommand as Command;
+        use code_code_core::events::FrontendId;
+        use code_code_core::workspace::Unsaved;
+
+        let there = There::new("tab-conflict");
+        let host = there.connected();
+        let copy = there.copy_of("t1", 1);
+        runtime::block_on(host.attach(&copy)).unwrap();
+        let path = there.dir.join("file.txt");
+        std::fs::write(&path, "original").unwrap();
+        runtime::block_on(host.send(&copy, Command::OpenFile { path: path.clone(), focus: true })).unwrap();
+        let id = copy.read().docs()[0].id();
+        let server = there.ide.update(|ide| ide.loaded_workspace(0)).unwrap();
+        server.update(|w| w.set_document_text(id, "changed elsewhere".into(), FrontendId::next()));
+        let close = host.send(&copy, Command::CloseDocument { id, unsaved: Unsaved::Keep });
+        assert!(copy.read().docs().is_empty());
+        assert!(runtime::block_on(close).is_err());
+        assert_eq!(copy.read().document(id).unwrap().text(), Some("changed elsewhere"));
+        let version = copy.read().document(id).unwrap().changes().version();
+        let close = host.send(&copy, Command::CloseDocument { id, unsaved: Unsaved::Discard { version } });
+        assert!(copy.read().docs().is_empty());
+        runtime::block_on(close).unwrap();
+        assert_eq!(std::fs::read_to_string(path).unwrap(), "original");
+    }
+
+    #[test]
+    fn rapid_tab_changes_keep_their_targets_and_restore_only_surviving_files() {
+        use super::WorkspaceCommand as Command;
+        use code_code_core::workspace::Unsaved;
+
+        let there = There::new("rapid-tabs");
+        let host = there.connected();
+        let copy = there.copy_of("t1", 1);
+        runtime::block_on(host.attach(&copy)).unwrap();
+        let paths = ["a.txt", "b.txt", "c.txt"].map(|file| there.dir.join(file));
+        for path in &paths {
+            std::fs::write(path, "original").unwrap();
+            runtime::block_on(host.send(&copy, Command::OpenFile { path: path.clone(), focus: true })).unwrap();
+        }
+        let [a, b, c] = std::array::from_fn(|ix| copy.read().docs()[ix].id());
+        let moving = host.send(&copy, Command::MoveDocument { from: 2, to: 0 });
+        let switching = host.send(&copy, Command::ActivateDocument { ix: 1, focus: true });
+        assert_eq!(copy.read().docs().active().unwrap().id(), a);
+        let first = host.send(&copy, Command::CloseDocument { id: a, unsaved: Unsaved::Keep });
+        assert_eq!(copy.read().docs().active().unwrap().id(), b);
+        let second = host.send(&copy, Command::CloseDocument { id: b, unsaved: Unsaved::Keep });
+        assert_eq!(copy.read().docs().len(), 1);
+        assert_eq!(copy.read().docs().active().unwrap().id(), c);
+        for pending in [moving, switching, first, second] {
+            runtime::block_on(pending).unwrap();
+        }
+        assert_eq!(copy.read().saved_tabs().paths, [paths[2].clone()]);
+        host.detach(&copy);
+        runtime::block_on(host.attach(&copy)).unwrap();
+        runtime::block_on(host.send(&copy, Command::SetStatus { status: "barrier".into() })).unwrap();
+        assert_eq!(copy.read().docs().len(), 1);
+        assert_eq!(copy.read().docs().active().unwrap().path, paths[2]);
     }
 
     #[test]
@@ -1293,7 +1409,10 @@ mod tests {
         runtime::block_on(Host::ask(late)).unwrap();
         assert!(old.workspaces.borrow().is_empty());
         assert!(Rc::ptr_eq(copy.read().host().unwrap(), &new));
-        assert!(shows(&copy, &there.edit("current.txt")));
+        let path = there.edit("current.txt");
+        runtime::block_on(new.send(&copy, super::WorkspaceCommand::OpenFile { path: path.clone(), focus: true })).unwrap();
+        assert!(shows(&copy, &path));
+        assert_eq!(copy.read().docs()[0].text(), Some("unsaved"));
     }
 
     #[test]

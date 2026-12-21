@@ -16,6 +16,30 @@ fn explorer(files: &[(&str, &[u8])], cx: &mut TestAppContext) -> Fixture {
 }
 
 #[gpui_kit::test]
+fn jumps_show_the_requested_source_location_and_back_returns_to_the_explorer(cx: &mut TestAppContext) {
+    let source = "0123456789\n".repeat(150);
+    let fixture = explorer(&[("jump.md", source.as_bytes())], cx);
+    let path = fixture.the_project_named(PROJECT).dir.join("jump.md");
+    let depth = fixture.screens(cx);
+    for (count, line) in [(1, 120), (2, 14)] {
+        fixture.wait_until("a navigation subscription", || fixture.machine.navigate(&path, line, 5), cx);
+        fixture.wait_until("the requested file", || fixture.machine.calls("read_file") >= count, cx);
+        fixture.wait("file-lines", false, cx);
+        fixture.finish_page_entrance(cx);
+        let cursor = fixture.phone.read_with(cx, |phone, cx| {
+            let file = phone.screens.last().unwrap().view.clone().downcast::<file::FileScreen>().ok().unwrap();
+            file.read(cx).cursor(cx)
+        });
+        assert_eq!(cursor, (line as u32 - 1, 4));
+        assert_eq!(fixture.screens(cx), depth + 1);
+    }
+    fixture.tap("back", cx);
+    fixture.wait("explorer-jump.md", false, cx);
+    assert_eq!(fixture.screens(cx), depth);
+    assert_eq!(fixture.machine.calls("Attach"), 0);
+}
+
+#[gpui_kit::test]
 fn markdown_and_svg_open_rendered_and_switch_without_another_read(cx: &mut TestAppContext) {
     let fixture = explorer(&[("guide.MARKDOWN", b"# A title\n\nSome **text**"), ("icon.svg", SVG.as_bytes())], cx);
     for (row, preview) in [("explorer-guide.MARKDOWN", "file-markdown"), ("explorer-icon.svg", "file-image")] {
@@ -75,8 +99,8 @@ fn explorer_decodes_the_largest_frame_of_a_windows_icon(cx: &mut TestAppContext)
     fixture.wait("file-image", false, cx);
     fixture.finish_page_entrance(cx);
     assert!(!fixture.shows(&"image-error".into(), cx));
-    assert_eq!(fixture.machine.calls("read_file"), 0);
-    assert_eq!(fixture.machine.calls("ImageBytes"), 1);
+    assert_eq!(fixture.machine.calls("OpenFile"), 0);
+    assert_eq!(fixture.machine.calls("read_file"), 1);
 
     cx.update(|cx| {
         let icon = code_code_touch_kit::file_image(std::path::Path::new("code-code.ico"), bytes.to_vec()).unwrap();
@@ -86,8 +110,8 @@ fn explorer_decodes_the_largest_frame_of_a_windows_icon(cx: &mut TestAppContext)
     });
     fixture.tap("back", cx);
     fixture.finish_page_entrance(cx);
-    fixture.wait_until("the image tab closed", || fixture.machine.calls("Detach") == 1, cx);
-    assert_eq!(fixture.machine.calls("CloseDocument"), 1);
+    assert_eq!(fixture.machine.calls("Detach"), 0);
+    assert_eq!(fixture.machine.calls("CloseDocument"), 0);
 }
 
 #[gpui_kit::test]
@@ -118,7 +142,7 @@ fn a_raster_file_zooms_around_the_center_without_another_read(cx: &mut TestAppCo
     fixture.tap("image-less", cx);
     assert_eq!(bounds(cx), fit);
     assert!(!fixture.shows(&"file-source".into(), cx));
-    assert_eq!(fixture.machine.calls("ImageBytes"), 1);
+    assert_eq!(fixture.machine.calls("read_file"), 1);
     fixture.tap("back", cx);
     fixture.wait("explorer-logo.PNG", false, cx);
 }
@@ -129,7 +153,7 @@ fn changes_opens_the_current_picture_for_an_added_image(cx: &mut TestAppContext)
     fixture.tap(destination("changes"), cx);
     fixture.tap("change-1", cx);
     fixture.wait("file-image", false, cx);
-    assert_eq!(fixture.machine.calls("ImageBytes"), 1);
+    assert_eq!(fixture.machine.calls("read_file"), 1);
     fixture.tap("back", cx);
     fixture.wait("change-1", false, cx);
 }

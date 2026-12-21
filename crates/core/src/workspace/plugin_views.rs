@@ -152,7 +152,7 @@ impl Workspace {
         let (tree_item, actions) = (node.item.clone(), node.actions.clone());
         let entry = actions.iter().find(|entry| entry.id == action || entry.label.eq_ignore_ascii_case(action));
         let entry = entry.ok_or_else(|| anyhow::anyhow!("{} has no action {action}; it has: {}", tree_item.label, labels(&actions)))?;
-        if let Some(ix) = entry.opens.as_deref().and_then(|key| self.docs.position(|doc| doc.plugin_key() == Some(key))) {
+        if let Some(ix) = entry.opens.as_deref().and_then(|key| self.docs.tabs.position(|doc| doc.plugin_key() == Some(key))) {
             self.activate_document(ix, true);
             self.changed();
             return Ok(());
@@ -192,7 +192,7 @@ impl Workspace {
     fn push_scratch(&mut self, path: std::path::PathBuf, title: String, key: Option<String>, text: String, context: Option<String>) -> DocumentId {
         let doc = Document::scratch(path, title, key, text, context);
         let id = doc.id();
-        let ix = self.docs.push(doc);
+        let ix = self.docs.tabs.push(doc);
         self.activate_document(ix, true);
         id
     }
@@ -342,6 +342,7 @@ impl Workspace {
     /// came from, whose earlier results its new ones replace.
     fn spawn_effects(&mut self, work: crate::plugin::view::PluginFuture<Vec<Effect>>, source: Option<DocumentId>) {
         let this = self.this.clone();
+        let client = self.serving();
         self.plugin_work.pending += 1;
         self.plugin_work.error = None;
         runtime::spawn(async move {
@@ -352,7 +353,10 @@ impl Workspace {
                 }
                 this.plugin_work.pending -= 1;
                 match result {
-                    Ok(effects) => this.apply_effects(effects, source),
+                    Ok(effects) if client.is_none_or(|id| this.clients.contains_key(&id)) => {
+                        this.with_editors(client, |w| w.apply_effects(effects, source));
+                    }
+                    Ok(_) => {} // The requesting editor disconnected.
                     Err(error) => {
                         this.plugin_work.error = Some(format!("{error:#}"));
                         this.report_error(format!("{error:#}"));
@@ -385,7 +389,7 @@ impl Workspace {
 
     /// Show `view` in an editor tab: the open one with its key, else a new one.
     fn open_view(&mut self, view: View) {
-        if let Some(ix) = self.docs.position(|doc| doc.view().is_some_and(|open| open.key == view.key)) {
+        if let Some(ix) = self.docs.tabs.position(|doc| doc.view().is_some_and(|open| open.key == view.key)) {
             if let Content::View(open) = self.docs[ix].content_mut() {
                 *open = view;
             }
@@ -393,7 +397,7 @@ impl Workspace {
             return;
         }
         let path = self.project.as_ref().map(|project| project.dir().join(&view.key)).unwrap_or_default();
-        let ix = self.docs.push(Document::of_view(path, view));
+        let ix = self.docs.tabs.push(Document::of_view(path, view));
         self.activate_document(ix, true);
     }
 

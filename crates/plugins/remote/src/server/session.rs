@@ -58,6 +58,8 @@ pub(super) struct Session {
     ide: WeakModel<Ide>,
     /// Who the client is to this engine.
     frontend: FrontendId,
+    private_editors: bool,
+    navigation: Option<(u64, Option<Rc<code_code_core::workspace::Navigate>>)>,
     out: Sender<Value>,
     tools: Rc<dyn AgentTools>,
     /// Where code-code is on the machines added here.
@@ -105,9 +107,13 @@ enum Input {
 
 impl Session {
     pub(super) fn new(ide: WeakModel<Ide>, out: Sender<Value>, tools: Rc<dyn AgentTools>, hosts: Hosts) -> Self {
+        let frontend = FrontendId::next();
+        let tools = tools.for_frontend(frontend).unwrap_or(tools);
         Self {
             ide,
-            frontend: FrontendId::next(),
+            frontend,
+            private_editors: false,
+            navigation: None,
             out,
             tools,
             hosts,
@@ -196,8 +202,9 @@ impl Session {
 
     fn on_message(this: &Rc<RefCell<Self>>, message: ClientMessage) {
         match message {
-            ClientMessage::Hello { .. } => {
-                let session = this.borrow();
+            ClientMessage::Hello { protocol, .. } => {
+                let mut session = this.borrow_mut();
+                session.private_editors = protocol.is_some_and(|version| version >= protocol::PRIVATE_EDITORS);
                 session.send(ServerMessage::Welcome {
                     version: protocol::version(),
                     frontend: session.frontend,
@@ -223,6 +230,12 @@ impl Session {
                     chat.say(frame);
                 }
             }
+            ClientMessage::UnwatchNavigation { watch } => {
+                let mut session = this.borrow_mut();
+                if session.navigation.as_ref().is_some_and(|(id, _)| *id == watch) {
+                    session.navigation = None;
+                }
+            }
             ClientMessage::UnwatchTerminal { watch } => {
                 this.borrow_mut().terminals.remove(&watch);
             }
@@ -234,6 +247,32 @@ impl Session {
 
     fn on_request(this: &Rc<RefCell<Self>>, id: u64, request: Request) {
         match request {
+            Request::WatchNavigation { watch, path, thread } => {
+                let mut session = this.borrow_mut();
+                session.navigation = Some((watch, None));
+                let binding = thread.map(|(thread, revision)| session.binding_of(path.clone(), thread, Some(revision)));
+                let this = this.clone();
+                runtime::spawn(async move {
+                    let found = match binding {
+                        Some(found) => found.await.map(Some),
+                        None => Ok(None),
+                    };
+                    Self::answer(&this, id, |session| {
+                        anyhow::ensure!(matches!(session.navigation, Some((n, _)) if n == watch), "Watch cancelled");
+                        let workspace = session.watched_workspace(&path, found?)?;
+                        let out = session.out.clone();
+                        let navigate: Rc<code_code_core::workspace::Navigate> = Rc::new(move |path, line, column| {
+                            let message = ServerMessage::Navigate { watch, path: path.to_owned(), line, column };
+                            if let Ok(value) = protocol::encode(&message) {
+                                let _ = out.try_send(value);
+                            }
+                        });
+                        workspace.update(|w| w.follow_navigation(session.frontend, &navigate));
+                        session.navigation = Some((watch, Some(navigate)));
+                        Ok(Response::Reply(Reply::Done))
+                    });
+                }).detach();
+            }
             Request::WatchTerminal { watch, path, thread, tab } => {
                 let mut session = this.borrow_mut();
                 if session.terminals.contains_key(&watch) {
@@ -266,6 +305,8 @@ impl Session {
                 Self::answer_later(this, id, Box::pin(async move { pending.await.map(Response::Reply) }));
             }
             Request::Command { workspace, command } => {
+                let tab = matches!(command, Command::CloseDocument { .. } | Command::CloseOthers { .. }
+                    | Command::ActivateById { .. } | Command::MoveById { .. });
                 let pending = this.borrow().command(workspace, command);
                 let this = this.clone();
                 runtime::spawn(async move {
@@ -274,6 +315,11 @@ impl Session {
                         Err(error) => Err(error),
                     };
                     let mut session = this.borrow_mut();
+                    // A client retires a projected gesture on its reply. The
+                    // workspace event can still be queued at this point.
+                    if tab && let Some(attached) = session.attached.get_mut(&workspace) {
+                        attached.mark_changed();
+                    }
                     session.flush_one(workspace);
                     session.respond(id, result);
                 })
@@ -518,7 +564,7 @@ impl Session {
         match self.attached.get_mut(&id) {
             Some(attached) => attached.attach_again(),
             None => {
-                self.attached.insert(id, Attached::new(workspace));
+                self.attached.insert(id, Attached::new(workspace, self.private_editors.then_some(self.frontend)));
             }
         }
         id
@@ -622,13 +668,17 @@ impl Session {
         self.attached.get_mut(&workspace).ok_or_else(project_closed)?.edit(frontend, id, base, delta)
     }
 
-    fn watch_terminal(&mut self, watch: u64, path: PathBuf, binding: Option<ThreadBinding>, tab: String) -> anyhow::Result<Response> {
+    fn watched_workspace(&self, path: &Path, binding: Option<ThreadBinding>) -> anyhow::Result<Model<Workspace>> {
         let ide = self.ide()?;
-        let ix = self.project_index(&ide, &path)?;
-        let model = ide.update(|ide| match binding {
+        let ix = self.project_index(&ide, path)?;
+        ide.update(|ide| match binding {
             Some(binding) => ide.thread_workspace(ix, &binding),
             None => ide.loaded_workspace(ix),
-        })?;
+        })
+    }
+
+    fn watch_terminal(&mut self, watch: u64, path: PathBuf, binding: Option<ThreadBinding>, tab: String) -> anyhow::Result<Response> {
+        let model = self.watched_workspace(&path, binding)?;
         let workspace = model.read();
         let terminal = workspace.terminals().iter().find(|t| terminal_tab_id(t.id()) == tab)
             .ok_or_else(|| anyhow::anyhow!("The terminal closed"))?;

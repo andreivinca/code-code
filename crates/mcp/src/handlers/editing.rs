@@ -18,6 +18,12 @@ const DEFAULT_LINE_COUNT: usize = 2000;
 
 pub(super) async fn read_file(target: &Target, args: &ToolArgs) -> anyhow::Result<Value> {
     let (path, workspace) = target.file(args)?;
+    if args.boolean("binary", false)? {
+        return runtime::background(move || {
+            let bytes = document::read_bytes(&path)?;
+            Ok(json!({ "path": path, "bytes_base64": BASE64.encode(bytes) }))
+        }).await;
+    }
     if args.boolean("image", false)? {
         return runtime::background(move || {
             let bytes = document::read_image(&path)?;
@@ -32,6 +38,7 @@ pub(super) async fn read_file(target: &Target, args: &ToolArgs) -> anyhow::Resul
     Ok(json!({
         "path": path,
         "total_lines": lines.len(),
+        "final_newline": text.ends_with('\n'),
         "start_line": start,
         "line_count": shown.len(),
         "unsaved": unsaved,
@@ -59,7 +66,7 @@ pub(super) fn edit_file(target: &Target, args: &ToolArgs) -> anyhow::Result<Valu
         true => (text.replace(old.as_str(), &new), found),
         false => (text.replacen(old.as_str(), &new, 1), 1),
     };
-    workspace.update(|w| w.write_file(&path, edited, save, *AGENTS))?;
+    target.editors(&workspace, |w| w.write_file(&path, edited, save, *AGENTS))?;
     Ok(json!({ "path": path, "replacements": replaced, "saved": save }))
 }
 
@@ -68,7 +75,7 @@ pub(super) fn write_file(target: &Target, args: &ToolArgs) -> anyhow::Result<Val
     let (path, workspace) = target.file(args)?;
     let text = line_feeds(args.required_string("text")?);
     let save = args.boolean("save", true)?;
-    let created = workspace.update(|w| w.write_file(&path, text, save, *AGENTS))?;
+    let created = target.editors(&workspace, |w| w.write_file(&path, text, save, *AGENTS))?;
     Ok(json!({ "path": path, "created": created, "saved": save }))
 }
 
@@ -77,7 +84,7 @@ pub(super) fn write_file(target: &Target, args: &ToolArgs) -> anyhow::Result<Val
 pub(super) fn save_file(target: &Target, args: &ToolArgs) -> anyhow::Result<Value> {
     let (path, workspace) = target.file(args)?;
     let overwrite = args.boolean("overwrite", false)?;
-    workspace.update(|w| {
+    target.editors(&workspace, |w| {
         let id = open_document(w, &path)?;
         w.save_document(id, overwrite).map_err(|error| match error {
             SaveError::ChangedOnDisk => anyhow::anyhow!(
@@ -93,7 +100,7 @@ pub(super) fn save_file(target: &Target, args: &ToolArgs) -> anyhow::Result<Valu
 pub(super) fn save_all(target: &Target) -> anyhow::Result<Value> {
     let workspace = target.workspace()?;
     let unsaved = workspace.read().dirty_count();
-    let failures = workspace.update(|w| w.save_all()).err().unwrap_or_default();
+    let failures = target.editors(&workspace, |w| w.save_all()).err().unwrap_or_default();
     let not_saved: Vec<Value> = failures.iter().map(failure_json).collect();
     Ok(json!({ "saved": unsaved - failures.len(), "unsaved_left": failures.len(), "not_saved": not_saved }))
 }
@@ -111,7 +118,7 @@ fn failure_json(failure: &SaveFailure) -> Value {
 pub(super) fn close_file(target: &Target, args: &ToolArgs) -> anyhow::Result<Value> {
     let (path, workspace) = target.file(args)?;
     let discard = args.boolean("discard", false)?;
-    workspace.update(|w| {
+    target.editors(&workspace, |w| {
         let id = open_document(w, &path)?;
         let unsaved = match discard {
             true => Unsaved::Discard { version: w.docs().iter().find(|doc| doc.id() == id).map_or(0, |doc| doc.changes().version()) },
@@ -126,7 +133,7 @@ pub(super) fn close_file(target: &Target, args: &ToolArgs) -> anyhow::Result<Val
 /// Read an open file again from disk, throwing its unsaved changes away.
 pub(super) fn reload_file(target: &Target, args: &ToolArgs) -> anyhow::Result<Value> {
     let (path, workspace) = target.file(args)?;
-    workspace.update(|w| {
+    target.editors(&workspace, |w| {
         let id = open_document(w, &path)?;
         w.reload_document(id)
     })?;
@@ -142,14 +149,14 @@ fn open_document(workspace: &Workspace, path: &Path) -> anyhow::Result<DocumentI
 pub(super) fn move_file_tab(target: &Target, args: &ToolArgs) -> anyhow::Result<Value> {
     let (path, workspace) = target.file(args)?;
     let to = args.required_index("to", "tab index")?;
-    workspace.update(|w| {
+    target.editors(&workspace, |w| {
         let ix = w.file_document(&path).ok_or_else(|| anyhow::anyhow!("{} is not open in the editor", path.display()))?;
         let count = w.docs().len();
         anyhow::ensure!(to < count, "No tab index {to}; there are {count} tabs");
         w.move_document(ix, to);
         anyhow::Ok(())
     })?;
-    let open: Vec<_> = workspace.read().docs().iter().map(|doc| doc.path.clone()).collect();
+    let open: Vec<_> = target.editors(&workspace, |w| w.docs().iter().map(|doc| doc.path.clone()).collect());
     Ok(json!({ "moved": path, "to": to, "open_files": open }))
 }
 
@@ -162,7 +169,7 @@ pub(super) fn set_file_view(target: &Target, args: &ToolArgs) -> anyhow::Result<
         "preview" => FileView::Preview,
         other => anyhow::bail!("Unknown view '{other}': source or preview"),
     };
-    workspace.update(|w| {
+    target.editors(&workspace, |w| {
         let id = open_document(w, &path)?;
         w.set_file_view(id, view)
     })?;

@@ -18,7 +18,7 @@ use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
 
 use super::WorkspaceView;
-use super::actions::RevealInExplorer;
+use super::actions::{OpenInExplorer, RevealInExplorer};
 use super::explorer_edit::{DraggedEntry, Naming};
 use crate::theme;
 use crate::ui::{buttons, icons, menus, panel_header, tree_row};
@@ -139,6 +139,7 @@ impl WorkspaceView {
         let here = self.model.location().is_none();
         v_flex()
             .size_full()
+            .on_action(cx.listener(Self::on_open_in_explorer))
             .on_action(cx.listener(Self::on_rename_in_explorer))
             .on_action(cx.listener(Self::on_copy_in_explorer))
             .on_action(cx.listener(Self::on_paste_in_explorer))
@@ -228,6 +229,20 @@ impl WorkspaceView {
                     }),
                 ),
             )
+    }
+
+    fn on_open_in_explorer(&mut self, _: &OpenInExplorer, window: &mut Window, cx: &mut Context<Self>) {
+        let tree = self.explorer.state.read(cx);
+        if tree.focus_handle(cx).is_focused(window)
+            && let Some(item) = tree.selected_item()
+            && explorer::kind_of(&item.id) == NodeKind::File
+        {
+            let id = item.id.clone();
+            self.on_tree_click(&id, 1, window, cx);
+        } else {
+            // Leave Enter to the focused control for folders and inline renames.
+            cx.propagate();
+        }
     }
 
     fn on_tree_click(&mut self, id: &str, clicks: usize, window: &mut Window, cx: &mut Context<Self>) {

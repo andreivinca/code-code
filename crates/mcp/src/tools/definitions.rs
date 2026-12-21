@@ -543,6 +543,7 @@ impl Tool {
                     "path": { "type": "string", "description": "Absolute file path." },
                     "start_line": { "type": "integer", "minimum": 1, "description": "1-based first line (default 1).", "default": 1 },
                     "line_count": { "type": "integer", "minimum": 0, "description": "Lines to return at most (default 2000).", "default": 2000 },
+                    "binary": { "type": "boolean", "description": "Original file bytes from disk as bytes_base64 (up to 16 MiB).", "default": false },
                     "image": { "type": "boolean", "description": "Read a raster image up to 16 MiB as image_base64 instead of text. Line options do not apply.", "default": false },
                     "project": project(),
                 }), &["path"]),

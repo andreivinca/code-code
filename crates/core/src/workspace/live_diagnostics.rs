@@ -112,7 +112,7 @@ impl Workspace {
             return;
         };
         for path in server.open_paths() {
-            if self.file_document(&path).is_some() {
+            if self.file_buffer(&path).is_some() {
                 continue;
             }
             match self.file_text(&path) {
@@ -124,7 +124,7 @@ impl Workspace {
                 Err(_) => self.server_unfollows(&server, &path),
             }
         }
-        let followed: Vec<PathBuf> = server.open_paths().into_iter().filter(|path| self.file_document(path).is_none()).collect();
+        let followed: Vec<PathBuf> = server.open_paths().into_iter().filter(|path| self.file_buffer(path).is_none()).collect();
         let beyond = followed.len().saturating_sub(FOLLOWED_AT_MOST);
         for path in &followed[..beyond] {
             self.server_unfollows(&server, path);

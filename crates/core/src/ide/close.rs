@@ -14,7 +14,7 @@ use crate::handle::WorkspaceHandle;
 use crate::plugin::remote::{RemoteCloseReview, ReviewedClose, UnsavedDocument};
 use crate::runtime::Model;
 use crate::state::ChatProject;
-use crate::workspace::{Command, WorkspaceState as _};
+use crate::workspace::Command;
 
 /// A document with unsaved changes, as it was when reviewed.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -109,7 +109,7 @@ impl Ide {
             let workspace = workspace.read();
             let id = workspace.id();
             let place = self.owner_of(id).map_or(WorkspaceKey::Original, |(_, key)| key);
-            for doc in workspace.docs().iter().filter(|doc| doc.is_dirty()) {
+            for doc in workspace.buffers().filter(|doc| doc.is_dirty()) {
                 dirty.push(DirtyDocument { workspace: id, place: place.clone(), document: doc.id(), version: doc.changes().version(), path: doc.path.clone() });
             }
         }

@@ -1010,6 +1010,30 @@ fn with_the_chat_hidden_a_dot_in_the_title_bar_switches_the_ide(cx: &mut TestApp
 }
 
 #[gpui_kit::test]
+fn enter_opens_the_file_selected_with_the_explorer_arrows(cx: &mut TestAppContext) {
+    let fixture = Fixture::start(cx);
+    fixture.until("the explorer loaded", cx, |this, _| {
+        this.ide.read().current().is_some_and(|current| current.read().explorer().is_some())
+    });
+    let press = |key: &str, cx: &mut TestAppContext| {
+        cx.update_window(fixture.window, |_, window, cx| {
+            window.render_frame(cx);
+            window.press(key, cx);
+        }).unwrap();
+        cx.run_until_parked();
+    };
+    press(if cfg!(target_os = "macos") { "cmd-shift-e" } else { "ctrl-shift-e" }, cx);
+    press("down", cx);
+    press("up", cx);
+    let current = fixture.ide.read().current().unwrap();
+    assert!(current.read().docs().is_empty());
+    press("enter", cx);
+    assert_eq!(current.read().docs().active().map(|doc| doc.path.clone()), Some(fixture.app.join("lib.rs")));
+    press("enter", cx);
+    assert_eq!(current.read().docs().len(), 1);
+}
+
+#[gpui_kit::test]
 fn what_a_threads_chat_asks_is_done_in_its_workspace(cx: &mut TestAppContext) {
     let fixture = Fixture::start(cx);
     let (first, worktree, _) = fixture.two_threads(cx);

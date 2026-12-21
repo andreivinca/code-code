@@ -186,16 +186,21 @@ pub fn is_image(path: &Path) -> bool {
 /// Read a raster image for a remote viewer. Bound the transfer even if the
 /// file grows between checking its length and reading it.
 pub fn read_image(path: &Path) -> anyhow::Result<Vec<u8>> {
+    anyhow::ensure!(is_image(path), "Expected a supported raster image");
+    read_bytes(path)
+}
+
+/// Original bytes for a read-only viewer. Never decode or normalize a binary transfer.
+pub fn read_bytes(path: &Path) -> anyhow::Result<Vec<u8>> {
     use std::io::Read as _;
 
     const LIMIT: u64 = 16 * 1024 * 1024;
-    anyhow::ensure!(is_image(path), "Expected a supported raster image");
     let metadata = std::fs::metadata(path)?;
-    anyhow::ensure!(metadata.is_file(), "Expected an image file");
-    anyhow::ensure!(metadata.len() <= LIMIT, "Image exceeds the 16 MiB transfer limit");
+    anyhow::ensure!(metadata.is_file(), "Expected a regular file");
+    anyhow::ensure!(metadata.len() <= LIMIT, "File exceeds the 16 MiB transfer limit");
     let mut bytes = Vec::with_capacity(metadata.len() as usize);
     std::fs::File::open(path)?.take(LIMIT + 1).read_to_end(&mut bytes)?;
-    anyhow::ensure!(bytes.len() as u64 <= LIMIT, "Image exceeds the 16 MiB transfer limit");
+    anyhow::ensure!(bytes.len() as u64 <= LIMIT, "File exceeds the 16 MiB transfer limit");
     Ok(bytes)
 }
 

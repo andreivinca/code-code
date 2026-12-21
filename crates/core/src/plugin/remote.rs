@@ -68,6 +68,11 @@ pub trait RemotePlugin {
 
 /// What runs this engine's MCP tools, for those a remote plugin serves.
 pub trait AgentTools {
+    /// Bind editor-directed tools to the connection making the call.
+    fn for_frontend(&self, _id: FrontendId) -> Option<Rc<dyn AgentTools>> {
+        None
+    }
+
     fn call(&self, name: String, args: Value) -> LocalFuture<Result<Value, String>>;
 
     /// What the chat's host of this machine keeps of thread `thread`: the workspace its

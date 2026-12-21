@@ -8,6 +8,7 @@ use std::path::{Component, Path, PathBuf};
 use std::rc::Rc;
 
 use code_code_core::handle::WorkspaceHandle;
+use code_code_core::events::FrontendId;
 use code_code_core::ide::{ResolvedWorkspace, ThreadBinding, WorkspaceRequest};
 use code_code_core::plugin::Provisioning;
 use code_code_core::plugin::remote::{RemoteMachine, RemoteWorkspace};
@@ -61,6 +62,7 @@ pub(super) enum Target {
 /// A workspace a call acts in, and where its caller may name files.
 pub(super) struct Place {
     resolved: ResolvedWorkspace,
+    editor: Option<FrontendId>,
     /// What the caller's thread may name files in; `None` for a caller of no thread, which
     /// names any.
     files: Option<Files>,
@@ -135,11 +137,30 @@ impl Route {
             }
         };
         let resolved = Ide::resolve_workspace(ide, request).await?;
-        Ok(Route::Here(Target::Workspace(Place { resolved, files })))
+        Ok(Route::Here(Target::Workspace(Place { resolved, files, editor: None })))
     }
 }
 
 impl Target {
+    pub(super) fn bind_editor(&mut self, requested: Option<FrontendId>) {
+        if let Target::Workspace(place) = self
+            && let WorkspaceHandle::Local { workspace, .. } = &place.resolved.handle
+        {
+            place.editor = workspace.read().editor_target(requested);
+        }
+    }
+
+    pub(super) fn editor(&self) -> Option<FrontendId> {
+        match self {
+            Target::Workspace(place) => place.editor,
+            _ => None,
+        }
+    }
+
+    pub(super) fn editors<R>(&self, workspace: &Model<Workspace>, f: impl FnOnce(&mut Workspace) -> R) -> R {
+        workspace.update(|w| w.with_editors(self.editor(), f))
+    }
+
     /// The project acted on: as the list holds it; `None` for the Lead.
     pub(super) fn owner(&self) -> Option<&ChatProject> {
         match self {

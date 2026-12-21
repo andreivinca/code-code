@@ -46,6 +46,7 @@ pub fn required_revision(expected: Option<u64>) -> anyhow::Result<u64> {
 pub enum ClientMessage {
     /// Stop following this grid without closing its process.
     UnwatchTerminal { watch: u64 },
+    UnwatchNavigation { watch: u64 },
     /// The first message: which code-code is asking, and the [`PROTOCOL`] it speaks
     /// (`None` from code-codes older than the number).
     Hello {
@@ -67,6 +68,8 @@ pub enum ClientMessage {
 /// What a client asks; each is answered by a [`ServerMessage::Response`] with its id.
 #[derive(Serialize, Deserialize)]
 pub enum Request {
+    /// Follow explicit MCP and debugger jumps without attaching an editor.
+    WatchNavigation { watch: u64, path: PathBuf, thread: Option<(String, u64)> },
     /// Follow one tab independently of the desktop selection. A thread is
     /// addressed by its id and the revision of its workspace binding.
     WatchTerminal { watch: u64, path: PathBuf, thread: Option<(String, u64)>, tab: String },
@@ -202,6 +205,7 @@ pub enum ServerMessage {
         looks: Vec<KindLook>,
     },
     Response { id: u64, result: Result<Response, String> },
+    Navigate { watch: u64, path: PathBuf, line: usize, column: usize },
     /// What changed in an attached workspace.
     Update { workspace: WorkspaceId, update: Box<WorkspaceUpdate> },
     /// Files of an attached workspace's project changed on disk.
@@ -389,7 +393,10 @@ pub fn version() -> String {
 /// two code-codes that speak different ones connect all the same, and the machine
 /// shows a warning ([`mismatch`]); what one says that the other doesn't know fails.
 /// Version 2 groups the pre-release thread and terminal changes together.
-pub const PROTOCOL: u32 = 2;
+pub const PROTOCOL: u32 = 3;
+
+/// Per-client editor subscriptions and stable document IDs for tab gestures.
+pub const PRIVATE_EDITORS: u32 = 3;
 
 /// The first protocol with independent terminal subscriptions.
 pub const TERMINAL_WATCH: u32 = 2;

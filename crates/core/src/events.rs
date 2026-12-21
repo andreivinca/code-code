@@ -24,7 +24,7 @@ fn next_id() -> u64 {
 pub struct WorkspaceId(u64);
 
 /// Identifies an open document for as long as it is open, whatever tabs move or close.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize)]
 pub struct DocumentId(u64);
 
 /// Identifies a terminal for as long as it is open.

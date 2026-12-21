@@ -74,7 +74,7 @@ async fn answer(ide: &Model<Ide>, window: Option<&dyn WindowTools>, threads: &Th
         let home = origin.project(&ide, record.as_ref()).map(|ix| ide.projects()[ix].chat_project());
         Asker::of(record.and_then(|record| record.binding), home)
     };
-    call_tool(ide, window, tool, &args, asker).await
+    call_tool(ide, window, tool, &args, asker, None).await
 }
 
 /// `args` of a call of `tool` with `thread` the caller's, when the tool defaults to it
@@ -89,24 +89,30 @@ fn with_callers_thread(tool: &ToolId, args: ToolArgs, origin: &Origin) -> ToolAr
 
 /// Runs the tools that code-codes of other machines call on this machine's projects.
 pub(crate) struct RemoteCalls {
+    frontend: Option<FrontendId>,
     ide: WeakModel<Ide>,
     plugin_tools: Vec<PluginTool>,
 }
 
 impl RemoteCalls {
     pub(crate) fn new(ide: &Model<Ide>, plugin_tools: Vec<PluginTool>) -> Self {
-        Self { ide: ide.downgrade(), plugin_tools }
+        Self { ide: ide.downgrade(), plugin_tools, frontend: None }
     }
 }
 
 impl AgentTools for RemoteCalls {
+    fn for_frontend(&self, id: FrontendId) -> Option<Rc<dyn AgentTools>> {
+        Some(Rc::new(Self { ide: self.ide.clone(), plugin_tools: self.plugin_tools.clone(), frontend: Some(id) }))
+    }
+
     fn call(&self, name: String, args: Value) -> LocalFuture<Result<Value, String>> {
         let tool = ToolId::find(&name, &self.plugin_tools);
+        let frontend = self.frontend;
         let ide = self.ide.upgrade();
         Box::pin(async move {
             let tool = tool.ok_or_else(|| format!("Unknown tool: {name}"))?;
             let ide = ide.ok_or_else(|| "code-code is closing".to_string())?;
-            call_tool(&ide, None, tool, &ToolArgs::new(args), Asker::Free { home: None }).await.map_err(|e| format!("{e:#}"))
+            call_tool(&ide, None, tool, &ToolArgs::new(args), Asker::Free { home: None }, frontend).await.map_err(|e| format!("{e:#}"))
         })
     }
 
@@ -120,6 +126,7 @@ impl AgentTools for RemoteCalls {
 
     fn call_in_thread(&self, binding: ThreadBinding, name: String, args: Value) -> LocalFuture<Result<Value, String>> {
         let tool = ToolId::find(&name, &self.plugin_tools);
+        let frontend = self.frontend;
         let ide = self.ide.upgrade();
         Box::pin(async move {
             let ide = ide.ok_or_else(|| "code-code is closing".to_string())?;
@@ -128,7 +135,7 @@ impl AgentTools for RemoteCalls {
             }
             let tool = tool.ok_or_else(|| format!("Unknown tool: {name}"))?;
             let asker = Asker::Thread { binding: Box::new(binding), confined: true };
-            call_tool(&ide, None, tool, &ToolArgs::new(args), asker).await.map_err(|e| format!("{e:#}"))
+            call_tool(&ide, None, tool, &ToolArgs::new(args), asker, frontend).await.map_err(|e| format!("{e:#}"))
         })
     }
 
@@ -171,12 +178,30 @@ fn open_here_at(ide: Option<Model<Ide>>, project: &Path) -> Result<(Model<Ide>, 
 }
 
 /// Run a call of `tool` with `args` for `asker` where it goes ([`Route::of`]).
-async fn call_tool(ide: &Model<Ide>, window: Option<&dyn WindowTools>, tool: ToolId, args: &ToolArgs, asker: Asker) -> anyhow::Result<Value> {
+async fn call_tool(ide: &Model<Ide>, window: Option<&dyn WindowTools>, tool: ToolId, args: &ToolArgs, asker: Asker, frontend: Option<FrontendId>) -> anyhow::Result<Value> {
     let target = match Route::of(ide, &tool, args, asker).await? {
         Route::Machine { machine, args } => return machine.call_tool(tool.name().to_string(), args).await,
-        Route::Remote { workspace, args } => return workspace.call_tool(tool.name().to_string(), args).await,
+        Route::Remote { workspace, args } => {
+            if tool == ToolId::Server(Tool::OpenFile) {
+                // A background project may have no editor subscription yet.
+                // Attach before forwarding so the host can address this client.
+                ide.update(|ide| {
+                    let ix = ide.projects().iter().position(|p| p.remote().is_some_and(|r| Rc::ptr_eq(r, &workspace)));
+                    ide.show_original(ix.ok_or_else(|| anyhow::anyhow!("The project was closed"))?)
+                })?;
+                use code_code_core::plugin::remote::Connection;
+                while matches!(workspace.connection(), Connection::Connecting) {
+                    runtime::sleep(Duration::from_millis(20)).await;
+                }
+                if let Connection::Offline(reason) = workspace.connection() {
+                    anyhow::bail!("{reason}");
+                }
+            }
+            return workspace.call_tool(tool.name().to_string(), args).await;
+        }
         Route::Global => None,
-        Route::Here(target) => {
+        Route::Here(mut target) => {
+            target.bind_editor(frontend);
             target.ensure_takes(ide, &tool)?;
             Some(target)
         }
@@ -443,7 +468,7 @@ mod tests {
     /// Where `write_file` of `path`, naming no project, runs.
     fn write_file(ide: &Model<Ide>, path: &str) -> anyhow::Result<Value> {
         let args = ToolArgs::new(json!({ "path": path, "text": "example" }));
-        runtime::block_on(call_tool(ide, None, ToolId::Server(Tool::WriteFile), &args, Asker::Free { home: None }))
+        runtime::block_on(call_tool(ide, None, ToolId::Server(Tool::WriteFile), &args, Asker::Free { home: None }, None))
     }
 
     #[test]
@@ -565,7 +590,7 @@ mod tests {
 
         /// A call of `tool` with `args` by a client of no thread.
         fn call_as_another(&self, tool: Tool, args: Value) -> anyhow::Result<Value> {
-            runtime::block_on(call_tool(&self.ide, None, ToolId::Server(tool), &ToolArgs::new(args), Asker::Free { home: None }))
+            runtime::block_on(call_tool(&self.ide, None, ToolId::Server(tool), &ToolArgs::new(args), Asker::Free { home: None }, None))
         }
 
         /// The files of `folder`, by name.

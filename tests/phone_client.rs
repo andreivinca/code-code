@@ -164,10 +164,30 @@ async fn the_phone_runs_the_tools_of_a_computer() {
     assert!(session.tool("no_such_tool", serde_json::json!({})).await.is_err());
 }
 
-/// An image viewer shares a desktop tab and closes only a tab it created,
-/// even with two viewers or an error after the tab opened.
+/// A jump addresses the caller even when another device most recently
+/// showed the project. Neither phone needs an editor on the server.
 #[tokio::test]
-async fn image_viewers_share_the_workspaces_document_and_release_their_own_tabs() {
+async fn mcp_navigation_targets_one_viewer_at_the_requested_position() {
+    use serde_json::json;
+    let computer = Computer::start().await;
+    let (a, _, _relay_a) = computer.connect().await;
+    let (b, _, _relay_b) = computer.connect().await;
+    let project = computer.home().join("work/api");
+    let path = project.join("example.rs");
+    std::fs::write(&path, "first\nsecond\n").unwrap();
+    let mut one = a.watch_navigation(project.clone(), None).await.unwrap();
+    let mut two = b.watch_navigation(project.clone(), None).await.unwrap();
+    a.tool("open_file", json!({ "project": project, "path": path, "line": 2, "column": 4 })).await.unwrap();
+    let jump = tokio::time::timeout(PATIENCE, one.next_location()).await.unwrap().unwrap();
+    assert_eq!(jump, (path, 2, 4));
+    assert!(tokio::time::timeout(Duration::from_millis(100), two.next_location()).await.is_err());
+    let status = a.tool("get_status", json!({ "project": project })).await.unwrap();
+    assert_eq!(status["open_files"], json!([]));
+}
+
+/// Text and binary reads do not touch the desktop's open documents.
+#[tokio::test]
+async fn phone_reads_leave_the_desktop_tabs_alone() {
     use serde_json::json;
 
     let computer = Computer::start().await;
@@ -180,24 +200,19 @@ async fn image_viewers_share_the_workspaces_document_and_release_their_own_tabs(
     std::fs::write(&phone, icon).unwrap();
     session.tool("open_file", json!({ "project": project, "path": desktop })).await.unwrap();
 
-    let existing = session.open_image(project.clone(), None, desktop.clone()).await.unwrap();
-    assert_eq!(existing.bytes().await.unwrap(), icon);
-    drop(existing);
-    let first = session.open_image(project.clone(), None, phone.clone()).await.unwrap();
-    let second = session.open_image(project.clone(), None, phone.clone()).await.unwrap();
     let status = || session.tool("get_status", json!({ "project": project }));
-    assert_eq!(status().await.unwrap()["open_files"].as_array().unwrap().len(), 2);
-    drop(first);
-    assert_eq!(second.bytes().await.unwrap(), icon);
+    let before = status().await.unwrap();
+    for file in [desktop.clone(), phone.clone()] {
+        assert_eq!(session.read_bytes(project.clone(), None, file).await.unwrap(), icon);
+    }
+    let raw = project.join("raw.bin");
+    std::fs::write(&raw, [0, 255, 10, 13, 0]).unwrap();
+    assert_eq!(session.read_bytes(project.clone(), None, raw).await.unwrap(), [0, 255, 10, 13, 0]);
     std::fs::remove_file(&phone).unwrap();
-    assert!(second.bytes().await.is_err());
-    drop(second);
-
-    tokio::time::timeout(PATIENCE, async {
-        while status().await.unwrap()["open_files"] != json!([{ "path": desktop, "unsaved": false }]) {
-            tokio::time::sleep(Duration::from_millis(20)).await;
-        }
-    }).await.expect("only the tab that was already open should remain");
+    assert!(session.read_bytes(project.clone(), None, phone).await.is_err());
+    let after = status().await.unwrap();
+    assert_eq!(after["open_files"], before["open_files"]);
+    assert_eq!(after["active_file"], json!(desktop));
 }
 
 /// A revert by the versions the phone was given reverts only what is still as

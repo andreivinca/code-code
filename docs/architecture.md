@@ -15,8 +15,8 @@ server with no window at all, as a service piloted by agents. A terminal UI woul
 frontend of the same engine.
 
 A project can also run in another machine's code-code (D-16), added as a machine (D-18). A
-remote plugin brings it in: the local engine holds a replica of that workspace, and both
-machines' frontends show and change the same live state. Each machine also has its Lead: a
+remote plugin gives the local engine a replica of that workspace. Both machines edit the same
+buffers and keep their own file tabs. Each machine also has its Lead: a
 chat, in no project, with the coding agents leading the work there, in its home folder; they
 run in agent-chat's host on that machine, reached through the remote connection (D-20, D-21).
 
@@ -97,7 +97,7 @@ The workspace shares file storage, remote messages and views across clients.
 | `state.rs` | `AppState`, persisted as JSON, shared by the `Ide` and all workspaces. |
 | `chat.rs` | `ChatLink`, the frames between a chat and agent-chat's host, and `open_here`, which starts `agent-chat-host bridge` on this machine (found beside code-code, else on the `PATH`). `Ide::open_chat` (`ide/chat.rs`) opens one on the machine a project is on: here (through `open_here`, unless `Ide::reach_chat_here` says how, as the window's tests reach a host inside them), or through `RemoteMachine::open_chat`, inside the connection to that machine. |
 | `ide/` | `Ide` (`mod.rs`): the project list, the active project, lazy loading, opening (`Opened`: where the project is, and whether that added it), closing, the start page's workspace, the Lead's workspace (this machine's Lead, in no project), shutdown. `entries.rs`: `ProjectEntry` and `MachineEntry`, what the lists hold. `machines.rs`: the other machines added (whose projects the list follows, and the one the panels show), their remote projects, and following what each has open and added. `window.rs`: what is remembered of the window (which panels show, the right panel's tab, the Changes layout, the Projects panel's view). `project_paths.rs` finds a project by name, path or branch, or the one holding a path; `worktrees.rs` switches a project to another git worktree; `thread_workspaces.rs` opens the workspace a chat thread works in as its project's child, never listed (`ThreadBinding`, from the chat's host: the original's, a worktree of the thread's own, or a model its plugin made for it; a remote project's as a copy attached with `AttachThread`): `Ide::resolve_workspace` finds or opens it for an exact owner (`ChatProject`), thread and revision of where the thread works without showing it, `present` shows what was resolved and `presents` says whether it shows, `show_original` shows the project's own files; `thread_workspaces/registry.rs` keeps, per project, which workspace each thread works in by `WorkspaceKey` (the original, a mapped checkout two threads of the project share, a plugin's instance of one thread, or a remote destination), retargeting a remote copy to the newest thread still working there; `close.rs` reviews what a project would lose before it closes (`ProjectReview`: here, on its machine, or a copy of a remote one) and closes it as the person answered, refusing an answer about documents that changed since; `checkouts.rs` saves every editor of a checkout before its branch switches and reloads them after; `dependencies.rs` installs each plugin's missing tools while one of its projects is listed; `activity.rs` logs what happens in the projects (builds, apps, the debugger, saves, branches) by comparing each workspace before and after it changes, for agents that wait for it. |
-| `workspace/` | `Workspace`: one project's state. `mod.rs` holds the struct, focus requests and persistence; each concern has its file: `documents.rs` (open documents and their text, caret and dirty state), `navigation.rs` (back and forward), `run.rs` (build/run state machine), `debug.rs` (apps under the debugger: events, stepping), `debug_control.rs` (debugging as callers drive and read it: its state, a frame's values, pause, step and continue), `debug_view.rs` (the Debug tab's call stack, locals and watch rows), `debug_watches.rs`, `breakpoints.rs`, `code_intelligence.rs` (the project's language server, Go to Definition, references and their counts per symbol), `symbols.rs` (a file's outline, hover and the project's symbols, as agents read them), `live_diagnostics.rs` (the problems the language server finds in the code now, and keeping it told of what changes on the disk), `project_actions.rs` (explorer row actions and plugin MCP tools), `terminals.rs` and `bottom_panel.rs` (terminal tabs, the Debug tab and the plugin's view tabs), `plugin_views.rs` (the plugin's tree, its scratch texts that run in a context, its views and their grids' edits, applying the plugin's effects), `files.rs` (rename, create, copy, move, delete), `watch.rs` (the file watcher, explorer scans), `branch.rs`. `tab_list.rs` is the model behind both tab lists. `state.rs`: `WorkspaceState`, the read API frontends use, which a remote replica implements too; `command.rs`: `Command`, `Reply` and `Workspace::apply`, every change a frontend asks for. |
+| `workspace/` | `Workspace`: one project's state. `mod.rs` holds the struct, focus requests and persistence; each concern has its file: `documents.rs` (files and edits), `frontends.rs` (shared buffers and per-client editors), `navigation.rs` (back and forward), `run.rs` (build/run state machine), `debug.rs` (apps under the debugger: events, stepping), `debug_control.rs` (debugging as callers drive and read it: its state, a frame's values, pause, step and continue), `debug_view.rs` (the Debug tab's call stack, locals and watch rows), `debug_watches.rs`, `breakpoints.rs`, `code_intelligence.rs` (the project's language server, Go to Definition, references and their counts per symbol), `symbols.rs` (a file's outline, hover and the project's symbols, as agents read them), `live_diagnostics.rs` (the problems the language server finds in the code now, and keeping it told of what changes on the disk), `project_actions.rs` (explorer row actions and plugin MCP tools), `terminals.rs` and `bottom_panel.rs` (terminal tabs, the Debug tab and the plugin's view tabs), `plugin_views.rs` (the plugin's tree, its scratch texts that run in a context, its views and their grids' edits, applying the plugin's effects), `files.rs` (rename, create, copy, move, delete), `watch.rs` (the file watcher, explorer scans), `branch.rs`. `tab_list.rs` is the model behind both tab lists. `state.rs`: `WorkspaceState`, the read API frontends use, which a remote replica implements too; `command.rs`: `Command`, `Reply` and `Workspace::apply`, every change a frontend asks for. |
 
 ### The MCP server (`crates/mcp/src`)
 
@@ -414,8 +414,21 @@ sequenceDiagram
   the messages, as `Tunnel` / `Tunnelled`, inside its connection. `transport.rs` holds both
   ways: `spawn_connection`, and the `Host`'s `Transport`, which is `Ssh` or `Tunnel`; nothing
   above it tells them apart. `Hosts` (`hosts.rs`) keeps one `Host` per machine.
-- **Replica:** `Replica` implements `WorkspaceState` from what the other machine sent. A local
-  `WorkspaceView` draws it like any workspace; the other machine's window draws the real one.
+- With protocol 3, each desktop keeps a separate set of tabs. A `Replica` applies
+  switches, moves and closes immediately, using document IDs so earlier requests
+  can still be in flight. It keeps the last order received from the host to apply
+  incoming text deltas, then reapplies any pending actions. A conflicting edit
+  can cancel a close. The client remembers the file paths and active file for
+  reconnects and sends `RestoreFiles` on attachment.
+- The host mirrors each attached desktop's tab metadata, cursor, selection, focus
+  and history under its `FrontendId`. Each file has one buffer, disk version and
+  language server subscription. A disconnect releases unneeded clean buffers.
+  Unsaved buffers remain available for reopening and project close review.
+- MCP file operations use the calling connection's editor. An unbound jump goes
+  to the last active connected editor or viewer, falling back to the host editor.
+  The debugger records the starting client separately. A phone uses
+  `WatchNavigation` for the visible project or thread and `read_file` for text and
+  byte transfers. It needs no desktop editor subscription.
 - **Versions:** `Hello` and `Welcome` carry `PROTOCOL`, the version of the messages. Two sides
   that speak different ones connect all the same: the machine's row, in the Projects panel
   and on the phone, shows a warning (`mismatch`), and what one says that the other doesn't
@@ -438,7 +451,7 @@ sequenceDiagram
   other machines (through ssh) and the relay find them.
 - **MCP:** a tool naming a remote project is forwarded to the other machine's tools, with
   `project` as that machine names it.
-- **Threads' workspaces:** protocol 3 (`VALIDATED_THREADS`) checks every action on a thread's
+- **Threads' workspaces:** protocol 2 (`VALIDATED_THREADS`) checks every action on a thread's
   workspace against where the thread works. `AttachThread` and `ThreadTool` carry the revision of
   where the thread works that the client last heard (`expected_revision`); the machine reads the
   thread from its chat's host and refuses, changing nothing, when the thread works elsewhere

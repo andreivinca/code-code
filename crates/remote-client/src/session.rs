@@ -2,10 +2,6 @@
 //! any byte stream: the handshake, requests and their answers, the project list
 //! as it changes, and chats with the agent-chat host there ([`crate::chat`]).
 
-mod images;
-
-pub use images::ImageTab;
-
 use std::collections::HashMap;
 use std::fmt;
 use std::path::PathBuf;
@@ -111,7 +107,6 @@ struct Inner {
     outgoing: mpsc::Sender<Outgoing>,
     next_id: AtomicU64,
     shared: Arc<Shared>,
-    images: images::OpenImages,
 }
 
 impl Drop for Inner {
@@ -139,12 +134,36 @@ struct Shared {
 struct Routes {
     /// The requests waiting for their answer.
     answers: HashMap<u64, Waiter>,
-    documents: images::Documents,
+    navigation: HashMap<u64, watch::Sender<Option<(PathBuf, usize, usize)>>>,
     terminals: HashMap<u64, watch::Sender<Option<(TerminalSize, TerminalScreen)>>>,
     /// The open chats, each taking the host's frames.
     chats: HashMap<u64, ChatRoute>,
     /// Why the connection ended, once it has.
     ended: Option<String>,
+}
+
+/// Only the latest requested source location matters if rendering falls behind.
+pub struct NavigationWatch {
+    session: Session,
+    id: u64,
+    locations: watch::Receiver<Option<(PathBuf, usize, usize)>>,
+}
+
+impl NavigationWatch {
+    pub async fn next_location(&mut self) -> Option<(PathBuf, usize, usize)> {
+        self.locations.changed().await.ok()?;
+        self.locations.borrow_and_update().clone()
+    }
+}
+
+impl Drop for NavigationWatch {
+    fn drop(&mut self) {
+        lock(&self.session.inner.shared.routes).navigation.remove(&self.id);
+        let message = protocol::encode(&ClientMessage::UnwatchNavigation { watch: self.id }).expect("numeric watch id");
+        if let Err(mpsc::error::TrySendError::Full(_)) = self.session.inner.outgoing.try_send(Outgoing::Message(message)) {
+            self.session.inner.shared.end("The navigation connection stalled".into());
+        }
+    }
 }
 
 /// A live view of a single terminal. The reader applies every delta, so a
@@ -403,7 +422,7 @@ impl Session {
         let shared = Arc::new(Shared { routes: Mutex::default(), events, in_flight: Semaphore::new(IN_FLIGHT), control, stop: CancellationToken::new() });
         tokio::spawn(write(frames_out.into_inner(), to_send, to_control, shared.clone()));
         tokio::spawn(read(frames_in, shared.clone()));
-        let inner = Inner { welcome, outgoing, next_id: AtomicU64::new(1), shared, images: Default::default() };
+        let inner = Inner { welcome, outgoing, next_id: AtomicU64::new(1), shared };
         Ok((Session { inner: Arc::new(inner) }, heard))
     }
 
@@ -515,6 +534,18 @@ impl Session {
         }
     }
 
+    /// Read original bytes without attaching to the workspace or creating a tab.
+    pub async fn read_bytes(&self, project: PathBuf, thread: Option<(String, u64)>, path: PathBuf) -> Result<Vec<u8>> {
+        let path = path.to_str().context("Expected a UTF-8 path")?;
+        protocol::files::read_bytes(path, |mut args| async move {
+            args["project"] = serde_json::json!(project);
+            match thread {
+                Some((id, revision)) => self.thread_tool(project, id, revision, "read_file", args).await,
+                None => self.tool("read_file", args).await,
+            }
+        }).await
+    }
+
     /// Run the MCP tool `name` there with `args`: what it answered.
     pub async fn tool(&self, name: &str, args: Value) -> Result<Value> {
         match self.request(Request::Tool { name: name.to_owned(), args }).await? {
@@ -573,6 +604,18 @@ impl Session {
         }
         match self.request(Request::ConfigureThread { project_path: project, choice, values }).await? {
             Response::PreparedThread(prepared) => Ok(prepared),
+            other => Err(unexpected(&other)),
+        }
+    }
+
+    pub async fn watch_navigation(&self, path: PathBuf, thread: Option<(String, u64)>) -> Result<NavigationWatch> {
+        anyhow::ensure!(self.welcome().protocol >= Some(protocol::PRIVATE_EDITORS), "Update code-code to follow file navigation");
+        let id = self.inner.next_id.fetch_add(1, Ordering::Relaxed);
+        let (sender, locations) = watch::channel(None);
+        lock(&self.inner.shared.routes).navigation.insert(id, sender);
+        let view = NavigationWatch { session: self.clone(), id, locations };
+        match self.request(Request::WatchNavigation { watch: id, path, thread }).await? {
+            Response::Reply(Reply::Done) => Ok(view),
             other => Err(unexpected(&other)),
         }
     }
@@ -655,9 +698,6 @@ impl Shared {
             }
             return;
         };
-        if let Ok(Response::Attached { workspace, .. }) = &result {
-            routes.documents.attached(*workspace);
-        }
         let opened = match (&result, waiter.chat) {
             (Ok(Response::Chat { chat }), Some(route)) => {
                 routes.chats.insert(*chat, route);
@@ -712,7 +752,7 @@ impl Shared {
         }
         routes.ended = Some(why.clone());
         routes.terminals.clear();
-        routes.documents.clear();
+        routes.navigation.clear();
         let answers: Vec<Waiter> = routes.answers.drain().map(|(_, waiter)| waiter).collect();
         let chats: Vec<ChatRoute> = routes.chats.drain().map(|(_, route)| route).collect();
         drop(routes);
@@ -734,6 +774,7 @@ fn deadline(request: &Request) -> Duration {
         | Request::OpenChat
         | Request::OpenProject { .. }
         | Request::WatchTerminal { .. }
+        | Request::WatchNavigation { .. }
         | Request::Attach { .. }
         | Request::AttachThread { .. }
         | Request::Command { .. }
@@ -870,6 +911,11 @@ where
         };
         match message {
             ServerMessage::Response { id, result } => shared.answer(id, result.map_err(Failure::Refused)),
+            ServerMessage::Navigate { watch, path, line, column } => {
+                if let Some(to) = lock(&shared.routes).navigation.get(&watch) {
+                    to.send_replace(Some((path, line, column)));
+                }
+            }
             ServerMessage::TerminalFrame { watch, frame } => {
                 let routes = lock(&shared.routes);
                 let Some(sender) = routes.terminals.get(&watch) else { continue };
@@ -892,8 +938,7 @@ where
                 let route = lock(&shared.routes).chats.remove(&chat);
                 drop(route);
             }
-            ServerMessage::Update { workspace, update } => lock(&shared.routes).documents.update(workspace, *update),
-            ServerMessage::Closed { workspace } => lock(&shared.routes).documents.closed(workspace),
+            ServerMessage::Update { .. } | ServerMessage::Closed { .. } => {}
             ServerMessage::Welcome { .. }
             | ServerMessage::DiskChanged { .. }
             | ServerMessage::OpenUrl(_)

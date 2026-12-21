@@ -86,7 +86,7 @@ pub struct NavigationStatus {
 
 impl Workspace {
     fn current_location(&self) -> Option<Location> {
-        let doc = self.docs.active().filter(|doc| !doc.is_diff())?;
+        let doc = self.docs.tabs.active().filter(|doc| !doc.is_diff())?;
         Some(Location { path: doc.path.clone(), position: doc.cursor() })
     }
 
@@ -118,8 +118,12 @@ impl Workspace {
         let suspended = self.navigation.suspended;
         self.navigation.suspended = true;
         self.open_file(path, true);
-        let active = self.docs.active_index().filter(|&ix| self.docs[ix].is_file(path));
+        let active = self.docs.tabs.active_index().filter(|&ix| self.docs[ix].is_file(path));
         if let Some(ix) = active {
+            let id = self.docs[ix].id();
+            if self.docs[ix].file_view().is_some() {
+                let _ = self.set_file_view(id, super::FileView::Source);
+            }
             self.move_cursor(ix, position, utf16);
         }
         self.navigation.suspended = suspended;
@@ -134,7 +138,7 @@ impl Workspace {
                 continue;
             }
             self.move_to(&location.path, location.position, false);
-            if self.docs.active().is_some_and(|doc| doc.is_file(&location.path)) {
+            if self.docs.tabs.active().is_some_and(|doc| doc.is_file(&location.path)) {
                 self.changed();
                 return true;
             }

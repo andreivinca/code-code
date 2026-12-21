@@ -240,7 +240,11 @@ impl WorkspaceState for Workspace {
     }
 
     fn docs(&self) -> &TabList<Document> {
-        &self.docs
+        &self.docs.tabs
+    }
+
+    fn dirty_count(&self) -> usize {
+        self.buffers().filter(|doc| doc.is_dirty()).count()
     }
 
     fn goes_to_definitions(&self, id: DocumentId) -> bool {

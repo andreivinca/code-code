@@ -16,7 +16,7 @@ use anyhow::{Context as _, Result, anyhow, bail};
 use base64::Engine as _;
 use base64::engine::general_purpose::STANDARD as BASE64;
 use bytes::Bytes;
-use code_code_core::events::{FrontendId, WorkspaceId};
+use code_code_core::events::FrontendId;
 use code_code_chat::bindings::PersonThread;
 use code_code_core::plugin::thread_workspace::{LOCAL, checkout_choices_in, ensure_choosable};
 use code_code_core::plugin::{ConfiguredThread, FOLDER_KIND, PreparedThread, Provisioning, Requester, ThreadChoice, ThreadChoices, ThreadSettings};
@@ -29,7 +29,7 @@ use code_code_remote_protocol::screen::ScreenDelta;
 use code_code_remote_client::ssh::{PasswordNeeded, Reached, Untrusted};
 use code_code_remote_client::{Event, Session};
 use code_code_remote_protocol::codec::Codec;
-use code_code_remote_protocol::{ClientMessage, Entry, Listing, PROTOCOL, Request, Response, ServerMessage, WorkspaceData};
+use code_code_remote_protocol::{ClientMessage, Entry, Listing, PROTOCOL, Request, Response, ServerMessage};
 use futures::{SinkExt as _, StreamExt as _};
 use serde_json::{Value, json};
 use tokio::io::DuplexStream;
@@ -110,8 +110,8 @@ struct Inner {
 /// What the machine's code-code holds.
 struct State {
     projects: Vec<RemoteProjectInfo>,
-    /// The document tabs the explorer opens, by project and thread.
-    workspaces: HashMap<(PathBuf, Option<String>), (WorkspaceId, WorkspaceData)>,
+    #[cfg(test)]
+    navigation: Option<(u64, mpsc::UnboundedSender<Value>)>,
     /// The connections watching the projects, each by what goes to it.
     watchers: Vec<mpsc::UnboundedSender<Value>>,
     /// Whether the project runs.
@@ -162,7 +162,8 @@ impl ScriptedMachine {
         let api = project(&host.dir);
         let state = State {
             projects: vec![api],
-            workspaces: HashMap::new(),
+            #[cfg(test)]
+            navigation: None,
             watchers: Vec::new(),
             running: false,
             make_task: None,
@@ -194,6 +195,13 @@ impl ScriptedMachine {
     /// The scripted agents' host behind it.
     pub fn host(&self) -> &ScriptedHost {
         &self.inner.host
+    }
+
+    #[cfg(test)]
+    pub fn navigate(&self, path: &Path, line: usize, column: usize) -> bool {
+        let Some((watch, out)) = self.inner.lock().navigation.take() else { return false };
+        say(&out, &ServerMessage::Navigate { watch, path: path.to_owned(), line, column });
+        true
     }
 
     /// The machine went away: every connection to it ends.
@@ -354,19 +362,16 @@ impl ScriptedMachine {
                         Err(err) => Err(err),
                     }
                     .map_err(|err| format!("{err:#}"));
-                    let attached = match &result {
-                        Ok(Response::Attached { workspace, .. }) => Some(*workspace),
-                        _ => None,
-                    };
                     say(&out, &ServerMessage::Response { id, result });
-                    if let Some(workspace) = attached {
-                        self.inner.lock().send_tabs(workspace, &out);
-                    }
                 }
                 ClientMessage::Chat { chat, frame } => {
                     if let Some(chat) = chats.get(&chat) {
                         let _ = chat.send(frame);
                     }
+                }
+                ClientMessage::UnwatchNavigation { watch: _id } => {
+                    #[cfg(test)]
+                    self.inner.lock().navigation.take_if(|(watch, tx)| *watch == _id && tx.same_channel(&out));
                 }
                 ClientMessage::UnwatchTerminal { watch } => { watches.remove(&watch); }
                 ClientMessage::CloseChat { chat } => {
@@ -383,7 +388,7 @@ impl ScriptedMachine {
     /// code-code refuses it.
     async fn check_revision(&self, request: &Request) -> Result<()> {
         let (thread, expected) = match request {
-            Request::WatchTerminal { thread: Some((thread, revision)), .. } => (thread, *revision),
+            Request::WatchNavigation { thread: Some((thread, revision)), .. } | Request::WatchTerminal { thread: Some((thread, revision)), .. } => (thread, *revision),
             Request::ThreadTool { thread_id, expected_revision, .. } | Request::AttachThread { thread_id, expected_revision, .. } => {
                 (thread_id, code_code_remote_protocol::required_revision(*expected_revision)?)
             }
@@ -453,6 +458,11 @@ impl ScriptedMachine {
     fn answer(&self, request: Request, out: &mpsc::UnboundedSender<Value>) -> Result<Response> {
         let mut state = self.inner.lock();
         match request {
+            Request::WatchNavigation { watch: _id, .. } => {
+                #[cfg(test)]
+                { state.navigation = Some((_id, out.clone())); }
+                Ok(Response::Reply(Reply::Done))
+            }
             Request::ListProjects => Ok(Response::Projects(state.projects.clone())),
             Request::WatchProjects => {
                 state.watchers.push(out.clone());
@@ -500,11 +510,8 @@ impl ScriptedMachine {
             Request::TestForm { kind, .. } | Request::CreateProject { kind, .. } => bail!("No form makes {kind} projects here"),
             Request::EditForm { .. } | Request::EditProject { .. } => bail!("The scripted machine changes no projects made from forms"),
             Request::NewThread { .. } | Request::ThreadChoices { .. } | Request::ConfigureThread { .. } => unreachable!("answered in respond"),
-            Request::Attach { path } => state.attach(path, None, None),
-            Request::AttachThread { project_path, thread_id, expected_revision } => state.attach(project_path, Some(thread_id), expected_revision),
-            Request::Detach { .. } => Ok(Response::Reply(Reply::Done)),
-            Request::Command { workspace, command } => state.command(workspace, command, out).map(Response::Reply),
-            Request::EditDocument { .. } => bail!("The scripted machine has no editor"),
+            Request::Attach { .. } | Request::AttachThread { .. } | Request::Detach { .. }
+            | Request::Command { .. } | Request::EditDocument { .. } => bail!("The phone does not attach a desktop editor"),
             Request::WatchTerminal { .. } | Request::TerminalInput { .. } | Request::OpenChat => unreachable!("chats open in serve"),
         }
     }
@@ -592,6 +599,10 @@ impl ScriptedMachine {
             "get_git_changes" => Ok(json!({ "repository": null })),
             "read_file" => {
                 let path = args["path"].as_str().context("read_file takes a path")?;
+                if args["binary"] == true {
+                    let bytes = code_code_core::document::read_bytes(Path::new(path))?;
+                    return Ok(json!({ "path": path, "bytes_base64": BASE64.encode(bytes) }));
+                }
                 if args["image"] == true {
                     let bytes = code_code_core::document::read_image(Path::new(path))?;
                     return Ok(json!({ "path": path, "image_base64": BASE64.encode(bytes) }));
@@ -601,7 +612,7 @@ impl ScriptedMachine {
                 let count = args["line_count"].as_u64().map_or(lines.len(), |count| count as usize);
                 let start = args["start_line"].as_u64().unwrap_or(1) as usize;
                 let shown: Vec<_> = lines.iter().skip(start - 1).take(count).copied().collect();
-                Ok(json!({ "path": path, "total_lines": lines.len(), "start_line": start, "line_count": shown.len(), "unsaved": false, "text": shown.join("\n") }))
+                Ok(json!({ "path": path, "total_lines": lines.len(), "final_newline": content.ends_with('\n'), "start_line": start, "line_count": shown.len(), "unsaved": false, "text": shown.join("\n") }))
             }
             "list_files" => {
                 let path = args["path"].as_str().map_or_else(|| PathBuf::from(project), PathBuf::from);
@@ -730,41 +741,6 @@ impl Shell {
 }
 
 impl State {
-    fn attach(&mut self, project: PathBuf, thread: Option<String>, revision: Option<u64>) -> Result<Response> {
-        self.project(&project)?;
-        let (workspace, _) = self.workspaces.entry((project, thread)).or_insert_with(|| (WorkspaceId::next(), WorkspaceData::default()));
-        Ok(Response::Attached { workspace: *workspace, revision })
-    }
-
-    fn send_tabs(&self, workspace: WorkspaceId, out: &mpsc::UnboundedSender<Value>) {
-        let (_, data) = self.workspaces.values().find(|(id, _)| *id == workspace).unwrap();
-        let update = data.update_from(&WorkspaceData::default(), &Default::default());
-        say(out, &ServerMessage::Update { workspace, update: Box::new(update) });
-    }
-
-    fn command(&mut self, workspace: WorkspaceId, command: Command, out: &mpsc::UnboundedSender<Value>) -> Result<Reply> {
-        let (_, data) = self.workspaces.values_mut().find(|(id, _)| *id == workspace).context("The project was closed")?;
-        let docs = &mut data.docs;
-        match command {
-            Command::OpenFile { path, .. } if code_code_core::document::is_image(&path) => {
-                if !docs.iter().any(|doc| doc.is_file(&path)) {
-                    docs.add_image(path);
-                }
-            }
-            Command::ImageBytes { id } => {
-                let doc = docs.iter().find(|doc| doc.id() == id).context("The image was closed")?;
-                return Ok(Reply::Bytes(std::fs::read(&doc.path)?));
-            }
-            Command::CloseDocument { id, .. } => {
-                let ix = docs.position(|doc| doc.id() == id).context("The image was closed")?;
-                docs.remove(ix);
-            }
-            _ => bail!("Unknown workspace command"),
-        }
-        self.send_tabs(workspace, out);
-        Ok(Reply::Done)
-    }
-
     /// The project of the list at `path`.
     fn project(&self, path: &Path) -> Result<&RemoteProjectInfo> {
         self.projects.iter().find(|project| project.path == path).ok_or_else(|| anyhow!("No project {} is open here", path.display()))
@@ -873,6 +849,7 @@ fn sql_form() -> Form {
 /// The name `request` is held by ([`ScriptedMachine::hold_next`]), if it can be.
 fn named(request: &Request) -> Option<&str> {
     match request {
+        Request::Attach { .. } | Request::AttachThread { .. } => Some("Attach"),
         Request::OpenProject { .. } => Some("OpenProject"),
         Request::Command { command: Command::OpenFile { .. }, .. } => Some("OpenFile"),
         Request::Command { command: Command::ImageBytes { .. }, .. } => Some("ImageBytes"),
@@ -1035,33 +1012,24 @@ mod tests {
         let page = code_code_remote_protocol::files::FILE_LINES;
         std::fs::write(&path, "x\n".repeat(page - 1) + "\nlast line\n\n").unwrap();
         let file = crate::tools::read_file(session, Some(crate::tools::Target::project(api)), text(&path)).await.unwrap();
-        assert_eq!(file.text, "x\n".repeat(page - 1) + "\nlast line\n");
+        assert_eq!(file.text, "x\n".repeat(page - 1) + "\nlast line\n\n");
         assert_eq!(machine.calls("read_file"), 2);
     }
 
     #[tokio::test(flavor = "multi_thread")]
-    async fn leaving_during_open_releases_the_image_tab_and_attachment() {
+    async fn a_binary_read_never_attaches_or_opens_a_tab() {
         let home = tempfile::tempdir().unwrap();
         let machine = ScriptedMachine::start(home.path(), PACE).await.unwrap();
         let (session, _events) = machine.connect().await.unwrap();
         let api = session.list_projects().await.unwrap().remove(0);
-        let gate = machine.hold_next("OpenFile");
-        let opening = tokio::spawn(async move {
-            session.open_image(api.path, None, api.dir.join("logo.ico")).await
-        });
-        tokio::time::timeout(Duration::from_secs(5), async {
-            while !machine.received_held("OpenFile") {
-                tokio::task::yield_now().await;
-            }
-            opening.abort();
-            assert!(opening.await.is_err());
-            gate.notify_one();
-            while machine.calls("Detach") == 0 {
-                tokio::task::yield_now().await;
-            }
-        }).await.unwrap();
-        assert_eq!(machine.calls("CloseDocument"), 1);
-        assert_eq!(machine.calls("ImageBytes"), 0);
+        for name in ["logo.ico", "raw.bin"] {
+            let path = api.dir.join(name);
+            std::fs::write(&path, [0, 255, 13, 10]).unwrap();
+            let bytes = session.read_bytes(api.path.clone(), None, path).await.unwrap();
+            assert_eq!(bytes, [0, 255, 13, 10]);
+        }
+        assert_eq!(machine.calls("OpenFile"), 0);
+        assert_eq!(machine.calls("Attach"), 0);
     }
 
     #[tokio::test(flavor = "multi_thread")]
@@ -1076,7 +1044,7 @@ mod tests {
         let args = json!({ "project": dir });
         session.thread_tool(api.path.clone(), thread.0.clone(), revision, "list_files", args.clone()).await.unwrap();
         let path = api.dir.join("logo.ico");
-        let stale_image = session.open_image(api.path.clone(), Some((thread.0.clone(), revision + 1)), path).await;
+        let stale_image = session.read_bytes(api.path.clone(), Some((thread.0.clone(), revision + 1)), path).await;
         assert!(stale_image.is_err_and(|error| error.to_string().contains("works elsewhere since")));
         assert_eq!(machine.calls("OpenFile"), 0);
         let stale = session.thread_tool(api.path, thread.0, revision + 1, "list_files", args).await.unwrap_err();

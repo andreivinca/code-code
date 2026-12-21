@@ -107,7 +107,31 @@ pub enum Ask {
     /// A file of the machine, at `path` there, from the explorer or
     /// a chat; `target` is the project, or the workspace of a thread of its
     /// chat, it was opened from (`None` from the Lead's chat).
+    Navigate { machine: String, target: crate::tools::Target, path: String, line: usize, column: usize },
     File { machine: String, target: Option<crate::tools::Target>, path: String },
+}
+
+/// A visible project or file accepts explicit editor jumps. No document or
+/// terminal subscription is needed, and Back cancels the watch locally.
+fn follow_navigation<S: PhoneScreen>(machine: &Entity<Machine>, target: crate::tools::Target, cx: &mut Context<S>) -> Task<()> {
+    let machine = machine.clone();
+    cx.spawn(async move |this, cx| {
+        loop {
+            let path = target.project.path.clone();
+            let thread = target.thread.as_ref().map(|t| (t.id.clone(), t.revision));
+            let opening = machine.read_with(cx, |machine, _| {
+                machine.with_session(move |session| async move { session.watch_navigation(path, thread).await })
+            });
+            let Ok(mut watch) = opening.await else { return };
+            if let Some((path, line, column)) = watch.next_location().await {
+                let _ = this.update(cx, |_, cx| {
+                    let machine = machine.read(cx).profile().id.clone();
+                    cx.emit(Ask::Navigate { machine, target: target.clone(), path: path.to_string_lossy().into_owned(), line, column });
+                });
+                return;
+            }
+        }
+    })
 }
 
 /// What the phone needs from its platform.
@@ -415,12 +439,21 @@ impl Phone {
                 let place = self.place();
                 self.push(cx.new(|cx| file::FileScreen::diff(machine, target, path, window, cx)), place, window, cx);
             }
+            Ask::Navigate { machine: id, target, path, line, column } => {
+                let Some(machine) = self.machine(&id, cx) else { return };
+                let place = self.place();
+                if self.screens.last().is_some_and(|s| s.view.clone().downcast::<file::FileScreen>().is_ok_and(|f| f.read(cx).is_jump())) {
+                    self.keep_screens(self.screens.len() - 1, cx);
+                }
+                let screen = cx.new(|cx| file::FileScreen::new(machine, Some(target), path, Some((line, column)), window, cx));
+                self.push(screen, place, window, cx);
+            }
             Ask::File { machine: id, target, path } => {
                 let Some(machine) = self.machine(&id, cx) else {
                     return;
                 };
                 let place = self.place();
-                self.push(cx.new(|cx| file::FileScreen::new(machine, target, path, window, cx)), place, window, cx);
+                self.push(cx.new(|cx| file::FileScreen::new(machine, target, path, None, window, cx)), place, window, cx);
             }
         }
     }

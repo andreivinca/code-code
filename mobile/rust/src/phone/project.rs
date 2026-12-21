@@ -117,6 +117,7 @@ pub struct ProjectScreen {
     /// files it has changed, at once and every [`COUNT_POLL`] after, while the
     /// screen is seen.
     counting: Option<Task<()>>,
+    navigation: Option<Task<()>>,
     /// The artifact being read, to open in the browser; a newer one replaces it.
     opening: Option<Task<()>>,
 }
@@ -140,6 +141,7 @@ impl PhoneScreen for ProjectScreen {
         self.visible = visible;
         self.follow_run(cx);
         self.counting = visible.then(|| self.count_changes(cx)).flatten();
+        self.navigation = self.target().filter(|_| visible).map(|target| super::follow_navigation(&self.machine, target, cx));
     }
 
     /// Explorer clears the query before going up a folder. From its
@@ -185,7 +187,7 @@ impl ProjectScreen {
     /// The pages of folder `dir` of `machine`, `project`'s when it is one,
     /// none made yet.
     fn new(machine: Entity<Machine>, dir: String, project: Option<RemoteProjectInfo>, chats: SharedChats) -> Self {
-        Self { machine, dir, chats, project, route: Route::Original, route_generation: 0, chat: None, explorer: None, changes: None, run: None, page: Page::Chat, visible: false, git: None, counting: None, opening: None }
+        Self { machine, dir, chats, project, route: Route::Original, route_generation: 0, chat: None, explorer: None, changes: None, run: None, page: Page::Chat, visible: false, git: None, counting: None, navigation: None, opening: None }
     }
 
     /// Whose chat of its folder the screen's chat is: its project's, else the
@@ -490,7 +492,7 @@ impl ProjectScreen {
         if self.page != Page::Chat {
             self.show(self.page, window, cx);
         }
-        self.counting = self.visible.then(|| self.count_changes(cx)).flatten();
+        self.set_visible(self.visible, cx);
     }
 
     /// Read how many files the workspace the pages show has changed now and

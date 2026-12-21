@@ -30,10 +30,22 @@ async fn inline_image(session: Session, target: Option<Target>, path: String) ->
 }
 
 impl TextFile {
-    pub(super) fn new(path: &str, file: FileText, window: &mut Window, cx: &mut Context<FileScreen>) -> Self {
+    pub(super) fn new(path: &str, file: FileText, position: Option<(usize, usize)>, window: &mut Window, cx: &mut Context<FileScreen>) -> Self {
         let path = Path::new(path);
-        let preview = FilePreview::new(path, &file.text, cx);
+        let mut preview = FilePreview::new(path, &file.text, cx);
         let editor = cx.new(|cx| source_editor(document::language_for(path), file.text, window, cx));
+        if let Some((line, column)) = position {
+            if preview.view() == Some(FileView::Preview) {
+                preview.toggle();
+            }
+            editor.update(cx, |state, cx| {
+                let mut pos = state.cursor_position();
+                pos.line = line.saturating_sub(1) as u32;
+                pos.character = column.saturating_sub(1) as u32;
+                state.set_readonly(true, cx);
+                state.set_cursor_position(pos, window, cx);
+            });
+        }
         Self { editor, unsaved: file.unsaved, preview, browser_error: None }
     }
 
@@ -81,6 +93,13 @@ impl TextFile {
 }
 
 impl FileScreen {
+    #[cfg(test)]
+    pub(in crate::phone) fn cursor(&self, cx: &App) -> (u32, u32) {
+        let Shown::File(file) = &self.shown else { panic!("no source editor") };
+        let pos = file.editor.read(cx).cursor_position();
+        (pos.line, pos.character)
+    }
+
     /// Serve the current editor contents on loopback only on a deliberate tap.
     fn open_page(&mut self, cx: &mut Context<Self>) {
         let Shown::File(file) = &mut self.shown else { return };

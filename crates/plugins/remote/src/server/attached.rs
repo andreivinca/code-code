@@ -6,13 +6,14 @@ use std::collections::HashSet;
 use code_code_core::events::{DocumentId, FrontendId, TerminalId};
 use code_code_core::runtime::{Model, WeakModel};
 use code_code_core::terminal::TerminalScreen;
-use code_code_core::workspace::{Reply, TextSource, Workspace, WorkspaceState as _};
+use code_code_core::workspace::{Reply, TextSource, Workspace};
 use code_code_remote_protocol::text::TextDelta;
 use code_code_remote_protocol::{RowInfos, WorkspaceData, WorkspaceUpdate, shown_screens};
 
 /// A workspace a client shows, and what it was sent of it.
 pub(super) struct Attached {
     workspace: WeakModel<Workspace>,
+    frontend: Option<FrontendId>,
     /// How many times the client attached it and has not detached it since: it is sent
     /// once, whichever of the client's copies take it.
     references: usize,
@@ -54,8 +55,11 @@ pub(super) fn project_closed() -> anyhow::Error {
 
 impl Attached {
     /// `workspace`, of which the client has nothing yet.
-    pub(super) fn new(workspace: &Model<Workspace>) -> Self {
-        Self { workspace: workspace.downgrade(), references: 1, sent: WorkspaceData::default(), resend: HashSet::new(), changed: true, screen_changed: false, behind: false, rows: RowInfos::default() }
+    pub(super) fn new(workspace: &Model<Workspace>, frontend: Option<FrontendId>) -> Self {
+        if let Some(id) = frontend {
+            workspace.update(|w| w.attach_editors(id));
+        }
+        Self { frontend, workspace: workspace.downgrade(), references: 1, sent: WorkspaceData::default(), resend: HashSet::new(), changed: true, screen_changed: false, behind: false, rows: RowInfos::default() }
     }
 
     /// The client attached it once more, for a copy of its own that has nothing of it
@@ -98,7 +102,7 @@ impl Attached {
         let whole = std::mem::take(&mut self.changed);
         self.screen_changed = false;
         let (update, now) = if whole {
-            let now = WorkspaceData::capture(&workspace.read(), &mut self.rows);
+            let now = WorkspaceData::capture(&workspace.read(), &mut self.rows, self.frontend);
             (now.update_from(&self.sent, &self.resend), Captured::Workspace(Box::new(now)))
         } else {
             let screens = shown_screens(&workspace.read());
@@ -135,7 +139,7 @@ impl Attached {
     pub(super) fn edit(&mut self, frontend: FrontendId, id: DocumentId, base: u64, delta: TextDelta) -> anyhow::Result<Reply> {
         let model = self.workspace.upgrade().ok_or_else(project_closed)?;
         let source = TextSource::Frontend(frontend);
-        let edited = model.read().document(id).map(|doc| {
+        let edited = model.read().editor_buffer(self.frontend, id).map(|doc| {
             anyhow::ensure!(!doc.changes().changed_by_others_since(base, source), "The text changed there meanwhile; the change was not made");
             let mut text = doc.text().ok_or_else(|| anyhow::anyhow!("Not a text document"))?.to_string();
             delta.apply(&mut text)?;
@@ -153,6 +157,14 @@ impl Attached {
                 Err(error)
             }
             None => anyhow::bail!("The document was closed"),
+        }
+    }
+}
+
+impl Drop for Attached {
+    fn drop(&mut self) {
+        if let Some(id) = self.frontend {
+            let _ = self.workspace.update(|w| w.detach_editors(id));
         }
     }
 }

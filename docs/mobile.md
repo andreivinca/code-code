@@ -101,11 +101,15 @@ document's folder or its subfolders load inline.
 PNG, JPEG, GIF, WebP, BMP, ICO and TIFF open in the full-screen image viewer.
 Use **Zoom in** and **Zoom out** in the header and drag to pan. These
 controls also work in the SVG preview. In Changes, tapping an added or
-modified raster image opens its current picture. Desktop and phone both
-request the document's original bytes with `ImageBytes`. The phone reuses
-an existing tab or opens one in the project's or thread's workspace. Leaving
-the last viewer closes a tab opened by that connection and keeps any tab
-that was already open.
+modified raster image opens its current picture. The phone reads text and
+image bytes directly from the project or thread. Opening a file and going
+Back leave the desktop tabs alone. The transfer limit for images and other
+binary files is 16 MiB per file.
+
+With protocol 3, a visible project or file can receive an agent's `open_file`
+request or a debugger stop. The phone shows the source at the requested
+line and column. Successive jumps replace the previous jump so Back returns
+to the screen you were using.
 
 Inline Markdown images load without selecting a different tab. On both
 clients, a remote inline raster image uses the machine's `read_file`
@@ -237,7 +241,7 @@ and [crates/remote-client](../crates/remote-client/src); the Android host in
 | Part | State | Tested by |
 | --- | --- | --- |
 | Wire protocol | `code-code-remote-protocol`: the one definition of the messages, for the desktop's plugin and the phone alike (D-34), with the engine's types and the workspace data they carry; async framing bounded before allocating (4 KiB header, 512 MiB message) | Split and oversized frames; the async frames read as the blocking ones |
-| Session | `code-code-remote-client`: handshake that tells another protocol (`Welcome::mismatch`, the warning on the machine's band; `Welcome::protocol`, so a tool on a thread's workspace, `Session::thread_tool`, is not asked of a code-code older than protocol 3, which checks it against where the thread works), requests by id, live project list, chats as length-prefixed streams, `ChatEnded` per chat | A fake server; a real `code-code serve` through `--remote-stdio` ([tests/phone_client.rs](../tests/phone_client.rs)) |
+| Session | `code-code-remote-client`: handshake that tells another protocol (`Welcome::mismatch`, the warning on the machine's band; `Welcome::protocol`, so a tool on a thread's workspace, `Session::thread_tool`, is not asked of a code-code older than protocol 2, which checks it against where the thread works), requests by id, live project list, chats as length-prefixed streams, `ChatEnded` per chat | A fake server; a real `code-code serve` through `--remote-stdio` ([tests/phone_client.rs](../tests/phone_client.rs)) |
 | SSH | as the desktop reaches a machine: the running code-code at the port of its `remote.json` (a forwarded channel, as `ssh -W`), else russh exec of `code-code --remote-stdio` without a PTY; host key trusted first and pinned by fingerprint, Ed25519 device key added with the account's password once, stderr kept apart, exit 127 explained | A private OpenSSH `sshd` (`cargo test -p code-code-remote-client -- --ignored`) |
 | Mobile Link | [machine.rs](../mobile/rust/src/machine.rs): chats open through whichever connection is up, waiting for one | The phone's chat tests over the scripted machine |
 | Profiles and secrets | [profiles.rs](../mobile/rust/src/profiles.rs): metadata and the last place as JSON, written whole; the key in [secrets.rs](../mobile/rust/src/secrets.rs) (Keychain on iOS, a 0600 file elsewhere) | Unit tests |

@@ -79,11 +79,11 @@ impl RemotePlugin for RemoteCodeCodePlugin {
     }
 
     fn restore(&self, saved: &Value, events: &Events) -> anyhow::Result<RemoteProject> {
-        let Saved { machine, project, program } = serde_json::from_value(saved.clone())?;
+        let Saved { machine, project, program, tabs } = serde_json::from_value(saved.clone())?;
         if let Some(program) = program {
             self.hosts.set_program(&machine, &program);
         }
-        Ok(CodeCodeWorkspace::project(&machine, project, &self.reach(events)))
+        Ok(CodeCodeWorkspace::restore(&machine, project, &self.reach(events), tabs))
     }
 
     fn agent_tools(&self) -> Vec<Value> {

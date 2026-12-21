@@ -19,6 +19,10 @@ impl<T> Default for TabList<T> {
 }
 
 impl<T> TabList<T> {
+    pub fn into_items(self) -> std::vec::IntoIter<T> {
+        self.items.into_iter()
+    }
+
     pub fn len(&self) -> usize {
         self.items.len()
     }
@@ -61,7 +65,7 @@ impl<T> TabList<T> {
     }
 
     /// Show the tab at `ix`; an index past the end is ignored.
-    pub(crate) fn activate(&mut self, ix: usize) {
+    pub fn activate(&mut self, ix: usize) {
         if ix < self.items.len() {
             self.active = Some(ix);
         }
@@ -93,7 +97,7 @@ impl<T> TabList<T> {
 impl<T> TabList<T> {
     /// Move the tab at `from` to `to`, the tabs between shifting over; the same tab
     /// stays active. An index past the end is ignored.
-    pub(crate) fn move_item(&mut self, from: usize, to: usize) {
+    pub fn move_item(&mut self, from: usize, to: usize) {
         if from >= self.items.len() || to >= self.items.len() {
             return;
         }

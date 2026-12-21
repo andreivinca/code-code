@@ -20,7 +20,7 @@ pub(super) struct DebugMarks {
 impl Workspace {
     /// F9: toggle the breakpoint on the caret's line.
     pub fn toggle_breakpoint_at_caret(&mut self) {
-        let Some(doc) = self.docs.active().filter(|doc| !doc.is_diff()) else {
+        let Some(doc) = self.docs.tabs.active().filter(|doc| !doc.is_diff()) else {
             return;
         };
         let (path, row) = (doc.path.clone(), doc.cursor().line as usize);

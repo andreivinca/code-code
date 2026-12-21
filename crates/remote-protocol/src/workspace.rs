@@ -6,7 +6,7 @@ use std::collections::{HashMap, HashSet};
 use std::path::{Path, PathBuf};
 
 use code_code_core::debugger::Breakpoints;
-use code_code_core::events::{DocumentId, TerminalId};
+use code_code_core::events::{DocumentId, FrontendId, TerminalId};
 use code_code_core::explorer::{Node, NodeKind, kind_of};
 use code_code_core::plugin::RunMenu;
 use code_code_core::plugin::view::{PluginTree, TextRunner};
@@ -108,11 +108,6 @@ workspace_data! {
 }
 
 impl WorkspaceUpdate {
-    /// Only the tab metadata, for clients that do not keep a copy of the editors.
-    pub fn into_documents(self) -> Option<TabList<Document>> {
-        self.docs
-    }
-
     pub fn is_empty(&self) -> bool {
         !self.changes_fields() && self.texts.is_empty() && self.screens.is_empty()
     }
@@ -198,15 +193,17 @@ impl ScreenChange {
 impl WorkspaceData {
     /// What `workspace` shows now; what its plugin says about the explorer's rows
     /// comes from `rows`, read again only when it may have changed.
-    pub fn capture(workspace: &Workspace, rows: &mut RowInfos) -> Self {
+    pub fn capture(workspace: &Workspace, rows: &mut RowInfos, frontend: Option<FrontendId>) -> Self {
+        let (docs, focus) = workspace.editor_snapshot(frontend);
+        let definitions = docs.iter().filter(|doc| !doc.is_diff() && workspace.has_code_intelligence(&doc.path)).map(Document::id).collect();
         Self {
             project_info: workspace.project_info().cloned(),
             status: workspace.status().to_string(),
             branch: workspace.branch().map(str::to_string),
             explorer: workspace.explorer().cloned(),
             explorer_revision: workspace.explorer_revision(),
-            docs: workspace.docs().clone(),
-            definitions: workspace.docs().iter().map(Document::id).filter(|id| workspace.goes_to_definitions(*id)).collect(),
+            docs,
+            definitions,
             references_revision: workspace.references_revision(),
             server_work: workspace.server_work(),
             terminals: workspace.terminal_tabs(),
@@ -222,7 +219,7 @@ impl WorkspaceData {
             breakpoints: workspace.breakpoints().clone(),
             current_statement: workspace.current_statement().map(|(path, row)| (path.to_path_buf(), row)),
             marks_revision: workspace.marks_revision(),
-            focus: workspace.focus_request(),
+            focus,
             reveal: reveal_request(workspace),
             emphasized_rows: workspace.emphasized_rows(),
             rows: rows.of(workspace).clone(),

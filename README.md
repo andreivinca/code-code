@@ -51,8 +51,8 @@ macOS. The [Android companion](https://andreivinca.github.io/code-code/#mobile) 
   with the ones it has open, then each machine it added, with the computer's name (`user@host`)
   and a button that shows its Lead in the Lead panel, to talk to. Expanded, a machine shows its
   projects and the machines it added, whose projects and Leads you can go on to through it (`../buildbox`, two hops away), with no keys copied anywhere. **Back** in the
-  Projects header goes one step up. Its projects run there, and both machines
-  share their live workspaces: files, terminals, builds and debugging.
+  Projects header goes one step up. Its projects run there. Each client keeps its own
+  file tabs and cursor positions. Edits, terminals, builds and debugging are shared.
 - **Chat with coding agents** (the chat button on a project's row, or **View: Toggle Chat**):
   a Chat panel right of the Projects panel with the project's conversation with Claude Code,
   Codex or another agent working in its folder: streaming answers, tool calls, approvals and

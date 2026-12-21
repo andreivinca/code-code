@@ -10,7 +10,7 @@ use anyhow::Result;
 use code_code_chat::bindings::{self, Proposal};
 use code_code_core::plugin::remote::RemoteProjectInfo;
 use code_code_core::plugin::view::FormValues;
-use code_code_remote_client::{ImageTab, Session};
+use code_code_remote_client::Session;
 use code_code_remote_protocol::files;
 pub use code_code_remote_protocol::files::FileText;
 use serde::{Deserialize, Serialize};
@@ -314,9 +314,9 @@ async fn file_request(session: &Session, target: Option<&Target>, mut args: Valu
     }
 }
 
-/// An image document in the explorer's workspace. Links from the machine's
+/// Raw bytes in the explorer's workspace. Links from the machine's
 /// Lead have no project selected, so find the innermost project holding it.
-pub async fn open_image(session: Session, target: Option<Target>, path: &str) -> Result<ImageTab> {
+pub async fn read_bytes(session: Session, target: Option<Target>, path: &str) -> Result<Vec<u8>> {
     let (project, thread) = match target {
         Some(target) => (target.project.path, target.thread.map(|thread| (thread.id, thread.revision))),
         None => {
@@ -327,7 +327,7 @@ pub async fn open_image(session: Session, target: Option<Target>, path: &str) ->
             (project.path, None)
         }
     };
-    session.open_image(project, thread, path.into()).await
+    session.read_bytes(project, thread, path.into()).await
 }
 
 /// A raster file or an SVG embedded in Markdown, read in the current workspace.

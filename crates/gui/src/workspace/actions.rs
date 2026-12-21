@@ -59,6 +59,7 @@ gpui_kit::actions!(
         ToggleRightPanel,
         ToggleEditorArea,
         RevealInExplorer,
+        OpenInExplorer,
         RenameInExplorer,
         CopyInExplorer,
         PasteInExplorer,
@@ -131,6 +132,7 @@ pub fn bind_keys(cx: &mut App) {
         KeyBinding::new("ctrl-alt-`", ToggleLead, None),
         KeyBinding::new("ctrl-alt-b", ToggleRightPanel, None),
         KeyBinding::new("ctrl-[", RevealInExplorer, None),
+        KeyBinding::new("enter", OpenInExplorer, Some(TREE)),
         KeyBinding::new("f2", RenameInExplorer, Some(TREE)),
         KeyBinding::new(m!("c"), CopyInExplorer, Some(TREE)),
         KeyBinding::new(m!("v"), PasteInExplorer, Some(TREE)),
@@ -511,6 +513,9 @@ impl WorkspaceView {
 
     fn on_show_explorer(&mut self, _: &ShowExplorer, window: &mut Window, cx: &mut Context<Self>) {
         self.show_right_tab(RightPanelTab::Explorer, window, cx);
+        if self.model.read().plugin_tree().is_none() && self.explorer.naming.is_none() {
+            self.explorer.state.update(cx, |tree, cx| tree.focus(window, cx));
+        }
     }
 
     fn on_show_changes(&mut self, _: &ShowChanges, window: &mut Window, cx: &mut Context<Self>) {

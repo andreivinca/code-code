@@ -25,6 +25,8 @@ use crate::terminal::{ScreenCell, SelectionUnit, Terminal, TerminalSize};
 #[derive(Clone, Debug, Serialize, Deserialize)]
 pub enum Command {
     OpenFile { path: PathBuf, focus: bool },
+    /// Re-subscribe to the files remembered by this client after a reconnect.
+    RestoreFiles { paths: Vec<PathBuf>, active: Option<PathBuf> },
     /// Open `path` with the caret on one-based `line` and `column` (in characters).
     OpenAt { path: PathBuf, line: usize, column: usize },
     /// Open the file a `file:` URI of a language server names with the caret at the
@@ -32,6 +34,9 @@ pub enum Command {
     /// of the workspace's machine, which may not be the frontend's.
     OpenUri { uri: Uri, position: Position },
     ActivateDocument { ix: usize, focus: bool },
+    /// A remote tab can move while a gesture is in flight.
+    ActivateById { id: DocumentId, focus: bool },
+    MoveById { id: DocumentId, to: usize },
     /// Answers [`Reply::Saved`]: save document `id`, over what something else wrote to
     /// its file meanwhile only when `overwrite` says to.
     SaveDocument { id: DocumentId, overwrite: bool },
@@ -237,11 +242,60 @@ impl Workspace {
     /// Do what frontend `origin` asks. Commands that change the workspace do so
     /// before this returns; the answer may come later (a search, a definition).
     pub fn apply(&mut self, origin: FrontendId, command: Command) -> Pending {
+        let client = self.clients.contains_key(&origin).then_some(origin);
+        if matches!(command, Command::OpenFile { .. } | Command::OpenAt { .. } | Command::OpenUri { .. }
+            | Command::ActivateDocument { .. } | Command::ActivateById { .. } | Command::CloseDocument { .. } | Command::SetCursor { .. } | Command::SetDocumentText { .. }) {
+            self.remember_editor(client);
+        }
+        if matches!(command, Command::Start { debug: true } | Command::StartOrContinue) && self.run_state() == super::RunState::Idle {
+            self.debug_owner = client;
+        }
+        // Frequent cursor and terminal input needs no exchange of open files.
+        if let Command::SetCursor { id, position, selection } = command
+            && let Some(editors) = self.clients.get_mut(&origin)
+        {
+            if let Some(tab) = editors.tabs.iter_mut().find(|tab| tab.id == id) {
+                tab.cursor = position;
+                tab.selection = selection;
+            }
+            return unit(Ok(()));
+        }
+        if let Command::Terminal { id, action } = command {
+            return self.act_on_terminal(id, action);
+        }
+        self.with_editors(client, |w| w.apply_here(origin, command))
+    }
+
+    fn apply_here(&mut self, origin: FrontendId, command: Command) -> Pending {
         match command {
             Command::OpenFile { path, focus } => self.open_file(&path, focus),
+            Command::RestoreFiles { paths, active } => {
+                if self.docs.tabs.is_empty() {
+                    for path in paths {
+                        if path.is_file() || self.file_buffer(&path).is_some() {
+                            self.open_file(&path, false);
+                        }
+                    }
+                    if let Some(ix) = active.and_then(|path| self.file_document(&path)) {
+                        self.docs.tabs.activate(ix);
+                    }
+                    self.navigation = Default::default();
+                    self.changed();
+                }
+            }
             Command::OpenAt { path, line, column } => self.open_at(&path, line, column),
             Command::OpenUri { uri, position } => self.open_uri(&uri, position),
             Command::ActivateDocument { ix, focus } => self.activate_document(ix, focus),
+            Command::ActivateById { id, focus } => {
+                if let Some(ix) = self.docs.tabs.position_of(id) {
+                    self.activate_document(ix, focus);
+                }
+            }
+            Command::MoveById { id, to } => {
+                if let Some(ix) = self.docs.tabs.position_of(id) {
+                    self.move_document(ix, to);
+                }
+            }
             Command::SaveDocument { id, overwrite } => return done(Ok(Reply::Saved(self.save_document_for_user(id, overwrite)))),
             Command::SaveAll => {
                 let saved = self.save_all().map_err(|failures| self.reported(describe_failures(&failures)));

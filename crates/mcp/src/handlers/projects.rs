@@ -16,7 +16,7 @@ pub(super) fn list_projects(ide: &Model<Ide>) -> Value {
 
 pub(super) fn get_status(target: &Target) -> anyhow::Result<Value> {
     let workspace = target.workspace()?;
-    Ok(reports::status_json(&workspace.read()))
+    Ok(target.editors(&workspace, |w| reports::status_json(w)))
 }
 
 pub(super) fn open_project(ide: &Model<Ide>, args: &ToolArgs) -> anyhow::Result<Value> {

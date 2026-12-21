@@ -373,7 +373,7 @@ impl Workspace {
         let location = frame.path().filter(|p| p.is_file()).map(|p| (p.clone(), frame.line.max(1)));
         self.marks.current = location.as_ref().map(|(path, line)| (path.clone(), line - 1));
         if let Some((path, line)) = location {
-            self.open_at(&path, line, frame.column.max(1));
+            self.open_at_for(self.serving().or(self.debug_owner), &path, line, frame.column.max(1));
         }
         self.refresh_debug_marks();
     }

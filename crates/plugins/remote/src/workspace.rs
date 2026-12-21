@@ -17,7 +17,7 @@ use serde_json::Value;
 
 use crate::host::Host;
 use crate::hosts::Reach;
-use crate::replica::{CopyOf, Replica};
+use crate::replica::{CopyOf, Replica, SavedTabs};
 
 /// A project's workspace of another machine's code-code, or the one a thread of the
 /// project's chat works in there.
@@ -36,6 +36,8 @@ pub(crate) struct Saved {
     #[serde(rename = "host")]
     pub machine: String,
     pub project: RemoteProjectInfo,
+    #[serde(default)]
+    pub tabs: SavedTabs,
     /// Where code-code is on the machine, when it is not on the `PATH` there.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub program: Option<String>,
@@ -44,7 +46,13 @@ pub(crate) struct Saved {
 impl CodeCodeWorkspace {
     /// Project `project` of `machine`, for the project list; it connects when shown.
     pub(crate) fn project(machine: &str, project: RemoteProjectInfo, reach: &Reach) -> RemoteProject {
-        let replica = Model::new(Replica::new(machine, project.path.clone(), CopyOf::Project));
+        Self::restore(machine, project, reach, SavedTabs::default())
+    }
+
+    pub(crate) fn restore(machine: &str, project: RemoteProjectInfo, reach: &Reach, tabs: SavedTabs) -> RemoteProject {
+        let mut replica = Replica::new(machine, project.path.clone(), CopyOf::Project);
+        replica.restore = tabs;
+        let replica = Model::new(replica);
         let workspace = Rc::new(Self { replica, machine: machine.to_string(), project: project.clone(), reach: reach.clone() });
         RemoteProject { info: project, workspace }
     }
@@ -70,7 +78,11 @@ impl RemoteWorkspace for CodeCodeWorkspace {
         Ref::map(self.replica.read(), |replica| replica as &dyn WorkspaceState)
     }
 
-    fn send(&self, command: Command) -> Pending {
+    fn send(&self, mut command: Command) -> Pending {
+        let disconnected = self.replica.read().remote_id().is_none();
+        if disconnected && self.replica.update(|copy| copy.offline_gesture(&mut command)) {
+            return Box::pin(ready(Ok(code_code_core::workspace::Reply::Done)));
+        }
         let host = self.replica.read().host().cloned();
         match host {
             Some(host) => host.send(&self.replica, command),
@@ -102,7 +114,7 @@ impl RemoteWorkspace for CodeCodeWorkspace {
     }
 
     fn saved(&self) -> Value {
-        let saved = Saved { machine: self.machine.clone(), project: self.project.clone(), program: self.reach.hosts.program(&self.machine) };
+        let saved = Saved { tabs: self.replica.read().saved_tabs(), machine: self.machine.clone(), project: self.project.clone(), program: self.reach.hosts.program(&self.machine) };
         serde_json::to_value(saved).unwrap_or_default()
     }
 

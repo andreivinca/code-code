@@ -331,8 +331,17 @@ Open a nested folder separately to use its own Makefile.
   palette asks in its own box; the password is typed hidden, and Escape cancels. It is kept in memory while connected, for the
   pages of apps there that open here, and never saved. An Entra account is typed as ssh
   takes it, for example `AzureAD\first.last@machine`.
-- The project runs there: files, terminals, builds, apps and the debugger. Both machines show
-  the same live workspace; edits, terminals and runs show on both.
+- The project, terminals, builds, apps and debugger run on the other machine. Each client
+  keeps its own file tabs, order, active file, cursor and navigation history. Switching,
+  moving and closing tabs take effect locally. Even offline you can switch between
+  loaded files and close saved tabs. New files and saves require a connection to
+  the machine. Update both ends to protocol 3 for independent tabs. An older desktop
+  connection still shares the host's tabs.
+- Open the same file on two desktops to see the same text, including unsaved edits.
+  Closing a tab leaves the other desktop's copy open. A conflicting edit during close
+  keeps the file open so you can review it. Save All and builds still save the workspace.
+- When the debugger stops, the client that started it opens the source at the stopped
+  line. An agent can also use `open_file` to show a particular line and column.
 - Starting code-code connects only to the machine the panels showed last; each other remote
   project connects the first time you click it. When the project shown last was a remote one,
   code-code starts on a local project (or the start page) instead.
@@ -346,7 +355,9 @@ Open a nested folder separately to use its own Makefile.
 
 ## Solution Explorer
 
-- Click a file to preview it, double-click to open it and focus the editor.
+- Ctrl+Shift+E focuses the file tree. Click a file or select it with the arrow keys
+  and press Enter to preview it.
+  Double-click to open it and focus the editor.
 - Startup projects are shown in bold.
 - Right-click a project: Set as Startup Project, Build, Edit Project File, Open Folder in File
   Explorer, Add File, Add Folder, Paste. Right-click a folder: Add File, Add Folder, Paste,

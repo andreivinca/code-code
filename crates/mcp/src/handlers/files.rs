@@ -17,7 +17,7 @@ pub(super) fn open_file(ide: &Model<Ide>, target: &Target, args: &ToolArgs) -> a
     let (workspace, name) = show(ide, target)?;
     let line = args.count("line").unwrap_or(1);
     let column = args.count("column").unwrap_or(1);
-    workspace.update(|w| w.open_at(&path, line.max(1), column.max(1)));
+    workspace.update(|w| w.open_at_for(target.editor(), &path, line.max(1), column.max(1)));
     Ok(json!({ "opened": path, "project": name }))
 }
 
@@ -33,8 +33,8 @@ pub(super) fn navigate_forward(ide: &Model<Ide>, target: &Target) -> anyhow::Res
 
 fn navigate_history(backward: bool, ide: &Model<Ide>, target: &Target) -> anyhow::Result<Value> {
     let (workspace, _) = show(ide, target)?;
-    let moved = workspace.update(|workspace| workspace.navigate_history(backward));
-    let mut result = reports::navigation_json(&workspace.read().navigation_status());
+    let (moved, status) = target.editors(&workspace, |w| (w.navigate_history(backward), w.navigation_status()));
+    let mut result = reports::navigation_json(&status);
     result["moved"] = json!(moved);
     Ok(result)
 }
@@ -43,7 +43,7 @@ fn navigate_history(backward: bool, ide: &Model<Ide>, target: &Target) -> anyhow
 pub(super) fn reveal_in_explorer(ide: &Model<Ide>, target: &Target, args: &ToolArgs) -> anyhow::Result<Value> {
     let path = target.optional_path(args, "path")?;
     let (workspace, name) = show(ide, target)?;
-    let revealed = workspace.update(|w| w.reveal_in_explorer(path.as_deref()))?;
+    let revealed = target.editors(&workspace, |w| w.reveal_in_explorer(path.as_deref()))?;
     Ok(json!({ "revealed": revealed, "project": name }))
 }
 
@@ -52,7 +52,9 @@ pub(super) fn reveal_in_explorer(ide: &Model<Ide>, target: &Target, args: &ToolA
 fn show(ide: &Model<Ide>, target: &Target) -> anyhow::Result<(Model<Workspace>, String)> {
     let workspace = target.workspace()?;
     let name = ide.update(|ide| {
-        target.show(ide)?;
+        if target.editor().is_none() {
+            target.show(ide)?;
+        }
         anyhow::Ok(ide.projects()[target.index(ide)?].name().to_string())
     })?;
     Ok((workspace, name))
@@ -73,7 +75,7 @@ fn create(folder: bool, target: &Target, args: &ToolArgs) -> anyhow::Result<Valu
     let (path, workspace) = target.file(args)?;
     let dir = path.parent().ok_or_else(|| anyhow::anyhow!("{} has no folder", path.display()))?.to_path_buf();
     let name = paths::file_name(&path);
-    let created = workspace.update(|w| w.create_path(&dir, &name, folder))?;
+    let created = target.editors(&workspace, |w| w.create_path(&dir, &name, folder))?;
     Ok(json!({ "path": created }))
 }
 

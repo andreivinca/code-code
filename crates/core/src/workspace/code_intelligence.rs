@@ -212,7 +212,7 @@ impl Workspace {
 
     /// The text of the open file document at `path`.
     fn open_text(&self, path: &Path) -> Option<&str> {
-        self.file_document(path).and_then(|ix| self.docs[ix].text())
+        self.file_buffer(path).and_then(|ix| self.docs[ix].text())
     }
 
     /// Install (the first time) and start the language server on the project, in the background.
