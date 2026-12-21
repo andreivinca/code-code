@@ -144,12 +144,14 @@ impl Calling {
     }
 
     /// Who the caller from `origin` is and its project, as the chat's host says of its
-    /// thread; one whose thread the host cannot say anything of is taken as external.
-    pub(crate) async fn of(ide: &Model<Ide>, threads: &Threads, origin: &Origin) -> Calling {
-        match threads.of(origin).await {
-            Ok(record) => ide.update(|ide| Calling::from_record(ide, origin, record.as_ref())),
-            Err(_) => Calling::external(),
+    /// thread. Never cache a generic tool list for a thread while its host reconnects.
+    pub(crate) async fn of(ide: &Model<Ide>, threads: &Threads, origin: &Origin) -> anyhow::Result<Calling> {
+        let record = threads.of(origin).await?;
+        let calling = ide.update(|ide| Calling::from_record(ide, origin, record.as_ref()));
+        if calling.caller.is_none() && let Some(binding) = record.and_then(|r| r.binding) {
+            anyhow::bail!("Cannot open the workspace of thread {} in {}", binding.thread, binding.project.display());
         }
+        Ok(calling)
     }
 
     /// Who the caller from `origin` is and its project, `record` being what the chat's

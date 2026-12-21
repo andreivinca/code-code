@@ -2,7 +2,7 @@
 //! one thread per connection. Besides MCP it serves the artifacts' pages (`pages`).
 
 use std::io::{BufRead, BufReader, Read, Write};
-use std::net::{TcpListener, TcpStream};
+use std::net::{Shutdown, TcpListener, TcpStream};
 
 use serde_json::Value;
 use super::pages;
@@ -12,11 +12,23 @@ use super::protocol::{Router, error_response, handle_payload};
 pub fn serve(port: u16, router: Router) -> std::io::Result<()> {
     let listener = TcpListener::bind(("127.0.0.1", port))?;
     std::thread::Builder::new().name("mcp-server".into()).spawn(move || {
-        for stream in listener.incoming().flatten() {
+        for incoming in listener.incoming() {
+            let stream = match incoming {
+                Ok(stream) => stream,
+                Err(error) => {
+                    super::transport_failure("accept", &error);
+                    std::thread::sleep(std::time::Duration::from_millis(100));
+                    continue;
+                }
+            };
             let router = router.clone();
-            let _ = std::thread::Builder::new().name("mcp-connection".into()).spawn(move || {
-                let _ = handle_connection(stream, &router);
-            });
+            if let Err(error) = std::thread::Builder::new().name("mcp-connection".into()).spawn(move || {
+                if let Err(error) = handle_connection(stream, &router) {
+                    super::transport_failure("serve connection", &error);
+                }
+            }) {
+                super::transport_failure("spawn connection thread", &error);
+            }
         }
     })?;
     Ok(())
@@ -39,12 +51,11 @@ struct Request {
 }
 
 fn handle_connection(stream: TcpStream, router: &Router) -> std::io::Result<()> {
-    let mut reader = BufReader::new(stream.try_clone()?);
-    let mut out = stream;
+    let mut reader = BufReader::new(stream);
     while let Some(request) = read_request(&mut reader)? {
-        write_response(&mut out, &answer(&request, router))?;
+        write_response(reader.get_mut(), &answer(&request, router))?;
         if request.close {
-            return Ok(());
+            return reader.get_mut().shutdown(Shutdown::Write);
         }
     }
     Ok(())

@@ -1149,6 +1149,9 @@ impl Core {
                     .await
             }
             Request::Interrupt { thread_id } => self.interrupt(&thread_id).await,
+            Request::ReconnectAgent { thread_id } => {
+                self.thread_call(&thread_id, |reply| ThreadCmd::ReconnectAgent { reply }).await
+            }
             Request::AgentInfo { thread_id, kind } => {
                 let _ = self.env_async().await;
                 self.thread_call(&thread_id, |reply| ThreadCmd::AgentInfo { kind, reply })

@@ -77,6 +77,7 @@ impl Ssh {
     /// `ssh`, without a console window on Windows; the machine's name is left to add.
     pub(crate) fn command(&self) -> Command {
         let mut command = windowless("ssh");
+        command.args(["-o", "ConnectTimeout=15"]);
         command.envs(self.env.iter().map(|(key, value)| (key, value)));
         command
     }
@@ -197,4 +198,17 @@ pub(crate) fn said(stderr: &mut Option<ChildStderr>) -> String {
 /// The last line of what a program said, if it said anything.
 pub(crate) fn last_line(said: &str) -> Option<String> {
     said.trim().lines().last().map(str::to_string)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::Ssh;
+
+    #[test]
+    fn ssh_limits_connection_setup_without_periodic_probes() {
+        let command = Ssh::new("box", Vec::new()).command();
+        let args: Vec<_> = command.get_args().collect();
+        assert!(args.windows(2).any(|pair| pair[0] == "-o" && pair[1] == "ConnectTimeout=15"));
+        assert!(!args.iter().any(|arg| arg.to_string_lossy().starts_with("ServerAlive")));
+    }
 }

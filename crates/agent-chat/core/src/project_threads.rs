@@ -622,6 +622,35 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn reconnect_keeps_the_thread_and_resumes_only_after_the_turn_finishes() {
+        let host = Host::new().await;
+        let thread = host.project_thread(host.binding(REUSE_ORIGINAL, "reconnect")).await.unwrap();
+        let reconnect = || Request::ReconnectAgent { thread_id: thread.id.clone() };
+        host.send(&thread.id, "slow").await.unwrap();
+        assert_eq!(host.core.handle(reconnect()).await.unwrap_err().code, ErrorCode::Conflict);
+        host.idle(&thread.id).await;
+        let before = host.stored(&thread.id).await;
+        assert!(before.native_session_id.is_some());
+        host.core.handle(reconnect()).await.unwrap();
+        assert_eq!(host.agent.cwds.lock().unwrap().len(), 1);
+        host.send(&thread.id, "again").await.unwrap();
+        host.idle(&thread.id).await;
+        assert_eq!(host.agent.cwds.lock().unwrap().len(), 2);
+        assert_eq!(host.stored(&thread.id).await.native_session_id, before.native_session_id);
+    }
+
+    #[tokio::test]
+    async fn reconnect_refuses_to_stop_background_agents_after_a_turn() {
+        let host = Host::new().await;
+        let thread = host.project_thread(host.binding(REUSE_ORIGINAL, "background")).await.unwrap();
+        host.send(&thread.id, "bgagents").await.unwrap();
+        host.idle(&thread.id).await;
+        let result = host.core.handle(Request::ReconnectAgent { thread_id: thread.id }).await;
+        assert_eq!(result.unwrap_err().code, ErrorCode::Conflict);
+        host.core.shutdown().await;
+    }
+
+    #[tokio::test]
     async fn the_last_model_is_kept_on_its_host_across_restarts() {
         let host = Host::new().await;
         let key = loft_protocol::DEFAULT_MODEL_SETTING;

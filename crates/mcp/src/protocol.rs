@@ -12,6 +12,9 @@ use super::tools::{Feature, PluginTool, ToolArgs, ToolId, catalog};
 
 const PROTOCOL_VERSIONS: &[&str] = &["2025-06-18", "2025-03-26", "2024-11-05"];
 
+/// The bridge can retry discovery while the IDE or chat host restores a thread.
+pub(super) const CALLER_UNAVAILABLE: i64 = -32002;
+
 /// What every caller hears first: what code-code is, and what a call acts on.
 const INSTRUCTIONS: &str = "code-code is a minimal Visual Studio-like IDE. Each open solution or folder is a \
 project; plugins add what a kind of project builds, runs and debugs (.NET solutions, Node.js packages). Most tools take an \
@@ -67,7 +70,7 @@ pub enum Request {
     Tool(Box<ToolCall>),
     /// Say who a caller from `origin` is and which project it works for
     /// ([`Caller::of`](super::caller::Caller::of)).
-    Caller { origin: Origin, reply: Sender<Calling> },
+    Caller { origin: Origin, reply: Sender<Result<Calling, String>> },
 }
 
 /// A `tools/call` for the engine's thread to run.
@@ -116,16 +119,15 @@ impl Router {
     /// Who the caller of a request with `params` is, and the project it works for when
     /// its client says where it works and that is a project of this machine
     /// ([`Origin::project`]).
-    fn calling(&self, params: &Value) -> Calling {
+    fn calling(&self, params: &Value) -> Result<Calling, (i64, String)> {
         let origin = Origin::of(params);
         if origin.is_unknown() {
-            return Calling::external();
+            return Ok(Calling::external());
         }
         let (reply, answer) = bounded(1);
-        if self.calls.send_blocking(Request::Caller { origin, reply }).is_err() {
-            return Calling::external();
-        }
-        answer.recv_blocking().unwrap_or_else(|_| Calling::external())
+        self.calls.send_blocking(Request::Caller { origin, reply }).map_err(|_| (CALLER_UNAVAILABLE, "code-code is shutting down".into()))?;
+        answer.recv_blocking().map_err(|_| (CALLER_UNAVAILABLE, "code-code dropped the request".into()))?
+            .map_err(|message| (CALLER_UNAVAILABLE, message))
     }
 }
 
@@ -145,18 +147,20 @@ fn handle_message(message: Value, router: &Router) -> Option<Value> {
     let id = message.get("id")?.clone();
     let params = message.get("params").cloned().unwrap_or(Value::Null);
     let result = match method.as_str() {
-        "initialize" => {
+        "initialize" => router.calling(&params).map(|calling| {
             let requested = params.get("protocolVersion").and_then(Value::as_str).unwrap_or_default();
             let version = PROTOCOL_VERSIONS.iter().find(|v| **v == requested).unwrap_or(&PROTOCOL_VERSIONS[0]);
-            Ok(json!({
+            json!({
                 "protocolVersion": version,
                 "capabilities": { "tools": { "listChanged": false } },
                 "serverInfo": { "name": "code-code", "title": "code-code", "version": env!("CARGO_PKG_VERSION") },
-                "instructions": instructions(&router.calling(&params)),
-            }))
-        }
+                "instructions": instructions(&calling),
+            })
+        }),
         "ping" => Ok(json!({})),
-        "tools/list" => Ok(json!({ "tools": catalog(&router.plugin_tools, &router.window_tools, router.calling(&params).caller.as_ref(), &router.offered) })),
+        "tools/list" => router.calling(&params).map(|calling| {
+            json!({ "tools": catalog(&router.plugin_tools, &router.window_tools, calling.caller.as_ref(), &router.offered) })
+        }),
         "tools/call" => call_tool(&params, router),
         _ => Err((-32601, format!("Method not found: {method}"))),
     };
@@ -264,7 +268,7 @@ mod tests {
                     features: vec![Feature::Tree, Feature::Queries, Feature::Views],
                     thread: None,
                 };
-                reply.send_blocking(Calling { role: Role::Project, caller: Some(caller) }).unwrap();
+                reply.send_blocking(Ok(Calling { role: Role::Project, caller: Some(caller) })).unwrap();
             }
         });
         let meta = json!({ "code-code/folder": "/servers/crm", "code-code/thread": "t1" });
@@ -280,6 +284,28 @@ mod tests {
         }
         for hidden in ["build", "read_file", "get_git_changes", "create_startup_configuration", "list_terminals"] {
             assert!(!names.contains(&hidden), "{hidden} is listed");
+        }
+        worker.join().unwrap();
+    }
+
+    #[test]
+    fn an_unavailable_chat_host_does_not_give_a_thread_the_generic_catalog() {
+        let (tx, rx) = smol::channel::unbounded::<Request>();
+        let router = Router::new(tx, Vec::new(), Vec::new(), Feature::ALL.to_vec());
+        let worker = std::thread::spawn(move || {
+            for _ in 0..2 {
+                let Request::Caller { reply, .. } = rx.recv_blocking().unwrap() else {
+                    panic!("expected caller lookup");
+                };
+                reply.send_blocking(Err("host disconnected".into())).unwrap();
+            }
+        });
+        for method in ["initialize", "tools/list"] {
+            let params = json!({"_meta":{"code-code/thread":"t1"}});
+            let reply = handle_payload(json!({"jsonrpc":"2.0","id":1,"method":method,"params":params}), &router).unwrap();
+            assert_eq!(reply["error"]["code"], super::CALLER_UNAVAILABLE);
+            assert_eq!(reply["error"]["message"], "host disconnected");
+            assert!(reply.get("result").is_none());
         }
         worker.join().unwrap();
     }

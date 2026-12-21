@@ -33,6 +33,7 @@ use gpui_kit::{
 };
 use loft_protocol::{DecisionKind, HarnessId, RequestId, RuntimeRequest, ThreadId};
 use std::collections::HashMap;
+use web_time::{Duration, SystemTime};
 
 type ClickHandler = Box<dyn Fn(&gpui_kit::ClickEvent, &mut Window, &mut gpui_kit::App) + 'static>;
 
@@ -166,6 +167,15 @@ struct ListTitle {
     icon: Option<IconName>,
 }
 
+/// Ignore brief window switches and consume each absence only once.
+fn returned_to_window(away: &mut Option<SystemTime>, active: bool, now: SystemTime) -> bool {
+    if !active {
+        away.get_or_insert(now);
+        return false;
+    }
+    away.take().is_some_and(|start| now.duration_since(start).unwrap_or_default() >= Duration::from_secs(30))
+}
+
 impl ChatView {
     /// The window's view: the list of threads when `on_list`, else the chat
     /// of the thread the store selects.
@@ -179,6 +189,14 @@ impl ChatView {
             cx.observe(&store, |_, _, cx| cx.notify()),
             cx.subscribe_in(&store, window, Self::on_store_event),
         ];
+        if store.read(cx).remote().is_some() {
+            let mut away = (!window.is_window_active()).then(SystemTime::now);
+            subs.push(cx.observe_window_activation(window, move |this, window, cx| {
+                if returned_to_window(&mut away, window.is_window_active(), SystemTime::now()) {
+                    this.store.read(cx).check_on_return();
+                }
+            }));
+        }
         let phone = crate::layout::Layout::of(cx).is_phone();
         let search = phone.then(|| {
             let search = cx.new(|cx| InputState::new(window, cx).placeholder("Search threads"));
@@ -557,6 +575,11 @@ impl ChatView {
                 _ => None,
             }
         };
+        if !has_images && pasted.is_empty() && typed == "/reconnect" {
+            composer.update(cx, |c, cx| c.set_value("", window, cx));
+            self.store.update(cx, |store, cx| store.reconnect_agent(thread_id.clone(), cx));
+            return;
+        }
         if pasted.is_empty() && typed == "/model" {
             composer.update(cx, |c, cx| c.set_value("", window, cx));
             self.open_model_picker(thread_id, window, cx);
@@ -2532,6 +2555,15 @@ impl ChatView {
     /// What the store last said went wrong (or right), until dismissed.
     fn render_notice(&self, p: &Palette, cx: &mut Context<Self>) -> Option<AnyElement> {
         let (message, error) = self.notice.clone()?;
+        let message = match message.as_str() {
+            "disconnected from agentloftd" | "not connected to agentloftd" => {
+                if !matches!(self.store.read(cx).conn, ConnState::Connected) {
+                    return None;
+                }
+                "Chat reconnected. Check whether the interrupted request completed before trying again.".into()
+            }
+            _ => message,
+        };
         Some(
             h_flex()
                 .id("notice")
@@ -3011,7 +3043,21 @@ fn peek_text(item: &loft_protocol::Item, reply: Option<&str>) -> (String, String
 
 #[cfg(test)]
 mod tests {
-    use super::{phone_model_name, tick_spacing};
+    use super::{Duration, SystemTime, phone_model_name, returned_to_window, tick_spacing};
+
+    #[test]
+    fn only_a_return_after_thirty_seconds_away_checks_the_chat() {
+        let mut away = None;
+        let start = SystemTime::now();
+        let at = |seconds| start + Duration::from_secs(seconds);
+        assert!(!returned_to_window(&mut away, true, start));
+        assert!(!returned_to_window(&mut away, false, start));
+        assert!(!returned_to_window(&mut away, true, at(29)));
+        assert!(!returned_to_window(&mut away, false, at(30)));
+        assert!(!returned_to_window(&mut away, false, at(55)));
+        assert!(returned_to_window(&mut away, true, at(60)));
+        assert!(!returned_to_window(&mut away, true, at(120)));
+    }
 
     #[test]
     fn phone_pill_shortens_astra_but_keeps_other_model_versions() {

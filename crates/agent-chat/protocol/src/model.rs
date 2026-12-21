@@ -89,6 +89,7 @@ pub fn app_builtin_commands() -> Vec<SlashCommandInfo> {
     };
     vec![
         c("model", "Choose the model and reasoning effort"),
+        c("reconnect", "Resume with fresh agent and MCP connections on the next message"),
         c("diff", "Show this thread's changes"),
         c(
             "verify",

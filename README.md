@@ -41,6 +41,10 @@ macOS. The [Android companion](https://andreivinca.github.io/code-code/#mobile) 
 - **The Lead** (far left): one chat per machine with the coding agents leading the work on
   that machine (Claude orchestrating the projects, say), working in its home folder. The
   agents run in agent-chat's host on that machine, so they go on with the window closed.
+  When you return to the window after at least 30 seconds away, remote chats check
+  their connection once and refresh the selected conversation. If the host stays
+  silent for 5 seconds, the chat reconnects without resending your message. SSH may
+  ask for a password. If you cancel, use **Reconnect** on the machine when you're ready.
 - **Other machines** (**+** in the Projects panel's header > Add Remote code-code Machine...):
   another machine's code-code, reached over ssh like VS Code's Remote-SSH. The Projects panel
   is a tree that follows the Lead: the projects of the machine whose Lead you see, kept in step

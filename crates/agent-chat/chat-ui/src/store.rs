@@ -16,7 +16,7 @@ use loft_protocol::{
 use std::collections::{HashMap, HashSet};
 use std::rc::Rc;
 use std::time::Duration;
-use tokio::sync::mpsc::UnboundedReceiver;
+use tokio::sync::mpsc::{self, UnboundedReceiver};
 
 use crate::agent_choice::Pick;
 use crate::project_threads::{ChatScope, CreationState, Making, NewThreadRequest};
@@ -504,6 +504,7 @@ pub struct AppStore {
     /// grows with them).
     failures: u32,
     client: Option<Client>,
+    return_check: Option<mpsc::Sender<()>>,
     /// This chat's connection offered for its SSH host's thread images,
     /// taken back when the chat goes.
     offered: Option<crate::host::Offered>,
@@ -682,6 +683,7 @@ impl AppStore {
             open: Some(open),
             failures: 0,
             client: None,
+            return_check: None,
             offered: None,
             conn: ConnState::Connecting,
             workspace: WorkspaceModel::default(),
@@ -730,11 +732,12 @@ impl AppStore {
         cx.spawn(
             async move |this: WeakEntity<Self>, cx: &mut AsyncApp| match connecting.await {
                 Ok((client, rx)) => {
-                    let ok = this
-                        .update(cx, |store, cx| store.on_connected(client, cx))
-                        .is_ok();
-                    if ok {
-                        pump(this, rx, cx).await;
+                    let (check, checks) = mpsc::channel(1);
+                    if this.update(cx, |store, cx| {
+                        store.return_check = Some(check);
+                        store.on_connected(client, cx);
+                    }).is_ok() {
+                        pump(this, rx, checks, cx).await;
                     }
                 }
                 Err(err) => {
@@ -1071,6 +1074,8 @@ impl AppStore {
     }
 
     fn on_disconnected(&mut self, cx: &mut Context<Self>) {
+        self.return_check = None;
+        self.offered = None;
         self.client = None;
         self.ws_ready = false;
         if let Some(subs) = &mut self.request_subs {
@@ -1086,7 +1091,11 @@ impl AppStore {
             cx.background_executor()
                 .timer(Duration::from_millis(500))
                 .await;
-            let _ = this.update(cx, |store, cx| store.connect(cx));
+            let _ = this.update(cx, |store, cx| {
+                if matches!(store.conn, ConnState::Disconnected(_)) {
+                    store.connect(cx);
+                }
+            });
         })
         .detach();
     }
@@ -1631,6 +1640,24 @@ impl AppStore {
         crate::host::IS_WEB || self.remote().is_some()
     }
 
+    pub(crate) fn check_on_return(&self) {
+        if let Some(check) = &self.return_check {
+            let _ = check.try_send(());
+        }
+    }
+
+    /// Ask for the current conversation again, keeping its view and draft.
+    fn refresh_conversation(&mut self, client: &Client) {
+        let Some(id) = &self.selected else {
+            return;
+        };
+        if let Some(old) = self.subs.iter().find_map(|(&sub, watched)| (watched == id).then_some(sub)) {
+            client.unsubscribe(old);
+            self.subs.remove(&old);
+            self.subs.insert(client.subscribe(Topic::Thread(id.clone())), id.clone());
+        }
+    }
+
     /// Try to connect now (after a failure), rather than at the next retry.
     pub fn retry_now(&mut self, cx: &mut Context<Self>) {
         if !matches!(self.conn, ConnState::Connected | ConnState::Connecting) {
@@ -2137,6 +2164,12 @@ impl AppStore {
         self.request(Request::SetModel { thread_id, model }, cx, |_, _, _| {});
     }
 
+    pub(crate) fn reconnect_agent(&mut self, thread_id: ThreadId, cx: &mut Context<Self>) {
+        self.request_result(Request::ReconnectAgent { thread_id }, cx, |store, result, cx| {
+            store.notify_result(result.map(|_| "The agent will reconnect on your next message.".into()), cx);
+        });
+    }
+
     pub fn set_effort(
         &mut self,
         thread_id: ThreadId,
@@ -2198,13 +2231,63 @@ impl AppStore {
     }
 }
 
-/// Drain client events into the store until the connection ends.
+/// A window activation checks the same stream as the conversation. A silent
+/// SSH connection can look open to both ends until something is sent.
+async fn check_returns(this: WeakEntity<AppStore>, mut cx: AsyncApp, mut checks: mpsc::Receiver<()>) {
+    while checks.recv().await.is_some() {
+        let Ok(Some(client)) = this.update(&mut cx, |store, _| store.client()) else {
+            return;
+        };
+        let timeout = cx.background_executor().timer(Duration::from_secs(5));
+        if !answered(client.request(Request::Ping), timeout).await {
+            tracing::warn!("Remote chat host stopped answering, reconnecting");
+            return;
+        }
+        let _ = this.update(&mut cx, |store, _| store.refresh_conversation(&client));
+    }
+}
+
+async fn answered(
+    pong: impl Future<Output = Result<Response, ErrorBody>>,
+    timeout: impl Future<Output = ()>,
+) -> bool {
+    tokio::select! {
+        biased;
+        result = pong => matches!(result, Ok(Response::Pong)),
+        _ = timeout => false,
+    }
+}
+
+#[cfg(test)]
+mod return_tests {
+    use std::future::{pending, ready};
+    use super::{Response, answered};
+
+    #[tokio::test]
+    async fn a_silent_remote_chat_times_out_even_without_eof() {
+        assert!(!answered(pending(), ready(())).await);
+    }
+
+    #[tokio::test]
+    async fn an_answer_already_received_wins_over_the_elapsed_timer() {
+        assert!(answered(ready(Ok(Response::Pong)), ready(())).await);
+    }
+}
+
+/// A pending check belongs to this stream and ends with it, so a late timeout
+/// cannot disconnect a replacement connection.
 async fn pump(
     this: WeakEntity<AppStore>,
     mut rx: UnboundedReceiver<ClientEvent>,
+    checks: mpsc::Receiver<()>,
     cx: &mut AsyncApp,
 ) {
-    while let Some(event) = rx.recv().await {
+    let mut returns = std::pin::pin!(check_returns(this.clone(), cx.clone(), checks));
+    loop {
+        let event = tokio::select! {
+            event = rx.recv() => event.unwrap_or(ClientEvent::Disconnected),
+            _ = &mut returns => ClientEvent::Disconnected,
+        };
         let disconnected = matches!(event, ClientEvent::Disconnected);
         if this
             .update(cx, |store, cx| store.on_client_event(event, cx))

@@ -35,6 +35,25 @@ use caller::{Calling, Threads};
 use protocol::{Request, Router};
 use tools::{Feature, PluginTool};
 
+/// Both ends of the loopback connection can run without a console on Windows.
+/// Record only transport details, never requests, query text or results.
+fn transport_failure(stage: &str, error: &std::io::Error) {
+    use std::io::Write;
+    use std::time::{SystemTime, UNIX_EPOCH};
+
+    let Some(dir) = code_code_core::paths::config_dir() else {
+        return;
+    };
+    let path = dir.join("mcp.log");
+    if path.metadata().is_ok_and(|meta| meta.len() >= 1024 * 1024) {
+        let _ = std::fs::rename(&path, dir.join("mcp.previous.log"));
+    }
+    if let Ok(mut log) = std::fs::OpenOptions::new().create(true).append(true).open(path) {
+        let now = SystemTime::now().duration_since(UNIX_EPOCH).unwrap_or_default().as_millis();
+        let _ = writeln!(log, "{now} pid={} {stage} {:?} os={:?}", std::process::id(), error.kind(), error.raw_os_error());
+    }
+}
+
 /// The address agents connect to.
 pub fn local_url(port: u16) -> String {
     format!("http://127.0.0.1:{port}/mcp")
@@ -69,7 +88,7 @@ pub fn serve(ide: &Model<Ide>, port: u16, window: Option<Rc<dyn WindowTools>>) -
             match request {
                 Request::Tool(call) => runtime::spawn(handlers::run(ide, window.clone(), threads, call)).detach(),
                 Request::Caller { origin, reply } => runtime::spawn(async move {
-                    let _ = reply.try_send(Calling::of(&ide, &threads, &origin).await);
+                    let _ = reply.try_send(Calling::of(&ide, &threads, &origin).await.map_err(|error| format!("{error:#}")));
                 })
                 .detach(),
             }

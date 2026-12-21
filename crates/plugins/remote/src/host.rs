@@ -215,10 +215,18 @@ impl Host {
         });
         let weak = Rc::downgrade(&host);
         runtime::spawn(async move {
-            while let Ok(incoming) = incoming.recv().await {
+            loop {
+                let incoming = incoming.recv().await;
                 let Some(host) = weak.upgrade() else {
                     break;
                 };
+                let Ok(incoming) = incoming else {
+                    host.end(Ending::because("The remote transport closed"));
+                    break;
+                };
+                if host.has_ended() {
+                    break;
+                }
                 match incoming {
                     Incoming::Message(message) => match protocol::decode::<ServerMessage>(message) {
                         Ok(message) => host.on_message(message),
@@ -363,10 +371,14 @@ impl Host {
     /// [`ANSWER_TIMEOUT`] of the machine being connected, the connection ends, so
     /// that the next request connects again.
     async fn ask_in_time(&self, answer: Answer) -> anyhow::Result<Response> {
+        self.ask_with_timeout(answer, ANSWER_TIMEOUT).await
+    }
+
+    async fn ask_with_timeout(&self, answer: Answer, timeout: Duration) -> anyhow::Result<Response> {
         loop {
             let answered = async { Some(Self::ask(answer.clone()).await) };
             let late = async {
-                runtime::sleep(ANSWER_TIMEOUT).await;
+                runtime::sleep(timeout).await;
                 None
             };
             match smol::future::or(answered, late).await {
@@ -468,8 +480,15 @@ impl Host {
     /// ends when the connection to the machine does, or when its sender is dropped.
     pub(crate) async fn open_chat(self: &Rc<Self>) -> anyhow::Result<ChatLink> {
         let (link, ours) = ChatLink::pair();
+        // A reconnect can land on an SSH link that still looks online. Opening
+        // the stream is acknowledged before the chat daemon handshake.
+        let timeout = if self.connection() == Connection::Online {
+            Duration::from_secs(5)
+        } else {
+            ANSWER_TIMEOUT
+        };
         let answer = self.request_then(Request::OpenChat, Then::OpenChat(ours.send));
-        let Response::Chat { chat } = self.ask_in_time(answer).await? else {
+        let Response::Chat { chat } = self.ask_with_timeout(answer, timeout).await? else {
             anyhow::bail!("Unexpected answer to opening a chat");
         };
         let host = Rc::downgrade(self);
@@ -1249,6 +1268,45 @@ mod tests {
         assert!(old.workspaces.borrow().is_empty());
         assert!(Rc::ptr_eq(copy.read().host().unwrap(), &new));
         assert!(shows(&copy, &there.edit("current.txt")));
+    }
+
+    #[test]
+    fn a_silent_online_transport_is_retired_when_opening_a_chat_times_out() {
+        let (out, _outgoing) = unbounded::<Value>();
+        let (_to_host, incoming) = unbounded::<Incoming>();
+        let host = Host::start_with("box", out, incoming, Transport::InProcess, Events::default());
+        host.frontend.set(Some(FrontendId::next()));
+        let answer = host.request(protocol::Request::OpenChat);
+        let error = runtime::block_on(host.ask_with_timeout(answer, Duration::from_millis(5))).unwrap_err();
+        assert!(error.to_string().contains("stopped answering"), "{error:#}");
+        assert!(matches!(host.connection(), Connection::Offline(_)));
+        assert!(host.pending.borrow().is_empty());
+    }
+
+    #[test]
+    fn a_lost_transport_detaches_the_chat_even_without_an_end_message() {
+        let (out, outgoing) = unbounded::<Value>();
+        let (to_host, incoming) = unbounded::<Incoming>();
+        let host = Host::start_with("box", out, incoming, Transport::InProcess, Events::default());
+        runtime::block_on(async {
+            let accept = async {
+                let message = outgoing.recv().await.unwrap();
+                let id = protocol::request_id(&message).unwrap();
+                let reply = ServerMessage::Response { id, result: Ok(protocol::Response::Chat { chat: 7 }) };
+                to_host.try_send(Incoming::Message(protocol::encode(&reply).unwrap())).unwrap();
+            };
+            let (link, ()) = smol::future::zip(host.open_chat(), accept).await;
+            let link = link.unwrap();
+            drop(to_host);
+            let closed = async { link.receive.recv().await.is_err() };
+            let late = async {
+                runtime::sleep(Duration::from_secs(1)).await;
+                false
+            };
+            assert!(smol::future::or(closed, late).await);
+            assert!(matches!(host.connection(), Connection::Offline(_)));
+            assert!(host.chats.borrow().is_empty());
+        });
     }
 
     #[test]

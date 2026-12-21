@@ -17,8 +17,11 @@ are printed instead.
   a second code-code window), the window shows the error and the IDE runs without MCP; `serve`
   exits with the error.
 - **Stdio bridge:** `code-code --mcp-stdio` relays newline-delimited JSON-RPC from stdin to the
-  running code-code, for clients that only launch servers as commands. When code-code is not
-  running, requests get a clear error instead of hanging. It tells code-code the folder it was
+  running code-code, for clients that only launch servers as commands. The bridge retries
+  individual `initialize` and `tools/list` requests briefly on transport failures or while
+  a thread's workspace is unavailable. It never replays tool calls or batches. Check whether
+  an interrupted operation completed before repeating it. Transport errors are recorded in
+  `mcp.log` beside `state.json` without request or response bodies. It tells code-code the folder it was
   started in (each request gets `_meta["code-code/folder"]`) and, started with `--thread <id>` as
   the chat starts it for each thread, the thread (`_meta["code-code/thread"]`). When the thread is
   one a project's chat started in another folder, or else a project of this machine holds that
@@ -32,6 +35,9 @@ are printed instead.
 - **Chat:** every agent the chat starts gets the stdio bridge as its `code-code` MCP server,
   from the `code-code` installed beside `agent-chat-host`; nothing needs registering. A
   `code-code` registered in the agent's own settings as well may show up twice; remove it.
+  If a session started while the IDE was unavailable, send `/reconnect` alone in the chat
+  once the agent and its background tasks are idle. The host closes that agent process.
+  Your next message resumes the thread with new MCP connections.
 
 ```sh
 # Claude Code
@@ -62,7 +68,8 @@ The handshake's `instructions` are made for the caller, who is one of three:
   project's work to that project's agent and follow it (`send_chat_message` with `new_thread`,
   `get_chat_thread` with `wait`, follow-ups to the same `thread_id`).
 
-The chat's host says who a thread's agent is; a thread it knows nothing of is taken as external.
+The chat's host says who a thread's agent is. When an explicit thread cannot be resolved,
+discovery returns error `-32002` so clients don't cache another project's tools.
 Only what the caller can use is described: the build and terminal paragraphs go when no project's
 plugin builds or has terminals.
 

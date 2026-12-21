@@ -398,6 +398,11 @@ pub enum Request {
     Interrupt {
         thread_id: ThreadId,
     },
+    /// Close an idle agent session. The next message resumes the conversation
+    /// in a new process with fresh MCP connections.
+    ReconnectAgent {
+        thread_id: ThreadId,
+    },
     /// Ask the thread's agent for a report (`Response::AgentInfo`): its
     /// context window, or plan usage and limits.
     AgentInfo {

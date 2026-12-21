@@ -48,6 +48,9 @@ pub(crate) enum ThreadCmd {
     Interrupt {
         reply: Reply,
     },
+    ReconnectAgent {
+        reply: Reply,
+    },
     /// Hold a message until the running turn completes (see
     /// `Request::Enqueue`).
     Enqueue {
@@ -342,6 +345,22 @@ impl ThreadActor {
                         self.stop_session().await;
                         let _ = done.send(());
                         return;
+                    }
+                    Some(ThreadCmd::ReconnectAgent { reply }) => {
+                        let result = if self.turn.is_some()
+                            || self.pending_start.is_some()
+                            || !self.thread.waiting_on.is_empty()
+                            || !self.requests.is_empty()
+                            || self.handovers > 0
+                            || self.items.values().any(|id| self.core.live().contains_key(id))
+                        {
+                            Err(ErrorBody::new(ErrorCode::Conflict,
+                                "Wait for the turn and background work to finish before reconnecting."))
+                        } else {
+                            self.stop_session().await;
+                            Ok(Response::Ok)
+                        };
+                        let _ = reply.send(result);
                     }
                     Some(ThreadCmd::PrepareWorkspace { reply }) => {
                         let res = self.ready_workspace().await.map(|_| Response::Thread {
@@ -778,6 +797,7 @@ impl ThreadActor {
                 let _ = reply.send(res);
             }
             ThreadCmd::Shutdown { .. }
+            | ThreadCmd::ReconnectAgent { .. }
             | ThreadCmd::PrepareWorkspace { .. }
             | ThreadCmd::ChooseWorkspace { .. }
             | ThreadCmd::SetBranch { .. } => {

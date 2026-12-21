@@ -1,14 +1,16 @@
 //! The stdio bridge, for MCP clients that launch servers as commands, and the
 //! `context` command, for agents' hooks that run commands.
 
-use std::io::{BufRead, Read, Write};
-use std::net::TcpStream;
+use std::io::{BufRead, BufReader, Read, Write};
+use std::net::{Ipv4Addr, TcpStream};
 use std::path::Path;
+use std::time::{Duration, Instant};
 
+use anyhow::{Context, ensure};
 use serde_json::{Value, json};
 
 use super::caller::{CALLER_FOLDER, CALLER_THREAD};
-use super::protocol::error_response;
+use super::protocol::{CALLER_UNAVAILABLE, error_response};
 use crate::Tool;
 
 /// `code-code --mcp-stdio [--thread <id>]`: relay newline-delimited JSON-RPC between stdin/stdout and the
@@ -23,19 +25,18 @@ pub fn stdio_bridge(port: u16, thread: Option<&str>) -> anyhow::Result<()> {
         if line.trim().is_empty() {
             continue;
         }
-        let reply = match post(port, &from_caller(&line, &folder, thread)) {
-            Ok(body) if body.trim().is_empty() => continue,
-            Ok(body) => serde_json::from_str::<Value>(&body).map(|v| v.to_string()).unwrap_or(body),
-            Err(e) => {
-                // Answer requests so the client doesn't hang; notifications need no answer.
-                let Ok(message) = serde_json::from_str::<Value>(&line) else {
-                    continue;
-                };
-                let Some(id) = message.get("id").cloned() else {
-                    continue;
-                };
-                error_response(id, -32000, &format!("code-code is not running (nothing on 127.0.0.1:{port}): {e}")).to_string()
+        let reply = match serde_json::from_str::<Value>(&line) {
+            Ok(mut request) => {
+                mark_payload(&mut request, &folder, thread);
+                match post(port, &request) {
+                    Ok(reply) => reply,
+                    Err(error) => transport_error(&request, &format!("{error:#}")),
+                }
             }
+            Err(_) => Some(error_response(Value::Null, -32700, "Parse error")),
+        };
+        let Some(reply) = reply else {
+            continue;
         };
         writeln!(stdout, "{reply}")?;
         stdout.flush()?;
@@ -98,21 +99,27 @@ fn call_tool(port: u16, tool: Tool, arguments: Value) -> anyhow::Result<String> 
         "method": "tools/call",
         "params": { "name": tool.name(), "arguments": arguments },
     });
-    let body = post(port, &request.to_string()).map_err(|e| anyhow::anyhow!("code-code is not running (nothing on 127.0.0.1:{port}): {e}"))?;
-    let reply: Value = serde_json::from_str(&body)?;
-    let text = reply.pointer("/result/content/0/text").and_then(Value::as_str).ok_or_else(|| anyhow::anyhow!("Unexpected answer: {body}"))?;
+    let reply = post(port, &request)?.context("No MCP reply")?;
+    let text = reply.pointer("/result/content/0/text").and_then(Value::as_str).ok_or_else(|| anyhow::anyhow!("Unexpected answer: {reply}"))?;
     anyhow::ensure!(reply.pointer("/result/isError") != Some(&Value::Bool(true)), "{text}");
     Ok(text.to_string())
 }
 
-/// `line` with each request in it saying that it comes from `folder` ([`CALLER_FOLDER`])
-/// and, when there is one, from the agent of `thread` ([`CALLER_THREAD`]); as it is when
-/// it is not JSON.
-fn from_caller(line: &str, folder: &Path, thread: Option<&str>) -> String {
-    let Ok(mut payload) = serde_json::from_str::<Value>(line) else {
-        return line.to_string();
-    };
-    match &mut payload {
+/// Respond to each request in a failed exchange, leaving notifications unanswered.
+fn transport_error(request: &Value, message: &str) -> Option<Value> {
+    let reply = |item: &Value| Some(error_response(item.get("id")?.clone(), -32000, message));
+    match request {
+        Value::Array(items) => {
+            let errors: Vec<_> = items.iter().filter_map(reply).collect();
+            (!errors.is_empty()).then_some(Value::Array(errors))
+        }
+        item => reply(item),
+    }
+}
+
+/// Tell the IDE which folder and thread sent each request.
+fn mark_payload(payload: &mut Value, folder: &Path, thread: Option<&str>) {
+    match payload {
         Value::Array(messages) => {
             for message in messages {
                 mark_caller(message, folder, thread);
@@ -120,7 +127,6 @@ fn from_caller(line: &str, folder: &Path, thread: Option<&str>) -> String {
         }
         message => mark_caller(message, folder, thread),
     }
-    payload.to_string()
 }
 
 fn mark_caller(message: &mut Value, folder: &Path, thread: Option<&str>) {
@@ -138,25 +144,158 @@ fn mark_caller(message: &mut Value, folder: &Path, thread: Option<&str>) {
     }
 }
 
-fn post(port: u16, body: &str) -> std::io::Result<String> {
-    let mut stream = TcpStream::connect(("127.0.0.1", port))?;
-    write!(
-        stream,
+fn post(port: u16, request: &Value) -> anyhow::Result<Option<Value>> {
+    let body = request.to_string();
+    let wire = format!(
         "POST /mcp HTTP/1.1\r\nHost: 127.0.0.1:{port}\r\nContent-Type: application/json\r\nAccept: application/json, text/event-stream\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}",
         body.len()
-    )?;
-    let mut response = String::new();
-    stream.read_to_string(&mut response)?;
-    Ok(response.split_once("\r\n\r\n").map(|(_, b)| b.to_string()).unwrap_or_default())
+    );
+    deliver(request, |discovery| {
+        exchange(port, wire.as_bytes(), discovery)
+            .inspect_err(|error| {
+                if let Some(io) = error.downcast_ref::<std::io::Error>() {
+                    super::transport_failure(&format!("bridge {error}"), io);
+                }
+            })
+            .with_context(|| format!("code-code MCP at 127.0.0.1:{port}"))
+    })
+}
+
+/// Only discovery can be replayed after a lost response. A tool (including a
+/// SQL batch) may have already run even if no bytes of its reply arrived.
+fn deliver(request: &Value, mut send: impl FnMut(bool) -> anyhow::Result<Option<Value>>) -> anyhow::Result<Option<Value>> {
+    let discovery = matches!(request.get("method").and_then(Value::as_str), Some("initialize" | "tools/list"));
+    let started = Instant::now();
+    let mut delays = [100, 250, 500, 1000, 1500].into_iter().map(Duration::from_millis);
+    loop {
+        let result = send(discovery);
+        let retry = match &result {
+            Ok(Some(reply)) => reply.pointer("/error/code").and_then(Value::as_i64) == Some(CALLER_UNAVAILABLE),
+            Ok(None) => false,
+            Err(error) => error.is::<std::io::Error>(),
+        };
+        let Some(delay) = delays.next().filter(|delay| discovery && retry && started.elapsed() + *delay < Duration::from_secs(5)) else {
+            return result;
+        };
+        std::thread::sleep(delay);
+    }
+}
+
+fn exchange(port: u16, wire: &[u8], discovery: bool) -> anyhow::Result<Option<Value>> {
+    let addr = (Ipv4Addr::LOCALHOST, port).into();
+    let mut stream = TcpStream::connect_timeout(&addr, Duration::from_secs(1)).context("connecting")?;
+    if discovery {
+        let timeout = Some(Duration::from_secs(3));
+        stream.set_read_timeout(timeout)?;
+        stream.set_write_timeout(timeout)?;
+    }
+    stream.write_all(wire).context("writing request")?;
+    read_response(BufReader::new(stream))
+}
+
+/// The IDE sends Content-Length even for an empty 202. Once those bytes
+/// arrive, a later socket reset cannot invalidate a complete reply.
+fn read_response(mut reader: impl BufRead) -> anyhow::Result<Option<Value>> {
+    let mut headers = reader.by_ref().take(16384).lines();
+    let mut next = || headers.next().unwrap_or_else(|| Err(std::io::ErrorKind::UnexpectedEof.into())).context("reading HTTP headers");
+    let status = next()?;
+    let mut fields = status.split_whitespace();
+    ensure!(fields.next() == Some("HTTP/1.1"), "Invalid MCP HTTP response");
+    let code = fields.next().context("Missing HTTP status")?.parse::<u16>()?;
+    ensure!(matches!(code, 200 | 202), "HTTP status {code}");
+    let mut length = None;
+    loop {
+        let line = next()?;
+        if line.is_empty() {
+            break;
+        }
+        if let Some((name, value)) = line.split_once(':')
+            && name.eq_ignore_ascii_case("content-length")
+        {
+            ensure!(length.is_none(), "Duplicate Content-Length");
+            length = Some(value.trim().parse::<u64>().context("Invalid Content-Length")?);
+        }
+    }
+    let length = length.context("Missing Content-Length")?;
+    let mut body = String::new();
+    let mut limited = reader.take(length);
+    limited.read_to_string(&mut body).context("reading MCP response body")?;
+    if limited.limit() != 0 {
+        return Err(std::io::Error::from(std::io::ErrorKind::UnexpectedEof)).context("incomplete MCP response body");
+    }
+    if code == 202 {
+        return Ok(None);
+    }
+    Ok(Some(serde_json::from_str(&body).context("invalid MCP JSON response")?))
 }
 
 #[cfg(test)]
 mod tests {
     use std::path::Path;
 
-    use serde_json::{Value, json};
+    use serde_json::json;
 
-    use super::{errors_for_agent, from_caller};
+    use super::{CALLER_UNAVAILABLE, deliver, errors_for_agent, mark_payload, read_response, transport_error};
+
+    #[test]
+    fn a_complete_response_needs_no_socket_close() {
+        let body = r#"{"result":"ă"}"#;
+        let wire = format!("HTTP/1.1 200 OK\r\ncontent-length: {}\r\n\r\n{body}trailing bytes", body.len());
+        let mut reader = wire.as_bytes();
+        assert_eq!(read_response(&mut reader).unwrap(), Some(json!({"result":"ă"})));
+        assert_eq!(reader, b"trailing bytes");
+        assert_eq!(read_response(&b"HTTP/1.1 202 Accepted\r\nContent-Length: 0\r\n\r\n"[..]).unwrap(), None);
+    }
+
+    #[test]
+    fn failed_and_truncated_responses_are_errors() {
+        for wire in [
+            "HTTP/1.1 503 Service Unavailable\r\nContent-Length: 0\r\n\r\n",
+            "HTTP/1.1 200 OK\r\n\r\n{}",
+            "HTTP/1.1 200 OK\r\nContent-Length: 2\r\n",
+            "HTTP/1.1 200 OK\r\nContent-Length: 3\r\n\r\n{}",
+            "HTTP/1.1 200 OK\r\nContent-Length: 2\r\n\r\n??",
+        ] {
+            assert!(read_response(wire.as_bytes()).is_err(), "{wire}");
+        }
+    }
+
+    #[test]
+    fn discovery_recovers_from_a_reset_or_a_reconnecting_host() {
+        for method in ["initialize", "tools/list"] {
+            let mut attempts = 0;
+            let reply = deliver(&json!({"id":1, "method":method}), |discovery| {
+                assert!(discovery);
+                attempts += 1;
+                match attempts {
+                    1 => Err(std::io::Error::from(std::io::ErrorKind::ConnectionReset).into()),
+                    2 => Ok(Some(json!({"error":{"code":CALLER_UNAVAILABLE}}))),
+                    _ => Ok(Some(json!({"result":"ready"}))),
+                }
+            }).unwrap();
+            assert_eq!(reply, Some(json!({"result":"ready"})));
+            assert_eq!(attempts, 3);
+        }
+    }
+
+    #[test]
+    fn a_lost_query_response_never_replays_the_query_or_its_batch() {
+        let query = json!({"id":1, "method":"tools/call", "params":{"name":"run_query"}});
+        let batch = json!([query, {"id":2,"method":"tools/list"}, {"method":"notifications/initialized"}]);
+        for request in [&query, &batch] {
+            let mut attempts = 0;
+            let result = deliver(request, |_| {
+                attempts += 1;
+                Err(std::io::Error::from(std::io::ErrorKind::ConnectionReset).into())
+            });
+            assert!(result.is_err());
+            assert_eq!(attempts, 1);
+        }
+        let errors = transport_error(&batch, "reset").unwrap();
+        assert_eq!(errors.as_array().unwrap().len(), 2);
+        assert_eq!(errors[0]["id"], 1);
+        assert_eq!(errors[1]["id"], 2);
+    }
 
     #[test]
     fn the_post_edit_hook_hands_the_agent_the_errors_only() {
@@ -174,12 +313,13 @@ mod tests {
         let call = json!({ "jsonrpc": "2.0", "id": 1, "method": "tools/call", "params": { "name": "build", "_meta": { "progressToken": 7 } } });
         let list = json!({ "jsonrpc": "2.0", "id": 2, "method": "tools/list" });
         let notification = json!({ "jsonrpc": "2.0", "method": "notifications/initialized" });
-        let sent: Value = serde_json::from_str(&from_caller(&json!([call, list.clone(), notification]).to_string(), Path::new("/src/app"), None)).unwrap();
+        let mut sent = json!([call, list.clone(), notification]);
+        mark_payload(&mut sent, Path::new("/src/app"), None);
         assert_eq!(sent[0]["params"]["_meta"], json!({ "progressToken": 7, "code-code/folder": "/src/app" }));
         assert_eq!(sent[1]["params"]["_meta"], json!({ "code-code/folder": "/src/app" }));
         assert_eq!(sent[2], notification);
-        let from_thread: Value = serde_json::from_str(&from_caller(&list.to_string(), Path::new("/tmp/mockups"), Some("t1"))).unwrap();
+        let mut from_thread = list;
+        mark_payload(&mut from_thread, Path::new("/tmp/mockups"), Some("t1"));
         assert_eq!(from_thread["params"]["_meta"], json!({ "code-code/folder": "/tmp/mockups", "code-code/thread": "t1" }));
-        assert_eq!(from_caller("not json", Path::new("/src/app"), None), "not json");
     }
 }
