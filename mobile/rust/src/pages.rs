@@ -1,5 +1,5 @@
 //! The web pages the phone opens in its browser, which can't reach the
-//! machine that keeps them: the artifacts of a chat's threads, read from the
+//! machine that keeps them: HTML files and published chat artifacts, read from the
 //! machine and served from this device's loopback, each at an address of
 //! its own no other app can guess.
 

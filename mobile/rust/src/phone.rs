@@ -103,6 +103,8 @@ pub enum Ask {
     NewThread { machine: String, thread: thread_form::NewThread },
     /// Dismiss the workspace form and wait for its thread to open.
     ThreadConfigured,
+    /// Return to the draft that was waiting for this workspace, if any.
+    ThreadSetupCancelled,
     /// The Git patch for a changed file in this workspace.
     Diff { machine: String, target: crate::tools::Target, path: String },
     /// A file of the machine, at `path` there, from the explorer or
@@ -311,12 +313,12 @@ impl Phone {
         match ask.clone() {
             Ask::Back => {
                 if !self.went_back_within(window, cx) {
-                    let cancelled_setup = self.screens.last().is_some_and(|screen| screen.view.clone().downcast::<thread_form::ThreadFormScreen>().is_ok());
                     self.pop(cx);
-                    if cancelled_setup {
-                        self.cancel_project_switch(cx);
-                    }
                 }
+            }
+            Ask::ThreadSetupCancelled => {
+                self.pop(cx);
+                self.cancel_project_switch(cx);
             }
             Ask::ThreadConfigured => self.pop(cx),
             Ask::AddMachine => {

@@ -18,10 +18,5 @@ pub(crate) fn load<T: Default + DeserializeOwned>(path: &Path) -> Result<T> {
 
 /// Write `value` to the file `path` whole, so that a crash leaves the old one or the new one.
 pub(crate) fn save(path: &Path, value: &impl Serialize) -> Result<()> {
-    if let Some(dir) = path.parent() {
-        std::fs::create_dir_all(dir)?;
-    }
-    let written = path.with_extension("json.new");
-    std::fs::write(&written, serde_json::to_vec_pretty(value)?)?;
-    std::fs::rename(&written, path).with_context(|| format!("couldn't write {}", path.display()))
+    code_code_storage::save_json(path, value).with_context(|| format!("couldn't write {}", path.display()))
 }

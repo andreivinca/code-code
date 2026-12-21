@@ -35,12 +35,14 @@ use loft_protocol::{DecisionKind, HarnessId, RequestId, RuntimeRequest, ThreadId
 use std::collections::HashMap;
 use web_time::{Duration, SystemTime};
 
+/// The destination accepted the draft and the original composer is now empty.
+pub struct DraftMoved;
+
+impl gpui_kit::EventEmitter<DraftMoved> for ChatView {}
+
 type ProjectPicker = Box<dyn Fn(&ThreadId, &gpui_kit::App) -> AnyElement>;
 
 type ClickHandler = Box<dyn Fn(&gpui_kit::ClickEvent, &mut Window, &mut gpui_kit::App) + 'static>;
-
-/// What the program that shows the chat puts at the end of the chat's top row.
-type HeaderEnd = Box<dyn Fn(&mut gpui_kit::App) -> AnyElement + 'static>;
 
 /// What the program that shows the chat puts at the start of the chat's top row.
 type HeaderStart = Box<dyn Fn(&mut gpui_kit::App) -> AnyElement + 'static>;
@@ -136,10 +138,6 @@ pub struct ChatView {
     thread_list_scroll: gpui_kit::ScrollHandle,
     /// The list's search box.
     search: Option<Entity<InputState>>,
-    /// What the program that shows the chat puts at the end of the top row
-    /// (the list's search row, a thread's header): a button that hides its
-    /// panel, say. `None` in a window of the chat's own.
-    header_end: Option<HeaderEnd>,
     /// What the program that shows the chat puts at the start of the top row:
     /// a button back to its own screens, say. `None` in a window of the chat's own.
     header_start: Option<HeaderStart>,
@@ -186,11 +184,9 @@ fn disk_full(message: &str) -> bool {
 }
 
 impl ChatView {
-    /// The window's view: the list of threads when `on_list`, else the chat
-    /// of the thread the store selects.
+    /// Phones start on the thread list. Desktop shows the selected conversation.
     pub fn new(
         store: Entity<AppStore>,
-        on_list: bool,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> Self {
@@ -243,9 +239,11 @@ impl ChatView {
             work_shown: None,
             progress: None,
             thread_list_scroll: Default::default(),
-            screen: if phone && on_list { Screen::Threads } else { Screen::Chat },
+            screen: match phone {
+                true => Screen::Threads,
+                false => Screen::Chat,
+            },
             search,
-            header_end: None,
             header_start: None,
             project_picker: None,
             draft_source: None,
@@ -267,18 +265,6 @@ impl ChatView {
     /// The desktop project switch lives above the panel.
     pub fn move_switch_to_title_bar(&mut self) {
         self.switch_in_title_bar = true;
-    }
-
-    /// Put what `end` makes at the end of the top row from now on: the list's
-    /// search row and a thread's header.
-    pub fn set_header_end(&mut self, end: impl Fn(&mut gpui_kit::App) -> AnyElement + 'static) {
-        self.header_end = Some(Box::new(end));
-    }
-
-    /// What the program that shows the chat puts at the end of the top row,
-    /// if it puts anything.
-    fn header_end(&self, cx: &mut gpui_kit::App) -> Option<AnyElement> {
-        self.header_end.as_ref().map(|end| end(cx))
     }
 
     /// Put what `start` makes at the start of the top row from now on: the
@@ -1907,7 +1893,7 @@ impl ChatView {
         };
         let thread_id = model.thread.id.clone();
         let running = model.running_turn().is_some();
-        let stop_hint = crate::keymap::hint("stop", cx);
+        let stop_hint = crate::keymap::shown(crate::keymap::STOP, cx);
         // The empty composer shows the agent's suggested next message.
         let offers_suggestion =
             !running && suggestion(&model.thread).is_some() && composer.read(cx).value().is_empty();
@@ -2496,7 +2482,6 @@ impl ChatView {
         // As tall as the host program's panel headers, its button as far from
         // the left edge as from the top and the bottom.
         let start = self.header_start(cx);
-        let end = self.header_end(cx);
         let mut connection = trouble.map(|(dot, status)| {
             h_flex()
                 .flex_none()
@@ -2511,7 +2496,7 @@ impl ChatView {
             .flex_none()
             .h(p.header_height - HEADER_LINE)
             .pl(px(5.))
-            .map(|d| if end.is_some() { d.pr_1() } else { d.pr_3() })
+            .pr_3()
             .gap_3()
             .items_center()
             .justify_between()
@@ -2532,8 +2517,7 @@ impl ChatView {
                     .children(destination)
                     // Only while the host isn't reached: connected goes without saying.
                     .when(!p.phone, |d| d.children(connection.take()))
-                    .children(work)
-                    .children(end),
+                    .children(work),
             );
         v_flex()
             .flex_none()

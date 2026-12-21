@@ -12,16 +12,8 @@ use super::Shell;
 use crate::ui::prompts::{self, SaveChoice};
 use crate::workspace::WorkspaceView;
 
-/// Which project of the list a dialog is about, whatever happens to the list while it
-/// is open: its machine (`None` for this one) and its path there.
-#[derive(Clone)]
-pub(super) struct ProjectKey {
-    pub(super) machine: Option<String>,
-    pub(super) path: PathBuf,
-}
-
 impl Shell {
-    /// What the menu entries that open a project file (`Open Solution...`) of `machine`
+    /// What the menu entries that open a project file (`Open .net Solution...`) of `machine`
     /// open (`None` for this one): its plugins', which know its projects.
     pub(crate) fn project_file_openings(&self, machine: Option<&str>) -> Vec<Opening> {
         let ide = self.ide.read();

@@ -182,7 +182,7 @@ pub trait RemoteMachine {
     /// `None` until it has said.
     fn home(&self) -> Option<PathBuf>;
 
-    /// What its plugins open, as their menu entries say (`Open Solution...`), once it
+    /// What its plugins open, as their menu entries say (`Open .net Solution...`), once it
     /// said; empty until then. They, not this machine's, know its projects.
     fn project_file_openings(&self) -> Vec<Opening>;
 
@@ -431,7 +431,7 @@ pub struct Pick {
     /// after it narrows the rows to those whose label has the text typed. Empty for none.
     pub query: String,
     /// Shown over the query box: what the steps are for, and what went wrong last
-    /// ("Open Solution on workpc"); `None` for nothing.
+    /// ("Open .net Solution on workpc"); `None` for nothing.
     pub title: Option<String>,
 }
 

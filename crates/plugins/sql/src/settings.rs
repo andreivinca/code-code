@@ -4,7 +4,6 @@
 //! server's project; the user never sees it.
 
 use std::fs;
-use std::io::Write;
 use std::path::{Path, PathBuf};
 
 use anyhow::{Context, Result};
@@ -92,20 +91,29 @@ impl ServerSettings {
 
     /// Keep the settings and `password` in the folder `dir`, over what it held.
     pub(crate) fn save(&self, dir: &Path, password: &str) -> Result<()> {
-        fs::write(dir.join(SETTINGS_FILE), serde_json::to_string_pretty(self)?).with_context(|| format!("Cannot write {}", dir.display()))?;
-        write_private(&dir.join(PASSWORD_FILE), password)
+        let settings = dir.join(SETTINGS_FILE);
+        let secret = dir.join(PASSWORD_FILE);
+        code_code_storage::write_private(&settings, &serde_json::to_vec_pretty(self)?).with_context(|| format!("Cannot write {}", settings.display()))?;
+        code_code_storage::write_private(&secret, password.as_bytes()).with_context(|| format!("Cannot write {}", secret.display()))
     }
 
     /// Keep the settings and `password` in a new folder; where it is.
     pub(crate) fn create(&self, password: &str) -> Result<PathBuf> {
         let root = paths::config_dir().context("code-code has no configuration folder here")?.join("sql-servers");
         let slug = slug(&self.name);
-        let dir = (1..).map(|n| match n {
-            1 => root.join(&slug),
-            n => root.join(format!("{slug}-{n}")),
-        });
-        let dir = dir.into_iter().find(|dir| !dir.exists()).expect("some name is free");
-        fs::create_dir_all(&dir).with_context(|| format!("Cannot create {}", dir.display()))?;
+        fs::create_dir_all(&root).with_context(|| format!("Cannot create {}", root.display()))?;
+        let mut dir = root.join(&slug);
+        let mut n = 1;
+        loop {
+            match fs::create_dir(&dir) {
+                Ok(()) => break,
+                Err(error) if error.kind() == std::io::ErrorKind::AlreadyExists => {
+                    n += 1;
+                    dir = root.join(format!("{slug}-{n}"));
+                }
+                Err(error) => return Err(error).with_context(|| format!("Cannot create {}", dir.display())),
+            }
+        }
         self.save(&dir, password)?;
         Ok(dir)
     }
@@ -114,20 +122,6 @@ impl ServerSettings {
 /// The password kept in the folder `dir`; empty when none was.
 pub(crate) fn password(dir: &Path) -> String {
     fs::read_to_string(dir.join(PASSWORD_FILE)).unwrap_or_default()
-}
-
-/// A file only the user may read.
-fn write_private(path: &Path, text: &str) -> Result<()> {
-    let mut options = fs::OpenOptions::new();
-    options.write(true).create(true).truncate(true);
-    #[cfg(unix)]
-    {
-        use std::os::unix::fs::OpenOptionsExt;
-        options.mode(0o600);
-    }
-    let mut file = options.open(path).with_context(|| format!("Cannot write {}", path.display()))?;
-    file.write_all(text.as_bytes())?;
-    Ok(())
 }
 
 /// A name as a folder's: letters, digits and dashes.

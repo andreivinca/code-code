@@ -1,4 +1,4 @@
-// Taken from Agentloft (https://github.com/agentloft/agentloft, Apache-2.0) at 3a35dcf: crates/loft-core/src/thread.rs, and changed: the agent also gets the MCP servers of `CoreOptions::mcp_servers`, told its thread (`CoreOptions::mcp_servers_for`), and the checkpoints are code-code's (`crate::checkpoints`); a code-code project thread's worktree is made, or checked, before its agent starts (`crate::worktrees`), and an unstarted one can be moved to the project's folder and back, or to a worktree of the repository made before, and its branch switched while it does not work.
+// Taken from Agentloft (https://github.com/agentloft/agentloft, Apache-2.0) at 3a35dcf: crates/loft-core/src/thread.rs, and changed: the agent also gets the MCP servers of `CoreOptions::mcp_servers`, told its thread (`CoreOptions::mcp_servers_for`), and the checkpoints are code-code's (`crate::checkpoints`); a code-code project thread's worktree is made, or checked, before its agent starts (`crate::worktrees`), and an unstarted one can be moved to the project's folder and back, or to a worktree of the repository made before, and its branch switched while it does not work. The actor also serializes deletion with workspace changes.
 //! One actor per active thread. It owns the harness session, maps native ids
 //! to app ids, turns harness events into domain events, and coalesces
 //! streaming deltas into periodic item snapshots.
@@ -163,6 +163,10 @@ pub(crate) enum ThreadCmd {
     Reverted {
         ordinal: u32,
         files: usize,
+        reply: Reply,
+    },
+    /// Check the current workspace before stopping the session for deletion.
+    Delete {
         reply: Reply,
     },
     Shutdown {
@@ -349,6 +353,14 @@ impl ThreadActor {
             }
             tokio::select! {
                 cmd = rx.recv() => match cmd {
+                    Some(ThreadCmd::Delete { reply }) => {
+                        let result = self.delete().await;
+                        let deleted = result.is_ok();
+                        let _ = reply.send(result);
+                        if deleted {
+                            return;
+                        }
+                    }
                     Some(ThreadCmd::Shutdown { done }) => {
                         let _ = self.flush_output();
                         self.stop_session().await;
@@ -809,7 +821,8 @@ impl ThreadActor {
                 };
                 let _ = reply.send(res);
             }
-            ThreadCmd::Shutdown { .. }
+            ThreadCmd::Delete { .. }
+            | ThreadCmd::Shutdown { .. }
             | ThreadCmd::ReconnectAgent { .. }
             | ThreadCmd::PrepareWorkspace { .. }
             | ThreadCmd::ChooseWorkspace { .. }
@@ -2157,6 +2170,20 @@ impl ThreadActor {
             self.save_thread()?;
         }
         Ok(())
+    }
+
+    /// Decide in the same queue as workspace moves. A rejected delete must
+    /// leave the live agent and any in-flight turn alone.
+    async fn delete(&mut self) -> CoreResult<Response> {
+        if matches!(self.thread.workspace, ThreadWorkspace::Worktree { .. }) {
+            return Err(ErrorBody::new(
+                ErrorCode::Conflict,
+                "A thread is kept while its worktree is: its work is only there.",
+            ));
+        }
+        self.flush_output()?;
+        self.stop_session().await;
+        self.core.erase_thread(&self.thread).await
     }
 
     async fn stop_session(&mut self) {

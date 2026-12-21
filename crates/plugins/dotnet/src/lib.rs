@@ -32,7 +32,7 @@ impl ProjectPlugin for DotNetPlugin {
     }
 
     fn open_label(&self) -> Option<&'static str> {
-        Some("Open Solution...")
+        Some("Open .net Solution...")
     }
 
     /// A solution or project file; a folder opens as a folder.

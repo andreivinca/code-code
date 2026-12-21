@@ -36,6 +36,12 @@ impl Ide {
             .ok_or_else(|| anyhow::anyhow!("No project is open"))
     }
 
+    /// Find the same opening after a reorder. Reopening its path starts a new generation.
+    pub fn project_by_generation(&self, generation: u64) -> anyhow::Result<usize> {
+        self.projects.iter().position(|project| project.generation() == generation)
+            .ok_or_else(|| anyhow::anyhow!("The project was closed"))
+    }
+
     /// The project at `path` of `machine` (this one for `None`): which project it is
     /// stays the same however the list changes.
     pub fn project_at(&self, machine: Option<&str>, path: &Path) -> Option<usize> {

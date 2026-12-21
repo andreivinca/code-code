@@ -12,7 +12,7 @@
 cargo build                           # target/debug/code-code.exe
 cargo run -- path\to\App.slnx         # run, opening a solution
 cargo run -- serve path\to\App.slnx   # run headless: the engine and the MCP server, no window
-cargo test                            # unit tests of every crate
+cargo test --locked --workspace       # include mobile and platform crates
 cargo build --release                 # optimised build
 ```
 
@@ -36,11 +36,23 @@ Rebuilding on Windows fails with "Access is denied" while `code-code.exe` is run
 crates/core/  the engine, with no UI (see architecture.md for each module)
 crates/mcp/   the MCP server and its tools
 crates/gui/   the desktop app
+crates/storage/  file replacement shared by the engine, phone, chat host and SQL plugin
+crates/checkout/  shared Git checkout locks
+crates/form-ui/  shared editing state for plugin forms
+crates/terminal-ui/  terminal views
+crates/touch-kit/  controls shared by the phone and chat
+crates/remote-protocol/  messages and framing shared by remote clients and hosts
+crates/remote-client/  client for a remote engine over SSH or another stream
 crates/chat/  the projects' chats, on the chat's crates below
 crates/agent-chat/  the chat, taken from Agentloft (docs/agent-chat): core and host (the
               agent-chat-host program, which runs the agents), connect, chat-ui (the view)
 crates/plugins/dotnet/  the .NET plugin (solutions, dotnet, netcoredbg, Roslyn)
 crates/plugins/nodejs/  the Node.js plugin (package.json scripts, js-debug, TypeScript)
+crates/plugins/go/  Go modules and debugging with Delve
+crates/plugins/rust/  Cargo workspaces and debugging with CodeLLDB
+crates/plugins/sql/  PostgreSQL and SQL Server projects
+crates/plugins/remote/  remote projects, replicas and tunnels
+mobile/       the shared phone app, desktop preview and platform builds
 src/          the code-code binary: window, `serve`, `--dump`, `--mcp-stdio`
 docs/         this documentation
 ```
@@ -72,7 +84,7 @@ are not committed.
 
 ## GPUI Kit notes
 
-- Docs online describe 0.12; check APIs against the 0.13 sources in the cargo registry.
+- Check APIs against the GPUI Kit version in `Cargo.lock` and its source in the Cargo registry.
 - Key bindings use `ctrl-`/`cmd-` (the `m!` macro), not `secondary-`.
 - Import `FluentBuilder` for `.when`/`.when_some`.
 - Use `on_scroll`/`ScrollEvent` (the scroll-wheel variants are deprecated).

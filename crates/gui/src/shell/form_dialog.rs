@@ -5,10 +5,11 @@
 use std::rc::Rc;
 
 use code_code_core::plugin::view::{FieldKind, Form, FormField, FormValues, PluginFuture};
+use code_code_form_ui::{FieldValue, FormState, label};
 use gpui_kit::assets::IconName;
 use gpui_kit::component::button::{Button, ButtonVariants as _};
 use gpui_kit::component::checkbox::Checkbox;
-use gpui_kit::component::input::{Input, InputState};
+use gpui_kit::component::input::Input;
 use gpui_kit::component::menu::{DropdownMenu as _, PopupMenuItem};
 use gpui_kit::component::{Disableable as _, Selectable as _, Sizable as _, h_flex, v_flex};
 use gpui_kit::prelude::FluentBuilder as _;
@@ -27,13 +28,6 @@ pub enum FormEvent {
 /// Tries the values typed, answering what was found.
 pub type FormTest = Rc<dyn Fn(&FormValues) -> PluginFuture<String>>;
 
-/// What a field holds while the dialog is open.
-enum FieldValue {
-    Typed(Entity<InputState>),
-    Chosen(String),
-    Checked(bool),
-}
-
 /// The answer of the last try, or of the last add that failed.
 struct Outcome {
     ok: bool,
@@ -41,8 +35,7 @@ struct Outcome {
 }
 
 pub struct FormDialog {
-    form: Form,
-    values: Vec<FieldValue>,
+    state: FormState,
     test: FormTest,
     testing: bool,
     /// Whether the values were submitted, and the answer has not come yet.
@@ -57,13 +50,13 @@ impl EventEmitter<FormEvent> for FormDialog {}
 
 impl FormDialog {
     pub fn new(form: Form, test: FormTest, window: &mut Window, cx: &mut Context<Self>) -> Self {
-        let values = form.fields.iter().map(|field| field_value(field, window, cx)).collect();
-        Self { form, values, test, testing: false, submitting: false, show_advanced: false, outcome: None, focus: cx.focus_handle() }
+        let state = FormState::new(form, window, cx);
+        Self { state, test, testing: false, submitting: false, show_advanced: false, outcome: None, focus: cx.focus_handle() }
     }
 
     /// Give the keyboard to the first field typed in.
     pub fn focus(&self, window: &mut Window, cx: &mut App) {
-        match self.values.iter().find_map(|value| match value {
+        match self.state.sections(cx).basic.iter().find_map(|&i| match self.state.value(i) {
             FieldValue::Typed(input) => Some(input),
             FieldValue::Chosen(_) | FieldValue::Checked(_) => None,
         }) {
@@ -79,28 +72,6 @@ impl FormDialog {
         cx.notify();
     }
 
-    /// The values of the fields, by id: a checkbox's is `true` or `false`.
-    fn form_values(&self, cx: &App) -> FormValues {
-        self.form
-            .fields
-            .iter()
-            .zip(&self.values)
-            .map(|(field, value)| {
-                let text = match value {
-                    FieldValue::Typed(input) => input.read(cx).value().to_string(),
-                    FieldValue::Chosen(choice) => choice.clone(),
-                    FieldValue::Checked(checked) => checked.to_string(),
-                };
-                (field.id.clone(), text)
-            })
-            .collect()
-    }
-
-    /// Whether `field` is shown, for what the other fields hold now.
-    fn is_shown(&self, field: &FormField, values: &FormValues) -> bool {
-        (self.show_advanced || !field.advanced) && field.shown_when.as_ref().is_none_or(|(other, value)| values.get(other) == Some(value))
-    }
-
     /// Ask for the project of the values typed, unless asked already and not answered yet.
     fn submit(&mut self, cx: &mut Context<Self>) {
         if self.submitting {
@@ -108,12 +79,12 @@ impl FormDialog {
         }
         self.submitting = true;
         self.outcome = None;
-        cx.emit(FormEvent::Submit(self.form_values(cx)));
+        cx.emit(FormEvent::Submit(self.state.values(cx)));
         cx.notify();
     }
 
     fn run_test(&mut self, cx: &mut Context<Self>) {
-        let work = (self.test)(&self.form_values(cx));
+        let work = (self.test)(&self.state.values(cx));
         self.testing = true;
         self.outcome = None;
         cx.spawn(async move |this, cx| {
@@ -133,31 +104,28 @@ impl FormDialog {
 
     /// A field with its label above it; a checkbox's label beside it.
     fn render_field(&self, index: usize, field: &FormField, cx: &mut Context<Self>) -> Div {
-        let label = match field.required {
-            true => format!("{} *", field.label),
-            false => field.label.clone(),
-        };
-        if let FieldValue::Checked(checked) = &self.values[index] {
+        let label = label(field);
+        if let FieldValue::Checked(checked) = self.state.value(index) {
             let checkbox = Checkbox::new(("form-check", index)).checked(*checked).label(label).on_click(cx.listener(move |this, checked: &bool, _, cx| {
-                this.values[index] = FieldValue::Checked(*checked);
+                this.state.check(index, *checked);
                 cx.notify();
             }));
             return div().text_sm().child(checkbox);
         }
-        let control = match (&self.values[index], &field.kind) {
+        let control = match (self.state.value(index), &field.kind) {
             (FieldValue::Typed(input), _) => Input::new(input).small().into_any_element(),
             (FieldValue::Chosen(chosen), FieldKind::Choice(choices)) => h_flex()
                 .gap_1()
                 .flex_wrap()
                 .children(choices.iter().enumerate().map(|(choice_ix, (value, label))| {
                     let value = value.clone();
-                    Button::new(("form-choice", index * 100 + choice_ix))
+                    Button::new(SharedString::from(format!("form-choice-{index}-{choice_ix}")))
                         .label(label.clone())
                         .small()
                         .selected(*chosen == value)
                         .when(*chosen == value, |button| button.primary())
                         .on_click(cx.listener(move |this, _, _, cx| {
-                            this.values[index] = FieldValue::Chosen(value.clone());
+                            this.state.choose(index, &value);
                             cx.notify();
                         }))
                 }))
@@ -177,7 +145,7 @@ impl FormDialog {
                 let (dialog, value) = (dialog.clone(), value.clone());
                 menu.item(PopupMenuItem::new(label.clone()).checked(*value == chosen).on_click(move |_, _, cx| {
                     let _ = dialog.update(cx, |this, cx| {
-                        this.values[index] = FieldValue::Chosen(value.clone());
+                        this.state.choose(index, &value);
                         cx.notify();
                     });
                 }))
@@ -186,44 +154,29 @@ impl FormDialog {
     }
 
     /// The button that shows or hides the advanced fields, when the form has some.
-    fn render_advanced_toggle(&self, cx: &mut Context<Self>) -> Option<Button> {
+    fn render_advanced_toggle(&self, cx: &mut Context<Self>) -> Button {
         let icon = match self.show_advanced {
             true => IconName::ChevronDown,
             false => IconName::ChevronRight,
         };
-        self.form.fields.iter().any(|field| field.advanced).then(|| {
-            buttons::ghost_button(Button::new("form-advanced"), cx).icon(icon).label("Advanced").small().on_click(cx.listener(|this, _, _, cx| {
-                this.show_advanced = !this.show_advanced;
-                cx.notify();
-            }))
-        })
-    }
-}
-
-/// The value a field starts with.
-fn field_value(field: &FormField, window: &mut Window, cx: &mut Context<FormDialog>) -> FieldValue {
-    match &field.kind {
-        FieldKind::Choice(choices) | FieldKind::Dropdown(choices) => {
-            let first = choices.first().map(|(value, _)| value.clone()).unwrap_or_default();
-            FieldValue::Chosen(Some(field.value.clone()).filter(|value| !value.is_empty()).unwrap_or(first))
-        }
-        FieldKind::Checkbox => FieldValue::Checked(field.value == "true"),
-        FieldKind::Text | FieldKind::Number | FieldKind::Password => {
-            let masked = field.kind == FieldKind::Password;
-            let (value, placeholder) = (field.value.clone(), field.placeholder.clone());
-            FieldValue::Typed(cx.new(|cx| InputState::new(window, cx).masked(masked).placeholder(placeholder).default_value(value)))
-        }
+        buttons::ghost_button(Button::new("form-advanced"), cx).icon(icon).label("Advanced").small().on_click(cx.listener(|this, _, _, cx| {
+            this.show_advanced = !this.show_advanced;
+            cx.notify();
+        }))
     }
 }
 
 impl Render for FormDialog {
     fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-        let values = self.form_values(cx);
-        let fields: Vec<(usize, FormField)> = self.form.fields.iter().cloned().enumerate().filter(|(_, field)| self.is_shown(field, &values)).collect();
-        let (advanced, basic): (Vec<_>, Vec<_>) = fields.iter().partition(|(_, field)| field.advanced);
-        let basic: Vec<Div> = basic.into_iter().map(|(index, field)| self.render_field(*index, field, cx)).collect();
-        let advanced: Vec<Div> = advanced.into_iter().map(|(index, field)| self.render_field(*index, field, cx)).collect();
-        let advanced_toggle = self.render_advanced_toggle(cx);
+        let sections = self.state.sections(cx);
+        let mut render = |index: usize| self.render_field(index, &self.state.form().fields[index], cx);
+        let basic: Vec<_> = sections.basic.into_iter().map(&mut render).collect();
+        let has_advanced = !sections.advanced.is_empty();
+        let advanced: Vec<_> = match self.show_advanced {
+            true => sections.advanced.into_iter().map(render).collect(),
+            false => Vec::new(),
+        };
+        let advanced_toggle = has_advanced.then(|| self.render_advanced_toggle(cx));
         let outcome = self.outcome.as_ref().map(|outcome| {
             let color = match outcome.ok {
                 true => theme::ADDED,
@@ -231,7 +184,7 @@ impl Render for FormDialog {
             };
             div().text_sm().text_color(rgb(color)).child(outcome.message.clone())
         });
-        let test_label = self.form.test.clone();
+        let test_label = self.state.form().test.clone();
         let testing = self.testing;
         popup::frame("form-dialog", cx)
             .w(px(520.))
@@ -244,7 +197,7 @@ impl Render for FormDialog {
                     cx.emit(FormEvent::Dismissed);
                 }
             }))
-            .child(div().text_lg().child(self.form.title.clone()))
+            .child(div().text_lg().child(self.state.form().title.clone()))
             .child(v_flex().gap_2().children(basic))
             .when_some(advanced_toggle, |el, toggle| el.child(div().child(toggle)))
             .when(!advanced.is_empty(), |el| el.child(v_flex().gap_2().children(advanced)))
@@ -268,7 +221,7 @@ impl Render for FormDialog {
                     .child(
                         Button::new("form-submit")
                             .primary()
-                            .label(self.form.submit.clone())
+                            .label(self.state.form().submit.clone())
                             .disabled(self.submitting)
                             .on_click(cx.listener(|this, _, _, cx| this.submit(cx))),
                     ),

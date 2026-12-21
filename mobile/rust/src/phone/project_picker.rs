@@ -2,8 +2,7 @@
 use std::collections::{HashMap, HashSet};
 use std::path::PathBuf;
 
-use agent_chat_ui::chat::ChatView;
-use agent_chat_ui::store::StoreEvent;
+use agent_chat_ui::chat::{ChatView, DraftMoved};
 use code_code_core::plugin::remote::RemoteProjectInfo;
 use code_code_touch_kit::{SheetHeader, bottom_sheet, close_bottom_sheet, sheet_body, sheet_group, sheet_row};
 use gpui_kit::assets::IconName;
@@ -69,7 +68,7 @@ impl Phone {
         let place = Place::Project { machine: profile.id.clone(), project: project.clone() };
         let chats = self.fleet.read(cx).chats().clone();
         let project_name = project.name.clone();
-        let source = draft.as_ref().map(|draft| draft.view.clone());
+        let source = draft.as_ref().and_then(|_| self.screens.last()).map(|screen| screen.view.entity_id());
         let screen = cx.new(|cx| ProjectScreen::project(machine, project, chats, draft, window, cx));
         let phone = cx.weak_entity();
         let origin = screen.downgrade();
@@ -82,20 +81,11 @@ impl Phone {
                 })
             });
         });
-        if let Some(source_view) = source {
+        if let Some(id) = source {
             // Keep the source on the stack until setup succeeds so Back can
             // return to it. Drop it after the chat has moved the composer.
-            let mut source = self.screens.last().map(|screen| screen.view.entity_id());
-            let store = screen.read(cx).chat_store().expect("a project opens its chat").clone();
-            cx.subscribe_in(&store, window, move |_, _, event: &StoreEvent, window, cx| {
-                if matches!(event, StoreEvent::ThreadCreated { .. }) && let Some(id) = source.take() {
-                    let view = source_view.clone();
-                    cx.defer_in(window, move |phone, _, cx| {
-                        if view.upgrade().is_some_and(|view| view.read(cx).shown_thread(cx).is_none()) {
-                            phone.screens.retain(|screen| screen.view.entity_id() != id);
-                        }
-                    });
-                }
+            cx.subscribe(&view, move |phone, _, _: &DraftMoved, _| {
+                phone.screens.retain(|screen| screen.view.entity_id() != id);
             }).detach();
         }
         self.push(screen, Some(place), window, cx);

@@ -211,11 +211,11 @@ Open a nested folder separately to use its own Makefile.
 
 ## Projects
 
-- **+** in the Projects panel adds a project: **Open Solution...** opens a `.sln`, `.slnx` or
+- **+** in the Projects panel adds a project: **Open .net Solution...** opens a `.sln`, `.slnx` or
   project file as a .NET project; **Open Folder...** opens a folder with a `package.json` as a
   Node.js package, one with a `go.mod` or `go.work` as a Go module, one with a `Cargo.toml` as a
   Cargo package or workspace, and any other folder as a folder project.
-  Ctrl+Shift+O and ☰ > File > Open Solution open a solution too.
+  Ctrl+Shift+O and ☰ > File > Open .net Solution open a solution too.
 - A folder project has its files (in the **Explorer**, without `.git` and what git ignores),
   git branches and changes, search and terminals; build, run, debug and go to definition are
   for .NET projects, Node.js packages, Go modules and Cargo packages.
@@ -309,7 +309,7 @@ Open a nested folder separately to use its own Makefile.
   the list, one it closes leaves it). Click **Back** in the Projects header to return to this machine.
 - The machines another machine added show under it, with their own Lead buttons: go on to their Leads and projects as far as they go. That machine's code-code
   connects to them for you, so it needs to reach them (with its own keys), not this one.
-- **+** on a machine's row has that machine's plugins' entries (**Open Solution...**), as
+- **+** on a machine's row has that machine's plugins' entries (**Open .net Solution...**), as
   they know its projects, and **Open Folder...**; the entry picked browses that machine's folders, as VS Code's
   remote Open Folder does: the box holds the folder's path, typing after it narrows its
   entries, and an edited path (`/tmp`, `E:`) goes to that folder, or opens the file. The
@@ -372,6 +372,9 @@ Open a nested folder separately to use its own Makefile.
   the system's default image viewer (not for a remote project's images). An SVG file opens
   as its picture too, with a Source / Preview switch above it, as a Markdown file has:
   **Source** edits its text in the editor, and the picture follows the edits.
+- Markdown opens in **Preview** on desktop and [mobile](mobile.md#file-previews).
+  File links open in the document's workspace. The preview loads relative images from
+  the document's folder and its subfolders, including in remote projects.
 - Ctrl+F opens the find bar above the file, with the selection as the query: Enter and
   Shift+Enter go to the next and previous match, **Aa** matches case, Escape closes it.
   Ctrl+H (or its replace button) adds the replace row: Enter or **Replace** replaces the
@@ -531,7 +534,7 @@ On macOS, Cmd replaces Ctrl for the Ctrl-letter shortcuts.
 
 ## ☰ menu
 
-- **File:** Open Solution, Add Remote code-code Machine, Open File, Save, Save All, Close
+- **File:** Open .net Solution, Add Remote code-code Machine, Open File, Save, Save All, Close
   Solution, Copy MCP Server URL.
 - **View:** Terminal, New Terminal, Lead, Projects, Right Panel, Sync with Active
   Document.

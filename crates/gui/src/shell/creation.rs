@@ -18,7 +18,6 @@ use gpui_kit::*;
 
 use super::Shell;
 use super::form_dialog::{FormDialog, FormEvent, FormTest};
-use super::projects::ProjectKey;
 use crate::ui::popup;
 
 /// The dialog open, with the subscription that hears what it asks.
@@ -33,7 +32,7 @@ enum Purpose {
     /// A new project of kind `kind` on `machine` (this one for `None`).
     Create { machine: Option<String>, kind: String },
     /// This project.
-    Edit(ProjectKey),
+    Edit { generation: u64 },
     /// The choice a new thread works in ([`ThreadChoices::chooser`]).
     ThreadChoice(NewThread),
     /// The settings of choice `1` of a new thread.
@@ -43,12 +42,18 @@ enum Purpose {
 /// A person's new chat thread of a project, being chosen where it works.
 #[derive(Clone)]
 struct NewThread {
-    project: ChatProject,
+    generation: u64,
     /// The chat that makes it once it is set up.
     store: WeakEntity<AppStore>,
     request: NewThreadRequest,
     /// What its project's plugin offers, as it said when the person asked.
     choices: ThreadChoices,
+}
+
+impl NewThread {
+    fn current(&self, cx: &App) -> Option<Entity<AppStore>> {
+        self.store.upgrade().filter(|store| store.read(cx).configuring(&self.request))
+    }
 }
 
 impl Shell {
@@ -70,19 +75,26 @@ impl Shell {
     /// Open the dialog that edits the project at `ix`, filled in with what it was made
     /// from, once its machine gave the form; a toast says why when it cannot be.
     pub(crate) fn open_edit_form(&mut self, ix: usize, window: &mut Window, cx: &mut Context<Self>) {
-        let (asking, kind, project) = {
+        let (asking, kind, generation) = {
             let ide = self.ide.read();
             let Some(project) = ide.projects().get(ix) else {
                 return;
             };
-            (ide.edit_form(ix), project.kind().to_string(), ProjectKey { machine: project.machine(), path: project.path().to_path_buf() })
+            (ide.edit_form(ix), project.kind().to_string(), project.generation())
         };
         cx.spawn_in(window, async move |this, cx| {
             let form = asking.await;
             let _ = this.update_in(cx, |this, window, cx| match form {
                 Ok(form) => {
-                    let test = this.form_test(project.machine.clone(), kind);
-                    this.open_form(form, test, Purpose::Edit(project), window, cx);
+                    let machine = {
+                        let ide = this.ide.read();
+                        let Ok(ix) = ide.project_by_generation(generation) else {
+                            return;
+                        };
+                        ide.projects()[ix].machine()
+                    };
+                    let test = this.form_test(machine, kind);
+                    this.open_form(form, test, Purpose::Edit { generation }, window, cx);
                 }
                 Err(error) => this.show_error("Cannot edit the project", &format!("{error:#}"), cx),
             });
@@ -94,19 +106,36 @@ impl Shell {
     /// the project's plugin offers it now, on its machine: the chat makes it once the
     /// person chose and its settings are set up; nothing, when they cancel.
     pub(crate) fn configure_chat_thread(&mut self, project: ChatProject, store: WeakEntity<AppStore>, request: NewThreadRequest, window: &mut Window, cx: &mut Context<Self>) {
-        let listing = match self.ide.read().project_at(project.machine.as_deref(), &project.path) {
-            Some(ix) => bindings::thread_choices(&self.ide, ix),
-            None => Err(anyhow::anyhow!("The project was closed")),
-        };
+        let listing = self.ide.read().owner_index(&project).and_then(|ix| {
+            let generation = self.ide.read().projects()[ix].generation();
+            Ok((generation, bindings::thread_choices(&self.ide, ix)?))
+        });
         cx.spawn_in(window, async move |this, cx| {
             let listed = match listing {
-                Ok(listing) => listing.await,
+                Ok((generation, listing)) => listing.await.map(|choices| (generation, choices)),
                 Err(error) => Err(error),
             };
-            let _ = this.update_in(cx, |this, window, cx| match listed {
-                Ok(Some(choices)) => this.choose_thread_workspace(NewThread { project, store, request, choices }, window, cx),
-                Ok(None) => this.show_error("Cannot start the thread", "code-code on the project's machine is too old to set up a thread's workspace: update it there", cx),
-                Err(error) => this.show_error("Cannot start the thread", &format!("{error:#}"), cx),
+            let _ = this.update_in(cx, |this, window, cx| {
+                let Some(chat) = store.upgrade() else {
+                    return;
+                };
+                if !chat.read(cx).configuring(&request) {
+                    return;
+                }
+                let listed = listed.and_then(|(generation, choices)| {
+                    this.ide.read().project_by_generation(generation)?;
+                    Ok((generation, choices))
+                });
+                let reason = match listed {
+                    Ok((generation, Some(choices))) => {
+                        this.choose_thread_workspace(NewThread { generation, store, request, choices }, window, cx);
+                        return;
+                    }
+                    Ok((_, None)) => "code-code on the project's machine is too old to set up a thread's workspace: update it there".to_string(),
+                    Err(error) => format!("{error:#}"),
+                };
+                chat.update(cx, |chat, cx| chat.cancel_configuration(&request, cx));
+                this.show_error("Cannot start the thread", &reason, cx);
             });
         })
         .detach();
@@ -135,27 +164,39 @@ impl Shell {
     /// have its chat make it and close `dialog`; `dialog` stays open saying why when
     /// that fails, else a toast does.
     fn set_up_thread(&mut self, thread: NewThread, choice: String, values: FormValues, dialog: Option<Entity<FormDialog>>, window: &mut Window, cx: &mut Context<Self>) {
-        let configuring = match self.ide.read().project_at(thread.project.machine.as_deref(), &thread.project.path) {
-            Some(ix) => bindings::configure_thread(&self.ide, ix, choice, values),
-            None => Err(anyhow::anyhow!("The project was closed")),
-        };
+        if thread.current(cx).is_none() {
+            self.close_if_open(dialog.as_ref(), cx);
+            return;
+        }
+        let configuring = self.ide.read().project_by_generation(thread.generation)
+            .and_then(|ix| bindings::configure_thread(&self.ide, ix, choice, values));
         cx.spawn_in(window, async move |this, cx| {
             let configured = match configuring {
                 Ok(configuring) => configuring.await,
                 Err(error) => Err(error),
             };
-            let _ = this.update_in(cx, |this, _, cx| match configured {
-                Ok(prepared) => {
-                    let made = PersonThread::of(&prepared);
-                    let _ = thread.store.update(cx, |store, cx| store.start_configured(thread.request, made.binding, made.pinned, cx));
-                    if this.form.as_ref().is_some_and(|open| Some(&open.dialog) == dialog.as_ref()) {
-                        this.close_form(cx);
+            let _ = this.update_in(cx, |this, _, cx| {
+                let Some(store) = thread.current(cx) else {
+                    this.close_if_open(dialog.as_ref(), cx);
+                    return;
+                };
+                let configured = configured.and_then(|prepared| {
+                    this.ide.read().project_by_generation(thread.generation)?;
+                    Ok(PersonThread::of(&prepared))
+                });
+                match configured {
+                    Ok(made) => {
+                        store.update(cx, |store, cx| store.start_configured(thread.request, made.binding, made.pinned, cx));
+                        this.close_if_open(dialog.as_ref(), cx);
                     }
+                    Err(error) => match &dialog {
+                        Some(dialog) => dialog.update(cx, |dialog, cx| dialog.show_error(format!("{error:#}"), cx)),
+                        None => {
+                            store.update(cx, |store, cx| store.cancel_configuration(&thread.request, cx));
+                            this.show_error("Cannot start the thread", &format!("{error:#}"), cx);
+                        }
+                    },
                 }
-                Err(error) => match &dialog {
-                    Some(dialog) => dialog.update(cx, |dialog, cx| dialog.show_error(format!("{error:#}"), cx)),
-                    None => this.show_error("Cannot start the thread", &format!("{error:#}"), cx),
-                },
             });
         })
         .detach();
@@ -175,6 +216,7 @@ impl Shell {
             FormEvent::Dismissed => this.close_form(cx),
         });
         dialog.update(cx, |dialog, cx| dialog.focus(window, cx));
+        self.close_form(cx);
         self.form = Some(OpenForm { purpose, dialog, _subscription: subscription });
         cx.notify();
     }
@@ -188,7 +230,8 @@ impl Shell {
         let done = match &open.purpose {
             Purpose::ThreadChoice(thread) => {
                 let (thread, choice) = (thread.clone(), values.get(CHOICE_FIELD).cloned().unwrap_or_default());
-                self.close_form(cx);
+                self.form = None;
+                cx.notify();
                 self.choose_thread_settings(thread, choice, window, cx);
                 return;
             }
@@ -198,9 +241,9 @@ impl Shell {
                 return;
             }
             Purpose::Create { machine, kind } => self.ide.update(|ide| ide.create_project(machine.as_deref(), kind, values)),
-            Purpose::Edit(project) => self.ide.update(|ide| match ide.project_at(project.machine.as_deref(), &project.path) {
-                Some(ix) => ide.edit_project(ix, values),
-                None => Box::pin(ready(Err(anyhow::anyhow!("The project was removed")))),
+            Purpose::Edit { generation } => self.ide.update(|ide| match ide.project_by_generation(*generation) {
+                Ok(ix) => ide.edit_project(ix, values),
+                Err(error) => Box::pin(ready(Err(error))),
             }),
         };
         let dialog = dialog.clone();
@@ -208,9 +251,7 @@ impl Shell {
             let done = done.await;
             let _ = this.update_in(cx, |this, window, cx| match done {
                 Ok(()) => {
-                    if this.form.as_ref().is_some_and(|open| open.dialog == dialog) {
-                        this.close_form(cx);
-                    }
+                    this.close_if_open(Some(&dialog), cx);
                     this.sync(window, cx);
                 }
                 Err(error) => dialog.update(cx, |dialog, cx| dialog.show_error(format!("{error:#}"), cx)),
@@ -219,8 +260,20 @@ impl Shell {
         .detach();
     }
 
+    /// An earlier submission may finish while another form is already open.
+    fn close_if_open(&mut self, dialog: Option<&Entity<FormDialog>>, cx: &mut Context<Self>) {
+        if self.form.as_ref().is_some_and(|open| Some(&open.dialog) == dialog) {
+            self.close_form(cx);
+        }
+    }
+
     fn close_form(&mut self, cx: &mut Context<Self>) {
-        self.form = None;
+        let Some(open) = self.form.take() else {
+            return;
+        };
+        if let Purpose::ThreadChoice(thread) | Purpose::ThreadSettings(thread, _) = open.purpose {
+            let _ = thread.store.update(cx, |store, cx| store.cancel_configuration(&thread.request, cx));
+        }
         cx.notify();
     }
 

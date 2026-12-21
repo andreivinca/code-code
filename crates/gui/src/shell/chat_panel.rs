@@ -8,9 +8,7 @@
 use std::collections::HashMap;
 
 use agent_chat_ui::chat::ChatView;
-use agent_chat_ui::project_threads::CreationState;
 use agent_chat_ui::store::ProjectGit;
-use code_code_chat::bindings::{self, Proposal};
 use code_code_chat::link::Opener;
 use code_code_core::Ide;
 use code_code_core::ide::ChatSelection;
@@ -111,11 +109,11 @@ impl ChatPanel {
         }
         if let Some(ShownChat { project, kind, dir, index, .. }) = chat {
             self.open_chat(project.clone(), kind, dir, window, cx);
-            if before.as_ref() != Some(&project) {
+            if before.as_ref() != Some(&project) && let Some(chat) = self.chats.get_mut(&project) {
                 if visible {
-                    self.chats[&project].store.update(cx, |store, _| store.panel_shown());
+                    chat.store.update(cx, |store, _| store.panel_shown());
                 }
-                self.propose_new_threads(project.clone(), index, cx);
+                chat.propose_new_threads(&self.ide, index, cx);
             }
         }
         if let Some(chat) = self.active.as_ref().and_then(|active| self.chats.get(active)) {
@@ -157,35 +155,6 @@ impl ChatPanel {
     /// Forget what was read of workspaces no longer `loaded`.
     pub(super) fn keep_git_of(&mut self, loaded: &[WorkspaceId]) {
         self.git.retain(|id, _| loaded.contains(id));
-    }
-
-    /// Have the chat of `project` make the user's new threads in the workspace its
-    /// plugin proposes, read again each time its chat shows (a branch checked out since
-    /// lets them move to a worktree); a remote project's plugin is asked on its machine.
-    /// A new thread asked for meanwhile waits for it.
-    fn propose_new_threads(&self, project: ChatProject, index: usize, cx: &mut Context<Self>) {
-        if let Some(chat) = self.chats.get(&project) {
-            chat.set_creation(CreationState::Loading, cx);
-        }
-        let proposing = bindings::person_thread(&self.ide, index);
-        cx.spawn(async move |this, cx| {
-            let proposed = match proposing {
-                Ok(proposing) => proposing.await,
-                Err(error) => Err(error),
-            };
-            let new = match proposed {
-                Ok(Proposal::Made(made)) => CreationState::Ready { binding: made.binding, pinned: made.pinned },
-                Ok(Proposal::Asks(_)) => CreationState::Asks,
-                Err(error) => CreationState::Refused(format!("{error:#}")),
-            };
-            let _ = this.update(cx, |panel, cx| {
-                let Some(chat) = panel.chats.get(&project) else {
-                    return;
-                };
-                chat.set_creation(new, cx);
-            });
-        })
-        .detach();
     }
 
     pub(super) fn new_when_shown(&mut self, project: ChatProject, source: Option<(WeakEntity<ChatView>, ThreadId)>) {

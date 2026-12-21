@@ -352,7 +352,7 @@ mod tests {
         };
         assert_eq!(shown(&Opening::Folder), ["open here", "enter /src/Api", "enter /"]);
         assert_eq!(shown(&Opening::ChooseFolder), ["open here", "enter /src/Api", "enter /"]);
-        let dotnet = Opening::ProjectFile { kind: "dotnet".into(), label: "Open Solution...".into() };
+        let dotnet = Opening::ProjectFile { kind: "dotnet".into(), label: "Open .net Solution...".into() };
         assert_eq!(shown(&dotnet), ["open /src/Api.slnx", "enter /src/Api", "enter /"]);
     }
 

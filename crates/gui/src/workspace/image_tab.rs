@@ -8,8 +8,8 @@ use std::sync::Arc;
 
 use code_code_core::events::DocumentId;
 use code_code_core::handle::WorkspaceHandle;
-use code_code_core::paths;
 use code_code_core::workspace::{Command, Reply};
+use code_code_touch_kit::file_image;
 use gpui_kit::component::ActiveTheme as _;
 use gpui_kit::component::tooltip::Tooltip;
 use gpui_kit::prelude::FluentBuilder as _;
@@ -29,14 +29,16 @@ pub(super) enum Picture {
 /// Ask the workspace for the bytes of image document `id`, the file `path`, as it was at
 /// `revision`, and show them in its tab once they come.
 pub(super) fn load(model: &WorkspaceHandle, id: DocumentId, path: &Path, revision: u64, cx: &mut Context<WorkspaceView>) {
-    let format = format_of(path);
+    let path = path.to_path_buf();
     let request = model.send(Command::ImageBytes { id });
     cx.spawn(async move |this, cx| {
-        let picture = match (format, request.await) {
-            (Some(format), Ok(Reply::Bytes(bytes))) => Picture::Shown(Arc::new(Image::from_bytes(format, bytes))),
-            (None, _) => Picture::Failed("Images of this kind cannot be shown".into()),
-            (Some(_), Ok(_)) => Picture::Failed("The workspace did not send the image".into()),
-            (Some(_), Err(error)) => Picture::Failed(error.to_string()),
+        let picture = match request.await {
+            Ok(Reply::Bytes(bytes)) => match file_image(&path, bytes) {
+                Ok(image) => Picture::Shown(Arc::new(image)),
+                Err(error) => Picture::Failed(error.to_string()),
+            },
+            Ok(_) => Picture::Failed("The workspace did not send the image".into()),
+            Err(error) => Picture::Failed(error.to_string()),
         };
         let _ = this.update(cx, |this, cx| {
             if this.editors.show_picture(id, revision, picture) {
@@ -47,32 +49,13 @@ pub(super) fn load(model: &WorkspaceHandle, id: DocumentId, path: &Path, revisio
     .detach();
 }
 
-/// How the bytes of the image file `path` are encoded, by its extension.
-fn format_of(path: &Path) -> Option<ImageFormat> {
-    match paths::extension(path).as_str() {
-        "png" => Some(ImageFormat::Png),
-        "jpg" | "jpeg" => Some(ImageFormat::Jpeg),
-        "gif" => Some(ImageFormat::Gif),
-        "webp" => Some(ImageFormat::Webp),
-        "bmp" => Some(ImageFormat::Bmp),
-        "ico" => Some(ImageFormat::Ico),
-        "tif" | "tiff" => Some(ImageFormat::Tiff),
-        _ => None,
-    }
-}
-
 impl WorkspaceView {
     /// The tab of the image file `path`, showing `picture`.
     pub(super) fn render_picture(&self, path: &Path, picture: &Picture, cx: &mut Context<Self>) -> AnyElement {
         let muted = cx.theme().muted_foreground;
         let shown = match picture {
             Picture::Loading => div().into_any_element(),
-            Picture::Shown(image) => img(image.clone())
-                .max_w_full()
-                .max_h_full()
-                .object_fit(ObjectFit::ScaleDown)
-                .with_fallback(move || div().text_sm().text_color(muted).child("The image cannot be shown").into_any_element())
-                .into_any_element(),
+            Picture::Shown(image) => code_code_document_ui::picture(img(image.clone()), ObjectFit::ScaleDown, muted).into_any_element(),
             Picture::Failed(why) => div().text_sm().text_color(muted).child(why.clone()).into_any_element(),
         };
         // The file of a remote project's image is on another machine.
@@ -104,14 +87,14 @@ mod tests {
 
     use code_code_core::document;
 
-    use super::format_of;
+    use code_code_touch_kit::image_format;
 
     #[test]
     fn every_image_the_workspace_opens_has_a_format() {
         for name in ["a.png", "a.jpg", "a.JPEG", "a.gif", "a.webp", "a.bmp", "a.ico", "a.tif", "a.tiff"] {
             let path = Path::new(name);
             assert!(document::is_image(path), "{name} does not open as an image");
-            assert!(format_of(path).is_some(), "{name} has no format");
+            assert!(image_format(path, &[]).is_some(), "{name} has no format");
         }
     }
 }

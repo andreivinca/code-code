@@ -13,6 +13,8 @@ use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
 use anyhow::{Context as _, Result, anyhow, bail};
+use base64::Engine as _;
+use base64::engine::general_purpose::STANDARD as BASE64;
 use bytes::Bytes;
 use code_code_core::events::FrontendId;
 use code_code_chat::bindings::PersonThread;
@@ -574,6 +576,10 @@ impl ScriptedMachine {
             "get_git_changes" => Ok(json!({ "repository": null })),
             "read_file" => {
                 let path = args["path"].as_str().context("read_file takes a path")?;
+                if args["image"] == true {
+                    let bytes = code_code_core::document::read_image(Path::new(path))?;
+                    return Ok(json!({ "path": path, "image_base64": BASE64.encode(bytes) }));
+                }
                 let content = std::fs::read_to_string(path).with_context(|| format!("No file {path} here"))?;
                 let lines: Vec<&str> = content.lines().collect();
                 let count = args["line_count"].as_u64().map_or(lines.len(), |count| count as usize);
@@ -971,7 +977,7 @@ mod tests {
         let (session, _events) = machine.connect().await.unwrap();
         let api = session.watch_projects().await.unwrap().remove(0);
         let path = api.dir.join(CHANGED);
-        let page = crate::tools::FILE_LINES;
+        let page = code_code_remote_protocol::files::FILE_LINES;
         std::fs::write(&path, "x\n".repeat(page - 1) + "\nlast line\n\n").unwrap();
         let file = crate::tools::read_file(session, Some(crate::tools::Target::project(api)), text(&path)).await.unwrap();
         assert_eq!(file.text, "x\n".repeat(page - 1) + "\nlast line\n");

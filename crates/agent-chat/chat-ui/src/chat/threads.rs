@@ -1,4 +1,4 @@
-// Written for agent-chat, after the thread list of Agentloft's sidebar (crates/loft-ui/src/workspace.rs: `render_sidebar`, `thread_row`), Apache-2.0, at 3a35dcf: a search row like the panels' headers of the program it is in, a row that starts a new thread, then the threads of the window's folder with the newest first, each row with its agent, title, state, how many files it changed where it works and (for a window with no folder) project, and the connection at the foot only while it is not up.
+// Written for agent-chat, after the thread list of Agentloft's sidebar (crates/loft-ui/src/workspace.rs: `render_sidebar`, `thread_row`), Apache-2.0, at 3a35dcf: a search row like the panels' headers of the program it is in, a row that starts a new thread, then the threads of the window's folder with the newest first, each row with its agent, title, state, how many files it changed where it works and agent activity, and the connection at the foot only while it is not up.
 //! The phone's thread list, reached on opening a project or navigating back.
 //! While it shows, the host counts again every [`CHANGES_POLL`] how many
 //! files each thread changed in the folder it works in.
@@ -17,7 +17,7 @@ use gpui_kit::{
     prelude::FluentBuilder as _, px,
 };
 use loft_protocol::{Project, Request, Response, Thread, ThreadId, ThreadStatus};
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, HashMap, HashSet};
 use std::time::Duration;
 
 /// The size of the list's title, when the program that shows the chat gives it one.
@@ -26,21 +26,49 @@ const LIST_TITLE_SIZE: gpui_kit::Pixels = px(18.);
 /// How often the list has the files its threads changed counted again, while it shows.
 const CHANGES_POLL: Duration = Duration::from_secs(10);
 
-/// How many files the listed threads changed where they work, as the host last
-/// counted them while the list showed.
+/// A count is meaningful only in the workspace that was queried.
+struct WorkspaceCount {
+    revision: u64,
+    files: Option<u32>,
+}
+
+/// At most one poll is in flight. Leaving and reopening the list invalidates
+/// its entries so a response from the previous visit cannot repopulate them.
 #[derive(Default)]
 pub(super) struct ListedChanges {
-    /// By thread, those of the threads working in a Git checkout (0 when it has no
-    /// changes); the others are left out.
-    counts: BTreeMap<ThreadId, u32>,
-    /// A count is on its way.
+    entries: HashMap<ThreadId, WorkspaceCount>,
     counting: bool,
-    /// The list was drawn since the host was last asked: it shows.
     drawn: bool,
-    /// The threads the host was last asked about, each with the revision of where it
-    /// worked then: when the list shows others, or one of them moved, they are counted
-    /// at once.
-    asked_for: Vec<(ThreadId, u64)>,
+}
+
+impl ListedChanges {
+    fn current(&self, thread: &Thread) -> Option<&WorkspaceCount> {
+        self.entries.get(&thread.id).filter(|entry| entry.revision == thread.workspace_revision)
+    }
+
+    fn needs_refresh(&self, threads: &[&Thread]) -> bool {
+        threads.len() != self.entries.len() || threads.iter().any(|thread| self.current(thread).is_none())
+    }
+
+    /// Retain the last known count while refreshing the same workspace.
+    fn begin<'a>(&mut self, threads: impl Iterator<Item = &'a Thread>) -> Vec<ThreadId> {
+        self.entries = threads.map(|thread| {
+            let files = self.current(thread).and_then(|entry| entry.files);
+            (thread.id.clone(), WorkspaceCount { revision: thread.workspace_revision, files })
+        }).collect();
+        self.drawn = false;
+        self.counting = !self.entries.is_empty();
+        self.entries.keys().cloned().collect()
+    }
+
+    fn finish(&mut self, counts: Option<&BTreeMap<ThreadId, u32>>) {
+        self.counting = false;
+        if let Some(counts) = counts {
+            for (id, entry) in &mut self.entries {
+                entry.files = counts.get(id).copied();
+            }
+        }
+    }
 }
 
 /// What the window shows: the list of threads, or the chat of one.
@@ -50,20 +78,14 @@ pub(super) enum Screen {
     Chat,
 }
 
-/// What the host is asked to count of `threads`: each, with the revision of where it
-/// works.
-fn asked_for(threads: &[Thread]) -> Vec<(ThreadId, u64)> {
-    threads.iter().map(|thread| (thread.id.clone(), thread.workspace_revision)).collect()
-}
-
 /// The title a thread's row shows: an unsent draft names a new thread until it has a
 /// real title.
-pub(crate) fn row_title(thread: &Thread) -> String {
+pub(crate) fn row_title(thread: &Thread) -> &str {
     match thread.draft_text() {
         Some(draft) if !thread.is_started() && thread.title == "New thread" => {
-            draft.lines().next().unwrap_or(draft).trim().to_owned()
+            draft.lines().next().unwrap_or(draft).trim()
         }
-        _ => thread.title.clone(),
+        _ => &thread.title,
     }
 }
 
@@ -81,58 +103,48 @@ pub(crate) fn in_history(thread: &Thread) -> bool {
     thread.status != ThreadStatus::Archived && thread.parent.is_none() && (thread.is_started() || thread.draft_text().is_some())
 }
 
-/// The threads to list, newest first: not archived, not a fork's side
-/// thread, started (or holding a draft), and matching the search.
-fn listed<'a>(threads: &'a [Thread], projects: &[Project], query: &str) -> Vec<&'a Thread> {
-    let query = query.trim().to_lowercase();
-    let mut rows: Vec<&Thread> = threads
-        .iter()
-        .filter(|t| in_history(t))
-        .filter(|t| {
-            query.is_empty()
-                || t.title.to_lowercase().contains(&query)
-                || projects
-                    .iter()
-                    .find(|p| p.id == t.project_id)
-                    .is_some_and(|p| p.name.to_lowercase().contains(&query))
-        })
-        .collect();
-    rows.sort_by_key(|t| std::cmp::Reverse(t.updated_at_ms));
-    rows
-}
-
-/// The threads the list shows, and what their rows say of each.
+/// The rendered list borrows host records. Active threads keep their saved
+/// order. History and search results are sorted by the most recent update.
 struct Listing<'a> {
-    /// The active threads, the latest to become active first; none while searching.
     on_top: Vec<&'a Thread>,
-    /// The other threads, newest first; while searching, all those found.
     rest: Vec<&'a Thread>,
-    projects: &'a [Project],
-    /// Whether the window lists one folder's threads.
-    one_folder: bool,
-    /// The thread whose chat the window shows, or showed last.
-    selected: Option<ThreadId>,
-    /// The threads open in an agent.
-    active: Vec<ThreadId>,
+    selected: Option<&'a ThreadId>,
+    active: HashMap<&'a ThreadId, usize>,
     searching: bool,
 }
 
-impl Listing<'_> {
-    /// The project a row of `thread` names.
-    fn project(&self, thread: &Thread) -> Option<&Project> {
-        // In one folder every row's project is the same: not named.
-        self.projects
-            .iter()
-            .find(|pr| pr.id == thread.project_id)
-            .filter(|_| !self.one_folder)
+impl<'a> Listing<'a> {
+    fn new(
+        threads: Vec<&'a Thread>,
+        projects: &[Project],
+        selected: Option<&'a ThreadId>,
+        active: impl Iterator<Item = &'a ThreadId>,
+        query: &str,
+    ) -> Self {
+        let query = query.trim().to_lowercase();
+        let searching = !query.is_empty();
+        let matching_projects: HashSet<_> = projects.iter()
+            .filter(|project| searching && project.name.to_lowercase().contains(&query))
+            .map(|project| &project.id)
+            .collect();
+        let active: HashMap<_, _> = active.enumerate().map(|(index, id)| (id, index)).collect();
+        let (mut on_top, mut rest): (Vec<_>, Vec<_>) = threads.into_iter()
+            .filter(|t| {
+                !searching || matching_projects.contains(&t.project_id) || t.title.to_lowercase().contains(&query)
+                    || (t.title == "New thread" && row_title(t).to_lowercase().contains(&query))
+            })
+            .partition(|t| !searching && active.contains_key(&t.id));
+        on_top.sort_by_key(|t| active[&t.id]);
+        rest.sort_by_key(|t| std::cmp::Reverse(t.updated_at_ms));
+        Self { on_top, rest, selected, active, searching }
     }
 
     fn is_selected(&self, thread: &Thread) -> bool {
-        self.selected.as_ref() == Some(&thread.id)
+        self.selected == Some(&thread.id)
     }
 
     fn is_active(&self, thread: &Thread) -> bool {
-        self.active.contains(&thread.id)
+        self.active.contains_key(&thread.id)
     }
 
     /// Whether a search found no thread.
@@ -183,14 +195,15 @@ impl ChatView {
     /// Show `thread` in the chat, as its row does; also for the program the
     /// chat is in, to open a thread it names.
     pub fn open_listed(&mut self, thread: loft_protocol::ThreadId, cx: &mut Context<Self>) {
-        self.store
-            .update(cx, |store, cx| store.select_thread(thread, cx));
+        self.cancel_draft_move();
+        self.store.update(cx, |store, cx| store.select_thread(thread, cx));
         self.screen = Screen::Chat;
         cx.notify();
     }
 
     /// Reveal the conversation already presented by the IDE, without a second selection.
     pub fn reveal_presented(&mut self, thread: loft_protocol::ThreadId, cx: &mut Context<Self>) {
+        self.cancel_draft_move();
         self.store.update(cx, |store, cx| store.reveal_presented(thread, cx));
         self.screen = Screen::Chat;
         cx.notify();
@@ -239,7 +252,9 @@ impl ChatView {
             // Let the phone remember the cleared selection before it drops this screen.
             cx.notify();
             Some((text, cursor, old.attachments.remove(&id), old.pasted.remove(&id)))
-        }) else { return };
+        }) else {
+            return;
+        };
         if let Some(images) = images {
             self.attachments.insert(target.clone(), images);
         }
@@ -255,6 +270,7 @@ impl ChatView {
             });
             self.store.update(cx, |store, cx| store.set_draft(target.clone(), text, cx));
         }
+        cx.emit(super::DraftMoved);
         cx.notify();
     }
 
@@ -274,7 +290,7 @@ impl ChatView {
             return;
         }
         self.screen = Screen::Threads;
-        self.listed_changes.asked_for.clear();
+        self.listed_changes.entries.clear();
         cx.notify();
     }
 
@@ -291,11 +307,10 @@ impl ChatView {
         })
     }
 
-    /// The list is drawn with `threads`: have them counted at once when they are not
-    /// those last counted (the store just reached the host, say, or one moved).
-    fn drawn_with(&mut self, threads: &[Thread], cx: &mut Context<Self>) {
+    /// Refresh counts when threads enter the list or move between workspaces.
+    fn drawn_with(&mut self, changed: bool, cx: &mut Context<Self>) {
         self.listed_changes.drawn = true;
-        if !self.listed_changes.counting && asked_for(threads) != self.listed_changes.asked_for {
+        if !self.listed_changes.counting && changed {
             let this = cx.entity().downgrade();
             cx.defer(move |cx| {
                 let _ = this.update(cx, |view, cx| view.count_listed_changes(cx));
@@ -312,23 +327,17 @@ impl ChatView {
         if !shown || store.conn != ConnState::Connected || self.listed_changes.counting {
             return;
         }
-        let listed: Vec<Thread> = store.listed_threads().cloned().collect();
-        let asked = asked_for(&listed);
-        let thread_ids = asked.iter().map(|(id, _)| id.clone()).collect();
-        self.listed_changes.asked_for = asked.clone();
-        self.listed_changes.counting = true;
-        self.listed_changes.drawn = false;
+        let thread_ids = self.listed_changes.begin(store.listed_threads().filter(|thread| in_history(thread)));
+        if thread_ids.is_empty() {
+            return;
+        }
         let request = Request::CountThreadChanges { thread_ids };
         request_in(&self.store, request, cx, move |view: &mut Self, result, cx| {
-            view.listed_changes.counting = false;
-            if let Ok(Response::ThreadChanges { changed_files, .. }) = result {
-                let store = view.store.read(cx);
-                let unmoved = |id: &ThreadId| {
-                    let now = store.listed_threads().find(|thread| &thread.id == id);
-                    now.is_some_and(|thread| asked.contains(&(thread.id.clone(), thread.workspace_revision)))
-                };
-                view.listed_changes.counts = changed_files.into_iter().filter(|(id, _)| unmoved(id)).collect();
-            }
+            let counts = match &result {
+                Ok(Response::ThreadChanges { changed_files, .. }) => Some(changed_files),
+                _ => None,
+            };
+            view.listed_changes.finish(counts);
             cx.notify();
         });
     }
@@ -337,7 +346,7 @@ impl ChatView {
     /// counted them: their count after the changes' icon, which says it when hovered;
     /// `None` when it changed none, or they were not counted.
     pub(super) fn changes_mark(&self, thread: &Thread, p: &Palette) -> Option<Stateful<Div>> {
-        let count = *self.listed_changes.counts.get(&thread.id).filter(|count| **count > 0)?;
+        let count = self.listed_changes.current(thread)?.files.filter(|count| *count > 0)?;
         let says = match count {
             1 => "1 file changed".to_owned(),
             _ => format!("{count} files changed"),
@@ -364,49 +373,15 @@ impl ChatView {
     ) -> AnyElement {
         let search = self.search.clone().expect("only phone chats have a thread list");
         let query = search.read(cx).value().to_string();
-        let (threads, projects, conn, remote, selected, one_folder) = {
-            let store = self.store.read(cx);
-            let threads: Vec<Thread> = store.listed_threads().cloned().collect();
-            (
-                threads,
-                store.workspace.projects.clone(),
-                store.conn.clone(),
-                store.remote().map(str::to_owned),
-                store.selected.clone(),
-                store.has_folder(),
-            )
-        };
-        self.drawn_with(&threads, cx);
-        let start = self.header_start(cx);
-        let end = self.header_end(cx);
-        let active: Vec<ThreadId> = self
-            .store
-            .read(cx)
-            .active_threads()
-            .into_iter()
-            .map(|(active, _)| active.id)
-            .collect();
-        let rows = listed(&threads, &projects, &query);
-        let searching = !query.trim().is_empty();
-        // Searching, the threads found are one list; else the active ones come
-        // first, the latest to become active first, then the closed ones.
-        let (on_top, rest): (Vec<&Thread>, Vec<&Thread>) = match searching {
-            true => (Vec::new(), rows),
-            false => {
-                let on_top = active.iter().filter_map(|id| rows.iter().find(|t| &t.id == id).copied()).collect();
-                (on_top, rows.into_iter().filter(|t| !active.contains(&t.id)).collect())
-            }
-        };
-        let listing = Listing {
-            on_top,
-            rest,
-            projects: &projects,
-            one_folder,
-            selected,
-            active,
-            searching,
-        };
+        let store = self.store.read(cx);
+        let threads: Vec<_> = store.listed_threads().filter(|thread| in_history(thread)).collect();
+        let changed = self.listed_changes.needs_refresh(&threads);
+        let active = store.active.list();
+        let listing = Listing::new(threads, &store.workspace.projects, store.selected.as_ref(), active.iter().map(|entry| &entry.id), &query);
         let list = self.phone_list(&listing, p, cx);
+        let connection = connection_trouble(&store.conn, store.remote(), p);
+        self.drawn_with(changed, cx);
+        let start = self.header_start(cx);
         let search = Input::new(&search)
             .appearance(false)
             .flex_1()
@@ -418,16 +393,14 @@ impl ChatView {
                     .text_color(p.muted_foreground),
             );
         let header = match self.list_title.clone() {
-            Some(title) => titled_header(title, start, end, search, p),
+            Some(title) => titled_header(title, start, search, p),
             None => h_flex()
                 .flex_none()
                 .h(p.header_height)
-                .when(end.is_some(), |d| d.pr_1())
                 .border_b_1()
                 .border_color(p.border)
                 .children(start)
                 .child(search)
-                .children(end)
                 .into_any_element(),
         };
         v_flex()
@@ -446,7 +419,7 @@ impl ChatView {
                     .when(p.phone, |list| list.restrict_scroll_to_axis())
                     .child(list),
             )
-            .children(connection_trouble(&conn, remote.as_deref(), p))
+            .children(connection)
             .into_any_element()
     }
 
@@ -462,12 +435,9 @@ fn no_match(p: &Palette) -> AnyElement {
         .into_any_element()
 }
 
-/// The top of a list given a title: `start`, the title (after its icon) and
-/// `end` in the top row, as a thread's header has them; `search` in a rounded field under it.
 fn titled_header(
     title: ListTitle,
     start: Option<AnyElement>,
-    end: Option<AnyElement>,
     search: Input,
     p: &Palette,
 ) -> AnyElement {
@@ -475,7 +445,7 @@ fn titled_header(
         .flex_none()
         .h(p.header_height)
         .pl(px(5.))
-        .map(|d| if end.is_some() { d.pr_1() } else { d.pr_3() })
+        .pr_3()
         .gap_3()
         .items_center()
         .children(start)
@@ -488,8 +458,7 @@ fn titled_header(
                 .text_size(LIST_TITLE_SIZE)
                 .font_weight(FontWeight::SEMIBOLD)
                 .child(title.text),
-        )
-        .children(end);
+        );
     let field = h_flex()
         .h(p.touch)
         .items_center()
@@ -503,4 +472,62 @@ fn titled_header(
         .child(top)
         .child(div().px(p.gutter).pb_3().child(field))
         .into_any_element()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn thread(id: &str, updated: i64) -> Thread {
+        serde_json::from_value(serde_json::json!({
+            "id": id, "project_id": "p", "title": id, "harness": "claude", "cwd": "/src",
+            "model": null, "permission_mode": null, "native_session_id": "started",
+            "status": "idle", "created_at_ms": 0, "updated_at_ms": updated,
+        })).unwrap()
+    }
+
+    #[test]
+    fn history_preserves_active_order_and_search_includes_draft_titles() {
+        let older = thread("older", 1);
+        let newer = thread("newer", 2);
+        let mut draft = thread("New thread", 3);
+        draft.native_session_id = None;
+        draft.draft = Some("  Older plan\nDetails".into());
+        assert!(in_history(&draft));
+        let list = |query| Listing::new(vec![&newer, &draft, &older], &[], Some(&newer.id), [&older.id, &newer.id].into_iter(), query);
+        let all = list("");
+        assert_eq!(all.on_top.iter().map(|t| row_title(t)).collect::<Vec<_>>(), ["older", "newer"]);
+        assert!(all.is_selected(&newer));
+        assert_eq!(row_title(all.rest[0]), "Older plan");
+        let filtered = list(" OLDER ");
+        assert!(filtered.on_top.is_empty());
+        assert_eq!(filtered.rest.iter().map(|t| row_title(t)).collect::<Vec<_>>(), ["Older plan", "older"]);
+        assert!(filtered.is_active(&older));
+        assert!(list("unrelated").none_match());
+    }
+
+    #[test]
+    fn counts_survive_a_failed_refresh_but_never_a_workspace_move() {
+        let mut thread = thread("working", 1);
+        let counts = BTreeMap::from([(thread.id.clone(), 4)]);
+        let mut changes = ListedChanges::default();
+        changes.begin(std::iter::once(&thread));
+        changes.finish(Some(&counts));
+        assert!(!changes.needs_refresh(&[&thread]));
+        changes.begin(std::iter::once(&thread));
+        changes.finish(None);
+        assert_eq!(changes.current(&thread).unwrap().files, Some(4));
+        changes.begin(std::iter::once(&thread));
+        thread.workspace_revision += 1;
+        changes.finish(Some(&counts));
+        assert!(changes.needs_refresh(&[&thread]));
+        assert!(changes.current(&thread).is_none());
+        changes.begin(std::iter::once(&thread));
+        assert_eq!(changes.current(&thread).unwrap().files, None);
+        changes.entries.clear();
+        changes.finish(Some(&counts));
+        assert!(changes.current(&thread).is_none());
+        assert!(changes.begin(std::iter::empty()).is_empty());
+        assert!(!changes.counting);
+    }
 }

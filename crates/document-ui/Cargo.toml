@@ -1,0 +1,15 @@
+[package]
+name = "code-code-document-ui"
+description = "Source editors and document previews shared by desktop and mobile"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[dependencies]
+anyhow.workspace = true
+code-code-core.workspace = true
+gpui-kit.workspace = true
+
+[dev-dependencies]
+gpui-kit = { workspace = true, features = ["test-support"] }

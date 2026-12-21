@@ -3,10 +3,9 @@
 //! they belong to, as Visual Studio shows them.
 
 use std::collections::HashSet;
-use std::fs;
 use std::path::{Path, PathBuf};
 
-use code_code_core::explorer::{self, Node};
+use code_code_core::explorer::{self, FolderEntry, Node, directory_entries};
 use code_code_core::paths;
 
 use crate::solution::{SlnNode, Solution};
@@ -58,18 +57,10 @@ fn sln_nodes(nodes: &[SlnNode], solution: &Solution, project_dirs: &HashSet<Path
 
 /// Files of a project directory, skipping build output and nested projects.
 fn dir_nodes(dir: &Path, project_dir: &Path, project_dirs: &HashSet<PathBuf>) -> Vec<Node> {
-    let Ok(entries) = fs::read_dir(dir) else {
-        return Vec::new();
-    };
     let mut dirs = Vec::new();
     let mut files = Vec::new();
-    for entry in entries.flatten() {
-        let path = entry.path();
-        let name = entry.file_name().to_string_lossy().into_owned();
-        let Ok(ft) = entry.file_type() else {
-            continue;
-        };
-        if ft.is_dir() {
+    for FolderEntry { path, name, is_dir } in directory_entries(dir) {
+        if is_dir {
             if HIDDEN_DIRS.iter().any(|h| h.eq_ignore_ascii_case(&name)) || (path != project_dir && project_dirs.contains(&path)) {
                 continue;
             }
@@ -148,6 +139,20 @@ mod tests {
 
     fn file(label: &str) -> Node {
         Node { id: format!("f:{label}"), label: label.into(), children: Vec::new() }
+    }
+
+    #[test]
+    fn project_filters_and_grouping_apply_on_top_of_the_shared_scan() {
+        let dir = tempfile::tempdir().unwrap();
+        for name in ["App.csproj", "App.csproj.user", ".code-code-123456abcdef.partial", "Page.razor", "Page.razor.cs"] {
+            std::fs::write(dir.path().join(name), "").unwrap();
+        }
+        for name in ["bin", "Obj", "Nested", "Area", "Properties"] {
+            std::fs::create_dir(dir.path().join(name)).unwrap();
+        }
+        let children = dir_nodes(dir.path(), dir.path(), &HashSet::from([dir.path().join("Nested")]));
+        assert_eq!(children.iter().map(|n| n.label.as_str()).collect::<Vec<_>>(), ["Properties", "Area", "Page.razor"]);
+        assert_eq!(children[2].children[0].label, "Page.razor.cs");
     }
 
     #[test]

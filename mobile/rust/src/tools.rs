@@ -11,6 +11,8 @@ use code_code_chat::bindings::{self, Proposal};
 use code_code_core::plugin::remote::RemoteProjectInfo;
 use code_code_core::plugin::view::FormValues;
 use code_code_remote_client::Session;
+use code_code_remote_protocol::files;
+pub use code_code_remote_protocol::files::FileText;
 use serde::{Deserialize, Serialize};
 use serde::de::DeserializeOwned;
 use serde_json::{Value, json};
@@ -51,9 +53,6 @@ impl Target {
         }
     }
 }
-
-/// The most lines of a file the phone reads at once.
-pub const FILE_LINES: usize = 2000;
 
 /// The most lines of a program's output the phone reads at once.
 pub const OUTPUT_LINES: usize = 200;
@@ -96,25 +95,6 @@ pub struct Reviewed {
     pub relative_path: String,
     /// The version the machine gave it then ([`Change::revert_version`]).
     pub revert_version: String,
-}
-
-/// All the lines as the machine's editor has them.
-pub struct FileText {
-    pub text: String,
-    pub unsaved: bool,
-}
-
-#[derive(Deserialize)]
-struct FilePage {
-    line_count: usize,
-    path: String,
-    total_lines: usize,
-    /// The number of the first line, from 1.
-    start_line: usize,
-    text: String,
-    /// Whether the editor there holds changes not saved yet.
-    #[serde(default)]
-    unsaved: bool,
 }
 
 /// What a project runs, and how it runs.
@@ -322,34 +302,26 @@ pub async fn revert_git_changes(session: Session, target: Target, reviewed: Vec<
     call(&session, &target, "revert_git_changes", json!({ "project": target.project.path, "reviewed_changes": reviewed })).await
 }
 
-/// Keep each transfer bounded and use the same session and workspace throughout.
-pub async fn read_file(session: Session, target: Option<Target>, path: String) -> Result<FileText> {
-    let mut text = String::new();
-    let mut lines = 0;
-    let mut first = None;
-    loop {
-        let start = lines + 1;
-        let mut args = json!({ "path": path, "start_line": start, "line_count": FILE_LINES });
-        let page: FilePage = match &target {
-            Some(target) => {
-                args["project"] = json!(target.project.path);
-                call(&session, target, "read_file", args).await?
-            }
-            None => serde_json::from_value(session.tool("read_file", args).await?)?,
-        };
-        let metadata = (page.path, page.total_lines, page.unsaved);
-        anyhow::ensure!(first.get_or_insert_with(|| metadata.clone()) == &metadata, "File changed while loading. Open it again.");
-        anyhow::ensure!(page.start_line == start && page.line_count == FILE_LINES.min(page.total_lines.saturating_sub(lines)), "Incomplete file response");
-        // A page may end with a blank line. Use the reported count for the next offset.
-        if lines > 0 {
-            text.push('\n');
+/// A file request stays in the workspace from which it was opened, including
+/// the revision check for a thread's worktree.
+async fn file_request(session: &Session, target: Option<&Target>, mut args: Value) -> Result<Value> {
+    match target {
+        Some(target) => {
+            args["project"] = json!(target.project.path);
+            run(session, target, "read_file", args).await
         }
-        text.push_str(&page.text);
-        lines += page.line_count;
-        if lines == page.total_lines {
-            return Ok(FileText { text, unsaved: page.unsaved });
-        }
+        None => session.tool("read_file", args).await,
     }
+}
+
+/// A raster file or an SVG embedded in Markdown, read in the current workspace.
+pub async fn read_image(session: Session, target: Option<Target>, path: String) -> Result<Vec<u8>> {
+    files::read_image(&path, |args| file_request(&session, target.as_ref(), args)).await
+}
+
+/// The text of the file in the machine's editor, including unsaved edits.
+pub async fn read_file(session: Session, target: Option<Target>, path: String) -> Result<FileText> {
+    files::read_text(&path, |args| file_request(&session, target.as_ref(), args)).await
 }
 
 /// How `target` runs.

@@ -109,7 +109,7 @@ enum Then {
     /// A request that opens a tunnel: where what comes through it goes.
     OpenTunnel(Sender<Incoming>),
     /// A request that opens a chat: where the frames the host says go.
-    OpenChat(Sender<String>),
+    OpenChat(ChatLink),
     /// An edit of a document's text: the copy that shows the document unsaved until
     /// the edit is answered.
     Edit(Attachment, DocumentId),
@@ -328,13 +328,20 @@ impl Host {
         match protocol::encode(&ClientMessage::Request { id, request }) {
             Ok(message) => {
                 self.pending.borrow_mut().insert(id, PendingRequest { reply, then });
-                let _ = self.out.try_send(message);
+                self.send_message(message);
             }
             Err(error) => {
                 let _ = reply.try_send(Err(format!("The request could not be sent to {}: {error}", self.machine)));
             }
         }
         answer
+    }
+
+    /// Losing the writer can precede EOF on the reader. Wake all pending callers.
+    fn send_message(&self, message: Value) {
+        if self.out.try_send(message).is_err() {
+            self.end(Ending::because("The remote transport closed"));
+        }
     }
 
     /// Wait until the machine said who it is, and so which protocol it speaks; fails
@@ -454,16 +461,26 @@ impl Host {
         }
         let answer = self.request_then(Request::OpenTunnel { machine: machine.to_string(), hello: protocol::hello() }, Then::OpenTunnel(to));
         let through = Rc::downgrade(self);
+        let opened = Rc::downgrade(&opened);
         runtime::spawn(async move {
             let Ok(Response::Tunnel { tunnel }) = Self::ask(answer).await else {
                 return;
             };
-            opened.set(Some(tunnel));
+            let Some(link) = opened.upgrade() else {
+                if let Some(through) = through.upgrade() {
+                    through.close_tunnel(tunnel);
+                }
+                return;
+            };
+            link.set(Some(tunnel));
             while let Ok(message) = outgoing.recv().await {
                 let Some(through) = through.upgrade() else {
                     break;
                 };
-                let _ = through.out.try_send(protocol::tunnel(tunnel, message));
+                if !through.tunnels.borrow().contains_key(&tunnel) {
+                    break;
+                }
+                through.send_message(protocol::tunnel(tunnel, message));
             }
         })
         .detach();
@@ -472,8 +489,9 @@ impl Host {
     /// The client is done with tunnel `tunnel` through this machine: nothing comes
     /// through it from now on, and the machine closes it.
     pub(crate) fn close_tunnel(&self, tunnel: u64) {
-        self.tunnels.borrow_mut().remove(&tunnel);
-        let _ = self.out.try_send(protocol::close_tunnel(tunnel));
+        if self.tunnels.borrow_mut().remove(&tunnel).is_some() {
+            self.send_message(protocol::close_tunnel(tunnel));
+        }
     }
 
     /// A connection to the agent-chat host there, which starts it when none runs. It
@@ -487,25 +505,33 @@ impl Host {
         } else {
             ANSWER_TIMEOUT
         };
-        let answer = self.request_then(Request::OpenChat, Then::OpenChat(ours.send));
-        let Response::Chat { chat } = self.ask_with_timeout(answer, timeout).await? else {
+        let answer = self.request_then(Request::OpenChat, Then::OpenChat(ours));
+        let Response::Chat { .. } = self.ask_with_timeout(answer, timeout).await? else {
             anyhow::bail!("Unexpected answer to opening a chat");
         };
+        Ok(link)
+    }
+
+    /// The response owns the route even if the opener was cancelled before
+    /// receiving it. In that case the sender is already gone and we close at once.
+    fn route_chat(self: &Rc<Self>, chat: u64, ours: ChatLink) {
+        self.chats.borrow_mut().insert(chat, ours.send);
         let host = Rc::downgrade(self);
         runtime::spawn(async move {
             while let Ok(frame) = ours.receive.recv().await {
                 let Some(host) = host.upgrade() else {
                     return;
                 };
-                let _ = host.out.try_send(protocol::chat(chat, frame));
+                if !host.chats.borrow().contains_key(&chat) {
+                    return;
+                }
+                host.send_message(protocol::chat(chat, frame));
             }
-            if let Some(host) = host.upgrade() {
-                host.chats.borrow_mut().remove(&chat);
-                let _ = host.out.try_send(protocol::close_chat(chat));
+            if let Some(host) = host.upgrade() && host.chats.borrow_mut().remove(&chat).is_some() {
+                host.send_message(protocol::close_chat(chat));
             }
         })
         .detach();
-        Ok(link)
     }
 
     /// Close the project at `path` there; one with unsaved changes only when `discard`
@@ -744,7 +770,7 @@ impl Host {
         })
     }
 
-    fn on_message(&self, message: ServerMessage) {
+    fn on_message(self: &Rc<Self>, message: ServerMessage) {
         match message {
             ServerMessage::Welcome { version, frontend, computer, home, protocol, openings, forms, .. } => {
                 *self.mismatch.borrow_mut() = protocol::mismatch(&version, protocol);
@@ -822,7 +848,7 @@ impl Host {
 
     /// The other machine answered request `id`: the answer does here what the request
     /// said it would, then goes to whoever waits for it.
-    fn on_response(&self, id: u64, result: Result<Response, String>) {
+    fn on_response(self: &Rc<Self>, id: u64, result: Result<Response, String>) {
         let Some(PendingRequest { reply, then }) = self.pending.borrow_mut().remove(&id) else {
             return;
         };
@@ -838,7 +864,7 @@ impl Host {
             Some(Then::OpenTunnel(to)) => self.on_tunnel_opened(to, &result),
             Some(Then::OpenChat(to)) => {
                 if let Ok(Response::Chat { chat }) = &result {
-                    self.chats.borrow_mut().insert(*chat, to);
+                    self.route_chat(*chat, to);
                 }
             }
             Some(Then::Edit(copy, id)) => {
@@ -1268,6 +1294,50 @@ mod tests {
         assert!(old.workspaces.borrow().is_empty());
         assert!(Rc::ptr_eq(copy.read().host().unwrap(), &new));
         assert!(shows(&copy, &there.edit("current.txt")));
+    }
+
+    #[test]
+    fn losing_the_writer_fails_pending_calls_even_if_the_reader_stays_open() {
+        let (out, outgoing) = unbounded();
+        let (_to_host, incoming) = unbounded();
+        let host = Host::start_with("box", out, incoming, Transport::InProcess, Events::default());
+        let first = host.request(protocol::Request::WatchProjects);
+        drop(outgoing);
+        let second = host.request(protocol::Request::WatchMachines);
+        assert!(first.try_recv().unwrap().is_err());
+        assert!(second.try_recv().unwrap().is_err());
+        assert!(host.pending.borrow().is_empty());
+        assert!(host.has_ended());
+    }
+
+    #[test]
+    fn cancelled_openers_release_late_chat_and_tunnel_routes() {
+        let (out, outgoing) = unbounded();
+        let (_to_host, incoming) = unbounded();
+        let host = Host::start_with("box", out, incoming, Transport::InProcess, Events::default());
+        runtime::block_on(async {
+            let close = async {
+                let mut opening = Box::pin(host.open_chat());
+                assert!(smol::future::poll_once(&mut opening).await.is_none());
+                let request = outgoing.recv().await.unwrap();
+                drop(opening);
+                host.on_response(protocol::request_id(&request).unwrap(), Ok(protocol::Response::Chat { chat: 7 }));
+                assert_eq!(outgoing.recv().await.unwrap(), protocol::close_chat(7));
+                assert!(host.chats.borrow().is_empty());
+
+                let nested = Host::connect_through(&host, "box/child", "child", Events::default());
+                let request = outgoing.recv().await.unwrap();
+                drop(nested);
+                host.on_response(protocol::request_id(&request).unwrap(), Ok(protocol::Response::Tunnel { tunnel: 8 }));
+                assert_eq!(outgoing.recv().await.unwrap(), protocol::close_tunnel(8));
+                assert!(host.tunnels.borrow().is_empty());
+            };
+            let timeout = async {
+                runtime::sleep(Duration::from_secs(2)).await;
+                panic!("the remote route was never released");
+            };
+            smol::future::or(close, timeout).await;
+        });
     }
 
     #[test]

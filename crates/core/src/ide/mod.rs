@@ -109,15 +109,16 @@ impl NotRestored {
     }
 
     /// The state file, set aside so the next save does not replace what it holds.
-    fn state(unreadable: &Unreadable) -> Self {
-        let kept = match unreadable.set_aside() {
-            Ok(kept) => format!("It is kept as {}.", kept.display()),
-            Err(error) => format!("It could not be set aside ({error}), so the next change replaces it."),
+    fn state(unreadable: &Unreadable) -> (AppState, Self) {
+        let (state, kept) = match unreadable.set_aside() {
+            Ok(kept) => (AppState::first_start(), format!("It is kept as {}.", kept.display())),
+            Err(error) => (AppState::first(), format!("It could not be set aside ({error}). Settings will stay in memory for this session.")),
         };
-        Self {
+        let notice = Self {
             title: "code-code starts as new",
             message: format!("{} could not be read: {}. {kept}", unreadable.path.display(), unreadable.error),
-        }
+        };
+        (state, notice)
     }
 }
 
@@ -138,7 +139,10 @@ fn kept<T>(restored: anyhow::Result<T>, title: &'static str, not_restored: &mut 
 fn last_session() -> (AppState, Vec<NotRestored>) {
     match AppState::load() {
         Ok(state) => (state, Vec::new()),
-        Err(unreadable) => (AppState::first_start(), vec![NotRestored::state(&unreadable)]),
+        Err(unreadable) => {
+            let (state, notice) = NotRestored::state(&unreadable);
+            (state, vec![notice])
+        }
     }
 }
 

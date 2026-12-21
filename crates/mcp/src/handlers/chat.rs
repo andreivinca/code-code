@@ -362,6 +362,28 @@ mod tests {
     }
 
     #[test]
+    fn a_pending_proposal_follows_a_reordered_project_but_not_a_reopened_one() {
+        let first = Scratch::new("proposal-first");
+        let second = Scratch::new("proposal-second");
+        let ide = Ide::in_memory(Plugins::new(Vec::new(), Vec::new()));
+        let ix = ide.update(|ide| ide.open_project(first.0.clone())).unwrap().index;
+        let other = ide.update(|ide| ide.open_project(second.0.clone())).unwrap().index;
+        let owner = ide.read().projects()[ix].chat_project();
+        let pending = bindings::person_thread(&ide, ix).unwrap();
+        ide.update(|ide| ide.move_project(ix, other));
+        let Proposal::Made(made) = runtime::block_on(pending).unwrap() else {
+            panic!("a folder should use the default workspace");
+        };
+        assert_eq!(made.binding.project_path, owner.path.to_string_lossy());
+
+        let ix = ide.read().owner_index(&owner).unwrap();
+        let pending = bindings::person_thread(&ide, ix).unwrap();
+        ide.update(|ide| ide.close_local_project(ix, true)).unwrap();
+        ide.update(|ide| ide.open_project(first.0.clone())).unwrap();
+        assert!(runtime::block_on(pending).is_err());
+    }
+
+    #[test]
     fn a_persons_new_thread_of_a_git_project_works_in_it_pinned_and_unpinned_without_a_branch() {
         let scratch = Scratch::new("person");
         let git = |args: &[&str]| assert!(std::process::Command::new("git").arg("-C").arg(&scratch.0).args(["-c", "user.name=me", "-c", "user.email=me@here"]).args(args).status().unwrap().success());

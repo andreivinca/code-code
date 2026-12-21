@@ -13,7 +13,6 @@ actions!(
     agentloft,
     [
         Interrupt,
-        Quit,
         ApproveOnce,
         ApproveSession,
         DenyRequest,
@@ -41,6 +40,15 @@ pub fn harness_name(h: &HarnessId) -> &'static str {
     }
 }
 
+/// Capitalize the first Unicode scalar in a model name.
+fn capitalize(word: &str) -> String {
+    let mut chars = word.chars();
+    match chars.next() {
+        Some(first) => first.to_uppercase().collect::<String>() + chars.as_str(),
+        None => String::new(),
+    }
+}
+
 pub(crate) fn pretty_model(id: &str) -> String {
     // Provider-qualified ids (ACP agents): `opencode/iceman-free` → `iceman-free`.
     if let Some((_, name)) = id.rsplit_once('/') {
@@ -50,25 +58,18 @@ pub(crate) fn pretty_model(id: &str) -> String {
         // gpt-5.1-codex → GPT-5.1 Codex
         let mut parts = rest.split('-');
         let version = parts.next().unwrap_or_default();
-        let tail: Vec<String> = parts
-            .map(|w| {
-                let mut c = w.chars();
-                c.next()
-                    .map(|f| f.to_uppercase().collect::<String>() + c.as_str())
-                    .unwrap_or_default()
-            })
-            .collect();
+        let tail: Vec<String> = parts.map(capitalize).collect();
         return format!("GPT-{version} {}", tail.join(" "))
             .trim()
             .to_owned();
     }
     let rest = id.strip_prefix("claude-").unwrap_or(id);
     let mut parts = rest.split('-');
-    let Some(family) = parts.next() else {
+    let Some(family) = parts.next().filter(|part| !part.is_empty()) else {
         return id.to_owned();
     };
     let version: Vec<&str> = parts.take_while(|s| s.len() <= 2).collect();
-    let mut name = family[..1].to_uppercase() + &family[1..];
+    let mut name = capitalize(family);
     if !version.is_empty() {
         name.push(' ');
         name.push_str(&version.join("."));
@@ -133,5 +134,20 @@ fn tilde(path: &str) -> String {
         Ok(rest) if rest.as_os_str().is_empty() => "~".to_owned(),
         Ok(rest) => format!("~/{}", rest.display()),
         Err(_) => path.to_owned(),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::pretty_model;
+
+    #[test]
+    fn model_labels_accept_empty_and_unicode_names_from_agents() {
+        assert_eq!(pretty_model(""), "");
+        assert_eq!(pretty_model("claude-"), "claude-");
+        assert_eq!(pretty_model("écho-2"), "Écho 2");
+        assert_eq!(pretty_model("claude-sonnet-4-5-20250929"), "Sonnet 4.5");
+        assert_eq!(pretty_model("gpt-5.1-codex"), "GPT-5.1 Codex");
+        assert_eq!(pretty_model("provider/模型"), "模型");
     }
 }

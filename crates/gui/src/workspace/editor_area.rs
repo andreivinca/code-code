@@ -5,6 +5,7 @@
 use code_code_core::document;
 use code_code_core::events::DocumentId;
 use code_code_core::workspace::{Command, Document, Reply, SaveError, TabList, Unsaved};
+use code_code_document_ui::Preview;
 use code_code_touch_kit::with_rem_size;
 use gpui_kit::component::diff::Diff;
 use gpui_kit::component::input::{Editor, Escape, Replace, Search};
@@ -15,7 +16,8 @@ use gpui_kit::component::{ActiveTheme as _, Icon, InteractiveElementExt as _, Si
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
 
-use super::editors::{DocView, Preview};
+use super::editors::DocView;
+use super::image_tab::Picture;
 use super::{TabKind, TabStrip, WorkspaceView, query_bar};
 use crate::panels::find_bar::FindBar;
 use crate::theme;
@@ -77,7 +79,7 @@ impl WorkspaceView {
         if let Some(preview) = doc.shown_preview() {
             let rendered = match preview {
                 Preview::Markdown(state) => self.render_markdown_preview(&path, state, cx),
-                Preview::Svg(picture) => div().flex_1().min_h_0().child(self.render_picture(&path, picture, cx)).into_any_element(),
+                Preview::Svg(picture) => div().flex_1().min_h_0().child(self.render_picture(&path, &Picture::Shown(picture.clone()), cx)).into_any_element(),
             };
             return v_flex().size_full().bg(background).children(header).child(rendered).into_any_element();
         }

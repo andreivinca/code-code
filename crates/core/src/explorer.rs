@@ -84,24 +84,37 @@ pub fn folder_of(id: &str) -> Option<PathBuf> {
     path_of(id).filter(|_| kind_of(id) == NodeKind::Folder)
 }
 
+/// A directory entry for the explorer. Links are leaves, even when they point to directories.
+pub struct FolderEntry {
+    pub path: PathBuf,
+    pub name: String,
+    pub is_dir: bool,
+}
+
+/// Share filesystem traversal rules while each plugin chooses what to hide and how to group it.
+pub fn directory_entries(dir: &Path) -> impl Iterator<Item = FolderEntry> {
+    fs::read_dir(dir).into_iter().flatten().filter_map(|entry| {
+        let entry = entry.ok()?;
+        let path = entry.path();
+        let is_dir = entry.file_type().ok()?.is_dir();
+        if !is_dir && code_code_storage::is_partial(&path) {
+            return None;
+        }
+        let name = entry.file_name().to_string_lossy().into_owned();
+        Some(FolderEntry { path, name, is_dir })
+    })
+}
+
 /// The files of a folder project: everything but `.git`, `node_modules` and the folders in `skip`.
-pub fn scan_folder(dir: &Path, skip: &HashSet<PathBuf>) -> Node {
+pub(crate) fn scan_folder(dir: &Path, skip: &HashSet<PathBuf>) -> Node {
     Node { id: dir_id(dir), label: paths::file_name(dir), children: folder_nodes(dir, skip) }
 }
 
 fn folder_nodes(dir: &Path, skip: &HashSet<PathBuf>) -> Vec<Node> {
-    let Ok(entries) = fs::read_dir(dir) else {
-        return Vec::new();
-    };
     let mut dirs = Vec::new();
     let mut files = Vec::new();
-    for entry in entries.flatten() {
-        let path = entry.path();
-        let name = entry.file_name().to_string_lossy().into_owned();
-        let Ok(ft) = entry.file_type() else {
-            continue;
-        };
-        if ft.is_dir() {
+    for FolderEntry { path, name, is_dir } in directory_entries(dir) {
+        if is_dir {
             if name == ".git" || name == "node_modules" || skip.contains(&path) {
                 continue;
             }
@@ -136,7 +149,7 @@ fn find_mut<'a>(node: &'a mut Node, id: &str) -> Option<&'a mut Node> {
 
 /// The name a pasted `name` gets where `taken` names are in use, as Visual Studio
 /// names it: `Program.cs`, else `Program - Copy.cs`, else `Program - Copy (2).cs`, ...
-pub fn paste_name(name: &str, taken: impl Fn(&str) -> bool) -> String {
+pub(crate) fn paste_name(name: &str, taken: impl Fn(&str) -> bool) -> String {
     if !taken(name) {
         return name.to_string();
     }
@@ -189,6 +202,22 @@ mod tests {
 
     fn file(label: &str) -> Node {
         Node { id: format!("f:{label}"), label: label.into(), children: Vec::new() }
+    }
+
+    #[test]
+    fn scans_hide_partial_writes_and_keep_unrelated_files() {
+        let dir = tempfile::tempdir().unwrap();
+        for name in [".code-code-123456abcdef.partial", "notes.code-code-partial", "README"] {
+            fs::write(dir.path().join(name), "").unwrap();
+        }
+        fs::create_dir(dir.path().join("node_modules")).unwrap();
+        fs::create_dir(dir.path().join("src")).unwrap();
+        #[cfg(unix)]
+        std::os::unix::fs::symlink(dir.path(), dir.path().join("src/back")).unwrap();
+        let root = scan_folder(dir.path(), &HashSet::new());
+        assert_eq!(root.children.iter().map(|n| n.label.as_str()).collect::<Vec<_>>(), ["src", "notes.code-code-partial", "README"]);
+        #[cfg(unix)]
+        assert_eq!(kind_of(&root.children[0].children[0].id), NodeKind::File);
     }
 
     #[test]

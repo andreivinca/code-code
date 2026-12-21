@@ -1,7 +1,7 @@
 [workspace]
-members = ["crates/checkout", "crates/core", "crates/chat", "crates/mcp", "crates/gui", "crates/terminal-ui", "crates/plugins/dotnet", "crates/plugins/nodejs", "crates/plugins/go", "crates/plugins/rust", "crates/plugins/remote", "crates/remote-protocol", "crates/remote-client", "crates/touch-kit", "crates/plugins/sql", "crates/agent-chat/core", "crates/agent-chat/protocol", "crates/agent-chat/harness-acp", "crates/agent-chat/harness-codex", "crates/agent-chat/connect", "crates/agent-chat/chat-ui", "crates/agent-chat/host", "crates/agent-chat/workspace-hack", "mobile/rust", "mobile/android"]
+members = ["crates/checkout", "crates/storage", "crates/core", "crates/chat", "crates/mcp", "crates/gui", "crates/document-ui", "crates/form-ui", "crates/terminal-ui", "crates/plugins/dotnet", "crates/plugins/nodejs", "crates/plugins/go", "crates/plugins/rust", "crates/plugins/remote", "crates/remote-protocol", "crates/remote-client", "crates/touch-kit", "crates/plugins/sql", "crates/agent-chat/core", "crates/agent-chat/protocol", "crates/agent-chat/harness-acp", "crates/agent-chat/harness-codex", "crates/agent-chat/connect", "crates/agent-chat/chat-ui", "crates/agent-chat/host", "crates/agent-chat/workspace-hack", "mobile/rust", "mobile/android"]
 # Plain `cargo build` and `cargo test` cover the engine, the MCP server and the UI too.
-default-members = [".", "crates/checkout", "crates/core", "crates/chat", "crates/mcp", "crates/gui", "crates/terminal-ui", "crates/plugins/dotnet", "crates/plugins/nodejs", "crates/plugins/go", "crates/plugins/rust", "crates/plugins/remote", "crates/remote-protocol", "crates/remote-client", "crates/touch-kit", "crates/plugins/sql", "crates/agent-chat/core", "crates/agent-chat/protocol", "crates/agent-chat/harness-acp", "crates/agent-chat/harness-codex", "crates/agent-chat/connect", "crates/agent-chat/chat-ui", "crates/agent-chat/host"]
+default-members = [".", "crates/checkout", "crates/storage", "crates/core", "crates/chat", "crates/mcp", "crates/gui", "crates/document-ui", "crates/form-ui", "crates/terminal-ui", "crates/plugins/dotnet", "crates/plugins/nodejs", "crates/plugins/go", "crates/plugins/rust", "crates/plugins/remote", "crates/remote-protocol", "crates/remote-client", "crates/touch-kit", "crates/plugins/sql", "crates/agent-chat/core", "crates/agent-chat/protocol", "crates/agent-chat/harness-acp", "crates/agent-chat/harness-codex", "crates/agent-chat/connect", "crates/agent-chat/chat-ui", "crates/agent-chat/host"]
 resolver = "3"
 
 [workspace.package]
@@ -11,10 +11,13 @@ license = "Apache-2.0"
 publish = false
 
 [workspace.dependencies]
+code-code-storage = { path = "crates/storage" }
 code-code-checkout = { path = "crates/checkout" }
 code-code-core = { path = "crates/core" }
 code-code-chat = { path = "crates/chat" }
 code-code-mcp = { path = "crates/mcp" }
+code-code-document-ui = { path = "crates/document-ui" }
+code-code-form-ui = { path = "crates/form-ui" }
 code-code-terminal-ui = { path = "crates/terminal-ui" }
 code-code-gui = { path = "crates/gui" }
 code-code-dotnet = { path = "crates/plugins/dotnet" }

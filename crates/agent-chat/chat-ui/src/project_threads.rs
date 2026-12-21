@@ -12,7 +12,7 @@ use std::rc::Rc;
 
 use loft_protocol::{HarnessId, IdeBinding, Request, Thread, ThreadId, WorkIn};
 
-use crate::store::{AppStore, ConnState, StoreEvent};
+use crate::store::{AppStore, StoreEvent};
 use gpui_kit::{App, AsyncApp, Context, Task, WeakEntity};
 use loft_client::Client;
 
@@ -138,6 +138,15 @@ impl Making {
     }
 }
 
+/// Waiting for the workspace snapshot or the plugin, asking the user, waiting
+/// to deliver their exact choice after reconnect, or waiting for the host's reply.
+pub(crate) enum PendingCreation {
+    Waiting(NewThreadRequest),
+    Configuring(String),
+    Configured(NewThreadRequest, Making),
+    Starting(String),
+}
+
 impl AppStore {
     /// The chat's scope: whose threads it lists and makes.
     pub fn scope(&self) -> &ChatScope {
@@ -148,11 +157,7 @@ impl AppStore {
     /// on; a gesture that waited for it is carried out now.
     pub fn set_creation(&mut self, creation: CreationState, cx: &mut Context<Self>) {
         self.creation = creation;
-        if self.creation != CreationState::Loading
-            && let Some(request) = self.pending.take()
-        {
-            self.make_thread(request, cx);
-        }
+        self.resume_creation(cx);
         cx.notify();
     }
 
@@ -161,21 +166,26 @@ impl AppStore {
         &self.creation
     }
 
-    /// Make the thread the user's gesture `request` asked for, as the chat's scope
-    /// says: a project's as its [`CreationState`] says, waiting while it is not known.
-    pub(crate) fn make_thread(&mut self, request: NewThreadRequest, cx: &mut Context<Self>) {
-        // The initial snapshot forgets selections absent from its thread list.
-        // Creating a draft before it arrives can lose the new selection.
+    /// Only a new snapshot or plugin answer can unblock a waiting gesture.
+    /// Neither may repeat a prompt or a request already sent to the host.
+    pub(crate) fn resume_creation(&mut self, cx: &mut Context<Self>) {
         if !self.ws_ready {
-            self.pending = Some(request);
             return;
         }
+        let request = match self.pending.take() {
+            Some(PendingCreation::Waiting(request)) => request,
+            Some(PendingCreation::Configured(request, making)) => return self.start(request, making, cx),
+            other => {
+                self.pending = other;
+                return;
+            }
+        };
         let making = match &self.scope {
             ChatScope::Standalone => Making::Unbound,
             ChatScope::Lead => Making::Lead,
             ChatScope::Project { .. } => match &self.creation {
                 CreationState::Loading => {
-                    self.pending = Some(request);
+                    self.pending = Some(PendingCreation::Waiting(request));
                     return;
                 }
                 CreationState::Ready { binding, pinned } => Making::Bound {
@@ -183,6 +193,7 @@ impl AppStore {
                     pinned: *pinned,
                 },
                 CreationState::Asks => {
+                    self.pending = Some(PendingCreation::Configuring(request.request_id.clone()));
                     cx.emit(StoreEvent::ConfigureThread { request });
                     return;
                 }
@@ -196,6 +207,18 @@ impl AppStore {
         self.start(request, making, cx);
     }
 
+    /// A slow plugin answer belongs only to the gesture that opened the form.
+    pub fn configuring(&self, request: &NewThreadRequest) -> bool {
+        matches!(&self.pending, Some(PendingCreation::Configuring(id)) if id == &request.request_id)
+    }
+
+    pub fn cancel_configuration(&mut self, request: &NewThreadRequest, cx: &mut Context<Self>) {
+        if self.configuring(request) {
+            self.pending = None;
+            cx.notify();
+        }
+    }
+
     /// Make the thread of `request`, bound to `binding`, as the user configured it in
     /// the program showing the chat ([`StoreEvent::ConfigureThread`]); `pinned` as
     /// [`CreationState::Ready`] says.
@@ -206,32 +229,36 @@ impl AppStore {
         pinned: bool,
         cx: &mut Context<Self>,
     ) {
-        self.start(request, Making::Bound { binding, pinned }, cx);
+        if self.configuring(&request) {
+            self.pending = Some(PendingCreation::Configured(request, Making::Bound { binding, pinned }));
+            self.resume_creation(cx);
+        }
     }
 
     /// Make the thread of `request` as `making` says, then show it with the agent the
     /// user picked last; while the chat is not connected, the gesture waits for it.
     fn start(&mut self, request: NewThreadRequest, making: Making, cx: &mut Context<Self>) {
-        if self.conn != ConnState::Connected {
-            self.pending = Some(request);
-            return;
-        }
         let request_id = request.request_id.clone();
         let agent = request.harness.clone();
         let Some(starting) = self.starting(request, making) else {
             return;
         };
+        self.pending = Some(PendingCreation::Starting(request_id.clone()));
         cx.spawn(async move |this: WeakEntity<Self>, cx: &mut AsyncApp| {
             let started = starting.await.map_err(anyhow::Error::from).flatten();
-            let _ = this.update(cx, |store, cx| match started {
-                Ok((id, default)) => {
-                    store.apply_choice(&id, &agent, default, cx);
-                    if store.wants_creation(&request_id) {
+            let _ = this.update(cx, |store, cx| {
+                if !matches!(&store.pending, Some(PendingCreation::Starting(id)) if id == &request_id) {
+                    return;
+                }
+                store.pending = None;
+                match started {
+                    Ok((id, default)) => {
+                        store.apply_choice(&id, &agent, default, cx);
                         store.select_thread(id.clone(), cx);
                         cx.emit(StoreEvent::ThreadCreated { thread_id: id });
                     }
+                    Err(err) => store.fail(format!("Couldn't start the thread: {err:#}"), cx),
                 }
-                Err(err) => store.fail(format!("Couldn't start the thread: {err:#}"), cx),
             });
         })
         .detach();

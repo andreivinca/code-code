@@ -7,7 +7,7 @@ use std::path::Path;
 
 use agent_chat_ui::active::{ActiveDot, ActiveThread, ThreadSet, is_working};
 use agent_chat_ui::project_threads::ChatScope;
-use agent_chat_ui::store::{AppStore, Open};
+use agent_chat_ui::store::{AppStore, ChatDefaults};
 use code_code_chat::link::Opener;
 use code_code_chat::runtime;
 use code_code_chat::threads::DEFAULT_AGENT;
@@ -44,8 +44,8 @@ impl AgentWatch {
                 continue;
             }
             let place = self.opener.place(machine.clone());
-            let open = Open::List { dir, harness: HarnessId(DEFAULT_AGENT.to_string()) };
-            let store = cx.new(|cx| AppStore::new(runtime::handle(), place, open, ChatScope::Standalone, cx));
+            let defaults = ChatDefaults { dir, harness: HarnessId(DEFAULT_AGENT.to_string()) };
+            let store = cx.new(|cx| AppStore::new(runtime::handle(), place, defaults, ChatScope::Standalone, cx));
             let changed = cx.observe(&store, |_, _, cx| cx.notify());
             self.hosts.insert(machine, Watched { store, _changed: changed });
         }
@@ -58,7 +58,7 @@ impl AgentWatch {
     /// How many agents work now, on all the machines watched: in a turn, or waiting on an
     /// approval.
     pub(super) fn working(&self, cx: &App) -> usize {
-        self.hosts.values().map(|watched| watched.store.read(cx).workspace.threads.iter().filter(|thread| is_working(&thread.status)).count()).sum()
+        self.hosts.values().map(|watched| watched.store.read(cx).workspace.threads.iter().filter(|thread| is_working(thread.status)).count()).sum()
     }
 
     /// The row highlights the selected thread, so every dot shows agent status.

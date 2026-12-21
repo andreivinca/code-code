@@ -80,6 +80,21 @@ pub enum FileView {
     Preview,
 }
 
+impl FileView {
+    /// Text documents with a renderer open in preview on every frontend.
+    pub fn initial(path: &Path) -> Option<Self> {
+        document::preview_kind(path).map(|_| Self::Preview)
+    }
+
+    /// The other side of the Source / Preview switch.
+    pub fn toggled(self) -> Self {
+        match self {
+            Self::Source => Self::Preview,
+            Self::Preview => Self::Source,
+        }
+    }
+}
+
 /// What a document tab shows: a file to edit, an image, or a file's git changes (read-only).
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub enum Content {
@@ -386,8 +401,10 @@ impl Document {
 /// How a document of `content` showing the file `path` shows it: as it did
 /// (`current`) or rendered while it can be shown rendered, and `None` otherwise.
 fn file_view_for(path: &Path, content: &Content, current: Option<FileView>) -> Option<FileView> {
-    let rendered = matches!(content, Content::Text { .. }) && document::has_preview(path);
-    rendered.then(|| current.unwrap_or(FileView::Preview))
+    match content {
+        Content::Text { .. } => FileView::initial(path).map(|initial| current.unwrap_or(initial)),
+        _ => None,
+    }
 }
 
 impl TabList<Document> {

@@ -11,6 +11,7 @@ name = "agent-chat-host"
 path = "src/main.rs"
 
 [dependencies]
+code-code-storage.workspace = true
 agent-chat-core.workspace = true
 loft-protocol.workspace = true
 loft-config.workspace = true
@@ -24,15 +25,11 @@ tokio.workspace = true
 tokio-util.workspace = true
 futures.workspace = true
 bytes.workspace = true
-serde.workspace = true
 serde_json.workspace = true
 anyhow.workspace = true
 tracing.workspace = true
 tracing-subscriber.workspace = true
 clap.workspace = true
-
-[dev-dependencies]
-tempfile.workspace = true
 
 # Unsafe code is denied, as in Agentloft's crates.
 [lints.rust]

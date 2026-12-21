@@ -1,0 +1,128 @@
+//! Opening files from the project's Explorer on a scripted machine.
+
+use super::*;
+
+const SVG: &str = r#"<svg xmlns="http://www.w3.org/2000/svg" width="32" height="32"><circle cx="16" cy="16" r="15"/></svg>"#;
+
+fn explorer(files: &[(&str, &[u8])], cx: &mut TestAppContext) -> Fixture {
+    let fixture = Fixture::for_navigation(cx);
+    let project = fixture.the_project_named(PROJECT);
+    for (name, bytes) in files {
+        std::fs::write(project.dir.join(name), bytes).unwrap();
+    }
+    fixture.ask(Ask::Project { machine: fixture.profile.id.clone(), project }, cx);
+    fixture.open_page("explorer", cx);
+    fixture
+}
+
+#[gpui_kit::test]
+fn markdown_and_svg_open_rendered_and_switch_without_another_read(cx: &mut TestAppContext) {
+    let fixture = explorer(&[("guide.MARKDOWN", b"# A title\n\nSome **text**"), ("icon.svg", SVG.as_bytes())], cx);
+    for (row, preview) in [("explorer-guide.MARKDOWN", "file-markdown"), ("explorer-icon.svg", "file-image")] {
+        fixture.tap(row, cx);
+        fixture.wait(preview, false, cx);
+        let reads = fixture.machine.calls("read_file");
+        assert!(!fixture.shows(&"file-lines".into(), cx));
+        fixture.tap("file-source", cx);
+        fixture.wait("file-lines", false, cx);
+        assert!(!fixture.shows(&preview.into(), cx));
+        fixture.tap("file-preview", cx);
+        fixture.wait(preview, false, cx);
+        assert_eq!(fixture.machine.calls("read_file"), reads);
+        fixture.tap("back", cx);
+        fixture.wait(row, false, cx);
+    }
+}
+
+#[gpui_kit::test]
+fn markdown_loads_inline_pictures_once_from_the_machine(cx: &mut TestAppContext) {
+    let guide = b"![Logo](logo.png)\n\n![Logo again](logo.png)\n\n![Icon](icon.svg)\n\n![Outside](../private.png)";
+    let fixture = explorer(&[("intro.md", guide), ("icon.svg", SVG.as_bytes()), ("logo.png", IMAGE)], cx);
+    fixture.tap("explorer-intro.md", cx);
+    fixture.wait("file-markdown", false, cx);
+    fixture.wait_until("both inline pictures", || fixture.machine.calls("read_file") >= 3, cx);
+    fixture.tap("file-source", cx);
+    fixture.tap("file-preview", cx);
+    fixture.wait("file-markdown", false, cx);
+    fixture.settle(cx);
+    assert_eq!(fixture.machine.calls("read_file"), 3);
+}
+
+#[gpui_kit::test]
+fn a_markdown_link_opens_a_sibling_file_and_back_returns_to_the_preview(cx: &mut TestAppContext) {
+    let fixture = explorer(&[("links.md", b"[Open the diagram](diagram.svg#one)"), ("diagram.svg", SVG.as_bytes())], cx);
+    fixture.tap("explorer-links.md", cx);
+    fixture.wait("file-markdown", false, cx);
+    fixture.finish_page_entrance(cx);
+    let link = cx.update_window(fixture.window, |_, window, _| {
+        let area = window.find("file-markdown").bounds();
+        gpui_kit::point(area.left() + gpui_kit::px(36.), area.top() + gpui_kit::px(24.))
+    }).unwrap();
+    for event in tap_events(link) {
+        cx.update_window(fixture.window, |_, window, cx| window.dispatch_event(event, cx)).unwrap();
+    }
+    fixture.wait("file-image", false, cx);
+    fixture.tap("back", cx);
+    fixture.wait("file-markdown", false, cx);
+    assert_eq!(fixture.machine.calls("read_file"), 2);
+}
+
+#[gpui_kit::test]
+fn a_raster_file_zooms_around_the_center_without_another_read(cx: &mut TestAppContext) {
+    let fixture = explorer(&[("logo.PNG", IMAGE)], cx);
+    fixture.tap("explorer-logo.PNG", cx);
+    fixture.wait("file-image", false, cx);
+    fixture.finish_page_entrance(cx);
+    let bounds = |cx: &mut TestAppContext| cx.update_window(fixture.window, |_, window, cx| {
+        window.render_frame(cx);
+        window.find("image-canvas").bounds()
+    }).unwrap();
+    let fit = bounds(cx);
+    assert!(fit.size.width > gpui_kit::px(100.) && fit.size.height > gpui_kit::px(100.));
+    fixture.tap("image-more", cx);
+    let large = bounds(cx);
+    assert_eq!(large.size.width, fit.size.width * 2.);
+    assert_eq!(large.size.height, fit.size.height * 2.);
+    assert_eq!(large.center(), fit.center());
+    fixture.scroll(TouchPhase::Started, 0., cx);
+    fixture.scroll(TouchPhase::Moved, -42., cx);
+    fixture.scroll(TouchPhase::Ended, 0., cx);
+    assert!(bounds(cx).top() < large.top());
+    fixture.tap("image-less", cx);
+    assert_eq!(bounds(cx), fit);
+    assert!(!fixture.shows(&"file-source".into(), cx));
+    assert_eq!(fixture.machine.calls("read_file"), 1);
+    fixture.tap("back", cx);
+    fixture.wait("explorer-logo.PNG", false, cx);
+}
+
+#[gpui_kit::test]
+fn changes_opens_the_current_picture_for_an_added_image(cx: &mut TestAppContext) {
+    let fixture = explorer(&[("logo.png", IMAGE)], cx);
+    fixture.tap(destination("changes"), cx);
+    fixture.tap("change-1", cx);
+    fixture.wait("file-image", false, cx);
+    assert_eq!(fixture.machine.calls("read_file"), 1);
+    fixture.tap("back", cx);
+    fixture.wait("change-1", false, cx);
+}
+
+#[gpui_kit::test]
+fn an_invalid_svg_can_still_be_read_as_source(cx: &mut TestAppContext) {
+    let fixture = explorer(&[("broken.svg", b"<svg")], cx);
+    fixture.tap("explorer-broken.svg", cx);
+    fixture.wait("image-error", false, cx);
+    fixture.tap("file-source", cx);
+    fixture.wait("file-lines", false, cx);
+}
+
+#[gpui_kit::test]
+fn an_html_file_opens_in_the_browser_only_when_asked(cx: &mut TestAppContext) {
+    let fixture = explorer(&[("page.htm", b"<p>Phone preview</p>")], cx);
+    fixture.tap("explorer-page.htm", cx);
+    fixture.wait("file-lines", false, cx);
+    assert!(cx.opened_url().is_none());
+    fixture.tap("file-browser", cx);
+    assert!(cx.opened_url().unwrap().starts_with("http://127.0.0.1:"));
+    assert_eq!(fixture.machine.calls("read_file"), 1);
+}

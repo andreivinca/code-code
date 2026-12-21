@@ -7,7 +7,7 @@ use std::future::Future;
 use std::path::{Path, PathBuf};
 use std::rc::Rc;
 
-use agent_chat_connect::{start_bound_thread, start_lead_thread, thread_workspace};
+use agent_chat_connect::{start_bound_thread, thread_workspace};
 use code_code_core::Ide;
 use code_code_core::chat::ChatLink;
 use code_code_core::ide::{BindingState, ThreadBinding, ThreadCheckout};
@@ -155,15 +155,22 @@ where
 /// Fails, saying why, when the default workspace cannot be had now; it never falls back
 /// to another one.
 pub fn person_thread(ide: &Model<Ide>, ix: usize) -> anyhow::Result<LocalFuture<anyhow::Result<Proposal>>> {
+    let generation = ide.read().projects().get(ix).ok_or_else(|| anyhow::anyhow!("No project {ix}"))?.generation();
     let listing = thread_choices(ide, ix)?;
     let (ide, remote) = (ide.clone(), remote_of(ide, ix));
     Ok(Box::pin(async move {
-        let configure = |choice| async move { configure_thread(&ide, ix, choice, FormValues::new())?.await };
+        let choices = listing.await?;
+        let ix = ide.read().project_by_generation(generation)?;
+        let configure = |choice| async {
+            configure_thread(&ide, ix, choice, FormValues::new())?.await
+        };
         let default = || async move {
             let remote = remote.ok_or_else(|| anyhow::anyhow!("This project's choices could not be listed"))?;
             remote.new_thread().await
         };
-        proposal(listing.await?, configure, default).await
+        let proposed = proposal(choices, configure, default).await?;
+        ide.read().project_by_generation(generation)?;
+        Ok(proposed)
     }))
 }
 
@@ -177,30 +184,7 @@ pub async fn record(link: ChatLink, thread: String) -> anyhow::Result<ThreadReco
     .await
 }
 
-/// A new thread of a machine's Lead with `agent`, its agents working in `dir`.
-pub async fn create_lead(link: ChatLink, dir: String, agent: String) -> anyhow::Result<ThreadRecord> {
-    runtime::run(async move {
-        let client = connect(link).await?;
-        let made = start_lead_thread(&client, dir, HarnessId(agent)).await?;
-        Ok(record_of(&made))
-    })
-    .await
-}
-
-/// A new thread with `agent` of the chat in folder `dir`, working where `prepared` says.
-/// `request` names the gesture that makes it: sent again with it, the host answers the
-/// thread it made.
-pub async fn create(link: ChatLink, dir: String, agent: String, prepared: PreparedThread, request: String) -> anyhow::Result<ThreadRecord> {
-    runtime::run(async move {
-        let client = connect(link).await?;
-        let made = make(&client, dir, HarnessId(agent), &prepared, request).await?;
-        Ok(record_of(&made))
-    })
-    .await
-}
-
-/// A new thread with `agent` of the chat in folder `dir`, made by `client` as [`create`]
-/// says.
+/// Make the bound thread for this request on the caller's existing connection.
 pub(crate) async fn make(client: &Client, dir: String, agent: HarnessId, prepared: &PreparedThread, request: String) -> anyhow::Result<Thread> {
     start_bound_thread(client, dir, agent, ide_binding(prepared, request)).await
 }

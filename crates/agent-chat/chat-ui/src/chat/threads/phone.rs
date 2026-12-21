@@ -49,7 +49,7 @@ impl ChatView {
     /// The list as a phone shows it: a group with the row that starts a new
     /// thread, then the active threads and the closed ones, each in a group
     /// under its heading when any is active.
-    pub(super) fn phone_list(&self, listing: &Listing, p: &Palette, cx: &mut Context<Self>) -> AnyElement {
+    pub(super) fn phone_list(&self, listing: &Listing, p: &Palette, cx: &Context<Self>) -> AnyElement {
         let mut page = v_flex().px(LG).pt(LG).pb(XL).gap(SM);
         if !listing.searching {
             page = page.child(group(vec![self.phone_new_thread_row(p, cx)], p));
@@ -70,20 +70,19 @@ impl ChatView {
     }
 
     /// The rows of `threads`, in one group.
-    fn phone_group(&self, threads: &[&Thread], listing: &Listing, p: &Palette, cx: &mut Context<Self>) -> AnyElement {
+    fn phone_group(&self, threads: &[&Thread], listing: &Listing, p: &Palette, cx: &Context<Self>) -> AnyElement {
         let rows = threads.iter().enumerate().map(|(ix, thread)| self.phone_row(thread, (ix, threads.len()), listing, p, cx)).collect::<Vec<_>>();
         group(rows, p)
     }
 
     /// The row of `thread`: its agent in a circle tinted by its state, its
-    /// title over its project, how many files it changed, its state, and a
+    /// title, how many files it changed, its state, and a
     /// button that closes it when it is active; `(ix, count)`: where it is in
     /// its group.
-    fn phone_row(&self, thread: &Thread, (ix, count): (usize, usize), listing: &Listing, p: &Palette, cx: &mut Context<Self>) -> AnyElement {
+    fn phone_row(&self, thread: &Thread, (ix, count): (usize, usize), listing: &Listing, p: &Palette, cx: &Context<Self>) -> AnyElement {
         let id = thread.id.clone();
         let tone = tone(thread, p);
-        let title = div().truncate().text_size(TITLE_SIZE).font_weight(FontWeight::MEDIUM).text_color(p.foreground).child(row_title(thread));
-        let project = listing.project(thread).map(|project| div().truncate().text_size(DETAIL_SIZE).text_color(p.muted_foreground).child(project.name.clone()));
+        let title = div().truncate().text_size(TITLE_SIZE).font_weight(FontWeight::MEDIUM).text_color(p.foreground).child(row_title(thread).to_owned());
         let changes = self.changes_mark(thread, p).map(|mark| mark.text_size(DETAIL_SIZE).test_support());
         let close = listing.is_active(thread).then(|| self.close_button(thread, p, cx));
         let content = h_flex()
@@ -94,7 +93,7 @@ impl ChatView {
             .items_center()
             .when(listing.is_selected(thread), |d| d.bg(p.selected))
             .child(circle(tone).child(agent_logo(thread.harness.as_str(), ICON_SIZE, p)))
-            .child(v_flex().flex_1().min_w_0().child(title).children(project))
+            .child(v_flex().flex_1().min_w_0().child(title))
             .children(changes)
             .child(div().flex_none().child(state(thread, tone, p)))
             .children(close)
@@ -110,7 +109,7 @@ impl ChatView {
     }
 
     /// The button of an active thread's row that closes the thread.
-    fn close_button(&self, thread: &Thread, p: &Palette, cx: &mut Context<Self>) -> AnyElement {
+    fn close_button(&self, thread: &Thread, p: &Palette, cx: &Context<Self>) -> AnyElement {
         let id = thread.id.clone();
         div()
             .id(SharedString::from(format!("close-thread-{}", thread.id)))
@@ -132,7 +131,7 @@ impl ChatView {
     }
 
     /// The row that starts a new thread: a plus in the accent's circle.
-    fn phone_new_thread_row(&self, p: &Palette, cx: &mut Context<Self>) -> AnyElement {
+    fn phone_new_thread_row(&self, p: &Palette, cx: &Context<Self>) -> AnyElement {
         let content = h_flex()
             .pl(MD)
             .pr(SM)

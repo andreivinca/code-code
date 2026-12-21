@@ -262,7 +262,7 @@ impl WorkspaceView {
         );
     }
 
-    /// The first plugin's open command (`Open Solution...`), for its key.
+    /// The first plugin's open command (`Open .net Solution...`), for its key.
     fn on_open_project_file(&mut self, _: &OpenProjectFile, window: &mut Window, cx: &mut Context<Self>) {
         if let Some(opening) = self.open_commands.first().cloned() {
             self.prompt_open_project_file(&opening, window, cx);

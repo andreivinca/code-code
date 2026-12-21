@@ -3,7 +3,10 @@
 
 use std::path::Path;
 
+use base64::Engine as _;
+use base64::engine::general_purpose::STANDARD as BASE64;
 use code_code_core::events::DocumentId;
+use code_code_core::{document, runtime};
 use code_code_core::workspace::{FileView, SaveError, SaveFailure, Unsaved, Workspace, WorkspaceState as _};
 use serde_json::{Value, json};
 
@@ -13,8 +16,14 @@ use crate::ToolArgs;
 /// Lines `read_file` returns when the call does not say.
 const DEFAULT_LINE_COUNT: usize = 2000;
 
-pub(super) fn read_file(target: &Target, args: &ToolArgs) -> anyhow::Result<Value> {
+pub(super) async fn read_file(target: &Target, args: &ToolArgs) -> anyhow::Result<Value> {
     let (path, workspace) = target.file(args)?;
+    if args.boolean("image", false)? {
+        return runtime::background(move || {
+            let bytes = document::read_image(&path)?;
+            Ok(json!({ "path": path, "image_base64": BASE64.encode(bytes) }))
+        }).await;
+    }
     let (text, unsaved) = workspace.read().file_text(&path)?;
     let lines: Vec<&str> = text.lines().collect();
     let start = args.count("start_line").unwrap_or(1).max(1);

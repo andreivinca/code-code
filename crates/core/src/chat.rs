@@ -16,7 +16,7 @@ use crate::paths::{find_program, program_name};
 use crate::process::windowless;
 
 /// The program that runs the agents, shipped beside code-code.
-pub const HOST_PROGRAM: &str = "agent-chat-host";
+const HOST_PROGRAM: &str = "agent-chat-host";
 
 /// The largest frame read off the host's bridge, as the host's own clients take them.
 const MAX_FRAME: usize = 256 * 1024 * 1024;
@@ -93,7 +93,7 @@ fn write_frames(stdin: ChildStdin, from: &Receiver<String>, mut child: Child) {
 
 /// The next frame: its length as four bytes, big-endian, then its text. `None` once
 /// the stream has ended.
-pub fn read_frame(input: &mut impl Read) -> io::Result<Option<String>> {
+fn read_frame(input: &mut impl Read) -> io::Result<Option<String>> {
     let mut length = [0; 4];
     match input.read_exact(&mut length) {
         Ok(()) => {}
@@ -110,7 +110,7 @@ pub fn read_frame(input: &mut impl Read) -> io::Result<Option<String>> {
 }
 
 /// Write `frame` as [`read_frame`] reads it.
-pub fn write_frame(out: &mut impl Write, frame: &str) -> io::Result<()> {
+fn write_frame(out: &mut impl Write, frame: &str) -> io::Result<()> {
     let length = u32::try_from(frame.len()).map_err(|_| io::Error::new(io::ErrorKind::InvalidInput, "a frame too large to send"))?;
     out.write_all(&length.to_be_bytes())?;
     out.write_all(frame.as_bytes())?;

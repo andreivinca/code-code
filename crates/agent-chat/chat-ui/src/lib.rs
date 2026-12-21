@@ -1,6 +1,6 @@
 //! The chat's GPUI views, taken from Agentloft's `loft-ui`: the thread's
 //! timeline (`items.rs`), its approvals and questions (`ask.rs`) and what
-//! they need, in a window of their own (`chat.rs`). All state comes from
+//! they need, embedded in the desktop and phone (`chat.rs`). All state comes from
 //! `agent-chat-host` through [`store::AppStore`].
 
 pub mod active;
@@ -47,7 +47,6 @@ mod spinner;
 #[allow(dead_code)]
 pub mod store;
 pub mod theme;
-pub mod themes;
 // Copied from Agentloft with little or no change: the parts only its full app
 // uses stay, so taking a newer version stays a copy.
 #[allow(dead_code)]

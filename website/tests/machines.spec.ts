@@ -1,7 +1,7 @@
 import { expect, test } from "@playwright/test";
 
 const projectActions = [
-  "Open Solution...",
+  "Open .net Solution...",
   "Open Folder...",
   "Add SQL Server...",
 ];

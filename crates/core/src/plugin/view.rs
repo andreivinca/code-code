@@ -31,7 +31,7 @@ impl Form {
     /// Fail, naming the field, when a required field that `values` show is empty.
     pub fn ensure_required(&self, values: &FormValues) -> anyhow::Result<()> {
         for field in self.fields.iter().filter(|field| field.required) {
-            let shown = field.shown_when.as_ref().is_none_or(|(other, value)| values.get(other) == Some(value));
+            let shown = field.applies(values);
             anyhow::ensure!(!shown || values.get(&field.id).is_some_and(|value| !value.trim().is_empty()), "{} is required", field.label);
         }
         Ok(())
@@ -86,6 +86,11 @@ impl FormField {
     pub fn required(mut self) -> Self {
         self.required = true;
         self
+    }
+
+    /// The condition shared by the form's controls and required-field validation.
+    pub fn applies(&self, values: &FormValues) -> bool {
+        self.shown_when.as_ref().is_none_or(|(other, value)| values.get(other) == Some(value))
     }
 
     pub fn shown_when(mut self, field: &str, value: &str) -> Self {

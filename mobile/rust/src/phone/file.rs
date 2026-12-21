@@ -1,17 +1,22 @@
-//! A Git patch or a read-only file with line numbers.
+//! A Git patch, a picture or a read-only file with its preview.
+
+mod preview;
 
 use std::path::Path;
+use std::sync::Arc;
 
 use code_code_core::{document, paths};
-use code_code_touch_kit::{TOUCH_TARGET, source_editor};
+use code_code_document_ui::source_editor;
+use code_code_touch_kit::TOUCH_TARGET;
 use gpui_kit::assets::IconName;
 use gpui_kit::component::diff::{Diff, DiffFile, DiffParseOptions, DiffState};
 use gpui_kit::component::input::{Editor, EditorState};
 use gpui_kit::component::{h_flex, v_flex};
-use gpui_kit::{AnyElement, AppContext as _, Context, Entity, EventEmitter, Global, InteractiveElement as _, IntoElement, ParentElement as _, Render, SharedString, Styled as _, Task, TestSupportExt as _, Window, div};
+use gpui_kit::{AnyElement, AppContext as _, Context, Entity, EventEmitter, Global, Image, InteractiveElement as _, IntoElement, ParentElement as _, Render, SharedString, Styled as _, Task, TestSupportExt as _, Window, div, img};
 use gpui_material_symbols::Symbol;
 
-use super::{Ask, PhoneScreen, ui};
+use super::{Ask, PhoneScreen, image, ui};
+use preview::TextFile;
 use crate::machine::Machine;
 use crate::phone::colors::Palette;
 use crate::tools::{self, FileText, Target};
@@ -32,6 +37,7 @@ pub(super) struct FileScreen {
     source: Source,
     path: String,
     shown: Shown,
+    zoom: image::Zoom,
     /// The read of the file, on its way; it stops when the screen goes.
     reading: Option<Task<()>>,
 }
@@ -39,13 +45,15 @@ pub(super) struct FileScreen {
 /// What the screen shows.
 enum Shown {
     Loading,
-    File { editor: Entity<EditorState>, unsaved: bool },
+    File(TextFile),
+    Image(Arc<Image>),
     Diff { info: tools::Diff, view: PatchView },
     Failed(String),
 }
 
 enum Loaded {
     File(FileText),
+    Image(Image),
     Diff(tools::Diff),
 }
 
@@ -70,7 +78,7 @@ impl FileScreen {
     }
 
     fn open(machine: Entity<Machine>, source: Source, path: String, window: &mut Window, cx: &mut Context<Self>) -> Self {
-        let mut screen = Self { machine, source, path, shown: Shown::Loading, reading: None };
+        let mut screen = Self { machine, source, path, shown: Shown::Loading, zoom: image::Zoom::default(), reading: None };
         screen.load(window, cx);
         screen
     }
@@ -81,6 +89,9 @@ impl FileScreen {
         let reading = self.machine.read(cx).with_session(move |session| async move {
             match source {
                 Source::Diff { target, lines } => tools::git_diff(session, target, path, lines).await.map(Loaded::Diff),
+                Source::File(target) if document::is_image(Path::new(&path)) => {
+                    preview::read_image(session, target, path).await.map(Loaded::Image)
+                }
                 Source::File(target) => tools::read_file(session, target, path).await.map(Loaded::File),
             }
         });
@@ -88,13 +99,11 @@ impl FileScreen {
         self.reading = Some(cx.spawn_in(window, async move |this, cx| {
             let read = reading.await;
             let _ = this.update_in(cx, |this, window, cx| {
-                let language = document::language_for(Path::new(&this.path));
                 this.shown = match read {
-                    Ok(Loaded::File(file)) => {
-                        let editor = cx.new(|cx| source_editor(language, file.text, window, cx));
-                        Shown::File { editor, unsaved: file.unsaved }
-                    }
+                    Ok(Loaded::File(file)) => Shown::File(TextFile::new(&this.path, file, window, cx)),
+                    Ok(Loaded::Image(image)) => Shown::Image(Arc::new(image)),
                     Ok(Loaded::Diff(mut info)) => {
+                        let language = document::language_for(Path::new(&this.path));
                         let text = std::mem::take(&mut info.text);
                         let options = DiffParseOptions::new().truncated_hunks(info.truncated);
                         let view = match DiffFile::parse_with(&text, options) {
@@ -132,6 +141,11 @@ impl FileScreen {
     }
 
     fn controls(&self, p: &Palette, cx: &mut Context<Self>) -> Option<AnyElement> {
+        match &self.shown {
+            Shown::Image(_) => return Some(self.zoom.controls(p, cx, |screen| &mut screen.zoom)),
+            Shown::File(file) => return file.controls(&self.path, &self.zoom, p, cx),
+            _ => {}
+        }
         let Source::Diff { lines, .. } = self.source else { return None };
         let view = ui::header_button("view-file", IconName::File, "View file", p)
             .disabled(matches!(&self.shown, Shown::Diff { info, .. } if info.deleted))
@@ -168,10 +182,8 @@ impl Render for FileScreen {
         let screen = v_flex().size_full().child(header);
         match &self.shown {
             Shown::Loading => screen.child(ui::note("Loading…", p.muted_foreground, &p)),
-            Shown::File { editor, unsaved } => {
-                let note = unsaved.then(|| ui::note("Not saved on the machine yet: this is what its editor holds.", p.warning, &p));
-                screen.children(note).child(div().id("file-lines").flex_1().min_h_0().child(readonly(editor)).test_support())
-            }
+            Shown::File(file) => screen.child(file.render(&self.path, &self.zoom, &p, cx)),
+            Shown::Image(pic) => screen.child(self.zoom.picture(img(pic.clone()), &p)),
             Shown::Diff { info, view } => {
                 let warning = info.truncated.then(|| ui::note("Partial diff. Open on desktop to see all changes.", p.warning, &p));
                 let update = info.context_lines.is_none().then(|| ui::note("Update code-code on the machine to adjust diff context.", p.muted_foreground, &p));

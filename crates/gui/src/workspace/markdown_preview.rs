@@ -8,11 +8,16 @@
 
 use std::path::{Path, PathBuf};
 
+use code_code_core::{document, runtime};
+use code_code_core::handle::WorkspaceHandle;
 use code_code_core::events::DocumentId;
-use code_code_core::workspace::{Command, FileView};
+use code_code_core::workspace::{Command, FileView, WorkspaceState as _};
+use code_code_document_ui::markdown;
+use code_code_remote_protocol::files;
+use code_code_touch_kit::file_image;
 use gpui_kit::assets::IconName as AssetIcon;
 use gpui_kit::component::button::ButtonGroup;
-use gpui_kit::component::text::{TextView, TextViewState};
+use gpui_kit::component::text::TextViewState;
 use gpui_kit::*;
 
 use super::WorkspaceView;
@@ -39,82 +44,46 @@ impl WorkspaceView {
 
     /// The rendered text of the Markdown file `path`.
     pub(super) fn render_markdown_preview(&self, path: &Path, preview: &Entity<TextViewState>, cx: &mut Context<Self>) -> AnyElement {
-        let folder = path.parent().map(Path::to_path_buf).unwrap_or_default();
-        let weak = cx.weak_entity();
-        div()
-            .flex_1()
-            .min_h_0()
-            .child(
-                TextView::new(preview)
-                    .scrollable(true)
-                    .selectable(true)
-                    .size_full()
-                    .px_6()
-                    .py_4()
-                    .on_link_click(move |url, _, window, cx| match link_target(url, &folder) {
-                        LinkTarget::Outside => cx.open_url(url),
-                        LinkTarget::File(path) => {
-                            let _ = weak.update(cx, |this, cx| this.open_file(path, window, cx));
+        let text = markdown::render(path, preview, cx).px_6().py_4();
+        div().flex_1().min_h_0().child(text).into_any_element()
+    }
+}
+
+impl markdown::Host for WorkspaceView {
+    fn open_link(&mut self, path: PathBuf, window: &mut Window, cx: &mut Context<Self>) {
+        self.open_file(path, window, cx);
+    }
+
+    fn read_picture(&self, path: PathBuf, _: &App) -> impl Future<Output = anyhow::Result<Image>> + Send + 'static + use<> {
+        match &self.model {
+            WorkspaceHandle::Local { workspace, .. } => {
+                let open_svg = if document::is_svg(&path) {
+                    workspace.read().docs().iter().find(|doc| doc.is_file(&path)).and_then(|doc| doc.text()).map(str::to_owned)
+                } else {
+                    None
+                };
+                runtime::background(move || {
+                    let bytes = match open_svg {
+                        Some(text) => text.into_bytes(),
+                        None if document::is_svg(&path) => document::load(&path)?.0.into_bytes(),
+                        None => document::read_image(&path)?,
+                    };
+                    file_image(&path, bytes)
+                })
+            }
+            WorkspaceHandle::Remote(remote) => {
+                let remote = remote.clone();
+                let project = remote.state().project_info().map(|project| project.path.clone());
+                runtime::spawn(async move {
+                    let bytes = files::read_image(&path.to_string_lossy(), |mut args| {
+                        if let Some(project) = &project {
+                            args["project"] = serde_json::json!(project);
                         }
-                        LinkTarget::Nowhere => {}
-                    }),
-            )
-            .into_any_element()
-    }
-}
-
-/// Where a link of a Markdown file leads.
-#[derive(Debug, PartialEq)]
-enum LinkTarget {
-    /// A web or mail link, for the browser or the mail app.
-    Outside,
-    /// A file, to open in a tab.
-    File(PathBuf),
-    /// Nothing to open: a link within the text, or one for another app,
-    /// which is never handed to the system (a repository's file may hold anything).
-    Nowhere,
-}
-
-/// Where the link `url` of a Markdown file in `folder` leads.
-fn link_target(url: &str, folder: &Path) -> LinkTarget {
-    let lower = url.trim_start().to_ascii_lowercase();
-    if ["https://", "http://", "mailto:"].iter().any(|scheme| lower.starts_with(scheme)) {
-        return LinkTarget::Outside;
-    }
-    let path = url.split('#').next().unwrap_or_default();
-    if path.is_empty() || path.contains(':') {
-        return LinkTarget::Nowhere;
-    }
-    LinkTarget::File(folder.join(path))
-}
-
-#[cfg(test)]
-mod tests {
-    use std::path::{Path, PathBuf};
-
-    use super::{LinkTarget, link_target};
-
-    #[test]
-    fn web_and_mail_links_leave_the_app() {
-        let folder = Path::new("/repo/docs");
-        assert_eq!(link_target("https://example.com/a", folder), LinkTarget::Outside);
-        assert_eq!(link_target("HTTP://example.com", folder), LinkTarget::Outside);
-        assert_eq!(link_target("mailto:someone@example.com", folder), LinkTarget::Outside);
-    }
-
-    #[test]
-    fn a_file_link_opens_from_the_markdown_file_s_folder() {
-        let folder = Path::new("/repo/docs");
-        assert_eq!(link_target("guide.md", folder), LinkTarget::File(PathBuf::from("/repo/docs/guide.md")));
-        assert_eq!(link_target("../src/main.rs#L4", folder), LinkTarget::File(PathBuf::from("/repo/docs/../src/main.rs")));
-        assert_eq!(link_target("/etc/hosts", folder), LinkTarget::File(PathBuf::from("/etc/hosts")));
-    }
-
-    #[test]
-    fn anchors_and_other_schemes_go_nowhere() {
-        let folder = Path::new("/repo/docs");
-        assert_eq!(link_target("#usage", folder), LinkTarget::Nowhere);
-        assert_eq!(link_target("file:///bin/sh", folder), LinkTarget::Nowhere);
-        assert_eq!(link_target("vscode://open", folder), LinkTarget::Nowhere);
+                        remote.call_tool("read_file".into(), args)
+                    }).await?;
+                    file_image(&path, bytes)
+                })
+            }
+        }
     }
 }

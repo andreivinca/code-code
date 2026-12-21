@@ -14,7 +14,7 @@ use std::rc::Rc;
 use agent_chat_ui::chat::ChatView;
 use agent_chat_ui::panel::agent::AgentView;
 use agent_chat_ui::project_threads::{ChatScope, CreationState, NewThreadRequest};
-use agent_chat_ui::store::{AppStore, HostActions, Open, ProjectGit, ProjectPage, StoreEvent};
+use agent_chat_ui::store::{AppStore, ChatDefaults, HostActions, ProjectGit, ProjectPage, StoreEvent};
 use agent_chat_ui::windows::{self, AppEnv};
 use code_code_core::{artifacts, paths};
 use code_code_core::kept_chats::ChatOwner;
@@ -237,8 +237,8 @@ impl ProjectScreen {
         };
         // Keep the draft's agent as the fallback when the new host has no default.
         let harness = draft.as_ref().map(|draft| draft.agent.clone()).unwrap_or_else(|| HarnessId(HarnessId::CLAUDE.to_owned()));
-        let open = Open::List { dir: self.dir.clone(), harness };
-        let (store, view) = chat(&self.machine, open, scope, window, cx);
+        let defaults = ChatDefaults { dir: self.dir.clone(), harness };
+        let (store, view) = chat(&self.machine, defaults, scope, window, cx);
         let (title, icon) = match &self.project {
             Some(project) => (project.name.clone(), None),
             None => (self.machine.read(cx).profile().name.clone(), Some(IconName::Crown)),
@@ -303,21 +303,31 @@ impl ProjectScreen {
     /// asked; nothing when they go back. Why it can't be, in the chat.
     fn configure_thread(&mut self, store: &Entity<AppStore>, request: NewThreadRequest, cx: &mut Context<Self>) {
         let (Some(project), Some(seen)) = (self.project.clone(), self.machine.read(cx).session()) else {
+            store.update(cx, |store, cx| store.cancel_configuration(&request, cx));
             return;
         };
         let path = project.path.clone();
         let listing = self.machine.read(cx).change(&seen, move |session| async move { session.thread_choices(path).await });
         let (machine, store) = (self.machine.clone(), store.downgrade());
         cx.spawn(async move |screen, cx| {
+            let listed = listing.await;
+            if !store.read_with(cx, |store, _| store.configuring(&request)).unwrap_or(false) {
+                return;
+            }
             let failed = |error: String, cx: &mut gpui_kit::AsyncApp| {
-                let _ = store.update(cx, |store, cx| store.toast_error(format!("Cannot start the thread: {error}"), cx));
+                let _ = store.update(cx, |store, cx| {
+                    if store.configuring(&request) {
+                        store.cancel_configuration(&request, cx);
+                        store.toast_error(format!("Cannot start the thread: {error}"), cx);
+                    }
+                });
             };
-            let choices = match listing.await {
+            let choices = match listed {
                 Ok(Some(choices)) => choices,
                 Ok(None) => return failed("code-code on the project's machine is too old to set up a thread's workspace: update it there".into(), cx),
                 Err(error) => return failed(format!("{error:#}"), cx),
             };
-            let thread = NewThread { project, store: store.clone(), request, choices, seen };
+            let thread = NewThread { project, store: store.clone(), request: request.clone(), choices, seen };
             if thread_form::first_question(&thread.choices).is_some() {
                 let _ = screen.update(cx, |screen, cx| cx.emit(Ask::NewThread { machine: screen.machine.read(cx).profile().id.clone(), thread }));
                 return;
@@ -574,11 +584,11 @@ fn propose_new_threads(machine: &Entity<Machine>, project: &RemoteProjectInfo, s
 
 /// The chat `scope` of folder `dir` of `machine`, starting on its list of
 /// threads, with a way back in its header: its store and its view.
-fn chat(machine: &Entity<Machine>, open: Open, scope: ChatScope, window: &mut Window, cx: &mut Context<ProjectScreen>) -> (Entity<AppStore>, Entity<ChatView>) {
+fn chat(machine: &Entity<Machine>, defaults: ChatDefaults, scope: ChatScope, window: &mut Window, cx: &mut Context<ProjectScreen>) -> (Entity<AppStore>, Entity<ChatView>) {
     let runtime = cx.global::<AppEnv>().runtime.clone();
     let place = machine.read(cx).place();
-    let store = cx.new(|cx| AppStore::new(runtime, place, open, scope, cx));
-    let chat = cx.new(|cx| ChatView::new(store.clone(), true, window, cx));
+    let store = cx.new(|cx| AppStore::new(runtime, place, defaults, scope, cx));
+    let chat = cx.new(|cx| ChatView::new(store.clone(), window, cx));
     windows::embed(window.window_handle(), &store, cx);
     let screen = cx.entity().downgrade();
     chat.update(cx, |chat, _| {

@@ -251,7 +251,7 @@ async fn server_tool(ide: &Model<Ide>, tool: Tool, target: Option<&Target>, args
         Tool::GetCodeActions => refactoring::get_code_actions(here()?, args).await,
         Tool::ApplyCodeAction => refactoring::apply_code_action(here()?, args).await,
         Tool::GetDiagnostics => diagnostics::get_diagnostics(here()?, args).await,
-        Tool::ReadFile => editing::read_file(here()?, args),
+        Tool::ReadFile => editing::read_file(here()?, args).await,
         Tool::EditFile => editing::edit_file(here()?, args),
         Tool::WriteFile => editing::write_file(here()?, args),
         Tool::SaveFile => editing::save_file(here()?, args),
@@ -640,6 +640,20 @@ mod tests {
         let shown = agent.call_as_another(Tool::GetStatus, json!({})).unwrap();
         assert_eq!(Path::new(shown["project"].as_str().unwrap()), agent.shown);
         assert_eq!(shown["status"], json!("Ready"));
+    }
+
+    #[test]
+    fn image_reads_preserve_binary_bytes_and_respect_the_threads_worktree() {
+        let agent = WorktreeAgent::new();
+        let mine = agent.mine.join("icon.PNG");
+        std::fs::write(&mine, [0x89, 0x50, 0x4e, 0x47, 0, 0xff]).unwrap();
+        let read = |path| agent.call(Tool::ReadFile, json!({ "path": path, "image": true }));
+        assert_eq!(read(mine.clone()).unwrap()["image_base64"], "iVBORwD/");
+        assert!(read(agent.mine.join("lib.rs")).is_err());
+        let refused = read(agent.app.join("icon.png")).unwrap_err();
+        assert!(format!("{refused:#}").contains("not in the worktree"), "{refused:#}");
+        std::fs::File::create(&mine).unwrap().set_len(16 * 1024 * 1024 + 1).unwrap();
+        assert!(read(mine).unwrap_err().to_string().contains("16 MiB"));
     }
 
     #[test]

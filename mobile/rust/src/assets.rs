@@ -78,7 +78,10 @@ mod tests {
                 assert!(assets.load(&path).unwrap().is_some(), "missing {path}");
             }
         }
-        for icon in [IconName::FolderTree, IconName::Search, IconName::GitCompare, IconName::Play, IconName::MessageSquare, IconName::Crown, IconName::Monitor] {
+        for icon in [
+            IconName::FolderTree, IconName::Search, IconName::GitCompare, IconName::Play, IconName::MessageSquare, IconName::Crown, IconName::Monitor,
+            IconName::Code, IconName::Eye, IconName::ExternalLink, IconName::ZoomIn, IconName::ZoomOut,
+        ] {
             assert!(assets.load(&icon.path()).unwrap().is_some(), "missing {}", icon.path());
         }
     }

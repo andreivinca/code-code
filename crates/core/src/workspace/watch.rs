@@ -9,7 +9,6 @@ use std::time::Duration;
 use smol::channel::{Sender, unbounded};
 
 use super::Workspace;
-use crate::document;
 use crate::events::Event;
 use crate::explorer;
 use crate::plugin::make;
@@ -65,7 +64,7 @@ impl Workspace {
             let paths: Vec<PathBuf> = event
                 .paths
                 .into_iter()
-                .filter(|p| !document::is_partial(p) && !is_ignored(p.strip_prefix(&root).unwrap_or(p), ignored_names) && !ignored_dirs.iter().any(|dir| p.starts_with(dir)))
+                .filter(|p| !code_code_storage::is_partial(p) && !is_ignored(p.strip_prefix(&root).unwrap_or(p), ignored_names) && !ignored_dirs.iter().any(|dir| p.starts_with(dir)))
                 .collect();
             if paths.is_empty() {
                 return;

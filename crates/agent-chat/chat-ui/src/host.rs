@@ -1,21 +1,11 @@
 // Taken from Agentloft (https://github.com/agentloft/agentloft, Apache-2.0) at 3a35dcf: crates/loft-ui/src/host.rs, and changed: the desktop side only, connecting through agent-chat-host's bridge, with images from other computers' hosts by machine (no project icons), each machine's last connection kept for them.
-//! The computer the window runs on: its settings files (`config.toml`,
-//! themes), its images, and the way to `agent-chat-host`, here or on
-//! another computer.
-//!
-//! Agentloft also builds this UI for the browser, where these calls go
-//! through its daemon; the chat is desktop only, so [`IS_WEB`] is always
-//! false here.
+//! Connect to the chat host and load images from local and remote threads.
 
-use loft_config::{Config, Paths, SettingValue};
 use loft_protocol::ThreadId;
 use std::path::{Path, PathBuf};
 
 /// Running in a browser, against a daemon somewhere else.
 pub const IS_WEB: bool = cfg!(target_arch = "wasm32");
-
-/// "Not available in the browser", for panels the web client lacks.
-pub const NOT_IN_BROWSER: &str = "Not available in the browser";
 
 pub use imp::*;
 
@@ -28,15 +18,6 @@ impl gpui_kit::Global for PictureArrived {}
 /// Width ÷ height of an image of `size`; `None` for an empty one.
 fn ratio_of(size: imagesize::ImageSize) -> Option<f32> {
     (size.width > 0 && size.height > 0).then(|| size.width as f32 / size.height as f32)
-}
-
-/// `config.toml`, parsed.
-pub fn load_config(paths: &Paths) -> anyhow::Result<Config> {
-    match read_to_string(&paths.config_file()) {
-        Ok(text) => Ok(toml::from_str(&text)?),
-        Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(Config::default()),
-        Err(e) => Err(e.into()),
-    }
 }
 
 /// Something to draw the image at `path` with, right now: the image, or
@@ -56,57 +37,7 @@ pub fn image_or_blank(path: &Path, thread: Option<&ThreadId>) -> gpui_kit::Image
     image(path, thread).unwrap_or_else(|| BLANK_IMAGE.with(|blank| blank.clone().into()))
 }
 
-/// An image's format from its first bytes, else from its file name.
-pub fn image_format(path: &Path, bytes: &[u8]) -> Option<gpui_kit::ImageFormat> {
-    use gpui_kit::ImageFormat as F;
-    let ext = path
-        .extension()
-        .and_then(|e| e.to_str())
-        .map(str::to_ascii_lowercase);
-    Some(match bytes {
-        [0x89, b'P', b'N', b'G', ..] => F::Png,
-        [0xff, 0xd8, 0xff, ..] => F::Jpeg,
-        [b'G', b'I', b'F', b'8', ..] => F::Gif,
-        [
-            b'R',
-            b'I',
-            b'F',
-            b'F',
-            _,
-            _,
-            _,
-            _,
-            b'W',
-            b'E',
-            b'B',
-            b'P',
-            ..,
-        ] => F::Webp,
-        [b'B', b'M', ..] => F::Bmp,
-        [0, 0, 1, 0, ..] => F::Ico,
-        _ => match ext.as_deref() {
-            Some("svg") => F::Svg,
-            Some("png") => F::Png,
-            Some("jpg" | "jpeg") => F::Jpeg,
-            Some("gif") => F::Gif,
-            Some("webp") => F::Webp,
-            Some("bmp") => F::Bmp,
-            Some("ico") => F::Ico,
-            Some("tif" | "tiff") => F::Tiff,
-            _ if bytes
-                .iter()
-                .take(256)
-                .skip_while(|b| b.is_ascii_whitespace())
-                .take(5)
-                .eq(b"<svg ".iter())
-                || bytes.starts_with(b"<?xml") =>
-            {
-                F::Svg
-            }
-            _ => return None,
-        },
-    })
-}
+pub use code_code_touch_kit::image_format;
 
 #[cfg(not(target_arch = "wasm32"))]
 mod imp {
@@ -130,47 +61,6 @@ mod imp {
 
     pub fn read(path: &Path) -> std::io::Result<Vec<u8>> {
         std::fs::read(path)
-    }
-
-    pub fn read_to_string(path: &Path) -> std::io::Result<String> {
-        std::fs::read_to_string(path)
-    }
-
-    /// Write a settings or state file, creating its folder.
-    pub fn write(path: &Path, bytes: &[u8]) -> std::io::Result<()> {
-        if let Some(dir) = path.parent() {
-            std::fs::create_dir_all(dir)?;
-        }
-        std::fs::write(path, bytes)
-    }
-
-    pub fn remove_file(path: &Path) -> std::io::Result<()> {
-        std::fs::remove_file(path)
-    }
-
-    pub fn exists(path: &Path) -> bool {
-        path.exists()
-    }
-
-    /// The files in `dir` (not its folders).
-    pub fn list_files(dir: &Path) -> Vec<PathBuf> {
-        std::fs::read_dir(dir)
-            .into_iter()
-            .flatten()
-            .flatten()
-            .map(|e| e.path())
-            .filter(|p| p.is_file())
-            .collect()
-    }
-
-    /// Changes when the file does.
-    pub fn modified(path: &Path) -> Option<std::time::SystemTime> {
-        std::fs::metadata(path).and_then(|m| m.modified()).ok()
-    }
-
-    /// Set one key in `config.toml`.
-    pub fn write_setting(paths: &Paths, key: &[&str], value: SettingValue) -> anyhow::Result<()> {
-        loft_config::write_setting(paths, key, value)
     }
 
     /// Connect to the host on `place`, starting it if it isn't running.

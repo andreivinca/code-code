@@ -325,13 +325,9 @@ impl Core {
         let mut approved = lock(&self.setup_approved);
         approved.insert(project.as_str().to_owned(), cmd.to_owned());
         if let Some(file) = self.setup_approvals_file()
-            && let Ok(json) = serde_json::to_vec_pretty(&*approved)
+            && let Err(err) = code_code_storage::save_json(&file, &*approved)
         {
-            let tmp = file.with_extension("json.tmp");
-            if let Err(err) = std::fs::write(&tmp, json).and_then(|()| std::fs::rename(&tmp, &file))
-            {
-                tracing::warn!(%err, "couldn't save the setup command's approval");
-            }
+            tracing::warn!(%err, "couldn't save the setup command's approval");
         }
     }
 
@@ -984,9 +980,7 @@ impl Core {
                 let mut saved = lock(&self.default_model);
                 if let Some(path) = &self.opts().config_file {
                     let file = path.with_file_name("default-model.json");
-                    let tmp = file.with_extension("json.tmp");
-                    let bytes = serde_json::to_vec(&choice).map_err(internal)?;
-                    std::fs::write(&tmp, bytes).and_then(|()| std::fs::rename(tmp, file)).map_err(internal)?;
+                    code_code_storage::save_json(&file, &choice).map_err(internal)?;
                 }
                 *saved = Some(choice);
                 Ok(Response::Text { text: key })
@@ -1294,7 +1288,9 @@ impl Core {
                 self.thread_call(&thread_id, |reply| ThreadCmd::Rename { title, reply })
                     .await
             }
-            Request::DeleteThread { thread_id } => self.delete_thread(&thread_id).await,
+            Request::DeleteThread { thread_id } => {
+                self.thread_call(&thread_id, |reply| ThreadCmd::Delete { reply }).await
+            }
             other => Err(ErrorBody::new(
                 ErrorCode::Unsupported,
                 format!("the chat doesn't serve `{}`", request_op(&other)),
@@ -1508,29 +1504,14 @@ impl Core {
         Ok(handle)
     }
 
-    /// Delete a thread: stop its agent, remove its uploaded images and, for
-    /// a chat, its own folder, then erase it from the store. Agentloft also
-    /// removes the thread's worktree; the chat makes none.
-    async fn delete_thread(&self, id: &ThreadId) -> CoreResult<Response> {
-        let handle = lock(&self.threads).remove(id);
-        if let Some(handle) = handle {
-            let (tx, rx) = oneshot::channel();
-            if handle.send(ThreadCmd::Shutdown { done: tx }).is_ok() {
-                let _ = tokio::time::timeout(Duration::from_secs(10), rx).await;
-            }
-        }
-        let thread = self
-            .with_store(|s| s.thread(id))?
-            .ok_or_else(|| ErrorBody::new(ErrorCode::NotFound, "thread not found"))?;
-        if matches!(
-            thread.workspace,
-            loft_protocol::ThreadWorkspace::Worktree { .. }
-        ) {
-            return Err(ErrorBody::new(
-                ErrorCode::Conflict,
-                "A thread is kept while its worktree is: its work is only there.",
-            ));
-        }
+    /// Called by the thread's actor after it has stopped the session. A failed
+    /// database write must leave the chat folder and its uploads intact.
+    async fn erase_thread(&self, thread: &Thread) -> CoreResult<Response> {
+        let id = &thread.id;
+        self.commit(vec![Event::ThreadDeleted {
+            thread_id: id.clone(),
+        }])?;
+        lock(&self.threads).remove(id);
         let attachments = self.opts().attachments_dir.join(id.as_str());
         let chats = self.opts().chats_dir.clone();
         let cwd = PathBuf::from(&thread.cwd);
@@ -1543,9 +1524,6 @@ impl Core {
             }
         })
         .await;
-        self.commit(vec![Event::ThreadDeleted {
-            thread_id: id.clone(),
-        }])?;
         Ok(Response::Ok)
     }
 

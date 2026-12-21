@@ -247,23 +247,7 @@ fn load_env_cache(path: &std::path::Path) -> Option<std::collections::HashMap<St
 }
 
 fn save_env_cache(path: &std::path::Path, env: &std::collections::HashMap<String, String>) {
-    let Ok(bytes) = serde_json::to_vec(env) else {
-        return;
-    };
-    let tmp = path.with_extension("json.tmp");
-    let mut opts = File::options();
-    opts.create(true).write(true).truncate(true);
-    #[cfg(unix)]
-    {
-        use std::os::unix::fs::OpenOptionsExt as _;
-        opts.mode(0o600);
-    }
-    if let Ok(mut f) = opts.open(&tmp) {
-        use std::io::Write as _;
-        if f.write_all(&bytes).is_ok() {
-            let _ = std::fs::rename(&tmp, path);
-        } else {
-            let _ = std::fs::remove_file(&tmp);
-        }
+    if let Err(error) = code_code_storage::save_json(path, env) {
+        tracing::warn!(%error, "couldn't save the environment cache");
     }
 }

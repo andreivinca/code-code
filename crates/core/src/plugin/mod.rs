@@ -54,7 +54,7 @@ pub trait ProjectPlugin {
     /// The kind of project, as the state file saves it and agents see it (`dotnet`).
     fn kind(&self) -> &'static str;
 
-    /// The menu entry that picks one of its project files (`Open Solution...`), if opening
+    /// The menu entry that picks one of its project files (`Open .net Solution...`), if opening
     /// a folder is not how its projects open.
     fn open_label(&self) -> Option<&'static str>;
 
@@ -517,7 +517,7 @@ impl Plugins {
         &self.remotes
     }
 
-    /// What the plugins' menu entries that open a project file (`Open Solution...`) open.
+    /// What the plugins' menu entries that open a project file (`Open .net Solution...`) open.
     pub fn project_file_openings(&self) -> Vec<Opening> {
         self.iter().filter_map(|plugin| plugin.open_label().map(|label| Opening::ProjectFile { kind: plugin.kind().to_string(), label: label.to_string() })).collect()
     }

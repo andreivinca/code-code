@@ -54,7 +54,7 @@ export const intro: Topic[] = [
       ],
       [
         "Open the project",
-        "In Projects, select + → Open Solution and pick HelloOrbit.csproj inside HelloOrbit. To open it from a terminal with code-code on your PATH, run the command below.",
+        "In Projects, select + → Open .net Solution and pick HelloOrbit.csproj inside HelloOrbit. To open it from a terminal with code-code on your PATH, run the command below.",
         "code-code HelloOrbit/HelloOrbit.csproj",
       ],
       [
@@ -83,7 +83,7 @@ export const guides: Topic[] = [
     steps: [
       [
         "Open a solution or folder",
-        "Click + in the Projects header. Choose Open Solution for a .sln, .slnx or .NET project file. Choose Open Folder for a directory containing package.json, go.mod, go.work or Cargo.toml. Other directories open as folder projects.",
+        "Click + in the Projects header. Choose Open .net Solution for a .sln, .slnx or .NET project file. Choose Open Folder for a directory containing package.json, go.mod, go.work or Cargo.toml. Other directories open as folder projects.",
       ],
       [
         "Add a database or remote machine",
@@ -298,7 +298,7 @@ export const guides: Topic[] = [
       ],
       [
         "Open a remote project",
-        "Click + on the machine’s row. Open Folder and Open Solution browse files on that host. Add SQL Server connects from the remote machine and saves the settings there. The toolchain and agent also run on that host.",
+        "Click + on the machine’s row. Open Folder and Open .net Solution browse files on that host. Add SQL Server connects from the remote machine and saves the settings there. The toolchain and agent also run on that host.",
       ],
       [
         "Open a machine’s Lead",

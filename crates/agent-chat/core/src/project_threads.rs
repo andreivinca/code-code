@@ -1329,6 +1329,19 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn refusing_to_delete_a_worktree_keeps_its_agent_alive() {
+        let host = Host::new().await;
+        let draft = host.worktree_thread("keep-agent").await.unwrap();
+        host.send(&draft.id, "slow").await.unwrap();
+        let result = host.core.handle(Request::DeleteThread { thread_id: draft.id.clone() }).await;
+        assert_eq!(result.unwrap_err().code, ErrorCode::Conflict);
+        host.idle(&draft.id).await;
+        host.send(&draft.id, "again").await.unwrap();
+        host.idle(&draft.id).await;
+        host.assert_agent_started_in(&host.worktree_of(&draft).join("backend"));
+    }
+
+    #[tokio::test]
     async fn a_restarted_host_knows_its_threads_and_checks_their_worktrees() {
         let host = Host::new().await;
         let draft = host.worktree_thread("plus-1").await.unwrap();

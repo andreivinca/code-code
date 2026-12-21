@@ -67,7 +67,7 @@ pub struct Shell {
     shown: Option<WorkspaceId>,
     /// The errors shown in the window's bottom right corner.
     toasts: Entity<Toasts>,
-    /// The plugins' menu entries that open a project file (`Open Solution...`).
+    /// The plugins' menu entries that open a project file (`Open .net Solution...`).
     open_commands: Rc<[Opening]>,
     /// The remote plugins' entries that add a project of another machine.
     remote_commands: Rc<[RemoteCommand]>,

@@ -1,5 +1,7 @@
 //! The phone on a scripted machine, tapped through as a user would.
 
+mod files;
+
 use std::cell::RefCell;
 use std::path::PathBuf;
 use std::rc::Rc;
@@ -52,6 +54,15 @@ impl Fixture {
     /// was (`last`); the machine asks for `password` until it knows the phone.
     fn start(cx: &mut TestAppContext, layout: Layout, fingerprint: Option<&str>, password: Option<&str>, last: impl FnOnce(&Profile) -> Option<Place>) -> Self {
         Self::launch(cx, layout, fingerprint, password, last, |_| {})
+    }
+
+    /// The scripted agent asks to commit in the background. Dismiss its banner
+    /// before testing navigation so it cannot intercept a tap on the app bar.
+    fn for_navigation(cx: &mut TestAppContext) -> Self {
+        let fixture = Self::start(cx, Layout::Phone, Some(FINGERPRINT), None, |_| None);
+        fixture.tap("request-dismiss", cx);
+        fixture.wait("request-open", true, cx);
+        fixture
     }
 
     /// As [`Fixture::start`], `prepare` having its way with the phone's folder
@@ -171,6 +182,7 @@ impl Fixture {
     }
 
     /// Wait until `id` is on the screen, or isn't when `gone`.
+    #[track_caller]
     fn wait(&self, id: impl Into<ElementId>, gone: bool, cx: &mut TestAppContext) {
         let id = id.into();
         let deadline = Instant::now() + PATIENCE;
@@ -217,6 +229,7 @@ impl Fixture {
     /// of its own, and the screen is drawn after them, as the platform does:
     /// what the tap defers, such as a new field's focus listener, is done
     /// before the next frame.
+    #[track_caller]
     fn tap(&self, id: impl Into<ElementId>, cx: &mut TestAppContext) {
         let id = id.into();
         self.wait(id.clone(), false, cx);
@@ -378,7 +391,7 @@ fn without_machines_the_home_offers_to_add_one(cx: &mut TestAppContext) {
 /// other pages, and its pages and files open no chat of their own.
 #[gpui_kit::test]
 fn a_project_opens_on_its_chat_s_threads_without_the_bar(cx: &mut TestAppContext) {
-    let fixture = Fixture::start(cx, Layout::Phone, Some(FINGERPRINT), None, |_| None);
+    let fixture = Fixture::for_navigation(cx);
     fixture.wait(fixture.of_machine("{id}-project-0"), false, cx);
     fixture.wait_until("the home agent watch", || fixture.machine.calls("OpenChat") > 0, cx);
     let at_home = fixture.machine.calls("OpenChat");
@@ -396,7 +409,7 @@ fn a_project_opens_on_its_chat_s_threads_without_the_bar(cx: &mut TestAppContext
 
 #[gpui_kit::test]
 fn the_project_page_rises_without_moving_the_toolbar(cx: &mut TestAppContext) {
-    let fixture = Fixture::start(cx, Layout::Phone, Some(FINGERPRINT), None, |_| None);
+    let fixture = Fixture::for_navigation(cx);
     fixture.tap(fixture.of_machine("{id}-project-0"), cx);
     fixture.open_page("explorer", cx);
     fixture.wait("back", false, cx);
@@ -413,7 +426,7 @@ fn the_project_page_rises_without_moving_the_toolbar(cx: &mut TestAppContext) {
 /// Back, the system's or the header's, goes up to the folder above in the Explorer.
 #[gpui_kit::test]
 fn the_system_s_back_goes_up_the_explorer_as_its_header_s_does(cx: &mut TestAppContext) {
-    let fixture = Fixture::start(cx, Layout::Phone, Some(FINGERPRINT), None, |_| None);
+    let fixture = Fixture::for_navigation(cx);
     fixture.tap(fixture.of_machine("{id}-project-0"), cx);
     fixture.open_page("explorer", cx);
     fixture.tap("explorer-src", cx);
@@ -471,7 +484,7 @@ fn a_project_s_chat_lives_as_long_as_its_screen(cx: &mut TestAppContext) {
 /// Back while a dialog is open closes the dialog, and only it.
 #[gpui_kit::test]
 fn back_closes_a_dialog_and_stays_on_its_page(cx: &mut TestAppContext) {
-    let fixture = Fixture::start(cx, Layout::Phone, Some(FINGERPRINT), None, |_| None);
+    let fixture = Fixture::for_navigation(cx);
     let api = fixture.the_project_named(PROJECT);
     let machine = fixture.profile.id.clone();
     fixture.ask(Ask::Project { machine, project: api }, cx);
@@ -491,7 +504,7 @@ fn back_closes_a_dialog_and_stays_on_its_page(cx: &mut TestAppContext) {
 /// drops the listing: the Explorer shows where it was when it shows again.
 #[gpui_kit::test]
 fn back_while_a_folder_lists_leaves_it_unlisted(cx: &mut TestAppContext) {
-    let fixture = Fixture::start(cx, Layout::Phone, Some(FINGERPRINT), None, |_| None);
+    let fixture = Fixture::for_navigation(cx);
     fixture.tap(fixture.of_machine("{id}-project-0"), cx);
     fixture.open_page("explorer", cx);
     fixture.wait("explorer-src", false, cx);
@@ -510,7 +523,7 @@ fn back_while_a_folder_lists_leaves_it_unlisted(cx: &mut TestAppContext) {
 fn projects_keeps_the_machine_actions_separate_from_expanding_the_list(cx: &mut TestAppContext) {
     use gpui_kit::{px, size};
 
-    let fixture = Fixture::start(cx, Layout::Phone, Some(FINGERPRINT), None, |_| None);
+    let fixture = Fixture::for_navigation(cx);
     let band = fixture.of_machine("machine-{id}");
     let project = fixture.of_machine("{id}-project-0");
     let lead = fixture.of_machine("lead-of-{id}");
@@ -1241,7 +1254,7 @@ fn the_model_command_opens_the_model_sheet(cx: &mut TestAppContext) {
 
 #[gpui_kit::test]
 fn a_change_opens_its_diff_and_run_starts_the_project(cx: &mut TestAppContext) {
-    let fixture = Fixture::start(cx, Layout::Phone, Some(FINGERPRINT), None, |_| None);
+    let fixture = Fixture::for_navigation(cx);
     let api = fixture.the_project_named(PROJECT);
     let machine = fixture.profile.id.clone();
     fixture.ask(Ask::Project { machine, project: api }, cx);
@@ -1276,7 +1289,7 @@ fn a_change_opens_its_diff_and_run_starts_the_project(cx: &mut TestAppContext) {
 
 #[gpui_kit::test]
 fn selecting_a_make_task_does_not_start_it(cx: &mut TestAppContext) {
-    let fixture = Fixture::start(cx, Layout::Phone, Some(FINGERPRINT), None, |_| None);
+    let fixture = Fixture::for_navigation(cx);
     fixture.machine.offer_make_tasks();
     let project = fixture.the_project_named(PROJECT);
     fixture.ask(Ask::Project { machine: fixture.profile.id.clone(), project }, cx);
@@ -1292,7 +1305,7 @@ fn selecting_a_make_task_does_not_start_it(cx: &mut TestAppContext) {
 /// `exit` takes its screen back, gone from the list.
 #[gpui_kit::test]
 fn shells_open_on_their_own_screen_and_leave_the_list_once_closed(cx: &mut TestAppContext) {
-    let fixture = Fixture::start(cx, Layout::Phone, Some(FINGERPRINT), None, |_| None);
+    let fixture = Fixture::for_navigation(cx);
     let api = fixture.the_project_named(PROJECT);
     let machine = fixture.profile.id.clone();
     fixture.ask(Ask::Project { machine, project: api }, cx);
@@ -1350,7 +1363,7 @@ fn segment_shapes<const N: usize>(window: &gpui_kit::Window, options: [(&'static
 
 #[gpui_kit::test]
 fn the_changes_show_as_a_tree_or_a_list_filter_and_revert(cx: &mut TestAppContext) {
-    let fixture = Fixture::start(cx, Layout::Phone, Some(FINGERPRINT), None, |_| None);
+    let fixture = Fixture::for_navigation(cx);
     let api = fixture.the_project_named(PROJECT);
     let machine = fixture.profile.id.clone();
     fixture.ask(Ask::Project { machine, project: api }, cx);
@@ -1451,7 +1464,7 @@ fn project_icons_keep_their_shape_and_position_across_pages(cx: &mut TestAppCont
 /// the open thread and disappears when Back returns to the list.
 #[gpui_kit::test]
 fn the_project_toolbar_follows_the_open_thread(cx: &mut TestAppContext) {
-    let fixture = Fixture::start(cx, Layout::Phone, Some(FINGERPRINT), None, |_| None);
+    let fixture = Fixture::for_navigation(cx);
     let api = fixture.the_project_named(PROJECT);
     let machine = fixture.profile.id.clone();
     fixture.ask(Ask::Project { machine, project: api }, cx);
@@ -1487,7 +1500,7 @@ fn the_project_toolbar_follows_the_open_thread(cx: &mut TestAppContext) {
 /// A search in a project lists the lines that hold the text, and a line opens its file.
 #[gpui_kit::test]
 fn a_search_finds_the_lines_and_opens_their_file(cx: &mut TestAppContext) {
-    let fixture = Fixture::start(cx, Layout::Phone, Some(FINGERPRINT), None, |_| None);
+    let fixture = Fixture::for_navigation(cx);
     let api = fixture.the_project_named(PROJECT);
     let machine = fixture.profile.id.clone();
     fixture.ask(Ask::Project { machine, project: api }, cx);
@@ -1508,7 +1521,7 @@ fn a_search_finds_the_lines_and_opens_their_file(cx: &mut TestAppContext) {
 
 #[gpui_kit::test]
 fn explorer_waits_for_a_pause_and_cancels_pending_search_on_back(cx: &mut TestAppContext) {
-    let fixture = Fixture::start(cx, Layout::Phone, Some(FINGERPRINT), None, |_| None);
+    let fixture = Fixture::for_navigation(cx);
     fixture.tap(fixture.of_machine("{id}-project-0"), cx);
     fixture.open_page("explorer", cx);
     fixture.wait("explorer-src", false, cx);
@@ -1534,7 +1547,7 @@ fn explorer_waits_for_a_pause_and_cancels_pending_search_on_back(cx: &mut TestAp
 
 #[gpui_kit::test]
 fn opening_a_folder_adds_a_project_and_shows_its_pages(cx: &mut TestAppContext) {
-    let fixture = Fixture::start(cx, Layout::Phone, Some(FINGERPRINT), None, |_| None);
+    let fixture = Fixture::for_navigation(cx);
     fixture.tap(fixture.of_machine("open-on-{id}"), cx);
     // The home folder holds api, notes and web, folders in that order.
     fixture.tap("entry-2", cx);
@@ -1551,7 +1564,7 @@ fn opening_a_folder_adds_a_project_and_shows_its_pages(cx: &mut TestAppContext) 
 
 #[gpui_kit::test]
 fn a_sql_server_is_added_from_the_machines_form_and_shows_its_pages(cx: &mut TestAppContext) {
-    let fixture = Fixture::start(cx, Layout::Phone, Some(FINGERPRINT), None, |_| None);
+    let fixture = Fixture::for_navigation(cx);
     fixture.tap(fixture.of_machine("open-on-{id}"), cx);
     fixture.tap("form-sql", cx);
     fixture.wait("form-submit", false, cx);
@@ -1638,7 +1651,7 @@ fn what_is_tapped_while_a_folder_opens_does_nothing(cx: &mut TestAppContext) {
 /// bring the user to the project.
 #[gpui_kit::test]
 fn back_while_a_folder_opens_stays_back(cx: &mut TestAppContext) {
-    let fixture = Fixture::start(cx, Layout::Phone, Some(FINGERPRINT), None, |_| None);
+    let fixture = Fixture::for_navigation(cx);
     browse_web(&fixture, cx);
     let gate = fixture.machine.hold_next("OpenProject");
     fixture.tap("open-folder", cx);
@@ -1902,7 +1915,7 @@ fn a_host_key_that_cannot_be_kept_stops_the_connection(cx: &mut TestAppContext) 
 /// those shown, and the confirmation says which.
 #[gpui_kit::test]
 fn reverting_a_filtered_folder_leaves_its_hidden_files(cx: &mut TestAppContext) {
-    let fixture = Fixture::start(cx, Layout::Phone, Some(FINGERPRINT), None, |_| None);
+    let fixture = Fixture::for_navigation(cx);
     let api = fixture.the_project_named(PROJECT);
     let hidden = api.dir.join("src/notes.txt");
     std::fs::write(&hidden, "mine").unwrap();
@@ -1926,7 +1939,7 @@ fn reverting_a_filtered_folder_leaves_its_hidden_files(cx: &mut TestAppContext) 
 /// waiting for the next connection to undo what was written since.
 #[gpui_kit::test]
 fn a_revert_goes_only_through_the_connection_it_was_seen_through(cx: &mut TestAppContext) {
-    let fixture = Fixture::start(cx, Layout::Phone, Some(FINGERPRINT), None, |_| None);
+    let fixture = Fixture::for_navigation(cx);
     let api = fixture.the_project_named(PROJECT);
     let file = api.dir.join("src/session.rs");
     let machine = fixture.profile.id.clone();
@@ -1953,7 +1966,7 @@ fn a_revert_goes_only_through_the_connection_it_was_seen_through(cx: &mut TestAp
 /// phone showed any more, and the phone says so over the changes read again.
 #[gpui_kit::test]
 fn a_revert_of_a_file_edited_since_it_was_shown_is_refused(cx: &mut TestAppContext) {
-    let fixture = Fixture::start(cx, Layout::Phone, Some(FINGERPRINT), None, |_| None);
+    let fixture = Fixture::for_navigation(cx);
     let api = fixture.the_project_named(PROJECT);
     let file = api.dir.join("src/session.rs");
     let machine = fixture.profile.id.clone();
@@ -1974,7 +1987,7 @@ fn a_revert_of_a_file_edited_since_it_was_shown_is_refused(cx: &mut TestAppConte
 /// shows after it is what it answered with, never a read from before it.
 #[gpui_kit::test]
 fn changes_shown_again_while_a_revert_runs_are_what_it_left(cx: &mut TestAppContext) {
-    let fixture = Fixture::start(cx, Layout::Phone, Some(FINGERPRINT), None, |_| None);
+    let fixture = Fixture::for_navigation(cx);
     let api = fixture.the_project_named(PROJECT);
     let machine = fixture.profile.id.clone();
     fixture.ask(Ask::Project { machine, project: api }, cx);
@@ -2031,7 +2044,7 @@ fn a_machine_that_cannot_be_forgotten_stays_connected(cx: &mut TestAppContext) {
 /// Back from the Run page stops reading the run.
 #[gpui_kit::test]
 fn back_from_run_stops_reading_it(cx: &mut TestAppContext) {
-    let fixture = Fixture::start(cx, Layout::Phone, Some(FINGERPRINT), None, |_| None);
+    let fixture = Fixture::for_navigation(cx);
     let api = fixture.the_project_named(PROJECT);
     let machine = fixture.profile.id.clone();
     fixture.ask(Ask::Project { machine, project: api }, cx);
@@ -2071,7 +2084,7 @@ fn a_folder_offers_nothing_to_run(cx: &mut TestAppContext) {
 /// workspace, through the thread; those of one made before act on the project.
 #[gpui_kit::test]
 fn the_pages_of_a_thread_act_on_the_workspace_it_works_in(cx: &mut TestAppContext) {
-    let fixture = Fixture::start(cx, Layout::Phone, Some(FINGERPRINT), None, |_| None);
+    let fixture = Fixture::for_navigation(cx);
     let conversation = fixture.conversation();
     let api = fixture.the_project_named(PROJECT);
     let dir = api.dir.to_string_lossy().into_owned();
@@ -2109,7 +2122,7 @@ fn the_pages_of_a_thread_act_on_the_workspace_it_works_in(cx: &mut TestAppContex
 /// the thread is made where they say, and stays there once it was sent a message.
 #[gpui_kit::test]
 fn a_new_thread_is_made_where_the_person_chose_it_works(cx: &mut TestAppContext) {
-    let fixture = Fixture::start(cx, Layout::Phone, Some(FINGERPRINT), None, |_| None);
+    let fixture = Fixture::for_navigation(cx);
     let notes = fixture.runtime.block_on(async { fixture.machine.connect().await.unwrap().0.open_project(fixture.machine.home().join("notes")).await.unwrap() });
     let dir = notes.dir.to_string_lossy().into_owned();
     fixture.open_with_the_scripted_agent(notes, cx);
@@ -2136,9 +2149,54 @@ fn a_new_thread_is_made_where_the_person_chose_it_works(cx: &mut TestAppContext)
 }
 
 #[gpui_kit::test]
+fn picking_an_existing_thread_supersedes_a_pending_workspace_choice(cx: &mut TestAppContext) {
+    use agent_chat_ui::project_threads::CreationState;
+    use agent_chat_ui::store::StoreEvent;
+
+    let fixture = Fixture::start(cx, Layout::Phone, Some(FINGERPRINT), None, |_| None);
+    fixture.open_scripted_draft(fixture.the_project_named(PROJECT), "Keep this", cx);
+    let store = fixture.phone.read_with(cx, |phone, cx| {
+        let project = phone.screens.last().unwrap().view.clone().downcast::<project::ProjectScreen>().ok().unwrap();
+        project.read(cx).chat_store().unwrap().clone()
+    });
+    let requests = Rc::new(RefCell::new(Vec::new()));
+    let seen = requests.clone();
+    let _events = fixture.phone.update(cx, |_, cx| {
+        cx.subscribe(&store, move |_, _, event: &StoreEvent, _| {
+            if let StoreEvent::ConfigureThread { request } = event {
+                seen.borrow_mut().push(request.clone());
+            }
+        })
+    });
+    store.update(cx, |store, cx| {
+        let original = store.selected.clone().unwrap();
+        store.set_creation(CreationState::Loading, cx);
+        store.new_thread(cx);
+        store.select_thread(original.clone(), cx);
+        store.set_creation(CreationState::Asks, cx);
+        assert_eq!(store.selected.as_ref(), Some(&original));
+    });
+    assert!(requests.borrow().is_empty());
+
+    store.update(cx, |store, cx| {
+        store.new_thread(cx);
+        store.set_creation(CreationState::Asks, cx);
+        store.new_thread(cx);
+    });
+    let requests = requests.borrow();
+    assert_eq!(requests.len(), 2);
+    store.update(cx, |store, cx| {
+        store.cancel_configuration(&requests[0], cx);
+        assert!(store.configuring(&requests[1]));
+        store.cancel_configuration(&requests[1], cx);
+        assert!(!store.configuring(&requests[1]));
+    });
+}
+
+#[gpui_kit::test]
 fn the_project_picker_moves_a_draft_and_back_returns_to_the_new_projects_threads(cx: &mut TestAppContext) {
     use gpui_kit::{px, size};
-    let fixture = Fixture::start(cx, Layout::Phone, Some(FINGERPRINT), None, |_| None);
+    let fixture = Fixture::for_navigation(cx);
     let api = fixture.the_project_named(PROJECT);
     let web = fixture.runtime.block_on(async {
         fixture.machine.connect().await.unwrap().0.open_project(fixture.machine.home().join("web")).await.unwrap()
@@ -2203,7 +2261,7 @@ fn the_project_picker_moves_a_draft_and_back_returns_to_the_new_projects_threads
 
 #[gpui_kit::test]
 fn the_project_picker_keeps_the_draft_when_workspace_setup_is_cancelled(cx: &mut TestAppContext) {
-    let fixture = Fixture::start(cx, Layout::Phone, Some(FINGERPRINT), None, |_| None);
+    let fixture = Fixture::for_navigation(cx);
     let api = fixture.the_project_named(PROJECT);
     let notes = fixture.runtime.block_on(async { fixture.machine.connect().await.unwrap().0.open_project(fixture.machine.home().join("notes")).await.unwrap() });
     let row = SharedString::from(format!("pick-project-{}-{}", fixture.profile.id, notes.path.display()));
@@ -2272,7 +2330,7 @@ fn new_git_draft(fixture: &Fixture, cx: &mut TestAppContext) -> (String, std::pa
 /// the phone has not received the new workspace yet.
 #[gpui_kit::test]
 fn a_revert_in_flight_cannot_follow_a_draft_to_another_worktree(cx: &mut TestAppContext) {
-    let fixture = Fixture::start(cx, Layout::Phone, Some(FINGERPRINT), None, |_| None);
+    let fixture = Fixture::for_navigation(cx);
     let (dir, other) = new_git_draft(&fixture, cx);
     let draft = fixture.threads_in(&dir).into_iter().find(|thread| thread.checkout_origin.is_some()).unwrap();
     let file = std::path::Path::new(&dir).join("src/session.rs");
@@ -2296,7 +2354,7 @@ fn a_revert_in_flight_cannot_follow_a_draft_to_another_worktree(cx: &mut TestApp
 #[gpui_kit::test]
 fn the_phone_shows_workspace_choices_as_pages_of_one_bottom_sheet(cx: &mut TestAppContext) {
     use gpui_kit::{px, size};
-    let fixture = Fixture::start(cx, Layout::Phone, Some(FINGERPRINT), None, |_| None);
+    let fixture = Fixture::for_navigation(cx);
     new_git_draft(&fixture, cx);
     cx.simulate_window_resize(fixture.window, size(px(360.), px(780.)));
     fixture.wait_for_badge(cx);
@@ -2371,7 +2429,7 @@ fn the_phone_shows_workspace_choices_as_pages_of_one_bottom_sheet(cx: &mut TestA
 /// to a worktree of the repository made before and back; once sent one, it stays.
 #[gpui_kit::test]
 fn a_new_thread_moves_between_checkouts_until_its_first_message(cx: &mut TestAppContext) {
-    let fixture = Fixture::start(cx, Layout::Phone, Some(FINGERPRINT), None, |_| None);
+    let fixture = Fixture::for_navigation(cx);
     let (dir, other) = new_git_draft(&fixture, cx);
     let pinned = || fixture.threads_in(&dir).into_iter().find(|thread| thread.checkout_origin.is_some());
     fixture.tap("thread-destination", cx);
@@ -2407,7 +2465,7 @@ fn git(dir: &std::path::Path, args: &[&str]) {
 /// thread's, the badge of the one before goes until the new one's count is in.
 #[gpui_kit::test]
 fn the_changes_badge_waits_for_the_count_of_the_thread_shown(cx: &mut TestAppContext) {
-    let fixture = Fixture::start(cx, Layout::Phone, Some(FINGERPRINT), None, |_| None);
+    let fixture = Fixture::for_navigation(cx);
     let conversation = fixture.conversation();
     let api = fixture.the_project_named(PROJECT);
     let binding = IdeBinding {
@@ -2465,7 +2523,7 @@ fn a_thread_s_row_counts_the_files_it_changed(cx: &mut TestAppContext) {
 /// The Search button seeks as the keyboard's Search key does.
 #[gpui_kit::test]
 fn the_search_button_finds_the_lines(cx: &mut TestAppContext) {
-    let fixture = Fixture::start(cx, Layout::Phone, Some(FINGERPRINT), None, |_| None);
+    let fixture = Fixture::for_navigation(cx);
     let api = fixture.the_project_named(PROJECT);
     let machine = fixture.profile.id.clone();
     fixture.ask(Ask::Project { machine, project: api }, cx);
@@ -2487,7 +2545,7 @@ fn the_search_button_finds_the_lines(cx: &mut TestAppContext) {
 /// line, and the chat's lines.
 #[gpui_kit::test]
 fn the_keyboard_follows_what_the_focused_field_is_for(cx: &mut TestAppContext) {
-    let fixture = Fixture::start(cx, Layout::Phone, Some(FINGERPRINT), None, |_| None);
+    let fixture = Fixture::for_navigation(cx);
     let api = fixture.the_project_named(PROJECT);
     let machine = fixture.profile.id.clone();
     fixture.ask(Ask::Project { machine, project: api }, cx);
@@ -2520,7 +2578,7 @@ fn machines_of_the_same_name_are_routed_apart(cx: &mut TestAppContext) {
 /// from the phone, which says why and keeps showing the change.
 #[gpui_kit::test]
 fn a_machine_without_revert_versions_gets_no_revert(cx: &mut TestAppContext) {
-    let fixture = Fixture::start(cx, Layout::Phone, Some(FINGERPRINT), None, |_| None);
+    let fixture = Fixture::for_navigation(cx);
     fixture.machine.omit_versions();
     let api = fixture.the_project_named(PROJECT);
     fixture.ask(Ask::Project { machine: fixture.profile.id.clone(), project: api }, cx);
@@ -2566,14 +2624,12 @@ impl Fixture {
     /// A phone with enough threads for a small scroll in either direction.
     fn scrolled_threads(cx: &mut TestAppContext) -> Self {
         use gpui_kit::{px, size};
-        let fixture = Fixture::start(cx, Layout::Phone, Some(FINGERPRINT), None, |_| None);
+        let fixture = Fixture::for_navigation(cx);
         cx.simulate_window_resize(fixture.window, size(px(360.), px(480.)));
         let project = fixture.the_project_named(PROJECT);
         for i in 0..10 {
             fixture.runtime.block_on(fixture.machine.host().draft_thread(project.dir.to_string_lossy().into_owned(), None, &format!("Draft {i}"))).unwrap();
         }
-        fixture.wait("request-dismiss", false, cx);
-        fixture.tap("request-dismiss", cx);
         fixture.ask(Ask::Project { machine: fixture.profile.id.clone(), project }, cx);
         fixture.wait(fixture.conversation(), false, cx);
         let start = fixture.thread_list_top(cx);
@@ -2817,7 +2873,7 @@ fn the_drawer_only_opens_on_an_inward_edge_pan_and_back_leaves_the_screen_alone(
 fn the_drawer_switches_between_a_plain_list_and_project_or_machine_headings(cx: &mut TestAppContext) {
     use gpui_kit::{px, size};
 
-    let fixture = Fixture::start(cx, Layout::Phone, Some(FINGERPRINT), None, |_| None);
+    let fixture = Fixture::for_navigation(cx);
     let dir = fixture.the_project_named(PROJECT).dir;
     git(&dir, &["init", "-q", "-b", "main"]);
     git(&dir, &["add", "-A"]);
@@ -3085,7 +3141,7 @@ fn shared_activity_opens_and_closes_a_draft_across_devices(cx: &mut TestAppConte
 
 #[gpui_kit::test]
 fn the_drawer_closes_background_and_visible_threads_without_leaving_the_list(cx: &mut TestAppContext) {
-    let fixture = Fixture::start(cx, Layout::Phone, Some(FINGERPRINT), None, |_| None);
+    let fixture = Fixture::for_navigation(cx);
     let dir = fixture.the_project_named(PROJECT).dir.to_string_lossy().into_owned();
     let host = fixture.machine.host();
     let id = fixture.runtime.block_on(host.draft_thread(dir.clone(), None, "Close from drawer")).unwrap();
@@ -3120,7 +3176,7 @@ fn the_drawer_closes_background_and_visible_threads_without_leaving_the_list(cx:
 
 #[gpui_kit::test]
 fn the_drawer_pages_searches_and_reopens_closed_threads(cx: &mut TestAppContext) {
-    let fixture = Fixture::start(cx, Layout::Phone, Some(FINGERPRINT), None, |_| None);
+    let fixture = Fixture::for_navigation(cx);
     let dir = fixture.the_project_named(PROJECT).dir.to_string_lossy().into_owned();
     let host = fixture.machine.host();
     let (desktop, _events) = fixture.runtime.block_on(agent_chat_connect::connect(&host.place(), loft_protocol::ClientKind::LocalUi, "test")).unwrap();
@@ -3159,7 +3215,7 @@ fn the_drawer_pages_searches_and_reopens_closed_threads(cx: &mut TestAppContext)
 
 #[gpui_kit::test]
 fn the_drawer_lists_all_active_threads_beyond_the_dot_limit_and_reuses_the_chat(cx: &mut TestAppContext) {
-    use agent_chat_ui::active::ActiveThread;
+    use loft_protocol::{Request, ThreadActivity};
 
     let fixture = Fixture::start(cx, Layout::Phone, Some(FINGERPRINT), None, |_| None);
     let mut watcher = fixture.runtime.block_on(Watcher::of(fixture.machine.host()));
@@ -3170,15 +3226,25 @@ fn the_drawer_lists_all_active_threads_beyond_the_dot_limit_and_reuses_the_chat(
     let project = fixture.the_project_named(PROJECT);
     let dir = project.dir.to_string_lossy().into_owned();
     let owner = ChatOwner::Project(project.path.clone());
+    let host = fixture.machine.host();
+    let (desktop, _events) = fixture.runtime.block_on(agent_chat_connect::connect(&host.place(), loft_protocol::ClientKind::LocalUi, "test")).unwrap();
+    let open = |thread_id| {
+        fixture.runtime.block_on(desktop.request(Request::SetThreadActive { thread_id, activity: ThreadActivity::Open })).unwrap();
+    };
+    // Record the order on the host before connecting the project. Importing local
+    // activity would replace the drafts' timestamps as each import completes.
+    open(watcher.thread_id().clone());
     let mut ids = Vec::new();
-    for ix in 0..8 {
-        ids.push(fixture.runtime.block_on(fixture.machine.host().draft_thread(dir.clone(), None, &format!("Draft {ix}"))).unwrap());
+    for ix in (0..8).rev() {
+        let id = fixture.runtime.block_on(host.draft_thread(dir.clone(), None, &format!("Draft {ix}"))).unwrap();
+        if ix < 7 {
+            open(id.clone());
+        }
+        ids.push(id);
     }
-    let now = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap().as_millis() as i64;
+    ids.reverse();
     // All seven idle drafts are newer than the approval, but only five get dots.
-    let active = ids[..7].iter().enumerate().map(|(ix, id)| ActiveThread { id: id.clone(), touched_at_ms: now + 1000 - ix as i64, unread: false }).collect();
     let chats = fixture.phone.read_with(cx, |phone, cx| phone.fleet().read(cx).chats().clone());
-    chats.borrow_mut().set_active(&fixture.profile.id, &dir, &owner, active).unwrap();
     fixture.ask(Ask::Project { machine: fixture.profile.id.clone(), project }, cx);
     fixture.wait("chat-back", false, cx);
     let key = |ix: usize| ElementId::NamedChild(ElementId::from("active-threads").into(), format!("{}/{}", fixture.profile.id, ids[ix].0).into());

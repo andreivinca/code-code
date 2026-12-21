@@ -1,5 +1,5 @@
-//! A project's Changes tab: the files changed in git, each opening in the
-//! diff viewer. Only the selected patch is requested.
+//! A project's Changes tab: the files changed in git, opening in the
+//! diff or image viewer. Only the selected patch is requested.
 //! As the desktop's Changes panel shows them: in a list or a tree of their
 //! folders, each with the letter of its change, a long press reverting a
 //! file or all of a folder's; and here filtered by a part of their paths. A
@@ -9,7 +9,9 @@
 //! were shown: the machine refuses it when one changed since.
 
 use std::collections::HashSet;
+use std::path::Path;
 
+use code_code_core::document;
 use code_code_core::git::{ChangeNode, change_tree};
 use code_code_remote_client::Session;
 use gpui_kit::assets::IconName;
@@ -303,13 +305,17 @@ impl ChangesView {
     }
 
     /// The row of the `ix`th change: in the list (`depth` None) its folder
-    /// beside its name, in the tree `depth` folders in. Tapped, its diff
-    /// opens; long pressed, it offers to revert it.
+    /// beside its name, in the tree `depth` folders in. A tap opens its diff
+    /// or the current picture. A long press offers to revert it.
     fn file_row(&self, ix: usize, change: &Change, depth: Option<usize>, p: &Palette, cx: &mut Context<Self>) -> AnyElement {
         let (folder, name) = change.relative_path.rsplit_once('/').unwrap_or(("", &change.relative_path));
         let deleted = change.kind == "deleted";
         let machine = self.machine.read(cx).profile().id.clone();
-        let ask = Ask::Diff { machine, target: self.target.clone(), path: change.path.clone() };
+        let ask = if !deleted && document::is_image(Path::new(&change.path)) {
+            Ask::File { machine, target: Some(self.target.clone()), path: change.path.clone() }
+        } else {
+            Ask::Diff { machine, target: self.target.clone(), path: change.path.clone() }
+        };
         let in_list = depth.is_none();
         ui::tree_row(SharedString::from(format!("change-{ix}")), depth.unwrap_or_default(), p)
             .when(!in_list, |row| row.child(ui::disclosure(None, p)))

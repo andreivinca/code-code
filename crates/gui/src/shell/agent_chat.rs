@@ -10,8 +10,9 @@ use std::rc::Rc;
 use agent_chat_ui::chat::ChatView;
 use agent_chat_ui::project_threads::{ChatScope, CreationState};
 use agent_chat_ui::panel::agent::AgentView;
-use agent_chat_ui::store::{AppStore, Open, ProjectGit, StoreEvent};
+use agent_chat_ui::store::{AppStore, ChatDefaults, ProjectGit, StoreEvent};
 use agent_chat_ui::windows;
+use code_code_chat::bindings::{self, Proposal};
 use code_code_chat::link::Opener;
 use code_code_chat::runtime;
 use code_code_chat::threads::DEFAULT_AGENT;
@@ -71,6 +72,8 @@ pub(super) struct AgentChat {
     pub(super) view: Entity<ChatView>,
     /// The chat's client of the host, which keeps its threads.
     pub(super) store: Entity<AppStore>,
+    /// Dropping or refreshing this chat cancels the previous proposal.
+    proposal: Option<Task<()>>,
     _events: Subscription,
     /// Remembers the thread shown whenever it changes.
     _shown: Subscription,
@@ -89,11 +92,11 @@ impl AgentChat {
         let place = opener.place(machine.clone());
         let owner = of.owner();
         let last = state.borrow().chat_thread(machine.as_deref(), &dir, &owner);
-        let open = Open::List { dir: dir.clone(), harness: HarnessId(DEFAULT_AGENT.to_string()) };
+        let defaults = ChatDefaults { dir: dir.clone(), harness: HarnessId(DEFAULT_AGENT.to_string()) };
         let scope = of.scope();
-        let store = cx.new(|cx| AppStore::new(runtime::handle(), place, open, scope, cx));
+        let store = cx.new(|cx| AppStore::new(runtime::handle(), place, defaults, scope, cx));
         let view = cx.new(|cx| {
-            let mut view = ChatView::new(store.clone(), false, window, cx);
+            let mut view = ChatView::new(store.clone(), window, cx);
             if let ChatOf::Project { project, .. } = &of {
                 view.move_switch_to_title_bar();
                 let (shell, project) = (shell.clone(), project.clone());
@@ -126,7 +129,7 @@ impl AgentChat {
         let events = cx.subscribe_in(&store, window, move |_, store, event: &StoreEvent, window, cx| {
             Self::follow(event, store, &shell, machine.as_deref(), project.as_ref(), window, cx);
         });
-        Self { view, store, _events: events, _shown: shown }
+        Self { view, store, proposal: None, _events: events, _shown: shown }
     }
 
     /// A reveal from the engine is already resolved. It must not issue another request.
@@ -154,9 +157,26 @@ impl AgentChat {
         self.view.read(cx).shown_thread(cx)
     }
 
-    /// The user's new threads are made as `creation` says from now on.
-    pub(super) fn set_creation(&self, creation: CreationState, cx: &mut App) {
-        self.store.update(cx, |store, cx| store.set_creation(creation, cx));
+    /// Have the chat of this project make the user's new threads in the workspace its
+    /// plugin proposes, read again each time its chat shows (a branch checked out since
+    /// lets them move to a worktree); a remote project's plugin is asked on its machine.
+    /// A new thread asked for meanwhile waits for it.
+    pub(super) fn propose_new_threads(&mut self, ide: &Model<Ide>, index: usize, cx: &mut App) {
+        self.store.update(cx, |store, cx| store.set_creation(CreationState::Loading, cx));
+        let store = self.store.downgrade();
+        let proposing = bindings::person_thread(ide, index);
+        self.proposal = Some(cx.spawn(async move |cx| {
+            let proposed = match proposing {
+                Ok(proposing) => proposing.await,
+                Err(error) => Err(error),
+            };
+            let new = match proposed {
+                Ok(Proposal::Made(made)) => CreationState::Ready { binding: made.binding, pinned: made.pinned },
+                Ok(Proposal::Asks(_)) => CreationState::Asks,
+                Err(error) => CreationState::Refused(format!("{error:#}")),
+            };
+            let _ = store.update(cx, |store, cx| store.set_creation(new, cx));
+        }));
     }
 
     /// Do in the window what `event` of the chat's `store` asks, through `shell`: open a

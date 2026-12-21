@@ -103,19 +103,22 @@ impl WorkspaceView {
         }
     }
 
-    /// Ask, then delete the file or folder of row `id` for good, as Visual Studio does.
-    pub(super) fn delete_row(&mut self, id: &str, window: &mut Window, cx: &mut Context<Self>) {
-        if !matches!(explorer::kind_of(id), NodeKind::File | NodeKind::Folder) {
-            return;
-        }
-        let Some(path) = explorer::path_of(id) else {
-            return;
-        };
+    /// Renaming and deleting a row both protect the project's root folder.
+    fn editable_path(&self, id: &str) -> Option<PathBuf> {
+        let path = explorer::path_of(id)?;
         let checked = self.model.read().check_not_project_folder(&path);
         if let Err(error) = checked {
             self.report(&error);
-            return;
+            return None;
         }
+        Some(path)
+    }
+
+    /// Ask, then delete the file or folder of row `id` for good, as Visual Studio does.
+    pub(super) fn delete_row(&mut self, id: &str, window: &mut Window, cx: &mut Context<Self>) {
+        let Some(path) = self.editable_path(id) else {
+            return;
+        };
         let answer = prompts::confirm_delete(&paths::file_name(&path), window, cx);
         cx.spawn_in(window, async move |this, cx| {
             if answer.await {
@@ -170,18 +173,10 @@ impl WorkspaceView {
 
     /// Turn a file's or folder's row into a text box with its name, as Visual Studio does.
     pub(super) fn begin_rename(&mut self, id: &str, window: &mut Window, cx: &mut Context<Self>) {
-        let kind = explorer::kind_of(id);
-        if !matches!(kind, NodeKind::File | NodeKind::Folder) {
-            return;
-        }
-        let Some(path) = explorer::path_of(id) else {
+        let Some(path) = self.editable_path(id) else {
             return;
         };
-        let checked = self.model.read().check_not_project_folder(&path);
-        if let Err(error) = checked {
-            self.report(&error);
-            return;
-        }
+        let kind = explorer::kind_of(id);
         let name = paths::file_name(&path);
         // A file's name is selected without its extension, so typing keeps it.
         let selected = match name.rsplit_once('.') {

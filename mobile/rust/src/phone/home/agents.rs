@@ -7,7 +7,7 @@ use std::path::Path;
 
 use agent_chat_ui::active::ActiveDot;
 use agent_chat_ui::project_threads::ChatScope;
-use agent_chat_ui::store::{AppStore, Open};
+use agent_chat_ui::store::{AppStore, ChatDefaults};
 use agent_chat_ui::windows::AppEnv;
 use code_code_core::kept_chats::ChatOwner;
 use code_code_core::paths::same_remote_folder;
@@ -45,8 +45,8 @@ impl AgentWatch {
             }
             let runtime = cx.global::<AppEnv>().runtime.clone();
             let place = machine.read(cx).place();
-            let open = Open::List { dir, harness: HarnessId(HarnessId::CLAUDE.to_owned()) };
-            let store = cx.new(|cx| AppStore::new(runtime, place, open, ChatScope::Standalone, cx));
+            let defaults = ChatDefaults { dir, harness: HarnessId(HarnessId::CLAUDE.to_owned()) };
+            let store = cx.new(|cx| AppStore::new(runtime, place, defaults, ChatScope::Standalone, cx));
             store.update(cx, |store, _| store.watch_requests());
             let changed = cx.observe(&store, |_, _, cx| cx.notify());
             self.hosts.insert(id, Watched { store, _changed: changed });

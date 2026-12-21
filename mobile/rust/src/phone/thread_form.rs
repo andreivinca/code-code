@@ -83,7 +83,13 @@ pub(super) struct ThreadFormScreen {
 
 impl EventEmitter<Ask> for ThreadFormScreen {}
 
-impl PhoneScreen for ThreadFormScreen {}
+impl PhoneScreen for ThreadFormScreen {
+    fn go_back(&mut self, _: &mut Window, cx: &mut Context<Self>) -> bool {
+        let _ = self.thread.store.update(cx, |store, cx| store.cancel_configuration(&self.thread.request, cx));
+        cx.emit(Ask::ThreadSetupCancelled);
+        true
+    }
+}
 
 impl ThreadFormScreen {
     /// The screen asking `question` of where `thread`, of a project of `machine`,
@@ -140,7 +146,8 @@ impl ThreadFormScreen {
 impl Render for ThreadFormScreen {
     fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let p = Palette::of(cx);
-        let form = self.fields.read(cx).form().clone();
+        let form = self.fields.read(cx).form();
+        let title = form.title.clone();
         let error = self.error.clone().map(|error| ui::note(error, p.danger, &p).id("thread-form-error").test_support());
         let submit = match self.setting_up {
             Some(_) => "Setting up…".to_owned(),
@@ -148,6 +155,6 @@ impl Render for ThreadFormScreen {
         };
         let go = ui::main_button("thread-form-submit", submit).disabled(self.setting_up.is_some()).on_click(cx.listener(|this, _, window, cx| this.submit(window, cx)));
         let body = ui::page().child(self.fields.clone()).children(error).child(ui::actions().child(go));
-        ui::screen("thread-form", ui::header(Some(ui::back(cx)), form.title.clone(), None, &p), body)
+        ui::screen("thread-form", ui::header(Some(ui::back(cx)), title, None, &p), body)
     }
 }

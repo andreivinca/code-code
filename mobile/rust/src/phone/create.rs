@@ -99,7 +99,8 @@ impl CreateScreen {
 impl Render for CreateScreen {
     fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let p = Palette::of(cx);
-        let form = self.fields.read(cx).form().clone();
+        let form = self.fields.read(cx).form();
+        let title = form.title.clone();
         let outcome = self.outcome.as_ref().map(|outcome| {
             let (color, id) = match outcome.ok {
                 true => (p.success, "form-tested"),
@@ -120,6 +121,6 @@ impl Render for CreateScreen {
         };
         let add = ui::main_button("form-submit", submit).disabled(self.adding.is_some()).on_click(cx.listener(|this, _, _, cx| this.add(cx)));
         let body = ui::page().child(self.fields.clone()).children(outcome).child(ui::actions().children(test).child(add));
-        ui::screen("create-form", ui::header(Some(ui::back(cx)), form.title.clone(), None, &p), body)
+        ui::screen("create-form", ui::header(Some(ui::back(cx)), title, None, &p), body)
     }
 }

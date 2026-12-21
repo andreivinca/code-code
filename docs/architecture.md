@@ -28,7 +28,7 @@ graph TD
     Gui --> Mcp[code-code-mcp]
     Agent[Coding agent] -->|HTTP or stdio bridge| Mcp
     Mcp --> Core[code-code-core]
-    Main -->|registers at start| Plugins[Plugins: code-code-dotnet, code-code-nodejs, code-code-go, code-code-rust, code-code-remote]
+    Main -->|registers at start| Plugins[Plugins: .NET, Node.js, Go, Rust, SQL, remote]
     Plugins --> Core
     Plugins -->|ssh -W to its port, or code-code --remote-stdio| Other[code-code on another machine]
     Core --> Ide[Ide: project list, active project]
@@ -44,10 +44,17 @@ graph TD
 
 ## Crates
 
-The workspace's crates run from the foundation up: a crate only uses the ones listed above it.
+The workspace shares file storage, remote messages and views across clients.
 
 | Crate | Responsibility |
 | --- | --- |
+| `crates/storage` (`code-code-storage`) | Writes to a unique temporary file in the same directory before replacing a document or private settings file. The watcher skips these files. |
+| `crates/remote-protocol` | Messages, framing and paged file reads shared by the desktop and phone. |
+| `crates/document-ui` | Source editor defaults, preview state, Markdown links and inline images, SVG rendering and image display. Desktop and phone supply workspace access, navigation and controls. |
+| `crates/remote-client` | Connects to another machine's engine over SSH or a byte stream. |
+| `crates/form-ui` | GPUI controls and editing state for plugin forms. The engine owns field definitions and conditional validation. Desktop and phone choose the layout. |
+| `crates/touch-kit` and `crates/terminal-ui` | Shared touch controls, image format detection for files and chat, and terminal views. |
+| `mobile/rust` | The phone client and its desktop preview. It uses the remote client and embeds the same chat as the desktop. |
 | `crates/agent-chat/protocol` (`loft-protocol`) | What the chat's host and its clients say to each other: Agentloft's protocol, copied so a long thread's outline carries the subagents and artifacts of the turns it leaves out. Agentloft's crates take it in place of theirs. |
 | `crates/agent-chat/core` (`agent-chat-core`) | The chat's host, taken from Agentloft: the threads and their agents (Claude Code, Codex, ACP agents), in a store of its own. No UI. |
 | `crates/agent-chat/host` (`agent-chat-host`) | The program that runs `agent-chat-core` on a machine, serving its clients on a local socket, or one over stdin and stdout (`bridge`), which code-code starts. |
@@ -258,11 +265,12 @@ the click turns into a window move and never reaches the element.
 | `mcp_port` | MCP server port (default 47811). |
 | `solutions[<path>]` | Per project: `open_files`, `active_file`, breakpoints and watches, `bottom_panel_hidden`, plus the plugin's own settings beside them (for .NET: `configuration`, `startup` (profile name or `project:<path>`), `run_profiles` (launch profile per project); for Node.js: `script`; for Go: `startup` (the main package's folder in the module, `.` for the module's own) and `configuration` (`Debug` or `Release`); for Rust: `startup` (`package/binary`, or `example:package/example`) and `configuration` (`Debug` or `Release`)). |
 
-The file is written beside its place (`state.json.partial`) and moved there once complete, so
+The app writes a unique temporary file next to the state file and moves it into place once complete, so
 it holds the last state or the new one, never half of one. A save that fails is an
-`Event::Error`. A file that is there and cannot be read is not replaced: it is moved to
-`state.json.unreadable`, the app starts as new, and `Ide::restore` tells the user, together
-with any machine or remote project its plugin could not bring back.
+`Event::Error`. When the state file cannot be read, the app moves it to
+`state.json.unreadable`, adding a number if a previous backup exists. If the move fails,
+the app keeps settings in memory for that session to preserve the original file.
+`Ide::restore` reports the result along with any machine or remote project its plugin could not bring back.
 
 Generated per solution: `<solution dir>/.vs/code-code/startup.slnf` (the solution filter used to
 build several startup projects at once).

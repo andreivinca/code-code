@@ -13,7 +13,7 @@ macOS. The [Android companion](https://andreivinca.github.io/code-code/#mobile) 
 
 ## What works
 
-- Opens `.sln`, `.slnx` or a project file as a .NET project (`File > Open Solution`,
+- Opens `.sln`, `.slnx` or a project file as a .NET project (`File > Open .net Solution`,
   or pass the path), a folder with a `package.json` as a Node.js package, one with a `go.mod`
   or `go.work` as a Go module, one with a `Cargo.toml` as a Cargo package or workspace, and
   any other folder as a folder project (**+** > Open Folder): its files, git, search and terminals.

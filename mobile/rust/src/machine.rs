@@ -295,10 +295,11 @@ impl Machine {
     /// Run `work`, which reads what is there, with the session where
     /// connections run, once there is one (waiting `SESSION_WAIT` at most):
     /// what it gives, or why there was none. Dropping what is returned stops it.
-    pub fn with_session<T, F>(&self, work: impl FnOnce(Session) -> F + Send + 'static) -> impl Future<Output = Result<T>> + 'static
+    pub fn with_session<T, F, W>(&self, work: W) -> impl Future<Output = Result<T>> + 'static + use<T, F, W>
     where
         T: Send + 'static,
         F: Future<Output = Result<T>> + Send + 'static,
+        W: FnOnce(Session) -> F + Send + 'static,
     {
         let mut current = self.current.subscribe();
         let mut running = Stopped(self.runtime.spawn(async move { work(connected(&mut current).await?).await }));

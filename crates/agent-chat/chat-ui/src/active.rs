@@ -5,6 +5,7 @@
 //! program that shows the chat may keep them between sessions ([`ActiveThreads`]).
 
 use std::cell::RefCell;
+use std::collections::{HashMap, HashSet};
 use std::rc::Rc;
 
 use gpui_kit::{AnyElement, Context, IntoElement as _, Styled as _, div, px};
@@ -48,7 +49,7 @@ pub struct DotState {
 
 impl DotState {
     pub fn can_close_as_idle(self) -> bool {
-        !self.shown && !is_busy(self.status)
+        !self.shown && !is_working(self.status)
     }
 
     pub fn unread(self) -> bool {
@@ -103,10 +104,26 @@ impl ActiveDot {
             touched_at_ms: thread.updated_at_ms,
             workspace_revision: thread.workspace_revision,
             harness: thread.harness.as_str().to_string(),
-            title: row_title(thread),
+            title: row_title(thread).to_owned(),
             state: DotState { shown: false, status: ThreadStatus::Idle, unread: false },
         }
     }
+}
+
+/// A remembered thread in another folder still has to belong to this chat.
+fn matching_threads<'a>(
+    workspace: &'a loft_client::model::WorkspaceModel,
+    scope: &'a ChatScope,
+    in_folder: impl Fn(&Project) -> bool,
+    elsewhere: &'a [String],
+) -> impl Iterator<Item = &'a Thread> {
+    let folders: HashSet<_> = workspace.projects.iter().filter(|project| in_folder(project)).map(|project| &project.id).collect();
+    let elsewhere: HashSet<_> = elsewhere.iter().collect();
+    workspace.threads.iter().filter(move |thread| {
+        thread.status != ThreadStatus::Archived
+            && (folders.contains(&thread.project_id) || elsewhere.contains(&thread.id.0))
+            && scope.holds(thread)
+    })
 }
 
 impl AppStore {
@@ -118,11 +135,7 @@ impl AppStore {
 
     /// Includes active threads so the switch can exclude them across all projects on the same host.
     pub fn history_of(&self, scope: &ChatScope, in_folder: impl Fn(&Project) -> bool, elsewhere: &[String]) -> Vec<ActiveDot> {
-        let folders: std::collections::HashSet<_> = self.workspace.projects.iter().filter(|project| in_folder(project)).map(|project| &project.id).collect();
-        self.workspace.threads.iter()
-            .filter(|thread| (folders.contains(&thread.project_id) && scope.holds(thread)) || elsewhere.contains(&thread.id.0))
-            .filter_map(ActiveDot::history)
-            .collect()
+        matching_threads(&self.workspace, scope, in_folder, elsewhere).filter_map(ActiveDot::history).collect()
     }
 
     /// The dots of the chat `scope` of the folder whose host project `in_folder` tells
@@ -138,19 +151,22 @@ impl AppStore {
         elsewhere: &[String],
         shown: Option<&ThreadId>,
     ) -> Vec<ActiveDot> {
-        let workspace = &self.workspace;
-        let listed = |thread: &Thread| {
-            let of_folder = workspace
-                .projects
-                .iter()
-                .any(|project| project.id == thread.project_id && in_folder(project));
-            thread.status != ThreadStatus::Archived
-                && ((of_folder && scope.holds(thread)) || elsewhere.contains(&thread.id.0))
-        };
-        let candidates = workspace.threads.iter().filter(|t| t.active_at_ms.is_some() || is_busy(t.status)).filter(|t| listed(t));
-        let active = shared_threads(active.to_vec(), candidates, shown, now_ms());
+        let now = now_ms();
+        let local: HashSet<_> = active.iter().map(|entry| &entry.id).collect();
+        let mut listed = HashMap::new();
+        let mut candidates = Vec::new();
+        for thread in matching_threads(&self.workspace, scope, in_folder, elsewhere) {
+            let shared = thread.shared_activity(now);
+            if shared.is_some() {
+                candidates.push(thread);
+            }
+            if shared == Some(true) || shown == Some(&thread.id) || local.contains(&thread.id) {
+                listed.insert(&thread.id, thread);
+            }
+        }
+        let active = shared_threads(active.to_vec(), candidates.into_iter(), shown, now);
         active.iter().filter_map(|active| {
-            let thread = workspace.threads.iter().find(|t| t.id == active.id && listed(t))?;
+            let thread = listed.get(&active.id)?;
             Some(ActiveDot::of(active, thread, shown))
         }).collect()
     }
@@ -158,7 +174,7 @@ impl AppStore {
 
 /// Whether a thread in `status` has its agent at work: in a turn, or waiting on an
 /// approval.
-pub fn is_working(status: &ThreadStatus) -> bool {
+pub fn is_working(status: ThreadStatus) -> bool {
     matches!(status, ThreadStatus::Running | ThreadStatus::WaitingApproval)
 }
 
@@ -207,30 +223,21 @@ impl ActiveThreads for KeptInMemory {
     }
 }
 
-/// Whether a thread in `status` works or waits for the user: it never closes by itself.
-fn is_busy(status: ThreadStatus) -> bool {
-    matches!(status, ThreadStatus::Running | ThreadStatus::WaitingApproval)
-}
-
 /// `active` with `id` at its start, unless it is there already, touched at `now_ms`
 /// and read.
-fn opened(mut active: Vec<ActiveThread>, id: &ThreadId, now_ms: i64) -> Vec<ActiveThread> {
-    match active.iter_mut().find(|thread| &thread.id == id) {
-        Some(thread) => {
-            thread.unread = false;
-            thread.touched_at_ms = now_ms;
-        }
-        None => active.insert(0, ActiveThread { id: id.clone(), unread: false, touched_at_ms: now_ms }),
-    }
-    active
+fn opened(active: Vec<ActiveThread>, id: &ThreadId, now_ms: i64) -> Vec<ActiveThread> {
+    touched(active, id, false, now_ms)
 }
 
 /// `active` with `id` touched at `now_ms`, unread when `unread`; `id` is added at the
 /// start when it is not there.
-fn touched(active: Vec<ActiveThread>, id: &ThreadId, unread: bool, now_ms: i64) -> Vec<ActiveThread> {
-    let mut active = opened(active, id, now_ms);
-    if let Some(thread) = active.iter_mut().find(|thread| &thread.id == id) {
-        thread.unread = unread;
+fn touched(mut active: Vec<ActiveThread>, id: &ThreadId, unread: bool, now_ms: i64) -> Vec<ActiveThread> {
+    match active.iter_mut().find(|thread| &thread.id == id) {
+        Some(thread) => {
+            thread.unread = unread;
+            thread.touched_at_ms = now_ms;
+        }
+        None => active.insert(0, ActiveThread { id: id.clone(), unread, touched_at_ms: now_ms }),
     }
     active
 }
@@ -238,41 +245,58 @@ fn touched(active: Vec<ActiveThread>, id: &ThreadId, unread: bool, now_ms: i64) 
 /// Merge host membership with local read markers. A recorded close wins
 /// over cached membership even if the agent is still running.
 fn shared_threads<'a>(mut active: Vec<ActiveThread>, threads: impl Iterator<Item = &'a Thread>, shown: Option<&ThreadId>, now: i64) -> Vec<ActiveThread> {
+    let mut local: HashMap<_, _> = active.iter_mut().map(|entry| (&entry.id, &mut entry.touched_at_ms)).collect();
+    let mut closed = HashSet::new();
     let mut added = Vec::new();
     for thread in threads {
         let visible = shown == Some(&thread.id) && thread.active_at_ms != Some(0) && thread.status != ThreadStatus::Archived;
         let shared = thread.shared_activity(now);
-        if shared == Some(false) && !visible {
-            active.retain(|a| a.id != thread.id);
-            continue;
-        }
         let touched = thread.active_at_ms.unwrap_or_default().max(thread.updated_at_ms);
-        if let Some(local) = active.iter_mut().find(|a| a.id == thread.id) {
-            local.touched_at_ms = local.touched_at_ms.max(touched);
+        if let Some(last) = local.remove(&thread.id) {
+            if shared == Some(false) && !visible {
+                closed.insert(&thread.id);
+            } else {
+                *last = (*last).max(touched);
+            }
         } else if shared == Some(true) || visible {
             added.push(ActiveThread { id: thread.id.clone(), unread: false, touched_at_ms: touched });
         }
     }
+    active.retain(|entry| !closed.contains(&entry.id));
     added.sort_by_key(|a| std::cmp::Reverse(a.touched_at_ms));
     added.extend(active);
     added
 }
 
-/// `active` without the threads that are gone from `threads`, and without those that
-/// sat idle longer than [`IDLE_CLOSE_MS`] at `now_ms` and don't show (`shown`).
-fn without_idle(active: Vec<ActiveThread>, threads: &[Thread], shown: Option<&ThreadId>, now_ms: i64) -> Vec<ActiveThread> {
-    active
-        .into_iter()
-        .filter(|active| {
-            let Some(thread) = threads.iter().find(|thread| thread.id == active.id) else {
-                return false;
-            };
-            if thread.status == ThreadStatus::Archived {
-                return false;
-            }
-            let last = active.touched_at_ms.max(thread.updated_at_ms);
-            shown == Some(&active.id) || is_busy(thread.status) || now_ms - last < IDLE_CLOSE_MS
-        })
+/// Join the saved list to the host's records in saved order. Index only the
+/// active IDs, even when the host keeps years of history.
+fn with_records(active: Vec<ActiveThread>, threads: &[Thread]) -> impl Iterator<Item = (ActiveThread, &Thread)> {
+    let ids: HashSet<_> = active.iter().map(|entry| &entry.id).collect();
+    let mut records = HashMap::with_capacity(ids.len());
+    for thread in threads {
+        if records.len() == ids.len() {
+            break;
+        }
+        if ids.contains(&thread.id) {
+            records.insert(&thread.id, thread);
+        }
+    }
+    active.into_iter().filter_map(move |entry| {
+        let thread = *records.get(&entry.id)?;
+        Some((entry, thread))
+    })
+}
+
+fn still_active(entry: &ActiveThread, thread: &Thread, shown: Option<&ThreadId>, now: i64) -> bool {
+    let last = entry.touched_at_ms.max(thread.updated_at_ms);
+    thread.status != ThreadStatus::Archived
+        && (shown == Some(&entry.id) || is_working(thread.status) || now.saturating_sub(last) < IDLE_CLOSE_MS)
+}
+
+/// Drop missing, archived and idle threads.
+fn without_idle(active: Vec<ActiveThread>, threads: &[Thread], shown: Option<&ThreadId>, now: i64) -> Vec<ActiveThread> {
+    with_records(active, threads)
+        .filter_map(|(entry, thread)| still_active(&entry, thread, shown, now).then_some(entry))
         .collect()
 }
 
@@ -289,14 +313,7 @@ impl AppStore {
 
     /// The active threads the chat lists, the latest to become active first.
     pub fn active_threads(&self) -> Vec<(ActiveThread, &Thread)> {
-        self.active
-            .list()
-            .into_iter()
-            .filter_map(|active| {
-                let thread = self.workspace.threads.iter().find(|thread| thread.id == active.id)?;
-                self.lists(thread).then_some((active, thread))
-            })
-            .collect()
+        with_records(self.active.list(), &self.workspace.threads).filter(|(_, thread)| self.lists(thread)).collect()
     }
 
     pub(crate) fn publish_active(&mut self, id: &ThreadId, activity: ThreadActivity, cx: &mut Context<Self>) {
@@ -314,15 +331,13 @@ impl AppStore {
 
     /// Close every active thread that neither shows, works nor waits for the user.
     pub fn close_idle(&mut self, cx: &mut Context<Self>) {
-        let active = self.active_threads();
-        let busy: Vec<ThreadId> = active
-            .iter()
-            .filter(|(active, thread)| self.selected.as_ref() == Some(&active.id) || is_busy(thread.status))
-            .map(|(active, _)| active.id.clone())
+        let closed: HashSet<_> = self.active_threads()
+            .into_iter()
+            .filter(|(entry, thread)| self.selected.as_ref() != Some(&entry.id) && !is_working(thread.status))
+            .map(|(entry, _)| entry.id)
             .collect();
         let mut kept = self.active.list();
-        kept.retain(|thread| busy.contains(&thread.id) || !active.iter().any(|(listed, _)| listed.id == thread.id));
-        let closed: Vec<_> = active.into_iter().map(|(a, _)| a.id).filter(|id| !busy.contains(id)).collect();
+        kept.retain(|entry| !closed.contains(&entry.id));
         self.active.set(kept);
         for id in closed {
             self.publish_active(&id, ThreadActivity::Close, cx);
@@ -369,10 +384,10 @@ impl AppStore {
             return;
         }
         let (id, status) = (&thread.id, thread.status);
-        let was_busy = before.is_some_and(is_busy);
+        let was_busy = before.is_some_and(is_working);
         let shown = self.selected.as_ref() == Some(id);
         let active = self.active.list();
-        let changed = match (was_busy, is_busy(status)) {
+        let changed = match (was_busy, is_working(status)) {
             (false, true) => touched(active, id, false, now_ms()),
             (true, false) if status != ThreadStatus::Archived => touched(active, id, !shown, now_ms()),
             _ => return,
@@ -387,13 +402,19 @@ impl AppStore {
         let shown = self.selected.as_ref();
         let current = self.active.list();
         let merged = shared_threads(current.clone(), self.listed_threads(), shown, now);
-        let active = without_idle(merged, &self.workspace.threads, shown, now);
-        if self.scope != ChatScope::Standalone {
-            for entry in &active {
-                if self.listed_threads().any(|t| t.id == entry.id && t.active_at_ms.is_none()) {
-                    self.publish_active(&entry.id, ThreadActivity::Import, cx);
-                }
+        let mut active = Vec::new();
+        let mut imports = Vec::new();
+        for (entry, thread) in with_records(merged, &self.workspace.threads) {
+            if !still_active(&entry, thread, shown, now) {
+                continue;
             }
+            if self.scope != ChatScope::Standalone && thread.active_at_ms.is_none() && self.lists(thread) {
+                imports.push(entry.id.clone());
+            }
+            active.push(entry);
+        }
+        for id in imports {
+            self.publish_active(&id, ThreadActivity::Import, cx);
         }
         if current != active {
             self.active.set(active);
@@ -422,6 +443,22 @@ mod tests {
     }
 
     #[test]
+    fn remembered_folders_do_not_bypass_the_chat_owner() {
+        let mut workspace = loft_client::model::WorkspaceModel::default();
+        let mut lead = thread("lead", ThreadStatus::Running, 1);
+        lead.role = Some(loft_protocol::ChatRole::Lead);
+        let mut mine = thread("mine", ThreadStatus::Running, 2);
+        mine.role = Some(loft_protocol::ChatRole::Project);
+        workspace.threads = vec![lead, mine, thread("unknown", ThreadStatus::Idle, 0)];
+        let elsewhere = ["lead".into(), "mine".into()];
+        let scope = ChatScope::Project { project_path: "/src".into(), kind: "folder".into() };
+        for (chat, expected) in [(scope, "mine"), (ChatScope::Lead, "lead")] {
+            let ids: Vec<_> = matching_threads(&workspace, &chat, |_| false, &elsewhere).map(|thread| thread.id.0.as_str()).collect();
+            assert_eq!(ids, [expected]);
+        }
+    }
+
+    #[test]
     fn opening_adds_a_thread_at_the_start_and_reads_it() {
         let list = vec![active("b", true, 1), active("a", false, 1)];
         let list = opened(list, &ThreadId("b".into()), 5);
@@ -434,6 +471,15 @@ mod tests {
         let list = vec![active("a", true, 1)];
         let busy = [thread("a", ThreadStatus::Running, 1), thread("b", ThreadStatus::Running, 5)];
         assert_eq!(shared_threads(list, busy.iter(), None, 5), vec![active("b", false, 5), active("a", true, 1)]);
+    }
+
+    #[test]
+    fn host_closes_override_busy_threads_and_preserve_local_order_and_unread_markers() {
+        let mut closed = thread("closed", ThreadStatus::Running, 5);
+        closed.active_at_ms = Some(0);
+        let list = vec![active("a", true, 1), active("closed", false, 1), active("b", false, 2)];
+        let host = [thread("b", ThreadStatus::Idle, 8), closed, thread("a", ThreadStatus::Idle, 4), thread("c", ThreadStatus::Running, 7)];
+        assert_eq!(shared_threads(list, host.iter(), None, 10), [active("c", false, 7), active("a", true, 4), active("b", false, 8)]);
     }
 
     #[test]

@@ -2,7 +2,6 @@
 
 use std::cell::RefCell;
 use std::collections::{BTreeMap, HashMap};
-use std::io::Write as _;
 use std::path::{Path, PathBuf};
 use std::rc::Rc;
 
@@ -403,8 +402,20 @@ impl Unreadable {
     /// Move the file out of the way of the next save, so what it holds is kept;
     /// returns where it is now.
     pub fn set_aside(&self) -> std::io::Result<PathBuf> {
-        let kept = self.path.with_extension("json.unreadable");
-        std::fs::rename(&self.path, &kept)?;
+        let mut kept = self.path.with_extension("json.unreadable");
+        for number in 2.. {
+            match std::fs::File::create_new(&kept) {
+                Ok(_) => break,
+                Err(error) if error.kind() == std::io::ErrorKind::AlreadyExists => {
+                    kept = self.path.with_extension(format!("json.unreadable.{number}"));
+                }
+                Err(error) => return Err(error),
+            }
+        }
+        if let Err(error) = std::fs::rename(&self.path, &kept) {
+            let _ = std::fs::remove_file(&kept);
+            return Err(error);
+        }
         Ok(kept)
     }
 }
@@ -420,7 +431,8 @@ impl AppState {
     pub fn load() -> Result<Self, Unreadable> {
         // Settings from before the rename to code-code (`%APPDATA%\vsmini`).
         let legacy = || dirs::config_dir().map(|d| d.join("vsmini").join("state.json"));
-        let saved = state_path().filter(|path| path.exists()).or_else(|| legacy().filter(|path| path.exists()));
+        let present = |path: &PathBuf| !matches!(path.try_exists(), Ok(false));
+        let saved = state_path().filter(present).or_else(|| legacy().filter(present));
         let state = match saved {
             Some(path) => Self::read(path)?,
             None => Self::first(),
@@ -458,16 +470,8 @@ impl AppState {
 
     /// Write the state to the file at `path`. It is written beside its place and moved
     /// there once complete, so the file is the last state or this one, never half of one.
-    fn write(&self, path: &Path) -> anyhow::Result<()> {
-        if let Some(dir) = path.parent() {
-            std::fs::create_dir_all(dir)?;
-        }
-        let partial = path.with_extension("json.partial");
-        let mut file = std::fs::File::create(&partial)?;
-        file.write_all(serde_json::to_string_pretty(self)?.as_bytes())?;
-        file.sync_all()?;
-        std::fs::rename(&partial, path)?;
-        Ok(())
+    fn write(&self, path: &Path) -> std::io::Result<()> {
+        code_code_storage::save_json(path, self)
     }
 
     /// Write the state file, and tell the user through `events` when that fails.
@@ -914,6 +918,10 @@ mod tests {
         let unreadable = AppState::read(path.clone()).unwrap_err();
         let kept = unreadable.set_aside().unwrap();
         assert!(!path.exists());
+        std::fs::write(&path, "broken again").unwrap();
+        let second = AppState::read(path.clone()).unwrap_err().set_aside().unwrap();
+        assert_ne!(kept, second);
+        assert_eq!(std::fs::read_to_string(second).unwrap(), "broken again");
         assert_eq!(std::fs::read_to_string(kept).unwrap(), "{ \"recent\": [");
         std::fs::remove_dir_all(folder).unwrap();
     }

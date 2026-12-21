@@ -1681,7 +1681,7 @@ fn render_queued(
             .to_owned(),
     };
     let drop_accent = p.accent;
-    let steer_tip = match crate::keymap::hint("steer", cx) {
+    let steer_tip = match crate::keymap::shown(crate::keymap::STEER, cx) {
         _ if !running => "Send it now; the rest follow as each turn completes".to_owned(),
         k if k.is_empty() => "Send into the running turn now".to_owned(),
         k => format!("Send into the running turn now ({k} while typing)"),

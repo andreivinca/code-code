@@ -79,6 +79,25 @@ counts modified files. Artifacts in the header lists published items and
 subagents, with their combined count on its badge. Explorer's search bar
 finds text across the thread's workspace. Select a match to open its file.
 
+### File previews
+
+Markdown (`.md`, `.markdown`) and SVG open in preview. Tap **Show source**
+in the header to read the file with line numbers, then **Show preview** to
+switch back. Both views use the same copy, including unsaved edits on the
+machine. Markdown file links open on that machine. Relative images in the
+document's folder or its subfolders load inline.
+
+PNG, JPEG, GIF, WebP, BMP, ICO and TIFF open in the full-screen image viewer.
+Use **Zoom in** and **Zoom out** in the header and drag to pan. These
+controls also work in the SVG preview. In Changes, tapping an added or
+modified raster image opens its current picture. Raster images require
+a machine with support for `read_file`'s `image` option and can be up to
+16 MiB each.
+
+HTML opens as source. Tap **Open in browser** to view the current page
+through the phone's loopback server. Only the HTML file is served, so use
+inline styles, scripts and images for a self-contained preview.
+
 ### Active threads
 
 Swipe right from the left edge of any phone screen to open the

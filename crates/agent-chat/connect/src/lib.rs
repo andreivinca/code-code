@@ -10,7 +10,7 @@ pub use connection::{HostStream, Link, Linked, Stream, Where, connect};
 use anyhow::{Result, bail};
 use loft_client::Client;
 use loft_protocol::{
-    GitWorktree, HarnessId, IdeBinding, ProjectId, Request, Response, Thread, ThreadId, WorkIn,
+    HarnessId, IdeBinding, ProjectId, Request, Response, Thread, ThreadId, WorkIn,
 };
 
 /// A new thread with `harness` in `dir` (a folder on the host's computer).
@@ -131,16 +131,6 @@ pub async fn set_thread_branch(
 ) -> Result<Thread> {
     let request = Request::SetThreadBranchAt { thread_id, branch, expected_revision };
     thread_of(client.request(request).await?)
-}
-
-/// The worktrees of the project's repository made before that the thread
-/// `thread_id` may work in instead of its own.
-pub async fn thread_worktrees(client: &Client, thread_id: ThreadId) -> Result<Vec<GitWorktree>> {
-    let request = Request::ListThreadWorktrees { thread_id };
-    let Response::GitWorktrees { worktrees } = client.request(request).await? else {
-        bail!("the host didn't answer with worktrees");
-    };
-    Ok(worktrees)
 }
 
 /// The thread a response holds.

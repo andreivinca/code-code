@@ -10,6 +10,7 @@
 
 pub mod codec;
 pub mod endpoint;
+pub mod files;
 pub mod screen;
 pub mod shell;
 pub mod text;

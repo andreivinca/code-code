@@ -1,0 +1,12 @@
+[package]
+name = "code-code-storage"
+description = "Atomic file replacement for the IDE, mobile client and chat host"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[dependencies]
+serde.workspace = true
+serde_json.workspace = true
+tempfile.workspace = true

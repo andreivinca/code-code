@@ -1,11 +1,11 @@
-//! Reading and writing text files without changing their encoding details:
+//! File types and previews. Reading and writing text keeps its encoding details:
 //! a UTF-8 BOM, CRLF line endings and a legacy (Latin-1) encoding are kept exactly
 //! as they were.
 
 use std::collections::hash_map::DefaultHasher;
 use std::hash::{Hash, Hasher};
-use std::io::{self, Write};
-use std::path::{Path, PathBuf};
+use std::io;
+use std::path::Path;
 
 use serde::{Deserialize, Serialize};
 
@@ -68,7 +68,7 @@ pub fn load(path: &Path) -> io::Result<(String, TextFormat)> {
 }
 
 /// The version of the file at `path` as it is now; `None` when there is no file.
-pub fn disk_version(path: &Path) -> io::Result<Option<DiskVersion>> {
+pub(crate) fn disk_version(path: &Path) -> io::Result<Option<DiskVersion>> {
     match std::fs::read(path) {
         Ok(bytes) => Ok(Some(DiskVersion::of(&bytes))),
         Err(error) if error.kind() == io::ErrorKind::NotFound => Ok(None),
@@ -77,7 +77,7 @@ pub fn disk_version(path: &Path) -> io::Result<Option<DiskVersion>> {
 }
 
 /// Write `text` to the file at `path` in `format`; returns the version written.
-/// The file is replaced once the new contents are complete (see [`replace_file`]).
+/// The file is replaced once the new contents are complete.
 pub fn save(path: &Path, text: &str, format: TextFormat) -> io::Result<DiskVersion> {
     let bytes = encode(text, format)?;
     replace_file(path, &bytes)?;
@@ -111,43 +111,13 @@ fn encode(text: &str, format: TextFormat) -> io::Result<Vec<u8>> {
 /// file beside it, which then takes its place with its permissions. A symbolic link
 /// keeps pointing at the file it names, which is the one written. A file with other
 /// hard links is written in place instead, so that every link still shows it.
-pub fn replace_file(path: &Path, bytes: &[u8]) -> io::Result<()> {
+fn replace_file(path: &Path, bytes: &[u8]) -> io::Result<()> {
     let target = std::fs::canonicalize(path).unwrap_or_else(|_| path.to_path_buf());
     let metadata = std::fs::metadata(&target).ok();
     if metadata.as_ref().is_some_and(has_other_links) {
         return std::fs::write(&target, bytes);
     }
-    let partial = partial_path(&target);
-    let written = write_partial(&partial, bytes, metadata.map(|m| m.permissions())).and_then(|()| std::fs::rename(&partial, &target));
-    if written.is_err() {
-        let _ = std::fs::remove_file(&partial);
-    }
-    written
-}
-
-fn write_partial(partial: &Path, bytes: &[u8], permissions: Option<std::fs::Permissions>) -> io::Result<()> {
-    let mut file = std::fs::File::create(partial)?;
-    file.write_all(bytes)?;
-    file.sync_all()?;
-    if let Some(permissions) = permissions {
-        std::fs::set_permissions(partial, permissions)?;
-    }
-    Ok(())
-}
-
-/// The suffix of the file [`replace_file`] writes beside the one it replaces.
-const PARTIAL_SUFFIX: &str = ".code-code-partial";
-
-/// Where [`replace_file`] writes the new contents of `path` before they replace it.
-fn partial_path(path: &Path) -> PathBuf {
-    let mut name = path.file_name().unwrap_or_default().to_os_string();
-    name.push(PARTIAL_SUFFIX);
-    path.with_file_name(name)
-}
-
-/// Whether `path` is a file [`replace_file`] writes on its way to replacing another.
-pub fn is_partial(path: &Path) -> bool {
-    path.file_name().is_some_and(|name| name.to_string_lossy().ends_with(PARTIAL_SUFFIX))
+    code_code_storage::write_document(&target, bytes, metadata.map(|m| m.permissions()))
 }
 
 #[cfg(unix)]
@@ -169,7 +139,7 @@ pub fn language_for(path: &Path) -> &'static str {
         "cs" | "csx" => "csharp",
         "json" | "slnlaunch" | "jsonc" => "json",
         // There is no XML grammar; HTML highlights tags and attributes well enough.
-        "csproj" | "fsproj" | "vbproj" | "esproj" | "props" | "targets" | "xml" | "config" | "resx" | "slnx" | "xaml" | "axaml" | "nuspec" | "html" | "htm" | "cshtml" | "razor" | "user" | "manifest" => "html",
+        "csproj" | "fsproj" | "vbproj" | "esproj" | "props" | "targets" | "xml" | "svg" | "config" | "resx" | "slnx" | "xaml" | "axaml" | "nuspec" | "html" | "htm" | "cshtml" | "razor" | "user" | "manifest" => "html",
         "js" | "mjs" | "cjs" | "jsx" => "javascript",
         "ts" | "mts" | "cts" => "typescript",
         "tsx" => "tsx",
@@ -186,9 +156,20 @@ pub fn language_for(path: &Path) -> &'static str {
     }
 }
 
-/// Whether `path` is a Markdown file, which can be shown rendered.
-pub fn is_markdown(path: &Path) -> bool {
-    language_for(path) == "markdown"
+/// A text file that can be shown rendered or as editable source.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum PreviewKind {
+    Markdown,
+    Svg,
+}
+
+/// The renderer offered alongside the editor, if any.
+pub fn preview_kind(path: &Path) -> Option<PreviewKind> {
+    match language_for(path) {
+        "markdown" => Some(PreviewKind::Markdown),
+        _ if is_svg(path) => Some(PreviewKind::Svg),
+        _ => None,
+    }
 }
 
 /// Whether `path` is an SVG image: text, which can be shown as its picture.
@@ -196,15 +177,48 @@ pub fn is_svg(path: &Path) -> bool {
     crate::paths::extension(path) == "svg"
 }
 
-/// Whether the text of the file `path` can be shown rendered: a Markdown file, or an SVG image.
-pub fn has_preview(path: &Path) -> bool {
-    is_markdown(path) || is_svg(path)
-}
-
 /// Whether `path` is an image, which a tab shows as a picture. An SVG file is not:
-/// it is text, which its tab shows rendered or as its source ([`has_preview`]).
+/// it is text, which its tab shows rendered or as its source.
 pub fn is_image(path: &Path) -> bool {
     matches!(crate::paths::extension(path).as_str(), "png" | "jpg" | "jpeg" | "gif" | "webp" | "bmp" | "ico" | "tif" | "tiff")
+}
+
+/// Read a raster image for a remote viewer. Bound the transfer even if the
+/// file grows between checking its length and reading it.
+pub fn read_image(path: &Path) -> anyhow::Result<Vec<u8>> {
+    use std::io::Read as _;
+
+    const LIMIT: u64 = 16 * 1024 * 1024;
+    anyhow::ensure!(is_image(path), "Expected a supported raster image");
+    let metadata = std::fs::metadata(path)?;
+    anyhow::ensure!(metadata.is_file(), "Expected an image file");
+    anyhow::ensure!(metadata.len() <= LIMIT, "Image exceeds the 16 MiB transfer limit");
+    let mut bytes = Vec::with_capacity(metadata.len() as usize);
+    std::fs::File::open(path)?.take(LIMIT + 1).read_to_end(&mut bytes)?;
+    anyhow::ensure!(bytes.len() as u64 <= LIMIT, "Image exceeds the 16 MiB transfer limit");
+    Ok(bytes)
+}
+
+/// A link in a rendered Markdown document. Each viewer resolves file paths
+/// relative to the document on the machine that owns it.
+#[derive(Debug, PartialEq, Eq)]
+pub enum MarkdownLink<'a> {
+    Outside,
+    File(&'a str),
+    Nowhere,
+}
+
+/// Only web and mail links may be passed to another app.
+pub fn markdown_link(url: &str) -> MarkdownLink<'_> {
+    let lower = url.trim_start().to_ascii_lowercase();
+    if ["https://", "http://", "mailto:"].iter().any(|scheme| lower.starts_with(scheme)) {
+        return MarkdownLink::Outside;
+    }
+    let path = url.split('#').next().unwrap_or_default();
+    if path.is_empty() || path.contains(':') {
+        return MarkdownLink::Nowhere;
+    }
+    MarkdownLink::File(path)
 }
 
 /// Whether `path` is a web page, which a browser can show.
@@ -215,6 +229,7 @@ pub fn is_web_page(path: &Path) -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use std::path::PathBuf;
 
     #[test]
     fn round_trips_bom_and_crlf() {
@@ -301,6 +316,38 @@ mod tests {
         assert_eq!(std::fs::read(&file).unwrap(), b"both names\n");
         let names: Vec<_> = std::fs::read_dir(&dir).unwrap().map(|entry| entry.unwrap().file_name()).collect();
         assert_eq!(names.len(), 3, "{names:?}");
-        assert!(is_partial(&partial_path(&file)));
+    }
+
+    #[test]
+    fn saving_never_overwrites_a_neighbor_with_the_old_partial_name() {
+        let dir = tempfile::tempdir().unwrap();
+        let file = dir.path().join("notes");
+        let neighbor = dir.path().join("notes.code-code-partial");
+        std::fs::write(&neighbor, "another writer").unwrap();
+        replace_file(&file, b"saved").unwrap();
+        assert_eq!(std::fs::read(&neighbor).unwrap(), b"another writer");
+        assert_eq!(std::fs::read(&file).unwrap(), b"saved");
+        assert!(!code_code_storage::is_partial(&neighbor));
+    }
+
+    #[test]
+    fn web_and_mail_links_leave_the_app() {
+        assert_eq!(markdown_link("https://example.com/a"), MarkdownLink::Outside);
+        assert_eq!(markdown_link("HTTP://example.com"), MarkdownLink::Outside);
+        assert_eq!(markdown_link("mailto:someone@example.com"), MarkdownLink::Outside);
+    }
+
+    #[test]
+    fn file_links_keep_their_path_without_the_fragment() {
+        assert_eq!(markdown_link("guide.md"), MarkdownLink::File("guide.md"));
+        assert_eq!(markdown_link("../src/main.rs#L4"), MarkdownLink::File("../src/main.rs"));
+        assert_eq!(markdown_link("/etc/hosts"), MarkdownLink::File("/etc/hosts"));
+    }
+
+    #[test]
+    fn anchors_and_other_schemes_go_nowhere() {
+        assert_eq!(markdown_link("#usage"), MarkdownLink::Nowhere);
+        assert_eq!(markdown_link("file:///bin/sh"), MarkdownLink::Nowhere);
+        assert_eq!(markdown_link("vscode://open"), MarkdownLink::Nowhere);
     }
 }
