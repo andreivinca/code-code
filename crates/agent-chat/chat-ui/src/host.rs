@@ -99,6 +99,10 @@ mod imp {
         Some(path.to_path_buf().into())
     }
 
+    pub(crate) fn remote_image(path: &Path, thread: &ThreadId) -> Option<std::sync::Arc<gpui_kit::Image>> {
+        elsewhere::cached_image(&picture_key(path, thread))
+    }
+
     /// Width ÷ height of the image at `path`, read from its header: this
     /// computer's file (cached), or the picture fetched from another
     /// computer's daemon, `None` until it has come.
@@ -106,7 +110,7 @@ mod imp {
         if let Some(thread) = thread
             && elsewhere::client_of_thread(thread).is_some()
         {
-            return elsewhere::picture_ratio(&picture_key(path, thread));
+            return ratio_of(imagesize::blob_size(remote_image(path, thread)?.bytes()).ok()?);
         }
         thread_local! {
             static RATIOS: std::cell::RefCell<std::collections::HashMap<PathBuf, Option<f32>>> =
@@ -269,11 +273,11 @@ mod imp {
             })
         }
 
-        /// Width ÷ height of the picture cached under `key`, once it has
+        /// The picture cached under `key`, once it has
         /// come.
-        pub fn picture_ratio(key: &str) -> Option<f32> {
+        pub fn cached_image(key: &str) -> Option<Arc<gpui_kit::Image>> {
             with(|e| match e.images.get(key) {
-                Some(Picture::Ready(image, _)) => ratio_of(imagesize::blob_size(image.bytes()).ok()?),
+                Some(Picture::Ready(image, _)) => Some(image.clone()),
                 _ => None,
             })
         }

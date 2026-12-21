@@ -1,4 +1,4 @@
-// Taken from Agentloft (https://github.com/agentloft/agentloft, Apache-2.0) at 3a35dcf: crates/loft-harness-acp/src/translate.rs, and changed: a thread's model is asked for even when the agent advertises no selector, counts only once the agent switched (said again in `SessionReady`), and fails the turn when it can't be applied; Copilot's own error messages fail the turn; a turn's cost is told only when the agent told it.
+// Taken from Agentloft (https://github.com/agentloft/agentloft, Apache-2.0) at 2413b70: crates/loft-harness-acp/src/translate.rs, and changed: a thread's model is asked for even when the agent advertises no selector, counts only once the agent switched (said again in `SessionReady`), and fails the turn when it can't be applied; Copilot's own error messages fail the turn; a turn's cost is told only when the agent told it.
 //! Pure translation between ACP (Agent Client Protocol v1, JSON-RPC 2.0 over
 //! newline-delimited stdio) and canonical harness events. No I/O, so recorded
 //! sessions in `fixtures/` replay in tests.
@@ -1862,6 +1862,7 @@ impl Translator {
                             result: ToolResult {
                                 output: "Async agent launched".to_owned(),
                                 is_error: false,
+                                images: Vec::new(),
                             },
                         }));
                         self.tools.insert(id, tool);
@@ -1928,6 +1929,7 @@ impl Translator {
                 tool_result: Some(ToolResult {
                     output: tool_output(&tool, &self.cwd),
                     is_error: failed,
+                    images: tool_images(&tool),
                 }),
                 status: if failed {
                     ItemStatus::Failed
@@ -1976,6 +1978,7 @@ impl Translator {
             tool_result: Some(ToolResult {
                 output: tool_output(&tool, &self.cwd),
                 is_error: failed,
+                images: tool_images(&tool),
             }),
             status: if failed {
                 ItemStatus::Failed
@@ -2028,6 +2031,7 @@ impl Translator {
                 input: json!({ "todos": todos }),
                 output: None,
                 is_error: false,
+                images: Vec::new(),
             },
             parent: None,
         }));
@@ -2037,6 +2041,7 @@ impl Translator {
             tool_result: Some(ToolResult {
                 output: checklist,
                 is_error: false,
+                images: Vec::new(),
             }),
             status: ItemStatus::Completed,
         }));
@@ -2828,6 +2833,16 @@ fn diff_text(content: Option<&Value>, cwd: &str) -> String {
         .unwrap_or_default()
 }
 
+/// The pictures among a tool call's content blocks (an image it read, a
+/// screenshot).
+fn tool_images(tool: &ToolState) -> Vec<loft_harness::ToolImage> {
+    tool.content
+        .iter()
+        .filter(|b| b.get("type").and_then(Value::as_str) == Some("content"))
+        .filter_map(|b| loft_harness::ToolImage::from_block(b.get("content")?))
+        .collect()
+}
+
 /// Output text of a tool call: its content blocks (text, then diffs), else a
 /// textual `rawOutput`.
 fn tool_output(tool: &ToolState, cwd: &str) -> String {
@@ -2967,6 +2982,7 @@ fn tool_body(
             input: Value::Object(input),
             output: None,
             is_error: false,
+            images: Vec::new(),
         };
     }
     let name = tool.name.as_deref().unwrap_or_default();
@@ -3119,6 +3135,7 @@ fn tool_body(
         input: Value::Object(input),
         output: None,
         is_error: false,
+        images: Vec::new(),
     }
 }
 
@@ -4583,6 +4600,39 @@ mod tests {
     }
 
     #[test]
+    fn a_tool_answering_with_a_picture_keeps_it() {
+        let mut t = ready();
+        t.start_turn("go");
+        let mut out = Vec::new();
+        for u in [
+            json!({"sessionUpdate":"tool_call","toolCallId":"r1","title":"Read shot.png","kind":"read","status":"in_progress","rawInput":{"path":"/repo/shot.png"}}),
+            json!({"sessionUpdate":"tool_call_update","toolCallId":"r1","status":"completed","content":[
+                {"type":"content","content":{"type":"image","data":"iVBORw0KGgo=","mimeType":"image/png"}}
+            ]}),
+        ] {
+            out.extend(t.on_line(&update(u)));
+        }
+        let images = events(&out)
+            .into_iter()
+            .find_map(|e| match e {
+                HarnessEvent::ItemCompleted {
+                    native_id,
+                    tool_result: Some(result),
+                    ..
+                } if native_id == "r1" => Some(result.images.clone()),
+                _ => None,
+            })
+            .expect("the read completes");
+        assert_eq!(
+            images,
+            vec![loft_harness::ToolImage {
+                mime: "image/png".into(),
+                data: "iVBORw0KGgo=".into()
+            }]
+        );
+    }
+
+    #[test]
     fn chunks_split_into_items() {
         let mut t = ready();
         t.start_turn("go");
@@ -5921,7 +5971,7 @@ mod tests {
             e,
             HarnessEvent::ToolOutput {
                 native_id,
-                result: ToolResult { output, is_error: false },
+                result: ToolResult { output, is_error: false, .. },
             } if native_id == "call_sub1" && output == "Async agent launched"
         )));
         assert!(

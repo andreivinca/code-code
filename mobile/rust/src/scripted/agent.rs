@@ -271,7 +271,7 @@ impl Session {
     async fn call(&mut self, id: &str, body: ItemBody, output: &str) -> Result<(), Stop> {
         self.ends.emit(HarnessEvent::ItemStarted { native_id: id.to_owned(), body, parent: None });
         self.pause(self.pace).await?;
-        self.complete(id, Some(ToolResult { output: output.to_owned(), is_error: false }), ItemStatus::Completed);
+        self.complete(id, Some(ToolResult { output: output.to_owned(), is_error: false, images: Vec::new() }), ItemStatus::Completed);
         Ok(())
     }
 
@@ -282,7 +282,7 @@ impl Session {
             self.pause(self.pace / 2).await?;
             self.ends.emit(HarnessEvent::ItemDelta { native_id: id.to_owned(), channel: DeltaChannel::Output, text: line.to_owned() });
         }
-        self.complete(id, Some(ToolResult { output: output.to_owned(), is_error: false }), ItemStatus::Completed);
+        self.complete(id, Some(ToolResult { output: output.to_owned(), is_error: false, images: Vec::new() }), ItemStatus::Completed);
         Ok(())
     }
 
@@ -303,9 +303,9 @@ impl Session {
         self.ends.emit(HarnessEvent::RequestResolved { native_id: request });
         let allowed = matches!(decision, DecisionKind::AllowOnce | DecisionKind::AllowSession);
         if allowed {
-            self.complete(id, Some(ToolResult { output: output.to_owned(), is_error: false }), ItemStatus::Completed);
+            self.complete(id, Some(ToolResult { output: output.to_owned(), is_error: false, images: Vec::new() }), ItemStatus::Completed);
         } else {
-            self.complete(id, Some(ToolResult { output: "denied by user".to_owned(), is_error: true }), ItemStatus::Declined);
+            self.complete(id, Some(ToolResult { output: "denied by user".to_owned(), is_error: true, images: Vec::new() }), ItemStatus::Declined);
         }
         if decision == DecisionKind::DenyAndStop {
             return Err(Stop::Interrupted);
@@ -373,7 +373,7 @@ fn message() -> ItemBody {
 
 /// A call of `name`, of `kind`, shown as `title`, with `input`.
 fn tool(name: &str, kind: ToolKind, title: &str, input: Value) -> ItemBody {
-    ItemBody::ToolCall { tool: name.to_owned(), tool_kind: kind, title: title.to_owned(), input, output: None, is_error: false }
+    ItemBody::ToolCall { tool: name.to_owned(), tool_kind: kind, title: title.to_owned(), input, output: None, is_error: false, images: Vec::new() }
 }
 
 /// A call that runs `command` in a shell.

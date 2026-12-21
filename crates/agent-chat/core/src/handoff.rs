@@ -1,4 +1,4 @@
-// Taken from Agentloft (https://github.com/agentloft/agentloft, Apache-2.0) at 3a35dcf: crates/loft-core/src/handoff.rs, unchanged.
+// Taken from Agentloft (https://github.com/agentloft/agentloft, Apache-2.0) at 2413b70: crates/loft-core/src/handoff.rs, unchanged.
 //! Deterministic handoff digests and budgeted cross-harness context transfer.
 //!
 //! - [`digest`]: deterministic fork summary (ADR-0011) saved as inherited
@@ -644,6 +644,7 @@ mod tests {
                 ]}),
                 output: None,
                 is_error: false,
+                images: Vec::new(),
             }),
             item(ItemBody::AssistantMessage {
                 text: "Added greet() to main.py.".into(),
@@ -731,6 +732,7 @@ mod tests {
                     input: serde_json::json!({ "command": "cargo test" }),
                     output: Some("ok\n".into()),
                     is_error: false,
+                    images: Vec::new(),
                 },
             ),
             turn_item(

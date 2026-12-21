@@ -159,6 +159,7 @@ mod tests {
             input: serde_json::json!({}),
             output: None,
             is_error: false,
+            images: Vec::new(),
         });
         subagent.status = ItemStatus::InProgress;
         let mut finished = subagent.clone();
@@ -193,6 +194,7 @@ mod tests {
             input: serde_json::json!({ "title": title }),
             output: Some(r#"{"version": 1}"#.into()),
             is_error: false,
+            images: Vec::new(),
         })
     }
 

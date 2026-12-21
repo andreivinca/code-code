@@ -138,6 +138,10 @@ Open a nested folder separately to use its own Makefile.
   the tools it ran, its messages and its report, live while it works; closing the tab
   leaves it running. A queued message's pencil puts it back in the composer to edit. Drag
   its right edge to resize.
+- **Images in chat** appear as thumbnails below the tools that read them, even when
+  you collapse the step or turn. Click one to open the gallery. Use the arrow keys
+  to move between images, `+` and `-` to zoom, and `0` to fit the image. Pictures
+  attached to the same message also open together.
 - **Threads in workspaces of their own**: in a Git project, **+** starts a thread that works in
   the project itself, on the branch its checkout is on. The branch icon and name
   in the thread's top row open the **Work in** menu. Until the first message, choose **Existing local checkout** or

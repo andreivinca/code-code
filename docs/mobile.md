@@ -79,6 +79,11 @@ counts modified files. Artifacts in the header lists published items and
 subagents, with their combined count on its badge. Explorer's search bar
 finds text across the thread's workspace. Select a match to open its file.
 
+Tap a picture in chat to open the gallery on its own screen. Use the header
+buttons to zoom out, fit the picture or zoom in. When several pictures are
+available, tap an arrow or a thumbnail to change pictures. The back arrow
+and Android's Back both return to the conversation.
+
 ### File previews
 
 Markdown (`.md`, `.markdown`) and SVG open in preview. Tap **Show source**

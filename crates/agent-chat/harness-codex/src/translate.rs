@@ -1,4 +1,4 @@
-// From Agentloft 3a35dcf, changed approval routing for Codex Auto and async questions. See D-10.
+// From Agentloft 2413b70, changed approval routing for Codex Auto and async questions. See D-10.
 //! Pure translation between `codex app-server` JSON-RPC (JSONL, no
 //! `jsonrpc` field) and canonical harness events. No I/O, so recorded
 //! sessions in `fixtures/` replay in tests.
@@ -260,6 +260,7 @@ impl Translator {
             tool_result: Some(ToolResult {
                 output: reply,
                 is_error: failed,
+                images: Vec::new(),
             }),
             status: if failed {
                 ItemStatus::Failed
@@ -400,6 +401,7 @@ impl Translator {
                         }),
                         output: None,
                         is_error: false,
+                        images: Vec::new(),
                     },
                     parent: None,
                 })]
@@ -506,6 +508,7 @@ impl Translator {
                         }),
                         output: None,
                         is_error: false,
+                        images: Vec::new(),
                     },
                     parent: None,
                 }));
@@ -540,6 +543,7 @@ impl Translator {
                         input: json!({ "agents": receivers }),
                         output: None,
                         is_error: false,
+                        images: Vec::new(),
                     },
                     parent: None,
                 }));
@@ -1761,6 +1765,7 @@ fn tool_body(item: &Value, cwd: &str) -> Option<ItemBody> {
         input,
         output: None,
         is_error: false,
+        images: Vec::new(),
     };
     Some(match item.get("type").and_then(Value::as_str)? {
         "commandExecution" => {
@@ -1993,6 +1998,7 @@ fn item_completed(item: &Value, cwd: &str) -> Option<HarnessEvent> {
                 Some(ToolResult {
                     output,
                     is_error: exit.is_some_and(|c| c != 0),
+                    images: Vec::new(),
                 }),
             )
         }
@@ -2012,6 +2018,7 @@ fn item_completed(item: &Value, cwd: &str) -> Option<HarnessEvent> {
                 Some(ToolResult {
                     output: diff,
                     is_error: false,
+                    images: Vec::new(),
                 }),
             )
         }
@@ -2033,11 +2040,20 @@ fn item_completed(item: &Value, cwd: &str) -> Option<HarnessEvent> {
                     })
                     .unwrap_or_default()
             };
+            // Pictures it answered with (a screenshot): MCP image blocks.
+            let images = item
+                .pointer("/result/content")
+                .and_then(Value::as_array)
+                .into_iter()
+                .flatten()
+                .filter_map(loft_harness::ToolImage::from_block)
+                .collect();
             (
                 None,
                 Some(ToolResult {
                     output,
                     is_error: failed,
+                    images,
                 }),
             )
         }
@@ -2204,6 +2220,36 @@ fn limit_resets_at(limits: Option<&Value>) -> Option<i64> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn an_mcp_screenshot_keeps_its_picture() {
+        // An MCP tool's result is MCP content: text and image blocks.
+        let item = json!({
+            "type": "mcpToolCall", "id": "m1", "server": "agentloft",
+            "tool": "browser_screenshot", "status": "completed",
+            "result": {"content": [
+                {"type": "text", "text": "tab 1"},
+                {"type": "image", "data": "iVBORw0KGgo=", "mimeType": "image/png"},
+                {"type": "image", "data": "PHN2Zz4=", "mimeType": "image/svg+xml"}
+            ]}
+        });
+        let Some(HarnessEvent::ItemCompleted {
+            tool_result: Some(result),
+            ..
+        }) = item_completed(&item, "/repo")
+        else {
+            panic!("the call completes");
+        };
+        assert_eq!(result.output, "tab 1");
+        // Only the kinds agents take as pictures.
+        assert_eq!(
+            result.images,
+            vec![loft_harness::ToolImage {
+                mime: "image/png".into(),
+                data: "iVBORw0KGgo=".into()
+            }]
+        );
+    }
 
     #[test]
     fn token_usage_says_how_full_the_context_is() {

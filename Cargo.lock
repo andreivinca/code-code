@@ -241,6 +241,7 @@ name = "agent-chat-core"
 version = "0.0.32"
 dependencies = [
  "anyhow",
+ "base64 0.22.1",
  "code-code-checkout",
  "code-code-storage",
  "ignore",
@@ -5384,7 +5385,7 @@ dependencies = [
 [[package]]
 name = "loft-client"
 version = "0.0.11"
-source = "git+https://github.com/agentloft/agentloft?rev=3a35dcf#3a35dcf4766e8c8abdc642863b479cfb3519b432"
+source = "git+https://github.com/agentloft/agentloft?rev=2413b70#2413b703d42263d6563a2308e043969d425b5934"
 dependencies = [
  "anyhow",
  "bytes",
@@ -5408,7 +5409,7 @@ dependencies = [
 [[package]]
 name = "loft-config"
 version = "0.0.11"
-source = "git+https://github.com/agentloft/agentloft?rev=3a35dcf#3a35dcf4766e8c8abdc642863b479cfb3519b432"
+source = "git+https://github.com/agentloft/agentloft?rev=2413b70#2413b703d42263d6563a2308e043969d425b5934"
 dependencies = [
  "anyhow",
  "libc",
@@ -5423,7 +5424,7 @@ dependencies = [
 [[package]]
 name = "loft-git"
 version = "0.0.11"
-source = "git+https://github.com/agentloft/agentloft?rev=3a35dcf#3a35dcf4766e8c8abdc642863b479cfb3519b432"
+source = "git+https://github.com/agentloft/agentloft?rev=2413b70#2413b703d42263d6563a2308e043969d425b5934"
 dependencies = [
  "anyhow",
  "tracing",
@@ -5433,9 +5434,10 @@ dependencies = [
 [[package]]
 name = "loft-harness"
 version = "0.0.11"
-source = "git+https://github.com/agentloft/agentloft?rev=3a35dcf#3a35dcf4766e8c8abdc642863b479cfb3519b432"
+source = "git+https://github.com/agentloft/agentloft?rev=2413b70#2413b703d42263d6563a2308e043969d425b5934"
 dependencies = [
  "anyhow",
+ "base64 0.22.1",
  "libc",
  "loft-protocol",
  "loft-view",
@@ -5448,7 +5450,7 @@ dependencies = [
 [[package]]
 name = "loft-harness-claude"
 version = "0.0.11"
-source = "git+https://github.com/agentloft/agentloft?rev=3a35dcf#3a35dcf4766e8c8abdc642863b479cfb3519b432"
+source = "git+https://github.com/agentloft/agentloft?rev=2413b70#2413b703d42263d6563a2308e043969d425b5934"
 dependencies = [
  "anyhow",
  "base64 0.22.1",
@@ -5489,7 +5491,7 @@ dependencies = [
 [[package]]
 name = "loft-store"
 version = "0.0.11"
-source = "git+https://github.com/agentloft/agentloft?rev=3a35dcf#3a35dcf4766e8c8abdc642863b479cfb3519b432"
+source = "git+https://github.com/agentloft/agentloft?rev=2413b70#2413b703d42263d6563a2308e043969d425b5934"
 dependencies = [
  "anyhow",
  "loft-protocol",
@@ -5503,7 +5505,7 @@ dependencies = [
 [[package]]
 name = "loft-view"
 version = "0.0.11"
-source = "git+https://github.com/agentloft/agentloft?rev=3a35dcf#3a35dcf4766e8c8abdc642863b479cfb3519b432"
+source = "git+https://github.com/agentloft/agentloft?rev=2413b70#2413b703d42263d6563a2308e043969d425b5934"
 dependencies = [
  "serde",
  "serde_json",

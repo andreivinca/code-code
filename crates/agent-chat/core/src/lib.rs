@@ -2105,8 +2105,7 @@ mod tests {
     use loft_protocol::{HarnessId, Request, Response};
     use std::sync::Arc;
 
-    #[tokio::test]
-    async fn delete_thread_erases_a_chat_and_its_folder() {
+    async fn chat() -> (tempfile::TempDir, Arc<Core>, loft_protocol::Thread) {
         let dir = tempfile::tempdir().unwrap();
         let store = loft_store::Store::open_in_memory().unwrap();
         let opts = CoreOptions {
@@ -2123,6 +2122,55 @@ mod tests {
         let Ok(Response::Thread { thread }) = created else {
             panic!("no chat");
         };
+        (dir, core, thread)
+    }
+
+    #[tokio::test]
+    async fn pictures_tools_answer_with_are_kept_with_the_thread() {
+        use loft_protocol::ItemBody;
+        use std::time::Duration;
+
+        let (dir, core, thread) = chat().await;
+        let folder = dir.path().join("attachments").join(thread.id.as_str());
+        core.handle(Request::SendMessage {
+            thread_id: thread.id.clone(),
+            text: "see:2".into(),
+            attachments: vec![],
+        })
+        .await
+        .unwrap();
+        tokio::time::timeout(Duration::from_secs(10), async {
+            loop {
+                let turns = core.with_store(|s| s.turns(&thread.id)).unwrap();
+                if turns.last().is_some_and(|turn| turn.status.is_terminal()) {
+                    break;
+                }
+                tokio::time::sleep(Duration::from_millis(20)).await;
+            }
+        })
+        .await
+        .unwrap();
+
+        let items = core.with_store(|s| s.items(&thread.id)).unwrap();
+        let pictures: Vec<_> = items.iter().filter_map(|item| match &item.body {
+            ItemBody::ToolCall { images, .. } => Some(images),
+            _ => None,
+        }).collect();
+        assert_eq!(pictures.len(), 2);
+        for images in pictures {
+            assert_eq!(images.len(), 1);
+            assert_eq!(images[0].mime, "image/png");
+            let path = std::path::Path::new(&images[0].path);
+            assert!(path.starts_with(&folder));
+            assert!(std::fs::read(path).unwrap().starts_with(b"\x89PNG"));
+        }
+        core.handle(Request::DeleteThread { thread_id: thread.id }).await.unwrap();
+        assert!(!folder.exists());
+    }
+
+    #[tokio::test]
+    async fn delete_thread_erases_a_chat_and_its_folder() {
+        let (_dir, core, thread) = chat().await;
         assert!(std::path::Path::new(&thread.cwd).is_dir());
         let deleted = core
             .handle(Request::DeleteThread {

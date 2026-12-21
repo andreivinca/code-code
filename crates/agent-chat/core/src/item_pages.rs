@@ -1,4 +1,4 @@
-// Taken from Agentloft (https://github.com/agentloft/agentloft, Apache-2.0) at 3a35dcf: crates/loft-core/src/item_pages.rs, and changed: a turn's outline carries its work (`TurnOutline::work`).
+// Taken from Agentloft (https://github.com/agentloft/agentloft, Apache-2.0) at 2413b70: crates/loft-core/src/item_pages.rs, and changed: a turn's outline carries its work (`TurnOutline::work`).
 //! A long thread goes to clients in parts: its last turns first, earlier
 //! ones as they scroll back, and a subagent's whole run when its tab opens.
 //! A thread with subagents at work for hours holds thousands of steps, most
@@ -201,6 +201,7 @@ mod tests {
             input: serde_json::json!({}),
             output: None,
             is_error: false,
+            images: Vec::new(),
         }
     }
 
@@ -378,6 +379,7 @@ mod tests {
             input: serde_json::json!({}),
             output: None,
             is_error: false,
+            images: Vec::new(),
         }
     }
 

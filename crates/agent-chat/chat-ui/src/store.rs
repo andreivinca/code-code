@@ -1,4 +1,4 @@
-// Taken from Agentloft (https://github.com/agentloft/agentloft, Apache-2.0) at 3a35dcf: crates/loft-ui/src/store.rs, and changed: one selected thread from agent-chat-host, the threads of the window's folder only, new threads bound to a project's workspace when the program showing the chat says so (`project_threads.rs`), without panes, sidebar, terminals, browser, devices, cards and views, and with code-code's artifacts opened in the browser (`StoreEvent::OpenArtifact`).
+// Taken from Agentloft (https://github.com/agentloft/agentloft, Apache-2.0) at 2413b70: crates/loft-ui/src/store.rs, and changed: one selected thread from agent-chat-host, the threads of the window's folder only, new threads bound to a project's workspace when the program showing the chat says so (`project_threads.rs`), without panes, sidebar, terminals, browser, devices, cards and views, and with code-code's artifacts opened in the browser (`StoreEvent::OpenArtifact`).
 //! UI-side state: the daemon connection, the mirrored workspace, and one
 //! [`ThreadState`] entity per open thread (ADR-0010: client I/O on tokio,
 //! state applied on the GPUI main thread).

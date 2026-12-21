@@ -4,7 +4,7 @@ code-code is Apache-2.0 (`LICENSE`). Parts of it come from others:
 
 - **Agentloft** (https://github.com/agentloft/agentloft, Apache-2.0): the chat with coding
   agents (`crates/agent-chat`), whose view, client, host and protocol are taken from Agentloft
-  at 3a35dcf. Each file taken says so on its first line, and what was changed. The crates
+  at 3a35dcf and updated through 2413b70. Each file taken says so on its first line, and what was changed. The crates
   `loft-protocol` and `loft-client` are Agentloft's own.
 - **Material Symbols Rounded** (https://github.com/google/material-design-icons,
   Apache-2.0) provides the phone's Material icons through gpui-material-symbols.

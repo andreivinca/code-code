@@ -891,6 +891,34 @@ fn an_image_pasted_alone_is_sent(cx: &mut TestAppContext) {
     assert!(!fixture.shows(&ElementId::from(SharedString::from("attachment-x-0")), cx), "the image stayed in the composer");
 }
 
+#[gpui_kit::test]
+fn back_closes_the_chat_gallery_after_browsing_images(cx: &mut TestAppContext) {
+    use agent_chat_ui::image_preview::{Pic, open_gallery};
+
+    let fixture = Fixture::for_navigation(cx);
+    let screens = fixture.screens(cx);
+    let pics = ["one.png", "two.png"].map(|name| Pic::Loaded {
+        image: std::sync::Arc::new(gpui_kit::Image::from_bytes(gpui_kit::ImageFormat::Png, IMAGE.to_vec())),
+        name: name.into(),
+    });
+    cx.update_window(fixture.window, |_, window, cx| open_gallery(pics.into(), 0, window, cx)).unwrap();
+    fixture.finish_page_entrance(cx);
+    assert!(!fixture.dialog_open(cx));
+    assert_eq!(fixture.screens(cx), screens + 1);
+    cx.update_window(fixture.window, |_, window, _| {
+        for id in ["back", "gallery-less", "gallery-fit", "gallery-more"] {
+            let size = window.find(id).bounds().size;
+            assert!(size.width >= gpui_kit::px(48.) && size.height >= gpui_kit::px(48.), "{id}: {size:?}");
+        }
+    }).unwrap();
+    fixture.tap("gallery-more", cx);
+    fixture.tap("gallery-fit", cx);
+    fixture.tap("gallery-next", cx);
+    assert!(fixture.back(cx));
+    assert!(!fixture.dialog_open(cx));
+    assert_eq!(fixture.screens(cx), screens);
+}
+
 /// An image sent alone that doesn't reach the machine goes back into the
 /// composer, as a message's text does.
 #[gpui_kit::test]

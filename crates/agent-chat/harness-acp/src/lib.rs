@@ -1,4 +1,4 @@
-// Taken from Agentloft (https://github.com/agentloft/agentloft, Apache-2.0) at 3a35dcf: crates/loft-harness-acp/src/lib.rs, unchanged.
+// Taken from Agentloft (https://github.com/agentloft/agentloft, Apache-2.0) at 2413b70: crates/loft-harness-acp/src/lib.rs, unchanged.
 //! ACP harnesses (PLAN §2.6, M6): agents that speak the Agent Client Protocol
 //! (JSON-RPC 2.0 over newline-delimited stdio) — OpenCode (`opencode acp`),
 //! Antigravity (`agy acp`) and Kiro (`kiro-cli acp`).
@@ -1847,7 +1847,7 @@ done
             e,
             HarnessEvent::ItemCompleted {
                 native_id,
-                tool_result: Some(loft_harness::ToolResult { output, is_error: false }),
+                tool_result: Some(loft_harness::ToolResult { output, is_error: false, .. }),
                 status: loft_protocol::ItemStatus::Completed,
                 ..
             } if native_id == "call_sub1" && output == "Icon ready"

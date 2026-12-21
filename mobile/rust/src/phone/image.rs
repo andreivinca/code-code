@@ -1,46 +1,47 @@
 //! Full-screen images from chats and files.
 
-use agent_chat_ui::image_preview::{self, Pic};
+use agent_chat_ui::image_preview::{Gallery, ZoomAction};
+use gpui_kit_material::components::ButtonSize;
 use gpui_kit::assets::IconName;
 use gpui_kit::component::{h_flex, v_flex};
-use gpui_kit::{AnyElement, Context, EventEmitter, Img, InteractiveElement as _, IntoElement, ObjectFit, ParentElement as _, Render, ScrollHandle, StatefulInteractiveElement as _, Styled as _, TestSupportExt as _, Window, div, point, relative};
+use gpui_kit::{AnyElement, Context, Entity, EventEmitter, Render, Window, Img, InteractiveElement as _, IntoElement, ObjectFit, ParentElement as _, ScrollHandle, StatefulInteractiveElement as _, Styled as _, TestSupportExt as _, div, point, px, relative};
 
 use super::{Ask, PhoneScreen, ui};
 use crate::phone::colors::Palette;
 
-/// An image opened from chat.
-pub(super) struct ImageScreen {
-    pic: Pic,
-    zoom: Zoom,
+pub(super) struct GalleryScreen {
+    gallery: Entity<Gallery>,
 }
 
-impl EventEmitter<Ask> for ImageScreen {}
+impl EventEmitter<Ask> for GalleryScreen {}
 
-impl PhoneScreen for ImageScreen {}
+impl PhoneScreen for GalleryScreen {}
 
-impl ImageScreen {
-    pub(super) fn new(pic: Pic) -> Self {
-        Self { pic, zoom: Zoom::default() }
-    }
-
-    fn actions(&self, p: &Palette, cx: &mut Context<Self>) -> AnyElement {
-        // The native platforms only have text clipboards and no save dialog.
-        if cfg!(any(target_os = "android", target_os = "ios")) {
-            return self.zoom.controls(p, cx, |screen| &mut screen.zoom);
-        }
-        let copied = self.pic.clone();
-        let copy = ui::header_button("image-copy", IconName::Copy, "Copy image", p).on_click(move |_, window, cx| image_preview::copy_saying_so(&copied, window, cx));
-        let saved = self.pic.clone();
-        let save = ui::header_button("image-save", IconName::Download, "Save image as…", p).on_click(move |_, _, cx| image_preview::save_as(saved.clone(), cx));
-        h_flex().flex_none().gap_2().child(copy).child(save).into_any_element()
+impl GalleryScreen {
+    pub(super) fn new(gallery: Entity<Gallery>, cx: &mut Context<Self>) -> Self {
+        cx.observe(&gallery, |_, _, cx| cx.notify()).detach();
+        Self { gallery }
     }
 }
 
-impl Render for ImageScreen {
+impl Render for GalleryScreen {
     fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let p = Palette::of(cx);
-        let header = ui::header(Some(ui::back(cx)), self.pic.name(), Some(self.actions(&p, cx)), &p);
-        v_flex().size_full().child(header).child(self.zoom.picture(self.pic.element(), &p))
+        let button = |id: &'static str, icon, label, action| {
+            let gallery = self.gallery.clone();
+            ui::header_button(id, icon, label, &p)
+                .button_size(ButtonSize::Small)
+                .size(px(48.))
+                .disabled(!gallery.read(cx).can_zoom(action))
+                .on_click(move |_, _, cx| gallery.update(cx, |gallery, cx| gallery.zoom(action, cx)))
+        };
+        let actions = h_flex().flex_none().gap_1()
+            .child(button("gallery-less", IconName::ZoomOut, "Zoom out", ZoomAction::Out))
+            .child(button("gallery-fit", IconName::Maximize2, "Fit image", ZoomAction::Fit))
+            .child(button("gallery-more", IconName::ZoomIn, "Zoom in", ZoomAction::In));
+        let back = ui::back(cx).button_size(ButtonSize::Small).size(px(48.));
+        let header = ui::header(Some(back), self.gallery.read(cx).title(), Some(actions.into_any_element()), &p);
+        v_flex().size_full().child(header).child(div().flex_1().min_h_0().child(self.gallery.clone()))
     }
 }
 

@@ -1,4 +1,4 @@
-// Taken from Agentloft (https://github.com/agentloft/agentloft, Apache-2.0) at 3a35dcf: crates/loft-ui/src/view.rs, only `is_view`: the chat doesn't draw agents' views (they need the browser), it shows them as the tool calls they are.
+// Taken from Agentloft (https://github.com/agentloft/agentloft, Apache-2.0) at 2413b70: crates/loft-ui/src/view.rs, only `is_view`: the chat doesn't draw agents' views (they need the browser), it shows them as the tool calls they are.
 //! Views an agent draws in the chat (`show_ui`, ADR-0018).
 
 use loft_protocol::{Item, ItemBody, ItemStatus};

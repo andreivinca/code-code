@@ -23,12 +23,11 @@ mod terminal;
 mod thread_form;
 mod ui;
 
-use std::rc::Rc;
 use std::sync::Arc;
 use std::time::Duration;
 
 use agent_chat_ui::host::Runtime;
-use agent_chat_ui::image_preview::{ImageViewer, Pic};
+use agent_chat_ui::image_preview::GalleryPage;
 use agent_chat_ui::layout::Layout;
 use agent_chat_ui::panel::agent::AgentView;
 use agent_chat_ui::windows;
@@ -96,8 +95,6 @@ pub enum Ask {
     Terminal { machine: String, target: crate::tools::Target, terminal: crate::tools::Terminal },
     /// A subagent of a chat's thread, on the whole screen.
     Subagent(Entity<AgentView>),
-    /// An image of a chat, on the whole screen.
-    Image(Pic),
     /// Where a person's new thread of a project works, asked of them as the
     /// project's plugin on `machine` offers it.
     NewThread { machine: String, thread: thread_form::NewThread },
@@ -234,8 +231,11 @@ impl Phone {
             }
         });
         let viewer = cx.entity().downgrade();
-        cx.set_global(ImageViewer(Rc::new(move |pic, window, cx| {
-            let _ = viewer.update(cx, |phone, cx| phone.ask(&Ask::Image(pic), window, cx));
+        cx.set_global(GalleryPage(std::rc::Rc::new(move |gallery, window, cx| {
+            let _ = viewer.update(cx, |phone, cx| {
+                let screen = cx.new(|cx| image::GalleryScreen::new(gallery, cx));
+                phone.push(screen, phone.place(), window, cx);
+            });
         })));
         let home = cx.new(|cx| home::HomeScreen::new(fleet.clone(), cx));
         cx.observe(&home, |phone, _, cx| {
@@ -407,10 +407,6 @@ impl Phone {
             Ask::Subagent(subagent) => {
                 let place = self.place();
                 self.push(cx.new(|cx| subagent::SubagentScreen::new(subagent, cx)), place, window, cx);
-            }
-            Ask::Image(pic) => {
-                let place = self.place();
-                self.push(cx.new(|_| image::ImageScreen::new(pic)), place, window, cx);
             }
             Ask::Diff { machine: id, target, path } => {
                 let Some(machine) = self.machine(&id, cx) else {

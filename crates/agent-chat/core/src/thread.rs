@@ -1,4 +1,4 @@
-// Taken from Agentloft (https://github.com/agentloft/agentloft, Apache-2.0) at 3a35dcf: crates/loft-core/src/thread.rs, and changed: the agent also gets the MCP servers of `CoreOptions::mcp_servers`, told its thread (`CoreOptions::mcp_servers_for`), and the checkpoints are code-code's (`crate::checkpoints`); a code-code project thread's worktree is made, or checked, before its agent starts (`crate::worktrees`), and an unstarted one can be moved to the project's folder and back, or to a worktree of the repository made before, and its branch switched while it does not work. The actor also serializes deletion with workspace changes.
+// Taken from Agentloft (https://github.com/agentloft/agentloft, Apache-2.0) at 2413b70: crates/loft-core/src/thread.rs, and changed: the agent also gets the MCP servers of `CoreOptions::mcp_servers`, told its thread (`CoreOptions::mcp_servers_for`), and the checkpoints are code-code's (`crate::checkpoints`); a code-code project thread's worktree is made, or checked, before its agent starts (`crate::worktrees`), and an unstarted one can be moved to the project's folder and back, or to a worktree of the repository made before, and its branch switched while it does not work. The actor also serializes deletion with workspace changes.
 //! One actor per active thread. It owns the harness session, maps native ids
 //! to app ids, turns harness events into domain events, and coalesces
 //! streaming deltas into periodic item snapshots.
@@ -2206,6 +2206,55 @@ impl ThreadActor {
 
     // -- harness events -----------------------------------------------------
 
+    /// Keep the pictures a tool answered with (an image file it read, a
+    /// screenshot) with the thread's attachments, so the chat can show what
+    /// the agent saw; they go when the thread does.
+    fn store_tool_images(&self, images: Vec<loft_harness::ToolImage>) -> Vec<AttachmentRef> {
+        use base64::Engine as _;
+        const MAX_COUNT: usize = 10;
+        const MAX_BYTES: usize = 20 * 1024 * 1024;
+        if images.is_empty() {
+            return Vec::new();
+        }
+        let dir = self
+            .core
+            .opts()
+            .attachments_dir
+            .join(self.thread.id.as_str());
+        if let Err(err) = std::fs::create_dir_all(&dir) {
+            tracing::warn!(thread = %self.thread.id, %err, "can't keep a tool's pictures");
+            return Vec::new();
+        }
+        let mut stored = Vec::new();
+        for image in images.into_iter().take(MAX_COUNT) {
+            // Base64 is 4 characters per 3 bytes: too big is known undecoded.
+            if image.data.len() / 4 * 3 > MAX_BYTES {
+                continue;
+            }
+            let Ok(bytes) = base64::engine::general_purpose::STANDARD.decode(image.data.trim())
+            else {
+                continue;
+            };
+            let ext = match image.mime.as_str() {
+                "image/jpeg" => "jpg",
+                "image/gif" => "gif",
+                "image/webp" => "webp",
+                _ => "png",
+            };
+            let path = dir.join(format!("tool-{}.{ext}", uuid::Uuid::now_v7()));
+            if let Err(err) = std::fs::write(&path, bytes) {
+                tracing::warn!(thread = %self.thread.id, %err, "can't keep a tool's picture");
+                continue;
+            }
+            stored.push(AttachmentRef {
+                name: format!("image.{ext}"),
+                mime: image.mime,
+                path: path.to_string_lossy().into_owned(),
+            });
+        }
+        stored
+    }
+
     async fn on_harness_event(&mut self, event: HarnessEvent) {
         // A harness may initiate a turn on its own, without a send command.
         if matches!(event, HarnessEvent::TurnStarted)
@@ -2430,12 +2479,19 @@ impl ThreadActor {
                 let Some(mut item) = self.core.live().get(&item_id).cloned() else {
                     return Ok(());
                 };
+                let stored = self.store_tool_images(result.images);
                 if let ItemBody::ToolCall {
-                    output, is_error, ..
+                    output,
+                    is_error,
+                    images,
+                    ..
                 } = &mut item.body
                 {
                     *output = Some(result.output);
                     *is_error = result.is_error;
+                    if !stored.is_empty() {
+                        *images = stored;
+                    }
                 }
                 item.updated_at_ms = now_ms();
                 self.core.live().insert(item_id, item.clone());
@@ -2481,18 +2537,29 @@ impl ThreadActor {
                     },
                 };
                 self.dirty.remove(&item_id);
+                // Pictures an earlier answer (`ToolOutput`) brought stay
+                // unless this one has its own.
+                let kept = match &item.body {
+                    ItemBody::ToolCall { images, .. } => images.clone(),
+                    _ => Vec::new(),
+                };
                 if let Some(body) = body {
                     item.body = body;
                 }
                 if let (
                     Some(result),
                     ItemBody::ToolCall {
-                        output, is_error, ..
+                        output,
+                        is_error,
+                        images,
+                        ..
                     },
                 ) = (tool_result, &mut item.body)
                 {
+                    let stored = self.store_tool_images(result.images);
                     *output = Some(result.output);
                     *is_error = result.is_error;
+                    *images = if stored.is_empty() { kept } else { stored };
                 }
                 item.status = status;
                 item.updated_at_ms = now_ms();
@@ -2983,6 +3050,7 @@ impl ThreadActor {
                         input: serde_json::json!({ "title": title, "html": html }),
                         output: Some("Shown in the chat.".into()),
                         is_error: false,
+                        images: Vec::new(),
                     },
                     ItemStatus::Completed,
                 )?;
