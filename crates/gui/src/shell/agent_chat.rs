@@ -94,8 +94,10 @@ impl AgentChat {
         let store = cx.new(|cx| AppStore::new(runtime::handle(), place, open, scope, cx));
         let view = cx.new(|cx| {
             let mut view = ChatView::new(store.clone(), false, window, cx);
-            if matches!(of, ChatOf::Project { .. }) {
+            if let ChatOf::Project { project, .. } = &of {
                 view.move_switch_to_title_bar();
+                let (shell, project) = (shell.clone(), project.clone());
+                view.set_project_picker(move |id, cx| super::chat_project_picker::picker(&shell, &project, id, cx));
             }
             view
         });
@@ -166,6 +168,24 @@ impl AgentChat {
     fn follow<T: 'static>(event: &StoreEvent, store: &Entity<AppStore>, shell: &WeakEntity<Shell>, machine: Option<&str>, project: Option<&ChatProject>, window: &mut Window, cx: &mut Context<T>) {
         let (shell, machine) = (shell.clone(), machine.map(str::to_string));
         let (thread_id, action) = match event {
+            StoreEvent::ActiveThreadClosed => {
+                let Some(owner) = project else { return };
+                let _ = shell.update(cx, |shell, cx| {
+                    let ide = shell.ide().read();
+                    if ide.chat_shown().map(|ix| ide.projects()[ix].chat_project()).as_ref() != Some(owner) || store.read(cx).selected.is_some() {
+                        return;
+                    }
+                    drop(ide);
+                    // A close from the host can leave another active thread to show.
+                    let next = store.read(cx).active_threads().first().map(|(active, _)| active.id.clone());
+                    if let Some(next) = next {
+                        store.update(cx, |store, cx| store.select_thread(next, cx));
+                    } else {
+                        shell.show_chat(None, cx);
+                    }
+                });
+                return;
+            }
             StoreEvent::SelectWorkspace { thread_id } => {
                 if let Some(owner) = project.cloned() {
                     let (thread, store) = (thread_id.clone(), store.downgrade());

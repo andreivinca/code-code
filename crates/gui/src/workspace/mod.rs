@@ -650,10 +650,17 @@ impl Render for WorkspaceView {
         let show_terminal = self.model.read().bottom_panel_visible();
         let widths = self.panels.widths(cx);
         let column = self.column_width(widths);
-        let main = match (column, self.notice.clone()) {
-            (_, Some(notice)) => Some(self.render_notice(&notice, cx).into_any_element()),
-            (Some(ColumnWidth::Fill), None) => self.right_panel_visible().then(|| self.render_sized_right_panel(cx).into_any_element()),
-            (_, None) => Some(self.render_main(show_terminal, cx).into_any_element()),
+        let mut banner = None;
+        let main = match column {
+            Some(ColumnWidth::Fill) if self.right_panel_visible() => Some(self.render_sized_right_panel(cx).into_any_element()),
+            Some(ColumnWidth::Fill) => {
+                banner = self.notice.as_ref().map(|notice| notice.banner(cx));
+                None
+            }
+            _ => Some(match &self.notice {
+                Some(notice) => notice.panel(cx).flex_1().into_any_element(),
+                None => self.render_main(show_terminal, cx).into_any_element(),
+            }),
         };
         let root = v_flex().relative().size_full().key_context(KEY_CONTEXT).track_focus(&self.focus).bg(background).text_color(foreground);
         self.handle_actions(root, cx)
@@ -672,6 +679,7 @@ impl Render for WorkspaceView {
                     )
                     .children(self.render_column_splitter(column, widths)),
             )
+            .children(banner)
             .child(self.render_status_bar(cx))
             .children(self.render_status_popup(cx))
             .children(self.render_palette(cx))

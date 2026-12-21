@@ -35,4 +35,5 @@ tokio.workspace = true
 tokio-util.workspace = true
 futures.workspace = true
 bytes.workspace = true
+rusqlite = "0.41"
 tempfile.workspace = true

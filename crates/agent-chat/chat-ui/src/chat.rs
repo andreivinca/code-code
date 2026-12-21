@@ -35,6 +35,8 @@ use loft_protocol::{DecisionKind, HarnessId, RequestId, RuntimeRequest, ThreadId
 use std::collections::HashMap;
 use web_time::{Duration, SystemTime};
 
+type ProjectPicker = Box<dyn Fn(&ThreadId, &gpui_kit::App) -> AnyElement>;
+
 type ClickHandler = Box<dyn Fn(&gpui_kit::ClickEvent, &mut Window, &mut gpui_kit::App) + 'static>;
 
 /// What the program that shows the chat puts at the end of the chat's top row.
@@ -141,6 +143,9 @@ pub struct ChatView {
     /// What the program that shows the chat puts at the start of the top row:
     /// a button back to its own screens, say. `None` in a window of the chat's own.
     header_start: Option<HeaderStart>,
+    project_picker: Option<ProjectPicker>,
+    /// Leave the draft in its original chat until the new project accepts the request.
+    draft_source: Option<(gpui_kit::WeakEntity<ChatView>, ThreadId)>,
     /// The title the program that shows the chat gives the list of threads:
     /// the list then has it in its top row, and its search in a row of its own
     /// under it. `None`: the search is the top row.
@@ -174,6 +179,10 @@ fn returned_to_window(away: &mut Option<SystemTime>, active: bool, now: SystemTi
         return false;
     }
     away.take().is_some_and(|start| now.duration_since(start).unwrap_or_default() >= Duration::from_secs(30))
+}
+
+fn disk_full(message: &str) -> bool {
+    message.contains("database or disk is full") || message.contains("No space left on device")
 }
 
 impl ChatView {
@@ -238,6 +247,8 @@ impl ChatView {
             search,
             header_end: None,
             header_start: None,
+            project_picker: None,
+            draft_source: None,
             list_title: None,
             drawer_dots: None,
             active_list: Default::default(),
@@ -246,6 +257,11 @@ impl ChatView {
             switch_in_title_bar: false,
             _subs: subs,
         }
+    }
+
+    /// The app offers its open projects before the first message.
+    pub fn set_project_picker(&mut self, picker: impl Fn(&ThreadId, &gpui_kit::App) -> AnyElement + 'static) {
+        self.project_picker = Some(Box::new(picker));
     }
 
     /// The desktop project switch lives above the panel.
@@ -292,12 +308,23 @@ impl ChatView {
         cx: &mut Context<Self>,
     ) {
         match event {
+            StoreEvent::ThreadCreated { thread_id } => {
+                if let Some((source, id)) = self.draft_source.take()
+                    && self.store.read(cx).creation_selected(thread_id)
+                {
+                    self.move_draft(source, id, thread_id, window, cx);
+                }
+            }
             StoreEvent::ActiveThreadClosed => {
                 self.active_list.close();
                 self.show_threads(cx);
             }
             StoreEvent::Notify { message, error } => {
                 self.notice = Some((message.clone(), *error));
+                cx.notify();
+            }
+            StoreEvent::ChatSaved if self.notice.as_ref().is_some_and(|(message, error)| *error && disk_full(message)) => {
+                self.notice = None;
                 cx.notify();
             }
             StoreEvent::Unsent { thread_id } => self.take_unsent(thread_id, window, cx),
@@ -2036,6 +2063,9 @@ impl ChatView {
                         .text_color(p.foreground)
                         .child("What should we work on?"),
                 )
+                .when(!model.thread.is_started(), |column| {
+                    column.children(self.project_picker.as_ref().map(|picker| picker(&thread_id, cx)))
+                })
                 .child(self.render_working_folder(&model.thread, p, cx))
                 .into_any_element()
         } else {
@@ -2333,6 +2363,7 @@ impl ChatView {
                                     .children(self.paste_chips(&thread_id, p, cx))
                                     .child(
                                         div()
+                                            .id(SharedString::from(format!("thread-composer-{thread_id}"))).test_support()
                                             .key_context("Composer")
                                             // ⌘↩ (Ctrl+Enter): into the running turn now.
                                             .on_action({
@@ -2556,6 +2587,9 @@ impl ChatView {
     fn render_notice(&self, p: &Palette, cx: &mut Context<Self>) -> Option<AnyElement> {
         let (message, error) = self.notice.clone()?;
         let message = match message.as_str() {
+            text if error && disk_full(text) => {
+                "The chat database or disk is full. Free up space on the agent’s machine. Some messages may be unsaved.".into()
+            }
             "disconnected from agentloftd" | "not connected to agentloftd" => {
                 if !matches!(self.store.read(cx).conn, ConnState::Connected) {
                     return None;
@@ -2567,6 +2601,7 @@ impl ChatView {
         Some(
             h_flex()
                 .id("notice")
+                .test_support()
                 .flex_none()
                 .px_4()
                 .py_2()

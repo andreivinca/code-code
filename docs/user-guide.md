@@ -66,7 +66,7 @@ Open a nested folder separately to use its own Makefile.
   shows or hides the panel. Drag its right edge to resize.
 - **Projects panel** (left): the open projects. Drag its right edge to resize; the folder tree
   at the left of the status bar (or ☰ > View > Projects) shows or hides it. The robot icon
-  after **code-code** in the title bar counts agents working or waiting for approval
+  just left of the thread dots in the title bar counts agents working or waiting for approval
   across connected machines, even when the panel is hidden. The box
   at its top narrows the list to the projects with the typed text in their name, path or
   branch, in every machine of the list. The list is a tree that follows the Lead: the
@@ -104,13 +104,24 @@ Open a nested folder separately to use its own Makefile.
   Hold **Ctrl** and press **Tab** to cycle through active threads, or **Shift+Tab** to go
   backwards. Release **Ctrl** to open the highlighted thread or press **Escape** to cancel.
   Choose a thread to switch to its project and workspace. If Chat is hidden, it stays hidden.
-  Click **+** to the right of the dots to start a thread in the current project and show Chat.
-  The **+** is also available when there are no active threads.
+  Click **+** to the right of the dots to show Chat and start a thread in the project
+  of the last thread you used, even after closing it. If that project is no longer open
+  or you haven't used a thread yet, **+** uses the current project.
+  Before sending the first message, click the machine and project above the working
+  folder to switch projects. Click a machine to show or hide its open projects.
+  Search by machine or project name, even in collapsed groups. Use **↑** and **↓**
+  to move through the results and **Enter** to choose a project. Your draft and
+  attachments follow you to the chosen project. On the phone, tap the machine and
+  project to open **Choose project** from the bottom of the screen. Search across
+  connected machines or expand a machine and tap a project. Back dismisses the
+  picker and keeps the original draft.
   A thread becomes active when opened or when its agent starts working.
   A yellow dot means the agent is waiting
   for you, a pulsing dot means it is working, blue marks an unread result, and a hollow dot
   means idle. To close a thread without deleting it, click **×** in the menu or hover over
-  the thread in **Projects** and click **×** on the right. **Close idle** removes idle threads across
+  the thread in **Projects** and click **×** on the right. Closing the selected thread
+  shows the next active thread in the same project. Closing the project's last active
+  thread hides Chat. **Close idle** removes idle threads across
   projects and keeps the selected thread and agents that are working or waiting for you.
   The host's
   connection shows only while it is being made or made again. Pick the agent and model
@@ -149,9 +160,10 @@ Open a nested folder separately to use its own Makefile.
   the chat shows the thread, with its own tabs, terminals and Changes; two threads working in
   the same worktree share its tabs and unsaved edits. Switching threads keeps each one's
   unsaved edits and running apps, and clicking the project in the Projects panel shows its own
-  files again. While a thread's workspace opens, the project says so in place of its editors,
-  with **Open Original** to show the project's own files instead; when it cannot be opened (its
-  worktree was deleted, its plugin is gone), it says why, with **Retry** and **Open Original**.
+  files again. While a thread's workspace opens, a notice appears in the editor area.
+  With the editors hidden, it appears in the right panel or above the status bar if both
+  are hidden. Choose **Open Original** to show the project's own files instead. If the
+  workspace cannot open, the notice explains why and offers **Retry** and **Open Original**.
   What the chat opens for a thread (a file, Changes, a subagent, a command to run) opens in the
   workspace that thread works in, whatever the project shows; if the chat shows another thread
   by then, nothing opens. A thread's changed-file count is of the checkout it works in, so the

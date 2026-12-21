@@ -126,7 +126,8 @@ impl ProjectsPanel {
         let _ = self.shell.update(cx, |shell, cx| {
             let project = {
                 let ide = shell.ide().read();
-                let Some(ix) = ide.active() else { return };
+                let last = shell.chat.read(cx).last_project.as_ref().and_then(|owner| ide.owner_index(owner).ok());
+                let Some(ix) = last.or_else(|| ide.active()) else { return };
                 ide.projects()[ix].chat_project()
             };
             shell.new_chat_thread(&project, cx);

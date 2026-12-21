@@ -251,12 +251,18 @@ pub(crate) fn spawn(core: Arc<Core>, thread: Thread) -> ThreadHandle {
         agent_asked: HashMap::new(),
         handovers: 0,
         dirty: HashSet::new(),
+        unsaved: Vec::new(),
+        write_failed: false,
     };
     tokio::spawn(actor.run(rx));
     tx
 }
 
 struct ThreadActor {
+    /// Final item bodies and the turn's closing transaction awaiting a durable
+    /// commit. Never replay a prompt or a command to recover a failed write.
+    unsaved: Vec<Event>,
+    write_failed: bool,
     /// Stop looking up inherited context once the provider has it.
     handoff_pending: bool,
     /// Messages waiting for the running turn to complete, in order
@@ -335,6 +341,8 @@ impl ThreadActor {
     async fn run(mut self, mut rx: mpsc::UnboundedReceiver<ThreadCmd>) {
         let mut flush = tokio::time::interval(self.core.opts().flush_interval);
         flush.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Skip);
+        let mut retry = tokio::time::interval(std::time::Duration::from_secs(2));
+        retry.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Skip);
         loop {
             if self.turn.is_none() && self.pending_start.is_none() {
                 self.checkout_pass = None;
@@ -342,6 +350,7 @@ impl ThreadActor {
             tokio::select! {
                 cmd = rx.recv() => match cmd {
                     Some(ThreadCmd::Shutdown { done }) => {
+                        let _ = self.flush_output();
                         self.stop_session().await;
                         let _ = done.send(());
                         return;
@@ -441,6 +450,9 @@ impl ThreadActor {
                 // actor sleeps until a command or an event, instead of
                 // waking four times a second for as long as the daemon runs.
                 _ = flush.tick(), if !self.dirty.is_empty() => self.flush_dirty(),
+                _ = retry.tick(), if !self.unsaved.is_empty() => {
+                    let _ = self.flush_output();
+                }
             }
             // Default omits the policy on turn/start. Reopen Codex so the
             // server cannot carry an explicit override into a default turn.
@@ -609,6 +621,7 @@ impl ThreadActor {
                         let _ = s.commands.send(SessionCommand::Interrupt);
                         Ok(Response::Ok)
                     }
+                    _ if !self.unsaved.is_empty() => self.flush_output().map(|_| Response::Ok),
                     _ => Err(ErrorBody::new(ErrorCode::Conflict, "no running turn")),
                 };
                 let _ = reply.send(res);
@@ -829,7 +842,12 @@ impl ThreadActor {
             attachments,
             queued_at_ms: now_ms(),
         });
-        self.save_queue().map(|_| Response::Ok)
+        if let Err(error) = self.save_queue() {
+            // The sender keeps its draft on error. Do not send a second copy later.
+            self.queue.pop();
+            return Err(error);
+        }
+        Ok(Response::Ok)
     }
 
     /// A queued message, now: into the running turn if there is one (it
@@ -1224,6 +1242,7 @@ impl ThreadActor {
                 "a turn is already running in this thread",
             ));
         }
+        self.flush_output()?;
         self.turn_started = false;
         self.turn_deferred_handoff =
             is_slash_command(&text) && text.split_whitespace().next() != Some("/clear");
@@ -1363,6 +1382,7 @@ impl ThreadActor {
         if self.thread.active_at_ms.is_some() {
             self.thread.active_at_ms = Some(now);
         }
+        let previous_status = self.thread.status;
         self.thread.status = ThreadStatus::Running;
         self.thread.updated_at_ms = now;
         // The agent may change the worktree; looked at again when it ends.
@@ -1381,7 +1401,10 @@ impl ThreadActor {
         events.push(Event::ThreadUpdated {
             thread: self.thread.clone(),
         });
-        self.core.commit(events)?;
+        if let Err(error) = self.core.commit(events) {
+            self.thread.status = previous_status;
+            return Err(error);
+        }
         self.turn = Some(turn.clone());
 
         // Compact a conversation that sat idle first; the message follows
@@ -2170,6 +2193,9 @@ impl ThreadActor {
             return;
         }
         if let Err(err) = self.apply_harness_event(event) {
+            if err.code == ErrorCode::Internal {
+                self.report_write_failure(&err);
+            }
             tracing::error!(thread = %self.thread.id, %err, "failed to apply harness event");
         }
     }
@@ -2254,6 +2280,7 @@ impl ThreadActor {
             // A turn the agent started itself (Codex working toward a goal):
             // track it like one we started, without a message from the user.
             HarnessEvent::TurnStarted if self.turn.is_none() && self.pending_start.is_none() => {
+                self.flush_output()?;
                 let now = now_ms();
                 let ordinal = self
                     .core
@@ -2279,14 +2306,14 @@ impl ThreadActor {
                     }),
                     harness: Some(self.thread.harness.clone()),
                 };
-                self.thread.status = ThreadStatus::Running;
-                self.thread.updated_at_ms = now;
+                let mut thread = self.thread.clone();
+                thread.status = ThreadStatus::Running;
+                thread.updated_at_ms = now;
                 self.core.commit(vec![
                     Event::TurnStarted { turn: turn.clone() },
-                    Event::ThreadUpdated {
-                        thread: self.thread.clone(),
-                    },
+                    Event::ThreadUpdated { thread: thread.clone() },
                 ])?;
+                self.thread = thread;
                 self.turn = Some(turn);
                 self.turn_started = true;
             }
@@ -2442,7 +2469,10 @@ impl ThreadActor {
                 }
                 item.status = status;
                 item.updated_at_ms = now_ms();
-                self.core.commit(vec![Event::ItemUpserted { item }])?;
+                self.unsaved.push(Event::ItemUpserted { item });
+                if self.unsaved.len() == 1 {
+                    self.flush_output()?;
+                }
             }
             HarnessEvent::RequestOpened {
                 native_id,
@@ -2710,7 +2740,6 @@ impl ThreadActor {
             events.push(Event::ItemUpserted { item });
         }
         self.core.expire_question(&mut self.thread)?;
-        let mut finished = None;
         if let Some(mut turn) = self.turn.take() {
             turn.status = status;
             turn.usage = usage;
@@ -2738,7 +2767,6 @@ impl ThreadActor {
                 entry.model = turn.model.clone();
                 entry.effort = self.thread.effort.clone();
             }
-            finished = Some(turn.clone());
             events.push(Event::TurnUpdated { turn });
         }
         self.thread.status = ThreadStatus::Idle;
@@ -2763,21 +2791,52 @@ impl ThreadActor {
         events.push(Event::ThreadUpdated {
             thread: self.thread.clone(),
         });
-        self.core.commit(events)?;
+        self.unsaved.extend(events);
+        self.flush_output()
+    }
+
+    fn report_write_failure(&mut self, error: &ErrorBody) {
+        if !self.write_failed {
+            self.write_failed = true;
+            let _ = self.core.bus.send(crate::BusMsg::WriteFailed {
+                thread_id: self.thread.id.clone(),
+                error: error.clone(),
+            });
+        }
+    }
+
+    fn flush_output(&mut self) -> CoreResult<()> {
+        if self.unsaved.is_empty() {
+            return Ok(());
+        }
+        // Settings and drafts may have changed while waiting for space.
+        if self.write_failed {
+            for event in &mut self.unsaved {
+                if let Event::ThreadUpdated { thread } = event {
+                    thread.clone_from(&self.thread);
+                }
+            }
+        }
+        if let Err(error) = self.core.commit(self.unsaved.clone()) {
+            self.report_write_failure(&error);
+            return Err(error);
+        }
+        self.write_failed = false;
+        let finished = self.unsaved.drain(..).find_map(|event| match event {
+            Event::TurnUpdated { turn } => Some(turn),
+            _ => None,
+        });
+        let Some(turn) = finished else { return Ok(()) };
         crate::pull_requests::turn_ended(&self.core, &self.thread);
         crate::cleanup::turn_ended(&self.core, &self.thread);
-        let finished_id = finished.as_ref().map(|t| t.id.clone());
-        if let Some(turn) = finished.filter(|t| t.checkpoint_before.is_some()) {
+        if turn.checkpoint_before.is_some() {
             self.capture_checkpoint(&turn, false);
         }
         // The run loop sends it, after a session restart that was waiting
         // for the thread to be idle.
-        self.send_next = status == TurnStatus::Completed && !self.queue.is_empty();
-        if status == TurnStatus::Completed
-            && self.queue.is_empty()
-            && let Some(turn_id) = finished_id
-        {
-            self.ask_for_suggestion(turn_id);
+        self.send_next = turn.status == TurnStatus::Completed && !self.queue.is_empty();
+        if turn.status == TurnStatus::Completed && self.queue.is_empty() {
+            self.ask_for_suggestion(turn.id);
         }
         Ok(())
     }
@@ -2924,7 +2983,11 @@ impl ThreadActor {
             .map(|i| i.ordinal + 1)
             .max()
             .unwrap_or(0);
-        Ok(ordinal.max(live_max))
+        let unsaved_max = self.unsaved.iter().filter_map(|event| match event {
+            Event::ItemUpserted { item } => Some(item.ordinal + 1),
+            _ => None,
+        }).max().unwrap_or(0);
+        Ok(ordinal.max(live_max).max(unsaved_max))
     }
 
     fn new_item(
@@ -3051,12 +3114,15 @@ impl ThreadActor {
                 .filter_map(|id| live.get(&id).cloned())
                 .collect()
         };
-        let _ = self.core.with_store(|s| {
+        if let Err(error) = self.core.with_store(|s| {
             for item in &items {
                 s.snapshot_item(item)?;
             }
             Ok(())
-        });
+        }) {
+            self.dirty.extend(items.into_iter().map(|item| item.id));
+            self.report_write_failure(&error);
+        }
     }
 
     fn save_thread(&mut self) -> CoreResult<()> {

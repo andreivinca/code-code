@@ -194,7 +194,7 @@ impl Shell {
         if self.chat.update(cx, |panel, cx| panel.start_new_thread(project, cx)) {
             self.reveal_chat(project, cx);
         } else {
-            self.chat.update(cx, |panel, _| panel.new_when_shown(project.clone()));
+            self.chat.update(cx, |panel, _| panel.new_when_shown(project.clone(), None));
             self.reveal_chat(project, cx);
         }
     }

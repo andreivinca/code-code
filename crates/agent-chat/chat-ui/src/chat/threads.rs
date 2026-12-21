@@ -198,8 +198,63 @@ impl ChatView {
 
     /// Start a new thread and show its chat; also for the program the chat is in.
     pub fn start_new(&mut self, cx: &mut Context<Self>) {
+        self.draft_source = None;
         self.store.update(cx, |store, cx| store.new_thread(cx));
         self.screen = Screen::Chat;
+        cx.notify();
+    }
+
+    /// Change project before sending the first message. A cancelled setup leaves the
+    /// source intact, and a later + supersedes this request.
+    pub fn start_new_from(&mut self, source: gpui_kit::WeakEntity<Self>, id: ThreadId, cx: &mut Context<Self>) {
+        self.start_new(cx);
+        self.draft_source = Some((source, id));
+    }
+
+    pub fn awaiting_draft(&self) -> bool {
+        self.draft_source.is_some()
+    }
+
+    /// Leaving the destination while it connects must not move later edits.
+    pub fn cancel_draft_move(&mut self) {
+        self.draft_source = None;
+    }
+
+    pub(super) fn move_draft(&mut self, source: gpui_kit::WeakEntity<Self>, id: ThreadId, target: &ThreadId, window: &mut Window, cx: &mut Context<Self>) {
+        let Ok(Some((text, cursor, images, pasted))) = source.update(cx, |old, cx| {
+            let store = old.store.read(cx);
+            if store.selected.as_ref() != Some(&id) || !store.listed_threads().any(|t| t.id == id && !t.is_started()) {
+                return None;
+            }
+            let composer = old.composers.get(&id)?;
+            let text = composer.read(cx).value().to_string();
+            let cursor = composer.read(cx).cursor();
+            old.draft_saves.remove(&id);
+            composer.update(cx, |input, cx| input.set_value("", window, cx));
+            old.store.update(cx, |store, cx| {
+                store.set_draft(id.clone(), String::new(), cx);
+                store.close_active(&id, cx);
+                store.clear_selection(cx);
+            });
+            // Let the phone remember the cleared selection before it drops this screen.
+            cx.notify();
+            Some((text, cursor, old.attachments.remove(&id), old.pasted.remove(&id)))
+        }) else { return };
+        if let Some(images) = images {
+            self.attachments.insert(target.clone(), images);
+        }
+        if let Some(pasted) = pasted {
+            self.pasted.insert(target.clone(), pasted);
+        }
+        if !text.is_empty() {
+            let thread = self.store.update(cx, |store, cx| store.ensure_thread(target, cx));
+            let composer = self.composer_for(&thread, window, cx);
+            composer.update(cx, |input, cx| {
+                input.set_value(text.clone(), window, cx);
+                input.set_selected_range(cursor..cursor, cx);
+            });
+            self.store.update(cx, |store, cx| store.set_draft(target.clone(), text, cx));
+        }
         cx.notify();
     }
 

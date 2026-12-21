@@ -163,13 +163,17 @@ impl WorkspaceView {
     /// window while the editor area is hidden: as wide as it was left, and resized by
     /// dragging the divider at its leading edge; remembered.
     pub(super) fn render_sized_right_panel(&self, cx: &mut Context<Self>) -> Stateful<Div> {
+        let content = match &self.notice {
+            Some(notice) => notice.panel(cx).w_full().into_any_element(),
+            None => self.render_right_panel(cx),
+        };
         div()
             .id("right-panel")
             .relative()
             .h_full()
             .w(self.right_panel_width())
             .flex_none()
-            .child(self.render_right_panel(cx))
+            .child(content)
             .on_drag_move(cx.listener(|this, e: &DragMoveEvent<RightPanelResize>, _, cx| {
                 let width = (e.bounds.right() - e.event.position.x).clamp(RIGHT_PANEL_WIDTHS.start, RIGHT_PANEL_WIDTHS.end);
                 this.state.borrow_mut().right_panel_width = Some(f32::from(width));

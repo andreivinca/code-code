@@ -164,6 +164,12 @@ impl AppStore {
     /// Make the thread the user's gesture `request` asked for, as the chat's scope
     /// says: a project's as its [`CreationState`] says, waiting while it is not known.
     pub(crate) fn make_thread(&mut self, request: NewThreadRequest, cx: &mut Context<Self>) {
+        // The initial snapshot forgets selections absent from its thread list.
+        // Creating a draft before it arrives can lose the new selection.
+        if !self.ws_ready {
+            self.pending = Some(request);
+            return;
+        }
         let making = match &self.scope {
             ChatScope::Standalone => Making::Unbound,
             ChatScope::Lead => Making::Lead,
@@ -221,7 +227,8 @@ impl AppStore {
                 Ok((id, default)) => {
                     store.apply_choice(&id, &agent, default, cx);
                     if store.wants_creation(&request_id) {
-                        store.select_thread(id, cx);
+                        store.select_thread(id.clone(), cx);
+                        cx.emit(StoreEvent::ThreadCreated { thread_id: id });
                     }
                 }
                 Err(err) => store.fail(format!("Couldn't start the thread: {err:#}"), cx),

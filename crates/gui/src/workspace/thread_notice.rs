@@ -44,19 +44,47 @@ impl WorkspaceView {
             cx.notify();
         }
     }
+}
 
-    /// The notice shown in place of the editors, centred.
-    pub(super) fn render_notice(&self, notice: &ThreadNotice, cx: &mut Context<Self>) -> Div {
-        let actions = notice.actions.iter().enumerate().map(|(ix, action)| {
+impl ThreadNotice {
+    fn actions(&self, cx: &App) -> Div {
+        h_flex().flex_wrap().gap_2().children(self.actions.iter().enumerate().map(|(ix, action)| {
             let run = action.run.clone();
-            buttons::filled_button(Button::new(("thread-notice-action", ix)), cx).label(action.label.clone()).small().on_click(move |_, window, cx| run(window, cx))
-        });
+            buttons::filled_button(Button::new(("thread-notice-action", ix)), cx)
+                .label(action.label.clone()).small().max_w_full().on_click(move |_, window, cx| run(window, cx))
+        }))
+    }
+
+    fn detail(&self, cx: &App) -> Option<Div> {
+        (!self.detail.is_empty()).then(|| div().flex_none().text_color(cx.theme().muted_foreground).child(self.detail.clone()))
+    }
+
+    /// Centred in the editor area or, with the editors hidden, the right panel.
+    pub(super) fn panel(&self, cx: &App) -> Div {
         let text = v_flex()
+            .id("thread-notice")
+            .min_w_0()
+            .max_h_full()
+            .overflow_y_scroll()
             .gap_2()
             .max_w(px(520.))
-            .child(div().text_lg().child(notice.title.clone()))
-            .child(div().text_color(cx.theme().muted_foreground).child(notice.detail.clone()))
-            .child(h_flex().gap_2().pt_2().children(actions));
-        h_flex().flex_1().min_w_0().h_full().justify_center().items_center().bg(cx.theme().background).child(text)
+            .child(div().flex_none().text_lg().child(self.title.clone()))
+            .children(self.detail(cx))
+            .child(self.actions(cx).flex_none().pt_2());
+        h_flex().min_w_0().h_full().p_3().overflow_hidden().justify_center().bg(cx.theme().background).child(text)
+    }
+
+    /// Both workspace panels are hidden. Keep the actions available below the chat.
+    pub(super) fn banner(&self, cx: &App) -> Div {
+        let text = v_flex()
+            .id("thread-notice-banner")
+            .flex_1().min_w_0().max_h(px(100.)).overflow_y_scroll()
+            .child(div().flex_none().child(self.title.clone()))
+            .children(self.detail(cx));
+        h_flex()
+            .flex_none().gap_3().px_3().py_2()
+            .border_t_1().border_color(cx.theme().border)
+            .child(text)
+            .child(self.actions(cx))
     }
 }

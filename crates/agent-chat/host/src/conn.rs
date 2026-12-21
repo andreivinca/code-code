@@ -339,6 +339,13 @@ async fn forward(
                         return;
                     }
                 }
+                Ok(BusMsg::WriteFailed { thread_id, error }) => {
+                    // Report the error over the existing error channel. Keep
+                    // forwarding so the same subscription sees the retry.
+                    if topic == Topic::Thread(thread_id) && out.send(ServerMsg::Fatal(error)).is_err() {
+                        return;
+                    }
+                }
                 Err(broadcast::error::RecvError::Lagged(n)) => {
                     tracing::warn!(n, sub_id, "subscriber lagged; resending snapshot");
                     break;

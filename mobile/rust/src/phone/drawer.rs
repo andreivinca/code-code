@@ -405,6 +405,7 @@ impl Phone {
 
     pub(super) fn show_thread(&mut self, place: Place, thread: ThreadId, window: &mut Window, cx: &mut Context<Self>) {
         self.close_drawer(cx);
+        self.cancel_project_switch(cx);
         let existing = self.screens.iter().enumerate().rev().find_map(|(index, screen)| {
             if screen.place.as_ref() != Some(&place) {
                 return None;

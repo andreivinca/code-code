@@ -21,6 +21,8 @@ use tokio::sync::mpsc::{self, UnboundedReceiver};
 use crate::agent_choice::Pick;
 use crate::project_threads::{ChatScope, CreationState, Making, NewThreadRequest};
 
+mod turns;
+
 pub const BUILD: &str = env!("CARGO_PKG_VERSION");
 
 /// A message on its way out of the composer: what was typed, and the
@@ -368,7 +370,11 @@ mod steer_tests {
 /// App-wide UI events (e.g. a timeline row asking the panel to open a file).
 #[derive(Debug, Clone)]
 pub enum StoreEvent {
+    /// A chat write succeeded after a possible storage failure.
+    ChatSaved,
     ActiveThreadClosed,
+    /// The host created the thread requested by the current gesture.
+    ThreadCreated { thread_id: ThreadId },
     /// A desktop project requests a selection, or the selected destination changed.
     SelectWorkspace { thread_id: ThreadId },
     OpenFile {
@@ -798,9 +804,6 @@ impl AppStore {
         .detach();
         if let Some(open) = self.open.take() {
             self.open_thread(open, cx);
-        }
-        if let Some(request) = self.pending.take() {
-            self.make_thread(request, cx);
         }
         self.find_folder(cx);
         cx.notify();
@@ -1253,6 +1256,12 @@ impl AppStore {
                     && let Some(entity) = self.threads.get(&id).cloned()
                 {
                     entity.update(cx, |t, cx| t.apply_event(&event, cx));
+                    if self.selected.as_ref() == Some(&id)
+                        && (matches!(&event.event, Event::TurnStarted { .. } | Event::QueueUpdated { .. })
+                            || matches!(&event.event, Event::TurnUpdated { turn } if turn.status.is_terminal()))
+                    {
+                        cx.emit(StoreEvent::ChatSaved);
+                    }
                 }
             }
             ClientEvent::Delta { sub_id, delta } => {
@@ -1335,8 +1344,12 @@ impl AppStore {
     }
 
     /// Only a close for this thread can dismiss it. Other updates can arrive while a reopen is in flight.
-    fn follow_close(&mut self, cx: &mut Context<Self>) {
+    pub(crate) fn follow_close(&mut self, cx: &mut Context<Self>) {
         self.clear_selection(cx);
+        // A project panel can draw another frame while the IDE is hiding it.
+        if !matches!(self.selection, Selection::Immediate) {
+            self.start_when_empty = false;
+        }
         cx.emit(StoreEvent::ActiveThreadClosed);
     }
 
@@ -1355,6 +1368,9 @@ impl AppStore {
             self.forget_thread(&id, cx);
         }
         self.ws_ready = true;
+        if let Some(request) = self.pending.take() {
+            self.make_thread(request, cx);
+        }
         self.follow_host_threads(cx);
         if let Some(id) = self.selected.as_ref()
             && self.workspace.threads.iter().any(|t| &t.id == id && t.active_at_ms == Some(0))
@@ -1371,6 +1387,11 @@ impl AppStore {
                 self.subs.insert(sub, id.clone());
             }
         }
+    }
+
+    /// Allow an empty project chat to start a thread again when its panel reopens.
+    pub fn panel_shown(&mut self) {
+        self.start_when_empty = true;
     }
 
     pub(crate) fn needs_thread(&self) -> bool {
@@ -1471,6 +1492,15 @@ impl AppStore {
             Selection::Immediate => true,
             Selection::Creating(id) => id == request,
             Selection::Original | Selection::Resume(_) | Selection::Thread(_) => false,
+        }
+    }
+
+    /// The phone selects immediately. The desktop can still be waiting for
+    /// the host to list a newly created thread when its draft arrives.
+    pub(crate) fn creation_selected(&self, id: &ThreadId) -> bool {
+        match self.selection {
+            Selection::Immediate => self.selected.as_ref() == Some(id),
+            _ => self.requested_thread() == Some(id),
         }
     }
 
@@ -2195,7 +2225,32 @@ impl AppStore {
     }
 
     pub fn interrupt(&mut self, thread_id: ThreadId, cx: &mut Context<Self>) {
-        self.request(Request::Interrupt { thread_id }, cx, |_, _, _| {});
+        let stopping = self.threads.get(&thread_id)
+            .and_then(|state| state.read(cx).model.as_ref()?.running_turn())
+            .map(|turn| turn.id.clone());
+        self.request_result(Request::Interrupt { thread_id: thread_id.clone() }, cx, move |store, result, cx| {
+            let Err(error) = result else { return };
+            if error.code == loft_protocol::ErrorCode::Conflict && error.message == "no running turn"
+                && let Some(stopping) = stopping
+                && let Some(state) = store.threads.get(&thread_id).cloned()
+            {
+                // A delayed Stop response must never stop a subsequent turn.
+                if state.update(cx, |state, cx| state.no_running_turn(stopping, cx)) {
+                    if let Some(thread) = store.workspace.threads.iter_mut().find(|t| t.id == thread_id)
+                        && thread.status == ThreadStatus::Running
+                    {
+                        thread.status = ThreadStatus::Idle;
+                    }
+                    // Pick up any final output missed by this subscription.
+                    if store.selected.as_ref() == Some(&thread_id) && let Some(client) = store.client() {
+                        store.refresh_conversation(&client);
+                    }
+                    cx.notify();
+                }
+                return;
+            }
+            store.fail(error.message, cx);
+        });
     }
 
     pub fn respond(
@@ -2501,6 +2556,9 @@ const PENDING_AFTER: Duration = Duration::from_millis(700);
 /// scroll list, markdown documents, expansion state).
 pub struct ThreadState {
     pub id: ThreadId,
+    /// The host explicitly reported this turn was gone, even if a reconnect
+    /// sends the same stale snapshot again.
+    absent_turn: Option<loft_protocol::TurnId>,
     pub model: Option<ThreadModel>,
     pub rows: Vec<Row>,
     pub scroller: Entity<MessageScrollerState>,
@@ -2546,6 +2604,18 @@ pub struct ThreadState {
 const OLDER_WITHIN_ROWS: usize = 8;
 
 impl ThreadState {
+    fn no_running_turn(&mut self, stopping: loft_protocol::TurnId, cx: &mut Context<Self>) -> bool {
+        let Some(model) = self.model.as_mut() else { return false };
+        if model.running_turn().is_none_or(|turn| turn.id != stopping) {
+            return false;
+        }
+        self.absent_turn = Some(stopping);
+        turns::reconcile(model, false, self.absent_turn.as_ref());
+        self.sync_rows(None, cx);
+        cx.notify();
+        true
+    }
+
     fn new(id: ThreadId, store: WeakEntity<AppStore>, cx: &mut Context<Self>) -> Self {
         let scroller = cx.new(|cx| MessageScrollerState::new(0, cx));
         // Near the top of what is here: the turns before come in.
@@ -2568,6 +2638,7 @@ impl ThreadState {
         .detach();
         Self {
             id,
+            absent_turn: None,
             asked_changes: HashSet::new(),
             open_diffs: HashSet::new(),
             store,
@@ -2997,11 +3068,12 @@ impl ThreadState {
 
     /// Merge fetched items in. Reports sit before a given item (by index),
     /// so they are pinned to that item's place again after.
-    fn merge_keeping_cards(&mut self, items: Vec<loft_protocol::Item>) {
+    fn merge_keeping_cards(&mut self, mut items: Vec<loft_protocol::Item>) {
         let pins = self.card_pins();
         let Some(model) = self.model.as_mut() else {
             return;
         };
+        turns::reconcile_page(model, &mut items);
         model.merge(items);
         self.repin_cards(pins);
     }
@@ -3292,6 +3364,9 @@ impl ThreadState {
             self.keep_earlier_turns(shown);
             self.repin_cards(pins);
         }
+        if let Some(model) = self.model.as_mut() {
+            turns::reconcile(model, true, self.absent_turn.as_ref());
+        }
         let old = self.rebuild_rows();
         self.ensure_ticker(cx);
         self.fetch_turn_diffs(cx);
@@ -3354,6 +3429,11 @@ impl ThreadState {
         let queued = model.queue.len();
         if !model.apply_event(env) {
             return;
+        }
+        match &env.event {
+            Event::TurnStarted { .. } | Event::TurnUpdated { .. } => turns::reconcile(model, false, self.absent_turn.as_ref()),
+            Event::ThreadUpdated { .. } => turns::reconcile(model, true, self.absent_turn.as_ref()),
+            _ => {}
         }
         // A message joined the queue: bring it into view.
         let joined = model.queue.len() > queued;

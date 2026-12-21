@@ -7,6 +7,7 @@
 
 use std::collections::HashMap;
 
+use agent_chat_ui::chat::ChatView;
 use agent_chat_ui::project_threads::CreationState;
 use agent_chat_ui::store::ProjectGit;
 use code_code_chat::bindings::{self, Proposal};
@@ -40,6 +41,11 @@ pub struct ShownChat {
     pub index: usize,
 }
 
+struct NewThread {
+    project: ChatProject,
+    source: Option<(WeakEntity<ChatView>, ThreadId)>,
+}
+
 /// The Chat panel. Shared by every workspace view, which places it in its layout
 /// while it shows a project's chat.
 pub struct ChatPanel {
@@ -58,7 +64,9 @@ pub struct ChatPanel {
     /// The active project, even when the chat is hidden.
     active: Option<ChatProject>,
     /// A new thread requested before its project chat was opened.
-    new_when_shown: Option<ChatProject>,
+    new_when_shown: Option<NewThread>,
+    /// Browsing files with Chat hidden leaves the title bar's destination alone.
+    pub(super) last_project: Option<ChatProject>,
     /// The branch of each loaded workspace and how many files it changed, as its
     /// Changes panel read them last; the Artifacts menu of the chat whose project shows
     /// it lists them.
@@ -72,7 +80,7 @@ impl ChatPanel {
     /// The panel at the width it had last time, showing nothing yet.
     pub(super) fn new(shell: WeakEntity<Shell>, ide: Model<Ide>, opener: Opener, state: SharedState) -> Self {
         let width = state.borrow().chat_width.map(px).unwrap_or(px(460.)).clamp(MIN_PANEL_WIDTH, MAX_PANEL_WIDTH);
-        Self { shell, ide, state, width, opener, chats: HashMap::new(), shown: None, active: None, new_when_shown: None, git: HashMap::new(), shown_workspace: None }
+        Self { shell, ide, state, width, opener, chats: HashMap::new(), shown: None, active: None, last_project: None, new_when_shown: None, git: HashMap::new(), shown_workspace: None }
     }
 
     pub fn width(&self) -> Pixels {
@@ -90,13 +98,23 @@ impl ChatPanel {
     /// projects no longer `listed` go.
     pub(super) fn show(&mut self, active: Option<ShownChat>, visible: bool, selection: Option<ChatSelection>, listed: &[ChatProject], window: &mut Window, cx: &mut Context<Self>) {
         self.chats.retain(|project, _| listed.contains(project));
+        self.last_project.take_if(|project| !listed.contains(project));
         self.active = active.as_ref().map(|chat| chat.project.clone());
         let reveal = matches!(selection, Some(ChatSelection::Reveal(_) | ChatSelection::Open(_)));
+        if visible || reveal || self.ide.read().selected_thread().is_some() {
+            self.last_project = self.active.clone();
+        }
         let chat = active.filter(|_| visible || reveal);
         let before = std::mem::replace(&mut self.shown, chat.as_ref().filter(|_| visible).map(|chat| chat.project.clone()));
+        if before != self.shown && let Some(previous) = before.as_ref().and_then(|owner| self.chats.get(owner)) {
+            previous.view.update(cx, |view, _| view.cancel_draft_move());
+        }
         if let Some(ShownChat { project, kind, dir, index, .. }) = chat {
             self.open_chat(project.clone(), kind, dir, window, cx);
             if before.as_ref() != Some(&project) {
+                if visible {
+                    self.chats[&project].store.update(cx, |store, _| store.panel_shown());
+                }
                 self.propose_new_threads(project.clone(), index, cx);
             }
         }
@@ -111,8 +129,12 @@ impl ChatPanel {
                 None => {}
             }
         }
-        if let Some(project) = self.new_when_shown.take_if(|project| Some(&*project) == self.shown.as_ref()) {
-            self.chats[&project].start_new_thread(cx);
+        if let Some(new) = self.new_when_shown.take().filter(|new| Some(&new.project) == self.shown.as_ref()) {
+            let chat = &self.chats[&new.project];
+            match new.source {
+                Some((source, id)) => chat.view.update(cx, |view, cx| view.start_new_from(source, id, cx)),
+                None => chat.start_new_thread(cx),
+            }
         }
         cx.notify();
     }
@@ -166,8 +188,8 @@ impl ChatPanel {
         .detach();
     }
 
-    pub(super) fn new_when_shown(&mut self, project: ChatProject) {
-        self.new_when_shown = Some(project);
+    pub(super) fn new_when_shown(&mut self, project: ChatProject, source: Option<(WeakEntity<ChatView>, ThreadId)>) {
+        self.new_when_shown = Some(NewThread { project, source });
     }
 
     /// The chat of `project`, of `kind`, whose agents work in `dir`, connecting to its
@@ -214,6 +236,7 @@ impl ChatPanel {
     /// again as the chat asks for it.
     pub(super) fn restore(&mut self, chat: ShownChat, thread: String, window: &mut Window, cx: &mut Context<Self>) {
         let ShownChat { project, kind, dir, .. } = chat;
+        self.last_project = Some(project.clone());
         self.open_chat(project.clone(), kind, dir, window, cx);
         self.chats[&project].open_thread(thread, cx);
         cx.notify();
@@ -241,5 +264,6 @@ impl Render for ChatPanel {
                 cx.notify();
             }))
             .children(shown.map(|view| div().flex_1().min_h_0().child(view)))
+            .test_support()
     }
 }

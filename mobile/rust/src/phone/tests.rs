@@ -300,10 +300,7 @@ impl Fixture {
         self.phone.read_with(cx, |phone, cx| phone.fleet().read(cx).profiles().last().cloned())
     }
 
-    /// Show `project` with the scripted machine's agent picked for its new threads:
-    /// picked in a thread of its own drafted there, as a person picks it in the
-    /// model sheet, since the phone's default agent is not on the scripted machine.
-    fn open_with_the_scripted_agent(&self, project: RemoteProjectInfo, cx: &mut TestAppContext) {
+    fn open_scripted_draft(&self, project: RemoteProjectInfo, text: &str, cx: &mut TestAppContext) {
         let binding = IdeBinding {
             project_path: project.path.to_string_lossy().into_owned(),
             project_kind: project.kind.clone(),
@@ -316,9 +313,16 @@ impl Fixture {
             made_as: None,
         };
         let dir = project.dir.to_string_lossy().into_owned();
-        let drafted = self.runtime.block_on(self.machine.host().draft_thread(dir, Some(binding), "Later")).unwrap();
+        let drafted = self.runtime.block_on(self.machine.host().draft_thread(dir, Some(binding), text)).unwrap();
         self.ask(Ask::Project { machine: self.profile.id.clone(), project }, cx);
         self.tap(SharedString::from(format!("thread-{drafted}")), cx);
+    }
+
+    /// Show `project` with the scripted machine's agent picked for its new threads:
+    /// picked in a thread of its own drafted there, as a person picks it in the
+    /// model sheet, since the phone's default agent is not on the scripted machine.
+    fn open_with_the_scripted_agent(&self, project: RemoteProjectInfo, cx: &mut TestAppContext) {
+        self.open_scripted_draft(project, "Later", cx);
         self.tap("model-picker", cx);
         self.tap("sheet-permissions", cx);
         self.tap("sheet-mode-Plan", cx);
@@ -2129,6 +2133,123 @@ fn a_new_thread_is_made_where_the_person_chose_it_works(cx: &mut TestAppContext)
     assert_eq!(thread.ide_binding.as_ref().and_then(|binding| binding.label.as_deref()), Some("Sandbox orders"));
     let moved = fixture.runtime.block_on(fixture.machine.host().move_thread(thread.id, thread.workspace_revision, WorkIn::Local));
     assert!(moved.is_err(), "a thread that started moved");
+}
+
+#[gpui_kit::test]
+fn the_project_picker_moves_a_draft_and_back_returns_to_the_new_projects_threads(cx: &mut TestAppContext) {
+    use gpui_kit::{px, size};
+    let fixture = Fixture::start(cx, Layout::Phone, Some(FINGERPRINT), None, |_| None);
+    let api = fixture.the_project_named(PROJECT);
+    let web = fixture.runtime.block_on(async {
+        fixture.machine.connect().await.unwrap().0.open_project(fixture.machine.home().join("web")).await.unwrap()
+    });
+    let row = |project: &RemoteProjectInfo| SharedString::from(format!("pick-project-{}-{}", fixture.profile.id, project.path.display()));
+    cx.simulate_window_resize(fixture.window, size(px(360.), px(780.)));
+    fixture.open_with_the_scripted_agent(api.clone(), cx);
+    fixture.tap("new-thread", cx);
+    fixture.tap("input-state", cx);
+    fixture.type_text("Move this draft", cx);
+    let image = gpui_kit::Image::from_bytes(gpui_kit::ImageFormat::Png, IMAGE.to_vec());
+    let paste = agent_chat_ui::chat::PasteContent(gpui_kit::ClipboardItem::new_image(&image));
+    cx.update_window(fixture.window, |_, window, cx| window.dispatch_action(Box::new(paste), cx)).unwrap();
+    fixture.wait("attachment-x-0", false, cx);
+    let owner = ChatOwner::Project(api.path.clone());
+    let shown = |cx: &mut TestAppContext| fixture.phone.read_with(cx, |phone, cx| {
+        phone.fleet().read(cx).chats().borrow().shown(&fixture.profile.id, &api.dir.to_string_lossy(), &owner)
+    });
+    let original = shown(cx).unwrap();
+    fixture.tap("thread-project", cx);
+    fixture.check_sheet_header("Choose project", cx);
+    fixture.wait(row(&web), false, cx);
+    cx.update_window(fixture.window, |_, window, _| {
+        let sheet = window.find("sheet-content").bounds();
+        assert_eq!(sheet.bottom(), window.viewport_size().height);
+        assert_eq!(window.find(row(&api)).selected(), Some(true));
+        assert_eq!(window.find(row(&web)).selected(), Some(false));
+        assert!(window.find(row(&web)).bounds().size.height >= px(44.));
+        let button = window.find("thread-project").bounds();
+        assert!(button.left() >= px(0.) && button.right() <= px(360.));
+    }).unwrap();
+    fixture.tap(fixture.of_machine("pick-machine-{id}"), cx);
+    fixture.wait(row(&web), true, cx);
+    fixture.tap("project-picker-search", cx);
+    fixture.type_text("WEB", cx);
+    fixture.wait(row(&web), false, cx);
+    assert!(!fixture.shows(&row(&api).into(), cx));
+    fixture.tap(row(&web), cx);
+    fixture.wait("sheet-content", true, cx);
+    fixture.wait("thread-project", false, cx);
+    assert!(matches!(fixture.last(cx), Some(Place::Project { project, .. }) if project.path == web.path));
+    fixture.wait("attachment-x-0", false, cx);
+    fixture.wait_until("the old draft closed", || {
+        fixture.threads_in(&api.dir.to_string_lossy()).iter().any(|thread| {
+            thread.id == original && thread.active_at_ms == Some(0) && thread.draft_text().is_none()
+        })
+    }, cx);
+    assert_eq!(shown(cx), None);
+    let dir = web.dir.to_string_lossy();
+    fixture.wait_until("the message followed the project", || {
+        fixture.threads_in(&dir).iter().any(|thread| thread.draft_text() == Some("Move this draft"))
+    }, cx);
+    fixture.tap("send", cx);
+    fixture.wait("thread-project", true, cx);
+    fixture.wait_until("the message reached the chosen project", || fixture.threads_in(&dir).iter().any(|thread| thread.is_started()), cx);
+    assert!(fixture.back(cx));
+    fixture.wait("new-thread", false, cx);
+    assert!(fixture.back(cx));
+    fixture.wait("chat-back", true, cx);
+    assert!(fixture.last(cx).is_none());
+}
+
+#[gpui_kit::test]
+fn the_project_picker_keeps_the_draft_when_workspace_setup_is_cancelled(cx: &mut TestAppContext) {
+    let fixture = Fixture::start(cx, Layout::Phone, Some(FINGERPRINT), None, |_| None);
+    let api = fixture.the_project_named(PROJECT);
+    let notes = fixture.runtime.block_on(async { fixture.machine.connect().await.unwrap().0.open_project(fixture.machine.home().join("notes")).await.unwrap() });
+    let row = SharedString::from(format!("pick-project-{}-{}", fixture.profile.id, notes.path.display()));
+    fixture.open_scripted_draft(api.clone(), "Keep this draft", cx);
+    fixture.tap("thread-project", cx);
+    fixture.tap(row.clone(), cx);
+    fixture.wait("form-choice-workspace-sandbox", false, cx);
+    assert!(fixture.back(cx));
+    fixture.wait("thread-project", false, cx);
+    assert!(matches!(fixture.last(cx), Some(Place::Project { project, .. }) if project.path == api.path));
+    assert!(fixture.threads_in(&notes.dir.to_string_lossy()).is_empty());
+    fixture.tap("thread-project", cx);
+    fixture.tap(row, cx);
+    fixture.tap("thread-form-submit", cx);
+    fixture.wait("thread-project", false, cx);
+    fixture.wait_until("the draft moved after setup", || {
+        fixture.threads_in(&notes.dir.to_string_lossy()).iter().any(|thread| thread.draft_text() == Some("Keep this draft"))
+    }, cx);
+}
+
+#[gpui_kit::test]
+fn the_project_picker_distinguishes_the_same_path_on_two_machines(cx: &mut TestAppContext) {
+    let fixture = Fixture::start(cx, Layout::Phone, Some(FINGERPRINT), None, |_| None);
+    let mut second = fixture.profile.clone();
+    second.id = new_id();
+    second.name = "Second".into();
+    fixture.phone.update(cx, |phone, cx| phone.fleet.update(cx, |fleet, cx| fleet.put(second.clone(), cx).unwrap()));
+    let api = fixture.the_project_named(PROJECT);
+    let row = |machine: &str| SharedString::from(format!("pick-project-{machine}-{}", api.path.display()));
+    fixture.open_scripted_draft(api.clone(), "Switch machines", cx);
+    fixture.tap("thread-project", cx);
+    fixture.tap(row(&fixture.profile.id), cx);
+    fixture.wait("sheet-content", true, cx);
+    fixture.tap("thread-project", cx);
+    fixture.check_sheet_header("Choose project", cx);
+    assert!(fixture.back(cx));
+    fixture.wait("sheet-content", true, cx);
+    assert!(fixture.shows(&"thread-project".into(), cx));
+    fixture.tap("thread-project", cx);
+    fixture.tap("project-picker-search", cx);
+    fixture.type_text("second", cx);
+    fixture.wait(row(&second.id), false, cx);
+    assert!(!fixture.shows(&row(&fixture.profile.id).into(), cx));
+    fixture.tap(row(&second.id), cx);
+    fixture.wait("thread-project", false, cx);
+    assert!(matches!(fixture.last(cx), Some(Place::Project { machine, project }) if machine == second.id && project.path == api.path));
 }
 
 /// Start a draft in a repository with an existing worktree on another branch.

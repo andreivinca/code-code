@@ -50,12 +50,13 @@ use std::time::Duration;
 use thread::{ThreadCmd, ThreadHandle};
 use tokio::sync::{broadcast, oneshot};
 
-/// Message on the core bus: a committed event or a streaming delta.
+/// A committed event, streaming delta or transient storage error.
 #[derive(Debug, Clone)]
 pub enum BusMsg {
     /// Shared: the bus clones each message per subscriber.
     Event(Arc<EventEnvelope>),
     Delta(Delta),
+    WriteFailed { thread_id: ThreadId, error: ErrorBody },
 }
 
 /// How agent sessions reach an MCP server of the host's own. The chat has

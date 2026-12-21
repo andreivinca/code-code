@@ -12,6 +12,7 @@ mod chat_branches;
 mod chat_choice;
 mod chat_folders;
 mod chat_panel;
+mod chat_project_picker;
 mod close_guard;
 mod column;
 mod creation;

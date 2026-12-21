@@ -284,6 +284,16 @@ impl Fixture {
         cx.run_until_parked();
     }
 
+    fn check_idle_chat(&self, cx: &mut TestAppContext) {
+        cx.update_window(self.window, |_, window, cx| {
+            window.render_frame(cx);
+            let chat = window.within("chat-panel");
+            assert!(chat.try_find("notice").is_none());
+            assert!(chat.try_find("stop").is_none());
+            assert!(chat.try_find("send").is_some());
+        }).unwrap();
+    }
+
     /// The chat of the project at `path`, once opened.
     fn store(&self, path: &Path, cx: &App) -> Option<Entity<AppStore>> {
         let project = ChatProject { machine: None, path: path.to_path_buf() };
@@ -389,6 +399,61 @@ impl Fixture {
 }
 
 #[gpui_kit::test]
+fn a_full_disk_warns_and_the_chat_recovers_without_another_message(cx: &mut TestAppContext) {
+    let fixture = Fixture::start(cx);
+    let id = fixture.new_thread(cx);
+    fixture.until_both_show(&id, &fixture.app, cx);
+    let store = cx.update(|cx| fixture.store(&fixture.app, cx).unwrap());
+    // Fail the real host's transactions in this fixture's temporary database.
+    // Streaming begins normally. Neither the final item nor the turn end fits.
+    let db = rusqlite::Connection::open(Paths::new(fixture._home.path().join(".agent-chat")).db_file()).unwrap();
+    db.execute_batch("CREATE TRIGGER full_disk BEFORE INSERT ON events
+        WHEN (NEW.type = 'turn_updated' AND json_extract(NEW.payload, '$.turn.status') = 'completed')
+          OR (NEW.type = 'item_upserted' AND json_extract(NEW.payload, '$.item.body.kind') = 'assistant_message'
+              AND json_extract(NEW.payload, '$.item.status') = 'completed')
+        BEGIN SELECT RAISE(ABORT, 'database or disk is full'); END;").unwrap();
+    cx.update(|cx| store.update(cx, |store, cx| store.send_message(id.clone(), "Answer".into(), vec![], cx)));
+    fixture.until("a warning without pressing Stop", cx, |this, cx| {
+        cx.update_window(this.window, |_, window, _| window.try_find("notice").is_some()).unwrap()
+    });
+    db.execute_batch("DROP TRIGGER full_disk").unwrap();
+    fixture.until("the host retries the answer and turn end", cx, |_, cx| {
+        let state = store.read(cx).selected_thread().unwrap();
+        state.read(cx).model.as_ref().is_some_and(|model| {
+            model.turns.len() == 1 && model.turns[0].status == TurnStatus::Completed
+                && model.thread.status == loft_protocol::ThreadStatus::Idle
+                && model.items.iter().any(|item| item.status == ItemStatus::Completed
+                    && matches!(&item.body, ItemBody::AssistantMessage { text } if text == ANSWER))
+        })
+    });
+    fixture.check_idle_chat(cx);
+}
+
+#[gpui_kit::test]
+fn stop_resyncs_a_stale_chat_when_the_host_has_no_running_turn(cx: &mut TestAppContext) {
+    let fixture = Fixture::start(cx);
+    let id = fixture.new_thread(cx);
+    fixture.until_both_show(&id, &fixture.app, cx);
+    let store = cx.update(|cx| fixture.store(&fixture.app, cx).unwrap());
+    cx.update(|cx| store.update(cx, |store, cx| store.send_message(id.clone(), "Answer".into(), vec![], cx)));
+    let state = cx.update(|cx| store.read(cx).selected_thread().unwrap());
+    let finished = |_: &Fixture, cx: &mut App| {
+        state.read(cx).model.as_ref().is_some_and(|model| model.last_turn().is_some_and(|turn| turn.status == TurnStatus::Completed))
+    };
+    fixture.until("the agent finished", cx, finished);
+    // Simulate missing just the terminal event in the client's copy.
+    state.update(cx, |state, cx| {
+        let model = state.model.as_mut().unwrap();
+        model.turns[0].status = TurnStatus::Running;
+        model.thread.status = loft_protocol::ThreadStatus::Running;
+        cx.notify();
+    });
+    fixture.click("stop", cx);
+    fixture.until("the real final status is restored", cx, finished);
+    fixture.check_idle_chat(cx);
+}
+
+#[gpui_kit::test]
 fn the_title_bar_tracks_working_agents_with_projects_hidden(cx: &mut TestAppContext) {
     let fixture = Fixture::start(cx);
     let id = fixture.new_thread(cx);
@@ -416,6 +481,21 @@ fn the_title_bar_tracks_working_agents_with_projects_hidden(cx: &mut TestAppCont
     assert_eq!(cx.update(current_dot), loft_protocol::ThreadStatus::Running);
     assert!(!fixture.shows(fixture.project_row(&fixture.app), cx));
     assert!(fixture.shows("working-agents", cx));
+    let check_position = |cx: &mut TestAppContext| {
+        cx.update_window(fixture.window, |_, window, cx| {
+            window.render_frame(cx);
+            let count = window.find("working-agents").bounds();
+            let dots = window.find("active-threads").bounds();
+            let gap = dots.left() - count.right();
+            assert!(gap >= gpui_kit::px(0.) && gap <= gpui_kit::px(16.), "unexpected gap {gap:?}");
+            assert!((count.center().y - dots.center().y).abs() <= gpui_kit::px(1.));
+        }).unwrap();
+    };
+    check_position(cx);
+    fixture.update(cx, |shell, cx| shell.show_chat(None, cx));
+    fixture.ide.update(|ide| ide.set_lead_panel_visible(false));
+    cx.run_until_parked();
+    check_position(cx);
     cx.update(|cx| store.update(cx, |store, cx| store.interrupt(id.clone(), cx)));
     fixture.until("no agents working", cx, |this, cx| count(this, cx) == 0);
     assert_eq!(cx.update(current_dot), loft_protocol::ThreadStatus::Idle);
@@ -435,7 +515,7 @@ fn the_window_and_its_close_tool_share_activity_with_the_host(cx: &mut TestAppCo
     let result = code_code_core::runtime::block_on(tools.call("close_chat_thread", &args)).unwrap();
     assert_eq!(result["active"], serde_json::json!([]));
     assert_eq!(fixture.thread(&id).active_at_ms, Some(0));
-    fixture.until("the chat left the closed thread", cx, |this, cx| this.chat_thread(&this.app, cx).is_some_and(|next| next != id));
+    fixture.until("closing the last thread hides Chat", cx, |this, cx| this.shows_files_only(&this.app, cx));
 }
 
 #[gpui_kit::test]
@@ -549,7 +629,114 @@ fn project_rows_resume_the_last_thread_and_its_worktree(cx: &mut TestAppContext)
 }
 
 #[gpui_kit::test]
-fn the_title_switch_spans_projects_and_creates_in_the_current_one(cx: &mut TestAppContext) {
+fn the_thread_project_picker_searches_folded_machines_and_resets_on_reopen(cx: &mut TestAppContext) {
+    let fixture = Fixture::start(cx);
+    let id = fixture.new_thread(cx);
+    fixture.until_both_show(&id, &fixture.app, cx);
+    let app = fixture.ide.read().owner_index(&Fixture::owner(&fixture.app)).unwrap();
+    let notes = fixture.ide.read().owner_index(&Fixture::owner(&fixture.notes)).unwrap();
+    let machine = ("thread-project-machine", 0usize);
+    let current = ("thread-project-option", app);
+    let other = ("thread-project-option", notes);
+    fixture.click("thread-project", cx);
+    assert!(fixture.shows(current, cx));
+    cx.update_window(fixture.window, |_, window, _| {
+        assert_eq!(window.find(current).selected(), Some(true));
+        assert_eq!(window.find(other).selected(), Some(false));
+        assert_eq!(window.find(machine).expanded(), Some(true));
+        assert!(window.find(machine).bounds().top() >= window.find("thread-project").bounds().bottom());
+    }).unwrap();
+    fixture.click(machine, cx);
+    assert!(!fixture.shows(other, cx));
+    cx.update_window(fixture.window, |_, window, cx| window.input("NotEs", cx)).unwrap();
+    assert!(fixture.shows(other, cx));
+    assert!(!fixture.shows(current, cx));
+    cx.update_window(fixture.window, |_, window, cx| window.input("xyz", cx)).unwrap();
+    assert!(fixture.shows("thread-project-empty", cx));
+    cx.update_window(fixture.window, |_, window, cx| window.press("escape", cx)).unwrap();
+    assert!(!fixture.shows("thread-project-empty", cx));
+    fixture.until_both_show(&id, &fixture.app, cx);
+    fixture.click("thread-project", cx);
+    assert!(fixture.shows(current, cx));
+    assert!(fixture.shows(other, cx));
+    fixture.click(current, cx);
+    assert!(!fixture.shows(machine, cx));
+    fixture.until_both_show(&id, &fixture.app, cx);
+}
+
+#[gpui_kit::test]
+fn the_thread_project_picker_accepts_a_search_from_the_keyboard(cx: &mut TestAppContext) {
+    let fixture = Fixture::start(cx);
+    let id = fixture.new_thread(cx);
+    fixture.until_both_show(&id, &fixture.app, cx);
+    fixture.click("thread-project", cx);
+    cx.update_window(fixture.window, |_, window, cx| window.input("notes", cx)).unwrap();
+    let ix = fixture.ide.read().owner_index(&Fixture::owner(&fixture.notes)).unwrap();
+    assert!(fixture.shows(("thread-project-option", ix), cx));
+    cx.update_window(fixture.window, |_, window, cx| window.press("enter", cx)).unwrap();
+    fixture.until("the filtered project opens", cx, |this, cx| this.shows_new_thread(&this.notes, cx));
+    assert_eq!(fixture.shown_dir().as_ref(), Some(&fixture.notes));
+    assert!(!fixture.thread(&id).is_started());
+}
+
+#[gpui_kit::test]
+fn the_thread_project_picker_moves_an_unsent_message_and_closes_the_empty_source(cx: &mut TestAppContext) {
+    let fixture = Fixture::start(cx);
+    let id = fixture.new_thread(cx);
+    fixture.until_both_show(&id, &fixture.app, cx);
+    let ix = fixture.ide.read().owner_index(&Fixture::owner(&fixture.notes)).unwrap();
+    assert!(fixture.shows("thread-project", cx));
+    fixture.click(format!("thread-composer-{id}"), cx);
+    cx.update_window(fixture.window, |_, window, cx| window.input("draft", cx)).unwrap();
+    fixture.click("thread-project", cx);
+    fixture.click(("thread-project-option", ix), cx);
+    assert_eq!(fixture.shown_dir().as_ref(), Some(&fixture.notes));
+    fixture.until("the notes thread has the draft", cx, |this, cx| {
+        this.shows_new_thread(&this.notes, cx)
+            && this.chat_thread(&this.notes, cx).is_some_and(|id| this.thread(&id).draft_text() == Some("draft"))
+    });
+    let target = cx.update(|cx| fixture.chat_thread(&fixture.notes, cx).unwrap());
+    assert_eq!(fixture.thread(&id).active_at_ms, Some(0));
+    assert!(fixture.thread(&id).draft_text().is_none());
+    assert_eq!(Path::new(&fixture.thread(&target).cwd), fixture.notes);
+    assert!(fixture.shows("thread-project", cx));
+    fixture.click(format!("thread-composer-{target}"), cx);
+    cx.update_window(fixture.window, |_, window, cx| window.press("enter", cx)).unwrap();
+    fixture.until("the new project receives the message", cx, |this, _| this.thread(&target).is_started());
+    assert!(!fixture.shows("thread-project", cx));
+    assert!(!fixture.thread(&id).is_started());
+}
+
+#[gpui_kit::test]
+fn leaving_a_pending_thread_project_change_keeps_the_source_draft(cx: &mut TestAppContext) {
+    let fixture = Fixture::start(cx);
+    let id = fixture.new_thread(cx);
+    fixture.until_both_show(&id, &fixture.app, cx);
+    fixture.click(format!("thread-composer-{id}"), cx);
+    cx.update_window(fixture.window, |_, window, cx| window.input("keep", cx)).unwrap();
+    fixture.click(fixture.project_row(&fixture.notes), cx);
+    fixture.until("notes is open", cx, |this, cx| this.shows_new_thread(&this.notes, cx));
+    let (source, target, store) = cx.update(|cx| {
+        let chats = &fixture.shell.read(cx).chat.read(cx).chats;
+        let notes = &chats[&Fixture::owner(&fixture.notes)];
+        (chats[&Fixture::owner(&fixture.app)].view.downgrade(), notes.view.clone(), notes.store.clone())
+    });
+    let ready = cx.update(|cx| store.read(cx).creation().clone());
+    cx.update(|cx| {
+        store.update(cx, |store, cx| store.set_creation(CreationState::Loading, cx));
+        target.update(cx, |view, cx| view.start_new_from(source, id.clone(), cx));
+    });
+    fixture.click(fixture.project_row(&fixture.app), cx);
+    fixture.until_both_show(&id, &fixture.app, cx);
+    cx.update(|cx| store.update(cx, |store, cx| store.set_creation(ready, cx)));
+    fixture.until("the background creation finishes", cx, |this, cx| this.chat_thread(&this.notes, cx).is_some());
+    cx.executor().advance_clock(Duration::from_secs(1));
+    fixture.until("the original draft remains", cx, |this, _| this.thread(&id).draft_text() == Some("keep"));
+    fixture.until_both_show(&id, &fixture.app, cx);
+}
+
+#[gpui_kit::test]
+fn the_title_switch_spans_projects_and_creates_in_the_last_thread_project(cx: &mut TestAppContext) {
     let fixture = Fixture::start(cx);
     assert!(!fixture.shows("show-threads", cx));
     assert!(!fixture.shows("threads-list", cx));
@@ -571,7 +758,11 @@ fn the_title_switch_spans_projects_and_creates_in_the_current_one(cx: &mut TestA
     assert!(fixture.ide.read().chat_shown().is_none());
     fixture.ide.update(|ide| ide.set_projects_panel_visible(true));
     fixture.click(fixture.project_row(&fixture.notes), cx);
-    fixture.click("new-thread-button", cx);
+    let another = fixture.new_thread(cx);
+    fixture.until_both_show(&another, &fixture.app, cx);
+    let notes = fixture.ide.read().owner_index(&Fixture::owner(&fixture.notes)).unwrap();
+    cx.update_window(fixture.window, |_, window, cx| window.hover(("project", notes), cx)).unwrap();
+    fixture.click(("project-new-thread", notes), cx);
     fixture.until("a new thread in notes", cx, |this, cx| this.chat_thread(&this.notes, cx).is_some());
     let second = cx.update(|cx| fixture.chat_thread(&fixture.notes, cx).unwrap());
     fixture.show_active_threads(cx);
@@ -615,12 +806,21 @@ fn the_global_switch_closes_background_and_last_threads_without_showing_history(
     fixture.until("idle app thread closed", cx, |this, _| this.thread(&first).active_at_ms == Some(0));
     assert_eq!(cx.update(|cx| fixture.chat_thread(&fixture.notes, cx)), Some(current.clone()));
     assert_eq!(fixture.shown_dir().as_deref(), Some(fixture.notes.as_path()));
+    let notes_threads = |cx: &mut App| fixture.store(&fixture.notes, cx).unwrap().read(cx).listed_threads().count();
+    let before = cx.update(notes_threads);
     fixture.click(format!("close-active-{current}"), cx);
-    fixture.until("a new thread replaces the closed one", cx, |this, cx| {
-        this.shows_new_thread(&this.notes, cx) && this.chat_thread(&this.notes, cx).as_ref() != Some(&current)
-    });
+    fixture.until("closing the last notes thread hides Chat", cx, |this, cx| this.shows_files_only(&this.notes, cx));
+    assert_eq!(cx.update(notes_threads), before);
+    assert!(!cx.update(|cx| fixture.shell.read(cx).chat.read(cx).is_visible()));
     assert!(!fixture.shows("threads-list", cx));
     assert!(fixture.shows("new-thread-button", cx));
+    fixture.click(fixture.project_row(&fixture.app), cx);
+    fixture.until("browsing app leaves Chat hidden", cx, |this, _| this.shown_dir().as_ref() == Some(&this.app) && this.ide.read().chat_shown().is_none());
+    fixture.click("new-thread-button", cx);
+    fixture.until("plus shows Chat with a new thread", cx, |this, cx| {
+        this.shows_new_thread(&this.notes, cx) && this.chat_thread(&this.notes, cx).as_ref() != Some(&current)
+    });
+    assert_eq!(cx.update(notes_threads), before + 1);
     fixture.click(fixture.project_row(&fixture.app), cx);
     fixture.until_both_show(&first, &fixture.app, cx);
     fixture.until("the closed thread reopens", cx, |this, _| this.thread(&first).active_at_ms.is_some_and(|at| at > 0));
@@ -831,6 +1031,58 @@ fn what_a_threads_chat_asks_is_done_in_its_workspace(cx: &mut TestAppContext) {
 }
 
 #[gpui_kit::test]
+fn opening_a_workspace_preserves_the_width_of_chat(cx: &mut TestAppContext) {
+    use crate::workspace::{NoticeAction, ThreadNotice};
+    use gpui_kit::{px, size};
+
+    let fixture = Fixture::start(cx);
+    let id = fixture.new_thread(cx);
+    fixture.until_both_show(&id, &fixture.app, cx);
+    cx.simulate_window_resize(fixture.window, size(px(1250.), px(900.)));
+    let chat_bounds = |cx: &mut TestAppContext| {
+        assert!(fixture.shows("chat-panel", cx));
+        cx.update_window(fixture.window, |_, window, _| window.find("chat-panel").bounds()).unwrap()
+    };
+    for (editor, right) in [(false, true), (false, false), (true, true), (true, false)] {
+        fixture.ide.update(|ide| {
+            ide.set_lead_panel_visible(true);
+            ide.set_editor_area_visible(editor);
+            ide.set_right_panel_visible(right);
+        });
+        let before = chat_bounds(cx);
+        assert!(before.size.width > px(0.));
+        let notice = ThreadNotice {
+            title: "Opening this thread's workspace".into(),
+            detail: "".into(),
+            actions: vec![NoticeAction { label: "Open Original".into(), run: Rc::new(|_, _| {}) }],
+        };
+        fixture.update(cx, |shell, cx| {
+            shell.notice = Some((Fixture::owner(&fixture.app), Rc::new(notice)));
+            shell.show_notice(cx);
+        });
+        let during = chat_bounds(cx);
+        assert_eq!(during.size.width, before.size.width, "editor={editor}, right={right}");
+        assert_eq!(during.left(), before.left());
+        cx.update_window(fixture.window, |_, window, _| {
+            let action = window.find(("thread-notice-action", 0usize)).bounds();
+            assert!(action.size.width > px(0.));
+            assert!(action.right() <= window.viewport_size().width);
+            if editor || right {
+                assert_eq!(during, before);
+                assert!(action.left() >= during.right());
+            } else {
+                assert!(action.top() >= during.bottom());
+            }
+        }).unwrap();
+        fixture.update(cx, |shell, cx| {
+            shell.notice = None;
+            shell.show_notice(cx);
+        });
+        assert_eq!(chat_bounds(cx), before);
+    }
+}
+
+#[gpui_kit::test]
 fn a_thread_whose_worktree_is_gone_says_why_until_the_original_is_asked_for(cx: &mut TestAppContext) {
     let fixture = Fixture::start(cx);
     let (first, worktree, _) = fixture.two_threads(cx);
@@ -1002,6 +1254,24 @@ fn a_branch_change_reaches_the_selected_worktree(cx: &mut TestAppContext) {
     fixture.until("the chat sees the new branch", cx, |_, cx| store.read(cx).git().and_then(|git| git.branch.as_deref()) == Some("feature"));
     assert_eq!(git(&worktree, &["branch", "--show-current"]), "feature");
     assert_eq!(git(&fixture.app, &["branch", "--show-current"]), "main");
+}
+
+#[gpui_kit::test]
+fn closing_the_selected_project_row_switches_threads_then_hides_chat(cx: &mut TestAppContext) {
+    let fixture = Fixture::start(cx);
+    let (first, worktree, second) = fixture.two_threads(cx);
+    let ix = fixture.ide.read().active().unwrap();
+    let close = |id: &ThreadId, cx: &mut TestAppContext| {
+        cx.update_window(fixture.window, |_, window, cx| window.hover(format!("thread-row-{ix}-{id}"), cx)).unwrap();
+        fixture.click(format!("thread-close-{ix}-{id}"), cx);
+    };
+    close(&second, cx);
+    fixture.until_both_show(&first, &worktree, cx);
+    assert!(cx.update(|cx| fixture.shell.read(cx).chat.read(cx).is_visible()));
+    close(&first, cx);
+    fixture.until("the last thread closes without leaving the worktree", cx, |this, cx| {
+        this.ide.read().chat_shown().is_none() && this.chat_thread(&this.app, cx).is_none() && this.shown_dir().as_ref() == Some(&worktree)
+    });
 }
 
 #[gpui_kit::test]

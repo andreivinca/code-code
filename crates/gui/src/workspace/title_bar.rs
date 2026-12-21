@@ -36,7 +36,7 @@ impl WorkspaceView {
         // with every panel of the column hidden, the menu before the document tabs and the
         // switch before the run toolbar.
         let menu = self.render_main_menu(cx);
-        let switch = self.panels.projects.update(cx, |panel, cx| panel.title_switch(cx)).map(|switch| div().occlude().min_w_0().child(switch));
+        let switch = self.render_title_switch(cx);
         let column_width = self.column_width(self.panels.widths(cx));
         let (column, menu, switch) = match column_width {
             Some(width) => (Some(self.render_left_part(width, menu, switch)), None, None),
@@ -87,9 +87,30 @@ impl WorkspaceView {
             .children(switch)
     }
 
-    /// The main menu, app name and number of agents at work.
-    fn render_main_menu(&self, cx: &mut Context<Self>) -> AnyElement {
+    /// Keep the count beside the thread buttons in both title bar layouts.
+    fn render_title_switch(&self, cx: &mut Context<Self>) -> Option<Div> {
         let agents = self.panels.projects.read(cx).working_agents(cx);
+        let switch = self.panels.projects.update(cx, |panel, cx| panel.title_switch(cx));
+        if agents == 0 && switch.is_none() {
+            return None;
+        }
+        Some(h_flex().occlude().min_w_0().gap_2()
+            .children((agents > 0).then(|| {
+                h_flex()
+                    .id("working-agents")
+                    .test_support()
+                    .flex_none()
+                    .gap_1()
+                    .text_sm()
+                    .text_color(rgb(theme::BADGE_TEXT))
+                    .child(Icon::new(gpui_kit::assets::IconName::Bot).xsmall())
+                    .child(agents.to_string())
+            }))
+            .children(switch))
+    }
+
+    /// The main menu and app name.
+    fn render_main_menu(&self, cx: &mut Context<Self>) -> AnyElement {
         let mcp_url = code_code_mcp::local_url(self.mcp_port());
         let open_commands = self.open_commands.clone();
         let remote_commands = self.remote_commands.clone();
@@ -183,17 +204,6 @@ impl WorkspaceView {
                             .item(PopupMenuItem::new("Check for Updates").on_click(|_, _, cx| updates::check_now(cx)))
                         })))
             .child(div().px_1().font_weight(FontWeight::NORMAL).text_color(rgb(theme::BRIGHT)).child("code-code"))
-            .children((agents > 0).then(|| {
-                h_flex()
-                    .id("working-agents")
-                    .test_support()
-                    .flex_none()
-                    .gap_1()
-                    .text_sm()
-                    .text_color(rgb(theme::BADGE_TEXT))
-                    .child(Icon::new(gpui_kit::assets::IconName::Bot).xsmall())
-                    .child(agents.to_string())
-            }))
             .into_any_element()
     }
 

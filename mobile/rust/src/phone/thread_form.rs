@@ -125,7 +125,7 @@ impl ThreadFormScreen {
             let _ = this.update(cx, |this, cx| {
                 this.setting_up = None;
                 match done {
-                    Ok(()) => cx.emit(Ask::Back),
+                    Ok(()) => cx.emit(Ask::ThreadConfigured),
                     Err(error) => {
                         this.error = Some(format!("{error:#}"));
                         cx.notify();

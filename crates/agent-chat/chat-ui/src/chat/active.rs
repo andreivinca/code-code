@@ -558,11 +558,9 @@ impl ChatView {
         let next = self.store.read(cx).active_threads().first().map(|(active, _)| active.id.clone());
         match next {
             Some(next) => self.open_listed(next, cx),
+            None if self.search.is_none() => self.store.update(cx, |store, cx| store.follow_close(cx)),
             None => {
                 self.active_list.close();
-                if self.search.is_none() {
-                    self.store.update(cx, |store, cx| store.clear_selection(cx));
-                }
                 self.show_threads(cx);
             }
         }

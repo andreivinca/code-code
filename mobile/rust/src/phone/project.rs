@@ -31,6 +31,7 @@ use gpui_kit_material::tokens::typography::BASE_PX;
 use loft_protocol::HarnessId;
 
 use super::thread_form::{self, NewThread};
+use super::project_picker::Draft;
 use super::{Ask, PhoneScreen, ui};
 use crate::chats::{KeptActiveThreads, SharedChats};
 use crate::machine::Machine;
@@ -175,9 +176,9 @@ impl ProjectScreen {
     /// `project` of `machine`, on its chat, where its agents work in its
     /// folder, its threads kept in `chats`; its explorer, changes and
     /// run in the bar.
-    pub(super) fn project(machine: Entity<Machine>, project: RemoteProjectInfo, chats: SharedChats, window: &mut Window, cx: &mut Context<Self>) -> Self {
+    pub(super) fn project(machine: Entity<Machine>, project: RemoteProjectInfo, chats: SharedChats, draft: Option<Draft>, window: &mut Window, cx: &mut Context<Self>) -> Self {
         let mut screen = Self::new(machine, project.dir.to_string_lossy().into_owned(), Some(project), chats);
-        screen.show(Page::Chat, window, cx);
+        screen.open_chat(draft, window, cx);
         screen
     }
 
@@ -225,7 +226,7 @@ impl ProjectScreen {
 
     /// The chat, made the first time: on the thread it showed last, as the
     /// kept chats say, keeping the thread it shows from then on.
-    fn open_chat(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+    fn open_chat(&mut self, draft: Option<Draft>, window: &mut Window, cx: &mut Context<Self>) {
         if self.chat.is_some() {
             return;
         }
@@ -234,7 +235,10 @@ impl ProjectScreen {
             Some(project) => ChatScope::Project { project_path: project.path.to_string_lossy().into_owned(), kind: project.kind.clone() },
             None => ChatScope::Lead,
         };
-        let (store, view) = chat(&self.machine, self.dir.clone(), scope, window, cx);
+        // Keep the draft's agent as the fallback when the new host has no default.
+        let harness = draft.as_ref().map(|draft| draft.agent.clone()).unwrap_or_else(|| HarnessId(HarnessId::CLAUDE.to_owned()));
+        let open = Open::List { dir: self.dir.clone(), harness };
+        let (store, view) = chat(&self.machine, open, scope, window, cx);
         let (title, icon) = match &self.project {
             Some(project) => (project.name.clone(), None),
             None => (self.machine.read(cx).profile().name.clone(), Some(IconName::Crown)),
@@ -247,9 +251,13 @@ impl ProjectScreen {
             store.update(cx, |store, _| store.set_thread_branches(Rc::new(branches)));
             propose_new_threads(&self.machine, project, &store, cx);
         }
-        let last = self.chats.borrow().shown(&id, &self.dir, &self.owner());
-        if let Some(thread) = last {
-            view.update(cx, |view, cx| view.open_listed(thread, cx));
+        if let Some(draft) = draft {
+            view.update(cx, |view, cx| view.start_new_from(draft.view, draft.thread, cx));
+        } else {
+            let last = self.chats.borrow().shown(&id, &self.dir, &self.owner());
+            if let Some(thread) = last {
+                view.update(cx, |view, cx| view.open_listed(thread, cx));
+            }
         }
         let shown = remember_shown(&view, self.chats.clone(), id, self.dir.clone(), self.owner(), window, cx);
         cx.subscribe_in(&store, window, Self::follow).detach();
@@ -368,7 +376,7 @@ impl ProjectScreen {
             (Page::Run, Some(target)) => {
                 made(&mut self.run, |cx| cx.new(|cx| RunView::new(machine, target, window, cx)), cx);
             }
-            (Page::Chat, _) => self.open_chat(window, cx),
+            (Page::Chat, _) => self.open_chat(None, window, cx),
             (Page::Explorer | Page::Changes | Page::Run, None) => {}
         }
         self.follow_run(cx);
@@ -517,6 +525,10 @@ impl ProjectScreen {
         self.chat.as_ref().map(|chat| &chat.view)
     }
 
+    pub(super) fn chat_store(&self) -> Option<&Entity<AppStore>> {
+        self.chat.as_ref().map(|chat| &chat.store)
+    }
+
     /// The conversation on screen. Tool pages keep the chat alive underneath.
     pub(super) fn shown_thread(&self, cx: &gpui_kit::App) -> Option<loft_protocol::ThreadId> {
         if self.page != Page::Chat {
@@ -562,10 +574,9 @@ fn propose_new_threads(machine: &Entity<Machine>, project: &RemoteProjectInfo, s
 
 /// The chat `scope` of folder `dir` of `machine`, starting on its list of
 /// threads, with a way back in its header: its store and its view.
-fn chat(machine: &Entity<Machine>, dir: String, scope: ChatScope, window: &mut Window, cx: &mut Context<ProjectScreen>) -> (Entity<AppStore>, Entity<ChatView>) {
+fn chat(machine: &Entity<Machine>, open: Open, scope: ChatScope, window: &mut Window, cx: &mut Context<ProjectScreen>) -> (Entity<AppStore>, Entity<ChatView>) {
     let runtime = cx.global::<AppEnv>().runtime.clone();
     let place = machine.read(cx).place();
-    let open = Open::List { dir, harness: HarnessId(HarnessId::CLAUDE.to_owned()) };
     let store = cx.new(|cx| AppStore::new(runtime, place, open, scope, cx));
     let chat = cx.new(|cx| ChatView::new(store.clone(), true, window, cx));
     windows::embed(window.window_handle(), &store, cx);

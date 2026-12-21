@@ -17,6 +17,7 @@ mod image;
 mod machine;
 mod notifications;
 mod project;
+mod project_picker;
 mod subagent;
 mod terminal;
 mod thread_form;
@@ -100,6 +101,8 @@ pub enum Ask {
     /// Where a person's new thread of a project works, asked of them as the
     /// project's plugin on `machine` offers it.
     NewThread { machine: String, thread: thread_form::NewThread },
+    /// Dismiss the workspace form and wait for its thread to open.
+    ThreadConfigured,
     /// The Git patch for a changed file in this workspace.
     Diff { machine: String, target: crate::tools::Target, path: String },
     /// A file of the machine, at `path` there, from the explorer or
@@ -308,9 +311,14 @@ impl Phone {
         match ask.clone() {
             Ask::Back => {
                 if !self.went_back_within(window, cx) {
+                    let cancelled_setup = self.screens.last().is_some_and(|screen| screen.view.clone().downcast::<thread_form::ThreadFormScreen>().is_ok());
                     self.pop(cx);
+                    if cancelled_setup {
+                        self.cancel_project_switch(cx);
+                    }
                 }
             }
+            Ask::ThreadConfigured => self.pop(cx),
             Ask::AddMachine => {
                 let fleet = self.fleet.clone();
                 self.push(cx.new(|cx| add::AddScreen::new(fleet, window, cx)), None, window, cx);
@@ -381,9 +389,7 @@ impl Phone {
                 let Some(machine) = self.machine(&id, cx) else {
                     return;
                 };
-                let place = Place::Project { machine: id, project: project.clone() };
-                let chats = self.fleet.read(cx).chats().clone();
-                self.push(cx.new(|cx| project::ProjectScreen::project(machine, project, chats, window, cx)), Some(place), window, cx);
+                self.open_project(machine, project, None, window, cx);
             }
             Ask::Opened { machine, project } => {
                 self.pop(cx);
