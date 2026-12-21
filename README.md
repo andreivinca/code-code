@@ -139,6 +139,7 @@ macOS. The [Android companion](https://andreivinca.github.io/code-code/#mobile) 
 | F4 / Shift+F4 | Next / previous search result |
 | Ctrl+Shift+E / Ctrl+Shift+G | Show Solution Explorer / Changes |
 | Ctrl+F4 | Close tab |
+| Ctrl+N (⌘N on macOS) | New thread, like the + in the title bar |
 | Ctrl+Tab / Ctrl+Shift+Tab | Next / previous active thread |
 | Alt+Left / Alt+Right | Navigate back / forward through editor locations in the current project |
 | Alt+1 … Alt+9 / Alt+Up / Alt+Down | Show a machine's 1st…9th project (numbered on their tiles while Alt is held) / choose the previous / next machine |

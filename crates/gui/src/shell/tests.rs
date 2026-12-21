@@ -827,6 +827,22 @@ fn the_global_switch_closes_background_and_last_threads_without_showing_history(
 }
 
 #[gpui_kit::test]
+fn new_thread_shortcut_from_the_composer_opens_another_thread(cx: &mut TestAppContext) {
+    let fixture = Fixture::start(cx);
+    let first = fixture.new_thread(cx);
+    fixture.until_both_show(&first, &fixture.app, cx);
+    fixture.click(format!("thread-composer-{first}"), cx);
+    let keys = match cfg!(target_os = "macos") {
+        true => "cmd-n",
+        false => "ctrl-n",
+    };
+    cx.update_window(fixture.window, |_, window, cx| window.press(keys, cx)).unwrap();
+    fixture.until("the shortcut opens a new thread", cx, |this, cx| {
+        this.shows_new_thread(&this.app, cx) && this.chat_thread(&this.app, cx).is_some_and(|id| id != first)
+    });
+}
+
+#[gpui_kit::test]
 fn ctrl_tab_previews_active_threads_until_control_is_released(cx: &mut TestAppContext) {
     use gpui_kit::Modifiers;
     use gpui_kit::test::TestEventExt as _;

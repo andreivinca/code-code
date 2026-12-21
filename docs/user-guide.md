@@ -104,9 +104,9 @@ Open a nested folder separately to use its own Makefile.
   Hold **Ctrl** and press **Tab** to cycle through active threads, or **Shift+Tab** to go
   backwards. Release **Ctrl** to open the highlighted thread or press **Escape** to cancel.
   Choose a thread to switch to its project and workspace. If Chat is hidden, it stays hidden.
-  Click **+** to the right of the dots to show Chat and start a thread in the project
-  of the last thread you used, even after closing it. If that project is no longer open
-  or you haven't used a thread yet, **+** uses the current project.
+  Press **Ctrl+N** or click **+** to the right of the dots to show Chat and start a thread
+  in the project of the last thread you used, even after closing it. If that project is
+  no longer open or you haven't used a thread yet, Chat uses the current project.
   Before sending the first message, click the machine and project above the working
   folder to switch projects. Click a machine to show or hide its open projects.
   Search by machine or project name, even in collapsed groups. Use **↑** and **↓**
@@ -533,6 +533,7 @@ After a failed build, double-click an error line in the Build tab to jump to it.
 | F4 / Shift+F4 | Next / previous search result |
 | Ctrl+Shift+E / Ctrl+Shift+G | Show Solution Explorer / Changes (git) |
 | Ctrl+F4 | Close tab |
+| Ctrl+N | Start a new thread |
 | Ctrl+Tab / Ctrl+Shift+Tab | Next / previous active thread |
 | Alt+Left / Alt+Right | Back / forward through the current project's editor locations |
 | Alt+1 … Alt+9 | Show that project of the chosen machine: holding Alt numbers its projects on their tiles; at first it is the shown project's machine |

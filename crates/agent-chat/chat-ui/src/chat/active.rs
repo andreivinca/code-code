@@ -165,7 +165,7 @@ pub fn thread_buttons<T: 'static>(
     header: bool,
     p: &Palette,
     open: impl FnOnce(Button, &mut Context<T>) -> AnyElement,
-    create: impl Fn(&mut T, &mut Context<T>) + 'static,
+    create: impl FnOnce(Button, &mut Context<T>) -> Button,
     cx: &mut Context<T>,
 ) -> AnyElement {
     let size = SwitchSize::of(p);
@@ -181,8 +181,12 @@ pub fn thread_buttons<T: 'static>(
     };
     let look = p.ghost.color(fill).foreground(p.foreground).hover(pressed).active(pressed);
     let shaped = |button: Button, ix: usize| code_code_touch_kit::grouped_button(button.custom(look).bg(fill), ix, count, size.height);
+    let (switch_id, new_id) = match header {
+        true => ("header-active-threads", "header-new-thread"),
+        false => ("active-threads", "new-thread-button"),
+    };
     let dots = show_switch.then(|| {
-        let trigger = Button::new(if header { "header-active-threads" } else { "active-threads" })
+        let trigger = Button::new(switch_id)
             .accessibility_label(format!("Switch threads ({} active)", dots.len()))
             .px(size.dots_padding).min_w(size.height).child(dots_label(dots, p));
         let trigger = shaped(trigger, 0);
@@ -199,10 +203,8 @@ pub fn thread_buttons<T: 'static>(
         true => plus.size(PHONE_ICON_SIZE),
         false => plus.small(),
     };
-    let new_thread = shaped(Button::new(if header { "header-new-thread" } else { "new-thread-button" }).icon(plus).w(size.height), count - 1)
-        .tooltip("New thread")
-        .on_click(cx.listener(move |this, _, _, cx| create(this, cx)))
-        .into_any_element();
+    let new_thread = shaped(Button::new(new_id).icon(plus).w(size.height), count - 1);
+    let new_thread = create(new_thread, cx).into_any_element();
     let parts: Vec<_> = dots.into_iter().chain([new_thread]).collect();
     code_code_touch_kit::button_group(parts, size.height).into_any_element()
 }
@@ -232,7 +234,9 @@ impl ChatView {
         if p.phone && dots.is_empty() {
             self.active_list.close();
         }
-        thread_buttons(&dots, !p.phone, p, |trigger, cx| self.render_dots(trigger, cx), Self::start_new, cx)
+        thread_buttons(&dots, !p.phone, p, |trigger, cx| self.render_dots(trigger, cx), |button, cx| {
+            button.tooltip("New thread").on_click(cx.listener(|this, _, _, cx| this.start_new(cx)))
+        }, cx)
     }
 
     /// The popover of the active threads, opened by `trigger`.

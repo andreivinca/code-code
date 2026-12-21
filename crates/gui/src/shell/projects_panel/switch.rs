@@ -11,6 +11,7 @@ use loft_protocol::ThreadId;
 
 use super::{ChatActiveThreads, ProjectsPanel};
 use crate::theme;
+use crate::workspace::NewChatThread;
 
 impl ProjectsPanel {
     pub(crate) fn title_switch(&mut self, cx: &mut Context<Self>) -> Option<AnyElement> {
@@ -21,7 +22,10 @@ impl ProjectsPanel {
             trigger.tooltip("Switch threads (Ctrl+Tab)").on_click(|_, window, cx| {
                 window.dispatch_action(Box::new(agent_chat_ui::workspace::ShowActiveThreads), cx);
             }).into_any_element()
-        }, Self::create, cx);
+        }, |button, cx| {
+            button.tooltip_with_action("New thread", &NewChatThread, None)
+                .on_click(cx.listener(|this, _, _, cx| this.create_thread(cx)))
+        }, cx);
         Some(code_code_touch_kit::with_rem_size(theme::CHAT_REM_SIZE, switch).into_any_element())
     }
 
@@ -122,12 +126,14 @@ impl ProjectsPanel {
         }
     }
 
-    fn create(&mut self, cx: &mut Context<Self>) {
+    pub(crate) fn create_thread(&mut self, cx: &mut Context<Self>) {
         let _ = self.shell.update(cx, |shell, cx| {
             let project = {
                 let ide = shell.ide().read();
                 let last = shell.chat.read(cx).last_project.as_ref().and_then(|owner| ide.owner_index(owner).ok());
-                let Some(ix) = last.or_else(|| ide.active()) else { return };
+                let Some(ix) = last.or_else(|| ide.active()) else {
+                    return;
+                };
                 ide.projects()[ix].chat_project()
             };
             shell.new_chat_thread(&project, cx);

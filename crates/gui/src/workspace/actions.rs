@@ -56,6 +56,7 @@ gpui_kit::actions!(
         ToggleLead,
         ToggleProjects,
         ToggleChat,
+        NewChatThread,
         ToggleRightPanel,
         ToggleEditorArea,
         RevealInExplorer,
@@ -99,6 +100,7 @@ pub fn bind_keys(cx: &mut App) {
         KeyBinding::new(m!("shift-o"), OpenProjectFile, None),
         KeyBinding::new(m!("o"), OpenFile, None),
         KeyBinding::new(m!("p"), GoToFile, None),
+        KeyBinding::new(m!("n"), NewChatThread, None),
         KeyBinding::new(m!("shift-f"), FindInFiles, None),
         KeyBinding::new("f4", NextSearchResult, None),
         KeyBinding::new("shift-f4", PreviousSearchResult, None),
@@ -161,6 +163,7 @@ fn palette_commands() -> Vec<(&'static str, Box<dyn Action>)> {
         ("View: Show Changes", Box::new(ShowChanges)),
         ("View: Show Debug", Box::new(ShowDebug)),
         ("View: Reveal Active File in Explorer", Box::new(RevealInExplorer)),
+        ("Chat: New Thread", Box::new(NewChatThread)),
         ("View: Switch Threads...", Box::new(ShowActiveThreads)),
         ("View: Close Tab", Box::new(CloseTab)),
         ("View: Next Tab", Box::new(NextTab)),
@@ -194,6 +197,7 @@ impl WorkspaceView {
     pub(super) fn handle_actions(&self, root: Div, cx: &mut Context<Self>) -> Div {
         let root = root
             .on_action(cx.listener(Self::on_show_commands))
+            .on_action(cx.listener(Self::on_new_chat_thread))
             .on_action(cx.listener(|this, _: &ShowActiveThreads, window, cx| this.show_threads(None, window, cx)))
             .capture_key_down(cx.listener(Self::on_thread_tab))
             .on_action(cx.listener(Self::on_open_project_file))
@@ -447,6 +451,10 @@ impl WorkspaceView {
 
     fn on_toggle_projects(&mut self, _: &ToggleProjects, _: &mut Window, cx: &mut Context<Self>) {
         self.toggle_projects(cx);
+    }
+
+    fn on_new_chat_thread(&mut self, _: &NewChatThread, _: &mut Window, cx: &mut Context<Self>) {
+        self.panels.projects.update(cx, super::ProjectsPanel::create_thread);
     }
 
     fn on_toggle_chat(&mut self, _: &ToggleChat, _: &mut Window, cx: &mut Context<Self>) {

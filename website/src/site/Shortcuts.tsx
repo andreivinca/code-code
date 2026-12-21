@@ -40,6 +40,7 @@ export const keys: Record<string, Record<string, string>> = {
     "Shift+F11": "Step out",
   },
   "Agents & terminal": {
+    "Ctrl+N": "Start a new thread",
     "Ctrl+Tab": "Next active thread",
     "Ctrl+Shift+Tab": "Previous active thread",
     "Ctrl+Enter": "Steer the running turn",
