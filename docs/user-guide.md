@@ -207,8 +207,8 @@ Open a nested folder separately to use its own Makefile.
   the release's page. From a terminal, `code-code update` does the same: it downloads the
   installer and starts it.
 - **Errors** show in the bottom right corner until you dismiss them with their **×**: a file
-  that cannot be opened or saved, a build or debugger that cannot start, a branch git refuses,
-  a remote machine whose connection ended. A machine whose code-code speaks another protocol
+  that cannot be opened or saved, a build or debugger that cannot start, a branch git refuses.
+  A machine whose code-code speaks another protocol
   (an update changed what the two say to each other) connects all the same; its row says
   **Other version**, and what one says that the other doesn't know fails. The same error
   shown again replaces the one already there.
@@ -334,12 +334,20 @@ Open a nested folder separately to use its own Makefile.
 - The project, terminals, builds, apps and debugger run on the other machine. Each client
   keeps its own file tabs, order, active file, cursor and navigation history. Switching,
   moving and closing tabs take effect locally. Even offline you can switch between
-  loaded files and close saved tabs. New files and saves require a connection to
-  the machine. Update both ends to protocol 3 for independent tabs. An older desktop
+  loaded files, type in them and close saved tabs. New files and saves require a
+  connection to the machine. Update both ends to protocol 3 for independent tabs. An older desktop
   connection still shares the host's tabs.
 - Open the same file on two desktops to see the same text, including unsaved edits.
   Closing a tab leaves the other desktop's copy open. A conflicting edit during close
   keeps the file open so you can review it. Save All and builds still save the workspace.
+- When the connection is lost, the status bar turns amber and says why, and the project
+  connects again by itself once the machine can be reached, with its tabs, terminals and
+  Changes, and the caret where it was. It waits at most 30 seconds between attempts;
+  **Reconnect** in the chat, or a click on the project, tries at once. A network that goes
+  away silently is noticed within about a minute. What you typed meanwhile stays in the
+  editor, unsaved, and goes to the machine then. When the file changed there in the
+  meantime, the text there stays and a message says so. When the machine's code-code was
+  started again, its terminals are gone, and queries come back without their results.
 - When the debugger stops, the client that started it opens the source at the stopped
   line. An agent can also use `open_file` to show a particular line and column.
 - Starting code-code connects only to the machine the panels showed last; each other remote

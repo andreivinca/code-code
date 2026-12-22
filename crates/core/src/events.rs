@@ -4,8 +4,9 @@
 
 use std::cell::RefCell;
 use std::rc::Rc;
-use std::sync::Arc;
 use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::{Arc, LazyLock};
+use std::time::{SystemTime, UNIX_EPOCH};
 
 use serde::{Deserialize, Serialize};
 use smol::channel::{Receiver, Sender, bounded, unbounded};
@@ -13,9 +14,14 @@ use smol::channel::{Receiver, Sender, bounded, unbounded};
 /// Turns clipboard text into the bytes a terminal program asked for.
 pub type ClipboardFormat = Arc<dyn Fn(&str) -> String + Send + Sync>;
 
-/// A new id, unique among all ids the engine hands out.
+/// A new id, unique among all ids the engine hands out. The first is the second the
+/// engine started in: a client that outlives the engine of another machine must not take
+/// a document of the one started after it for one it has open.
 fn next_id() -> u64 {
-    static NEXT: AtomicU64 = AtomicU64::new(1);
+    static NEXT: LazyLock<AtomicU64> = LazyLock::new(|| {
+        let started = SystemTime::now().duration_since(UNIX_EPOCH).unwrap_or_default();
+        AtomicU64::new(started.as_secs().max(1))
+    });
     NEXT.fetch_add(1, Ordering::Relaxed)
 }
 

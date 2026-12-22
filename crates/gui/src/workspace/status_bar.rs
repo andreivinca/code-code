@@ -3,12 +3,14 @@
 //! language server is doing while it loads and indexes the project, the caret
 //! position and the toggles of the editor area and the right panel.
 
+use gpui_kit::component::input::Position;
 use gpui_kit::component::tooltip::Tooltip;
 use gpui_kit::assets::IconName;
 use gpui_kit::component::{ActiveTheme as _, Icon, Sizable as _, h_flex};
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
 
+use code_code_core::plugin::remote::Connection;
 use code_code_core::workspace::{Content, Document, RunState, ServerWork};
 
 use super::WorkspaceView;
@@ -37,7 +39,8 @@ struct PanelToggle {
 }
 
 impl WorkspaceView {
-    /// The status bar: a part under the left column, and one right of it. While a notice
+    /// The status bar: a part under the left column, and one right of it. Its color says
+    /// whether the project runs, or is on a machine that is not reached. While a notice
     /// stands in place of the editors, only the window's parts show: nothing of the
     /// workspace behind it.
     pub(super) fn render_status_bar(&self, cx: &mut Context<Self>) -> impl IntoElement {
@@ -46,7 +49,9 @@ impl WorkspaceView {
             Some(_) => RunState::Idle,
             None => self.model.read().run_state(),
         };
+        let is_away = matches!(self.model.connection(), Connection::Connecting | Connection::Offline(_));
         let (bg, fg) = match run_state {
+            _ if is_away => (rgb(theme::AWAY).into(), rgb(theme::BRIGHT).into()),
             RunState::Idle => (theme.primary, theme.primary_foreground),
             RunState::Building | RunState::Running => (rgb(theme::BUSY).into(), rgb(theme::BRIGHT).into()),
         };
@@ -132,7 +137,7 @@ impl WorkspaceView {
             h_flex().min_w_0().gap_1().child(Icon::new(IconName::LoaderCircle).xsmall().flex_none()).child(label)
         });
         let document_shown = self.editor_area_visible() && self.shown_agent.is_none();
-        let position = workspace.docs().active().filter(|_| document_shown).and_then(position_label);
+        let position = workspace.docs().active().filter(|_| document_shown).and_then(|doc| position_label(doc, self.caret(doc, cx)));
         details_row()
             .child(message)
             .when(errors + warnings > 0, |this| this.child(format!("{errors} errors, {warnings} warnings")))
@@ -140,6 +145,12 @@ impl WorkspaceView {
             .children(server_work)
             .children(update_notice(fg, cx))
             .children(position)
+    }
+
+    /// Where the caret of `doc` is in this window: the workspace of another machine does not
+    /// say each time it moves.
+    fn caret(&self, doc: &Document, cx: &App) -> Position {
+        self.editors.editor(doc.id()).map_or(doc.cursor(), |editor| editor.read(cx).cursor_position())
     }
 
     /// The toggles of the editor area and the right panel, at the bar's end.
@@ -184,13 +195,13 @@ fn details_row() -> Div {
     h_flex().flex_1().min_w_0().h_full().gap_4().overflow_hidden()
 }
 
-/// Where the caret of `doc` is, and how its file ends its lines and is encoded; `None`
+/// Where the `caret` of `doc` is, and how its file ends its lines and is encoded; `None`
 /// for a tab without text.
-fn position_label(doc: &Document) -> Option<String> {
+fn position_label(doc: &Document, caret: Position) -> Option<String> {
     let Content::Text { format, .. } = doc.content() else {
         return None;
     };
-    let (line, character) = (doc.cursor().line + 1, doc.cursor().character + 1);
+    let (line, character) = (caret.line + 1, caret.character + 1);
     let eol = match format.crlf {
         true => "CRLF",
         false => "LF",

@@ -6,7 +6,7 @@ use std::future::ready;
 use std::path::PathBuf;
 use std::rc::Rc;
 
-use code_code_core::events::{FrontendId, WorkspaceId};
+use code_code_core::events::{Event, FrontendId, WorkspaceId};
 use code_code_core::plugin::remote::{Connection, RemoteProject, RemoteProjectInfo, RemoteWorkspace, ThreadTarget};
 use code_code_core::plugin::view::{Form, FormValues};
 use code_code_core::plugin::{PreparedThread, ThreadChoices};
@@ -16,7 +16,7 @@ use code_code_remote_protocol::calls;
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
-use crate::host::Host;
+use crate::host::{Host, keep_attached};
 use crate::hosts::Reach;
 use crate::replica::{CopyOf, Replica, SavedTabs};
 
@@ -82,6 +82,7 @@ impl RemoteWorkspace for CodeCodeWorkspace {
     fn send(&self, mut command: Command) -> Pending {
         let disconnected = self.replica.read().remote_id().is_none();
         if disconnected && self.replica.update(|copy| copy.offline_gesture(&mut command)) {
+            self.reach.events.emit(Event::WorkspaceChanged(self.id()));
             return Box::pin(ready(Ok(code_code_core::workspace::Reply::Done)));
         }
         let host = self.replica.read().host().cloned();
@@ -104,13 +105,15 @@ impl RemoteWorkspace for CodeCodeWorkspace {
             return;
         }
         let host = self.reach.host(&self.machine);
-        runtime::spawn(host.attach(&self.replica)).detach();
+        let (reach, machine) = (self.reach.clone(), self.machine.clone());
+        runtime::spawn(keep_attached(self.replica.downgrade(), host, move || reach.host_unless_declined(&machine))).detach();
     }
 
     fn disconnect(&self) {
         let host = self.replica.read().host().cloned();
-        if let Some(host) = host {
-            host.detach(&self.replica);
+        match host {
+            Some(host) => host.detach(&self.replica),
+            None => self.replica.update(Replica::disconnect),
         }
     }
 

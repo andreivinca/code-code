@@ -37,7 +37,7 @@ use agent_chat_ui::panel::agent::AgentView;
 use agent_chat_ui::store::ProjectGit;
 use code_code_core::events::{DocumentId, TerminalId, WorkspaceId};
 use code_code_core::handle::WorkspaceHandle;
-use code_code_core::plugin::remote::Opening;
+use code_code_core::plugin::remote::{Connection, Opening};
 use code_code_core::state::{ChangesLayout, SharedState};
 use code_code_core::workspace::{Command, Focus, Pending, Reply};
 use gpui_kit::component::input::InputEvent;
@@ -147,6 +147,8 @@ pub struct WorkspaceView {
     reveal_serial: u64,
     /// The breakpoints and current statement the editors drew last.
     marks_revision: u64,
+    /// Whether the workspace could be reached when last looked at.
+    online: bool,
     /// What shows in place of the editors, terminals and side panel while the
     /// project's chat shows a thread whose workspace cannot show.
     notice: Option<Rc<ThreadNotice>>,
@@ -166,6 +168,7 @@ impl WorkspaceView {
         cx: &mut Context<Self>,
     ) -> Self {
         let (_, reveal_serial) = model.read().reveal_request();
+        let online = model.connection() == Connection::Online;
         let search = cx.new(|cx| SearchPanel::new(model.downgrade(), window, cx));
         let search_events = cx.subscribe_in(&search, window, |this, _, event: &SearchEvent, window, cx| match event {
             SearchEvent::OpenAt { path, line, column, len } => {
@@ -221,6 +224,7 @@ impl WorkspaceView {
             focus_serial: 0,
             reveal_serial,
             marks_revision: 0,
+            online,
             notice: None,
             _subscriptions: subscriptions,
         };
@@ -358,7 +362,18 @@ impl WorkspaceView {
             }
         }
         self.debug_panel.update(cx, |_, cx| cx.notify());
+        self.follow_connection(cx);
         cx.notify();
+    }
+
+    /// Once the workspace can be reached (again), tell it where the carets are and read
+    /// what it was asked in vain before.
+    fn follow_connection(&mut self, cx: &mut Context<Self>) {
+        let was_online = std::mem::replace(&mut self.online, self.model.connection() == Connection::Online);
+        if self.online && !was_online {
+            self.editors.send_carets(&self.model, cx);
+            self.changes.update(cx, |changes, cx| changes.refresh(cx));
+        }
     }
 
     /// Bring the active document's tab and the active terminal's tab into view when they change.

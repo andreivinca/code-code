@@ -42,6 +42,8 @@ pub(in crate::workspace) enum DocView {
 
 /// The view of one document.
 pub(in crate::workspace) struct DocEditor {
+    /// The path of what it shows, by which a file opened again finds its editor.
+    path: PathBuf,
     pub(in crate::workspace) view: DocView,
     /// Ctrl+F's find bar over the editor or the diff; a plugin's view has none.
     pub(in crate::workspace) find_bar: Option<Entity<FindBar>>,
@@ -61,8 +63,16 @@ pub(in crate::workspace) struct DocEditor {
 }
 
 impl DocEditor {
-    fn new(view: DocView, find_bar: Option<Entity<FindBar>>, text_revision: u64, marks: Option<LineDecorationCollection>, subscriptions: Vec<Subscription>) -> Self {
+    fn new(
+        path: PathBuf,
+        view: DocView,
+        find_bar: Option<Entity<FindBar>>,
+        text_revision: u64,
+        marks: Option<LineDecorationCollection>,
+        subscriptions: Vec<Subscription>,
+    ) -> Self {
         Self {
+            path,
             view,
             find_bar,
             text_revision,
@@ -80,6 +90,17 @@ impl DocEditor {
             DocView::Editor(editor) => Some(editor),
             DocView::Diff(_) | DocView::View(_) | DocView::Image(_) => None,
         }
+    }
+
+    /// Its editor and find bar, with nothing left on them of the document they were of.
+    fn release(self, cx: &mut Context<WorkspaceView>) -> Option<(Entity<EditorState>, Entity<FindBar>)> {
+        let editor = self.editor()?.clone();
+        if let Some(marks) = &self._marks {
+            marks.dispose(cx);
+        }
+        set_definitions(&editor, None, cx);
+        CodeLens::detach(&editor, cx);
+        Some((editor, self.find_bar?))
     }
 
     /// How the tab shows a file that can be shown rendered; `None` for other files.
@@ -149,12 +170,23 @@ impl Editors {
         }
     }
 
-    /// Bring the editors in line with the workspace's documents.
+    /// Tell the workspace where the carets are: one that attached again knows none.
+    pub(in crate::workspace) fn send_carets(&self, model: &WorkspaceHandle, cx: &App) {
+        for (id, editor) in self.0.iter().filter_map(|(id, doc)| Some((*id, doc.editor()?))) {
+            let (position, selection) = caret_of(editor.read(cx));
+            drop(model.send(Command::SetCursor { id, position, selection }));
+        }
+    }
+
+    /// Bring the editors in line with the workspace's documents. A file open again under
+    /// another id, as after its machine was lost, keeps its editor: the caret, the scroll
+    /// position, the keyboard and what can be undone.
     pub(in crate::workspace) fn sync(&mut self, model: &WorkspaceHandle, window: &mut Window, cx: &mut Context<WorkspaceView>) {
         let documents: Vec<DocumentId> = model.read().docs().iter().map(|doc| doc.id()).collect();
-        self.0.retain(|id, _| documents.contains(id));
+        let mut closed: HashMap<PathBuf, DocEditor> =
+            self.0.extract_if(|id, _| !documents.contains(id)).filter(|(_, doc)| doc.editor().is_some()).map(|(_, doc)| (doc.path.clone(), doc)).collect();
         for id in documents {
-            if !self.0.contains_key(&id) && let Some(editor) = open(model, id, window, cx) {
+            if !self.0.contains_key(&id) && let Some(editor) = open(model, id, &mut closed, window, cx) {
                 self.0.insert(id, editor);
             }
             self.take_changes(model, id, window, cx);
@@ -176,10 +208,13 @@ impl Editors {
             };
             let version = doc.changes().version();
             let text = (version != view.text_revision).then(|| (version, Some(doc.changes().source()) != own, Shown::of(doc.content())));
-            let cursor = (doc.cursor_revision() != view.cursor_revision).then(|| (doc.cursor_revision(), doc.cursor()));
+            // The count starts again when the workspace attaches again, which moves no caret.
+            let cursor = (doc.cursor_revision() > view.cursor_revision).then(|| doc.cursor());
+            view.cursor_revision = doc.cursor_revision();
             view.preview.sync(&doc.path, doc.file_view(), doc.text().unwrap_or_default(), version, cx);
             (doc.path.clone(), text, cursor, workspace.goes_to_definitions(id))
         };
+        view.path.clone_from(&path);
         if let Some((revision, theirs, shown)) = text {
             view.text_revision = revision;
             match (&view.view, shown) {
@@ -195,8 +230,7 @@ impl Editors {
                 _ => {}
             }
         }
-        if let (Some((revision, position)), Some(editor)) = (cursor, view.editor().cloned()) {
-            view.cursor_revision = revision;
+        if let (Some(position), Some(editor)) = (cursor, view.editor().cloned()) {
             editor.update(cx, |state, cx| state.set_cursor_position(position, window, cx));
         }
         if goes_to_definitions != view.goes_to_definitions {
@@ -247,8 +281,23 @@ fn replace_text(editor: &Entity<EditorState>, text: String, window: &mut Window,
     });
 }
 
+/// Where the caret of `state` is and what it selects, as the workspace takes them.
+fn caret_of(state: &EditorState) -> (Position, Option<lsp_types::Range>) {
+    let selected = state.selected_range();
+    let selection = (!selected.is_empty())
+        .then(|| lsp_types::Range::new(state.text().offset_to_position(selected.start), state.text().offset_to_position(selected.end)));
+    (state.cursor_position(), selection)
+}
+
 /// The view of document `id`, just opened; `None` when the workspace has no such document.
-fn open(model: &WorkspaceHandle, id: DocumentId, window: &mut Window, cx: &mut Context<WorkspaceView>) -> Option<DocEditor> {
+/// A file that was open until now, as `closed` says, is shown in the editor it had.
+fn open(
+    model: &WorkspaceHandle,
+    id: DocumentId,
+    closed: &mut HashMap<PathBuf, DocEditor>,
+    window: &mut Window,
+    cx: &mut Context<WorkspaceView>,
+) -> Option<DocEditor> {
     let (path, shown, text_revision, runs) = {
         let workspace = model.read();
         let doc = workspace.document(id)?;
@@ -257,38 +306,52 @@ fn open(model: &WorkspaceHandle, id: DocumentId, window: &mut Window, cx: &mut C
     };
     let editor = match shown {
         Shown::Text(text) => {
-            let editor = open_editor(model, id, &path, text, text_revision, window, cx);
+            let (editor, find_bar) = match closed.remove(&path).and_then(|doc| doc.release(cx)) {
+                Some((editor, find_bar)) => {
+                    replace_text(&editor, text, window, cx);
+                    (editor, find_bar)
+                }
+                None => new_editor(&path, text, window, cx),
+            };
+            let editor = follow_editor(model, id, path, editor, find_bar, text_revision, cx);
             if let (true, Some(state)) = (runs, editor.editor()) {
                 set_completions(state, model.downgrade(), id, cx);
             }
             editor
         }
-        Shown::View => DocEditor::new(DocView::View(ViewTarget::Document(id)), None, text_revision, None, Vec::new()),
+        Shown::View => DocEditor::new(path, DocView::View(ViewTarget::Document(id)), None, text_revision, None, Vec::new()),
         Shown::Image => {
             image_tab::load(model, id, &path, text_revision, cx);
-            DocEditor::new(DocView::Image(Picture::Loading), None, text_revision, None, Vec::new())
+            DocEditor::new(path, DocView::Image(Picture::Loading), None, text_revision, None, Vec::new())
         }
         Shown::Diff(patch) => {
             let files = patch.as_deref().and_then(|patch| DiffFile::parse(patch).ok()).unwrap_or_default();
             let state = cx.new(|cx| DiffState::new(files, cx));
             let find_bar = cx.new(|cx| FindBar::for_diff(state.clone(), window, cx));
-            DocEditor::new(DocView::Diff(state), Some(find_bar), text_revision, None, Vec::new())
+            DocEditor::new(path, DocView::Diff(state), Some(find_bar), text_revision, None, Vec::new())
         }
     };
     Some(editor)
 }
 
-fn open_editor(
+/// An editor of the file at `path`, holding `text`, and its find bar.
+fn new_editor(path: &Path, text: String, window: &mut Window, cx: &mut Context<WorkspaceView>) -> (Entity<EditorState>, Entity<FindBar>) {
+    let editor = cx.new(|cx| source_editor(document::language_for(path), text, window, cx));
+    let find_bar = cx.new(|cx| FindBar::for_editor(editor.clone(), window, cx));
+    (editor, find_bar)
+}
+
+/// The view of the text document `id` in `editor`, whose edits and caret the workspace
+/// follows from now on.
+fn follow_editor(
     model: &WorkspaceHandle,
     id: DocumentId,
-    path: &Path,
-    text: String,
+    path: PathBuf,
+    editor: Entity<EditorState>,
+    find_bar: Entity<FindBar>,
     text_revision: u64,
-    window: &mut Window,
     cx: &mut Context<WorkspaceView>,
 ) -> DocEditor {
-    let language = document::language_for(path);
-    let editor = cx.new(|cx| source_editor(language, text, window, cx));
     let marks = editor.update(cx, |state, cx| state.create_line_decorations_collection(Rc::new(EditorMarks { workspace: model.downgrade(), id }), cx));
     let changes = cx.subscribe(&editor, move |this, editor, event: &InputEvent, cx| {
         if matches!(event, InputEvent::Change) {
@@ -312,17 +375,12 @@ fn open_editor(
     });
     let sent_caret = Cell::new(None);
     let caret = cx.observe(&editor, move |this, editor, cx| {
-        let state = editor.read(cx);
-        let position = state.cursor_position();
-        let selected = state.selected_range();
-        let selection = (!selected.is_empty())
-            .then(|| lsp_types::Range::new(state.text().offset_to_position(selected.start), state.text().offset_to_position(selected.end)));
+        let (position, selection) = caret_of(editor.read(cx));
         if sent_caret.replace(Some((position, selection))) != Some((position, selection)) {
             drop(this.model.send(Command::SetCursor { id, position, selection }));
         }
     });
-    let find_bar = cx.new(|cx| FindBar::for_editor(editor.clone(), window, cx));
-    DocEditor::new(DocView::Editor(editor), Some(find_bar), text_revision, Some(marks), vec![changes, edits, caret])
+    DocEditor::new(path, DocView::Editor(editor), Some(find_bar), text_revision, Some(marks), vec![changes, edits, caret])
 }
 
 /// Give the editor of a document its plugin runs (a query) the plugin's completions.

@@ -6,7 +6,7 @@ use std::cell::Ref;
 use std::rc::{Rc, Weak};
 
 use crate::events::{FrontendId, WorkspaceId};
-use crate::plugin::remote::RemoteWorkspace;
+use crate::plugin::remote::{Connection, RemoteWorkspace};
 use crate::runtime::{Model, WeakModel};
 use crate::workspace::{Command, Pending, Workspace, WorkspaceState};
 
@@ -56,6 +56,14 @@ impl WorkspaceHandle {
         match self {
             Self::Local { .. } => None,
             Self::Remote(remote) => Some(remote.location()),
+        }
+    }
+
+    /// Whether the workspace can be reached: one of this process always can.
+    pub fn connection(&self) -> Connection {
+        match self {
+            Self::Local { .. } => Connection::Online,
+            Self::Remote(remote) => remote.connection(),
         }
     }
 

@@ -16,6 +16,7 @@ use serde_json::{Value, json};
 use smol::channel::{Receiver, unbounded};
 
 use super::Host;
+use crate::connect::Ending;
 use crate::replica::{CopyOf, Replica};
 use crate::server::{Threads, own_notebook, session_in_process};
 use crate::transport::{Incoming, Transport};
@@ -121,6 +122,7 @@ fn slow_file_and_terminal_opens_show_the_wait_until_the_last_answer() {
     copy.update(|copy| {
         copy.reconnect(host.clone());
         copy.attached(WorkspaceId::next(), Some(FrontendId::next()));
+        copy.show_arrived();
     });
     let status = |message: &str| {
         let data = WorkspaceData { status: message.into(), ..WorkspaceData::default() };
@@ -145,7 +147,7 @@ fn slow_file_and_terminal_opens_show_the_wait_until_the_last_answer() {
             events.recv().await.unwrap();
         };
         let timeout = async {
-            runtime::sleep(super::attachments::OPEN_DELAY * 3).await;
+            runtime::sleep(super::attachments::WAITING_DELAY * 3).await;
             panic!("no waiting message");
         };
         smol::future::or(both_delayed, timeout).await;
@@ -353,6 +355,111 @@ fn a_late_attachment_cannot_replace_the_new_connection() {
     runtime::block_on(new.send(&copy, Command::OpenFile { path: path.clone(), focus: true })).unwrap();
     assert!(shows(&copy, &path));
     assert_eq!(copy.read().docs()[0].text(), Some("unsaved"));
+}
+
+/// A file of `there` open in a copy of its workspace over `host`, which holds it as "saved".
+fn open_file(there: &There, host: &Rc<Host>) -> (Model<Replica>, PathBuf) {
+    let copy = there.copy_of("t1", 1);
+    let path = there.dir.join("notes.txt");
+    std::fs::write(&path, "saved").unwrap();
+    runtime::block_on(host.attach(&copy)).unwrap();
+    runtime::block_on(host.send(&copy, Command::OpenFile { path: path.clone(), focus: true })).unwrap();
+    (copy, path)
+}
+
+#[test]
+fn a_lost_connection_is_made_again_with_the_files_and_the_text_typed_meanwhile() {
+    let there = There::new("lost");
+    let first = there.connected();
+    let (copy, path) = open_file(&there, &first);
+    let second = there.connected();
+    let next = second.clone();
+    runtime::spawn(super::keep_attached(copy.downgrade(), first.clone(), move || next.clone())).detach();
+    runtime::block_on(async {
+        while copy.read().remote_id().is_none() {
+            runtime::sleep(Duration::from_millis(5)).await;
+        }
+    });
+    let id = copy.read().docs()[0].id();
+    first.end(Ending::because("the network went away"));
+    assert!(copy.read().status().contains("Reconnecting to box: the network went away"), "{}", copy.read().status());
+    copy.update(|copy| copy.offline_gesture(&mut Command::SetDocumentText { id, text: "typed offline".into() }));
+
+    let server = there.ide.update(|ide| ide.loaded_workspace(0)).unwrap();
+    runtime::block_on(async {
+        let arrives = async {
+            while server.read().file_text(&path).unwrap() != ("typed offline".to_string(), true) {
+                runtime::sleep(Duration::from_millis(5)).await;
+            }
+        };
+        let late = async {
+            runtime::sleep(Duration::from_secs(5)).await;
+            panic!("the text typed offline never arrived: {:?}", server.read().file_text(&path));
+        };
+        smol::future::or(arrives, late).await;
+    });
+    assert_eq!(*copy.read().connection(), Connection::Online);
+    assert!(Rc::ptr_eq(copy.read().host().unwrap(), &second));
+    assert_eq!(copy.read().docs()[0].text(), Some("typed offline"));
+    assert_eq!(std::fs::read_to_string(&path).unwrap(), "saved", "it was saved without being asked to");
+}
+
+#[test]
+fn text_typed_offline_gives_way_to_what_another_client_typed_and_the_user_is_told() {
+    use code_code_core::events::Event;
+
+    let there = There::new("conflict");
+    let (first, second) = (there.connected(), there.connected());
+    let (copy, path) = open_file(&there, &first);
+    let id = copy.read().docs()[0].id();
+    first.end(Ending::because("the network went away"));
+    copy.update(|copy| copy.offline_gesture(&mut Command::SetDocumentText { id, text: "typed offline".into() }));
+    let server = there.ide.update(|ide| ide.loaded_workspace(0)).unwrap();
+    server.update(|w| w.set_document_text(id, "of another client".into(), FrontendId::next()));
+
+    let events = second.events.subscribe();
+    runtime::block_on(second.attach(&copy)).unwrap();
+    assert_eq!(copy.read().docs()[0].text(), Some("of another client"));
+    assert_eq!(server.read().file_text(&path).unwrap(), ("of another client".into(), true));
+    let told = std::iter::from_fn(|| events.try_recv().ok()).any(|event| matches!(event, Event::Error { message, .. } if message.contains("was not kept")));
+    assert!(told, "the text was dropped without a word");
+}
+
+#[test]
+fn a_diff_and_a_file_shown_as_its_source_show_so_again_after_the_connection_was_lost() {
+    use code_code_core::git::{Change, ChangeKind};
+    use code_code_core::workspace::FileView;
+
+    let there = There::new("views");
+    let (first, second) = (there.connected(), there.connected());
+    let (copy, path) = open_file(&there, &first);
+    let readme = there.dir.join("README.md");
+    std::fs::write(&readme, "# Title").unwrap();
+    let send = |command| runtime::block_on(first.send(&copy, command)).unwrap();
+    send(Command::OpenFile { path: readme.clone(), focus: true });
+    let id = copy.read().docs().active().unwrap().id();
+    send(Command::SetFileView { id, view: FileView::Source });
+    let change = Change { path: path.clone(), rel: "notes.txt".into(), kind: ChangeKind::Modified, original: None };
+    send(Command::OpenDiff { change, root: there.dir.clone() });
+    first.end(Ending::because("the network went away"));
+
+    runtime::block_on(second.attach(&copy)).unwrap();
+    let copy = copy.read();
+    assert!(copy.docs().active().is_some_and(|doc| doc.is_diff() && doc.path == path));
+    assert_eq!(copy.docs().len(), 3);
+    let shown = copy.docs().iter().find(|doc| doc.path == readme).and_then(|doc| doc.file_view());
+    assert_eq!(shown, Some(FileView::Source));
+}
+
+#[test]
+fn a_project_closed_there_is_not_opened_again_when_the_connection_ends() {
+    let there = There::new("closed");
+    let host = there.connected();
+    let (copy, _) = open_file(&there, &host);
+    let workspace = copy.read().remote_id().unwrap();
+    host.on_message(ServerMessage::Closed { workspace });
+    host.end(Ending::because("the network went away"));
+    assert_eq!(copy.read().lost_in(), None);
 }
 
 #[test]

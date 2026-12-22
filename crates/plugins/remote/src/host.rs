@@ -32,6 +32,7 @@ use crate::forward::{local_port, wait_for_port};
 use crate::replica::{CopyOf, Replica};
 use crate::transport::{Incoming, SshConnection, SshLink, Transport, TunnelLink, spawn_connection};
 use attachments::Attachment;
+pub(crate) use attachments::keep_attached;
 use routes::Followed;
 
 /// Where the answer to a request comes, or why none will.
@@ -60,6 +61,10 @@ pub struct Host {
     welcomed: Receiver<()>,
     /// Why the connection ended, once it has.
     ended: RefCell<Option<Ending>>,
+    /// Closed once the connection ended: what waits for that ([`Self::end_of_connection`])
+    /// waits on it.
+    ending: Sender<()>,
+    over: Receiver<()>,
     /// Where the machine's list of projects goes each time it changes, while this
     /// connection follows it.
     projects: Followed<Vec<RemoteProjectInfo>>,
@@ -100,7 +105,7 @@ enum Then {
     Edit(Attachment, DocumentId),
     Tab(Attachment, u64),
     /// Dropping the timer on a quick reply cancels the waiting message.
-    Opening(Attachment, runtime::Task<()>),
+    Waiting(Attachment, runtime::Task<()>),
 }
 
 impl Host {
@@ -130,6 +135,7 @@ impl Host {
     /// and takes what comes from `incoming`.
     fn start_with(machine: &str, out: Sender<Value>, incoming: Receiver<Incoming>, transport: Transport, events: Events) -> Rc<Self> {
         let (welcoming, welcomed) = bounded(1);
+        let (ending, over) = bounded(1);
         let host = Rc::new(Self {
             machine: machine.to_string(),
             out,
@@ -140,6 +146,8 @@ impl Host {
             welcoming,
             welcomed,
             ended: RefCell::new(None),
+            ending,
+            over,
             projects: Followed::new(),
             machines: Followed::new(),
             tunnels: RefCell::new(HashMap::new()),
@@ -191,6 +199,11 @@ impl Host {
     /// Whether the connection ended (or never started).
     pub fn has_ended(&self) -> bool {
         self.ended.borrow().is_some()
+    }
+
+    /// Wait until the connection ended.
+    pub(crate) async fn end_of_connection(&self) {
+        let _ = self.over.recv().await;
     }
 
     /// Whether the connection ended because the user declined to give ssh a password.
@@ -438,9 +451,9 @@ impl Host {
                     self.events.emit(Event::WorkspaceChanged(copy.read().id()));
                 }
             }
-            Some(Then::Opening(copy, timer)) => {
+            Some(Then::Waiting(copy, timer)) => {
                 if timer.is_finished() && let Some(copy) = copy.upgrade() {
-                    copy.update(Replica::delayed_open_answered);
+                    copy.update(Replica::delayed_request_answered);
                     self.events.emit(Event::WorkspaceChanged(copy.read().id()));
                 }
             }
@@ -449,7 +462,8 @@ impl Host {
         let _ = reply.try_send(result);
     }
 
-    /// The connection ended: requests fail and the attached workspaces go offline.
+    /// The connection ended: requests fail and the attached workspaces go offline, until
+    /// they attach again ([`keep_attached`](attachments::keep_attached)).
     fn end(&self, ending: Ending) {
         if self.ended.borrow().is_some() {
             return;
@@ -469,7 +483,7 @@ impl Host {
                         copy.update(|copy| copy.edit_answered(id));
                     }
                 }
-                Some(Then::Opening(..) | Then::Tab(..) | Then::OpenChat(_)) | None => {}
+                Some(Then::Waiting(..) | Then::Tab(..) | Then::OpenChat(_)) | None => {}
             }
         }
         self.chats.borrow_mut().clear();
@@ -479,14 +493,11 @@ impl Host {
             let _ = to.try_send(Incoming::Ended(Ending::because(through_it.clone())));
         }
         self.welcoming.close();
+        self.ending.close();
         let copies: Vec<_> = self.workspaces.borrow_mut().drain().flat_map(|(_, copies)| copies).filter_map(|weak| weak.upgrade()).collect();
-        let shown = !copies.is_empty() || !attaching.is_empty();
         for copy in copies.into_iter().chain(attaching) {
-            copy.update(|copy| copy.go_offline(reason.clone()));
+            copy.update(|copy| copy.lose_connection(reason.clone()));
             self.events.emit(Event::WorkspaceChanged(copy.read().id()));
-        }
-        if shown {
-            self.events.emit(Event::Error { workspace: None, title: format!("Connection to {} ended", self.machine), message: reason });
         }
         self.events.emit(Event::ProjectsChanged);
     }

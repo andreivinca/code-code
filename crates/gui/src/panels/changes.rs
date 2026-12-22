@@ -103,7 +103,8 @@ impl ChangesPanel {
         self.root.is_some()
     }
 
-    /// Ask the workspace for the status again.
+    /// Ask the workspace for the status again; what was read last stays while the
+    /// workspace cannot be asked.
     pub fn refresh(&mut self, cx: &mut Context<Self>) {
         if self.refreshing {
             self.stale = true;
@@ -114,28 +115,35 @@ impl ChangesPanel {
         };
         self.refreshing = true;
         cx.spawn(async move |this, cx| {
-            let result = match request.await {
-                Ok(Reply::Changes(Some(RepoChanges { root, changes }))) => Some((root, changes)),
-                _ => None,
-            };
+            let answer = request.await;
             let _ = this.update(cx, |this, cx| {
                 this.refreshing = false;
-                this.loaded = true;
-                let (root, changes) = result.map(|(r, c)| (Some(r), c)).unwrap_or_default();
-                if root != this.root || changes != this.changes {
-                    this.root = root;
-                    this.changes = changes;
-                    this.fill_rows(cx);
-                    cx.notify();
-                }
+                let read = if let Ok(Reply::Changes(repo)) = answer {
+                    this.take(repo, cx);
+                    true
+                } else {
+                    false
+                };
                 if std::mem::take(&mut this.stale) {
                     this.refresh(cx);
-                } else {
+                } else if read {
                     this.show_wanted(cx);
                 }
             });
         })
         .detach();
+    }
+
+    /// Show `repo`, the repository's changes as just read; `None` outside a repository.
+    fn take(&mut self, repo: Option<RepoChanges>, cx: &mut Context<Self>) {
+        self.loaded = true;
+        let (root, changes) = repo.map(|repo| (Some(repo.root), repo.changes)).unwrap_or_default();
+        if root != self.root || changes != self.changes {
+            self.root = root;
+            self.changes = changes;
+            self.fill_rows(cx);
+            cx.notify();
+        }
     }
 
     /// Read the changes again, then select the file at `path` and show its diff; the

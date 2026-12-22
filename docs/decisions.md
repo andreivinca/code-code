@@ -720,3 +720,18 @@ Short records of choices that are not obvious from the code. Newest last.
   Leaving the file in place gives competing processes the same lock even across restarts.
   Linked worktrees have separate locks. IDE branch changes do not require a running chat host.
   Independent Git commands and external agents outside code-code do not acquire this lock.
+
+## D-36 A remote project survives its connection
+
+- **Context:** when a connection ended, the chats connected again by themselves but the project
+  stayed disconnected until it was clicked, and what was typed in it meanwhile was dropped
+  without a word. A network that went away silently was noticed only on returning to the window.
+- **Decision:** ssh probes a silent machine every 15 seconds and gives up after three, as the
+  phone and the chats over ssh do. A replica attaches again by itself for as long as its
+  connection is lost, until the user declines a password. It keeps its documents and their
+  text while disconnected, and sends what is unsaved once attached. The machine's text wins only
+  where someone else changed it, or its file, since; the user is then told. Ids start at the
+  second the engine started in, so a client never takes a document of an engine started again
+  for one it has open.
+- **Consequences:** no message to dismiss for a connection that comes back: the status bar says
+  it. The options override `ServerAliveInterval` and `ServerAliveCountMax` of `~/.ssh/config`.

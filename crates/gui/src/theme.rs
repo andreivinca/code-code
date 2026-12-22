@@ -10,6 +10,8 @@ pub const ACCENT: u32 = 0x8f7fe5;
 pub const RUNNING: u32 = 0x4ec94e;
 /// Work in progress: the status bar while building or running, a building project.
 pub const BUSY: u32 = 0xca5100;
+/// A machine is not reached: the status bar of a project on it.
+pub const AWAY: u32 = 0xa87900;
 /// Something failed or ends things: Stop, a failed process, a merge conflict.
 pub const ERROR: u32 = 0xe51400;
 /// Folders in the trees.
@@ -40,7 +42,7 @@ pub const CHIP_ACTIVE: u32 = 0x5a5a61;
 pub const BADGE: u32 = (ACCENT << 8) | 0x38;
 /// The text of the count beside a tab's label.
 pub const BADGE_TEXT: u32 = 0xc4b9ff;
-/// Text that stands out: the app's name, and the status bar's while something runs.
+/// Text that stands out: the app's name, and the status bar's while something runs or its machine is not reached.
 pub const BRIGHT: u32 = 0xffffff;
 /// The project a new thread works in, in the list that picks it: its text and its row.
 pub const CHOSEN: u32 = 0x23dce3;

@@ -74,10 +74,12 @@ impl Ssh {
         &self.machine
     }
 
-    /// `ssh`, without a console window on Windows; the machine's name is left to add.
+    /// `ssh`, without a console window on Windows; the machine's name is left to add. It
+    /// ends once the machine stays silent, also in the middle of a command: a network that
+    /// went away says nothing by itself.
     pub(crate) fn command(&self) -> Command {
         let mut command = windowless("ssh");
-        command.args(["-o", "ConnectTimeout=15"]);
+        command.args(["-o", "ConnectTimeout=15", "-o", "ServerAliveInterval=15", "-o", "ServerAliveCountMax=3"]);
         command.envs(self.env.iter().map(|(key, value)| (key, value)));
         command
     }
@@ -202,10 +204,11 @@ mod tests {
     use super::Ssh;
 
     #[test]
-    fn ssh_limits_connection_setup_without_periodic_probes() {
+    fn ssh_gives_up_on_a_machine_that_stays_silent() {
         let command = Ssh::new("box", Vec::new()).command();
         let args: Vec<_> = command.get_args().collect();
-        assert!(args.windows(2).any(|pair| pair[0] == "-o" && pair[1] == "ConnectTimeout=15"));
-        assert!(!args.iter().any(|arg| arg.to_string_lossy().starts_with("ServerAlive")));
+        for option in ["ConnectTimeout=15", "ServerAliveInterval=15", "ServerAliveCountMax=3"] {
+            assert!(args.windows(2).any(|pair| pair[0] == "-o" && pair[1] == option), "{option}");
+        }
     }
 }

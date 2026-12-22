@@ -535,6 +535,12 @@ sequenceDiagram
   incoming text deltas, then reapplies any pending actions. A conflicting edit
   can cancel a close. The client remembers the file paths and active file for
   reconnects and sends `RestoreFiles` on attachment.
+- **Lost connections (D-36):** ssh ends a connection whose machine stays silent. `keep_attached`
+  (`host/attachments.rs`) then attaches each `Replica` again, waiting longer after each attempt
+  that fails. The replica goes on showing what it had, and takes what is typed, until the new
+  attachment opened its files, diffs and queries again (`Replica::show_arrived`); then its
+  unsaved texts are sent, except those of documents that changed there meanwhile. The documents
+  come back under other ids: the window gives each file the editor it had (`Editors::sync`).
 - The host mirrors each attached desktop's tab metadata, cursor, selection, focus
   and history under its `FrontendId`. Each file has one buffer, disk version and
   language server subscription. A disconnect releases unneeded clean buffers.

@@ -1,5 +1,7 @@
 //! The document tabs and the explorer that opens them.
 
+use code_code_core::workspace::{Command, Unsaved};
+
 use super::*;
 
 #[gpui_kit::test]
@@ -52,4 +54,31 @@ fn enter_opens_the_file_selected_with_the_explorer_arrows(cx: &mut TestAppContex
     assert_eq!(current.read().docs().active().map(|doc| doc.path.clone()), Some(fixture.app.join("lib.rs")));
     press("enter", cx);
     assert_eq!(current.read().docs().len(), 1);
+}
+
+#[gpui_kit::test]
+fn a_file_open_again_under_another_id_keeps_its_editor(cx: &mut TestAppContext) {
+    let fixture = Fixture::start(cx);
+    let path = fixture.app.join("lib.rs");
+    let current = fixture.ide.read().current().unwrap();
+    let press = |key: &str, cx: &mut TestAppContext| {
+        cx.update_window(fixture.window, |_, window, cx| {
+            window.render_frame(cx);
+            window.press(key, cx);
+        })
+        .unwrap();
+        cx.run_until_parked();
+    };
+    drop(current.send(Command::OpenFile { path: path.clone(), focus: true }));
+    cx.run_until_parked();
+    press("down", cx);
+    let id = current.read().docs()[0].id();
+    drop(current.send(Command::CloseDocument { id, unsaved: Unsaved::Keep }));
+    drop(current.send(Command::OpenFile { path, focus: true }));
+    cx.run_until_parked();
+    assert_ne!(current.read().docs()[0].id(), id);
+    press("x", cx);
+    assert_eq!(current.read().docs()[0].text(), Some("fn main() {}\nx"));
+    press(if cfg!(target_os = "macos") { "cmd-z" } else { "ctrl-z" }, cx);
+    assert_eq!(current.read().docs()[0].text(), Some("fn main() {}\n"));
 }
