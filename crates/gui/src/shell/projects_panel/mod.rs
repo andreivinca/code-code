@@ -5,29 +5,22 @@
 //! machine, and adds a machine while that is this one; each machine's row opens a project
 //! there and shows its Lead.
 
-mod agents;
-mod switch;
 mod numbers;
 mod open;
 mod rows;
 mod tree;
 
-use agent_chat_ui::active::ActiveThreads as _;
-use code_code_core::kept_chats::ChatOwner;
+use agent_chat_ui::active::ThreadSet;
 use gpui_kit::assets::IconName as AssetIcon;
 use gpui_kit::component::input::{Input, InputEvent, InputState};
 use gpui_kit::component::{ActiveTheme as _, Icon, IconName, Sizable as _, v_flex};
 use gpui_kit::*;
 
-use std::collections::HashMap;
 use std::rc::Rc;
 
-use super::Shell;
-use super::chat_active::ChatActiveThreads;
 use super::column::{self, ResizeDrag};
-use agents::AgentWatch;
+use super::{ProjectThreads, Shell};
 use numbers::Numbered;
-use code_code_chat::link::Opener;
 use code_code_core::Ide;
 use code_code_core::ide::ProjectsView;
 use code_code_core::machine_name::reached_through;
@@ -51,8 +44,9 @@ pub struct ProjectsPanel {
     /// What the list is narrowed to: text in a project's name, path, branch or machine.
     search: Entity<InputState>,
     _search_changed: Subscription,
-    /// Which projects have coding agents at work, for their rows' dots.
-    agents: AgentWatch,
+    /// The threads of the projects' chats, for their rows.
+    threads: Entity<ProjectThreads>,
+    _threads_changed: Subscription,
     /// The remote plugins' entries that add a machine, in the header's menu.
     remote_commands: Rc<[RemoteCommand]>,
     /// The machine whose projects show their numbers, while Alt is held alone.
@@ -65,7 +59,7 @@ const MAX_PANEL_WIDTH: Pixels = px(600.);
 impl ProjectsPanel {
     /// The panel at the width it had last time, whose header adds machines with
     /// `remote_commands`.
-    pub(super) fn new(shell: WeakEntity<Shell>, ide: Model<Ide>, opener: Opener, state: SharedState, remote_commands: Rc<[RemoteCommand]>, window: &mut Window, cx: &mut Context<Self>) -> Self {
+    pub(super) fn new(shell: WeakEntity<Shell>, ide: Model<Ide>, threads: Entity<ProjectThreads>, state: SharedState, remote_commands: Rc<[RemoteCommand]>, window: &mut Window, cx: &mut Context<Self>) -> Self {
         let width = state.borrow().window.projects_width.map(px).unwrap_or(px(220.)).clamp(MIN_PANEL_WIDTH, MAX_PANEL_WIDTH);
         let search = cx.new(|cx| InputState::new(window, cx).placeholder("Search projects"));
         let search_changed = cx.subscribe(&search, |this, input, event: &InputEvent, cx| {
@@ -74,14 +68,8 @@ impl ProjectsPanel {
                 this.change_view(|view| view.search = text);
             }
         });
-        Self { shell, ide, state, width, search, _search_changed: search_changed, agents: AgentWatch::new(opener), remote_commands, numbered: None }
-    }
-
-    /// Watch for agents at work on the machines of `folders`, a folder of a project
-    /// listed on each, and on no others.
-    pub(super) fn watch_agents(&mut self, folders: HashMap<Option<String>, String>, cx: &mut Context<Self>) {
-        self.agents.watch(folders, cx);
-        cx.notify();
+        let threads_changed = cx.observe(&threads, |_, _, cx| cx.notify());
+        Self { shell, ide, state, width, search, _search_changed: search_changed, threads, _threads_changed: threads_changed, remote_commands, numbered: None }
     }
 
     pub fn width(&self) -> Pixels {
@@ -115,6 +103,7 @@ impl ProjectsPanel {
     /// list's order.
     fn rows(&self, view: &ProjectsView, root: Option<&str>, cx: &App) -> Vec<Row> {
         let ide = self.ide.read();
+        let threads = self.threads.read(cx);
         ide.projects()
             .iter()
             .enumerate()
@@ -122,11 +111,6 @@ impl ProjectsPanel {
             .map(|(ix, p)| {
                 let handle = p.handle(ide.frontend());
                 let workspace = handle.as_ref().map(|w| w.read());
-                let machine = p.machine();
-                let dir = p.dir().to_string_lossy().to_string();
-                let elsewhere = ide.chat_threads_elsewhere(machine.as_deref(), &dir);
-                let owner = ChatOwner::Project(p.reference().path);
-                let active = ChatActiveThreads::new(self.ide.clone(), machine.clone(), dir, owner).list();
                 Row {
                     ix,
                     name: p.name().to_string().into(),
@@ -135,11 +119,11 @@ impl ProjectsPanel {
                     active: ide.active() == Some(ix),
                     run_state: workspace.as_ref().map(|w| w.run_state()),
                     dirty: workspace.is_some_and(|w| w.dirty_count() > 0),
-                    threads: self.agents.dots(p, agent_chat_ui::active::ThreadSet::Active, &active, &elsewhere, cx),
+                    threads: threads.of_project(p, ThreadSet::Active, cx),
                     collapsed: ide.thread_rows_collapsed(ix),
                     selected: ide.selected_thread().filter(|_| ide.active() == Some(ix)).map(|thread| ThreadId(thread.to_string())),
                     owner: p.reference(),
-                    machine,
+                    machine: p.machine(),
                     editable: ide.is_editable(ix),
                 }
             })
@@ -160,11 +144,6 @@ impl ProjectsPanel {
     /// Expand the machine `name`, connecting to it, or collapse it.
     fn toggle_machine(&self, name: &str) {
         self.change_view(|view| view.toggle(name));
-    }
-
-    /// The title bar counts agents across all watched machines, even with this panel hidden.
-    pub(crate) fn working_agents(&self, cx: &App) -> usize {
-        self.agents.working(cx)
     }
 
     /// Back goes up one machine. Add opens a project on the current machine.
@@ -218,7 +197,7 @@ impl Render for ProjectsPanel {
         let header = self.render_header(lead.clone(), &machines, cx);
         let shown = self.rows(&view, lead.as_deref(), cx);
         let muted = cx.theme().muted_foreground;
-        let tree = Tree { view: &view, machines: &machines, lead: lead.as_deref(), shell: &self.shell, panel: cx.entity().downgrade(), numbered: self.numbered.as_ref() };
+        let tree = Tree { view: &view, machines: &machines, lead: lead.as_deref(), shell: &self.shell, panel: cx.entity().downgrade(), threads: &self.threads, numbered: self.numbered.as_ref() };
         let mut items = Vec::new();
         tree.add_level(tree.level(lead.as_deref(), shown), &mut items, cx);
         let nothing = (!view.search.trim().is_empty() && items.is_empty()).then(|| div().px_3().py_2().text_sm().text_color(muted).child("No projects match"));

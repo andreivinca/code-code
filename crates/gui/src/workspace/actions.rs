@@ -375,7 +375,7 @@ impl WorkspaceView {
     }
 
     fn on_new_chat_thread(&mut self, _: &NewChatThread, _: &mut Window, cx: &mut Context<Self>) {
-        self.panels.projects.update(cx, crate::shell::ProjectsPanel::create_thread);
+        self.panels.threads.update(cx, crate::shell::ProjectThreads::create);
     }
 
     /// Show the Lead panel, or hide it.

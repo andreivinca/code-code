@@ -8,15 +8,17 @@ use gpui_kit::*;
 use code_code_core::state::AppState;
 
 use super::{WorkspaceView, side_panel};
-use crate::shell::{ChatPanel, ColumnPanel, LeadPanel, ProjectsPanel};
+use crate::shell::{ChatPanel, ColumnPanel, LeadPanel, ProjectThreads, ProjectsPanel};
 
 /// The panels of the left column, which every workspace view shows: the Lead, the
-/// Projects panel, then the Chat panel. Each can be hidden.
+/// Projects panel, then the Chat panel. Each can be hidden; the title bar shows the
+/// threads of the projects' chats even then.
 #[derive(Clone)]
 pub struct Panels {
     pub projects: Entity<ProjectsPanel>,
     pub lead: Entity<LeadPanel>,
     pub chat: Entity<ChatPanel>,
+    pub threads: Entity<ProjectThreads>,
 }
 
 /// The panels of the left column that show, in their order, with their widths.

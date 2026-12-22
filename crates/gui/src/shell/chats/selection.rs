@@ -21,7 +21,7 @@ use code_code_core::ide::{BindingState, ProjectRef, ResolvedWorkspace, ThreadBin
 use gpui_kit::*;
 use loft_protocol::ThreadId;
 
-use super::Shell;
+use crate::shell::Shell;
 use crate::workspace::{NoticeAction, ThreadNotice};
 
 /// Where the thread a project's chat shows works, as the project shows it.
@@ -211,7 +211,7 @@ impl Shell {
     /// Show the project shown with the workspace of the thread it showed last, as the
     /// last session left it, whether the Chat panel shows or not: its chat opens at that
     /// thread and asks for it.
-    pub(super) fn restore_selection(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+    pub(in crate::shell) fn restore_selection(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let (chat, _, _) = self.chats();
         let Some(chat) = chat else {
             return;
@@ -223,7 +223,7 @@ impl Shell {
     }
 
     /// Restore the project's conversation and the workspace where it works.
-    pub(super) fn show_project(&mut self, ix: usize, window: &mut Window, cx: &mut Context<Self>) {
+    pub(in crate::shell) fn show_project(&mut self, ix: usize, window: &mut Window, cx: &mut Context<Self>) {
         if let Err(error) = self.ide.update(|ide| ide.resume_project(ix)) {
             let path = self.ide.read().projects().get(ix).map(|project| project.path().to_path_buf());
             if let Some(path) = path {
@@ -269,7 +269,7 @@ impl Shell {
 
     /// Show the notice where it belongs: in place of the editors of the workspace its
     /// project shows, while that project shows; nowhere else.
-    pub(super) fn show_notice(&self, cx: &mut Context<Self>) {
+    pub(in crate::shell) fn show_notice(&self, cx: &mut Context<Self>) {
         let shown = {
             let ide = self.ide.read();
             ide.active().map(|ix| ide.projects()[ix].reference())

@@ -11,11 +11,11 @@ use gpui_kit::*;
 use loft_protocol::ThreadId;
 
 use super::WorkspaceView;
-use crate::shell::ProjectsPanel;
+use crate::shell::ProjectThreads;
 use crate::ui::palette::{PaletteEvent, PaletteLayout};
 
 struct ThreadPalette {
-    projects: Entity<ProjectsPanel>,
+    threads: Entity<ProjectThreads>,
     list: ActiveList,
     order: Option<HashMap<String, usize>>,
     focus: FocusHandle,
@@ -56,14 +56,14 @@ impl WorkspaceView {
             }
             return;
         }
-        let projects = self.panels.projects.clone();
+        let threads = self.panels.threads.clone();
         let palette = cx.new(|cx| {
             let activation = cx.observe_window_activation(window, |_, window, cx| {
                 if !window.is_window_active() {
                     cx.emit(PaletteEvent::Dismissed);
                 }
             });
-            ThreadPalette { projects, list: ActiveList::default(), order: None, focus: cx.focus_handle(), _activation: activation }
+            ThreadPalette { threads, list: ActiveList::default(), order: None, focus: cx.focus_handle(), _activation: activation }
         });
         palette.update(cx, |palette, cx| match step {
             Some(step) => palette.cycle(step, window, cx),
@@ -76,7 +76,7 @@ impl WorkspaceView {
 impl ThreadPalette {
     fn cycle(&mut self, step: isize, window: &mut Window, cx: &mut Context<Self>) {
         if self.order.is_none() {
-            let rows = self.projects.read(cx).switch_rows(ThreadSet::Active, cx);
+            let rows = self.threads.read(cx).rows(ThreadSet::Active, cx);
             let count = rows.len();
             let current = rows.iter().position(|row| row.dot.state.shown);
             self.order = Some(rows.into_iter().enumerate().map(|(index, row)| (row.key, index)).collect());
@@ -129,12 +129,12 @@ impl ThreadSwitch for ThreadPalette {
 
     fn rows(&self, set: ThreadSet, cx: &App) -> Vec<SwitchRow<ProjectRef>> {
         let Some(order) = &self.order else {
-            return self.projects.read(cx).switch_rows(set, cx);
+            return self.threads.read(cx).rows(set, cx);
         };
         if set == ThreadSet::History {
             return Vec::new();
         }
-        let mut rows = self.projects.read(cx).switch_rows(set, cx);
+        let mut rows = self.threads.read(cx).rows(set, cx);
         rows.retain(|row| order.contains_key(&row.key));
         rows.sort_by_key(|row| order[&row.key]);
         rows
@@ -142,17 +142,17 @@ impl ThreadSwitch for ThreadPalette {
 
     fn select(&mut self, owner: &ProjectRef, id: ThreadId, cx: &mut Context<Self>) {
         // Apply the gesture before another selection can arrive in the same frame.
-        self.projects.update(cx, |projects, cx| projects.select(owner, id, cx));
+        self.threads.update(cx, |threads, cx| threads.select(owner, id, cx));
         cx.emit(PaletteEvent::Chosen(()));
     }
 
     fn close(&mut self, owner: &ProjectRef, id: &ThreadId, cx: &mut Context<Self>) {
-        self.projects.update(cx, |projects, cx| projects.close(owner, id, cx));
+        self.threads.update(cx, |threads, cx| threads.close(owner, id, cx));
         cx.notify();
     }
 
     fn close_idle(&mut self, cx: &mut Context<Self>) {
-        self.projects.update(cx, ProjectsPanel::close_idle);
+        self.threads.update(cx, ProjectThreads::close_idle);
         cx.notify();
     }
 }

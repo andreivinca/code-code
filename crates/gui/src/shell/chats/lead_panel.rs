@@ -14,9 +14,9 @@ use gpui_kit::component::button::{Button, ButtonVariants as _};
 use gpui_kit::component::{ActiveTheme as _, Sizable as _, v_flex};
 use gpui_kit::*;
 
-use super::Shell;
 use super::agent_chat::{AgentChat, ChatOf};
-use super::column::{self, ResizeDrag};
+use crate::shell::Shell;
+use crate::shell::column::{self, ResizeDrag};
 use crate::theme;
 
 const MIN_PANEL_WIDTH: Pixels = px(200.);
@@ -53,14 +53,14 @@ pub struct ShownLead {
 impl LeadPanel {
     /// The panel, as wide as it was last time and showing nothing until the shell says
     /// which Lead, whose chats reach their hosts with `opener`.
-    pub(super) fn new(shell: WeakEntity<Shell>, ide: Model<Ide>, opener: Opener, state: SharedState) -> Self {
+    pub(in crate::shell) fn new(shell: WeakEntity<Shell>, ide: Model<Ide>, opener: Opener, state: SharedState) -> Self {
         let width = state.borrow().window.lead_width.map(px).unwrap_or(px(420.)).clamp(MIN_PANEL_WIDTH, MAX_PANEL_WIDTH);
         Self { shell, ide, opener, shown: ShownLead::default(), chats: HashMap::new(), state, width }
     }
 
     /// Show the Lead `shown`, opening its chat once its machine can be reached. The
     /// chats of machines no longer among `machines` go.
-    pub(super) fn show(&mut self, shown: ShownLead, machines: &[String], window: &mut Window, cx: &mut Context<Self>) {
+    pub(in crate::shell) fn show(&mut self, shown: ShownLead, machines: &[String], window: &mut Window, cx: &mut Context<Self>) {
         self.chats.retain(|machine, _| machine.as_ref().is_none_or(|machine| machines.contains(machine)));
         if let (true, Some(dir)) = (Self::is_reached(&shown), &shown.dir)
             && !self.chats.contains_key(&shown.machine)

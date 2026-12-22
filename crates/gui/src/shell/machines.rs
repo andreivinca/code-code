@@ -6,7 +6,7 @@ use code_code_core::plugin::remote::{Flow, Opening};
 use gpui_kit::*;
 
 use super::Shell;
-use super::lead_panel::ShownLead;
+use super::chats::ShownLead;
 
 impl Shell {
     /// Start the flow that adds a machine of remote plugin `kind`, in the palette

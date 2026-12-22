@@ -15,11 +15,11 @@ use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
 use loft_protocol::ThreadId;
 
-use super::Shell;
+use crate::shell::Shell;
+use crate::theme;
 use crate::ui::{popup, tree_row};
 
 const WIDTH: Pixels = px(380.);
-const TURQUOISE: u32 = 0x23dce3;
 
 fn machine_label(ide: &Ide, machine: Option<&str>) -> String {
     let Some(name) = machine else {
@@ -203,7 +203,7 @@ impl ProjectList {
     fn project(&self, choice: &Choice, highlighted: bool, cx: &Context<Self>) -> AnyElement {
         let target = choice.target.clone();
         let selected = target == self.owner;
-        let accent: Hsla = rgb(TURQUOISE).into();
+        let accent: Hsla = rgb(theme::CHOSEN).into();
         let path = target.path.display().to_string();
         let hover = match selected {
             true => accent.opacity(0.25),
@@ -214,7 +214,7 @@ impl ProjectList {
             .role(Role::ListBoxOption).aria_label(choice.label.clone()).aria_selected(selected)
             .flex_none().h(px(29.)).ml_8().px_3().gap_2().rounded(px(7.))
             .cursor_pointer()
-            .when(selected, |row| row.bg(rgb(0x123e40)).font_weight(FontWeight::BOLD))
+            .when(selected, |row| row.bg(rgb(theme::CHOSEN_BACKGROUND)).font_weight(FontWeight::BOLD))
             .when(highlighted, |row| row.bg(hover))
             .hover(|row| row.bg(hover))
             .child(Icon::new(IconName::Folder).small().flex_none().when(selected, |icon| icon.text_color(accent)))

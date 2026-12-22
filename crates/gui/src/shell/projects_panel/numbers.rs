@@ -79,7 +79,7 @@ impl ProjectsPanel {
         let machines = self.machines();
         let lead = self.lead_machine();
         let shown = self.rows(&view, lead.as_deref(), cx);
-        let tree = Tree { view: &view, machines: &machines, lead: lead.as_deref(), shell: &self.shell, panel: cx.entity().downgrade(), numbered: None };
+        let tree = Tree { view: &view, machines: &machines, lead: lead.as_deref(), shell: &self.shell, panel: cx.entity().downgrade(), threads: &self.threads, numbered: None };
         read(&tree.level(lead.as_deref(), shown))
     }
 }

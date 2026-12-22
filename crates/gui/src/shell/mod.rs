@@ -4,27 +4,16 @@
 //! one view per loaded workspace, hands each the engine's events, and asks the questions only
 //! a window can (save before closing?).
 
-mod agent_chat;
-mod chat;
-mod chat_actions;
-mod chat_active;
-mod chat_branches;
-mod chat_choice;
-mod chat_folders;
-mod chat_panel;
-mod chat_project_picker;
+mod chats;
 mod close_guard;
 mod column;
-mod creation;
-mod form_dialog;
-mod lead_panel;
+mod forms;
 mod machines;
 mod project_keys;
 mod projects;
 mod projects_panel;
 #[cfg(test)]
 mod tests;
-mod thread_selection;
 mod window_tools;
 
 use std::collections::HashMap;
@@ -42,9 +31,8 @@ use code_code_core::runtime::Model;
 use code_code_core::workspace::{Command, TerminalAction};
 use gpui_kit::*;
 
-pub use chat_panel::ChatPanel;
+pub use chats::{ChatPanel, LeadPanel, ProjectThreads};
 pub use column::ColumnPanel;
-pub use lead_panel::LeadPanel;
 pub use project_keys::bind_keys;
 pub use projects_panel::ProjectsPanel;
 
@@ -61,6 +49,8 @@ pub struct Shell {
     lead: Entity<LeadPanel>,
     /// The panel of the projects' chats.
     chat: Entity<ChatPanel>,
+    /// The threads of all the projects' chats.
+    threads: Entity<ProjectThreads>,
     /// The view of each loaded workspace.
     views: HashMap<WorkspaceId, Entity<WorkspaceView>>,
     /// The workspace whose view the window shows.
@@ -75,14 +65,13 @@ pub struct Shell {
     /// unless it holds it already (in a panel the views share).
     focus_left: bool,
     /// The dialog that adds a project made from a form (a SQL server), while it is open.
-    form: Option<creation::OpenForm>,
+    form: Option<forms::OpenForm>,
     /// Where the folder chosen in the palette goes, while a machine's flow that
     /// chooses one runs.
     folder_choice: Option<smol::channel::Sender<PathBuf>>,
     /// What shows in place of the editors of the workspace a project shows, while that
     /// project's chat shows a thread whose workspace cannot show (yet).
     notice: Option<(ProjectRef, Rc<ThreadNotice>)>,
-
 }
 
 impl Shell {
@@ -112,11 +101,13 @@ impl Shell {
         };
         let weak = cx.weak_entity();
         let opener = Opener::new(&ide);
-        let projects = cx.new(|cx| ProjectsPanel::new(weak.clone(), ide.clone(), opener.clone(), ide.read().state().clone(), remote_commands.clone(), window, cx));
+        let state = ide.read().state().clone();
         let toasts = cx.new(|_| Toasts::default());
-        let lead = cx.new(|_| LeadPanel::new(weak.clone(), ide.clone(), opener.clone(), ide.read().state().clone()));
-        let chat = cx.new(|_| ChatPanel::new(weak.clone(), ide.clone(), opener, ide.read().state().clone()));
-        let mut this = Self { ide, projects, lead, chat, views: HashMap::new(), shown: None, focus_left: false, toasts, open_commands, remote_commands, form: None, folder_choice: None, notice: None };
+        let lead = cx.new(|_| LeadPanel::new(weak.clone(), ide.clone(), opener.clone(), state.clone()));
+        let chat = cx.new(|_| ChatPanel::new(weak.clone(), ide.clone(), opener.clone(), state.clone()));
+        let threads = cx.new(|_| ProjectThreads::new(weak.clone(), ide.clone(), chat.clone(), opener));
+        let projects = cx.new(|cx| ProjectsPanel::new(weak, ide.clone(), threads.clone(), state, remote_commands.clone(), window, cx));
+        let mut this = Self { ide, projects, lead, chat, threads, views: HashMap::new(), shown: None, focus_left: false, toasts, open_commands, remote_commands, form: None, folder_choice: None, notice: None };
         this.listen(window, cx);
         this.keep_focus(window, cx);
         this.install_close_guard(window, cx);
@@ -236,7 +227,7 @@ impl Shell {
         for workspace in loaded {
             let id = workspace.id();
             if !self.views.contains_key(&id) {
-                let panels = Panels { projects: self.projects.clone(), lead: self.lead.clone(), chat: self.chat.clone() };
+                let panels = Panels { projects: self.projects.clone(), lead: self.lead.clone(), chat: self.chat.clone(), threads: self.threads.clone() };
                 let (open_commands, remote_commands) = (self.open_commands.clone(), self.remote_commands.clone());
                 let state = self.ide.read().state().clone();
                 let view = cx.new(|cx| WorkspaceView::new(workspace, panels, state, open_commands, remote_commands, window, cx));
@@ -269,8 +260,7 @@ impl Shell {
         let (chat, visible, listed) = self.chats();
         self.chat.update(cx, |panel, cx| panel.show(chat, visible, selection, &listed, window, cx));
         self.show_notice(cx);
-        let folders = self.agent_folders();
-        self.projects.update(cx, |panel, cx| panel.watch_agents(folders, cx));
+        self.threads.update(cx, ProjectThreads::watch_machines);
         cx.notify();
     }
 
@@ -335,12 +325,10 @@ impl Shell {
         }
     }
 
-
     /// Show `message` under `title` in the window's bottom right corner until dismissed.
     fn show_error(&self, title: &str, message: &str, cx: &mut App) {
         self.toasts.update(cx, |toasts, cx| toasts.show_error(title, message, cx));
     }
-
 }
 
 impl Render for Shell {

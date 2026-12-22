@@ -11,7 +11,7 @@ use gpui_kit::component::{ActiveTheme as _, Icon, Sizable as _, h_flex, v_flex};
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
 
-use super::super::Shell;
+use super::super::{ProjectThreads, Shell};
 use super::ProjectsPanel;
 use super::numbers::{self, Numbered};
 use super::open::open_button;
@@ -46,6 +46,7 @@ pub(super) struct Tree<'a> {
     pub(super) lead: Option<&'a str>,
     pub(super) shell: &'a WeakEntity<Shell>,
     pub(super) panel: WeakEntity<ProjectsPanel>,
+    pub(super) threads: &'a Entity<ProjectThreads>,
     /// The machine whose projects show their numbers, while Alt is held.
     pub(super) numbered: Option<&'a Numbered>,
 }

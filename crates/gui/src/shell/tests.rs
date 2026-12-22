@@ -464,10 +464,10 @@ fn the_title_bar_tracks_working_agents_with_projects_hidden(cx: &mut TestAppCont
     let store = cx.update(|cx| fixture.store(&fixture.app, cx).unwrap());
     assert!(!fixture.shows("working-agents", cx));
     cx.update(|cx| store.update(cx, |store, cx| store.send_message(id.clone(), "Wait for interrupt".into(), Vec::new(), cx)));
-    let count = |this: &Fixture, cx: &mut App| this.shell.read(cx).projects.read(cx).working_agents(cx);
+    let count = |this: &Fixture, cx: &mut App| this.shell.read(cx).threads.read(cx).working(cx);
     fixture.until("one agent working", cx, |this, cx| count(this, cx) == 1);
     let current_dot = |cx: &mut App| {
-        let rows = fixture.shell.read(cx).projects.read(cx).switch_rows(agent_chat_ui::active::ThreadSet::Active, cx);
+        let rows = fixture.shell.read(cx).threads.read(cx).rows(agent_chat_ui::active::ThreadSet::Active, cx);
         assert_eq!(rows[0].dot.id, id);
         assert!(rows[0].dot.state.shown);
         cx.update_window(fixture.window, |_, window, cx| {
@@ -852,7 +852,8 @@ fn the_close_tab_key_closes_the_subagent_shown_and_not_the_file_behind_it(cx: &m
     let file = fixture.app.join("lib.rs");
     let store = cx.update(|cx| fixture.store(&fixture.app, cx).unwrap());
     cx.update_window(fixture.window, |_, window, cx| {
-        fixture.shell.update(cx, |shell, cx| shell.open_chat_file(None, &fixture.app, file.clone(), window, cx));
+        let view = fixture.shell.read(cx).current_view().unwrap();
+        view.update(cx, |view, cx| view.open_file(file, window, cx));
     })
     .unwrap();
     let open_files = |this: &Fixture| this.ide.read().current().unwrap().read().docs().len();

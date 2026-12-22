@@ -19,9 +19,9 @@ use gpui_kit::component::v_flex;
 use gpui_kit::*;
 use loft_protocol::ThreadId;
 
-use super::Shell;
 use super::agent_chat::{AgentChat, ChatOf};
-use super::column::{self, ResizeDrag};
+use crate::shell::Shell;
+use crate::shell::column::{self, ResizeDrag};
 use crate::theme;
 
 const MIN_PANEL_WIDTH: Pixels = px(320.);
@@ -56,7 +56,7 @@ pub struct ChatPanel {
     opener: Opener,
     /// The chat of each project shown since the window opened, kept with its thread,
     /// what is typed in it and its connection.
-    pub(super) chats: HashMap<ProjectRef, AgentChat>,
+    pub(in crate::shell) chats: HashMap<ProjectRef, AgentChat>,
     /// The project whose chat shows; `None` while the panel is hidden.
     shown: Option<ProjectRef>,
     /// The active project, even when the chat is hidden.
@@ -73,10 +73,9 @@ pub struct ChatPanel {
     shown_workspace: Option<WorkspaceId>,
 }
 
-
 impl ChatPanel {
     /// The panel at the width it had last time, showing nothing yet.
-    pub(super) fn new(shell: WeakEntity<Shell>, ide: Model<Ide>, opener: Opener, state: SharedState) -> Self {
+    pub(in crate::shell) fn new(shell: WeakEntity<Shell>, ide: Model<Ide>, opener: Opener, state: SharedState) -> Self {
         let width = state.borrow().window.chat_width.map(px).unwrap_or(px(460.)).clamp(MIN_PANEL_WIDTH, MAX_PANEL_WIDTH);
         Self { shell, ide, state, width, opener, chats: HashMap::new(), shown: None, active: None, last_project: None, new_when_shown: None, git: HashMap::new(), shown_workspace: None }
     }
@@ -94,7 +93,7 @@ impl ChatPanel {
     /// machine's host the first time, open at `thread` when one is given; else hide the
     /// panel while keeping the selection. The chats of
     /// projects no longer `listed` go.
-    pub(super) fn show(&mut self, active: Option<ShownChat>, visible: bool, selection: Option<ChatSelection>, listed: &[ProjectRef], window: &mut Window, cx: &mut Context<Self>) {
+    pub(in crate::shell) fn show(&mut self, active: Option<ShownChat>, visible: bool, selection: Option<ChatSelection>, listed: &[ProjectRef], window: &mut Window, cx: &mut Context<Self>) {
         self.chats.retain(|project, _| listed.contains(project));
         self.last_project.take_if(|project| !listed.contains(project));
         self.active = active.as_ref().map(|chat| chat.project.clone());
@@ -153,7 +152,7 @@ impl ChatPanel {
     }
 
     /// Forget what was read of workspaces no longer `loaded`.
-    pub(super) fn keep_git_of(&mut self, loaded: &[WorkspaceId]) {
+    pub(in crate::shell) fn keep_git_of(&mut self, loaded: &[WorkspaceId]) {
         self.git.retain(|id, _| loaded.contains(id));
     }
 
@@ -170,7 +169,6 @@ impl ChatPanel {
             self.chats.insert(project, chat);
         }
     }
-
 
     /// The workspace `workspace` is on the branch and has changed the files `git` tells
     /// (`None` outside git), as its Changes panel read them last: the chat of the

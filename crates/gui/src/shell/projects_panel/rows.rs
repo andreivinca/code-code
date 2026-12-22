@@ -17,7 +17,7 @@ use gpui_kit::component::{ActiveTheme as _, Icon, IconName, Sizable as _, h_flex
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
 
-use super::super::Shell;
+use super::super::{ProjectThreads, Shell};
 use super::tree::Tree;
 use code_code_core::ide::ProjectRef;
 use code_code_core::plugin::FOLDER_KIND;
@@ -94,15 +94,15 @@ fn tile(icon: Icon, number: Option<usize>, color: Hsla, active: bool, background
 }
 
 /// Ask only when the tooltip opens, using the hovered thread's machine and checkout.
-fn thread_tooltip(shell: &WeakEntity<Shell>, owner: &ProjectRef, thread: &ActiveDot) -> impl Fn(&mut Window, &mut App) -> AnyView + 'static {
-    let (shell, machine) = (shell.clone(), owner.machine.clone());
+fn thread_tooltip(threads: &Entity<ProjectThreads>, owner: &ProjectRef, thread: &ActiveDot) -> impl Fn(&mut Window, &mut App) -> AnyView + 'static {
+    let (threads, machine) = (threads.clone(), owner.machine.clone());
     let (id, revision) = (thread.id.clone(), thread.workspace_revision);
     let title: SharedString = match thread.state.word() {
         Some(word) => format!("{} · {word}", thread.title).into(),
         None => thread.title.clone().into(),
     };
     move |window, cx| {
-        let store = shell.upgrade().and_then(|shell| shell.read(cx).projects.read(cx).agents.store(&machine).cloned());
+        let store = threads.read(cx).store(&machine).cloned();
         let details = cx.new(|cx| {
             if let Some(store) = store {
                 let id = id.clone();
@@ -156,14 +156,14 @@ impl Render for ThreadTip {
 /// The dots of the threads of row `ix`'s chat, as many as the chat's header shows, the
 /// idle ones left out first and the others counted after them. Hovering one names its
 /// thread; clicking it opens the thread in the project's chat.
-fn thread_dots(ix: usize, owner: &ProjectRef, threads: Vec<ActiveDot>, shell: &WeakEntity<Shell>, cx: &App) -> Div {
+fn thread_dots(ix: usize, owner: &ProjectRef, threads: Vec<ActiveDot>, tree: &Tree<'_>, cx: &App) -> Div {
     let palette = Palette::of(cx);
     let states: Vec<_> = threads.iter().map(|thread| thread.state).collect();
     let shown = shown_dots(&states);
     let hidden = threads.len() - shown.len();
     let dots = threads.into_iter().enumerate().filter(|(at, _)| shown.contains(at)).map(|(_, thread)| {
-        let tooltip = thread_tooltip(shell, owner, &thread);
-        let (shell, owner) = (shell.clone(), owner.clone());
+        let tooltip = thread_tooltip(tree.threads, owner, &thread);
+        let (shell, owner) = (tree.shell.clone(), owner.clone());
         let id = thread.id.0.clone();
         div()
             .id(SharedString::from(format!("thread-dot-{ix}-{id}")))
@@ -191,15 +191,15 @@ fn thread_row(ix: usize, owner: &ProjectRef, thread: ActiveDot, selected: bool, 
     let palette = Palette::of(cx);
     let theme = cx.theme();
     let (hover, active_bg) = (theme.list_hover, theme.list_active);
-    let tooltip = thread_tooltip(tree.shell, owner, &thread);
-    let (panel, close_owner) = (tree.panel.clone(), owner.clone());
+    let tooltip = thread_tooltip(tree.threads, owner, &thread);
+    let (threads, close_owner) = (tree.threads.clone(), owner.clone());
     let close_id = thread.id;
     let id = close_id.0.clone();
     let close = buttons::ghost_button(Button::new(SharedString::from(format!("thread-close-{ix}-{id}"))), cx)
         .xsmall().icon(IconName::Close).tooltip("Close thread")
         .on_click(move |_, _, cx| {
             cx.stop_propagation();
-            let _ = panel.update(cx, |panel, cx| panel.close(&close_owner, &close_id, cx));
+            threads.update(cx, |threads, cx| threads.close(&close_owner, &close_id, cx));
         });
     let (shell, owner) = (tree.shell.clone(), owner.clone());
     h_flex()
@@ -309,7 +309,7 @@ pub(super) fn project_row(mut row: Row, position: usize, number: Option<usize>, 
         true => (threads, Vec::new()),
         false => (Vec::new(), threads),
     };
-    let dots = (!dotted.is_empty()).then(|| thread_dots(ix, &row.owner, dotted, shell, cx));
+    let dots = (!dotted.is_empty()).then(|| thread_dots(ix, &row.owner, dotted, tree, cx));
     let thread_rows: Vec<AnyElement> = listed.into_iter().map(|thread| {
         let selected = row.selected.as_ref() == Some(&thread.id);
         thread_row(ix, &row.owner, thread, selected, tree, cx)

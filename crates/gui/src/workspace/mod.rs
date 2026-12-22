@@ -205,11 +205,8 @@ impl WorkspaceView {
             search_events,
             changes_events,
             cx.observe(&changes, |_, _, cx| cx.notify()),
-            cx.observe(&panels.projects, |this, _, cx| {
-                if this.shown {
-                    cx.notify();
-                }
-            }),
+            cx.observe(&panels.projects, |this, _, cx| this.redraw_when_shown(cx)),
+            cx.observe(&panels.threads, |this, _, cx| this.redraw_when_shown(cx)),
         ];
         let mut this = Self {
             model,
@@ -253,6 +250,13 @@ impl WorkspaceView {
         this._subscriptions.push(tree_search);
         this.reconcile(window, cx);
         this
+    }
+
+    /// Follow what all the views share, which only the one shown draws.
+    fn redraw_when_shown(&self, cx: &mut Context<Self>) {
+        if self.shown {
+            cx.notify();
+        }
     }
 
     /// The workspace this view shows.

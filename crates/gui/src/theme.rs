@@ -42,6 +42,9 @@ pub const BADGE: u32 = (ACCENT << 8) | 0x38;
 pub const BADGE_TEXT: u32 = 0xc4b9ff;
 /// Text that stands out: the app's name, and the status bar's while something runs.
 pub const BRIGHT: u32 = 0xffffff;
+/// The project a new thread works in, in the list that picks it: its text and its row.
+pub const CHOSEN: u32 = 0x23dce3;
+pub const CHOSEN_BACKGROUND: u32 = 0x123e40;
 
 /// The size of the monospace text: the editors' and the terminals'.
 pub const MONO_FONT_SIZE: Pixels = px(13.);
