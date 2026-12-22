@@ -6,12 +6,11 @@ use std::path::{Path, PathBuf};
 use std::process::Stdio;
 
 use anyhow::{Context as _, anyhow, ensure};
-use code_code_core::process;
 use serde_json::Value;
 
 use super::commands::RunTarget;
 use super::types::RunProfile;
-use crate::toolchain::{DOTNET, TELEMETRY_OPTOUT};
+use crate::toolchain;
 
 #[derive(Debug, Clone, PartialEq)]
 pub struct LaunchTarget {
@@ -54,10 +53,10 @@ impl LaunchTarget {
 
 /// `dotnet msbuild -getProperty` for several properties at once.
 fn msbuild_properties(project: &Path, configuration: &str, names: &[&str]) -> anyhow::Result<serde_json::Map<String, Value>> {
-    let mut command = process::command(DOTNET);
+    let mut command = toolchain::dotnet();
     command.arg("msbuild").arg(project).arg(format!("-p:Configuration={configuration}")).arg("-nologo");
     command.args(names.iter().map(|name| format!("-getProperty:{name}")));
-    command.env(TELEMETRY_OPTOUT.0, TELEMETRY_OPTOUT.1).stderr(Stdio::null());
+    command.stderr(Stdio::null());
     let output = command.output().context("Could not run dotnet msbuild")?;
     let text = String::from_utf8_lossy(&output.stdout);
     ensure!(output.status.success(), "dotnet msbuild failed for {}: {}", project.display(), text.trim());

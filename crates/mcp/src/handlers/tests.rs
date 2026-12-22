@@ -39,6 +39,18 @@ fn a_path_in_projects_of_several_machines_needs_the_call_to_say_which() {
 }
 
 #[test]
+fn a_file_opened_on_another_machine_shows_its_project_first() {
+    let ide = Ide::in_memory(Plugins::new(Vec::new(), Vec::new()));
+    let projects = vec![RemoteStub::project("alpha", "/src/shown"), RemoteStub::project("beta", "/src/other")];
+    ide.update(|ide| ide.add_remote_projects("sample", projects)).unwrap();
+    assert_eq!(ide.read().active(), Some(0));
+    let args = ToolArgs::new(json!({ "path": "/src/other/main.rs" }));
+    let opened = runtime::block_on(call_tool(&ide, None, ToolId::Server(Tool::OpenFile), &args, Asker::Free { home: None }, None)).unwrap();
+    assert_eq!(opened, json!({ "ran_on": "beta" }));
+    assert_eq!(ide.read().active(), Some(1));
+}
+
+#[test]
 fn a_call_from_a_projects_folder_acts_on_that_project() {
     let scratch = Scratch::new("caller");
     let (chat, shown) = (scratch.0.join("chat"), scratch.0.join("shown"));

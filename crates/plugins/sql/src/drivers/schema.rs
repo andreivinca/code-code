@@ -1,9 +1,9 @@
 //! What a database holds, as the database tree and autocomplete show it.
 
-use serde::{Deserialize, Serialize};
+use anyhow::{Context as _, Result};
 
 /// The name of a table, view, procedure or function, in its schema.
-#[derive(Clone, Debug, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[derive(Clone, Debug, PartialEq, Eq, Hash)]
 pub struct ObjectName {
     pub schema: String,
     pub name: String,
@@ -16,8 +16,7 @@ impl ObjectName {
 }
 
 /// What kind of object a schema holds.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Serialize, Deserialize)]
-#[serde(rename_all = "snake_case")]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub enum ObjectKind {
     Table,
     View,
@@ -25,8 +24,27 @@ pub enum ObjectKind {
     Function,
 }
 
+impl ObjectKind {
+    const ALL: [Self; 4] = [Self::Table, Self::View, Self::Procedure, Self::Function];
+
+    /// Its name, for people and in ids.
+    pub fn name(self) -> &'static str {
+        match self {
+            Self::Table => "table",
+            Self::View => "view",
+            Self::Procedure => "procedure",
+            Self::Function => "function",
+        }
+    }
+
+    /// The kind [`Self::name`] calls `name`.
+    pub fn of_name(name: &str) -> Result<Self> {
+        Self::ALL.into_iter().find(|kind| kind.name() == name).with_context(|| format!("{name} is not a kind of object"))
+    }
+}
+
 /// A table, view, procedure or function.
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Clone, Debug, PartialEq, Eq)]
 pub struct SchemaObject {
     pub name: ObjectName,
     pub kind: ObjectKind,
@@ -35,7 +53,7 @@ pub struct SchemaObject {
 }
 
 /// A column of a table or view.
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Clone, Debug, PartialEq, Eq)]
 pub struct ColumnInfo {
     pub name: String,
     /// The type as it is declared (`varchar(200)`, `numeric(12,2)`).
@@ -52,14 +70,14 @@ pub struct ColumnInfo {
 }
 
 /// The column a foreign key points to.
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Reference {
     pub table: ObjectName,
     pub column: String,
 }
 
 /// An index of a table.
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Clone, Debug, PartialEq, Eq)]
 pub struct IndexInfo {
     pub name: String,
     pub columns: Vec<String>,

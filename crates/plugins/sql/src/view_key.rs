@@ -6,7 +6,7 @@ use std::fmt;
 use anyhow::{Result, bail};
 use crate::drivers::schema::{ObjectKind, ObjectName};
 
-use crate::tree::{SEPARATOR, kind_name, kind_of};
+use crate::tree::SEPARATOR;
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(crate) enum ViewKey {
@@ -22,7 +22,7 @@ impl ViewKey {
         let parts: Vec<&str> = key.split(SEPARATOR).collect();
         match parts.as_slice() {
             ["data", database, schema, name] => Ok(ViewKey::Data { database: database.to_string(), object: ObjectName::new(*schema, *name) }),
-            ["design", database, kind, schema, name] => Ok(ViewKey::Design { database: database.to_string(), kind: kind_of(kind)?, object: ObjectName::new(*schema, *name) }),
+            ["design", database, kind, schema, name] => Ok(ViewKey::Design { database: database.to_string(), kind: ObjectKind::of_name(kind)?, object: ObjectName::new(*schema, *name) }),
             _ => bail!("These results are not read again; run the query again"),
         }
     }
@@ -32,7 +32,7 @@ impl fmt::Display for ViewKey {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         let parts: Vec<&str> = match self {
             ViewKey::Data { database, object } => vec!["data", database, &object.schema, &object.name],
-            ViewKey::Design { database, kind, object } => vec!["design", database, kind_name(*kind), &object.schema, &object.name],
+            ViewKey::Design { database, kind, object } => vec!["design", database, kind.name(), &object.schema, &object.name],
         };
         f.write_str(&parts.join(&SEPARATOR.to_string()))
     }

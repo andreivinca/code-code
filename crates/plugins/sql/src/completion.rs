@@ -8,6 +8,7 @@ use anyhow::Result;
 use code_code_core::plugin::view::Completion;
 use crate::drivers::Dialect;
 use crate::drivers::schema::{ObjectKind, ObjectName, SchemaObject};
+use crate::drivers::script::{Token, is_name_char, tokens};
 
 use crate::session::Session;
 
@@ -34,23 +35,16 @@ struct TableRef {
     alias: Option<String>,
 }
 
-/// A word of a query: a name, unquoted, or a sign.
-#[derive(Clone, Debug, PartialEq, Eq)]
-enum Token {
-    Name(String),
-    Sign(char),
-}
-
 /// What may be typed at byte `offset` of `text`, a query of `database`.
 pub(crate) async fn completions(session: &Arc<Session>, text: &str, offset: usize, database: Option<String>) -> Result<Vec<Completion>> {
     let dialect = session.dialect();
-    let (qualifier, prefix) = word_at(text, offset);
+    let (qualifier, prefix) = word_at(text, offset, dialect);
     let Some(database) = database.or_else(|| session.default_database()) else {
         return Ok(filter(keywords(dialect), &prefix));
     };
     let objects = session.objects(&database).await?;
     let split = floor_char_boundary(text, offset);
-    let references = references(&text[..split], &text[split..]);
+    let references = references(&text[..split], &text[split..], dialect);
     let mut completions = Vec::new();
     match qualifier {
         Some(qualifier) => {
@@ -89,14 +83,9 @@ fn keywords(dialect: Dialect) -> Vec<Completion> {
 /// A table, view or function; with its schema when `qualified` and the schema is not the
 /// usual one.
 fn object_completion(dialect: Dialect, object: &SchemaObject, qualified: bool) -> Completion {
-    let kind = match object.kind {
-        ObjectKind::Table => "table",
-        ObjectKind::View => "view",
-        ObjectKind::Procedure => "procedure",
-        ObjectKind::Function => "function",
-    };
+    let kind = object.kind.name();
     let quoted = name(dialect, &object.name.name);
-    let usual = matches!(object.name.schema.as_str(), "public" | "dbo");
+    let usual = object.name.schema == dialect.default_schema();
     let insert = match qualified && !usual {
         true => format!("{}.{quoted}", name(dialect, &object.name.schema)),
         false => quoted,
@@ -142,14 +131,14 @@ fn resolve<'a>(objects: &'a [SchemaObject], reference: &TableRef) -> Option<&'a 
 }
 
 /// The name being typed before byte `offset` of `text`, and the name before its dot.
-fn word_at(text: &str, offset: usize) -> (Option<String>, String) {
+fn word_at(text: &str, offset: usize, dialect: Dialect) -> (Option<String>, String) {
     let before = &text[..floor_char_boundary(text, offset)];
     let start = before.char_indices().rev().take_while(|(_, c)| is_name_char(*c)).last().map_or(before.len(), |(index, _)| index);
     let prefix = before[start..].to_string();
     let Some(head) = before[..start].strip_suffix('.') else {
         return (None, prefix);
     };
-    let qualifier = match tokens(head).pop() {
+    let qualifier = match tokens(head, dialect).pop() {
         Some(Token::Name(name)) => Some(name),
         _ => None,
     };
@@ -164,14 +153,10 @@ fn floor_char_boundary(text: &str, offset: usize) -> usize {
     offset
 }
 
-fn is_name_char(c: char) -> bool {
-    c.is_alphanumeric() || c == '_' || c == '$' || c == '@' || c == '#'
-}
-
 /// The tables the query names, before the place being typed and after it.
-fn references(before: &str, after: &str) -> Vec<TableRef> {
-    let mut found = table_refs(&tokens(before));
-    found.extend(table_refs(&tokens(after)));
+fn references(before: &str, after: &str, dialect: Dialect) -> Vec<TableRef> {
+    let mut found = table_refs(&tokens(before, dialect));
+    found.extend(table_refs(&tokens(after, dialect)));
     found
 }
 
@@ -222,61 +207,6 @@ fn is_keyword(word: &str) -> bool {
     KEYWORDS.iter().chain(POSTGRES_KEYWORDS).chain(SQL_SERVER_KEYWORDS).any(|keyword| word.eq_ignore_ascii_case(keyword))
 }
 
-/// The names and signs of `text`, without its strings and comments; quoted names unquoted.
-fn tokens(text: &str) -> Vec<Token> {
-    let mut tokens = Vec::new();
-    let mut chars = text.chars().peekable();
-    while let Some(c) = chars.next() {
-        match c {
-            '\'' => {
-                for c in chars.by_ref() {
-                    if c == '\'' {
-                        break;
-                    }
-                }
-            }
-            '"' | '[' => {
-                let close = match c {
-                    '"' => '"',
-                    _ => ']',
-                };
-                let name: String = chars.by_ref().take_while(|c| *c != close).collect();
-                tokens.push(Token::Name(name));
-            }
-            '-' if chars.peek() == Some(&'-') => {
-                for c in chars.by_ref() {
-                    if c == '\n' {
-                        break;
-                    }
-                }
-            }
-            '/' if chars.peek() == Some(&'*') => {
-                chars.next();
-                let mut last = ' ';
-                for c in chars.by_ref() {
-                    if last == '*' && c == '/' {
-                        break;
-                    }
-                    last = c;
-                }
-            }
-            c if is_name_char(c) => {
-                let mut name = c.to_string();
-                while let Some(&next) = chars.peek()
-                    && is_name_char(next)
-                {
-                    name.push(next);
-                    chars.next();
-                }
-                tokens.push(Token::Name(name));
-            }
-            c if c.is_whitespace() => {}
-            c => tokens.push(Token::Sign(c)),
-        }
-    }
-    tokens
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -289,17 +219,17 @@ mod tests {
     fn queries_name_their_tables_and_aliases() {
         let query = "SELECT c. FROM dbo.Customers AS c, People JOIN [Sales Orders] o ON o.Id = c.Id WHERE x = 'FROM y'";
         assert_eq!(
-            references(query, ""),
+            references(query, "", Dialect::SqlServer),
             [reference(Some("dbo"), "Customers", Some("c")), reference(None, "People", None), reference(None, "Sales Orders", Some("o"))]
         );
     }
 
     #[test]
     fn the_word_typed_and_its_qualifier() {
-        assert_eq!(word_at("SELECT c.Na", 11), (Some("c".into()), "Na".into()));
-        assert_eq!(word_at("SELECT [my t].", 14), (Some("my t".into()), String::new()));
-        assert_eq!(word_at("SELECT na", 9), (None, "na".into()));
-        assert_eq!(word_at("SELECT ", 7), (None, String::new()));
+        assert_eq!(word_at("SELECT c.Na", 11, Dialect::SqlServer), (Some("c".into()), "Na".into()));
+        assert_eq!(word_at("SELECT [my t].", 14, Dialect::SqlServer), (Some("my t".into()), String::new()));
+        assert_eq!(word_at("SELECT na", 9, Dialect::SqlServer), (None, "na".into()));
+        assert_eq!(word_at("SELECT ", 7, Dialect::SqlServer), (None, String::new()));
     }
 
     #[test]
@@ -308,5 +238,14 @@ mod tests {
         assert_eq!(name(Dialect::Postgres, "Customers"), "\"Customers\"");
         assert_eq!(name(Dialect::SqlServer, "Customers"), "Customers");
         assert_eq!(name(Dialect::SqlServer, "Sales Orders"), "[Sales Orders]");
+    }
+
+    #[test]
+    fn only_a_schema_other_than_the_engines_own_is_written() {
+        let table = |schema: &str| SchemaObject { name: ObjectName::new(schema, "people"), kind: ObjectKind::Table, rows: None };
+        let inserted = |dialect, schema| object_completion(dialect, &table(schema), true).insert;
+        assert_eq!(inserted(Dialect::Postgres, "public"), None);
+        assert_eq!(inserted(Dialect::Postgres, "dbo").as_deref(), Some("dbo.people"));
+        assert_eq!(inserted(Dialect::SqlServer, "dbo"), None);
     }
 }

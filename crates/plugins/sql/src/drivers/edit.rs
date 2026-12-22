@@ -6,10 +6,10 @@ use anyhow::{Result, bail};
 
 use crate::drivers::dialect::Dialect;
 use crate::drivers::schema::ObjectName;
-use crate::drivers::values::Value;
 
-/// A column and its value.
-pub type Field = (String, Value);
+/// A column and its value as text, which the server converts to the column's type; `None`
+/// is no value.
+pub type Field = (String, Option<String>);
 
 /// An edit of one row of a table.
 #[derive(Clone, Debug, PartialEq)]
@@ -30,10 +30,7 @@ pub fn statement(dialect: Dialect, table: &ObjectName, change: &RowChange) -> Re
             if set.is_empty() {
                 bail!("an update changes at least one column");
             }
-            let assignments = set
-                .iter()
-                .map(|(column, value)| Ok(format!("{} = {}", dialect.quote(column), dialect.literal(value)?)))
-                .collect::<Result<Vec<_>>>()?;
+            let assignments = set.iter().map(|(column, value)| format!("{} = {}", dialect.quote(column), dialect.literal(value.as_deref()))).collect::<Vec<_>>();
             Ok(format!("UPDATE {table} SET {} WHERE {}", assignments.join(", "), condition(dialect, key)?))
         }
         RowChange::Insert { values } => {
@@ -41,7 +38,7 @@ pub fn statement(dialect: Dialect, table: &ObjectName, change: &RowChange) -> Re
                 return Ok(format!("INSERT INTO {table} DEFAULT VALUES"));
             }
             let columns = values.iter().map(|(column, _)| dialect.quote(column)).collect::<Vec<_>>();
-            let literals = values.iter().map(|(_, value)| dialect.literal(value)).collect::<Result<Vec<_>>>()?;
+            let literals = values.iter().map(|(_, value)| dialect.literal(value.as_deref())).collect::<Vec<_>>();
             Ok(format!("INSERT INTO {table} ({}) VALUES ({})", columns.join(", "), literals.join(", ")))
         }
         RowChange::Delete { key } => Ok(format!("DELETE FROM {table} WHERE {}", condition(dialect, key)?)),
@@ -60,14 +57,11 @@ fn condition(dialect: Dialect, key: &[Field]) -> Result<String> {
     }
     let parts = key
         .iter()
-        .map(|(column, value)| {
-            let column = dialect.quote(column);
-            if value.is_null() {
-                return Ok(format!("{column} IS NULL"));
-            }
-            Ok(format!("{column} = {}", dialect.literal(value)?))
+        .map(|(column, value)| match value {
+            Some(value) => format!("{} = {}", dialect.quote(column), dialect.literal(Some(value))),
+            None => format!("{} IS NULL", dialect.quote(column)),
         })
-        .collect::<Result<Vec<_>>>()?;
+        .collect::<Vec<_>>();
     Ok(parts.join(" AND "))
 }
 
@@ -79,27 +73,31 @@ mod tests {
         ObjectName::new("dbo", "Customers")
     }
 
+    fn field(column: &str, value: &str) -> Field {
+        (column.into(), Some(value.into()))
+    }
+
     #[test]
     fn an_update_sets_the_changed_columns_of_the_keyed_row() {
         let change = RowChange::Update {
-            key: vec![("Id".into(), Value::Int(1188))],
-            set: vec![("Email".into(), Value::Text("a@b.example".into())), ("CreditLimit".into(), Value::Decimal("25000.00".into()))],
+            key: vec![field("Id", "1188")],
+            set: vec![field("Email", "a@b.example"), ("CreditLimit".into(), None)],
         };
         assert_eq!(
             statement(Dialect::SqlServer, &customers(), &change).unwrap(),
-            "UPDATE [dbo].[Customers] SET [Email] = N'a@b.example', [CreditLimit] = 25000.00 WHERE [Id] = 1188"
+            "UPDATE [dbo].[Customers] SET [Email] = N'a@b.example', [CreditLimit] = NULL WHERE [Id] = N'1188'"
         );
     }
 
     #[test]
     fn a_null_key_is_matched_with_is_null() {
-        let change = RowChange::Delete { key: vec![("a".into(), Value::Int(1)), ("b".into(), Value::Null)] };
-        assert_eq!(statement(Dialect::Postgres, &ObjectName::new("public", "t"), &change).unwrap(), "DELETE FROM \"public\".\"t\" WHERE \"a\" = 1 AND \"b\" IS NULL");
+        let change = RowChange::Delete { key: vec![field("a", "1"), ("b".into(), None)] };
+        assert_eq!(statement(Dialect::Postgres, &ObjectName::new("public", "t"), &change).unwrap(), "DELETE FROM \"public\".\"t\" WHERE \"a\" = '1' AND \"b\" IS NULL");
     }
 
     #[test]
     fn an_insert_names_only_the_columns_given() {
-        let change = RowChange::Insert { values: vec![("Name".into(), Value::Text("Woodgrove".into()))] };
+        let change = RowChange::Insert { values: vec![field("Name", "Woodgrove")] };
         assert_eq!(statement(Dialect::SqlServer, &customers(), &change).unwrap(), "INSERT INTO [dbo].[Customers] ([Name]) VALUES (N'Woodgrove')");
         let empty = RowChange::Insert { values: Vec::new() };
         assert_eq!(statement(Dialect::Postgres, &ObjectName::new("public", "t"), &empty).unwrap(), "INSERT INTO \"public\".\"t\" DEFAULT VALUES");

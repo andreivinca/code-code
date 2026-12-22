@@ -1,6 +1,7 @@
 //! Splitting a script into what runs at once: PostgreSQL runs one statement at a time,
 //! SQL Server one batch at a time (the text between `GO` lines). Quotes, quoted names and
-//! comments are skipped, so a `;` or a `GO` inside them splits nothing.
+//! comments are skipped, so a `;` or a `GO` inside them splits nothing. Also a query's words,
+//! for what completes it.
 
 use std::ops::Range;
 
@@ -14,6 +15,50 @@ pub fn units(text: &str, dialect: Dialect) -> Vec<Range<usize>> {
         Dialect::SqlServer => Scanner::new(text, dialect).boundaries(false, true),
     };
     pieces(text, dialect, &ends)
+}
+
+/// A word of a script: a name, unquoted, or a sign.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum Token {
+    Name(String),
+    Sign(char),
+}
+
+/// Whether a name may hold `c` without quotes.
+pub fn is_name_char(c: char) -> bool {
+    c.is_alphanumeric() || c == '_' || c == '$' || c == '@' || c == '#'
+}
+
+/// The names and signs of `text`, without its strings and comments.
+pub fn tokens(text: &str, dialect: Dialect) -> Vec<Token> {
+    let scanner = Scanner::new(text, dialect);
+    let mut tokens = Vec::new();
+    let mut at = 0;
+    while let Some(c) = text[at..].chars().next() {
+        let next = scanner.skip(at);
+        if let Some(name) = scanner.quoted_name(at) {
+            tokens.push(Token::Name(name));
+        } else if is_name_char(c) && next == at + c.len_utf8() {
+            let name: String = text[at..].chars().take_while(|c| is_name_char(*c)).collect();
+            at += name.len();
+            tokens.push(Token::Name(name));
+            continue;
+        } else if !scanner.is_comment(at) && !c.is_whitespace() && next == at + c.len_utf8() {
+            tokens.push(Token::Sign(c));
+        }
+        at = next;
+    }
+    tokens
+}
+
+/// Where the code of `text` starts, after its first blanks and comments.
+pub fn code_start(text: &str, dialect: Dialect) -> usize {
+    let scanner = Scanner::new(text, dialect);
+    let mut at = 0;
+    while at < text.len() && (scanner.is_comment(at) || scanner.bytes[at].is_ascii_whitespace()) {
+        at = scanner.skip(at);
+    }
+    at
 }
 
 /// The ranges between `ends`, trimmed, keeping those with more than comments.
@@ -93,13 +138,29 @@ impl<'a> Scanner<'a> {
         while at < self.bytes.len() {
             let byte = self.bytes[at];
             let next = self.skip(at);
-            let comment = self.starts_with(at, "--") || self.starts_with(at, "/*");
-            if !comment && !byte.is_ascii_whitespace() && byte != b';' {
+            if !self.is_comment(at) && !byte.is_ascii_whitespace() && byte != b';' {
                 return true;
             }
             at = next;
         }
         false
+    }
+
+    /// Whether a comment starts at `at`.
+    fn is_comment(&self, at: usize) -> bool {
+        self.starts_with(at, "--") || self.starts_with(at, "/*")
+    }
+
+    /// The quoted name that starts at `at`, unquoted, if one does; to the end of the text when
+    /// its quote is still open.
+    fn quoted_name(&self, at: usize) -> Option<String> {
+        let close = match (self.dialect, self.bytes[at]) {
+            (_, b'"') => "\"",
+            (Dialect::SqlServer, b'[') => "]",
+            _ => return None,
+        };
+        let quoted = &self.text[at + 1..self.skip(at)];
+        Some(quoted.strip_suffix(close).unwrap_or(quoted).replace(&close.repeat(2), close))
     }
 
     /// The end of the token starting at `at`: past a whole quote, quoted name or comment,
@@ -237,4 +298,19 @@ mod tests {
         );
     }
 
+    #[test]
+    fn words_are_names_and_signs_outside_strings_and_comments() {
+        let name = |name: &str| Token::Name(name.into());
+        let text = "SELECT o.\"My \"\"Id\"\"\", 'it''s' /* a /* nested */ b */ -- c\nFROM [Sales Orders]";
+        let sql_server = [name("SELECT"), name("o"), Token::Sign('.'), name("My \"Id\""), Token::Sign(','), name("FROM"), name("Sales Orders")];
+        assert_eq!(tokens(text, Dialect::SqlServer), sql_server);
+        assert_eq!(tokens("tags[1] $$x$$", Dialect::Postgres), [name("tags"), Token::Sign('['), name("1"), Token::Sign(']')]);
+        assert_eq!(tokens("[still ty", Dialect::SqlServer), [name("still ty")]);
+    }
+
+    #[test]
+    fn code_starts_after_the_first_comments() {
+        assert_eq!(code_start("-- a\n /* b /* c */ */ SELECT 1", Dialect::SqlServer), 22);
+        assert_eq!(code_start("-- only", Dialect::Postgres), 7);
+    }
 }

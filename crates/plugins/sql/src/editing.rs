@@ -10,7 +10,6 @@ use crate::drivers::Dialect;
 use crate::drivers::edit::{self, Field, RowChange};
 use crate::drivers::results::Outcome;
 use crate::drivers::schema::{ColumnInfo, ObjectName};
-use crate::drivers::values::Value;
 
 use crate::results;
 use crate::session::{Session, Use};
@@ -23,7 +22,7 @@ pub(crate) const EDIT_ROWS: usize = 200;
 pub(crate) async fn data_view(session: &Arc<Session>, database: &str, table: &ObjectName) -> Result<View> {
     session.forget_columns(database, table);
     let columns = session.columns(database, table).await?;
-    let script = session.dialect().select_top(table, EDIT_ROWS);
+    let script = session.dialect().select(table, &[], Some(EDIT_ROWS));
     let report = session.with(Some(database.to_string()), Use::Catalog, move |connection| Box::pin(async move { Ok(connection.run(&script, EDIT_ROWS).await) })).await?;
     if let Some(error) = report.error {
         bail!(error.message);
@@ -107,12 +106,9 @@ fn key(grid: &Grid, cells: &[Cell]) -> Vec<Field> {
     grid.columns.iter().zip(cells).filter(|(column, _)| column.key).map(|(column, cell)| (column.name.clone(), value(cell))).collect()
 }
 
-/// A cell's value as text, which the server converts to the column's type.
-fn value(cell: &Cell) -> Value {
-    match cell.null {
-        true => Value::Null,
-        false => Value::Text(cell.text.clone()),
-    }
+/// A cell's value; `None` for no value.
+fn value(cell: &Cell) -> Option<String> {
+    (!cell.null).then(|| cell.text.clone())
 }
 
 #[cfg(test)]

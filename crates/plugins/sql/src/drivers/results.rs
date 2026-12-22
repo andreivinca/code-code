@@ -3,12 +3,10 @@
 
 use std::time::Duration;
 
-use serde::{Deserialize, Serialize};
-
 use crate::drivers::values::Value;
 
 /// A column of a result.
-#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[derive(Clone, Debug, PartialEq)]
 pub struct Column {
     pub name: String,
     /// The type as the server names it (`int4`, `nvarchar`...).
@@ -16,7 +14,7 @@ pub struct Column {
 }
 
 /// The rows a statement returned.
-#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+#[derive(Clone, Debug, Default, PartialEq)]
 pub struct ResultSet {
     pub columns: Vec<Column>,
     pub rows: Vec<Vec<Value>>,
@@ -25,8 +23,7 @@ pub struct ResultSet {
 }
 
 /// What one statement, or one batch, did.
-#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
-#[serde(tag = "kind", rename_all = "snake_case")]
+#[derive(Clone, Debug, PartialEq)]
 pub enum Outcome {
     /// It returned rows.
     Rows(ResultSet),
@@ -35,7 +32,7 @@ pub enum Outcome {
 }
 
 /// Why a script stopped before its end.
-#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[derive(Clone, Debug, PartialEq)]
 pub struct RunError {
     pub message: String,
     /// The statement (or batch) that failed, counted from 0.
@@ -43,7 +40,7 @@ pub struct RunError {
 }
 
 /// Everything a run of a script answered.
-#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+#[derive(Clone, Debug, Default, PartialEq)]
 pub struct RunReport {
     /// One per statement (or batch) that ran, in order; a statement that returned several
     /// sets of rows has one for each.

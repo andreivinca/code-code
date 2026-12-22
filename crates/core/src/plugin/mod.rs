@@ -102,12 +102,14 @@ pub trait ProjectPlugin {
         None
     }
 
-    /// What a new chat thread of the project at `path` can work in. Unless the plugin
-    /// says otherwise, every thread shares the original project; a plugin of files
-    /// offers [`thread_workspace::checkout_choices`].
+    /// What a new chat thread of the project at `path` can work in: for a project of files,
+    /// its original checkout or a new worktree ([`thread_workspace::checkout_choices`]);
+    /// for another, the original project, which every thread shares.
     fn thread_choices(&self, path: &Path) -> PluginFuture<ThreadChoices> {
-        let _ = path;
-        Box::pin(std::future::ready(Ok(ThreadChoices::original_only())))
+        match self.capabilities().files {
+            true => thread_workspace::checkout_choices(path),
+            false => Box::pin(std::future::ready(Ok(ThreadChoices::original_only()))),
+        }
     }
 
     /// Check `values`, typed in the form of `choice`, on this machine, and say what

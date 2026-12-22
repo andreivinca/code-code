@@ -21,7 +21,7 @@ use crate::settings::{self, ServerSettings};
 use crate::tree::{self, Item};
 use crate::view_key::ViewKey;
 
-pub struct SqlServer {
+pub struct SqlProject {
     /// The folder of its settings.
     path: PathBuf,
     name: String,
@@ -30,7 +30,7 @@ pub struct SqlServer {
     session: Arc<Session>,
 }
 
-impl SqlServer {
+impl SqlProject {
     /// The server whose settings are in the folder `path`.
     pub fn open(path: &Path) -> Result<Self> {
         let settings = ServerSettings::load(path)?;
@@ -59,7 +59,7 @@ fn brief(config: &ServerConfig) -> String {
     )
 }
 
-impl ProjectModel for SqlServer {
+impl ProjectModel for SqlProject {
     fn path(&self) -> &Path {
         &self.path
     }
@@ -99,7 +99,7 @@ impl ProjectModel for SqlServer {
     }
 }
 
-impl DataModel for SqlServer {
+impl DataModel for SqlProject {
     fn tree_title(&self) -> &str {
         "Databases"
     }

@@ -1,12 +1,7 @@
 //! How each engine's SQL quotes names and writes values, for the statements code-code
 //! writes itself (editing rows, opening a table).
 
-use std::fmt::Write;
-
-use anyhow::{Result, bail};
-
 use crate::drivers::schema::ObjectName;
-use crate::drivers::values::{Value, write_hex};
 
 /// The SQL of an engine.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -38,104 +33,34 @@ impl Dialect {
         }
     }
 
-    /// The literal that writes `value`.
-    pub fn literal(self, value: &Value) -> Result<String> {
-        let literal = match value {
-            Value::Null => "NULL".to_string(),
-            Value::Bool(value) => self.bool(*value).to_string(),
-            Value::Int(value) => value.to_string(),
-            Value::Float(value) => self.float(*value)?,
-            Value::Decimal(text) => decimal(text)?,
-            Value::Bytes(bytes) => self.bytes(bytes),
-            Value::Array(items) => self.array(items)?,
-            Value::Text(_)
-            | Value::Uuid(_)
-            | Value::Date(_)
-            | Value::Time(_)
-            | Value::DateTime(_)
-            | Value::DateTimeOffset(_)
-            | Value::Json(_)
-            | Value::Other(_) => self.string(&value.to_string()),
-        };
-        Ok(literal)
+    /// The literal of a column's new or old value, given as text, which the server converts to
+    /// the column's type; `None` is no value.
+    pub fn literal(self, value: Option<&str>) -> String {
+        value.map_or_else(|| "NULL".to_string(), |text| self.string(text))
     }
 
-    /// The statement that reads the first `limit` rows of a table or view.
-    pub fn select_top(self, object: &ObjectName, limit: usize) -> String {
+    /// The statement that reads `columns` (all of them for none) of a table or view, of its
+    /// first `limit` rows when given.
+    pub fn select(self, object: &ObjectName, columns: &[&str], limit: Option<usize>) -> String {
         let table = self.qualified(object);
+        let list = match columns.is_empty() {
+            true => "*".to_string(),
+            false => columns.iter().map(|column| self.quote(column)).collect::<Vec<_>>().join(",\n       "),
+        };
+        match (self, limit) {
+            (_, None) => format!("SELECT {list}\nFROM {table}"),
+            (Dialect::Postgres, Some(limit)) => format!("SELECT {list}\nFROM {table}\nLIMIT {limit}"),
+            (Dialect::SqlServer, Some(limit)) => format!("SELECT TOP ({limit}) {list}\nFROM {table}"),
+        }
+    }
+
+    /// The schema of the objects that queries name without one.
+    pub fn default_schema(self) -> &'static str {
         match self {
-            Dialect::Postgres => format!("SELECT * FROM {table} LIMIT {limit}"),
-            Dialect::SqlServer => format!("SELECT TOP ({limit}) * FROM {table}"),
+            Dialect::Postgres => "public",
+            Dialect::SqlServer => "dbo",
         }
     }
-
-    fn bool(self, value: bool) -> &'static str {
-        match (self, value) {
-            (Dialect::Postgres, true) => "TRUE",
-            (Dialect::Postgres, false) => "FALSE",
-            (Dialect::SqlServer, true) => "1",
-            (Dialect::SqlServer, false) => "0",
-        }
-    }
-
-    fn float(self, value: f64) -> Result<String> {
-        if value.is_finite() {
-            return Ok(format!("{value:?}"));
-        }
-        match self {
-            Dialect::Postgres => {
-                let word = if value.is_nan() {
-                    "NaN"
-                } else if value > 0.0 {
-                    "Infinity"
-                } else {
-                    "-Infinity"
-                };
-                Ok(format!("'{word}'::float8"))
-            }
-            Dialect::SqlServer => bail!("SQL Server has no value for {value}"),
-        }
-    }
-
-    fn bytes(self, bytes: &[u8]) -> String {
-        let mut hex = String::new();
-        write_hex(&mut hex, bytes).expect("writing to a string does not fail");
-        match self {
-            Dialect::Postgres => format!("'\\x{}'::bytea", &hex[2..]),
-            Dialect::SqlServer => hex,
-        }
-    }
-
-    fn array(self, items: &[Value]) -> Result<String> {
-        if self == Dialect::SqlServer {
-            bail!("SQL Server has no arrays");
-        }
-        if items.is_empty() {
-            return Ok("'{}'".to_string());
-        }
-        let mut literal = String::from("ARRAY[");
-        for (index, item) in items.iter().enumerate() {
-            if index > 0 {
-                literal.push_str(", ");
-            }
-            write!(literal, "{}", self.literal(item)?).expect("writing to a string does not fail");
-        }
-        literal.push(']');
-        Ok(literal)
-    }
-}
-
-/// An exact number, checked to be one, so that it can be written without quotes.
-fn decimal(text: &str) -> Result<String> {
-    let digits = text.strip_prefix('-').unwrap_or(text);
-    let mut parts = digits.splitn(2, '.');
-    let whole = parts.next().unwrap_or_default();
-    let fraction = parts.next().unwrap_or_default();
-    let all_digits = |part: &str| part.chars().all(|c| c.is_ascii_digit());
-    if whole.is_empty() && fraction.is_empty() || !all_digits(whole) || !all_digits(fraction) {
-        bail!("{text} is not a number");
-    }
-    Ok(text.to_string())
 }
 
 #[cfg(test)]
@@ -150,21 +75,17 @@ mod tests {
     }
 
     #[test]
-    fn values_are_written_as_literals() {
-        assert_eq!(Dialect::Postgres.literal(&Value::Text("it's".into())).unwrap(), "'it''s'");
-        assert_eq!(Dialect::SqlServer.literal(&Value::Text("it's".into())).unwrap(), "N'it''s'");
-        assert_eq!(Dialect::SqlServer.literal(&Value::Bool(true)).unwrap(), "1");
-        assert_eq!(Dialect::Postgres.literal(&Value::Bytes(vec![1, 255])).unwrap(), "'\\x01ff'::bytea");
-        assert_eq!(Dialect::SqlServer.literal(&Value::Bytes(vec![1, 255])).unwrap(), "0x01ff");
-        assert_eq!(Dialect::Postgres.literal(&Value::Float(1.0)).unwrap(), "1.0");
-        assert_eq!(Dialect::Postgres.literal(&Value::Float(f64::NAN)).unwrap(), "'NaN'::float8");
-        assert_eq!(Dialect::Postgres.literal(&Value::Array(vec![Value::Int(1), Value::Null])).unwrap(), "ARRAY[1, NULL]");
+    fn values_are_written_as_strings_or_null() {
+        assert_eq!(Dialect::Postgres.literal(Some("it's")), "'it''s'");
+        assert_eq!(Dialect::SqlServer.literal(Some("it's")), "N'it''s'");
+        assert_eq!(Dialect::SqlServer.literal(None), "NULL");
     }
 
     #[test]
-    fn decimals_must_be_numbers() {
-        assert_eq!(Dialect::Postgres.literal(&Value::Decimal("-12.50".into())).unwrap(), "-12.50");
-        assert!(Dialect::Postgres.literal(&Value::Decimal("1; DROP TABLE x".into())).is_err());
-        assert!(Dialect::Postgres.literal(&Value::Decimal(".".into())).is_err());
+    fn a_select_reads_the_first_rows_as_the_engine_says_it() {
+        let table = ObjectName::new("dbo", "People");
+        assert_eq!(Dialect::SqlServer.select(&table, &["Id", "Name"], Some(1000)), "SELECT TOP (1000) [Id],\n       [Name]\nFROM [dbo].[People]");
+        assert_eq!(Dialect::Postgres.select(&table, &[], Some(200)), "SELECT *\nFROM \"dbo\".\"People\"\nLIMIT 200");
+        assert_eq!(Dialect::Postgres.select(&table, &["Id"], None), "SELECT \"Id\"\nFROM \"dbo\".\"People\"");
     }
 }

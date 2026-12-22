@@ -14,11 +14,10 @@ mod toolchain;
 
 use std::path::Path;
 
-use code_code_core::plugin::view::PluginFuture;
-use code_code_core::plugin::{InstallStep, ProjectModel, ProjectPlugin, ThreadChoices, ToolInstall, thread_workspace};
+use code_code_core::plugin::{InstallStep, ProjectModel, ProjectPlugin, ToolInstall};
 use serde_json::Value;
 
-pub use model::DotNetProject;
+use model::DotNetProject;
 use solution::SolutionFile;
 
 /// The icon of its projects: a solution's projects, stacked.
@@ -51,11 +50,6 @@ impl ProjectPlugin for DotNetPlugin {
 
     fn icon(&self) -> &'static str {
         ICON
-    }
-
-    /// The original checkout, and a new worktree of it in a Git repository.
-    fn thread_choices(&self, path: &Path) -> PluginFuture<ThreadChoices> {
-        thread_workspace::checkout_choices(path)
     }
 
     /// netcoredbg to debug, and the Roslyn language server for C# code intelligence.

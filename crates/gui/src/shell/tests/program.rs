@@ -4,8 +4,7 @@
 
 use std::path::Path;
 
-use code_code_core::plugin::view::PluginFuture;
-use code_code_core::plugin::{App, BuildPlan, BuildScope, CommandLine, DebugSetup, Plugins, ProjectFolder, ProjectModel, ProjectPlugin, RunMenu, Scan, StartPlan, ThreadChoices, ToolInstall, thread_workspace};
+use code_code_core::plugin::{App, BuildPlan, BuildScope, CommandLine, DebugSetup, Plugins, ProjectFolder, ProjectModel, ProjectPlugin, RunMenu, Scan, StartPlan, ToolInstall};
 use code_code_core::workspace::RunState;
 use gpui_kit::{AppContext as _, Keystroke, TestAppContext};
 
@@ -36,10 +35,6 @@ impl ProjectPlugin for ProgramPlugin {
 
     fn missing_tools(&self) -> Option<ToolInstall> {
         None
-    }
-
-    fn thread_choices(&self, path: &Path) -> PluginFuture<ThreadChoices> {
-        thread_workspace::checkout_choices(path)
     }
 }
 

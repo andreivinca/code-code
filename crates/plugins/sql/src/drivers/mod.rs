@@ -1,9 +1,8 @@
-//! SQL servers, as code-code's frontends use them: a connection to a PostgreSQL or a
-//! Microsoft SQL Server ([`connect`]), on a tokio runtime of its own ([`runtime`]), what
-//! its databases hold ([`schema`]), running scripts and reading their results
-//! ([`results`], [`values`]), splitting a script into what runs at once ([`script`]), and
-//! the statements that apply edits of a table's rows ([`edit`]). No user interface and no
-//! engine: the engine and the frontends build on it.
+//! The engines a SQL server runs: a connection to a PostgreSQL or a Microsoft SQL Server
+//! ([`connect`]), on a tokio runtime of its own ([`runtime`]), what its databases hold
+//! ([`schema`]), running scripts and reading their results ([`results`], [`values`]),
+//! splitting a script into what runs at once ([`script`]), and the statements that apply
+//! edits of a table's rows ([`edit`]). It knows nothing of plugins, views or the user interface.
 
 pub mod config;
 pub mod connection;

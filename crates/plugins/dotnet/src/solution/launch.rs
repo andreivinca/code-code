@@ -23,7 +23,7 @@ impl Solution {
         };
         match matches.as_slice() {
             [ix] => Ok(*ix),
-            [] => Err(anyhow!("Unknown or non-startable project '{name}' (see get_status startup_options)")),
+            [] => Err(anyhow!("Unknown or non-startable project '{name}' (see get_status run.details.project_details)")),
             _ => Err(anyhow!("Project '{name}' is ambiguous; use its project file path")),
         }
     }

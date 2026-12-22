@@ -4,8 +4,6 @@
 use std::collections::HashSet;
 use std::path::{Path, PathBuf};
 
-use super::thread_workspace::{self, ThreadChoices};
-use super::view::PluginFuture;
 use super::{FOLDER_KIND, ProjectModel, ProjectPlugin, Scan, ToolInstall};
 use crate::{explorer, git, paths};
 
@@ -67,10 +65,6 @@ impl ProjectPlugin for FolderPlugin {
 
     fn missing_tools(&self) -> Option<ToolInstall> {
         None
-    }
-
-    fn thread_choices(&self, path: &Path) -> PluginFuture<ThreadChoices> {
-        thread_workspace::checkout_choices(path)
     }
 }
 

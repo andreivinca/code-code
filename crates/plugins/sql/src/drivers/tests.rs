@@ -53,9 +53,9 @@ async fn round_trip(mut connection: Box<dyn Connection>, dialect: Dialect, schem
     let indexes = connection.indexes(&table).await.unwrap();
     assert!(indexes.iter().any(|index| index.primary_key && index.columns == ["id"]));
 
-    let change = RowChange::Update { key: vec![("id".into(), Value::Int(2))], set: vec![("limit_amount".into(), Value::Decimal("10.50".into()))] };
+    let change = RowChange::Update { key: vec![("id".into(), Some("2".into()))], set: vec![("limit_amount".into(), Some("10.50".into()))] };
     connection.apply(&edit::statements(dialect, &table, &[change]).unwrap(), true).await.unwrap();
-    let missing = RowChange::Delete { key: vec![("id".into(), Value::Int(99))] };
+    let missing = RowChange::Delete { key: vec![("id".into(), Some("99".into()))] };
     assert!(connection.apply(&edit::statements(dialect, &table, &[missing]).unwrap(), true).await.is_err());
 
     let report = connection.run(&format!("SELECT limit_amount FROM {qualified} WHERE id = 2"), 10).await;

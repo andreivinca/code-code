@@ -36,8 +36,8 @@ impl Item {
         let object = |index: usize| -> Result<ObjectName> { Ok(ObjectName::new(text(index)?, text(index + 1)?)) };
         let item = match parts[0] {
             "db" => Item::Database { database: text(1)? },
-            "folder" => Item::Folder { database: text(1)?, kind: kind_of(&text(2)?)? },
-            "object" => Item::Object { database: text(1)?, kind: kind_of(&text(2)?)?, object: object(3)? },
+            "folder" => Item::Folder { database: text(1)?, kind: ObjectKind::of_name(&text(2)?)? },
+            "object" => Item::Object { database: text(1)?, kind: ObjectKind::of_name(&text(2)?)?, object: object(3)? },
             "columns" => Item::Columns { database: text(1)?, object: object(2)? },
             "keys" => Item::Keys { database: text(1)?, object: object(2)? },
             "indexes" => Item::Indexes { database: text(1)?, object: object(2)? },
@@ -53,8 +53,8 @@ impl Item {
     pub(crate) fn id(&self) -> String {
         let parts: Vec<&str> = match self {
             Item::Database { database } => vec!["db", database],
-            Item::Folder { database, kind } => vec!["folder", database, kind_name(*kind)],
-            Item::Object { database, kind, object } => vec!["object", database, kind_name(*kind), &object.schema, &object.name],
+            Item::Folder { database, kind } => vec!["folder", database, kind.name()],
+            Item::Object { database, kind, object } => vec!["object", database, kind.name(), &object.schema, &object.name],
             Item::Columns { database, object } => vec!["columns", database, &object.schema, &object.name],
             Item::Keys { database, object } => vec!["keys", database, &object.schema, &object.name],
             Item::Indexes { database, object } => vec!["indexes", database, &object.schema, &object.name],
@@ -103,26 +103,6 @@ fn icon_of(kind: &str) -> ItemIcon {
     }
 }
 
-/// The kind as an id holds it.
-pub(crate) fn kind_name(kind: ObjectKind) -> &'static str {
-    match kind {
-        ObjectKind::Table => "table",
-        ObjectKind::View => "view",
-        ObjectKind::Procedure => "procedure",
-        ObjectKind::Function => "function",
-    }
-}
-
-pub(crate) fn kind_of(name: &str) -> Result<ObjectKind> {
-    match name {
-        "table" => Ok(ObjectKind::Table),
-        "view" => Ok(ObjectKind::View),
-        "procedure" => Ok(ObjectKind::Procedure),
-        "function" => Ok(ObjectKind::Function),
-        _ => bail!("{name} is not a kind of object"),
-    }
-}
-
 /// What the folder of `kind` is called.
 fn folder_label(kind: ObjectKind) -> &'static str {
     match kind {
@@ -150,7 +130,7 @@ pub(crate) async fn children(session: &Arc<Session>, parent: Option<&str>) -> Re
                 let detail = object.rows.filter(|rows| *rows >= 0).map(|rows| format!("{rows} rows")).unwrap_or_default();
                 let expandable = matches!(kind, ObjectKind::Table | ObjectKind::View);
                 let item = Item::Object { database: database.clone(), kind, object: object.name.clone() };
-                item.tree_item(format!("{}.{}", object.name.schema, object.name.name), detail, kind_name(kind), expandable)
+                item.tree_item(format!("{}.{}", object.name.schema, object.name.name), detail, kind.name(), expandable)
             });
             Ok(items.collect())
         }

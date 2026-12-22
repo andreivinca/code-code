@@ -5,8 +5,8 @@ use std::sync::Arc;
 
 use anyhow::{Result, bail};
 use code_code_core::plugin::view::{Effect, ItemAction};
-use crate::drivers::Dialect;
 use crate::drivers::schema::{ColumnInfo, ObjectKind, ObjectName};
+use crate::drivers::{Dialect, script};
 
 use crate::session::{Session, Use};
 use crate::tree::{self, Item};
@@ -67,12 +67,12 @@ pub(crate) fn item_actions(item: &Item) -> Vec<ItemAction> {
     }
 }
 
-/// Do `action` of `item`.
 /// What the query of Select Top on `item` is known by, so that doing it again shows it.
 fn select_top_key(item: &Item) -> String {
     format!("{}{}{SELECT_TOP}", item.id(), tree::SEPARATOR)
 }
 
+/// Do `action` of `item`.
 pub(crate) async fn run(session: &Arc<Session>, item: Item, action: &str) -> Result<Vec<Effect>> {
     let database = item.database().to_string();
     let dialect = session.dialect();
@@ -147,7 +147,7 @@ fn modify(dialect: Dialect, definition: &str) -> String {
 /// SQL Server's `CREATE` of an object as `CREATE OR ALTER`, which changes it when it
 /// exists; the comments before it stay.
 fn create_or_alter(definition: &str) -> String {
-    let start = definition.len() - skip_comments(definition).len();
+    let start = script::code_start(definition, Dialect::SqlServer);
     let rest = &definition[start..];
     let create = rest.get(..6).is_some_and(|word| word.eq_ignore_ascii_case("create"));
     let already = rest.get(6..).is_some_and(|after| after.trim_start().get(..2).is_some_and(|word| word.eq_ignore_ascii_case("or")));
@@ -157,37 +157,10 @@ fn create_or_alter(definition: &str) -> String {
     }
 }
 
-/// `text` from its first word that is not blank or a comment.
-fn skip_comments(text: &str) -> &str {
-    let mut rest = text.trim_start();
-    loop {
-        if let Some(line) = rest.strip_prefix("--") {
-            rest = line.split_once('\n').map_or("", |(_, after)| after).trim_start();
-        } else if let Some(block) = rest.strip_prefix("/*") {
-            rest = block.split_once("*/").map_or("", |(_, after)| after).trim_start();
-        } else {
-            return rest;
-        }
-    }
-}
-
-/// The names of `columns`, quoted.
-fn names(dialect: Dialect, columns: &[ColumnInfo]) -> Vec<String> {
-    columns.iter().map(|column| dialect.quote(&column.name)).collect()
-}
-
 /// `SELECT` of `columns` of `object`, of the first `limit` rows when given.
 fn select(dialect: Dialect, object: &ObjectName, columns: &[ColumnInfo], limit: Option<usize>) -> String {
-    let table = dialect.qualified(object);
-    let list = match columns.is_empty() {
-        true => "*".to_string(),
-        false => names(dialect, columns).join(",\n       "),
-    };
-    match (dialect, limit) {
-        (_, None) => format!("SELECT {list}\nFROM {table}"),
-        (Dialect::Postgres, Some(limit)) => format!("SELECT {list}\nFROM {table}\nLIMIT {limit}"),
-        (Dialect::SqlServer, Some(limit)) => format!("SELECT TOP ({limit}) {list}\nFROM {table}"),
-    }
+    let names: Vec<&str> = columns.iter().map(|column| column.name.as_str()).collect();
+    dialect.select(object, &names, limit)
 }
 
 /// A placeholder of `column`'s value: `NULL` with what it holds.

@@ -21,7 +21,7 @@ use std::path::{Path, PathBuf};
 use code_code_core::plugin::view::{Form, FormValues, PluginFuture};
 use code_code_core::plugin::{Capabilities, ProjectMaker, ProjectModel, ProjectPlugin, Provisioning, ThreadChoice, ThreadChoices, ToolInstall};
 
-pub use model::SqlServer;
+use model::SqlProject;
 use settings::{SETTINGS_FILE, ServerSettings, server_form};
 
 /// The id of a thread's own session, the one workspace a SQL server's threads work in.
@@ -48,7 +48,7 @@ impl ProjectPlugin for SqlPlugin {
     }
 
     fn open(&self, path: &Path) -> anyhow::Result<Box<dyn ProjectModel>> {
-        Ok(Box::new(SqlServer::open(path)?))
+        Ok(Box::new(SqlProject::open(path)?))
     }
 
     fn icon(&self) -> &'static str {
