@@ -5,7 +5,6 @@
 //! anything on the machine. On the first screen, Back pressed twice closes the
 //! app, the first time saying so.
 
-mod add;
 mod agents;
 mod browse;
 mod colors;
@@ -16,6 +15,7 @@ mod form_fields;
 mod home;
 mod image;
 mod machine;
+mod machine_form;
 mod navigation;
 mod notifications;
 mod project;

@@ -1,12 +1,16 @@
-//! A machine not online yet: how its connection is; the password it asks for
-//! while it doesn't know the phone; its host key, should it change. Once the
+//! A machine not online yet: how its connection is; what it says while it signs
+//! the phone in, with the link to approve the phone at; the password it asks
+//! for while it doesn't know the phone, or what `ssh` asks on the machine that
+//! added it; its host key, should it change. Once the
 //! machine is online, the screen leaves for the Projects panel, where its band
 //! shows its Lead and projects.
 
-use code_code_remote_client::ssh::{Target, Untrusted};
+use code_code_core::events::Question;
+use code_code_remote_client::ssh::Untrusted;
 use gpui_kit::assets::IconName;
 use gpui_kit::component::input::{InputEvent, InputState};
-use gpui_kit::{AnyElement, AppContext as _, Context, Entity, EventEmitter, IntoElement, ParentElement as _, Render, Window, div};
+use gpui_kit::component::h_flex;
+use gpui_kit::{AnyElement, AppContext as _, Context, Entity, EventEmitter, IntoElement, ParentElement as _, Render, Styled as _, Window, div};
 
 use super::{Ask, PhoneScreen, ui};
 use crate::fleet::Fleet;
@@ -17,23 +21,34 @@ use crate::phone::colors::Palette;
 pub(super) struct MachineScreen {
     fleet: Entity<Fleet>,
     machine: Entity<Machine>,
-    /// The account's password, while the machine asks for it.
+    /// The account's password, or the answer to what `ssh` asks, while it is asked for.
     password: Entity<InputState>,
     /// Why what the user asked didn't happen.
     error: Option<String>,
+    /// Whether the user sees the screen: it leaves only then, not from under
+    /// the form that edits the machine.
+    visible: bool,
 }
 
 impl EventEmitter<Ask> for MachineScreen {}
 
-impl PhoneScreen for MachineScreen {}
+impl PhoneScreen for MachineScreen {
+    fn set_visible(&mut self, visible: bool, cx: &mut Context<Self>) {
+        self.visible = visible;
+        if visible {
+            self.machine.update(cx, |machine, cx| machine.ask_again(cx));
+        }
+        self.leave_once_online(cx);
+    }
+}
 
 impl MachineScreen {
     pub(super) fn new(fleet: Entity<Fleet>, machine: Entity<Machine>, window: &mut Window, cx: &mut Context<Self>) -> Self {
-        cx.observe_in(&machine, window, |this, machine, window, cx| {
-            if machine.read(cx).connection().is_online() {
-                cx.emit(Ask::Reached);
+        cx.observe_in(&machine, window, |this, _, window, cx| {
+            this.leave_once_online(cx);
+            if this.visible {
+                this.focus_password(window, cx);
             }
-            this.focus_password(window, cx);
             cx.notify();
         })
         .detach();
@@ -44,27 +59,45 @@ impl MachineScreen {
             }
         })
         .detach();
-        let screen = Self { fleet, machine, password, error: None };
+        let screen = Self { fleet, machine, password, error: None, visible: false };
         screen.focus_password(window, cx);
         screen
     }
 
-    /// Put the keyboard on the password while the machine asks for it.
-    fn focus_password(&self, window: &mut Window, cx: &mut Context<Self>) {
-        if matches!(self.machine.read(cx).connection(), Connection::PasswordNeeded { .. }) {
-            self.password.update(cx, |input, cx| input.focus(window, cx));
+    /// Leave for the Projects panel when the machine is online and the user sees the screen.
+    fn leave_once_online(&self, cx: &mut Context<Self>) {
+        if self.visible && self.machine.read(cx).connection().is_online() {
+            cx.emit(Ask::Reached);
         }
     }
 
-    fn id(&self, cx: &Context<Self>) -> String {
-        self.machine.read(cx).profile().id.clone()
+    /// Put the keyboard on the password while it is asked for, typed hidden unless what
+    /// is asked is no secret.
+    fn focus_password(&self, window: &mut Window, cx: &mut Context<Self>) {
+        let secret = match self.machine.read(cx).connection() {
+            Connection::PasswordNeeded { .. } => true,
+            Connection::Asking { question, .. } => question.secret,
+            _ => return,
+        };
+        self.password.update(cx, |input, cx| {
+            input.set_masked(secret, window, cx);
+            input.focus(window, cx);
+        });
     }
 
-    /// Sign in with the password typed, which the phone uses once and doesn't keep.
+    fn id(&self, cx: &Context<Self>) -> String {
+        self.machine.read(cx).id().to_owned()
+    }
+
+    /// Sign in with the password typed, or answer what is asked with it: the phone uses
+    /// it once and doesn't keep it.
     fn sign_in(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let password = self.password.read(cx).value().to_string();
         self.password.update(cx, |input, cx| input.set_value("", window, cx));
-        self.machine.update(cx, |machine, cx| machine.sign_in(password, cx));
+        self.machine.update(cx, |machine, cx| match machine.connection() {
+            Connection::Asking { .. } => machine.answer(password, cx),
+            _ => machine.sign_in(password, cx),
+        });
     }
 
     /// Trust `fingerprint` as the machine's new host key.
@@ -88,6 +121,19 @@ impl MachineScreen {
         cx.notify();
     }
 
+    /// The screen while the phone connects to the machine at `target`: what the machine said
+    /// meanwhile (`banner`), and the button to the `link` it gave to approve
+    /// the phone at.
+    fn connecting(&self, target: &str, banner: Option<&str>, link: Option<&str>, p: &Palette) -> Vec<AnyElement> {
+        let mut shown = vec![ui::note(format!("Connecting to {target}…"), p.muted_foreground, p).into_any_element()];
+        shown.extend(banner.map(|banner| ui::note(banner.to_owned(), p.foreground, p).into_any_element()));
+        if let Some(link) = link.map(str::to_owned) {
+            let open = ui::main_button("approve", "Open the link").on_click(move |_, _, cx| cx.open_url(&link));
+            shown.push(div().child(open).child(ui::footnote("The machine waits for you to approve this phone in the browser. Come back here after that.", p)).into_any_element());
+        }
+        shown
+    }
+
     /// The screen while the machine doesn't know the phone: its user's
     /// password, once; `refused` when the last one was wrong.
     fn password_needed(&self, refused: bool, user: &str, p: &Palette, cx: &mut Context<Self>) -> Vec<AnyElement> {
@@ -102,13 +148,37 @@ impl MachineScreen {
         shown
     }
 
+    /// The screen while `ssh` asks `question` to reach the machine, on the one that
+    /// added it, named `through`; `refused` when the last answer wasn't right.
+    fn asking(&self, question: &Question, refused: bool, through: &str, p: &Palette, cx: &mut Context<Self>) -> Vec<AnyElement> {
+        let (label, action, said) = match question.secret {
+            true => ("Password", "Sign in", format!("{through} signs in with it, as ssh does there. It keeps it in memory while code-code runs there, and doesn't save it.")),
+            false => ("Answer", "Answer", format!("ssh asks it on {through}.")),
+        };
+        let answer = ui::card(p).child(ui::field(label, &self.password, true, p));
+        let mut shown = vec![ui::note(question.prompt.trim().to_owned(), p.foreground, p).into_any_element()];
+        shown.push(div().child(answer).child(ui::footnote(said, p)).into_any_element());
+        if refused {
+            shown.push(ui::note("The machine refused the password.", p.danger, p).into_any_element());
+        }
+        shown.push(ui::main_button("sign-in", action).on_click(cx.listener(|this, _, window, cx| this.sign_in(window, cx))).into_any_element());
+        shown
+    }
+
     /// The screen when the machine named `name` at `target` showed another
     /// host key than the one trusted for it.
-    fn untrusted(&self, untrusted: &Untrusted, name: &str, target: &Target, p: &Palette, cx: &mut Context<Self>) -> Vec<AnyElement> {
+    fn untrusted(&self, untrusted: &Untrusted, name: &str, target: &str, p: &Palette, cx: &mut Context<Self>) -> Vec<AnyElement> {
         let fingerprint = untrusted.fingerprint.clone();
         let said = format!("{name} ({target}) shows another host key than before. Someone may be in between: trust the new key only once you know why it changed (the machine was reinstalled, its SSH keys were made again).");
         let trust = ui::action("trust", "Trust the new key", false, p).on_click(cx.listener(move |this, _, _, cx| this.trust(fingerprint.clone(), cx)));
         vec![ui::note(said, p.danger, p).into_any_element(), ui::actions().child(trust).into_any_element()]
+    }
+
+    /// The buttons to edit and to forget machine `id`, which the user added on the phone.
+    fn actions(&self, id: String, p: &Palette, cx: &mut Context<Self>) -> AnyElement {
+        let forget = ui::icon_action("forget", gpui_kit_material::icons::Icon::new(IconName::X.path()), "Forget this machine", p, cx.listener(|this, _, _, cx| this.forget(cx)));
+        let edit = ui::icon_action("edit", gpui_kit_material::icons::Icon::new(IconName::SquarePen.path()), "Edit this machine", p, cx.listener(move |_, _, _, cx| cx.emit(Ask::EditMachine(id.clone()))));
+        h_flex().gap_2().child(edit).child(forget).into_any_element()
     }
 
     /// A note saying `said` in `color`, with a button to try again.
@@ -123,24 +193,27 @@ impl Render for MachineScreen {
     fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let p = Palette::of(cx);
         let machine = self.machine.read(cx);
-        let profile = machine.profile().clone();
+        let profile = machine.profile().cloned();
+        let (name, address) = (machine.name().to_owned(), machine.address(cx));
+        let through = machine.added_by(cx).map(str::to_owned);
         let connection = machine.connection().clone();
         let shown = match &connection {
-            Connection::Connecting => vec![ui::note(format!("Connecting to {}…", profile.target()), p.muted_foreground, &p).into_any_element()],
+            Connection::Connecting { banner } => self.connecting(&profile.as_ref().map_or_else(|| format!("{name} {address}"), |_| address.clone()), banner.as_deref(), connection.approval_link(), &p),
+            Connection::Asking { question, refused, .. } => self.asking(question, *refused, &through.unwrap_or_default(), &p, cx),
             Connection::Connected { .. } => Vec::new(),
-            Connection::Untrusted(untrusted) => self.untrusted(untrusted, &profile.name, &profile.target(), &p, cx),
-            Connection::PasswordNeeded { refused } => self.password_needed(*refused, &profile.user, &p, cx),
+            Connection::Untrusted(untrusted) => self.untrusted(untrusted, &name, &address, &p, cx),
+            Connection::PasswordNeeded { refused } => self.password_needed(*refused, profile.as_ref().map_or("", |profile| &profile.user), &p, cx),
             Connection::Unreachable { reason, retrying } => {
                 let again = if *retrying {
                     " Trying again…"
                 } else {
                     ""
                 };
-                self.retry(format!("{} isn't reachable: {reason}.{again}", profile.name), p.danger, &p)
+                self.retry(format!("{} isn't reachable: {reason}.{again}", name), p.danger, &p)
             }
         };
-        let forget = ui::icon_action("forget", gpui_kit_material::icons::Icon::new(IconName::X.path()), "Forget this machine", &p, cx.listener(|this, _, _, cx| this.forget(cx)));
-        let header = ui::header(Some(ui::back(cx)), profile.name.clone(), Some(forget.into_any_element()), &p);
+        let actions = profile.map(|profile| self.actions(profile.id, &p, cx));
+        let header = ui::header(Some(ui::back(cx)), name, actions, &p);
         let body = ui::page().children(shown).children(self.error.clone().map(|error| ui::note(error, p.danger, &p)));
         ui::screen("machine", header, body)
     }

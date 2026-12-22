@@ -9,7 +9,7 @@ use gpui_kit_material::motion::page_enter;
 use loft_protocol::ThreadId;
 
 use super::project::ProjectScreen;
-use super::{Phone, add, browse, create, file, machine, subagent, terminal, thread_form};
+use super::{Phone, browse, create, file, machine, machine_form, subagent, terminal, thread_form};
 use crate::machine::Machine;
 use crate::profiles::Place;
 use crate::tools::{Target, Terminal};
@@ -20,6 +20,8 @@ pub enum Ask {
     /// The screen below.
     Back,
     AddMachine,
+    /// The form that changes the name and address of a machine.
+    EditMachine(String),
     /// A machine was added: its screen, in place of the form, until it is online.
     Added(String),
     /// The screen of a machine not online yet: what keeps it from being.
@@ -139,7 +141,12 @@ impl Phone {
             Ask::ThreadConfigured => self.pop(cx),
             Ask::AddMachine => {
                 let fleet = self.fleet.clone();
-                self.push(cx.new(|cx| add::AddScreen::new(fleet, window, cx)), None, window, cx);
+                self.push(cx.new(|cx| machine_form::MachineFormScreen::add(fleet, window, cx)), None, window, cx);
+            }
+            Ask::EditMachine(id) => {
+                let fleet = self.fleet.clone();
+                let profile = fleet.read(cx).profiles().machine(&id)?.clone();
+                self.push_here(cx.new(|cx| machine_form::MachineFormScreen::edit(fleet, &profile, window, cx)), window, cx);
             }
             Ask::Added(machine) => {
                 self.pop(cx);
@@ -342,7 +349,7 @@ pub(super) fn follow_navigation<S: PhoneScreen>(machine: &Entity<Machine>, targe
             };
             if let Some((path, line, column)) = watch.next_location().await {
                 let _ = this.update(cx, |_, cx| {
-                    let machine = machine.read(cx).profile().id.clone();
+                    let machine = machine.read(cx).id().to_owned();
                     cx.emit(Ask::Navigate { machine, target: target.clone(), path: path.to_string_lossy().into_owned(), line, column });
                 });
                 return;

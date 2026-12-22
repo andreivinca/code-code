@@ -368,6 +368,7 @@ machine. Without it, a machine where none runs and none is on its `PATH` fails w
 | Tool | Arguments | Result |
 | --- | --- | --- |
 | `add_machine` | `host`, `program` | Adds the machine and shows it: its projects in the Projects panel, which follow the ones it has open from then on, and its Lead in the Lead panel. Returns its projects. |
+| `edit_machine` | `host`, `new_host`, `program` | Reaches a machine added at `new_host` from now on, once its code-code answered there; it keeps its place in the list. Returns its projects. |
 | `list_remote_directory` | `host`, `path` (default: the home folder) | The folders, and the files that open as projects, in a folder of a machine added. |
 | `open_remote_project` | `host`, `path` (absolute, there) | Opens the project in that machine's code-code and shows it here. Returns its `path`. |
 

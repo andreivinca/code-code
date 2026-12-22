@@ -170,7 +170,7 @@ impl FileScreen {
         let view = ui::header_button("view-file", IconName::File, "View file", p)
             .disabled(matches!(&self.shown, Shown::Diff { info, .. } if info.deleted))
             .on_click(cx.listener(|this, _, _, cx| {
-                let machine = this.machine.read(cx).profile().id.clone();
+                let machine = this.machine.read(cx).id().to_owned();
                 cx.emit(Ask::File { machine, target: this.target().cloned(), path: this.path.clone() });
             }));
         if matches!(&self.shown, Shown::Diff { info, .. } if info.context_lines.is_none()) {

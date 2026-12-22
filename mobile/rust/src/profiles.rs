@@ -5,6 +5,7 @@
 use std::path::{Path, PathBuf};
 
 use anyhow::Result;
+use code_code_core::machine_name::is_within;
 use code_code_core::plugin::remote::RemoteProjectInfo;
 use code_code_remote_client::ssh::Target;
 use serde::{Deserialize, Serialize};
@@ -29,6 +30,14 @@ pub struct Profile {
 }
 
 impl Profile {
+    /// Where it is on the network: its host, with the port unless it is SSH's own.
+    pub fn address(&self) -> String {
+        match self.port {
+            22 => self.host.clone(),
+            port => format!("{}:{port}", self.host),
+        }
+    }
+
     /// The account SSH signs in to.
     pub fn target(&self) -> Target {
         Target { host: self.host.clone(), port: self.port, user: self.user.clone() }
@@ -88,11 +97,12 @@ impl Profiles {
         })
     }
 
-    /// Forget machine `id`: only how to reach it, nothing on it changes.
+    /// Forget machine `id`, and with it those reached through it: only how to
+    /// reach them, nothing on them changes.
     pub fn remove(&mut self, id: &str) -> Result<()> {
         self.change(|saved| {
             saved.machines.retain(|profile| profile.id != id);
-            if saved.last.as_ref().is_some_and(|place| place.machine() == id) {
+            if saved.last.as_ref().is_some_and(|place| is_within(place.machine(), id)) {
                 saved.last = None;
             }
         })

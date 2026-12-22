@@ -139,7 +139,7 @@ impl PhoneScreen for ProjectScreen {
 impl ProjectScreen {
     /// The chat of `machine`'s Lead, in its home folder `home`, its threads kept in `chats`.
     pub(super) fn lead(machine: Entity<Machine>, home: String, chats: SharedChats, window: &mut Window, cx: &mut Context<Self>) -> Self {
-        let key = ChatKey::lead(&machine.read(cx).profile().id, home);
+        let key = ChatKey::lead(machine.read(cx).id(), home);
         let mut screen = Self::new(machine, key, None, chats);
         screen.show(Page::Chat, window, cx);
         screen
@@ -149,7 +149,7 @@ impl ProjectScreen {
     /// folder, its threads kept in `chats`; its explorer, changes and
     /// run in the bar.
     pub(super) fn project(machine: Entity<Machine>, project: RemoteProjectInfo, chats: SharedChats, draft: Option<Draft>, window: &mut Window, cx: &mut Context<Self>) -> Self {
-        let key = ChatKey::project(&machine.read(cx).profile().id, &project);
+        let key = ChatKey::project(machine.read(cx).id(), &project);
         let mut screen = Self::new(machine, key, Some(project), chats);
         screen.open_chat(draft, window, cx);
         screen

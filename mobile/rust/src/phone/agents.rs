@@ -21,7 +21,7 @@ use crate::profiles::Place;
 /// and when the fleet does.
 pub(super) struct AgentWatch {
     fleet: Entity<Fleet>,
-    /// By the machine's profile id.
+    /// By the machine's id.
     hosts: HashMap<String, Watched>,
 }
 
@@ -44,18 +44,17 @@ pub(super) struct MachineChat {
 impl MachineChat {
     /// The chats of `machine`: its projects', in its order, then its Lead's.
     pub fn all(machine: &Machine) -> Vec<Self> {
-        let profile = machine.profile();
-        let id = &profile.id;
+        let (id, name) = (machine.id(), machine.name());
         let projects = machine.connection().projects().iter().map(|project| Self {
-            title: format!("{} · {}", project.name, profile.name),
-            machine: profile.name.clone(),
-            place: Place::Project { machine: id.clone(), project: project.clone() },
+            title: format!("{} · {}", project.name, name),
+            machine: name.to_owned(),
+            place: Place::Project { machine: id.to_owned(), project: project.clone() },
             key: ChatKey::project(id, project),
         });
         let lead = machine.connection().lead_home().map(|home| Self {
-            title: format!("Lead · {}", profile.name),
-            machine: profile.name.clone(),
-            place: Place::Lead { machine: id.clone(), home: home.clone() },
+            title: format!("Lead · {name}"),
+            machine: name.to_owned(),
+            place: Place::Lead { machine: id.to_owned(), home: home.clone() },
             key: ChatKey::lead(id, home),
         });
         projects.chain(lead).collect()
@@ -85,14 +84,14 @@ impl AgentWatch {
         let mut online = HashSet::new();
         let mut new = Vec::new();
         for machine in self.fleet.read(cx).online(cx) {
-            let (id, connection) = (&machine.profile().id, machine.connection());
+            let (id, connection) = (machine.id(), machine.connection());
             let first_project = || Some(connection.projects().first()?.dir.to_string_lossy().into_owned());
             let Some(dir) = connection.lead_home().or_else(first_project) else {
                 continue;
             };
-            online.insert(id.clone());
+            online.insert(id.to_owned());
             if !self.hosts.contains_key(id) {
-                new.push((id.clone(), machine.place(), dir));
+                new.push((id.to_owned(), machine.place(), dir));
             }
         }
         self.hosts.retain(|machine, _| online.contains(machine));

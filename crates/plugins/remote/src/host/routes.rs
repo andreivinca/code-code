@@ -6,6 +6,7 @@ use std::rc::Rc;
 use std::time::Duration;
 
 use code_code_core::chat::ChatLink;
+use code_code_core::events::{Event, Question};
 use code_code_core::plugin::remote::{Connection, RemoteProjectInfo};
 use code_code_core::runtime;
 use code_code_remote_protocol::calls::{self, Call, Wait};
@@ -13,7 +14,7 @@ use code_code_remote_protocol::{self as protocol, Request, Response};
 use serde_json::Value;
 use smol::channel::{Receiver, Sender};
 
-use super::{Host, Then};
+use super::{Host, Then, TunnelRoute};
 use crate::connect::Ending;
 use crate::transport::Incoming;
 
@@ -87,14 +88,14 @@ impl Host {
         .detach();
     }
 
-    /// Open a tunnel to the code-code of `machine`, added there: what it says goes to
-    /// `to`, what comes from `outgoing` goes to it, and `opened` takes the tunnel's id.
-    pub(super) fn open_tunnel(self: &Rc<Self>, machine: &str, to: Sender<Incoming>, outgoing: Receiver<Value>, opened: Rc<Cell<Option<u64>>>) {
+    /// Open a tunnel to the code-code of `machine`, added there: what it says goes by
+    /// `route`, what comes from `outgoing` goes to it, and `opened` takes the tunnel's id.
+    pub(super) fn open_tunnel(self: &Rc<Self>, machine: &str, route: TunnelRoute, outgoing: Receiver<Value>, opened: Rc<Cell<Option<u64>>>) {
         if let Some(reason) = self.ended_because() {
-            let _ = to.try_send(Incoming::Ended(Ending::because(reason)));
+            let _ = route.to.try_send(Incoming::Ended(Ending::because(reason)));
             return;
         }
-        let answer = self.request_then(Request::OpenTunnel { machine: machine.to_string(), hello: protocol::hello() }, Then::OpenTunnel(to));
+        let answer = self.request_then(Request::OpenTunnel { machine: machine.to_string(), hello: protocol::hello() }, Then::OpenTunnel(route));
         let through = Rc::downgrade(self);
         let opened = Rc::downgrade(&opened);
         runtime::spawn(async move {
@@ -169,18 +170,40 @@ impl Host {
         .detach();
     }
 
-    /// The other machine answered the opening of a tunnel whose messages go `to`.
-    pub(super) fn on_tunnel_opened(&self, to: Sender<Incoming>, result: &Result<Response, String>) {
+    /// The other machine answered the opening of a tunnel whose messages go by `route`.
+    pub(super) fn on_tunnel_opened(&self, route: TunnelRoute, result: &Result<Response, String>) {
         match result {
             Ok(Response::Tunnel { tunnel }) => {
-                self.tunnels.borrow_mut().insert(*tunnel, to);
+                self.tunnels.borrow_mut().insert(*tunnel, route);
             }
             Ok(_) => {
-                let _ = to.try_send(Incoming::Ended(Ending::because("unexpected answer")));
+                let _ = route.to.try_send(Incoming::Ended(Ending::because("unexpected answer")));
             }
             Err(error) => {
-                let _ = to.try_send(Incoming::Ended(Ending::because(error.clone())));
+                let _ = route.to.try_send(Incoming::Ended(Ending::because(error.clone())));
             }
         }
+    }
+
+    /// `ssh` asks `prompt` there to reach the machine at the other end of `tunnel`: this
+    /// machine's user is asked, as for a machine added here, and the answer goes there.
+    pub(super) fn on_tunnel_asks(self: &Rc<Self>, tunnel: u64, prompt: String, secret: bool) {
+        let asked_for = self.tunnels.borrow().get(&tunnel).map(|route| (route.machine.clone(), route.declined.clone()));
+        let Some((machine, declined)) = asked_for else {
+            return;
+        };
+        let (question, answered) = Question::new(format!("ssh {machine}"), prompt, secret);
+        self.events.emit(Event::Ask(question));
+        let through = Rc::downgrade(self);
+        runtime::spawn(async move {
+            let answer = answered.recv().await.ok().flatten();
+            if answer.is_none() {
+                declined.set(true);
+            }
+            if let Some(through) = through.upgrade() && through.tunnels.borrow().contains_key(&tunnel) {
+                through.send_message(protocol::answer_tunnel(tunnel, answer));
+            }
+        })
+        .detach();
     }
 }

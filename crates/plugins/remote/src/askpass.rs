@@ -1,11 +1,13 @@
 //! Passwords for ssh, typed in the window. `ssh` runs code-code itself as its
 //! askpass helper (`SSH_ASKPASS`), as VS Code's Remote-SSH does; the helper hands
-//! ssh's prompt to the code-code that started ssh, which asks the user with an
-//! [`Event::Ask`] and sends the answer back for the helper to print.
+//! ssh's prompt to the code-code that started ssh, which asks the user, in its own
+//! window or, for a machine a client reaches through this one, on the client's
+//! side, and sends the answer back for the helper to print.
 //!
 //! A password that let ssh in is kept, in memory only, for the other `ssh`
-//! processes to the same machine (connecting takes a few, and the ports of pages
-//! it opens one each), so they do not ask again. It goes with the connection.
+//! processes to the same machine (connecting takes a few, the ports of pages it
+//! opens one each, and each client that reaches it through here), so they do not ask
+//! again. It is forgotten once ssh does not get in with it.
 //!
 //! A question the user declined ends the asking: the `ssh` processes of the
 //! connection get no answer from then on, and fail.
@@ -19,7 +21,7 @@ use std::rc::Rc;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex, PoisonError};
 
-use code_code_core::events::{Event, Events, Question};
+use code_code_core::events::Question;
 use code_code_core::runtime;
 use code_code_remote_protocol::endpoint::new_token;
 use serde::{Deserialize, Serialize};
@@ -62,20 +64,47 @@ pub(crate) struct Askpass {
     closed: Arc<AtomicBool>,
 }
 
-/// The passwords typed for one machine; any thread can say that ssh got in with them.
+/// The passwords ssh got into one machine with, which every connection to it shares.
 #[derive(Clone, Default)]
+pub(crate) struct KnownPasswords(Answers);
+
+/// The passwords one connection gives ssh; any thread can say whether ssh got in with them.
+#[derive(Clone)]
 pub(crate) struct Passwords {
     /// Typed since ssh last got in.
     tried: Answers,
     /// Those ssh got in with.
-    known: Answers,
+    known: KnownPasswords,
+    /// Whether ssh was given one of `known` since it last got in.
+    reused: Arc<AtomicBool>,
 }
 
 impl Passwords {
+    fn new(known: KnownPasswords) -> Self {
+        Self { tried: Answers::default(), known, reused: Arc::default() }
+    }
+
+    /// The password ssh got in with before when it asked `prompt`, given to it again.
+    fn reuse(&self, prompt: &str) -> Option<String> {
+        let password = lock(&self.known.0).get(prompt).cloned()?;
+        self.reused.store(true, Ordering::Relaxed);
+        Some(password)
+    }
+
     /// ssh got in: the passwords typed for it were right.
     pub(crate) fn accepted(&self) {
         let tried = std::mem::take(&mut *lock(&self.tried));
-        lock(&self.known).extend(tried);
+        lock(&self.known.0).extend(tried);
+        self.reused.store(false, Ordering::Relaxed);
+    }
+
+    /// ssh did not get in: the passwords it was given, typed or known, are not right,
+    /// and the next connection asks for them.
+    pub(crate) fn refused(&self) {
+        lock(&self.tried).clear();
+        if self.reused.swap(false, Ordering::Relaxed) {
+            lock(&self.known.0).clear();
+        }
     }
 }
 
@@ -84,8 +113,9 @@ fn lock(answers: &Answers) -> std::sync::MutexGuard<'_, HashMap<String, String>>
 }
 
 impl Askpass {
-    /// Take the prompts of the `ssh` processes to `machine`, asking through `events`.
-    pub(crate) fn start(machine: &str, events: &Events) -> std::io::Result<Self> {
+    /// Take the prompts of the `ssh` processes to `machine`, putting those that `known`
+    /// does not answer to the user with `put`.
+    pub(crate) fn start(machine: &str, known: KnownPasswords, put: impl Fn(Question) + 'static) -> std::io::Result<Self> {
         let listener = TcpListener::bind(("127.0.0.1", 0))?;
         let port = listener.local_addr()?.port();
         let (token, closed) = (new_token(), Arc::new(AtomicBool::new(false)));
@@ -102,8 +132,8 @@ impl Askpass {
                 }
             }
         });
-        let (passwords, declined) = (Passwords::default(), Rc::new(Cell::new(false)));
-        let (title, events, typed, refused) = (format!("ssh {machine}"), events.clone(), passwords.clone(), declined.clone());
+        let (passwords, declined) = (Passwords::new(known), Rc::new(Cell::new(false)));
+        let (title, typed, refused) = (format!("ssh {machine}"), passwords.clone(), declined.clone());
         runtime::spawn(async move {
             while let Ok(Asked { prompt, answer }) = asked.recv().await {
                 if refused.get() {
@@ -111,13 +141,12 @@ impl Askpass {
                     continue;
                 }
                 let secret = is_secret(&prompt);
-                let known = lock(&typed.known).get(&prompt).cloned();
-                if let (true, Some(password)) = (secret, known) {
+                if secret && let Some(password) = typed.reuse(&prompt) {
                     let _ = answer.try_send(Some(password));
                     continue;
                 }
                 let (question, answered) = Question::new(title.clone(), prompt.clone(), secret);
-                events.emit(Event::Ask(question));
+                put(question);
                 let given = answered.recv().await.ok().flatten();
                 if given.is_none() {
                     refused.set(true);
@@ -235,25 +264,37 @@ fn ask(handle: &str, prompt: &str) -> anyhow::Result<Option<String>> {
 
 #[cfg(test)]
 mod tests {
-    use code_code_core::events::{Event, Events};
+    use code_code_core::events::Question;
     use code_code_core::runtime;
+    use smol::channel::{Receiver, unbounded};
 
-    use super::{Askpass, ask, is_secret};
+    use super::{Askpass, KnownPasswords, ask, is_secret};
+
+    /// Where ssh to `me@machine` asks, knowing `known`, and the questions put to the user.
+    fn asking(known: &KnownPasswords) -> (Askpass, Receiver<Question>) {
+        let (put, asked) = unbounded();
+        let askpass = Askpass::start("me@machine", known.clone(), move |question| {
+            let _ = put.try_send(question);
+        });
+        (askpass.unwrap(), asked)
+    }
+
+    /// What ssh is answered when it asks `askpass` for the password.
+    async fn password(askpass: &Askpass) -> Option<String> {
+        let handle = askpass.handle();
+        runtime::background(move || ask(&handle, "me@machine's password: ").unwrap()).await
+    }
 
     #[test]
     fn the_user_answers_the_helper_and_a_right_password_is_not_asked_again() {
         runtime::block_on(async {
-            let events = Events::default();
-            let asked = events.subscribe();
-            let askpass = Askpass::start("me@machine", &events).unwrap();
+            let (askpass, asked) = asking(&KnownPasswords::default());
             let handle = askpass.handle();
             let helper = runtime::background({
                 let handle = handle.clone();
                 move || ask(&handle, "me@machine's password: ").unwrap()
             });
-            let Ok(Event::Ask(question)) = asked.recv().await else {
-                panic!("no question");
-            };
+            let question = asked.recv().await.unwrap();
             assert_eq!((question.title.as_str(), question.secret), ("ssh me@machine", true));
             question.answer(Some("hunter2".into()));
             assert_eq!(helper.await.as_deref(), Some("hunter2"));
@@ -265,20 +306,38 @@ mod tests {
         });
     }
 
+    /// A password typed for one connection lets the next ones in, until it no longer does.
+    #[test]
+    fn a_known_password_is_shared_until_ssh_does_not_get_in_with_it() {
+        runtime::block_on(async {
+            let known = KnownPasswords::default();
+            let (first, asked) = asking(&known);
+            let answering = async { asked.recv().await.unwrap().answer(Some("hunter2".into())) };
+            let (given, ()) = smol::future::zip(password(&first), answering).await;
+            assert_eq!(given.as_deref(), Some("hunter2"));
+            first.passwords().accepted();
+            drop(first);
+
+            let (second, asked) = asking(&known);
+            assert_eq!(password(&second).await.as_deref(), Some("hunter2"));
+            assert!(asked.try_recv().is_err());
+            second.passwords().refused();
+            let answering = async { asked.recv().await.unwrap().answer(Some("changed".into())) };
+            let (given, ()) = smol::future::zip(password(&second), answering).await;
+            assert_eq!(given.as_deref(), Some("changed"));
+        });
+    }
+
     #[test]
     fn once_the_user_declines_nothing_more_is_asked() {
         runtime::block_on(async {
-            let events = Events::default();
-            let asked = events.subscribe();
-            let askpass = Askpass::start("me@machine", &events).unwrap();
+            let (askpass, asked) = asking(&KnownPasswords::default());
             let handle = askpass.handle();
             let helper = runtime::background({
                 let handle = handle.clone();
                 move || ask(&handle, "me@machine's password: ").unwrap()
             });
-            let Ok(Event::Ask(question)) = asked.recv().await else {
-                panic!("no question");
-            };
+            let question = asked.recv().await.unwrap();
             question.answer(None);
             assert_eq!(helper.await, None);
             assert!(askpass.declined());
@@ -292,7 +351,7 @@ mod tests {
     #[test]
     fn a_wrong_token_gets_no_answer() {
         runtime::block_on(async {
-            let askpass = Askpass::start("me@machine", &Events::default()).unwrap();
+            let (askpass, _asked) = asking(&KnownPasswords::default());
             let handle = format!("{} not-the-token", askpass.port);
             assert!(runtime::background(move || ask(&handle, "password: ")).await.is_err());
         });

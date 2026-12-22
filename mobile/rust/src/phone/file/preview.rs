@@ -107,7 +107,7 @@ impl FileScreen {
         let Shown::File(file) = &mut self.shown else {
             return;
         };
-        let key = format!("file/{}/{}", self.machine.read(cx).profile().id, self.path);
+        let key = format!("file/{}/{}", self.machine.read(cx).id(), self.path);
         file.browser_error = match crate::page_server::serve(&key, file.editor.read(cx).value().to_string(), cx) {
             Ok(url) => {
                 cx.open_url(&url);
@@ -121,7 +121,7 @@ impl FileScreen {
 
 impl markdown::Host for FileScreen {
     fn open_link(&mut self, path: PathBuf, _: &mut Window, cx: &mut Context<Self>) {
-        let machine = self.machine.read(cx).profile().id.clone();
+        let machine = self.machine.read(cx).id().to_owned();
         cx.emit(Ask::File { machine, target: self.target().cloned(), path: path.to_string_lossy().into_owned() });
     }
 

@@ -37,6 +37,10 @@ pub trait RemotePlugin {
     /// The palette steps that find a machine and connect to it.
     fn add_flow(&self, events: &Events) -> Box<dyn Flow>;
 
+    /// The palette steps that change how the machine added as `machine` is reached,
+    /// ending with [`Found::Edited`].
+    fn edit_flow(&self, machine: &str, events: &Events) -> Box<dyn Flow>;
+
     /// A machine as [`RemoteMachine::saved`] described it, not connected yet.
     fn restore_machine(&self, saved: &Value, events: &Events) -> anyhow::Result<Rc<dyn RemoteMachine>>;
 
@@ -100,6 +104,8 @@ pub struct AgentToolReply {
 pub enum Found {
     /// A machine, to add to the machines and show.
     Machine(Rc<dyn RemoteMachine>),
+    /// The machine added as `was`, reached as `machine` from now on.
+    Edited { was: String, machine: Rc<dyn RemoteMachine> },
     /// Projects of a machine already added, to show the first of.
     Projects(Vec<RemoteProject>),
 }

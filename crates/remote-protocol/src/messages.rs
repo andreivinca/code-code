@@ -15,7 +15,7 @@ use crate::screen;
 use crate::text::TextDelta;
 use crate::version::Peer;
 #[cfg(doc)]
-use crate::version::THREADS;
+use crate::version::{THREADS, TUNNEL_QUESTIONS};
 use crate::wire::plain;
 use crate::workspace::WorkspaceUpdate;
 
@@ -32,6 +32,9 @@ pub enum ClientMessage {
     Tunnel { tunnel: u64, message: Value },
     /// The client is done with tunnel `tunnel`.
     CloseTunnel { tunnel: u64 },
+    /// The user's answer to what tunnel `tunnel` asked last
+    /// ([`ServerMessage::TunnelAsks`]); `None` declines it, and all it would ask after.
+    AnswerTunnel { tunnel: u64, answer: Option<String> },
     /// A frame of the agent-chat host's protocol for the host at the other end of chat `chat`.
     Chat { chat: u64, frame: String },
     /// The client is done with chat `chat`.
@@ -125,7 +128,9 @@ pub enum Request {
     /// Answers [`Response::Tunnel`]: connect to the code-code of `machine`, added
     /// there, saying `hello` first. What it says comes as [`ServerMessage::Tunnelled`],
     /// and [`ClientMessage::Tunnel`] says something to it: the client talks to it
-    /// through the server, as the server reaches it.
+    /// through the server, as the server reaches it. What `ssh` asks there on the way
+    /// comes as [`ServerMessage::TunnelAsks`], for a client of protocol
+    /// [`TUNNEL_QUESTIONS`]; for an older one it goes unanswered.
     OpenTunnel { machine: String, hello: Value },
     /// Answers [`Response::Chat`]: connect to the agent-chat host there, which runs the
     /// agents of its projects, starting it when none runs. Its frames come as
@@ -163,6 +168,11 @@ pub enum ServerMessage {
     /// Tunnel `tunnel` closed: its connection ended, for `reason`. `program_missing`
     /// says it ended because that machine has no code-code where it was looked for.
     TunnelEnded { tunnel: u64, reason: String, program_missing: bool },
+    /// `ssh` asks `prompt` there to reach the machine at the other end of tunnel
+    /// `tunnel`, for the client's user to answer ([`ClientMessage::AnswerTunnel`]):
+    /// one question at a time. `secret` says the answer is typed hidden. Since protocol
+    /// [`TUNNEL_QUESTIONS`].
+    TunnelAsks { tunnel: u64, prompt: String, secret: bool },
     /// A frame the agent-chat host at the other end of chat `chat` said.
     ChatFrame { chat: u64, frame: String },
     /// Chat `chat` closed: the host's connection ended.
@@ -252,6 +262,11 @@ pub fn close_tunnel(tunnel: u64) -> Value {
     plain(&ClientMessage::CloseTunnel { tunnel })
 }
 
+/// [`ClientMessage::AnswerTunnel`], as it goes on the wire.
+pub fn answer_tunnel(tunnel: u64, answer: Option<String>) -> Value {
+    plain(&ClientMessage::AnswerTunnel { tunnel, answer })
+}
+
 /// [`ServerMessage::Tunnelled`], as it goes on the wire.
 pub fn tunnelled(tunnel: u64, message: Value) -> Value {
     plain(&ServerMessage::Tunnelled { tunnel, message })
@@ -260,6 +275,11 @@ pub fn tunnelled(tunnel: u64, message: Value) -> Value {
 /// [`ServerMessage::TunnelEnded`], as it goes on the wire.
 pub fn tunnel_ended(tunnel: u64, reason: String, program_missing: bool) -> Value {
     plain(&ServerMessage::TunnelEnded { tunnel, reason, program_missing })
+}
+
+/// [`ServerMessage::TunnelAsks`], as it goes on the wire.
+pub fn tunnel_asks(tunnel: u64, prompt: String, secret: bool) -> Value {
+    plain(&ServerMessage::TunnelAsks { tunnel, prompt, secret })
 }
 
 /// [`ClientMessage::Chat`], as it goes on the wire.

@@ -84,12 +84,17 @@ fn as_device(key: &DeviceKey) -> Credentials<'_> {
     Credentials { key, name: "test", password: None }
 }
 
+/// Where banners go that a test doesn't read.
+fn unread() -> mpsc::UnboundedSender<String> {
+    mpsc::unbounded_channel().0
+}
+
 #[tokio::test]
 #[ignore = "needs OpenSSH's sshd: cargo test -p code-code-remote-client -- --ignored"]
 async fn a_new_machine_is_trusted_and_its_fingerprint_given_to_keep() {
     let key = DeviceKey::generate().unwrap();
     let sshd = Sshd::start(&[&key]);
-    let (mut stream, _, fingerprint) = exec(&sshd.target, as_device(&key), None, "cat").await.unwrap();
+    let (mut stream, _, fingerprint) = exec(&sshd.target, as_device(&key), None, "cat", unread()).await.unwrap();
     assert_eq!(fingerprint, sshd.fingerprint());
     stream.write_all(b"ping\n").await.unwrap();
     let mut echoed = [0u8; 5];
@@ -103,7 +108,7 @@ async fn a_changed_host_key_is_refused() {
     let key = DeviceKey::generate().unwrap();
     let sshd = Sshd::start(&[&key]);
     let pinned = "SHA256:AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA";
-    let err = exec(&sshd.target, as_device(&key), Some(pinned), "cat").await.err().unwrap();
+    let err = exec(&sshd.target, as_device(&key), Some(pinned), "cat", unread()).await.err().unwrap();
     assert_eq!(err.downcast_ref::<Untrusted>(), Some(&Untrusted { fingerprint: sshd.fingerprint(), pinned: pinned.into() }));
     assert!(err.to_string().contains("changed"));
 }
@@ -114,7 +119,7 @@ async fn a_device_the_machine_does_not_list_needs_the_password() {
     let listed = DeviceKey::generate().unwrap();
     let sshd = Sshd::start(&[&listed]);
     let other = DeviceKey::generate().unwrap();
-    let err = exec(&sshd.target, as_device(&other), None, "cat").await.err().unwrap();
+    let err = exec(&sshd.target, as_device(&other), None, "cat", unread()).await.err().unwrap();
     assert_eq!(err.downcast_ref::<PasswordNeeded>(), Some(&PasswordNeeded { refused: false, fingerprint: sshd.fingerprint() }), "{err:#}");
 }
 
@@ -123,7 +128,7 @@ async fn a_device_the_machine_does_not_list_needs_the_password() {
 async fn a_machine_without_code_code_says_so() {
     let key = DeviceKey::generate().unwrap();
     let sshd = Sshd::start(&[&key]);
-    let err = connect(&sshd.target, as_device(&key), Some(&sshd.fingerprint()), "no-such-program-code-code-test").await.err().unwrap().to_string();
+    let err = connect(&sshd.target, as_device(&key), Some(&sshd.fingerprint()), "no-such-program-code-code-test", unread()).await.err().unwrap().to_string();
     assert!(err.contains("isn't on the PATH"), "{err}");
 }
 
@@ -146,11 +151,46 @@ async fn the_code_code_running_there_is_reached_at_its_port() {
         says.send(json!({ "Welcome": { "version": "test", "frontend": 1, "computer": "me@running", "protocol": PROTOCOL } })).await.unwrap();
         (token, hello, heard)
     });
-    let reached = connect(&sshd.target, as_device(&key), Some(&sshd.fingerprint()), "no-such-program-code-code-test").await.unwrap();
+    let reached = connect(&sshd.target, as_device(&key), Some(&sshd.fingerprint()), "no-such-program-code-code-test", unread()).await.unwrap();
     assert_eq!(reached.session.welcome().computer, "me@running");
     let (token, hello, _heard) = running.await.unwrap();
     assert_eq!(token, "t0ken\n");
     assert_eq!(hello["Hello"]["protocol"], json!(PROTOCOL));
+}
+
+/// A server that lets a device in by its address, saying where it is approved, as
+/// Tailscale SSH does: it takes neither a key nor a password.
+struct KnowsAddresses;
+
+/// What it says before it lets the device in.
+const APPROVE: &str = "# To authenticate, visit: https://login.example.com/a/1";
+
+impl russh::server::Handler for KnowsAddresses {
+    type Error = russh::Error;
+
+    async fn authentication_banner(&mut self) -> Result<Option<String>, Self::Error> {
+        Ok(Some(APPROVE.to_owned()))
+    }
+
+    async fn auth_none(&mut self, _: &str) -> Result<russh::server::Auth, Self::Error> {
+        Ok(russh::server::Auth::Accept)
+    }
+}
+
+#[tokio::test]
+async fn a_machine_that_knows_the_device_by_its_address_lets_it_in_and_its_banner_is_heard() {
+    let key = DeviceKey::generate().unwrap();
+    let config = russh::server::Config { keys: vec![DeviceKey::generate().unwrap().0], ..Default::default() };
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let target = Target { host: "127.0.0.1".into(), port: listener.local_addr().unwrap().port(), user: "me".into() };
+    tokio::spawn(async move {
+        let (stream, _) = listener.accept().await.unwrap();
+        russh::server::run_stream(Arc::new(config), stream, KnowsAddresses).await.unwrap().await
+    });
+    let (banners, mut said) = mpsc::unbounded_channel();
+    let signed_in = tokio::time::timeout(Duration::from_secs(10), sign_in(&target, as_device(&key), None, banners)).await;
+    signed_in.expect("the device wasn't let in").unwrap();
+    assert_eq!(said.try_recv().as_deref(), Ok(APPROVE));
 }
 
 /// `authorized_keys` in `home` after [`ADD_KEY`] read `line`.

@@ -207,7 +207,7 @@ impl RunView {
 
     /// Show `terminal` on a screen of its own.
     fn show_terminal(&self, terminal: Terminal, cx: &mut Context<Self>) {
-        let machine = self.machine.read(cx).profile().id.clone();
+        let machine = self.machine.read(cx).id().to_owned();
         cx.emit(Ask::Terminal { machine, target: self.target.clone(), terminal });
     }
 

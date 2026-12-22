@@ -29,12 +29,14 @@ impl Shell {
     }
 
     /// The command that prints the endpoint file, where [`Endpoint`](crate::endpoint::Endpoint) puts it there.
+    /// An SSH session may lack the `XDG_RUNTIME_DIR` the code-code running there has
+    /// (Tailscale SSH's do), so its usual place is read then.
     pub fn read_endpoint(self) -> &'static str {
         match self {
             Shell::Pwsh => "Get-Content -Raw -LiteralPath (Join-Path $env:LOCALAPPDATA 'code-code\\remote.json')",
             Shell::Cmd => "type \"%LOCALAPPDATA%\\code-code\\remote.json\"",
             Shell::Posix => {
-                "cat \"$XDG_RUNTIME_DIR/code-code/remote.json\" 2>/dev/null || cat \"${XDG_DATA_HOME:-$HOME/.local/share}/code-code/remote.json\" 2>/dev/null || cat \"$HOME/Library/Application Support/code-code/remote.json\""
+                "cat \"${XDG_RUNTIME_DIR:-/run/user/$(id -u)}/code-code/remote.json\" 2>/dev/null || cat \"${XDG_DATA_HOME:-$HOME/.local/share}/code-code/remote.json\" 2>/dev/null || cat \"$HOME/Library/Application Support/code-code/remote.json\""
             }
         }
     }

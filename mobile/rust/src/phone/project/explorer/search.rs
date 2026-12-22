@@ -89,7 +89,7 @@ impl ExplorerView {
         if found.files.is_empty() {
             return vec![ui::note("Nothing found.", p.muted_foreground, p).into_any_element()];
         }
-        let machine = self.machine.read(cx).profile().id.clone();
+        let machine = self.machine.read(cx).id().to_owned();
         let dir = self.target.dir();
         let mut groups = Vec::new();
         for (file_ix, file) in found.files.iter().enumerate() {

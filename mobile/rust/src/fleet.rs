@@ -1,5 +1,6 @@
 //! The machines the phone knows: their profiles, kept, and the connections
-//! to them, kept up while the app runs.
+//! to them, kept up while the app runs; and, reached through those, the
+//! machines that they added, connected to once the user opens them.
 
 use std::cell::RefCell;
 use std::collections::HashMap;
@@ -8,6 +9,7 @@ use std::sync::Arc;
 
 use agent_chat_ui::host::Runtime;
 use anyhow::Result;
+use code_code_core::machine_name::{added_here, is_within, joined, own_name, reached_through};
 use gpui_kit::{App, AppContext as _, Context, Entity, Subscription};
 
 use crate::chats::{Chats, SharedChats};
@@ -22,7 +24,7 @@ pub struct Fleet {
     dial: Arc<dyn Dial>,
     /// Where the work with the machines runs.
     runtime: Runtime,
-    /// The machines connected to since the app started, by profile id.
+    /// The machines connected to since the app started, by id ([`Machine::id`]).
     machines: HashMap<String, Joined>,
 }
 
@@ -38,7 +40,7 @@ impl Fleet {
     /// The machines of `profiles`, reached through `dial` on `runtime`, with
     /// the `chats` of their folders.
     pub fn new(profiles: Profiles, mut chats: Chats, dial: Arc<dyn Dial>, runtime: Runtime) -> Self {
-        if let Err(err) = chats.forget_unknown(|machine| profiles.machine(machine).is_some()) {
+        if let Err(err) = chats.forget_unknown(|machine| profiles.machine(added_here(machine)).is_some()) {
             tracing::warn!("couldn't forget the chats of the machines forgotten: {err:#}");
         }
         Self { profiles, chats: Rc::new(RefCell::new(chats)), dial, runtime, machines: HashMap::new() }
@@ -58,12 +60,28 @@ impl Fleet {
         self.machines.get(id).map(|joined| &joined.machine)
     }
 
-    /// The machines online now, in the order of the list of them.
+    /// The machines online now, in the order of the list of them, each followed
+    /// by those reached through it.
     pub fn online<'a>(&'a self, cx: &'a App) -> impl Iterator<Item = &'a Machine> {
-        self.profiles.machines().iter().filter_map(|profile| Some(self.connected(&profile.id)?.read(cx))).filter(|machine| machine.connection().is_online())
+        let mut online = Vec::new();
+        for profile in self.profiles.machines() {
+            self.add_online(&profile.id, &mut online, cx);
+        }
+        online.into_iter()
     }
 
-    /// Connect to every machine, as the list of them shows them all.
+    /// Add machine `id` to `online` when it is online, then those reached through it.
+    fn add_online<'a>(&'a self, id: &str, online: &mut Vec<&'a Machine>, cx: &'a App) {
+        let Some(machine) = self.connected(id).map(|machine| machine.read(cx)).filter(|machine| machine.connection().is_online()) else {
+            return;
+        };
+        online.push(machine);
+        for name in machine.connection().machines() {
+            self.add_online(&joined(id, name), online, cx);
+        }
+    }
+
+    /// Connect to every machine added on the phone, as the list of them shows them all.
     pub fn connect_all(&mut self, cx: &mut Context<Self>) {
         let ids: Vec<String> = self.profiles.machines().iter().map(|profile| profile.id.clone()).collect();
         for id in ids {
@@ -71,18 +89,62 @@ impl Fleet {
         }
     }
 
-    /// Machine `id`, connecting to it the first time; `None` when no profile has the id.
+    /// Machine `id`, connecting to it the first time, and to the machines it is
+    /// reached through; `None` when no profile has the id, or the machine it is
+    /// reached through says it has no such machine.
     pub fn machine(&mut self, id: &str, cx: &mut Context<Self>) -> Option<Entity<Machine>> {
         if let Some(joined) = self.machines.get(id) {
             return Some(joined.machine.clone());
         }
-        let profile = self.profiles.machine(id)?.clone();
-        let (dial, runtime) = (self.dial.clone(), self.runtime.clone());
-        let machine = cx.new(|cx| Machine::new(profile, dial, runtime, cx));
+        let runtime = self.runtime.clone();
+        let machine = match reached_through(id) {
+            Some(through) => {
+                let through = self.machine(through, cx)?;
+                let name = own_name(id).to_owned();
+                if !may_have(&through, &name, cx) {
+                    return None;
+                }
+                cx.new(|cx| Machine::through(through, id.to_owned(), name, runtime, cx))
+            }
+            None => {
+                let (profile, dial) = (self.profiles.machine(id)?.clone(), self.dial.clone());
+                cx.new(|cx| Machine::new(profile, dial, runtime, cx))
+            }
+        };
         let pinned = cx.subscribe(&machine, |fleet, machine, Pinned(fingerprint), cx| fleet.pin(&machine, fingerprint, cx));
-        let changed = cx.observe(&machine, |_, _, cx| cx.notify());
+        let changed = cx.observe(&machine, |fleet, machine, cx| {
+            fleet.drop_removed(&machine, cx);
+            cx.notify();
+        });
         self.machines.insert(id.to_owned(), Joined { machine: machine.clone(), _pinned: pinned, _changed: changed });
         Some(machine)
+    }
+
+    /// Let go of the machines that were reached through `machine` and that it
+    /// says it no longer has.
+    fn drop_removed(&mut self, machine: &Entity<Machine>, cx: &mut Context<Self>) {
+        let id = machine.read(cx).id();
+        let removed: Vec<String> = self
+            .machines
+            .keys()
+            .filter(|reached| reached_through(reached) == Some(id) && !may_have(machine, own_name(reached), cx))
+            .cloned()
+            .collect();
+        for id in removed {
+            self.let_go(&id, "it was removed from the machine that added it", cx);
+        }
+    }
+
+    /// End the connection of machine `id`, for `reason`, and those of the
+    /// machines reached through it.
+    fn let_go(&mut self, id: &str, reason: &str, cx: &mut Context<Self>) {
+        let gone: Vec<String> = self.machines.keys().filter(|reached| is_within(reached, id)).cloned().collect();
+        for id in gone {
+            if let Some(joined) = self.machines.remove(&id) {
+                joined.machine.update(cx, |machine, cx| machine.close(reason, cx));
+            }
+            agent_chat_ui::host::forget_remote(&id);
+        }
     }
 
     /// Keep `profile`, a new machine's or a changed one's, and connect to it,
@@ -102,7 +164,7 @@ impl Fleet {
     /// Keep `fingerprint` as `machine`'s host key, which it showed first; the
     /// connection goes on once it is kept, and stops when it can't be.
     fn pin(&mut self, machine: &Entity<Machine>, fingerprint: &str, cx: &mut Context<Self>) {
-        let id = machine.read(cx).profile().id.clone();
+        let id = machine.read(cx).id().to_owned();
         let Some(profile) = self.profiles.machine(&id) else {
             return;
         };
@@ -124,16 +186,13 @@ impl Fleet {
         self.put(trusted, cx)
     }
 
-    /// Forget machine `id`, its chats' threads too, and end its connection,
-    /// the chats and watches through it with it; nothing changes on it. When
+    /// Forget machine `id` and those reached through it, their chats' threads
+    /// too, and end their connections, the chats and watches through them with them; nothing changes on it. When
     /// the phone can't write that it forgot the machine, it keeps it, connected;
     /// its chats' threads that can't be forgotten now are at the next start.
     pub fn forget(&mut self, id: &str, cx: &mut Context<Self>) -> Result<()> {
         self.profiles.remove(id)?;
-        if let Some(joined) = self.machines.remove(id) {
-            joined.machine.update(cx, |machine, cx| machine.close(cx));
-        }
-        agent_chat_ui::host::forget_remote(id);
+        self.let_go(id, "the machine was forgotten", cx);
         if let Err(err) = self.chats.borrow_mut().forget(id) {
             tracing::warn!("couldn't forget the chats of {id} now, they are at the next start: {err:#}");
         }
@@ -155,4 +214,11 @@ impl Fleet {
             joined.machine.update(cx, |machine, cx| machine.resume(cx));
         }
     }
+}
+
+/// Whether `machine` may have added one named `name`: it says it did, or it
+/// isn't online to say.
+fn may_have(machine: &Entity<Machine>, name: &str, cx: &App) -> bool {
+    let connection = machine.read(cx).connection();
+    !connection.is_online() || connection.machines().iter().any(|added| added == name)
 }

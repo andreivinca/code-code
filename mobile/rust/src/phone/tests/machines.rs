@@ -124,6 +124,74 @@ fn a_long_press_on_a_machine_offers_to_remove_it(cx: &mut TestAppContext) {
     assert!(fixture.phone.read_with(cx, |phone, cx| phone.fleet().read(cx).profiles().machines().is_empty()));
 }
 
+/// The address of the machine as the phone keeps it.
+fn kept_host(fixture: &Fixture, cx: &mut TestAppContext) -> (String, Option<String>) {
+    fixture.phone.read_with(cx, |phone, cx| {
+        let profile = phone.fleet().read(cx).profiles().machine(&fixture.profile.id).unwrap().clone();
+        (profile.host, profile.fingerprint)
+    })
+}
+
+#[gpui_kit::test]
+fn a_long_press_on_a_machine_offers_to_edit_its_address(cx: &mut TestAppContext) {
+    let fixture = Fixture::for_navigation(cx);
+    fixture.wait(fixture.of_machine("{id}-project-0"), false, cx);
+    fixture.long_press(fixture.of_machine("machine-{id}"), cx);
+    fixture.tap_label("Edit Scripted", cx);
+    fixture.wait("save", false, cx);
+    let host = cx.update_window(fixture.window, |_, window, cx| {
+        for _ in 0..12 {
+            window.focus_next(cx);
+            window.render_frame(cx);
+            if let Some(AnyInputState::Input(input)) = window.focused_input(cx)
+                && input.read(cx).value() == "scripted.lan"
+            {
+                input.update(cx, |input, cx| input.set_value("10.0.0.2", window, cx));
+                return true;
+            }
+        }
+        false
+    });
+    assert!(host.unwrap(), "the form doesn't show the address");
+    fixture.tap("save", cx);
+    fixture.wait("save", true, cx);
+    fixture.wait(fixture.of_machine("{id}-project-0"), false, cx);
+    assert_eq!(kept_host(&fixture, cx), ("10.0.0.2".into(), Some(FINGERPRINT.into())));
+}
+
+/// The form stays while the machine it edits comes online behind it.
+#[gpui_kit::test]
+fn a_machine_reached_meanwhile_does_not_close_the_form_that_edits_it(cx: &mut TestAppContext) {
+    let fixture = Fixture::start(cx, Layout::Phone, Some(FINGERPRINT), Some("secret"), |_| None);
+    fixture.tap(fixture.of_machine("machine-{id}"), cx);
+    fixture.wait("sign-in", false, cx);
+    fixture.tap("edit", cx);
+    fixture.wait("save", false, cx);
+    fixture.phone.update(cx, |phone, cx| {
+        let machine = phone.fleet().read(cx).connected(&fixture.profile.id).unwrap().clone();
+        machine.update(cx, |machine, cx| machine.sign_in("secret".into(), cx));
+    });
+    fixture.wait_connection("online", Connection::is_online, cx);
+    assert!(fixture.shows(&"save".into(), cx), "the form left while the user filled it in");
+    assert!(fixture.back(cx));
+    fixture.wait(fixture.of_machine("{id}-project-0"), false, cx);
+}
+
+/// Tailscale SSH lets a device in once the user approved it at a link.
+#[gpui_kit::test]
+fn a_machine_that_waits_to_be_approved_shows_its_link(cx: &mut TestAppContext) {
+    let fixture = Fixture::start(cx, Layout::Phone, Some(FINGERPRINT), Some("secret"), |_| None);
+    let approved = fixture.machine.ask_approval("# To authenticate, visit: https://login.example.com/a/1");
+    fixture.tap(fixture.of_machine("machine-{id}"), cx);
+    fixture.wait("sign-in", false, cx);
+    fixture.type_text("secret", cx);
+    fixture.tap("sign-in", cx);
+    fixture.tap("approve", cx);
+    assert_eq!(cx.opened_url().as_deref(), Some("https://login.example.com/a/1"));
+    approved.notify_one();
+    fixture.wait(fixture.of_machine("{id}-project-0"), false, cx);
+}
+
 #[gpui_kit::test]
 fn back_returns_to_the_projects_where_pressed_twice_it_closes_the_app(cx: &mut TestAppContext) {
     let fixture = Fixture::start(cx, Layout::Phone, Some(FINGERPRINT), None, |_| None);
@@ -293,4 +361,181 @@ fn machines_of_the_same_name_are_routed_apart(cx: &mut TestAppContext) {
         })
     });
     assert_eq!(routes, [Some(fixture.profile.id.clone()), Some(twin.id.clone())]);
+}
+
+/// The name the scripted machine gives the one it added.
+const ADDED: &str = "buildbox";
+
+/// A machine of its own that the fixture's machine added as [`ADDED`], and its id on the phone.
+fn add_behind(fixture: &Fixture) -> (ScriptedMachine, String) {
+    let behind = fixture.runtime.block_on(ScriptedMachine::start(&fixture.home.path().join("behind"), PACE)).unwrap();
+    fixture.machine.add_machine(ADDED, &behind);
+    (behind, format!("{}/{ADDED}", fixture.profile.id))
+}
+
+/// Wait until `done`, which `what` names.
+#[track_caller]
+fn until(what: &str, cx: &mut TestAppContext, done: impl Fn(&mut TestAppContext) -> bool) {
+    let deadline = Instant::now() + PATIENCE;
+    while !done(cx) {
+        assert!(Instant::now() < deadline, "{what} didn't happen in time");
+        std::thread::sleep(Duration::from_millis(10));
+        cx.run_until_parked();
+    }
+}
+
+/// How the phone's connection to machine `id` is.
+fn connection_of(fixture: &Fixture, id: &str, cx: &mut TestAppContext) -> Connection {
+    fixture.phone.read_with(cx, |phone, cx| phone.fleet().read(cx).connected(id).unwrap().read(cx).connection().clone())
+}
+
+/// Whether the phone has machine `id` online.
+fn is_online(fixture: &Fixture, id: &str, cx: &mut TestAppContext) -> bool {
+    fixture.phone.read_with(cx, |phone, cx| phone.fleet().read(cx).connected(id).is_some_and(|machine| machine.read(cx).connection().is_online()))
+}
+
+#[gpui_kit::test]
+fn a_machine_another_one_added_shows_under_it_and_opens_through_it(cx: &mut TestAppContext) {
+    let fixture = Fixture::for_navigation(cx);
+    let (behind, id) = add_behind(&fixture);
+    let band = SharedString::from(format!("machine-{id}"));
+    let project = SharedString::from(format!("{id}-project-0"));
+    fixture.wait(band.clone(), false, cx);
+    fixture.long_press(band.clone(), cx);
+    assert!(!fixture.shows(&"sheet-content".into(), cx), "a machine added elsewhere was offered to be changed here");
+    assert_eq!(behind.watching(), 0, "the phone connected to it before the user opened it");
+
+    fixture.tap(band.clone(), cx);
+    fixture.wait(project.clone(), false, cx);
+    assert_eq!(behind.watching(), 1);
+    fixture.tap("request-dismiss", cx);
+    fixture.tap(band.clone(), cx);
+    fixture.wait(project.clone(), true, cx);
+    fixture.tap(band, cx);
+    let watched = behind.calls("OpenChat");
+    fixture.tap(project, cx);
+    fixture.wait("chat-back", false, cx);
+    assert!(matches!(fixture.last(cx), Some(Place::Project { machine, .. }) if machine == id));
+    until("opening its chat", cx, |_| behind.calls("OpenChat") > watched);
+    let conversation = fixture.runtime.block_on(Watcher::of(behind.host())).thread_id().clone();
+    fixture.tap(SharedString::from(format!("thread-{conversation}")), cx);
+    fixture.tap(destination("explorer"), cx);
+    fixture.wait("explorer-src", false, cx);
+    assert!(behind.calls("list_files") > 0);
+    assert_eq!(fixture.machine.calls("list_files"), 0, "its files were read on the machine that added it");
+}
+
+#[gpui_kit::test]
+fn a_machine_behind_two_others_opens_through_both(cx: &mut TestAppContext) {
+    let fixture = Fixture::for_navigation(cx);
+    let (behind, id) = add_behind(&fixture);
+    let farthest = fixture.runtime.block_on(ScriptedMachine::start(&fixture.home.path().join("farthest"), PACE)).unwrap();
+    behind.add_machine("rack", &farthest);
+    fixture.tap(SharedString::from(format!("machine-{id}")), cx);
+    fixture.tap("request-dismiss", cx);
+    fixture.tap(SharedString::from(format!("machine-{id}/rack")), cx);
+    fixture.wait(SharedString::from(format!("{id}/rack-project-0")), false, cx);
+    assert_eq!(farthest.watching(), 1);
+}
+
+/// `ssh` asks for a machine's password on the one that added it: the phone asks for it
+/// by itself once the user connects, as for a machine added on the phone.
+#[gpui_kit::test]
+fn a_machine_another_one_added_asks_for_its_password(cx: &mut TestAppContext) {
+    let fixture = Fixture::for_navigation(cx);
+    let (behind, id) = add_behind(&fixture);
+    behind.ask_password("secret");
+    fixture.tap(SharedString::from(format!("machine-{id}")), cx);
+    fixture.wait("sign-in", false, cx);
+    assert!(!fixture.shows(&"edit".into(), cx) && !fixture.shows(&"forget".into(), cx));
+    assert_eq!(fixture.keyboard(cx).input_action, TextInputAction::Go);
+    fixture.type_text("wrong", cx);
+    fixture.tap("sign-in", cx);
+    until("asking again", cx, |cx| matches!(connection_of(&fixture, &id, cx), Connection::Asking { refused: true, .. }));
+    fixture.type_text("secret", cx);
+    fixture.tap("sign-in", cx);
+    fixture.wait(SharedString::from(format!("{id}-project-0")), false, cx);
+    assert!(!fixture.shows(&"back".into(), cx), "the machine's screen stayed once it was online");
+}
+
+/// A question that waited longer than the machine does for its answer is asked again
+/// once the user turns to it.
+#[gpui_kit::test]
+fn a_question_left_too_long_is_asked_again(cx: &mut TestAppContext) {
+    let fixture = Fixture::for_navigation(cx);
+    let (behind, id) = add_behind(&fixture);
+    behind.ask_password("secret");
+    let band = SharedString::from(format!("machine-{id}"));
+    fixture.tap(band.clone(), cx);
+    fixture.wait("sign-in", false, cx);
+    assert!(fixture.back(cx));
+    let asked_at = |cx: &mut TestAppContext| match connection_of(&fixture, &id, cx) {
+        Connection::Asking { since, .. } => Some(since),
+        _ => None,
+    };
+    let first = asked_at(cx).unwrap();
+    fixture.tap(band.clone(), cx);
+    assert_eq!(asked_at(cx), Some(first), "a question still fresh was asked again");
+    assert!(fixture.back(cx));
+    cx.executor().advance_clock(Duration::from_secs(200));
+    fixture.tap(band, cx);
+    until("asking again", cx, |cx| asked_at(cx).is_some_and(|since| since > first));
+    fixture.type_text("secret", cx);
+    fixture.tap("sign-in", cx);
+    fixture.wait(SharedString::from(format!("{id}-project-0")), false, cx);
+}
+
+/// The app starts where the user was, before the machine in between is online.
+#[gpui_kit::test]
+fn the_phone_starts_again_on_a_machine_another_one_added(cx: &mut TestAppContext) {
+    let place = |profile: &Profile| Place::Lead { machine: format!("{}/{ADDED}", profile.id), home: "/home/me".into() };
+    let fixture = Fixture::start(cx, Layout::Phone, Some(FINGERPRINT), Some("secret"), |profile| Some(place(profile)));
+    let (behind, id) = add_behind(&fixture);
+    fixture.wait_connection("asking for the password", |connection| matches!(connection, Connection::PasswordNeeded { .. }), cx);
+    fixture.phone.update(cx, |phone, cx| {
+        let machine = phone.fleet().read(cx).connected(&fixture.profile.id).unwrap().clone();
+        machine.update(cx, |machine, cx| machine.sign_in("secret".into(), cx));
+    });
+    until("reaching the machine", cx, |cx| is_online(&fixture, &id, cx));
+    until("opening its Lead's chat", cx, |_| behind.calls("OpenChat") > 0);
+    assert_eq!(fixture.last(cx), Some(place(&fixture.profile)));
+}
+
+#[gpui_kit::test]
+fn a_machine_another_one_added_comes_back_with_it(cx: &mut TestAppContext) {
+    let fixture = Fixture::for_navigation(cx);
+    let (_behind, id) = add_behind(&fixture);
+    fixture.tap(SharedString::from(format!("machine-{id}")), cx);
+    until("reaching the machine", cx, |cx| is_online(&fixture, &id, cx));
+    fixture.machine.hang_up();
+    until("losing both machines", cx, |cx| !is_online(&fixture, &id, cx) && !fixture.connection(cx).is_online());
+    until("reaching the machine again", cx, |cx| {
+        cx.executor().advance_clock(Duration::from_secs(1));
+        is_online(&fixture, &id, cx)
+    });
+    fixture.wait(SharedString::from(format!("{id}-project-0")), false, cx);
+}
+
+#[gpui_kit::test]
+fn a_machine_removed_where_it_was_added_goes_from_the_phone(cx: &mut TestAppContext) {
+    let fixture = Fixture::for_navigation(cx);
+    let (behind, id) = add_behind(&fixture);
+    let band = SharedString::from(format!("machine-{id}"));
+    fixture.tap(band.clone(), cx);
+    until("reaching the machine", cx, |cx| is_online(&fixture, &id, cx));
+    fixture.machine.remove_machine(ADDED);
+    fixture.wait(band, true, cx);
+    until("leaving the machine", cx, |_| behind.watching() == 0);
+    assert!(fixture.connection(cx).is_online());
+}
+
+#[gpui_kit::test]
+fn forgetting_a_machine_leaves_those_reached_through_it(cx: &mut TestAppContext) {
+    let fixture = Fixture::for_navigation(cx);
+    let (behind, id) = add_behind(&fixture);
+    fixture.tap(SharedString::from(format!("machine-{id}")), cx);
+    until("reaching the machine", cx, |cx| is_online(&fixture, &id, cx));
+    fixture.phone.update(cx, |phone, cx| phone.fleet.update(cx, |fleet, cx| fleet.forget(&fixture.profile.id, cx).unwrap()));
+    until("leaving the machine", cx, |_| behind.watching() == 0);
+    assert!(fixture.phone.read_with(cx, |phone, cx| phone.fleet().read(cx).connected(&id).is_none()));
 }

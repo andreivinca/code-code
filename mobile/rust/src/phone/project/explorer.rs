@@ -77,7 +77,7 @@ impl ExplorerView {
             return;
         };
         if row.is_file() {
-            let machine = self.machine.read(cx).profile().id.clone();
+            let machine = self.machine.read(cx).id().to_owned();
             cx.emit(Ask::File { machine, target: Some(self.target.clone()), path });
             return;
         }

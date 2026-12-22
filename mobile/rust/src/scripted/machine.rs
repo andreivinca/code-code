@@ -25,9 +25,9 @@ use code_code_core::plugin::icons::KindLook;
 use code_code_core::plugin::remote::RemoteProjectInfo;
 use code_code_remote_client::ssh::{PasswordNeeded, Reached, Untrusted};
 use code_code_remote_client::{Event, Session};
-#[cfg(test)]
 use code_code_remote_protocol::ServerMessage;
 use serde_json::{Value, json};
+use tokio::io::DuplexStream;
 use tokio::sync::{Notify, mpsc};
 use tokio::task::JoinSet;
 
@@ -82,6 +82,10 @@ struct State {
     navigation: Option<(u64, mpsc::UnboundedSender<Value>)>,
     /// The connections watching the projects, each by what goes to it.
     watchers: Vec<mpsc::UnboundedSender<Value>>,
+    /// The machines added on it, by the names it gives them.
+    machines: Vec<(String, ScriptedMachine)>,
+    /// The connections watching the machines added, each by what goes to it.
+    machine_watchers: Vec<mpsc::UnboundedSender<Value>>,
     /// Whether the project runs.
     running: bool,
     make_task: Option<String>,
@@ -90,6 +94,8 @@ struct State {
     /// The account's password while the machine doesn't know the phone's key;
     /// signing in with it adds the key.
     password: Option<String>,
+    /// What it says while it waits for the user to approve the phone, and what tells it they did.
+    approval: Option<(String, Arc<Notify>)>,
     /// The fingerprint of the host key it shows.
     host_key: String,
     /// The shells open in its projects, the last opened last.
@@ -133,10 +139,13 @@ impl ScriptedMachine {
             #[cfg(test)]
             navigation: None,
             watchers: Vec::new(),
+            machines: Vec::new(),
+            machine_watchers: Vec::new(),
             running: false,
             make_task: None,
             connections: JoinSet::new(),
             password: None,
+            approval: None,
             host_key: FINGERPRINT.to_owned(),
             shells: Vec::new(),
             next_shell: 1,
@@ -174,17 +183,54 @@ impl ScriptedMachine {
         true
     }
 
+    /// `machine` is added on this one as `name`, which reaches it from now on.
+    #[cfg(test)]
+    pub fn add_machine(&self, name: &str, machine: &ScriptedMachine) {
+        let mut state = self.inner.lock();
+        state.machines.push((name.to_owned(), machine.clone()));
+        state.tell_machine_watchers();
+    }
+
+    /// The machine added as `name` is removed from this one.
+    #[cfg(test)]
+    pub fn remove_machine(&self, name: &str) {
+        let mut state = self.inner.lock();
+        state.machines.retain(|(added, _)| added != name);
+        state.tell_machine_watchers();
+    }
+
     /// The machine went away: every connection to it ends.
     pub fn hang_up(&self) {
         let mut state = self.inner.lock();
         state.connections.abort_all();
         state.watchers.clear();
+        state.machine_watchers.clear();
     }
 
     /// The machine doesn't know the phone's key: it lets the phone in once
     /// with the account's `password`, which adds the key.
     pub fn ask_password(&self, password: &str) {
         self.inner.lock().password = Some(password.to_owned());
+    }
+
+    /// Whether it asks for the account's password.
+    fn asks_password(&self) -> bool {
+        self.inner.lock().password.is_some()
+    }
+
+    /// Whether `given` is the password it asks for, which lets in whoever comes after too.
+    fn takes_password(&self, given: &str) -> bool {
+        self.inner.lock().password.take_if(|password| password == given).is_some()
+    }
+
+    /// From now on the machine lets the phone in once the user approved it,
+    /// saying `banner` meanwhile, as Tailscale SSH does; notify what is
+    /// returned to approve it.
+    #[cfg(test)]
+    pub fn ask_approval(&self, banner: &str) -> Arc<Notify> {
+        let approved = Arc::new(Notify::new());
+        self.inner.lock().approval = Some((banner.to_owned(), approved.clone()));
+        approved
     }
 
     /// The machine was reinstalled, or someone is in between: it shows the
@@ -259,10 +305,15 @@ impl ScriptedMachine {
 
     /// A connection to its code-code, without SSH.
     pub async fn connect(&self) -> Result<(Session, mpsc::UnboundedReceiver<Event>)> {
+        Session::connect(self.open()).await
+    }
+
+    /// The byte stream of a new connection to its code-code.
+    fn open(&self) -> DuplexStream {
         let (ours, theirs) = tokio::io::duplex(BUFFER);
         let this = self.clone();
         self.inner.lock().connections.spawn(async move { this.serve(theirs).await });
-        Session::connect(ours).await
+        ours
     }
 
     /// The open project at `path`.
@@ -295,6 +346,21 @@ impl State {
         self.watchers.retain(|watcher| watcher.send(json!(projects)).is_ok());
     }
 
+    /// The names of the machines added on it.
+    fn machine_names(&self) -> Vec<String> {
+        self.machines.iter().map(|(name, _)| name.clone()).collect()
+    }
+
+    /// Tell the connections watching the machines added what they are now.
+    #[cfg(test)]
+    fn tell_machine_watchers(&mut self) {
+        let machines = ServerMessage::Machines(self.machine_names());
+        self.machine_watchers.retain(|watcher| !watcher.is_closed());
+        for watcher in &self.machine_watchers {
+            say(watcher, &machines);
+        }
+    }
+
     /// Take the project at `path` off the list.
     fn close(&mut self, path: &Path) {
         self.projects.retain(|project| project.path != path);
@@ -306,11 +372,16 @@ impl Dial for ScriptedMachine {
     /// The scripted machine, whatever the profile's address; its host key is
     /// [`FINGERPRINT`] until it changes, trusted on the first connection as a
     /// real machine's is.
-    fn dial(&self, profile: &Profile, password: Option<String>) -> Pin<Box<dyn Future<Output = Result<Reached>> + Send>> {
+    fn dial(&self, profile: &Profile, password: Option<String>, banners: mpsc::UnboundedSender<String>) -> Pin<Box<dyn Future<Output = Result<Reached>> + Send>> {
         let this = self.clone();
         let pinned = profile.fingerprint.clone();
         Box::pin(async move {
             this.sign_in(pinned, password.as_deref())?;
+            let approval = this.inner.lock().approval.clone();
+            if let Some((banner, approved)) = approval {
+                let _ = banners.send(banner);
+                approved.notified().await;
+            }
             let fingerprint = this.inner.lock().host_key.clone();
             let (session, events) = this.connect().await?;
             Ok(Reached { session, events, fingerprint })

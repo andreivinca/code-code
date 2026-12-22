@@ -26,7 +26,7 @@ use code_code_remote_protocol::{self as protocol, ClientMessage, Peer, Request, 
 use serde_json::Value;
 use smol::channel::{Receiver, Sender, bounded, unbounded};
 
-use crate::askpass::Askpass;
+use crate::askpass::{Askpass, KnownPasswords};
 use crate::connect::{Ending, Ssh};
 use crate::forward::{local_port, wait_for_port};
 use crate::replica::{CopyOf, Replica};
@@ -73,13 +73,23 @@ pub struct Host {
     machines: Followed<Vec<String>>,
     /// The tunnels through this machine that are open, by their id there: where what
     /// comes through each goes.
-    tunnels: RefCell<HashMap<u64, Sender<Incoming>>>,
+    tunnels: RefCell<HashMap<u64, TunnelRoute>>,
     /// The chats with the agent-chat host there that are open, by their id there:
     /// where the frames the host says go.
     chats: RefCell<HashMap<u64, Sender<String>>>,
     /// Where this engine tells its frontends what changed.
     events: Events,
     transport: Transport,
+}
+
+/// Where what comes through a tunnel goes.
+struct TunnelRoute {
+    /// What the machine at its other end says, then why the tunnel ended.
+    to: Sender<Incoming>,
+    /// That machine's name here.
+    machine: String,
+    /// Whether the user declined a question `ssh` asked there to reach it.
+    declined: Rc<Cell<bool>>,
 }
 
 /// A request the machine has not answered yet.
@@ -97,7 +107,7 @@ enum Then {
     /// the copy was of when asked, which it is to be still.
     Attach(Attachment, CopyOf),
     /// A request that opens a tunnel: where what comes through it goes.
-    OpenTunnel(Sender<Incoming>),
+    OpenTunnel(TunnelRoute),
     /// A request that opens a chat: where the frames the host says go.
     OpenChat(ChatLink),
     /// An edit of a document's text: the copy that shows the document unsaved until
@@ -109,10 +119,12 @@ enum Then {
 }
 
 impl Host {
-    /// Connect to code-code on `machine`, running `program` there. The connection may
-    /// still fail: requests then fail, and attached workspaces go offline.
-    pub(crate) fn connect(machine: &str, program: &str, events: Events) -> Rc<Self> {
-        let askpass = Askpass::start(machine, &events).inspect_err(|error| eprintln!("ssh to {machine} cannot ask for passwords: {error}")).ok();
+    /// Connect to code-code on `machine`, running `program` there; `known` answers ssh
+    /// before the user is asked. The connection may still fail: requests then fail, and
+    /// attached workspaces go offline.
+    pub(crate) fn connect(machine: &str, program: &str, known: KnownPasswords, events: Events) -> Rc<Self> {
+        let asking = events.clone();
+        let askpass = Askpass::start(machine, known, move |question| asking.emit(Event::Ask(question))).inspect_err(|error| eprintln!("ssh to {machine} cannot ask for passwords: {error}")).ok();
         let ssh_to = Ssh::new(machine, askpass.as_ref().map(Askpass::env).unwrap_or_default());
         let passwords = askpass.as_ref().map(Askpass::passwords);
         let SshConnection { out, incoming, process } = spawn_connection(ssh_to.clone(), program.to_string(), protocol::hello(), passwords);
@@ -125,9 +137,10 @@ impl Host {
     pub(crate) fn connect_through(through: &Rc<Host>, machine: &str, added: &str, events: Events) -> Rc<Self> {
         let (out, outgoing) = unbounded::<Value>();
         let (to_engine, incoming) = unbounded::<Incoming>();
-        let tunnel = Rc::new(Cell::new(None));
-        through.open_tunnel(added, to_engine, outgoing, tunnel.clone());
-        let transport = Transport::Tunnel { _link: TunnelLink::new(through.clone(), tunnel) };
+        let (tunnel, declined) = (Rc::new(Cell::new(None)), Rc::new(Cell::new(false)));
+        let route = TunnelRoute { to: to_engine, machine: machine.to_string(), declined: declined.clone() };
+        through.open_tunnel(added, route, outgoing, tunnel.clone());
+        let transport = Transport::Tunnel(TunnelLink::new(through.clone(), tunnel, declined));
         Self::start_with(machine, out, incoming, transport, events)
     }
 
@@ -208,7 +221,12 @@ impl Host {
 
     /// Whether the connection ended because the user declined to give ssh a password.
     pub(crate) fn was_declined(&self) -> bool {
-        let declined = matches!(&self.transport, Transport::Ssh(link) if link.declined());
+        let declined = match &self.transport {
+            Transport::Ssh(link) => link.declined(),
+            Transport::Tunnel(link) => link.declined(),
+            #[cfg(test)]
+            Transport::InProcess => false,
+        };
         self.has_ended() && declined
     }
 
@@ -391,16 +409,17 @@ impl Host {
             ServerMessage::Projects(projects) => self.projects.heard(projects),
             ServerMessage::Machines(machines) => self.machines.heard(machines),
             ServerMessage::Tunnelled { tunnel, message } => {
-                if let Some(to) = self.tunnels.borrow().get(&tunnel) {
-                    let _ = to.try_send(Incoming::Message(message));
+                if let Some(route) = self.tunnels.borrow().get(&tunnel) {
+                    let _ = route.to.try_send(Incoming::Message(message));
                 }
             }
             ServerMessage::TerminalFrame { .. } | ServerMessage::Navigate { .. } => {}
             ServerMessage::TunnelEnded { tunnel, reason, program_missing } => {
-                if let Some(to) = self.tunnels.borrow_mut().remove(&tunnel) {
-                    let _ = to.try_send(Incoming::Ended(Ending { reason, program_missing }));
+                if let Some(route) = self.tunnels.borrow_mut().remove(&tunnel) {
+                    let _ = route.to.try_send(Incoming::Ended(Ending { reason, program_missing }));
                 }
             }
+            ServerMessage::TunnelAsks { tunnel, prompt, secret } => self.on_tunnel_asks(tunnel, prompt, secret),
             ServerMessage::ChatFrame { chat, frame } => {
                 if let Some(to) = self.chats.borrow().get(&chat) {
                     let _ = to.try_send(frame);
@@ -434,7 +453,7 @@ impl Host {
                     }
                 }
             },
-            Some(Then::OpenTunnel(to)) => self.on_tunnel_opened(to, &result),
+            Some(Then::OpenTunnel(route)) => self.on_tunnel_opened(route, &result),
             Some(Then::OpenChat(to)) => {
                 if let Ok(Response::Chat { chat }) = &result {
                     self.route_chat(*chat, to);
@@ -477,7 +496,7 @@ impl Host {
             let _ = reply.try_send(Err(reason.clone()));
             match then {
                 Some(Then::Attach(copy, _)) => attaching.extend(copy.upgrade()),
-                Some(Then::OpenTunnel(to)) => opening.push(to),
+                Some(Then::OpenTunnel(route)) => opening.push(route),
                 Some(Then::Edit(copy, id)) => {
                     if let Some(copy) = copy.upgrade() {
                         copy.update(|copy| copy.edit_answered(id));
@@ -488,9 +507,9 @@ impl Host {
         }
         self.chats.borrow_mut().clear();
         let through_it = format!("the connection to {} ended: {reason}", self.machine);
-        let tunnels: Vec<_> = self.tunnels.borrow_mut().drain().map(|(_, to)| to).chain(opening).collect();
-        for to in tunnels {
-            let _ = to.try_send(Incoming::Ended(Ending::because(through_it.clone())));
+        let tunnels: Vec<_> = self.tunnels.borrow_mut().drain().map(|(_, route)| route).chain(opening).collect();
+        for route in tunnels {
+            let _ = route.to.try_send(Incoming::Ended(Ending::because(through_it.clone())));
         }
         self.welcoming.close();
         self.ending.close();

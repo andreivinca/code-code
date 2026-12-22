@@ -20,7 +20,7 @@ use code_code_core::plugin::remote::{AgentTools, RemoteProjectInfo, this_compute
 use code_code_core::runtime::{self, LocalFuture, Model, WeakModel};
 use code_code_core::workspace::{Command, Navigate, Pending, Reply, Workspace};
 use code_code_remote_protocol::text::TextDelta;
-use code_code_remote_protocol::{self as protocol, ClientMessage, PRIVATE_EDITORS, Peer, Request, Response, ServerMessage, Welcome};
+use code_code_remote_protocol::{self as protocol, ClientMessage, PRIVATE_EDITORS, Peer, Request, Response, ServerMessage, TUNNEL_QUESTIONS, Welcome};
 use serde_json::Value;
 use smol::channel::{Receiver, Sender};
 
@@ -62,11 +62,13 @@ pub(super) struct Session {
     frontend: FrontendId,
     /// Whether the client edits in tabs of its own.
     private_editors: bool,
+    /// Whether the client asks its user what `ssh` asks here to reach a machine for it.
+    answers_ssh: bool,
     /// The watch of the jumps in a workspace, following them once the workspace was found.
     navigation: Option<(u64, Option<Rc<Navigate>>)>,
     out: Sender<Value>,
     tools: Rc<dyn AgentTools>,
-    /// Where code-code is on the machines added here.
+    /// Where code-code is on the machines added here, and the passwords known for them.
     hosts: Hosts,
     attached: HashMap<WorkspaceId, Attached>,
     /// The terminals the client watches, by watch; `None` while its workspace is looked up.
@@ -112,6 +114,7 @@ impl Session {
             ide,
             frontend,
             private_editors: false,
+            answers_ssh: false,
             navigation: None,
             out,
             tools,
@@ -213,6 +216,11 @@ impl Session {
             ClientMessage::CloseTunnel { tunnel } => {
                 this.borrow_mut().tunnels.remove(&tunnel);
             }
+            ClientMessage::AnswerTunnel { tunnel, answer } => {
+                if let Some(tunnel) = this.borrow().tunnels.get(&tunnel) {
+                    tunnel.answer(answer);
+                }
+            }
             ClientMessage::Chat { chat, frame } => {
                 if let Some(chat) = this.borrow().chats.get(&chat) {
                     chat.say(frame);
@@ -231,6 +239,7 @@ impl Session {
     /// Say to `client` who this machine is, and who the client is to it.
     fn welcome(&mut self, client: &Peer) {
         self.private_editors = client.speaks(PRIVATE_EDITORS);
+        self.answers_ssh = client.speaks(TUNNEL_QUESTIONS);
         let ide = self.ide.upgrade();
         let ide = ide.as_ref().map(|ide| ide.read());
         self.send(ServerMessage::Welcome(Welcome {
@@ -381,10 +390,10 @@ impl Session {
     /// what it says goes to the client through the new tunnel, as this machine hears it.
     fn open_tunnel(&mut self, machine: String, hello: Value) -> anyhow::Result<Response> {
         anyhow::ensure!(self.machines()?.contains(&machine), "No machine {machine} is added there");
-        let program = self.hosts.program_or_default(&machine);
+        let (program, known) = (self.hosts.program_or_default(&machine), self.hosts.passwords(&machine));
         let tunnel = self.next_tunnel;
         self.next_tunnel += 1;
-        self.tunnels.insert(tunnel, Tunnel::open(tunnel, &machine, program, hello, self.out.clone()));
+        self.tunnels.insert(tunnel, Tunnel::open(tunnel, &machine, program, hello, known, self.answers_ssh, self.out.clone()));
         Ok(Response::Tunnel { tunnel })
     }
 

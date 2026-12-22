@@ -289,6 +289,14 @@ Short records of choices that are not obvious from the code. Newest last.
   machines that added them. A password an inner hop asks for cannot be typed from here: the
   machine that reaches it needs keys of its own. A page an app opens on a machine reached
   through another opens here without its port brought over.
+- **Amended:** a password an inner hop asks for is typed here (protocol 4). The machine that
+  reaches it has its `ssh` ask through the askpass helper, as for its own connections, and
+  sends the prompt to the client that opened the tunnel (`TunnelAsks`), which asks its user:
+  the desktop in the palette, the phone on the machine's screen. A client older than that has
+  its tunnel fail at once instead. The passwords `ssh` got in with are kept in memory, by
+  machine, for as long as code-code runs there, and shared by all the connections to the
+  machine: a phone connects again too often to be asked each time. One that no longer lets
+  `ssh` in is forgotten.
 
 ## D-20 The projects' chats, from agent-chat
 

@@ -13,6 +13,7 @@ use agent_chat_ui::active::{ActiveThread, ActiveThreads};
 use agent_chat_ui::project_threads::ChatScope;
 use anyhow::Result;
 use code_code_core::kept_chats::{ChatOwner, KeptActiveThread, KeptChat, KeptChats};
+use code_code_core::machine_name::is_within;
 use code_code_core::paths::same_remote_folder;
 use code_code_core::plugin::remote::RemoteProjectInfo;
 use loft_protocol::{Project, ThreadId};
@@ -173,13 +174,13 @@ impl Chats {
         self.change(|saved| saved.change_chat(chat, |chat| chat.shown = thread.map(|thread| thread.0)))
     }
 
-    /// Forget the chats of `machine`, which the phone forgets.
+    /// Forget the chats of `machine`, which the phone forgets, and of those reached through it.
     pub fn forget(&mut self, machine: &str) -> Result<()> {
         self.change(|saved| {
-            saved.dismissed.remove(machine);
-            saved.chats.retain_machines(|kept| kept != machine);
-            saved.active.retain(|active| active.machine != machine);
-            saved.shown.retain(|shown| shown.machine != machine);
+            saved.dismissed.retain(|kept, _| !is_within(kept, machine));
+            saved.chats.retain_machines(|kept| !is_within(kept, machine));
+            saved.active.retain(|active| !is_within(&active.machine, machine));
+            saved.shown.retain(|shown| !is_within(&shown.machine, machine));
         })
     }
 
@@ -284,9 +285,11 @@ mod tests {
         let mut chats = Chats::load(dir.path()).unwrap();
         chats.set_active(&api("pc"), vec![thread("a", false)]).unwrap();
         chats.set_shown(&api("pc"), Some(ThreadId("a".into()))).unwrap();
+        chats.set_active(&api("pc/buildbox"), vec![thread("c", false)]).unwrap();
         chats.set_active(&api("laptop"), vec![thread("b", false)]).unwrap();
         chats.forget("pc").unwrap();
         assert!(chats.active(&api("pc")).is_empty());
+        assert!(chats.active(&api("pc/buildbox")).is_empty());
         assert_eq!(chats.shown(&api("pc")), None);
         assert_eq!(chats.active(&api("laptop")), vec![thread("b", false)]);
     }

@@ -1,7 +1,8 @@
 //! The palette steps, as in VS Code's Remote-SSH. Add Remote code-code Machine picks the
 //! machine (one connected before, one of `~/.ssh/config`, or one typed); when no
 //! code-code runs there and none is on the machine's `PATH`, it asks where it is
-//! there. Open Project on a machine browses its folders for one to open there.
+//! there. Edit takes the same steps for a machine added, from the address it has.
+//! Open Project on a machine browses its folders for one to open there.
 
 use std::cell::RefCell;
 use std::path::{Path, PathBuf};
@@ -15,59 +16,114 @@ use crate::hosts::{Hosts, Reach};
 use crate::machine::CodeCodeMachine;
 use crate::workspace::CodeCodeWorkspace;
 
-/// Where Add Remote code-code Machine is.
+/// Where Add Remote code-code Machine, or Edit, is.
 #[derive(Clone)]
 enum Stage {
-    /// Picking the machine.
-    Machine,
+    /// Picking the machine, the query box starting with `query`.
+    Machine { query: String },
     /// Typing where code-code is on the machine `machine`, where none runs and none is on its `PATH`.
     Program { machine: String },
 }
 
-/// The steps of Add Remote code-code Machine.
+/// The steps of Add Remote code-code Machine, and of Edit on a machine added.
 #[derive(Clone)]
-pub(crate) struct AddMachine {
+pub(crate) struct ReachMachine {
     reach: Reach,
+    /// The machine edited, by its name here; `None` to add one.
+    editing: Option<String>,
     stage: Rc<RefCell<Stage>>,
 }
 
-impl AddMachine {
-    pub(crate) fn new(reach: &Reach) -> Self {
-        Self { reach: reach.clone(), stage: Rc::new(RefCell::new(Stage::Machine)) }
+impl ReachMachine {
+    /// The steps that add a machine.
+    pub(crate) fn add(reach: &Reach) -> Self {
+        Self::new(reach, None)
+    }
+
+    /// The steps that change where the machine added as `machine` is reached.
+    pub(crate) fn edit(machine: &str, reach: &Reach) -> Self {
+        Self::new(reach, Some(machine.to_string()))
+    }
+
+    fn new(reach: &Reach, editing: Option<String>) -> Self {
+        let stage = Rc::new(RefCell::new(Self::first(editing.as_deref())));
+        Self { reach: reach.clone(), editing, stage }
+    }
+
+    /// The first stage: picking the machine, from the address of the one edited.
+    fn first(editing: Option<&str>) -> Stage {
+        Stage::Machine { query: editing.unwrap_or_default().to_string() }
     }
 
     /// The step after `answer` to the stage shown; a failure shows that stage again, saying why.
     async fn step(&self, answer: FlowAnswer) -> FlowStep {
         let stage = self.stage.borrow().clone();
         let machine = match (&stage, answer) {
-            (Stage::Machine, FlowAnswer::Item(ix)) => match machines(&self.reach.hosts).into_iter().nth(ix) {
+            (Stage::Machine { .. }, FlowAnswer::Item(ix)) => match machines(&self.reach.hosts).into_iter().nth(ix) {
                 Some(machine) => machine,
                 None => return FlowStep::Pick(self.pick(&stage, Some("No such machine".into()))),
             },
-            (Stage::Machine, FlowAnswer::Typed(machine)) => machine.trim().to_string(),
+            (Stage::Machine { .. }, FlowAnswer::Typed(machine)) => machine.trim().to_string(),
             (Stage::Program { machine }, FlowAnswer::Typed(program)) => {
                 self.reach.hosts.set_program(machine, program.trim());
                 machine.clone()
             }
             (Stage::Program { .. }, FlowAnswer::Item(_)) => return FlowStep::Pick(self.pick(&stage, Some("Type where code-code is".into()))),
         };
+        if let Some(was) = &self.editing
+            && let Err(error) = self.reach.prepare_edit(was, &machine)
+        {
+            return self.failed(stage, &machine, &error);
+        }
         let host = self.reach.host(&machine);
         match host.call(calls::list_projects()).await {
-            Ok(_) => FlowStep::Done(Found::Machine(CodeCodeMachine::added(&machine, &self.reach))),
+            Ok(_) => FlowStep::Done(self.found(&machine)),
             Err(_) if host.program_missing() => {
                 let next = Stage::Program { machine };
                 let pick = self.pick(&next, None);
                 *self.stage.borrow_mut() = next;
                 FlowStep::Pick(pick)
             }
-            Err(error) => FlowStep::Pick(self.pick(&stage, Some(format!("{error:#}")))),
+            Err(error) => self.failed(stage, &machine, &error),
         }
     }
 
-    /// What `stage` shows, with `problem` in the query box when the last step failed.
+    /// What the steps end with once `machine` answered.
+    fn found(&self, machine: &str) -> Found {
+        let reached = CodeCodeMachine::added(machine, &self.reach);
+        match &self.editing {
+            Some(was) => Found::Edited { was: was.clone(), machine: reached },
+            None => Found::Machine(reached),
+        }
+    }
+
+    /// `stage` again, saying that reaching `machine` failed with `error`; the address
+    /// typed for a machine edited stays, to correct it.
+    fn failed(&self, stage: Stage, machine: &str, error: &anyhow::Error) -> FlowStep {
+        let stage = match stage {
+            Stage::Machine { .. } if self.editing.is_some() => Stage::Machine { query: machine.to_string() },
+            stage => stage,
+        };
+        let pick = self.pick(&stage, Some(format!("{error:#}")));
+        *self.stage.borrow_mut() = stage;
+        FlowStep::Pick(pick)
+    }
+
+    /// What `stage` shows, with `problem` when the last step failed: over the query box
+    /// while that starts with an address, else in it.
     fn pick(&self, stage: &Stage, problem: Option<String>) -> Pick {
+        if let (Stage::Machine { query }, Some(was)) = (stage, &self.editing) {
+            return Pick {
+                placeholder: "Type the machine's address, as user@host".to_string(),
+                items: Vec::new(),
+                typed: Some("Connect to {}".to_string()),
+                working: "Connecting...".to_string(),
+                query: query.clone(),
+                title: Some(with_problem(format!("Edit {was}"), problem)),
+            };
+        }
         let (placeholder, items, typed) = match stage {
-            Stage::Machine => (
+            Stage::Machine { .. } => (
                 "Pick the machine, or type user@host".to_string(),
                 machines(&self.reach.hosts).into_iter().map(|machine| PickItem::new(machine, "")).collect(),
                 "Connect to {}",
@@ -92,10 +148,11 @@ impl AddMachine {
     }
 }
 
-impl Flow for AddMachine {
+impl Flow for ReachMachine {
     fn start(&self) -> LocalFuture<FlowStep> {
-        *self.stage.borrow_mut() = Stage::Machine;
-        let pick = self.pick(&Stage::Machine, None);
+        let first = Self::first(self.editing.as_deref());
+        let pick = self.pick(&first, None);
+        *self.stage.borrow_mut() = first;
         Box::pin(async move { FlowStep::Pick(pick) })
     }
 
@@ -331,10 +388,60 @@ fn parse_ssh_hosts(config: &str) -> Vec<String> {
 mod tests {
     use std::path::{Path, PathBuf};
 
-    use code_code_core::plugin::remote::Opening;
+    use code_code_core::Ide;
+    use code_code_core::plugin::Plugins;
+    use code_code_core::plugin::remote::{Flow as _, FlowAnswer, FlowStep, Found, Opening};
+    use code_code_core::runtime::{self, Model};
     use code_code_remote_protocol::{Entry, Listing};
 
-    use super::{FolderRow, folder_query, folder_rows, parse_ssh_hosts};
+    use super::{FolderRow, ReachMachine, folder_query, folder_rows, parse_ssh_hosts};
+    use crate::hosts::{Hosts, Reach};
+    use crate::machine::CodeCodeMachine;
+
+    /// An engine with machines `names` added, and what reaches them.
+    fn with_machines(names: &[&str]) -> (Model<Ide>, Reach) {
+        let ide = Ide::in_memory(Plugins::new(Vec::new(), Vec::new()));
+        let reach = Reach::new(&Hosts::default(), ide.read().events());
+        for name in names {
+            ide.update(|ide| ide.add_machine("code-code", CodeCodeMachine::added(name, &reach)));
+        }
+        (ide, reach)
+    }
+
+    fn names(ide: &Model<Ide>) -> Vec<String> {
+        ide.read().machines().iter().map(|entry| entry.name()).collect()
+    }
+
+    #[test]
+    fn an_edited_machine_keeps_its_place_its_lead_and_its_program() {
+        let (ide, reach) = with_machines(&["a.invalid", "b.invalid"]);
+        reach.hosts.set_program("a.invalid", "/opt/code-code");
+        ide.update(|ide| ide.show_lead(Some("a.invalid"))).unwrap();
+        reach.prepare_edit("a.invalid", "me@c.invalid").unwrap();
+        let machine = CodeCodeMachine::added("me@c.invalid", &reach);
+        ide.update(|ide| ide.add_found("code-code", Found::Edited { was: "a.invalid".into(), machine })).unwrap();
+        assert_eq!(names(&ide), ["me@c.invalid", "b.invalid"]);
+        assert_eq!(ide.read().lead_machine().map(|machine| machine.name()).as_deref(), Some("me@c.invalid"));
+        assert_eq!(reach.hosts.program("me@c.invalid").as_deref(), Some("/opt/code-code"));
+        assert!(reach.hosts.added_machine("a.invalid").is_none());
+    }
+
+    #[test]
+    fn a_machine_is_not_edited_into_another_one_added() {
+        let (ide, reach) = with_machines(&["a.invalid", "b.invalid"]);
+        let flow = ReachMachine::edit("a.invalid", &reach);
+        let FlowStep::Pick(first) = runtime::block_on(flow.start()) else {
+            panic!("the address isn't asked");
+        };
+        assert_eq!(first.query, "a.invalid");
+        let FlowStep::Pick(again) = runtime::block_on(flow.answer(FlowAnswer::Typed("b.invalid".into()))) else {
+            panic!("another machine's address was taken");
+        };
+        assert_eq!(again.query, "b.invalid");
+        assert!(again.title.unwrap().contains("b.invalid is added already"));
+        assert!(reach.prepare_edit("a.invalid/inner", "c.invalid").is_err());
+        assert_eq!(names(&ide), ["a.invalid", "b.invalid"]);
+    }
 
     #[test]
     fn a_folder_is_opened_from_its_rows_and_a_project_file_from_its_plugins_files() {

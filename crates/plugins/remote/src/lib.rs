@@ -39,7 +39,7 @@ pub use askpass::{askpass, askpass_requested};
 pub use code_code_remote_protocol::RELAY_ARG;
 pub use relay::attach_stdio;
 
-use flow::AddMachine;
+use flow::ReachMachine;
 use hosts::{Hosts, Reach};
 use machine::{CodeCodeMachine, SavedMachine};
 use workspace::{CodeCodeWorkspace, Saved};
@@ -67,7 +67,11 @@ impl RemotePlugin for RemoteCodeCodePlugin {
     }
 
     fn add_flow(&self, events: &Events) -> Box<dyn Flow> {
-        Box::new(AddMachine::new(&self.reach(events)))
+        Box::new(ReachMachine::add(&self.reach(events)))
+    }
+
+    fn edit_flow(&self, machine: &str, events: &Events) -> Box<dyn Flow> {
+        Box::new(ReachMachine::edit(machine, &self.reach(events)))
     }
 
     fn restore_machine(&self, saved: &Value, events: &Events) -> anyhow::Result<Rc<dyn RemoteMachine>> {

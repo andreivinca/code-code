@@ -75,7 +75,7 @@ impl Phone {
         let agents = self.agents.read(cx);
         let mut notices = Vec::new();
         for machine in fleet.online(cx) {
-            let id = &machine.profile().id;
+            let id = machine.id();
             let Some(store) = agents.store(id) else {
                 continue;
             };

@@ -17,6 +17,29 @@ use tokio::sync::mpsc::UnboundedReceiver;
 /// How long code-code may take to start or to answer.
 const PATIENCE: Duration = Duration::from_secs(60);
 
+/// The password of the computer another one added.
+const PASSWORD: &str = "hunter2";
+
+/// An `ssh` that runs what it is given with the variables `{there}`, once its askpass
+/// helper gave it `{password}` in one of three tries. What it runs has no helper, as
+/// `ssh` passes none on.
+const SSH: &str = r#"#!/bin/sh
+while [ "$1" != -- ]; do
+  [ $# -gt 0 ] || exit 1
+  shift
+done
+shift
+for try in 1 2 3; do
+  given=$("$SSH_ASKPASS" "me@far's password: ") || break
+  if [ "$given" = "{password}" ]; then
+    unset SSH_ASKPASS SSH_ASKPASS_REQUIRE CODE_CODE_ASKPASS
+    exec env{there} sh -c "$*"
+  fi
+done
+echo "Permission denied (publickey,password)." >&2
+exit 255
+"#;
+
 /// A computer with code-code serving a project, in a folder of the test's own.
 struct Computer {
     /// The folder, removed when dropped.
@@ -32,9 +55,32 @@ struct Computer {
 impl Computer {
     /// code-code serving the folder project `work/api` of its home.
     async fn start() -> Self {
+        Self::start_with(serde_json::json!([]), |_| {}).await
+    }
+
+    /// code-code serving as [`Computer::start`]'s, which added `far` as the machine
+    /// `far`. Its `ssh` runs what it is given on `far`, once it was given [`PASSWORD`] as
+    /// `ssh` asks for it, and forwards no ports, so that it connects through code-code's
+    /// relay there.
+    async fn start_before(far: &Computer) -> Self {
+        let machines = serde_json::json!([{ "plugin": "code-code", "data": { "host": "far", "program": env!("CARGO_BIN_EXE_code-code") } }]);
+        let there: String = environment(&far.root).iter().map(|(name, value)| format!(" {name}='{}'", value.display())).collect();
+        let ssh = SSH.replace("{password}", PASSWORD).replace("{there}", &there);
+        Self::start_with(machines, |root| {
+            use std::os::unix::fs::PermissionsExt as _;
+            let path = root.join("bin/ssh");
+            std::fs::write(&path, ssh).unwrap();
+            std::fs::set_permissions(path, std::fs::Permissions::from_mode(0o755)).unwrap();
+        })
+        .await
+    }
+
+    /// code-code serving the folder project `work/api` of its home, with `machines`
+    /// added as its state keeps them, once `prepare` had its way with its folder.
+    async fn start_with(machines: serde_json::Value, prepare: impl FnOnce(&Path)) -> Self {
         let folder = tempfile::tempdir().unwrap();
         let root = code_code_core::paths::canonical(folder.path()).unwrap();
-        for dir in ["home/work/api", "home/work/web", "config", "data", "run", "state", "cache"] {
+        for dir in ["home/work/api", "home/work/web", "config", "data", "run", "state", "cache", "bin"] {
             std::fs::create_dir_all(root.join(dir)).unwrap();
         }
         #[cfg(unix)]
@@ -45,7 +91,8 @@ impl Computer {
         let port = std::net::TcpListener::bind("127.0.0.1:0").unwrap().local_addr().unwrap().port();
         let config = app_dir(&root, "config");
         std::fs::create_dir_all(&config).unwrap();
-        std::fs::write(config.join("state.json"), format!("{{\"mcp_port\":{port}}}")).unwrap();
+        std::fs::write(config.join("state.json"), serde_json::json!({ "mcp_port": port, "machines": machines }).to_string()).unwrap();
+        prepare(&root);
         let server = code_code(&root).arg("serve").arg(root.join("home/work/api")).spawn().unwrap();
         let computer = Self { _folder: folder, root, port, _server: server };
         let endpoint = app_dir(&computer.root, "run").join("remote.json");
@@ -80,18 +127,28 @@ fn app_dir(root: &Path, xdg: &str) -> PathBuf {
     }
 }
 
-/// code-code, with the home and folders of the computer in `root`.
+/// The variables that give code-code the home and folders of the computer in `root`.
+fn environment(root: &Path) -> [(&'static str, PathBuf); 7] {
+    [
+        ("HOME", root.join("home")),
+        ("AGENT_CHAT_HOME", root.join("chat")),
+        ("XDG_CONFIG_HOME", root.join("config")),
+        ("XDG_DATA_HOME", root.join("data")),
+        ("XDG_RUNTIME_DIR", root.join("run")),
+        ("XDG_STATE_HOME", root.join("state")),
+        ("XDG_CACHE_HOME", root.join("cache")),
+    ]
+}
+
+/// code-code, with the home and folders of the computer in `root` and the
+/// programs in its `bin` before the others.
 fn code_code(root: &Path) -> Command {
-    let dir = |name: &str| root.join(name);
+    let inherited = std::env::var_os("PATH").unwrap_or_default();
+    let path = std::env::join_paths(std::iter::once(root.join("bin")).chain(std::env::split_paths(&inherited))).unwrap();
     let mut command = Command::new(env!("CARGO_BIN_EXE_code-code"));
     command
-        .env("HOME", dir("home"))
-        .env("AGENT_CHAT_HOME", dir("chat"))
-        .env("XDG_CONFIG_HOME", dir("config"))
-        .env("XDG_DATA_HOME", dir("data"))
-        .env("XDG_RUNTIME_DIR", dir("run"))
-        .env("XDG_STATE_HOME", dir("state"))
-        .env("XDG_CACHE_HOME", dir("cache"))
+        .envs(environment(root))
+        .env("PATH", path)
         .stdin(Stdio::null())
         .stdout(Stdio::null())
         .stderr(Stdio::null())
@@ -153,6 +210,45 @@ async fn the_phone_watches_the_projects_of_a_computer_without_attaching() {
         }
     };
     assert!(changed.iter().any(|project| project.dir == web));
+}
+
+/// The phone reaches a computer another one added through that one, whose
+/// code-code runs `ssh` to it: the phone is asked for the password `ssh` wants, once.
+#[tokio::test]
+async fn the_phone_reaches_a_computer_through_the_one_that_added_it() {
+    let far = Computer::start().await;
+    let near = Computer::start_before(&far).await;
+    let (session, _, _relay) = near.connect().await;
+    assert_eq!(session.call(calls::watch_machines()).await.unwrap(), ["far"]);
+    let (questions, mut asked) = tokio::sync::mpsc::unbounded_channel();
+    let connect = |machine: &'static str| {
+        let (session, questions) = (session.clone(), questions.clone());
+        tokio::spawn(async move { tokio::time::timeout(PATIENCE, session.connect_through(machine, questions)).await.unwrap() })
+    };
+    assert!(connect("nowhere").await.unwrap().is_err());
+
+    let declined = connect("far");
+    drop(asked.recv().await.unwrap());
+    let refused = declined.await.unwrap().err().unwrap().to_string();
+    assert_eq!(refused, "Permission denied (publickey,password).");
+
+    let connecting = connect("far");
+    for typed in ["wrong", PASSWORD] {
+        let question = asked.recv().await.unwrap();
+        assert_eq!((question.prompt.as_str(), question.secret), ("me@far's password: ", true));
+        question.answer(Some(typed.into()));
+    }
+    let (first, _events) = connecting.await.unwrap().unwrap();
+    first.close();
+    let (through, _events) = connect("far").await.unwrap().unwrap();
+    assert!(asked.try_recv().is_err(), "the password was asked again");
+    assert_eq!(through.welcome().home, Some(far.home()));
+    let web = far.home().join("work/web");
+    through.call(calls::open_project(web.clone())).await.unwrap();
+    let there: Vec<PathBuf> = through.call(calls::watch_projects()).await.unwrap().into_iter().map(|project| project.dir).collect();
+    assert_eq!(there, [far.home().join("work/api"), web]);
+    let here = session.call(calls::list_projects()).await.unwrap();
+    assert_eq!(here.len(), 1, "the project opened on the computer in between");
 }
 
 #[tokio::test]

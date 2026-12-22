@@ -10,6 +10,7 @@ use code_code_core::machine_name::{own_name, reached_through};
 use code_code_core::plugin::remote::{Connection, RemoteMachine as _};
 use code_code_remote_protocol::{DEFAULT_PROGRAM, Welcome};
 
+use crate::askpass::KnownPasswords;
 use crate::host::Host;
 use crate::machine::CodeCodeMachine;
 
@@ -19,6 +20,9 @@ pub(crate) struct Hosts {
     connections: Rc<RefCell<HashMap<String, Rc<Host>>>>,
     /// Where code-code is on the machines where it is not on the `PATH`.
     programs: Rc<RefCell<HashMap<String, String>>>,
+    /// The passwords `ssh` got into the machines with, by machine, for as long as this
+    /// code-code runs.
+    passwords: Rc<RefCell<HashMap<String, KnownPasswords>>>,
     /// The machines added here, by name: each connection to one follows its list of projects.
     machines: Rc<RefCell<HashMap<String, Weak<CodeCodeMachine>>>>,
 }
@@ -54,7 +58,7 @@ impl Hosts {
             None => {
                 let host = match reached_through(machine) {
                     Some(through) => Host::connect_through(&self.connected(through, events, even_declined), machine, own_name(machine), events.clone()),
-                    None => Host::connect(machine, &self.program_or_default(machine), events.clone()),
+                    None => Host::connect(machine, &self.program_or_default(machine), self.passwords(machine), events.clone()),
                 };
                 self.connections.borrow_mut().insert(machine.to_string(), host.clone());
                 host
@@ -88,6 +92,11 @@ impl Hosts {
         self.program(machine).unwrap_or_else(|| DEFAULT_PROGRAM.to_string())
     }
 
+    /// The passwords `ssh` got into `machine` with, which the connections to it share.
+    pub(crate) fn passwords(&self, machine: &str) -> KnownPasswords {
+        self.passwords.borrow_mut().entry(machine.to_string()).or_default().clone()
+    }
+
     /// Run `program` on `machine` from the next connection on.
     pub(crate) fn set_program(&self, machine: &str, program: &str) {
         self.programs.borrow_mut().insert(machine.to_string(), program.to_string());
@@ -104,9 +113,11 @@ impl Hosts {
         self.machines.borrow_mut().insert(machine.name(), Rc::downgrade(machine));
     }
 
-    /// Stop following the lists of projects and of machines of `machine`: it was removed.
+    /// Stop following the lists of projects and of machines of `machine`, and forget the
+    /// passwords `ssh` got in with: it was removed.
     pub(crate) fn remove_machine(&self, machine: &str) {
         self.machines.borrow_mut().remove(machine);
+        self.passwords.borrow_mut().remove(machine);
         if let Some(host) = self.connections.borrow().get(machine) {
             host.unfollow_projects();
             host.unfollow_machines();
@@ -131,6 +142,20 @@ impl Reach {
     /// The connection to `machine`, made when there is none (or it ended).
     pub(crate) fn host(&self, machine: &str) -> Rc<Host> {
         self.hosts.get(machine, &self.events)
+    }
+
+    /// Ready `to` to be where the machine added as `was` is reached from now on, run with
+    /// the program given for `was` unless `to` has one. Fails when `was` can't be edited
+    /// here or `to` is another machine added already.
+    pub(crate) fn prepare_edit(&self, was: &str, to: &str) -> anyhow::Result<()> {
+        anyhow::ensure!(reached_through(was).is_none(), "{was} was added by another machine; edit it there");
+        anyhow::ensure!(was == to || self.hosts.added_machine(to).is_none(), "{to} is added already");
+        if self.hosts.program(to).is_none()
+            && let Some(program) = self.hosts.program(was)
+        {
+            self.hosts.set_program(to, &program);
+        }
+        Ok(())
     }
 
     /// The connection to `machine` as [`Hosts::get_unless_declined`] makes it.

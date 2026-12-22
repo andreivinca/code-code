@@ -310,7 +310,7 @@ impl ChangesView {
     fn file_row(&self, ix: usize, change: &Change, depth: Option<usize>, p: &Palette, cx: &mut Context<Self>) -> AnyElement {
         let (folder, name) = change.relative_path.rsplit_once('/').unwrap_or(("", &change.relative_path));
         let deleted = change.kind == ChangeKind::Deleted;
-        let machine = self.machine.read(cx).profile().id.clone();
+        let machine = self.machine.read(cx).id().to_owned();
         let ask = if !deleted && document::is_image(Path::new(&change.path)) {
             Ask::File { machine, target: Some(self.target.clone()), path: change.path.clone() }
         } else {

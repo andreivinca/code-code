@@ -45,6 +45,9 @@ impl ScriptedMachine {
         });
         let mut chats: HashMap<u64, mpsc::UnboundedSender<String>> = HashMap::new();
         let mut next_chat = 1;
+        let mut tunnels: HashMap<u64, mpsc::UnboundedSender<Value>> = HashMap::new();
+        let mut asking: HashMap<u64, (ScriptedMachine, Value)> = HashMap::new();
+        let mut next_tunnel = 1;
         let mut watches = HashMap::new();
         while let Some(Ok(message)) = heard.next().await {
             let Ok(message) = serde_json::from_value::<ClientMessage>(message) else {
@@ -69,6 +72,22 @@ impl ScriptedMachine {
                     next_chat += 1;
                     say(&out, &ServerMessage::Response { id, result: Ok(Response::Chat { chat }) });
                     chats.insert(chat, self.open_chat(chat, out.clone(), &mut work).await);
+                }
+                ClientMessage::Request { id, request: Request::OpenTunnel { machine, hello } } => {
+                    let added = self.inner.lock().machines.iter().find(|(name, _)| *name == machine).map(|(_, added)| added.clone());
+                    let Some(added) = added else {
+                        say(&out, &ServerMessage::Response { id, result: Err(format!("No machine {machine} is added there")) });
+                        continue;
+                    };
+                    let tunnel = next_tunnel;
+                    next_tunnel += 1;
+                    say(&out, &ServerMessage::Response { id, result: Ok(Response::Tunnel { tunnel }) });
+                    if added.asks_password() {
+                        say(&out, &password_asked(tunnel));
+                        asking.insert(tunnel, (added, hello));
+                    } else {
+                        tunnels.insert(tunnel, open_tunnel(tunnel, &added, hello, out.clone(), &mut work));
+                    }
                 }
                 ClientMessage::Request { id, request } => {
                     let held = {
@@ -111,7 +130,30 @@ impl ScriptedMachine {
                     *self.inner.lock().calls.entry("CloseChat".to_owned()).or_default() += 1;
                     chats.remove(&chat);
                 }
-                ClientMessage::Tunnel { .. } | ClientMessage::CloseTunnel { .. } => {}
+                ClientMessage::Tunnel { tunnel, message } => {
+                    if let Some(tunnel) = tunnels.get(&tunnel) {
+                        let _ = tunnel.send(message);
+                    }
+                }
+                ClientMessage::CloseTunnel { tunnel } => {
+                    tunnels.remove(&tunnel);
+                    asking.remove(&tunnel);
+                }
+                ClientMessage::AnswerTunnel { tunnel, answer } => {
+                    let Some((added, hello)) = asking.remove(&tunnel) else {
+                        continue;
+                    };
+                    match answer {
+                        None => say(&out, &ServerMessage::TunnelEnded { tunnel, reason: "Permission denied (publickey,password).".into(), program_missing: false }),
+                        Some(password) if added.takes_password(&password) => {
+                            tunnels.insert(tunnel, open_tunnel(tunnel, &added, hello, out.clone(), &mut work));
+                        }
+                        Some(_) => {
+                            say(&out, &password_asked(tunnel));
+                            asking.insert(tunnel, (added, hello));
+                        }
+                    }
+                }
             }
         }
     }
@@ -219,8 +261,10 @@ impl ScriptedMachine {
                 *state.calls.entry(format!("{name} in a thread")).or_default() += 1;
                 self.tool(&mut state, &name, &args).map(Response::Tool)
             }
-            Request::WatchMachines => Ok(Response::Machines(Vec::new())),
-            Request::OpenTunnel { machine, .. } => bail!("No machine {machine} added here"),
+            Request::WatchMachines => {
+                state.machine_watchers.push(out.clone());
+                Ok(Response::Machines(state.machine_names()))
+            }
             Request::TestForm { kind, values } if kind == SQL_KIND => Ok(Response::Tested(format!("Reached {} from {COMPUTER}", values.get("engine").map_or("", String::as_str)))),
             Request::CreateProject { kind, values } if kind == SQL_KIND => {
                 let name = values.get("name").cloned().unwrap_or_default();
@@ -234,6 +278,37 @@ impl ScriptedMachine {
             _ => bail!("The phone asks no such thing of a machine"),
         }
     }
+}
+
+/// What tunnel `tunnel` asks as `ssh` does while the machine at its other end asks for a password.
+fn password_asked(tunnel: u64) -> ServerMessage {
+    ServerMessage::TunnelAsks { tunnel, prompt: format!("{COMPUTER}'s password: "), secret: true }
+}
+
+/// A connection to `machine` as tunnel `tunnel`, saying `hello` first: what it says
+/// goes out as `Tunnelled`, and what is sent to the returned sender goes to it. It
+/// ends once that sender is dropped.
+fn open_tunnel(tunnel: u64, machine: &ScriptedMachine, hello: Value, out: mpsc::UnboundedSender<Value>, work: &mut JoinSet<()>) -> mpsc::UnboundedSender<Value> {
+    let (to_machine, mut messages) = mpsc::unbounded_channel::<Value>();
+    let _ = to_machine.send(hello);
+    let (from_machine, into_machine) = tokio::io::split(machine.open());
+    let mut heard = FramedRead::new(from_machine, Codec::default());
+    work.spawn(async move {
+        while let Some(Ok(message)) = heard.next().await {
+            say(&out, &ServerMessage::Tunnelled { tunnel, message });
+        }
+        say(&out, &ServerMessage::TunnelEnded { tunnel, reason: "The machine went away".into(), program_missing: false });
+    });
+    let mut said = FramedWrite::new(into_machine, Codec::default());
+    work.spawn(async move {
+        while let Some(message) = messages.recv().await {
+            if said.send(message).await.is_err() {
+                return;
+            }
+        }
+        let _ = said.close().await;
+    });
+    to_machine
 }
 
 /// Send `message` to the connection.

@@ -168,11 +168,12 @@ impl DeviceKey {
 /// host key the one trusted for it (`pinned`, a fingerprint; any the first
 /// time), as the desktop does: straight to the code-code running there, at the
 /// port its endpoint file gives, else through `program` run there as the relay
-/// ([`RELAY_ARG`]), which starts one. Fails with [`Untrusted`] when the machine
-/// shows another key, with [`PasswordNeeded`] when it doesn't let the device
-/// in.
-pub async fn connect(target: &Target, credentials: Credentials<'_>, pinned: Option<&str>, program: &str) -> Result<Reached> {
-    let (handle, fingerprint) = sign_in(target, credentials, pinned).await?;
+/// ([`RELAY_ARG`]), which starts one. What the machine says for the user to
+/// read while it signs the device in goes to `banners`. Fails with
+/// [`Untrusted`] when the machine shows another key, with [`PasswordNeeded`]
+/// when it doesn't let the device in.
+pub async fn connect(target: &Target, credentials: Credentials<'_>, pinned: Option<&str>, program: &str, banners: mpsc::UnboundedSender<String>) -> Result<Reached> {
+    let (handle, fingerprint) = sign_in(target, credentials, pinned, banners).await?;
     let handle = Arc::new(handle);
     let shell = Shell::of(&output(&handle, PROBE).await?);
     if let Some(endpoint) = endpoint(&handle, shell).await {
@@ -190,23 +191,23 @@ pub async fn connect(target: &Target, credentials: Credentials<'_>, pinned: Opti
 
 /// Run `command` on `target` as this device, without a terminal: its stdin
 /// and stdout as a byte stream, what it says besides, and the fingerprint of
-/// the host key the machine showed.
-pub async fn exec(target: &Target, credentials: Credentials<'_>, pinned: Option<&str>, command: &str) -> Result<(DuplexStream, Said, String)> {
-    let (handle, fingerprint) = sign_in(target, credentials, pinned).await?;
+/// the host key the machine showed; `banners` as for [`connect`].
+pub async fn exec(target: &Target, credentials: Credentials<'_>, pinned: Option<&str>, command: &str, banners: mpsc::UnboundedSender<String>) -> Result<(DuplexStream, Said, String)> {
+    let (handle, fingerprint) = sign_in(target, credentials, pinned, banners).await?;
     let (stream, said) = run(Arc::new(handle), command).await?;
     Ok((stream, said, fingerprint))
 }
 
 /// Where the code-code running on `handle`'s machine takes connections, read
 /// in the words of its `shell`; `None` when none runs there.
-async fn endpoint(handle: &Handle<HostKeyCheck>, shell: Shell) -> Option<Endpoint> {
+async fn endpoint(handle: &Handle<Handler>, shell: Shell) -> Option<Endpoint> {
     let text = output(handle, shell.read_endpoint()).await.ok()?;
     serde_json::from_str(text.trim()).ok()
 }
 
 /// The code-code running on `handle`'s machine, at its `endpoint`: a channel
 /// to its port, as `ssh -W` opens one, saying its token first.
-async fn direct(handle: &Arc<Handle<HostKeyCheck>>, endpoint: &Endpoint) -> Result<(Session, mpsc::UnboundedReceiver<Event>)> {
+async fn direct(handle: &Arc<Handle<Handler>>, endpoint: &Endpoint) -> Result<(Session, mpsc::UnboundedReceiver<Event>)> {
     let channel = handle.channel_open_direct_tcpip("127.0.0.1", u32::from(endpoint.port), "127.0.0.1", 0).await.context("the machine didn't open its code-code's port")?;
     let (mut stream, _) = carry(handle.clone(), channel);
     stream.write_all(endpoint.greeting().as_bytes()).await?;
@@ -214,7 +215,7 @@ async fn direct(handle: &Arc<Handle<HostKeyCheck>>, endpoint: &Endpoint) -> Resu
 }
 
 /// What `command` printed on `handle`'s machine, once it ended well.
-async fn output(handle: &Handle<HostKeyCheck>, command: &str) -> Result<String> {
+async fn output(handle: &Handle<Handler>, command: &str) -> Result<String> {
     let mut channel = handle.channel_open_session().await.context("the machine didn't open a session")?;
     channel.exec(true, command).await?;
     let (mut printed, mut said, mut status) = (Vec::new(), Vec::new(), None);
@@ -234,7 +235,7 @@ async fn output(handle: &Handle<HostKeyCheck>, command: &str) -> Result<String> 
 
 /// Run `command` on `handle`'s machine, without a terminal: its stdin and
 /// stdout as a byte stream, and what it says besides.
-async fn run(handle: Arc<Handle<HostKeyCheck>>, command: &str) -> Result<(DuplexStream, Said)> {
+async fn run(handle: Arc<Handle<Handler>>, command: &str) -> Result<(DuplexStream, Said)> {
     let channel = handle.channel_open_session().await.context("the machine didn't open a session")?;
     channel.exec(true, command).await.context("the machine didn't run code-code")?;
     Ok(carry(handle, channel))
@@ -242,7 +243,7 @@ async fn run(handle: Arc<Handle<HostKeyCheck>>, command: &str) -> Result<(Duplex
 
 /// `channel`'s data as a byte stream, and what the program at its other end
 /// says besides; the connection (`handle`) lasts while the channel does.
-fn carry(handle: Arc<Handle<HostKeyCheck>>, channel: Channel<Msg>) -> (DuplexStream, Said) {
+fn carry(handle: Arc<Handle<Handler>>, channel: Channel<Msg>) -> (DuplexStream, Said) {
     let (mut reading, writing) = channel.split();
     let (ours, theirs) = tokio::io::duplex(BUFFER);
     let (mut from_session, mut to_session) = tokio::io::split(theirs);
@@ -298,16 +299,18 @@ fn carry(handle: Arc<Handle<HostKeyCheck>>, channel: Channel<Msg>) -> (DuplexStr
 
 /// The SSH connection to `target`, signed in as this device with its key, or
 /// with the password, which adds the key; and the fingerprint of the host key
-/// the machine showed.
-async fn sign_in(target: &Target, credentials: Credentials<'_>, pinned: Option<&str>) -> Result<(Handle<HostKeyCheck>, String)> {
+/// the machine showed. As `ssh` does, it first asks to be let in without
+/// either: Tailscale SSH knows the device by its network address, and answers
+/// once the user approved it at the link it gives in a banner, when it wants that.
+async fn sign_in(target: &Target, credentials: Credentials<'_>, pinned: Option<&str>, banners: mpsc::UnboundedSender<String>) -> Result<(Handle<Handler>, String)> {
     let config = client::Config {
         keepalive_interval: Some(KEEPALIVE),
         keepalive_max: KEEPALIVE_MISSES,
         ..client::Config::default()
     };
-    let check = HostKeyCheck { pinned: pinned.map(str::to_owned), shown: Arc::default() };
-    let shown = check.shown.clone();
-    let connecting = client::connect(Arc::new(config), (target.host.as_str(), target.port), check);
+    let handler = Handler { pinned: pinned.map(str::to_owned), shown: Arc::default(), banners };
+    let shown = handler.shown.clone();
+    let connecting = client::connect(Arc::new(config), (target.host.as_str(), target.port), handler);
     let connected = tokio::time::timeout(CONNECT, connecting).await.map_err(|_| anyhow!("{} didn't answer in time", target.host))?;
     let mut handle = match connected {
         Ok(handle) => handle,
@@ -320,6 +323,9 @@ async fn sign_in(target: &Target, credentials: Credentials<'_>, pinned: Option<&
         }
     };
     let fingerprint = lock(&shown).clone().ok_or_else(|| anyhow!("{} showed no host key", target.host))?;
+    if handle.authenticate_none(target.user.clone()).await?.success() {
+        return Ok((handle, fingerprint));
+    }
     let hash = handle.best_supported_rsa_hash().await?.flatten();
     let by_key = handle.authenticate_publickey(target.user.clone(), PrivateKeyWithHashAlg::new(Arc::new(credentials.key.0.clone()), hash)).await?;
     if by_key.success() {
@@ -341,7 +347,7 @@ async fn sign_in(target: &Target, credentials: Credentials<'_>, pinned: Option<&
 
 /// Add this device's key to the account signed in to on `handle` ([`ADD_KEY`]),
 /// so it signs in with the key from now on.
-async fn add_key(handle: &Handle<HostKeyCheck>, credentials: Credentials<'_>) -> Result<()> {
+async fn add_key(handle: &Handle<Handler>, credentials: Credentials<'_>) -> Result<()> {
     let line = credentials.key.authorized_key(credentials.name)?;
     let mut channel = handle.channel_open_session().await?;
     channel.exec(true, ADD_KEY).await?;
@@ -359,14 +365,21 @@ async fn add_key(handle: &Handle<HostKeyCheck>, credentials: Credentials<'_>) ->
 }
 
 /// Trusts the machine's host key when it is the one pinned for it, or when
-/// none is yet, and remembers which key it showed.
-struct HostKeyCheck {
+/// none is yet, and remembers which key it showed; passes its banners on.
+struct Handler {
     pinned: Option<String>,
     shown: Arc<Mutex<Option<String>>>,
+    /// Where what the machine says before it lets the device in goes, for the user to read.
+    banners: mpsc::UnboundedSender<String>,
 }
 
-impl client::Handler for HostKeyCheck {
+impl client::Handler for Handler {
     type Error = russh::Error;
+
+    async fn auth_banner(&mut self, banner: &str, _: &mut client::Session) -> Result<(), Self::Error> {
+        let _ = self.banners.send(banner.trim().to_owned());
+        Ok(())
+    }
 
     async fn check_server_key(&mut self, key: &PublicKeyOrCertificate) -> Result<bool, Self::Error> {
         let PublicKeyOrCertificate::PublicKey { key, .. } = key else {

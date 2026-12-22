@@ -209,7 +209,7 @@ MCP Server URL). The port is `mcp_port` in `%APPDATA%\code-code\state.json`.
 | `list_query_contexts` / `set_query_context` / `get_query_completions` | The databases a query runs in / choose one / what its autocomplete offers |
 | `list_views` / `get_view` / `select_view` / `close_view` | Results, a table's rows and its design as grids / read one / show or close one |
 | `edit_view` / `get_view_changes` / `apply_view_changes` / `refresh_view` | Edit a table's rows or design as the grid does / the statements it would run / apply them, all or none / read it again |
-| `add_machine` / `list_machines` / `remove_machine` | Add another machine's code-code over ssh, and show its projects and Lead / the machines added / remove one |
+| `add_machine` / `edit_machine` / `list_machines` / `remove_machine` | Add another machine's code-code over ssh, and show its projects and Lead / change where one is reached / the machines added / remove one |
 | `list_remote_directory` / `open_remote_project` | A folder of a machine added / open a project there; tools given its path then run there |
 | `publish_artifact` / `list_artifacts` / `get_artifact` | Show the user a page the agent made, opened in their browser and reloaded with each new version / a thread's pages / read one |
 | `copy_to_clipboard` | Put text on the user's clipboard, from any machine, as a terminal program's copy does |

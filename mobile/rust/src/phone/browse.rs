@@ -139,7 +139,7 @@ impl BrowseScreen {
     fn opened(&mut self, opened: anyhow::Result<RemoteProjectInfo>, cx: &mut Context<Self>) {
         self.opening = None;
         match opened {
-            Ok(project) => cx.emit(Ask::Opened { machine: self.machine.read(cx).profile().id.clone(), project }),
+            Ok(project) => cx.emit(Ask::Opened { machine: self.machine.read(cx).id().to_owned(), project }),
             Err(err) => {
                 let folder = match &self.shown {
                     Shown::Opening { listing, .. } => Some(listing.path.clone()),
@@ -159,7 +159,7 @@ impl BrowseScreen {
         if forms.is_empty() {
             return None;
         }
-        let machine = self.machine.read(cx).profile().id.clone();
+        let machine = self.machine.read(cx).id().to_owned();
         let rows = forms.iter().map(|(kind, form)| {
             let ask = Ask::Create { machine: machine.clone(), kind: kind.clone() };
             ui::row(SharedString::from(format!("form-{kind}")), IconName::Plus, format!("{}…", form.title), ("", p.muted_foreground), p, cx.listener(move |_, _, _, cx| cx.emit(ask.clone())))
@@ -202,7 +202,7 @@ impl BrowseScreen {
 impl Render for BrowseScreen {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let p = Palette::of(cx);
-        let name = self.machine.read(cx).profile().name.clone();
+        let name = self.machine.read(cx).name().to_owned();
         let error = self.error.clone().map(|why| ui::note(why, p.danger, &p).id("open-error").test_support().into_any_element());
         let shown = match &self.shown {
             Shown::Loading => vec![ui::note("Loading…", p.muted_foreground, &p).into_any_element()],

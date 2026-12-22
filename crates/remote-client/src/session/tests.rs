@@ -431,7 +431,7 @@ fn opened(session: &Session, id: u64, chat: u64) -> (Waiting<'_>, oneshot::Recei
     let (route, _frames) = chat_route();
     let (answer, answered) = oneshot::channel();
     let dispatch = Arc::new(Dispatch::new(Instant::now() + SOON));
-    let waiting = session.inner.shared.wait(id, Waiter { answer, chat: Some(route) }, dispatch).unwrap();
+    let waiting = session.inner.shared.wait(id, Waiter { answer, opening: Some(Opening::Chat(route)) }, dispatch).unwrap();
     session.inner.shared.answer(id, Ok(Response::Chat { chat }));
     (waiting, answered)
 }
@@ -518,4 +518,94 @@ async fn ended_is_the_last_event_even_with_a_project_list_ready() {
         }
         assert!(ended);
     }
+}
+
+/// A tunnel's session, `machine` being reached through `server`, once it was welcomed.
+async fn tunnelled(session: &Session, server: &mut Server, tunnel: u64) -> (Session, mpsc::UnboundedReceiver<Event>) {
+    let connecting = tokio::spawn({
+        let session = session.clone();
+        async move { session.connect_through("buildbox", mpsc::unbounded_channel().0).await }
+    });
+    let id = server.asked(json!({ "OpenTunnel": { "machine": "buildbox", "hello": protocol::hello() } })).await;
+    server.say(json!({ "Response": { "id": id, "result": { "Ok": { "Tunnel": { "tunnel": tunnel } } } } })).await;
+    server.say(protocol::tunnelled(tunnel, welcome(Some(PROTOCOL)))).await;
+    connecting.await.unwrap().unwrap()
+}
+
+#[tokio::test]
+async fn a_machine_added_there_is_asked_through_its_tunnel_and_let_go_with_its_session() {
+    let (session, _, mut server) = connected().await;
+    let (inner, _events) = tunnelled(&session, &mut server, 7).await;
+    let listing = tokio::spawn({
+        let inner = inner.clone();
+        async move { inner.call(calls::list_projects()).await }
+    });
+    let asked = server.next().await;
+    assert_eq!(asked["Tunnel"]["tunnel"], json!(7));
+    assert_eq!(asked["Tunnel"]["message"]["Request"]["request"], json!("ListProjects"));
+    let id = asked["Tunnel"]["message"]["Request"]["id"].clone();
+    server.say(protocol::tunnelled(7, json!({ "Response": { "id": id, "result": { "Ok": { "Projects": [project("api")] } } } }))).await;
+    assert_eq!(listing.await.unwrap().unwrap().len(), 1);
+    inner.close();
+    assert_eq!(server.next().await, protocol::close_tunnel(7));
+    assert!(!session.has_ended());
+}
+
+#[tokio::test]
+async fn a_machine_that_cannot_be_reached_from_there_says_why() {
+    let (session, _, mut server) = connected().await;
+    let connecting = tokio::spawn({
+        let session = session.clone();
+        async move { session.connect_through("buildbox", mpsc::unbounded_channel().0).await }
+    });
+    let id = server.next().await["Request"]["id"].clone();
+    server.say(json!({ "Response": { "id": id, "result": { "Ok": { "Tunnel": { "tunnel": 1 } } } } })).await;
+    server.say(protocol::tunnel_ended(1, "Permission denied (publickey)".into(), false)).await;
+    let refused = connecting.await.unwrap().err().unwrap();
+    assert_eq!(refused.to_string(), "Permission denied (publickey)");
+}
+
+#[tokio::test]
+async fn losing_a_machine_loses_those_reached_through_it() {
+    let (session, _, mut server) = connected().await;
+    let (_inner, mut events) = tunnelled(&session, &mut server, 1).await;
+    session.close();
+    assert!(matches!(events.recv().await, Some(Event::Ended(_))));
+}
+
+/// The user answers what `ssh` asks there, taking longer than code-code there may to answer.
+#[tokio::test(start_paused = true)]
+async fn what_ssh_asks_there_is_asked_here_and_waits_for_the_user() {
+    let (session, _, mut server) = connected().await;
+    let (questions, mut asked) = mpsc::unbounded_channel();
+    let connecting = tokio::spawn({
+        let session = session.clone();
+        async move { session.connect_through("buildbox", questions).await }
+    });
+    let id = server.next().await["Request"]["id"].clone();
+    server.say(json!({ "Response": { "id": id, "result": { "Ok": { "Tunnel": { "tunnel": 3 } } } } })).await;
+    server.say(protocol::tunnel_asks(3, "me@buildbox's password: ".into(), true)).await;
+    let question = asked.recv().await.unwrap();
+    assert_eq!((question.title.as_str(), question.prompt.as_str(), question.secret), ("ssh buildbox", "me@buildbox's password: ", true));
+    tokio::time::sleep(HANDSHAKE * 3).await;
+    assert!(!connecting.is_finished(), "the machine was given up on while the user typed");
+    question.answer(Some("hunter2".into()));
+    assert_eq!(server.next().await, protocol::answer_tunnel(3, Some("hunter2".into())));
+    server.say(protocol::tunnelled(3, welcome(Some(PROTOCOL)))).await;
+    assert!(connecting.await.unwrap().is_ok());
+}
+
+#[tokio::test]
+async fn a_question_no_one_answers_is_declined() {
+    let (session, _, mut server) = connected().await;
+    let (questions, mut asked) = mpsc::unbounded_channel();
+    let _connecting = tokio::spawn({
+        let session = session.clone();
+        async move { session.connect_through("buildbox", questions).await }
+    });
+    let id = server.next().await["Request"]["id"].clone();
+    server.say(json!({ "Response": { "id": id, "result": { "Ok": { "Tunnel": { "tunnel": 3 } } } } })).await;
+    server.say(protocol::tunnel_asks(3, "me@buildbox's password: ".into(), true)).await;
+    drop(asked.recv().await.unwrap());
+    assert_eq!(server.next().await, protocol::answer_tunnel(3, None));
 }

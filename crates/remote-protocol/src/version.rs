@@ -9,7 +9,12 @@ use serde::{Deserialize, Serialize};
 /// connect all the same, and the machine shows a warning ([`Peer::mismatch`]); what one
 /// says that the other doesn't know fails.
 /// Version 2 groups the pre-release thread and terminal changes together.
-pub const PROTOCOL: u32 = 3;
+pub const PROTOCOL: u32 = 4;
+
+/// The first protocol where what `ssh` asks to reach a machine added there, its
+/// password, is asked of the client that opened the tunnel
+/// ([`ServerMessage::TunnelAsks`](crate::ServerMessage::TunnelAsks)).
+pub const TUNNEL_QUESTIONS: u32 = 4;
 
 /// Per-client editor subscriptions and stable document IDs for tab gestures.
 pub const PRIVATE_EDITORS: u32 = 3;

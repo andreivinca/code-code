@@ -3,7 +3,7 @@ use std::rc::Rc;
 use std::time::Duration;
 
 use code_code_core::Ide;
-use code_code_core::events::{Events, FrontendId};
+use code_code_core::events::{Event, Events, FrontendId};
 use code_code_core::ide::{ThreadBinding, ThreadCheckout};
 use code_code_core::paths;
 use code_code_core::plugin::fixture::{self, NotebookPlugin};
@@ -504,6 +504,53 @@ fn cancelled_openers_release_late_chat_and_tunnel_routes() {
         };
         smol::future::or(close, timeout).await;
     });
+}
+
+/// What `ssh` asks there to reach a machine added there is asked here, as for a machine
+/// added here, and a password not given is not asked for again by itself.
+#[test]
+fn what_ssh_asks_on_the_machine_in_between_is_asked_here() {
+    let (out, outgoing) = unbounded();
+    let (_to_host, incoming) = unbounded();
+    let events = Events::default();
+    let asked = events.subscribe();
+    let host = Host::start_with("box", out, incoming, Transport::InProcess, events.clone());
+    let nested = Host::connect_through(&host, "box/child", "child", events);
+    let ask = || async {
+        host.on_message(ServerMessage::TunnelAsks { tunnel: 8, prompt: "me@child's password: ".into(), secret: true });
+        let Ok(Event::Ask(question)) = asked.recv().await else {
+            panic!("nothing was asked");
+        };
+        question
+    };
+    runtime::block_on(async {
+        let request = outgoing.recv().await.unwrap();
+        host.on_response(protocol::request_id(&request).unwrap(), Ok(protocol::Response::Tunnel { tunnel: 8 }));
+
+        let question = ask().await;
+        assert_eq!((question.title.as_str(), question.secret), ("ssh box/child", true));
+        question.answer(Some("hunter2".into()));
+        assert_eq!(next_answer(&outgoing).await, protocol::answer_tunnel(8, Some("hunter2".into())));
+
+        ask().await.answer(None);
+        assert_eq!(next_answer(&outgoing).await, protocol::answer_tunnel(8, None));
+        assert!(!nested.was_declined());
+        host.on_message(ServerMessage::TunnelEnded { tunnel: 8, reason: "Permission denied".into(), program_missing: false });
+        while !nested.has_ended() {
+            runtime::sleep(Duration::from_millis(1)).await;
+        }
+        assert!(nested.was_declined());
+    });
+}
+
+/// What goes to the machine next, besides what goes through its tunnels.
+async fn next_answer(outgoing: &Receiver<Value>) -> Value {
+    loop {
+        let message = outgoing.recv().await.unwrap();
+        if message.get("Tunnel").is_none() {
+            return message;
+        }
+    }
 }
 
 #[test]

@@ -54,7 +54,7 @@ pub(crate) enum Transport {
     Ssh(SshLink),
     /// Through a tunnel of the machine that added this one, open for as long as the
     /// link lives.
-    Tunnel { _link: TunnelLink },
+    Tunnel(TunnelLink),
     /// Over channels to a session of this process, in tests.
     #[cfg(test)]
     InProcess,
@@ -95,11 +95,19 @@ pub(crate) struct TunnelLink {
     through: Rc<Host>,
     /// The tunnel's id there, once it opened.
     tunnel: Rc<Cell<Option<u64>>>,
+    /// Whether the user declined a question `ssh` asked there.
+    declined: Rc<Cell<bool>>,
 }
 
 impl TunnelLink {
-    pub(crate) fn new(through: Rc<Host>, tunnel: Rc<Cell<Option<u64>>>) -> Self {
-        Self { through, tunnel }
+    pub(crate) fn new(through: Rc<Host>, tunnel: Rc<Cell<Option<u64>>>, declined: Rc<Cell<bool>>) -> Self {
+        Self { through, tunnel, declined }
+    }
+
+    /// Whether the user declined a question of the `ssh` there, a password, so that it
+    /// could not get in.
+    pub(crate) fn declined(&self) -> bool {
+        self.declined.get()
     }
 }
 
@@ -128,6 +136,9 @@ pub(crate) fn spawn_connection(ssh: Ssh, program: String, hello: Value, password
         let Connected { child: process, stdin, mut stdout, mut stderr, welcome } = match connect::connect(&ssh, &program, &hello, authenticated) {
             Ok(connected) => connected,
             Err(ending) => {
+                if let Some(passwords) = &passwords {
+                    passwords.refused();
+                }
                 let _ = to_engine.send_blocking(Incoming::Ended(ending));
                 return;
             }

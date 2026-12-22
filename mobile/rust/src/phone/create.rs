@@ -87,7 +87,7 @@ impl CreateScreen {
     fn added(&mut self, added: anyhow::Result<RemoteProjectInfo>, cx: &mut Context<Self>) {
         self.adding = None;
         match added {
-            Ok(project) => cx.emit(Ask::Created { machine: self.machine.read(cx).profile().id.clone(), project }),
+            Ok(project) => cx.emit(Ask::Created { machine: self.machine.read(cx).id().to_owned(), project }),
             Err(err) => {
                 self.outcome = Some(Outcome { ok: false, message: format!("{err:#}") });
                 cx.notify();

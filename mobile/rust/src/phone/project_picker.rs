@@ -63,9 +63,8 @@ impl Phone {
 
     /// A draft switch must not resume the destination's last conversation.
     pub(super) fn open_project(&mut self, machine: Entity<Machine>, project: RemoteProjectInfo, draft: Option<Draft>, window: &mut Window, cx: &mut Context<Self>) {
-        let profile = machine.read(cx).profile();
-        let name = profile.name.clone();
-        let place = Place::Project { machine: profile.id.clone(), project: project.clone() };
+        let (id, name) = (machine.read(cx).id().to_owned(), machine.read(cx).name().to_owned());
+        let place = Place::Project { machine: id, project: project.clone() };
         let chats = self.fleet.read(cx).chats().clone();
         let project_name = project.name.clone();
         let source = draft.as_ref().and_then(|_| self.screens.last()).map(|screen| screen.view.entity_id());
@@ -113,7 +112,7 @@ impl Phone {
         }
         let fleet = self.fleet.clone();
         let phone = cx.weak_entity();
-        let title = format!("{} · {}", fleet.read(cx).profiles().machine(&machine).map_or("", |profile| &profile.name), project.name);
+        let title = format!("{} · {}", fleet.read(cx).connected(&machine).map_or("", |machine| machine.read(cx).name()), project.name);
         let picker = cx.new(|cx| {
             let input = cx.new(|cx| InputState::new(window, cx).input_action(TextInputAction::Search).placeholder("Search machines or projects…"));
             let changes = cx.subscribe(&input, |picker: &mut Picker, _, event: &InputEvent, cx| {
@@ -207,17 +206,17 @@ impl Render for Picker {
         let searching = !query.is_empty();
         let fleet = self.fleet.read(cx);
         let mut machines = fleet.online(cx).collect::<Vec<_>>();
-        machines.sort_by_key(|machine| machine.profile().id != self.machine);
+        machines.sort_by_key(|machine| machine.id() != self.machine);
         let mut groups = Vec::new();
         for machine in machines {
-            let (profile, projects) = (machine.profile(), machine.connection().projects());
-            let account = format!("{}@{}", profile.user, profile.host);
-            let all = !searching || profile.name.to_lowercase().contains(&query) || account.to_lowercase().contains(&query);
+            let (name, projects) = (machine.name(), machine.connection().projects());
+            let account = machine.profile().map_or_else(|| machine.address(cx), |profile| format!("{}@{}", profile.user, profile.host));
+            let all = !searching || name.to_lowercase().contains(&query) || account.to_lowercase().contains(&query);
             let matching = projects.iter().filter(|project| all || project.name.to_lowercase().contains(&query)).collect::<Vec<_>>();
             if matching.is_empty() {
                 continue;
             }
-            let id = profile.id.clone();
+            let id = machine.id().to_owned();
             let folded = match searching {
                 true => self.filtered.contains(&id),
                 false => self.folded.contains(&id),
@@ -226,12 +225,12 @@ impl Render for Picker {
                 true => IconName::ChevronRight,
                 false => IconName::ChevronDown,
             };
-            let heading = button(format!("pick-machine-{id}"), sheet_row(), profile.name.clone()).gap(px(10.)).aria_expanded(!folded)
+            let heading = button(format!("pick-machine-{id}"), sheet_row(), name.to_owned()).gap(px(10.)).aria_expanded(!folded)
                 .child(Icon::new(arrow).with_size(px(16.)).flex_none())
                 .child(Icon::new(IconName::Monitor).with_size(px(20.)).flex_none())
                 .child(v_flex().min_w_0().flex_1()
-                    .child(div().truncate().font_weight(FontWeight::SEMIBOLD).child(profile.name.clone()))
-                    .when(profile.name != account, |column| column.child(div().truncate().text_size(px(13.)).text_color(p.muted_foreground).child(account))));
+                    .child(div().truncate().font_weight(FontWeight::SEMIBOLD).child(name.to_owned()))
+                    .when(name != account, |column| column.child(div().truncate().text_size(px(13.)).text_color(p.muted_foreground).child(account))));
             let toggle = pressable(heading, &p, cx.listener(move |this, _, _, cx| {
                 let folded = match searching {
                     true => &mut this.filtered,
@@ -248,7 +247,7 @@ impl Render for Picker {
                 for project in &matching {
                     *counts.entry(&project.name).or_insert(0) += 1;
                 }
-                rows.extend(matching.into_iter().map(|project| self.project_row(&profile.id, project, counts[&project.name] > 1, &p, cx)));
+                rows.extend(matching.into_iter().map(|project| self.project_row(machine.id(), project, counts[&project.name] > 1, &p, cx)));
             }
             groups.push(sheet_group(rows, cx));
         }

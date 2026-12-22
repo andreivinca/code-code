@@ -1,20 +1,22 @@
 //! A machine the phone reaches: its connection, kept up while the app runs
-//! and made again when it breaks, what its code-code says (its projects),
-//! and the [`Link`] its chats open through.
+//! and made again when it breaks, what its code-code says (its projects, the
+//! machines it added), and the [`Link`] its chats open through. A machine
+//! another one added is reached through that one's connection.
 
 use std::future::Future;
 use std::pin::Pin;
 use std::sync::Arc;
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use agent_chat_connect::{Link, Linked, Stream, Where};
 use agent_chat_ui::host::Runtime;
-use anyhow::{Result, anyhow};
+use anyhow::{Context as _, Result, anyhow};
+use code_code_core::events::Question;
 use code_code_core::plugin::remote::RemoteProjectInfo;
 use code_code_remote_client::ssh::{self, Credentials, DeviceKey, PasswordNeeded, Reached, Untrusted};
 use code_code_remote_client::{Event, Session, calls};
 use code_code_remote_protocol::DEFAULT_PROGRAM;
-use gpui_kit::{AsyncApp, Context, EventEmitter, Task, WeakEntity};
+use gpui_kit::{App, AsyncApp, Context, Entity, EventEmitter, Task, WeakEntity};
 use tokio::sync::{mpsc, watch};
 use tokio::task::JoinHandle;
 
@@ -31,6 +33,10 @@ const FIRST_BACKOFF: Duration = Duration::from_secs(1);
 /// The longest wait between tries.
 const MOST_BACKOFF: Duration = Duration::from_secs(30);
 
+/// How long after it was asked an answer lets `ssh` in: an SSH server hangs up two
+/// minutes after a connection that didn't sign in.
+const ANSWERED_WITHIN: Duration = Duration::from_secs(100);
+
 /// How long a chat, or a request, waits for the machine's connection.
 const SESSION_WAIT: Duration = Duration::from_secs(30);
 
@@ -38,10 +44,11 @@ const SESSION_WAIT: Duration = Duration::from_secs(30);
 pub trait Dial: Send + Sync {
     /// A new connection to the code-code of `profile`'s machine, signed in
     /// with the account's `password` when the machine doesn't know the phone
-    /// yet. Fails with [`Untrusted`] when the machine shows another host key
+    /// yet. What the machine says for the user to read meanwhile goes to
+    /// `banners`. Fails with [`Untrusted`] when the machine shows another host key
     /// than the one trusted for it, with [`PasswordNeeded`] when it doesn't
     /// let the phone in.
-    fn dial(&self, profile: &Profile, password: Option<String>) -> Pin<Box<dyn Future<Output = Result<Reached>> + Send>>;
+    fn dial(&self, profile: &Profile, password: Option<String>, banners: mpsc::UnboundedSender<String>) -> Pin<Box<dyn Future<Output = Result<Reached>> + Send>>;
 }
 
 /// Machines reached over SSH as this device, as the desktop reaches them
@@ -57,11 +64,11 @@ impl SshDial {
 }
 
 impl Dial for SshDial {
-    fn dial(&self, profile: &Profile, password: Option<String>) -> Pin<Box<dyn Future<Output = Result<Reached>> + Send>> {
+    fn dial(&self, profile: &Profile, password: Option<String>, banners: mpsc::UnboundedSender<String>) -> Pin<Box<dyn Future<Output = Result<Reached>> + Send>> {
         let (key, target, pinned) = (self.key.clone(), profile.target(), profile.fingerprint.clone());
         Box::pin(async move {
             let credentials = Credentials { key: &key, name: KEY_NAME, password: password.as_deref() };
-            ssh::connect(&target, credentials, pinned.as_deref(), DEFAULT_PROGRAM).await
+            ssh::connect(&target, credentials, pinned.as_deref(), DEFAULT_PROGRAM, banners).await
         })
     }
 }
@@ -69,11 +76,26 @@ impl Dial for SshDial {
 /// Where a machine's connection is.
 #[derive(Clone)]
 pub enum Connection {
-    Connecting,
+    Connecting {
+        /// What the machine said for the user to read while it signs the
+        /// phone in: where to approve it, say.
+        banner: Option<String>,
+    },
+    /// `ssh` asks what only the user can answer, on the machine that added this one, to
+    /// reach it: its password.
+    Asking {
+        question: Question,
+        /// Whether it asked the same just before: the answer wasn't right.
+        refused: bool,
+        /// Since when it waits.
+        since: Instant,
+    },
     Connected {
         session: Session,
         /// Its code-code's projects, as it last said.
         projects: Vec<RemoteProjectInfo>,
+        /// The names of the machines it added, as it last said.
+        machines: Vec<String>,
     },
     /// The machine showed another host key than the one trusted for it: the
     /// user trusts the new one only once they know why it changed.
@@ -90,10 +112,26 @@ impl Connection {
         matches!(self, Connection::Connected { .. })
     }
 
+    /// The link the machine gave to approve the phone at, while it waits for that.
+    pub fn approval_link(&self) -> Option<&str> {
+        match self {
+            Connection::Connecting { banner: Some(banner) } => banner.split_whitespace().find(|word| word.starts_with("https://")),
+            _ => None,
+        }
+    }
+
     /// The machine's projects; none while it isn't online.
     pub fn projects(&self) -> &[RemoteProjectInfo] {
         match self {
             Connection::Connected { projects, .. } => projects,
+            _ => &[],
+        }
+    }
+
+    /// The names of the machines it added, reached through it; none while it isn't online.
+    pub fn machines(&self) -> &[String] {
+        match self {
+            Connection::Connected { machines, .. } => machines,
             _ => &[],
         }
     }
@@ -112,19 +150,49 @@ impl Connection {
 /// fingerprint to keep for it.
 pub struct Pinned(pub String);
 
-/// A machine the phone reaches, as long as the app runs.
-pub struct Machine {
+/// How a machine is reached.
+enum Route {
+    /// Over SSH, as the phone's profile of it says.
+    Direct(Direct),
+    /// Through the machine that added it, which signs in to it with its own keys.
+    Through {
+        /// Its id among the phone's machines.
+        id: String,
+        /// Its name on the machine that added it.
+        name: String,
+        /// The machine that added it.
+        through: Entity<Machine>,
+    },
+}
+
+/// A machine the user added on the phone.
+struct Direct {
     profile: Profile,
     dial: Arc<dyn Dial>,
+    /// The host key the machine showed first, while the profile keeps none:
+    /// the connections that follow, the password's too, go only to a machine
+    /// showing it.
+    seen: Option<String>,
+}
+
+/// A connection made to a machine's code-code.
+struct Dialed {
+    session: Session,
+    events: mpsc::UnboundedReceiver<Event>,
+    /// The host key the machine showed, when the phone signed in to it itself.
+    fingerprint: Option<String>,
+}
+
+/// A machine the phone reaches, as long as the app runs.
+pub struct Machine {
+    route: Route,
     /// Where connections run, off the screen's thread.
     runtime: Runtime,
     connection: Connection,
     /// The session chats open through, while connected.
     current: watch::Sender<Option<Session>>,
-    /// The host key the machine showed first, while the profile keeps none:
-    /// the connections that follow, the password's too, go only to a machine
-    /// showing it.
-    seen: Option<String>,
+    /// What was asked and answered last on the way to the connection being made.
+    answered: Option<String>,
     /// The failed tries since the last connection, which make the wait longer.
     failures: u32,
     /// What connects or follows the connection; dropping it stops that.
@@ -138,13 +206,23 @@ pub struct Machine {
 impl Machine {
     /// The machine of `profile`, reached through `dial`, connecting now.
     pub fn new(profile: Profile, dial: Arc<dyn Dial>, runtime: Runtime, cx: &mut Context<Self>) -> Self {
+        Self::reached(Route::Direct(Direct { profile, dial, seen: None }), runtime, cx)
+    }
+
+    /// The machine `through` added as `name`, `id` among the phone's machines,
+    /// connecting now.
+    pub fn through(through: Entity<Machine>, id: String, name: String, runtime: Runtime, cx: &mut Context<Self>) -> Self {
+        Self::reached(Route::Through { id, name, through }, runtime, cx)
+    }
+
+    /// The machine reached by `route`, connecting now.
+    fn reached(route: Route, runtime: Runtime, cx: &mut Context<Self>) -> Self {
         let mut machine = Self {
-            profile,
-            dial,
+            route,
             runtime,
-            connection: Connection::Connecting,
+            connection: Connection::Connecting { banner: None },
             current: watch::Sender::new(None),
-            seen: None,
+            answered: None,
             failures: 0,
             task: None,
             ended: 0,
@@ -153,8 +231,44 @@ impl Machine {
         machine
     }
 
-    pub fn profile(&self) -> &Profile {
-        &self.profile
+    /// Its id among the phone's machines: its profile's, or, for one another
+    /// machine added, that one's id and its name there ([`code_code_core::machine_name::joined`]).
+    pub fn id(&self) -> &str {
+        match &self.route {
+            Route::Direct(direct) => &direct.profile.id,
+            Route::Through { id, .. } => id,
+        }
+    }
+
+    pub fn name(&self) -> &str {
+        match &self.route {
+            Route::Direct(direct) => &direct.profile.name,
+            Route::Through { name, .. } => name,
+        }
+    }
+
+    /// The phone's profile of it; `None` for one another machine added.
+    pub fn profile(&self) -> Option<&Profile> {
+        match &self.route {
+            Route::Direct(direct) => Some(&direct.profile),
+            Route::Through { .. } => None,
+        }
+    }
+
+    /// The name of the machine that added it; `None` for one added on the phone.
+    pub fn added_by<'a>(&self, cx: &'a App) -> Option<&'a str> {
+        match &self.route {
+            Route::Direct(_) => None,
+            Route::Through { through, .. } => Some(through.read(cx).name()),
+        }
+    }
+
+    /// Where it is reached: the account SSH signs in to, or the machine that added it.
+    pub fn address(&self, cx: &App) -> String {
+        match &self.route {
+            Route::Direct(direct) => direct.profile.target().to_string(),
+            Route::Through { through, .. } => format!("via {}", through.read(cx).name()),
+        }
     }
 
     pub fn connection(&self) -> &Connection {
@@ -170,22 +284,27 @@ impl Machine {
     /// connection is up when they open.
     pub fn place(&self) -> Where {
         let link = MachineLink { current: self.current.subscribe() };
-        Where::Linked { machine: Some(self.profile.name.clone()), id: Some(self.profile.id.clone()), link: Linked(Arc::new(link)) }
+        Where::Linked { machine: Some(self.name().to_owned()), id: Some(self.id().to_owned()), link: Linked(Arc::new(link)) }
     }
 
     /// The profile changed (a host key trusted, the address edited): connect
     /// with it.
     pub fn set_profile(&mut self, profile: Profile, cx: &mut Context<Self>) {
-        self.profile = profile;
-        self.seen = None;
+        let Route::Direct(direct) = &mut self.route else {
+            return;
+        };
+        direct.profile = profile;
+        direct.seen = None;
         self.failures = 0;
         self.connect(cx);
     }
 
     /// The phone kept `fingerprint`, the host key the machine showed first, as its profile's.
     pub fn kept(&mut self, fingerprint: String) {
-        self.profile.fingerprint = Some(fingerprint);
-        self.seen = None;
+        if let Route::Direct(direct) = &mut self.route {
+            direct.profile.fingerprint = Some(fingerprint);
+            direct.seen = None;
+        }
     }
 
     /// The phone couldn't keep the host key the machine showed first, for
@@ -197,11 +316,11 @@ impl Machine {
         cx.notify();
     }
 
-    /// The machine is forgotten: its connection ends now, and the chats and
-    /// requests going through it with it.
-    pub fn close(&mut self, cx: &mut Context<Self>) {
+    /// The machine is no longer one the phone reaches, for `reason`: its
+    /// connection ends now, and the chats and requests going through it with it.
+    pub fn close(&mut self, reason: &str, cx: &mut Context<Self>) {
         self.end_connection();
-        self.connection = Connection::Unreachable { reason: "the machine was forgotten".to_owned(), retrying: false };
+        self.connection = Connection::Unreachable { reason: reason.to_owned(), retrying: false };
         cx.notify();
     }
 
@@ -237,29 +356,104 @@ impl Machine {
     /// Connect now with `password`, if any, dropping the connection there is.
     fn dial_with(&mut self, password: Option<String>, cx: &mut Context<Self>) {
         self.end_connection();
-        self.connection = Connection::Connecting;
-        let profile = Profile { fingerprint: self.profile.fingerprint.clone().or_else(|| self.seen.clone()), ..self.profile.clone() };
-        let dialing = self.runtime.spawn(self.dial.dial(&profile, password));
+        self.connection = Connection::Connecting { banner: None };
+        self.answered = None;
+        let (banners, mut said) = mpsc::unbounded_channel();
+        let (questions, mut asked) = mpsc::unbounded_channel();
+        let mut dialing = self.runtime.spawn(self.dial(password, banners, questions, cx));
         let ended = self.ended;
         self.task = Some(cx.spawn(async move |this: WeakEntity<Self>, cx: &mut AsyncApp| {
-            let dialed = dialing.await.map_err(anyhow::Error::from).and_then(|dialed| dialed);
-            let Ok(Some(reached)) = this.update(cx, |machine, cx| machine.dialed(dialed, cx)) else {
+            let dialed = loop {
+                tokio::select! {
+                    Some(banner) = said.recv() => {
+                        let _ = this.update(cx, |machine, cx| machine.said(banner, cx));
+                    }
+                    Some(question) = asked.recv() => {
+                        let _ = this.update(cx, |machine, cx| machine.asked(question, cx));
+                    }
+                    dialed = &mut dialing => {
+                        break dialed.map_err(anyhow::Error::from).and_then(|dialed| dialed);
+                    }
+                }
+            };
+            let Ok(Some(dialed)) = this.update(cx, |machine, cx| machine.dialed(dialed, cx)) else {
                 return;
             };
-            follow(Followed { this, ended }, reached.session, reached.events, cx).await;
+            follow(Followed { this, ended }, dialed.session, dialed.events, cx).await;
         }));
         cx.notify();
+    }
+
+    /// A new connection to the machine by its route: signed in over SSH with
+    /// `password`, if any, what it says meanwhile going to `banners`; or through the
+    /// machine that added it, once that one is connected, what `ssh` asks there going
+    /// to `questions`.
+    fn dial(&self, password: Option<String>, banners: mpsc::UnboundedSender<String>, questions: mpsc::UnboundedSender<Question>, cx: &App) -> Pin<Box<dyn Future<Output = Result<Dialed>> + Send>> {
+        match &self.route {
+            Route::Direct(Direct { profile, dial, seen }) => {
+                let profile = Profile { fingerprint: profile.fingerprint.clone().or_else(|| seen.clone()), ..profile.clone() };
+                let dialing = dial.dial(&profile, password, banners);
+                Box::pin(async move {
+                    let Reached { session, events, fingerprint } = dialing.await?;
+                    Ok(Dialed { session, events, fingerprint: Some(fingerprint) })
+                })
+            }
+            Route::Through { name, through, .. } => {
+                let mut current = through.read(cx).current.subscribe();
+                let name = name.clone();
+                Box::pin(async move {
+                    let (session, events) = connected(&mut current).await.context("the machine that added it")?.connect_through(&name, questions).await?;
+                    Ok(Dialed { session, events, fingerprint: None })
+                })
+            }
+        }
+    }
+
+    /// The machine said `banner` for the user to read while it signs the phone in.
+    fn said(&mut self, banner: String, cx: &mut Context<Self>) {
+        self.connection = Connection::Connecting { banner: Some(banner) };
+        cx.notify();
+    }
+
+    /// `ssh` asks `question` on the machine that added this one, to reach it.
+    fn asked(&mut self, question: Question, cx: &mut Context<Self>) {
+        let refused = self.answered.as_ref() == Some(&question.prompt);
+        self.connection = Connection::Asking { question, refused, since: cx.background_executor().now() };
+        cx.notify();
+    }
+
+    /// The user answers what is asked of them.
+    pub fn answer(&mut self, answer: String, cx: &mut Context<Self>) {
+        let Connection::Asking { question, .. } = &self.connection else {
+            return;
+        };
+        question.answer(Some(answer));
+        self.answered = Some(question.prompt.clone());
+        self.connection = Connection::Connecting { banner: None };
+        cx.notify();
+    }
+
+    /// The user turns to the machine: what was asked too long ago for its answer to be
+    /// taken still is asked again, by a new connection.
+    pub fn ask_again(&mut self, cx: &mut Context<Self>) {
+        if let Connection::Asking { since, .. } = self.connection
+            && cx.background_executor().now().duration_since(since) > ANSWERED_WITHIN
+        {
+            self.connect(cx);
+        }
     }
 
     /// The dial ended with `dialed`: the connection to follow, if it was made.
     /// The first host key the machine shows, connected or asking for the
     /// password, is the machine's from now on.
-    fn dialed(&mut self, dialed: Result<Reached>, cx: &mut Context<Self>) -> Option<Reached> {
+    fn dialed(&mut self, dialed: Result<Dialed>, cx: &mut Context<Self>) -> Option<Dialed> {
         cx.notify();
         match dialed {
-            Ok(reached) => {
-                self.showed(&reached.fingerprint, cx);
-                Some(reached)
+            Ok(dialed) => {
+                if let Some(fingerprint) = &dialed.fingerprint {
+                    self.showed(fingerprint, cx);
+                }
+                Some(dialed)
             }
             Err(err) => {
                 if let Some(untrusted) = err.downcast_ref::<Untrusted>() {
@@ -278,18 +472,20 @@ impl Machine {
     /// The machine showed the host key `fingerprint`: while the profile keeps
     /// none, the one to keep ([`Pinned`]), and to bind the next connections to.
     fn showed(&mut self, fingerprint: &str, cx: &mut Context<Self>) {
-        if self.profile.fingerprint.is_none() {
-            self.seen = Some(fingerprint.to_owned());
+        if let Route::Direct(direct) = &mut self.route
+            && direct.profile.fingerprint.is_none()
+        {
+            direct.seen = Some(fingerprint.to_owned());
             cx.emit(Pinned(fingerprint.to_owned()));
         }
     }
 
-    /// The connection came up and its code-code listed `projects`.
-    fn connected(&mut self, session: Session, projects: Vec<RemoteProjectInfo>, cx: &mut Context<Self>) {
+    /// The connection came up and its code-code listed `projects` and the `machines` it added.
+    fn connected(&mut self, session: Session, projects: Vec<RemoteProjectInfo>, machines: Vec<String>, cx: &mut Context<Self>) {
         self.failures = 0;
         assets::learn(&session.welcome().looks);
         self.current.send_replace(Some(session.clone()));
-        self.connection = Connection::Connected { session, projects };
+        self.connection = Connection::Connected { session, projects, machines };
         cx.notify();
     }
 
@@ -297,6 +493,14 @@ impl Machine {
     fn projects_changed(&mut self, changed: Vec<RemoteProjectInfo>, cx: &mut Context<Self>) {
         if let Connection::Connected { projects, .. } = &mut self.connection {
             *projects = changed;
+            cx.notify();
+        }
+    }
+
+    /// The machine's list of the machines it added changed.
+    fn machines_changed(&mut self, changed: Vec<String>, cx: &mut Context<Self>) {
+        if let Connection::Connected { machines, .. } = &mut self.connection {
+            *machines = changed;
             cx.notify();
         }
     }
@@ -358,30 +562,36 @@ impl<T> Drop for Stopped<T> {
 
 impl EventEmitter<Pinned> for Machine {}
 
-/// Watch the projects of the machine's new connection `session`, and follow
-/// what it says until it ends.
+/// Watch the projects of the machine's new connection `session` and the machines
+/// it added, and follow what it says until it ends.
 async fn follow(dialed: Followed, session: Session, mut events: mpsc::UnboundedReceiver<Event>, cx: &mut AsyncApp) {
     let watching = {
         let session = session.clone();
-        dialed.this.read_with(cx, |machine, _| machine.runtime.spawn(async move { session.call(calls::watch_projects()).await }))
+        dialed.this.read_with(cx, |machine, _| machine.runtime.spawn(async move { tokio::join!(session.call(calls::watch_projects()), session.call(calls::watch_machines())) }))
     };
     let Ok(watching) = watching else {
         return;
     };
-    let projects = match watching.await.map_err(anyhow::Error::from).and_then(|projects| projects) {
-        Ok(projects) => projects,
+    let watched = watching.await.map_err(anyhow::Error::from).and_then(|(projects, machines)| Ok((projects?, machines)));
+    let (projects, machines) = match watched {
+        Ok(watched) => watched,
         Err(err) => {
             dialed.update(cx, |machine, cx| machine.lost(format!("{err:#}"), cx));
             return;
         }
     };
-    if !dialed.update(cx, |machine, cx| machine.connected(session.clone(), projects, cx)) {
+    let machines = machines.unwrap_or_else(|err| {
+        tracing::warn!("couldn't list the machines added on a machine: {err:#}");
+        Vec::new()
+    });
+    if !dialed.update(cx, |machine, cx| machine.connected(session.clone(), projects, machines, cx)) {
         session.close();
         return;
     }
     while let Some(event) = events.recv().await {
         let followed = match event {
             Event::Projects(projects) => dialed.update(cx, |machine, cx| machine.projects_changed(projects, cx)),
+            Event::Machines(machines) => dialed.update(cx, |machine, cx| machine.machines_changed(machines, cx)),
             Event::Ended(reason) => dialed.update(cx, |machine, cx| machine.lost(reason, cx)),
         };
         if !followed {

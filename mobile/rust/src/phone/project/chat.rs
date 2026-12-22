@@ -78,7 +78,7 @@ impl ProjectScreen {
         let (store, view) = chat(&self.machine, defaults, self.key.scope.clone(), window, cx);
         let (title, icon) = match &self.project {
             Some(project) => (project.name.clone(), None),
-            None => (self.machine.read(cx).profile().name.clone(), Some(IconName::Crown)),
+            None => (self.machine.read(cx).name().to_owned(), Some(IconName::Crown)),
         };
         view.update(cx, |view, _| view.set_list_title(title, icon));
         store.update(cx, |store, _| store.set_active_threads(Rc::new(KeptActiveThreads::new(self.chats.clone(), self.key.clone()))));
@@ -118,7 +118,7 @@ impl ProjectScreen {
                     store.update(cx, |store, cx| store.toast_error(format!("Could not open the file: {why}"), cx));
                     return;
                 }
-                let machine = self.machine.read(cx).profile().id.clone();
+                let machine = self.machine.read(cx).id().to_owned();
                 cx.emit(Ask::File { machine, target, path: paths::spelled_join(&cwd, rel_path) });
             }
             StoreEvent::OpenTurnDiff { path: None, .. } | StoreEvent::ShowChanges { .. } if self.project.is_some() => self.show(Page::Changes, window, cx),
@@ -165,7 +165,7 @@ impl ProjectScreen {
             };
             let thread = NewThread { project, store: store.clone(), request: request.clone(), choices, seen };
             if thread_form::first_question(&thread.choices).is_some() {
-                let _ = screen.update(cx, |screen, cx| cx.emit(Ask::NewThread { machine: screen.machine.read(cx).profile().id.clone(), thread }));
+                let _ = screen.update(cx, |screen, cx| cx.emit(Ask::NewThread { machine: screen.machine.read(cx).id().to_owned(), thread }));
                 return;
             }
             let choice = thread.choices.default.clone();

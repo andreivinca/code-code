@@ -11,7 +11,7 @@ use crate::events::Events;
 use crate::paths::same_path;
 use crate::plugin::Plugins;
 use crate::plugin::remote::{AgentTools, Found, RemoteMachine, RemotePlugin, RemoteProject};
-use crate::machine_name::{is_under, is_within, reached_through, through_all};
+use crate::machine_name::{is_under, is_within, reached_through, renamed, through_all};
 use crate::runtime::{self, Model, WeakModel};
 use crate::state::SavedRemote;
 
@@ -113,13 +113,15 @@ impl Ide {
     }
 
     /// Add what remote plugin `plugin` found: a machine, whose projects and Lead show
-    /// from now on, or projects of a machine added, the first of which shows.
+    /// from now on, a machine edited, in place of what it was, or projects of a machine
+    /// added, the first of which shows.
     pub fn add_found(&mut self, plugin: &str, found: Found) -> anyhow::Result<()> {
         match found {
             Found::Machine(machine) => {
                 self.add_machine(plugin, machine);
                 Ok(())
             }
+            Found::Edited { was, machine } => self.edit_machine(plugin, &was, machine),
             Found::Projects(projects) => self.add_remote_projects(plugin, projects),
         }
     }
@@ -129,10 +131,34 @@ impl Ide {
     pub fn add_machine(&mut self, plugin: &str, machine: Rc<dyn RemoteMachine>) {
         let name = machine.name();
         if self.machine(&name).is_none() {
-            self.take_machine(plugin, machine);
+            self.take_machine(plugin, machine, self.machines.len());
             self.persist();
         }
         self.set_lead_machine(Some(name));
+    }
+
+    /// Reach the machine added as `was` as `machine` of remote plugin `plugin` from now
+    /// on: in its place in the list, expanded and its Lead shown as it was. Its projects
+    /// and the machines it added are listed again once it says them.
+    pub fn edit_machine(&mut self, plugin: &str, was: &str, machine: Rc<dyn RemoteMachine>) -> anyhow::Result<()> {
+        let name = machine.name();
+        anyhow::ensure!(self.machine(was).is_some(), "No machine {was} is added");
+        anyhow::ensure!(reached_through(was).is_none(), "{was} was added by another machine; edit it there");
+        if name != was {
+            anyhow::ensure!(self.machine(&name).is_none(), "{name} is added already");
+            let place = self.machines.iter().take_while(|entry| entry.name() != was).filter(|entry| !is_within(&entry.name(), was)).count();
+            self.drop_machine(was);
+            self.take_machine(plugin, machine.clone(), place);
+            for expanded in &mut self.projects_view.expanded {
+                *expanded = renamed(expanded, was, &name);
+            }
+            let mut state = self.state.borrow_mut();
+            state.window.lead_machine = state.window.lead_machine.take().map(|lead| renamed(&lead, was, &name));
+        }
+        machine.connect();
+        self.persist();
+        self.changed();
+        Ok(())
     }
 
     /// Remove the machine added as `name`, with the machines it added, and their projects
@@ -152,11 +178,11 @@ impl Ide {
         Ok(())
     }
 
-    /// Take `machine` of remote plugin `plugin` into the list, following its projects
-    /// and the machines it added.
-    fn take_machine(&mut self, plugin: &str, machine: Rc<dyn RemoteMachine>) {
+    /// Take `machine` of remote plugin `plugin` into the list, at index `place`, following
+    /// its projects and the machines it added.
+    fn take_machine(&mut self, plugin: &str, machine: Rc<dyn RemoteMachine>, place: usize) {
         follow_machine(self.this.clone(), &machine);
-        self.machines.push(MachineEntry { plugin: plugin.to_string(), machine });
+        self.machines.insert(place, MachineEntry { plugin: plugin.to_string(), machine });
     }
 
     /// Take machine `name` out of the list, with the machines reached through it and
@@ -190,7 +216,7 @@ impl Ide {
         }
         for machine in machines {
             if self.machine(&machine.name()).is_none() {
-                self.take_machine(&plugin, machine);
+                self.take_machine(&plugin, machine, self.machines.len());
             }
         }
         self.connect_shown();

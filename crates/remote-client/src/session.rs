@@ -1,6 +1,7 @@
 //! A connection to another machine's code-code (`code-code --remote-stdio`), over
-//! any byte stream: the handshake, requests and their answers, the project list
-//! as it changes, and chats with the agent-chat host there ([`crate::chat`]).
+//! any byte stream: the handshake, requests and their answers, the lists of
+//! projects and of machines as they change, chats with the agent-chat host there
+//! ([`crate::chat`]), and tunnels to the machines it added ([`crate::tunnel`]).
 
 #[cfg(test)]
 mod tests;
@@ -32,7 +33,7 @@ pub use watches::{NavigationWatch, TerminalWatch};
 
 /// How long the other code-code has to answer the handshake: more than its relay waits
 /// for a code-code it starts there.
-const HANDSHAKE: Duration = Duration::from_secs(60);
+pub(crate) const HANDSHAKE: Duration = Duration::from_secs(60);
 
 /// How many requests wait for their answers at once; more wait their turn.
 const IN_FLIGHT: usize = 32;
@@ -58,6 +59,8 @@ const CHAT_BACKLOG: usize = 64 * 1024 * 1024;
 pub enum Event {
     /// Its list of projects, whole, each time it changes (after [`calls::watch_projects`]).
     Projects(Vec<RemoteProjectInfo>),
+    /// The names of the machines it added, whole, each time they change (after [`calls::watch_machines`]).
+    Machines(Vec<String>),
     /// The connection ended, for this reason. Nothing follows.
     Ended(String),
 }
@@ -99,7 +102,7 @@ struct Shared {
     events: mpsc::UnboundedSender<Event>,
     /// Keeps the requests waiting for their answers to [`IN_FLIGHT`].
     in_flight: Semaphore,
-    /// The closings of chats no one took, which go ahead of what waits in
+    /// The closings of chats and tunnels no one took, which go ahead of what waits in
     /// the outgoing queue.
     control: mpsc::Sender<Value>,
     /// Stops the reading and the writing once the connection has ended.
@@ -115,6 +118,8 @@ struct Routes {
     watches: Watches,
     /// The open chats, each taking the host's frames.
     chats: HashMap<u64, ChatRoute>,
+    /// The open tunnels, each taking what the machine at its other end says.
+    tunnels: HashMap<u64, TunnelRoute>,
     /// Why the connection ended, once it has.
     ended: Option<String>,
 }
@@ -122,9 +127,29 @@ struct Routes {
 /// A request waiting for its answer.
 struct Waiter {
     answer: oneshot::Sender<Answer>,
-    /// For a chat being opened: where its frames go, routed as its answer
-    /// comes, before the frames that follow the answer.
-    chat: Option<ChatRoute>,
+    /// For a chat or a tunnel being opened: where what comes through it goes,
+    /// routed as its answer comes, before what follows the answer.
+    opening: Option<Opening>,
+}
+
+/// A chat or a tunnel being opened, by where what comes through it goes.
+enum Opening {
+    Chat(ChatRoute),
+    Tunnel(TunnelRoute),
+}
+
+/// Where a tunnel's messages go. The session at its other end takes them as
+/// they come, whatever its own chats hold, so none wait here for long.
+type TunnelRoute = mpsc::UnboundedSender<Tunnelled>;
+
+/// What comes through a tunnel.
+pub(crate) enum Tunnelled {
+    /// What the machine at the other end said.
+    Message(Value),
+    /// `ssh` asks `prompt` there to reach that machine; `secret` when the answer is typed hidden.
+    Asks { prompt: String, secret: bool },
+    /// The tunnel closed, for this reason. Nothing follows.
+    Ended(String),
 }
 
 /// What comes back for a request.
@@ -135,6 +160,8 @@ enum Answered {
     Response(Response),
     /// The chat a request opened there, routed already.
     Chat(ChatClaim),
+    /// The tunnel a request opened there, routed already.
+    Tunnel(TunnelClaim),
 }
 
 /// Why a request failed, for an answer that came.
@@ -277,6 +304,27 @@ impl Drop for ChatClaim {
     }
 }
 
+/// A tunnel opened there, held by whoever opened it. Dropped, its route goes
+/// and code-code there is told to close it.
+pub(crate) struct TunnelClaim {
+    tunnel: u64,
+    shared: Weak<Shared>,
+}
+
+impl TunnelClaim {
+    pub(crate) fn tunnel(&self) -> u64 {
+        self.tunnel
+    }
+}
+
+impl Drop for TunnelClaim {
+    fn drop(&mut self) {
+        if let Some(shared) = self.shared.upgrade() {
+            shared.abandon_tunnel(self.tunnel);
+        }
+    }
+}
+
 /// A request's place among those waiting for their answers, given up when
 /// it stops waiting: answered, out of time, or dropped by its caller.
 struct Waiting<'a> {
@@ -302,16 +350,30 @@ impl Session {
         S: AsyncRead + AsyncWrite + Send + 'static,
     {
         let (input, output) = tokio::io::split(stream);
-        let mut frames_in = FramedRead::new(input, Codec::default());
         let mut frames_out = FramedWrite::new(output, Codec::default());
         frames_out.send(protocol::hello()).await.context("couldn't say hello")?;
-        let welcome = tokio::time::timeout(HANDSHAKE, welcome(&mut frames_in)).await.map_err(|_| anyhow!("code-code there didn't answer in time"))??;
+        Self::greeted(input, frames_out.into_inner(), tokio::time::sleep(HANDSHAKE)).await
+    }
+
+    /// The session with the other code-code, which has heard hello: once it
+    /// says its welcome through `input`; `output` goes to it. It is waited for until
+    /// `patience` ends.
+    pub(crate) async fn greeted<R, W>(input: R, output: W, patience: impl Future<Output = ()>) -> Result<(Session, mpsc::UnboundedReceiver<Event>)>
+    where
+        R: AsyncRead + Send + Unpin + 'static,
+        W: AsyncWrite + Send + Unpin + 'static,
+    {
+        let mut frames_in = FramedRead::new(input, Codec::default());
+        let welcome = tokio::select! {
+            welcome = welcome(&mut frames_in) => welcome?,
+            () = patience => bail!("code-code there didn't answer in time"),
+        };
 
         let (outgoing, to_send) = mpsc::channel(OUTGOING);
         let (control, to_control) = mpsc::channel(CONTROL);
         let (events, heard) = mpsc::unbounded_channel();
         let shared = Arc::new(Shared { routes: Mutex::default(), events, in_flight: Semaphore::new(IN_FLIGHT), control, stop: CancellationToken::new() });
-        tokio::spawn(write(frames_out.into_inner(), to_send, to_control, shared.clone()));
+        tokio::spawn(write(output, to_send, to_control, shared.clone()));
         tokio::spawn(read(frames_in, shared.clone()));
         let inner = Inner { welcome, outgoing, next_id: AtomicU64::new(1), shared };
         Ok((Session { inner: Arc::new(inner) }, heard))
@@ -349,21 +411,22 @@ impl Session {
         match self.ask(request, wait, None).await? {
             Answered::Response(response) => Ok(response),
             Answered::Chat(claim) => Err(unexpected(&Response::Chat { chat: claim.chat })),
+            Answered::Tunnel(claim) => Err(unexpected(&Response::Tunnel { tunnel: claim.tunnel })),
         }
     }
 
-    /// Ask `request`, a chat's to open when `chat` routes its frames, and wait
+    /// Ask `request`, one that opens what `opening` routes, if any, and wait
     /// for its answer until its deadline, which holds from now on: through
     /// its turn among the requests, the queue and the writing.
-    async fn ask(&self, request: Request, wait: Wait, chat: Option<ChatRoute>) -> Result<Answered> {
+    async fn ask(&self, request: Request, wait: Wait, opening: Option<Opening>) -> Result<Answered> {
         let dispatch = Arc::new(Dispatch::new(Instant::now() + wait.patience()));
-        match tokio::time::timeout_at(dispatch.deadline, self.ask_now(request, chat, dispatch.clone())).await {
+        match tokio::time::timeout_at(dispatch.deadline, self.ask_now(request, opening, dispatch.clone())).await {
             Ok(answered) => answered,
             Err(_) => Err(dispatch.failure("code-code there didn't answer in time")),
         }
     }
 
-    async fn ask_now(&self, request: Request, chat: Option<ChatRoute>, dispatch: Arc<Dispatch>) -> Result<Answered> {
+    async fn ask_now(&self, request: Request, opening: Option<Opening>, dispatch: Arc<Dispatch>) -> Result<Answered> {
         let shared = &self.inner.shared;
         let Ok(_turn) = shared.in_flight.acquire().await else {
             return Err(dispatch.failure(&shared.why_ended()));
@@ -371,7 +434,7 @@ impl Session {
         let id = self.inner.next_id.fetch_add(1, Ordering::Relaxed);
         let message = protocol::encode(&ClientMessage::Request { id, request }).context("couldn't say the request")?;
         let (answer, answered) = oneshot::channel();
-        let _waiting = shared.wait(id, Waiter { answer, chat }, dispatch.clone()).map_err(|why| dispatch.failure(&why))?;
+        let _waiting = shared.wait(id, Waiter { answer, opening }, dispatch.clone()).map_err(|why| dispatch.failure(&why))?;
         if self.inner.outgoing.send(Outgoing::Request { id, message, dispatch: dispatch.clone() }).await.is_err() {
             return Err(dispatch.failure(&shared.why_ended()));
         }
@@ -399,8 +462,20 @@ impl Session {
     /// chat opened, whose frames come through what is returned from now on.
     pub(crate) async fn open_chat_route(&self) -> Result<(ChatClaim, ChatFrames)> {
         let (route, frames) = chat_route();
-        match self.ask(Request::OpenChat, Wait::Slow, Some(route)).await? {
+        match self.ask(Request::OpenChat, Wait::Slow, Some(Opening::Chat(route))).await? {
             Answered::Chat(claim) => Ok((claim, frames)),
+            Answered::Tunnel(claim) => Err(unexpected(&Response::Tunnel { tunnel: claim.tunnel })),
+            Answered::Response(other) => Err(unexpected(&other)),
+        }
+    }
+
+    /// Have code-code there connect to the one of `machine`, which it added, saying
+    /// `hello` to it: the tunnel opened, what comes through it from now on.
+    pub(crate) async fn open_tunnel_route(&self, machine: String, hello: Value) -> Result<(TunnelClaim, mpsc::UnboundedReceiver<Tunnelled>)> {
+        let (route, heard) = mpsc::unbounded_channel();
+        match self.ask(Request::OpenTunnel { machine, hello }, Wait::Quick, Some(Opening::Tunnel(route))).await? {
+            Answered::Tunnel(claim) => Ok((claim, heard)),
+            Answered::Chat(claim) => Err(unexpected(&Response::Chat { chat: claim.chat })),
             Answered::Response(other) => Err(unexpected(&other)),
         }
     }
@@ -447,30 +522,32 @@ impl Shared {
         lock(&self.routes).ended.clone().unwrap_or_else(|| "the connection ended".to_owned())
     }
 
-    /// Answer request `id` with `result`. A chat it opened is routed first,
-    /// so that the frames that follow the answer reach the chat, and closed
-    /// again when no one takes it.
+    /// Answer request `id` with `result`. A chat or a tunnel it opened is routed
+    /// first, so that what follows the answer reaches it, and closed again when
+    /// no one takes it.
     fn answer(self: &Arc<Self>, id: u64, result: Result<Response, Failure>) {
         let mut routes = lock(&self.routes);
         let Some(waiter) = routes.answers.remove(&id) else {
             drop(routes);
-            if let Ok(Response::Chat { chat }) = result {
-                self.abandon_chat(chat);
+            match result {
+                Ok(Response::Chat { chat }) => self.abandon_chat(chat),
+                Ok(Response::Tunnel { tunnel }) => self.abandon_tunnel(tunnel),
+                _ => {}
             }
             return;
         };
-        let opened = match (&result, waiter.chat) {
-            (Ok(Response::Chat { chat }), Some(route)) => {
-                routes.chats.insert(*chat, route);
-                Some(*chat)
+        let answer = match (result, waiter.opening) {
+            (Ok(Response::Chat { chat }), Some(Opening::Chat(route))) => {
+                routes.chats.insert(chat, route);
+                Ok(Answered::Chat(ChatClaim { chat, shared: Arc::downgrade(self), owned: true }))
             }
-            _ => None,
+            (Ok(Response::Tunnel { tunnel }), Some(Opening::Tunnel(route))) => {
+                routes.tunnels.insert(tunnel, route);
+                Ok(Answered::Tunnel(TunnelClaim { tunnel, shared: Arc::downgrade(self) }))
+            }
+            (result, _) => result.map(Answered::Response),
         };
         drop(routes);
-        let answer = match opened {
-            Some(chat) => Ok(Answered::Chat(ChatClaim { chat, shared: Arc::downgrade(self), owned: true })),
-            None => result.map(Answered::Response),
-        };
         let _ = waiter.answer.send(answer);
     }
 
@@ -499,12 +576,24 @@ impl Shared {
     fn abandon_chat(&self, chat: u64) {
         let route = lock(&self.routes).chats.remove(&chat);
         drop(route);
-        if let Err(mpsc::error::TrySendError::Full(_)) = self.control.try_send(protocol::close_chat(chat)) {
+        self.close_now(protocol::close_chat(chat));
+    }
+
+    /// No one holds tunnel `tunnel` any more: as [`Self::abandon_chat`] for a chat.
+    fn abandon_tunnel(&self, tunnel: u64) {
+        let route = lock(&self.routes).tunnels.remove(&tunnel);
+        drop(route);
+        self.close_now(protocol::close_tunnel(tunnel));
+    }
+
+    /// Say `closing`, that a chat or a tunnel closes, ahead of what waits to go.
+    fn close_now(&self, closing: Value) {
+        if let Err(mpsc::error::TrySendError::Full(_)) = self.control.try_send(closing) {
             self.end("too many chats to close at once".to_owned());
         }
     }
 
-    /// The connection ended, for `why`: what waits fails, the chats end, the
+    /// The connection ended, for `why`: what waits fails, the chats and tunnels end, the
     /// reading and writing stop and [`Event::Ended`] says why, once.
     fn end(&self, why: String) {
         let mut routes = lock(&self.routes);
@@ -515,8 +604,12 @@ impl Shared {
         routes.watches.clear();
         let answers: Vec<Waiter> = routes.answers.drain().map(|(_, waiter)| waiter).collect();
         let chats: Vec<ChatRoute> = routes.chats.drain().map(|(_, route)| route).collect();
+        let tunnels: Vec<TunnelRoute> = routes.tunnels.drain().map(|(_, route)| route).collect();
         drop(routes);
         drop((answers, chats));
+        for tunnel in tunnels {
+            let _ = tunnel.send(Tunnelled::Ended(why.clone()));
+        }
         self.in_flight.close();
         self.stop.cancel();
         let _ = self.events.send(Event::Ended(why));
@@ -644,6 +737,23 @@ where
                 }
             }
             ServerMessage::Projects(projects) => shared.publish(Event::Projects(projects)),
+            ServerMessage::Machines(machines) => shared.publish(Event::Machines(machines)),
+            ServerMessage::Tunnelled { tunnel, message } => {
+                if let Some(route) = lock(&shared.routes).tunnels.get(&tunnel) {
+                    let _ = route.send(Tunnelled::Message(message));
+                }
+            }
+            ServerMessage::TunnelAsks { tunnel, prompt, secret } => {
+                if let Some(route) = lock(&shared.routes).tunnels.get(&tunnel) {
+                    let _ = route.send(Tunnelled::Asks { prompt, secret });
+                }
+            }
+            ServerMessage::TunnelEnded { tunnel, reason, .. } => {
+                let route = lock(&shared.routes).tunnels.remove(&tunnel);
+                if let Some(route) = route {
+                    let _ = route.send(Tunnelled::Ended(reason));
+                }
+            }
             ServerMessage::ChatFrame { chat, frame } => shared.deliver(chat, frame),
             ServerMessage::ChatEnded { chat } => {
                 let route = lock(&shared.routes).chats.remove(&chat);
@@ -654,10 +764,7 @@ where
             | ServerMessage::DiskChanged { .. }
             | ServerMessage::OpenUrl(_)
             | ServerMessage::CopyToClipboard(_)
-            | ServerMessage::Error { .. }
-            | ServerMessage::Machines(_)
-            | ServerMessage::Tunnelled { .. }
-            | ServerMessage::TunnelEnded { .. } => {}
+            | ServerMessage::Error { .. } => {}
         }
     };
     shared.end(why);

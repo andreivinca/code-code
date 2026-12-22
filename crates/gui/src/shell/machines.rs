@@ -1,5 +1,5 @@
-//! The other machines, as the window adds and removes them, opens projects on them and
-//! shows their Leads. A remote plugin leads the user through adding one and opening a
+//! The other machines, as the window adds, edits and removes them, opens projects on them and
+//! shows their Leads. A remote plugin leads the user through adding or editing one and opening a
 //! project on it (`flows.rs`).
 
 use std::path::PathBuf;
@@ -29,6 +29,17 @@ impl Shell {
         self.run_flow(flow, None, window, cx);
     }
 
+    /// Start the flow that changes how the machine added as `machine` is reached.
+    pub fn start_edit_flow(&mut self, machine: &str, window: &mut Window, cx: &mut Context<Self>) {
+        let flow = {
+            let ide = self.ide.read();
+            let entry = ide.machines().iter().find(|entry| entry.name() == machine);
+            let plugin = entry.and_then(|entry| ide.plugins().remotes().by_kind(entry.plugin()));
+            plugin.map(|plugin| (plugin.kind(), plugin.edit_flow(machine, ide.events())))
+        };
+        self.run_flow(flow, None, window, cx);
+    }
+
     /// Start the flow that opens a project file or a folder (`opening`) on the machine
     /// added as `machine`.
     pub fn start_open_flow(&mut self, machine: &str, opening: Opening, window: &mut Window, cx: &mut Context<Self>) {
@@ -52,12 +63,12 @@ impl Shell {
         Some((plugin.kind(), entry.machine().open_flow(opening)))
     }
 
-    /// Add what a flow of the remote plugin of kind `plugin` found: a machine, or projects
-    /// of one.
+    /// Add what a flow of the remote plugin of kind `plugin` found: a machine, one
+    /// edited, or projects of one.
     pub(super) fn add_found(&mut self, plugin: &'static str, found: Found, window: &mut Window, cx: &mut Context<Self>) {
         let path = match &found {
             Found::Projects(projects) => projects.first().map(|project| project.info.path.clone()).unwrap_or_default(),
-            Found::Machine(_) => PathBuf::new(),
+            Found::Machine(_) | Found::Edited { .. } => PathBuf::new(),
         };
         if let Err(error) = self.ide.update(|ide| ide.add_found(plugin, found)) {
             self.report_open_error(&path, &error, cx);

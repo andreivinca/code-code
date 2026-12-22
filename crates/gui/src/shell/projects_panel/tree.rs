@@ -17,7 +17,7 @@ use super::numbers::{self, Numbered};
 use super::open::open_button;
 use super::rows::{self, ProjectList, Row};
 use code_code_core::ide::ProjectsView;
-use code_code_core::machine_name::{is_under, reached_through};
+use code_code_core::machine_name::{is_under, own_name, reached_through};
 use code_code_core::plugin::remote::Connection;
 
 use crate::theme;
@@ -148,13 +148,14 @@ impl<'a> Tree<'a> {
 
     /// The row of `machine`, drawn as a band unlike a project's row: the computer it is,
     /// lined up with the projects' tiles, a green dot while this engine reaches it, its
-    /// name, a warning when its code-code speaks another protocol, and through which
-    /// machine it is reached, when it is not the root (hovered, it says how this engine
+    /// name, a warning when its code-code speaks another protocol, the address it is
+    /// reached at, unless that is its name, and through which machine, when it is not the
+    /// root (hovered, it says how this engine
     /// reaches it, or the warning in full); then a button that connects
     /// again once it is offline, the buttons that show its Lead, unless the Lead panel
     /// shows it, and open a project on it, and last the chevron saying whether it is
     /// expanded (`expanded`). Clicked, it expands or collapses. Right-clicked, the row of a
-    /// machine added here removes it.
+    /// machine added here edits or removes it.
     fn machine_row(&self, machine: &Machine, expanded: bool, cx: &App) -> AnyElement {
         let theme = cx.theme();
         let (fg, muted, hover, border) = (theme.foreground, theme.muted_foreground, theme.list_hover, theme.border);
@@ -166,6 +167,8 @@ impl<'a> Tree<'a> {
         };
         let online = matches!(machine.connection, Connection::Online).then(|| div().size(px(6.)).flex_none().rounded_full().bg(rgb(theme::RUNNING)));
         let via = reached_through(&machine.name).filter(|through| Some(*through) != self.lead).map(|through| format!("via {through}"));
+        let address = Some(own_name(&machine.name)).filter(|address| *address != machine.label).map(str::to_string);
+        let reached = address.into_iter().chain(via).collect::<Vec<_>>().join(" ");
         let name = machine.name.clone();
         let (panel, toggled) = (self.panel.clone(), name.clone());
         let toggle = move |_: &ClickEvent, _: &mut Window, cx: &mut App| {
@@ -187,7 +190,7 @@ impl<'a> Tree<'a> {
                     .child(div().text_sm().font_weight(FontWeight::SEMIBOLD).text_color(name_color).child(machine.label.clone())),
             )
             .children(warning)
-            .child(div().flex_1().min_w_0().truncate().text_sm().text_color(muted).children(via))
+            .child(div().flex_1().min_w_0().truncate().text_sm().text_color(muted).child(reached))
             .tooltip(move |window, cx| Tooltip::new(state.clone()).build(window, cx))
             .on_click(toggle.clone());
         let reconnect = matches!(machine.connection, Connection::Offline(_)).then(|| {
@@ -202,7 +205,7 @@ impl<'a> Tree<'a> {
             false => border,
         };
         let removable = reached_through(&name).is_none().then(|| (name.clone(), machine.label.clone()));
-        let remover = self.shell.clone();
+        let shell = self.shell.clone();
         h_flex()
             .id(SharedString::from(format!("machine-{name}")))
             .h(MACHINE_HEIGHT)
@@ -225,9 +228,13 @@ impl<'a> Tree<'a> {
             .map(|row| match removable {
                 Some((name, label)) => row
                     .context_menu(move |menu, _, _| {
-                        let (shell, name) = (remover.clone(), name.clone());
-                        menu.item(PopupMenuItem::new(format!("Remove {label}")).on_click(move |_, window, cx| {
-                            let _ = shell.update(cx, |s, cx| s.remove_machine(&name, window, cx));
+                        let (editor, edited) = (shell.clone(), name.clone());
+                        let (remover, removed) = (shell.clone(), name.clone());
+                        menu.item(PopupMenuItem::new(format!("Edit {label}...")).on_click(move |_, window, cx| {
+                            let _ = editor.update(cx, |s, cx| s.start_edit_flow(&edited, window, cx));
+                        }))
+                        .item(PopupMenuItem::new(format!("Remove {label}")).on_click(move |_, window, cx| {
+                            let _ = remover.update(cx, |s, cx| s.remove_machine(&removed, window, cx));
                         }))
                     })
                     .into_any_element(),

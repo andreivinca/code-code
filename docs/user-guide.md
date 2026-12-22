@@ -80,14 +80,14 @@ Open a nested folder separately to use its own Makefile.
   its last thread and workspace, even if the thread was closed. If there is no saved
   selection, Chat opens the most recently used thread or starts one if there is no history.
   A machine's row is a band with a
-  computer icon, its name and whether it is online (and through which machine it is
-  reached); its projects and the machines it added hang below it, further in, with a line
+  computer icon, its name, whether it is online and the address it is reached at (and
+  through which machine); its projects and the machines it added hang below it, further in, with a line
   down from its icon. A machine starts collapsed; click it to expand it, which connects to it
   and shows its projects, then the machines it added, as deep as they go; **Reconnect**
   shows on a machine gone offline. **+** (on the heading for the Lead's machine, on its row
   for another) opens a project there; the crown on a machine's row shows its Lead, and the
   list then starts at that machine, showing its first project unless one of its projects
-  shows already. A right click on the row of a machine added here removes it. While agents
+  shows already. A right click on the row of a machine added here edits or removes it. While agents
   are at work, a bot beside the panel's heading counts them.
 - **Chat panel** (right of the Projects panel): the chat with coding agents of the project
   shown. It follows the project: switching projects switches chats, and coming back finds
@@ -311,8 +311,13 @@ Open a nested folder separately to use its own Makefile.
   `~/.ssh/config`, or type `user@host`. The Lead panel then shows its Lead, and the
   Projects panel its projects, which follow the ones it has open (a project it opens joins
   the list, one it closes leaves it). Click **Back** in the Projects header to return to this machine.
+- Right-click a machine's row > **Edit...** to change the address it is reached at (its IP
+  changed, say). It connects there first, then takes the machine's place in the list; on the
+  phone, long-press the machine for its name, host, port and user.
 - The machines another machine added show under it, with their own Lead buttons: go on to their Leads and projects as far as they go. That machine's code-code
-  connects to them for you, so it needs to reach them (with its own keys), not this one.
+  connects to them for you, so it needs to reach them, not this one. When one asks it for a password, you
+  are asked here; the machine in between keeps it in memory, as it does its own. On the phone they show
+  under it too: tap one to connect to it. Asking for the password needs a code-code from this version on at both ends.
 - **+** on a machine's row has that machine's plugins' entries (**Open .net Solution...**), as
   they know its projects, and **Open Folder...**; the entry picked browses that machine's folders, as VS Code's
   remote Open Folder does: the box holds the folder's path, typing after it narrows its
@@ -328,8 +333,8 @@ Open a nested folder separately to use its own Makefile.
   (`C:\Tools\code-code\code-code.exe`) and the machine's projects remember it.
 - Keys of `~/.ssh` work without a question. When the machine asks for a password (a Windows
   machine with Microsoft Entra accounts, say), or whether to trust its key the first time, the
-  palette asks in its own box; the password is typed hidden, and Escape cancels. It is kept in memory while connected, for the
-  pages of apps there that open here, and never saved. An Entra account is typed as ssh
+  palette asks in its own box; the password is typed hidden, and Escape cancels. It is kept in memory while code-code runs,
+  for the connections made again and the pages of apps there that open here, and never saved. An Entra account is typed as ssh
   takes it, for example `AzureAD\first.last@machine`.
 - The project, terminals, builds, apps and debugger run on the other machine. Each client
   keeps its own file tabs, order, active file, cursor and navigation history. Switching,
