@@ -24,7 +24,7 @@ use code_code_document_ui::{FilePreview, Preview, source_editor};
 use gpui_kit::*;
 use lsp_types::{CompletionContext, CompletionItem, CompletionItemKind, CompletionResponse, LocationLink, Uri};
 
-use super::WorkspaceView;
+use crate::workspace::WorkspaceView;
 use super::code_lens::CodeLens;
 use super::image_tab::{self, Picture};
 use crate::panels::find_bar::FindBar;
@@ -33,7 +33,7 @@ use crate::ui::icons;
 
 /// What a document's tab shows: a file to edit, a file's git changes (read-only), a
 /// plugin's view (a table's rows), which is drawn from the workspace's state, or an image.
-pub(super) enum DocView {
+pub(in crate::workspace) enum DocView {
     Editor(Entity<EditorState>),
     Diff(Entity<DiffState>),
     View(ViewTarget),
@@ -41,10 +41,10 @@ pub(super) enum DocView {
 }
 
 /// The view of one document.
-pub(super) struct DocEditor {
-    pub(super) view: DocView,
+pub(in crate::workspace) struct DocEditor {
+    pub(in crate::workspace) view: DocView,
     /// Ctrl+F's find bar over the editor or the diff; a plugin's view has none.
-    pub(super) find_bar: Option<Entity<FindBar>>,
+    pub(in crate::workspace) find_bar: Option<Entity<FindBar>>,
     /// The engine's text this view shows.
     text_revision: u64,
     /// The engine's caret move this view applied last.
@@ -52,7 +52,7 @@ pub(super) struct DocEditor {
     /// Whether the editor goes to definitions (its file is one the project's language server reads).
     goes_to_definitions: bool,
     /// The reference counts above its symbols, while it goes to definitions.
-    pub(super) code_lens: Option<CodeLens>,
+    pub(in crate::workspace) code_lens: Option<CodeLens>,
     /// The engine's selection and the last rendered revision.
     preview: FilePreview,
     /// The breakpoints and current statement its editor draws; none in a diff.
@@ -75,7 +75,7 @@ impl DocEditor {
         }
     }
 
-    pub(super) fn editor(&self) -> Option<&Entity<EditorState>> {
+    pub(in crate::workspace) fn editor(&self) -> Option<&Entity<EditorState>> {
         match &self.view {
             DocView::Editor(editor) => Some(editor),
             DocView::Diff(_) | DocView::View(_) | DocView::Image(_) => None,
@@ -83,36 +83,36 @@ impl DocEditor {
     }
 
     /// How the tab shows a file that can be shown rendered; `None` for other files.
-    pub(super) fn file_view(&self) -> Option<FileView> {
+    pub(in crate::workspace) fn file_view(&self) -> Option<FileView> {
         self.preview.view()
     }
 
     /// The rendered file, while the tab shows it.
-    pub(super) fn shown_preview(&self) -> Option<&Preview> {
+    pub(in crate::workspace) fn shown_preview(&self) -> Option<&Preview> {
         self.preview.shown()
     }
 }
 
 #[derive(Default)]
-pub(super) struct Editors(HashMap<DocumentId, DocEditor>);
+pub(in crate::workspace) struct Editors(HashMap<DocumentId, DocEditor>);
 
 impl Editors {
-    pub(super) fn get(&self, id: DocumentId) -> Option<&DocEditor> {
+    pub(in crate::workspace) fn get(&self, id: DocumentId) -> Option<&DocEditor> {
         self.0.get(&id)
     }
 
     /// The editor of document `id`, unless it is a diff.
-    pub(super) fn editor(&self, id: DocumentId) -> Option<&Entity<EditorState>> {
+    pub(in crate::workspace) fn editor(&self, id: DocumentId) -> Option<&Entity<EditorState>> {
         self.0.get(&id).and_then(DocEditor::editor)
     }
 
     /// The reference counts of document `id`'s editor, when it shows them.
-    pub(super) fn code_lens_mut(&mut self, id: DocumentId) -> Option<&mut CodeLens> {
+    pub(in crate::workspace) fn code_lens_mut(&mut self, id: DocumentId) -> Option<&mut CodeLens> {
         self.0.get_mut(&id)?.code_lens.as_mut()
     }
 
     /// Give document `id` the keyboard.
-    pub(super) fn focus(&self, id: DocumentId, window: &mut Window, cx: &mut App) {
+    pub(in crate::workspace) fn focus(&self, id: DocumentId, window: &mut Window, cx: &mut App) {
         let Some(doc) = self.0.get(&id) else {
             return;
         };
@@ -131,7 +131,7 @@ impl Editors {
 
     /// Show `picture` in image document `id`'s tab, unless the file changed since
     /// `revision`, whose picture it is; returns whether it did.
-    pub(super) fn show_picture(&mut self, id: DocumentId, revision: u64, picture: Picture) -> bool {
+    pub(in crate::workspace) fn show_picture(&mut self, id: DocumentId, revision: u64, picture: Picture) -> bool {
         let Some(doc) = self.0.get_mut(&id).filter(|doc| doc.text_revision == revision) else {
             return false;
         };
@@ -143,14 +143,14 @@ impl Editors {
     }
 
     /// Make the editors draw the marks again after they changed.
-    pub(super) fn redraw(&self, cx: &mut App) {
+    pub(in crate::workspace) fn redraw(&self, cx: &mut App) {
         for editor in self.0.values().filter_map(DocEditor::editor) {
             editor.update(cx, |_, cx| cx.notify());
         }
     }
 
     /// Bring the editors in line with the workspace's documents.
-    pub(super) fn sync(&mut self, model: &WorkspaceHandle, window: &mut Window, cx: &mut Context<WorkspaceView>) {
+    pub(in crate::workspace) fn sync(&mut self, model: &WorkspaceHandle, window: &mut Window, cx: &mut Context<WorkspaceView>) {
         let documents: Vec<DocumentId> = model.read().docs().iter().map(|doc| doc.id()).collect();
         self.0.retain(|id, _| documents.contains(id));
         for id in documents {
@@ -361,15 +361,13 @@ fn show_document_handler(cx: &mut Context<WorkspaceView>) -> ShowDocumentHandler
 impl WorkspaceView {
     /// The file of the active editor and its caret as a protocol position, when the
     /// project's language server reads that file.
-    pub(super) fn caret_symbol(&self, cx: &App) -> Option<(PathBuf, Position)> {
+    pub(in crate::workspace) fn caret_symbol(&self, cx: &App) -> Option<(PathBuf, Position)> {
         let (id, path) = self.model.read().docs().active().map(|doc| (doc.id(), doc.path.clone()))?;
         if !self.model.read().goes_to_definitions(id) {
             return None;
         }
         let state = self.editors.editor(id)?.read(cx);
-        let point = state.text().offset_to_point(state.cursor());
-        let line = state.text().slice_line(point.row).to_string();
-        Some((path, Position::new(point.row as u32, utf16_column(&line, point.column))))
+        Some((path, protocol_position(state.text(), state.cursor())))
     }
 
     /// Open the file `uri` names with the caret at `position`, a protocol position (UTF-16 columns).
@@ -378,7 +376,7 @@ impl WorkspaceView {
     }
 
     /// Select `len` bytes from the active editor's caret (a search match it was put on).
-    pub(super) fn select_from_cursor(&mut self, len: usize, cx: &mut Context<Self>) {
+    pub(in crate::workspace) fn select_from_cursor(&mut self, len: usize, cx: &mut Context<Self>) {
         let active = self.model.read().docs().active().map(|doc| doc.id());
         if let Some(editor) = active.and_then(|id| self.editors.editor(id)) {
             editor.update(cx, |state, cx| {
@@ -391,7 +389,7 @@ impl WorkspaceView {
 
     /// A press in an editor's breakpoint column toggles the breakpoint of its row.
     /// Returns whether it did, so the press does not also move the caret.
-    pub(super) fn click_gutter(&mut self, id: DocumentId, position: Point<Pixels>, window: &mut Window, cx: &mut Context<Self>) -> bool {
+    pub(in crate::workspace) fn click_gutter(&mut self, id: DocumentId, position: Point<Pixels>, window: &mut Window, cx: &mut Context<Self>) -> bool {
         let Some(editor) = self.editors.editor(id) else {
             return false;
         };
@@ -442,6 +440,14 @@ impl LineDecorationProvider for EditorMarks {
     }
 }
 
+/// Byte `offset` of `text` as language servers say a position: a line, and a column in
+/// UTF-16 units.
+fn protocol_position(text: &Rope, offset: usize) -> Position {
+    let point = text.offset_to_point(offset);
+    let line = text.slice_line(point.row).to_string();
+    Position::new(point.row as u32, utf16_column(&line, point.column))
+}
+
 /// Go to Definition for one editor with code intelligence.
 struct Definitions {
     workspace: WeakWorkspaceHandle,
@@ -450,9 +456,7 @@ struct Definitions {
 
 impl DefinitionProvider for Definitions {
     fn definitions(&self, text: &Rope, offset: usize, _: &mut Window, cx: &mut App) -> Task<anyhow::Result<Vec<LocationLink>>> {
-        let point = text.offset_to_point(offset);
-        let line = text.slice_line(point.row).to_string();
-        let position = Position::new(point.row as u32, utf16_column(&line, point.column));
+        let position = protocol_position(text, offset);
         let Some(handle) = self.workspace.upgrade() else {
             return Task::ready(Ok(Vec::new()));
         };

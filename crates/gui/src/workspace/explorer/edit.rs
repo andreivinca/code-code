@@ -12,16 +12,16 @@ use gpui_kit::component::input::{InputEvent, InputState};
 use gpui_kit::component::{ActiveTheme as _, Icon, IconName, Sizable as _, h_flex};
 use gpui_kit::*;
 
-use super::WorkspaceView;
+use crate::workspace::WorkspaceView;
 use crate::theme;
 use crate::ui::icons;
 use crate::ui::prompts;
 
 /// A file or folder dragged in the Solution Explorer; it also draws what follows the pointer.
 #[derive(Clone)]
-pub(super) struct DraggedEntry {
-    pub(super) path: PathBuf,
-    pub(super) folder: bool,
+pub(in crate::workspace) struct DraggedEntry {
+    pub(in crate::workspace) path: PathBuf,
+    pub(in crate::workspace) folder: bool,
 }
 
 impl Render for DraggedEntry {
@@ -51,10 +51,10 @@ impl Render for DraggedEntry {
 }
 
 /// A Solution Explorer row whose name is being typed.
-pub(super) struct Naming {
+pub(in crate::workspace) struct Naming {
     /// The row that shows the text box.
-    pub(super) id: String,
-    pub(super) input: Entity<InputState>,
+    pub(in crate::workspace) id: String,
+    pub(in crate::workspace) input: Entity<InputState>,
     goal: NamingGoal,
     _subscription: Subscription,
 }
@@ -69,7 +69,7 @@ enum NamingGoal {
 
 impl Naming {
     /// The row a new file or folder is named in, and the id of the row it goes under.
-    pub(super) fn placeholder(&self) -> Option<(&str, Node)> {
+    pub(in crate::workspace) fn placeholder(&self) -> Option<(&str, Node)> {
         match &self.goal {
             NamingGoal::Create { parent, .. } => Some((parent.as_str(), Node { id: self.id.clone(), label: String::new(), children: Vec::new() })),
             NamingGoal::Rename(_) => None,
@@ -84,7 +84,7 @@ impl WorkspaceView {
     }
 
     /// F2: rename the selected file or folder (unless a name is being typed already).
-    pub(super) fn rename_selected(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+    pub(in crate::workspace) fn rename_selected(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         if self.explorer.naming.is_some() {
             return;
         }
@@ -94,7 +94,7 @@ impl WorkspaceView {
     }
 
     /// Delete: delete the selected file or folder, once confirmed.
-    pub(super) fn delete_selected(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+    pub(in crate::workspace) fn delete_selected(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         if self.explorer.naming.is_some() {
             return;
         }
@@ -115,7 +115,7 @@ impl WorkspaceView {
     }
 
     /// Ask, then delete the file or folder of row `id` for good, as Visual Studio does.
-    pub(super) fn delete_row(&mut self, id: &str, window: &mut Window, cx: &mut Context<Self>) {
+    pub(in crate::workspace) fn delete_row(&mut self, id: &str, window: &mut Window, cx: &mut Context<Self>) {
         let Some(path) = self.editable_path(id) else {
             return;
         };
@@ -135,14 +135,14 @@ impl WorkspaceView {
     }
 
     /// Ctrl+C: copy the selected file, for Paste.
-    pub(super) fn copy_selected(&mut self, cx: &mut Context<Self>) {
+    pub(in crate::workspace) fn copy_selected(&mut self, cx: &mut Context<Self>) {
         if let Some(path) = self.selected_row(cx).filter(|id| explorer::kind_of(id) == NodeKind::File).and_then(|id| explorer::path_of(&id)) {
             self.copy_file(path);
         }
     }
 
     /// Ctrl+V: paste into the selected folder, or into the folder of the selected file.
-    pub(super) fn paste_selected(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+    pub(in crate::workspace) fn paste_selected(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let Some(id) = self.selected_row(cx) else {
             return;
         };
@@ -153,12 +153,12 @@ impl WorkspaceView {
     }
 
     /// Whether `dragged` may be dropped on the row `id`.
-    pub(super) fn can_drop_on(&self, dragged: &DraggedEntry, id: &str) -> bool {
+    pub(in crate::workspace) fn can_drop_on(&self, dragged: &DraggedEntry, id: &str) -> bool {
         self.model.read().folder_at_row(id).is_some_and(|folder| paths::can_move_into(&dragged.path, &folder))
     }
 
     /// Drop: move the dragged file or folder into the folder at row `id`, and open that folder.
-    pub(super) fn drop_on(&mut self, dragged: &DraggedEntry, id: &str, window: &mut Window, cx: &mut Context<Self>) {
+    pub(in crate::workspace) fn drop_on(&mut self, dragged: &DraggedEntry, id: &str, window: &mut Window, cx: &mut Context<Self>) {
         let folder = self.model.read().folder_at_row(id);
         let Some(folder) = folder else {
             return;
@@ -172,7 +172,7 @@ impl WorkspaceView {
     }
 
     /// Turn a file's or folder's row into a text box with its name, as Visual Studio does.
-    pub(super) fn begin_rename(&mut self, id: &str, window: &mut Window, cx: &mut Context<Self>) {
+    pub(in crate::workspace) fn begin_rename(&mut self, id: &str, window: &mut Window, cx: &mut Context<Self>) {
         let Some(path) = self.editable_path(id) else {
             return;
         };
@@ -187,7 +187,7 @@ impl WorkspaceView {
     }
 
     /// Add an empty row under the folder or project `parent` to type a new file's or folder's name in.
-    pub(super) fn begin_create(&mut self, parent: &str, folder: bool, window: &mut Window, cx: &mut Context<Self>) {
+    pub(in crate::workspace) fn begin_create(&mut self, parent: &str, folder: bool, window: &mut Window, cx: &mut Context<Self>) {
         let Some(dir) = self.model.read().folder_of_row(parent) else {
             return;
         };
@@ -227,7 +227,7 @@ impl WorkspaceView {
     }
 
     /// Escape: leave the name as it was, or create nothing.
-    pub(super) fn cancel_naming(&mut self, cx: &mut Context<Self>) {
+    pub(in crate::workspace) fn cancel_naming(&mut self, cx: &mut Context<Self>) {
         if self.explorer.naming.take().is_some() {
             self.refresh_explorer(None, cx);
             cx.notify();
@@ -256,17 +256,17 @@ impl WorkspaceView {
     }
 
     /// Copy: remember the file for Paste.
-    pub(super) fn copy_file(&mut self, path: PathBuf) {
+    pub(in crate::workspace) fn copy_file(&mut self, path: PathBuf) {
         self.explorer.copied = Some(path);
     }
 
     /// Whether Paste has a file to paste (only files are copied, and deleting one forgets it).
-    pub(super) fn can_paste(&self) -> bool {
+    pub(in crate::workspace) fn can_paste(&self) -> bool {
         self.explorer.copied.is_some()
     }
 
     /// Paste the copied file into `folder`.
-    pub(super) fn paste_into(&mut self, folder: PathBuf, window: &mut Window, cx: &mut Context<Self>) {
+    pub(in crate::workspace) fn paste_into(&mut self, folder: PathBuf, window: &mut Window, cx: &mut Context<Self>) {
         let Some(from) = self.explorer.copied.clone() else {
             return;
         };

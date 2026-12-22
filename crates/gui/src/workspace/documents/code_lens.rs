@@ -19,14 +19,14 @@ use gpui_kit::component::tooltip::Tooltip;
 use gpui_kit::component::{ActiveTheme as _, Icon, IconName, Sizable as _, h_flex};
 use gpui_kit::*;
 
-use super::WorkspaceView;
+use crate::workspace::WorkspaceView;
 use crate::palettes::references::ReferencesPalette;
 
 /// How long the edits pause before the counts are asked for again.
 const REFRESH_DELAY: Duration = Duration::from_millis(500);
 
 /// The reference counts one editor shows.
-pub(super) struct CodeLens {
+pub(in crate::workspace) struct CodeLens {
     /// The symbols shown, one per line at most, shared with the editor's spacers.
     symbols: Rc<RefCell<Vec<SymbolReferences>>>,
     /// The engine's references revision the counts were last asked at.
@@ -37,7 +37,7 @@ pub(super) struct CodeLens {
 
 impl CodeLens {
     /// Make room in `editor` for the rows, and none until the counts arrive.
-    pub(super) fn attach(editor: &Entity<EditorState>, cx: &mut App) -> Self {
+    pub(in crate::workspace) fn attach(editor: &Entity<EditorState>, cx: &mut App) -> Self {
         let symbols = Rc::new(RefCell::new(Vec::new()));
         let rows = Rc::new(LensRows(symbols.clone()));
         editor.update(cx, |state, cx| state.set_spacer_provider(Some(rows), cx));
@@ -45,7 +45,7 @@ impl CodeLens {
     }
 
     /// Take the rows away from `editor`.
-    pub(super) fn detach(editor: &Entity<EditorState>, cx: &mut App) {
+    pub(in crate::workspace) fn detach(editor: &Entity<EditorState>, cx: &mut App) {
         editor.update(cx, |state, cx| state.set_spacer_provider(None, cx));
     }
 }
@@ -81,7 +81,7 @@ fn one_per_line(mut symbols: Vec<SymbolReferences>) -> Vec<SymbolReferences> {
 impl WorkspaceView {
     /// Ask for the counts of the active editor again when what the language server
     /// knows changed since they were asked, once the edits have paused.
-    pub(super) fn refresh_code_lens(&mut self, cx: &mut Context<Self>) {
+    pub(in crate::workspace) fn refresh_code_lens(&mut self, cx: &mut Context<Self>) {
         let (id, path, revision) = {
             let workspace = self.model.read();
             let Some(doc) = workspace.docs().active() else {
@@ -124,7 +124,7 @@ impl WorkspaceView {
     }
 
     /// The rows over the spacers of document `id`'s editor; `None` when it shows none.
-    pub(super) fn render_code_lens(&self, id: DocumentId, editor: &Entity<EditorState>, cx: &mut Context<Self>) -> Option<AnyElement> {
+    pub(in crate::workspace) fn render_code_lens(&self, id: DocumentId, editor: &Entity<EditorState>, cx: &mut Context<Self>) -> Option<AnyElement> {
         let symbols = self.editors.get(id)?.code_lens.as_ref()?.symbols.clone();
         if symbols.borrow().is_empty() {
             return None;
@@ -177,7 +177,7 @@ impl WorkspaceView {
     }
 
     /// Shift+F12: list the places that use the symbol at the active editor's caret.
-    pub(super) fn find_all_references(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+    pub(in crate::workspace) fn find_all_references(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let Some((path, position)) = self.caret_symbol(cx) else {
             return;
         };

@@ -15,6 +15,7 @@ use gpui_kit::component::{ActiveTheme as _, IconName, Selectable as _, Sizable a
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
 
+use super::next_match;
 use crate::ui::{buttons, tabs};
 
 /// What a find bar searches.
@@ -60,17 +61,9 @@ impl DiffMatches {
 
     /// Go to the next match, or the previous one, wrapping around at the ends.
     fn step(&mut self, forward: bool, cx: &mut App) {
-        let count = self.found.len();
-        if count == 0 {
-            return;
+        if let Some(next) = next_match(self.current, self.found.len(), forward) {
+            self.go_to(next, cx);
         }
-        let ix = match (self.current, forward) {
-            (None, true) => 0,
-            (None, false) => count - 1,
-            (Some(current), true) => (current + 1) % count,
-            (Some(current), false) => (current + count - 1) % count,
-        };
-        self.go_to(ix, cx);
     }
 
     /// Where the current match is among all of them ("2/5"), as the editor says it.

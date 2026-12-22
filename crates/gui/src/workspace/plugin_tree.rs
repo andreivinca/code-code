@@ -59,8 +59,7 @@ impl PluginTreeView {
             let placeholder = title.map_or_else(|| "Search".to_string(), |title| format!("Search {}", title.to_lowercase()));
             self.search.update(cx, |search, cx| search.set_placeholder(placeholder, window, cx));
         }
-        let mut expanded = HashSet::new();
-        expanded_ids(&self.items, &mut expanded);
+        let expanded = tree_row::expanded_ids(&self.items);
         let nodes = tree.and_then(|tree| tree.roots.as_deref()).unwrap_or_default();
         let items: Vec<TreeItem> = nodes.iter().filter_map(|node| to_tree_item(node, &expanded, &query)).collect();
         self.items = items.clone();
@@ -221,14 +220,4 @@ fn to_tree_item(node: &TreeNode, expanded: &HashSet<String>, query: &str) -> Opt
     }
     let open = !query.is_empty() || expanded.contains(&node.item.id);
     Some(TreeItem::new(node.item.id.clone(), node.item.label.clone()).children(children).expanded(open))
-}
-
-/// The ids of the open rows among `items`.
-fn expanded_ids(items: &[TreeItem], out: &mut HashSet<String>) {
-    for item in items {
-        if item.is_expanded() {
-            out.insert(item.id.to_string());
-        }
-        expanded_ids(&item.children, out);
-    }
 }

@@ -13,7 +13,7 @@ use gpui_kit::component::Sizable as _;
 use gpui_kit::component::button::Button;
 use gpui_kit::*;
 
-use super::WorkspaceView;
+use crate::workspace::WorkspaceView;
 use crate::ui::{buttons, panel_header};
 
 /// The folder of this computer that holds the copies of remote projects' pages.
@@ -21,7 +21,7 @@ const COPIES: &str = "code-code-pages";
 
 impl WorkspaceView {
     /// The header of the tab of the web page at `path`.
-    pub(super) fn render_web_page_header(&self, path: PathBuf, cx: &mut Context<Self>) -> AnyElement {
+    pub(in crate::workspace) fn render_web_page_header(&self, path: PathBuf, cx: &mut Context<Self>) -> AnyElement {
         let open = buttons::ghost_button(Button::new("open-in-browser"), cx)
             .icon(AssetIcon::ExternalLink)
             .label("Open in Browser")

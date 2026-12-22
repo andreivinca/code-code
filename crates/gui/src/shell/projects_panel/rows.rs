@@ -340,7 +340,7 @@ pub(super) fn project_row(mut row: Row, position: usize, number: Option<usize>, 
         .children(unsaved)
         .child(buttons)
         .on_click(move |_, window, cx| {
-            let _ = s_click.update(cx, |s, cx| s.show_project(ix, window, cx));
+            let _ = s_click.update(cx, |s, cx| s.resume_project(ix, window, cx));
         });
     let row_element = sliding::reorderable(row_element, list.clone(), position, Axis::Vertical, move_row, cx)
         .test_support()

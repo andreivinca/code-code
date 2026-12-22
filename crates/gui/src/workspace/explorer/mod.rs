@@ -2,6 +2,8 @@
 //! project made into tree rows, drawing them, and what clicking and
 //! right-clicking them does.
 
+mod edit;
+
 use std::collections::HashSet;
 use std::path::{Path, PathBuf};
 
@@ -17,26 +19,26 @@ use gpui_kit::component::{ActiveTheme as _, Icon, IconName, Sizable as _, h_flex
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
 
-use super::WorkspaceView;
-use super::actions::{CopyInExplorer, DeleteInExplorer, OpenInExplorer, PasteInExplorer, RenameInExplorer};
-use super::explorer_edit::{DraggedEntry, Naming};
+use crate::workspace::WorkspaceView;
+use crate::workspace::actions::{CopyInExplorer, DeleteInExplorer, OpenInExplorer, PasteInExplorer, RenameInExplorer};
 use crate::theme;
 use crate::ui::{buttons, icons, menus, panel_header, tree_row};
+use edit::{DraggedEntry, Naming};
 
 /// The Solution Explorer's tree: the rows made from the engine's last scan.
-pub(super) struct ExplorerTree {
-    pub(super) state: Entity<TreeState>,
+pub(in crate::workspace) struct ExplorerTree {
+    pub(in crate::workspace) state: Entity<TreeState>,
     items: Vec<TreeItem>,
     /// The scan the rows were made from (0 before the first one arrived).
     revision: u64,
     /// The row whose name is being typed: a rename, or a new file or folder.
-    pub(super) naming: Option<Naming>,
+    pub(in crate::workspace) naming: Option<Naming>,
     /// The file Copy took, for Paste.
-    pub(super) copied: Option<PathBuf>,
+    pub(in crate::workspace) copied: Option<PathBuf>,
 }
 
 impl ExplorerTree {
-    pub(super) fn new(cx: &mut App) -> Self {
+    pub(in crate::workspace) fn new(cx: &mut App) -> Self {
         Self { state: cx.new(|cx| TreeState::new(cx)), items: Vec::new(), revision: 0, naming: None, copied: None }
     }
 
@@ -56,21 +58,19 @@ impl ExplorerTree {
 
     /// The ids of the rows open now.
     fn expanded(&self) -> HashSet<String> {
-        let mut expanded = HashSet::new();
-        expanded_ids(&self.items, &mut expanded);
-        expanded
+        tree_row::expanded_ids(&self.items)
     }
 }
 
 impl WorkspaceView {
     /// The explorer's name: Visual Studio's for a solution, VS Code's for a folder.
-    pub(super) fn explorer_title(&self) -> String {
+    pub(in crate::workspace) fn explorer_title(&self) -> String {
         self.model.read().project_info().map_or_else(|| "Explorer".to_string(), |project| project.explorer_title.clone())
     }
 
     /// Show the engine's new scan of the project's files when one arrived,
     /// keeping open folders open, and search its files again.
-    pub(super) fn sync_explorer(&mut self, cx: &mut Context<Self>) {
+    pub(in crate::workspace) fn sync_explorer(&mut self, cx: &mut Context<Self>) {
         let workspace = self.model.read();
         let revision = workspace.explorer_revision();
         let Some(root) = workspace.explorer().filter(|_| revision != self.explorer.revision) else {
@@ -89,7 +89,7 @@ impl WorkspaceView {
     }
 
     /// Make the rows again, keeping open what is open, and opening `expand` too.
-    pub(super) fn refresh_explorer(&mut self, expand: Option<&str>, cx: &mut App) {
+    pub(in crate::workspace) fn refresh_explorer(&mut self, expand: Option<&str>, cx: &mut App) {
         let workspace = self.model.read();
         let Some(root) = workspace.explorer() else {
             return;
@@ -101,7 +101,7 @@ impl WorkspaceView {
 
     /// Show the Solution Explorer with `path` selected, its folders opened and the row
     /// scrolled into view (VS: Ctrl+[, S), as the engine asked.
-    pub(super) fn reveal_in_explorer(&mut self, path: &Path, window: &mut Window, cx: &mut Context<Self>) {
+    pub(in crate::workspace) fn reveal_in_explorer(&mut self, path: &Path, window: &mut Window, cx: &mut Context<Self>) {
         self.show_right_tab(RightPanelTab::Explorer, window, cx);
         let workspace = self.model.read();
         let Some(root) = workspace.explorer() else {
@@ -123,7 +123,7 @@ impl WorkspaceView {
         });
     }
 
-    pub(super) fn render_explorer(&self, cx: &mut Context<Self>) -> impl IntoElement {
+    pub(in crate::workspace) fn render_explorer(&self, cx: &mut Context<Self>) -> impl IntoElement {
         let theme = cx.theme();
         let (muted, drop_target) = (theme.muted_foreground, theme.drop_target);
         let weak = cx.weak_entity();
@@ -264,16 +264,6 @@ fn to_tree_items(node: &Node, expanded: &HashSet<String>) -> TreeItem {
     TreeItem::new(node.id.clone(), node.label.clone())
         .children(node.children.iter().map(|c| to_tree_items(c, expanded)))
         .expanded(is_expanded)
-}
-
-/// The ids of the open rows among `items`, so new rows can keep them open.
-fn expanded_ids(items: &[TreeItem], out: &mut HashSet<String>) {
-    for item in items {
-        if item.is_expanded() {
-            out.insert(item.id.to_string());
-        }
-        expanded_ids(&item.children, out);
-    }
 }
 
 /// Icon tint by item type, loosely following Visual Studio.

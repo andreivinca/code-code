@@ -12,7 +12,7 @@ use code_code_mcp::{ToolArgs, WindowTools};
 use serde_json::{Value, json};
 use smol::channel::Sender;
 
-use crate::workspace::web_page;
+use crate::workspace;
 
 const SET_LEAD_PANEL_VISIBILITY: &str = "set_lead_panel_visibility";
 const SET_PROJECTS_PANEL_VISIBILITY: &str = "set_projects_panel_visibility";
@@ -240,7 +240,7 @@ fn page_to_open(ide: &Ide, path: &Path, project: Option<&str>) -> anyhow::Result
         None => ide.project_holding(None, path).or(ide.active()).ok_or_else(|| anyhow::anyhow!("No project is open"))?,
     };
     let workspace = ide.projects()[ix].handle(ide.frontend()).ok_or_else(|| anyhow::anyhow!("{} is not connected", ide.projects()[ix].name()))?;
-    web_page::page_to_open(&workspace, path)
+    workspace::page_to_open(&workspace, path)
 }
 
 /// Show the Projects panel as `args` say (narrowed to a search, a machine expanded or

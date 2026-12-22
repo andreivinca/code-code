@@ -20,13 +20,13 @@ use gpui_kit::component::button::ButtonGroup;
 use gpui_kit::component::text::TextViewState;
 use gpui_kit::*;
 
-use super::WorkspaceView;
+use crate::workspace::WorkspaceView;
 use crate::ui::{buttons, panel_header};
 
 impl WorkspaceView {
     /// The header of document `id`'s tab, a file that can be shown rendered (Markdown,
     /// SVG), showing it as `shown`.
-    pub(super) fn render_file_view_header(&self, id: DocumentId, shown: FileView, cx: &mut Context<Self>) -> AnyElement {
+    pub(in crate::workspace) fn render_file_view_header(&self, id: DocumentId, shown: FileView, cx: &mut Context<Self>) -> AnyElement {
         let source = shown == FileView::Source;
         let switch = ButtonGroup::new("markdown-view")
             .child(buttons::switch_button("markdown-source", AssetIcon::CodeXml, "Source", source, cx))
@@ -43,7 +43,7 @@ impl WorkspaceView {
     }
 
     /// The rendered text of the Markdown file `path`.
-    pub(super) fn render_markdown_preview(&self, path: &Path, preview: &Entity<TextViewState>, cx: &mut Context<Self>) -> AnyElement {
+    pub(in crate::workspace) fn render_markdown_preview(&self, path: &Path, preview: &Entity<TextViewState>, cx: &mut Context<Self>) -> AnyElement {
         let text = markdown::render(path, preview, cx).px_6().py_4();
         div().flex_1().min_h_0().child(text).into_any_element()
     }

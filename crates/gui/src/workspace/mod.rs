@@ -9,16 +9,12 @@
 
 mod actions;
 mod agent_tabs;
-mod code_lens;
+mod documents;
 mod editor_area;
-mod editors;
-mod explorer_edit;
-mod explorer_view;
-mod image_tab;
+mod explorer;
 mod implementations;
 mod layout;
 mod main_menu;
-mod markdown_preview;
 mod overlays;
 mod plugin_tree;
 mod plugin_views;
@@ -32,7 +28,6 @@ mod terminal_tabs;
 mod thread_notice;
 mod thread_palette;
 mod title_bar;
-pub(crate) mod web_page;
 
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
@@ -62,8 +57,9 @@ use crate::shell::RemoteCommand;
 use crate::terminal::TerminalView;
 use crate::ui::status_bar::PopupAnchor;
 use crate::ui::tabs::StripScroll;
-use editors::Editors;
-use explorer_view::ExplorerTree;
+use documents::Editors;
+pub(crate) use documents::page_to_open;
+use explorer::ExplorerTree;
 use layout::ColumnWidth;
 use overlays::{OpenPalette, StatusPopup};
 use plugin_tree::PluginTreeView;

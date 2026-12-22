@@ -1,7 +1,9 @@
 //! The rows of the trees (Solution Explorer, Changes): one height, one indent.
 
+use std::collections::HashSet;
+
 use gpui_kit::component::list::ListItem;
-use gpui_kit::component::tree::TreeEntry;
+use gpui_kit::component::tree::{TreeEntry, TreeItem};
 use gpui_kit::component::{Icon, IconName, Sizable as _};
 use gpui_kit::*;
 
@@ -54,4 +56,16 @@ pub fn folder_icon(entry: &TreeEntry) -> IconName {
     } else {
         IconName::Folder
     }
+}
+
+/// The ids of the open rows among `items`, so new rows can keep them open.
+pub fn expanded_ids(items: &[TreeItem]) -> HashSet<String> {
+    let mut expanded = HashSet::new();
+    for item in items {
+        if item.is_expanded() {
+            expanded.insert(item.id.to_string());
+        }
+        expanded.extend(expanded_ids(&item.children));
+    }
+    expanded
 }

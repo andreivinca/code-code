@@ -16,8 +16,7 @@ use gpui_kit::component::{ActiveTheme as _, Icon, InteractiveElementExt as _, Si
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
 
-use super::editors::DocView;
-use super::image_tab::Picture;
+use super::documents::{DocView, Picture};
 use super::{TabKind, TabStrip, WorkspaceView, query_bar};
 use crate::panels::find_bar::FindBar;
 use crate::theme;

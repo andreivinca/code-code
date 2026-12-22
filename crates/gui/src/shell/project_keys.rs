@@ -48,7 +48,7 @@ impl Shell {
     /// Show the project at `ix` and focus what shows over it, else its view: a key leaves the focus in the view it
     /// hid, where no later key (nor Alt let go) reaches the window's listeners.
     fn activate_focused(&mut self, ix: usize, window: &mut Window, cx: &mut Context<Self>) {
-        self.show_project(ix, window, cx);
+        self.resume_project(ix, window, cx);
         self.focus_shown(window, cx);
     }
 }

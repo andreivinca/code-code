@@ -223,7 +223,7 @@ impl Shell {
     }
 
     /// Restore the project's conversation and the workspace where it works.
-    pub(in crate::shell) fn show_project(&mut self, ix: usize, window: &mut Window, cx: &mut Context<Self>) {
+    pub(in crate::shell) fn resume_project(&mut self, ix: usize, window: &mut Window, cx: &mut Context<Self>) {
         if let Err(error) = self.ide.update(|ide| ide.resume_project(ix)) {
             let path = self.ide.read().projects().get(ix).map(|project| project.path().to_path_buf());
             if let Some(path) = path {

@@ -15,10 +15,10 @@ use gpui_kit::component::tooltip::Tooltip;
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
 
-use super::WorkspaceView;
+use crate::workspace::WorkspaceView;
 
 /// What an image tab shows.
-pub(super) enum Picture {
+pub(in crate::workspace) enum Picture {
     /// Its bytes have not come yet.
     Loading,
     Shown(Arc<Image>),
@@ -28,7 +28,7 @@ pub(super) enum Picture {
 
 /// Ask the workspace for the bytes of image document `id`, the file `path`, as it was at
 /// `revision`, and show them in its tab once they come.
-pub(super) fn load(model: &WorkspaceHandle, id: DocumentId, path: &Path, revision: u64, cx: &mut Context<WorkspaceView>) {
+pub(in crate::workspace) fn load(model: &WorkspaceHandle, id: DocumentId, path: &Path, revision: u64, cx: &mut Context<WorkspaceView>) {
     let path = path.to_path_buf();
     let model = model.clone();
     cx.spawn(async move |this, cx| {
@@ -48,7 +48,7 @@ pub(super) fn load(model: &WorkspaceHandle, id: DocumentId, path: &Path, revisio
 
 impl WorkspaceView {
     /// The tab of the image file `path`, showing `picture`.
-    pub(super) fn render_picture(&self, path: &Path, picture: &Picture, cx: &mut Context<Self>) -> AnyElement {
+    pub(in crate::workspace) fn render_picture(&self, path: &Path, picture: &Picture, cx: &mut Context<Self>) -> AnyElement {
         let muted = cx.theme().muted_foreground;
         let shown = match picture {
             Picture::Loading => div().into_any_element(),

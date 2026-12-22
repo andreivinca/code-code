@@ -16,6 +16,7 @@ use gpui_kit::component::{ActiveTheme as _, Icon, Selectable as _, Sizable as _,
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
 
+use super::next_match;
 use crate::ui::{buttons, icons, panel_header, tree_row};
 
 pub enum SearchEvent {
@@ -182,15 +183,9 @@ impl SearchPanel {
     pub fn step(&mut self, forward: bool, cx: &mut Context<Self>) {
         let all: Vec<(usize, usize)> =
             self.results.iter().enumerate().flat_map(|(f, file)| (0..file.matches.len()).map(move |m| (f, m))).collect();
-        if all.is_empty() {
-            return;
-        }
         let at = self.current.and_then(|c| all.iter().position(|x| *x == c));
-        let next = match (at, forward) {
-            (None, true) => 0,
-            (None, false) => all.len() - 1,
-            (Some(i), true) => (i + 1) % all.len(),
-            (Some(i), false) => (i + all.len() - 1) % all.len(),
+        let Some(next) = next_match(at, all.len(), forward) else {
+            return;
         };
         let (f, m) = all[next];
         if self.collapsed.remove(&f) {
