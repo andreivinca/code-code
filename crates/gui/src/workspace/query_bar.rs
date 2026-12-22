@@ -6,7 +6,7 @@
 use code_code_core::events::DocumentId;
 use code_code_core::workspace::{Command, Reply};
 use gpui_kit::component::button::Button;
-use gpui_kit::component::menu::{DropdownMenu as _, PopupMenuItem};
+use gpui_kit::component::menu::{DropdownMenu as _, PopupMenu, PopupMenuItem};
 use gpui_kit::assets::IconName;
 use gpui_kit::component::{ActiveTheme as _, Disableable as _, Icon, h_flex};
 use gpui_kit::prelude::FluentBuilder as _;
@@ -35,7 +35,6 @@ impl WorkspaceView {
         let context = doc.context().map(str::to_string);
         let running = workspace.running().map(|running| running.what.clone());
         drop(workspace);
-        let contexts = self.contexts.clone().unwrap_or_default();
         let weak = cx.weak_entity();
         let label = format!("{}: {}", runner.context_label, context.as_deref().unwrap_or("default"));
         let muted = cx.theme().muted_foreground;
@@ -45,15 +44,9 @@ impl WorkspaceView {
                 .px_1()
                 .gap_1()
                 .child(
-                    buttons::ghost_button(Button::new("query-context"), cx).label(label).dropdown_menu(move |menu, _, _| {
-                        contexts.iter().fold(menu, |menu, context| {
-                            let (weak, context) = (weak.clone(), context.clone());
-                            menu.item(PopupMenuItem::new(context.clone()).on_click(move |_, window, cx| {
-                                let context = Some(context.clone());
-                                let _ = weak.update(cx, |this, cx| this.send(Command::SetDocumentContext { id, context }, window, cx));
-                            }))
-                        })
-                    }),
+                    buttons::ghost_button(Button::new("query-context"), cx)
+                        .label(label)
+                        .dropdown_menu(move |menu, window, cx| context_menu(menu, &weak, id, window, cx)),
                 )
                 .when_some(running, |el, running| el.child(div().text_xs().text_color(muted).child(format!("Running {running}...")))),
         )
@@ -91,19 +84,34 @@ impl WorkspaceView {
             self.execute_query(id, window, cx);
         }
     }
+}
 
-    /// Ask the plugin once for the contexts its documents run in (the server's databases).
-    pub(super) fn sync_contexts(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        if self.contexts.is_some() || self.model.read().text_runner().is_none() {
-            return;
-        }
-        self.contexts = Some(Vec::new());
-        let pending = self.model.send(Command::Contexts);
-        self.answer_then(pending, window, cx, |this, reply, _, cx| {
-            if let Reply::Words(contexts) = reply {
-                this.contexts = Some(contexts);
-                cx.notify();
-            }
+/// The contexts query `id` of `view` can run in (the server's databases). The plugin is
+/// asked for them each time the menu opens, which fills once the answer comes, or says
+/// why there is none.
+fn context_menu(menu: PopupMenu, view: &WeakEntity<WorkspaceView>, id: DocumentId, window: &mut Window, cx: &mut Context<PopupMenu>) -> PopupMenu {
+    let Ok(asked) = view.read_with(cx, |this, _| this.model.send(Command::Contexts)) else {
+        return menu;
+    };
+    let view = view.clone();
+    cx.spawn_in(window, async move |menu, cx| {
+        let answer = asked.await;
+        let _ = menu.update_in(cx, |menu, window, cx| {
+            menu.rebuild(window, cx, |menu, _, _| match answer {
+                Ok(Reply::Words(contexts)) => contexts.into_iter().fold(menu, |menu, context| menu.item(context_item(context, view.clone(), id))),
+                Ok(_) => menu,
+                Err(error) => menu.label(format!("{error:#}")),
+            });
         });
-    }
+    })
+    .detach();
+    menu.label("Loading...")
+}
+
+/// The menu entry that has query `id` of `view` run in `context`.
+fn context_item(context: String, view: WeakEntity<WorkspaceView>, id: DocumentId) -> PopupMenuItem {
+    PopupMenuItem::new(context.clone()).on_click(move |_, window, cx| {
+        let context = Some(context.clone());
+        let _ = view.update(cx, |this, cx| this.send(Command::SetDocumentContext { id, context }, window, cx));
+    })
 }

@@ -111,8 +111,6 @@ pub struct WorkspaceView {
     plugin_tree: PluginTreeView,
     /// The views the project's plugin shows, in a tab or as a query's results.
     plugin_views: PluginViews,
-    /// The contexts the plugin runs documents in (the databases), once asked for.
-    contexts: Option<Vec<String>>,
     doc_tabs_scroll: StripScroll<DocumentId>,
     /// What the title bar measured, to shrink the run target to an icon when the toolbar does not fit.
     toolbar_fit: ToolbarFit,
@@ -204,7 +202,6 @@ impl WorkspaceView {
             explorer: ExplorerTree::new(cx),
             plugin_tree: PluginTreeView::new(window, cx),
             plugin_views: PluginViews::default(),
-            contexts: None,
             doc_tabs_scroll: StripScroll::new(),
             toolbar_fit: ToolbarFit::default(),
             terminal_tabs_scroll: StripScroll::new(),
@@ -335,7 +332,6 @@ impl WorkspaceView {
         self.sync_explorer(cx);
         self.sync_plugin_tree(window, cx);
         self.sync_plugin_views(window, cx);
-        self.sync_contexts(window, cx);
         let marks_revision = self.model.read().marks_revision();
         if marks_revision != self.marks_revision {
             self.marks_revision = marks_revision;

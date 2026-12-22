@@ -279,7 +279,7 @@ Open a nested folder separately to use its own Makefile.
   SELECT. Select Top opens a query named after the table (`dbo.Customers · Top 1000.sql`), Edit Top a
   grid (`dbo.Customers · Edit Top 200`); doing either again while its tab is open shows that tab.
 - A query is a tab that is never saved; closing it drops it. The bar over it picks the database
-  it runs in. **Run** at the top (F5 or Ctrl+Enter) runs the selection when there is one, else
+  it runs in, from those the server has when its menu opens. **Run** at the top (F5 or Ctrl+Enter) runs the selection when there is one, else
   all of it: PostgreSQL statement by statement, SQL Server batch by batch (split at `GO` lines);
   the run stops at the first error. **Stop** at the top asks the server to stop it. Typing
   offers keywords, tables, views, functions and the columns of the tables the query names;

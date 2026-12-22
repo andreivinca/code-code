@@ -110,10 +110,7 @@ impl WorkspaceView {
                     })
                     .child(
                         buttons::icon_button("plugin-tree-refresh", IconName::RefreshCw, "Refresh", cx)
-                            .on_click(cx.listener(|this, _, window, cx| {
-                                this.contexts = None;
-                                this.send(Command::RefreshTreeItem { item: None }, window, cx);
-                            })),
+                            .on_click(cx.listener(|this, _, window, cx| this.send(Command::RefreshTreeItem { item: None }, window, cx))),
                     ),
             )
             .children(message.map(|message| message.px_2().py_1().text_sm()))

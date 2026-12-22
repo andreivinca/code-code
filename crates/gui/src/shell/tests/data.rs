@@ -8,14 +8,21 @@ use code_code_core::plugin::view::{Cell, Completion, Effect, Grid, GridColumn, G
 use code_code_core::plugin::{BuildPlan, BuildScope, DataModel, Plugins, ProjectFolder, ProjectModel, ProjectPlugin, RunMenu, Scan, StartPlan, ToolInstall};
 use code_code_core::workspace::Command;
 use gpui_kit::test::TestWindowExt as _;
-use gpui_kit::{AppContext as _, TestAppContext};
+use gpui_kit::{App, AppContext as _, TestAppContext};
 
 use super::Fixture;
 
 /// The grids whose changes were applied.
 type Applied = Arc<Mutex<Vec<Grid>>>;
 
-struct ServerPlugin(Applied);
+/// The databases the server answers with; it cannot be reached while there are none.
+type Databases = Arc<Mutex<Option<Vec<String>>>>;
+
+#[derive(Clone, Default)]
+struct ServerPlugin {
+    applied: Applied,
+    databases: Databases,
+}
 
 impl ProjectPlugin for ServerPlugin {
     fn kind(&self) -> &'static str {
@@ -31,7 +38,7 @@ impl ProjectPlugin for ServerPlugin {
     }
 
     fn open(&self, path: &Path) -> anyhow::Result<Box<dyn ProjectModel>> {
-        Ok(Box::new(Server { folder: ProjectFolder::open(path)?, applied: self.0.clone() }))
+        Ok(Box::new(Server { folder: ProjectFolder::open(path)?, plugin: self.clone() }))
     }
 
     fn icon(&self) -> &'static str {
@@ -45,7 +52,7 @@ impl ProjectPlugin for ServerPlugin {
 
 struct Server {
     folder: ProjectFolder,
-    applied: Applied,
+    plugin: ServerPlugin,
 }
 
 impl ProjectModel for Server {
@@ -125,7 +132,8 @@ impl DataModel for Server {
     }
 
     fn contexts(&self) -> PluginFuture<Vec<String>> {
-        done(Vec::new())
+        let databases = self.plugin.databases.lock().unwrap().clone();
+        Box::pin(std::future::ready(databases.ok_or_else(|| anyhow::anyhow!("The server cannot be reached"))))
     }
 
     fn default_context(&self) -> Option<String> {
@@ -149,7 +157,7 @@ impl DataModel for Server {
     }
 
     fn apply_changes(&self, _: &str, grid: &Grid) -> PluginFuture<Vec<Effect>> {
-        self.applied.lock().unwrap().push(grid.clone());
+        self.plugin.applied.lock().unwrap().push(grid.clone());
         done(vec![Effect::OpenView(table(&["Grace"]))])
     }
 
@@ -160,8 +168,9 @@ impl DataModel for Server {
 
 #[gpui_kit::test]
 fn a_cell_typed_in_a_grid_is_kept_until_applied(cx: &mut TestAppContext) {
-    let applied = Applied::default();
-    let fixture = Fixture::with_plugins(Plugins::new(vec![Box::new(ServerPlugin(applied.clone()))], vec![]), cx);
+    let plugin = ServerPlugin::default();
+    let applied = plugin.applied.clone();
+    let fixture = Fixture::with_plugins(Plugins::new(vec![Box::new(plugin)], vec![]), cx);
     let current = fixture.ide.read().current().unwrap();
     drop(current.send(Command::NewText { text: "select".into(), context: None, run: true }));
     let grid = |this: &Fixture| {
@@ -203,4 +212,36 @@ fn a_cell_typed_in_a_grid_is_kept_until_applied(cx: &mut TestAppContext) {
     assert_eq!(grid(&fixture).unwrap().rows[0].state, RowState::Deleted);
     fixture.click("grid-revert", cx);
     fixture.until("the row is back", cx, |this, _| grid(this).is_some_and(|grid| grid.rows[0].state == RowState::Unchanged));
+}
+
+#[gpui_kit::test]
+fn a_query_s_databases_are_asked_for_again_each_time_their_menu_opens(cx: &mut TestAppContext) {
+    let plugin = ServerPlugin::default();
+    let databases = plugin.databases.clone();
+    let fixture = Fixture::with_plugins(Plugins::new(vec![Box::new(plugin)], vec![]), cx);
+    let current = fixture.ide.read().current().unwrap();
+    drop(current.send(Command::NewText { text: "select".into(), context: None, run: false }));
+    let entry = |cx: &mut App| {
+        cx.update_window(fixture.window, |_, window, _| {
+            window.try_find("popup-menu")?;
+            window.within("popup-menu").try_find(0_usize)?.label().map(str::to_owned)
+        })
+        .unwrap()
+    };
+    let press_escape = |cx: &mut TestAppContext| {
+        cx.update_window(fixture.window, |_, window, cx| window.press("escape", cx)).unwrap();
+    };
+
+    fixture.click("query-context", cx);
+    fixture.until("the menu says why it is empty", cx, |_, cx| entry(cx).as_deref() == Some("The server cannot be reached"));
+    press_escape(cx);
+    fixture.until("the menu is closed", cx, |_, cx| entry(cx).is_none());
+
+    *databases.lock().unwrap() = Some(vec!["crm".to_string()]);
+    fixture.click("query-context", cx);
+    fixture.until("the menu lists the databases", cx, |_, cx| entry(cx).as_deref() == Some("crm"));
+    cx.update_window(fixture.window, |_, window, cx| window.within("popup-menu").click(0_usize, cx)).unwrap();
+    fixture.until("the query runs in the database picked", cx, |_, _| {
+        current.read().docs().active().is_some_and(|doc| doc.context() == Some("crm"))
+    });
 }
