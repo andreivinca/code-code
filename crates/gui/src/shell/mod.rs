@@ -7,6 +7,7 @@
 mod chats;
 mod close_guard;
 mod column;
+mod flows;
 mod forms;
 mod machines;
 mod project_keys;
@@ -26,20 +27,21 @@ use code_code_core::events::{Event, WorkspaceId};
 use code_code_core::handle::WorkspaceHandle;
 use code_code_core::ide::ProjectRef;
 use code_code_core::plugin::Plugins;
-use code_code_core::plugin::remote::{Found, Opening};
+use code_code_core::plugin::remote::Opening;
 use code_code_core::runtime::Model;
 use code_code_core::workspace::{Command, TerminalAction};
 use gpui_kit::*;
 
 pub use chats::{ChatPanel, LeadPanel, ProjectThreads};
 pub use column::ColumnPanel;
+pub use machines::RemoteCommand;
 pub use project_keys::bind_keys;
 pub use projects_panel::ProjectsPanel;
 
 use window_tools::DesktopWindowTools;
 use crate::ui::toasts::Toasts;
 use crate::updates;
-use crate::workspace::{Panels, RemoteCommand, ThreadNotice, WorkspaceEvent, WorkspaceView};
+use crate::workspace::{Panels, ThreadNotice, WorkspaceEvent, WorkspaceView};
 
 pub struct Shell {
     ide: Model<Ide>,
@@ -66,9 +68,8 @@ pub struct Shell {
     focus_left: bool,
     /// The dialog that adds a project made from a form (a SQL server), while it is open.
     form: Option<forms::OpenForm>,
-    /// Where the folder chosen in the palette goes, while a machine's flow that
-    /// chooses one runs.
-    folder_choice: Option<smol::channel::Sender<PathBuf>>,
+    /// The palette of a remote plugin's flow, or of a question asked, while it is open.
+    flows: flows::Flows,
     /// What shows in place of the editors of the workspace a project shows, while that
     /// project's chat shows a thread whose workspace cannot show (yet).
     notice: Option<(ProjectRef, Rc<ThreadNotice>)>,
@@ -107,7 +108,7 @@ impl Shell {
         let chat = cx.new(|_| ChatPanel::new(weak.clone(), ide.clone(), opener.clone(), state.clone()));
         let threads = cx.new(|_| ProjectThreads::new(weak.clone(), ide.clone(), chat.clone(), opener));
         let projects = cx.new(|cx| ProjectsPanel::new(weak, ide.clone(), threads.clone(), state, remote_commands.clone(), window, cx));
-        let mut this = Self { ide, projects, lead, chat, threads, views: HashMap::new(), shown: None, focus_left: false, toasts, open_commands, remote_commands, form: None, folder_choice: None, notice: None };
+        let mut this = Self { ide, projects, lead, chat, threads, views: HashMap::new(), shown: None, focus_left: false, toasts, open_commands, remote_commands, form: None, flows: flows::Flows::default(), notice: None };
         this.listen(window, cx);
         this.keep_focus(window, cx);
         this.install_close_guard(window, cx);
@@ -161,12 +162,14 @@ impl Shell {
         .detach();
     }
 
-    /// Give the keyboard to the view of the workspace shown whenever what had it is no
-    /// longer drawn (its project hidden, its panel closed), or was never drawn: with the
+    /// Give the keyboard to the view of the workspace shown, or to a flow's palette over
+    /// it, whenever what had it is no longer drawn (its project hidden, its panel closed), or was never drawn: with the
     /// focus nowhere, no key reaches the window's views.
     fn keep_focus(&self, window: &mut Window, cx: &mut Context<Self>) {
         cx.on_focus_lost(window, |this, window, cx| {
-            if let Some(view) = this.current_view() {
+            if this.flows.is_open() {
+                this.focus_shown(window, cx);
+            } else if let Some(view) = this.current_view() {
                 window.focus(&view.read(cx).focus_handle(cx), cx);
             }
         })
@@ -196,10 +199,7 @@ impl Shell {
             Event::Error { title, message, .. } => self.show_error(&title, &message, cx),
             Event::OpenUrl(url) => cx.open_url(&url),
             Event::CopyToClipboard(text) => cx.write_to_clipboard(ClipboardItem::new_string(text)),
-            Event::Ask(question) => match self.current_view() {
-                Some(view) => view.update(cx, |view, cx| view.ask(question, window, cx)),
-                None => question.answer(None),
-            },
+            Event::Ask(question) => self.ask(question, window, cx),
             Event::PasteRequested { workspace, terminal, format } => {
                 let text = cx.read_from_clipboard().and_then(|c| c.text()).unwrap_or_default();
                 if let Some(workspace) = self.handle_by_id(workspace, cx) {
@@ -207,6 +207,10 @@ impl Shell {
                     drop(workspace.send(Command::Terminal { id: terminal, action }));
                 }
             }
+        }
+        // The view of a project follows the engine's focus, also under a flow's palette.
+        if self.flows.is_open() {
+            self.focus_shown(window, cx);
         }
     }
 
@@ -277,12 +281,13 @@ impl Shell {
         self.views.get(&self.shown?).cloned()
     }
 
-    /// Once the view shown is drawn, focus it unless it holds the focus already. The
+    /// Once the view shown is drawn, focus it unless it holds the focus already, or a
+    /// flow's palette over it does. The
     /// focus was in the view hidden, no longer drawn, and while it is on something not
     /// drawn keys go to the window's root only, past the shell's listeners (Alt with a
     /// number, Alt let go).
     fn focus_shown_once_drawn(&self, window: &mut Window) {
-        let Some(shown) = self.current_view() else {
+        let Some(shown) = self.current_view().filter(|_| !self.flows.is_open()) else {
             return;
         };
         window.on_next_frame(move |window, cx| {
@@ -304,21 +309,6 @@ impl Shell {
                 }
             }
             WorkspaceEvent::StartRemoteFlow(kind) => self.start_remote_flow(kind, window, cx),
-            WorkspaceEvent::AddFound { plugin, found } => {
-                let path = match found {
-                    Found::Projects(projects) => projects.first().map(|project| project.info.path.clone()).unwrap_or_default(),
-                    Found::Machine(_) => PathBuf::new(),
-                };
-                if let Err(error) = self.ide.update(|ide| ide.add_found(plugin, found.clone())) {
-                    self.report_open_error(&path, &error, cx);
-                }
-                self.sync(window, cx);
-            }
-            WorkspaceEvent::FolderChosen(folder) => {
-                if let Some(choice) = self.folder_choice.take() {
-                    let _ = choice.try_send(folder.clone());
-                }
-            }
             WorkspaceEvent::SetChangesLayout(layout) => {
                 self.ide.update(|ide| ide.change_window(|window| window.set_changes_layout(*layout)));
             }
@@ -336,6 +326,6 @@ impl Render for Shell {
         if std::mem::take(&mut self.focus_left) {
             self.focus_shown_once_drawn(window);
         }
-        self.handle_project_keys(div(), cx).relative().size_full().children(self.current_view()).children(self.render_form(cx)).child(self.toasts.clone())
+        self.handle_project_keys(div(), cx).relative().size_full().children(self.current_view()).children(self.render_flow(cx)).children(self.render_form(cx)).child(self.toasts.clone())
     }
 }

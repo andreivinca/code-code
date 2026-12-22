@@ -24,7 +24,6 @@ mod overlays;
 mod plugin_tree;
 mod query_bar;
 mod query_results;
-mod remote;
 mod run_toolbar;
 mod side_panel;
 mod status_bar;
@@ -43,7 +42,7 @@ use agent_chat_ui::panel::agent::AgentView;
 use agent_chat_ui::store::ProjectGit;
 use code_code_core::events::{DocumentId, TerminalId, WorkspaceId};
 use code_code_core::handle::WorkspaceHandle;
-use code_code_core::plugin::remote::{Found, Opening};
+use code_code_core::plugin::remote::Opening;
 use code_code_core::state::{ChangesLayout, SharedState};
 use code_code_core::workspace::{Command, Focus, Pending, Reply};
 use gpui_kit::component::input::InputEvent;
@@ -59,6 +58,7 @@ pub use thread_notice::{NoticeAction, ThreadNotice};
 use crate::panels::changes::{ChangesEvent, ChangesPanel};
 use crate::panels::debug::DebugPanel;
 use crate::panels::search::{SearchEvent, SearchPanel};
+use crate::shell::RemoteCommand;
 use crate::terminal::TerminalView;
 use crate::ui::status_bar::PopupAnchor;
 use crate::ui::tabs::StripScroll;
@@ -69,9 +69,6 @@ use layout::ColumnWidth;
 use overlays::{OpenPalette, StatusPopup};
 use plugin_tree::PluginTreeView;
 use run_toolbar::ToolbarFit;
-
-pub use remote::RemoteCommand;
-use remote::WaitingFlow;
 
 /// The key context of a workspace's view, for the keys that act on the workspace.
 const KEY_CONTEXT: &str = "Workspace";
@@ -99,10 +96,6 @@ pub enum WorkspaceEvent {
     CloseProject,
     /// Start the flow that adds a machine of remote plugin `kind`.
     StartRemoteFlow(&'static str),
-    /// Add what a remote plugin's flow found: a machine, or projects of one.
-    AddFound { plugin: &'static str, found: Found },
-    /// The folder the user chose in a remote plugin's flow that chooses one.
-    FolderChosen(PathBuf),
     /// Lay out the changed files in the window's Changes panels this way.
     SetChangesLayout(ChangesLayout),
 }
@@ -149,8 +142,6 @@ pub struct WorkspaceView {
     status_details_anchor: PopupAnchor,
     /// The palette across the window while one is open (Go to File).
     palette: Option<OpenPalette>,
-    /// The remote plugin's flow waiting for its next step in the palette, while one is.
-    waiting_flow: Option<WaitingFlow>,
     /// The popup a status bar button opened, while it is open (the status message's details).
     status_popup: Option<StatusPopup>,
     search: Entity<SearchPanel>,
@@ -231,7 +222,6 @@ impl WorkspaceView {
             had_tabs: false,
             status_details_anchor: PopupAnchor::default(),
             palette: None,
-            waiting_flow: None,
             status_popup: None,
             search,
             changes,

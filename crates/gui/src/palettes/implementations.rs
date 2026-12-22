@@ -5,7 +5,8 @@
 use gpui_kit::*;
 
 use code_code_core::workspace::CodePlace;
-use crate::panels::references::place_row;
+
+use super::place_row;
 use crate::ui::palette::{PaletteDelegate, PaletteRow};
 
 /// The contents of the implementations palette; choosing a row yields its place.
@@ -43,4 +44,3 @@ impl PaletteDelegate for ImplementationsPalette {
         "No implementations"
     }
 }
-

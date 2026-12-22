@@ -65,22 +65,15 @@ impl Shell {
     }
 
     /// Ask the user for a folder of `machine` (this one for `None`), where a chat's new
-    /// thread is to work: in the system's dialog here, among the machine's folders in the
-    /// palette of the workspace shown for another machine. `None` when they pick none.
+    /// thread is to work: in the system's dialog here, among the machine's folders in a
+    /// palette for another machine. `None` when they pick none.
     pub fn choose_folder(&mut self, machine: Option<&str>, window: &mut Window, cx: &mut Context<Self>) -> Task<Option<PathBuf>> {
         let title = prompts::dialog_title(Opening::ChooseFolder.label());
         let Some(machine) = machine else {
             let picked = prompts::pick_paths(&title, true, false, cx);
             return cx.spawn(async move |_, _| picked.await.into_iter().next());
         };
-        if self.current_view().is_none() {
-            self.show_error("Could not choose a folder", &format!("Open a project first: {machine}'s folders show in its palette."), cx);
-            return Task::ready(None);
-        }
-        let (chosen, choice) = smol::channel::bounded(1);
-        self.folder_choice = Some(chosen);
-        self.start_open_flow(machine, Opening::ChooseFolder, window, cx);
-        cx.spawn(async move |_, _| choice.recv().await.ok())
+        self.choose_folder_on(machine, window, cx)
     }
 
     /// Open the artifact titled `title` that thread `thread` of a chat on `machine` (this

@@ -19,7 +19,7 @@ use gpui_kit::*;
 use std::rc::Rc;
 
 use super::column::{self, ResizeDrag};
-use super::{ProjectThreads, Shell};
+use super::{ProjectThreads, RemoteCommand, Shell};
 use numbers::Numbered;
 use code_code_core::Ide;
 use code_code_core::ide::ProjectsView;
@@ -29,7 +29,6 @@ use code_code_core::state::SharedState;
 use loft_protocol::ThreadId;
 
 use crate::ui::{buttons, panel_header};
-use crate::workspace::RemoteCommand;
 use open::open_button;
 use rows::Row;
 use tree::{Machine, Tree};

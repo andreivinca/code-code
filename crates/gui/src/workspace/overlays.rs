@@ -57,16 +57,12 @@ impl WorkspaceView {
         cx.notify();
     }
 
-    /// The palette open now, to tell later whether it still is.
-    pub(super) fn open_palette(&self) -> Option<EntityId> {
-        self.palette.as_ref().map(|open| open.view.entity_id())
-    }
-
-    /// Close the open palette; the focus goes back to the document.
-    pub(super) fn close_palette(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        self.palette = None;
-        self.focus_default(window, cx);
-        cx.notify();
+    /// Close the open palette, if one is; the focus goes back to the document.
+    pub fn close_palette(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if self.palette.take().is_some() {
+            self.focus_default(window, cx);
+            cx.notify();
+        }
     }
 
     pub(super) fn palette_view<V: Render>(&self) -> Option<Entity<V>> {
@@ -119,7 +115,6 @@ impl WorkspaceView {
     pub(super) fn render_palette(&self, cx: &mut Context<Self>) -> Option<Stateful<Div>> {
         let open = self.palette.as_ref()?;
         let dismiss = cx.listener(|this, _, window, cx| this.close_palette(window, cx));
-        // Near the top like VS Code's; a click anywhere else closes it.
-        Some(popup::backdrop("palette-backdrop", dismiss).flex().flex_col().items_center().pt(px(44.)).child(open.view.clone()))
+        Some(popup::palette_backdrop("palette-backdrop", dismiss).child(open.view.clone()))
     }
 }

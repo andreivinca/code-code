@@ -11,7 +11,8 @@ use gpui_kit::*;
 use code_code_core::plugin::remote::Opening;
 
 use super::actions::*;
-use super::{RemoteCommand, WorkspaceView};
+use super::{WorkspaceEvent, WorkspaceView};
+use crate::shell::RemoteCommand;
 use crate::theme;
 use crate::ui::buttons;
 use crate::updates;
@@ -67,7 +68,7 @@ impl MainMenu {
         let menu = self.remote_commands.iter().fold(menu, |menu, remote| {
             let (view, kind) = (self.view.clone(), remote.kind);
             menu.item(PopupMenuItem::new(remote.label).on_click(move |_, _, cx| {
-                let _ = view.update(cx, |this, cx| this.start_remote_flow(kind, cx));
+                let _ = view.update(cx, |_, cx| cx.emit(WorkspaceEvent::StartRemoteFlow(kind)));
             }))
         });
         let mcp_url = self.mcp_url.clone();

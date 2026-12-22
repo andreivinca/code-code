@@ -13,8 +13,8 @@ use gpui_kit::component::input::{Escape, GoToDefinition, Search};
 use gpui_kit::*;
 
 use super::{KEY_CONTEXT, WorkspaceEvent, WorkspaceView, editor_area, query_bar};
-use crate::panels::command_palette::{CommandChoice, CommandPalette};
-use crate::panels::quick_open::QuickOpen;
+use crate::palettes::commands::{CommandChoice, CommandPalette};
+use crate::palettes::quick_open::QuickOpen;
 use crate::terminal;
 use crate::ui::prompts;
 
@@ -265,7 +265,7 @@ impl WorkspaceView {
                 this.focus_default(window, cx);
                 match choice {
                     CommandChoice::Action(action) => window.dispatch_action(action.boxed_clone(), cx),
-                    CommandChoice::Other(ix) => this.start_remote_flow(remotes[*ix].kind, cx),
+                    CommandChoice::Other(ix) => cx.emit(WorkspaceEvent::StartRemoteFlow(remotes[*ix].kind)),
                 }
             },
             window,

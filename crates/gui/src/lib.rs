@@ -5,6 +5,7 @@
 //! The engine runs on the UI thread: its tasks are driven from GPUI's foreground
 //! executor, and its events reach the views through the `shell::Shell`.
 
+mod palettes;
 mod panels;
 mod shell;
 mod terminal;

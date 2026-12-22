@@ -1,42 +1,68 @@
 //! The other machines, as the window adds and removes them, opens projects on them and
-//! shows their Leads. What a remote plugin asks on the way shows in the palette of the
-//! workspace shown.
+//! shows their Leads. A remote plugin leads the user through adding one and opening a
+//! project on it (`flows.rs`).
 
-use code_code_core::plugin::remote::{Flow, Opening};
+use std::path::PathBuf;
+
+use code_code_core::plugin::remote::{Flow, Found, Opening};
 use gpui_kit::*;
 
 use super::Shell;
 use super::chats::ShownLead;
 
+/// A remote plugin's entry in the menus and the command palette, which adds a machine.
+#[derive(Clone, Copy)]
+pub struct RemoteCommand {
+    /// The plugin's kind.
+    pub kind: &'static str,
+    /// "Add Remote code-code Machine..."
+    pub label: &'static str,
+}
+
 impl Shell {
-    /// Start the flow that adds a machine of remote plugin `kind`, in the palette
-    /// of the workspace shown.
+    /// Start the flow that adds a machine of remote plugin `kind`.
     pub fn start_remote_flow(&mut self, kind: &'static str, window: &mut Window, cx: &mut Context<Self>) {
         let flow = {
             let ide = self.ide.read();
             ide.plugins().remotes().by_kind(kind).map(|plugin| (plugin.kind(), plugin.add_flow(ide.events())))
         };
-        self.run_flow(flow, window, cx);
+        self.run_flow(flow, None, window, cx);
     }
 
     /// Start the flow that opens a project file or a folder (`opening`) on the machine
-    /// added as `machine`, in the palette of the workspace shown.
+    /// added as `machine`.
     pub fn start_open_flow(&mut self, machine: &str, opening: Opening, window: &mut Window, cx: &mut Context<Self>) {
-        let flow = {
-            let ide = self.ide.read();
-            let entry = ide.machines().iter().find(|entry| entry.name() == machine);
-            let kind = entry.and_then(|entry| ide.plugins().remotes().by_kind(entry.plugin())).map(|plugin| plugin.kind());
-            kind.zip(entry.map(|entry| entry.machine().open_flow(opening)))
-        };
-        self.run_flow(flow, window, cx);
+        self.run_flow(self.open_flow(machine, opening), None, window, cx);
     }
 
-    /// Run `flow` of the remote plugin of its kind, when there is one, in the palette
-    /// of the workspace shown.
-    fn run_flow(&mut self, flow: Option<(&'static str, Box<dyn Flow>)>, window: &mut Window, cx: &mut Context<Self>) {
-        if let (Some((kind, flow)), Some(view)) = (flow, self.current_view()) {
-            view.update(cx, |view, cx| view.run_flow(kind, flow, window, cx));
+    /// Have the user choose a folder of the machine added as `machine`; `None` when they
+    /// choose none.
+    pub(super) fn choose_folder_on(&mut self, machine: &str, window: &mut Window, cx: &mut Context<Self>) -> Task<Option<PathBuf>> {
+        let (chosen, choice) = smol::channel::bounded(1);
+        self.run_flow(self.open_flow(machine, Opening::ChooseFolder), Some(chosen), window, cx);
+        cx.spawn(async move |_, _| choice.recv().await.ok())
+    }
+
+    /// The flow that opens `opening` on the machine added as `machine`, with the kind of
+    /// the remote plugin it was added with; `None` when the machine is gone.
+    fn open_flow(&self, machine: &str, opening: Opening) -> Option<(&'static str, Box<dyn Flow>)> {
+        let ide = self.ide.read();
+        let entry = ide.machines().iter().find(|entry| entry.name() == machine)?;
+        let plugin = ide.plugins().remotes().by_kind(entry.plugin())?;
+        Some((plugin.kind(), entry.machine().open_flow(opening)))
+    }
+
+    /// Add what a flow of the remote plugin of kind `plugin` found: a machine, or projects
+    /// of one.
+    pub(super) fn add_found(&mut self, plugin: &'static str, found: Found, window: &mut Window, cx: &mut Context<Self>) {
+        let path = match &found {
+            Found::Projects(projects) => projects.first().map(|project| project.info.path.clone()).unwrap_or_default(),
+            Found::Machine(_) => PathBuf::new(),
+        };
+        if let Err(error) = self.ide.update(|ide| ide.add_found(plugin, found)) {
+            self.report_open_error(&path, &error, cx);
         }
+        self.sync(window, cx);
     }
 
     /// Remove the machine added as `machine`, and its projects from the list.

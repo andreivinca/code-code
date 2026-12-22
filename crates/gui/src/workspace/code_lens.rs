@@ -20,7 +20,7 @@ use gpui_kit::component::{ActiveTheme as _, Icon, IconName, Sizable as _, h_flex
 use gpui_kit::*;
 
 use super::WorkspaceView;
-use crate::panels::references::ReferencesPalette;
+use crate::palettes::references::ReferencesPalette;
 
 /// How long the edits pause before the counts are asked for again.
 const REFRESH_DELAY: Duration = Duration::from_millis(500);

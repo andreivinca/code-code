@@ -6,11 +6,10 @@ use gpui_kit::component::IconName;
 use gpui_kit::component::menu::{DropdownMenu as _, PopupMenuItem};
 use gpui_kit::*;
 
-use super::super::Shell;
+use super::super::{RemoteCommand, Shell};
 use code_code_core::plugin::remote::Opening;
 
 use crate::ui::{buttons, prompts};
-use crate::workspace::RemoteCommand;
 
 /// The button whose menu opens a project file or a folder of `machine` (`None` for this
 /// one), and adds the projects made from a form there; then, below a separator, adds a

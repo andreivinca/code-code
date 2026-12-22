@@ -5,7 +5,7 @@ use code_code_core::workspace::{CodePlace, Command, Reply};
 use gpui_kit::*;
 
 use super::WorkspaceView;
-use crate::panels::implementations::ImplementationsPalette;
+use crate::palettes::implementations::ImplementationsPalette;
 
 impl WorkspaceView {
     /// Ctrl+F12: go to what implements the symbol at the active editor's caret.

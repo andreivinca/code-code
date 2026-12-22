@@ -17,3 +17,9 @@ pub fn frame(id: impl Into<ElementId>, cx: &App) -> Stateful<Div> {
 pub fn backdrop(id: impl Into<ElementId>, on_dismiss: impl Fn(&MouseDownEvent, &mut Window, &mut App) + 'static) -> Stateful<Div> {
     div().id(id).absolute().inset_0().on_mouse_down(MouseButton::Left, on_dismiss)
 }
+
+/// Covers the window behind a palette shown across it, which goes near the top, like
+/// VS Code's; `on_dismiss` runs for a click outside the palette.
+pub fn palette_backdrop(id: impl Into<ElementId>, on_dismiss: impl Fn(&MouseDownEvent, &mut Window, &mut App) + 'static) -> Stateful<Div> {
+    backdrop(id, on_dismiss).flex().flex_col().items_center().pt(px(44.))
+}

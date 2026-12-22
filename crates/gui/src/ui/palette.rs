@@ -110,6 +110,16 @@ pub struct Palette<D: PaletteDelegate> {
 
 impl<D: PaletteDelegate> EventEmitter<PaletteEvent<D::Choice>> for Palette<D> {}
 
+impl<D: PaletteDelegate> Focusable for Palette<D> {
+    /// The query box, where the user types.
+    fn focus_handle(&self, cx: &App) -> FocusHandle {
+        match self.delegate.lists() {
+            true => self.state.focus_handle(cx),
+            false => self.prompt.focus_handle(cx),
+        }
+    }
+}
+
 impl<D: PaletteDelegate> Palette<D> {
     pub fn new(mut delegate: D, window: &mut Window, cx: &mut Context<Self>) -> Self {
         let state = cx.new(|cx| CommandState::new(window, cx));
@@ -129,11 +139,7 @@ impl<D: PaletteDelegate> Palette<D> {
     }
 
     pub fn focus(&self, window: &mut Window, cx: &mut App) {
-        if self.delegate.lists() {
-            self.state.update(cx, |state, cx| state.focus(window, cx));
-        } else {
-            self.prompt.focus_handle(cx).focus(window, cx);
-        }
+        self.focus_handle(cx).focus(window, cx);
     }
 
     pub fn delegate_mut(&mut self) -> &mut D {
@@ -202,6 +208,7 @@ impl<D: PaletteDelegate> Palette<D> {
 impl<D: PaletteDelegate> Render for Palette<D> {
     fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         D::LAYOUT.frame(D::ID, cx)
+            .test_support()
             // Escape closes at once, as in VS Code (the palette alone would first clear the query).
             .capture_key_down(cx.listener(|_, event: &KeyDownEvent, _, cx| {
                 if event.keystroke.key == "escape" {
