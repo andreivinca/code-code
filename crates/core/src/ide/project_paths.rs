@@ -1,51 +1,34 @@
-//! Project lookup by canonical path, name or branch, shared by MCP selectors.
+//! Where a project is in the list: the one a [`ProjectRef`] names, the one a caller names
+//! by path, name or branch, or the one whose folder holds a path.
 
 use std::path::Path;
 
-use super::{Ide, ProjectEntry};
+use super::{Ide, ProjectEntry, ProjectRef};
 use crate::paths;
 
-/// How callers name projects: by path, name or branch.
 impl Ide {
-    /// The index of the project `query` names, or of the active one when it names none.
-    pub fn project_index(&self, query: Option<&str>) -> anyhow::Result<usize> {
-        match query {
-            Some(query) => self.find_project(query),
-            None => self.active.ok_or_else(|| anyhow::anyhow!("No project is open in code-code")),
-        }
-    }
-
-    pub fn find_project(&self, query: &str) -> anyhow::Result<usize> {
-        find(&self.projects, query)
-    }
-
-    /// The project named by `query`, else the one whose folder holds `path` (the innermost
-    /// one if several do), else the active one.
-    pub fn project_for_path(&self, path: &Path, query: Option<&str>) -> anyhow::Result<usize> {
-        if let Some(query) = query {
-            return self.find_project(query);
-        }
+    /// Where the project `project` names is in the list.
+    pub fn index_of(&self, project: &ProjectRef) -> anyhow::Result<usize> {
         self.projects
             .iter()
-            .enumerate()
-            .filter(|(_, p)| !p.is_remote())
-            .filter_map(|(ix, p)| Some(p.dir()).filter(|dir| paths::relative_to(path, dir).is_some()).map(|dir| (ix, dir.as_os_str().len())))
-            .max_by_key(|(_, len)| *len)
-            .map(|(ix, _)| ix)
-            .or(self.active)
-            .ok_or_else(|| anyhow::anyhow!("No project is open"))
+            .position(|listed| listed.is(project.machine.as_deref(), &project.path))
+            .ok_or_else(|| anyhow::anyhow!("{} is not open", project.path.display()))
+    }
+
+    /// Where the project of this machine at `path` is in the list, if it is listed.
+    pub fn index_here(&self, path: &Path) -> Option<usize> {
+        self.projects.iter().position(|listed| listed.is(None, path))
+    }
+
+    /// Where the project `query` names is in the list: by its path, name or branch.
+    pub fn find_project(&self, query: &str) -> anyhow::Result<usize> {
+        find(&self.projects, query)
     }
 
     /// Find the same opening after a reorder. Reopening its path starts a new generation.
     pub fn project_by_generation(&self, generation: u64) -> anyhow::Result<usize> {
         self.projects.iter().position(|project| project.generation() == generation)
             .ok_or_else(|| anyhow::anyhow!("The project was closed"))
-    }
-
-    /// The project at `path` of `machine` (this one for `None`): which project it is
-    /// stays the same however the list changes.
-    pub fn project_at(&self, machine: Option<&str>, path: &Path) -> Option<usize> {
-        self.projects.iter().position(|p| p.machine().as_deref() == machine && p.path() == path)
     }
 
     /// The project of `machine` (this one for `None`) whose folder holds `path`, the
@@ -55,7 +38,7 @@ impl Ide {
         self.projects
             .iter()
             .enumerate()
-            .filter(|(_, p)| p.remote().map(|remote| remote.location()).as_deref() == machine)
+            .filter(|(_, p)| p.is_on(machine))
             .filter(|(_, p)| match machine {
                 None => paths::relative_to(path, p.dir()).is_some(),
                 Some(_) => paths::spelled_within(&spelled, &p.dir().to_string_lossy()),
@@ -67,9 +50,8 @@ impl Ide {
     /// The project whose terminals serve the chat of folder `dir` on `machine` (this one
     /// for `None`): the one holding the folder, else the first listed on that machine
     /// (the Lead's chat, in its home folder).
-    pub fn chat_project(&self, machine: Option<&str>, dir: &Path) -> Option<usize> {
-        self.project_holding(machine, dir)
-            .or_else(|| self.projects.iter().position(|project| project.remote().map(|remote| remote.location()).as_deref() == machine))
+    pub fn project_serving_chat(&self, machine: Option<&str>, dir: &Path) -> Option<usize> {
+        self.project_holding(machine, dir).or_else(|| self.projects.iter().position(|project| project.is_on(machine)))
     }
 
     /// The project whose folder holds `path`, for a call that names no project: the
@@ -96,8 +78,13 @@ impl Ide {
     }
 }
 
+/// The project of `projects` that `query` names: this machine's at that path, else the one
+/// of another machine at it, else the one of that name or on that branch.
 fn find(projects: &[ProjectEntry], query: &str) -> anyhow::Result<usize> {
     let query_path = paths::canonical_or_normalized(Path::new(query));
+    if let Some(here) = projects.iter().position(|project| project.is(None, &query_path)) {
+        return Ok(here);
+    }
     let by_path: Vec<_> = projects.iter().enumerate().filter(|(_, project)| paths::same_path(&project.path, &query_path)).map(|(ix, _)| ix).collect();
     let matches: Vec<_> = if by_path.is_empty() {
         projects.iter().enumerate()
@@ -122,6 +109,7 @@ mod tests {
     use std::path::PathBuf;
 
     use super::{ProjectEntry, find};
+    use crate::testing::RemoteStub;
 
     #[cfg(windows)]
     #[test]
@@ -152,5 +140,14 @@ mod tests {
         assert_eq!(find(&projects, &path.to_string_lossy()).unwrap(), 1);
         assert!(find(&projects, "feature").is_err());
         assert!(find(&projects, "missing").is_err());
+    }
+
+    #[test]
+    fn a_path_names_this_machines_project_before_another_machines() {
+        let remote = |machine: &str| ProjectEntry::from_remote("remote", RemoteStub::project(machine, "/src/app"));
+        let projects = vec![remote("workpc"), ProjectEntry::new("/src/app".into(), "folder", true)];
+        assert_eq!(find(&projects, "/src/app").unwrap(), 1);
+        let elsewhere = vec![remote("workpc"), remote("buildbox")];
+        assert!(find(&elsewhere, "/src/app").unwrap_err().to_string().contains("several projects"));
     }
 }

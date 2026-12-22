@@ -213,105 +213,16 @@ impl WorkspaceRegistry {
 
 #[cfg(test)]
 mod tests {
-    use std::cell::{Ref, RefCell};
     use std::path::PathBuf;
-    use std::rc::Rc;
-
-    use serde_json::Value;
 
     use super::{OwnWorkspace, RemoteDestination, WorkspaceKey, WorkspaceRegistry};
-    use crate::events::{FrontendId, WorkspaceId};
     use crate::ide::{BindingState, ThreadBinding};
-    use crate::plugin::remote::{Connection, LocalFuture, RemoteProject, RemoteWorkspace, ThreadTarget};
-    use crate::plugin::view::{Form, FormValues};
-    use crate::plugin::{PreparedThread, Provisioning, ThreadChoices};
-    use crate::workspace::{Command, Pending, WorkspaceState};
+    use crate::plugin::Provisioning;
+    use crate::testing::RemoteStub;
 
-    /// A copy of a remote thread's workspace, which remembers each thread it was told to
-    /// attach as.
-    #[derive(Default)]
-    struct Copy {
-        targets: RefCell<Vec<Option<(String, u64)>>>,
-    }
-
-    impl Copy {
-        fn last(&self) -> Option<(String, u64)> {
-            self.targets.borrow().last().cloned().flatten()
-        }
-    }
-
-    impl RemoteWorkspace for Copy {
-        fn id(&self) -> WorkspaceId {
-            unreachable!("the test identifies no copy")
-        }
-
-        fn location(&self) -> String {
-            "machine".into()
-        }
-
-        fn state(&self) -> Ref<'_, dyn WorkspaceState> {
-            unreachable!("the test reads no workspace")
-        }
-
-        fn send(&self, _: Command) -> Pending {
-            unreachable!("the test sends no command")
-        }
-
-        fn frontend(&self) -> Option<FrontendId> {
-            None
-        }
-
-        fn connection(&self) -> Connection {
-            Connection::Online
-        }
-
-        fn connect(&self) {}
-
-        fn disconnect(&self) {}
-
-        fn saved(&self) -> Value {
-            Value::Null
-        }
-
-        fn call_tool(&self, _: String, _: Value) -> LocalFuture<anyhow::Result<Value>> {
-            unreachable!("the test calls no tool")
-        }
-
-        fn call_thread_tool(&self, _: ThreadTarget, _: String, _: Value) -> LocalFuture<anyhow::Result<Value>> {
-            unreachable!("the test calls no thread tools")
-        }
-
-        fn thread_workspace(&self, _: ThreadTarget) -> Rc<dyn RemoteWorkspace> {
-            unreachable!("a copy opens no other")
-        }
-
-        fn retarget(&self, target: Option<ThreadTarget>) {
-            self.targets.borrow_mut().push(target.map(|target| (target.thread, target.revision)));
-        }
-
-        fn new_thread(&self) -> LocalFuture<anyhow::Result<Value>> {
-            unreachable!("the test makes no thread")
-        }
-
-        fn thread_choices(&self) -> LocalFuture<anyhow::Result<Option<ThreadChoices>>> {
-            unreachable!("the test makes no thread")
-        }
-
-        fn configure_thread(&self, _: String, _: FormValues) -> LocalFuture<anyhow::Result<PreparedThread>> {
-            unreachable!("the test makes no thread")
-        }
-
-        fn open_project(&self, _: PathBuf) -> LocalFuture<anyhow::Result<RemoteProject>> {
-            unreachable!("the test opens no project")
-        }
-
-        fn edit_form(&self) -> LocalFuture<anyhow::Result<Form>> {
-            unreachable!("the test edits no project")
-        }
-
-        fn edit(&self, _: FormValues) -> LocalFuture<anyhow::Result<()>> {
-            unreachable!("the test edits no project")
-        }
+    /// The thread `copy` was told to attach as last, and at which revision of it.
+    fn last(copy: &RemoteStub) -> Option<(String, u64)> {
+        copy.last_target().flatten().map(|target| (target.thread, target.revision))
     }
 
     fn binding(thread: &str, revision: u64) -> ThreadBinding {
@@ -349,20 +260,20 @@ mod tests {
         let mut registry = WorkspaceRegistry::default();
         let one = WorkspaceKey::Remote(RemoteDestination::Checkout(PathBuf::from("/w/one")));
         let two = WorkspaceKey::Remote(RemoteDestination::Checkout(PathBuf::from("/w/two")));
-        let (first, second) = (Rc::new(Copy::default()), Rc::new(Copy::default()));
+        let (first, second) = (RemoteStub::new("machine"), RemoteStub::new("machine"));
         registry.insert_child(one.clone(), OwnWorkspace::Remote(first.clone()));
         registry.insert_child(two.clone(), OwnWorkspace::Remote(second.clone()));
 
         registry.bind(one.clone(), binding("t1", 1)).unwrap();
         registry.bind(one.clone(), binding("t2", 3)).unwrap();
-        assert_eq!(first.last(), Some(("t2".into(), 3)));
+        assert_eq!(last(&first), Some(("t2".into(), 3)));
 
         registry.bind(two.clone(), binding("t2", 4)).unwrap();
-        assert_eq!(first.last(), Some(("t1".into(), 1)), "t1 still works there");
-        assert_eq!(second.last(), Some(("t2".into(), 4)));
+        assert_eq!(last(&first), Some(("t1".into(), 1)), "t1 still works there");
+        assert_eq!(last(&second), Some(("t2".into(), 4)));
 
         registry.bind(two, binding("t1", 2)).unwrap();
-        assert_eq!(first.targets.borrow().last(), Some(&None), "no thread works there");
-        assert_eq!(second.last(), Some(("t2".into(), 4)), "t2 said where it works last");
+        assert_eq!(first.last_target(), Some(None), "no thread works there");
+        assert_eq!(last(&second), Some(("t2".into(), 4)), "t2 said where it works last");
     }
 }

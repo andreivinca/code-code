@@ -35,10 +35,10 @@ use code_code_chat::link::Opener;
 use code_code_core::Ide;
 use code_code_core::events::{Event, WorkspaceId};
 use code_code_core::handle::WorkspaceHandle;
+use code_code_core::ide::ProjectRef;
 use code_code_core::plugin::Plugins;
 use code_code_core::plugin::remote::{Found, Opening};
 use code_code_core::runtime::Model;
-use code_code_core::state::ChatProject;
 use code_code_core::workspace::{Command, TerminalAction};
 use gpui_kit::*;
 
@@ -81,7 +81,7 @@ pub struct Shell {
     folder_choice: Option<smol::channel::Sender<PathBuf>>,
     /// What shows in place of the editors of the workspace a project shows, while that
     /// project's chat shows a thread whose workspace cannot show (yet).
-    notice: Option<(ChatProject, Rc<ThreadNotice>)>,
+    notice: Option<(ProjectRef, Rc<ThreadNotice>)>,
 
 }
 

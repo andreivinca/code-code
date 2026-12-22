@@ -107,16 +107,6 @@ pub struct AppState {
     pub machines: Vec<SavedRemote>,
 }
 
-/// A project of the list, as the Chat panel keeps its chat.
-#[derive(Debug, Clone, PartialEq, Eq, Hash, Serialize, Deserialize)]
-pub struct ChatProject {
-    /// Its path; where it runs, for a remote project.
-    pub path: PathBuf,
-    /// The machine it runs on; `None` for this one.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub machine: Option<String>,
-}
-
 /// The thread a folder's chat showed last, as kept before chats were told apart by owner.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct ChatThread {

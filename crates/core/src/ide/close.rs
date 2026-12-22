@@ -8,12 +8,11 @@
 
 use std::path::PathBuf;
 
-use super::{Ide, WorkspaceKey};
+use super::{Ide, ProjectRef, WorkspaceKey};
 use crate::events::{DocumentId, WorkspaceId};
 use crate::handle::WorkspaceHandle;
 use crate::plugin::remote::{RemoteCloseReview, ReviewedClose, UnsavedDocument};
 use crate::runtime::Model;
-use crate::state::ChatProject;
 use crate::workspace::Command;
 
 /// A document with unsaved changes, as it was when reviewed.
@@ -32,7 +31,7 @@ pub struct DirtyDocument {
 /// What was unsaved in a project when someone was asked about closing it.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct CloseReview {
-    pub owner: ChatProject,
+    pub owner: ProjectRef,
     /// Which opening of the project it reviewed.
     pub owner_generation: u64,
     pub dirty: Vec<DirtyDocument>,
@@ -53,15 +52,15 @@ pub enum ProjectReview {
     /// Of this machine, reviewed here.
     Here(CloseReview),
     /// Of another machine, which reviewed it and keeps the review.
-    There { owner: ChatProject, owner_generation: u64, review: RemoteCloseReview },
+    There { owner: ProjectRef, owner_generation: u64, review: RemoteCloseReview },
     /// Of another machine whose code-code is too old to review it: what its copy here
     /// holds unsaved, which that machine checks again as it closes.
-    Copy { owner: ChatProject, owner_generation: u64, unsaved: Vec<UnsavedDocument> },
+    Copy { owner: ProjectRef, owner_generation: u64, unsaved: Vec<UnsavedDocument> },
 }
 
 impl ProjectReview {
     /// The project reviewed.
-    pub fn owner(&self) -> &ChatProject {
+    pub fn owner(&self) -> &ProjectRef {
         match self {
             ProjectReview::Here(review) => &review.owner,
             ProjectReview::There { owner, .. } | ProjectReview::Copy { owner, .. } => owner,
@@ -113,12 +112,12 @@ impl Ide {
                 dirty.push(DirtyDocument { workspace: id, place: place.clone(), document: doc.id(), version: doc.changes().version(), path: doc.path.clone() });
             }
         }
-        Ok(CloseReview { owner: project.chat_project(), owner_generation: project.generation, dirty })
+        Ok(CloseReview { owner: project.reference(), owner_generation: project.generation, dirty })
     }
 
     /// Validate every reviewed document before the first write or discard.
     fn validate_review(&self, review: &CloseReview) -> anyhow::Result<usize> {
-        let ix = self.owner_index(&review.owner)?;
+        let ix = self.index_of(&review.owner)?;
         let current = self.review_close(ix)?;
         anyhow::ensure!(current.owner_generation == review.owner_generation, "{} was closed and opened again since it was reviewed", review.owner.path.display());
         anyhow::ensure!(current.dirty == review.dirty, "{} changed since it was reviewed: review its unsaved files again", self.projects[ix].name);
@@ -133,7 +132,7 @@ impl Ide {
             let ix = self.validate_review(review)?;
             return self.remove_project(ix);
         }
-        let ix = self.owner_index(&review.owner)?;
+        let ix = self.index_of(&review.owner)?;
         anyhow::ensure!(self.projects[ix].generation == review.owner_generation, "{} was closed and opened again since it was reviewed", review.owner.path.display());
         let now = self.review_close(ix)?;
         let name = &self.projects[ix].name;
@@ -166,10 +165,10 @@ impl Ide {
 
     /// What is unsaved now in the project `owner`, of any machine, to close it by
     /// ([`Self::close_as_reviewed`]).
-    pub async fn review_project(ide: &Model<Ide>, owner: ChatProject) -> anyhow::Result<ProjectReview> {
+    pub async fn review_project(ide: &Model<Ide>, owner: ProjectRef) -> anyhow::Result<ProjectReview> {
         let (owner_generation, path, machine, copy) = {
             let ide = ide.read();
-            let ix = ide.owner_index(&owner)?;
+            let ix = ide.index_of(&owner)?;
             let project = &ide.projects[ix];
             let Some(remote) = project.remote() else {
                 return Ok(ProjectReview::Here(ide.review_close(ix)?));
@@ -194,7 +193,7 @@ impl Ide {
     pub async fn close_as_reviewed(ide: &Model<Ide>, review: &ProjectReview, how: ReviewedClose) -> anyhow::Result<()> {
         let (machine, path, copy) = {
             let ide = ide.read();
-            let ix = ide.owner_index(review.owner())?;
+            let ix = ide.index_of(review.owner())?;
             let project = &ide.projects[ix];
             anyhow::ensure!(project.generation == review.owner_generation(), "{} was closed and opened again since it was reviewed", review.owner().path.display());
             let machine = project.remote().and_then(|remote| ide.machine(&remote.location()).cloned());
@@ -224,9 +223,10 @@ mod tests {
     use super::{CloseDecision, ProjectReview};
     use crate::ide::Ide;
     use crate::plugin::remote::ReviewedClose;
-    use crate::ide::thread_workspaces::tests::{Scratch, edit, in_checkout, opened, repository};
+    use crate::ide::thread_workspaces::tests::{edit, in_checkout, opened, repository};
     use crate::plugin::Plugins;
     use crate::runtime;
+    use crate::testing::Scratch;
     use crate::workspace::WorkspaceState as _;
 
     #[test]
@@ -284,7 +284,7 @@ mod tests {
         let (app, checkout) = repository(&scratch);
         let ide = Ide::in_memory(Plugins::new(Vec::new(), Vec::new()));
         let (ix, path) = opened(&ide, &app);
-        let owner = ide.read().projects()[ix].chat_project();
+        let owner = ide.read().projects()[ix].reference();
         let own = ide.update(|ide| ide.thread_workspace(ix, &in_checkout("t1", &path, &checkout, 1))).unwrap();
         edit(&own, &checkout.worktree.join("app").join("lib.rs"));
 

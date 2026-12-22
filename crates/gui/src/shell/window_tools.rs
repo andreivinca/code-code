@@ -235,7 +235,10 @@ impl DesktopWindowTools {
 /// The file of this computer the browser opens to show the web page at `path`, of the
 /// project `project` names, else of the one on this computer holding it, else of the one shown.
 fn page_to_open(ide: &Ide, path: &Path, project: Option<&str>) -> anyhow::Result<PathBuf> {
-    let ix = ide.project_for_path(path, project)?;
+    let ix = match project {
+        Some(project) => ide.find_project(project)?,
+        None => ide.project_holding(None, path).or(ide.active()).ok_or_else(|| anyhow::anyhow!("No project is open"))?,
+    };
     let workspace = ide.projects()[ix].handle(ide.frontend()).ok_or_else(|| anyhow::anyhow!("{} is not connected", ide.projects()[ix].name()))?;
     web_page::page_to_open(&workspace, path)
 }
@@ -290,7 +293,7 @@ async fn close_chat_thread(ide: &code_code_core::runtime::Model<Ide>, args: &Too
         let ide = ide.read();
         let ix = ide.find_project(args.required_text("project")?)?;
         let entry = &ide.projects()[ix];
-        let project = entry.chat_project();
+        let project = entry.reference();
         let dir = entry.dir().to_string_lossy().into_owned();
         let elsewhere = ide.chat_threads_elsewhere(project.machine.as_deref(), &dir);
         let chat = Chat { dir, owner: Some(project.path.to_string_lossy().into_owned()), elsewhere };

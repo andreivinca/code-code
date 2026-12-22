@@ -33,7 +33,7 @@ use anyhow::Context as _;
 pub use activity::{Activity, Happening, What};
 pub use checkouts::{checkout_root, checkout_switched, switch_checkout_branch};
 pub use close::{CloseDecision, CloseReview, DirtyDocument, ProjectReview};
-pub use entries::{MachineEntry, ProjectEntry};
+pub use entries::{MachineEntry, ProjectEntry, ProjectRef};
 pub use thread_workspaces::{BindingState, PreparedTarget, RemoteDestination, ResolvedWorkspace, ThreadBinding, ThreadCheckout, WorkspaceKey, WorkspaceRequest};
 pub use window::ChatSelection;
 pub use worktrees::WorktreeSwitch;
@@ -41,12 +41,12 @@ pub use worktrees::WorktreeSwitch;
 use crate::chat::ChatLink;
 use crate::events::{Event, Events, FrontendId};
 use crate::handle::WorkspaceHandle;
-use crate::paths::{self, same_path};
+use crate::paths;
 use crate::plugin::remote::{LocalFuture, reached_through};
 use crate::plugin::{FOLDER_KIND, Plugins};
 use crate::project;
 use crate::runtime::{Model, WeakModel};
-use crate::state::{AppState, ChatProject, SavedProject, SavedRemote, SharedState, Unreadable};
+use crate::state::{AppState, SavedProject, SavedRemote, SharedState, Unreadable};
 use crate::workspace::{Focus, Session, Workspace};
 use entries::describe;
 use machines::{follow_machine, restore_machine, restore_remote};
@@ -242,7 +242,7 @@ impl Ide {
             None => {
                 let last_active = self.state.borrow().active_project.clone();
                 let ix = last_active
-                    .and_then(|a| self.projects.iter().position(|p| same_path(&p.path, &a) && !p.is_remote()))
+                    .and_then(|path| self.index_here(&path))
                     .or_else(|| self.projects.iter().position(|p| !p.is_remote()));
                 match ix {
                     Some(ix) => {
@@ -408,14 +408,13 @@ impl Ide {
     /// a thread of its own, so that one file has one writer.
     pub fn add_project(&mut self, path: PathBuf) -> anyhow::Result<Opened> {
         let path = paths::canonical_or_normalized(&path);
-        let here = |p: &ProjectEntry, path: &Path| !p.is_remote() && same_path(&p.path, path);
-        if let Some(index) = self.projects.iter().position(|p| here(p, &path)) {
+        if let Some(index) = self.index_here(&path) {
             return Ok(Opened { index, added: false });
         }
         self.ensure_no_thread_holds(&path)?;
         let opened = self.plugins.open(&path, self.plugins.kind_of(&path))?;
         // Opening spells the path canonically, which may name a project open already.
-        if let Some(index) = self.projects.iter().position(|p| here(p, opened.path())) {
+        if let Some(index) = self.index_here(opened.path()) {
             return Ok(Opened { index, added: false });
         }
         self.ensure_no_thread_holds(opened.path())?;
@@ -451,7 +450,7 @@ impl Ide {
         let Some(machine) = self.machine(&location) else {
             return Box::pin(ready(self.remove_project(ix)));
         };
-        let owner = project.chat_project();
+        let owner = project.reference();
         let closing = machine.close_project(project.path.clone(), discard);
         let this = self.this.clone();
         Box::pin(async move {
@@ -462,8 +461,8 @@ impl Ide {
 
     /// Take the project `owner` off the list, its machine having closed it there;
     /// nothing when it left the list meanwhile.
-    fn closed_there(&mut self, owner: &ChatProject) -> anyhow::Result<()> {
-        match self.owner_index(owner) {
+    fn closed_there(&mut self, owner: &ProjectRef) -> anyhow::Result<()> {
+        match self.index_of(owner) {
             Ok(ix) => self.remove_project(ix),
             Err(_) => Ok(()),
         }

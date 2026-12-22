@@ -9,11 +9,10 @@ use std::rc::Rc;
 
 use code_code_core::handle::WorkspaceHandle;
 use code_code_core::events::FrontendId;
-use code_code_core::ide::{ResolvedWorkspace, ThreadBinding, WorkspaceRequest};
+use code_code_core::ide::{ProjectRef, ResolvedWorkspace, ThreadBinding, WorkspaceRequest};
 use code_code_core::plugin::Provisioning;
 use code_code_core::plugin::remote::{RemoteMachine, RemoteWorkspace};
 use code_code_core::runtime::Model;
-use code_code_core::state::ChatProject;
 use code_code_core::workspace::Workspace;
 use code_code_core::{Ide, paths};
 use serde_json::{Value, json};
@@ -29,7 +28,7 @@ pub(super) const LEAD: &str = "@lead";
 pub(super) enum Asker {
     /// A caller bound to no thread's workspace, working for the project `home` when it
     /// works for one ([`crate::caller::Origin::project`]).
-    Free { home: Option<ChatProject> },
+    Free { home: Option<ProjectRef> },
     /// The agent of a thread its chat bound to a workspace of a project of this machine.
     /// A `confined` call acts on that workspace only: another machine's code-code asked
     /// for it on the thread's behalf.
@@ -54,7 +53,7 @@ pub(super) enum Target {
     Lead,
     /// A project as the list and its chat know it: the original, whichever workspace the
     /// caller's thread works in.
-    Owner(ChatProject),
+    Owner(ProjectRef),
     /// One of a project's workspaces.
     Workspace(Place),
 }
@@ -88,7 +87,7 @@ enum Aim {
 impl Asker {
     /// Whom a call from the caller whose thread's record is `record` acts for; `home` is
     /// the project of this machine it works for, if any.
-    pub(super) fn of(binding: Option<ThreadBinding>, home: Option<ChatProject>) -> Asker {
+    pub(super) fn of(binding: Option<ThreadBinding>, home: Option<ProjectRef>) -> Asker {
         match binding {
             Some(binding) => Asker::Thread { binding: Box::new(binding), confined: false },
             None => Asker::Free { home },
@@ -123,12 +122,12 @@ impl Route {
                         return Ok(Route::Remote { workspace: remote.clone(), args });
                     }
                     if matches!(scope, Scope::Entry | Scope::Owner) {
-                        return Ok(Route::Here(Target::Owner(project.chat_project())));
+                        return Ok(Route::Here(Target::Owner(project.reference())));
                     }
-                    (WorkspaceRequest::Original(project.chat_project()), None)
+                    (WorkspaceRequest::Original(project.reference()), None)
                 }
                 Aim::Own { ix, binding, files } => {
-                    let owner = ide.projects()[ix].chat_project();
+                    let owner = ide.projects()[ix].reference();
                     if matches!(scope, Scope::Entry | Scope::Owner) {
                         return Ok(Route::Here(Target::Owner(owner)));
                     }
@@ -162,7 +161,7 @@ impl Target {
     }
 
     /// The project acted on: as the list holds it; `None` for the Lead.
-    pub(super) fn owner(&self) -> Option<&ChatProject> {
+    pub(super) fn owner(&self) -> Option<&ProjectRef> {
         match self {
             Target::Lead => None,
             Target::Owner(owner) => Some(owner),
@@ -173,7 +172,7 @@ impl Target {
     /// The index of the project acted on in the list; the Lead is in no project.
     pub(super) fn index(&self, ide: &Ide) -> anyhow::Result<usize> {
         match self.owner() {
-            Some(owner) => ide.owner_index(owner),
+            Some(owner) => ide.index_of(owner),
             None => Err(in_no_project()),
         }
     }
@@ -237,7 +236,7 @@ impl Target {
     pub(super) fn show(&self, ide: &mut Ide) -> anyhow::Result<()> {
         match self {
             Target::Lead => Ok(()),
-            Target::Owner(owner) => ide.show_original(ide.owner_index(owner)?),
+            Target::Owner(owner) => ide.show_original(ide.index_of(owner)?),
             Target::Workspace(place) => ide.present(&place.resolved),
         }
     }
@@ -258,7 +257,7 @@ impl Target {
         };
         let workspace = match self {
             Target::Lead => return Ok(()),
-            Target::Owner(owner) => ide.update(|ide| ide.loaded_workspace(ide.owner_index(owner)?))?,
+            Target::Owner(owner) => ide.update(|ide| ide.loaded_workspace(ide.index_of(owner)?))?,
             Target::Workspace(place) => match &place.resolved.handle {
                 WorkspaceHandle::Local { workspace, .. } => workspace.clone(),
                 WorkspaceHandle::Remote(_) => return Ok(()),
@@ -336,7 +335,7 @@ fn aim(ide: &Ide, args: &ToolArgs, asker: &Asker) -> anyhow::Result<Aim> {
 /// What a call of a caller of no thread aims at: the project `project` names; else, for
 /// a call with a `path`, the project holding it on the only machine with one (see
 /// [`Ide::project_holding_on_any_machine`]); else the caller's `home`; else the active one.
-fn free_aim(ide: &Ide, args: &ToolArgs, home: Option<&ChatProject>) -> anyhow::Result<Aim> {
+fn free_aim(ide: &Ide, args: &ToolArgs, home: Option<&ProjectRef>) -> anyhow::Result<Aim> {
     let path = args.text("path");
     match args.text("project") {
         Some(LEAD) => Ok(Aim::Lead),
@@ -345,9 +344,9 @@ fn free_aim(ide: &Ide, args: &ToolArgs, home: Option<&ChatProject>) -> anyhow::R
             if let Some(holding) = path.map(|path| ide.project_holding_on_any_machine(path)).transpose()?.flatten() {
                 return Ok(Aim::Project(holding));
             }
-            match home.filter(|_| path.is_none()).and_then(|home| ide.owner_index(home).ok()) {
+            match home.filter(|_| path.is_none()).and_then(|home| ide.index_of(home).ok()) {
                 Some(home) => Ok(Aim::Project(home)),
-                None => Ok(Aim::Project(ide.project_index(None)?)),
+                None => Ok(Aim::Project(ide.active().ok_or_else(|| anyhow::anyhow!("No project is open in code-code"))?)),
             }
         }
     }
@@ -358,8 +357,8 @@ fn free_aim(ide: &Ide, args: &ToolArgs, home: Option<&ChatProject>) -> anyhow::R
 /// project's folder or another thread's worktree, out of its own, is refused. Its project
 /// is to be open.
 fn thread_aim(ide: &Ide, args: &ToolArgs, binding: &ThreadBinding) -> anyhow::Result<Aim> {
-    let owner = ChatProject { path: binding.project.clone(), machine: None };
-    let ix = ide.owner_index(&owner).map_err(|_| {
+    let owner = ProjectRef { path: binding.project.clone(), machine: None };
+    let ix = ide.index_of(&owner).map_err(|_| {
         anyhow::anyhow!("Thread {} works for {}, which is not open in code-code: open it, or name the project to act on", binding.thread, binding.project.display())
     })?;
     let files = Files::of(ide, ix, binding);

@@ -17,9 +17,10 @@ use code_code_chat::link::Opener;
 use code_code_chat::runtime;
 use code_code_chat::threads::DEFAULT_AGENT;
 use code_code_core::Ide;
+use code_code_core::ide::ProjectRef;
 use code_code_core::kept_chats::ChatOwner;
 use code_code_core::runtime::Model;
-use code_code_core::state::{ChatProject, SharedState};
+use code_code_core::state::SharedState;
 use code_code_touch_kit::{WithRemSize, with_rem_size};
 use gpui_kit::*;
 use loft_protocol::{HarnessId, ThreadId, TurnId};
@@ -38,7 +39,7 @@ pub(super) enum ChatOf {
     /// The Lead's of a machine: this one for `None`.
     Lead(Option<String>),
     /// A project's, of `kind`.
-    Project { project: ChatProject, kind: String },
+    Project { project: ProjectRef, kind: String },
 }
 
 impl ChatOf {
@@ -185,14 +186,14 @@ impl AgentChat {
     /// as the store keeps it when asked; for a Lead's, in the projects of `machine`. Ask
     /// how a new thread of the chat of `project` is made. Done once the chat's update is
     /// over, since showing a project updates the panels holding it.
-    fn follow<T: 'static>(event: &StoreEvent, store: &Entity<AppStore>, shell: &WeakEntity<Shell>, machine: Option<&str>, project: Option<&ChatProject>, window: &mut Window, cx: &mut Context<T>) {
+    fn follow<T: 'static>(event: &StoreEvent, store: &Entity<AppStore>, shell: &WeakEntity<Shell>, machine: Option<&str>, project: Option<&ProjectRef>, window: &mut Window, cx: &mut Context<T>) {
         let (shell, machine) = (shell.clone(), machine.map(str::to_string));
         let (thread_id, action) = match event {
             StoreEvent::ActiveThreadClosed => {
                 let Some(owner) = project else { return };
                 let _ = shell.update(cx, |shell, cx| {
                     let ide = shell.ide().read();
-                    if ide.chat_shown().map(|ix| ide.projects()[ix].chat_project()).as_ref() != Some(owner) || store.read(cx).selected.is_some() {
+                    if ide.chat_shown().map(|ix| ide.projects()[ix].reference()).as_ref() != Some(owner) || store.read(cx).selected.is_some() {
                         return;
                     }
                     drop(ide);

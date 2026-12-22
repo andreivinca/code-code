@@ -16,10 +16,11 @@ use bytes::Bytes;
 use code_code_chat::runtime as chat_runtime;
 use code_code_core::Ide;
 use code_code_core::chat::ChatLink;
+use code_code_core::ide::ProjectRef;
 use code_code_core::paths::canonical;
 use code_code_core::plugin::Plugins;
 use code_code_core::runtime::Model;
-use code_code_core::state::{AppState, ChatProject};
+use code_code_core::state::AppState;
 use futures::{SinkExt as _, StreamExt as _};
 use gpui_kit::test::TestWindowExt as _;
 use gpui_kit::{AnyWindowHandle, App, AppContext as _, Context, ElementId, Entity, TestAppContext};
@@ -296,13 +297,13 @@ impl Fixture {
 
     /// The chat of the project at `path`, once opened.
     fn store(&self, path: &Path, cx: &App) -> Option<Entity<AppStore>> {
-        let project = ChatProject { machine: None, path: path.to_path_buf() };
+        let project = ProjectRef { machine: None, path: path.to_path_buf() };
         self.shell.read(cx).chat.read(cx).chats.get(&project).map(|chat| chat.store.clone())
     }
 
     /// The project at `path`, as its chat names it.
-    fn owner(path: &Path) -> ChatProject {
-        ChatProject { machine: None, path: path.to_path_buf() }
+    fn owner(path: &Path) -> ProjectRef {
+        ProjectRef { machine: None, path: path.to_path_buf() }
     }
 
     /// The folder of the workspace the window shows.
@@ -633,8 +634,8 @@ fn the_thread_project_picker_searches_folded_machines_and_resets_on_reopen(cx: &
     let fixture = Fixture::start(cx);
     let id = fixture.new_thread(cx);
     fixture.until_both_show(&id, &fixture.app, cx);
-    let app = fixture.ide.read().owner_index(&Fixture::owner(&fixture.app)).unwrap();
-    let notes = fixture.ide.read().owner_index(&Fixture::owner(&fixture.notes)).unwrap();
+    let app = fixture.ide.read().index_of(&Fixture::owner(&fixture.app)).unwrap();
+    let notes = fixture.ide.read().index_of(&Fixture::owner(&fixture.notes)).unwrap();
     let machine = ("thread-project-machine", 0usize);
     let current = ("thread-project-option", app);
     let other = ("thread-project-option", notes);
@@ -671,7 +672,7 @@ fn the_thread_project_picker_accepts_a_search_from_the_keyboard(cx: &mut TestApp
     fixture.until_both_show(&id, &fixture.app, cx);
     fixture.click("thread-project", cx);
     cx.update_window(fixture.window, |_, window, cx| window.input("notes", cx)).unwrap();
-    let ix = fixture.ide.read().owner_index(&Fixture::owner(&fixture.notes)).unwrap();
+    let ix = fixture.ide.read().index_of(&Fixture::owner(&fixture.notes)).unwrap();
     assert!(fixture.shows(("thread-project-option", ix), cx));
     cx.update_window(fixture.window, |_, window, cx| window.press("enter", cx)).unwrap();
     fixture.until("the filtered project opens", cx, |this, cx| this.shows_new_thread(&this.notes, cx));
@@ -684,7 +685,7 @@ fn the_thread_project_picker_moves_an_unsent_message_and_closes_the_empty_source
     let fixture = Fixture::start(cx);
     let id = fixture.new_thread(cx);
     fixture.until_both_show(&id, &fixture.app, cx);
-    let ix = fixture.ide.read().owner_index(&Fixture::owner(&fixture.notes)).unwrap();
+    let ix = fixture.ide.read().index_of(&Fixture::owner(&fixture.notes)).unwrap();
     assert!(fixture.shows("thread-project", cx));
     fixture.click(format!("thread-composer-{id}"), cx);
     cx.update_window(fixture.window, |_, window, cx| window.input("draft", cx)).unwrap();
@@ -760,7 +761,7 @@ fn the_title_switch_spans_projects_and_creates_in_the_last_thread_project(cx: &m
     fixture.click(fixture.project_row(&fixture.notes), cx);
     let another = fixture.new_thread(cx);
     fixture.until_both_show(&another, &fixture.app, cx);
-    let notes = fixture.ide.read().owner_index(&Fixture::owner(&fixture.notes)).unwrap();
+    let notes = fixture.ide.read().index_of(&Fixture::owner(&fixture.notes)).unwrap();
     cx.update_window(fixture.window, |_, window, cx| window.hover(("project", notes), cx)).unwrap();
     fixture.click(("project-new-thread", notes), cx);
     fixture.until("a new thread in notes", cx, |this, cx| this.chat_thread(&this.notes, cx).is_some());

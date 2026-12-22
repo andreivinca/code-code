@@ -11,8 +11,7 @@ use std::path::{Path, PathBuf};
 use agent_chat_ui::panel::agent::AgentView;
 use agent_chat_ui::store::AppStore;
 use code_code_core::Ide;
-use code_code_core::ide::ResolvedWorkspace;
-use code_code_core::state::ChatProject;
+use code_code_core::ide::{ProjectRef, ResolvedWorkspace};
 use code_code_core::workspace::Command;
 use gpui_kit::*;
 use loft_protocol::ThreadId;
@@ -52,7 +51,7 @@ impl ChatAction {
 
 /// The thread of a project's chat an action was asked of, as the chat kept it then.
 pub(super) struct ChatTarget {
-    pub(super) owner: ChatProject,
+    pub(super) owner: ProjectRef,
     pub(super) thread: ThreadId,
     /// Where it worked then.
     pub(super) shown: ShownThread,
@@ -61,7 +60,7 @@ pub(super) struct ChatTarget {
 
 impl ChatTarget {
     /// The thread `thread` of the chat of `owner`, as its `store` keeps it now.
-    pub(super) fn of(owner: ChatProject, thread: &ThreadId, store: &Entity<AppStore>, cx: &App) -> Self {
+    pub(super) fn of(owner: ProjectRef, thread: &ThreadId, store: &Entity<AppStore>, cx: &App) -> Self {
         let shown = ShownThread::of(store.read(cx), thread);
         Self { owner, thread: thread.clone(), shown, store: store.downgrade() }
     }

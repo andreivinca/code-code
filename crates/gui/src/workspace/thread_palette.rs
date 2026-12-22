@@ -6,7 +6,7 @@ use std::collections::HashMap;
 use agent_chat_ui::active::ThreadSet;
 use agent_chat_ui::chat::{ActiveList, SwitchRow, ThreadSwitch};
 use agent_chat_ui::theme::Palette;
-use code_code_core::state::ChatProject;
+use code_code_core::ide::ProjectRef;
 use gpui_kit::*;
 use loft_protocol::ThreadId;
 
@@ -116,7 +116,7 @@ impl ThreadPalette {
 }
 
 impl ThreadSwitch for ThreadPalette {
-    type Owner = ChatProject;
+    type Owner = ProjectRef;
 
     fn list(&self) -> &ActiveList {
         &self.list
@@ -126,7 +126,7 @@ impl ThreadSwitch for ThreadPalette {
         &mut self.list
     }
 
-    fn rows(&self, set: ThreadSet, cx: &App) -> Vec<SwitchRow<ChatProject>> {
+    fn rows(&self, set: ThreadSet, cx: &App) -> Vec<SwitchRow<ProjectRef>> {
         let Some(order) = &self.order else {
             return self.projects.read(cx).switch_rows(set, cx);
         };
@@ -139,13 +139,13 @@ impl ThreadSwitch for ThreadPalette {
         rows
     }
 
-    fn select(&mut self, owner: &ChatProject, id: ThreadId, cx: &mut Context<Self>) {
+    fn select(&mut self, owner: &ProjectRef, id: ThreadId, cx: &mut Context<Self>) {
         // Apply the gesture before another selection can arrive in the same frame.
         self.projects.update(cx, |projects, cx| projects.select(owner, id, cx));
         cx.emit(PaletteEvent::Chosen(()));
     }
 
-    fn close(&mut self, owner: &ChatProject, id: &ThreadId, cx: &mut Context<Self>) {
+    fn close(&mut self, owner: &ProjectRef, id: &ThreadId, cx: &mut Context<Self>) {
         self.projects.update(cx, |projects, cx| projects.close(owner, id, cx));
         cx.notify();
     }

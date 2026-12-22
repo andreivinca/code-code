@@ -30,6 +30,8 @@ pub mod runtime;
 pub mod search;
 pub mod state;
 pub mod terminal;
+#[cfg(any(test, feature = "fixture"))]
+pub mod testing;
 pub mod update;
 pub mod workspace;
 

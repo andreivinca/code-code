@@ -4,9 +4,8 @@
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 
-use code_code_core::Ide;
+use code_code_core::ide::{ProjectEntry, ProjectRef};
 use code_code_core::plugin::remote::{Connection, Opening};
-use code_code_core::state::ChatProject;
 use code_code_core::workspace::Command;
 use agent_chat_ui::panel::agent::AgentView;
 use gpui_kit::*;
@@ -27,8 +26,8 @@ impl Shell {
 
     /// Show the project `project` with its chat in the Chat panel, open at `thread`;
     /// remembered.
-    pub fn show_chat_thread(&mut self, project: &ChatProject, thread: String, cx: &mut Context<Self>) {
-        if let Err(error) = self.ide.update(|ide| ide.owner_index(project).and_then(|ix| ide.show_chat(Some(ix), Some(thread)))) {
+    pub fn show_chat_thread(&mut self, project: &ProjectRef, thread: String, cx: &mut Context<Self>) {
+        if let Err(error) = self.ide.update(|ide| ide.index_of(project).and_then(|ix| ide.show_chat(Some(ix), Some(thread)))) {
             self.show_error("Could not show the thread", &format!("{error:#}"), cx);
         }
     }
@@ -53,7 +52,7 @@ impl Shell {
     pub fn open_chat_file(&mut self, machine: Option<&str>, dir: &Path, path: PathBuf, window: &mut Window, cx: &mut Context<Self>) {
         let holding = {
             let ide = self.ide.read();
-            ide.project_holding(machine, &path).or_else(|| ide.chat_project(machine, dir))
+            ide.project_holding(machine, &path).or_else(|| ide.project_serving_chat(machine, dir))
         };
         let Some(ix) = holding else {
             self.show_error("Could not open the file", &format!("No project is open on {}", machine.unwrap_or("this computer")), cx);
@@ -129,7 +128,7 @@ impl Shell {
     /// one for `None`) that holds `dir`, a chat's folder, else of the first project listed
     /// there (the Lead's home folder), showing the project.
     pub fn run_chat_command(&mut self, machine: Option<&str>, dir: &Path, title: String, command: String, window: &mut Window, cx: &mut Context<Self>) {
-        let ix = self.ide.read().chat_project(machine, dir);
+        let ix = self.ide.read().project_serving_chat(machine, dir);
         let Some(ix) = ix else {
             self.show_error("Could not open a terminal", &format!("No project is open on {}", machine.unwrap_or("this computer")), cx);
             return;
@@ -170,27 +169,29 @@ impl Shell {
 
     /// The chat of the project shown, whose switch the title bar shows, and whether the
     /// Chat panel shows it; every project listed, whose chats the panel keeps.
-    pub(super) fn chats(&self) -> (Option<ShownChat>, bool, Vec<ChatProject>) {
+    pub(super) fn chats(&self) -> (Option<ShownChat>, bool, Vec<ProjectRef>) {
         let ide = self.ide.read();
-        let project = |ix: usize| chat_project(&ide, ix);
-        let active = ide.active().map(|ix| ShownChat { project: project(ix), kind: ide.projects()[ix].kind().to_string(), dir: ide.projects()[ix].dir().to_string_lossy().into_owned(), index: ix });
-        (active, ide.chat_shown().is_some(), (0..ide.projects().len()).map(project).collect())
+        let active = ide.active().map(|ix| {
+            let project = &ide.projects()[ix];
+            ShownChat { project: project.reference(), kind: project.kind().to_string(), dir: project.dir().to_string_lossy().into_owned(), index: ix }
+        });
+        (active, ide.chat_shown().is_some(), ide.projects().iter().map(ProjectEntry::reference).collect())
     }
 
     /// Show the Chat panel with the chat of `project`, unless it shows it already.
-    pub(super) fn reveal_chat(&mut self, project: &ChatProject, cx: &mut Context<Self>) {
-        let ix = {
+    pub(super) fn reveal_chat(&mut self, project: &ProjectRef, cx: &mut Context<Self>) {
+        let hidden = {
             let ide = self.ide.read();
-            (0..ide.projects().len()).find(|&ix| chat_project(&ide, ix) == *project)
+            ide.index_of(project).ok().filter(|&ix| ide.chat_shown() != Some(ix))
         };
-        if let Some(ix) = ix.filter(|&ix| self.ide.read().chat_shown() != Some(ix)) {
+        if let Some(ix) = hidden {
             self.show_chat(Some(ix), cx);
         }
     }
 
     /// Start a new thread in the chat of `project`, showing the project and its chat,
     /// whether it was shown or not.
-    pub(super) fn new_chat_thread(&mut self, project: &ChatProject, cx: &mut Context<Self>) {
+    pub(super) fn new_chat_thread(&mut self, project: &ProjectRef, cx: &mut Context<Self>) {
         if self.chat.update(cx, |panel, cx| panel.start_new_thread(project, cx)) {
             self.reveal_chat(project, cx);
         } else {
@@ -208,9 +209,4 @@ impl Shell {
         };
         self.chat.update(cx, |chat, cx| chat.set_git(id, git, cx));
     }
-}
-
-/// How the Chat panel names the chat of project `ix` of `ide`.
-pub(super) fn chat_project(ide: &Ide, ix: usize) -> ChatProject {
-    ide.projects()[ix].chat_project()
 }

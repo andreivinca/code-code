@@ -38,12 +38,10 @@ impl Ide {
     /// project shown is on it or on a machine reached through it already (the Projects
     /// panel still lists it), or none is.
     fn show_project_on(&mut self, machine: Option<&str>) -> anyhow::Result<()> {
-        let location = |project: &ProjectEntry| project.remote().map(|remote| remote.location());
-        let is_on_machine = |project: &ProjectEntry| location(project).as_deref() == machine;
-        if self.active.is_some_and(|ix| is_under(location(&self.projects[ix]).as_deref(), machine)) {
+        if self.active.is_some_and(|ix| is_under(self.projects[ix].machine().as_deref(), machine)) {
             return Ok(());
         }
-        match self.projects.iter().position(is_on_machine) {
+        match self.projects.iter().position(|project| project.is_on(machine)) {
             Some(ix) => self.activate(ix),
             None => Ok(()),
         }
@@ -200,7 +198,7 @@ impl Ide {
 
     /// The indexes of the projects of machine `name`.
     fn projects_on<'a>(&'a self, name: &'a str) -> impl Iterator<Item = usize> + 'a {
-        self.projects.iter().enumerate().filter(move |(_, p)| p.remote().is_some_and(|remote| remote.location() == name)).map(|(ix, _)| ix)
+        self.projects.iter().enumerate().filter(move |(_, p)| p.is_on(Some(name))).map(|(ix, _)| ix)
     }
 
     /// Machine `name` has `projects` open now: list those not listed yet, and take
@@ -225,8 +223,7 @@ impl Ide {
     /// when it is not there.
     fn list_remote(&mut self, plugin: &str, project: RemoteProject) -> usize {
         let location = project.workspace.location();
-        let listed = |p: &ProjectEntry| p.remote().is_some_and(|r| r.location() == location) && same_path(&p.path, &project.info.path);
-        match self.projects.iter().position(listed) {
+        match self.projects.iter().position(|listed| listed.is(Some(&location), &project.info.path)) {
             Some(ix) => ix,
             None => {
                 self.projects.push(ProjectEntry::from_remote(plugin, project));

@@ -5,8 +5,8 @@
 use agent_chat_ui::project_threads::ThreadBranches;
 use code_code_chat::branches;
 use code_code_core::Ide;
+use code_code_core::ide::ProjectRef;
 use code_code_core::runtime::Model;
-use code_code_core::state::ChatProject;
 use gpui_kit::{App, Task};
 use loft_protocol::ThreadId;
 
@@ -15,21 +15,21 @@ pub(super) struct ChatBranches {
     /// The engine, which has the project.
     ide: Model<Ide>,
     /// The project whose chat it is.
-    project: ChatProject,
+    project: ProjectRef,
 }
 
 impl ChatBranches {
     /// The branch switches of the threads of `project`'s chat, as `ide` has it.
-    pub(super) fn new(ide: Model<Ide>, project: ChatProject) -> Self {
+    pub(super) fn new(ide: Model<Ide>, project: ProjectRef) -> Self {
         Self { ide, project }
     }
 }
 
 impl ThreadBranches for ChatBranches {
     fn switch(&self, thread: ThreadId, revision: u64, branch: String, cx: &mut App) -> Task<anyhow::Result<()>> {
-        let switching = match self.ide.read().project_at(self.project.machine.as_deref(), &self.project.path) {
-            Some(ix) => branches::thread_branch(&self.ide, ix, thread, revision, branch),
-            None => return Task::ready(Err(anyhow::anyhow!("The project was closed"))),
+        let switching = match self.ide.read().index_of(&self.project) {
+            Ok(ix) => branches::thread_branch(&self.ide, ix, thread, revision, branch),
+            Err(_) => return Task::ready(Err(anyhow::anyhow!("The project was closed"))),
         };
         cx.foreground_executor().spawn(switching)
     }

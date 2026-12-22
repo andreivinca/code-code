@@ -63,7 +63,7 @@ impl Origin {
     /// keeps of the caller's thread.
     pub(crate) fn project(&self, ide: &Ide, record: Option<&ThreadRecord>) -> Option<usize> {
         if let Some(binding) = record.and_then(|record| record.binding.as_ref()) {
-            return ide.project_at(None, &binding.project);
+            return ide.index_here(&binding.project);
         }
         if record.is_some_and(|record| record.role == Some(ChatRole::Lead)) {
             return None;

@@ -3,9 +3,8 @@
 use std::path::{Path, PathBuf};
 
 use code_code_core::Ide;
-use code_code_core::ide::ProjectReview;
+use code_code_core::ide::{ProjectRef, ProjectReview};
 use code_code_core::plugin::remote::{Opening, ReviewedClose};
-use code_code_core::state::ChatProject;
 use gpui_kit::*;
 
 use super::Shell;
@@ -81,7 +80,7 @@ impl Shell {
     /// The project asked about is the one closed, however the list changes meanwhile,
     /// and only as the user answered about what was reviewed.
     pub fn close_project_at(&mut self, ix: usize, window: &mut Window, cx: &mut Context<Self>) {
-        let Some((name, owner)) = self.ide.read().projects().get(ix).map(|project| (project.name().to_string(), project.chat_project())) else {
+        let Some((name, owner)) = self.ide.read().projects().get(ix).map(|project| (project.name().to_string(), project.reference())) else {
             return;
         };
         let ide = self.ide.clone();
@@ -112,9 +111,9 @@ impl Shell {
 
     /// Tell the user closing `project` failed: it is still listed, or it closed but the
     /// project shown after it could not open.
-    fn report_close_error(&self, project: &ChatProject, name: &str, error: &anyhow::Error, cx: &mut App) {
+    fn report_close_error(&self, project: &ProjectRef, name: &str, error: &anyhow::Error, cx: &mut App) {
         let ide = self.ide.read();
-        match ide.owner_index(project) {
+        match ide.index_of(project) {
             Ok(_) => self.show_error(&format!("Could not close {name}"), &format!("{error:#}"), cx),
             Err(_) => {
                 let shown = ide.active().map(|ix| ide.projects()[ix].path().to_path_buf()).unwrap_or_default();

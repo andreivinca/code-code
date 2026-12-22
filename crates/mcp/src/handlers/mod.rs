@@ -29,7 +29,6 @@ use code_code_core::events::FrontendId;
 use code_code_core::Ide;
 use code_code_core::chat::open_here;
 use code_code_core::ide::ThreadBinding;
-use code_code_core::paths;
 use code_code_core::plugin::remote::{AgentTools, LocalFuture};
 use code_code_core::plugin::view::FormValues;
 use code_code_core::plugin::{PreparedThread, Requester, ThreadChoices};
@@ -71,7 +70,7 @@ async fn answer(ide: &Model<Ide>, window: Option<&dyn WindowTools>, threads: &Th
     let args = with_callers_thread(&tool, args, origin);
     let asker = {
         let ide = ide.read();
-        let home = origin.project(&ide, record.as_ref()).map(|ix| ide.projects()[ix].chat_project());
+        let home = origin.project(&ide, record.as_ref()).map(|ix| ide.projects()[ix].reference());
         Asker::of(record.and_then(|record| record.binding), home)
     };
     call_tool(ide, window, tool, &args, asker, None).await
@@ -172,7 +171,7 @@ impl AgentTools for RemoteCalls {
 /// `project`, which must be one of this machine.
 fn open_here_at(ide: Option<Model<Ide>>, project: &Path) -> Result<(Model<Ide>, usize), String> {
     let ide = ide.ok_or_else(|| "code-code is closing".to_string())?;
-    let ix = ide.read().projects().iter().position(|listed| !listed.is_remote() && paths::same_path(listed.path(), project));
+    let ix = ide.read().index_here(project);
     let ix = ix.ok_or_else(|| format!("No project {} is open here", project.display()))?;
     Ok((ide, ix))
 }
@@ -359,19 +358,14 @@ fn timeout(args: &ToolArgs, default: u64) -> Duration {
 
 #[cfg(test)]
 mod tests {
-    use std::cell::Ref;
     use std::path::{Path, PathBuf};
-    use std::rc::Rc;
 
     use code_code_chat::bindings::ThreadRecord;
     use code_code_core::Ide;
-    use code_code_core::events::{FrontendId, WorkspaceId};
     use code_code_core::ide::{BindingState, ThreadBinding, ThreadCheckout, WorkspaceKey};
-    use code_code_core::plugin::{Plugins, PreparedThread, Provisioning, ThreadChoices};
-    use code_code_core::plugin::remote::{Connection, LocalFuture, RemoteProject, RemoteProjectInfo, RemoteWorkspace, ThreadTarget};
-    use code_code_core::plugin::view::{Form, FormValues};
+    use code_code_core::plugin::{Plugins, Provisioning};
     use code_code_core::runtime::{self, Model};
-    use code_code_core::workspace::{Command, Pending, WorkspaceState};
+    use code_code_core::testing::{RemoteStub, Scratch, git};
     use serde_json::{Value, json};
 
     use loft_protocol::ChatRole;
@@ -379,91 +373,6 @@ mod tests {
     use super::{AgentTools as _, Asker, RemoteCalls, answer, call_tool};
     use crate::caller::{Origin, Threads};
     use crate::{Tool, ToolArgs, ToolId};
-
-    /// A project's workspace on the machine `0`, which answers a tool call with that
-    /// machine's name.
-    struct OnMachine(&'static str, WorkspaceId);
-
-    impl RemoteWorkspace for OnMachine {
-        fn id(&self) -> WorkspaceId {
-            self.1
-        }
-
-        fn location(&self) -> String {
-            self.0.to_string()
-        }
-
-        fn state(&self) -> Ref<'_, dyn WorkspaceState> {
-            unreachable!("the test reads no workspace")
-        }
-
-        fn send(&self, _: Command) -> Pending {
-            unreachable!("the test sends no command")
-        }
-
-        fn frontend(&self) -> Option<FrontendId> {
-            None
-        }
-
-        fn connection(&self) -> Connection {
-            Connection::Online
-        }
-
-        fn connect(&self) {}
-
-        fn disconnect(&self) {}
-
-        fn saved(&self) -> Value {
-            Value::Null
-        }
-
-        fn call_tool(&self, _: String, _: Value) -> LocalFuture<anyhow::Result<Value>> {
-            let machine = self.0;
-            Box::pin(async move { Ok(json!({ "ran_on": machine })) })
-        }
-
-        fn call_thread_tool(&self, _: ThreadTarget, _: String, _: Value) -> LocalFuture<anyhow::Result<Value>> {
-            unreachable!("the test calls no thread tools")
-        }
-
-        fn thread_workspace(&self, _: ThreadTarget) -> Rc<dyn RemoteWorkspace> {
-            unreachable!("the test opens no thread's workspace")
-        }
-
-        fn retarget(&self, _: Option<ThreadTarget>) {
-            unreachable!("the test opens no thread's workspace")
-        }
-
-        fn new_thread(&self) -> LocalFuture<anyhow::Result<Value>> {
-            unreachable!("the test makes no thread")
-        }
-
-        fn thread_choices(&self) -> LocalFuture<anyhow::Result<Option<ThreadChoices>>> {
-            unreachable!("the test makes no thread")
-        }
-
-        fn configure_thread(&self, _: String, _: FormValues) -> LocalFuture<anyhow::Result<PreparedThread>> {
-            unreachable!("the test makes no thread")
-        }
-
-        fn open_project(&self, _: PathBuf) -> LocalFuture<anyhow::Result<RemoteProject>> {
-            unreachable!("the test opens no project")
-        }
-
-        fn edit_form(&self) -> LocalFuture<anyhow::Result<Form>> {
-            unreachable!("the test edits no project")
-        }
-
-        fn edit(&self, _: FormValues) -> LocalFuture<anyhow::Result<()>> {
-            unreachable!("the test edits no project")
-        }
-    }
-
-    /// Project `path` of `machine`.
-    fn project(machine: &'static str, path: &str) -> RemoteProject {
-        let info = RemoteProjectInfo { name: "project".into(), path: path.into(), dir: path.into(), kind: "folder".into(), detail: String::new() };
-        RemoteProject { info, workspace: Rc::new(OnMachine(machine, WorkspaceId::next())) }
-    }
 
     /// Where `write_file` of `path`, naming no project, runs.
     fn write_file(ide: &Model<Ide>, path: &str) -> anyhow::Result<Value> {
@@ -474,7 +383,7 @@ mod tests {
     #[test]
     fn a_path_in_projects_of_several_machines_needs_the_call_to_say_which() {
         let ide = Ide::in_memory(Plugins::new(Vec::new(), Vec::new()));
-        let projects = vec![project("alpha", "/src/project"), project("beta", "/src/project"), project("beta", "/src/beta-only")];
+        let projects = vec![RemoteStub::project("alpha", "/src/project"), RemoteStub::project("beta", "/src/project"), RemoteStub::project("beta", "/src/beta-only")];
         ide.update(|ide| ide.add_remote_projects("sample", projects)).unwrap();
         assert_eq!(ide.read().active(), Some(0));
         let ambiguous = write_file(&ide, "/src/project/main.rs").unwrap_err().to_string();
@@ -505,27 +414,6 @@ mod tests {
         assert!(status_of(json!({ "project": "@lead" }), &in_chat).unwrap_err().to_string().contains("The Lead is a chat"));
         assert_eq!(status_of(json!({ "path": "/elsewhere/file.rs" }), &in_chat).unwrap(), shown);
         assert_eq!(status_of(json!({}), &scratch.0).unwrap(), shown);
-    }
-
-    /// A folder of its own for one test, removed when the test ends.
-    struct Scratch(PathBuf);
-
-    impl Scratch {
-        fn new(name: &str) -> Self {
-            let nonce = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap().as_nanos();
-            Self(std::env::temp_dir().join(format!("code-code-{name}-{}-{nonce}", std::process::id())))
-        }
-    }
-
-    impl Drop for Scratch {
-        fn drop(&mut self) {
-            let _ = std::fs::remove_dir_all(&self.0);
-        }
-    }
-
-    fn git(dir: &Path, args: &[&str]) {
-        let output = std::process::Command::new("git").arg("-C").arg(dir).args(["-c", "user.name=me", "-c", "user.email=me@here"]).args(args).output().unwrap();
-        assert!(output.status.success(), "git {args:?}: {}", String::from_utf8_lossy(&output.stderr));
     }
 
     /// The project `app` of a Git repository, open beside the project shown, and the agent

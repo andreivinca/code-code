@@ -80,9 +80,10 @@ pub async fn switch_checkout_branch(ide: &Model<Ide>, workspace: &Model<Workspac
 mod tests {
     use super::switch_checkout_branch;
     use crate::ide::Ide;
-    use crate::ide::thread_workspaces::tests::{Scratch, edit, git, opened};
+    use crate::ide::thread_workspaces::tests::{edit, opened};
     use crate::plugin::Plugins;
     use crate::runtime;
+    use crate::testing::{Scratch, git};
     use crate::workspace::WorkspaceState as _;
 
     #[test]

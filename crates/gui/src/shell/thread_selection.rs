@@ -17,13 +17,11 @@ use agent_chat_ui::store::AppStore;
 use code_code_chat::bindings;
 use code_code_chat::control::WorkIn;
 use code_code_core::Ide;
-use code_code_core::ide::{BindingState, ResolvedWorkspace, ThreadBinding, WorkspaceRequest};
-use code_code_core::state::ChatProject;
+use code_code_core::ide::{BindingState, ProjectRef, ResolvedWorkspace, ThreadBinding, WorkspaceRequest};
 use gpui_kit::*;
 use loft_protocol::ThreadId;
 
 use super::Shell;
-use super::chat::chat_project;
 use crate::workspace::{NoticeAction, ThreadNotice};
 
 /// Where the thread a project's chat shows works, as the project shows it.
@@ -55,7 +53,7 @@ impl ShownThread {
         }
     }
 
-    pub(super) fn request(&self, owner: ChatProject) -> Option<WorkspaceRequest> {
+    pub(super) fn request(&self, owner: ProjectRef) -> Option<WorkspaceRequest> {
         match self {
             Self::Original => Some(WorkspaceRequest::Original(owner)),
             Self::Bound(binding) => Some(WorkspaceRequest::Bound { owner, binding: Box::new(binding.clone()) }),
@@ -98,7 +96,7 @@ impl ShownThread {
 struct SelectionTicket {
     /// Which request it is: one found after a newer one was made is not shown.
     generation: u64,
-    owner: ChatProject,
+    owner: ProjectRef,
     thread: ThreadId,
     /// Where the thread works, as the chat's `store` kept it then.
     shown: ShownThread,
@@ -134,12 +132,12 @@ fn short(oid: &str) -> &str {
 
 impl Shell {
     /// Resolve a user selection or a destination change for the same selected thread.
-    pub(super) fn select_chat_thread(&mut self, project: ChatProject, thread: ThreadId, store: WeakEntity<AppStore>, window: &mut Window, cx: &mut Context<Self>) {
+    pub(super) fn select_chat_thread(&mut self, project: ProjectRef, thread: ThreadId, store: WeakEntity<AppStore>, window: &mut Window, cx: &mut Context<Self>) {
         let Some(live) = store.upgrade() else {
             return;
         };
         let ide = self.ide.read();
-        if ide.active().map(|ix| chat_project(&ide, ix)) != Some(project.clone()) || live.read(cx).requested_thread() != Some(&thread) {
+        if ide.active().map(|ix| ide.projects()[ix].reference()) != Some(project.clone()) || live.read(cx).requested_thread() != Some(&thread) {
             return;
         }
         drop(ide);
@@ -237,7 +235,7 @@ impl Shell {
 
     /// The notice shown while the workspace the thread of `binding`, of `project`, works
     /// in is being found.
-    fn opening_notice(&self, project: &ChatProject, binding: &ThreadBinding, cx: &mut Context<Self>) -> ThreadNotice {
+    fn opening_notice(&self, project: &ProjectRef, binding: &ThreadBinding, cx: &mut Context<Self>) -> ThreadNotice {
         let shell = cx.entity().downgrade();
         let where_ = binding.label.clone().unwrap_or_else(|| binding.cwd.display().to_string());
         ThreadNotice { title: "Opening this thread's workspace".into(), detail: where_.into(), actions: vec![self.original_action(project, &shell)] }
@@ -246,7 +244,7 @@ impl Shell {
     /// The notice shown when the workspace a thread of `project` works in, `shown`,
     /// could not be found or shown, for `error`: Retry asks again, as the chat's `store`
     /// keeps the thread then.
-    fn unavailable_notice(&self, project: &ChatProject, thread: ThreadId, store: WeakEntity<AppStore>, error: &anyhow::Error, cx: &mut Context<Self>) -> ThreadNotice {
+    fn unavailable_notice(&self, project: &ProjectRef, thread: ThreadId, store: WeakEntity<AppStore>, error: &anyhow::Error, cx: &mut Context<Self>) -> ThreadNotice {
         let shell = cx.entity().downgrade();
         let owner = project.clone();
         let retry = shell_action("Retry", &shell, move |shell, window, cx| shell.select_chat_thread(owner.clone(), thread.clone(), store.clone(), window, cx));
@@ -254,10 +252,10 @@ impl Shell {
     }
 
     /// Explicitly leave the unavailable workspace without resuming its thread.
-    fn original_action(&self, project: &ChatProject, shell: &WeakEntity<Shell>) -> NoticeAction {
+    fn original_action(&self, project: &ProjectRef, shell: &WeakEntity<Shell>) -> NoticeAction {
         let project = project.clone();
         shell_action("Open Original", shell, move |shell, window, cx| {
-            let ix = shell.ide.read().owner_index(&project);
+            let ix = shell.ide.read().index_of(&project);
             if let Ok(ix) = ix {
                 if let Err(error) = shell.ide.update(|ide| ide.show_original(ix)) {
                     shell.report_open_error(&project.path, &error, cx);
@@ -274,7 +272,7 @@ impl Shell {
     pub(super) fn show_notice(&self, cx: &mut Context<Self>) {
         let shown = {
             let ide = self.ide.read();
-            ide.active().map(|ix| chat_project(&ide, ix))
+            ide.active().map(|ix| ide.projects()[ix].reference())
         };
         let notice = self.notice.as_ref().filter(|(owner, _)| Some(owner) == shown.as_ref()).map(|(_, notice)| notice.clone());
         let visible = self.shown.filter(|_| notice.is_none());

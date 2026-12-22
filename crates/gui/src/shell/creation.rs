@@ -10,10 +10,10 @@ use std::rc::Rc;
 use agent_chat_ui::project_threads::NewThreadRequest;
 use agent_chat_ui::store::AppStore;
 use code_code_chat::bindings::{self, PersonThread};
+use code_code_core::ide::ProjectRef;
 use code_code_core::plugin::ThreadChoices;
 use code_code_core::plugin::thread_workspace::CHOICE_FIELD;
 use code_code_core::plugin::view::{Form, FormValues};
-use code_code_core::state::ChatProject;
 use gpui_kit::*;
 
 use super::Shell;
@@ -105,8 +105,8 @@ impl Shell {
     /// Ask where the new thread of `request` of the chat `store` of `project` works, as
     /// the project's plugin offers it now, on its machine: the chat makes it once the
     /// person chose and its settings are set up; nothing, when they cancel.
-    pub(crate) fn configure_chat_thread(&mut self, project: ChatProject, store: WeakEntity<AppStore>, request: NewThreadRequest, window: &mut Window, cx: &mut Context<Self>) {
-        let listing = self.ide.read().owner_index(&project).and_then(|ix| {
+    pub(crate) fn configure_chat_thread(&mut self, project: ProjectRef, store: WeakEntity<AppStore>, request: NewThreadRequest, window: &mut Window, cx: &mut Context<Self>) {
+        let listing = self.ide.read().index_of(&project).and_then(|ix| {
             let generation = self.ide.read().projects()[ix].generation();
             Ok((generation, bindings::thread_choices(&self.ide, ix)?))
         });

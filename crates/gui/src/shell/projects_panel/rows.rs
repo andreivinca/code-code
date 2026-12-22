@@ -19,8 +19,8 @@ use gpui_kit::*;
 
 use super::super::Shell;
 use super::tree::Tree;
+use code_code_core::ide::ProjectRef;
 use code_code_core::plugin::FOLDER_KIND;
-use code_code_core::state::ChatProject;
 use code_code_core::workspace::RunState;
 use loft_protocol::{Request, Response, ThreadId};
 
@@ -73,7 +73,7 @@ pub(super) struct Row {
     /// The thread it shows with its workspace, while it is the project shown.
     pub(super) selected: Option<ThreadId>,
     /// The project, as its chat names it.
-    pub(super) owner: ChatProject,
+    pub(super) owner: ProjectRef,
     /// Whether it was made from a form, which edits it.
     pub(super) editable: bool,
 }
@@ -94,7 +94,7 @@ fn tile(icon: Icon, number: Option<usize>, color: Hsla, active: bool, background
 }
 
 /// Ask only when the tooltip opens, using the hovered thread's machine and checkout.
-fn thread_tooltip(shell: &WeakEntity<Shell>, owner: &ChatProject, thread: &ActiveDot) -> impl Fn(&mut Window, &mut App) -> AnyView + 'static {
+fn thread_tooltip(shell: &WeakEntity<Shell>, owner: &ProjectRef, thread: &ActiveDot) -> impl Fn(&mut Window, &mut App) -> AnyView + 'static {
     let (shell, machine) = (shell.clone(), owner.machine.clone());
     let (id, revision) = (thread.id.clone(), thread.workspace_revision);
     let title: SharedString = match thread.state.word() {
@@ -156,7 +156,7 @@ impl Render for ThreadTip {
 /// The dots of the threads of row `ix`'s chat, as many as the chat's header shows, the
 /// idle ones left out first and the others counted after them. Hovering one names its
 /// thread; clicking it opens the thread in the project's chat.
-fn thread_dots(ix: usize, owner: &ChatProject, threads: Vec<ActiveDot>, shell: &WeakEntity<Shell>, cx: &App) -> Div {
+fn thread_dots(ix: usize, owner: &ProjectRef, threads: Vec<ActiveDot>, shell: &WeakEntity<Shell>, cx: &App) -> Div {
     let palette = Palette::of(cx);
     let states: Vec<_> = threads.iter().map(|thread| thread.state).collect();
     let shown = shown_dots(&states);
@@ -187,7 +187,7 @@ fn thread_dots(ix: usize, owner: &ChatProject, threads: Vec<ActiveDot>, shell: &
 /// The row of `thread`, one of the threads at work of the project `owner` at `ix`, under the
 /// project's row: its dot and its title, highlighted while the project shows it.
 /// Clicking the row opens the thread. Its close button appears on hover.
-fn thread_row(ix: usize, owner: &ChatProject, thread: ActiveDot, selected: bool, tree: &Tree<'_>, cx: &App) -> AnyElement {
+fn thread_row(ix: usize, owner: &ProjectRef, thread: ActiveDot, selected: bool, tree: &Tree<'_>, cx: &App) -> AnyElement {
     let palette = Palette::of(cx);
     let theme = cx.theme();
     let (hover, active_bg) = (theme.list_hover, theme.list_active);
@@ -228,7 +228,7 @@ fn thread_row(ix: usize, owner: &ChatProject, thread: ActiveDot, selected: bool,
 /// What the end of the row of the project at `ix` holds for its chat's threads: a
 /// button that starts a new one, shown while the pointer is over the row, and, with
 /// `threads` at work, one that folds their rows under it or unfolds them.
-fn thread_buttons(ix: usize, owner: &ChatProject, threads: bool, collapsed: bool, shell: &WeakEntity<Shell>, cx: &App) -> Div {
+fn thread_buttons(ix: usize, owner: &ProjectRef, threads: bool, collapsed: bool, shell: &WeakEntity<Shell>, cx: &App) -> Div {
     let (s_new, s_fold, owner) = (shell.clone(), shell.clone(), owner.clone());
     let new_thread = buttons::icon_button(("project-new-thread", ix), IconName::Plus, "New thread", cx).on_click(move |_, _, cx| {
         cx.stop_propagation();

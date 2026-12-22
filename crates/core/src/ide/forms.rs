@@ -107,12 +107,12 @@ impl Ide {
         let Some(remote) = self.projects.get(ix).and_then(ProjectEntry::remote) else {
             return Box::pin(ready(self.edit_local_project(ix, values)));
         };
-        let (editing, location, path) = (remote.edit(values.clone()), remote.location(), self.projects[ix].path.clone());
+        let (editing, project) = (remote.edit(values.clone()), self.projects[ix].reference());
         let this = self.this.clone();
         Box::pin(async move {
             editing.await?;
             this.update(|ide| {
-                if let Some(remote) = ide.project_at(Some(&location), &path).and_then(|ix| ide.projects[ix].remote()) {
+                if let Some(remote) = ide.index_of(&project).ok().and_then(|ix| ide.projects[ix].remote()) {
                     remote.connect();
                 }
             })

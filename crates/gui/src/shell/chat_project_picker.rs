@@ -2,8 +2,8 @@
 use std::collections::HashSet;
 
 use code_code_core::Ide;
+use code_code_core::ide::ProjectRef;
 use code_code_core::plugin::remote::this_computer;
-use code_code_core::state::ChatProject;
 use gpui_kit::assets::IconName as AssetIcon;
 use gpui_kit::base::{Popover, PopoverState};
 use gpui_kit::component::button::{Button, ButtonVariants as _};
@@ -30,7 +30,7 @@ fn machine_label(ide: &Ide, machine: Option<&str>) -> String {
 
 struct Choice {
     index: usize,
-    target: ChatProject,
+    target: ProjectRef,
     label: String,
 }
 
@@ -49,7 +49,7 @@ impl Machine {
 
 /// Keep the current machine first and the Projects panel's order within each machine.
 /// Equal paths on different machines are separate destinations.
-fn groups(owner: &ChatProject, projects: impl Iterator<Item = (ChatProject, String)>) -> Vec<Machine> {
+fn groups(owner: &ProjectRef, projects: impl Iterator<Item = (ProjectRef, String)>) -> Vec<Machine> {
     let mut groups = vec![Machine { route: owner.machine.clone(), projects: Vec::new() }];
     for (index, (target, label)) in projects.enumerate() {
         let group = groups.iter().position(|group| group.route == target.machine).unwrap_or_else(|| {
@@ -93,13 +93,13 @@ fn trigger(open: bool, machine: String, name: String, tip: String, cx: &App) -> 
         .into_any_element()
 }
 
-pub(super) fn picker(shell: &WeakEntity<Shell>, owner: &ChatProject, id: &ThreadId, cx: &App) -> AnyElement {
+pub(super) fn picker(shell: &WeakEntity<Shell>, owner: &ProjectRef, id: &ThreadId, cx: &App) -> AnyElement {
     let Some(live) = shell.upgrade() else {
         return div().into_any_element();
     };
     let engine = live.read(cx).ide().clone();
     let ide = engine.read();
-    let Ok(ix) = ide.owner_index(owner) else {
+    let Ok(ix) = ide.index_of(owner) else {
         return div().into_any_element();
     };
     let name = ide.projects()[ix].name().to_owned();
@@ -127,7 +127,7 @@ pub(super) fn picker(shell: &WeakEntity<Shell>, owner: &ChatProject, id: &Thread
 /// the user's folded groups when they clear the query.
 struct ProjectList {
     shell: WeakEntity<Shell>,
-    owner: ChatProject,
+    owner: ProjectRef,
     id: ThreadId,
     popover: Entity<PopoverState>,
     machines: Vec<(Machine, String)>,
@@ -141,10 +141,10 @@ struct ProjectList {
 
 impl ProjectList {
     fn new(
-        shell: WeakEntity<Shell>, owner: ChatProject, id: ThreadId, popover: Entity<PopoverState>,
+        shell: WeakEntity<Shell>, owner: ProjectRef, id: ThreadId, popover: Entity<PopoverState>,
         ide: &Ide, window: &mut Window, cx: &mut Context<Self>,
     ) -> Self {
-        let projects = ide.projects().iter().map(|project| (project.chat_project(), project.name().to_owned()));
+        let projects = ide.projects().iter().map(|project| (project.reference(), project.name().to_owned()));
         let machines = groups(&owner, projects).into_iter().map(|group| {
             let computer = machine_label(ide, group.route.as_deref());
             (group, computer)
@@ -167,7 +167,7 @@ impl ProjectList {
         }
     }
 
-    fn choose(&self, target: &ChatProject, window: &mut Window, cx: &mut Context<Self>) {
+    fn choose(&self, target: &ProjectRef, window: &mut Window, cx: &mut Context<Self>) {
         self.popover.update(cx, |popover, cx| popover.dismiss(window, cx));
         let _ = self.shell.update(cx, |shell, cx| shell.change_thread_project(&self.owner, &self.id, target, cx));
     }
@@ -295,7 +295,7 @@ impl Render for ProjectList {
 }
 
 impl Shell {
-    fn change_thread_project(&mut self, owner: &ChatProject, id: &ThreadId, target: &ChatProject, cx: &mut Context<Self>) {
+    fn change_thread_project(&mut self, owner: &ProjectRef, id: &ThreadId, target: &ProjectRef, cx: &mut Context<Self>) {
         let panel = self.chat.read(cx);
         if owner == target || !panel.is_visible() || !panel.shows_thread(owner, id, cx) {
             return;
@@ -306,7 +306,7 @@ impl Shell {
         }
         let source = chat.view.downgrade();
         // Open the target through its own host and normal workspace configuration.
-        let result = self.ide.update(|ide| ide.owner_index(target).and_then(|ix| ide.show_chat(Some(ix), None)));
+        let result = self.ide.update(|ide| ide.index_of(target).and_then(|ix| ide.show_chat(Some(ix), None)));
         match result {
             Ok(()) => self.chat.update(cx, |panel, _| panel.new_when_shown(target.clone(), Some((source, id.clone())))),
             Err(error) => self.show_error("Could not change project", &format!("{error:#}"), cx),
@@ -316,13 +316,13 @@ impl Shell {
 
 #[cfg(test)]
 mod tests {
-    use super::{ChatProject, groups};
+    use super::{ProjectRef, groups};
 
     #[test]
     fn the_same_project_path_can_be_picked_on_another_machine() {
-        let local = ChatProject { machine: None, path: "/src/app".into() };
-        let other = ChatProject { machine: None, path: "/other/app".into() };
-        let remote = ChatProject { machine: Some("office/build".into()), path: local.path.clone() };
+        let local = ProjectRef { machine: None, path: "/src/app".into() };
+        let other = ProjectRef { machine: None, path: "/other/app".into() };
+        let remote = ProjectRef { machine: Some("office/build".into()), path: local.path.clone() };
         let projects = [local.clone(), remote.clone(), other].into_iter().map(|project| (project, "app".to_owned()));
         let groups = groups(&remote, projects);
         assert_eq!(groups.len(), 2);

@@ -4,8 +4,8 @@ use std::collections::HashSet;
 use agent_chat_ui::active::{ActiveThreads as _, ThreadSet};
 use agent_chat_ui::chat::{SwitchRow, thread_buttons};
 use agent_chat_ui::theme::Palette;
+use code_code_core::ide::ProjectRef;
 use code_code_core::kept_chats::ChatOwner;
-use code_code_core::state::ChatProject;
 use gpui_kit::*;
 use loft_protocol::ThreadId;
 
@@ -29,7 +29,7 @@ impl ProjectsPanel {
         Some(code_code_touch_kit::with_rem_size(theme::CHAT_REM_SIZE, switch).into_any_element())
     }
 
-    pub(crate) fn switch_rows(&self, set: ThreadSet, cx: &App) -> Vec<SwitchRow<ChatProject>> {
+    pub(crate) fn switch_rows(&self, set: ThreadSet, cx: &App) -> Vec<SwitchRow<ProjectRef>> {
         let Some(shell) = self.shell.upgrade() else {
             return Vec::new();
         };
@@ -40,7 +40,7 @@ impl ProjectsPanel {
         let mut rows = Vec::new();
         let mut seen = HashSet::new();
         for (ix, project) in ide.projects().iter().enumerate() {
-            let owner = project.chat_project();
+            let owner = project.reference();
             let Some(store) = self.agents.store(&owner.machine) else {
                 continue;
             };
@@ -80,9 +80,9 @@ impl ProjectsPanel {
         rows
     }
 
-    pub(crate) fn select(&mut self, owner: &ChatProject, id: ThreadId, cx: &mut Context<Self>) {
+    pub(crate) fn select(&mut self, owner: &ProjectRef, id: ThreadId, cx: &mut Context<Self>) {
         let _ = self.shell.update(cx, |shell, cx| {
-            let ix = shell.ide().read().owner_index(owner);
+            let ix = shell.ide().read().index_of(owner);
             let Ok(ix) = ix else {
                 return;
             };
@@ -97,7 +97,7 @@ impl ProjectsPanel {
         });
     }
 
-    pub(crate) fn close(&mut self, owner: &ChatProject, id: &ThreadId, cx: &mut Context<Self>) {
+    pub(crate) fn close(&mut self, owner: &ProjectRef, id: &ThreadId, cx: &mut Context<Self>) {
         let Some(shell) = self.shell.upgrade() else {
             return;
         };
@@ -116,7 +116,7 @@ impl ProjectsPanel {
             let engine = shell.ide().clone();
             let dir = {
                 let ide = engine.read();
-                let Ok(ix) = ide.owner_index(owner) else {
+                let Ok(ix) = ide.index_of(owner) else {
                     return;
                 };
                 ide.projects()[ix].dir().to_string_lossy().into_owned()
@@ -140,11 +140,11 @@ impl ProjectsPanel {
         let _ = self.shell.update(cx, |shell, cx| {
             let project = {
                 let ide = shell.ide().read();
-                let last = shell.chat.read(cx).last_project.as_ref().and_then(|owner| ide.owner_index(owner).ok());
+                let last = shell.chat.read(cx).last_project.as_ref().and_then(|owner| ide.index_of(owner).ok());
                 let Some(ix) = last.or_else(|| ide.active()) else {
                     return;
                 };
-                ide.projects()[ix].chat_project()
+                ide.projects()[ix].reference()
             };
             shell.new_chat_thread(&project, cx);
         });

@@ -15,14 +15,13 @@ use std::path::{Path, PathBuf};
 pub use registry::{RemoteDestination, WorkspaceKey};
 pub(super) use registry::{OwnWorkspace, WorkspaceRegistry};
 
-use super::Ide;
+use super::{Ide, ProjectRef};
 use crate::events::WorkspaceId;
 use crate::handle::WorkspaceHandle;
 use crate::paths;
 use crate::plugin::remote::{LocalFuture, ThreadTarget};
 use crate::plugin::{Provisioning, ThreadContext, ThreadSettings};
 use crate::runtime::{self, Model};
-use crate::state::ChatProject;
 use crate::workspace::{Focus, Session, Workspace};
 
 /// What the chat's host keeps of a thread bound to a project's workspace, in the
@@ -91,7 +90,7 @@ impl ThreadBinding {
 #[derive(Clone)]
 pub struct ResolvedWorkspace {
     /// The project, as the chat keeps it.
-    pub owner: ChatProject,
+    pub owner: ProjectRef,
     /// The thread it was resolved for; `None` for the original asked for itself.
     pub thread: Option<String>,
     /// The revision of where that thread works it was resolved at.
@@ -105,15 +104,15 @@ pub struct ResolvedWorkspace {
 #[derive(Clone, Debug)]
 pub enum WorkspaceRequest {
     /// The original workspace of the project `owner`, for a caller of no thread.
-    Original(ChatProject),
+    Original(ProjectRef),
     /// The workspace the thread of `binding`, made for the project `owner`, works in.
-    Bound { owner: ChatProject, binding: Box<ThreadBinding> },
+    Bound { owner: ProjectRef, binding: Box<ThreadBinding> },
 }
 
 /// A request checked, its checkout inspected, ready to be installed on the engine's
 /// thread ([`Ide::resolve_prepared`]).
 pub struct PreparedTarget {
-    owner: ChatProject,
+    owner: ProjectRef,
     /// Which opening of the project it was prepared for.
     generation: u64,
     key: WorkspaceKey,
@@ -122,7 +121,7 @@ pub struct PreparedTarget {
 
 /// A request checked on the engine's thread; what is left to read off it.
 struct Plan {
-    owner: ChatProject,
+    owner: ProjectRef,
     generation: u64,
     binding: Option<ThreadBinding>,
     inspect: Inspect,
@@ -202,7 +201,7 @@ impl Ide {
     /// first time, then kept as long as the project is open. Nothing is shown.
     pub fn resolve_prepared(&mut self, prepared: PreparedTarget) -> anyhow::Result<ResolvedWorkspace> {
         let PreparedTarget { owner, generation, key, binding } = prepared;
-        let ix = self.owner_index(&owner)?;
+        let ix = self.index_of(&owner)?;
         anyhow::ensure!(self.projects[ix].generation == generation, "{} was closed meanwhile", owner.path.display());
         let Some(binding) = binding else {
             let handle = self.original_handle(ix)?;
@@ -238,13 +237,13 @@ impl Ide {
     /// frontends hold it: for a remote project, its own, else a copy of the thread's own,
     /// which its machine opens when the copy connects. Nothing is shown.
     pub fn thread_handle(&mut self, ix: usize, binding: &ThreadBinding) -> anyhow::Result<WorkspaceHandle> {
-        let owner = self.projects.get(ix).ok_or_else(|| anyhow::anyhow!("No project {ix}"))?.chat_project();
+        let owner = self.projects.get(ix).ok_or_else(|| anyhow::anyhow!("No project {ix}"))?.reference();
         Ok(self.resolve_now(WorkspaceRequest::Bound { owner, binding: Box::new(binding.clone()) })?.handle)
     }
 
     /// Record the host's revision even when its destination cannot be opened.
-    pub fn observe_binding(&mut self, owner: &ChatProject, binding: &ThreadBinding) -> anyhow::Result<usize> {
-        let ix = self.owner_index(owner)?;
+    pub fn observe_binding(&mut self, owner: &ProjectRef, binding: &ThreadBinding) -> anyhow::Result<usize> {
+        let ix = self.index_of(owner)?;
         let project = &mut self.projects[ix];
         anyhow::ensure!(
             paths::same_path(&project.path, &binding.project) && project.kind == binding.kind,
@@ -263,7 +262,7 @@ impl Ide {
     fn plan(&mut self, request: WorkspaceRequest) -> anyhow::Result<Plan> {
         let (owner, binding) = match request {
             WorkspaceRequest::Original(owner) => {
-                let ix = self.owner_index(&owner)?;
+                let ix = self.index_of(&owner)?;
                 let generation = self.projects[ix].generation;
                 return Ok(Plan { owner, generation, binding: None, inspect: Inspect::Known(WorkspaceKey::Original) });
             }
@@ -288,14 +287,6 @@ impl Ide {
         };
         let generation = project.generation;
         Ok(Plan { owner, generation, binding: Some(binding), inspect })
-    }
-
-    /// The index of the project `owner` names: its path on its machine, exactly.
-    pub fn owner_index(&self, owner: &ChatProject) -> anyhow::Result<usize> {
-        self.projects
-            .iter()
-            .position(|project| project.machine() == owner.machine && paths::same_path(&project.path, &owner.path))
-            .ok_or_else(|| anyhow::anyhow!("{} is not open", owner.path.display()))
     }
 
     /// The original workspace of the project at `ix` as frontends hold it, loaded if
@@ -324,18 +315,14 @@ impl Ide {
                 Ok(OwnWorkspace::Here(self.new_workspace(Some(opened), Session::Instance { thread: thread.clone() })))
             }
             WorkspaceKey::Checkout(mapped) => {
-                if let Some(listed) = self.listed_here(mapped) {
-                    anyhow::bail!("{} is open as a project of its own ({}): close it to open it as thread {}'s", mapped.display(), listed, binding.thread);
+                if let Some(listed) = self.index_here(mapped) {
+                    let listed = &self.projects[listed].name;
+                    anyhow::bail!("{} is open as a project of its own ({listed}): close it to open it as thread {}'s", mapped.display(), binding.thread);
                 }
                 let opened = self.plugins.open(mapped, &binding.kind)?;
                 Ok(OwnWorkspace::Here(self.new_workspace(Some(opened), Session::Checkout)))
             }
         }
-    }
-
-    /// The name of the project of this machine listed at `path`, if one is.
-    fn listed_here(&self, path: &Path) -> Option<&str> {
-        self.projects.iter().find(|project| !project.is_remote() && paths::same_path(&project.path, path)).map(|project| project.name.as_str())
     }
 
     /// The project of this machine that opened its checkout at `path` for a thread of its
@@ -352,7 +339,7 @@ impl Ide {
 
     /// Reject a deferred operation after a close, move or failed newer observation.
     pub fn validate_workspace(&self, resolved: &ResolvedWorkspace) -> anyhow::Result<usize> {
-        let ix = self.owner_index(&resolved.owner)?;
+        let ix = self.index_of(&resolved.owner)?;
         let held = match &resolved.key {
             WorkspaceKey::Original => self.projects[ix].handle(self.frontend),
             key => self.projects[ix].registry.child(key).map(|child| child.handle(self.frontend)),
@@ -401,8 +388,8 @@ impl Ide {
 
     /// Whether the project shown is `owner`, with the workspace its thread `thread`
     /// works in as of `revision`.
-    pub fn presents(&self, owner: &ChatProject, thread: &str, revision: u64) -> bool {
-        let Ok(ix) = self.owner_index(owner) else {
+    pub fn presents(&self, owner: &ProjectRef, thread: &str, revision: u64) -> bool {
+        let Ok(ix) = self.index_of(owner) else {
             return false;
         };
         if self.active != Some(ix) || self.presented.thread.as_deref() != Some(thread) {
@@ -415,7 +402,7 @@ impl Ide {
     /// Show the project at `ix` with the workspace the thread of `binding` works in,
     /// opened the first time; remembered. Nothing changes when it cannot be opened.
     pub fn select_thread(&mut self, ix: usize, binding: &ThreadBinding) -> anyhow::Result<()> {
-        let owner = self.projects.get(ix).ok_or_else(|| anyhow::anyhow!("No project {ix}"))?.chat_project();
+        let owner = self.projects.get(ix).ok_or_else(|| anyhow::anyhow!("No project {ix}"))?.reference();
         let resolved = self.resolve_now(WorkspaceRequest::Bound { owner, binding: Box::new(binding.clone()) })?;
         self.present(&resolved)
     }
@@ -490,7 +477,6 @@ impl Ide {
 #[cfg(test)]
 pub(super) mod tests {
     use std::path::{Path, PathBuf};
-    use std::process::Command as Git;
 
     use super::{BindingState, ThreadBinding, ThreadCheckout, WorkspaceKey, WorkspaceRequest};
     use crate::events::FrontendId;
@@ -500,30 +486,8 @@ pub(super) mod tests {
     use crate::plugin::fixture::{self, NotebookPlugin};
     use crate::plugin::{FOLDER_KIND, Plugins, Provisioning};
     use crate::runtime::{self, Model};
+    use crate::testing::{Scratch, git};
     use crate::workspace::{Command, Workspace, WorkspaceState as _};
-
-    /// A folder of its own for one test, removed when the test ends.
-    pub(in crate::ide) struct Scratch(pub(in crate::ide) PathBuf);
-
-    impl Scratch {
-        pub(in crate::ide) fn new(name: &str) -> Self {
-            let nonce = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap().as_nanos();
-            let dir = std::env::temp_dir().join(format!("code-code-thread-workspaces-{name}-{}-{nonce}", std::process::id()));
-            std::fs::create_dir_all(&dir).unwrap();
-            Self(paths::canonical(&dir).unwrap())
-        }
-    }
-
-    impl Drop for Scratch {
-        fn drop(&mut self) {
-            let _ = std::fs::remove_dir_all(&self.0);
-        }
-    }
-
-    pub(in crate::ide) fn git(dir: &Path, args: &[&str]) {
-        let output = Git::new("git").arg("-C").arg(dir).args(["-c", "user.name=me", "-c", "user.email=me@here"]).args(args).output().unwrap();
-        assert!(output.status.success(), "git {args:?}: {}", String::from_utf8_lossy(&output.stderr));
-    }
 
     /// A repository on `main` whose folder `app` holds `lib.rs`, and a worktree of it
     /// on its own branch beside it, made as the chat's host makes a thread's.
@@ -679,7 +643,7 @@ pub(super) mod tests {
         let first = ide.update(|ide| ide.thread_workspace(ix, &in_checkout("t", &path, &w1, 1))).unwrap();
         edit(&first, &w1.worktree.join("app").join("lib.rs"));
 
-        let owner = ide.read().projects()[ix].chat_project();
+        let owner = ide.read().projects()[ix].reference();
         assert!(ide.read().presents(&owner, "t", 1));
         ide.update(|ide| ide.select_thread(ix, &in_checkout("t", &path, &w2, 2))).unwrap();
         assert!(!ide.read().presents(&owner, "t", 1) && ide.read().presents(&owner, "t", 2), "the thread moved since");
@@ -740,7 +704,7 @@ pub(super) mod tests {
         let (app, checkout) = repository(&scratch);
         let ide = Ide::in_memory(Plugins::new(Vec::new(), Vec::new()));
         let (ix, path) = opened(&ide, &app);
-        let owner = ide.read().projects()[ix].chat_project();
+        let owner = ide.read().projects()[ix].reference();
         ide.update(|ide| ide.show_original(ix)).unwrap();
 
         let request = WorkspaceRequest::Bound { owner, binding: Box::new(in_checkout("t1", &path, &checkout, 1)) };
@@ -767,7 +731,7 @@ pub(super) mod tests {
         ide.update(|ide| {
             let ticket = ide.begin_selection();
             let request = WorkspaceRequest::Bound {
-                owner: ide.projects()[ix].chat_project(),
+                owner: ide.projects()[ix].reference(),
                 binding: Box::new(in_checkout("t", &path, &checkout, 1)),
             };
             let resolved = ide.resolve_now(request).unwrap();
@@ -787,7 +751,7 @@ pub(super) mod tests {
         let (app, checkout) = repository(&scratch);
         let ide = Ide::in_memory(Plugins::new(Vec::new(), Vec::new()));
         let (ix, path) = opened(&ide, &app);
-        let owner = ide.read().projects()[ix].chat_project();
+        let owner = ide.read().projects()[ix].reference();
         let ready = in_checkout("t", &path, &checkout, 1);
         let saved = ide
             .update(|ide| {

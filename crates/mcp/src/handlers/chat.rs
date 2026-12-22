@@ -287,29 +287,12 @@ mod tests {
     use code_code_core::plugin::view::FormValues;
     use code_code_core::plugin::{Plugins, Provisioning};
     use code_code_core::runtime::{self, Model};
+    use code_code_core::testing::{Scratch, git};
     use serde_json::{Value, json};
 
     use super::super::target::{Asker, Route, Target};
     use super::{new_thread_of, send_chat_message};
     use crate::{Tool, ToolArgs, ToolId};
-
-    /// A folder of its own for one test, removed when the test ends.
-    struct Scratch(std::path::PathBuf);
-
-    impl Scratch {
-        fn new(name: &str) -> Self {
-            let nonce = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap().as_nanos();
-            let dir = std::env::temp_dir().join(format!("code-code-chat-workspaces-{name}-{}-{nonce}", std::process::id()));
-            std::fs::create_dir_all(&dir).unwrap();
-            Self(dir)
-        }
-    }
-
-    impl Drop for Scratch {
-        fn drop(&mut self) {
-            let _ = std::fs::remove_dir_all(&self.0);
-        }
-    }
 
     /// What a call of `tool` with `args` from a client of no thread acts on.
     fn target_of(ide: &Model<Ide>, tool: Tool, args: &ToolArgs) -> anyhow::Result<Target> {
@@ -334,9 +317,8 @@ mod tests {
     #[test]
     fn an_agents_new_thread_of_a_git_project_works_in_its_checkout_unless_it_asks_for_a_worktree() {
         let scratch = Scratch::new("git");
-        let git = |args: &[&str]| assert!(std::process::Command::new("git").arg("-C").arg(&scratch.0).args(["-c", "user.name=me", "-c", "user.email=me@here"]).args(args).status().unwrap().success());
-        git(&["init", "-q", "-b", "develop"]);
-        git(&["commit", "-q", "--allow-empty", "-m", "first"]);
+        git(&scratch.0, &["init", "-q", "-b", "develop"]);
+        git(&scratch.0, &["commit", "-q", "--allow-empty", "-m", "first"]);
         let ide = Ide::in_memory(Plugins::new(Vec::new(), Vec::new()));
         ide.update(|ide| ide.open_project(scratch.0.clone())).unwrap();
 
@@ -368,7 +350,7 @@ mod tests {
         let ide = Ide::in_memory(Plugins::new(Vec::new(), Vec::new()));
         let ix = ide.update(|ide| ide.open_project(first.0.clone())).unwrap().index;
         let other = ide.update(|ide| ide.open_project(second.0.clone())).unwrap().index;
-        let owner = ide.read().projects()[ix].chat_project();
+        let owner = ide.read().projects()[ix].reference();
         let pending = bindings::person_thread(&ide, ix).unwrap();
         ide.update(|ide| ide.move_project(ix, other));
         let Proposal::Made(made) = runtime::block_on(pending).unwrap() else {
@@ -376,7 +358,7 @@ mod tests {
         };
         assert_eq!(made.binding.project_path, owner.path.to_string_lossy());
 
-        let ix = ide.read().owner_index(&owner).unwrap();
+        let ix = ide.read().index_of(&owner).unwrap();
         let pending = bindings::person_thread(&ide, ix).unwrap();
         ide.update(|ide| ide.close_local_project(ix, true)).unwrap();
         ide.update(|ide| ide.open_project(first.0.clone())).unwrap();
@@ -386,9 +368,8 @@ mod tests {
     #[test]
     fn a_persons_new_thread_of_a_git_project_works_in_it_pinned_and_unpinned_without_a_branch() {
         let scratch = Scratch::new("person");
-        let git = |args: &[&str]| assert!(std::process::Command::new("git").arg("-C").arg(&scratch.0).args(["-c", "user.name=me", "-c", "user.email=me@here"]).args(args).status().unwrap().success());
-        git(&["init", "-q", "-b", "develop"]);
-        git(&["commit", "-q", "--allow-empty", "-m", "first"]);
+        git(&scratch.0, &["init", "-q", "-b", "develop"]);
+        git(&scratch.0, &["commit", "-q", "--allow-empty", "-m", "first"]);
         let ide = Ide::in_memory(Plugins::new(Vec::new(), Vec::new()));
         let ix = ide.update(|ide| ide.open_project(scratch.0.clone())).unwrap().index;
         let proposed = || match runtime::block_on(bindings::person_thread(&ide, ix).unwrap()).unwrap() {
@@ -400,7 +381,7 @@ mod tests {
         assert_eq!((made.binding.choice.as_str(), made.binding.provisioning.as_str(), made.pinned), ("local", loft_protocol::REUSE_ORIGINAL, true));
         assert!(made.binding.request_id.is_empty());
 
-        git(&["checkout", "-q", "--detach"]);
+        git(&scratch.0, &["checkout", "-q", "--detach"]);
         let made = proposed();
         assert_eq!((made.binding.choice.as_str(), made.pinned), ("local", false));
     }

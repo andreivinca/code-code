@@ -65,7 +65,7 @@ impl Ide {
             anyhow::ensure!(workspace.dirty_count() == 0, "Save or discard this project's unsaved files before switching worktrees");
             anyhow::ensure!(workspace.run_state() == RunState::Idle, "Stop this project's build or running apps before switching worktrees");
         }
-        let existing = self.projects.iter().position(|project| paths::same_path(&project.path, &target.path));
+        let existing = self.index_here(&target.path);
         let index = if let Some(existing) = existing {
             self.loaded_workspace(existing)?;
             self.detach_project(source);
@@ -87,47 +87,30 @@ impl Ide {
 mod tests {
     use std::fs;
     use std::path::{Path, PathBuf};
-    use std::process::Command;
 
     use super::target;
+    use crate::ide::Ide;
     use crate::paths;
+    use crate::plugin::Plugins;
+    use crate::testing::{RemoteStub, Scratch, git};
 
     struct Repository {
-        base: PathBuf,
+        base: Scratch,
         main: PathBuf,
         feature: PathBuf,
     }
 
-    fn run(dir: &Path, args: &[&str]) {
-        let output = Command::new("git").arg("-C").arg(dir).args(args).output().unwrap();
-        assert!(output.status.success(), "git {args:?}: {}", String::from_utf8_lossy(&output.stderr));
-    }
-
     impl Repository {
         fn new() -> Self {
-            let nonce = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap().as_nanos();
-            let base = std::env::temp_dir().join(format!("code-code-switch-worktree-{}-{nonce}", std::process::id()));
-            let main = base.join("main");
-            let feature = base.join("feature");
+            let base = Scratch::new("switch-worktree");
+            let (main, feature) = (base.0.join("main"), base.0.join("feature"));
             fs::create_dir_all(main.join("src")).unwrap();
             fs::write(main.join("src").join("App.slnx"), "<Solution />").unwrap();
-            run(&main, &["init", "-q", "-b", "main"]);
-            run(&main, &["add", "."]);
-            run(&main, &["-c", "user.name=test", "-c", "user.email=test@example.invalid", "commit", "-q", "-m", "fixture"]);
-            run(&main, &["worktree", "add", "-q", "-b", "feature", feature.to_str().unwrap()]);
-            Self {
-                base: paths::canonical(&base).unwrap(),
-                main: paths::canonical(&main).unwrap(),
-                feature: paths::canonical(&feature).unwrap(),
-            }
-        }
-    }
-
-    impl Drop for Repository {
-        fn drop(&mut self) {
-            let temp = paths::canonical(&std::env::temp_dir()).unwrap();
-            assert!(self.base.starts_with(&temp) && self.base != temp);
-            let _ = fs::remove_dir_all(&self.base);
+            git(&main, &["init", "-q", "-b", "main"]);
+            git(&main, &["add", "."]);
+            git(&main, &["commit", "-q", "-m", "fixture"]);
+            git(&main, &["worktree", "add", "-q", "-b", "feature", feature.to_str().unwrap()]);
+            Self { base, main, feature }
         }
     }
 
@@ -149,12 +132,26 @@ mod tests {
     fn rejects_foreign_directories_and_missing_counterparts_without_modifying_the_source() {
         let repo = Repository::new();
         let source = repo.main.join("src").join("App.slnx");
-        let foreign = repo.base.join("foreign");
+        let foreign = repo.base.0.join("foreign");
         fs::create_dir_all(&foreign).unwrap();
         assert!(target(&source, &foreign).is_err());
         assert!(target(&source, &repo.feature.join("src")).is_err());
         fs::remove_file(repo.feature.join("src").join("App.slnx")).unwrap();
         assert!(target(&source, &repo.feature).is_err());
         assert_eq!(fs::read_to_string(source).unwrap(), "<Solution />");
+    }
+
+    #[test]
+    fn a_project_of_another_machine_at_the_same_path_is_not_the_worktree_to_show() {
+        let repo = Repository::new();
+        let ide = Ide::in_memory(Plugins::new(Vec::new(), Vec::new()));
+        let feature = repo.feature.join("src");
+        ide.update(|ide| {
+            ide.open_project(repo.main.join("src")).unwrap();
+            ide.add_remote_projects("remote", vec![RemoteStub::project("workpc", &feature.to_string_lossy())]).unwrap();
+            let switch = ide.switch_project_worktree(0, &repo.feature).unwrap();
+            assert_eq!((switch.index, switch.changed, switch.reused_existing), (0, true, false));
+            assert!(ide.projects()[0].is(None, &feature) && ide.projects()[1].is(Some("workpc"), &feature));
+        });
     }
 }

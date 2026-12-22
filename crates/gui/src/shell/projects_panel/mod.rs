@@ -127,7 +127,7 @@ impl ProjectsPanel {
                 let machine = p.remote().map(|remote| remote.location());
                 let dir = p.dir().to_string_lossy().to_string();
                 let elsewhere = ide.chat_threads_elsewhere(machine.as_deref(), &dir);
-                let owner = ChatOwner::Project(p.chat_project().path);
+                let owner = ChatOwner::Project(p.reference().path);
                 let active = ChatActiveThreads::new(engine.clone(), machine.clone(), dir, owner).list();
                 Row {
                     ix,
@@ -140,7 +140,7 @@ impl ProjectsPanel {
                     threads: self.agents.dots(p, agent_chat_ui::active::ThreadSet::Active, &active, &elsewhere, cx),
                     collapsed: ide.thread_rows_collapsed(ix),
                     selected: ide.selected_thread().filter(|_| ide.active() == Some(ix)).map(|thread| ThreadId(thread.to_string())),
-                    owner: p.chat_project(),
+                    owner: p.reference(),
                     machine,
                     editable: ide.is_editable(ix),
                 }

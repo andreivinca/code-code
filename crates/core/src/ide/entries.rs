@@ -11,13 +11,22 @@ use crate::handle::WorkspaceHandle;
 use crate::paths;
 use crate::plugin::remote::{RemoteMachine, RemoteProject, RemoteWorkspace, own_name};
 use crate::runtime::Model;
-use crate::state::{ChatProject, SavedProject, SavedRemote};
+use crate::state::{SavedProject, SavedRemote};
 use crate::workspace::Workspace;
 
 use super::thread_workspaces::WorkspaceRegistry;
 
 /// The generation the next project entry gets.
 static NEXT_GENERATION: AtomicU64 = AtomicU64::new(1);
+
+/// Which project of the list is meant, however the list changes: its path on its machine.
+#[derive(Debug, Clone, PartialEq, Eq, Hash)]
+pub struct ProjectRef {
+    /// Its path; where it runs, for a remote project.
+    pub path: PathBuf,
+    /// The machine it runs on; `None` for this one.
+    pub machine: Option<String>,
+}
 
 /// A project of the list, and its workspace once loaded.
 pub struct ProjectEntry {
@@ -130,9 +139,19 @@ impl ProjectEntry {
         self.remote().map(|remote| remote.location())
     }
 
-    /// The project as the chat keeps it: its path on its machine.
-    pub fn chat_project(&self) -> ChatProject {
-        ChatProject { path: self.path.clone(), machine: self.machine() }
+    /// Whether it runs on `machine` (this one for `None`).
+    pub fn is_on(&self, machine: Option<&str>) -> bool {
+        self.machine().as_deref() == machine
+    }
+
+    /// Whether it is the project at `path` of `machine` (this one for `None`).
+    pub fn is(&self, machine: Option<&str>, path: &Path) -> bool {
+        self.is_on(machine) && paths::same_path(&self.path, path)
+    }
+
+    /// What names it, however the list changes.
+    pub fn reference(&self) -> ProjectRef {
+        ProjectRef { path: self.path.clone(), machine: self.machine() }
     }
 
     /// Which opening of the project this is ([`ProjectEntry::generation`]).

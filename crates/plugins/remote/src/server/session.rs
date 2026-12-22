@@ -531,8 +531,7 @@ impl Session {
 
     /// Where the project of this machine at `path` is in the list.
     fn project_index(&self, ide: &Model<Ide>, path: &Path) -> anyhow::Result<usize> {
-        let ix = ide.read().projects().iter().position(|p| !p.is_remote() && same_path(p.path(), path));
-        ix.ok_or_else(|| anyhow::anyhow!("No project {} is open there", path.display()))
+        ide.read().index_here(path).ok_or_else(|| anyhow::anyhow!("No project {} is open there", path.display()))
     }
 
     fn list_directory(&self, path: Option<PathBuf>) -> anyhow::Result<Response> {
