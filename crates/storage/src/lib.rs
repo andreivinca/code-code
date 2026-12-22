@@ -47,6 +47,8 @@ pub fn write_document(path: &Path, bytes: &[u8], permissions: Option<Permissions
     replace(path, bytes, &mut builder, permissions)
 }
 
+/// Put the complete file in the destination's place. On Windows, tempfile's `persist` fails while
+/// the destination is open elsewhere, as it is for a moment in another writer; `rename` does not.
 fn replace(path: &Path, bytes: &[u8], builder: &mut Builder<'_, '_>, permissions: Option<Permissions>) -> io::Result<()> {
     let parent = path.parent().ok_or(io::ErrorKind::InvalidInput)?;
     let mut file = partial_file(parent, builder)?;
@@ -55,8 +57,10 @@ fn replace(path: &Path, bytes: &[u8], builder: &mut Builder<'_, '_>, permissions
         file.as_file().set_permissions(permissions)?;
     }
     file.as_file().sync_all()?;
-    file.persist(path).map_err(|error| error.error)?;
-    Ok(())
+    let (_, partial) = file.keep()?;
+    std::fs::rename(&partial, path).inspect_err(|_| {
+        let _ = std::fs::remove_file(&partial);
+    })
 }
 
 #[cfg(test)]
@@ -87,6 +91,18 @@ mod tests {
             }
         });
         assert!(versions.contains(&std::fs::read(path).unwrap()));
+        assert_eq!(std::fs::read_dir(dir.path()).unwrap().count(), 1);
+    }
+
+    #[test]
+    fn a_file_open_elsewhere_is_replaced() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("settings");
+        write_private(&path, b"old").unwrap();
+        let reader = std::fs::File::open(&path).unwrap();
+        write_private(&path, b"new").unwrap();
+        assert_eq!(std::io::read_to_string(reader).unwrap(), "old");
+        assert_eq!(std::fs::read(&path).unwrap(), b"new");
         assert_eq!(std::fs::read_dir(dir.path()).unwrap().count(), 1);
     }
 
