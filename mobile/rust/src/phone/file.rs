@@ -163,7 +163,9 @@ impl FileScreen {
             Shown::File(file) => return file.controls(&self.path, &self.zoom, p, cx),
             _ => {}
         }
-        let Source::Diff { lines, .. } = self.source else { return None };
+        let Source::Diff { lines, .. } = self.source else {
+            return None;
+        };
         let view = ui::header_button("view-file", IconName::File, "View file", p)
             .disabled(matches!(&self.shown, Shown::Diff { info, .. } if info.deleted))
             .on_click(cx.listener(|this, _, _, cx| {
@@ -177,7 +179,11 @@ impl FileScreen {
             .size(TOUCH_TARGET).disabled(lines == 0).on_click(cx.listener(|this, _, window, cx| this.adjust(-1, window, cx)));
         let more = ui::round_button("context-more", Symbol::ADD, "More context lines", p.elevated)
             .size(TOUCH_TARGET).disabled(lines == u16::MAX).on_click(cx.listener(|this, _, window, cx| this.adjust(1, window, cx)));
-        let count = div().text_color(if self.reading.is_some() { p.muted_foreground } else { p.foreground }).child(lines.to_string());
+        let count = div().text_color(if self.reading.is_some() {
+            p.muted_foreground
+        } else {
+            p.foreground
+        }).child(lines.to_string());
         Some(h_flex().flex_none().gap_2().child(less).child(count).child(more).child(view).into_any_element())
     }
 
@@ -247,7 +253,11 @@ mod tests {
             for phase in [TouchPhase::Started, TouchPhase::Moved, TouchPhase::Ended] {
                 cx.simulate_event(ScrollEvent {
                     position: point(px(150.), px(150.)),
-                    delta: ScrollDelta::Pixels(if phase == TouchPhase::Moved { point(px(x), px(y)) } else { point(px(0.), px(0.)) }),
+                    delta: ScrollDelta::Pixels(if phase == TouchPhase::Moved {
+                        point(px(x), px(y))
+                    } else {
+                        point(px(0.), px(0.))
+                    }),
                     modifiers: Modifiers::none(),
                     touch_phase: phase,
                     source: ScrollSource::Touch,

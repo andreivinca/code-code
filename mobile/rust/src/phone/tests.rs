@@ -187,7 +187,11 @@ impl Fixture {
         let id = id.into();
         let deadline = Instant::now() + PATIENCE;
         while self.shows(&id, cx) == gone {
-            assert!(Instant::now() < deadline, "{id:?} didn't {} in time", if gone { "go" } else { "show" });
+            assert!(Instant::now() < deadline, "{id:?} didn't {} in time", if gone {
+                "go"
+            } else {
+                "show"
+            });
             std::thread::sleep(Duration::from_millis(10));
         }
     }
@@ -3039,7 +3043,9 @@ fn chat_header_counts_active_threads_across_projects_lead_and_machines_with_the_
                 window.render_frame(cx);
                 window.find("active-threads").label().map(str::to_owned)
             }).unwrap();
-            if label.as_deref() == Some(&expected) { break; }
+            if label.as_deref() == Some(&expected) {
+                break;
+            }
             assert!(Instant::now() < deadline, "expected {expected}, got {label:?}");
             std::thread::sleep(Duration::from_millis(10));
         }
@@ -3598,7 +3604,11 @@ fn notification_queue_distinguishes_the_same_request_id_on_two_machines(cx: &mut
     let remaining = cx.update_window(fixture.window, |_, window, _| {
         let label = window.find("request-open").label().unwrap().to_owned();
         assert!(!label.contains("1/2"), "{label}");
-        if label.contains("Second") { second.id.clone() } else { fixture.profile.id.clone() }
+        if label.contains("Second") {
+            second.id.clone()
+        } else {
+            fixture.profile.id.clone()
+        }
     }).unwrap();
     fixture.tap("request-open", cx);
     fixture.wait(approval, false, cx);

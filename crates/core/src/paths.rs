@@ -136,7 +136,11 @@ pub fn spelled_join(dir: &str, rel: &str) -> String {
     if whole {
         return rel.to_owned();
     }
-    let separator = if dir.contains('\\') && !dir.contains('/') { '\\' } else { '/' };
+    let separator = if dir.contains('\\') && !dir.contains('/') {
+        '\\'
+    } else {
+        '/'
+    };
     format!("{}{separator}{rel}", dir.trim_end_matches(['/', '\\']))
 }
 

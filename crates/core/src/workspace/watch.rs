@@ -132,7 +132,9 @@ impl Workspace {
     // Separate from the language refresh: a Cargo.toml edit must not
     // supersede an in-flight Makefile edit in the same directory.
     pub(super) fn refresh_make(&mut self) {
-        let Some(project) = self.project.as_mut() else { return };
+        let Some(project) = self.project.as_mut() else {
+            return;
+        };
         if !project.model().has_terminals() {
             return;
         }

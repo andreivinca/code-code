@@ -664,7 +664,9 @@ mod tests {
         let host = host.restarted().await;
         let other = Host::new().await;
         for (host, expected) in [(&host, Some("last")), (&other, None)] {
-            let Response::Json { value } = host.core.handle(Request::GetSettings).await.unwrap() else { panic!() };
+            let Response::Json { value } = host.core.handle(Request::GetSettings).await.unwrap() else {
+                panic!()
+            };
             assert_eq!(value[key]["model"].as_str(), expected);
         }
     }

@@ -117,7 +117,9 @@ impl TerminalScreen {
     }
 
     fn close(&mut self, cx: &mut Context<Self>) {
-        let (Some(seen), None) = (self.seen.clone(), &self.closing) else { return };
+        let (Some(seen), None) = (self.seen.clone(), &self.closing) else {
+            return;
+        };
         let (target, id) = (self.target.clone(), self.terminal.id.clone());
         let closing = self.machine.read(cx).change(&seen, move |session| tools::close_terminal(session, target, id));
         self.closing = Some(cx.spawn(async move |this, cx| {
@@ -151,8 +153,16 @@ impl TerminalScreen {
         h_flex().flex_none().w_full().h(p.touch).bg(p.elevated).children(keys.map(|(key, label)| {
             let active = key == "ctrl" && self.control;
             h_flex().id(SharedString::from(format!("terminal-{key}"))).flex_1().h_full().justify_center()
-                .text_color(if active { p.background } else { p.foreground })
-                .bg(if active { p.accent } else { p.elevated })
+                .text_color(if active {
+                    p.background
+                } else {
+                    p.foreground
+                })
+                .bg(if active {
+                    p.accent
+                } else {
+                    p.elevated
+                })
                 .active(|d| d.opacity(0.65)).child(label)
                 .on_click(cx.listener(move |this, _, window, cx| {
                     this.focus.focus(window, cx);
@@ -226,7 +236,9 @@ impl Render for TerminalScreen {
                 this.scroll += f32::from(event.delta.pixel_delta(px(LINE_HEIGHT)).y) / LINE_HEIGHT;
                 let rows = this.scroll.trunc() as i32;
                 this.scroll -= rows as f32;
-                if rows != 0 { this.act(TerminalAction::Scroll(rows), cx); }
+                if rows != 0 {
+                    this.act(TerminalAction::Scroll(rows), cx);
+                }
                 cx.stop_propagation();
             }))
             .child(style.draw(self.grid.clone(), self.focus.is_focused(window))).child(input).test_support();

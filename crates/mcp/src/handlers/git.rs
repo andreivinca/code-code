@@ -67,7 +67,11 @@ async fn changes_of(workspace: &Model<Workspace>, with_diffs: bool, with_version
                 if let Some(lines) = context {
                     entry["context_lines"] = json!(lines);
                 }
-                let shown = if path.is_some() { git::diff_preview(diff) } else { diff.as_str() };
+                let shown = if path.is_some() {
+                    git::diff_preview(diff)
+                } else {
+                    diff.as_str()
+                };
                 entry["diff"] = json!(shown);
                 if shown.len() < diff.len() {
                     entry["diff_truncated"] = json!(true);

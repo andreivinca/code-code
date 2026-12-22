@@ -16,7 +16,9 @@ struct Change {
 
 impl Workspace {
     pub(super) fn refresh_paths(&mut self, paths: &[&Path]) {
-        let Some(project) = &self.project else { return };
+        let Some(project) = &self.project else {
+            return;
+        };
         let root = project.dir().to_owned();
         // Never supersede a pending scan with a patch that assumes its results.
         if self.scanning || paths.len() > 128 || self.explorer.as_ref().is_none_or(|tree| tree.id != explorer::dir_id(&root))
@@ -55,7 +57,9 @@ impl Workspace {
                     return;
                 }
                 w.scanning = false;
-                let Some(tree) = w.explorer.as_mut() else { return };
+                let Some(tree) = w.explorer.as_mut() else {
+                    return;
+                };
                 w.ignored_files.retain(|p| !changes.iter().any(|change| p.starts_with(&change.path)));
                 w.ignored_files.extend(files);
                 for change in changes {

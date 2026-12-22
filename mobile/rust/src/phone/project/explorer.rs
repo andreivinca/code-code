@@ -123,7 +123,11 @@ impl ExplorerView {
         };
         let mut rows = Vec::new();
         for row in &shown.children {
-            let icon = if row.is_file() { IconName::File } else { IconName::Folder };
+            let icon = if row.is_file() {
+                IconName::File
+            } else {
+                IconName::Folder
+            };
             let detail = row.children_count.map(|count| count.to_string()).unwrap_or_default();
             let opened = row.clone();
             let id = SharedString::from(format!("explorer-{}", row.label));

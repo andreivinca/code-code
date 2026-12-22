@@ -57,7 +57,11 @@ fn summary(request: &RuntimeRequest) -> SharedString {
     // multi-line script for a single line of preview.
     let text = text.filter(|s| !s.trim().is_empty()).unwrap_or(&request.title);
     let mut chars = text.trim().chars();
-    let mut line: String = chars.by_ref().take(160).map(|c| if c.is_control() { ' ' } else { c }).collect();
+    let mut line: String = chars.by_ref().take(160).map(|c| if c.is_control() {
+        ' '
+    } else {
+        c
+    }).collect();
     if chars.next().is_some() {
         line.push('…');
     }
@@ -73,14 +77,26 @@ impl Phone {
         let mut notices = Vec::new();
         for profile in fleet.profiles().machines() {
             let id = &profile.id;
-            let Some(machine) = fleet.connected(id) else { continue };
-            let Connection::Connected { session, projects } = machine.read(cx).connection() else { continue };
-            let Some(store) = agents.store(id) else { continue };
+            let Some(machine) = fleet.connected(id) else {
+                continue;
+            };
+            let Connection::Connected { session, projects } = machine.read(cx).connection() else {
+                continue;
+            };
+            let Some(store) = agents.store(id) else {
+                continue;
+            };
             let store = store.read(cx);
             for request in store.pending_requests() {
-                if chats.dismissed(id, request.id.as_str()) { continue; }
-                let Some(thread) = store.workspace.thread(&request.thread_id) else { continue };
-                let Some(folder) = store.workspace.projects.iter().find(|p| p.id == thread.project_id) else { continue };
+                if chats.dismissed(id, request.id.as_str()) {
+                    continue;
+                }
+                let Some(thread) = store.workspace.thread(&request.thread_id) else {
+                    continue;
+                };
+                let Some(folder) = store.workspace.projects.iter().find(|p| p.id == thread.project_id) else {
+                    continue;
+                };
                 let root = Path::new(&folder.root_path);
                 let project = projects.iter().find(|p| {
                     same_path(root, &p.dir) && thread.belongs_to_project(&p.path.to_string_lossy(), Some(&p.kind))
@@ -111,7 +127,9 @@ impl Phone {
     }
 
     fn open_notice(&mut self, key: &SharedString, window: &mut Window, cx: &mut Context<Self>) {
-        let Some(notice) = self.notices.iter().find(|n| n.key == *key && n.state != State::Dismissed) else { return };
+        let Some(notice) = self.notices.iter().find(|n| n.key == *key && n.state != State::Dismissed) else {
+            return;
+        };
         let (place, thread) = (notice.place.clone(), notice.request.thread_id.clone());
         self.dismiss_notice(key, cx);
         if window.has_active_dialog(cx) {
@@ -124,8 +142,12 @@ impl Phone {
     }
 
     fn approve_notice(&mut self, key: &SharedString, decision: DecisionKind, cx: &mut Context<Self>) {
-        let Some(n) = self.notices.iter_mut().find(|n| n.key == *key && n.state == State::Ready) else { return };
-        let Some(store) = self.home.read(cx).agents.store(n.place.machine()).cloned() else { return };
+        let Some(n) = self.notices.iter_mut().find(|n| n.key == *key && n.state == State::Ready) else {
+            return;
+        };
+        let Some(store) = self.home.read(cx).agents.store(n.place.machine()).cloned() else {
+            return;
+        };
         // Recheck the live host and the exact options of the displayed request.
         if !approvals(&n.request).any(|d| d == decision) || !store.read(cx).pending_requests().any(|r| r == &n.request) {
             return;
@@ -138,7 +160,11 @@ impl Phone {
         cx.notify();
         request_in(&store, body, cx, move |phone, result, cx| {
             if let Some(n) = phone.notices.iter_mut().find(|n| n.key == key && n.state == State::Sending) {
-                n.state = if result.is_ok() { State::Dismissed } else { State::Failed };
+                n.state = if result.is_ok() {
+                    State::Dismissed
+                } else {
+                    State::Failed
+                };
                 cx.notify();
             }
         });
@@ -186,7 +212,11 @@ impl Phone {
             RequestKind::Plan => "Review plan",
             _ => "Permission",
         };
-        let heading = if count > 1 { format!("{kind} (1/{count})") } else { kind.to_owned() };
+        let heading = if count > 1 {
+            format!("{kind} (1/{count})")
+        } else {
+            kind.to_owned()
+        };
         let detail = match n.state {
             State::Failed => "Approval failed. Tap to review in chat.".into(),
             State::Sending => "Sending approval…".into(),

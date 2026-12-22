@@ -290,7 +290,11 @@ impl WorkInPicker {
             return (back, px(448.));
         }
         let confirm = snap.is_some_and(|s| s.confirm.is_some());
-        (header, px(if confirm { 304. } else { 244. }))
+        (header, px(if confirm {
+            304.
+        } else {
+            244.
+        }))
     }
 
     /// The menu: the project's checkout, then the worktree, the one the thread has or
@@ -469,7 +473,11 @@ impl WorkInPicker {
                 .map(|path| {
                     let said = format!("in {}", folder_name(path));
                     div().text_xs().when(phone, sheet_detail)
-                        .text_color(if phone { p.muted_foreground } else { p.faint_foreground }).child(said)
+                        .text_color(if phone {
+                            p.muted_foreground
+                        } else {
+                            p.faint_foreground
+                        }).child(said)
                 });
             let parts = [Part::new(IconName::GitBranch, &branch.name)];
             let choice = Choice {
@@ -694,7 +702,11 @@ fn choice_button(choice: Choice, p: &Palette, click: impl Fn(&gpui_kit::ClickEve
         note,
         opens,
     } = choice;
-    let icon = |name| if phone { Icon::new(name).with_size(px(16.)) } else { Icon::new(name).xsmall() };
+    let icon = |name| if phone {
+        Icon::new(name).with_size(px(16.))
+    } else {
+        Icon::new(name).xsmall()
+    };
     let parts = parts.iter().enumerate().map(|(ix, part)| {
         let copied = part.copied.clone();
         let copy = div()

@@ -41,7 +41,11 @@ impl WorkspaceView {
         } else {
             modifiers.shift
         };
-        self.show_threads(Some(if shift { -1 } else { 1 }), window, cx);
+        self.show_threads(Some(if shift {
+            -1
+        } else {
+            1
+        }), window, cx);
     }
 
     pub(super) fn show_threads(&mut self, step: Option<isize>, window: &mut Window, cx: &mut Context<Self>) {

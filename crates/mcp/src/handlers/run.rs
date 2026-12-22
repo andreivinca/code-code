@@ -42,7 +42,11 @@ async fn start_apps(restart: bool, target: &Target, args: &ToolArgs) -> anyhow::
     workspace.update(|w| {
         w.select_run_options(&options)?;
         let debug = args.flag("debug", false);
-        let result = if restart { w.restart_with(debug) } else { w.start(debug) };
+        let result = if restart {
+            w.restart_with(debug)
+        } else {
+            w.start(debug)
+        };
         if debug && result.is_ok() {
             w.remember_debug_owner(target.editor());
         }

@@ -199,7 +199,9 @@ impl ScriptedMachine {
 
     #[cfg(test)]
     pub fn navigate(&self, path: &Path, line: usize, column: usize) -> bool {
-        let Some((watch, out)) = self.inner.lock().navigation.take() else { return false };
+        let Some((watch, out)) = self.inner.lock().navigation.take() else {
+            return false;
+        };
         say(&out, &ServerMessage::Navigate { watch, path: path.to_owned(), line, column });
         true
     }
@@ -626,7 +628,11 @@ impl ScriptedMachine {
                 Ok(json!({ "files": files, "total_matches": total, "truncated": false }))
             }
             "get_status" if api => {
-                let mut run = json!({ "state": if state.running { "running" } else { "idle" }, "starts": PROJECT, "how": "cargo run" });
+                let mut run = json!({ "state": if state.running {
+                    "running"
+                } else {
+                    "idle"
+                }, "starts": PROJECT, "how": "cargo run" });
                 if let Some(task) = &state.make_task {
                     run["starts"] = json!(format!("make {task}"));
                     run["how"] = json!("Make");
@@ -822,7 +828,11 @@ fn say(out: &mpsc::UnboundedSender<Value>, message: &ServerMessage) {
 /// Rust project; the others are plain folders, which don't.
 fn project(dir: &Path) -> RemoteProjectInfo {
     let name = dir.file_name().map(|name| name.to_string_lossy().into_owned()).unwrap_or_default();
-    let kind = if name == PROJECT { API_KIND } else { kind_of(dir).unwrap_or(FOLDER_KIND) };
+    let kind = if name == PROJECT {
+        API_KIND
+    } else {
+        kind_of(dir).unwrap_or(FOLDER_KIND)
+    };
     RemoteProjectInfo { name, path: dir.to_path_buf(), dir: dir.to_path_buf(), kind: kind.into(), detail: "main".into() }
 }
 

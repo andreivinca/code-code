@@ -73,7 +73,11 @@ fn describe(name: String, host: String, port: String, user: String) -> Result<Pr
         "" => SSH_PORT,
         port => port.parse().map_err(|_| format!("{port} isn't a port."))?,
     };
-    let name = if name.is_empty() { host.clone() } else { name };
+    let name = if name.is_empty() {
+        host.clone()
+    } else {
+        name
+    };
     Ok(Profile { id: new_id(), name, host, port, user, fingerprint: None })
 }
 

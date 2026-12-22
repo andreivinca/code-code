@@ -44,14 +44,20 @@ impl Pull {
     /// GPUI sends the original touch position throughout a scroll. Decide
     /// ownership once, so reaching the top mid-scroll never closes the sheet.
     fn scroll(&mut self, event: &ScrollEvent, eligible: bool, height: Pixels, window: &mut Window, cx: &mut App) {
-        let ScrollDelta::Pixels(delta) = event.delta else { return };
+        let ScrollDelta::Pixels(delta) = event.delta else {
+            return;
+        };
         if self.close_at.is_some() || self.swipe.dismissing {
             cx.stop_propagation();
             return;
         }
         let mut phase = event.touch_phase;
         if phase == TouchPhase::Started {
-            self.gesture = if eligible { Gesture::Pending } else { Gesture::Idle };
+            self.gesture = if eligible {
+                Gesture::Pending
+            } else {
+                Gesture::Idle
+            };
         }
         match self.gesture {
             Gesture::Pending => {
@@ -126,9 +132,13 @@ pub fn has_bottom_sheet(window: &Window, cx: &App) -> bool {
 
 /// Close after a choice. The dismissal callback is reserved for cancelling.
 pub fn close_bottom_sheet(window: &mut Window, cx: &mut App) {
-    let Some(layer) = Root::read(window, cx).plugin::<SheetLayer>() else { return };
+    let Some(layer) = Root::read(window, cx).plugin::<SheetLayer>() else {
+        return;
+    };
     layer.update(cx, |layer, cx| {
-        let Some(active) = layer.0.take() else { return };
+        let Some(active) = layer.0.take() else {
+            return;
+        };
         if let Some(previous) = active.previous.and_then(|focus| focus.upgrade()).filter(|focus| focus.is_rendered(window)) {
             window.focus(&previous, cx);
         } else {
@@ -193,7 +203,11 @@ pub fn bottom_sheet<B: IntoElement>(
         let close_at = pull.borrow().close_at;
         let now = cx.background_executor().now();
         let visible = if cx.reduce_motion() {
-            if close_at.is_some() { 0. } else { 1. }
+            if close_at.is_some() {
+                0.
+            } else {
+                1.
+            }
         } else {
             let time = match close_at {
                 Some(end) => end.saturating_duration_since(now),
@@ -375,7 +389,11 @@ pub fn open_grouped_menu(
                         let content = h_flex()
                             .gap(px(14.))
                             .items_center()
-                            .text_color(if *danger { c.danger } else { c.foreground })
+                            .text_color(if *danger {
+                                c.danger
+                            } else {
+                                c.foreground
+                            })
                             .children(icon.clone().map(|icon| icon.with_size(px(20.))))
                             .child(div().flex_1().min_w_0().child(label.clone()));
                         (content.into_any_element(), *disabled, handler)
@@ -383,7 +401,11 @@ pub fn open_grouped_menu(
                     PopupMenuItem::ElementItem { render, disabled, handler, .. } => (render(window, cx), *disabled, handler),
                     PopupMenuItem::Submenu { .. } => continue,
                 };
-                height += ROW_HEIGHT + if rows.is_empty() { px(0.) } else { px(1.) };
+                height += ROW_HEIGHT + if rows.is_empty() {
+                    px(0.)
+                } else {
+                    px(1.)
+                };
                 let opens = matches!(item, PopupMenuItem::ElementItem { handler: Some(_), .. });
                 let row = sheet_row()
                     .when(disabled, |d| d.opacity(0.5))

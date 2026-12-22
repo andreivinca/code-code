@@ -95,14 +95,18 @@ impl TextFile {
 impl FileScreen {
     #[cfg(test)]
     pub(in crate::phone) fn cursor(&self, cx: &App) -> (u32, u32) {
-        let Shown::File(file) = &self.shown else { panic!("no source editor") };
+        let Shown::File(file) = &self.shown else {
+            panic!("no source editor")
+        };
         let pos = file.editor.read(cx).cursor_position();
         (pos.line, pos.character)
     }
 
     /// Serve the current editor contents on loopback only on a deliberate tap.
     fn open_page(&mut self, cx: &mut Context<Self>) {
-        let Shown::File(file) = &mut self.shown else { return };
+        let Shown::File(file) = &mut self.shown else {
+            return;
+        };
         let key = format!("file/{}/{}", self.machine.read(cx).profile().id, self.path);
         file.browser_error = match crate::pages::serve(&key, file.editor.read(cx).value().to_string(), cx) {
             Ok(url) => {

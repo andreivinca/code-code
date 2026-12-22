@@ -73,8 +73,16 @@ impl ChatView {
         let thread = store.selected_thread()?;
         let state = thread.read(cx);
         let model = state.model.as_ref()?;
-        let subagents = if actions.open_agent { subagents(model) } else { Vec::new() };
-        let artifacts = if actions.open_artifact { crate::artifacts::of_thread(model) } else { Vec::new() };
+        let subagents = if actions.open_agent {
+            subagents(model)
+        } else {
+            Vec::new()
+        };
+        let artifacts = if actions.open_artifact {
+            crate::artifacts::of_thread(model)
+        } else {
+            Vec::new()
+        };
         let changed = store.git().map(|git| git.changed_files).filter(|count| *count > 0);
         if subagents.is_empty() && artifacts.is_empty() && changed.is_none() && !actions.pages {
             return None;
@@ -143,14 +151,22 @@ impl ChatView {
         let mut shown = div().relative().flex_none().child(button);
         if unseen {
             let dot = div().absolute().right(px(2.))
-                .map(|dot| if p.phone { dot.bottom(px(3.)) } else { dot.top(px(2.)) })
+                .map(|dot| if p.phone {
+                    dot.bottom(px(3.))
+                } else {
+                    dot.top(px(2.))
+                })
                 .child(crate::items::pulsing_dot(7., p));
             if cx.reduce_motion() {
                 shown = shown.child(dot);
             } else {
                 let fill = p.accent;
                 let flash_surface = div().absolute().inset_0().map(|layer| {
-                    if p.phone { layer.rounded_full() } else { layer.rounded(px(8.)) }
+                    if p.phone {
+                        layer.rounded_full()
+                    } else {
+                        layer.rounded(px(8.))
+                    }
                 });
                 let flashing = flash_surface.with_animation(
                     ElementId::NamedChild(flash.clone().into(), "fill".into()),
@@ -158,7 +174,11 @@ impl ChatView {
                     move |layer, at| layer.bg(fill.opacity(crate::theme::GHOST_HOVER_OPACITY * flashed(at))),
                 );
                 let dot = dot.with_animation(ElementId::NamedChild(flash.into(), "dot".into()), Animation::new(FLASH), |dot, at| {
-                    dot.opacity(if at < 1. { 0. } else { 1. })
+                    dot.opacity(if at < 1. {
+                        0.
+                    } else {
+                        1.
+                    })
                 });
                 shown = shown.child(flashing).child(dot);
             }
@@ -285,7 +305,11 @@ fn work_menu(store: &Entity<AppStore>, thread_id: &ThreadId, shown: &Shown, p: &
         menu.push(PopupMenuItem::separator());
     }
     if !artifacts.is_empty() {
-        menu.push(PopupMenuItem::label(if p.phone { "Published" } else { "Artifacts" }));
+        menu.push(PopupMenuItem::label(if p.phone {
+            "Published"
+        } else {
+            "Artifacts"
+        }));
     }
     for artifact in artifacts {
         let (store, thread_id, title) = (store.clone(), thread_id.clone(), artifact.title.clone());
@@ -343,7 +367,11 @@ fn work_menu(store: &Entity<AppStore>, thread_id: &ThreadId, shown: &Shown, p: &
 
 fn menu_icon(name: IconName, p: &Palette) -> Icon {
     let icon = Icon::new(name);
-    if p.phone { icon.with_size(px(20.)) } else { icon.xsmall() }
+    if p.phone {
+        icon.with_size(px(20.))
+    } else {
+        icon.xsmall()
+    }
 }
 
 /// A row of the menu: `mark`, `title` (marked when `new`), and `detail` at its end.

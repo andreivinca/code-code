@@ -353,7 +353,11 @@ fn disk_state(digest: &mut Sha256, root: &Path, path: &str) -> Result<(), String
         field(digest, std::fs::read_link(&file).map_err(unreadable)?.as_os_str().as_encoded_bytes());
         return Ok(());
     }
-    field(digest, if executable(&metadata) { b"executable file" } else { b"file" });
+    field(digest, if executable(&metadata) {
+        b"executable file"
+    } else {
+        b"file"
+    });
     let mut reader = std::fs::File::open(&file).map_err(unreadable)?;
     let mut buffer = vec![0; 64 * 1024];
     let mut length: u64 = 0;

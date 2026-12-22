@@ -196,7 +196,11 @@ impl ProjectsPanel {
             })
         });
         panel_header::header(cx)
-            .pl(if back.is_some() { px(4.) } else { px(12.) })
+            .pl(if back.is_some() {
+                px(4.)
+            } else {
+                px(12.)
+            })
             .pr_2()
             .gap_1()
             .text_sm()

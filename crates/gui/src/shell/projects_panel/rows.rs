@@ -109,12 +109,18 @@ fn thread_tooltip(shell: &WeakEntity<Shell>, owner: &ChatProject, thread: &Activ
                 let request = Request::CountThreadChanges { thread_ids: vec![id.clone()] };
                 let source = store.downgrade();
                 request_in(&store, request, cx, move |tip: &mut ThreadTip, result, cx| {
-                    let Ok(Response::ThreadChanges { changed_files, branches }) = result else { return };
-                    let Some(store) = source.upgrade() else { return };
+                    let Ok(Response::ThreadChanges { changed_files, branches }) = result else {
+                        return;
+                    };
+                    let Some(store) = source.upgrade() else {
+                        return;
+                    };
                     if !store.read(cx).workspace.threads.iter().any(|t| t.id == id && t.workspace_revision == revision) {
                         return;
                     }
-                    let Some(count) = changed_files.get(&id) else { return };
+                    let Some(count) = changed_files.get(&id) else {
+                        return;
+                    };
                     let files = match count {
                         1 => "1 file changed".to_owned(),
                         _ => format!("{count} files changed"),

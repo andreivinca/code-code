@@ -27,9 +27,15 @@ impl TerminalScreen {
 
     fn commit(&mut self, text: &str, cx: &mut Context<Self>) {
         self.composing.clear();
-        if text.is_empty() { return }
+        if text.is_empty() {
+            return;
+        }
         if self.control && text.len() == 1 {
-            let key = if text == " " { "space".into() } else { text.to_lowercase() };
+            let key = if text == " " {
+                "space".into()
+            } else {
+                text.to_lowercase()
+            };
             self.key(Keystroke { key, key_char: Some(text.into()), modifiers: Modifiers::default() }, cx);
         } else if text == "\n" || text == "\r" {
             self.act(TerminalAction::Type(vec![b'\r']), cx);

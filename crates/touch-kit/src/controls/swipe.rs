@@ -18,7 +18,11 @@ pub(super) struct Swipe {
 impl Swipe {
     pub(super) fn offset(&self, height: Pixels, window: &mut Window, cx: &mut App) -> Pixels {
         self.drag.unwrap_or_else(|| {
-            let target = if self.dismissing { f32::from(height) } else { 0. };
+            let target = if self.dismissing {
+                f32::from(height)
+            } else {
+                0.
+            };
             px(self.motion.follow(target, MotionToken::FastSpatial, window, cx).clamp(0., f32::from(height)))
         })
     }
@@ -29,7 +33,9 @@ impl Swipe {
             self.drag = Some(self.offset(height, window, cx));
         }
         // Momentum and the tail of a gesture on a previous banner have no start.
-        let Some(distance) = self.drag else { return };
+        let Some(distance) = self.drag else {
+            return;
+        };
         let distance = (distance + travel).max(px(0.)).min(height);
         match phase {
             TouchPhase::Started | TouchPhase::Moved => self.drag = Some(distance),
@@ -77,5 +83,9 @@ pub fn swipe_up_to_dismiss(
             }
         })
         .child(div().relative().top(-offset).size_full().child(content));
-    if dismissing { surface.child(div().absolute().inset_0().occlude()) } else { surface }
+    if dismissing {
+        surface.child(div().absolute().inset_0().occlude())
+    } else {
+        surface
+    }
 }

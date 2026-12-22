@@ -87,7 +87,11 @@ pub(in crate::phone) fn action(id: impl Into<ElementId>, label: impl Into<Shared
         .label(label.into())
         .h(p.touch)
         .cursor_pointer()
-        .map(|button| if primary { button.primary() } else { button.outline() })
+        .map(|button| if primary {
+            button.primary()
+        } else {
+            button.outline()
+        })
 }
 
 /// Where actions go, one under the other.

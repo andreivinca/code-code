@@ -691,15 +691,21 @@ impl Session {
 
     fn flush_terminals(&mut self) {
         self.terminals.retain(|watch, slot| {
-            let Some(view) = slot else { return true };
-            if !std::mem::take(&mut view.dirty) { return true }
+            let Some(view) = slot else {
+                return true;
+            };
+            if !std::mem::take(&mut view.dirty) {
+                return true;
+            }
             let now = view.workspace.upgrade().and_then(|w| {
                 let w = w.read();
                 let terminal = w.terminal(view.terminal)?;
                 Some((terminal.size(), terminal.screen()))
             });
             let frame = if let Some((size, screen)) = now {
-                if view.size == Some(size) && screen == view.sent { return true }
+                if view.size == Some(size) && screen == view.sent {
+                    return true;
+                }
                 let delta = ScreenDelta::between(&view.sent, &screen);
                 view.sent = screen;
                 view.size = Some(size);

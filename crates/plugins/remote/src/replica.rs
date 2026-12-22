@@ -296,7 +296,9 @@ impl Replica {
     /// Move the buffers back into wire order to take an update. This keeps
     /// switching and closing cheap even when the editors contain large files.
     fn restore_baseline(&mut self) {
-        let Some(order) = self.baseline.take() else { return };
+        let Some(order) = self.baseline.take() else {
+            return;
+        };
         let mut pool: HashMap<_, _> = std::mem::take(&mut self.data.docs).into_items()
             .chain(self.closing.drain(..)).map(|doc| (doc.id(), doc)).collect();
         self.data.docs = order.map(|id| pool.remove(id).expect("pending tab buffer"));
@@ -389,7 +391,11 @@ impl WorkspaceState for Replica {
     }
 
     fn status(&self) -> &str {
-        if self.slow_opens > 0 { "Waiting for the remote workspace..." } else { &self.data.status }
+        if self.slow_opens > 0 {
+            "Waiting for the remote workspace..."
+        } else {
+            &self.data.status
+        }
     }
 
     fn branch(&self) -> Option<&str> {

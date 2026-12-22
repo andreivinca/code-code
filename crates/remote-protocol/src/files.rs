@@ -45,7 +45,11 @@ pub async fn image_bytes<F: Future<Output = Result<Reply>>>(id: DocumentId, send
 /// Image requests also work with servers predating general binary reads.
 pub async fn read_bytes<F: Future<Output = Result<Value>>>(path: &str, request: impl FnOnce(Value) -> F) -> Result<Vec<u8>> {
     let image = code_code_core::document::is_image(std::path::Path::new(path));
-    let (option, key) = if image { ("image", "image_base64") } else { ("binary", "bytes_base64") };
+    let (option, key) = if image {
+        ("image", "image_base64")
+    } else {
+        ("binary", "bytes_base64")
+    };
     let reply = request(json!({ "path": path, (option): true, "line_count": 0 })).await?;
     let encoded = reply[key].as_str().ok_or_else(|| anyhow::anyhow!("Update code-code on the machine to read binary files."))?;
     Ok(BASE64.decode(encoded)?)

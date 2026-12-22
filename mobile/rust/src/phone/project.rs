@@ -423,9 +423,17 @@ impl ProjectScreen {
         let pages = TOOLBAR_ITEMS.into_iter().enumerate().map(|(index, (destination, name, label, icon))| {
             let id = ElementId::NamedChild(ElementId::from("project-pages").into(), name.into());
             let selected = destination == self.page;
-            let color = if selected { p.foreground } else { p.muted_foreground };
+            let color = if selected {
+                p.foreground
+            } else {
+                p.muted_foreground
+            };
             // Draw the bundled SVGs directly. Material remaps only Play to a much smaller glyph.
-            let size = if destination == Page::Run { 20. } else { 18. };
+            let size = if destination == Page::Run {
+                20.
+            } else {
+                18.
+            };
             let icon = svg().path(icon.path()).size(px(size)).flex_shrink_0().text_color(color);
             let icon = if destination == Page::Changes && let Some(badge) = self.git.as_ref().and_then(|git| count_badge(git.changed_files)) {
                 badge.anchor(icon).into_any_element()

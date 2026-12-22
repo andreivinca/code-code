@@ -53,14 +53,22 @@ pub(in crate::phone) fn disclosure(expanded: Option<bool>, p: &Palette) -> AnyEl
     let Some(expanded) = expanded else {
         return div().w(DISCLOSURE_SIZE).flex_none().into_any_element();
     };
-    let icon = if expanded { IconName::ChevronDown } else { IconName::ChevronRight };
+    let icon = if expanded {
+        IconName::ChevronDown
+    } else {
+        IconName::ChevronRight
+    };
     Icon::new(icon).with_size(DISCLOSURE_SIZE).flex_none().text_color(p.muted_foreground).into_any_element()
 }
 
 /// The icon of a tree's folder, open while its rows show (`expanded`), in
 /// the desktop's folder color.
 pub(in crate::phone) fn folder_icon(expanded: bool) -> Icon {
-    let icon = if expanded { IconName::FolderOpen } else { IconName::Folder };
+    let icon = if expanded {
+        IconName::FolderOpen
+    } else {
+        IconName::Folder
+    };
     Icon::new(icon).with_size(ROW_ICON_SIZE).flex_none().text_color(rgb(FOLDER_COLOR))
 }
 

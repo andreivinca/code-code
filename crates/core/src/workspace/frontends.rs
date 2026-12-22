@@ -93,7 +93,11 @@ impl Index<usize> for Documents {
 impl IndexMut<usize> for Documents {
     fn index_mut(&mut self, ix: usize) -> &mut Document {
         let n = self.tabs.len();
-        if ix < n { &mut self.tabs[ix] } else { &mut self.other[ix - n] }
+        if ix < n {
+            &mut self.tabs[ix]
+        } else {
+            &mut self.other[ix - n]
+        }
     }
 }
 
@@ -105,7 +109,9 @@ impl Workspace {
     /// Read a snapshot without installing the client's presentation on the
     /// host. Only subscribed documents need to be copied for a wire update.
     pub fn editor_snapshot(&self, client: Option<FrontendId>) -> (TabList<Document>, (Focus, u64)) {
-        let Some(id) = client else { return (self.docs.tabs.clone(), self.focus) };
+        let Some(id) = client else {
+            return (self.docs.tabs.clone(), self.focus);
+        };
         let editors = &self.clients[&id];
         let buffers: HashMap<_, _> = self.buffers().map(|doc| (doc.id(), doc)).collect();
         let docs = editors.tabs.map(|tab| {
@@ -165,7 +171,9 @@ impl Workspace {
 
     /// Deletion and settled diffs invalidate the buffer in every view.
     pub(super) fn drop_buffer(&mut self, ix: usize) {
-        let Some(doc) = self.docs.remove(ix) else { return };
+        let Some(doc) = self.docs.remove(ix) else {
+            return;
+        };
         for tabs in self.clients.values_mut().map(|client| &mut client.tabs).chain(self.local_editors.iter_mut().map(|(_, local)| &mut local.tabs)) {
             if let Some(ix) = tabs.position(|tab| tab.id == doc.id()) {
                 tabs.remove(ix);
@@ -179,8 +187,12 @@ impl Workspace {
     /// Select the requesting frontend for synchronous editor operations. The
     /// host's own tabs and history are restored before any event is dispatched.
     pub fn with_editors<R>(&mut self, client: Option<FrontendId>, f: impl FnOnce(&mut Self) -> R) -> R {
-        let Some(id) = client.filter(|_| self.local_editors.is_none()) else { return f(self) };
-        let Some(editors) = self.clients.remove(&id) else { return f(self) };
+        let Some(id) = client.filter(|_| self.local_editors.is_none()) else {
+            return f(self);
+        };
+        let Some(editors) = self.clients.remove(&id) else {
+            return f(self);
+        };
         self.local_editors = Some((id, self.exchange_editors(editors)));
         let result = f(self);
         let (_, local) = self.local_editors.take().unwrap();

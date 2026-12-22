@@ -133,7 +133,11 @@ impl HomeScreen {
         let id = profile.id.clone();
         let online = matches!(connection, Some(Connection::Connected { .. }));
         let (state, state_color) = state(connection, p);
-        let name_color = if online { p.foreground } else { p.muted_foreground };
+        let name_color = if online {
+            p.foreground
+        } else {
+            p.muted_foreground
+        };
         let home = match connection {
             Some(Connection::Connected { session, .. }) => super::lead_folder(session),
             _ => None,
@@ -152,7 +156,11 @@ impl HomeScreen {
                 cx.emit(Ask::Browse(id.clone()));
             }))
         });
-        let chevron = online.then(|| Icon::new(if expanded { IconName::ChevronDown } else { IconName::ChevronRight }).with_size(ui::ICON_SIZE).text_color(p.muted_foreground));
+        let chevron = online.then(|| Icon::new(if expanded {
+            IconName::ChevronDown
+        } else {
+            IconName::ChevronRight
+        }).with_size(ui::ICON_SIZE).text_color(p.muted_foreground));
         let tapped = id.clone();
         let header = SheetHeader::new("Machine", IconName::Monitor).subtitle(None, profile.name.clone());
         let (home, removed, label) = (cx.entity().downgrade(), id.clone(), format!("Remove {}", profile.name));

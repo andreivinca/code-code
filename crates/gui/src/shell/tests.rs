@@ -945,7 +945,11 @@ fn the_command_palette_opens_thread_search(cx: &mut TestAppContext) {
     let fixture = Fixture::start(cx);
     let (first, worktree, second) = fixture.two_threads(cx);
     let command = cx.update_window(fixture.window, |_, window, cx| {
-        window.press(if cfg!(target_os = "macos") { "cmd-shift-p" } else { "ctrl-shift-p" }, cx);
+        window.press(if cfg!(target_os = "macos") {
+            "cmd-shift-p"
+        } else {
+            "ctrl-shift-p"
+        }, cx);
         let bounds = window.find("command").bounds();
         window.input("Switch Threads", cx);
         window.press("enter", cx);
@@ -1038,7 +1042,11 @@ fn enter_opens_the_file_selected_with_the_explorer_arrows(cx: &mut TestAppContex
         }).unwrap();
         cx.run_until_parked();
     };
-    press(if cfg!(target_os = "macos") { "cmd-shift-e" } else { "ctrl-shift-e" }, cx);
+    press(if cfg!(target_os = "macos") {
+        "cmd-shift-e"
+    } else {
+        "ctrl-shift-e"
+    }, cx);
     press("down", cx);
     press("up", cx);
     let current = fixture.ide.read().current().unwrap();

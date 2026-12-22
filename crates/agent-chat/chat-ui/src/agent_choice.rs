@@ -138,7 +138,9 @@ impl AppStore {
                 }
             }
             None => {
-                let Some(choice) = local.filter(|choice| &choice.agent == agent) else { return };
+                let Some(choice) = local.filter(|choice| &choice.agent == agent) else {
+                    return;
+                };
                 choice
             }
         };

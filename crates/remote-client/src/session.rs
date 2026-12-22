@@ -208,7 +208,9 @@ impl TerminalWatch {
                     }
                 }
                 action = actions.recv(), if pending.len() < 8 => {
-                    let Some(action) = action else { return Ok(()) };
+                    let Some(action) = action else {
+                        return Ok(());
+                    };
                     pending.push_back(session.request(Request::TerminalInput { watch, action }));
                 }
             }
@@ -918,7 +920,9 @@ where
             }
             ServerMessage::TerminalFrame { watch, frame } => {
                 let routes = lock(&shared.routes);
-                let Some(sender) = routes.terminals.get(&watch) else { continue };
+                let Some(sender) = routes.terminals.get(&watch) else {
+                    continue;
+                };
                 match frame {
                     Some((size, delta)) => {
                         let mut valid = true;
@@ -927,7 +931,9 @@ where
                             *grid = size;
                             valid = delta.lines == size.lines && delta.lines <= u16::MAX as usize && delta.apply(screen).is_ok();
                         });
-                        if !valid { break "Invalid terminal update".to_owned() }
+                        if !valid {
+                            break "Invalid terminal update".to_owned();
+                        }
                     }
                     None => { sender.send_replace(None); }
                 }

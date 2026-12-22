@@ -68,7 +68,11 @@ fn path_of(key: &str) -> String {
     let mut bytes = [0u8; 16];
     getrandom::fill(&mut bytes).expect("the system gives no randomness");
     let secret: String = bytes.iter().map(|byte| format!("{byte:02x}")).collect();
-    let named: String = key.chars().map(|c| if c.is_ascii_alphanumeric() { c } else { '-' }).collect();
+    let named: String = key.chars().map(|c| if c.is_ascii_alphanumeric() {
+        c
+    } else {
+        '-'
+    }).collect();
     format!("/{secret}/{named}")
 }
 

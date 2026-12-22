@@ -22,7 +22,9 @@ pub(super) fn reconcile_page(model: &ThreadModel, items: &mut [Item]) {
 /// Trust an idle status only on snapshots and thread updates. A TurnStarted
 /// event precedes the corresponding update of the thread itself.
 pub(super) fn reconcile(model: &mut ThreadModel, check_idle: bool, absent: Option<&TurnId>) {
-    let Some(last) = model.last_turn() else { return };
+    let Some(last) = model.last_turn() else {
+        return;
+    };
     let latest = last.ordinal;
     let idle = check_idle && matches!(model.thread.status, ThreadStatus::Idle | ThreadStatus::Error | ThreadStatus::Archived);
     for turn in &mut model.turns {

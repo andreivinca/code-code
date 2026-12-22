@@ -133,7 +133,11 @@ impl ModelPicker {
             rows.push(ListItem::new("sheet-context", "Context").trailing_text(context));
         }
         if let Some(cost) = stats.cost {
-            let cost = if stats.estimated { format!("~{}", format_cost(cost)) } else { format_cost(cost) };
+            let cost = if stats.estimated {
+                format!("~{}", format_cost(cost))
+            } else {
+                format_cost(cost)
+            };
             rows.push(ListItem::new("sheet-cost", "Cost").trailing_text(cost));
         }
         if super::can_compact(&snap.harness) && !snap.running {
@@ -212,5 +216,9 @@ fn choice(id: impl Into<ElementId>, title: impl Into<SharedString>, selected: bo
 
 fn permission_icon(mode: Option<PermissionMode>) -> ListLeading {
     let icon = Icon::new(mode_icon(mode).path());
-    if mode == Some(PermissionMode::FullAccess) { ListLeading::Tinted(icon, Tint::Amber, 32.) } else { ListLeading::Icon(icon) }
+    if mode == Some(PermissionMode::FullAccess) {
+        ListLeading::Tinted(icon, Tint::Amber, 32.)
+    } else {
+        ListLeading::Icon(icon)
+    }
 }

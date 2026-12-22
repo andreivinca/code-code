@@ -277,7 +277,11 @@ impl RunView {
                     let pick = (section.clone(), choice.id.clone());
                     ui::row(
                         SharedString::from(format!("make-{}", choice.id)),
-                        if choice.selected { IconName::Check } else { IconName::Play },
+                        if choice.selected {
+                            IconName::Check
+                        } else {
+                            IconName::Play
+                        },
                         choice.label.clone(),
                         ("", p.muted_foreground),
                         p,

@@ -122,7 +122,9 @@ fn follow_navigation<S: PhoneScreen>(machine: &Entity<Machine>, target: crate::t
             let opening = machine.read_with(cx, |machine, _| {
                 machine.with_session(move |session| async move { session.watch_navigation(path, thread).await })
             });
-            let Ok(mut watch) = opening.await else { return };
+            let Ok(mut watch) = opening.await else {
+                return;
+            };
             if let Some((path, line, column)) = watch.next_location().await {
                 let _ = this.update(cx, |_, cx| {
                     let machine = machine.read(cx).profile().id.clone();
@@ -440,7 +442,9 @@ impl Phone {
                 self.push(cx.new(|cx| file::FileScreen::diff(machine, target, path, window, cx)), place, window, cx);
             }
             Ask::Navigate { machine: id, target, path, line, column } => {
-                let Some(machine) = self.machine(&id, cx) else { return };
+                let Some(machine) = self.machine(&id, cx) else {
+                    return;
+                };
                 let place = self.place();
                 if self.screens.last().is_some_and(|s| s.view.clone().downcast::<file::FileScreen>().is_ok_and(|f| f.read(cx).is_jump())) {
                     self.keep_screens(self.screens.len() - 1, cx);

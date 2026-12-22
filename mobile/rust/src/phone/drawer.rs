@@ -104,7 +104,9 @@ impl GitWatch {
                     let client = watch.store.read(cx).client()?;
                     let thread_ids = watch.revisions.keys().cloned().collect();
                     Some((client, Request::CountThreadChanges { thread_ids }))
-                }) else { return };
+                }) else {
+                    return;
+                };
                 if let Some((client, request)) = request
                     && let Ok(Response::ThreadChanges { changed_files, branches }) = client.request(request).await
                 {
@@ -230,7 +232,11 @@ impl Drawer {
                 motion.follow(self.reveal, MotionToken::FastSpatial, window, cx);
                 motion
             });
-            let target = if self.open { 1. } else { 0. };
+            let target = if self.open {
+                1.
+            } else {
+                0.
+            };
             self.reveal = motion.follow(target, MotionToken::FastSpatial, window, cx).clamp(0., 1.);
         }
         self.reveal
@@ -239,7 +245,9 @@ impl Drawer {
     /// GPUI locks a touch pan to its starting axis. Its first scroll delta
     /// includes the travel up to that point. Momentum has no new start.
     fn swipe(&mut self, event: &ScrollEvent, window: &Window, cx: &mut App) -> bool {
-        let ScrollDelta::Pixels(delta) = event.delta else { return false };
+        let ScrollDelta::Pixels(delta) = event.delta else {
+            return false;
+        };
         let width = panel_width(window);
         // A touch stopping momentum can start with zero delta, before GPUI
         // knows whether it will become a vertical scroll.
@@ -258,7 +266,9 @@ impl Drawer {
             let scrim_tap = self.open && event.position.x > window.insets().effective().left + width;
             self.pan = Some(Pan { last_move: now, velocity: None, scrim_tap });
         }
-        let Some(pan) = &mut self.pan else { return false };
+        let Some(pan) = &mut self.pan else {
+            return false;
+        };
         cx.stop_propagation();
         pan.scrim_tap &= delta.x == px(0.);
         self.reveal = (self.reveal + delta.x / width).clamp(0., 1.);
@@ -311,18 +321,30 @@ impl Phone {
         let mut watches = Vec::new();
         for profile in fleet.profiles().machines() {
             let id = &profile.id;
-            let Some(machine) = fleet.connected(id) else { continue };
-            let Connection::Connected { session, projects } = machine.read(cx).connection() else { continue };
+            let Some(machine) = fleet.connected(id) else {
+                continue;
+            };
+            let Connection::Connected { session, projects } = machine.read(cx).connection() else {
+                continue;
+            };
             let start = drawer.rows.len();
             for project in projects {
                 let threads = agents.dots(id, Some(project), &project.dir, &chats, false, cx);
-                let history = if open { agents.history(id, Some(project), &project.dir, cx) } else { Vec::new() };
+                let history = if open {
+                    agents.history(id, Some(project), &project.dir, cx)
+                } else {
+                    Vec::new()
+                };
                 let place = Place::Project { machine: id.clone(), project: project.clone() };
                 drawer.group(id, format!("{} · {}", project.name, profile.name), place, threads, history);
             }
             if let Some(home) = lead_folder(session) {
                 let threads = agents.dots(id, None, Path::new(&home), &chats, false, cx);
-                let history = if open { agents.history(id, None, Path::new(&home), cx) } else { Vec::new() };
+                let history = if open {
+                    agents.history(id, None, Path::new(&home), cx)
+                } else {
+                    Vec::new()
+                };
                 drawer.group(id, format!("Lead · {}", profile.name), Place::Lead { machine: id.clone(), home }, threads, history);
             }
             if open && drawer.rows.len() > start {
@@ -380,7 +402,9 @@ impl Phone {
             return;
         }
         // A host update may have removed the thread since the press began.
-        let Some((place, thread)) = self.drawer.targets.get(key).cloned() else { return };
+        let Some((place, thread)) = self.drawer.targets.get(key).cloned() else {
+            return;
+        };
         self.show_thread((*place).clone(), thread, window, cx);
     }
 
@@ -389,7 +413,9 @@ impl Phone {
         if !self.drawer.open || !self.drawer.rows.iter().any(|row| &row.key == key) {
             return;
         }
-        let Some((place, thread)) = self.drawer.targets.get(key) else { return };
+        let Some((place, thread)) = self.drawer.targets.get(key) else {
+            return;
+        };
         // Let the visible chat pick its next thread as it does from its own list.
         // For other projects the machine watch can close it without opening a chat.
         if let Some(screen) = self.screens.last()
@@ -418,8 +444,12 @@ impl Phone {
             screen
         } else {
             self.restore(place.clone(), window, cx);
-            let Some(top) = self.screens.last().filter(|screen| screen.place.as_ref() == Some(&place)) else { return };
-            let Ok(screen) = top.view.clone().downcast::<ProjectScreen>() else { return };
+            let Some(top) = self.screens.last().filter(|screen| screen.place.as_ref() == Some(&place)) else {
+                return;
+            };
+            let Ok(screen) = top.view.clone().downcast::<ProjectScreen>() else {
+                return;
+            };
             screen
         };
         screen.update(cx, |project, cx| project.open_thread(thread, window, cx));
@@ -634,7 +664,11 @@ impl RenderOnce for ThreadList {
                 .on_click(move |_, _, cx| {
                     let _ = phone.update(cx, |phone, cx| phone.close_drawer_thread(&key, cx));
                 });
-            let background = if row.state.shown { palette.selected } else { gpui_kit::transparent_black() };
+            let background = if row.state.shown {
+                palette.selected
+            } else {
+                gpui_kit::transparent_black()
+            };
             list = list.child(h_flex().flex_none().items_center().rounded_full().bg(background).child(open).child(close));
         }
         let mut history = drawer.history.iter().filter(|row| ThreadSearch::matches(&query, &row.title, &row.project)).peekable();

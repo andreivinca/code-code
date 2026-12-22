@@ -80,7 +80,11 @@ fn parse(text: &str) -> Vec<String> {
         if left.contains(['=', '$', '%']) || right.trim_start_matches(':').starts_with('=') {
             continue;
         }
-        let goals = if left.trim() == ".PHONY" { right.split(';').next().unwrap() } else { left };
+        let goals = if left.trim() == ".PHONY" {
+            right.split(';').next().unwrap()
+        } else {
+            left
+        };
         for goal in goals.split_whitespace() {
             if goal.len() <= 128 && !goal.starts_with(['-', '.']) && goal.bytes().all(|b| b.is_ascii_alphanumeric() || b"_-./+".contains(&b)) {
                 names.insert(goal.to_owned());
@@ -155,7 +159,11 @@ impl Make {
         let mut stop = None;
         let mut use_native = false;
         for (section, value) in options {
-            let name = if section == STOP && value == "Stop process only" { "" } else { value.strip_prefix("make ").unwrap_or(value) };
+            let name = if section == STOP && value == "Stop process only" {
+                ""
+            } else {
+                value.strip_prefix("make ").unwrap_or(value)
+            };
             anyhow::ensure!(name.is_empty() || self.targets.iter().any(|t| t == name), "Unknown Make target '{name}'");
             match section.as_str() {
                 TASK if name.is_empty() && native => {
@@ -189,12 +197,20 @@ impl Make {
         if self.targets.is_empty() || (native && self.task.is_none()) {
             return Ok(None);
         }
-        let goal = if build { "build" } else { self.task(native).ok_or_else(|| anyhow::anyhow!("Choose a Make task first"))? };
+        let goal = if build {
+            "build"
+        } else {
+            self.task(native).ok_or_else(|| anyhow::anyhow!("Choose a Make task first"))?
+        };
         let command = |name: &str| -> anyhow::Result<BuildPlan> {
             anyhow::ensure!(self.targets.iter().any(|s| s == name), "No Make target '{name}' in this folder");
             Ok(BuildPlan { dir: dir.to_owned(), command: CommandLine::new("make", vec!["--".into(), name.to_owned()]) })
         };
-        let stop = if build { None } else { self.stops.get(goal).map(|name| command(name)).transpose()? };
+        let stop = if build {
+            None
+        } else {
+            self.stops.get(goal).map(|name| command(name)).transpose()?
+        };
         Ok(Some((command(goal)?, stop)))
     }
 }

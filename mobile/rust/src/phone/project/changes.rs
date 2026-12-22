@@ -466,7 +466,11 @@ mod tests {
     #[test]
     fn the_confirmation_of_a_revert_counts_and_names_what_it_reverts() {
         assert_eq!(revert_detail(&[change("src/a.rs", "modified")]), "1 file: restore src/a.rs. Their changes are lost: the files go back to their last commit.");
-        let many: Vec<Change> = (0..NAMED_PATHS + 2).map(|ix| change(&format!("f{ix}"), if ix == 0 { "untracked" } else { "modified" })).collect();
+        let many: Vec<Change> = (0..NAMED_PATHS + 2).map(|ix| change(&format!("f{ix}"), if ix == 0 {
+            "untracked"
+        } else {
+            "modified"
+        })).collect();
         assert_eq!(
             revert_detail(&many),
             "7 files: remove f0, restore f1, restore f2, restore f3, restore f4 and 2 more, all listed below. Their changes are lost; removed files are deleted permanently."

@@ -473,7 +473,11 @@ impl Ide {
     /// `discard` says to throw them away. The error lists the files they are in.
     pub fn close_local_project(&mut self, ix: usize, discard: bool) -> anyhow::Result<()> {
         let review = self.review_close(ix)?;
-        let decision = if discard { CloseDecision::Discard } else { CloseDecision::Clean };
+        let decision = if discard {
+            CloseDecision::Discard
+        } else {
+            CloseDecision::Clean
+        };
         self.close_reviewed(&review, decision)
     }
 

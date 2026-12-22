@@ -30,7 +30,9 @@ impl ProjectsPanel {
     }
 
     pub(crate) fn switch_rows(&self, set: ThreadSet, cx: &App) -> Vec<SwitchRow<ChatProject>> {
-        let Some(shell) = self.shell.upgrade() else { return Vec::new() };
+        let Some(shell) = self.shell.upgrade() else {
+            return Vec::new();
+        };
         let shell = shell.read(cx);
         let engine = shell.ide();
         let ide = engine.read();
@@ -39,7 +41,9 @@ impl ProjectsPanel {
         let mut seen = HashSet::new();
         for (ix, project) in ide.projects().iter().enumerate() {
             let owner = project.chat_project();
-            let Some(store) = self.agents.store(&owner.machine) else { continue };
+            let Some(store) = self.agents.store(&owner.machine) else {
+                continue;
+            };
             let dir = project.dir().to_string_lossy();
             let elsewhere = ide.chat_threads_elsewhere(owner.machine.as_deref(), &dir);
             let shown = chats.get(&owner).and_then(|chat| chat.shown_thread(cx));
@@ -79,7 +83,9 @@ impl ProjectsPanel {
     pub(crate) fn select(&mut self, owner: &ChatProject, id: ThreadId, cx: &mut Context<Self>) {
         let _ = self.shell.update(cx, |shell, cx| {
             let ix = shell.ide().read().owner_index(owner);
-            let Ok(ix) = ix else { return };
+            let Ok(ix) = ix else {
+                return;
+            };
             if shell.ide().read().active() == Some(ix)
                 && let Some(chat) = shell.chat.read(cx).chats.get(owner)
             {
@@ -92,7 +98,9 @@ impl ProjectsPanel {
     }
 
     pub(crate) fn close(&mut self, owner: &ChatProject, id: &ThreadId, cx: &mut Context<Self>) {
-        let Some(shell) = self.shell.upgrade() else { return };
+        let Some(shell) = self.shell.upgrade() else {
+            return;
+        };
         let shell = shell.read(cx);
         if let Some(chat) = shell.chat.read(cx).chats.get(owner) {
             if shell.chat.read(cx).shows_thread(owner, id, cx) {
@@ -108,7 +116,9 @@ impl ProjectsPanel {
             let engine = shell.ide().clone();
             let dir = {
                 let ide = engine.read();
-                let Ok(ix) = ide.owner_index(owner) else { return };
+                let Ok(ix) = ide.owner_index(owner) else {
+                    return;
+                };
                 ide.projects()[ix].dir().to_string_lossy().into_owned()
             };
             let kept = ChatActiveThreads::new(engine, owner.machine.clone(), dir, ChatOwner::Project(owner.path.clone()));

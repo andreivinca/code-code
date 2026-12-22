@@ -131,7 +131,11 @@ impl Render for MachineScreen {
             Connection::Untrusted(untrusted) => self.untrusted(untrusted, &profile.name, &profile.target(), &p, cx),
             Connection::PasswordNeeded { refused } => self.password_needed(*refused, &profile.user, &p, cx),
             Connection::Unreachable { reason, retrying } => {
-                let again = if *retrying { " Trying again…" } else { "" };
+                let again = if *retrying {
+                    " Trying again…"
+                } else {
+                    ""
+                };
                 self.retry(format!("{} isn't reachable: {reason}.{again}", profile.name), p.danger, &p)
             }
         };

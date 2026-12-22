@@ -422,7 +422,11 @@ impl Said {
         if said.exit == Some(NOT_FOUND) || says_program_missing(&stderr) {
             return anyhow!("No code-code runs on {target}, and {program} isn't on the PATH of its SSH sessions: start code-code there, or add its folder to that PATH. {stderr}");
         }
-        if stderr.is_empty() { err } else { err.context(stderr) }
+        if stderr.is_empty() {
+            err
+        } else {
+            err.context(stderr)
+        }
     }
 }
 
