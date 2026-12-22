@@ -247,6 +247,7 @@ fn documents_of_one_title_are_told_apart_by_their_ids() {
 #[test]
 fn a_changed_row_says_what_it_was() {
     let server = Fixture::new("changed-row");
+    server.call(Tool::GetTree, json!({})).unwrap();
     let edited = server.call(Tool::RunTreeAction, json!({ "item": "people", "action": "edit" })).unwrap()["shows"]["id"].clone();
     server.call(Tool::EditView, json!({ "view": edited, "edits": [{ "set": { "row": 0, "column": "Name", "value": "Grace" } }] })).unwrap();
     let view = server.call(Tool::GetView, json!({ "view": edited })).unwrap();
