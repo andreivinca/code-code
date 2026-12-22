@@ -232,11 +232,11 @@ impl WorkspaceState for Workspace {
     }
 
     fn explorer(&self) -> Option<&Node> {
-        self.explorer.as_ref()
+        self.listing.tree.as_ref()
     }
 
     fn explorer_revision(&self) -> u64 {
-        self.explorer_revision
+        self.listing.revision
     }
 
     fn docs(&self) -> &TabList<Document> {
@@ -333,7 +333,7 @@ impl WorkspaceState for Workspace {
     }
 
     fn discovered(&self, row: &str) -> &[crate::plugin::DiscoveredProject] {
-        self.catalog.get(row).map(Vec::as_slice).unwrap_or_default()
+        self.listing.catalog.get(row).map(Vec::as_slice).unwrap_or_default()
     }
 
     fn row_info(&self, row: &str) -> RowInfo {
@@ -364,7 +364,7 @@ impl WorkspaceState for Workspace {
     }
 
     fn text_runner(&self) -> Option<TextRunner> {
-        self.project.as_ref()?.model().text_runner()
+        Some(self.project.as_ref()?.model().data()?.text_runner())
     }
 
     fn running(&self) -> Option<&Running> {

@@ -23,7 +23,7 @@ impl Workspace {
             Err(error) => return done(Err(anyhow::Error::msg(error))),
         };
         let mut files = Vec::new();
-        if let Some(root) = &self.explorer {
+        if let Some(root) = &self.listing.tree {
             explorer::collect_files(root, &mut files);
         }
         let base = self.base_dir();

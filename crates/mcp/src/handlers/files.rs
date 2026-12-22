@@ -1,12 +1,10 @@
-//! Files: opening them, moving through the places visited, changing them on disk
-//! and finding definitions.
+//! Files: opening them, moving through the places visited and changing them on disk.
 
 use code_code_core::runtime::Model;
 use code_code_core::workspace::Workspace;
 use code_code_core::{Ide, paths};
 use serde_json::{Value, json};
 
-use super::symbols::path_with_language_server;
 use super::Target;
 use crate::ToolArgs;
 use crate::reports;
@@ -104,37 +102,4 @@ pub(super) fn delete(target: &Target, args: &ToolArgs) -> anyhow::Result<Value> 
     let (path, workspace) = target.file(args)?;
     workspace.update(|w| w.delete_path(&path))?;
     Ok(json!({ "deleted": path }))
-}
-
-/// Where a symbol is defined, once the language server has loaded the project
-/// (or the timeout passed: then it answers with what it knows).
-pub(super) async fn go_to_definition(target: &Target, args: &ToolArgs) -> anyhow::Result<Value> {
-    let line = args.count("line").ok_or_else(|| anyhow::anyhow!("`line` is required"))?;
-    let column = args.count("column").ok_or_else(|| anyhow::anyhow!("`column` is required"))?;
-    let (path, workspace) = path_with_language_server(target, args).await?;
-    let request = workspace.read().definitions_at(&path, line, column)?;
-    let links = request.await?;
-    Ok(reports::definitions_json(&workspace.read().describe_definitions(&links)))
-}
-
-/// What implements a symbol, once the language server has loaded the project (or
-/// the timeout passed: then it answers with what it knows).
-pub(super) async fn go_to_implementation(target: &Target, args: &ToolArgs) -> anyhow::Result<Value> {
-    let line = args.count("line").ok_or_else(|| anyhow::anyhow!("`line` is required"))?;
-    let column = args.count("column").ok_or_else(|| anyhow::anyhow!("`column` is required"))?;
-    let (path, workspace) = path_with_language_server(target, args).await?;
-    let request = workspace.read().implementations_at(&path, line, column)?;
-    let links = request.await?;
-    Ok(reports::implementations_json(&workspace.read().describe_definitions(&links)))
-}
-
-/// Where a symbol is used, once the language server has loaded the project (or the
-/// timeout passed: then it answers with what it knows).
-pub(super) async fn find_references(target: &Target, args: &ToolArgs) -> anyhow::Result<Value> {
-    let line = args.count("line").ok_or_else(|| anyhow::anyhow!("`line` is required"))?;
-    let column = args.count("column").ok_or_else(|| anyhow::anyhow!("`column` is required"))?;
-    let (path, workspace) = path_with_language_server(target, args).await?;
-    let request = workspace.read().references_at(&path, line, column)?;
-    let locations = request.await?;
-    Ok(reports::references_json(&workspace.read().describe_references(&locations)))
 }

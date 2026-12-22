@@ -10,15 +10,17 @@
 //!
 //! Remote plugins ([`remote`]) give projects that run somewhere else.
 
+mod data;
 pub mod diagnostics;
 pub(crate) mod discovery;
-pub use discovery::{DiscoveredProject, Marker};
 pub mod export;
 #[cfg(any(test, feature = "fixture"))]
 pub mod fixture;
 mod folder;
-pub mod make;
 pub mod icons;
+pub mod make;
+mod maker;
+mod registry;
 pub mod remote;
 mod run;
 pub mod thread_workspace;
@@ -30,18 +32,20 @@ use std::path::{Path, PathBuf};
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
+pub use data::DataModel;
+pub use discovery::{DiscoveredProject, Marker};
 pub use folder::{FolderProject, ProjectFolder};
-pub use thread_workspace::{ConfiguredThread, PreparedThread, Provisioning, Requester, ThreadChoice, ThreadChoices, ThreadContext, ThreadSettings};
+pub use maker::ProjectMaker;
+pub use registry::Plugins;
 pub use run::{
     App, BuildPlan, BuildScope, CommandLine, Configuration, DebugAdapter, DebugLaunch, DebugSetup, Diagnostic, RunChoice, RunMenu, RunSection, STARTUP_TITLE,
     StartPlan, save_text, saved_text, unknown_section,
 };
+pub use thread_workspace::{ConfiguredThread, PreparedThread, Provisioning, Requester, ThreadChoice, ThreadChoices, ThreadContext, ThreadSettings};
 
 use crate::explorer::Node;
-use view::{Completion, Effect, Form, FormValues, Grid, ItemAction, PluginFuture, TextRunner, TreeItem};
 use crate::language_server::LanguageServerSpec;
-use remote::{Opening, RemotePlugin, RemotePlugins};
-use crate::project::Project;
+use view::{FormValues, PluginFuture};
 
 /// The kind of a project no plugin claims: a folder with nothing but its files.
 pub const FOLDER_KIND: &str = "folder";
@@ -92,35 +96,10 @@ pub trait ProjectPlugin {
         Vec::new()
     }
 
-    /// The fields of its "Add" dialog, for projects that are not files or folders the user
-    /// picks (a SQL server); [`Self::create`] makes the project of what was typed.
-    fn creation_form(&self) -> Option<Form> {
+    /// How its projects are made and changed, when that is a form rather than files or
+    /// folders the user picks (a SQL server).
+    fn maker(&self) -> Option<&dyn ProjectMaker> {
         None
-    }
-
-    /// Try what was typed in the creation form; the answer says what was found.
-    fn test_form(&self, values: &FormValues) -> PluginFuture<String> {
-        let _ = values;
-        Box::pin(async { anyhow::bail!("This kind of project cannot be tried first") })
-    }
-
-    /// Make the project the creation form describes, and say where it is, to open it.
-    fn create(&self, values: &FormValues) -> anyhow::Result<PathBuf> {
-        let _ = values;
-        anyhow::bail!("This kind of project is opened, not created")
-    }
-
-    /// The form that changes the project at `path`, filled in with what it was made from;
-    /// [`Self::edit`] takes its values. A plugin with a creation form edits its projects.
-    fn edit_form(&self, path: &Path) -> anyhow::Result<Form> {
-        let _ = path;
-        anyhow::bail!("This kind of project is not edited")
-    }
-
-    /// Change the project at `path` to what its edit form describes.
-    fn edit(&self, path: &Path, values: &FormValues) -> anyhow::Result<()> {
-        let _ = (path, values);
-        anyhow::bail!("This kind of project is not edited")
     }
 
     /// What a new chat thread of the project at `path` can work in. Unless the plugin
@@ -157,9 +136,9 @@ pub struct Capabilities {
     /// The project is its folder's files (`true` unless the plugin says otherwise); a
     /// folder of settings (a SQL server's) is not, even inside a Git repository.
     pub files: bool,
-    /// A tree in place of the files ([`ProjectModel::tree_title`]).
+    /// A tree in place of the files ([`DataModel::tree_title`]).
     pub tree: bool,
-    /// Documents whose text runs ([`ProjectModel::text_runner`]).
+    /// Documents whose text runs ([`DataModel::text_runner`]).
     pub runs_text: bool,
 }
 
@@ -389,208 +368,8 @@ pub trait ProjectModel {
         true
     }
 
-    /// The tree the right panel shows in place of the files (a server's databases), with
-    /// its title; `None` for a project of files.
-    fn tree_title(&self) -> Option<&str> {
+    /// The data it holds in place of files, for a project that is a server.
+    fn data(&self) -> Option<&dyn DataModel> {
         None
-    }
-
-    /// The children of tree item `parent`, or the top items for `None`.
-    fn tree_children(&self, parent: Option<&str>) -> PluginFuture<Vec<TreeItem>> {
-        let _ = parent;
-        Box::pin(async { Ok(Vec::new()) })
-    }
-
-    /// The entries of tree item `item`'s context menu.
-    fn item_actions(&self, item: &TreeItem) -> Vec<ItemAction> {
-        let _ = item;
-        Vec::new()
-    }
-
-    /// Do action `action` of tree item `item`.
-    fn run_item_action(&self, item: &TreeItem, action: &str) -> PluginFuture<Vec<Effect>> {
-        let _ = (item, action);
-        Box::pin(async { anyhow::bail!("This project's tree has no actions") })
-    }
-
-    /// How the project runs the text of its documents; `None` when it does not.
-    fn text_runner(&self) -> Option<TextRunner> {
-        None
-    }
-
-    /// The contexts a document's text can run in (the server's databases).
-    fn contexts(&self) -> PluginFuture<Vec<String>> {
-        Box::pin(async { Ok(Vec::new()) })
-    }
-
-    /// The context a new document runs in, until the user picks another.
-    fn default_context(&self) -> Option<String> {
-        None
-    }
-
-    /// Run `text` in `context`; `source` names where it came from (a document's title).
-    fn run_text(&self, text: &str, context: Option<&str>, source: &str) -> PluginFuture<Vec<Effect>> {
-        let _ = (text, context, source);
-        Box::pin(async { anyhow::bail!("This project does not run text") })
-    }
-
-    /// Stop the text that runs.
-    fn cancel_run(&self) -> PluginFuture<()> {
-        Box::pin(async { Ok(()) })
-    }
-
-    /// What may be typed at byte `offset` of `text`, a document running in `context`.
-    fn completions(&self, text: &str, offset: usize, context: Option<&str>) -> PluginFuture<Vec<Completion>> {
-        let _ = (text, offset, context);
-        Box::pin(async { Ok(Vec::new()) })
-    }
-
-    /// What applying the changes of `grid`, the grid of view `key`, would do, as the user
-    /// reads it before applying (the statements that will run).
-    fn describe_changes(&self, key: &str, grid: &Grid) -> anyhow::Result<String> {
-        let _ = (key, grid);
-        anyhow::bail!("These rows cannot be changed")
-    }
-
-    /// Apply the changes of `grid`, the grid of view `key`; the effects show it again.
-    fn apply_changes(&self, key: &str, grid: &Grid) -> PluginFuture<Vec<Effect>> {
-        let _ = (key, grid);
-        Box::pin(async { anyhow::bail!("These rows cannot be changed") })
-    }
-
-    /// Read view `key` again.
-    fn refresh_view(&self, key: &str) -> PluginFuture<Vec<Effect>> {
-        let _ = key;
-        Box::pin(async { anyhow::bail!("This view cannot be read again") })
-    }
-}
-
-/// A future that fails because no plugin opens projects of `kind`.
-fn no_plugin_for<T: 'static>(kind: &str, path: &Path) -> PluginFuture<T> {
-    let error = anyhow::anyhow!("code-code has no plugin for {kind} projects ({})", path.display());
-    Box::pin(std::future::ready(Err(error)))
-}
-
-/// The plugins the app registered when it started.
-pub struct Plugins {
-    projects: Vec<Box<dyn ProjectPlugin>>,
-    markers: std::sync::Arc<discovery::Markers>,
-    remotes: RemotePlugins,
-}
-
-impl Plugins {
-    pub fn new(projects: Vec<Box<dyn ProjectPlugin>>, remotes: Vec<Box<dyn RemotePlugin>>) -> Self {
-        let mut markers = discovery::Markers::default();
-        markers.register(make::KIND, &make::MARKERS);
-        for plugin in &projects {
-            markers.register(plugin.kind(), plugin.markers());
-        }
-        Self { projects, markers: markers.into(), remotes: RemotePlugins::new(remotes) }
-    }
-
-    /// The project plugins.
-    pub fn iter(&self) -> impl Iterator<Item = &dyn ProjectPlugin> {
-        self.projects.iter().map(|p| p.as_ref())
-    }
-
-    /// What the projects of some plugin, or a plain folder, have.
-    pub fn capabilities(&self) -> Capabilities {
-        self.iter().fold(Capabilities::default(), |all, plugin| all.union(plugin.capabilities()))
-    }
-
-    /// Whether projects of `kind` work in their folder's files: a plain folder's do, a
-    /// plugin's unless it says otherwise, and those of a kind no plugin opens are not
-    /// looked into.
-    pub fn works_in_files(&self, kind: &str) -> bool {
-        match kind {
-            FOLDER_KIND => true,
-            kind => self.by_kind(kind).is_some_and(|plugin| plugin.capabilities().files),
-        }
-    }
-
-    /// How the projects of each plugin are drawn.
-    pub fn looks(&self) -> Vec<icons::KindLook> {
-        self.iter().map(icons::KindLook::of).collect()
-    }
-
-    pub fn remotes(&self) -> &RemotePlugins {
-        &self.remotes
-    }
-
-    /// What the plugins' menu entries that open a project file (`Open .net Solution...`) open.
-    pub fn project_file_openings(&self) -> Vec<Opening> {
-        self.iter().filter_map(|plugin| plugin.open_label().map(|label| Opening::ProjectFile { kind: plugin.kind().to_string(), label: label.to_string() })).collect()
-    }
-
-    /// The kind of project `path` opens as: the kind of the plugin that claims it, else a folder.
-    pub fn kind_of(&self, path: &Path) -> &'static str {
-        self.iter().find(|p| p.claims(path)).map_or(FOLDER_KIND, |p| p.kind())
-    }
-
-    pub fn by_kind(&self, kind: &str) -> Option<&dyn ProjectPlugin> {
-        self.iter().find(|p| p.kind() == kind)
-    }
-
-    /// Open `path` as a project of `kind`.
-    pub fn open(&self, path: &Path, kind: &str) -> anyhow::Result<Project> {
-        let mut project = if kind == FOLDER_KIND {
-            Project::new(FOLDER_KIND, Box::new(FolderProject::open(path)?))
-        } else {
-            let plugin = self.by_kind(kind).ok_or_else(|| anyhow::anyhow!("code-code has no plugin for {kind} projects ({})", path.display()))?;
-            Project::new(plugin.kind(), plugin.open(path)?)
-        };
-        project.markers = self.markers.clone();
-        Ok(project)
-    }
-
-    /// The plugins whose projects are made from a form, with their forms.
-    pub fn creation_forms(&self) -> Vec<(&'static str, Form)> {
-        self.iter().filter_map(|plugin| plugin.creation_form().map(|form| (plugin.kind(), form))).collect()
-    }
-
-    /// What a new chat thread of the project at `path`, of `kind`, can work in: a plain
-    /// folder's checkout choices, else its plugin's, checked.
-    pub fn thread_choices(&self, path: &Path, kind: &str) -> PluginFuture<ThreadChoices> {
-        let choices = match kind {
-            FOLDER_KIND => thread_workspace::checkout_choices(path),
-            _ => match self.by_kind(kind) {
-                Some(plugin) => plugin.thread_choices(path),
-                None => return no_plugin_for(kind, path),
-            },
-        };
-        Box::pin(async move {
-            let choices = choices.await?;
-            choices.validate()?;
-            Ok(choices)
-        })
-    }
-
-    /// Check `values` typed for choice `choice` of a new thread of the project at
-    /// `path`, of `kind`, and say what the thread keeps of them. `choices` are what the
-    /// project offers now, just listed: a plugin may have changed since the user chose.
-    pub fn configure_thread(&self, path: &Path, kind: &str, choices: &ThreadChoices, choice: &str, values: &FormValues) -> PluginFuture<ConfiguredThread> {
-        let Some(offered) = choices.get(choice) else {
-            let error = anyhow::anyhow!("This project's threads can no longer work in \"{choice}\"");
-            return Box::pin(std::future::ready(Err(error)));
-        };
-        if let Err(error) = thread_workspace::ensure_choosable(offered, values) {
-            return Box::pin(std::future::ready(Err(error)));
-        }
-        match self.by_kind(kind) {
-            Some(plugin) => plugin.configure_thread(path, offered, values),
-            None => thread_workspace::no_settings(),
-        }
-    }
-
-    /// The model of the project at `path`, of `kind`, for a thread that has one of its
-    /// own ([`Provisioning::NewInstance`]).
-    pub fn open_thread(&self, path: &Path, kind: &str, context: &ThreadContext) -> anyhow::Result<Project> {
-        let plugin = self.by_kind(kind).ok_or_else(|| anyhow::anyhow!("code-code has no plugin for {kind} projects ({})", path.display()))?;
-        Ok(Project::new(plugin.kind(), plugin.open_thread(path, context)?))
-    }
-
-    /// The agent tools of every plugin, with the kind of project each one is for.
-    pub fn agent_tools(&self) -> Vec<(&'static str, Value)> {
-        self.iter().flat_map(|p| p.agent_tools().into_iter().map(move |tool| (p.kind(), tool))).collect()
     }
 }

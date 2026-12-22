@@ -9,7 +9,8 @@ use serde::{Deserialize, Serialize};
 use super::documents::{Document, ResultView};
 use super::{Content, Workspace, WorkspaceState as _};
 use crate::events::DocumentId;
-use crate::plugin::view::{Completion, Effect, Grid, PluginTree, TreeItem, TreeNode, View};
+use crate::plugin::DataModel;
+use crate::plugin::view::{Completion, Effect, Grid, PluginFuture, PluginTree, TreeItem, TreeNode, View};
 use crate::runtime;
 
 /// The grid a command acts on: a view of the editor's tabs, or a result of a document's
@@ -54,20 +55,27 @@ pub enum GridEdit {
 }
 
 impl Workspace {
+    /// The data of the project, for one that is a server.
+    fn data(&self) -> anyhow::Result<&dyn DataModel> {
+        let project = self.project.as_ref().ok_or_else(|| anyhow::anyhow!("No project is open"))?;
+        project.model().data().ok_or_else(|| anyhow::anyhow!("{} shows no tree and does not run text", project.name()))
+    }
+
     /// Start the plugin's tree, for a project whose plugin shows one.
     pub(super) fn start_plugin_tree(&mut self) {
-        let Some(title) = self.project.as_ref().and_then(|project| project.model().tree_title()) else {
+        let Ok(data) = self.data() else {
             return;
         };
-        self.plugin_tree = Some(PluginTree { title: title.to_string(), ..PluginTree::default() });
+        self.plugin_tree = Some(PluginTree { title: data.tree_title().to_string(), ..PluginTree::default() });
         self.refresh_tree_item(None);
     }
 
     /// Read the children of `item` again (the top items for `None`), expanding it.
     pub fn refresh_tree_item(&mut self, item: Option<&str>) {
-        let Some(project) = &self.project else {
+        let Ok(data) = self.data() else {
             return;
         };
+        let children = data.tree_children(item);
         let Some(tree) = &mut self.plugin_tree else {
             return;
         };
@@ -84,7 +92,6 @@ impl Workspace {
                 node.error = None;
             }
         }
-        let children = project.model().tree_children(item);
         let item = item.map(str::to_string);
         let this = self.this.clone();
         runtime::spawn(async move {
@@ -110,13 +117,13 @@ impl Workspace {
     }
 
     fn tree_children_read(&mut self, item: Option<&str>, result: anyhow::Result<Vec<TreeItem>>) {
-        let Some(project) = &self.project else {
+        let Ok(data) = self.data() else {
             return;
         };
         let (children, error) = match result {
             Ok(items) => {
                 let node = |item: TreeItem| {
-                    let actions = project.model().item_actions(&item);
+                    let actions = data.item_actions(&item);
                     TreeNode::new(item, actions)
                 };
                 (Some(items.into_iter().map(node).collect()), None)
@@ -157,8 +164,7 @@ impl Workspace {
             self.changed();
             return Ok(());
         }
-        let project = self.project.as_ref().ok_or_else(|| anyhow::anyhow!("No project is open"))?;
-        let work = project.model().run_item_action(&tree_item, &entry.id);
+        let work = self.data()?.run_item_action(&tree_item, &entry.id);
         self.set_status(format!("{}: {}...", entry.label, tree_item.label));
         self.spawn_effects(work, None);
         Ok(())
@@ -173,11 +179,10 @@ impl Workspace {
     /// Open a scratch text titled `title`, else numbered, and known by `key`, as
     /// [`Self::new_text`] does.
     pub fn open_scratch(&mut self, title: Option<String>, key: Option<String>, text: String, context: Option<String>, run: bool) -> anyhow::Result<DocumentId> {
-        let project = self.project.as_ref().ok_or_else(|| anyhow::anyhow!("No project is open"))?;
-        let runner = project.model().text_runner().ok_or_else(|| anyhow::anyhow!("{} does not run text", project.name()))?;
-        let context = context.or_else(|| project.model().default_context());
-        let title = title.unwrap_or_else(|| self.next_scratch_title(&runner.extension));
-        let path = project.dir().join(&title);
+        let data = self.data()?;
+        let context = context.or_else(|| data.default_context());
+        let title = title.unwrap_or_else(|| self.next_scratch_title(&data.text_runner().extension));
+        let path = self.base_dir().join(&title);
         let id = self.push_scratch(path, title, key, text, context);
         if run {
             self.run_document(id, None)?;
@@ -214,8 +219,7 @@ impl Workspace {
         };
         anyhow::ensure!(!text.trim().is_empty(), "There is nothing to run");
         anyhow::ensure!(self.running.is_none(), "{} is still running; cancel it first", self.running.as_ref().map_or("A query", |running| running.what.as_str()));
-        let project = self.project.as_ref().ok_or_else(|| anyhow::anyhow!("No project is open"))?;
-        let work = project.model().run_text(&text, doc.context(), &doc.title);
+        let work = self.data()?.run_text(&text, doc.context(), &doc.title);
         let title = doc.title.clone();
         self.running = Some(Running { source: Some(id), what: title.clone() });
         self.set_status(format!("Running {title}..."));
@@ -226,8 +230,7 @@ impl Workspace {
     /// Stop the text that runs.
     pub fn cancel_run(&mut self) -> anyhow::Result<()> {
         anyhow::ensure!(self.running.is_some(), "Nothing is running");
-        let project = self.project.as_ref().ok_or_else(|| anyhow::anyhow!("No project is open"))?;
-        let cancel = project.model().cancel_run();
+        let cancel = self.data()?.cancel_run();
         let this = self.this.clone();
         runtime::spawn(async move {
             if let Err(error) = cancel.await {
@@ -239,20 +242,20 @@ impl Workspace {
     }
 
     /// The contexts a document's text can run in (the server's databases).
-    pub fn contexts(&self) -> crate::plugin::view::PluginFuture<Vec<String>> {
-        match &self.project {
-            Some(project) => project.model().contexts(),
-            None => Box::pin(async { Ok(Vec::new()) }),
+    pub fn contexts(&self) -> PluginFuture<Vec<String>> {
+        match self.data() {
+            Ok(data) => data.contexts(),
+            Err(_) => Box::pin(async { Ok(Vec::new()) }),
         }
     }
 
     /// What may be typed at byte `offset` of document `id`.
-    pub fn completions(&self, id: DocumentId, offset: usize) -> crate::plugin::view::PluginFuture<Vec<Completion>> {
-        let (Some(project), Some(doc)) = (&self.project, self.docs.iter().find(|doc| doc.id() == id)) else {
+    pub fn completions(&self, id: DocumentId, offset: usize) -> PluginFuture<Vec<Completion>> {
+        let (Ok(data), Some(doc)) = (self.data(), self.docs.iter().find(|doc| doc.id() == id)) else {
             return Box::pin(async { Ok(Vec::new()) });
         };
         let text = doc.text().unwrap_or_default();
-        project.model().completions(text, offset.min(text.len()), doc.context())
+        data.completions(text, offset.min(text.len()), doc.context())
     }
 
     /// The view `target` names.
@@ -292,8 +295,7 @@ impl Workspace {
         let view = self.view(target)?;
         let grid = view.grid().ok_or_else(|| anyhow::anyhow!("The view holds no rows"))?;
         anyhow::ensure!(grid.has_changes(), "Nothing was changed");
-        let project = self.project.as_ref().ok_or_else(|| anyhow::anyhow!("No project is open"))?;
-        project.model().describe_changes(&view.key, grid)
+        self.data()?.describe_changes(&view.key, grid)
     }
 
     /// Apply the changes of a grid through the plugin, which shows it again once done.
@@ -301,8 +303,7 @@ impl Workspace {
         let view = self.view(target)?;
         let grid = view.grid().ok_or_else(|| anyhow::anyhow!("The view holds no rows"))?;
         anyhow::ensure!(grid.has_changes(), "Nothing was changed");
-        let project = self.project.as_ref().ok_or_else(|| anyhow::anyhow!("No project is open"))?;
-        let work = project.model().apply_changes(&view.key, grid);
+        let work = self.data()?.apply_changes(&view.key, grid);
         self.set_status(format!("Applying the changes of {}...", view.title));
         self.spawn_effects(work, None);
         Ok(())
@@ -311,8 +312,7 @@ impl Workspace {
     /// Read a view again, dropping changes not applied.
     pub fn refresh_view(&mut self, target: ViewTarget) -> anyhow::Result<()> {
         let view = self.view(target)?;
-        let project = self.project.as_ref().ok_or_else(|| anyhow::anyhow!("No project is open"))?;
-        let work = project.model().refresh_view(&view.key);
+        let work = self.data()?.refresh_view(&view.key);
         self.spawn_effects(work, None);
         Ok(())
     }
@@ -340,7 +340,7 @@ impl Workspace {
 
     /// Wait for the plugin's `work`, then apply its effects; `source` is the document a run
     /// came from, whose earlier results its new ones replace.
-    fn spawn_effects(&mut self, work: crate::plugin::view::PluginFuture<Vec<Effect>>, source: Option<DocumentId>) {
+    fn spawn_effects(&mut self, work: PluginFuture<Vec<Effect>>, source: Option<DocumentId>) {
         let this = self.this.clone();
         let client = self.frontends.serving();
         self.plugin_work.pending += 1;

@@ -4,23 +4,23 @@
 
 use gpui_kit::*;
 
-use code_code_core::workspace::Definition;
+use code_code_core::workspace::CodePlace;
 use crate::panels::references::place_row;
 use crate::ui::palette::{PaletteDelegate, PaletteRow};
 
 /// The contents of the implementations palette; choosing a row yields its place.
 pub struct ImplementationsPalette {
-    implementations: Vec<Definition>,
+    implementations: Vec<CodePlace>,
 }
 
 impl ImplementationsPalette {
-    pub fn new(implementations: Vec<Definition>) -> Self {
+    pub fn new(implementations: Vec<CodePlace>) -> Self {
         Self { implementations }
     }
 }
 
 impl PaletteDelegate for ImplementationsPalette {
-    type Choice = Definition;
+    type Choice = CodePlace;
 
     const ID: &'static str = "implementations";
 
@@ -32,7 +32,7 @@ impl PaletteDelegate for ImplementationsPalette {
         Some(format!("{} implementations", self.implementations.len()).into())
     }
 
-    fn rows(&self, _query: &str, cx: &App) -> Vec<PaletteRow<Definition>> {
+    fn rows(&self, _query: &str, cx: &App) -> Vec<PaletteRow<CodePlace>> {
         self.implementations
             .iter()
             .map(|implementation| place_row(&implementation.path, implementation.line, implementation.column, &implementation.text, implementation.clone(), cx))

@@ -3,21 +3,16 @@
 use std::collections::HashSet;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicUsize, Ordering};
-use std::sync::{Arc, Mutex};
+use std::sync::Arc;
 use std::time::Duration;
 
 use smol::channel::{Sender, unbounded};
 
 use super::Workspace;
 use crate::events::Event;
-use crate::explorer;
 use crate::plugin::make;
 use crate::project::Project;
 use crate::runtime::{self, Task, WeakModel};
-
-/// Folders whose changes the watcher ignores besides build output: those git
-/// ignores, as the project's scans say. The explorer's scans keep it up to date.
-pub(super) type IgnoredDirs = Arc<Mutex<Vec<PathBuf>>>;
 
 /// How many file system changes the watcher saw that the workspace has not taken yet.
 pub(super) type PendingFsChanges = Arc<AtomicUsize>;
@@ -53,7 +48,7 @@ impl Workspace {
         use notify::{EventKind, RecursiveMode, Watcher as _};
         let tx = self.fs_events.clone();
         let pending = self.fs_pending.clone();
-        let ignored_dirs = self.ignored_dirs.clone();
+        let ignored_dirs = self.listing.ignored_dirs.clone();
         let ignored_names = project.model().ignored_dir_names();
         let root = project.dir().to_owned();
         let watcher = notify::recommended_watcher(move |res: notify::Result<notify::Event>| {
@@ -178,44 +173,7 @@ impl Workspace {
     /// Whether `path` is a file the explorer lists and that is still there: a change
     /// of its name is one of its contents, as when a save replaces the file.
     fn lists_file(&self, path: &Path) -> bool {
-        path.is_file() && self.explorer.as_ref().is_some_and(|root| explorer::ancestors_of(root, &explorer::file_id(path), &mut Vec::new()))
-    }
-
-    /// Scan the project's files again in the background; the explorer shows the
-    /// new scan once it arrives, unless a newer one was asked for meanwhile.
-    pub fn rescan_tree(&mut self) {
-        let Some(project) = &self.project else {
-            return;
-        };
-        let scanner = project.model().scanner();
-        let markers = project.markers.clone();
-        let task = runtime::background(move || {
-            let scan = scanner();
-            let mut catalog = crate::plugin::discovery::Catalog::new();
-            markers.collect(&scan.root, &mut catalog, &scan.ignored_files);
-            (scan, catalog)
-        });
-        self.scanning = true;
-        self.scans_asked += 1;
-        let scan_number = self.scans_asked;
-        let this = self.this.clone();
-        runtime::spawn(async move {
-            let (scan, catalog) = task.await;
-            let _ = this.update(|this| {
-                if scan_number != this.scans_asked {
-                    return;
-                }
-                *this.ignored_dirs.lock().unwrap_or_else(|e| e.into_inner()) = scan.ignored;
-                this.rows_revision += 1;
-                this.scanning = false;
-                this.catalog = catalog;
-                this.ignored_files = scan.ignored_files;
-                this.explorer = Some(scan.root);
-                this.explorer_revision += 1;
-                this.changed();
-            });
-        })
-        .detach();
+        path.is_file() && self.listing.lists(path)
     }
 }
 
@@ -225,37 +183,4 @@ fn is_ignored(path: &Path, names: &[&str]) -> bool {
         let s = c.as_os_str().to_string_lossy();
         s == ".git" || s == "node_modules" || names.iter().any(|name| s.eq_ignore_ascii_case(name))
     })
-}
-
-#[cfg(test)]
-mod tests {
-    use std::time::{Duration, Instant};
-
-    use crate::project::Project;
-    use crate::runtime;
-    use crate::workspace::WorkspaceState as _;
-    use crate::workspace::test_support::{SampleProject, scratch_dir, workspace};
-
-    #[test]
-    fn a_scan_that_arrives_late_does_not_replace_a_newer_one() {
-        let dir = scratch_dir("late-scan");
-        let (release, held) = std::sync::mpsc::channel();
-        let workspace = workspace();
-        workspace.update(|w| {
-            w.project = Some(Project::new("sample", Box::new(SampleProject::new(&dir, Some(held)))));
-            w.rescan_tree();
-            w.rescan_tree();
-        });
-        runtime::block_on(async {
-            let started = Instant::now();
-            while workspace.read().explorer().is_none() {
-                assert!(started.elapsed() < Duration::from_secs(4), "the newer scan did not arrive");
-                runtime::sleep(Duration::from_millis(1)).await;
-            }
-            assert_eq!(workspace.read().explorer().unwrap().label, "new");
-            release.send(()).unwrap();
-            runtime::sleep(Duration::from_millis(100)).await;
-            assert_eq!(workspace.read().explorer().unwrap().label, "new");
-        });
-    }
 }

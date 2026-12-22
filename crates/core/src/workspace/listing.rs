@@ -1,13 +1,103 @@
-//! Reconcile small structural changes in a filesystem Explorer. A plugin
-//! with a logical tree (e.g. a solution) still owns its entire scan.
+//! The project's files as the explorer lists them: scanned as a whole, or a small
+//! structural change of a folder's reconciled. A plugin with a logical tree (e.g. a
+//! solution) owns its entire scan.
+
 use std::collections::HashSet;
 use std::path::{Path, PathBuf};
+use std::sync::{Arc, Mutex};
 
 use super::Workspace;
 use crate::explorer::{self, Node, NodeKind, kind_of};
+use crate::plugin::Scan;
 use crate::plugin::discovery::{Catalog, Markers, excluded};
 use crate::{git, paths, runtime};
 
+/// Folders whose changes the watcher ignores besides build output: those git
+/// ignores, as the project's scans say. The explorer's scans keep it up to date.
+pub(super) type IgnoredDirs = Arc<Mutex<Vec<PathBuf>>>;
+
+/// The last scan of the project's files, and the one under way.
+#[derive(Default)]
+pub(super) struct Listing {
+    /// `None` until the first scan arrives.
+    pub(super) tree: Option<Node>,
+    /// The projects found in the folders of the tree.
+    pub(super) catalog: Catalog,
+    /// Files listed but excluded from discovery by Git.
+    ignored_files: HashSet<PathBuf>,
+    /// What the watcher ignores besides build output.
+    pub(super) ignored_dirs: IgnoredDirs,
+    /// How many times the tree changed.
+    pub(super) revision: u64,
+    /// Whether a scan was asked for that has not arrived.
+    scanning: bool,
+    /// How many scans were asked for: only the last one asked shows, however late the
+    /// earlier ones arrive.
+    asked: u64,
+}
+
+impl Listing {
+    /// Whether `path` is a file of the tree.
+    pub(super) fn lists(&self, path: &Path) -> bool {
+        self.tree.as_ref().is_some_and(|root| explorer::ancestors_of(root, &explorer::file_id(path), &mut Vec::new()))
+    }
+
+    /// A scan starts; returns its number, for [`Self::arrives`].
+    fn ask(&mut self) -> u64 {
+        self.scanning = true;
+        self.asked += 1;
+        self.asked
+    }
+
+    /// Scan `number` arrived; whether it is the last one asked for, to be taken.
+    fn arrives(&mut self, number: u64) -> bool {
+        if number != self.asked {
+            return false;
+        }
+        self.scanning = false;
+        true
+    }
+
+    /// Show `scan`, with the projects `catalog` found in it.
+    fn replace(&mut self, scan: Scan, catalog: Catalog) {
+        *self.ignored_dirs.lock().unwrap_or_else(|e| e.into_inner()) = scan.ignored;
+        self.catalog = catalog;
+        self.ignored_files = scan.ignored_files;
+        self.tree = Some(scan.root);
+        self.revision += 1;
+    }
+
+    /// Bring the paths of `changes` in the folder `root` up to date; `false` when the
+    /// tree cannot take one of them, and has to be scanned again.
+    fn reconcile(&mut self, changes: Vec<Change>, found: Ignored, root: &Path, markers: &Markers) -> bool {
+        let Some(tree) = self.tree.as_mut() else {
+            return false;
+        };
+        self.ignored_files.retain(|p| !changes.iter().any(|change| p.starts_with(&change.path)));
+        self.ignored_files.extend(found.files);
+        for change in changes {
+            if !change.apply(tree, root, markers, &mut self.catalog, &self.ignored_files) {
+                return false;
+            }
+        }
+        let mut skip = self.ignored_dirs.lock().unwrap_or_else(|e| e.into_inner());
+        for path in found.dirs {
+            if !skip.contains(&path) {
+                skip.push(path);
+            }
+        }
+        self.revision += 1;
+        true
+    }
+}
+
+/// What git ignores among the paths that changed.
+struct Ignored {
+    dirs: Vec<PathBuf>,
+    files: HashSet<PathBuf>,
+}
+
+/// One of the paths that changed, as it is on the disk now.
 struct Change {
     path: PathBuf,
     entry: Option<Node>,
@@ -15,13 +105,43 @@ struct Change {
 }
 
 impl Workspace {
+    /// Scan the project's files again in the background; the explorer shows the
+    /// new scan once it arrives, unless a newer one was asked for meanwhile.
+    pub fn rescan_tree(&mut self) {
+        let Some(project) = &self.project else {
+            return;
+        };
+        let scanner = project.model().scanner();
+        let markers = project.markers.clone();
+        let task = runtime::background(move || {
+            let scan = scanner();
+            let mut catalog = Catalog::new();
+            markers.collect(&scan.root, &mut catalog, &scan.ignored_files);
+            (scan, catalog)
+        });
+        let number = self.listing.ask();
+        let this = self.this.clone();
+        runtime::spawn(async move {
+            let (scan, catalog) = task.await;
+            let _ = this.update(|this| {
+                if this.listing.arrives(number) {
+                    this.listing.replace(scan, catalog);
+                    this.rows_revision += 1;
+                    this.changed();
+                }
+            });
+        })
+        .detach();
+    }
+
+    /// List `paths`, which were created, removed or renamed, as they are now.
     pub(super) fn refresh_paths(&mut self, paths: &[&Path]) {
         let Some(project) = &self.project else {
             return;
         };
         let root = project.dir().to_owned();
         // Never supersede a pending scan with a patch that assumes its results.
-        if self.scanning || paths.len() > 128 || self.explorer.as_ref().is_none_or(|tree| tree.id != explorer::dir_id(&root))
+        if self.listing.scanning || paths.len() > 128 || self.listing.tree.as_ref().is_none_or(|tree| tree.id != explorer::dir_id(&root))
             || paths.iter().any(|p| p.file_name().is_none_or(|n| n == ".gitignore") || !p.starts_with(&root) || *p == root)
         {
             self.rescan_tree();
@@ -37,49 +157,32 @@ impl Workspace {
             }
         }
         let markers = project.markers.clone();
-        let skip = self.ignored_dirs.lock().unwrap_or_else(|e| e.into_inner()).clone();
+        let skip = self.listing.ignored_dirs.lock().unwrap_or_else(|e| e.into_inner()).clone();
         let dir = root.clone();
         let index = markers.clone();
         let task = runtime::background(move || {
-            let (ignored, files) = git::ignored_under(&dir, &changed);
-            let skip = skip.into_iter().chain(ignored.iter().cloned()).collect();
+            let (dirs, files) = git::ignored_under(&dir, &changed);
+            let skip = skip.into_iter().chain(dirs.iter().cloned()).collect();
             let changes: Vec<_> = changed.into_iter().map(|path| Change::read(path, &dir, &skip, &index, &files)).collect();
-            (changes, ignored, files)
+            (changes, Ignored { dirs, files })
         });
-        self.scanning = true;
-        self.scans_asked += 1;
-        let number = self.scans_asked;
+        let number = self.listing.ask();
         let this = self.this.clone();
         runtime::spawn(async move {
-            let (changes, ignored, files) = task.await;
-            let _ = this.update(|w| {
-                if number != w.scans_asked {
+            let (changes, ignored) = task.await;
+            let _ = this.update(|this| {
+                if !this.listing.arrives(number) {
                     return;
                 }
-                w.scanning = false;
-                let Some(tree) = w.explorer.as_mut() else {
+                if !this.listing.reconcile(changes, ignored, &root, &markers) {
+                    this.rescan_tree();
                     return;
-                };
-                w.ignored_files.retain(|p| !changes.iter().any(|change| p.starts_with(&change.path)));
-                w.ignored_files.extend(files);
-                for change in changes {
-                    if !change.apply(tree, &root, &markers, &mut w.catalog, &w.ignored_files) {
-                        w.rescan_tree();
-                        return;
-                    }
                 }
-                let mut skip = w.ignored_dirs.lock().unwrap_or_else(|e| e.into_inner());
-                for path in ignored {
-                    if !skip.contains(&path) {
-                        skip.push(path);
-                    }
-                }
-                drop(skip);
-                w.rows_revision += 1;
-                w.explorer_revision += 1;
-                w.changed();
+                this.rows_revision += 1;
+                this.changed();
             });
-        }).detach();
+        })
+        .detach();
     }
 }
 
@@ -150,7 +253,30 @@ mod tests {
     use crate::plugin::{FOLDER_KIND, FolderProject, Marker};
     use crate::project::Project;
     use crate::workspace::WorkspaceState as _;
-    use crate::workspace::test_support::{scratch_dir, workspace};
+    use crate::workspace::test_support::{SampleProject, scratch_dir, workspace};
+
+    #[test]
+    fn a_scan_that_arrives_late_does_not_replace_a_newer_one() {
+        let dir = scratch_dir("late-scan");
+        let (release, held) = std::sync::mpsc::channel();
+        let workspace = workspace();
+        workspace.update(|w| {
+            w.project = Some(Project::new("sample", Box::new(SampleProject::new(&dir, Some(held)))));
+            w.rescan_tree();
+            w.rescan_tree();
+        });
+        runtime::block_on(async {
+            let started = Instant::now();
+            while workspace.read().explorer().is_none() {
+                assert!(started.elapsed() < Duration::from_secs(4), "the newer scan did not arrive");
+                runtime::sleep(Duration::from_millis(1)).await;
+            }
+            assert_eq!(workspace.read().explorer().unwrap().label, "new");
+            release.send(()).unwrap();
+            runtime::sleep(Duration::from_millis(100)).await;
+            assert_eq!(workspace.read().explorer().unwrap().label, "new");
+        });
+    }
 
     #[test]
     fn a_folder_discovers_nested_projects_and_reconciles_only_changed_paths() {
@@ -174,7 +300,7 @@ mod tests {
         let ws = workspace();
         let wait = || runtime::block_on(async {
             let start = Instant::now();
-            while ws.read().scanning {
+            while ws.read().listing.scanning {
                 assert!(start.elapsed() < Duration::from_secs(5));
                 runtime::sleep(Duration::from_millis(5)).await;
             }
@@ -184,7 +310,7 @@ mod tests {
             w.rescan_tree();
         });
         wait();
-        assert_eq!(ws.read().catalog.len(), 2);
+        assert_eq!(ws.read().listing.catalog.len(), 2);
         let info = ws.read().row_info(&explorer::dir_id(&api));
         assert_eq!(info.projects.len(), 2);
         assert!(info.projects.iter().any(|p| p.kind == "dotnet" && p.open_file));
@@ -196,7 +322,7 @@ mod tests {
         fs::rename(&api, &moved).unwrap();
         ws.update(|w| w.refresh_paths(&[&api, &moved, &moved.join("go.mod")]));
         wait();
-        assert_eq!(ws.read().catalog.len(), 2);
+        assert_eq!(ws.read().listing.catalog.len(), 2);
         assert!(ws.read().row_info(&explorer::dir_id(&api)).projects.is_empty());
         assert_eq!(ws.read().row_info(&explorer::dir_id(&moved)).projects.len(), 2);
 
@@ -204,14 +330,14 @@ mod tests {
         fs::remove_file(&file).unwrap();
         ws.update(|w| w.refresh_paths(&[&file]));
         wait();
-        assert_eq!(ws.read().catalog.len(), 1);
+        assert_eq!(ws.read().listing.catalog.len(), 1);
         fs::write(&file, "{}").unwrap();
         ws.update(|w| w.refresh_paths(&[&file]));
         wait();
-        assert_eq!(ws.read().catalog.len(), 2);
+        assert_eq!(ws.read().listing.catalog.len(), 2);
         ws.update(|w| w.rescan_tree());
         wait();
-        assert_eq!(ws.read().catalog.len(), 3);
+        assert_eq!(ws.read().listing.catalog.len(), 3);
         fs::remove_dir_all(root).unwrap();
     }
 
@@ -238,8 +364,8 @@ mod tests {
         });
         let wait = |count| runtime::block_on(async {
             let start = Instant::now();
-            while ws.read().explorer.is_none() || ws.read().scanning || ws.read().catalog.len() != count {
-                assert!(start.elapsed() < Duration::from_secs(5), "wanted {count} projects, got {:?}", ws.read().catalog);
+            while ws.read().listing.tree.is_none() || ws.read().listing.scanning || ws.read().listing.catalog.len() != count {
+                assert!(start.elapsed() < Duration::from_secs(5), "wanted {count} projects, got {:?}", ws.read().listing.catalog);
                 runtime::sleep(Duration::from_millis(10)).await;
             }
         });

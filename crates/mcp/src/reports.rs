@@ -11,8 +11,8 @@ use code_code_core::machine_name::reached_through;
 use code_code_core::plugin::remote::{Connection, Opening, this_computer};
 use code_code_core::terminal::{Exit, TerminalKind};
 use code_code_core::workspace::{
-    BuildReport, BuildState, DEBUG_TAB_ID, DebugApp, DebugSection, DebugStatus, Definition, EditedFile, FoundSymbol, FrameValues, LiveDiagnostic, LiveDiagnostics,
-    LiveSeverity, NavigationStatus, OutlineSymbol, PanelTab, Reference, ServerWork, SymbolSpan, VariableTree, WatchesReport, Workspace, WorkspaceState as _, terminal_tab_id,
+    BuildReport, BuildState, DEBUG_TAB_ID, DebugApp, DebugSection, DebugStatus, EditedFile, FoundSymbol, FrameValues, LiveDiagnostic, LiveDiagnostics,
+    LiveSeverity, NavigationStatus, OutlineSymbol, PanelTab, ServerWork, SymbolSpan, VariableTree, WatchesReport, Workspace, WorkspaceState as _, terminal_tab_id,
 };
 use lsp_types::{CodeAction, NumberOrString, SymbolKind};
 use serde_json::{Value, json};
@@ -378,22 +378,6 @@ pub fn change_kind_name(kind: ChangeKind) -> &'static str {
     }
 }
 
-pub fn definitions_json(definitions: &[Definition]) -> Value {
-    let definitions: Vec<Value> = definitions
-        .iter()
-        .map(|d| json!({ "path": d.path, "line": d.line, "column": d.column, "text": d.text }))
-        .collect();
-    json!({ "definitions": definitions })
-}
-
-pub fn implementations_json(implementations: &[Definition]) -> Value {
-    let implementations: Vec<Value> = implementations
-        .iter()
-        .map(|i| json!({ "path": i.path, "line": i.line, "column": i.column, "text": i.text }))
-        .collect();
-    json!({ "count": implementations.len(), "implementations": implementations })
-}
-
 /// A file's outline, `max_depth` levels of it at most.
 pub fn outline_json(symbols: &[OutlineSymbol], max_depth: Option<usize>) -> Value {
     json!({ "symbols": outline_symbols_json(symbols, max_depth.unwrap_or(usize::MAX)) })
@@ -603,14 +587,6 @@ fn code_name(code: &NumberOrString) -> String {
         NumberOrString::Number(number) => number.to_string(),
         NumberOrString::String(text) => text.clone(),
     }
-}
-
-pub fn references_json(references: &[Reference]) -> Value {
-    let places: Vec<Value> = references
-        .iter()
-        .map(|r| json!({ "path": r.path, "line": r.line, "column": r.column, "text": r.text }))
-        .collect();
-    json!({ "count": places.len(), "references": places })
 }
 
 /// What the user has in front of them in a project: the file, the caret and the

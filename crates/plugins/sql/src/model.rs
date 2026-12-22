@@ -7,7 +7,7 @@ use std::sync::Arc;
 use anyhow::{Result, bail};
 use code_code_core::explorer::{Node, ROOT_ID};
 use code_code_core::plugin::view::{Completion, Effect, Grid, ItemAction, PluginFuture, TextRunner, TreeItem, View};
-use code_code_core::plugin::{ProjectModel, Scan};
+use code_code_core::plugin::{DataModel, ProjectModel, Scan};
 use crate::drivers::schema::ObjectKind;
 use crate::drivers::{Auth, ServerConfig};
 
@@ -94,8 +94,14 @@ impl ProjectModel for SqlServer {
         false
     }
 
-    fn tree_title(&self) -> Option<&str> {
-        Some("Databases")
+    fn data(&self) -> Option<&dyn DataModel> {
+        Some(self)
+    }
+}
+
+impl DataModel for SqlServer {
+    fn tree_title(&self) -> &str {
+        "Databases"
     }
 
     fn tree_children(&self, parent: Option<&str>) -> PluginFuture<Vec<TreeItem>> {
@@ -115,8 +121,8 @@ impl ProjectModel for SqlServer {
         Box::pin(async move { actions::run(&session, item?, &action).await })
     }
 
-    fn text_runner(&self) -> Option<TextRunner> {
-        Some(TextRunner { extension: "sql".into(), context_label: "Database".into() })
+    fn text_runner(&self) -> TextRunner {
+        TextRunner { extension: "sql".into(), context_label: "Database".into() }
     }
 
     fn contexts(&self) -> PluginFuture<Vec<String>> {

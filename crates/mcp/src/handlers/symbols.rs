@@ -1,5 +1,6 @@
 //! The symbols of the code, from the project's language server: a file's outline,
-//! what the symbol at a place is (hover) and the project's symbols by name.
+//! the symbol at a place (hover, its definition, implementations and uses) and the
+//! project's symbols by name.
 
 use std::path::PathBuf;
 
@@ -23,11 +24,49 @@ pub(super) async fn get_file_outline(target: &Target, args: &ToolArgs) -> anyhow
 
 /// What the symbol at a place of a file is: its signature, type and documentation.
 pub(super) async fn get_hover(target: &Target, args: &ToolArgs) -> anyhow::Result<Value> {
-    let line = args.count("line").ok_or_else(|| anyhow::anyhow!("`line` is required"))?;
-    let column = args.count("column").ok_or_else(|| anyhow::anyhow!("`column` is required"))?;
+    let (line, column) = place(args)?;
     let (path, workspace) = path_with_language_server(target, args).await?;
     let request = workspace.read().hover_at(&path, line, column)?;
     Ok(json!({ "contents": request.await? }))
+}
+
+/// Where a symbol is defined, once the language server has loaded the project
+/// (or the timeout passed: then it answers with what it knows).
+pub(super) async fn go_to_definition(target: &Target, args: &ToolArgs) -> anyhow::Result<Value> {
+    let (line, column) = place(args)?;
+    let (path, workspace) = path_with_language_server(target, args).await?;
+    let request = workspace.read().definitions_at(&path, line, column)?;
+    let links = request.await?;
+    Ok(json!({ "definitions": workspace.read().describe_definitions(&links) }))
+}
+
+/// What implements a symbol, once the language server has loaded the project (or
+/// the timeout passed: then it answers with what it knows).
+pub(super) async fn go_to_implementation(target: &Target, args: &ToolArgs) -> anyhow::Result<Value> {
+    let (line, column) = place(args)?;
+    let (path, workspace) = path_with_language_server(target, args).await?;
+    let request = workspace.read().implementations_at(&path, line, column)?;
+    let links = request.await?;
+    let implementations = workspace.read().describe_definitions(&links);
+    Ok(json!({ "count": implementations.len(), "implementations": implementations }))
+}
+
+/// Where a symbol is used, once the language server has loaded the project (or the
+/// timeout passed: then it answers with what it knows).
+pub(super) async fn find_references(target: &Target, args: &ToolArgs) -> anyhow::Result<Value> {
+    let (line, column) = place(args)?;
+    let (path, workspace) = path_with_language_server(target, args).await?;
+    let request = workspace.read().references_at(&path, line, column)?;
+    let locations = request.await?;
+    let references = workspace.read().describe_references(&locations);
+    Ok(json!({ "count": references.len(), "references": references }))
+}
+
+/// The `line` and `column` of a call about the symbol at a place.
+fn place(args: &ToolArgs) -> anyhow::Result<(usize, usize)> {
+    let line = args.count("line").ok_or_else(|| anyhow::anyhow!("`line` is required"))?;
+    let column = args.count("column").ok_or_else(|| anyhow::anyhow!("`column` is required"))?;
+    Ok((line, column))
 }
 
 /// The project's symbols whose name matches the query.

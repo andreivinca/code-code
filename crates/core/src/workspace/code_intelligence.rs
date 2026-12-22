@@ -73,21 +73,11 @@ const FOLLOWED_AT_ONCE: usize = 50;
 /// The method of the notification a server reports its work with.
 const PROGRESS: &str = "$/progress";
 
-/// A definition as callers read it: file, one-based line and column (in characters),
-/// and the text of that line.
+/// A place in the code (a definition, a use) as callers read it: file, one-based line
+/// and column (in characters), and the text of that line.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
-pub struct Definition {
-    pub path: std::path::PathBuf,
-    pub line: u32,
-    pub column: u32,
-    pub text: String,
-}
-
-/// A place a symbol is used, as callers read it: file, one-based line and column
-/// (in characters), and the text of that line.
-#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
-pub struct Reference {
-    pub path: std::path::PathBuf,
+pub struct CodePlace {
+    pub path: PathBuf,
     pub line: u32,
     pub column: u32,
     pub text: String,
@@ -495,36 +485,21 @@ impl Workspace {
         })
     }
 
-    /// Definitions as agents read them: file, one-based line and column (in
-    /// characters), and the text of that line.
-    pub fn describe_definitions(&self, links: &[LocationLink]) -> Vec<Definition> {
-        links
-            .iter()
-            .filter_map(|link| {
-                let (path, line, column, text) = self.describe_place(&link.target_uri, link.target_selection_range.start)?;
-                Some(Definition { path, line, column, text })
-            })
-            .collect()
+    /// Definitions as callers read them.
+    pub fn describe_definitions(&self, links: &[LocationLink]) -> Vec<CodePlace> {
+        links.iter().filter_map(|link| self.describe_place(&link.target_uri, link.target_selection_range.start)).collect()
     }
 
-    /// References as agents read them: file, one-based line and column (in
-    /// characters), and the text of that line.
-    pub fn describe_references(&self, locations: &[Location]) -> Vec<Reference> {
-        locations
-            .iter()
-            .filter_map(|location| {
-                let (path, line, column, text) = self.describe_place(&location.uri, location.range.start)?;
-                Some(Reference { path, line, column, text })
-            })
-            .collect()
+    /// The places a symbol is used, as callers read them.
+    pub fn describe_references(&self, locations: &[Location]) -> Vec<CodePlace> {
+        locations.iter().filter_map(|location| self.describe_place(&location.uri, location.range.start)).collect()
     }
 
-    /// The file of `uri`, the one-based line and column (in characters) of the protocol
-    /// position `start`, and the text of that line; `None` for a URI that names no file.
-    fn describe_place(&self, uri: &Uri, start: Position) -> Option<(std::path::PathBuf, u32, u32, String)> {
+    /// The place at the protocol position `start` of `uri`; `None` for a URI that names no file.
+    fn describe_place(&self, uri: &Uri, start: Position) -> Option<CodePlace> {
         let path = path_from_uri(uri)?;
         let text = self.line_text(&path, start.line as usize).unwrap_or_default();
-        Some((path, start.line + 1, char_column(&text, start.character) + 1, text.trim().to_string()))
+        Some(CodePlace { path, line: start.line + 1, column: char_column(&text, start.character) + 1, text: text.trim().to_string() })
     }
 
     /// Line `row` (zero-based) of `path`: as its document holds it when it is open, else from the disk.

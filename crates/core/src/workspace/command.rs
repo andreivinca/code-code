@@ -10,7 +10,7 @@ use lsp_types::{LocationLink, Position, Range, Uri};
 use serde::{Deserialize, Serialize};
 
 use super::documents::describe_failures;
-use super::{DebugSection, Definition, FileView, GridEdit, Reference, RepoBranches, RepoChanges, RunState, SaveError, SearchResults, Step, SymbolReferences, TerminalAction, Unsaved, VariableTree, ViewTarget, Workspace, WorkspaceState as _};
+use super::{CodePlace, DebugSection, FileView, GridEdit, RepoBranches, RepoChanges, RunState, SaveError, SearchResults, Step, SymbolReferences, TerminalAction, Unsaved, VariableTree, ViewTarget, Workspace, WorkspaceState as _};
 use crate::debugger::LineEdit;
 use crate::events::{DocumentId, FrontendId, TerminalId};
 use crate::git::Change;
@@ -182,8 +182,8 @@ pub enum Reply {
     Text(Option<String>),
     Bytes(Vec<u8>),
     Definitions(Vec<LocationLink>),
-    Implementations(Vec<Definition>),
-    References(Vec<Reference>),
+    Implementations(Vec<CodePlace>),
+    References(Vec<CodePlace>),
     ReferenceCounts(Vec<SymbolReferences>),
     Search(SearchResults),
     /// `None` outside a git repository.

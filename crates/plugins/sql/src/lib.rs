@@ -19,7 +19,7 @@ mod view_key;
 use std::path::{Path, PathBuf};
 
 use code_code_core::plugin::view::{FieldKind, Form, FormField, FormValues, PluginFuture};
-use code_code_core::plugin::{Capabilities, ProjectModel, ProjectPlugin, Provisioning, ThreadChoice, ThreadChoices, ToolInstall};
+use code_code_core::plugin::{Capabilities, ProjectMaker, ProjectModel, ProjectPlugin, Provisioning, ThreadChoice, ThreadChoices, ToolInstall};
 
 pub use model::SqlServer;
 use drivers::Engine;
@@ -75,8 +75,15 @@ impl ProjectPlugin for SqlPlugin {
         None
     }
 
-    fn creation_form(&self) -> Option<Form> {
-        Some(server_form("Add SQL Server", "Add", &FormValues::new()))
+    /// Servers are added from a form.
+    fn maker(&self) -> Option<&dyn ProjectMaker> {
+        Some(self)
+    }
+}
+
+impl ProjectMaker for SqlPlugin {
+    fn creation_form(&self) -> Form {
+        server_form("Add SQL Server", "Add", &FormValues::new())
     }
 
     /// Connect and list the databases.

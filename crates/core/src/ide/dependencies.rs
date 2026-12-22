@@ -17,7 +17,7 @@ impl Ide {
         }
         for kind in kinds {
             self.tools_checked.push(kind.clone());
-            let Some(tools) = self.plugins.by_kind(&kind).and_then(|plugin| plugin.missing_tools()) else {
+            let Some(tools) = self.plugins.of_kind(&kind).ok().and_then(|plugin| plugin.missing_tools()) else {
                 continue;
             };
             self.show_status(tools.status);

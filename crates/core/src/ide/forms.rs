@@ -6,7 +6,7 @@ use std::future::ready;
 use std::path::Path;
 
 use super::{Ide, Opened, ProjectEntry};
-use crate::plugin::ProjectPlugin;
+use crate::plugin::ProjectMaker;
 use crate::plugin::view::{Form, FormValues};
 use crate::runtime::LocalFuture;
 use crate::workspace::Workspace;
@@ -25,9 +25,9 @@ impl Ide {
     /// connect to a SQL server from there, say. The answer says what was found.
     pub fn test_form(&self, machine: Option<&str>, kind: &str, values: &FormValues) -> LocalFuture<anyhow::Result<String>> {
         match machine {
-            None => match self.plugins.by_kind(kind) {
-                Some(plugin) => plugin.test_form(values),
-                None => failed(no_plugin(kind)),
+            None => match self.maker(kind) {
+                Ok(maker) => maker.test_form(values),
+                Err(error) => failed(error),
             },
             Some(name) => match self.machine(name) {
                 Some(machine) => machine.test_form(kind.to_string(), values.clone()),
@@ -64,11 +64,15 @@ impl Ide {
     /// Make a project of this machine of plugin `kind` from the values of its creation
     /// form, and add it; the project shown stays.
     pub fn add_created_project(&mut self, kind: &str, values: &FormValues) -> anyhow::Result<Opened> {
-        let plugin = self.plugins.by_kind(kind).ok_or_else(|| no_plugin(kind))?;
-        let form = plugin.creation_form().ok_or_else(|| anyhow::anyhow!("{kind} projects are opened, not created"))?;
-        form.ensure_required(values)?;
-        let path = plugin.create(values)?;
+        let maker = self.maker(kind)?;
+        maker.creation_form().ensure_required(values)?;
+        let path = maker.create(values)?;
         self.add_project(path)
+    }
+
+    /// What makes this machine's projects of `kind`, which are made from a form.
+    fn maker(&self, kind: &str) -> anyhow::Result<&dyn ProjectMaker> {
+        self.plugins.of_kind(kind)?.maker().ok_or_else(|| anyhow::anyhow!("{kind} projects are opened, not created"))
     }
 
     /// Whether the project at `ix` is made from a form, which the same form changes
@@ -96,8 +100,8 @@ impl Ide {
     /// The form that changes the project of this machine at `ix`, filled in with what
     /// it was made from.
     pub fn local_edit_form(&self, ix: usize) -> anyhow::Result<Form> {
-        let (plugin, path) = self.editable_project(ix)?;
-        plugin.edit_form(path)
+        let (maker, path) = self.editable_project(ix)?;
+        maker.edit_form(path)
     }
 
     /// Change the project at `ix` to the `values` of its edit form, and open it again
@@ -122,9 +126,9 @@ impl Ide {
     /// Change the project of this machine at `ix` to the `values` of its edit form, and
     /// open it again with them; its open tabs close.
     pub fn edit_local_project(&mut self, ix: usize, values: &FormValues) -> anyhow::Result<()> {
-        let (plugin, path) = self.editable_project(ix)?;
-        plugin.edit_form(path)?.ensure_required(values)?;
-        plugin.edit(path, values)?;
+        let (maker, path) = self.editable_project(ix)?;
+        maker.edit_form(path)?.ensure_required(values)?;
+        maker.edit(path, values)?;
         let opened = self.plugins.open(&self.projects[ix].path, &self.projects[ix].kind)?;
         if let Some(workspace) = self.projects[ix].workspace.take() {
             workspace.update(Workspace::shutdown);
@@ -135,24 +139,20 @@ impl Ide {
         Ok(())
     }
 
-    /// The plugin and the path of the project at `ix`, when it is one of this machine
-    /// made from a form.
-    fn editable_project(&self, ix: usize) -> anyhow::Result<(&dyn ProjectPlugin, &Path)> {
+    /// What made the project at `ix`, and its path, when it is one of this machine made
+    /// from a form.
+    fn editable_project(&self, ix: usize) -> anyhow::Result<(&dyn ProjectMaker, &Path)> {
         let project = self.projects.get(ix).ok_or_else(|| anyhow::anyhow!("No project {ix}"))?;
         anyhow::ensure!(!project.is_remote(), "{} is a project of another machine", project.name);
-        let plugin = self.plugins.by_kind(&project.kind).filter(|plugin| plugin.creation_form().is_some());
-        let plugin = plugin.ok_or_else(|| anyhow::anyhow!("{} is not made from a form, so it is not edited", project.name))?;
-        Ok((plugin, &project.path))
+        let maker = self.plugins.of_kind(&project.kind)?.maker();
+        let maker = maker.ok_or_else(|| anyhow::anyhow!("{} is not made from a form, so it is not edited", project.name))?;
+        Ok((maker, &project.path))
     }
 }
 
 /// A future that fails with `error` at once.
 fn failed<T: 'static>(error: anyhow::Error) -> LocalFuture<anyhow::Result<T>> {
     Box::pin(ready(Err(error)))
-}
-
-fn no_plugin(kind: &str) -> anyhow::Error {
-    anyhow::anyhow!("code-code has no plugin for {kind} projects")
 }
 
 fn no_machine(name: &str) -> anyhow::Error {

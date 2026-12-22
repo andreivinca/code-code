@@ -95,11 +95,7 @@ fn form_values(args: &ToolArgs) -> anyhow::Result<FormValues> {
 pub(super) async fn test_project_form(ide: &Model<Ide>, args: &ToolArgs) -> anyhow::Result<Value> {
     let kind = args.required_text("kind")?;
     let values = form_values(args)?;
-    let test = {
-        let ide = ide.read();
-        let plugin = ide.plugins().by_kind(kind).ok_or_else(|| anyhow::anyhow!("code-code has no plugin for {kind} projects"))?;
-        plugin.test_form(&values)
-    };
+    let test = ide.read().test_form(None, kind, &values);
     Ok(json!({ "ok": true, "message": test.await? }))
 }
 

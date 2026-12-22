@@ -10,7 +10,7 @@ use gpui_kit::*;
 
 use code_code_core::handle::WeakWorkspaceHandle;
 use code_code_core::paths;
-use code_code_core::workspace::{Command, Reference, Reply};
+use code_code_core::workspace::{CodePlace, Command, Reply};
 use crate::ui::icons;
 use crate::ui::palette::{Palette, PaletteDelegate, PaletteRow};
 
@@ -23,7 +23,7 @@ pub struct ReferencesPalette {
     position: Position,
     /// The symbol's name, when the row clicked above it said it.
     name: Option<String>,
-    references: Vec<Reference>,
+    references: Vec<CodePlace>,
     loaded: bool,
 }
 
@@ -34,7 +34,7 @@ impl ReferencesPalette {
 }
 
 impl PaletteDelegate for ReferencesPalette {
-    type Choice = Reference;
+    type Choice = CodePlace;
 
     const ID: &'static str = "references";
 
@@ -75,7 +75,7 @@ impl PaletteDelegate for ReferencesPalette {
         })
     }
 
-    fn rows(&self, _query: &str, cx: &App) -> Vec<PaletteRow<Reference>> {
+    fn rows(&self, _query: &str, cx: &App) -> Vec<PaletteRow<CodePlace>> {
         self.references.iter().map(|reference| place_row(&reference.path, reference.line, reference.column, &reference.text, reference.clone(), cx)).collect()
     }
 

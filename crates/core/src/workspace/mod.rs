@@ -15,9 +15,9 @@ mod debug;
 mod documents;
 mod files;
 mod find;
-mod folder_changes;
 mod frontends;
 mod git;
+mod listing;
 mod navigation;
 mod plugin_views;
 mod project_actions;
@@ -39,7 +39,7 @@ pub use code_intelligence::live_diagnostics::{LiveDiagnostic, LiveDiagnostics, L
 pub use code_intelligence::refactoring::EditedFile;
 pub use code_intelligence::symbol_edits::{SymbolEdit, SymbolSpan, find_symbol};
 pub use code_intelligence::symbols::{FoundSymbol, OutlineSymbol};
-pub use code_intelligence::{Definition, Reference, ServerWork, SymbolReferences};
+pub use code_intelligence::{CodePlace, ServerWork, SymbolReferences};
 pub use command::{Command, Pending, Reply};
 pub use debug::control::{DebugApp, DebugState, DebugStatus, FrameValues, PausedApp, Step};
 pub use debug::view::{DebugSection, DebugView, VariableRow, VariableTree};
@@ -57,7 +57,6 @@ pub use terminals::TerminalAction;
 
 use crate::debugger::Breakpoints;
 use crate::events::{Event, Events, WorkspaceId};
-use crate::explorer::{self, Node};
 use crate::plugin::ProjectModel;
 use crate::plugin::view::PluginTree;
 use crate::project::Project;
@@ -68,9 +67,10 @@ use code_intelligence::ServerState;
 use debug::DebugSession;
 use debug::breakpoints::DebugMarks;
 use debug::view::DebugViewSource;
+use listing::Listing;
 use navigation::NavigationHistory;
 use run::RunSession;
-use watch::{FsChange, IgnoredDirs, PendingFsChanges};
+use watch::{FsChange, PendingFsChanges};
 
 /// What should have the keyboard, as the engine last asked for it.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
@@ -107,15 +107,8 @@ pub struct Workspace {
     project: Option<Project>,
     /// What frontends show of the project.
     project_info: Option<ProjectInfo>,
-    /// The last scan of the project's files, and how many scans there have been.
-    catalog: crate::plugin::discovery::Catalog,
-    ignored_files: std::collections::HashSet<PathBuf>,
-    explorer: Option<Node>,
-    explorer_revision: u64,
-    /// How many scans were asked for: only the last one asked shows, however late the
-    /// earlier ones arrive.
-    scanning: bool,
-    scans_asked: u64,
+    /// The project's files, as the explorer lists them.
+    listing: Listing,
     /// How many refreshes of the project's model were asked for: only the last one's
     /// result is taken.
     refreshes_asked: u64,
@@ -159,8 +152,6 @@ pub struct Workspace {
     /// The file system changes the watcher saw that the workspace has not taken yet.
     fs_pending: PendingFsChanges,
     watcher: Option<notify::RecommendedWatcher>,
-    /// What the watcher ignores besides build output.
-    ignored_dirs: IgnoredDirs,
     /// Git branch of the solution's folder, for the status bar; `None` outside a repository.
     branch: Option<String>,
     branch_poll: Option<Task<()>>,
@@ -184,12 +175,7 @@ impl Workspace {
             session,
             project: None,
             project_info: None,
-            catalog: Default::default(),
-            ignored_files: Default::default(),
-            explorer: None,
-            explorer_revision: 0,
-            scanning: false,
-            scans_asked: 0,
+            listing: Listing::default(),
             refreshes_asked: 0,
             rows_revision: 0,
             docs: frontends::Documents::default(),
@@ -215,7 +201,6 @@ impl Workspace {
             fs_events,
             fs_pending: PendingFsChanges::default(),
             watcher: None,
-            ignored_dirs: IgnoredDirs::default(),
             branch: None,
             branch_poll: None,
             focus: (Focus::Default, 0),
@@ -262,8 +247,8 @@ impl Workspace {
             Some(path) => path.to_path_buf(),
             None => self.docs.tabs.active().map(|doc| doc.path.clone()).ok_or_else(|| anyhow::anyhow!("No file is open; give a `path`"))?,
         };
-        let root = self.explorer.as_ref().ok_or_else(|| anyhow::anyhow!("The explorer has not listed the project's files yet"))?;
-        anyhow::ensure!(explorer::ancestors_of(root, &explorer::file_id(&path), &mut Vec::new()), "The explorer does not list {}", path.display());
+        anyhow::ensure!(self.listing.tree.is_some(), "The explorer has not listed the project's files yet");
+        anyhow::ensure!(self.listing.lists(&path), "The explorer does not list {}", path.display());
         self.reveal = (Some(path.clone()), self.reveal.1 + 1);
         self.changed();
         Ok(path)

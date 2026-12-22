@@ -896,7 +896,7 @@ pub(super) mod tests {
     use code_code_core::runtime::LocalFuture;
     use code_code_core::runtime;
     use code_code_core::plugin::view::{FieldKind, Form, FormField, FormValues};
-    use code_code_core::plugin::{FolderProject, Plugins, ProjectModel, ProjectPlugin, ToolInstall};
+    use code_code_core::plugin::{FolderProject, Plugins, ProjectMaker, ProjectModel, ProjectPlugin, ToolInstall};
     use code_code_remote_protocol::{Response, ServerMessage};
     use serde_json::Value;
 
@@ -940,8 +940,14 @@ pub(super) mod tests {
             None
         }
 
-        fn creation_form(&self) -> Option<Form> {
-            Some(Self::form(""))
+        fn maker(&self) -> Option<&dyn ProjectMaker> {
+            Some(self)
+        }
+    }
+
+    impl ProjectMaker for NotePlugin {
+        fn creation_form(&self) -> Form {
+            Self::form("")
         }
 
         fn create(&self, values: &FormValues) -> anyhow::Result<PathBuf> {

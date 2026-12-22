@@ -4,7 +4,9 @@
 use std::collections::HashSet;
 use std::path::{Path, PathBuf};
 
-use super::{ProjectModel, Scan};
+use super::thread_workspace::{self, ThreadChoices};
+use super::view::PluginFuture;
+use super::{FOLDER_KIND, ProjectModel, ProjectPlugin, Scan, ToolInstall};
 use crate::{explorer, git, paths};
 
 /// The folder a project that opens as a folder was opened on.
@@ -35,6 +37,40 @@ impl Scan {
         }
         let skip: HashSet<PathBuf> = ignored.iter().cloned().collect();
         Self { root: explorer::scan_folder(dir, &skip), ignored, ignored_files }
+    }
+}
+
+/// The projects no other plugin claims.
+pub(super) struct FolderPlugin;
+
+impl ProjectPlugin for FolderPlugin {
+    fn kind(&self) -> &'static str {
+        FOLDER_KIND
+    }
+
+    fn open_label(&self) -> Option<&'static str> {
+        None
+    }
+
+    fn claims(&self, path: &Path) -> bool {
+        path.is_dir()
+    }
+
+    fn open(&self, path: &Path) -> anyhow::Result<Box<dyn ProjectModel>> {
+        Ok(Box::new(FolderProject::open(path)?))
+    }
+
+    /// Frontends draw a folder with an icon of their own.
+    fn icon(&self) -> &'static str {
+        ""
+    }
+
+    fn missing_tools(&self) -> Option<ToolInstall> {
+        None
+    }
+
+    fn thread_choices(&self, path: &Path) -> PluginFuture<ThreadChoices> {
+        thread_workspace::checkout_choices(path)
     }
 }
 

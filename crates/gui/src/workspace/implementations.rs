@@ -1,7 +1,7 @@
 //! Go to Implementation (Ctrl+F12), as Visual Studio does it: a symbol with one
 //! implementation opens it, one with several lists them to choose from.
 
-use code_code_core::workspace::{Command, Definition, Reply};
+use code_code_core::workspace::{CodePlace, Command, Reply};
 use gpui_kit::*;
 
 use super::WorkspaceView;
@@ -21,7 +21,7 @@ impl WorkspaceView {
     }
 
     /// Open the one implementation, or list them when there are several.
-    fn show_implementations(&mut self, implementations: Vec<Definition>, window: &mut Window, cx: &mut Context<Self>) {
+    fn show_implementations(&mut self, implementations: Vec<CodePlace>, window: &mut Window, cx: &mut Context<Self>) {
         match implementations.as_slice() {
             [] => {
                 drop(self.model.send(Command::SetStatus { status: "No implementations found".to_string() }));
@@ -34,7 +34,7 @@ impl WorkspaceView {
         }
     }
 
-    fn open_implementation(&mut self, implementation: &Definition, window: &mut Window, cx: &mut Context<Self>) {
+    fn open_implementation(&mut self, implementation: &CodePlace, window: &mut Window, cx: &mut Context<Self>) {
         let command = Command::OpenAt { path: implementation.path.clone(), line: implementation.line as usize, column: implementation.column as usize };
         self.show_file(command, window, cx);
     }
