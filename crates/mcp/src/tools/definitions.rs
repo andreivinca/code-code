@@ -653,6 +653,7 @@ impl Tool {
                 "description": "The project's tree as the explorer shows it: for a .NET solution its folders, projects and their files; for a folder its files. Each row has its id, label, kind, path and the actions of its context menu (run them with run_explorer_action). Folder rows with detected projects include projects (kind, manifest, open_file). Rows deeper than depth give only children_count.",
                 "inputSchema": schema(json!({
                     "path": { "type": "string", "description": "Absolute path of a folder or file row to start from (default the whole tree)." },
+                    "row": { "type": "string", "description": "The id of the row to start from, instead of path: a .NET solution's folders and projects have no path." },
                     "depth": { "type": "integer", "minimum": 0, "description": format!("Levels below the first row to include (default {}).", defaults::EXPLORER_DEPTH), "default": defaults::EXPLORER_DEPTH },
                     "project": project(),
                 }), &[]),

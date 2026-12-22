@@ -16,14 +16,23 @@ pub(super) fn list_files(target: &Target, args: &ToolArgs) -> anyhow::Result<Val
     let workspace = target.workspace()?;
     let workspace = workspace.read();
     let root = workspace.explorer().ok_or_else(|| anyhow::anyhow!("The project's files are not listed yet"))?;
-    let top = match args.path("path") {
+    let top = named(root, args)?;
+    Ok(json!({ "tree": node_json(&workspace, top, args.number("depth").unwrap_or(defaults::EXPLORER_DEPTH)) }))
+}
+
+/// The row of `root`'s tree a call names by its `row` id or its `path`; `root` when it
+/// names none.
+fn named<'a>(root: &'a Node, args: &ToolArgs) -> anyhow::Result<&'a Node> {
+    if let Some(row) = args.text("row") {
+        return find(root, &|node| node.id == row).ok_or_else(|| anyhow::anyhow!("There is no row {row} in the explorer"));
+    }
+    match args.path("path") {
         Some(path) => {
             find(root, &|node| explorer::path_of(&node.id).is_some_and(|p| paths::same_path(&p, &path)))
-                .ok_or_else(|| anyhow::anyhow!("{} is not in the explorer", path.display()))?
+                .ok_or_else(|| anyhow::anyhow!("{} is not in the explorer", path.display()))
         }
-        None => root,
-    };
-    Ok(json!({ "tree": node_json(&workspace, top, args.number("depth").unwrap_or(defaults::EXPLORER_DEPTH)) }))
+        None => Ok(root),
+    }
 }
 
 /// Do what an entry of an explorer row's menu does, as choosing it there does.
@@ -100,4 +109,26 @@ fn node_json(workspace: &Workspace, node: &Node, depth: u64) -> Value {
         _ => row["children"] = node.children.iter().map(|child| node_json(workspace, child, depth - 1)).collect(),
     }
     row
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_row_is_named_by_its_id_or_its_path() {
+        let file = std::env::temp_dir().join("App.cs");
+        let node = |id: String, children| Node { label: id.clone(), id, children };
+        let app = node(explorer::project_id("0"), vec![node(explorer::file_id(&file), Vec::new())]);
+        let root = node(explorer::ROOT_ID.into(), vec![node(explorer::group_id("/src"), vec![app])]);
+        let named = |args: Value| named(&root, &ToolArgs::new(args)).map(|node| node.id.clone());
+
+        assert_eq!(named(json!({})).unwrap(), "root:");
+        assert_eq!(named(json!({ "row": "root:" })).unwrap(), "root:");
+        assert_eq!(named(json!({ "row": "group:/src" })).unwrap(), "group:/src");
+        assert_eq!(named(json!({ "row": "p:0" })).unwrap(), "p:0");
+        assert_eq!(named(json!({ "path": file })).unwrap(), explorer::file_id(&file));
+        assert_eq!(named(json!({ "row": "p:1" })).unwrap_err().to_string(), "There is no row p:1 in the explorer");
+        assert!(named(json!({ "path": "/elsewhere" })).unwrap_err().to_string().contains("is not in the explorer"));
+    }
 }

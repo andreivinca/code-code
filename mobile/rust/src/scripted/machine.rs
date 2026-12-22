@@ -119,6 +119,10 @@ struct State {
     /// code-code from before them.
     #[cfg(test)]
     omit_versions: bool,
+    /// Whether `list_files` knows no row by its id, as a code-code from before
+    /// it took one.
+    #[cfg(test)]
+    ignore_row_ids: bool,
 }
 
 impl ScriptedMachine {
@@ -159,6 +163,8 @@ impl ScriptedMachine {
             server: Server::default(),
             #[cfg(test)]
             omit_versions: false,
+            #[cfg(test)]
+            ignore_row_ids: false,
         };
         Ok(Self { inner: Arc::new(Inner { host, home: home.to_path_buf(), state: Mutex::new(state) }) })
     }
@@ -167,6 +173,12 @@ impl ScriptedMachine {
     #[cfg(test)]
     pub(crate) fn omit_versions(&self) {
         self.inner.lock().omit_versions = true;
+    }
+
+    /// List no row by its id from now on, as a code-code from before it took one.
+    #[cfg(test)]
+    pub(crate) fn ignore_row_ids(&self) {
+        self.inner.lock().ignore_row_ids = true;
     }
 
     /// Its home folder.

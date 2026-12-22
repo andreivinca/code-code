@@ -15,6 +15,43 @@ fn explorer(files: &[(&str, &[u8])], cx: &mut TestAppContext) -> Fixture {
     fixture
 }
 
+/// The Explorer of the solution in the folder `web`, from its list of threads.
+fn solution_explorer(cx: &mut TestAppContext) -> Fixture {
+    let fixture = Fixture::for_navigation(cx);
+    let path = fixture.machine.home().join("web").join("Web.sln");
+    let project = fixture.runtime.block_on(async { fixture.machine.connect().await.unwrap().0.call(calls::open_project(path)).await.unwrap() });
+    fixture.ask(Ask::Project { machine: fixture.profile.id.clone(), project }, cx);
+    fixture.tap(destination("explorer"), cx);
+    fixture.wait("explorer-web", false, cx);
+    fixture
+}
+
+/// A solution's project is no folder on the disk: its row has an id, and no path.
+#[gpui_kit::test]
+fn a_solution_s_project_opens_its_files_and_back_returns_to_the_solution(cx: &mut TestAppContext) {
+    let fixture = solution_explorer(cx);
+    fixture.tap("explorer-web", cx);
+    fixture.wait("explorer-package.json", false, cx);
+    let listed = fixture.machine.calls("list_files");
+    fixture.tap("refresh-explorer", cx);
+    fixture.wait_until("the project listed again", || fixture.machine.calls("list_files") > listed, cx);
+    fixture.tap("explorer-package.json", cx);
+    fixture.wait("file-lines", false, cx);
+    fixture.tap("back", cx);
+    fixture.wait("explorer-package.json", false, cx);
+    fixture.tap("back", cx);
+    fixture.wait("explorer-web", false, cx);
+}
+
+#[gpui_kit::test]
+fn a_solution_s_project_on_an_older_machine_says_to_update_it(cx: &mut TestAppContext) {
+    let fixture = solution_explorer(cx);
+    fixture.machine.ignore_row_ids();
+    fixture.tap("explorer-web", cx);
+    fixture.wait("explorer-failed", false, cx);
+    assert!(fixture.shows(&"explorer-web".into(), cx));
+}
+
 #[gpui_kit::test]
 fn jumps_show_the_requested_source_location_and_back_returns_to_the_explorer(cx: &mut TestAppContext) {
     let source = "0123456789\n".repeat(150);

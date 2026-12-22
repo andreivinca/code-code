@@ -5,12 +5,13 @@ use std::path::{Path, PathBuf};
 use anyhow::{Context as _, Result, anyhow, bail};
 use base64::Engine as _;
 use base64::engine::general_purpose::STANDARD as BASE64;
+use code_code_core::explorer;
 use code_code_core::plugin::FOLDER_KIND;
 use code_code_core::terminal::TerminalSize;
 use serde_json::{Value, json};
 
 use super::terminals::Shell;
-use super::{API_KIND, CHANGED, ScriptedMachine, State};
+use super::{API_KIND, CHANGED, SOLUTION_KIND, ScriptedMachine, State, kind_of};
 use crate::scripted::{PROJECT, agent};
 
 /// The branch the scripted project is on.
@@ -18,6 +19,9 @@ const BRANCH: &str = "main";
 
 /// The id of the tab of the project's app while it runs.
 const APP_TAB: &str = "app-1";
+
+/// The key of the one project of a solution.
+const SOLUTION_PROJECT: &str = "0";
 
 /// What the project prints while it runs.
 const RUN_OUTPUT: &str = "   Compiling api v0.1.0
@@ -126,9 +130,15 @@ impl ScriptedMachine {
                 let shown: Vec<_> = lines.iter().skip(start - 1).take(count).copied().collect();
                 Ok(json!({ "path": path, "total_lines": lines.len(), "final_newline": content.ends_with('\n'), "start_line": start, "line_count": shown.len(), "unsaved": false, "text": shown.join("\n") }))
             }
+            #[cfg(test)]
+            "list_files" if state.ignore_row_ids && args["path"].is_null() => Ok(json!({ "tree": top_row(Path::new(project))? })),
             "list_files" => {
-                let path = args["path"].as_str().map_or_else(|| PathBuf::from(project), PathBuf::from);
-                Ok(json!({ "tree": tree_row(&path, true)? }))
+                let tree = match (args["row"].as_str(), args["path"].as_str()) {
+                    (Some(row), _) if row == explorer::project_id(SOLUTION_PROJECT) => solution_project(Path::new(project), true)?,
+                    (_, Some(path)) => tree_row(Path::new(path), true)?,
+                    _ => top_row(Path::new(project))?,
+                };
+                Ok(json!({ "tree": tree }))
             }
             "search_files" => {
                 let query = args["query"].as_str().context("search_files takes a query")?;
@@ -201,21 +211,41 @@ impl ScriptedMachine {
     }
 }
 
+/// The top row of the tree of the project at `project`: a solution, with its one
+/// project, else its folder.
+fn top_row(project: &Path) -> Result<Value> {
+    if kind_of(project) != Some(SOLUTION_KIND) {
+        return tree_row(project, true);
+    }
+    Ok(json!({ "row": explorer::ROOT_ID, "label": "Solution", "kind": "root", "path": null, "children": [solution_project(project, false)?] }))
+}
+
+/// The one project of the solution at `solution`, which has the files of its folder
+/// but, as the .NET plugin's, no path of its own.
+fn solution_project(solution: &Path, with_children: bool) -> Result<Value> {
+    let folder = solution.parent().context("a solution is in a folder")?;
+    let mut row = tree_row(folder, with_children)?;
+    row["row"] = json!(explorer::project_id(SOLUTION_PROJECT));
+    row["kind"] = json!("project");
+    row["path"] = Value::Null;
+    Ok(row)
+}
+
 /// `path` as a row of `list_files`' tree, with the rows of what is in it when
 /// `with_children`, else only how many there are.
 fn tree_row(path: &Path, with_children: bool) -> Result<Value> {
     let label = path.file_name().map(|name| name.to_string_lossy().into_owned()).unwrap_or_default();
     if !path.is_dir() {
-        return Ok(json!({ "label": label, "kind": "file", "path": text(path) }));
+        return Ok(json!({ "row": explorer::file_id(path), "label": label, "kind": "file", "path": text(path) }));
     }
     let read = std::fs::read_dir(path).with_context(|| format!("No folder {} here", path.display()))?;
     let mut inside: Vec<PathBuf> = read.filter_map(|entry| entry.ok()).map(|entry| entry.path()).collect();
     if !with_children {
-        return Ok(json!({ "label": label, "kind": "folder", "path": text(path), "children_count": inside.len() }));
+        return Ok(json!({ "row": explorer::dir_id(path), "label": label, "kind": "folder", "path": text(path), "children_count": inside.len() }));
     }
     inside.sort_by(|a, b| b.is_dir().cmp(&a.is_dir()).then_with(|| a.file_name().cmp(&b.file_name())));
     let children = inside.iter().map(|child| tree_row(child, false)).collect::<Result<Vec<_>>>()?;
-    Ok(json!({ "label": label, "kind": "folder", "path": text(path), "children": children }))
+    Ok(json!({ "row": explorer::dir_id(path), "label": label, "kind": "folder", "path": text(path), "children": children }))
 }
 
 /// The version of the file at `path` to revert it by: its contents' hash.

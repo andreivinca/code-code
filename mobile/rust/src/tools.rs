@@ -205,6 +205,8 @@ pub const SEARCH_MATCHES: usize = 200;
 pub struct TreeRow {
     #[serde(default)]
     pub projects: Vec<code_code_core::plugin::DiscoveredProject>,
+    /// Its id there, which names it also when it has no path.
+    pub row: String,
     pub label: String,
     /// `folder`, `file`, or what else the explorer shows: `project`, `group`, `root`.
     pub kind: String,
@@ -257,15 +259,21 @@ pub struct Match {
     pub text: String,
 }
 
-/// The row at `path` of `target` (its top when `None`), with the rows one level
-/// below it.
-pub async fn list_files(session: Session, target: Target, path: Option<String>) -> Result<TreeRow> {
+/// The row `asked` of `target` (its top when `None`), with the rows one level below
+/// it. One without a path, such as a solution's project, is asked for by its id; a
+/// machine too old for that answers with the top one.
+pub async fn list_files(session: Session, target: Target, asked: Option<TreeRow>) -> Result<TreeRow> {
     let mut args = json!({ "project": target.project.path, "depth": 1 });
-    if let Some(path) = path {
-        args["path"] = json!(path);
+    match &asked {
+        Some(TreeRow { path: Some(path), .. }) => args["path"] = json!(path),
+        Some(asked) => args["row"] = json!(asked.row),
+        None => {}
     }
-    let tree: Tree = call(&session, &target, "list_files", args).await?;
-    Ok(tree.tree)
+    let Tree { tree } = call(&session, &target, "list_files", args).await?;
+    if let Some(asked) = asked.filter(|asked| asked.path.is_none() && asked.row != tree.row) {
+        anyhow::bail!("Update code-code on the machine to open {} here.", asked.label);
+    }
+    Ok(tree)
 }
 
 /// The first [`SEARCH_MATCHES`] lines of `target`'s files holding `query`.
@@ -461,9 +469,9 @@ mod tests {
     #[test]
     fn explorer_accepts_folder_projects_and_older_hosts() {
         let row: TreeRow = serde_json::from_value(json!({
-            "kind": "folder", "label": "web",
+            "row": "d:/home/me/web", "kind": "folder", "label": "web",
             "projects": [{"kind": "nodejs", "manifest": "package.json", "open_file": false}],
-            "children": [{"kind": "file", "label": "package.json"}]
+            "children": [{"row": "f:/home/me/web/package.json", "kind": "file", "label": "package.json"}]
         })).unwrap();
         assert_eq!(row.projects[0].kind, "nodejs");
         assert!(!row.is_file());

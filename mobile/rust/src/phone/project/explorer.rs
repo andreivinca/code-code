@@ -6,7 +6,7 @@ mod search;
 use gpui_kit::assets::IconName;
 use gpui_kit::component::input::InputState;
 use gpui_kit::component::v_flex;
-use gpui_kit::{AnyElement, Context, Entity, EventEmitter, IntoElement, ParentElement as _, Render, SharedString, Styled as _, Subscription, Task, Window};
+use gpui_kit::{AnyElement, Context, Entity, EventEmitter, InteractiveElement as _, IntoElement, ParentElement as _, Render, SharedString, Styled as _, Subscription, Task, TestSupportExt as _, Window};
 
 use self::search::Search;
 use crate::machine::Machine;
@@ -47,11 +47,11 @@ impl ExplorerView {
         }
     }
 
-    /// List the row at `path` (the project's top when `None`) and show it: above
+    /// List the row `asked` (the project's top when `None`) and show it: above
     /// the rows opened, or in place of the one shown when `again`.
-    fn list(&mut self, path: Option<String>, again: bool, cx: &mut Context<Self>) {
+    fn list(&mut self, asked: Option<TreeRow>, again: bool, cx: &mut Context<Self>) {
         let target = self.target.clone();
-        let listing = self.machine.read(cx).with_session(move |session| tools::list_files(session, target, path));
+        let listing = self.machine.read(cx).with_session(move |session| tools::list_files(session, target, asked));
         self.listing = Some(cx.spawn(async move |this, cx| {
             let listed = listing.await;
             let _ = this.update(cx, |this, cx| {
@@ -73,15 +73,13 @@ impl ExplorerView {
 
     /// Open `row`: a file in the file viewer, else the rows below it.
     fn open(&mut self, row: &TreeRow, cx: &mut Context<Self>) {
-        let Some(path) = row.path.clone() else {
-            return;
-        };
-        if row.is_file() {
-            let machine = self.machine.read(cx).id().to_owned();
-            cx.emit(Ask::File { machine, target: Some(self.target.clone()), path });
-            return;
+        match row.path.clone().filter(|_| row.is_file()) {
+            Some(path) => {
+                let machine = self.machine.read(cx).id().to_owned();
+                cx.emit(Ask::File { machine, target: Some(self.target.clone()), path });
+            }
+            None => self.list(Some(row.clone()), false, cx),
         }
-        self.list(Some(path), false, cx);
     }
 
     /// Return to the folder behind the results, or go up a level.
@@ -111,7 +109,7 @@ impl ExplorerView {
             return;
         }
         match self.trail.last() {
-            Some(shown) => self.list(shown.path.clone(), true, cx),
+            Some(shown) => self.list(Some(shown.clone()), true, cx),
             None => self.list(None, false, cx),
         }
     }
@@ -153,14 +151,14 @@ impl Render for ExplorerView {
             _ => self.trail.last().map(|row| row.label.clone()).unwrap_or_default(),
         };
         let (id, body) = match &self.search {
-            Search::Idle => ("explorer", ui::page().children(self.rows(&p, cx)).children(self.error.clone().map(|error| ui::note(error, p.danger, &p)))),
+            Search::Idle => ("explorer", ui::page().children(self.rows(&p, cx)).children(self.error.clone().map(|error| ui::note(error, p.danger, &p).id("explorer-failed").test_support()))),
             Search::Waiting { .. } | Search::Searching { .. } => ("explorer-progress", ui::page().child(ui::note("Searching…", p.muted_foreground, &p))),
             Search::Found(found) => ("explorer-results", ui::page().children(self.groups(found, &p, cx))),
             Search::Failed(why) => ("explorer-error", ui::page().child(ui::note(why.clone(), p.danger, &p))),
         };
         let refresh = ui::header_button("refresh-explorer", IconName::RefreshCw, "Refresh", &p).on_click(cx.listener(|this, _, _, cx| this.refresh(cx)));
         let header = ui::header(Some(ui::back(cx)), title, Some(refresh.into_any_element()), &p);
-        let folder = self.trail.last().and_then(|row| row.path.as_deref()).unwrap_or_default();
+        let folder = self.trail.last().map(|row| row.row.as_str()).unwrap_or_default();
         let guard = code_code_touch_kit::page_scroll_guard(SharedString::from(format!("{id}/{folder}")), window, cx);
         ui::screen(id, v_flex().child(guard).flex_none().child(header).child(self.search_bar(&p, cx)), body)
     }
