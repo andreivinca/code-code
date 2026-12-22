@@ -323,21 +323,17 @@ impl Host {
     /// in that time of the machine being connected, the connection ends, so that the
     /// next request connects again.
     async fn ask_within(&self, answer: Answer, timeout: Duration) -> anyhow::Result<Response> {
-        loop {
-            let answered = async { Some(Self::ask(answer.clone()).await) };
-            let late = async {
-                runtime::sleep(timeout).await;
-                None
-            };
-            match smol::future::or(answered, late).await {
-                Some(result) => return result,
-                None => {
-                    if self.connection() == Connection::Online {
-                        self.end(Ending::because(format!("{} stopped answering", self.machine)));
-                    }
-                }
-            }
+        let answered = async { Some(Self::ask(answer.clone()).await) };
+        let late = async {
+            let _ = self.welcomed.recv().await;
+            runtime::sleep(timeout).await;
+            None
+        };
+        if let Some(result) = smol::future::or(answered, late).await {
+            return result;
         }
+        self.end(Ending::because(format!("{} stopped answering", self.machine)));
+        Self::ask(answer).await
     }
 
     fn on_message(self: &Rc<Self>, message: ServerMessage) {

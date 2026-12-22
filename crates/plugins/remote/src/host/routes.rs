@@ -138,7 +138,7 @@ impl Host {
         let timeout = if self.connection() == Connection::Online {
             Duration::from_secs(5)
         } else {
-            Wait::Quick.patience()
+            Wait::Slow.patience()
         };
         let answer = self.request_then(Request::OpenChat, Then::OpenChat(ours));
         let Response::Chat { .. } = self.ask_within(answer, timeout).await? else {

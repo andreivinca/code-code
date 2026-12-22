@@ -54,7 +54,7 @@ impl Host {
         }
         anyhow::ensure!(copy.read().generation() == generation, "The workspace was disconnected");
         let answer = self.request_attach(copy)?;
-        self.ask_within(answer, Wait::Quick.patience()).await.map(|_| ())
+        self.ask_within(answer, Wait::Slow.patience()).await.map(|_| ())
     }
 
     /// Ask for the workspace `copy` is the copy of; the answer fills the copy as soon

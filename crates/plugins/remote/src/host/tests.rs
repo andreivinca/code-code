@@ -404,12 +404,30 @@ fn a_silent_online_transport_is_retired_when_opening_a_chat_times_out() {
     let (out, _outgoing) = unbounded::<Value>();
     let (_to_host, incoming) = unbounded::<Incoming>();
     let host = Host::start_with("box", out, incoming, Transport::InProcess, Events::default());
-    host.welcome.set(welcome(Peer::this())).unwrap();
+    host.on_message(ServerMessage::Welcome(welcome(Peer::this())));
     let answer = host.request(protocol::Request::OpenChat);
     let error = runtime::block_on(host.ask_within(answer, Duration::from_millis(5))).unwrap_err();
     assert!(error.to_string().contains("stopped answering"), "{error:#}");
     assert!(matches!(host.connection(), Connection::Offline(_)));
     assert!(host.pending.borrow().is_empty());
+}
+
+#[test]
+fn the_time_to_answer_starts_once_the_machine_is_connected() {
+    let (out, outgoing) = unbounded::<Value>();
+    let (_to_host, incoming) = unbounded::<Incoming>();
+    let host = Host::start_with("box", out, incoming, Transport::InProcess, Events::default());
+    let answer = host.request(protocol::Request::OpenChat);
+    let request = protocol::request_id(&outgoing.try_recv().unwrap()).unwrap();
+    let slow_machine = async {
+        runtime::sleep(Duration::from_millis(1200)).await;
+        host.on_message(ServerMessage::Welcome(welcome(Peer::this())));
+        runtime::sleep(Duration::from_millis(600)).await;
+        host.on_response(request, Ok(protocol::Response::Chat { chat: 7 }));
+    };
+    let (answered, ()) = runtime::block_on(smol::future::zip(host.ask_within(answer, Duration::from_millis(1500)), slow_machine));
+    assert!(matches!(answered.unwrap(), protocol::Response::Chat { chat: 7 }));
+    assert_eq!(host.connection(), Connection::Online);
 }
 
 #[test]
