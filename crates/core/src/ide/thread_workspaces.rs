@@ -21,6 +21,7 @@ use crate::handle::WorkspaceHandle;
 use crate::paths;
 use crate::plugin::remote::ThreadTarget;
 use crate::plugin::{Provisioning, ThreadContext, ThreadSettings};
+use crate::project::Project;
 use crate::runtime::{self, LocalFuture, Model};
 use crate::workspace::{Session, Workspace};
 
@@ -301,9 +302,8 @@ impl Ide {
                 Ok(OwnWorkspace::Remote(remote.thread_workspace(target)))
             }
             WorkspaceKey::Instance(thread) => {
-                let context = ThreadContext { thread: thread.clone(), choice: binding.choice.clone(), settings: binding.settings.clone() };
-                let opened = self.plugins.open_thread(&binding.project, &binding.kind, &context)?;
-                Ok(OwnWorkspace::Here(self.new_workspace(Some(opened), Session::Instance { thread: thread.clone() })))
+                let opened = self.open_instance(binding)?;
+                Ok(self.instance_workspace(thread.clone(), opened))
             }
             WorkspaceKey::Checkout(mapped) => {
                 if let Some(listed) = self.index_here(mapped) {
@@ -314,6 +314,36 @@ impl Ide {
                 Ok(OwnWorkspace::Here(self.new_workspace(Some(opened), Session::Checkout)))
             }
         }
+    }
+
+    /// The model the project's plugin makes for the thread of `binding` alone.
+    fn open_instance(&self, binding: &ThreadBinding) -> anyhow::Result<Project> {
+        let context = ThreadContext { thread: binding.thread.clone(), choice: binding.choice.clone(), settings: binding.settings.clone() };
+        self.plugins.open_thread(&binding.project, &binding.kind, &context)
+    }
+
+    /// The workspace of `opened`, the model of its own `thread` works in.
+    fn instance_workspace(&self, thread: String, opened: Project) -> OwnWorkspace {
+        OwnWorkspace::Here(self.new_workspace(Some(opened), Session::Instance { thread }))
+    }
+
+    /// Open the project of this machine at `ix` again, as its path describes it now: its
+    /// original workspace, and those of the threads working in a model of their own. A
+    /// thread's checkout has files of its own, so it stays as it is. Nothing closes when
+    /// one of them cannot be opened.
+    pub(super) fn open_again(&mut self, ix: usize) -> anyhow::Result<()> {
+        let project = &self.projects[ix];
+        let original = self.plugins.open(&project.path, &project.kind)?;
+        let instances = project.registry.instances().map(|binding| Ok((binding.thread.clone(), self.open_instance(binding)?))).collect::<anyhow::Result<Vec<_>>>()?;
+        for workspace in self.projects[ix].take_opened_from_path() {
+            workspace.update(Workspace::shutdown);
+        }
+        self.attach(ix, original);
+        for (thread, opened) in instances {
+            let workspace = self.instance_workspace(thread.clone(), opened);
+            self.projects[ix].registry.insert_child(WorkspaceKey::Instance(thread), workspace);
+        }
+        Ok(())
     }
 
     /// The project of this machine that opened its checkout at `path` for a thread of its

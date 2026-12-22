@@ -79,8 +79,9 @@ pub enum Request {
     /// made from a form, filled in with what it was made from.
     EditForm { path: PathBuf },
     /// Answers [`Response::Reply`]: change the project at `path` there to `values` of its
-    /// edit form. It opens again with them: its workspace, attached, is
-    /// [`ServerMessage::Closed`] before the answer.
+    /// edit form. It opens again with them: its workspace, and those of its threads
+    /// working in a model of their own, attached, are [`ServerMessage::Closed`] before
+    /// the answer.
     EditProject { path: PathBuf, values: FormValues },
     /// Answers [`Response::Directory`]: what is in the folder at `path`, else in the home folder.
     ListDirectory { path: Option<PathBuf> },

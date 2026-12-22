@@ -1,7 +1,7 @@
 //! What the tests of the engine and of the crates on it share: folders of their own, Git,
 //! and a project of another machine that runs nothing.
 
-use std::cell::{Ref, RefCell};
+use std::cell::{Cell, Ref, RefCell};
 use std::path::{Path, PathBuf};
 use std::process::Command as Process;
 use std::rc::Rc;
@@ -44,16 +44,18 @@ pub fn git(dir: &Path, args: &[&str]) {
 }
 
 /// The workspace of a project of another machine, which runs nothing: a tool called there
-/// answers with the machine's name, and it remembers each thread it was told to attach as.
+/// answers with the machine's name, it takes every change of its form, and it remembers
+/// each thread it was told to attach as and how often it was told to connect.
 pub struct RemoteStub {
     id: WorkspaceId,
     machine: String,
     targets: RefCell<Vec<Option<ThreadTarget>>>,
+    connects: Cell<usize>,
 }
 
 impl RemoteStub {
     pub fn new(machine: &str) -> Rc<Self> {
-        Rc::new(Self { id: WorkspaceId::next(), machine: machine.to_string(), targets: RefCell::default() })
+        Rc::new(Self { id: WorkspaceId::next(), machine: machine.to_string(), targets: RefCell::default(), connects: Cell::default() })
     }
 
     /// The folder project at `path` of `machine`.
@@ -66,6 +68,11 @@ impl RemoteStub {
     /// none; `None` when it was told nothing yet.
     pub fn last_target(&self) -> Option<Option<ThreadTarget>> {
         self.targets.borrow().last().cloned()
+    }
+
+    /// How many times it was told to connect.
+    pub fn connects(&self) -> usize {
+        self.connects.get()
     }
 }
 
@@ -94,7 +101,9 @@ impl RemoteWorkspace for RemoteStub {
         Connection::Online
     }
 
-    fn connect(&self) {}
+    fn connect(&self) {
+        self.connects.set(self.connects.get() + 1);
+    }
 
     fn disconnect(&self) {}
 
@@ -136,6 +145,6 @@ impl RemoteWorkspace for RemoteStub {
     }
 
     fn edit(&self, _: FormValues) -> LocalFuture<anyhow::Result<()>> {
-        unreachable!("the test edits no project")
+        Box::pin(std::future::ready(Ok(())))
     }
 }

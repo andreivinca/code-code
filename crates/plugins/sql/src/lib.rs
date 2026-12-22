@@ -110,3 +110,70 @@ impl ProjectMaker for SqlPlugin {
         settings.save(path, &password)
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use std::path::Path;
+
+    use code_code_core::Ide;
+    use code_code_core::ide::{BindingState, ThreadBinding};
+    use code_code_core::plugin::view::FormValues;
+    use code_code_core::plugin::{Plugins, Provisioning};
+    use code_code_core::runtime::Model;
+    use code_code_core::workspace::Workspace;
+
+    use super::{SESSION_CHOICE, ServerSettings, SqlPlugin};
+
+    /// The form of a server at `host`.
+    fn server_at(host: &str) -> FormValues {
+        [("host", host), ("user", "app"), ("password", "pw")].map(|(id, value)| (id.to_string(), value.to_string())).into()
+    }
+
+    /// The chat thread `t1` of the server at `path`, with a session of its own.
+    fn own_session(path: &Path) -> ThreadBinding {
+        ThreadBinding {
+            thread: "t1".into(),
+            project: path.to_path_buf(),
+            kind: "sql".into(),
+            choice: SESSION_CHOICE.into(),
+            provisioning: Provisioning::NewInstance,
+            settings: None,
+            label: None,
+            cwd: path.to_path_buf(),
+            checkout: None,
+            state: BindingState::Ready,
+            revision: 1,
+        }
+    }
+
+    /// Whether the session of `workspace` is with the server at `host`.
+    fn is_with(workspace: &Model<Workspace>, host: &str) -> bool {
+        let workspace = workspace.read();
+        workspace.project().and_then(|project| project.model().agent_brief()).is_some_and(|brief| brief.contains(&format!("server at {host}:")))
+    }
+
+    #[test]
+    fn an_edited_server_is_the_one_its_chat_threads_work_on_from_then_on() {
+        let dir = std::env::temp_dir().join(format!("code-code-sql-edit-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let (settings, password) = ServerSettings::from_form(&server_at("before.invalid")).unwrap();
+        settings.save(&dir, &password).unwrap();
+        let ide = Ide::in_memory(Plugins::new(vec![Box::new(SqlPlugin)], Vec::new()));
+        let ix = ide.update(|ide| ide.open_project(dir.clone())).unwrap().index;
+        let thread = own_session(ide.read().projects()[ix].path());
+        ide.update(|ide| ide.select_thread(ix, &thread)).unwrap();
+        let before = ide.update(|ide| ide.thread_workspace(ix, &thread)).unwrap();
+        assert!(is_with(&before, "before.invalid"));
+
+        ide.update(|ide| ide.edit_local_project(ix, &server_at("after.invalid"))).unwrap();
+
+        let original = ide.update(|ide| ide.loaded_workspace(ix)).unwrap();
+        let after = ide.update(|ide| ide.thread_workspace(ix, &thread)).unwrap();
+        assert!(is_with(&original, "after.invalid"));
+        assert!(is_with(&after, "after.invalid"), "the thread kept its session with the server as it was");
+        assert_ne!(original.read().id(), after.read().id());
+        assert_eq!(ide.read().current().map(|shown| shown.id()), Some(after.read().id()), "the window left the thread's session");
+        assert!(!ide.read().loaded_here().contains(&before));
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+}

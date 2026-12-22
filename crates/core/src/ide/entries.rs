@@ -166,6 +166,13 @@ impl ProjectEntry {
         self.workspace.iter().cloned().chain(self.registry.children().filter_map(|(_, child)| child.here()).cloned()).collect()
     }
 
+    /// Stop keeping the workspaces opened in this process from the project's path: the
+    /// original's, and the models its plugin made for one thread alone.
+    pub(super) fn take_opened_from_path(&mut self) -> Vec<Model<Workspace>> {
+        let instances = self.registry.take_instances().filter_map(|child| child.here().cloned());
+        self.workspace.take().into_iter().chain(instances).collect()
+    }
+
     /// The folder holding the project's files: the folder opened, or the project file's.
     pub fn dir(&self) -> &Path {
         &self.dir

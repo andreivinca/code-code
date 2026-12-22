@@ -6,10 +6,10 @@ use std::future::ready;
 use std::path::Path;
 
 use super::{Ide, Opened, ProjectEntry};
+use crate::handle::WorkspaceHandle;
 use crate::plugin::ProjectMaker;
 use crate::plugin::view::{Form, FormValues};
 use crate::runtime::LocalFuture;
-use crate::workspace::Workspace;
 
 impl Ide {
     /// The kinds of project made from a form on `machine` (this one for `None`), with
@@ -106,7 +106,7 @@ impl Ide {
 
     /// Change the project at `ix` to the `values` of its edit form, and open it again
     /// with them; its open tabs close. A project of another machine changes and opens
-    /// again there, then connects again.
+    /// again there, then connects again, its threads' workspaces too.
     pub fn edit_project(&mut self, ix: usize, values: &FormValues) -> LocalFuture<anyhow::Result<()>> {
         let Some(remote) = self.projects.get(ix).and_then(ProjectEntry::remote) else {
             return Box::pin(ready(self.edit_local_project(ix, values)));
@@ -116,24 +116,26 @@ impl Ide {
         Box::pin(async move {
             editing.await?;
             this.update(|ide| {
-                if let Some(remote) = ide.index_of(&project).ok().and_then(|ix| ide.projects[ix].remote()) {
-                    remote.connect();
+                let Ok(ix) = ide.index_of(&project) else {
+                    return;
+                };
+                for workspace in ide.projects[ix].handles(ide.frontend) {
+                    if let WorkspaceHandle::Remote(remote) = workspace {
+                        remote.connect();
+                    }
                 }
             })
         })
     }
 
     /// Change the project of this machine at `ix` to the `values` of its edit form, and
-    /// open it again with them; its open tabs close.
+    /// open it again with them, for the threads working in a model of their own too; its
+    /// open tabs close.
     pub fn edit_local_project(&mut self, ix: usize, values: &FormValues) -> anyhow::Result<()> {
         let (maker, path) = self.editable_project(ix)?;
         maker.edit_form(path)?.ensure_required(values)?;
         maker.edit(path, values)?;
-        let opened = self.plugins.open(&self.projects[ix].path, &self.projects[ix].kind)?;
-        if let Some(workspace) = self.projects[ix].workspace.take() {
-            workspace.update(Workspace::shutdown);
-        }
-        self.attach(ix, opened);
+        self.open_again(ix)?;
         self.persist();
         self.changed();
         Ok(())
@@ -157,4 +159,33 @@ fn failed<T: 'static>(error: anyhow::Error) -> LocalFuture<anyhow::Result<T>> {
 
 fn no_machine(name: &str) -> anyhow::Error {
     anyhow::anyhow!("No machine {name} is added")
+}
+
+#[cfg(test)]
+mod tests {
+    use crate::ide::thread_workspaces::OwnWorkspace;
+    use crate::ide::{Ide, RemoteDestination, WorkspaceKey};
+    use crate::plugin::Plugins;
+    use crate::plugin::remote::RemoteProject;
+    use crate::plugin::view::FormValues;
+    use crate::runtime;
+    use crate::testing::RemoteStub;
+
+    #[test]
+    fn a_project_changed_on_its_machine_connects_again_with_its_threads_workspaces() {
+        let ide = Ide::in_memory(Plugins::new(Vec::new(), Vec::new()));
+        let (original, thread) = (RemoteStub::new("workpc"), RemoteStub::new("workpc"));
+        ide.update(|ide| {
+            let project = RemoteProject { workspace: original.clone(), ..RemoteStub::project("workpc", "/srv/crm") };
+            ide.add_remote_projects("remote", vec![project]).unwrap();
+            let key = WorkspaceKey::Remote(RemoteDestination::Instance("t1".into()));
+            ide.projects[0].registry.insert_child(key, OwnWorkspace::Remote(thread.clone()));
+        });
+        let before = (original.connects(), thread.connects());
+
+        let editing = ide.update(|ide| ide.edit_project(0, &FormValues::new()));
+        runtime::block_on(editing).unwrap();
+
+        assert_eq!((original.connects(), thread.connects()), (before.0 + 1, before.1 + 1));
+    }
 }

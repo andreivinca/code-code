@@ -174,6 +174,16 @@ impl WorkspaceRegistry {
         self.children.entry(key).or_insert(workspace)
     }
 
+    /// The bindings of the threads working in a model of their own.
+    pub(crate) fn instances(&self) -> impl Iterator<Item = &ThreadBinding> {
+        self.assignments.values().filter(|assignment| matches!(assignment.key, WorkspaceKey::Instance(_))).map(|assignment| &assignment.binding)
+    }
+
+    /// Stop keeping the workspaces of the models made for one thread alone.
+    pub(crate) fn take_instances(&mut self) -> impl Iterator<Item = OwnWorkspace> {
+        self.children.extract_if(|key, _| matches!(key, WorkspaceKey::Instance(_))).map(|(_, workspace)| workspace)
+    }
+
     /// Where the thread `thread` works, as heard last, with its binding.
     pub(crate) fn assignment(&self, thread: &str) -> Option<(&WorkspaceKey, &ThreadBinding)> {
         let assignment = self.assignments.get(thread)?;

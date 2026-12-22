@@ -1069,7 +1069,7 @@ impl Tool {
             Tool::EditProject => json!({
                 "name": name,
                 "title": "Edit project",
-                "description": "Change a project made from a form: the fields list_project_forms lists for it. Only the values given change; the others keep what the project has. The project opens again with the new values, its tabs closed. Returns its name and path.",
+                "description": "Change a project made from a form: the fields list_project_forms lists for it. Only the values given change; the others keep what the project has. The project opens again with the new values, in its chat threads' own sessions too, its tabs closed. Returns its name and path.",
                 "inputSchema": schema(json!({ "project": project(), "values": form_values() }), &["values"]),
             }),
             Tool::ExportView => json!({

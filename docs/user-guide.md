@@ -267,7 +267,7 @@ Open a nested folder separately to use its own Makefile.
   password in a file of its own only you can read.
 - Right-click a server in the Projects panel > **Edit...** changes its name, connection string
   (shown without the password) or the fields under **Advanced**. **Save** opens the server again
-  with them; its open tabs close.
+  with them, in its chat threads' own sessions too; its open tabs close.
 - Selecting a server shows its **Databases** in the right panel, in place of the Explorer: each
   database's tables, views, procedures and functions, a table's columns, keys and indexes, read
   when first opened. **+** opens a new query, the arrow reads the tree again. The search over
