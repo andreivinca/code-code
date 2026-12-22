@@ -7,7 +7,8 @@ use code_code_core::Ide;
 use code_code_core::explorer::NodeKind;
 use code_code_core::git::ChangeKind;
 use code_code_core::ide::{Happening, What};
-use code_code_core::plugin::remote::{Connection, Opening, reached_through, this_computer};
+use code_code_core::machine_name::reached_through;
+use code_code_core::plugin::remote::{Connection, Opening, this_computer};
 use code_code_core::terminal::{Exit, TerminalKind};
 use code_code_core::workspace::{
     BuildReport, BuildState, DEBUG_TAB_ID, DebugApp, DebugSection, DebugStatus, Definition, EditedFile, FoundSymbol, FrameValues, LiveDiagnostic, LiveDiagnostics,

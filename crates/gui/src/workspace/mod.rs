@@ -605,9 +605,9 @@ impl WorkspaceView {
         let editor_visible = self.editor_area_visible();
         let right_visible = self.right_panel_visible();
         let center = editor_visible.then(|| {
-            let bottom_height = self.state.borrow().bottom_panel_height.map_or(px(240.), px);
+            let bottom_height = self.state.borrow().window.bottom_panel_height.map_or(px(240.), px);
             let center = v_resizable("center")
-                .on_resize(self.remember_size(|state, height| state.bottom_panel_height = Some(height)))
+                .on_resize(self.remember_size(|state, height| state.window.bottom_panel_height = Some(height)))
                 .child(resizable_panel().child(self.render_editor_area(cx)))
                 .child(resizable_panel().size(bottom_height).visible(show_terminal).child(self.render_terminal_panel(cx)));
             div().flex_1().min_w_0().h_full().child(center)

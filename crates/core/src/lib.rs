@@ -22,6 +22,7 @@ pub mod ide;
 pub mod install;
 pub mod kept_chats;
 pub mod language_server;
+pub mod machine_name;
 pub mod paths;
 pub mod plugin;
 pub mod process;

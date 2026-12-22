@@ -19,10 +19,10 @@ use super::{Ide, ProjectRef};
 use crate::events::WorkspaceId;
 use crate::handle::WorkspaceHandle;
 use crate::paths;
-use crate::plugin::remote::{LocalFuture, ThreadTarget};
+use crate::plugin::remote::ThreadTarget;
 use crate::plugin::{Provisioning, ThreadContext, ThreadSettings};
-use crate::runtime::{self, Model};
-use crate::workspace::{Focus, Session, Workspace};
+use crate::runtime::{self, LocalFuture, Model};
+use crate::workspace::{Session, Workspace};
 
 /// What the chat's host keeps of a thread bound to a project's workspace, in the
 /// engine's words: what its frontends and agents need to open the workspace it works in.
@@ -158,15 +158,6 @@ impl Inspect {
         );
         Ok(WorkspaceKey::Checkout(mapped))
     }
-}
-
-/// Which of the shown project's workspaces shows, and for which of its chat's threads.
-#[derive(Clone, Debug, Default, PartialEq)]
-pub(super) struct Presented {
-    /// The thread shown with it; `None` when no thread was asked for.
-    pub(super) thread: Option<String>,
-    /// `None` for the original.
-    pub(super) key: Option<WorkspaceKey>,
 }
 
 impl Ide {
@@ -352,108 +343,6 @@ impl Ide {
         Ok(ix)
     }
 
-    /// Show `resolved`: its project, with that workspace and its thread. Fails, changing
-    /// nothing, when it is no longer what its project holds for its thread.
-    pub fn present(&mut self, resolved: &ResolvedWorkspace) -> anyhow::Result<()> {
-        let ix = self.validate_workspace(resolved)?;
-        self.begin_selection();
-        self.install_selection(ix, resolved)?;
-        self.chat_selection = Some(match &resolved.thread {
-            Some(id) => super::ChatSelection::Reveal(id.clone()),
-            None => super::ChatSelection::Original,
-        });
-        Ok(())
-    }
-
-    /// Commit a panel request without echoing a second request to that panel.
-    pub fn commit_selection(&mut self, ticket: u64, resolved: &ResolvedWorkspace) -> anyhow::Result<()> {
-        anyhow::ensure!(ticket == self.selection_generation, "Another workspace was selected");
-        let ix = self.validate_workspace(resolved)?;
-        self.install_selection(ix, resolved)
-    }
-
-    /// Both navigation directions install the same model and focus it once.
-    fn install_selection(&mut self, ix: usize, resolved: &ResolvedWorkspace) -> anyhow::Result<()> {
-        self.enter(ix)?;
-        self.presented = Presented { thread: resolved.thread.clone(), key: Some(resolved.key.clone()).filter(|key| *key != WorkspaceKey::Original) };
-        self.remember_selection(ix);
-        match &resolved.handle {
-            WorkspaceHandle::Local { workspace, .. } => workspace.update(|w| w.request_focus(Focus::Default)),
-            WorkspaceHandle::Remote(remote) => remote.connect(),
-        }
-        self.persist();
-        self.changed();
-        Ok(())
-    }
-
-    /// Whether the project shown is `owner`, with the workspace its thread `thread`
-    /// works in as of `revision`.
-    pub fn presents(&self, owner: &ProjectRef, thread: &str, revision: u64) -> bool {
-        let Ok(ix) = self.index_of(owner) else {
-            return false;
-        };
-        if self.active != Some(ix) || self.presented.thread.as_deref() != Some(thread) {
-            return false;
-        }
-        let shown = self.presented.key.clone().unwrap_or(WorkspaceKey::Original);
-        self.projects[ix].registry.assignment(thread).is_some_and(|(key, binding)| *key == shown && binding.revision == revision)
-    }
-
-    /// Show the project at `ix` with the workspace the thread of `binding` works in,
-    /// opened the first time; remembered. Nothing changes when it cannot be opened.
-    pub fn select_thread(&mut self, ix: usize, binding: &ThreadBinding) -> anyhow::Result<()> {
-        let owner = self.projects.get(ix).ok_or_else(|| anyhow::anyhow!("No project {ix}"))?.reference();
-        let resolved = self.resolve_now(WorkspaceRequest::Bound { owner, binding: Box::new(binding.clone()) })?;
-        self.present(&resolved)
-    }
-
-    /// Show the project at `ix` with its original workspace, whichever thread's showed
-    /// before; remembered.
-    pub fn show_original(&mut self, ix: usize) -> anyhow::Result<()> {
-        self.activate(ix)?;
-        self.remember_selection(ix);
-        Ok(())
-    }
-
-    /// Remember which thread the project at `ix` shows.
-    fn remember_selection(&mut self, ix: usize) {
-        let project = &self.projects[ix];
-        let mut state = self.state.borrow_mut();
-        if state.set_thread_selection(project.machine().as_deref(), &project.path, self.presented.thread.clone()) {
-            state.save_or_report(&self.events);
-        }
-    }
-
-    /// The thread shown with the project shown; `None` while it shows its original
-    /// workspace for no thread.
-    pub fn selected_thread(&self) -> Option<&str> {
-        self.presented.thread.as_deref()
-    }
-
-    /// The thread the project at `ix` showed last with its workspace, as the last
-    /// session left it.
-    pub fn saved_thread_selection(&self, ix: usize) -> Option<String> {
-        let project = self.projects.get(ix)?;
-        self.state.borrow().thread_selection(project.machine().as_deref(), &project.path)
-    }
-
-    /// Whether the Projects panel folds the rows of the threads at work of the project at
-    /// `ix` under its row.
-    pub fn thread_rows_collapsed(&self, ix: usize) -> bool {
-        self.projects.get(ix).is_some_and(|project| self.state.borrow().thread_rows_collapsed(project.machine().as_deref(), &project.path))
-    }
-
-    /// Fold the rows of the threads at work of the project at `ix` under its row, or
-    /// unfold them; remembered.
-    pub fn toggle_thread_rows(&mut self, ix: usize) {
-        let Some(project) = self.projects.get(ix) else {
-            return;
-        };
-        self.state.borrow_mut().toggle_thread_rows(project.machine().as_deref(), &project.path);
-        self.state.borrow().save_or_report(&self.events);
-        self.changed();
-    }
-
     /// The project a workspace of this engine belongs to, and which of its workspaces it
     /// is. Several threads may work in it: who asked for it says which one.
     pub fn owner_of(&self, id: WorkspaceId) -> Option<(usize, WorkspaceKey)> {
@@ -463,14 +352,6 @@ impl Ide {
             }
             Some((ix, project.registry.key_of(id)?.clone()))
         })
-    }
-
-    /// The handle of the workspace shown for the project at `ix`: the one presented, when
-    /// the project is the one shown, else its original.
-    pub(super) fn shown_handle(&self, ix: usize) -> Option<WorkspaceHandle> {
-        let project = &self.projects[ix];
-        let presented = self.presented.key.as_ref().filter(|_| self.active == Some(ix)).and_then(|key| project.registry.child(key));
-        presented.map(|child| child.handle(self.frontend)).or_else(|| project.handle(self.frontend))
     }
 }
 

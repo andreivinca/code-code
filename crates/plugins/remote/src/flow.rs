@@ -7,7 +7,8 @@ use std::cell::RefCell;
 use std::path::{Path, PathBuf};
 use std::rc::Rc;
 
-use code_code_core::plugin::remote::{Flow, FlowAnswer, FlowStep, Found, LocalFuture, Opening, Pick, PickItem};
+use code_code_core::plugin::remote::{Flow, FlowAnswer, FlowStep, Found, Opening, Pick, PickItem};
+use code_code_core::runtime::LocalFuture;
 use code_code_remote_protocol::{Entry, Listing};
 
 use crate::hosts::{Hosts, Reach};

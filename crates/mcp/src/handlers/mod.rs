@@ -29,10 +29,10 @@ use code_code_core::events::FrontendId;
 use code_code_core::Ide;
 use code_code_core::chat::open_here;
 use code_code_core::ide::ThreadBinding;
-use code_code_core::plugin::remote::{AgentTools, LocalFuture};
+use code_code_core::plugin::remote::AgentTools;
 use code_code_core::plugin::view::FormValues;
 use code_code_core::plugin::{PreparedThread, Requester, ThreadChoices};
-use code_code_core::runtime::{self, Model, WeakModel};
+use code_code_core::runtime::{self, LocalFuture, Model, WeakModel};
 use serde_json::Value;
 
 use crate::caller::{Calling, Origin, Threads};

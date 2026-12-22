@@ -7,7 +7,8 @@ use std::path::PathBuf;
 use std::rc::{Rc, Weak};
 
 use code_code_core::events::Events;
-use code_code_core::plugin::remote::{Connection, Opening, RemoteMachine as _, own_name, reached_through};
+use code_code_core::machine_name::{own_name, reached_through};
+use code_code_core::plugin::remote::{Connection, Opening, RemoteMachine as _};
 use code_code_core::plugin::view::Form;
 use code_code_remote_protocol::DEFAULT_PROGRAM;
 

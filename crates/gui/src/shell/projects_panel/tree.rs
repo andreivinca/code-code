@@ -16,8 +16,9 @@ use super::ProjectsPanel;
 use super::numbers::{self, Numbered};
 use super::open::open_button;
 use super::rows::{self, ProjectList, Row};
-use code_code_core::plugin::remote::{Connection, reached_through};
-use code_code_core::state::{ProjectsView, is_under};
+use code_code_core::ide::ProjectsView;
+use code_code_core::machine_name::{is_under, reached_through};
+use code_code_core::plugin::remote::Connection;
 
 use crate::theme;
 use crate::ui::{buttons, sliding, tree_row};
@@ -167,7 +168,7 @@ impl<'a> Tree<'a> {
         let name = machine.name.clone();
         let (panel, toggled) = (self.panel.clone(), name.clone());
         let toggle = move |_: &ClickEvent, _: &mut Window, cx: &mut App| {
-            let _ = panel.read_with(cx, |panel, cx| panel.toggle_machine(&toggled, cx));
+            let _ = panel.read_with(cx, |panel, _| panel.toggle_machine(&toggled));
         };
         let label = h_flex()
             .id(SharedString::from(format!("expand-{name}")))

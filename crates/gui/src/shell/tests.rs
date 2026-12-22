@@ -459,7 +459,7 @@ fn the_title_bar_tracks_working_agents_with_projects_hidden(cx: &mut TestAppCont
     let fixture = Fixture::start(cx);
     let id = fixture.new_thread(cx);
     fixture.until_both_show(&id, &fixture.app, cx);
-    fixture.ide.update(|ide| ide.set_projects_panel_visible(false));
+    fixture.ide.update(|ide| ide.change_window(|window| window.set_projects_panel_visible(false)));
     let store = cx.update(|cx| fixture.store(&fixture.app, cx).unwrap());
     assert!(!fixture.shows("working-agents", cx));
     cx.update(|cx| store.update(cx, |store, cx| store.send_message(id.clone(), "Wait for interrupt".into(), Vec::new(), cx)));
@@ -494,7 +494,7 @@ fn the_title_bar_tracks_working_agents_with_projects_hidden(cx: &mut TestAppCont
     };
     check_position(cx);
     fixture.update(cx, |shell, cx| shell.show_chat(None, cx));
-    fixture.ide.update(|ide| ide.set_lead_panel_visible(false));
+    fixture.ide.update(|ide| ide.change_window(|window| window.set_lead_panel_visible(false)));
     cx.run_until_parked();
     check_position(cx);
     cx.update(|cx| store.update(cx, |store, cx| store.interrupt(id.clone(), cx)));
@@ -748,7 +748,7 @@ fn the_title_switch_spans_projects_and_creates_in_the_last_thread_project(cx: &m
     fixture.click(fixture.project_row(&fixture.notes), cx);
     fixture.until("notes with no chat open", cx, |this, _| this.shown_dir().as_deref() == Some(this.notes.as_path()));
     assert!(!fixture.shows("closed-chat-threads", cx));
-    fixture.ide.update(|ide| ide.set_projects_panel_visible(false));
+    fixture.ide.update(|ide| ide.change_window(|window| window.set_projects_panel_visible(false)));
     fixture.show_active_threads(cx);
     assert!(fixture.shows(format!("active-{first}"), cx));
     cx.update_window(fixture.window, |_, window, _| {
@@ -757,7 +757,7 @@ fn the_title_switch_spans_projects_and_creates_in_the_last_thread_project(cx: &m
     fixture.click(format!("active-{first}"), cx);
     fixture.until_both_show(&first, &fixture.app, cx);
     assert!(fixture.ide.read().chat_shown().is_none());
-    fixture.ide.update(|ide| ide.set_projects_panel_visible(true));
+    fixture.ide.update(|ide| ide.change_window(|window| window.set_projects_panel_visible(true)));
     fixture.click(fixture.project_row(&fixture.notes), cx);
     let another = fixture.new_thread(cx);
     fixture.until_both_show(&another, &fixture.app, cx);
@@ -1094,9 +1094,9 @@ fn opening_a_workspace_preserves_the_width_of_chat(cx: &mut TestAppContext) {
     };
     for (editor, right) in [(false, true), (false, false), (true, true), (true, false)] {
         fixture.ide.update(|ide| {
-            ide.set_lead_panel_visible(true);
-            ide.set_editor_area_visible(editor);
-            ide.set_right_panel_visible(right);
+            ide.change_window(|window| window.set_lead_panel_visible(true));
+            ide.change_window(|window| window.set_editor_area_visible(editor));
+            ide.change_window(|window| window.set_right_panel_visible(right));
         });
         let before = chat_bounds(cx);
         assert!(before.size.width > px(0.));

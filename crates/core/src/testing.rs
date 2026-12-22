@@ -11,9 +11,10 @@ use serde_json::{Value, json};
 
 use crate::events::{FrontendId, WorkspaceId};
 use crate::paths;
-use crate::plugin::remote::{Connection, LocalFuture, RemoteProject, RemoteProjectInfo, RemoteWorkspace, ThreadTarget};
+use crate::plugin::remote::{Connection, RemoteProject, RemoteProjectInfo, RemoteWorkspace, ThreadTarget};
 use crate::plugin::view::{Form, FormValues};
 use crate::plugin::{FOLDER_KIND, PreparedThread, ThreadChoices};
+use crate::runtime::LocalFuture;
 use crate::workspace::{Command, Pending, WorkspaceState};
 
 /// A folder of its own for one test, removed when the test ends.

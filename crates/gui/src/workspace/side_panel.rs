@@ -120,7 +120,7 @@ impl WorkspaceView {
 
     /// The tab the right panel shows, which agents can choose too.
     fn right_tab(&self) -> RightPanelTab {
-        self.state.borrow().right_panel_tab()
+        self.state.borrow().window.right_panel_tab()
     }
 
     pub(super) fn show_right_tab(&mut self, tab: RightPanelTab, window: &mut Window, cx: &mut Context<Self>) {
@@ -146,17 +146,17 @@ impl WorkspaceView {
     /// Make `tab` the one shown, with the panel, and remember it: saved with the next
     /// state write, and projects opened later start on it too.
     fn set_right_tab(&mut self, tab: RightPanelTab) {
-        self.state.borrow_mut().show_right_panel_tab(tab);
+        self.state.borrow_mut().window.show_right_panel_tab(tab);
     }
 
     /// Whether the right panel is shown.
     pub(super) fn right_panel_visible(&self) -> bool {
-        self.state.borrow().right_panel_visible()
+        self.state.borrow().window.right_panel_visible()
     }
 
     /// How wide the right panel is, as it was left.
     pub(super) fn right_panel_width(&self) -> Pixels {
-        self.state.borrow().right_panel_width.map_or(px(340.), px)
+        self.state.borrow().window.right_panel_width.map_or(px(340.), px)
     }
 
     /// The right panel beside the editor area, or beside a left column that fills the
@@ -176,14 +176,14 @@ impl WorkspaceView {
             .child(content)
             .on_drag_move(cx.listener(|this, e: &DragMoveEvent<RightPanelResize>, _, cx| {
                 let width = (e.bounds.right() - e.event.position.x).clamp(RIGHT_PANEL_WIDTHS.start, RIGHT_PANEL_WIDTHS.end);
-                this.state.borrow_mut().right_panel_width = Some(f32::from(width));
+                this.state.borrow_mut().window.right_panel_width = Some(f32::from(width));
                 cx.notify();
             }))
     }
 
     /// Show the right panel, or hide it; saved with the next state write.
     pub(super) fn toggle_right_panel(&mut self, cx: &mut Context<Self>) {
-        self.state.borrow_mut().toggle_right_panel();
+        self.state.borrow_mut().window.toggle_right_panel();
         cx.notify();
     }
 

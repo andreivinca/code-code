@@ -9,8 +9,8 @@ use agent_chat_connect::{set_thread_branch, thread_workspace};
 use code_code_core::Ide;
 use code_code_core::chat::ChatLink;
 use code_code_core::ide::{checkout_root, checkout_switched};
-use code_code_core::plugin::remote::{LocalFuture, ThreadTarget};
-use code_code_core::runtime::Model;
+use code_code_core::plugin::remote::ThreadTarget;
+use code_code_core::runtime::{LocalFuture, Model};
 use loft_protocol::ThreadId;
 use serde_json::json;
 

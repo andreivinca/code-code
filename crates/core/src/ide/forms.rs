@@ -7,8 +7,8 @@ use std::path::Path;
 
 use super::{Ide, Opened, ProjectEntry};
 use crate::plugin::ProjectPlugin;
-use crate::plugin::remote::LocalFuture;
 use crate::plugin::view::{Form, FormValues};
+use crate::runtime::LocalFuture;
 use crate::workspace::Workspace;
 
 impl Ide {

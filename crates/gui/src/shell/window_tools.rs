@@ -178,35 +178,35 @@ impl DesktopWindowTools {
         match name {
             SET_LEAD_PANEL_VISIBILITY => {
                 let visible = args.required_boolean("visible")?;
-                ide.update(|ide| ide.set_lead_panel_visible(visible));
-                Ok(json!({ "visible": ide.read().lead_panel_visible() }))
+                ide.update(|ide| ide.change_window(|window| window.set_lead_panel_visible(visible)));
+                Ok(json!({ "visible": ide.read().window().lead_panel_visible() }))
             }
             SET_PROJECTS_PANEL_VISIBILITY => {
                 let visible = args.required_boolean("visible")?;
-                ide.update(|ide| ide.set_projects_panel_visible(visible));
-                Ok(json!({ "visible": ide.read().projects_panel_visible() }))
+                ide.update(|ide| ide.change_window(|window| window.set_projects_panel_visible(visible)));
+                Ok(json!({ "visible": ide.read().window().projects_panel_visible() }))
             }
             SET_RIGHT_PANEL_VISIBILITY => {
                 let visible = args.required_boolean("visible")?;
-                ide.update(|ide| ide.set_right_panel_visible(visible));
-                Ok(json!({ "visible": ide.read().right_panel_visible() }))
+                ide.update(|ide| ide.change_window(|window| window.set_right_panel_visible(visible)));
+                Ok(json!({ "visible": ide.read().window().right_panel_visible() }))
             }
             SET_EDITOR_AREA_VISIBILITY => {
                 let visible = args.required_boolean("visible")?;
-                ide.update(|ide| ide.set_editor_area_visible(visible));
-                Ok(json!({ "visible": ide.read().editor_area_visible() }))
+                ide.update(|ide| ide.change_window(|window| window.set_editor_area_visible(visible)));
+                Ok(json!({ "visible": ide.read().window().editor_area_visible() }))
             }
             SELECT_RIGHT_PANEL_TAB => {
                 let name = args.required_text("tab")?.trim();
                 let tab: RightPanelTab = serde_json::from_value(Value::from(name)).map_err(|_| anyhow::anyhow!("Unknown tab {name}; use explorer, search or changes"))?;
-                ide.update(|ide| ide.set_right_panel_tab(tab));
-                Ok(json!({ "tab": ide.read().right_panel_tab() }))
+                ide.update(|ide| ide.change_window(|window| window.show_right_panel_tab(tab)));
+                Ok(json!({ "tab": ide.read().window().right_panel_tab() }))
             }
             SET_CHANGES_LAYOUT => {
                 let name = args.required_text("layout")?.trim();
                 let layout: ChangesLayout = serde_json::from_value(Value::from(name)).map_err(|_| anyhow::anyhow!("Unknown layout {name}; use tree or list"))?;
-                ide.update(|ide| ide.set_changes_layout(layout));
-                Ok(json!({ "layout": ide.read().changes_layout() }))
+                ide.update(|ide| ide.change_window(|window| window.set_changes_layout(layout)));
+                Ok(json!({ "layout": ide.read().window().changes_layout }))
             }
             SET_PROJECTS_VIEW => ide.update(|ide| set_projects_view(ide, args)),
             SHOW_CHAT => ide.update(|ide| show_chat(ide, args)),
@@ -246,7 +246,7 @@ fn page_to_open(ide: &Ide, path: &Path, project: Option<&str>) -> anyhow::Result
 /// Show the Projects panel as `args` say (narrowed to a search, a machine expanded or
 /// collapsed); returns the view and the projects shown.
 fn set_projects_view(ide: &mut Ide, args: &ToolArgs) -> anyhow::Result<Value> {
-    let mut view = ide.projects_view();
+    let mut view = ide.projects_view().clone();
     if let Some(search) = args.string("search")? {
         view.search = search.to_string();
     }

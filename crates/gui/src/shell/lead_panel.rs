@@ -54,7 +54,7 @@ impl LeadPanel {
     /// The panel, as wide as it was last time and showing nothing until the shell says
     /// which Lead, whose chats reach their hosts with `opener`.
     pub(super) fn new(shell: WeakEntity<Shell>, ide: Model<Ide>, opener: Opener, state: SharedState) -> Self {
-        let width = state.borrow().lead_width.map(px).unwrap_or(px(420.)).clamp(MIN_PANEL_WIDTH, MAX_PANEL_WIDTH);
+        let width = state.borrow().window.lead_width.map(px).unwrap_or(px(420.)).clamp(MIN_PANEL_WIDTH, MAX_PANEL_WIDTH);
         Self { shell, ide, opener, shown: ShownLead::default(), chats: HashMap::new(), state, width }
     }
 
@@ -83,12 +83,12 @@ impl LeadPanel {
 
     /// Whether the panel is shown.
     pub fn is_visible(&self) -> bool {
-        self.state.borrow().lead_panel_visible()
+        self.state.borrow().window.lead_panel_visible()
     }
 
     /// Show the panel, or hide it; saved with the next state write.
     pub fn toggle(&mut self, cx: &mut Context<Self>) {
-        self.state.borrow_mut().toggle_lead_panel();
+        self.state.borrow_mut().window.toggle_lead_panel();
         cx.notify();
     }
 
@@ -133,7 +133,7 @@ impl Render for LeadPanel {
             .bg(background)
             .on_drag_move(cx.listener(|this, e: &DragMoveEvent<ResizeDrag<Self>>, _, cx| {
                 this.width = column::dragged_width(e, MIN_PANEL_WIDTH, MAX_PANEL_WIDTH);
-                this.state.borrow_mut().lead_width = Some(f32::from(this.width));
+                this.state.borrow_mut().window.lead_width = Some(f32::from(this.width));
                 cx.notify();
             }))
             .child(body)

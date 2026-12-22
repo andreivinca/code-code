@@ -77,7 +77,7 @@ pub struct ChatPanel {
 impl ChatPanel {
     /// The panel at the width it had last time, showing nothing yet.
     pub(super) fn new(shell: WeakEntity<Shell>, ide: Model<Ide>, opener: Opener, state: SharedState) -> Self {
-        let width = state.borrow().chat_width.map(px).unwrap_or(px(460.)).clamp(MIN_PANEL_WIDTH, MAX_PANEL_WIDTH);
+        let width = state.borrow().window.chat_width.map(px).unwrap_or(px(460.)).clamp(MIN_PANEL_WIDTH, MAX_PANEL_WIDTH);
         Self { shell, ide, state, width, opener, chats: HashMap::new(), shown: None, active: None, last_project: None, new_when_shown: None, git: HashMap::new(), shown_workspace: None }
     }
 
@@ -229,7 +229,7 @@ impl Render for ChatPanel {
             .bg(background)
             .on_drag_move(cx.listener(|this, e: &DragMoveEvent<ResizeDrag<Self>>, _, cx| {
                 this.width = column::dragged_width(e, MIN_PANEL_WIDTH, MAX_PANEL_WIDTH);
-                this.state.borrow_mut().chat_width = Some(f32::from(this.width));
+                this.state.borrow_mut().window.chat_width = Some(f32::from(this.width));
                 cx.notify();
             }))
             .children(shown.map(|view| div().flex_1().min_h_0().child(view)))

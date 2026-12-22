@@ -10,12 +10,16 @@
 
 use std::cell::{Ref, RefCell};
 use std::future::Future;
+use std::pin::Pin;
 use std::rc::{Rc, Weak};
 use std::time::Duration;
 
 use smol::LocalExecutor;
 
 pub use smol::Task;
+
+/// A future of the engine's thread.
+pub type LocalFuture<T> = Pin<Box<dyn Future<Output = T>>>;
 
 thread_local! {
     static EXECUTOR: Rc<LocalExecutor<'static>> = Rc::new(LocalExecutor::new());

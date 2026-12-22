@@ -31,8 +31,8 @@ use std::rc::Rc;
 
 use code_code_core::Ide;
 use code_code_core::events::Events;
-use code_code_core::plugin::remote::{AgentToolReply, AgentTools, Flow, LocalFuture, RemoteMachine, RemotePlugin, RemoteProject};
-use code_code_core::runtime::Model;
+use code_code_core::plugin::remote::{AgentToolReply, AgentTools, Flow, RemoteMachine, RemotePlugin, RemoteProject};
+use code_code_core::runtime::{LocalFuture, Model};
 use serde_json::Value;
 
 pub use askpass::{askpass, askpass_requested};

@@ -71,7 +71,7 @@ impl ChangesPanel {
                 }
             }
         });
-        let layout = state.borrow().changes_layout;
+        let layout = state.borrow().window.changes_layout;
         let mut this = Self {
             workspace,
             root: None,
@@ -166,7 +166,7 @@ impl ChangesPanel {
 
     /// Lay the rows out again if the remembered layout is not the one they have.
     fn follow_layout(&mut self, cx: &mut Context<Self>) {
-        let layout = self.state.borrow().changes_layout;
+        let layout = self.state.borrow().window.changes_layout;
         if layout != self.layout {
             self.layout = layout;
             self.fill_rows(cx);

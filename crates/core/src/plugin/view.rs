@@ -5,13 +5,13 @@
 //! the workspace applies, so a window, an agent and another machine all see the result.
 
 use std::collections::BTreeMap;
-use std::future::Future;
-use std::pin::Pin;
 
 use serde::{Deserialize, Serialize};
 
+use crate::runtime::LocalFuture;
+
 /// Work a plugin does for the engine; it runs on the engine's thread, between its awaits.
-pub type PluginFuture<T> = Pin<Box<dyn Future<Output = anyhow::Result<T>>>>;
+pub type PluginFuture<T> = LocalFuture<anyhow::Result<T>>;
 
 /// The values typed in a [`Form`], by field id; a checkbox's is `true` or `false`.
 pub type FormValues = BTreeMap<String, String>;

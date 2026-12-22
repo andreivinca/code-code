@@ -6,7 +6,7 @@ use std::rc::Rc;
 
 use super::Ide;
 use crate::chat::ChatLink;
-use crate::plugin::remote::LocalFuture;
+use crate::runtime::LocalFuture;
 
 impl Ide {
     /// A connection to the agent-chat host of `machine`, one added (this machine's for
@@ -38,25 +38,5 @@ impl Ide {
         };
         let machine = self.machine(name).ok_or_else(|| anyhow::anyhow!("No machine {name} is added"))?;
         machine.home().ok_or_else(|| anyhow::anyhow!("{name} has not said its home folder: it is not connected"))
-    }
-
-    /// The threads the chat of folder `dir` on `machine` (this one for `None`) started
-    /// in other folders, which it lists with its own.
-    pub fn chat_threads_elsewhere(&self, machine: Option<&str>, dir: &str) -> Vec<String> {
-        self.state.borrow().chat_threads_elsewhere(machine, dir)
-    }
-
-    /// The folder of the chat on `machine` (this one for `None`) that started `thread` in
-    /// another folder than its own, if one did.
-    pub fn chat_of_thread_elsewhere(&self, machine: Option<&str>, thread: &str) -> Option<PathBuf> {
-        self.state.borrow().chat_of_thread_elsewhere(machine, thread).map(PathBuf::from)
-    }
-
-    /// Remember that the chat of folder `dir` on `machine` started `thread` in another
-    /// folder; saved.
-    pub fn add_chat_thread_elsewhere(&mut self, machine: Option<&str>, dir: &str, thread: String) {
-        let mut state = self.state.borrow_mut();
-        state.add_chat_thread_elsewhere(machine, dir, thread);
-        state.save_or_report(&self.events);
     }
 }

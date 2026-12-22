@@ -112,7 +112,7 @@ impl Shell {
         };
         let weak = cx.weak_entity();
         let opener = Opener::new(&ide);
-        let projects = cx.new(|cx| ProjectsPanel::new(weak.clone(), ide.read().state().clone(), opener.clone(), remote_commands.clone(), window, cx));
+        let projects = cx.new(|cx| ProjectsPanel::new(weak.clone(), ide.clone(), opener.clone(), ide.read().state().clone(), remote_commands.clone(), window, cx));
         let toasts = cx.new(|_| Toasts::default());
         let lead = cx.new(|_| LeadPanel::new(weak.clone(), ide.clone(), opener.clone(), ide.read().state().clone()));
         let chat = cx.new(|_| ChatPanel::new(weak.clone(), ide.clone(), opener, ide.read().state().clone()));
@@ -329,7 +329,9 @@ impl Shell {
                     let _ = choice.try_send(folder.clone());
                 }
             }
-            WorkspaceEvent::SetChangesLayout(layout) => self.ide.update(|ide| ide.set_changes_layout(*layout)),
+            WorkspaceEvent::SetChangesLayout(layout) => {
+                self.ide.update(|ide| ide.change_window(|window| window.set_changes_layout(*layout)));
+            }
         }
     }
 

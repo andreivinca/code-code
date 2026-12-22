@@ -3,7 +3,8 @@
 
 use std::path::PathBuf;
 
-use code_code_core::plugin::remote::{AgentToolReply, Found, LocalFuture};
+use code_code_core::plugin::remote::{AgentToolReply, Found};
+use code_code_core::runtime::LocalFuture;
 use serde_json::{Value, json};
 
 use crate::host::Host;

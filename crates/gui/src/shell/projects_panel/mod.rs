@@ -14,7 +14,6 @@ mod tree;
 
 use agent_chat_ui::active::ActiveThreads as _;
 use code_code_core::kept_chats::ChatOwner;
-use code_code_core::plugin::remote::reached_through;
 use gpui_kit::assets::IconName as AssetIcon;
 use gpui_kit::component::input::{Input, InputEvent, InputState};
 use gpui_kit::component::{ActiveTheme as _, Icon, IconName, Sizable as _, v_flex};
@@ -29,7 +28,11 @@ use super::column::{self, ResizeDrag};
 use agents::AgentWatch;
 use numbers::Numbered;
 use code_code_chat::link::Opener;
-use code_code_core::state::{ProjectsView, SharedState};
+use code_code_core::Ide;
+use code_code_core::ide::ProjectsView;
+use code_code_core::machine_name::reached_through;
+use code_code_core::runtime::Model;
+use code_code_core::state::SharedState;
 use loft_protocol::ThreadId;
 
 use crate::ui::{buttons, panel_header};
@@ -41,6 +44,8 @@ use tree::{Machine, Tree};
 /// The list of projects on the left. Shared by every workspace, which places it in its layout.
 pub struct ProjectsPanel {
     shell: WeakEntity<Shell>,
+    /// The engine, whose projects and machines it lists.
+    ide: Model<Ide>,
     state: SharedState,
     width: Pixels,
     /// What the list is narrowed to: text in a project's name, path, branch or machine.
@@ -60,16 +65,16 @@ const MAX_PANEL_WIDTH: Pixels = px(600.);
 impl ProjectsPanel {
     /// The panel at the width it had last time, whose header adds machines with
     /// `remote_commands`.
-    pub(super) fn new(shell: WeakEntity<Shell>, state: SharedState, opener: Opener, remote_commands: Rc<[RemoteCommand]>, window: &mut Window, cx: &mut Context<Self>) -> Self {
-        let width = state.borrow().projects_width.map(px).unwrap_or(px(220.)).clamp(MIN_PANEL_WIDTH, MAX_PANEL_WIDTH);
+    pub(super) fn new(shell: WeakEntity<Shell>, ide: Model<Ide>, opener: Opener, state: SharedState, remote_commands: Rc<[RemoteCommand]>, window: &mut Window, cx: &mut Context<Self>) -> Self {
+        let width = state.borrow().window.projects_width.map(px).unwrap_or(px(220.)).clamp(MIN_PANEL_WIDTH, MAX_PANEL_WIDTH);
         let search = cx.new(|cx| InputState::new(window, cx).placeholder("Search projects"));
         let search_changed = cx.subscribe(&search, |this, input, event: &InputEvent, cx| {
             if matches!(event, InputEvent::Change) {
                 let text = input.read(cx).value().to_string();
-                this.change_view(|view| view.search = text, cx);
+                this.change_view(|view| view.search = text);
             }
         });
-        Self { shell, state, width, search, _search_changed: search_changed, agents: AgentWatch::new(opener), remote_commands, numbered: None }
+        Self { shell, ide, state, width, search, _search_changed: search_changed, agents: AgentWatch::new(opener), remote_commands, numbered: None }
     }
 
     /// Watch for agents at work on the machines of `folders`, a folder of a project
@@ -85,38 +90,31 @@ impl ProjectsPanel {
 
     /// Whether the panel is shown.
     pub fn is_visible(&self) -> bool {
-        self.state.borrow().projects_panel_visible()
+        self.state.borrow().window.projects_panel_visible()
     }
 
     /// Show the panel, or hide it; saved with the next state write.
     pub fn toggle(&mut self, cx: &mut Context<Self>) {
-        self.state.borrow_mut().toggle_projects_panel();
+        self.state.borrow_mut().window.toggle_projects_panel();
         cx.notify();
     }
 
     /// How the list is shown now.
     fn view(&self) -> ProjectsView {
-        self.state.borrow().projects_view.clone()
+        self.ide.read().projects_view().clone()
     }
 
     /// Show the list as `change` makes of how it is shown now; the engine says when it changed.
-    fn change_view(&self, change: impl FnOnce(&mut ProjectsView), cx: &App) {
-        let Some(shell) = self.shell.upgrade() else {
-            return;
-        };
+    fn change_view(&self, change: impl FnOnce(&mut ProjectsView)) {
         let mut view = self.view();
         change(&mut view);
-        shell.read(cx).ide().update(|ide| ide.set_projects_view(view));
+        self.ide.update(|ide| ide.set_projects_view(view));
     }
 
     /// The projects of the list that `view` shows in the tree rooted at `root`, in the
     /// list's order.
     fn rows(&self, view: &ProjectsView, root: Option<&str>, cx: &App) -> Vec<Row> {
-        let Some(shell) = self.shell.upgrade() else {
-            return Vec::new();
-        };
-        let engine = shell.read(cx).ide().clone();
-        let ide = engine.read();
+        let ide = self.ide.read();
         ide.projects()
             .iter()
             .enumerate()
@@ -124,11 +122,11 @@ impl ProjectsPanel {
             .map(|(ix, p)| {
                 let handle = p.handle(ide.frontend());
                 let workspace = handle.as_ref().map(|w| w.read());
-                let machine = p.remote().map(|remote| remote.location());
+                let machine = p.machine();
                 let dir = p.dir().to_string_lossy().to_string();
                 let elsewhere = ide.chat_threads_elsewhere(machine.as_deref(), &dir);
                 let owner = ChatOwner::Project(p.reference().path);
-                let active = ChatActiveThreads::new(engine.clone(), machine.clone(), dir, owner).list();
+                let active = ChatActiveThreads::new(self.ide.clone(), machine.clone(), dir, owner).list();
                 Row {
                     ix,
                     name: p.name().to_string().into(),
@@ -149,23 +147,19 @@ impl ProjectsPanel {
     }
 
     /// The machines added here, in the order they were added, then those they added.
-    fn machines(&self, cx: &App) -> Vec<Machine> {
-        let Some(shell) = self.shell.upgrade() else {
-            return Vec::new();
-        };
-        let ide = shell.read(cx).ide().read();
+    fn machines(&self) -> Vec<Machine> {
+        let ide = self.ide.read();
         ide.machines().iter().map(|entry| Machine { name: entry.name(), label: entry.label(), connection: entry.machine().connection(), mismatch: entry.machine().mismatch() }).collect()
     }
 
     /// The machine whose Lead the Lead panel shows; `None` for this one.
-    fn lead_machine(&self, cx: &App) -> Option<String> {
-        let shell = self.shell.upgrade()?;
-        shell.read(cx).ide().read().lead_machine().map(|machine| machine.name())
+    fn lead_machine(&self) -> Option<String> {
+        self.ide.read().lead_machine().map(|machine| machine.name())
     }
 
     /// Expand the machine `name`, connecting to it, or collapse it.
-    fn toggle_machine(&self, name: &str, cx: &App) {
-        self.change_view(|view| view.toggle(name), cx);
+    fn toggle_machine(&self, name: &str) {
+        self.change_view(|view| view.toggle(name));
     }
 
     /// The title bar counts agents across all watched machines, even with this panel hidden.
@@ -219,8 +213,8 @@ impl Render for ProjectsPanel {
         if self.search.read(cx).value() != view.search {
             self.search.update(cx, |search, cx| search.set_value(view.search.clone(), window, cx));
         }
-        let machines = self.machines(cx);
-        let lead = self.lead_machine(cx);
+        let machines = self.machines();
+        let lead = self.lead_machine();
         let header = self.render_header(lead.clone(), &machines, cx);
         let shown = self.rows(&view, lead.as_deref(), cx);
         let muted = cx.theme().muted_foreground;
@@ -237,7 +231,7 @@ impl Render for ProjectsPanel {
             .on_drag_move(cx.listener(|this, e: &DragMoveEvent<ResizeDrag<Self>>, _, cx| {
                 this.width = column::dragged_width(e, MIN_PANEL_WIDTH, MAX_PANEL_WIDTH);
                 // Saved with the next state write (switching projects, opening files, closing).
-                this.state.borrow_mut().projects_width = Some(f32::from(this.width));
+                this.state.borrow_mut().window.projects_width = Some(f32::from(this.width));
                 cx.notify();
             }))
             .child(header)

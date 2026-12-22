@@ -10,9 +10,10 @@ use super::{Ide, MachineEntry, ProjectEntry};
 use crate::events::Events;
 use crate::paths::same_path;
 use crate::plugin::Plugins;
-use crate::plugin::remote::{AgentTools, Found, RemoteMachine, RemotePlugin, RemoteProject, is_within, reached_through, through_all};
+use crate::plugin::remote::{AgentTools, Found, RemoteMachine, RemotePlugin, RemoteProject};
+use crate::machine_name::{is_under, is_within, reached_through, through_all};
 use crate::runtime::{self, Model, WeakModel};
-use crate::state::{SavedRemote, is_under};
+use crate::state::SavedRemote;
 
 impl Ide {
     /// Show the Lead of the machine added as `machine` in the Lead panel (this
@@ -21,7 +22,7 @@ impl Ide {
     /// through it, the first project there shows instead.
     pub fn show_lead(&mut self, machine: Option<&str>) -> anyhow::Result<()> {
         self.select_lead_machine(machine)?;
-        self.set_lead_panel_visible(true);
+        self.change_window(|window| window.set_lead_panel_visible(true));
         Ok(())
     }
 
@@ -38,7 +39,7 @@ impl Ide {
     /// project shown is on it or on a machine reached through it already (the Projects
     /// panel still lists it), or none is.
     fn show_project_on(&mut self, machine: Option<&str>) -> anyhow::Result<()> {
-        if self.active.is_some_and(|ix| is_under(self.projects[ix].machine().as_deref(), machine)) {
+        if self.active().is_some_and(|ix| is_under(self.projects[ix].machine().as_deref(), machine)) {
             return Ok(());
         }
         match self.projects.iter().position(|project| project.is_on(machine)) {
@@ -51,7 +52,7 @@ impl Ide {
     fn set_lead_machine(&mut self, machine: Option<String>) {
         {
             let mut state = self.state.borrow_mut();
-            state.lead_machine = machine;
+            state.window.lead_machine = machine;
             state.save_or_report(&self.events);
         }
         self.connect_shown();
@@ -75,13 +76,13 @@ impl Ide {
 
     /// The machine whose Lead the Lead panel shows; `None` for this one.
     pub fn lead_machine(&self) -> Option<&Rc<dyn RemoteMachine>> {
-        self.state.borrow().lead_machine.as_deref().and_then(|name| self.machine(name))
+        self.window().lead_machine.as_deref().and_then(|name| self.machine(name))
     }
 
     /// Connect to the machine whose Lead shows: to the machine it is reached through
     /// while it is not known yet, which then says which machines it added.
     pub(super) fn connect_shown(&self) {
-        let Some(lead) = self.state.borrow().lead_machine.clone() else {
+        let Some(lead) = self.window().lead_machine.clone() else {
             return;
         };
         let Some(machine) = self.machine(&lead) else {
@@ -141,11 +142,11 @@ impl Ide {
         anyhow::ensure!(self.machine(name).is_some(), "No machine {name} is added");
         anyhow::ensure!(reached_through(name).is_none(), "{name} was added by another machine; remove it there");
         self.drop_machine(name);
-        let lead = self.state.borrow().lead_machine.clone();
+        let lead = self.window().lead_machine.clone();
         if lead.is_some_and(|lead| is_within(&lead, name)) {
-            self.state.borrow_mut().lead_machine = None;
+            self.state.borrow_mut().window.lead_machine = None;
         }
-        self.state.borrow_mut().projects_view.expanded.retain(|expanded| !is_within(expanded, name));
+        self.projects_view.expanded.retain(|expanded| !is_within(expanded, name));
         self.persist();
         self.changed();
         Ok(())
@@ -292,15 +293,15 @@ mod tests {
         let ide = Ide::in_memory(Plugins::new(Vec::new(), Vec::new()));
         ide.update(|ide| {
             for visible in [false, true] {
-                ide.state.borrow_mut().lead_machine = Some("remote".into());
-                ide.set_lead_panel_visible(visible);
+                ide.state.borrow_mut().window.lead_machine = Some("remote".into());
+                ide.change_window(|window| window.set_lead_panel_visible(visible));
                 ide.select_lead_machine(None).unwrap();
-                assert!(ide.state.borrow().lead_machine.is_none());
-                assert_eq!(ide.lead_panel_visible(), visible);
+                assert!(ide.window().lead_machine.is_none());
+                assert_eq!(ide.window().lead_panel_visible(), visible);
             }
-            ide.set_lead_panel_visible(false);
+            ide.change_window(|window| window.set_lead_panel_visible(false));
             ide.show_lead(None).unwrap();
-            assert!(ide.lead_panel_visible());
+            assert!(ide.window().lead_panel_visible());
         });
     }
 }

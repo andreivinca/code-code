@@ -6,8 +6,10 @@ use std::path::PathBuf;
 use std::rc::Rc;
 
 use code_code_core::chat::ChatLink;
-use code_code_core::plugin::remote::{Connection, Flow, LocalFuture, Opening, RemoteCloseReview, RemoteMachine, RemoteProject, RemoteProjectInfo, ReviewedClose, joined};
+use code_code_core::machine_name::joined;
+use code_code_core::plugin::remote::{Connection, Flow, Opening, RemoteCloseReview, RemoteMachine, RemoteProject, RemoteProjectInfo, ReviewedClose};
 use code_code_core::plugin::view::{Form, FormValues};
+use code_code_core::runtime::LocalFuture;
 use code_code_core::runtime;
 use serde::{Deserialize, Serialize};
 use serde_json::Value;

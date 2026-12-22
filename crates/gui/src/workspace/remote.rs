@@ -7,7 +7,8 @@
 use std::rc::Rc;
 
 use code_code_core::events::Question;
-use code_code_core::plugin::remote::{Flow, FlowStep, LocalFuture};
+use code_code_core::plugin::remote::{Flow, FlowStep};
+use code_code_core::runtime::LocalFuture;
 use gpui_kit::*;
 
 use super::{WorkspaceEvent, WorkspaceView};

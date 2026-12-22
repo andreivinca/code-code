@@ -8,10 +8,9 @@
 //! added here: its remote plugin connects to it the first time it is shown, and the
 //! list follows the projects that machine has open (see [`crate::plugin::remote`]).
 
-mod active_chat_threads;
 mod activity;
 mod chat;
-mod chat_agent_choices;
+mod chat_memory;
 mod checkouts;
 mod close;
 mod dependencies;
@@ -19,6 +18,8 @@ mod entries;
 mod forms;
 mod machines;
 mod project_paths;
+mod projects_view;
+mod selection;
 mod thread_workspaces;
 mod window;
 mod worktrees;
@@ -34,23 +35,23 @@ pub use activity::{Activity, Happening, What};
 pub use checkouts::{checkout_root, checkout_switched, switch_checkout_branch};
 pub use close::{CloseDecision, CloseReview, DirtyDocument, ProjectReview};
 pub use entries::{MachineEntry, ProjectEntry, ProjectRef};
+pub use projects_view::ProjectsView;
+pub use selection::ChatSelection;
 pub use thread_workspaces::{BindingState, PreparedTarget, RemoteDestination, ResolvedWorkspace, ThreadBinding, ThreadCheckout, WorkspaceKey, WorkspaceRequest};
-pub use window::ChatSelection;
 pub use worktrees::WorktreeSwitch;
 
 use crate::chat::ChatLink;
 use crate::events::{Event, Events, FrontendId};
 use crate::handle::WorkspaceHandle;
+use crate::machine_name::reached_through;
 use crate::paths;
-use crate::plugin::remote::{LocalFuture, reached_through};
 use crate::plugin::{FOLDER_KIND, Plugins};
 use crate::project;
-use crate::runtime::{Model, WeakModel};
+use crate::runtime::{LocalFuture, Model, WeakModel};
 use crate::state::{AppState, SavedProject, SavedRemote, SharedState, Unreadable};
 use crate::workspace::{Focus, Session, Workspace};
-use entries::describe;
 use machines::{follow_machine, restore_machine, restore_remote};
-use thread_workspaces::Presented;
+use selection::Selection;
 
 /// A project the engine was asked to open, and whether that added it to the list.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -69,7 +70,10 @@ pub struct Ide {
     /// The kinds of project the app knows, registered when it started.
     plugins: Plugins,
     projects: Vec<ProjectEntry>,
-    active: Option<usize>,
+    /// What of them shows.
+    selection: Selection,
+    /// How the Projects panel shows the list; not kept between sessions.
+    projects_view: ProjectsView,
     /// The other machines: those added here, then those they added, as they say; the
     /// list follows the projects of each.
     machines: Vec<MachineEntry>,
@@ -84,13 +88,6 @@ pub struct Ide {
     /// What of the last session could not be brought back, told to the user by
     /// [`Ide::restore`]: nobody listens yet when the engine is made.
     not_restored: Vec<NotRestored>,
-    /// The thread of the chat shown that the window's Chat panel is asked to open,
-    /// until the window takes it.
-    chat_selection: Option<ChatSelection>,
-    /// Changes on every navigation, including reveals originating outside the GUI.
-    selection_generation: u64,
-    /// Which workspace of the project shown shows, and for which thread of its chat.
-    presented: Presented,
     /// How this machine's agent-chat host is reached: through its bridge
     /// ([`crate::chat::open_here`]) unless the embedder says otherwise.
     chat_here: Rc<dyn Fn() -> anyhow::Result<ChatLink>>,
@@ -210,16 +207,14 @@ impl Ide {
             state,
             plugins,
             projects,
-            active: None,
+            selection: Selection::default(),
+            projects_view: ProjectsView::default(),
             machines,
             start: None,
             tools_checked: Vec::new(),
             frontend: FrontendId::next(),
             activity: activity.clone(),
             not_restored,
-            chat_selection: None,
-            selection_generation: 0,
-            presented: Presented::default(),
             chat_here: Rc::new(crate::chat::open_here),
         });
         activity::watch(&ide, &activity);
@@ -277,11 +272,6 @@ impl Ide {
         &self.projects
     }
 
-    /// The index of the project shown; `None` shows the start page.
-    pub fn active(&self) -> Option<usize> {
-        self.active
-    }
-
     /// What happened in this engine's projects.
     pub fn activity(&self) -> &Model<Activity> {
         &self.activity
@@ -290,15 +280,6 @@ impl Ide {
     /// Who the frontend of this process (the window) is to its workspaces.
     pub fn frontend(&self) -> FrontendId {
         self.frontend
-    }
-
-    /// The workspace shown: the active project's (the one presented with it), else the
-    /// start page's while it exists.
-    pub fn current(&self) -> Option<WorkspaceHandle> {
-        match self.active {
-            Some(ix) => self.shown_handle(ix),
-            None => self.start.clone().map(|workspace| WorkspaceHandle::Local { workspace, frontend: self.frontend }),
-        }
     }
 
     /// Every workspace frontends can show: those loaded here (the start page's and the
@@ -355,44 +336,6 @@ impl Ide {
         project.path = path;
         project.name = name;
         project.workspace = Some(workspace);
-    }
-
-    /// Show the project at `ix` with its original workspace, loading it the first
-    /// time; a remote project connects the first time.
-    pub fn activate(&mut self, ix: usize) -> anyhow::Result<()> {
-        let local = self.enter(ix)?;
-        self.begin_selection();
-        self.chat_selection = Some(ChatSelection::Original);
-        self.presented = Presented::default();
-        if let Some(workspace) = local {
-            workspace.update(|w| w.request_focus(Focus::Default));
-        }
-        self.persist();
-        self.changed();
-        Ok(())
-    }
-
-    /// Make the project at `ix` the one shown, its original loaded (connected, for a
-    /// remote project), nothing focused or saved yet; its original, for a project of this
-    /// machine.
-    fn enter(&mut self, ix: usize) -> anyhow::Result<Option<Model<Workspace>>> {
-        anyhow::ensure!(ix < self.projects.len(), "No project {ix}");
-        let local = match self.projects[ix].remote() {
-            Some(remote) => {
-                remote.connect();
-                None
-            }
-            None => Some(self.loaded_workspace(ix)?),
-        };
-        if let Some(start) = self.start.take() {
-            start.update(Workspace::shutdown);
-        }
-        self.active = Some(ix);
-        if local.is_some() && self.plugins.works_in_files(&self.projects[ix].kind) {
-            let project = &mut self.projects[ix];
-            project.detail = describe(&project.path);
-        }
-        Ok(local)
     }
 
     /// Open (or show, if open) the project at `path` and say where it is in the list:
@@ -483,7 +426,7 @@ impl Ide {
     /// Take the project at `ix` off the list, and show its neighbour when it was shown.
     /// Fails when the neighbour cannot load.
     fn remove_project(&mut self, ix: usize) -> anyhow::Result<()> {
-        let was_active = self.active == Some(ix);
+        let was_active = self.active() == Some(ix);
         self.detach_project(ix);
         let shown = match was_active && !self.projects.is_empty() {
             true => self.activate(ix.min(self.projects.len() - 1)),
@@ -497,26 +440,20 @@ impl Ide {
     /// Move the project at `from` to `to`, where the projects in between shift by one;
     /// the project shown stays shown. Remembered. Out-of-range indexes change nothing.
     pub fn move_project(&mut self, from: usize, to: usize) {
-        if !move_item(&mut self.projects, &mut self.active, from, to) {
+        if from == to || from >= self.projects.len() || to >= self.projects.len() {
             return;
         }
+        let project = self.projects.remove(from);
+        self.projects.insert(to, project);
+        self.selection.follow_move(from, to);
         self.persist();
         self.changed();
     }
 
-    /// Take the project at `ix` out of the list and shut its workspace down. `active`
-    /// keeps naming the same project, or `None` when it was this one.
+    /// Take the project at `ix` out of the list and shut its workspace down.
     fn detach_project(&mut self, ix: usize) {
         self.projects.remove(ix).shutdown();
-        if self.active == Some(ix) {
-            self.begin_selection();
-            self.presented = Presented::default();
-        }
-        self.active = match self.active {
-            Some(a) if a == ix => None,
-            Some(a) if a > ix => Some(a - 1),
-            other => other,
-        };
+        self.deselect_removed(ix);
     }
 
     /// Save which projects are listed and which one is shown.
@@ -524,7 +461,7 @@ impl Ide {
         let mut state = self.state.borrow_mut();
         let added_here = |name: &str| reached_through(name).is_none();
         state.projects = self.projects.iter().filter(|p| p.remote().is_none_or(|remote| added_here(&remote.location()))).map(ProjectEntry::saved).collect();
-        state.active_project = self.active.map(|ix| self.projects[ix].path.clone());
+        state.active_project = self.active().map(|ix| self.projects[ix].path.clone());
         state.machines = self
             .machines
             .iter()
@@ -555,63 +492,33 @@ impl Ide {
     }
 }
 
-/// Move the item at `from` of `list` to `to`, and let `active` go on naming the same item.
-/// Returns whether the list changed: not for equal or out-of-range indexes.
-fn move_item<T>(list: &mut Vec<T>, active: &mut Option<usize>, from: usize, to: usize) -> bool {
-    if from == to || from >= list.len() || to >= list.len() {
-        return false;
-    }
-    let item = list.remove(from);
-    list.insert(to, item);
-    *active = active.map(|a| match a {
-        a if a == from => to,
-        a if from < to && (from..=to).contains(&a) => a - 1,
-        a if to < from && (to..=from).contains(&a) => a + 1,
-        a => a,
-    });
-    true
-}
-
 #[cfg(test)]
 mod tests {
-    use super::move_item;
+    use super::Ide;
+    use crate::plugin::Plugins;
+    use crate::testing::RemoteStub;
 
-    fn moved(from: usize, to: usize, active: Option<usize>) -> (Vec<char>, Option<usize>, bool) {
-        let mut list = vec!['a', 'b', 'c', 'd'];
-        let mut active = active;
-        let changed = move_item(&mut list, &mut active, from, to);
-        (list, active, changed)
+    /// The paths of the projects `a` to `d` after the one at `from` moved to `to`.
+    fn moved(from: usize, to: usize) -> Vec<String> {
+        let ide = Ide::in_memory(Plugins::new(Vec::new(), Vec::new()));
+        ide.update(|ide| {
+            let projects = ["a", "b", "c", "d"].map(|path| RemoteStub::project("workpc", path));
+            ide.add_remote_projects("remote", projects.into()).unwrap();
+            ide.move_project(from, to);
+            ide.projects().iter().map(|project| project.path().display().to_string()).collect()
+        })
     }
 
     #[test]
-    fn moves_down_and_up() {
-        assert_eq!(moved(0, 2, None).0, ['b', 'c', 'a', 'd']);
-        assert_eq!(moved(3, 1, None).0, ['a', 'd', 'b', 'c']);
+    fn a_project_moves_down_and_up() {
+        assert_eq!(moved(0, 2), ["b", "c", "a", "d"]);
+        assert_eq!(moved(3, 1), ["a", "d", "b", "c"]);
     }
 
     #[test]
-    fn ignores_nothing_to_move() {
-        assert_eq!(moved(1, 1, Some(1)), (vec!['a', 'b', 'c', 'd'], Some(1), false));
-        assert!(!moved(0, 4, None).2);
-        assert!(!moved(4, 0, None).2);
-    }
-
-    #[test]
-    fn the_shown_project_stays_shown() {
-        // Each case: where the shown project starts and ends, after moving 'b' (1) to 'd' (3) and back.
-        for (start, down, up) in [(0, 0, 0), (1, 3, 1), (2, 1, 2), (3, 2, 3)] {
-            let (list, active, _) = moved(1, 3, Some(start));
-            assert_eq!(active, Some(down), "moving down, shown at {start}");
-            let mut list = list;
-            let mut active = active;
-            assert!(move_item(&mut list, &mut active, 3, 1));
-            assert_eq!(active, Some(up), "moving back, shown at {start}");
-            assert_eq!(list, ['a', 'b', 'c', 'd']);
+    fn moving_to_the_same_place_or_out_of_the_list_changes_nothing() {
+        for (from, to) in [(1, 1), (0, 4), (4, 0)] {
+            assert_eq!(moved(from, to), ["a", "b", "c", "d"]);
         }
-    }
-
-    #[test]
-    fn no_shown_project_stays_none() {
-        assert_eq!(moved(0, 3, None).1, None);
     }
 }

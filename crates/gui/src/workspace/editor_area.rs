@@ -32,19 +32,19 @@ pub(super) const KEY_CONTEXT: &str = "DocumentEditor";
 impl WorkspaceView {
     /// Whether the editor area (the open files and the terminal panel) is shown.
     pub(super) fn editor_area_visible(&self) -> bool {
-        self.state.borrow().editor_area_visible()
+        self.state.borrow().window.editor_area_visible()
     }
 
     /// Show the editor area, or hide it; saved with the next state write.
     pub(super) fn toggle_editor_area(&mut self, cx: &mut Context<Self>) {
-        self.state.borrow_mut().toggle_editor_area();
+        self.state.borrow_mut().window.toggle_editor_area();
         cx.notify();
     }
 
     /// Show the editor area when it is hidden, for a file or terminal it is to show, to
     /// hide it again once its last tab closes; saved with the next state write.
     pub(super) fn show_editor_area(&mut self, cx: &mut Context<Self>) {
-        if self.state.borrow_mut().show_editor_area_for_tabs() {
+        if self.state.borrow_mut().window.show_editor_area_for_tabs() {
             cx.notify();
         }
     }
@@ -55,7 +55,7 @@ impl WorkspaceView {
     pub(super) fn track_open_tabs(&mut self, cx: &mut Context<Self>) {
         let has_tabs = !self.model.read().docs().is_empty() || !self.agent_tabs.is_empty();
         let had_tabs = std::mem::replace(&mut self.had_tabs, has_tabs);
-        if self.shown && had_tabs && !has_tabs && self.state.borrow_mut().hide_editor_area_left_empty() {
+        if self.shown && had_tabs && !has_tabs && self.state.borrow_mut().window.hide_editor_area_left_empty() {
             cx.notify();
         }
     }
@@ -134,9 +134,9 @@ impl WorkspaceView {
     /// The document `shown` over the `results` of its run, the line between them dragged
     /// to resize them; their height is remembered.
     fn split_off_results(&self, shown: AnyElement, results: AnyElement) -> AnyElement {
-        let height = self.state.borrow().results_height.map_or(px(240.), px);
+        let height = self.state.borrow().window.results_height.map_or(px(240.), px);
         v_resizable("query-results")
-            .on_resize(self.remember_size(|state, height| state.results_height = Some(height)))
+            .on_resize(self.remember_size(|state, height| state.window.results_height = Some(height)))
             .child(resizable_panel().child(shown))
             .child(resizable_panel().size(height).child(results))
             .into_any_element()

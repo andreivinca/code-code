@@ -7,10 +7,10 @@ use std::path::PathBuf;
 use std::rc::Rc;
 
 use code_code_core::events::{FrontendId, WorkspaceId};
-use code_code_core::plugin::remote::{Connection, LocalFuture, RemoteProject, RemoteProjectInfo, RemoteWorkspace, ThreadTarget};
+use code_code_core::plugin::remote::{Connection, RemoteProject, RemoteProjectInfo, RemoteWorkspace, ThreadTarget};
 use code_code_core::plugin::view::{Form, FormValues};
 use code_code_core::plugin::{PreparedThread, ThreadChoices};
-use code_code_core::runtime::{self, Model};
+use code_code_core::runtime::{self, LocalFuture, Model};
 use code_code_core::workspace::{Command, Pending, WorkspaceState};
 use serde::{Deserialize, Serialize};
 use serde_json::Value;

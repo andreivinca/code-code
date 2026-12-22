@@ -49,7 +49,7 @@ impl ProjectsPanel {
         let at = machines.iter().position(|machine| *machine == numbered.machine).unwrap_or(0);
         let machine = machines[(at as isize + step).rem_euclid(machines.len() as isize) as usize].clone();
         if let Some(name) = &machine {
-            self.change_view(|view| view.expand(name), cx);
+            self.change_view(|view| view.expand(name));
         }
         self.numbered = Some(Numbered { machine });
         cx.notify();
@@ -76,8 +76,8 @@ impl ProjectsPanel {
     /// What `read` reads of the tree's root level, as the list shows it now.
     fn with_level<R>(&self, cx: &mut Context<Self>, read: impl FnOnce(&Level) -> R) -> R {
         let view = self.view();
-        let machines = self.machines(cx);
-        let lead = self.lead_machine(cx);
+        let machines = self.machines();
+        let lead = self.lead_machine();
         let shown = self.rows(&view, lead.as_deref(), cx);
         let tree = Tree { view: &view, machines: &machines, lead: lead.as_deref(), shell: &self.shell, panel: cx.entity().downgrade(), numbered: None };
         read(&tree.level(lead.as_deref(), shown))

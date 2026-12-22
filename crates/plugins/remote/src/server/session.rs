@@ -9,11 +9,12 @@ use std::time::{Duration, Instant};
 
 use code_code_core::Ide;
 use code_code_core::events::{DocumentId, Event, FrontendId, TerminalId, WorkspaceId};
+use code_code_core::machine_name::reached_through;
 use code_code_core::paths::same_path;
 use code_code_core::ide::{CloseDecision, CloseReview, ThreadBinding, switch_checkout_branch};
-use code_code_core::plugin::remote::{AgentTools, LocalFuture, RemoteCloseReview, RemoteProjectInfo, ReviewedClose, UnsavedDocument, reached_through, this_computer};
+use code_code_core::plugin::remote::{AgentTools, RemoteCloseReview, RemoteProjectInfo, ReviewedClose, UnsavedDocument, this_computer};
 use code_code_core::plugin::view::FormValues;
-use code_code_core::runtime::{self, Model, WeakModel};
+use code_code_core::runtime::{self, LocalFuture, Model, WeakModel};
 use code_code_core::workspace::{Command, Pending, Reply, Workspace, terminal_tab_id};
 use code_code_core::terminal::{TerminalScreen, TerminalSize};
 use code_code_remote_protocol::screen::ScreenDelta;
@@ -890,8 +891,9 @@ pub(super) mod tests {
     use code_code_core::paths;
     use code_code_core::ide::{BindingState, ThreadBinding, WorkspaceKey};
     use code_code_core::plugin::fixture::{self, NotebookPlugin};
-    use code_code_core::plugin::remote::{AgentTools, LocalFuture, ReviewedClose, UnsavedDocument};
+    use code_code_core::plugin::remote::{AgentTools, ReviewedClose, UnsavedDocument};
     use code_code_core::plugin::{PreparedThread, Provisioning, ThreadChoices};
+    use code_code_core::runtime::LocalFuture;
     use code_code_core::runtime;
     use code_code_core::plugin::view::{FieldKind, Form, FormField, FormValues};
     use code_code_core::plugin::{FolderProject, Plugins, ProjectModel, ProjectPlugin, ToolInstall};
