@@ -1,0 +1,282 @@
+//! What a client and a server say to each other.
+
+use std::path::PathBuf;
+
+use code_code_core::events::{DocumentId, FrontendId, WorkspaceId};
+use code_code_core::plugin::icons::KindLook;
+use code_code_core::plugin::remote::{Opening, RemoteCloseReview, RemoteProjectInfo, ReviewedClose};
+use code_code_core::plugin::view::{Form, FormValues};
+use code_code_core::plugin::{PreparedThread, ThreadChoices};
+use code_code_core::workspace::{Command, Reply};
+use serde::{Deserialize, Serialize};
+use serde_json::Value;
+
+use crate::screen;
+use crate::text::TextDelta;
+use crate::version::Peer;
+#[cfg(doc)]
+use crate::version::THREADS;
+use crate::wire::plain;
+use crate::workspace::WorkspaceUpdate;
+
+/// What a client says.
+#[derive(Serialize, Deserialize)]
+pub enum ClientMessage {
+    /// Stop following this grid without closing its process.
+    UnwatchTerminal { watch: u64 },
+    UnwatchNavigation { watch: u64 },
+    /// The first message: which code-code is asking.
+    Hello(Peer),
+    Request { id: u64, request: Request },
+    /// A message for the code-code at the other end of tunnel `tunnel`.
+    Tunnel { tunnel: u64, message: Value },
+    /// The client is done with tunnel `tunnel`.
+    CloseTunnel { tunnel: u64 },
+    /// A frame of the agent-chat host's protocol for the host at the other end of chat `chat`.
+    Chat { chat: u64, frame: String },
+    /// The client is done with chat `chat`.
+    CloseChat { chat: u64 },
+}
+
+/// What a client asks; each is answered by a [`ServerMessage::Response`] with its id.
+#[derive(Serialize, Deserialize)]
+pub enum Request {
+    /// Follow explicit MCP and debugger jumps without attaching an editor.
+    WatchNavigation { watch: u64, path: PathBuf, thread: Option<(String, u64)> },
+    /// Follow one tab independently of the desktop selection. A thread is
+    /// addressed by its id and the revision of its workspace binding.
+    WatchTerminal { watch: u64, path: PathBuf, thread: Option<(String, u64)>, tab: String },
+    TerminalInput { watch: u64, action: code_code_core::workspace::TerminalAction },
+    /// Answers [`Response::Projects`]: the projects of the server's list.
+    ListProjects,
+    /// Answers [`Response::Projects`]: the projects of the server's list; a
+    /// [`ServerMessage::Projects`] follows each change of it.
+    WatchProjects,
+    /// Answers [`Response::Reply`]: close the project at `path` there, unless anything
+    /// is unsaved in its workspaces there; since protocol [`THREADS`] whatever
+    /// `discard` says, as unsaved changes are thrown away only once reviewed
+    /// ([`Request::ReviewClose`]).
+    CloseProject { path: PathBuf, discard: bool },
+    /// Answers [`Response::CloseReview`]: what the project at `path` there has unsaved
+    /// in all its workspaces, those of its threads that no client shows too, as the
+    /// server keeps it for this connection to close the project by
+    /// ([`Request::CloseReviewed`]). Since protocol [`THREADS`].
+    ReviewClose { path: PathBuf },
+    /// Answers [`Response::Reply`]: close the project the review `review` of this
+    /// connection reviewed, as `how` says, unless it was closed since or anything is
+    /// unsaved there that the review did not list. The review is used up either way.
+    /// Since protocol [`THREADS`].
+    CloseReviewed { review: u64, how: ReviewedClose },
+    /// Answers [`Response::Project`]: the project at `path`, added to the server's list if need be.
+    OpenProject { path: PathBuf },
+    /// Answers [`Response::Tested`]: try `values` of the creation form of the plugin of
+    /// `kind` there (connect to a SQL server from there), saying what was found.
+    TestForm { kind: String, values: FormValues },
+    /// Answers [`Response::Project`]: make a project of `kind` there from `values` of its
+    /// creation form, added to the server's list.
+    CreateProject { kind: String, values: FormValues },
+    /// Answers [`Response::Form`]: the form that changes the project at `path` there,
+    /// made from a form, filled in with what it was made from.
+    EditForm { path: PathBuf },
+    /// Answers [`Response::Reply`]: change the project at `path` there to `values` of its
+    /// edit form. It opens again with them: its workspace, attached, is
+    /// [`ServerMessage::Closed`] before the answer.
+    EditProject { path: PathBuf, values: FormValues },
+    /// Answers [`Response::Directory`]: what is in the folder at `path`, else in the home folder.
+    ListDirectory { path: Option<PathBuf> },
+    /// Answers [`Response::Attached`]: show the workspace of the project at `path` from
+    /// now on (adding and loading it if need be); [`ServerMessage::Update`]s follow its changes.
+    Attach { path: PathBuf },
+    /// Answers [`Response::Attached`]: show the workspace thread `thread_id` of the chat
+    /// of the project at `project_path` works in from now on, as [`Request::Attach`]
+    /// shows the project's: the project's own when the thread shares it, else the
+    /// thread's, opened if need be. The chat's host there says which; nothing shown
+    /// there changes. Refused unless the thread's workspace is still of
+    /// `expected_revision`. Since protocol [`THREADS`].
+    AttachThread { project_path: PathBuf, thread_id: String, expected_revision: u64 },
+    /// Stop showing a workspace attached: once for each time it was, after which no
+    /// more [`ServerMessage::Update`]s of it come.
+    Detach { workspace: WorkspaceId },
+    /// Answers [`Response::Reply`].
+    Command { workspace: WorkspaceId, command: Command },
+    /// The client's editor changed a document's text, which was at `base`; answers
+    /// [`Response::Reply`], or fails when someone else changed the text since.
+    EditDocument { workspace: WorkspaceId, id: DocumentId, base: u64, delta: TextDelta },
+    /// Answers [`Response::Tool`]: an MCP tool of the server, run on its projects.
+    Tool { name: String, args: Value },
+    /// Answers [`Response::Tool`]: an MCP tool of the server, run on the workspace
+    /// thread `thread_id` of the chat of the project at `project_path` works in, as
+    /// [`Request::AttachThread`] finds it, as of `expected_revision` likewise. Since
+    /// protocol [`THREADS`].
+    ThreadTool { project_path: PathBuf, thread_id: String, name: String, args: Value, expected_revision: u64 },
+    /// Answers [`Response::ThreadChoices`]: the workspaces a new thread of the chat of
+    /// the project at `project_path` can work in, as its plugin there offers them now.
+    /// Since protocol [`THREADS`].
+    ThreadChoices { project_path: PathBuf },
+    /// Answers [`Response::PreparedThread`]: the workspace of a person's new thread of
+    /// the chat of the project at `project_path`, of the choice `choice`, checked and
+    /// set up there with `values` of its form, which are not kept. Since protocol
+    /// [`THREADS`].
+    ConfigureThread { project_path: PathBuf, choice: String, values: FormValues },
+    /// Answers [`Response::Machines`]: the names of the machines added there; a
+    /// [`ServerMessage::Machines`] follows each change of them.
+    WatchMachines,
+    /// Answers [`Response::Tunnel`]: connect to the code-code of `machine`, added
+    /// there, saying `hello` first. What it says comes as [`ServerMessage::Tunnelled`],
+    /// and [`ClientMessage::Tunnel`] says something to it: the client talks to it
+    /// through the server, as the server reaches it.
+    OpenTunnel { machine: String, hello: Value },
+    /// Answers [`Response::Chat`]: connect to the agent-chat host there, which runs the
+    /// agents of its projects, starting it when none runs. Its frames come as
+    /// [`ServerMessage::ChatFrame`], and [`ClientMessage::Chat`] sends it one.
+    OpenChat,
+}
+
+/// What a server says.
+#[derive(Serialize, Deserialize)]
+pub enum ServerMessage {
+    /// The first delta starts from an empty screen. None ends the watch.
+    TerminalFrame { watch: u64, frame: Option<(code_code_core::terminal::TerminalSize, screen::ScreenDelta)> },
+    /// The answer to [`ClientMessage::Hello`]: who the client is to the server.
+    Welcome(Welcome),
+    Response { id: u64, result: Result<Response, String> },
+    Navigate { watch: u64, path: PathBuf, line: usize, column: usize },
+    /// What changed in an attached workspace.
+    Update { workspace: WorkspaceId, update: Box<WorkspaceUpdate> },
+    /// Files of an attached workspace's project changed on disk.
+    DiskChanged { workspace: WorkspaceId, structure: bool },
+    /// The project of an attached workspace was closed there.
+    Closed { workspace: WorkspaceId },
+    /// The server's list of projects changed, for a client that watches it.
+    Projects(Vec<RemoteProjectInfo>),
+    /// An app started there asks for this page to be opened.
+    OpenUrl(String),
+    /// A program in a terminal there put this text on the clipboard.
+    CopyToClipboard(String),
+    /// Something failed in an attached workspace, for the user to see.
+    Error { workspace: WorkspaceId, title: String, message: String },
+    /// The machines added there changed, for a client that watches them.
+    Machines(Vec<String>),
+    /// What the code-code at the other end of tunnel `tunnel` said.
+    Tunnelled { tunnel: u64, message: Value },
+    /// Tunnel `tunnel` closed: its connection ended, for `reason`. `program_missing`
+    /// says it ended because that machine has no code-code where it was looked for.
+    TunnelEnded { tunnel: u64, reason: String, program_missing: bool },
+    /// A frame the agent-chat host at the other end of chat `chat` said.
+    ChatFrame { chat: u64, frame: String },
+    /// Chat `chat` closed: the host's connection ended.
+    ChatEnded { chat: u64 },
+}
+
+/// What a server says of itself, and who the client is to it.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct Welcome {
+    #[serde(flatten)]
+    pub peer: Peer,
+    pub frontend: FrontendId,
+    /// The computer the server runs on (`me@workpc`).
+    #[serde(default)]
+    pub computer: String,
+    /// The home folder there, where the Lead's agents work.
+    #[serde(default)]
+    pub home: Option<PathBuf>,
+    /// What its plugins' menu entries that open a project file open.
+    #[serde(default)]
+    pub openings: Vec<Opening>,
+    /// The forms its plugins make projects from (a SQL server's), by the kind of project.
+    #[serde(default)]
+    pub forms: Vec<(String, Form)>,
+    /// How its plugins' projects are drawn, for a client without those plugins.
+    #[serde(default)]
+    pub looks: Vec<KindLook>,
+}
+
+#[derive(Debug, Serialize, Deserialize)]
+pub enum Response {
+    Projects(Vec<RemoteProjectInfo>),
+    Project(RemoteProjectInfo),
+    /// What trying a form's values found.
+    Tested(String),
+    Form(Form),
+    Directory(Listing),
+    /// A workspace attached; for a thread's, since protocol [`THREADS`], the
+    /// revision of where the thread works it was attached at.
+    Attached {
+        workspace: WorkspaceId,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        revision: Option<u64>,
+    },
+    Reply(Reply),
+    Tool(Value),
+    ThreadChoices(ThreadChoices),
+    PreparedThread(PreparedThread),
+    CloseReview(RemoteCloseReview),
+    Machines(Vec<String>),
+    Tunnel { tunnel: u64 },
+    Chat { chat: u64 },
+}
+
+/// What is in a folder of the server's machine.
+#[derive(Clone, Debug, Serialize, Deserialize)]
+pub struct Listing {
+    pub path: PathBuf,
+    /// The folder holding it; `None` at the root.
+    pub parent: Option<PathBuf>,
+    /// Its folders, then the files that open as projects, each by name.
+    pub entries: Vec<Entry>,
+}
+
+/// A folder, or a file that opens as a project.
+#[derive(Clone, Debug, Serialize, Deserialize)]
+pub struct Entry {
+    pub name: String,
+    pub path: PathBuf,
+    pub folder: bool,
+    /// The kind of project it opens as, when a project plugin claims it.
+    pub kind: Option<String>,
+}
+
+/// The first message a client says, as it goes on the wire: this code-code.
+pub fn hello() -> Value {
+    plain(&ClientMessage::Hello(Peer::this()))
+}
+
+/// [`ClientMessage::Tunnel`], as it goes on the wire.
+pub fn tunnel(tunnel: u64, message: Value) -> Value {
+    plain(&ClientMessage::Tunnel { tunnel, message })
+}
+
+/// [`ClientMessage::CloseTunnel`], as it goes on the wire.
+pub fn close_tunnel(tunnel: u64) -> Value {
+    plain(&ClientMessage::CloseTunnel { tunnel })
+}
+
+/// [`ServerMessage::Tunnelled`], as it goes on the wire.
+pub fn tunnelled(tunnel: u64, message: Value) -> Value {
+    plain(&ServerMessage::Tunnelled { tunnel, message })
+}
+
+/// [`ServerMessage::TunnelEnded`], as it goes on the wire.
+pub fn tunnel_ended(tunnel: u64, reason: String, program_missing: bool) -> Value {
+    plain(&ServerMessage::TunnelEnded { tunnel, reason, program_missing })
+}
+
+/// [`ClientMessage::Chat`], as it goes on the wire.
+pub fn chat(chat: u64, frame: String) -> Value {
+    plain(&ClientMessage::Chat { chat, frame })
+}
+
+/// [`ClientMessage::CloseChat`], as it goes on the wire.
+pub fn close_chat(chat: u64) -> Value {
+    plain(&ClientMessage::CloseChat { chat })
+}
+
+/// [`ServerMessage::ChatFrame`], as it goes on the wire.
+pub fn chat_frame(chat: u64, frame: String) -> Value {
+    plain(&ServerMessage::ChatFrame { chat, frame })
+}
+
+/// [`ServerMessage::ChatEnded`], as it goes on the wire.
+pub fn chat_ended(chat: u64) -> Value {
+    plain(&ServerMessage::ChatEnded { chat })
+}

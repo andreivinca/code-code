@@ -11,7 +11,7 @@ use code_code_core::plugin::ThreadChoices;
 use code_code_core::plugin::remote::RemoteProjectInfo;
 use code_code_core::plugin::thread_workspace::CHOICE_FIELD;
 use code_code_core::plugin::view::{Form, FormValues};
-use code_code_remote_client::Session;
+use code_code_remote_client::{Session, calls};
 use gpui_kit::component::Disableable as _;
 use gpui_kit::{App, AppContext as _, Context, Entity, EventEmitter, InteractiveElement as _, IntoElement, ParentElement as _, Render, Task, TestSupportExt as _, WeakEntity, Window};
 
@@ -61,7 +61,7 @@ pub(super) fn first_question(choices: &ThreadChoices) -> Option<(Stage, Form)> {
 /// `values`, then its chat make it there.
 pub(super) fn set_up(machine: &Entity<Machine>, thread: &NewThread, choice: String, values: FormValues, cx: &mut App) -> Task<anyhow::Result<()>> {
     let path = thread.project.path.clone();
-    let configuring = machine.read(cx).change(&thread.seen, move |session| async move { session.configure_thread(path, choice, values).await });
+    let configuring = machine.read(cx).change(&thread.seen, move |session| async move { session.call(calls::configure_thread(path, choice, values)).await });
     let (store, request) = (thread.store.clone(), thread.request.clone());
     cx.spawn(async move |cx| {
         let made = PersonThread::of(&configuring.await?);

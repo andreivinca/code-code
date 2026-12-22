@@ -36,7 +36,7 @@ use code_code_core::runtime::{self, LocalFuture, Model, WeakModel};
 use serde_json::Value;
 
 use crate::caller::{Calling, Origin, Threads};
-use code_code_chat::bindings::{self, PersonThread};
+use code_code_chat::bindings;
 use crate::tools::PluginTool;
 use crate::{Tool, ToolArgs, ToolCall, ToolId, WindowTools};
 
@@ -135,16 +135,6 @@ impl AgentTools for RemoteCalls {
             let tool = tool.ok_or_else(|| format!("Unknown tool: {name}"))?;
             let asker = Asker::Thread { binding: Box::new(binding), confined: true };
             call_tool(&ide, None, tool, &ToolArgs::new(args), asker, frontend).await.map_err(|e| format!("{e:#}"))
-        })
-    }
-
-    fn new_thread(&self, project: PathBuf) -> LocalFuture<Result<Value, String>> {
-        let ide = self.ide.upgrade();
-        Box::pin(async move {
-            let (ide, ix) = open_here_at(ide, &project)?;
-            let preparing = bindings::prepare(&ide, ix, Requester::Person, None, FormValues::new()).map_err(|e| format!("{e:#}"))?;
-            let prepared = preparing.await.map_err(|e| format!("{e:#}"))?;
-            serde_json::to_value(PersonThread::of(&prepared)).map_err(|e| e.to_string())
         })
     }
 

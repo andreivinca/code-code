@@ -5,7 +5,7 @@
 
 use code_code_core::plugin::remote::RemoteProjectInfo;
 use code_code_core::plugin::view::Form;
-use code_code_remote_client::Session;
+use code_code_remote_client::{Session, calls};
 use gpui_kit::component::Disableable as _;
 use gpui_kit::{AppContext as _, Context, Entity, EventEmitter, InteractiveElement as _, IntoElement, ParentElement as _, Render, Task, TestSupportExt as _, Window};
 
@@ -52,7 +52,7 @@ impl CreateScreen {
             return;
         }
         let (kind, values) = (self.kind.clone(), self.fields.read(cx).values(cx));
-        let trying = self.machine.read(cx).with_session(move |session| async move { session.test_form(kind, values).await });
+        let trying = self.machine.read(cx).with_session(move |session| async move { session.call(calls::test_form(kind, values)).await });
         self.outcome = None;
         self.testing = Some(cx.spawn(async move |this, cx| {
             let tried = trying.await;
@@ -75,7 +75,7 @@ impl CreateScreen {
             return;
         }
         let (kind, values) = (self.kind.clone(), self.fields.read(cx).values(cx));
-        let adding = self.machine.read(cx).change(&self.seen, move |session| async move { session.create_project(kind, values).await });
+        let adding = self.machine.read(cx).change(&self.seen, move |session| async move { session.call(calls::create_project(kind, values)).await });
         self.outcome = None;
         self.adding = Some(cx.spawn(async move |this, cx| {
             let added = adding.await;

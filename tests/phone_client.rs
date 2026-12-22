@@ -10,7 +10,7 @@ use std::path::{Path, PathBuf};
 use std::process::Stdio;
 use std::time::Duration;
 
-use code_code_remote_client::{Event, Session};
+use code_code_remote_client::{Event, Session, calls};
 use tokio::process::{Child, Command};
 use tokio::sync::mpsc::UnboundedReceiver;
 
@@ -134,16 +134,16 @@ async fn the_phone_watches_the_projects_of_a_computer_without_attaching() {
     let (session, mut events, _relay) = computer.connect().await;
     assert_eq!(session.welcome().home, Some(computer.home()));
 
-    let projects = session.watch_projects().await.unwrap();
+    let projects = session.call(calls::watch_projects()).await.unwrap();
     let api = computer.home().join("work/api");
     assert_eq!(projects.iter().map(|project| &project.dir).collect::<Vec<_>>(), [&api]);
 
-    let listing = session.list_directory(Some(computer.home().join("work"))).await.unwrap();
+    let listing = session.call(calls::list_directory(Some(computer.home().join("work")))).await.unwrap();
     let names: Vec<&str> = listing.entries.iter().map(|entry| entry.name.as_str()).collect();
     assert_eq!(names, ["api", "web"]);
 
     let web = computer.home().join("work/web");
-    let opened = session.open_project(web.clone()).await.unwrap();
+    let opened = session.call(calls::open_project(web.clone())).await.unwrap();
     assert_eq!(opened.dir, web);
     let changed = loop {
         match tokio::time::timeout(PATIENCE, events.recv()).await.unwrap() {
@@ -159,9 +159,9 @@ async fn the_phone_watches_the_projects_of_a_computer_without_attaching() {
 async fn the_phone_runs_the_tools_of_a_computer() {
     let computer = Computer::start().await;
     let (session, _, _relay) = computer.connect().await;
-    let listed = session.tool("list_projects", serde_json::json!({})).await.unwrap();
+    let listed = session.call(calls::tool("list_projects", serde_json::json!({}))).await.unwrap();
     assert!(listed.to_string().contains("api"), "{listed}");
-    assert!(session.tool("no_such_tool", serde_json::json!({})).await.is_err());
+    assert!(session.call(calls::tool("no_such_tool", serde_json::json!({}))).await.is_err());
 }
 
 /// A jump addresses the caller even when another device most recently
@@ -177,11 +177,11 @@ async fn mcp_navigation_targets_one_viewer_at_the_requested_position() {
     std::fs::write(&path, "first\nsecond\n").unwrap();
     let mut one = a.watch_navigation(project.clone(), None).await.unwrap();
     let mut two = b.watch_navigation(project.clone(), None).await.unwrap();
-    a.tool("open_file", json!({ "project": project, "path": path, "line": 2, "column": 4 })).await.unwrap();
+    a.call(calls::tool("open_file", json!({ "project": project, "path": path, "line": 2, "column": 4 }))).await.unwrap();
     let jump = tokio::time::timeout(PATIENCE, one.next_location()).await.unwrap().unwrap();
     assert_eq!(jump, (path, 2, 4));
     assert!(tokio::time::timeout(Duration::from_millis(100), two.next_location()).await.is_err());
-    let status = a.tool("get_status", json!({ "project": project })).await.unwrap();
+    let status = a.call(calls::tool("get_status", json!({ "project": project }))).await.unwrap();
     assert_eq!(status["open_files"], json!([]));
 }
 
@@ -198,9 +198,9 @@ async fn phone_reads_leave_the_desktop_tabs_alone() {
     let phone = project.join("phone.ico");
     std::fs::write(&desktop, icon).unwrap();
     std::fs::write(&phone, icon).unwrap();
-    session.tool("open_file", json!({ "project": project, "path": desktop })).await.unwrap();
+    session.call(calls::tool("open_file", json!({ "project": project, "path": desktop }))).await.unwrap();
 
-    let status = || session.tool("get_status", json!({ "project": project }));
+    let status = || session.call(calls::tool("get_status", json!({ "project": project })));
     let before = status().await.unwrap();
     for file in [desktop.clone(), phone.clone()] {
         assert_eq!(session.read_bytes(project.clone(), None, file).await.unwrap(), icon);
@@ -245,7 +245,7 @@ async fn a_revert_takes_only_the_changes_as_the_phone_was_given_them() {
     let project = api.to_string_lossy().into_owned();
     for lines in 0..=2 {
         let args = serde_json::json!({ "project": project, "path": api.join("context.txt"), "diff": true, "context_lines": lines });
-        let patch = session.tool("get_git_changes", args).await.unwrap();
+        let patch = session.call(calls::tool("get_git_changes", args)).await.unwrap();
         let changes = patch["changes"].as_array().unwrap();
         assert_eq!(changes.len(), 1);
         assert_eq!(changes[0]["relative_path"], "context.txt");
@@ -260,14 +260,14 @@ async fn a_revert_takes_only_the_changes_as_the_phone_was_given_them() {
     }
 
     let versions = || async {
-        let listed = session.tool("get_git_changes", serde_json::json!({ "project": project, "include_revert_versions": true })).await.unwrap();
+        let listed = session.call(calls::tool("get_git_changes", serde_json::json!({ "project": project, "include_revert_versions": true }))).await.unwrap();
         let changes = listed["changes"].as_array().unwrap().clone();
         move |rel: &str| {
             let change = changes.iter().find(|change| change["relative_path"] == rel).unwrap();
             serde_json::json!({ "relative_path": rel, "revert_version": change["revert_version"].as_str().unwrap() })
         }
     };
-    let revert = |reviewed: Vec<serde_json::Value>| session.tool("revert_git_changes", serde_json::json!({ "project": project, "reviewed_changes": reviewed }));
+    let revert = |reviewed: Vec<serde_json::Value>| session.call(calls::tool("revert_git_changes", serde_json::json!({ "project": project, "reviewed_changes": reviewed })));
 
     let seen = versions().await;
     put("a.txt", "edit-2");

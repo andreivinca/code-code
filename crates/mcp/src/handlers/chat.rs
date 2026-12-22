@@ -408,7 +408,7 @@ mod tests {
         let prepared = configure(fixture::SANDBOX, values).unwrap();
         assert_eq!((prepared.choice.as_str(), prepared.provisioning, prepared.pinned), (fixture::SANDBOX, Provisioning::NewInstance, false));
         let made = PersonThread::of(&prepared);
-        for snapshot in [serde_json::to_string(&prepared).unwrap(), serde_json::to_string(&made).unwrap()] {
+        for snapshot in [serde_json::to_string(&prepared).unwrap(), serde_json::to_string(&made.binding).unwrap()] {
             assert!(!snapshot.contains("s3cret"), "a password went into {snapshot}");
         }
         assert_eq!((made.binding.label.as_deref(), made.binding.settings.map(|settings| settings.value)), (Some("mine"), Some("mine".to_string())));

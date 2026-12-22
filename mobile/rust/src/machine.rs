@@ -12,7 +12,7 @@ use agent_chat_ui::host::Runtime;
 use anyhow::{Result, anyhow};
 use code_code_core::plugin::remote::RemoteProjectInfo;
 use code_code_remote_client::ssh::{self, Credentials, DeviceKey, PasswordNeeded, Reached, Untrusted};
-use code_code_remote_client::{Event, Session};
+use code_code_remote_client::{Event, Session, calls};
 use code_code_remote_protocol::DEFAULT_PROGRAM;
 use gpui_kit::{AsyncApp, Context, EventEmitter, Task, WeakEntity};
 use tokio::sync::{mpsc, watch};
@@ -340,7 +340,7 @@ impl EventEmitter<Pinned> for Machine {}
 async fn follow(dialed: Followed, session: Session, mut events: mpsc::UnboundedReceiver<Event>, cx: &mut AsyncApp) {
     let watching = {
         let session = session.clone();
-        dialed.this.read_with(cx, |machine, _| machine.runtime.spawn(async move { session.watch_projects().await }))
+        dialed.this.read_with(cx, |machine, _| machine.runtime.spawn(async move { session.call(calls::watch_projects()).await }))
     };
     let Ok(watching) = watching else {
         return;

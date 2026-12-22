@@ -9,7 +9,7 @@ use std::rc::Rc;
 
 use code_code_core::plugin::remote::{Flow, FlowAnswer, FlowStep, Found, Opening, Pick, PickItem};
 use code_code_core::runtime::LocalFuture;
-use code_code_remote_protocol::{Entry, Listing};
+use code_code_remote_protocol::{Entry, Listing, calls};
 
 use crate::hosts::{Hosts, Reach};
 use crate::machine::CodeCodeMachine;
@@ -52,7 +52,7 @@ impl AddMachine {
             (Stage::Program { .. }, FlowAnswer::Item(_)) => return FlowStep::Pick(self.pick(&stage, Some("Type where code-code is".into()))),
         };
         let host = self.reach.host(&machine);
-        match host.list_projects().await {
+        match host.call(calls::list_projects()).await {
             Ok(_) => FlowStep::Done(Found::Machine(CodeCodeMachine::added(&machine, &self.reach))),
             Err(_) if host.program_missing() => {
                 let next = Stage::Program { machine };
@@ -151,12 +151,12 @@ impl OpenProject {
     async fn go(&self, next: Next, listing: Option<Listing>) -> FlowStep {
         let host = self.reach.host(&self.machine);
         match next {
-            Next::Folder(path) => match host.list_directory(path).await {
+            Next::Folder(path) => match host.call(calls::list_directory(path)).await {
                 Ok(listing) => self.show(listing, None),
                 Err(error) => self.failed(error, listing),
             },
             Next::Open(path) => self.open(path, listing).await,
-            Next::Typed(path) => match host.list_directory(Some(path.clone())).await {
+            Next::Typed(path) => match host.call(calls::list_directory(Some(path.clone()))).await {
                 Ok(listing) => self.show(listing, None),
                 Err(error) if self.opening.is_folder() => self.failed(error, listing),
                 Err(_) => self.open(path, listing).await,

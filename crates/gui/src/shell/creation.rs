@@ -126,16 +126,13 @@ impl Shell {
                     this.ide.read().project_by_generation(generation)?;
                     Ok((generation, choices))
                 });
-                let reason = match listed {
-                    Ok((generation, Some(choices))) => {
-                        this.choose_thread_workspace(NewThread { generation, store, request, choices }, window, cx);
-                        return;
+                match listed {
+                    Ok((generation, choices)) => this.choose_thread_workspace(NewThread { generation, store, request, choices }, window, cx),
+                    Err(error) => {
+                        chat.update(cx, |chat, cx| chat.cancel_configuration(&request, cx));
+                        this.show_error("Cannot start the thread", &format!("{error:#}"), cx);
                     }
-                    Ok((_, None)) => "code-code on the project's machine is too old to set up a thread's workspace: update it there".to_string(),
-                    Err(error) => format!("{error:#}"),
-                };
-                chat.update(cx, |chat, cx| chat.cancel_configuration(&request, cx));
-                this.show_error("Cannot start the thread", &reason, cx);
+                }
             });
         })
         .detach();

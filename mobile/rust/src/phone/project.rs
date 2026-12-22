@@ -20,6 +20,7 @@ use code_code_core::{artifacts, paths};
 use code_code_core::kept_chats::ChatOwner;
 use code_code_core::plugin::remote::RemoteProjectInfo;
 use code_code_core::plugin::view::FormValues;
+use code_code_remote_client::calls;
 use code_code_touch_kit::with_rem_size;
 use gpui_kit::assets::IconName;
 use gpui_kit::base::{Tab, Tabs};
@@ -309,7 +310,7 @@ impl ProjectScreen {
             return;
         };
         let path = project.path.clone();
-        let listing = self.machine.read(cx).change(&seen, move |session| async move { session.thread_choices(path).await });
+        let listing = self.machine.read(cx).change(&seen, move |session| async move { session.call(calls::thread_choices(path)).await });
         let (machine, store) = (self.machine.clone(), store.downgrade());
         cx.spawn(async move |screen, cx| {
             let listed = listing.await;
@@ -325,8 +326,7 @@ impl ProjectScreen {
                 });
             };
             let choices = match listed {
-                Ok(Some(choices)) => choices,
-                Ok(None) => return failed("code-code on the project's machine is too old to set up a thread's workspace: update it there".into(), cx),
+                Ok(choices) => choices,
                 Err(error) => return failed(format!("{error:#}"), cx),
             };
             let thread = NewThread { project, store: store.clone(), request: request.clone(), choices, seen };

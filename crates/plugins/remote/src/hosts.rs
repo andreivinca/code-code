@@ -3,14 +3,12 @@
 
 use std::cell::RefCell;
 use std::collections::HashMap;
-use std::path::PathBuf;
 use std::rc::{Rc, Weak};
 
 use code_code_core::events::Events;
 use code_code_core::machine_name::{own_name, reached_through};
-use code_code_core::plugin::remote::{Connection, Opening, RemoteMachine as _};
-use code_code_core::plugin::view::Form;
-use code_code_remote_protocol::DEFAULT_PROGRAM;
+use code_code_core::plugin::remote::{Connection, RemoteMachine as _};
+use code_code_remote_protocol::{DEFAULT_PROGRAM, Welcome};
 
 use crate::host::Host;
 use crate::machine::CodeCodeMachine;
@@ -74,29 +72,9 @@ impl Hosts {
         self.connections.borrow().get(machine).map_or(Connection::Idle, |host| host.connection())
     }
 
-    /// The computer `machine` is, as it said when last connected.
-    pub(crate) fn computer(&self, machine: &str) -> Option<String> {
-        self.connections.borrow().get(machine).and_then(|host| host.computer())
-    }
-
-    /// The warning to show of `machine` when its code-code speaks another protocol.
-    pub(crate) fn mismatch(&self, machine: &str) -> Option<String> {
-        self.connections.borrow().get(machine).and_then(|host| host.mismatch())
-    }
-
-    /// The home folder on `machine`, as it said when last connected.
-    pub(crate) fn home(&self, machine: &str) -> Option<PathBuf> {
-        self.connections.borrow().get(machine).and_then(|host| host.home())
-    }
-
-    /// What the plugins of `machine` open, as it said when last connected.
-    pub(crate) fn openings(&self, machine: &str) -> Vec<Opening> {
-        self.connections.borrow().get(machine).map(|host| host.openings()).unwrap_or_default()
-    }
-
-    /// The forms the plugins of `machine` make projects from, as it said when last connected.
-    pub(crate) fn creation_forms(&self, machine: &str) -> Vec<(String, Form)> {
-        self.connections.borrow().get(machine).map(|host| host.creation_forms()).unwrap_or_default()
+    /// What the code-code of `machine` said of itself when last connected.
+    pub(crate) fn welcome(&self, machine: &str) -> Option<Welcome> {
+        self.connections.borrow().get(machine)?.welcome().cloned()
     }
 
     /// Where code-code is on `machine`, when it was given; `None` for the `PATH`.

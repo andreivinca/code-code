@@ -4,7 +4,7 @@
 use std::path::PathBuf;
 
 use code_code_core::plugin::remote::RemoteProjectInfo;
-use code_code_remote_client::{OutcomeUnknown, Session};
+use code_code_remote_client::{OutcomeUnknown, Session, calls};
 use code_code_remote_protocol::Listing;
 use gpui_kit::assets::IconName;
 use gpui_kit::component::v_flex;
@@ -78,7 +78,7 @@ impl BrowseScreen {
     /// Show the folder at `path` there, else its home folder.
     fn list(&mut self, path: Option<PathBuf>, cx: &mut Context<Self>) {
         self.shown = Shown::Loading;
-        let listing = self.machine.read(cx).with_session(move |session| async move { Ok((session.list_directory(path).await?, session)) });
+        let listing = self.machine.read(cx).with_session(move |session| async move { Ok((session.call(calls::list_directory(path)).await?, session)) });
         self.listing = Some(cx.spawn(async move |this, cx| {
             let listed = listing.await;
             let _ = this.update(cx, |this, cx| {
@@ -108,7 +108,7 @@ impl BrowseScreen {
         cx.notify();
         let opening = self.machine.read(cx).change(&seen, {
             let path = path.clone();
-            move |session| async move { session.open_project(path).await }
+            move |session| async move { session.call(calls::open_project(path)).await }
         });
         self.opening = Some(cx.spawn(async move |this, cx| {
             let opened = opening.await;
@@ -124,7 +124,7 @@ impl BrowseScreen {
     /// the one project the list has at that path (never one in that folder),
     /// else why it went unanswered is.
     fn look_for(&mut self, path: PathBuf, unanswered: anyhow::Error, cx: &mut Context<Self>) {
-        let projects = self.machine.read(cx).with_session(|session| async move { session.list_projects().await });
+        let projects = self.machine.read(cx).with_session(|session| async move { session.call(calls::list_projects()).await });
         self.opening = Some(cx.spawn(async move |this, cx| {
             let listed = projects.await.ok().and_then(|projects| {
                 let mut found = projects.into_iter().filter(|project| project.path == path);

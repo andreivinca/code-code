@@ -10,7 +10,7 @@ use anyhow::Result;
 use code_code_chat::bindings::{self, Proposal};
 use code_code_core::plugin::remote::RemoteProjectInfo;
 use code_code_core::plugin::view::FormValues;
-use code_code_remote_client::Session;
+use code_code_remote_client::{Session, calls};
 use code_code_remote_protocol::files;
 pub use code_code_remote_protocol::files::FileText;
 use serde::{Deserialize, Serialize};
@@ -310,7 +310,7 @@ async fn file_request(session: &Session, target: Option<&Target>, mut args: Valu
             args["project"] = json!(target.project.path);
             run(session, target, "read_file", args).await
         }
-        None => session.tool("read_file", args).await,
+        None => session.call(calls::tool("read_file", args)).await,
     }
 }
 
@@ -320,7 +320,7 @@ pub async fn read_bytes(session: Session, target: Option<Target>, path: &str) ->
     let (project, thread) = match target {
         Some(target) => (target.project.path, target.thread.map(|thread| (thread.id, thread.revision))),
         None => {
-            let project = session.list_projects().await?.into_iter()
+            let project = session.call(calls::list_projects()).await?.into_iter()
                 .filter(|project| code_code_core::paths::spelled_within(path, &project.dir.to_string_lossy()))
                 .max_by_key(|project| project.dir.as_os_str().len())
                 .ok_or_else(|| anyhow::anyhow!("Open the project containing this image first"))?;
@@ -398,7 +398,7 @@ pub async fn project_git(session: Session, target: Target) -> Result<Option<Proj
 /// The page of the newest version of the artifact named `name` that chat
 /// thread `thread` published.
 pub async fn artifact_page(session: Session, thread: String, name: String) -> Result<String> {
-    let page: ArtifactPage = serde_json::from_value(session.tool("get_artifact", json!({ "thread": thread, "name": name })).await?)?;
+    let page: ArtifactPage = serde_json::from_value(session.call(calls::tool("get_artifact", json!({ "thread": thread, "name": name }))).await?)?;
     Ok(page.html)
 }
 
@@ -413,9 +413,9 @@ struct ArtifactPage {
 /// can't be made now.
 pub async fn new_thread(session: Session, project: PathBuf) -> CreationState {
     let proposed = async {
-        let choices = session.thread_choices(project.clone()).await?;
-        let configure = |choice| session.configure_thread(project.clone(), choice, FormValues::new());
-        bindings::proposal(choices, configure, || session.new_thread(project.clone())).await
+        let choices = session.call(calls::thread_choices(project.clone())).await?;
+        let configure = |choice| session.call(calls::configure_thread(project.clone(), choice, FormValues::new()));
+        bindings::proposal(choices, configure).await
     };
     match proposed.await {
         Ok(Proposal::Made(made)) => CreationState::Ready { binding: made.binding, pinned: made.pinned },
@@ -428,14 +428,14 @@ pub async fn new_thread(session: Session, project: PathBuf) -> CreationState {
 /// works in to `branch`, as `git switch` does: there, once no editor of that folder's
 /// checkout has unsaved documents.
 pub async fn switch_thread_branch(session: Session, project: PathBuf, thread: String, revision: u64, branch: String) -> Result<()> {
-    session.thread_tool(project.clone(), thread, revision, code_code_chat::branches::SWITCH_THREAD_BRANCH, json!({ "project": project, "branch": branch })).await.map(drop)
+    session.call(calls::thread_tool(project.clone(), thread, revision, code_code_chat::branches::SWITCH_THREAD_BRANCH, json!({ "project": project, "branch": branch }))).await.map(drop)
 }
 
 /// Run tool `name` with `args` there, on `target`: what it answered.
 async fn run(session: &Session, target: &Target, name: &str, args: Value) -> Result<Value> {
     match &target.thread {
-        Some(thread) => session.thread_tool(target.project.path.clone(), thread.id.clone(), thread.revision, name, args).await,
-        None => session.tool(name, args).await,
+        Some(thread) => session.call(calls::thread_tool(target.project.path.clone(), thread.id.clone(), thread.revision, name, args)).await,
+        None => session.call(calls::tool(name, args)).await,
     }
 }
 

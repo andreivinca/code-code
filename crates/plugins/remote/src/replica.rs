@@ -2,6 +2,8 @@
 //! frontends read ([`WorkspaceData`]), brought up to date by the changes the other
 //! machine sends ([`WorkspaceUpdate`]), and read like a workspace of this process.
 
+mod tabs;
+
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 use std::rc::Rc;
@@ -18,6 +20,7 @@ use code_code_remote_protocol::text::TextDelta;
 use code_code_remote_protocol::{WorkspaceData, WorkspaceUpdate};
 
 use crate::host::Host;
+use tabs::TabGestures;
 
 /// A workspace of another machine, as this machine keeps it.
 pub struct Replica {
@@ -42,12 +45,7 @@ pub struct Replica {
     slow_opens: usize,
     data: WorkspaceData,
     pub(crate) restore: SavedTabs,
-    // Preserve the wire baseline for text deltas even when a tab closes
-    // locally before the next update. Only pending gestures need a projection.
-    pending_tabs: Vec<(u64, Command)>,
-    next_tab: u64,
-    baseline: Option<TabList<DocumentId>>,
-    closing: Vec<Document>,
+    tabs: TabGestures,
     focus: (Focus, u64),
     /// What the terminals showed last, so a tab shows its text again at once.
     screens: HashMap<TerminalId, TerminalScreen>,
@@ -96,10 +94,7 @@ impl Replica {
             frontend: None,
             connection: Connection::Idle,
             slow_opens: 0,
-            pending_tabs: Vec::new(),
-            next_tab: 0,
-            baseline: None,
-            closing: Vec::new(),
+            tabs: TabGestures::default(),
             focus: (Focus::Default, 0),
             data,
             restore: SavedTabs::default(),
@@ -175,9 +170,7 @@ impl Replica {
         self.frontend = None;
         self.slow_opens = 0;
         self.unanswered_edits.clear();
-        self.pending_tabs.clear();
-        self.baseline = None;
-        self.closing.clear();
+        self.tabs.clear();
         self.host = None;
         self.connection = Connection::Idle;
     }
@@ -240,9 +233,7 @@ impl Replica {
             return false;
         }
         self.restore = self.shown_tabs();
-        self.pending_tabs.clear();
-        self.baseline = None;
-        self.closing.clear();
+        self.tabs.clear();
         true
     }
 
@@ -273,86 +264,41 @@ impl Replica {
             Command::CloseOthers { .. } => true,
             _ => return None,
         };
-        self.next_tab += 1;
-        self.restore_baseline();
-        self.pending_tabs.push((self.next_tab, command.clone()));
-        self.project_tabs();
+        let serial = self.in_wire_order(|copy| copy.tabs.add(command.clone()));
         if focus {
             let target = self.docs().active().map_or(Focus::Workspace, |doc| Focus::Document(doc.id()));
             self.focus = (target, self.focus.1 + 1);
         }
-        Some(self.next_tab)
+        Some(serial)
     }
 
     pub(crate) fn tab_answered(&mut self, serial: u64, failed: bool) {
-        self.restore_baseline();
-        self.pending_tabs.retain(|(n, _)| *n != serial);
-        self.project_tabs();
-        if failed && self.pending_tabs.is_empty() && let Some(doc) = self.docs().active() {
+        self.in_wire_order(|copy| copy.tabs.answered(serial));
+        if failed && self.tabs.is_empty() && let Some(doc) = self.docs().active() {
             self.focus = (Focus::Document(doc.id()), self.focus.1 + 1);
         }
     }
 
-    /// Move the buffers back into wire order to take an update. This keeps
-    /// switching and closing cheap even when the editors contain large files.
-    fn restore_baseline(&mut self) {
-        let Some(order) = self.baseline.take() else {
-            return;
-        };
-        let mut pool: HashMap<_, _> = std::mem::take(&mut self.data.docs).into_items()
-            .chain(self.closing.drain(..)).map(|doc| (doc.id(), doc)).collect();
-        self.data.docs = order.map(|id| pool.remove(id).expect("pending tab buffer"));
-    }
-
-    fn project_tabs(&mut self) {
-        if self.pending_tabs.is_empty() {
-            return;
-        }
-        let tabs = &mut self.data.docs;
-        self.baseline = Some(tabs.map(Document::id));
-        for (_, gesture) in &self.pending_tabs {
-            match *gesture {
-                Command::CloseDocument { id, unsaved } => {
-                    if let Some(ix) = tabs.position(|doc| doc.id() == id
-                        && (!doc.is_dirty() || self.frontend.is_some_and(|origin| doc.check_close(unsaved, origin).is_ok()))) {
-                        self.closing.push(tabs.remove(ix).unwrap());
-                    }
-                }
-                Command::CloseOthers { id } => {
-                    for ix in (0..tabs.len()).rev() {
-                        if tabs[ix].id() != id && !tabs[ix].is_dirty() {
-                            self.closing.push(tabs.remove(ix).unwrap());
-                        }
-                    }
-                    if let Some(ix) = tabs.position(|doc| doc.id() == id) {
-                        tabs.activate(ix);
-                    }
-                }
-                Command::ActivateById { id, .. } => {
-                    if let Some(ix) = tabs.position(|doc| doc.id() == id) {
-                        tabs.activate(ix);
-                    }
-                }
-                Command::MoveById { id, to } => {
-                    if let Some(ix) = tabs.position(|doc| doc.id() == id) {
-                        tabs.move_item(ix, to);
-                    }
-                }
-                _ => unreachable!(),
-            }
-        }
+    /// Do `change` to the documents as the other machine sent them, and show this side's
+    /// unanswered gestures on them again after, also when it failed.
+    fn in_wire_order<T>(&mut self, change: impl FnOnce(&mut Self) -> T) -> T {
+        self.tabs.take_back(&mut self.data.docs);
+        let done = change(self);
+        self.tabs.show(&mut self.data.docs, self.frontend);
+        done
     }
 
     /// Take what changed there; fails when the copy can no longer be trusted.
     pub(crate) fn apply(&mut self, update: WorkspaceUpdate) -> anyhow::Result<()> {
-        self.restore_baseline();
         let previous = self.data.focus;
-        self.data.apply(update)?;
-        self.mark_unanswered_edits();
-        self.project_tabs();
+        self.in_wire_order(|copy| {
+            copy.data.apply(update)?;
+            copy.mark_unanswered_edits();
+            anyhow::Ok(())
+        })?;
         if previous != self.data.focus {
             let focus = self.data.focus.0;
-            if !matches!(focus, Focus::Document(_)) || self.pending_tabs.is_empty() {
+            if !matches!(focus, Focus::Document(_)) || self.tabs.is_empty() {
                 self.focus = (focus, self.focus.1 + 1);
             }
         }
@@ -579,6 +525,22 @@ mod tests {
         dirty.go_offline("offline".into());
         assert!(!dirty.offline_gesture(&mut Command::CloseDocument { id, unsaved: Unsaved::Discard { version: 0 } }));
         assert_eq!(dirty.document(id).unwrap().text(), Some("local"));
+    }
+
+    #[test]
+    fn an_update_that_does_not_fit_keeps_a_closed_tab_closed() {
+        use code_code_core::workspace::{Command, Unsaved};
+        let mut copy = one_open_file();
+        let id = copy.docs()[0].id();
+        copy.tab_gesture(&mut Command::CloseDocument { id, unsaved: Unsaved::Keep }).unwrap();
+        let there = |text: &str| {
+            let mut data = one_open_file().data;
+            data.set_text(id, text.into());
+            data
+        };
+        let unfit = there("a text").update_from(&there("a longer text"), &HashSet::new());
+        assert!(copy.apply(unfit).is_err());
+        assert!(copy.docs().is_empty(), "the closed tab came back");
     }
 
     #[test]

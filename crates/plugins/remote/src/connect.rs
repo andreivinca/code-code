@@ -106,13 +106,13 @@ pub(crate) fn connect(ssh: &Ssh, program: &str, hello: &Value, authenticated: im
     if let Some(endpoint) = read_endpoint(ssh, shell) {
         let mut direct = ssh.command();
         direct.args(["-W", &format!("127.0.0.1:{}", endpoint.port), &ssh.machine]);
-        if let Ok(connected) = open(direct, Some(&endpoint.token), hello, RUNNING_ANSWERS_WITHIN) {
+        if let Ok(connected) = open(direct, &endpoint.greeting(), hello, RUNNING_ANSWERS_WITHIN) {
             return Ok(connected);
         }
     }
     let mut relay = ssh.command();
     relay.args(["-T", &ssh.machine, "--", &shell.command(program), RELAY_ARG]);
-    open(relay, None, hello, RELAY_ANSWERS_WITHIN).map_err(|said| match says_program_missing(&said) {
+    open(relay, "", hello, RELAY_ANSWERS_WITHIN).map_err(|said| match says_program_missing(&said) {
         true => Ending { reason: format!("No code-code runs on {}, and {program} is not there", ssh.machine), program_missing: true },
         false => Ending::because(last_line(&said).unwrap_or_else(|| "the connection closed".to_string())),
     })
@@ -124,10 +124,10 @@ fn read_endpoint(ssh: &Ssh, shell: Shell) -> Option<Endpoint> {
     serde_json::from_str(text.trim()).ok()
 }
 
-/// Start `command`, a connection to a code-code, and say `hello` (after `token`, for a
+/// Start `command`, a connection to a code-code, and say `hello` (after `greeting`, for a
 /// code-code's own port). The connection, once it answered; else what ssh said, or that
 /// nothing answered `within` the time it had.
-fn open(mut command: Command, token: Option<&str>, hello: &Value, within: Duration) -> Result<Connected, String> {
+fn open(mut command: Command, greeting: &str, hello: &Value, within: Duration) -> Result<Connected, String> {
     let mut child = command
         .stdin(Stdio::piped())
         .stdout(Stdio::piped())
@@ -141,10 +141,7 @@ fn open(mut command: Command, token: Option<&str>, hello: &Value, within: Durati
     let child = Arc::new(Mutex::new(child));
     let (answered, waiting) = mpsc::channel::<()>();
     let watchdog = watchdog(child.clone(), waiting, within);
-    let said_hello = match token {
-        Some(token) => writeln!(stdin, "{token}").and_then(|()| protocol::write(&mut stdin, hello)),
-        None => protocol::write(&mut stdin, hello),
-    };
+    let said_hello = stdin.write_all(greeting.as_bytes()).and_then(|()| protocol::write(&mut stdin, hello));
     let mut stdout = BufReader::new(stdout);
     let welcome = match said_hello {
         Ok(()) => protocol::read(&mut stdout),

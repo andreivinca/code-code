@@ -79,11 +79,6 @@ pub trait AgentTools {
     /// unless `args` name another target.
     fn call_in_thread(&self, binding: ThreadBinding, name: String, args: Value) -> LocalFuture<Result<Value, String>>;
 
-    /// What a person's new thread of the chat of `project`, open here, is made with, as
-    /// its plugin proposes it: the chat adapter's `PersonThread`, as JSON. For clients
-    /// as old as protocol 2, which ask nothing else.
-    fn new_thread(&self, project: PathBuf) -> LocalFuture<Result<Value, String>>;
-
     /// The workspaces a new thread of the chat of `project`, open here, can work in, as
     /// its plugin offers them now.
     fn thread_choices(&self, project: PathBuf) -> LocalFuture<Result<ThreadChoices, String>>;
@@ -312,15 +307,9 @@ pub trait RemoteWorkspace {
     /// there any more, so that it does not connect again.
     fn retarget(&self, target: Option<ThreadTarget>);
 
-    /// What a person's new thread of its project's chat is made with where it runs, as
-    /// the project's plugin there proposes it: the chat adapter's `PersonThread`, as JSON.
-    /// What a code-code there too old to list its choices answers.
-    fn new_thread(&self) -> LocalFuture<anyhow::Result<Value>>;
-
     /// The workspaces a new thread of its project's chat can work in where it runs, as
-    /// the project's plugin there offers them now; `None` when code-code there is too
-    /// old to list them, which only proposes its default ([`Self::new_thread`]).
-    fn thread_choices(&self) -> LocalFuture<anyhow::Result<Option<ThreadChoices>>>;
+    /// the project's plugin there offers them now.
+    fn thread_choices(&self) -> LocalFuture<anyhow::Result<ThreadChoices>>;
 
     /// The workspace of a person's new thread of its project's chat, of the choice
     /// `choice`, checked and set up with `values` of its form where it runs.

@@ -7,6 +7,7 @@ use std::time::Duration;
 use anyhow::Result;
 use code_code_core::plugin::make;
 use code_code_remote_client::Session;
+use code_code_remote_protocol::TERMINAL_WATCH;
 use gpui_kit::assets::IconName;
 use gpui_kit::component::Sizable as _;
 use gpui_kit::component::button::Button;
@@ -213,7 +214,7 @@ impl RunView {
     /// The project's terminals, each opening on a screen of its own, under the
     /// row that opens another.
     fn terminals(&self, p: &Palette, cx: &mut Context<Self>) -> AnyElement {
-        if self.seen.as_ref().and_then(|s| s.welcome().protocol) < Some(code_code_remote_protocol::TERMINAL_WATCH) {
+        if !self.seen.as_ref().is_some_and(|seen| seen.welcome().peer.speaks(TERMINAL_WATCH)) {
             return ui::note("Update code-code on the computer to use interactive terminals.", p.muted_foreground, p).into_any_element();
         }
         let open = ui::row("open-terminal", IconName::Plus, "Open terminal", ("", p.muted_foreground), p, cx.listener(|this, _, _, cx| this.open_shell(cx)));

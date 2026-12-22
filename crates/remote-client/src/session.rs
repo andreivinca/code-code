@@ -2,6 +2,10 @@
 //! any byte stream: the handshake, requests and their answers, the project list
 //! as it changes, and chats with the agent-chat host there ([`crate::chat`]).
 
+#[cfg(test)]
+mod tests;
+mod watches;
+
 use std::collections::HashMap;
 use std::fmt;
 use std::path::PathBuf;
@@ -10,16 +14,11 @@ use std::sync::{Arc, Mutex, Weak};
 use std::time::Duration;
 
 use anyhow::{Context as _, Result, anyhow, bail};
-use code_code_core::plugin::remote::RemoteProjectInfo;
-use code_code_core::plugin::icons::KindLook;
-use code_code_core::plugin::view::{Form, FormValues};
-use code_code_core::plugin::{PreparedThread, ThreadChoices};
-use code_code_remote_protocol::codec::Codec;
-use code_code_remote_protocol::{self as protocol, ClientMessage, Listing, Request, Response, ServerMessage};
 use bytes::BytesMut;
-use code_code_core::terminal::{TerminalScreen, TerminalSize};
-use code_code_core::workspace::{Reply, TerminalAction};
-use tokio::sync::watch;
+use code_code_core::plugin::remote::RemoteProjectInfo;
+use code_code_remote_protocol::calls::{self, Call, Wait, unexpected};
+use code_code_remote_protocol::codec::Codec;
+use code_code_remote_protocol::{self as protocol, ClientMessage, Request, Response, ServerMessage, Welcome};
 use futures::{SinkExt as _, StreamExt as _};
 use serde_json::Value;
 use tokio::io::{AsyncRead, AsyncWrite, AsyncWriteExt as _};
@@ -28,14 +27,12 @@ use tokio::time::Instant;
 use tokio_util::codec::{Encoder as _, FramedRead, FramedWrite};
 use tokio_util::sync::CancellationToken;
 
-/// How long the other code-code has to answer the handshake.
-const HANDSHAKE: Duration = Duration::from_secs(30);
+use watches::Watches;
+pub use watches::{NavigationWatch, TerminalWatch};
 
-/// How long a request waits for its answer: a listing or the project list
-/// comes at once; a tool, a project opened or a chat (which may start the
-/// agents' host) may take longer.
-const QUICK_ANSWER: Duration = Duration::from_secs(30);
-const SLOW_ANSWER: Duration = Duration::from_secs(120);
+/// How long the other code-code has to answer the handshake: more than its relay waits
+/// for a code-code it starts there.
+const HANDSHAKE: Duration = Duration::from_secs(60);
 
 /// How many requests wait for their answers at once; more wait their turn.
 const IN_FLIGHT: usize = 32;
@@ -55,26 +52,6 @@ const STALL: Duration = Duration::from_secs(180);
 /// How many bytes of a chat's frames may wait for its client: a chat whose
 /// client falls further behind is closed, rather than holding up the others.
 const CHAT_BACKLOG: usize = 64 * 1024 * 1024;
-
-/// What the other code-code said of itself.
-#[derive(Clone, Debug, PartialEq)]
-pub struct Welcome {
-    /// Its version, for people.
-    pub version: String,
-    /// The computer it runs on (`me@workpc`).
-    pub computer: String,
-    /// The home folder there, where the Lead's agents work; `None` when it has none.
-    pub home: Option<PathBuf>,
-    /// The warning to show when it speaks another protocol than this app
-    /// ([`protocol::mismatch`]): connected all the same.
-    pub mismatch: Option<String>,
-    /// The protocol it speaks; `None` from code-codes older than the number.
-    pub protocol: Option<u32>,
-    /// The forms its plugins make projects from (a SQL server's), by the kind of project.
-    pub forms: Vec<(String, Form)>,
-    /// How its plugins' projects are drawn.
-    pub looks: Vec<KindLook>,
-}
 
 /// What the other code-code says unasked.
 #[derive(Clone, Debug, PartialEq)]
@@ -134,100 +111,12 @@ struct Shared {
 struct Routes {
     /// The requests waiting for their answer.
     answers: HashMap<u64, Waiter>,
-    navigation: HashMap<u64, watch::Sender<Option<(PathBuf, usize, usize)>>>,
-    terminals: HashMap<u64, watch::Sender<Option<(TerminalSize, TerminalScreen)>>>,
+    /// What the open watches take.
+    watches: Watches,
     /// The open chats, each taking the host's frames.
     chats: HashMap<u64, ChatRoute>,
     /// Why the connection ended, once it has.
     ended: Option<String>,
-}
-
-/// Only the latest requested source location matters if rendering falls behind.
-pub struct NavigationWatch {
-    session: Session,
-    id: u64,
-    locations: watch::Receiver<Option<(PathBuf, usize, usize)>>,
-}
-
-impl NavigationWatch {
-    pub async fn next_location(&mut self) -> Option<(PathBuf, usize, usize)> {
-        self.locations.changed().await.ok()?;
-        self.locations.borrow_and_update().clone()
-    }
-}
-
-impl Drop for NavigationWatch {
-    fn drop(&mut self) {
-        lock(&self.session.inner.shared.routes).navigation.remove(&self.id);
-        let message = protocol::encode(&ClientMessage::UnwatchNavigation { watch: self.id }).expect("numeric watch id");
-        if let Err(mpsc::error::TrySendError::Full(_)) = self.session.inner.outgoing.try_send(Outgoing::Message(message)) {
-            self.session.inner.shared.end("The navigation connection stalled".into());
-        }
-    }
-}
-
-/// A live view of a single terminal. The reader applies every delta, so a
-/// slow renderer can skip frames without losing changes or building a queue.
-pub struct TerminalWatch {
-    session: Session,
-    id: u64,
-    frames: watch::Receiver<Option<(TerminalSize, TerminalScreen)>>,
-    input: mpsc::Sender<TerminalAction>,
-    writing: tokio::task::JoinHandle<Result<()>>,
-}
-
-impl TerminalWatch {
-    pub async fn next_frame(&mut self) -> Result<Option<(TerminalSize, TerminalScreen)>> {
-        tokio::select! {
-            biased;
-            frame = self.frames.changed() => {
-                frame.context("The terminal connection ended")?;
-                Ok(self.frames.borrow_and_update().clone())
-            }
-            result = &mut self.writing => {
-                result??;
-                bail!("The terminal input stream ended")
-            }
-        }
-    }
-
-    pub fn input(&self) -> mpsc::Sender<TerminalAction> {
-        self.input.clone()
-    }
-
-    /// Keep input ordered, with several requests in flight to avoid waiting
-    /// a network round trip between keystrokes.
-    async fn write(session: Session, watch: u64, mut actions: mpsc::Receiver<TerminalAction>) -> Result<()> {
-        let mut pending = futures::stream::FuturesOrdered::new();
-        loop {
-            tokio::select! {
-                result = pending.next(), if !pending.is_empty() => {
-                    match result.unwrap()? {
-                        Response::Reply(Reply::Done) => {}
-                        other => return Err(unexpected(&other)),
-                    }
-                }
-                action = actions.recv(), if pending.len() < 8 => {
-                    let Some(action) = action else {
-                        return Ok(());
-                    };
-                    pending.push_back(session.request(Request::TerminalInput { watch, action }));
-                }
-            }
-        }
-    }
-}
-
-impl Drop for TerminalWatch {
-    fn drop(&mut self) {
-        self.writing.abort();
-        lock(&self.session.inner.shared.routes).terminals.remove(&self.id);
-        // Use the ordinary FIFO so cancellation cannot overtake the watch.
-        let message = protocol::encode(&ClientMessage::UnwatchTerminal { watch: self.id }).expect("numeric watch id");
-        if let Err(mpsc::error::TrySendError::Full(_)) = self.session.inner.outgoing.try_send(Outgoing::Message(message)) {
-            self.session.inner.shared.end("The terminal connection stalled".into());
-        }
-    }
 }
 
 /// A request waiting for its answer.
@@ -407,7 +296,7 @@ impl Drop for Waiting<'_> {
 impl Session {
     /// Say hello over `stream` and wait for the other code-code's welcome. Must run
     /// within a tokio runtime, where the connection's reading and writing go on.
-    /// With another protocol it connects all the same, [`Welcome::mismatch`] saying so.
+    /// With another protocol it connects all the same, [`Peer::mismatch`](protocol::Peer::mismatch) saying so.
     pub async fn connect<S>(stream: S) -> Result<(Session, mpsc::UnboundedReceiver<Event>)>
     where
         S: AsyncRead + AsyncWrite + Send + 'static,
@@ -445,11 +334,19 @@ impl Session {
         self.inner.shared.end("the connection was closed".to_owned());
     }
 
-    /// Ask `request`, and wait for its answer, as long as such a request may
-    /// take. A request that got no answer fails as not sent when it never
-    /// left, else with [`OutcomeUnknown`].
-    pub async fn request(&self, request: Request) -> Result<Response> {
-        match self.ask(request, None).await? {
+    /// What `call` asks of the other code-code, unless it is too old to answer.
+    pub async fn call<T>(&self, call: Call<T>) -> Result<T> {
+        call.ensure_spoken(&self.welcome().peer)?;
+        let wait = call.wait;
+        let (request, read) = call.split();
+        read(self.request(request, wait).await?)
+    }
+
+    /// Ask `request`, and wait for its answer, as long as `wait` says. A request
+    /// that got no answer fails as not sent when it never left, else with
+    /// [`OutcomeUnknown`].
+    async fn request(&self, request: Request, wait: Wait) -> Result<Response> {
+        match self.ask(request, wait, None).await? {
             Answered::Response(response) => Ok(response),
             Answered::Chat(claim) => Err(unexpected(&Response::Chat { chat: claim.chat })),
         }
@@ -458,8 +355,8 @@ impl Session {
     /// Ask `request`, a chat's to open when `chat` routes its frames, and wait
     /// for its answer until its deadline, which holds from now on: through
     /// its turn among the requests, the queue and the writing.
-    async fn ask(&self, request: Request, chat: Option<ChatRoute>) -> Result<Answered> {
-        let dispatch = Arc::new(Dispatch::new(Instant::now() + deadline(&request)));
+    async fn ask(&self, request: Request, wait: Wait, chat: Option<ChatRoute>) -> Result<Answered> {
+        let dispatch = Arc::new(Dispatch::new(Instant::now() + wait.patience()));
         match tokio::time::timeout_at(dispatch.deadline, self.ask_now(request, chat, dispatch.clone())).await {
             Ok(answered) => answered,
             Err(_) => Err(dispatch.failure("code-code there didn't answer in time")),
@@ -486,161 +383,23 @@ impl Session {
         }
     }
 
-    /// The projects of the other machine's list, as it is now.
-    pub async fn list_projects(&self) -> Result<Vec<RemoteProjectInfo>> {
-        match self.request(Request::ListProjects).await? {
-            Response::Projects(projects) => Ok(projects),
-            other => Err(unexpected(&other)),
-        }
-    }
-
-    /// The projects of the other machine's list; an [`Event::Projects`] follows each change.
-    pub async fn watch_projects(&self) -> Result<Vec<RemoteProjectInfo>> {
-        match self.request(Request::WatchProjects).await? {
-            Response::Projects(projects) => Ok(projects),
-            other => Err(unexpected(&other)),
-        }
-    }
-
-    /// What is in the folder at `path` there, else in its home folder.
-    pub async fn list_directory(&self, path: Option<PathBuf>) -> Result<Listing> {
-        match self.request(Request::ListDirectory { path }).await? {
-            Response::Directory(listing) => Ok(listing),
-            other => Err(unexpected(&other)),
-        }
-    }
-
-    /// The project at `path` there, added to its list if need be.
-    pub async fn open_project(&self, path: PathBuf) -> Result<RemoteProjectInfo> {
-        match self.request(Request::OpenProject { path }).await? {
-            Response::Project(project) => Ok(project),
-            other => Err(unexpected(&other)),
-        }
-    }
-
-    /// Try `values` of the creation form of `kind` there (connect to a SQL
-    /// server from there): what was found.
-    pub async fn test_form(&self, kind: String, values: FormValues) -> Result<String> {
-        match self.request(Request::TestForm { kind, values }).await? {
-            Response::Tested(found) => Ok(found),
-            other => Err(unexpected(&other)),
-        }
-    }
-
-    /// Make a project of `kind` there from `values` of its creation form,
-    /// added to its list.
-    pub async fn create_project(&self, kind: String, values: FormValues) -> Result<RemoteProjectInfo> {
-        match self.request(Request::CreateProject { kind, values }).await? {
-            Response::Project(project) => Ok(project),
-            other => Err(unexpected(&other)),
-        }
-    }
-
     /// Read original bytes without attaching to the workspace or creating a tab.
     pub async fn read_bytes(&self, project: PathBuf, thread: Option<(String, u64)>, path: PathBuf) -> Result<Vec<u8>> {
         let path = path.to_str().context("Expected a UTF-8 path")?;
         protocol::files::read_bytes(path, |mut args| async move {
             args["project"] = serde_json::json!(project);
             match thread {
-                Some((id, revision)) => self.thread_tool(project, id, revision, "read_file", args).await,
-                None => self.tool("read_file", args).await,
+                Some((id, revision)) => self.call(calls::thread_tool(project, id, revision, "read_file", args)).await,
+                None => self.call(calls::tool("read_file", args)).await,
             }
         }).await
-    }
-
-    /// Run the MCP tool `name` there with `args`: what it answered.
-    pub async fn tool(&self, name: &str, args: Value) -> Result<Value> {
-        match self.request(Request::Tool { name: name.to_owned(), args }).await? {
-            Response::Tool(value) => Ok(value),
-            other => Err(unexpected(&other)),
-        }
-    }
-
-    /// Run the MCP tool `name` there with `args`, on the workspace thread
-    /// `thread` of the chat of the project at `project` works in, as the chat's
-    /// host there says, while it still works where it did at `revision`: what it
-    /// answered. Fails without asking when code-code there is too old to check that.
-    pub async fn thread_tool(&self, project: PathBuf, thread: String, revision: u64, name: &str, args: Value) -> Result<Value> {
-        if !protocol::validates_threads(self.welcome().protocol) {
-            bail!("code-code {} there is too old to act on a chat thread's workspace: update it there", self.welcome().version);
-        }
-        let request = Request::ThreadTool { project_path: project, thread_id: thread, name: name.to_owned(), args, expected_revision: Some(revision) };
-        match self.request(request).await? {
-            Response::Tool(value) => Ok(value),
-            other => Err(unexpected(&other)),
-        }
-    }
-
-    /// What a person's new thread of the chat of the project at `project` is made
-    /// with, as the project's plugin there proposes it, in the words of code-code's
-    /// chat adapter. Fails without asking when code-code there is too old to say.
-    pub async fn new_thread(&self, project: PathBuf) -> Result<Value> {
-        if !protocol::shows_threads(self.welcome().protocol) {
-            bail!("code-code {} there is too old to make a chat thread in a project's workspace: update it there", self.welcome().version);
-        }
-        match self.request(Request::NewThread { project_path: project }).await? {
-            Response::NewThread(value) => Ok(value),
-            other => Err(unexpected(&other)),
-        }
-    }
-
-    /// The workspaces a new thread of the chat of the project at `project` can
-    /// work in, as the project's plugin there offers them now; `None` when
-    /// code-code there is too old to list them, which only proposes its default
-    /// ([`Session::new_thread`]).
-    pub async fn thread_choices(&self, project: PathBuf) -> Result<Option<ThreadChoices>> {
-        if !protocol::validates_threads(self.welcome().protocol) {
-            return Ok(None);
-        }
-        match self.request(Request::ThreadChoices { project_path: project }).await? {
-            Response::ThreadChoices(choices) => Ok(Some(choices)),
-            other => Err(unexpected(&other)),
-        }
-    }
-
-    /// The workspace of a person's new thread of the chat of the project at
-    /// `project`, of the choice `choice`, set up there with `values` of its form.
-    pub async fn configure_thread(&self, project: PathBuf, choice: String, values: FormValues) -> Result<PreparedThread> {
-        if !protocol::validates_threads(self.welcome().protocol) {
-            bail!("code-code {} there is too old to set up a chat thread's workspace: update it there", self.welcome().version);
-        }
-        match self.request(Request::ConfigureThread { project_path: project, choice, values }).await? {
-            Response::PreparedThread(prepared) => Ok(prepared),
-            other => Err(unexpected(&other)),
-        }
-    }
-
-    pub async fn watch_navigation(&self, path: PathBuf, thread: Option<(String, u64)>) -> Result<NavigationWatch> {
-        anyhow::ensure!(self.welcome().protocol >= Some(protocol::PRIVATE_EDITORS), "Update code-code to follow file navigation");
-        let id = self.inner.next_id.fetch_add(1, Ordering::Relaxed);
-        let (sender, locations) = watch::channel(None);
-        lock(&self.inner.shared.routes).navigation.insert(id, sender);
-        let view = NavigationWatch { session: self.clone(), id, locations };
-        match self.request(Request::WatchNavigation { watch: id, path, thread }).await? {
-            Response::Reply(Reply::Done) => Ok(view),
-            other => Err(unexpected(&other)),
-        }
-    }
-
-    pub async fn watch_terminal(&self, path: PathBuf, thread: Option<(String, u64)>, tab: String) -> Result<TerminalWatch> {
-        anyhow::ensure!(self.welcome().protocol >= Some(protocol::TERMINAL_WATCH), "Update code-code on the computer to use interactive terminals");
-        let id = self.inner.next_id.fetch_add(1, Ordering::Relaxed);
-        let (sender, frames) = watch::channel(None);
-        lock(&self.inner.shared.routes).terminals.insert(id, sender);
-        let (input, actions) = mpsc::channel(256);
-        let writing = tokio::spawn(TerminalWatch::write(self.clone(), id, actions));
-        let view = TerminalWatch { session: self.clone(), id, frames, input, writing };
-        match self.request(Request::WatchTerminal { watch: id, path, thread, tab }).await? {
-            Response::Reply(Reply::Done) => Ok(view),
-            other => Err(unexpected(&other)),
-        }
     }
 
     /// Connect to the agent-chat host there, starting it when none runs: the
     /// chat opened, whose frames come through what is returned from now on.
     pub(crate) async fn open_chat_route(&self) -> Result<(ChatClaim, ChatFrames)> {
         let (route, frames) = chat_route();
-        match self.ask(Request::OpenChat, Some(route)).await? {
+        match self.ask(Request::OpenChat, Wait::Slow, Some(route)).await? {
             Answered::Chat(claim) => Ok((claim, frames)),
             Answered::Response(other) => Err(unexpected(&other)),
         }
@@ -753,8 +512,7 @@ impl Shared {
             return;
         }
         routes.ended = Some(why.clone());
-        routes.terminals.clear();
-        routes.navigation.clear();
+        routes.watches.clear();
         let answers: Vec<Waiter> = routes.answers.drain().map(|(_, waiter)| waiter).collect();
         let chats: Vec<ChatRoute> = routes.chats.drain().map(|(_, route)| route).collect();
         drop(routes);
@@ -765,50 +523,16 @@ impl Shared {
     }
 }
 
-/// How long `request` waits for its answer.
-fn deadline(request: &Request) -> Duration {
-    match request {
-        Request::Tool { .. }
-        | Request::ThreadTool { .. }
-        | Request::NewThread { .. }
-        | Request::ThreadChoices { .. }
-        | Request::ConfigureThread { .. }
-        | Request::OpenChat
-        | Request::OpenProject { .. }
-        | Request::WatchTerminal { .. }
-        | Request::WatchNavigation { .. }
-        | Request::Attach { .. }
-        | Request::AttachThread { .. }
-        | Request::Command { .. }
-        | Request::OpenTunnel { .. }
-        | Request::TestForm { .. }
-        | Request::CreateProject { .. }
-        | Request::CloseReviewed { .. }
-        | Request::EditProject { .. } => SLOW_ANSWER,
-        Request::ListProjects
-        | Request::TerminalInput { .. }
-        | Request::EditForm { .. }
-        | Request::WatchProjects
-        | Request::CloseProject { .. }
-        | Request::ReviewClose { .. }
-        | Request::ListDirectory { .. }
-        | Request::Detach { .. }
-        | Request::EditDocument { .. }
-        | Request::WatchMachines => QUICK_ANSWER,
-    }
-}
-
 /// The other code-code's welcome, the first thing it says.
 async fn welcome<R>(frames: &mut FramedRead<R, Codec>) -> Result<Welcome>
 where
     R: AsyncRead + Unpin,
 {
     let first = frames.next().await.ok_or_else(|| anyhow!("the connection ended before code-code there answered"))??;
-    let ServerMessage::Welcome { version, computer, home, protocol, forms, looks, .. } = protocol::decode(first)? else {
-        bail!("code-code there said something else than its welcome");
-    };
-    let mismatch = protocol::mismatch(&version, protocol);
-    Ok(Welcome { version, computer, home, mismatch, protocol, forms, looks })
+    match protocol::decode(first)? {
+        ServerMessage::Welcome(welcome) => Ok(welcome),
+        _ => bail!("code-code there said something else than its welcome"),
+    }
 }
 
 /// Say what `control` and `outgoing` bring to the other side until the
@@ -913,29 +637,10 @@ where
         };
         match message {
             ServerMessage::Response { id, result } => shared.answer(id, result.map_err(Failure::Refused)),
-            ServerMessage::Navigate { watch, path, line, column } => {
-                if let Some(to) = lock(&shared.routes).navigation.get(&watch) {
-                    to.send_replace(Some((path, line, column)));
-                }
-            }
+            ServerMessage::Navigate { watch, path, line, column } => lock(&shared.routes).watches.navigated(watch, (path, line, column)),
             ServerMessage::TerminalFrame { watch, frame } => {
-                let routes = lock(&shared.routes);
-                let Some(sender) = routes.terminals.get(&watch) else {
-                    continue;
-                };
-                match frame {
-                    Some((size, delta)) => {
-                        let mut valid = true;
-                        sender.send_modify(|current| {
-                            let (grid, screen) = current.get_or_insert_with(|| (size, TerminalScreen::default()));
-                            *grid = size;
-                            valid = delta.lines == size.lines && delta.lines <= u16::MAX as usize && delta.apply(screen).is_ok();
-                        });
-                        if !valid {
-                            break "Invalid terminal update".to_owned();
-                        }
-                    }
-                    None => { sender.send_replace(None); }
+                if let Err(why) = lock(&shared.routes).watches.heard_frame(watch, frame) {
+                    break why;
                 }
             }
             ServerMessage::Projects(projects) => shared.publish(Event::Projects(projects)),
@@ -958,532 +663,6 @@ where
     shared.end(why);
 }
 
-/// An answer of another kind than the request asks for.
-fn unexpected(response: &Response) -> anyhow::Error {
-    anyhow!("code-code there answered something else than asked: {response:?}")
-}
-
 fn lock(routes: &Mutex<Routes>) -> std::sync::MutexGuard<'_, Routes> {
     routes.lock().unwrap_or_else(|poisoned| poisoned.into_inner())
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-    use code_code_remote_protocol::PROTOCOL;
-    use serde_json::json;
-    use std::path::Path;
-    use tokio::io::{AsyncReadExt as _, DuplexStream};
-
-    /// The other side of a session, saying what a test tells it to.
-    struct Server {
-        heard: FramedRead<tokio::io::ReadHalf<DuplexStream>, Codec>,
-        says: FramedWrite<tokio::io::WriteHalf<DuplexStream>, Codec>,
-    }
-
-    impl Server {
-        async fn next(&mut self) -> Value {
-            self.heard.next().await.unwrap().unwrap()
-        }
-
-        async fn say(&mut self, message: Value) {
-            self.says.send(message).await.unwrap();
-        }
-
-        /// The id of the request it hears next, which must be `request`.
-        async fn asked(&mut self, request: Value) -> u64 {
-            let message = self.next().await;
-            assert_eq!(message["Request"]["request"], request);
-            message["Request"]["id"].as_u64().unwrap()
-        }
-    }
-
-    fn welcome(protocol: Option<u32>) -> Value {
-        json!({ "Welcome": { "version": "0.0.25", "frontend": 1, "computer": "me@workpc", "home": "/home/me", "protocol": protocol, "openings": [] } })
-    }
-
-    /// A session with a server that welcomes it.
-    async fn connected() -> (Session, mpsc::UnboundedReceiver<Event>, Server) {
-        let (ours, theirs) = tokio::io::duplex(64 * 1024);
-        let (input, output) = tokio::io::split(theirs);
-        let mut server = Server { heard: FramedRead::new(input, Codec::default()), says: FramedWrite::new(output, Codec::default()) };
-        let connecting = tokio::spawn(Session::connect(ours));
-        let hello = server.next().await;
-        assert_eq!(hello["Hello"]["protocol"], json!(PROTOCOL));
-        server.say(welcome(Some(PROTOCOL))).await;
-        let (session, events) = connecting.await.unwrap().unwrap();
-        (session, events, server)
-    }
-
-    fn project(name: &str) -> Value {
-        json!({ "name": name, "path": format!("C:\\work\\{name}.sln"), "dir": "C:\\work", "kind": "dotnet", "detail": "main" })
-    }
-
-    #[tokio::test]
-    async fn terminal_keeps_changes_between_paints_and_unsubscribes_on_drop() {
-        use code_code_core::terminal::ScreenLine;
-        use protocol::screen::ScreenDelta;
-
-        let (session, _, mut server) = connected().await;
-        let opening = tokio::spawn(async move {
-            session.watch_terminal("/project".into(), Some(("thread".into(), 5)), "terminal:1".into()).await.unwrap()
-        });
-        let request = server.next().await;
-        let id = request["Request"]["id"].as_u64().unwrap();
-        let watch = request["Request"]["request"]["WatchTerminal"]["watch"].as_u64().unwrap();
-        assert_eq!(request["Request"]["request"]["WatchTerminal"]["thread"], json!(["thread", 5]));
-        let size = TerminalSize { lines: 2, ..Default::default() };
-        let mut screen = TerminalScreen::default();
-        for (row, text) in ["first", "second"].into_iter().enumerate() {
-            let old = screen.clone();
-            screen.lines.resize_with(2, ScreenLine::default);
-            screen.lines[row].text = text.into();
-            let delta = ScreenDelta::between(&old, &screen);
-            server.say(protocol::encode(&ServerMessage::TerminalFrame { watch, frame: Some((size, delta)) }).unwrap()).await;
-        }
-        server.say(protocol::encode(&ServerMessage::Response { id, result: Ok(Response::Reply(Reply::Done)) }).unwrap()).await;
-        let mut view = opening.await.unwrap();
-        assert_eq!(view.next_frame().await.unwrap(), Some((size, screen)));
-        let keep = view.session.clone();
-        drop(view);
-        assert_eq!(server.next().await, json!({"UnwatchTerminal": {"watch": watch}}));
-        assert!(lock(&keep.inner.shared.routes).terminals.is_empty());
-    }
-
-    #[tokio::test]
-    async fn the_welcome_says_who_is_there() {
-        let (session, _, _server) = connected().await;
-        assert_eq!(session.welcome(), &Welcome { version: "0.0.25".into(), computer: "me@workpc".into(), home: Some("/home/me".into()), mismatch: None, protocol: Some(PROTOCOL), forms: Vec::new(), looks: Vec::new() });
-    }
-
-    #[tokio::test]
-    async fn another_protocol_connects_with_a_warning() {
-        let (ours, theirs) = tokio::io::duplex(64 * 1024);
-        let (input, output) = tokio::io::split(theirs);
-        let mut server = Server { heard: FramedRead::new(input, Codec::default()), says: FramedWrite::new(output, Codec::default()) };
-        let connecting = tokio::spawn(Session::connect(ours));
-        server.next().await;
-        server.say(welcome(Some(PROTOCOL + 1))).await;
-        let (session, _) = connecting.await.unwrap().unwrap();
-        let mismatch = session.welcome().mismatch.clone().unwrap();
-        assert!(mismatch.contains(&format!("protocol {}", PROTOCOL + 1)));
-    }
-
-    #[tokio::test]
-    async fn a_code_code_that_cannot_check_where_a_thread_works_is_asked_nothing_of_its_workspace() {
-        let (ours, theirs) = tokio::io::duplex(64 * 1024);
-        let (input, output) = tokio::io::split(theirs);
-        let mut server = Server { heard: FramedRead::new(input, Codec::default()), says: FramedWrite::new(output, Codec::default()) };
-        let connecting = tokio::spawn(Session::connect(ours));
-        server.next().await;
-        server.say(welcome(Some(1))).await;
-        let (session, _) = connecting.await.unwrap().unwrap();
-        let refused = session.thread_tool("/src/shop".into(), "t1".into(), 1, "get_git_changes", json!({})).await.unwrap_err();
-        assert!(refused.to_string().contains("too old"), "{refused:#}");
-        session.close();
-        assert!(server.heard.next().await.is_none(), "the request went to the older code-code");
-    }
-
-    #[tokio::test]
-    async fn the_project_list_comes_then_each_change() {
-        let (session, mut events, mut server) = connected().await;
-        let watching = tokio::spawn({
-            let session = session.clone();
-            async move { session.watch_projects().await }
-        });
-        let id = server.asked(json!("WatchProjects")).await;
-        server.say(json!({ "Update": { "workspace": 1, "update": {} } })).await;
-        server.say(json!({ "Response": { "id": id, "result": { "Ok": { "Projects": [project("api")] } } } })).await;
-        let projects = watching.await.unwrap().unwrap();
-        assert_eq!(projects.iter().map(|project| project.path.as_path()).collect::<Vec<_>>(), [Path::new("C:\\work\\api.sln")]);
-        server.say(json!({ "Projects": [project("api"), project("web")] })).await;
-        let Some(Event::Projects(changed)) = events.recv().await else {
-            panic!("the change didn't come");
-        };
-        assert_eq!(changed.len(), 2);
-    }
-
-    #[tokio::test]
-    async fn a_failed_request_says_why() {
-        let (session, _, mut server) = connected().await;
-        let listing = tokio::spawn({
-            let session = session.clone();
-            async move { session.list_directory(Some("/nowhere".into())).await }
-        });
-        let id = server.asked(json!({ "ListDirectory": { "path": "/nowhere" } })).await;
-        server.say(json!({ "Response": { "id": id, "result": { "Err": "Could not read /nowhere" } } })).await;
-        assert_eq!(listing.await.unwrap().unwrap_err().to_string(), "Could not read /nowhere");
-    }
-
-    #[tokio::test]
-    async fn the_end_of_the_connection_fails_what_waits_and_says_so() {
-        let (session, mut events, mut server) = connected().await;
-        let waiting = tokio::spawn({
-            let session = session.clone();
-            async move { session.tool("get_status", json!({})).await }
-        });
-        server.asked(json!({ "Tool": { "name": "get_status", "args": {} } })).await;
-        drop(server);
-        assert!(waiting.await.unwrap().is_err());
-        assert!(matches!(events.recv().await, Some(Event::Ended(_))));
-        assert!(session.tool("get_status", json!({})).await.is_err());
-    }
-
-    #[tokio::test]
-    async fn a_chats_frames_travel_both_ways_until_the_host_hangs_up() {
-        let (session, _, mut server) = connected().await;
-        let opening = tokio::spawn({
-            let session = session.clone();
-            async move { session.open_chat().await }
-        });
-        let id = server.asked(json!("OpenChat")).await;
-        server.say(json!({ "Response": { "id": id, "result": { "Ok": { "Chat": { "chat": 4 } } } } })).await;
-        let mut chat = opening.await.unwrap().unwrap();
-
-        let hello = br#"{"Hello":{}}"#;
-        chat.write_all(&(hello.len() as u32).to_be_bytes()).await.unwrap();
-        chat.write_all(hello).await.unwrap();
-        assert_eq!(server.next().await, json!({ "Chat": { "chat": 4, "frame": r#"{"Hello":{}}"# } }));
-
-        server.say(json!({ "ChatFrame": { "chat": 4, "frame": "{\"Welcome\":{}}" } })).await;
-        let mut length = [0u8; 4];
-        chat.read_exact(&mut length).await.unwrap();
-        let mut frame = vec![0u8; u32::from_be_bytes(length) as usize];
-        chat.read_exact(&mut frame).await.unwrap();
-        assert_eq!(frame, br#"{"Welcome":{}}"#);
-
-        server.say(json!({ "ChatEnded": { "chat": 4 } })).await;
-        let mut rest = Vec::new();
-        chat.read_to_end(&mut rest).await.unwrap();
-        assert!(rest.is_empty());
-        drop(chat);
-        assert_eq!(server.next().await, json!({ "CloseChat": { "chat": 4 } }));
-    }
-
-    /// How long a test waits for what should already have happened.
-    const SOON: Duration = Duration::from_secs(5);
-
-    #[tokio::test]
-    async fn a_chat_the_host_ends_at_once_still_ends_for_its_client() {
-        let (session, _, mut server) = connected().await;
-        let opening = tokio::spawn(async move { session.open_chat().await });
-        let id = server.asked(json!("OpenChat")).await;
-        server.say(json!({ "Response": { "id": id, "result": { "Ok": { "Chat": { "chat": 4 } } } } })).await;
-        server.say(json!({ "ChatEnded": { "chat": 4 } })).await;
-        let mut chat = opening.await.unwrap().unwrap();
-        let mut rest = Vec::new();
-        tokio::time::timeout(SOON, chat.read_to_end(&mut rest)).await.expect("the chat didn't end").unwrap();
-        assert!(rest.is_empty());
-    }
-
-    #[tokio::test]
-    async fn an_answer_that_does_not_read_fails_its_request_and_the_session_goes_on() {
-        let (session, _, mut server) = connected().await;
-        let watching = tokio::spawn({
-            let session = session.clone();
-            async move { session.watch_projects().await }
-        });
-        let id = server.asked(json!("WatchProjects")).await;
-        server.say(json!({ "Response": { "id": id, "result": { "Ok": { "Projects": [{ "path": "test" }] } } } })).await;
-        let watched = tokio::time::timeout(SOON, watching).await.expect("the request still waits").unwrap();
-        assert!(watched.unwrap_err().to_string().contains("unreadable"));
-
-        let listing = tokio::spawn(async move { session.list_directory(None).await });
-        let id = server.asked(json!({ "ListDirectory": { "path": null } })).await;
-        server.say(json!({ "Response": { "id": id, "result": { "Err": "no home" } } })).await;
-        assert_eq!(listing.await.unwrap().unwrap_err().to_string(), "no home");
-    }
-
-    #[tokio::test]
-    async fn a_message_that_does_not_read_ends_the_session() {
-        let (session, mut events, mut server) = connected().await;
-        let waiting = tokio::spawn(async move { session.tool("get_status", json!({})).await });
-        server.asked(json!({ "Tool": { "name": "get_status", "args": {} } })).await;
-        server.say(json!({ "NoSuchMessage": {} })).await;
-        assert!(tokio::time::timeout(SOON, waiting).await.expect("the request still waits").unwrap().is_err());
-        assert!(matches!(events.recv().await, Some(Event::Ended(why)) if why.contains("unreadable")));
-    }
-
-    #[tokio::test]
-    async fn a_connection_that_takes_nothing_more_ends_the_session() {
-        let (our_input, their_output) = tokio::io::duplex(64 * 1024);
-        let (our_output, their_input) = tokio::io::duplex(64 * 1024);
-        let mut says = FramedWrite::new(their_output, Codec::default());
-        let mut heard = FramedRead::new(their_input, Codec::default());
-        let connecting = tokio::spawn(Session::connect(tokio::io::join(our_input, our_output)));
-        heard.next().await.unwrap().unwrap();
-        says.send(welcome(Some(PROTOCOL))).await.unwrap();
-        let (session, mut events) = connecting.await.unwrap().unwrap();
-        drop(heard);
-        let watched = tokio::time::timeout(SOON, session.watch_projects()).await.expect("the request still waits");
-        assert!(watched.is_err());
-        assert!(session.has_ended(), "a request failed by the end found the session going on");
-        assert!(matches!(events.recv().await, Some(Event::Ended(_))));
-    }
-
-    #[tokio::test]
-    async fn a_request_given_up_leaves_no_answer_waiting() {
-        let (session, _, mut server) = connected().await;
-        let waiting = tokio::spawn({
-            let session = session.clone();
-            async move { session.tool("get_status", json!({})).await }
-        });
-        server.asked(json!({ "Tool": { "name": "get_status", "args": {} } })).await;
-        waiting.abort();
-        assert!(waiting.await.unwrap_err().is_cancelled());
-        assert!(lock(&session.inner.shared.routes).answers.is_empty());
-    }
-
-    #[tokio::test]
-    async fn closing_fails_what_waits_and_says_so() {
-        let (session, mut events, mut server) = connected().await;
-        let waiting = tokio::spawn({
-            let session = session.clone();
-            async move { session.tool("get_status", json!({})).await }
-        });
-        server.asked(json!({ "Tool": { "name": "get_status", "args": {} } })).await;
-        session.close();
-        assert!(waiting.await.unwrap().is_err());
-        assert!(matches!(events.recv().await, Some(Event::Ended(_))));
-        assert!(session.tool("get_status", json!({})).await.is_err());
-        assert!(server.heard.next().await.is_none(), "the connection stayed open");
-    }
-
-    /// A chat frame larger than the stream holds: the writer waits in it
-    /// until the server reads.
-    fn blocking_frame() -> Value {
-        protocol::chat(1, "a".repeat(200_000))
-    }
-
-    /// Whether the server hears nothing more for a while.
-    async fn hears_nothing(server: &mut Server) -> bool {
-        tokio::time::timeout(SOON, server.next()).await.is_err()
-    }
-
-    #[tokio::test(start_paused = true)]
-    async fn a_request_out_of_time_before_it_was_written_is_never_written() {
-        let (session, _, mut server) = connected().await;
-        session.send(blocking_frame()).await.unwrap();
-        let reverting = tokio::spawn({
-            let session = session.clone();
-            async move { session.tool("revert_git_changes", json!({ "paths": ["a.rs"] })).await }
-        });
-        let failed = reverting.await.unwrap().unwrap_err();
-        assert!(failed.downcast_ref::<OutcomeUnknown>().is_none(), "{failed}");
-        assert!(failed.to_string().contains("wasn't sent"), "{failed}");
-        assert!(lock(&session.inner.shared.routes).answers.is_empty());
-
-        assert!(server.next().await.get("Chat").is_some());
-        let listing = tokio::spawn(async move { session.list_directory(None).await });
-        let id = server.asked(json!({ "ListDirectory": { "path": null } })).await;
-        server.say(json!({ "Response": { "id": id, "result": { "Err": "no home" } } })).await;
-        assert_eq!(listing.await.unwrap().unwrap_err().to_string(), "no home");
-    }
-
-    #[tokio::test(start_paused = true)]
-    async fn a_request_given_up_before_it_was_written_is_never_written() {
-        let (session, _, mut server) = connected().await;
-        session.send(blocking_frame()).await.unwrap();
-        let reverting = tokio::spawn({
-            let session = session.clone();
-            async move { session.tool("revert_git_changes", json!({ "paths": ["a.rs"] })).await }
-        });
-        tokio::task::yield_now().await;
-        assert_eq!(lock(&session.inner.shared.routes).answers.len(), 1, "the request isn't waiting yet");
-        reverting.abort();
-        assert!(reverting.await.unwrap_err().is_cancelled());
-        assert!(server.next().await.get("Chat").is_some());
-        let listing = tokio::spawn(async move { session.list_directory(None).await });
-        server.asked(json!({ "ListDirectory": { "path": null } })).await;
-        drop(listing);
-    }
-
-    #[tokio::test(start_paused = true)]
-    async fn a_request_written_and_never_answered_has_an_unknown_outcome() {
-        let (session, _, mut server) = connected().await;
-        let reverting = tokio::spawn({
-            let session = session.clone();
-            async move { session.tool("revert_git_changes", json!({ "paths": ["a.rs"] })).await }
-        });
-        server.asked(json!({ "Tool": { "name": "revert_git_changes", "args": { "paths": ["a.rs"] } } })).await;
-        let failed = reverting.await.unwrap().unwrap_err();
-        assert!(failed.downcast_ref::<OutcomeUnknown>().is_some(), "{failed}");
-        assert!(hears_nothing(&mut server).await, "the request was asked again");
-        let listing = tokio::spawn(async move { session.list_directory(None).await });
-        server.asked(json!({ "ListDirectory": { "path": null } })).await;
-        drop(listing);
-    }
-
-    #[tokio::test(start_paused = true)]
-    async fn a_request_given_up_while_it_is_written_is_written_whole() {
-        let (session, _, mut server) = connected().await;
-        let large = json!({ "text": "a".repeat(200_000) });
-        let reverting = tokio::spawn({
-            let (session, large) = (session.clone(), large.clone());
-            async move { session.tool("edit_file", large).await }
-        });
-        tokio::task::yield_now().await;
-        reverting.abort();
-        assert!(reverting.await.unwrap_err().is_cancelled());
-        server.asked(json!({ "Tool": { "name": "edit_file", "args": large } })).await;
-        let listing = tokio::spawn(async move { session.list_directory(None).await });
-        server.asked(json!({ "ListDirectory": { "path": null } })).await;
-        drop(listing);
-    }
-
-    #[tokio::test(start_paused = true)]
-    async fn closing_while_a_write_waits_stops_everything_at_once() {
-        let (session, mut events, mut server) = connected().await;
-        let opening = tokio::spawn({
-            let session = session.clone();
-            async move { session.open_chat().await }
-        });
-        let id = server.asked(json!("OpenChat")).await;
-        server.say(json!({ "Response": { "id": id, "result": { "Ok": { "Chat": { "chat": 4 } } } } })).await;
-        let mut chat = opening.await.unwrap().unwrap();
-        session.send(blocking_frame()).await.unwrap();
-        let flooding = tokio::spawn({
-            let session = session.clone();
-            async move {
-                loop {
-                    if session.send(protocol::chat(1, "b".into())).await.is_err() {
-                        return;
-                    }
-                }
-            }
-        });
-        let waiting = tokio::spawn({
-            let session = session.clone();
-            async move { session.tool("get_status", json!({})).await }
-        });
-        tokio::task::yield_now().await;
-        session.close();
-        session.close();
-        assert!(matches!(events.recv().await, Some(Event::Ended(_))));
-        tokio::time::timeout(SOON, session.inner.outgoing.closed()).await.expect("the writer goes on");
-        tokio::time::timeout(SOON, flooding).await.expect("a sender still waits for room").unwrap();
-        assert!(waiting.await.unwrap().is_err());
-        let mut rest = Vec::new();
-        tokio::time::timeout(SOON, chat.read_to_end(&mut rest)).await.expect("the chat didn't end").unwrap();
-        assert!(events.try_recv().is_err(), "the end was said twice");
-        assert!(!matches!(server.heard.next().await, Some(Ok(_))), "the cut frame was finished");
-    }
-
-    #[tokio::test(start_paused = true)]
-    async fn a_chat_opened_after_its_opener_left_is_closed_there() {
-        let (session, _, mut server) = connected().await;
-        let opening = tokio::spawn({
-            let session = session.clone();
-            async move { session.open_chat().await }
-        });
-        let id = server.asked(json!("OpenChat")).await;
-        opening.abort();
-        assert!(opening.await.unwrap_err().is_cancelled());
-        server.say(json!({ "Response": { "id": id, "result": { "Ok": { "Chat": { "chat": 31 } } } } })).await;
-        assert_eq!(server.next().await, json!({ "CloseChat": { "chat": 31 } }));
-
-        let opening = tokio::spawn(async move { session.open_chat().await });
-        let id = server.asked(json!("OpenChat")).await;
-        server.say(json!({ "Response": { "id": id, "result": { "Ok": { "Chat": { "chat": 32 } } } } })).await;
-        let mut chat = opening.await.unwrap().unwrap();
-        server.say(json!({ "ChatFrame": { "chat": 32, "frame": "{}" } })).await;
-        let mut length = [0u8; 4];
-        chat.read_exact(&mut length).await.unwrap();
-        assert_eq!(u32::from_be_bytes(length), 2);
-    }
-
-    /// A chat answered to request `id`, which waits for it from now on, and
-    /// the answer, delivered.
-    fn opened(session: &Session, id: u64, chat: u64) -> (Waiting<'_>, oneshot::Receiver<Answer>) {
-        let (route, _frames) = chat_route();
-        let (answer, answered) = oneshot::channel();
-        let dispatch = Arc::new(Dispatch::new(Instant::now() + SOON));
-        let waiting = session.inner.shared.wait(id, Waiter { answer, chat: Some(route) }, dispatch).unwrap();
-        session.inner.shared.answer(id, Ok(Response::Chat { chat }));
-        (waiting, answered)
-    }
-
-    #[tokio::test(start_paused = true)]
-    async fn a_chat_answered_and_never_taken_is_closed_there() {
-        let (session, _, mut server) = connected().await;
-        let (waiting, answered) = opened(&session, 77, 9);
-        assert!(lock(&session.inner.shared.routes).chats.contains_key(&9));
-        drop(waiting);
-        drop(answered);
-        assert_eq!(server.next().await, json!({ "CloseChat": { "chat": 9 } }));
-        assert!(!lock(&session.inner.shared.routes).chats.contains_key(&9));
-    }
-
-    #[tokio::test(start_paused = true)]
-    async fn the_closing_of_a_chat_no_one_took_goes_ahead_of_a_full_queue() {
-        let (session, _, mut server) = connected().await;
-        session.send(blocking_frame()).await.unwrap();
-        let flooding = tokio::spawn({
-            let session = session.clone();
-            async move {
-                for _ in 0..OUTGOING + 8 {
-                    let _ = session.send(protocol::chat(1, "b".into())).await;
-                }
-            }
-        });
-        tokio::task::yield_now().await;
-        session.inner.shared.answer(99, Ok(Response::Chat { chat: 5 }));
-        assert!(server.next().await.get("Chat").is_some());
-        assert_eq!(server.next().await, json!({ "CloseChat": { "chat": 5 } }));
-        flooding.abort();
-    }
-
-    #[tokio::test(start_paused = true)]
-    async fn too_many_chats_to_close_end_the_session() {
-        let (session, mut events, _server) = connected().await;
-        session.send(blocking_frame()).await.unwrap();
-        tokio::task::yield_now().await;
-        for chat in 0..=CONTROL as u64 {
-            session.inner.shared.answer(1000 + chat, Ok(Response::Chat { chat }));
-        }
-        assert!(matches!(events.recv().await, Some(Event::Ended(why)) if why.contains("too many chats")));
-    }
-
-    /// A request the other side takes a byte at a time ends the session by the
-    /// request's deadline, not one wait per byte later.
-    #[tokio::test(start_paused = true)]
-    async fn a_request_taken_too_slowly_ends_the_session_by_its_deadline() {
-        let (session, _, mut server) = connected().await;
-        let sending = tokio::spawn({
-            let session = session.clone();
-            async move { session.tool("edit_file", json!({ "text": "a".repeat(200_000) })).await }
-        });
-        let mut byte = [0; 1];
-        server.heard.get_mut().read_exact(&mut byte).await.unwrap();
-        assert_eq!(byte, [b'C']);
-        for _ in 0..4 {
-            tokio::time::advance(STALL / 2).await;
-            tokio::task::yield_now().await;
-            if session.has_ended() {
-                break;
-            }
-            server.heard.get_mut().read_exact(&mut byte).await.unwrap();
-            tokio::task::yield_now().await;
-        }
-        assert!(sending.await.unwrap().unwrap_err().is::<OutcomeUnknown>());
-        assert!(session.has_ended(), "the other side still holds the writer past the request's deadline");
-    }
-
-    /// A project list that comes as the session closes is said before its
-    /// end, or not at all.
-    #[tokio::test(start_paused = true)]
-    async fn ended_is_the_last_event_even_with_a_project_list_ready() {
-        for _ in 0..64 {
-            let (session, mut events, mut server) = connected().await;
-            server.say(json!({ "Projects": [] })).await;
-            session.close();
-            drop(session);
-            let mut ended = false;
-            while let Some(event) = events.recv().await {
-                assert!(!ended, "received {event:?} after Ended");
-                ended = matches!(event, Event::Ended(_));
-            }
-            assert!(ended);
-        }
-    }
 }

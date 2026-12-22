@@ -119,11 +119,7 @@ impl RemoteWorkspace for RemoteStub {
         self.targets.borrow_mut().push(target);
     }
 
-    fn new_thread(&self) -> LocalFuture<anyhow::Result<Value>> {
-        unreachable!("the test makes no thread")
-    }
-
-    fn thread_choices(&self) -> LocalFuture<anyhow::Result<Option<ThreadChoices>>> {
+    fn thread_choices(&self) -> LocalFuture<anyhow::Result<ThreadChoices>> {
         unreachable!("the test makes no thread")
     }
 

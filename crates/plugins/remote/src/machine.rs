@@ -11,6 +11,7 @@ use code_code_core::plugin::remote::{Connection, Flow, Opening, RemoteCloseRevie
 use code_code_core::plugin::view::{Form, FormValues};
 use code_code_core::runtime::LocalFuture;
 use code_code_core::runtime;
+use code_code_remote_protocol::calls;
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 use smol::channel::{Receiver, Sender, unbounded};
@@ -85,15 +86,15 @@ impl RemoteMachine for CodeCodeMachine {
     }
 
     fn computer(&self) -> Option<String> {
-        self.reach.hosts.computer(&self.name)
+        self.reach.hosts.welcome(&self.name).map(|welcome| welcome.computer).filter(|computer| !computer.is_empty())
     }
 
     fn mismatch(&self) -> Option<String> {
-        self.reach.hosts.mismatch(&self.name)
+        self.reach.hosts.welcome(&self.name)?.peer.mismatch()
     }
 
     fn project_file_openings(&self) -> Vec<Opening> {
-        self.reach.hosts.openings(&self.name)
+        self.reach.hosts.welcome(&self.name).map(|welcome| welcome.openings).unwrap_or_default()
     }
 
     fn connect(&self) {
@@ -109,7 +110,7 @@ impl RemoteMachine for CodeCodeMachine {
     }
 
     fn home(&self) -> Option<PathBuf> {
-        self.reach.hosts.home(&self.name)
+        self.reach.hosts.welcome(&self.name)?.home
     }
 
     fn open_flow(&self, opening: Opening) -> Box<dyn Flow> {
@@ -128,30 +129,30 @@ impl RemoteMachine for CodeCodeMachine {
 
     fn close_reviewed(&self, review: u64, how: ReviewedClose) -> LocalFuture<anyhow::Result<()>> {
         let host = self.reach.host(&self.name);
-        Box::pin(async move { host.close_reviewed(review, how).await })
+        Box::pin(async move { host.call(calls::close_reviewed(review, how)).await })
     }
 
     fn creation_forms(&self) -> Vec<(String, Form)> {
-        self.reach.hosts.creation_forms(&self.name)
+        self.reach.hosts.welcome(&self.name).map(|welcome| welcome.forms).unwrap_or_default()
     }
 
     fn test_form(&self, kind: String, values: FormValues) -> LocalFuture<anyhow::Result<String>> {
         let host = self.reach.host(&self.name);
-        Box::pin(async move { host.test_form(kind, values).await })
+        Box::pin(async move { host.call(calls::test_form(kind, values)).await })
     }
 
     fn create_project(&self, kind: String, values: FormValues) -> LocalFuture<anyhow::Result<RemoteProject>> {
         let host = self.reach.host(&self.name);
         let reach = self.reach.clone();
         Box::pin(async move {
-            let info = host.create_project(kind, values).await?;
+            let info = host.call(calls::create_project(kind, values)).await?;
             Ok(CodeCodeWorkspace::project(host.machine(), info, &reach))
         })
     }
 
     fn call_tool(&self, name: String, args: Value) -> LocalFuture<anyhow::Result<Value>> {
         let host = self.reach.host(&self.name);
-        Box::pin(async move { host.call_tool(name, args).await })
+        Box::pin(async move { host.call(calls::tool(name, args)).await })
     }
 
     fn open_chat(&self) -> LocalFuture<anyhow::Result<ChatLink>> {

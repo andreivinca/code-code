@@ -8,6 +8,7 @@ use std::rc::Rc;
 use std::time::{Duration, Instant};
 
 use code_code_core::kept_chats::ChatOwner;
+use code_code_remote_client::calls;
 use gpui_kit::component::input::AnyInputState;
 use gpui_kit::{Bounds, Corners, KeyDownEvent, KeyUpEvent, ScaledPixels, TextInputAction, TextInputConfiguration, VisualTestContext};
 use gpui_kit::test::{TestQueryExt as _, TestWindowExt as _};
@@ -356,7 +357,7 @@ impl Fixture {
 
     /// The machine's project named `name`.
     fn the_project_named(&self, name: &str) -> RemoteProjectInfo {
-        let watched = self.runtime.block_on(async { self.machine.connect().await.unwrap().0.watch_projects().await.unwrap() });
+        let watched = self.runtime.block_on(async { self.machine.connect().await.unwrap().0.call(calls::watch_projects()).await.unwrap() });
         watched.into_iter().find(|project| project.name == name).unwrap()
     }
 }
@@ -1005,7 +1006,7 @@ fn a_new_thread_uses_the_model_picked_in_another_project_on_that_machine(cx: &mu
     fixture.wait("chat-back", true, cx);
 
     let web = fixture.runtime.block_on(async {
-        fixture.machine.connect().await.unwrap().0.open_project(fixture.machine.home().join("web")).await.unwrap()
+        fixture.machine.connect().await.unwrap().0.call(calls::open_project(fixture.machine.home().join("web"))).await.unwrap()
     });
     let dir = web.dir.to_string_lossy().into_owned();
     fixture.ask(Ask::Project { machine: fixture.profile.id.clone(), project: web }, cx);
@@ -1749,7 +1750,7 @@ fn open_web_unanswered(fixture: &Fixture, opened: &[PathBuf], cx: &mut TestAppCo
     fixture.runtime.block_on(async {
         let session = fixture.machine.connect().await.unwrap().0;
         for path in opened {
-            session.open_project(path.clone()).await.unwrap();
+            session.call(calls::open_project(path.clone())).await.unwrap();
         }
     });
     browse_web(fixture, cx);
@@ -1896,7 +1897,7 @@ impl Fixture {
         let Connection::Connected { session, .. } = self.connection(cx) else {
             panic!("the phone isn't connected");
         };
-        self.runtime.block_on(session.list_directory(None)).unwrap();
+        self.runtime.block_on(session.call(calls::list_directory(None))).unwrap();
         cx.run_until_parked();
     }
 
@@ -2168,7 +2169,7 @@ fn the_pages_of_a_thread_act_on_the_workspace_it_works_in(cx: &mut TestAppContex
 #[gpui_kit::test]
 fn a_new_thread_is_made_where_the_person_chose_it_works(cx: &mut TestAppContext) {
     let fixture = Fixture::for_navigation(cx);
-    let notes = fixture.runtime.block_on(async { fixture.machine.connect().await.unwrap().0.open_project(fixture.machine.home().join("notes")).await.unwrap() });
+    let notes = fixture.runtime.block_on(async { fixture.machine.connect().await.unwrap().0.call(calls::open_project(fixture.machine.home().join("notes"))).await.unwrap() });
     let dir = notes.dir.to_string_lossy().into_owned();
     fixture.open_with_the_scripted_agent(notes, cx);
     fixture.tap("new-thread", cx);
@@ -2244,7 +2245,7 @@ fn the_project_picker_moves_a_draft_and_back_returns_to_the_new_projects_threads
     let fixture = Fixture::for_navigation(cx);
     let api = fixture.the_project_named(PROJECT);
     let web = fixture.runtime.block_on(async {
-        fixture.machine.connect().await.unwrap().0.open_project(fixture.machine.home().join("web")).await.unwrap()
+        fixture.machine.connect().await.unwrap().0.call(calls::open_project(fixture.machine.home().join("web"))).await.unwrap()
     });
     let row = |project: &RemoteProjectInfo| SharedString::from(format!("pick-project-{}-{}", fixture.profile.id, project.path.display()));
     cx.simulate_window_resize(fixture.window, size(px(360.), px(780.)));
@@ -2308,7 +2309,7 @@ fn the_project_picker_moves_a_draft_and_back_returns_to_the_new_projects_threads
 fn the_project_picker_keeps_the_draft_when_workspace_setup_is_cancelled(cx: &mut TestAppContext) {
     let fixture = Fixture::for_navigation(cx);
     let api = fixture.the_project_named(PROJECT);
-    let notes = fixture.runtime.block_on(async { fixture.machine.connect().await.unwrap().0.open_project(fixture.machine.home().join("notes")).await.unwrap() });
+    let notes = fixture.runtime.block_on(async { fixture.machine.connect().await.unwrap().0.call(calls::open_project(fixture.machine.home().join("notes"))).await.unwrap() });
     let row = SharedString::from(format!("pick-project-{}-{}", fixture.profile.id, notes.path.display()));
     fixture.open_scripted_draft(api.clone(), "Keep this draft", cx);
     fixture.tap("thread-project", cx);
@@ -3075,7 +3076,7 @@ fn chat_header_counts_active_threads_across_projects_lead_and_machines_with_the_
 
     let host = fixture.machine.host();
     let home = fixture.machine.home();
-    let notes = fixture.runtime.block_on(async { fixture.machine.connect().await.unwrap().0.open_project(home.join("notes")).await.unwrap() });
+    let notes = fixture.runtime.block_on(async { fixture.machine.connect().await.unwrap().0.call(calls::open_project(home.join("notes"))).await.unwrap() });
     let (desktop, _events) = fixture.runtime.block_on(agent_chat_connect::connect(&host.place(), loft_protocol::ClientKind::LocalUi, "test")).unwrap();
     let current = fixture.runtime.block_on(Watcher::of(host)).thread_id().clone();
     let mut drafts = Vec::new();

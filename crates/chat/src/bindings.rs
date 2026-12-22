@@ -17,8 +17,6 @@ use code_code_core::plugin::{PreparedThread, Provisioning, Requester, ThreadChoi
 use code_code_core::runtime::{LocalFuture, Model};
 use loft_client::Client;
 use loft_protocol::{BindingSettings, ChatRole, HarnessId, IdeBinding, Thread, ThreadId, ThreadWorkspace};
-use serde::{Deserialize, Serialize};
-use serde_json::Value;
 
 use crate::runtime;
 use crate::threads::connect;
@@ -78,14 +76,13 @@ pub fn prepare(ide: &Model<Ide>, ix: usize, requester: Requester, explicit: Opti
 
 /// The workspaces a new thread of the project at `ix` of `ide` can work in, once the
 /// future is ready: as its plugin offers them here, or on the machine a remote project
-/// is on; `None` from a code-code there too old to list them, which only proposes its
-/// default ([`RemoteWorkspace::new_thread`]).
-pub fn thread_choices(ide: &Model<Ide>, ix: usize) -> anyhow::Result<LocalFuture<anyhow::Result<Option<ThreadChoices>>>> {
+/// is on.
+pub fn thread_choices(ide: &Model<Ide>, ix: usize) -> anyhow::Result<LocalFuture<anyhow::Result<ThreadChoices>>> {
     if let Some(remote) = remote_of(ide, ix) {
         return Ok(remote.thread_choices());
     }
     let (_, listing) = owner_and_choices(&ide.read(), ix)?;
-    Ok(Box::pin(async move { Ok(Some(listing.await?)) }))
+    Ok(listing)
 }
 
 /// The workspace of a person's new thread of the project at `ix` of `ide`, of the
@@ -104,8 +101,8 @@ fn remote_of(ide: &Model<Ide>, ix: usize) -> Option<Rc<dyn RemoteWorkspace>> {
 }
 
 /// What a person's new thread of a project is made with: the binding the chat's host
-/// is told of; a machine as old as protocol 2 sends it as JSON.
-#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+/// is told of.
+#[derive(Clone, Debug, PartialEq)]
 pub struct PersonThread {
     /// What it is bound to, without the request id each thread gets.
     pub binding: IdeBinding,
@@ -131,18 +128,13 @@ pub enum Proposal {
     Asks(ThreadChoices),
 }
 
-/// How a person's new thread of a project is made, its `choices` known (`None` from a
-/// machine too old to list them): at once, in the default choice `configure` sets up,
-/// when [`ThreadChoices::starts_at_once`]; else as the person chooses. A machine too old
-/// to list them proposes its default, which `default` asks for.
-pub async fn proposal<C, D>(choices: Option<ThreadChoices>, configure: impl FnOnce(String) -> C, default: impl FnOnce() -> D) -> anyhow::Result<Proposal>
+/// How a person's new thread of a project is made, its `choices` known: at once, in the
+/// default choice `configure` sets up, when [`ThreadChoices::starts_at_once`]; else as
+/// the person chooses.
+pub async fn proposal<C>(choices: ThreadChoices, configure: impl FnOnce(String) -> C) -> anyhow::Result<Proposal>
 where
     C: Future<Output = anyhow::Result<PreparedThread>>,
-    D: Future<Output = anyhow::Result<Value>>,
 {
-    let Some(choices) = choices else {
-        return Ok(Proposal::Made(serde_json::from_value(default().await?)?));
-    };
     if !choices.starts_at_once() {
         return Ok(Proposal::Asks(choices));
     }
@@ -157,18 +149,14 @@ where
 pub fn person_thread(ide: &Model<Ide>, ix: usize) -> anyhow::Result<LocalFuture<anyhow::Result<Proposal>>> {
     let generation = ide.read().projects().get(ix).ok_or_else(|| anyhow::anyhow!("No project {ix}"))?.generation();
     let listing = thread_choices(ide, ix)?;
-    let (ide, remote) = (ide.clone(), remote_of(ide, ix));
+    let ide = ide.clone();
     Ok(Box::pin(async move {
         let choices = listing.await?;
         let ix = ide.read().project_by_generation(generation)?;
         let configure = |choice| async {
             configure_thread(&ide, ix, choice, FormValues::new())?.await
         };
-        let default = || async move {
-            let remote = remote.ok_or_else(|| anyhow::anyhow!("This project's choices could not be listed"))?;
-            remote.new_thread().await
-        };
-        let proposed = proposal(choices, configure, default).await?;
+        let proposed = proposal(choices, configure).await?;
         ide.read().project_by_generation(generation)?;
         Ok(proposed)
     }))

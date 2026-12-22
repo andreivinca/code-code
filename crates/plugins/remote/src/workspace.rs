@@ -12,6 +12,7 @@ use code_code_core::plugin::view::{Form, FormValues};
 use code_code_core::plugin::{PreparedThread, ThreadChoices};
 use code_code_core::runtime::{self, LocalFuture, Model};
 use code_code_core::workspace::{Command, Pending, WorkspaceState};
+use code_code_remote_protocol::calls;
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
@@ -60,7 +61,7 @@ impl CodeCodeWorkspace {
     /// The project at `path` on the machine `host` reaches, added to that machine's
     /// list if need be, for the project list here.
     pub(crate) async fn open(host: &Host, path: PathBuf, reach: &Reach) -> anyhow::Result<RemoteProject> {
-        let info = host.open_project(path).await?;
+        let info = host.call(calls::open_project(path)).await?;
         Ok(Self::project(host.machine(), info, reach))
     }
 }
@@ -122,7 +123,7 @@ impl RemoteWorkspace for CodeCodeWorkspace {
         match self.replica.read().of().clone() {
             CopyOf::Project => {
                 let host = self.reach.host(&self.machine);
-                Box::pin(async move { host.call_tool(name, args).await })
+                Box::pin(async move { host.call(calls::tool(name, args)).await })
             }
             CopyOf::Thread(Some(target)) => self.call_thread_tool(target, name, args),
             CopyOf::Thread(None) => Box::pin(async { anyhow::bail!("No thread of the chat works in this workspace any more") }),
@@ -132,7 +133,7 @@ impl RemoteWorkspace for CodeCodeWorkspace {
     fn call_thread_tool(&self, target: ThreadTarget, name: String, args: Value) -> LocalFuture<anyhow::Result<Value>> {
         let host = self.reach.host(&self.machine);
         let path = self.project.path.clone();
-        Box::pin(async move { host.call_thread_tool(path, target, name, args).await })
+        Box::pin(async move { host.call(calls::thread_tool(path, target.thread, target.revision, name, args)).await })
     }
 
     fn thread_workspace(&self, target: ThreadTarget) -> Rc<dyn RemoteWorkspace> {
@@ -144,22 +145,16 @@ impl RemoteWorkspace for CodeCodeWorkspace {
         self.replica.update(|replica| replica.retarget(target));
     }
 
-    fn new_thread(&self) -> LocalFuture<anyhow::Result<Value>> {
+    fn thread_choices(&self) -> LocalFuture<anyhow::Result<ThreadChoices>> {
         let host = self.reach.host(&self.machine);
         let path = self.project.path.clone();
-        Box::pin(async move { host.new_thread(path).await })
-    }
-
-    fn thread_choices(&self) -> LocalFuture<anyhow::Result<Option<ThreadChoices>>> {
-        let host = self.reach.host(&self.machine);
-        let path = self.project.path.clone();
-        Box::pin(async move { host.thread_choices(path).await })
+        Box::pin(async move { host.call(calls::thread_choices(path)).await })
     }
 
     fn configure_thread(&self, choice: String, values: FormValues) -> LocalFuture<anyhow::Result<PreparedThread>> {
         let host = self.reach.host(&self.machine);
         let path = self.project.path.clone();
-        Box::pin(async move { host.configure_thread(path, choice, values).await })
+        Box::pin(async move { host.call(calls::configure_thread(path, choice, values)).await })
     }
 
     fn open_project(&self, path: PathBuf) -> LocalFuture<anyhow::Result<RemoteProject>> {
@@ -171,12 +166,12 @@ impl RemoteWorkspace for CodeCodeWorkspace {
     fn edit_form(&self) -> LocalFuture<anyhow::Result<Form>> {
         let host = self.reach.host(&self.machine);
         let path = self.project.path.clone();
-        Box::pin(async move { host.edit_form(path).await })
+        Box::pin(async move { host.call(calls::edit_form(path)).await })
     }
 
     fn edit(&self, values: FormValues) -> LocalFuture<anyhow::Result<()>> {
         let host = self.reach.host(&self.machine);
         let path = self.project.path.clone();
-        Box::pin(async move { host.edit_project(path, values).await })
+        Box::pin(async move { host.call(calls::edit_project(path, values)).await })
     }
 }

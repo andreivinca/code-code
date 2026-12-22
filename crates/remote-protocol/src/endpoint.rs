@@ -28,6 +28,11 @@ impl Endpoint {
         serde_json::from_str(&text).ok()
     }
 
+    /// What a connection to the endpoint says before anything else.
+    pub fn greeting(&self) -> String {
+        format!("{}\n", self.token)
+    }
+
     /// Tell the code-codes that connect over ssh where this code-code is.
     pub fn publish(&self) -> anyhow::Result<()> {
         let path = path().ok_or_else(|| anyhow::anyhow!("No folder for the endpoint file"))?;

@@ -5,6 +5,7 @@ use std::path::PathBuf;
 
 use code_code_core::plugin::remote::{AgentToolReply, Found};
 use code_code_core::runtime::LocalFuture;
+use code_code_remote_protocol::calls;
 use serde_json::{Value, json};
 
 use crate::host::Host;
@@ -110,7 +111,7 @@ async fn run(tool: Tool, args: &Value, host: &Host, reach: &Reach) -> anyhow::Re
     let machine = host.machine();
     match tool {
         Tool::AddMachine => {
-            let projects = host.list_projects().await?;
+            let projects = host.call(calls::list_projects()).await?;
             let value = json!({
                 "host": machine,
                 "projects": projects,
@@ -119,7 +120,7 @@ async fn run(tool: Tool, args: &Value, host: &Host, reach: &Reach) -> anyhow::Re
             Ok(AgentToolReply { value, found: Some(Found::Machine(CodeCodeMachine::added(machine, reach))) })
         }
         Tool::ListDirectory => {
-            let listing = host.list_directory(text(args, "path").map(PathBuf::from)).await?;
+            let listing = host.call(calls::list_directory(text(args, "path").map(PathBuf::from))).await?;
             let value = json!({ "host": machine, "path": listing.path, "parent": listing.parent, "entries": listing.entries });
             Ok(AgentToolReply { value, found: None })
         }

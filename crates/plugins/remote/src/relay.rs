@@ -46,7 +46,7 @@ pub fn attach_stdio() -> anyhow::Result<()> {
 fn connect() -> Option<TcpStream> {
     let endpoint = Endpoint::read()?;
     let mut stream = TcpStream::connect(("127.0.0.1", endpoint.port)).ok()?;
-    stream.write_all(format!("{}\n", endpoint.token).as_bytes()).ok()?;
+    stream.write_all(endpoint.greeting().as_bytes()).ok()?;
     Some(stream)
 }
 

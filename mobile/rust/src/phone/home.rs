@@ -278,7 +278,7 @@ fn branch(rows: Vec<AnyElement>, p: &Palette) -> AnyElement {
 /// which color: nothing while online, unless its code-code speaks another protocol.
 fn state(connection: Option<&Connection>, p: &Palette) -> (&'static str, Hsla) {
     match connection {
-        Some(Connection::Connected { session, .. }) if session.welcome().mismatch.is_some() => ("Other version", p.warning),
+        Some(Connection::Connected { session, .. }) if session.welcome().peer.mismatch().is_some() => ("Other version", p.warning),
         None | Some(Connection::Connected { .. }) => ("", p.muted_foreground),
         Some(Connection::Connecting) => ("Connecting…", p.muted_foreground),
         Some(Connection::PasswordNeeded { .. }) => ("Sign in", p.accent),

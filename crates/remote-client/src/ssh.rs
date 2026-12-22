@@ -209,7 +209,7 @@ async fn endpoint(handle: &Handle<HostKeyCheck>, shell: Shell) -> Option<Endpoin
 async fn direct(handle: &Arc<Handle<HostKeyCheck>>, endpoint: &Endpoint) -> Result<(Session, mpsc::UnboundedReceiver<Event>)> {
     let channel = handle.channel_open_direct_tcpip("127.0.0.1", u32::from(endpoint.port), "127.0.0.1", 0).await.context("the machine didn't open its code-code's port")?;
     let (mut stream, _) = carry(handle.clone(), channel);
-    stream.write_all(format!("{}\n", endpoint.token).as_bytes()).await?;
+    stream.write_all(endpoint.greeting().as_bytes()).await?;
     tokio::time::timeout(RUNNING_ANSWERS, Session::connect(stream)).await.map_err(|_| anyhow!("the code-code running there didn't answer in time"))?
 }
 
