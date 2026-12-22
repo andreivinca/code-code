@@ -10,16 +10,13 @@ use lsp_types::{LocationLink, Position, Range, Uri};
 use serde::{Deserialize, Serialize};
 
 use super::documents::describe_failures;
-use super::{DebugSection, Definition, FileView, GridEdit, Reference, SaveError, Step, SymbolReferences, Unsaved, VariableTree, ViewTarget, Workspace, WorkspaceState as _};
+use super::{DebugSection, Definition, FileView, GridEdit, Reference, RepoBranches, RepoChanges, RunState, SaveError, SearchResults, Step, SymbolReferences, TerminalAction, Unsaved, VariableTree, ViewTarget, Workspace, WorkspaceState as _};
 use crate::debugger::LineEdit;
-use crate::events::{DocumentId, Event, FrontendId, TerminalId};
-use crate::explorer;
-use crate::git::{self, Change, Worktree};
+use crate::events::{DocumentId, FrontendId, TerminalId};
+use crate::git::Change;
 use crate::plugin::view::Completion;
 use crate::plugin::{BuildScope, RowCommand};
-use crate::runtime;
-use crate::search::{self, FileMatches, SearchOptions};
-use crate::terminal::{ScreenCell, SelectionUnit, Terminal, TerminalSize};
+use crate::search::SearchOptions;
 
 /// Something a frontend asks a workspace to do, or to look up.
 #[derive(Clone, Debug, Serialize, Deserialize)]
@@ -151,27 +148,29 @@ pub enum Command {
     RefreshView { target: ViewTarget },
 }
 
-/// What a frontend does to one terminal.
-#[derive(Clone, Debug, Serialize, Deserialize)]
-pub enum TerminalAction {
-    Resize(TerminalSize),
-    /// Keys typed: the view follows them to the bottom, and the selection goes.
-    Type(Vec<u8>),
-    /// Bytes for the program as they are (mouse reports).
-    Write(Vec<u8>),
-    Paste(String),
-    /// Paste an image as [`crate::terminal::Terminal::paste_image`] does: `bytes` of a file whose
-    /// extension is `extension`. Answers [`Reply::Path`] with where it was saved.
-    PasteImage { bytes: Vec<u8>, extension: String },
-    /// Move the view up (positive) or down through the scrollback.
-    Scroll(i32),
-    StartSelection { at: ScreenCell, unit: SelectionUnit },
-    ExtendSelection(ScreenCell),
-    ClearSelection,
-    /// Answers [`Reply::Text`] with the selected text.
-    SelectedText,
-    /// Open the file at the build error on screen row `row`, if it shows one.
-    OpenDiagnostic { row: usize },
+impl Command {
+    /// Whether it opens a file in the editor of the frontend it comes from.
+    fn opens_file(&self) -> bool {
+        match self {
+            Command::OpenFile { .. } | Command::OpenAt { .. } | Command::OpenUri { .. } => true,
+            Command::Terminal { action, .. } => matches!(action, TerminalAction::OpenDiagnostic { .. }),
+            _ => false,
+        }
+    }
+
+    /// Whether the user works in the editor of the frontend it comes from.
+    fn takes_editor_focus(&self) -> bool {
+        self.opens_file()
+            || matches!(
+                self,
+                Command::ActivateDocument { .. } | Command::ActivateById { .. } | Command::CloseDocument { .. } | Command::SetCursor { .. } | Command::SetDocumentText { .. }
+            )
+    }
+
+    /// Whether it starts the project under the debugger when nothing runs.
+    fn may_start_debugging(&self) -> bool {
+        matches!(self, Command::Start { debug: true } | Command::StartOrContinue)
+    }
 }
 
 /// A workspace's answer to a [`Command`].
@@ -196,32 +195,11 @@ pub enum Reply {
     Completions(Vec<Completion>),
 }
 
-/// The matches of a search, and whether it stopped at the most matches it collects.
-#[derive(Debug, Default, Serialize, Deserialize)]
-pub struct SearchResults {
-    pub files: Vec<FileMatches>,
-    pub truncated: bool,
-}
-
-/// The changes of a repository's working tree.
-#[derive(Debug, Serialize, Deserialize)]
-pub struct RepoChanges {
-    pub root: PathBuf,
-    pub changes: Vec<Change>,
-}
-
-/// A repository's worktrees and local branches.
-#[derive(Debug, Serialize, Deserialize)]
-pub struct RepoBranches {
-    pub root: PathBuf,
-    pub worktrees: Vec<Worktree>,
-    pub branches: Vec<String>,
-}
-
 /// The answer to a command, once there is one.
 pub type Pending = Pin<Box<dyn Future<Output = anyhow::Result<Reply>>>>;
 
-fn done(result: anyhow::Result<Reply>) -> Pending {
+/// An answer there is already.
+pub(super) fn done(result: anyhow::Result<Reply>) -> Pending {
     Box::pin(ready(result))
 }
 
@@ -233,56 +211,32 @@ fn unit(result: anyhow::Result<()>) -> Pending {
     done(result.map(|()| Reply::Done))
 }
 
-/// What a frontend is told that acts on a terminal which has closed.
-fn terminal_closed() -> anyhow::Error {
-    anyhow::anyhow!("The terminal was closed")
-}
-
 impl Workspace {
     /// Do what frontend `origin` asks. Commands that change the workspace do so
     /// before this returns; the answer may come later (a search, a definition).
     pub fn apply(&mut self, origin: FrontendId, command: Command) -> Pending {
-        let client = self.clients.contains_key(&origin).then_some(origin);
-        if matches!(command, Command::OpenFile { .. } | Command::OpenAt { .. } | Command::OpenUri { .. }
-            | Command::ActivateDocument { .. } | Command::ActivateById { .. } | Command::CloseDocument { .. } | Command::SetCursor { .. } | Command::SetDocumentText { .. }) {
+        let client = self.frontends.client(origin);
+        if command.takes_editor_focus() {
             self.remember_editor(client);
         }
-        if matches!(command, Command::Start { debug: true } | Command::StartOrContinue) && self.run_state() == super::RunState::Idle {
-            self.debug_owner = client;
+        if command.may_start_debugging() && self.run_state() == RunState::Idle {
+            self.remember_debug_owner(client);
         }
         // Frequent cursor and terminal input needs no exchange of open files.
-        if let Command::SetCursor { id, position, selection } = command
-            && let Some(editors) = self.clients.get_mut(&origin)
-        {
-            if let Some(tab) = editors.tabs.iter_mut().find(|tab| tab.id == id) {
-                tab.cursor = position;
-                tab.selection = selection;
-            }
+        if let Command::SetCursor { id, position, selection } = command && self.frontends.place_caret(origin, id, position, selection) {
             return unit(Ok(()));
         }
-        if let Command::Terminal { id, action } = command {
-            return self.act_on_terminal(id, action);
+        if matches!(command, Command::Terminal { .. }) && !command.opens_file() {
+            return self.apply_here(origin, command);
         }
         self.with_editors(client, |w| w.apply_here(origin, command))
     }
 
+    /// Do `command` with the editors borrowed now: those of the frontend it came from.
     fn apply_here(&mut self, origin: FrontendId, command: Command) -> Pending {
         match command {
             Command::OpenFile { path, focus } => self.open_file(&path, focus),
-            Command::RestoreFiles { paths, active } => {
-                if self.docs.tabs.is_empty() {
-                    for path in paths {
-                        if path.is_file() || self.file_buffer(&path).is_some() {
-                            self.open_file(&path, false);
-                        }
-                    }
-                    if let Some(ix) = active.and_then(|path| self.file_document(&path)) {
-                        self.docs.tabs.activate(ix);
-                    }
-                    self.navigation = Default::default();
-                    self.changed();
-                }
-            }
+            Command::RestoreFiles { paths, active } => self.restore_files(&paths, active.as_deref()),
             Command::OpenAt { path, line, column } => self.open_at(&path, line, column),
             Command::OpenUri { uri, position } => self.open_uri(&uri, position),
             Command::ActivateDocument { ix, focus } => self.activate_document(ix, focus),
@@ -405,176 +359,5 @@ impl Workspace {
             self.report_error(why.clone());
         }
         saved
-    }
-
-    fn act_on_terminal(&mut self, id: TerminalId, action: TerminalAction) -> Pending {
-        match action {
-            TerminalAction::Resize(size) => {
-                self.resize_terminal(id, size);
-                done(Ok(Reply::Done))
-            }
-            TerminalAction::OpenDiagnostic { row } => {
-                self.open_diagnostic(id, row);
-                done(Ok(Reply::Done))
-            }
-            TerminalAction::Type(bytes) => self.on_terminal(id, |terminal| {
-                terminal.type_bytes(bytes);
-                Reply::Done
-            }),
-            TerminalAction::Write(bytes) => self.on_terminal(id, |terminal| {
-                terminal.write(bytes);
-                Reply::Done
-            }),
-            TerminalAction::Paste(text) => self.on_terminal(id, |terminal| {
-                terminal.paste(&text);
-                Reply::Done
-            }),
-            TerminalAction::PasteImage { bytes, extension } => self.paste_image(id, &bytes, &extension),
-            TerminalAction::Scroll(lines) => self.on_terminal(id, |terminal| {
-                terminal.scroll(lines);
-                Reply::Done
-            }),
-            TerminalAction::StartSelection { at, unit } => self.on_terminal(id, |terminal| {
-                terminal.start_selection(at, unit);
-                Reply::Done
-            }),
-            TerminalAction::ExtendSelection(to) => self.on_terminal(id, |terminal| {
-                terminal.extend_selection(to);
-                Reply::Done
-            }),
-            TerminalAction::ClearSelection => self.on_terminal(id, |terminal| {
-                terminal.clear_selection();
-                Reply::Done
-            }),
-            TerminalAction::SelectedText => self.on_terminal(id, |terminal| Reply::Text(terminal.selected_text())),
-        }
-    }
-
-    /// Do `act` with terminal `id` and tell the frontends that it changed; an error when it has closed.
-    fn on_terminal(&self, id: TerminalId, act: impl FnOnce(&Terminal) -> Reply) -> Pending {
-        let Some(terminal) = self.terminal(id) else {
-            return done(Err(terminal_closed()));
-        };
-        let reply = act(terminal);
-        self.events.emit(Event::TerminalChanged { workspace: self.id, terminal: id });
-        done(Ok(reply))
-    }
-
-    /// Paste an image into terminal `id` as [`TerminalAction::PasteImage`] says; the user is told when it fails.
-    fn paste_image(&mut self, id: TerminalId, bytes: &[u8], extension: &str) -> Pending {
-        let Some(terminal) = self.terminal(id) else {
-            return done(Err(terminal_closed()));
-        };
-        match terminal.paste_image(bytes, extension) {
-            Ok(path) => {
-                self.events.emit(Event::TerminalChanged { workspace: self.id, terminal: id });
-                done(Ok(Reply::Path(path)))
-            }
-            Err(error) => {
-                self.report_error(format!("Could not paste the image: {error:#}"));
-                done(Err(error))
-            }
-        }
-    }
-
-    /// Open the file at the build error terminal `id` shows on screen row `row`, if it shows one.
-    fn open_diagnostic(&mut self, id: TerminalId, row: usize) {
-        let line = self.terminal(id).and_then(|terminal| terminal.screen_line(row as i32));
-        if let Some(diagnostic) = line.and_then(|line| self.diagnostic_in(&line)) {
-            self.open_at(&diagnostic.file, diagnostic.line, diagnostic.column);
-        }
-    }
-
-    /// `query` in the project's files (those of the explorer, so build output stays out).
-    fn search(&self, query: String, options: SearchOptions) -> Pending {
-        let pattern = match search::build_regex(&query, options) {
-            Ok(pattern) => pattern,
-            Err(error) => return done(Err(anyhow::Error::msg(error))),
-        };
-        let mut files = Vec::new();
-        if let Some(root) = &self.explorer {
-            explorer::collect_files(root, &mut files);
-        }
-        let base = self.base_dir();
-        Box::pin(async move {
-            let (files, truncated) = runtime::background(move || search::search(&files, &base, &pattern)).await;
-            Ok(Reply::Search(SearchResults { files, truncated }))
-        })
-    }
-
-    /// Where the symbol at a protocol `position` of `path` is used, with the text of each line.
-    fn implementations(&self, path: &std::path::Path, position: Position) -> Pending {
-        let Some(request) = self.implementation_request(path, position) else {
-            return done(Ok(Reply::Implementations(Vec::new())));
-        };
-        let this = self.this.clone();
-        Box::pin(async move {
-            let links = request.await?;
-            this.read_with(|workspace| Reply::Implementations(workspace.describe_definitions(&links)))
-        })
-    }
-
-    fn references(&self, path: &std::path::Path, position: Position) -> Pending {
-        let Some(request) = self.references_request(path, position) else {
-            return done(Ok(Reply::References(Vec::new())));
-        };
-        let this = self.this.clone();
-        Box::pin(async move {
-            let locations = request.await?;
-            this.read_with(|workspace| Reply::References(workspace.describe_references(&locations)))
-        })
-    }
-
-    fn git_changes(&self) -> Pending {
-        let Some(dir) = self.project_info().map(|p| p.dir.clone()) else {
-            return done(Ok(Reply::Changes(None)));
-        };
-        let this = self.this.clone();
-        Box::pin(async move {
-            let changes = runtime::background(move || {
-                let root = git::repo_root(&dir)?;
-                let changes = git::status(&root)?;
-                Some(RepoChanges { root, changes })
-            })
-            .await;
-            if let Some(repo) = &changes {
-                let _ = this.update(|this| this.close_settled_diffs(&repo.root, &repo.changes));
-            }
-            Ok(Reply::Changes(changes))
-        })
-    }
-
-    fn revert_git_changes(&self, changes: Vec<Change>) -> Pending {
-        self.revert_reviewed(changes.into_iter().map(git::Reviewed::Change).collect())
-    }
-
-    /// Undo the `reviewed` changes of the working tree, once all of them are
-    /// checked against the changes as they are now ([`git::revert_reviewed`]).
-    pub fn revert_reviewed(&self, reviewed: Vec<git::Reviewed>) -> Pending {
-        let Some(dir) = self.project_info().map(|p| p.dir.clone()) else {
-            return done(Err(anyhow::anyhow!("No project is open")));
-        };
-        Box::pin(async move {
-            runtime::background(move || {
-                let root = git::repo_root(&dir).ok_or_else(|| "Not a git repository".to_string())?;
-                git::revert_reviewed(&root, &reviewed)
-            })
-            .await
-            .map_err(anyhow::Error::msg)?;
-            Ok(Reply::Done)
-        })
-    }
-
-    fn git_branches(&self) -> Pending {
-        let Some(dir) = self.project_info().map(|p| p.dir.clone()) else {
-            return done(Ok(Reply::Branches(None)));
-        };
-        Box::pin(async move {
-            let branches = runtime::background(move || {
-                let root = git::repo_root(&dir)?;
-                Some(RepoBranches { worktrees: git::worktrees(&root), branches: git::branches(&root), root })
-            });
-            Ok(Reply::Branches(branches.await))
-        })
     }
 }

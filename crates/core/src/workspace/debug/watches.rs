@@ -5,8 +5,8 @@ use std::future::Future;
 
 use serde::Serialize;
 
-use super::Workspace;
 use crate::debugger::{self, DapClient, Inspected};
+use crate::workspace::Workspace;
 
 /// A watch expression and its value in a frame, or why it has none.
 #[derive(Debug, Clone, Serialize)]
@@ -50,7 +50,7 @@ impl Workspace {
         Ok(())
     }
 
-    pub(super) fn remove_watch_at(&mut self, ix: usize) {
+    pub(in crate::workspace) fn remove_watch_at(&mut self, ix: usize) {
         if ix < self.watches.len() {
             self.watches.remove(ix);
             self.watches_changed();
@@ -79,7 +79,7 @@ impl Workspace {
 }
 
 /// Each of `watches` evaluated in a frame: its value, type and members, or why it failed.
-pub(super) async fn evaluate_watches(client: &DapClient, frame_id: i64, watches: &[String], depth: usize) -> Vec<WatchValue> {
+pub(in crate::workspace) async fn evaluate_watches(client: &DapClient, frame_id: i64, watches: &[String], depth: usize) -> Vec<WatchValue> {
     let mut values = Vec::with_capacity(watches.len());
     for expression in watches {
         let value = match debugger::evaluate(client, frame_id, expression, depth).await {

@@ -7,10 +7,10 @@ use std::rc::Rc;
 use serde::{Deserialize, Serialize};
 use serde_json::json;
 
-use super::debug_watches::{WatchValue, evaluate_watches};
-use super::{RunState, Workspace};
+use super::watches::{WatchValue, evaluate_watches};
 use crate::debugger::{self, DapClient, Inspected, StackFrame, Thread};
 use crate::runtime;
+use crate::workspace::{RunState, Workspace};
 
 /// How to step from the statement the program is paused at.
 #[derive(Clone, Copy, Debug, Serialize, Deserialize)]
@@ -79,13 +79,13 @@ pub struct DebugStatus {
 }
 
 /// A frame of the paused app, and what reads its values.
-pub(super) struct PausedFrame {
+pub(in crate::workspace) struct PausedFrame {
     /// The debugger of the paused app.
-    pub(super) client: Rc<DapClient>,
+    pub(in crate::workspace) client: Rc<DapClient>,
     /// The frame's id, valid only while the app stays paused where it is.
-    pub(super) frame_id: i64,
+    pub(in crate::workspace) frame_id: i64,
     /// The scopes whose variables the app's plugin leaves out.
-    pub(super) skipped_scopes: Vec<String>,
+    pub(in crate::workspace) skipped_scopes: Vec<String>,
 }
 
 /// Debugging as callers drive it: the toolbar, the keys and agents.
@@ -125,7 +125,7 @@ impl Workspace {
 
     /// The debugger of the paused app and the id of its frame `frame`; `None` when
     /// nothing is paused or the call stack is empty (or still on its way).
-    pub(super) fn paused_frame(&self, frame: usize) -> anyhow::Result<Option<PausedFrame>> {
+    pub(in crate::workspace) fn paused_frame(&self, frame: usize) -> anyhow::Result<Option<PausedFrame>> {
         let Some(target) = self.debug.paused() else {
             return Ok(None);
         };

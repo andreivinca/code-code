@@ -8,7 +8,8 @@ use serde::{Deserialize, Serialize};
 
 use super::Workspace;
 use crate::events::Event;
-use crate::plugin::{App, BuildPlan, BuildScope, Diagnostic, make};
+use crate::plugin::{App, BuildPlan, BuildScope, Diagnostic};
+use crate::project::{Project, Start};
 use crate::runtime;
 use crate::terminal::{Exit, Terminal, TerminalKind};
 
@@ -90,11 +91,11 @@ impl Workspace {
     }
 
     /// The project's model, when nothing builds or runs yet and it can be built.
-    fn ensure_idle(&self) -> anyhow::Result<&crate::project::Project> {
+    fn ensure_idle(&self) -> anyhow::Result<&Project> {
         let project = self
             .project
             .as_ref()
-            .filter(|p| !p.make.targets.is_empty() || p.model().run_menu().is_some())
+            .filter(|project| project.can_run())
             .ok_or_else(|| anyhow::anyhow!("Build, run and debug need a project code-code can build and run (a .NET solution, a Node.js package), and none is open"))?;
         anyhow::ensure!(self.run.state == RunState::Idle, "The project is already {}; stop it first", self.run.state.as_str());
         Ok(project)
@@ -107,13 +108,8 @@ impl Workspace {
             return Ok(());
         }
         let project = self.project.as_mut().ok_or_else(|| anyhow::anyhow!("No project is open"))?;
-        if options.iter().any(|(section, _)| matches!(section.as_str(), make::TASK | make::STOP)) {
-            project.make.select(project.model().run_menu().is_some(), options)?;
-        } else {
-            project.model_mut().select(options)?;
-            project.make.native_selected();
-            self.rows_revision += 1;
-        }
+        project.select_run_options(options)?;
+        self.rows_revision += 1;
         self.persist();
         self.changed();
         Ok(())
@@ -130,23 +126,16 @@ impl Workspace {
     pub fn start(&mut self, debug: bool) -> anyhow::Result<()> {
         self.ensure_idle()?;
         self.save_before_running()?;
-        let project = self.ensure_idle()?;
-        match project.make.plan(project.dir(), project.model().run_menu().is_some(), false) {
-            Ok(Some((task, stop))) => {
+        let start = self.ensure_idle()?.plan_start();
+        let plan = match start {
+            Ok(Start::Apps(plan)) => plan,
+            Ok(Start::Task { task, stop }) => {
                 self.run.debug = false;
-                self.start_make(task)?;
+                self.start_task(task)?;
                 self.run.stop_task = stop;
                 return Ok(());
             }
-            Err(error) => return Err(self.reported(error.to_string())),
-            Ok(None) => {}
-        }
-        let plan = project.model().start_plan();
-        let plan = match plan {
-            Ok(plan) => plan,
-            Err(error) => {
-                return Err(self.reported(format!("{error:#}")));
-            }
+            Err(error) => return Err(self.reported(format!("{error:#}"))),
         };
         self.run.debug = debug;
         match plan.build {
@@ -165,12 +154,7 @@ impl Workspace {
     pub fn build(&mut self, scope: BuildScope, rebuild: bool) -> anyhow::Result<()> {
         self.ensure_idle()?;
         self.save_before_running()?;
-        let project = self.ensure_idle()?;
-        let plan = match project.make.plan(project.dir(), project.model().run_menu().is_some(), true) {
-            Ok(Some((task, _))) => Ok(task),
-            Ok(None) => project.model().build_plan(&scope, rebuild),
-            Err(error) => Err(error),
-        };
+        let plan = self.ensure_idle()?.plan_build(&scope, rebuild);
         self.run.pending = None;
         let plan = match plan {
             Ok(plan) => plan,
@@ -211,7 +195,8 @@ impl Workspace {
         started.map(|_| ())
     }
 
-    fn start_make(&mut self, task: BuildPlan) -> anyhow::Result<()> {
+    /// Run the Make task `task` in a terminal of its own.
+    fn start_task(&mut self, task: BuildPlan) -> anyhow::Result<()> {
         self.remove_managed_terminals();
         let title = format!("make {}", task.command.args.last().unwrap());
         let id = self.add_terminal(TerminalKind::Run(title.clone()), &title, Some(task.command), task.dir)?;
@@ -241,7 +226,7 @@ impl Workspace {
         self.status = "Stopped".into();
         self.changed();
         if let Some(task) = stop {
-            self.start_make(task)?;
+            self.start_task(task)?;
         }
         Ok(())
     }

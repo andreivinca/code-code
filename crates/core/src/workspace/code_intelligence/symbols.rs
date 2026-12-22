@@ -8,8 +8,8 @@ use std::path::{Path, PathBuf};
 
 use lsp_types::{DocumentSymbol, DocumentSymbolResponse, OneOf, Position, SymbolInformation, SymbolKind, WorkspaceSymbol};
 
-use super::Workspace;
 use crate::language_server::{char_column, path_from_uri};
+use crate::workspace::Workspace;
 
 /// A symbol a file declares, with the symbols declared inside it.
 pub struct OutlineSymbol {

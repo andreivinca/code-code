@@ -11,7 +11,7 @@ use std::time::Duration;
 use super::{Session, Workspace};
 use crate::events::Events;
 use crate::explorer::Node;
-use crate::plugin::{BuildPlan, BuildScope, CommandLine, ProjectModel, RunMenu, Scan};
+use crate::plugin::{BuildPlan, BuildScope, CommandLine, Diagnostic, ProjectModel, RunMenu, Scan};
 use crate::runtime::Model;
 use crate::state::AppState;
 
@@ -30,7 +30,8 @@ pub(super) fn scratch_dir(name: &str) -> PathBuf {
 }
 
 /// A project of `dir` whose explorer root is labelled `new`. When `held` is given, the
-/// first scan waits for a message on it and is labelled `old`.
+/// first scan waits for a message on it and is labelled `old`. Its build tool prints an
+/// error as `error: ` and the file.
 pub(super) struct SampleProject {
     dir: PathBuf,
     held: RefCell<Option<Receiver<()>>>,
@@ -83,5 +84,9 @@ impl ProjectModel for SampleProject {
 
     fn build_plan(&self, _: &BuildScope, _: bool) -> anyhow::Result<BuildPlan> {
         Ok(BuildPlan { command: CommandLine::new("true", Vec::new()), dir: self.dir.clone() })
+    }
+    fn parse_diagnostic(&self, line: &str) -> Option<Diagnostic> {
+        let file = line.strip_prefix("error: ")?;
+        Some(Diagnostic { file: self.dir.join(file), line: 1, column: 1, is_error: true, code: String::new(), message: String::new() })
     }
 }

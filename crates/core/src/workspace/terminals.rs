@@ -4,13 +4,43 @@
 use std::path::PathBuf;
 
 use alacritty_terminal::event::Event as TermEvent;
+use serde::{Deserialize, Serialize};
 use smol::channel::Receiver;
 
-use super::{Workspace, WorkspaceState as _};
+use super::command::done;
+use super::{Pending, Reply, Workspace, WorkspaceState as _};
 use crate::plugin::{CommandLine, Diagnostic};
 use crate::events::{Event, TerminalId};
 use crate::runtime;
-use crate::terminal::{Exit, Notice, Terminal, TerminalKind, TerminalSize};
+use crate::terminal::{Exit, Notice, ScreenCell, SelectionUnit, Terminal, TerminalKind, TerminalSize};
+
+/// What a frontend does to one terminal.
+#[derive(Clone, Debug, Serialize, Deserialize)]
+pub enum TerminalAction {
+    Resize(TerminalSize),
+    /// Keys typed: the view follows them to the bottom, and the selection goes.
+    Type(Vec<u8>),
+    /// Bytes for the program as they are (mouse reports).
+    Write(Vec<u8>),
+    Paste(String),
+    /// Paste an image as [`crate::terminal::Terminal::paste_image`] does: `bytes` of a file whose
+    /// extension is `extension`. Answers [`Reply::Path`] with where it was saved.
+    PasteImage { bytes: Vec<u8>, extension: String },
+    /// Move the view up (positive) or down through the scrollback.
+    Scroll(i32),
+    StartSelection { at: ScreenCell, unit: SelectionUnit },
+    ExtendSelection(ScreenCell),
+    ClearSelection,
+    /// Answers [`Reply::Text`] with the selected text.
+    SelectedText,
+    /// Open the file at the build error on screen row `row`, if it shows one.
+    OpenDiagnostic { row: usize },
+}
+
+/// What a frontend is told that acts on a terminal which has closed.
+fn terminal_closed() -> anyhow::Error {
+    anyhow::anyhow!("The terminal was closed")
+}
 
 impl Workspace {
     pub fn terminals(&self) -> &super::TabList<Terminal> {
@@ -211,5 +241,112 @@ impl Workspace {
         }
         terminal.resize(size);
         self.changed();
+    }
+
+    /// Do `action` to terminal `id`, as a frontend asked.
+    pub(super) fn act_on_terminal(&mut self, id: TerminalId, action: TerminalAction) -> Pending {
+        match action {
+            TerminalAction::Resize(size) => {
+                self.resize_terminal(id, size);
+                done(Ok(Reply::Done))
+            }
+            TerminalAction::OpenDiagnostic { row } => {
+                self.open_diagnostic(id, row);
+                done(Ok(Reply::Done))
+            }
+            TerminalAction::Type(bytes) => self.on_terminal(id, |terminal| {
+                terminal.type_bytes(bytes);
+                Reply::Done
+            }),
+            TerminalAction::Write(bytes) => self.on_terminal(id, |terminal| {
+                terminal.write(bytes);
+                Reply::Done
+            }),
+            TerminalAction::Paste(text) => self.on_terminal(id, |terminal| {
+                terminal.paste(&text);
+                Reply::Done
+            }),
+            TerminalAction::PasteImage { bytes, extension } => self.paste_image(id, &bytes, &extension),
+            TerminalAction::Scroll(lines) => self.on_terminal(id, |terminal| {
+                terminal.scroll(lines);
+                Reply::Done
+            }),
+            TerminalAction::StartSelection { at, unit } => self.on_terminal(id, |terminal| {
+                terminal.start_selection(at, unit);
+                Reply::Done
+            }),
+            TerminalAction::ExtendSelection(to) => self.on_terminal(id, |terminal| {
+                terminal.extend_selection(to);
+                Reply::Done
+            }),
+            TerminalAction::ClearSelection => self.on_terminal(id, |terminal| {
+                terminal.clear_selection();
+                Reply::Done
+            }),
+            TerminalAction::SelectedText => self.on_terminal(id, |terminal| Reply::Text(terminal.selected_text())),
+        }
+    }
+
+    /// Do `act` with terminal `id` and tell the frontends that it changed; an error when it has closed.
+    fn on_terminal(&self, id: TerminalId, act: impl FnOnce(&Terminal) -> Reply) -> Pending {
+        let Some(terminal) = self.terminal(id) else {
+            return done(Err(terminal_closed()));
+        };
+        let reply = act(terminal);
+        self.events.emit(Event::TerminalChanged { workspace: self.id, terminal: id });
+        done(Ok(reply))
+    }
+
+    /// Paste an image into terminal `id` as [`TerminalAction::PasteImage`] says; the user is told when it fails.
+    fn paste_image(&mut self, id: TerminalId, bytes: &[u8], extension: &str) -> Pending {
+        let Some(terminal) = self.terminal(id) else {
+            return done(Err(terminal_closed()));
+        };
+        match terminal.paste_image(bytes, extension) {
+            Ok(path) => {
+                self.events.emit(Event::TerminalChanged { workspace: self.id, terminal: id });
+                done(Ok(Reply::Path(path)))
+            }
+            Err(error) => {
+                self.report_error(format!("Could not paste the image: {error:#}"));
+                done(Err(error))
+            }
+        }
+    }
+
+    /// Open the file at the build error terminal `id` shows on screen row `row`, if it shows one.
+    fn open_diagnostic(&mut self, id: TerminalId, row: usize) {
+        let line = self.terminal(id).and_then(|terminal| terminal.screen_line(row as i32));
+        if let Some(diagnostic) = line.and_then(|line| self.diagnostic_in(&line)) {
+            self.open_at(&diagnostic.file, diagnostic.line, diagnostic.column);
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::TerminalAction;
+    use crate::events::FrontendId;
+    use crate::project::Project;
+    use crate::terminal::TerminalKind;
+    use crate::workspace::test_support::{SampleProject, scratch_dir, workspace};
+    use crate::workspace::{Command, WorkspaceState as _};
+
+    #[test]
+    fn a_build_error_opens_in_the_editor_of_the_frontend_it_was_clicked_in() {
+        let dir = scratch_dir("open-diagnostic");
+        let file = dir.join("broken.rs");
+        std::fs::write(&file, "broken").unwrap();
+        let client = FrontendId::next();
+        workspace().update(|w| {
+            w.project = Some(Project::new("sample", Box::new(SampleProject::new(&dir, None))));
+            w.attach_editors(client);
+            let build = w.add_output_terminal(TerminalKind::Build, "Build");
+            w.feed_terminal(build, "error: broken.rs\r\n");
+            drop(w.apply(client, Command::Terminal { id: build, action: TerminalAction::OpenDiagnostic { row: 0 } }));
+            assert!(w.docs().is_empty());
+            w.with_editors(Some(client), |w| assert!(w.file_document(&file).is_some()));
+        });
+        std::fs::remove_dir_all(dir).unwrap();
     }
 }

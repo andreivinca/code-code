@@ -7,12 +7,12 @@ use std::path::{Path, PathBuf};
 
 use lsp_types::{CodeAction, Diagnostic, DocumentChangeOperation, DocumentChanges, OneOf, Range, TextEdit, WorkspaceEdit};
 
-use super::Workspace;
-use super::code_intelligence::ServerState;
+use super::ServerState;
 use super::live_diagnostics::open_spelling;
 use crate::events::FrontendId;
 use crate::language_server::{byte_offset, path_from_uri};
 use crate::paths::same_path;
+use crate::workspace::Workspace;
 
 /// A file a change of the language server's changed, and in how many places.
 pub struct EditedFile {

@@ -342,7 +342,7 @@ impl Workspace {
     /// came from, whose earlier results its new ones replace.
     fn spawn_effects(&mut self, work: crate::plugin::view::PluginFuture<Vec<Effect>>, source: Option<DocumentId>) {
         let this = self.this.clone();
-        let client = self.serving();
+        let client = self.frontends.serving();
         self.plugin_work.pending += 1;
         self.plugin_work.error = None;
         runtime::spawn(async move {
@@ -353,7 +353,7 @@ impl Workspace {
                 }
                 this.plugin_work.pending -= 1;
                 match result {
-                    Ok(effects) if client.is_none_or(|id| this.clients.contains_key(&id)) => {
+                    Ok(effects) if client.is_none_or(|id| this.frontends.client(id).is_some()) => {
                         this.with_editors(client, |w| w.apply_effects(effects, source));
                     }
                     Ok(_) => {} // The requesting editor disconnected.

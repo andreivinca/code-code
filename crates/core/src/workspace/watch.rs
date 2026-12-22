@@ -109,7 +109,7 @@ impl Workspace {
         let structure = !restructured.is_empty();
         let changed: Vec<PathBuf> = modified.iter().chain(&restructured).cloned().collect();
         self.refresh_project_model(&changed);
-        if self.project.as_ref().is_some_and(|p| changed.iter().any(|path| make::matches(path) && path.parent() == Some(p.dir()))) {
+        if self.project.as_ref().is_some_and(|project| changed.iter().any(|path| project.reads_make_from(path))) {
             self.refresh_make();
         }
         if modified.iter().any(|p| p.file_name().is_some_and(|n| n == ".gitignore")) {
@@ -135,21 +135,15 @@ impl Workspace {
         let Some(project) = self.project.as_mut() else {
             return;
         };
-        if !project.model().has_terminals() {
+        let Some(reading) = project.begin_make_reading() else {
             return;
-        }
-        project.make.revision += 1;
-        let revision = project.make.revision;
+        };
         let dir = project.dir().to_owned();
         let this = self.this.clone();
         runtime::spawn(async move {
             let targets = runtime::background(move || make::load(&dir)).await;
             let _ = this.update(|this| {
-                if let Some(project) = this.project.as_mut()
-                    && project.make.revision == revision
-                    && project.make.targets != targets
-                {
-                    project.make.targets = targets;
+                if this.project.as_mut().is_some_and(|project| project.take_make_targets(reading, targets)) {
                     this.changed();
                 }
             });

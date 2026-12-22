@@ -11,11 +11,11 @@ use std::time::{Duration, Instant};
 use lsp_types::{DiagnosticSeverity, NumberOrString};
 use serde_json::Value;
 
-use super::Workspace;
-use super::code_intelligence::ServerState;
+use super::ServerState;
 use crate::language_server::{FileDiagnostics, LanguageServer, char_column};
 use crate::paths::{relative_to, same_path};
 use crate::runtime;
+use crate::workspace::Workspace;
 
 /// How long the server has said nothing of any file's problems before what it
 /// said counts as all of it: a change in one file can change the problems of others.
@@ -65,7 +65,7 @@ impl Workspace {
     /// The server reported the problems of a file (`textDocument/publishDiagnostics`).
     /// A report that does not say which text it is of is taken to be of the text
     /// the server was last handed.
-    pub(super) fn on_diagnostics_published(&mut self, params: &Value) {
+    pub(in crate::workspace) fn on_diagnostics_published(&mut self, params: &Value) {
         let Some(mut file) = FileDiagnostics::published(params) else {
             return;
         };
@@ -93,7 +93,7 @@ impl Workspace {
 
     /// The server no longer follows `path`: it is no longer asked about it, so what
     /// it answered is forgotten. What it reported of the file it takes back itself.
-    pub(super) fn server_stopped_following(&mut self, path: &Path) {
+    pub(in crate::workspace) fn server_stopped_following(&mut self, path: &Path) {
         let before = self.live_diagnostic_counts();
         let ServerState::Running { diagnostics, .. } = &mut self.code_intelligence else {
             return;
@@ -107,7 +107,7 @@ impl Workspace {
     /// The files the server was handed that no document shows follow the disk: a
     /// changed one is handed again, a removed one is closed, and so are the ones
     /// handed longest ago beyond [`FOLLOWED_AT_MOST`].
-    pub(super) fn server_files_follow_disk(&mut self) {
+    pub(in crate::workspace) fn server_files_follow_disk(&mut self) {
         let Some(server) = self.code_intelligence.server() else {
             return;
         };
@@ -150,7 +150,7 @@ impl Workspace {
     /// What the server finds may have changed. One that answers when asked, and
     /// reports nothing by itself, is asked about the files it follows once the
     /// changes have paused for [`ASKED_AFTER`], as an editor does.
-    pub(super) fn ask_diagnostics_soon(&mut self) {
+    pub(in crate::workspace) fn ask_diagnostics_soon(&mut self) {
         if !self.code_intelligence.server().is_some_and(|server| server.answers_diagnostics()) {
             return;
         }
@@ -277,7 +277,7 @@ impl Workspace {
 
 /// `path` as the server has it open, however it is spelled here; `None` for a file
 /// that is not open with it.
-pub(super) fn open_spelling(server: &LanguageServer, path: &Path) -> Option<PathBuf> {
+pub(in crate::workspace) fn open_spelling(server: &LanguageServer, path: &Path) -> Option<PathBuf> {
     server.open_paths().into_iter().find(|open| same_path(open, path))
 }
 

@@ -3,18 +3,18 @@
 
 use std::path::{Path, PathBuf};
 
-use super::{Workspace, WorkspaceState as _};
 use crate::debugger::{Breakpoints, LineEdit};
 use crate::events::DocumentId;
+use crate::workspace::{Workspace, WorkspaceState as _};
 
 /// What the editors draw for debugging.
 #[derive(Default)]
-pub(super) struct DebugMarks {
-    pub(super) breakpoints: Breakpoints,
+pub(in crate::workspace) struct DebugMarks {
+    pub(in crate::workspace) breakpoints: Breakpoints,
     /// The file and zero-based row of the statement the debugger stopped at.
-    pub(super) current: Option<(PathBuf, usize)>,
+    pub(in crate::workspace) current: Option<(PathBuf, usize)>,
     /// Grows whenever the marks change, so editors draw them again.
-    pub(super) revision: u64,
+    pub(in crate::workspace) revision: u64,
 }
 
 impl Workspace {
@@ -66,7 +66,7 @@ impl Workspace {
     }
 
     /// Make the editors draw the marks again after they changed.
-    pub(super) fn refresh_debug_marks(&mut self) {
+    pub(in crate::workspace) fn refresh_debug_marks(&mut self) {
         self.marks.revision += 1;
         self.changed();
     }

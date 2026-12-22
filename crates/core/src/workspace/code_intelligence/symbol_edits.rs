@@ -6,8 +6,8 @@ use std::path::Path;
 
 use lsp_types::{DocumentSymbol, DocumentSymbolResponse, Range, SymbolKind};
 
-use super::Workspace;
 use crate::events::FrontendId;
+use crate::workspace::Workspace;
 
 /// A declaration found by its name, and the lines it spans, body included.
 #[derive(Clone, Debug, PartialEq)]

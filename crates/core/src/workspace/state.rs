@@ -278,7 +278,7 @@ impl WorkspaceState for Workspace {
 
     fn run_menu(&self) -> Option<RunMenu> {
         let project = self.project.as_ref()?;
-        project.make.menu(project.model().run_menu()).or_else(|| {
+        project.run_menu().or_else(|| {
             // Keep Stop accessible if the running task removes its Makefile.
             (self.run.state == RunState::Running).then(|| RunMenu {
                 label: self.running_apps().next().map(|t| t.title.clone()).unwrap_or_default(),

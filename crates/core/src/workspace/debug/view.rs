@@ -6,9 +6,9 @@ use std::rc::Rc;
 
 use serde::{Deserialize, Serialize};
 
-use super::Workspace;
 use crate::debugger::{DapClient, StackFrame, Variable, evaluate_variable, frame_variables, variables};
 use crate::runtime;
+use crate::workspace::Workspace;
 
 /// The sections of the Debug tab, one shown at a time.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
@@ -87,7 +87,7 @@ pub struct DebugView {
 /// Where the engine that runs the program reads the Debug tab's rows from, and
 /// which answers are still for what the tab shows.
 #[derive(Default)]
-pub(super) struct DebugViewSource {
+pub(in crate::workspace) struct DebugViewSource {
     /// The debugger of the paused program, while one is paused.
     client: Option<Rc<DapClient>>,
     /// The scopes whose variables the paused program's plugin leaves out.
@@ -182,7 +182,7 @@ impl DebugView {
 
 impl Workspace {
     /// A program paused with this call stack: show its first frame that has source.
-    pub(super) fn show_stop(&mut self, client: Rc<DapClient>, skipped_scopes: Vec<String>, frames: Vec<StackFrame>) {
+    pub(in crate::workspace) fn show_stop(&mut self, client: Rc<DapClient>, skipped_scopes: Vec<String>, frames: Vec<StackFrame>) {
         self.debug_source.client = Some(client);
         self.debug_source.skipped_scopes = skipped_scopes;
         let view = &mut self.debug_view;
@@ -197,7 +197,7 @@ impl Workspace {
     }
 
     /// Nothing is paused (any more); say why instead.
-    pub(super) fn clear_debug_view(&mut self, message: &str) {
+    pub(in crate::workspace) fn clear_debug_view(&mut self, message: &str) {
         self.debug_source.generation += 1;
         self.debug_source.client = None;
         let view = &mut self.debug_view;
@@ -243,7 +243,7 @@ impl Workspace {
     }
 
     /// Evaluate the watch expressions in the chosen frame; without one, list them unevaluated.
-    pub(super) fn refresh_watches(&mut self) {
+    pub(in crate::workspace) fn refresh_watches(&mut self) {
         let (view, source) = (&mut self.debug_view, &mut self.debug_source);
         source.watch_generation += 1;
         let frame = view.selected.and_then(|ix| view.frames.get(ix)).map(|f| f.id);

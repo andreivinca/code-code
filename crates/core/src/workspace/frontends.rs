@@ -5,7 +5,9 @@
 use std::collections::{BTreeMap, HashMap};
 use std::ops::{Index, IndexMut};
 use std::path::{Path, PathBuf};
-use std::rc::Rc;
+use std::rc::{Rc, Weak};
+
+use lsp_types::{Position, Range};
 
 use super::documents::Presentation;
 use super::navigation::NavigationHistory;
@@ -101,6 +103,76 @@ impl IndexMut<usize> for Documents {
     }
 }
 
+/// The frontends besides the host's own window: those of other machines and phones, each
+/// with editors of its own on the workspace's buffers.
+#[derive(Default)]
+pub(super) struct Frontends {
+    /// The editors of each that is connected.
+    clients: HashMap<FrontendId, Editors>,
+    /// The one whose command runs now, and the host's own editors meanwhile
+    /// ([`Workspace::with_editors`]).
+    parked_host: Option<(FrontendId, Editors)>,
+    /// Those an editor of which took focus, the last one last.
+    recent: Vec<FrontendId>,
+    /// Those that only show the place a jump leads to.
+    viewers: HashMap<FrontendId, Weak<Navigate>>,
+    /// The one that started the debugger, whose editor follows it; `None` for the host's.
+    debug_owner: Option<FrontendId>,
+}
+
+impl Frontends {
+    /// `id`, when it is one connected with editors of its own.
+    pub(super) fn client(&self, id: FrontendId) -> Option<FrontendId> {
+        self.clients.contains_key(&id).then_some(id)
+    }
+
+    /// Put the caret of `client` in document `id`; whether it is one connected.
+    pub(super) fn place_caret(&mut self, client: FrontendId, id: DocumentId, position: Position, selection: Option<Range>) -> bool {
+        let Some(editors) = self.clients.get_mut(&client) else {
+            return false;
+        };
+        if let Some(tab) = editors.tabs.iter_mut().find(|tab| tab.id == id) {
+            tab.cursor = position;
+            tab.selection = selection;
+        }
+        true
+    }
+
+    /// The one served now.
+    pub(super) fn serving(&self) -> Option<FrontendId> {
+        self.parked_host.as_ref().map(|(id, _)| *id)
+    }
+
+    /// The one whose editor follows the debugger, or that is served now.
+    pub(super) fn debugging(&self) -> Option<FrontendId> {
+        self.serving().or(self.debug_owner)
+    }
+
+    /// The editors not borrowed now: those of every client, and the host's while a client
+    /// is served.
+    pub(super) fn others_mut(&mut self) -> impl Iterator<Item = &mut Editors> {
+        self.clients.values_mut().chain(self.parked_host.iter_mut().map(|(_, host)| host))
+    }
+
+    /// Whether another editor than those borrowed now has document `id` open.
+    fn share(&self, id: DocumentId) -> bool {
+        self.clients.values().chain(self.parked_host.iter().map(|(_, host)| host)).any(|editors| editors.tabs.iter().any(|tab| tab.id == id))
+    }
+
+    /// Take document `id` out of every editor not borrowed now.
+    fn forget(&mut self, id: DocumentId) {
+        for editors in self.others_mut() {
+            if let Some(ix) = editors.tabs.position(|tab| tab.id == id) {
+                editors.tabs.remove(ix);
+            }
+        }
+    }
+
+    fn is_connected(&self, id: FrontendId) -> bool {
+        self.clients.contains_key(&id) || self.viewers.get(&id).is_some_and(|viewer| viewer.strong_count() > 0)
+    }
+}
+
 impl Workspace {
     pub fn buffers(&self) -> impl Iterator<Item = &Document> {
         self.docs.iter()
@@ -112,7 +184,7 @@ impl Workspace {
         let Some(id) = client else {
             return (self.docs.tabs.clone(), self.focus);
         };
-        let editors = &self.clients[&id];
+        let editors = &self.frontends.clients[&id];
         let buffers: HashMap<_, _> = self.buffers().map(|doc| (doc.id(), doc)).collect();
         let docs = editors.tabs.map(|tab| {
             let mut doc = buffers[&tab.id].clone();
@@ -127,42 +199,37 @@ impl Workspace {
         match client {
             None => self.docs.tabs.iter().find(|doc| doc.id() == id),
             Some(client) => {
-                self.clients.get(&client)?.tabs.iter().find(|tab| tab.id == id)?;
+                self.frontends.clients.get(&client)?.tabs.iter().find(|tab| tab.id == id)?;
                 self.buffers().find(|doc| doc.id() == id)
             }
         }
     }
 
     pub fn attach_editors(&mut self, client: FrontendId) {
-        self.clients.entry(client).or_default();
+        self.frontends.clients.entry(client).or_default();
         self.remember_editor(Some(client));
     }
 
     pub fn detach_editors(&mut self, client: FrontendId) {
-        self.clients.remove(&client);
-        self.recent_editors.retain(|id| *id != client);
-        if self.debug_owner == Some(client) {
-            self.debug_owner = None;
+        self.frontends.clients.remove(&client);
+        self.frontends.recent.retain(|id| *id != client);
+        if self.frontends.debug_owner == Some(client) {
+            self.frontends.debug_owner = None;
         }
         // Never lose an unsaved buffer on a broken connection. It remains
         // available on reopen and is included in project close review.
         for ix in (self.docs.tabs.len()..self.docs.len()).rev() {
             let doc = &self.docs[ix];
-            if !doc.is_dirty() && !self.shared(doc.id()) {
+            if !doc.is_dirty() && !self.frontends.share(doc.id()) {
                 self.drop_buffer(ix);
             }
         }
         self.changed();
     }
 
-    pub(super) fn shared(&self, id: DocumentId) -> bool {
-        self.clients.values().any(|client| client.tabs.iter().any(|tab| tab.id == id))
-            || self.local_editors.as_ref().is_some_and(|(_, local)| local.tabs.iter().any(|tab| tab.id == id))
-    }
-
     /// Closing a tab only releases this frontend's interest in the buffer.
     pub(super) fn release_tab(&mut self, ix: usize) {
-        if self.shared(self.docs[ix].id()) {
+        if self.frontends.share(self.docs[ix].id()) {
             self.docs.other.push(self.docs.tabs.remove(ix).unwrap());
         } else {
             self.drop_buffer(ix);
@@ -174,11 +241,7 @@ impl Workspace {
         let Some(doc) = self.docs.remove(ix) else {
             return;
         };
-        for tabs in self.clients.values_mut().map(|client| &mut client.tabs).chain(self.local_editors.iter_mut().map(|(_, local)| &mut local.tabs)) {
-            if let Some(ix) = tabs.position(|tab| tab.id == doc.id()) {
-                tabs.remove(ix);
-            }
-        }
+        self.frontends.forget(doc.id());
         if !doc.is_diff() {
             self.server_doc_closed(&doc.path);
         }
@@ -187,17 +250,17 @@ impl Workspace {
     /// Select the requesting frontend for synchronous editor operations. The
     /// host's own tabs and history are restored before any event is dispatched.
     pub fn with_editors<R>(&mut self, client: Option<FrontendId>, f: impl FnOnce(&mut Self) -> R) -> R {
-        let Some(id) = client.filter(|_| self.local_editors.is_none()) else {
+        let Some(id) = client.filter(|_| self.frontends.parked_host.is_none()) else {
             return f(self);
         };
-        let Some(editors) = self.clients.remove(&id) else {
+        let Some(editors) = self.frontends.clients.remove(&id) else {
             return f(self);
         };
-        self.local_editors = Some((id, self.exchange_editors(editors)));
+        self.frontends.parked_host = Some((id, self.exchange_editors(editors)));
         let result = f(self);
-        let (_, local) = self.local_editors.take().unwrap();
+        let (_, local) = self.frontends.parked_host.take().unwrap();
         let editors = self.exchange_editors(local);
-        self.clients.insert(id, editors);
+        self.frontends.clients.insert(id, editors);
         result
     }
 
@@ -209,13 +272,9 @@ impl Workspace {
         }
     }
 
-    pub(super) fn serving(&self) -> Option<FrontendId> {
-        self.local_editors.as_ref().map(|(id, _)| *id)
-    }
-
     /// A remote rename or deletion may also change the host's saved paths.
     pub(super) fn local_files(&self) -> (Vec<PathBuf>, Option<PathBuf>) {
-        if let Some((_, local)) = &self.local_editors {
+        if let Some((_, local)) = &self.frontends.parked_host {
             let path = |tab: &Presentation| {
                 self.docs.iter().find(|doc| doc.id() == tab.id && doc.is_on_disk()).map(|doc| doc.path.clone())
             };
@@ -226,35 +285,31 @@ impl Workspace {
         }
     }
 
-    fn connected_editor(&self, id: FrontendId) -> bool {
-        self.clients.contains_key(&id) || self.viewers.get(&id).is_some_and(|viewer| viewer.strong_count() > 0)
-    }
-
     /// Keep a fallback when a phone goes into the background or a desktop
     /// disconnects. The host editor is the default when it took focus last.
     pub(super) fn remember_editor(&mut self, client: Option<FrontendId>) {
         let Some(id) = client else {
-            self.recent_editors.clear();
+            self.frontends.recent.clear();
             return;
         };
-        if self.recent_editors.last() != Some(&id) {
-            self.recent_editors.retain(|other| *other != id && (self.clients.contains_key(other) || self.viewers.contains_key(other)));
-            self.recent_editors.push(id);
+        if self.frontends.recent.last() != Some(&id) {
+            self.frontends.recent.retain(|other| *other != id && (self.frontends.clients.contains_key(other) || self.frontends.viewers.contains_key(other)));
+            self.frontends.recent.push(id);
         }
     }
 
     pub fn editor_target(&self, requested: Option<FrontendId>) -> Option<FrontendId> {
-        requested.into_iter().chain(self.recent_editors.iter().rev().copied()).find(|id| self.connected_editor(*id))
+        requested.into_iter().chain(self.frontends.recent.iter().rev().copied()).find(|id| self.frontends.is_connected(*id))
     }
 
     pub fn follow_navigation(&mut self, client: FrontendId, viewer: &Rc<Navigate>) {
-        self.viewers.retain(|_, viewer| viewer.strong_count() > 0);
-        self.viewers.insert(client, Rc::downgrade(viewer));
+        self.frontends.viewers.retain(|_, viewer| viewer.strong_count() > 0);
+        self.frontends.viewers.insert(client, Rc::downgrade(viewer));
         self.remember_editor(Some(client));
     }
 
     pub fn open_at_for(&mut self, client: Option<FrontendId>, path: &Path, line: usize, column: usize) {
-        if let Some(viewer) = client.and_then(|id| self.viewers.get(&id)?.upgrade()) {
+        if let Some(viewer) = client.and_then(|id| self.frontends.viewers.get(&id)?.upgrade()) {
             viewer(path, line, column);
         } else {
             self.with_editors(client, |w| w.open_at(path, line, column));
@@ -262,7 +317,7 @@ impl Workspace {
     }
 
     pub fn remember_debug_owner(&mut self, owner: Option<FrontendId>) {
-        self.debug_owner = owner;
+        self.frontends.debug_owner = owner;
     }
 }
 

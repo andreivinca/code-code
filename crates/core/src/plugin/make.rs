@@ -14,14 +14,20 @@ const LIMIT: u64 = 1024 * 1024;
 
 #[derive(Default)]
 pub(crate) struct Make {
-    pub revision: u64,
-    pub targets: Vec<String>,
+    /// Which reading of the targets began last.
+    reading: u64,
+    targets: Vec<String>,
     task: Option<String>,
     stops: std::collections::BTreeMap<String, String>,
 }
 
 pub(crate) fn matches(path: &Path) -> bool {
     path.file_name().and_then(|s| s.to_str()).is_some_and(|s| NAMES.contains(&s))
+}
+
+/// Whether `section` of a run menu is one of Make's.
+pub(crate) fn is_section(section: &str) -> bool {
+    matches!(section, TASK | STOP)
 }
 
 pub(crate) fn load(dir: &Path) -> Vec<String> {
@@ -107,6 +113,25 @@ fn is_stop(goal: &str) -> bool {
 }
 
 impl Make {
+    pub fn has_targets(&self) -> bool {
+        !self.targets.is_empty()
+    }
+
+    /// The targets are being read again; which reading it is.
+    pub fn begin_reading(&mut self) -> u64 {
+        self.reading += 1;
+        self.reading
+    }
+
+    /// Take the `targets` that `reading` found, unless a later one began; whether they changed.
+    pub fn take(&mut self, reading: u64, targets: Vec<String>) -> bool {
+        if self.reading != reading || self.targets == targets {
+            return false;
+        }
+        self.targets = targets;
+        true
+    }
+
     pub fn restore(&mut self, saved: &Settings) {
         self.task = saved_text(saved, "make_task").map(str::to_owned);
         self.stops = saved.get("make_stops").and_then(|v| serde_json::from_value(v.clone()).ok()).unwrap_or_default();

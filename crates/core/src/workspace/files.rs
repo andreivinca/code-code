@@ -15,7 +15,7 @@ impl Workspace {
     /// Open documents and breakpoints in what moved go with it.
     fn follow_move(&mut self, from: &Path, to: &Path) {
         self.navigation.rename(from, to);
-        for editors in self.clients.values_mut().chain(self.local_editors.iter_mut().map(|(_, local)| local)) {
+        for editors in self.frontends.others_mut() {
             editors.navigation.rename(from, to);
         }
         for ix in 0..self.docs.len() {

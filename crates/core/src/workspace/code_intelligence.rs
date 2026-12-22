@@ -2,6 +2,11 @@
 //! starts with the first document it reads, the documents it is kept told
 //! about, and Go to Definition for the editors and for agents.
 
+pub(super) mod live_diagnostics;
+pub(super) mod refactoring;
+pub(super) mod symbol_edits;
+pub(super) mod symbols;
+
 use std::collections::HashSet;
 use std::future::Future;
 use std::path::{Path, PathBuf};
@@ -11,13 +16,14 @@ use std::time::Instant;
 use lsp_types::{DocumentSymbol, DocumentSymbolResponse, Location, LocationLink, Position, SymbolKind, Uri};
 use serde::{Deserialize, Serialize};
 
-use super::Workspace;
-use super::live_diagnostics::open_spelling;
+use super::command::done;
+use super::{Pending, Reply, Workspace};
 use crate::language_server::{
     Diagnostics, LanguageServer, LanguageServerSpec, Notification, PUBLISH_DIAGNOSTICS, Work, WorkInProgress, char_column, path_from_uri, utf16_column,
 };
 use crate::paths::same_path;
 use crate::runtime;
+use live_diagnostics::open_spelling;
 
 /// Where the workspace's language server is.
 #[derive(Default)]
@@ -463,6 +469,30 @@ impl Workspace {
     pub fn references_at(&self, path: &Path, line: usize, column: usize) -> anyhow::Result<impl Future<Output = anyhow::Result<Vec<Location>>> + use<>> {
         let position = self.protocol_position(path, line, column)?;
         Ok(self.running_server()?.references(path, position, false))
+    }
+
+    /// What implements the symbol at a protocol `position` of `path`, with the text of each line.
+    pub(super) fn implementations(&self, path: &Path, position: Position) -> Pending {
+        let Some(request) = self.implementation_request(path, position) else {
+            return done(Ok(Reply::Implementations(Vec::new())));
+        };
+        let this = self.this.clone();
+        Box::pin(async move {
+            let links = request.await?;
+            this.read_with(|workspace| Reply::Implementations(workspace.describe_definitions(&links)))
+        })
+    }
+
+    /// Where the symbol at a protocol `position` of `path` is used, with the text of each line.
+    pub(super) fn references(&self, path: &Path, position: Position) -> Pending {
+        let Some(request) = self.references_request(path, position) else {
+            return done(Ok(Reply::References(Vec::new())));
+        };
+        let this = self.this.clone();
+        Box::pin(async move {
+            let locations = request.await?;
+            this.read_with(|workspace| Reply::References(workspace.describe_references(&locations)))
+        })
     }
 
     /// Definitions as agents read them: file, one-based line and column (in

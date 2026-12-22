@@ -9,27 +9,20 @@
 //! must apply to their own views: replaced document text, caret moves, focus.
 
 mod bottom_panel;
-mod branch;
-mod breakpoints;
 mod code_intelligence;
 mod command;
 mod debug;
-mod debug_control;
-mod debug_view;
-mod debug_watches;
 mod documents;
 mod files;
+mod find;
 mod folder_changes;
 mod frontends;
-mod live_diagnostics;
+mod git;
 mod navigation;
 mod plugin_views;
 mod project_actions;
-mod refactoring;
 mod run;
 mod state;
-mod symbol_edits;
-mod symbols;
 mod tab_list;
 mod terminals;
 #[cfg(test)]
@@ -42,25 +35,28 @@ use serde::{Deserialize, Serialize};
 use smol::channel::Sender;
 
 pub use bottom_panel::{DEBUG_TAB_ID, PanelTab, PanelTabInfo, TabSelector, terminal_tab_id};
+pub use code_intelligence::live_diagnostics::{LiveDiagnostic, LiveDiagnostics, LiveSeverity};
+pub use code_intelligence::refactoring::EditedFile;
+pub use code_intelligence::symbol_edits::{SymbolEdit, SymbolSpan, find_symbol};
+pub use code_intelligence::symbols::{FoundSymbol, OutlineSymbol};
 pub use code_intelligence::{Definition, Reference, ServerWork, SymbolReferences};
-pub use command::{Command, Pending, RepoBranches, RepoChanges, Reply, SearchResults, TerminalAction};
-pub use debug_control::{DebugApp, DebugState, DebugStatus, FrameValues, PausedApp, Step};
-pub use debug_view::{DebugSection, DebugView, VariableRow, VariableTree};
-pub use debug_watches::{WatchValue, WatchesReport};
-pub use frontends::Navigate;
+pub use command::{Command, Pending, Reply};
+pub use debug::control::{DebugApp, DebugState, DebugStatus, FrameValues, PausedApp, Step};
+pub use debug::view::{DebugSection, DebugView, VariableRow, VariableTree};
+pub use debug::watches::{WatchValue, WatchesReport};
 pub use documents::{Content, Document, FileView, ResultView, SaveError, SaveFailure, TextChanges, TextSource, Unsaved};
-pub use live_diagnostics::{LiveDiagnostic, LiveDiagnostics, LiveSeverity};
+pub use find::SearchResults;
+pub use frontends::Navigate;
+pub use git::{RepoBranches, RepoChanges};
 pub use navigation::NavigationStatus;
 pub use plugin_views::{GridEdit, PluginWork, Running, ViewTarget, result_view_id};
-pub use refactoring::EditedFile;
 pub use run::{BuildReport, BuildState, RunState};
 pub use state::{ProjectInfo, RowInfo, TerminalTab, WorkspaceState};
-pub use symbol_edits::{SymbolEdit, SymbolSpan, find_symbol};
-pub use symbols::{FoundSymbol, OutlineSymbol};
 pub use tab_list::TabList;
+pub use terminals::TerminalAction;
 
 use crate::debugger::Breakpoints;
-use crate::events::{Event, Events, FrontendId, WorkspaceId};
+use crate::events::{Event, Events, WorkspaceId};
 use crate::explorer::{self, Node};
 use crate::plugin::ProjectModel;
 use crate::plugin::view::PluginTree;
@@ -68,10 +64,10 @@ use crate::project::Project;
 use crate::runtime::{Task, WeakModel};
 use crate::state::SharedState;
 use crate::terminal::Terminal;
-use breakpoints::DebugMarks;
 use code_intelligence::ServerState;
 use debug::DebugSession;
-use debug_view::DebugViewSource;
+use debug::breakpoints::DebugMarks;
+use debug::view::DebugViewSource;
 use navigation::NavigationHistory;
 use run::RunSession;
 use watch::{FsChange, IgnoredDirs, PendingFsChanges};
@@ -127,11 +123,8 @@ pub struct Workspace {
     /// have changed: a scan arrived, or its model changed.
     rows_revision: u64,
     docs: frontends::Documents,
-    clients: std::collections::HashMap<FrontendId, frontends::Editors>,
-    local_editors: Option<(FrontendId, frontends::Editors)>,
-    recent_editors: Vec<FrontendId>,
-    debug_owner: Option<FrontendId>,
-    viewers: std::collections::HashMap<FrontendId, std::rc::Weak<Navigate>>,
+    /// The other frontends editing in it, and who is served now.
+    frontends: frontends::Frontends,
     navigation: NavigationHistory,
     terminals: TabList<Terminal>,
     bottom_panel_visible: bool,
@@ -200,11 +193,7 @@ impl Workspace {
             refreshes_asked: 0,
             rows_revision: 0,
             docs: frontends::Documents::default(),
-            clients: Default::default(),
-            local_editors: None,
-            recent_editors: Vec::new(),
-            debug_owner: None,
-            viewers: Default::default(),
+            frontends: Default::default(),
             navigation: NavigationHistory::default(),
             terminals: TabList::default(),
             bottom_panel_visible: true,
@@ -331,8 +320,7 @@ impl Workspace {
             };
             saved.cloned().unwrap_or_default()
         };
-        project.model_mut().restore(&saved.settings);
-        project.make.restore(&saved.settings);
+        project.restore(&saved.settings);
         self.bottom_panel_visible = !saved.bottom_panel_hidden;
         self.marks.breakpoints = Breakpoints::from_saved(&saved.breakpoints);
         self.watches = saved.watches.clone();
@@ -371,8 +359,7 @@ impl Workspace {
             Session::Instance { thread } => state.thread_project_mut(project.path(), thread),
             Session::Project | Session::Checkout => state.project_mut(project.path()),
         };
-        project.model().save(&mut entry.settings);
-        project.make.save(&mut entry.settings);
+        project.save(&mut entry.settings);
         entry.open_files = open_files;
         entry.active_file = active_file;
         entry.breakpoints = breakpoints;
