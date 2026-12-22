@@ -22,7 +22,7 @@ use crate::paths;
 use crate::plugin::remote::ThreadTarget;
 use crate::plugin::{Provisioning, ThreadContext, ThreadSettings};
 use crate::project::Project;
-use crate::runtime::{self, LocalFuture, Model};
+use crate::runtime::{self, Model};
 use crate::workspace::{Session, Workspace};
 
 /// What the chat's host keeps of a thread bound to a project's workspace, in the
@@ -112,7 +112,7 @@ pub enum WorkspaceRequest {
 
 /// A request checked, its checkout inspected, ready to be installed on the engine's
 /// thread ([`Ide::resolve_prepared`]).
-pub struct PreparedTarget {
+struct PreparedTarget {
     owner: ProjectRef,
     /// Which opening of the project it was prepared for.
     generation: u64,
@@ -167,31 +167,26 @@ impl Ide {
     /// project's workspaces were said before, a checkout inspected off the engine's
     /// thread, then all checked again as it is installed.
     pub async fn resolve_workspace(ide: &Model<Ide>, request: WorkspaceRequest) -> anyhow::Result<ResolvedWorkspace> {
-        let preparing = ide.update(|ide| ide.prepare_target(request))?;
-        let prepared = preparing.await?;
-        ide.update(|ide| ide.resolve_prepared(prepared))
+        let Plan { owner, generation, binding, inspect } = ide.update(|ide| ide.plan(request))?;
+        let key = runtime::background(move || inspect.key()).await?;
+        ide.update(|ide| ide.resolve_prepared(PreparedTarget { owner, generation, key, binding }))
     }
 
-    /// Check `request` and inspect, off the engine's thread, the checkout it names.
-    pub fn prepare_target(&mut self, request: WorkspaceRequest) -> anyhow::Result<LocalFuture<anyhow::Result<PreparedTarget>>> {
-        let Plan { owner, generation, binding, inspect } = self.plan(request)?;
-        Ok(Box::pin(async move {
-            let key = runtime::background(move || inspect.key()).await?;
-            Ok(PreparedTarget { owner, generation, key, binding })
-        }))
-    }
-
-    /// [`Self::resolve_workspace`], its checkout inspected on this thread.
-    pub fn resolve_now(&mut self, request: WorkspaceRequest) -> anyhow::Result<ResolvedWorkspace> {
-        let Plan { owner, generation, binding, inspect } = self.plan(request)?;
-        let key = inspect.key()?;
-        self.resolve_prepared(PreparedTarget { owner, generation, key, binding })
+    /// The workspace the thread of `binding` works in, of the project of this machine it
+    /// was made for, as [`Self::resolve_workspace`] finds it.
+    pub async fn thread_workspace(ide: &Model<Ide>, binding: ThreadBinding) -> anyhow::Result<Model<Workspace>> {
+        let owner = ProjectRef { path: binding.project.clone(), machine: None };
+        let resolved = Self::resolve_workspace(ide, WorkspaceRequest::Bound { owner, binding: Box::new(binding) }).await?;
+        match resolved.handle {
+            WorkspaceHandle::Local { workspace, .. } => Ok(workspace),
+            WorkspaceHandle::Remote(remote) => anyhow::bail!("This workspace runs on {}", remote.location()),
+        }
     }
 
     /// Install `prepared`: when its project is still the one it was prepared for and the
     /// thread's binding is still the newest heard of, the workspace it names, opened the
     /// first time, then kept as long as the project is open. Nothing is shown.
-    pub fn resolve_prepared(&mut self, prepared: PreparedTarget) -> anyhow::Result<ResolvedWorkspace> {
+    fn resolve_prepared(&mut self, prepared: PreparedTarget) -> anyhow::Result<ResolvedWorkspace> {
         let PreparedTarget { owner, generation, key, binding } = prepared;
         let ix = self.index_of(&owner)?;
         anyhow::ensure!(self.projects[ix].generation == generation, "{} was closed meanwhile", owner.path.display());
@@ -214,23 +209,6 @@ impl Ide {
         };
         self.projects[ix].registry.bind(key.clone(), binding.clone())?;
         Ok(ResolvedWorkspace { owner, thread: Some(binding.thread), revision: Some(binding.revision), key, handle })
-    }
-
-    /// The workspace the thread of `binding` works in, of the project of this machine at
-    /// `ix`, which it must have been made for. Nothing is shown.
-    pub fn thread_workspace(&mut self, ix: usize, binding: &ThreadBinding) -> anyhow::Result<Model<Workspace>> {
-        match self.thread_handle(ix, binding)? {
-            WorkspaceHandle::Local { workspace, .. } => Ok(workspace),
-            WorkspaceHandle::Remote(remote) => anyhow::bail!("Thread {}'s workspace runs on {}: it opens there", binding.thread, remote.location()),
-        }
-    }
-
-    /// The workspace the thread of `binding` works in, of the project at `ix`, as
-    /// frontends hold it: for a remote project, its own, else a copy of the thread's own,
-    /// which its machine opens when the copy connects. Nothing is shown.
-    pub fn thread_handle(&mut self, ix: usize, binding: &ThreadBinding) -> anyhow::Result<WorkspaceHandle> {
-        let owner = self.projects.get(ix).ok_or_else(|| anyhow::anyhow!("No project {ix}"))?.reference();
-        Ok(self.resolve_now(WorkspaceRequest::Bound { owner, binding: Box::new(binding.clone()) })?.handle)
     }
 
     /// Record the host's revision even when its destination cannot be opened.
@@ -389,7 +367,7 @@ impl Ide {
 pub(super) mod tests {
     use std::path::{Path, PathBuf};
 
-    use super::{BindingState, ThreadBinding, ThreadCheckout, WorkspaceKey, WorkspaceRequest};
+    use super::{BindingState, ResolvedWorkspace, ThreadBinding, ThreadCheckout, WorkspaceKey, WorkspaceRequest};
     use crate::events::FrontendId;
     use crate::handle::WorkspaceHandle;
     use crate::ide::Ide;
@@ -422,6 +400,23 @@ pub(super) mod tests {
     pub(in crate::ide) fn opened(ide: &Model<Ide>, path: &Path) -> (usize, PathBuf) {
         let ix = ide.update(|ide| ide.open_project(path.to_path_buf())).unwrap().index;
         (ix, ide.read().projects()[ix].path().to_path_buf())
+    }
+
+    /// The workspace of this machine the thread of `binding` works in, once found.
+    pub(in crate::ide) fn own_workspace(ide: &Model<Ide>, binding: &ThreadBinding) -> anyhow::Result<Model<Workspace>> {
+        runtime::block_on(Ide::thread_workspace(ide, binding.clone()))
+    }
+
+    /// What the thread of `binding` works in, of the project at `ix`, once found.
+    fn resolved(ide: &Model<Ide>, ix: usize, binding: &ThreadBinding) -> anyhow::Result<ResolvedWorkspace> {
+        let owner = ide.read().projects()[ix].reference();
+        runtime::block_on(Ide::resolve_workspace(ide, WorkspaceRequest::Bound { owner, binding: Box::new(binding.clone()) }))
+    }
+
+    /// Show the project at `ix` with the workspace the thread of `binding` works in.
+    fn show(ide: &Model<Ide>, ix: usize, binding: &ThreadBinding) {
+        let resolved = resolved(ide, ix, binding).unwrap();
+        ide.update(|ide| ide.present(&resolved)).unwrap();
     }
 
     pub(in crate::ide) fn id_of(workspace: &Model<Workspace>) -> crate::events::WorkspaceId {
@@ -462,8 +457,8 @@ pub(super) mod tests {
         t1.checkout = Some(checkout.clone());
         let original = ide.update(|ide| ide.loaded_workspace(ix)).unwrap();
 
-        ide.update(|ide| ide.select_thread(ix, &t1)).unwrap();
-        let own = ide.update(|ide| ide.thread_workspace(ix, &t1)).unwrap();
+        show(&ide, ix, &t1);
+        let own = own_workspace(&ide, &t1).unwrap();
         assert_ne!(id_of(&own), id_of(&original));
         assert_eq!(ide.read().current().unwrap().id(), id_of(&own));
         assert!(paths::same_path(own.read().project().unwrap().path(), &checkout.worktree.join("app")));
@@ -475,7 +470,7 @@ pub(super) mod tests {
         ide.update(|ide| ide.show_original(ix)).unwrap();
         assert_eq!(ide.read().current().unwrap().id(), id_of(&original));
         assert_eq!(ide.read().selected_thread(), None);
-        ide.update(|ide| ide.select_thread(ix, &t1)).unwrap();
+        show(&ide, ix, &t1);
         assert_eq!(ide.read().current().unwrap().id(), id_of(&own));
         assert_eq!(own.read().dirty_count(), 1);
         assert_eq!(original.read().dirty_count(), 0);
@@ -492,22 +487,22 @@ pub(super) mod tests {
         let scratch = Scratch::new("refused");
         let (app, checkout) = repository(&scratch);
         let ide = Ide::in_memory(Plugins::new(Vec::new(), Vec::new()));
-        let (ix, path) = opened(&ide, &app);
+        let (_, path) = opened(&ide, &app);
         let elsewhere = scratch.0.join("elsewhere");
         std::fs::create_dir_all(elsewhere.join("app")).unwrap();
         let mut foreign = binding("t1", &path, FOLDER_KIND, Provisioning::MappedCheckout, elsewhere.join("app"));
         foreign.checkout = Some(ThreadCheckout { worktree: elsewhere.clone(), ..checkout.clone() });
-        assert!(ide.update(|ide| ide.thread_workspace(ix, &foreign)).is_err());
+        assert!(own_workspace(&ide, &foreign).is_err());
 
         let draft = ThreadBinding { state: BindingState::Draft, checkout: Some(checkout.clone()), ..foreign.clone() };
-        assert!(ide.update(|ide| ide.thread_workspace(ix, &draft)).is_err());
+        assert!(own_workspace(&ide, &draft).is_err());
         let other = binding("t2", &scratch.0, FOLDER_KIND, Provisioning::ReuseOriginal, scratch.0.clone());
-        assert!(ide.update(|ide| ide.thread_workspace(ix, &other)).is_err());
+        assert!(own_workspace(&ide, &other).is_err());
 
         opened(&ide, &checkout.worktree.join("app"));
         let mut listed = binding("t3", &path, FOLDER_KIND, Provisioning::MappedCheckout, checkout.worktree.join("app"));
         listed.checkout = Some(checkout);
-        let Err(error) = ide.update(|ide| ide.thread_workspace(ix, &listed)) else {
+        let Err(error) = own_workspace(&ide, &listed) else {
             panic!("a checkout listed as a project was opened again");
         };
         assert!(format!("{error:#}").contains("open as a project of its own"), "{error:#}");
@@ -524,10 +519,10 @@ pub(super) mod tests {
         let shared = binding("local", &path, fixture::KIND, Provisioning::ReuseOriginal, scratch.0.clone());
 
         let original = ide.update(|ide| ide.loaded_workspace(ix)).unwrap();
-        let one = ide.update(|ide| ide.thread_workspace(ix, &own("t1"))).unwrap();
-        let two = ide.update(|ide| ide.thread_workspace(ix, &own("t2"))).unwrap();
-        assert_eq!(ide.update(|ide| ide.thread_workspace(ix, &own("t1"))).map(|w| id_of(&w)).unwrap(), id_of(&one));
-        assert_eq!(ide.update(|ide| ide.thread_workspace(ix, &shared)).map(|w| id_of(&w)).unwrap(), id_of(&original));
+        let one = own_workspace(&ide, &own("t1")).unwrap();
+        let two = own_workspace(&ide, &own("t2")).unwrap();
+        assert_eq!(own_workspace(&ide, &own("t1")).map(|w| id_of(&w)).unwrap(), id_of(&one));
+        assert_eq!(own_workspace(&ide, &shared).map(|w| id_of(&w)).unwrap(), id_of(&original));
         let ids = [id_of(&original), id_of(&one), id_of(&two)];
         assert!(ids[0] != ids[1] && ids[1] != ids[2] && ids[0] != ids[2]);
         assert_eq!(ide.read().loaded_here().len(), 3);
@@ -550,26 +545,25 @@ pub(super) mod tests {
         let (ix, path) = opened(&ide, &app);
         let original = ide.update(|ide| ide.loaded_workspace(ix)).unwrap();
 
-        ide.update(|ide| ide.select_thread(ix, &in_checkout("t", &path, &w1, 1))).unwrap();
-        let first = ide.update(|ide| ide.thread_workspace(ix, &in_checkout("t", &path, &w1, 1))).unwrap();
+        show(&ide, ix, &in_checkout("t", &path, &w1, 1));
+        let first = own_workspace(&ide, &in_checkout("t", &path, &w1, 1)).unwrap();
         edit(&first, &w1.worktree.join("app").join("lib.rs"));
 
         let owner = ide.read().projects()[ix].reference();
         assert!(ide.read().presents(&owner, "t", 1));
-        ide.update(|ide| ide.select_thread(ix, &in_checkout("t", &path, &w2, 2))).unwrap();
+        show(&ide, ix, &in_checkout("t", &path, &w2, 2));
         assert!(!ide.read().presents(&owner, "t", 1) && ide.read().presents(&owner, "t", 2), "the thread moved since");
         let second = ide.read().current().unwrap();
         assert!(paths::same_path(&second.read().project_info().unwrap().path, &w2.worktree.join("app")));
         assert_ne!(second.id(), id_of(&first));
-        assert!(ide.update(|ide| ide.thread_workspace(ix, &in_checkout("t", &path, &w1, 1))).is_err(), "a late word of W1 was taken");
+        assert!(own_workspace(&ide, &in_checkout("t", &path, &w1, 1)).is_err(), "a late word of W1 was taken");
         assert_eq!(ide.read().current().unwrap().id(), second.id());
 
         let local = ThreadBinding { revision: 3, ..binding("t", &path, FOLDER_KIND, Provisioning::ReuseOriginal, app.clone()) };
-        ide.update(|ide| ide.select_thread(ix, &local)).unwrap();
+        show(&ide, ix, &local);
         assert_eq!((ide.read().current().unwrap().id(), ide.read().selected_thread()), (id_of(&original), Some("t")));
 
-        let request = WorkspaceRequest::Bound { owner: owner.clone(), binding: Box::new(in_checkout("t", &path, &w1, 4)) };
-        let back = runtime::block_on(Ide::resolve_workspace(&ide, request)).unwrap();
+        let back = resolved(&ide, ix, &in_checkout("t", &path, &w1, 4)).unwrap();
         assert!(!ide.read().presents(&owner, "t", 4), "found, not shown yet");
         assert_eq!(back.handle.id(), id_of(&first));
         assert_eq!(first.read().dirty_count(), 1, "W1 kept its edit");
@@ -584,10 +578,10 @@ pub(super) mod tests {
         let scratch = Scratch::new("shared");
         let (app, checkout) = repository(&scratch);
         let ide = Ide::in_memory(Plugins::new(Vec::new(), Vec::new()));
-        let (ix, path) = opened(&ide, &app);
+        let (_, path) = opened(&ide, &app);
 
-        let first = ide.update(|ide| ide.thread_workspace(ix, &in_checkout("t1", &path, &checkout, 1))).unwrap();
-        let second = ide.update(|ide| ide.thread_workspace(ix, &in_checkout("t2", &path, &checkout, 1))).unwrap();
+        let first = own_workspace(&ide, &in_checkout("t1", &path, &checkout, 1)).unwrap();
+        let second = own_workspace(&ide, &in_checkout("t2", &path, &checkout, 1)).unwrap();
         assert_eq!(id_of(&first), id_of(&second));
         assert_eq!(ide.read().loaded_here().len(), 2);
 
@@ -602,7 +596,7 @@ pub(super) mod tests {
         let (app, checkout) = repository(&scratch);
         let ide = Ide::in_memory(Plugins::new(Vec::new(), Vec::new()));
         let (ix, path) = opened(&ide, &app);
-        let own = ide.update(|ide| ide.thread_workspace(ix, &in_checkout("t1", &path, &checkout, 1))).unwrap();
+        let own = own_workspace(&ide, &in_checkout("t1", &path, &checkout, 1)).unwrap();
 
         assert!(matches!(ide.read().owner_of(id_of(&own)), Some((owner, WorkspaceKey::Checkout(_))) if owner == ix));
         assert_eq!(ide.read().project_holding(None, &app), Some(ix));
@@ -615,11 +609,9 @@ pub(super) mod tests {
         let (app, checkout) = repository(&scratch);
         let ide = Ide::in_memory(Plugins::new(Vec::new(), Vec::new()));
         let (ix, path) = opened(&ide, &app);
-        let owner = ide.read().projects()[ix].reference();
         ide.update(|ide| ide.show_original(ix)).unwrap();
 
-        let request = WorkspaceRequest::Bound { owner, binding: Box::new(in_checkout("t1", &path, &checkout, 1)) };
-        let resolved = runtime::block_on(Ide::resolve_workspace(&ide, request)).unwrap();
+        let resolved = resolved(&ide, ix, &in_checkout("t1", &path, &checkout, 1)).unwrap();
         runtime::block_on(resolved.handle.send(Command::RunInNewTerminal { title: "Tests".into(), command: "true".into() })).unwrap();
 
         let WorkspaceHandle::Local { workspace: own, .. } = &resolved.handle else {
@@ -639,13 +631,9 @@ pub(super) mod tests {
         let (app, checkout) = repository(&scratch);
         let ide = Ide::in_memory(Plugins::new(Vec::new(), Vec::new()));
         let (ix, path) = opened(&ide, &app);
+        let ticket = ide.update(|ide| ide.begin_selection());
+        let resolved = resolved(&ide, ix, &in_checkout("t", &path, &checkout, 1)).unwrap();
         ide.update(|ide| {
-            let ticket = ide.begin_selection();
-            let request = WorkspaceRequest::Bound {
-                owner: ide.projects()[ix].reference(),
-                binding: Box::new(in_checkout("t", &path, &checkout, 1)),
-            };
-            let resolved = ide.resolve_now(request).unwrap();
             ide.show_original(ix).unwrap();
             assert!(ide.commit_selection(ticket, &resolved).is_err());
             assert_eq!(ide.selected_thread(), None);
@@ -662,22 +650,14 @@ pub(super) mod tests {
         let (app, checkout) = repository(&scratch);
         let ide = Ide::in_memory(Plugins::new(Vec::new(), Vec::new()));
         let (ix, path) = opened(&ide, &app);
-        let owner = ide.read().projects()[ix].reference();
         let ready = in_checkout("t", &path, &checkout, 1);
-        let saved = ide
-            .update(|ide| {
-                ide.resolve_now(WorkspaceRequest::Bound {
-                    owner,
-                    binding: Box::new(ready.clone()),
-                })
-            })
-            .unwrap();
+        let saved = resolved(&ide, ix, &ready).unwrap();
         let gone = ThreadBinding {
             revision: 2,
             state: BindingState::Unavailable("missing".into()),
             ..ready
         };
-        assert!(ide.update(|ide| ide.thread_handle(ix, &gone)).is_err());
+        assert!(resolved(&ide, ix, &gone).is_err());
         assert!(
             ide.update(|ide| ide.present(&saved)).is_err(),
             "presented obsolete ready revision"

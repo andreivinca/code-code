@@ -6,7 +6,7 @@ use std::rc::Rc;
 use std::time::{Duration, Instant};
 
 use super::entries::describe;
-use super::{Ide, ProjectRef, ResolvedWorkspace, ThreadBinding, WorkspaceKey, WorkspaceRequest};
+use super::{Ide, ProjectRef, ResolvedWorkspace, WorkspaceKey};
 use crate::handle::WorkspaceHandle;
 use crate::plugin::remote::{Connection, RemoteWorkspace};
 use crate::runtime::{self, Model};
@@ -235,14 +235,6 @@ impl Ide {
         }
         let shown = self.selection.presented.key.clone().unwrap_or(WorkspaceKey::Original);
         self.projects[ix].registry.assignment(thread).is_some_and(|(key, binding)| *key == shown && binding.revision == revision)
-    }
-
-    /// Show the project at `ix` with the workspace the thread of `binding` works in,
-    /// opened the first time; remembered. Nothing changes when it cannot be opened.
-    pub fn select_thread(&mut self, ix: usize, binding: &ThreadBinding) -> anyhow::Result<()> {
-        let owner = self.projects.get(ix).ok_or_else(|| anyhow::anyhow!("No project {ix}"))?.reference();
-        let resolved = self.resolve_now(WorkspaceRequest::Bound { owner, binding: Box::new(binding.clone()) })?;
-        self.present(&resolved)
     }
 
     /// Show the project at `ix` with its original workspace, whichever thread's showed

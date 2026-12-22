@@ -116,10 +116,10 @@ mod tests {
     use std::path::Path;
 
     use code_code_core::Ide;
-    use code_code_core::ide::{BindingState, ThreadBinding};
+    use code_code_core::ide::{BindingState, ThreadBinding, WorkspaceRequest};
     use code_code_core::plugin::view::FormValues;
     use code_code_core::plugin::{Plugins, Provisioning};
-    use code_code_core::runtime::Model;
+    use code_code_core::runtime::{self, Model};
     use code_code_core::workspace::Workspace;
 
     use super::{SESSION_CHOICE, ServerSettings, SqlPlugin};
@@ -161,14 +161,16 @@ mod tests {
         let ide = Ide::in_memory(Plugins::new(vec![Box::new(SqlPlugin)], Vec::new()));
         let ix = ide.update(|ide| ide.open_project(dir.clone())).unwrap().index;
         let thread = own_session(ide.read().projects()[ix].path());
-        ide.update(|ide| ide.select_thread(ix, &thread)).unwrap();
-        let before = ide.update(|ide| ide.thread_workspace(ix, &thread)).unwrap();
+        let owner = ide.read().projects()[ix].reference();
+        let shown = runtime::block_on(Ide::resolve_workspace(&ide, WorkspaceRequest::Bound { owner, binding: Box::new(thread.clone()) })).unwrap();
+        ide.update(|ide| ide.present(&shown)).unwrap();
+        let before = runtime::block_on(Ide::thread_workspace(&ide, thread.clone())).unwrap();
         assert!(is_with(&before, "before.invalid"));
 
         ide.update(|ide| ide.edit_local_project(ix, &server_at("after.invalid"))).unwrap();
 
         let original = ide.update(|ide| ide.loaded_workspace(ix)).unwrap();
-        let after = ide.update(|ide| ide.thread_workspace(ix, &thread)).unwrap();
+        let after = runtime::block_on(Ide::thread_workspace(&ide, thread)).unwrap();
         assert!(is_with(&original, "after.invalid"));
         assert!(is_with(&after, "after.invalid"), "the thread kept its session with the server as it was");
         assert_ne!(original.read().id(), after.read().id());

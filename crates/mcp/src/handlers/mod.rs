@@ -60,7 +60,7 @@ pub(crate) async fn run(ide: Model<Ide>, window: Option<Rc<dyn WindowTools>>, th
 async fn answer(ide: &Model<Ide>, window: Option<&dyn WindowTools>, threads: &Threads, tool: ToolId, args: ToolArgs, origin: &Origin) -> anyhow::Result<Value> {
     let record = threads.of(origin).await?;
     if tool == ToolId::Server(Tool::GetAgentInstructions) {
-        let calling = ide.update(|ide| Calling::from_record(ide, origin, record.as_ref()));
+        let calling = Calling::from_record(ide, origin, record.as_ref()).await;
         return instructions::get_agent_instructions(&calling);
     }
     let args = with_callers_thread(&tool, args, origin);

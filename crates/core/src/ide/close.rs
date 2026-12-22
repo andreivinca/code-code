@@ -223,7 +223,7 @@ mod tests {
     use super::{CloseDecision, ProjectReview};
     use crate::ide::Ide;
     use crate::plugin::remote::ReviewedClose;
-    use crate::ide::thread_workspaces::tests::{edit, in_checkout, opened, repository};
+    use crate::ide::thread_workspaces::tests::{edit, in_checkout, opened, own_workspace, repository};
     use crate::plugin::Plugins;
     use crate::runtime;
     use crate::testing::Scratch;
@@ -236,8 +236,8 @@ mod tests {
         let ide = Ide::in_memory(Plugins::new(Vec::new(), Vec::new()));
         let (ix, path) = opened(&ide, &app);
         let original = ide.update(|ide| ide.loaded_workspace(ix)).unwrap();
-        let own = ide.update(|ide| ide.thread_workspace(ix, &in_checkout("t1", &path, &checkout, 1))).unwrap();
-        ide.update(|ide| ide.thread_workspace(ix, &in_checkout("t2", &path, &checkout, 1))).unwrap();
+        let own = own_workspace(&ide, &in_checkout("t1", &path, &checkout, 1)).unwrap();
+        own_workspace(&ide, &in_checkout("t2", &path, &checkout, 1)).unwrap();
         edit(&original, &app.join("lib.rs"));
         edit(&own, &checkout.worktree.join("app").join("lib.rs"));
 
@@ -285,7 +285,7 @@ mod tests {
         let ide = Ide::in_memory(Plugins::new(Vec::new(), Vec::new()));
         let (ix, path) = opened(&ide, &app);
         let owner = ide.read().projects()[ix].reference();
-        let own = ide.update(|ide| ide.thread_workspace(ix, &in_checkout("t1", &path, &checkout, 1))).unwrap();
+        let own = own_workspace(&ide, &in_checkout("t1", &path, &checkout, 1)).unwrap();
         edit(&own, &checkout.worktree.join("app").join("lib.rs"));
 
         let review = runtime::block_on(Ide::review_project(&ide, owner.clone())).unwrap();

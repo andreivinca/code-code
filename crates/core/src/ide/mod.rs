@@ -37,7 +37,7 @@ pub use close::{CloseDecision, CloseReview, DirtyDocument, ProjectReview};
 pub use entries::{MachineEntry, ProjectEntry, ProjectRef};
 pub use projects_view::ProjectsView;
 pub use selection::ChatSelection;
-pub use thread_workspaces::{BindingState, PreparedTarget, RemoteDestination, ResolvedWorkspace, ThreadBinding, ThreadCheckout, WorkspaceKey, WorkspaceRequest};
+pub use thread_workspaces::{BindingState, RemoteDestination, ResolvedWorkspace, ThreadBinding, ThreadCheckout, WorkspaceKey, WorkspaceRequest};
 pub use worktrees::WorktreeSwitch;
 
 use crate::chat::ChatLink;

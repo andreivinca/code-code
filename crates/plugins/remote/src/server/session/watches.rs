@@ -5,8 +5,7 @@ use std::path::Path;
 use std::rc::Rc;
 
 use code_code_core::events::{TerminalId, WorkspaceId};
-use code_code_core::ide::ThreadBinding;
-use code_code_core::runtime::{LocalFuture, Model, WeakModel};
+use code_code_core::runtime::{Model, WeakModel};
 use code_code_core::terminal::{TerminalScreen, TerminalSize};
 use code_code_core::workspace::{Command, Navigate, Pending, Reply, TerminalAction, Workspace, terminal_tab_id};
 use code_code_remote_protocol::screen::ScreenDelta;
@@ -15,11 +14,7 @@ use serde_json::Value;
 use smol::channel::Sender;
 
 use super::super::attached::project_closed;
-use super::Session;
-
-/// The binding of the thread a watch names, once looked up; `None` for the project's
-/// own workspace.
-type FindingBinding = LocalFuture<anyhow::Result<Option<ThreadBinding>>>;
+use super::{FindingWorkspace, Session};
 
 /// A terminal the client watches, and what it last had of its screen.
 pub(super) struct WatchedTerminal {
@@ -34,15 +29,15 @@ pub(super) struct WatchedTerminal {
 impl Session {
     /// The client watches the jumps in the project at `path`, or in the workspace of
     /// `thread`, from now on, once the place is found.
-    pub(super) fn begin_navigation_watch(&mut self, watch: u64, path: &Path, thread: Option<(String, u64)>) -> FindingBinding {
+    pub(super) fn begin_navigation_watch(&mut self, watch: u64, path: &Path, thread: Option<(String, u64)>) -> FindingWorkspace {
         self.navigation = Some((watch, None));
-        self.binding_if_any(path, thread)
+        self.watched_workspace(path, thread)
     }
 
     /// Follow the jumps for watch `watch`, unless it ended while its workspace was looked up.
-    pub(super) fn watch_navigation(&mut self, watch: u64, path: &Path, found: anyhow::Result<Option<ThreadBinding>>) -> anyhow::Result<Response> {
+    pub(super) fn watch_navigation(&mut self, watch: u64, found: anyhow::Result<Model<Workspace>>) -> anyhow::Result<Response> {
         anyhow::ensure!(matches!(self.navigation, Some((now, _)) if now == watch), "Watch cancelled");
-        let workspace = self.watched_workspace(path, found?)?;
+        let workspace = found?;
         let out = self.out.clone();
         let navigate: Rc<Navigate> = Rc::new(move |path, line, column| {
             let message = ServerMessage::Navigate { watch, path: path.to_owned(), line, column };
@@ -63,17 +58,17 @@ impl Session {
 
     /// The client watches a terminal of the project at `path`, or of the workspace of
     /// `thread`, from now on, once the place is found.
-    pub(super) fn begin_terminal_watch(&mut self, watch: u64, path: &Path, thread: Option<(String, u64)>) -> anyhow::Result<FindingBinding> {
+    pub(super) fn begin_terminal_watch(&mut self, watch: u64, path: &Path, thread: Option<(String, u64)>) -> anyhow::Result<FindingWorkspace> {
         anyhow::ensure!(!self.terminals.contains_key(&watch), "Already watching this terminal");
         self.terminals.insert(watch, None);
-        Ok(self.binding_if_any(path, thread))
+        Ok(self.watched_workspace(path, thread))
     }
 
     /// Follow terminal tab `tab` for watch `watch`, unless it ended while its workspace
     /// was looked up.
-    pub(super) fn watch_terminal(&mut self, watch: u64, path: &Path, found: anyhow::Result<Option<ThreadBinding>>, tab: &str) -> anyhow::Result<Response> {
+    pub(super) fn watch_terminal(&mut self, watch: u64, found: anyhow::Result<Model<Workspace>>, tab: &str) -> anyhow::Result<Response> {
         anyhow::ensure!(self.terminals.remove(&watch).is_some(), "Watch cancelled");
-        let model = self.watched_workspace(path, found?)?;
+        let model = found?;
         let workspace = model.read();
         let terminal = workspace.terminals().iter().find(|t| terminal_tab_id(t.id()) == tab).ok_or_else(|| anyhow::anyhow!("The terminal closed"))?;
         let watched = WatchedTerminal {
@@ -95,24 +90,20 @@ impl Session {
         Ok(workspace.update(|w| w.apply(self.frontend, Command::Terminal { id: view.terminal, action })))
     }
 
-    /// The binding of `thread`, a thread's id and the revision of where it works.
-    fn binding_if_any(&self, path: &Path, thread: Option<(String, u64)>) -> FindingBinding {
+    /// The workspace a watch names: the one `thread`, a thread's id and the revision of
+    /// where it works, works in, else the own workspace of the project at `path`.
+    fn watched_workspace(&self, path: &Path, thread: Option<(String, u64)>) -> FindingWorkspace {
         match thread {
-            Some((thread, revision)) => {
-                let found = self.binding_of(path, thread, revision);
-                Box::pin(async move { found.await.map(Some) })
-            }
-            None => Box::pin(std::future::ready(Ok(None))),
+            Some((thread, revision)) => self.thread_workspace(path, thread, revision),
+            None => Box::pin(std::future::ready(self.own_workspace(path))),
         }
     }
 
-    fn watched_workspace(&self, path: &Path, binding: Option<ThreadBinding>) -> anyhow::Result<Model<Workspace>> {
+    /// The own workspace of the project at `path`, loaded if need be.
+    fn own_workspace(&self, path: &Path) -> anyhow::Result<Model<Workspace>> {
         let ide = self.ide()?;
         let ix = self.project_index(&ide, path)?;
-        ide.update(|ide| match binding {
-            Some(binding) => ide.thread_workspace(ix, &binding),
-            None => ide.loaded_workspace(ix),
-        })
+        ide.update(|ide| ide.loaded_workspace(ix))
     }
 
     /// Have the watched terminals of `workspace` sent again, or only `terminal` when

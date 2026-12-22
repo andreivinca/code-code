@@ -146,7 +146,7 @@ impl Calling {
     /// thread. Never cache a generic tool list for a thread while its host reconnects.
     pub(crate) async fn of(ide: &Model<Ide>, threads: &Threads, origin: &Origin) -> anyhow::Result<Calling> {
         let record = threads.of(origin).await?;
-        let calling = ide.update(|ide| Calling::from_record(ide, origin, record.as_ref()));
+        let calling = Calling::from_record(ide, origin, record.as_ref()).await;
         if calling.caller.is_none() && let Some(binding) = record.and_then(|r| r.binding) {
             anyhow::bail!("Cannot open the workspace of thread {} in {}", binding.thread, binding.project.display());
         }
@@ -155,8 +155,8 @@ impl Calling {
 
     /// Who the caller from `origin` is and its project, `record` being what the chat's
     /// host keeps of its thread.
-    pub(crate) fn from_record(ide: &mut Ide, origin: &Origin, record: Option<&ThreadRecord>) -> Calling {
-        Calling { role: Role::of(record), caller: Caller::of(ide, origin, record) }
+    pub(crate) async fn from_record(ide: &Model<Ide>, origin: &Origin, record: Option<&ThreadRecord>) -> Calling {
+        Calling { role: Role::of(record), caller: Caller::of(ide, origin, record).await }
     }
 }
 
@@ -192,12 +192,12 @@ impl Caller {
     /// The project of this machine a caller from `origin` works for ([`Origin::project`]),
     /// in the workspace its thread works in, loaded if needed; `None` when there is none
     /// (the Lead). `record` is what the chat's host keeps of the caller's thread.
-    pub(crate) fn of(ide: &mut Ide, origin: &Origin, record: Option<&ThreadRecord>) -> Option<Caller> {
-        let ix = origin.project(ide, record)?;
+    pub(crate) async fn of(ide: &Model<Ide>, origin: &Origin, record: Option<&ThreadRecord>) -> Option<Caller> {
+        let ix = origin.project(&ide.read(), record)?;
         let thread = record.and_then(|record| record.binding.clone());
         let workspace = match &thread {
-            Some(binding) => ide.thread_workspace(ix, binding).ok()?,
-            None => ide.loaded_workspace(ix).ok()?,
+            Some(binding) => Ide::thread_workspace(ide, binding.clone()).await.ok()?,
+            None => ide.update(|ide| ide.loaded_workspace(ix)).ok()?,
         };
         let workspace = workspace.read();
         let project = workspace.project()?;
@@ -262,6 +262,7 @@ fn workspace_facts(binding: &ThreadBinding) -> String {
 mod tests {
     use code_code_core::Ide;
     use code_code_core::plugin::Plugins;
+    use code_code_core::runtime;
 
     use super::{Caller, Origin};
     use crate::tools::Feature;
@@ -278,11 +279,11 @@ mod tests {
         std::fs::create_dir_all(project.join("src")).unwrap();
         let ide = Ide::in_memory(Plugins::new(Vec::new(), Vec::new()));
         let path = ide.update(|ide| ide.open_project(project)).map(|opened| ide.read().projects()[opened.index].path().to_path_buf()).unwrap();
-        let caller = ide.update(|ide| Caller::of(ide, &in_folder(&path.join("src")), None)).unwrap();
+        let caller = runtime::block_on(Caller::of(&ide, &in_folder(&path.join("src")), None)).unwrap();
         assert_eq!((caller.name.as_str(), caller.kind.as_str(), caller.path.as_path()), ("app", "folder", path.as_path()));
         assert!(caller.has(Feature::Files) && caller.has(Feature::Terminals) && !caller.has(Feature::Tree) && !caller.has(Feature::Queries));
         assert!(caller.instructions().starts_with("You work in the project app"));
-        assert_eq!(ide.update(|ide| Caller::of(ide, &in_folder(&root), None)), None);
+        assert_eq!(runtime::block_on(Caller::of(&ide, &in_folder(&root), None)), None);
         let _ = std::fs::remove_dir_all(&root);
     }
 
@@ -297,7 +298,7 @@ mod tests {
         let other = ide.update(|ide| ide.open_project(other)).map(|opened| ide.read().projects()[opened.index].dir().to_path_buf()).unwrap();
         ide.update(|ide| ide.add_chat_thread_elsewhere(None, &app.to_string_lossy(), "t1".into()));
         ide.update(|ide| ide.add_chat_thread_elsewhere(None, &root.join("home").to_string_lossy(), "lead".into()));
-        let project_of = |thread: &str| ide.update(|ide| Caller::of(ide, &Origin { thread: Some(thread.into()), folder: Some(other.clone()) }, None)).map(|caller| caller.name);
+        let project_of = |thread: &str| runtime::block_on(Caller::of(&ide, &Origin { thread: Some(thread.into()), folder: Some(other.clone()) }, None)).map(|caller| caller.name);
         assert_eq!(project_of("t1").as_deref(), Some("app"));
         assert_eq!(project_of("lead"), None);
         assert_eq!(project_of("not-elsewhere").as_deref(), Some("other"));

@@ -91,6 +91,9 @@ pub(super) struct Session {
     last_flush: Option<Instant>,
 }
 
+/// The workspace a request names, once found.
+type FindingWorkspace = LocalFuture<anyhow::Result<Model<Workspace>>>;
+
 /// What a session acts on next.
 enum Input {
     Client(ClientMessage),
@@ -245,12 +248,12 @@ impl Session {
         match request {
             Request::WatchNavigation { watch, path, thread } => {
                 let found = this.borrow_mut().begin_navigation_watch(watch, &path, thread);
-                Self::answer_with(this, id, found, move |session, found| session.watch_navigation(watch, &path, found));
+                Self::answer_with(this, id, found, move |session, found| session.watch_navigation(watch, found));
             }
             Request::WatchTerminal { watch, path, thread, tab } => {
                 let found = this.borrow_mut().begin_terminal_watch(watch, &path, thread);
                 match found {
-                    Ok(found) => Self::answer_with(this, id, found, move |session, found| session.watch_terminal(watch, &path, found, &tab)),
+                    Ok(found) => Self::answer_with(this, id, found, move |session, found| session.watch_terminal(watch, found, &tab)),
                     Err(error) => this.borrow().respond(id, Err(error)),
                 }
             }
@@ -264,8 +267,10 @@ impl Session {
             }
             Request::Attach { path } => Self::answer(this, id, |session| session.attach(path)),
             Request::AttachThread { project_path, thread_id, expected_revision } => {
-                let found = this.borrow().binding_of(&project_path, thread_id, expected_revision);
-                Self::answer_with(this, id, found, |session, found| session.attach_bound(&found?));
+                let found = this.borrow().thread_workspace(&project_path, thread_id, expected_revision);
+                Self::answer_with(this, id, found, move |session, found| {
+                    Ok(Response::Attached { workspace: session.subscribe(&found?), revision: Some(expected_revision) })
+                });
             }
             Request::Detach { workspace } => Self::answer(this, id, |session| {
                 session.detach(workspace);

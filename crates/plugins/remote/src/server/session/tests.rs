@@ -233,20 +233,16 @@ fn two_clients_attach_different_threads_without_changing_what_shows_here() {
     let tools = Rc::new(Threads(vec![own_notebook("t1", &dir), own_notebook("t2", &dir), own_notebook("elsewhere", &dir.join("other"))]));
     let session = || Session::new(ide.downgrade(), smol::channel::unbounded().0, tools.clone(), Hosts::default());
     let attach = |session: &mut Session, thread: &str| {
-        let binding = runtime::block_on(session.binding_of(&dir, thread.into(), 1))?;
-        match session.attach_bound(&binding)? {
-            Response::Attached { workspace, revision } => Ok((workspace, revision)),
-            _ => anyhow::bail!("not attached"),
-        }
+        let workspace = runtime::block_on(session.thread_workspace(&dir, thread.into(), 1))?;
+        anyhow::Ok(session.subscribe(&workspace))
     };
     let (mut one, mut two) = (session(), session());
     let shown = ide.read().active();
 
-    let (first, revision) = attach(&mut one, "t1").unwrap();
-    let (second, _) = attach(&mut two, "t2").unwrap();
-    assert_eq!(revision, Some(1));
+    let first = attach(&mut one, "t1").unwrap();
+    let second = attach(&mut two, "t2").unwrap();
     assert_ne!(first, second);
-    assert_eq!(attach(&mut one, "t1").unwrap().0, first, "the thread's workspace opened twice");
+    assert_eq!(attach(&mut one, "t1").unwrap(), first, "the thread's workspace opened twice");
     one.detach(first);
     assert!(one.attached.contains_key(&first), "detaching one attach stopped the other");
     one.detach(first);
@@ -261,6 +257,34 @@ fn two_clients_attach_different_threads_without_changing_what_shows_here() {
     assert!(refusal(attach(&mut one, "unknown")).contains("no project's workspace"));
     let closed = runtime::block_on(two.binding_of(&dir.join("closed"), "t2".into(), 1));
     assert!(refusal(closed).contains("No project"));
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[test]
+fn a_watch_that_ends_while_its_workspace_is_looked_up_follows_nothing() {
+    let dir = std::env::temp_dir().join(format!("code-code-host-watch-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    std::fs::create_dir_all(&dir).unwrap();
+    let dir = paths::canonical(&dir).unwrap();
+    std::fs::write(dir.join(fixture::MARKER), "").unwrap();
+    let ide = Ide::in_memory(Plugins::new(vec![Box::new(NotebookPlugin)], Vec::new()));
+    ide.update(|ide| ide.open_project(dir.clone())).unwrap();
+    let tools = Rc::new(Threads(vec![own_notebook("t1", &dir)]));
+    let mut session = Session::new(ide.downgrade(), smol::channel::unbounded().0, tools, Hosts::default());
+    let thread = || Some(("t1".to_string(), 1));
+
+    let finding = session.begin_terminal_watch(7, &dir, thread()).unwrap();
+    session.terminals.remove(&7);
+    let found = runtime::block_on(finding);
+    assert!(found.is_ok(), "the thread's workspace was not found");
+    assert!(refusal(session.watch_terminal(7, found, "none")).contains("cancelled"));
+    assert!(session.terminals.is_empty());
+
+    let finding = session.begin_navigation_watch(8, &dir, thread());
+    session.unwatch_navigation(8);
+    let found = runtime::block_on(finding);
+    assert!(refusal(session.watch_navigation(8, found)).contains("cancelled"));
+    assert!(session.navigation.is_none());
     let _ = std::fs::remove_dir_all(&dir);
 }
 
@@ -304,8 +328,8 @@ fn close_hidden_workspace(how: ReviewedClose, expected: &str) {
     let file = dir.join("note.txt");
     std::fs::write(&file, "original").unwrap();
     let ide = Ide::in_memory(Plugins::new(vec![Box::new(NotebookPlugin)], Vec::new()));
-    let index = ide.update(|ide| ide.open_project(dir.clone())).unwrap().index;
-    let child = ide.update(|ide| ide.thread_workspace(index, &own_notebook("t1", &dir))).unwrap();
+    ide.update(|ide| ide.open_project(dir.clone())).unwrap();
+    let child = runtime::block_on(Ide::thread_workspace(&ide, own_notebook("t1", &dir))).unwrap();
     let write = |text: &str| child.update(|w| w.write_file(&file, text.into(), false, FrontendId::next())).unwrap();
     write("unsaved");
     let (out, _client) = smol::channel::unbounded();

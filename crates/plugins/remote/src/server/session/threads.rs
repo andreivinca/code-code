@@ -2,6 +2,7 @@
 
 use std::path::{Path, PathBuf};
 
+use code_code_core::Ide;
 use code_code_core::ide::ThreadBinding;
 use code_code_core::paths::same_path;
 use code_code_core::plugin::view::FormValues;
@@ -9,7 +10,7 @@ use code_code_core::runtime::LocalFuture;
 use code_code_remote_protocol::Response;
 use serde_json::Value;
 
-use super::Session;
+use super::{FindingWorkspace, Session};
 
 impl Session {
     /// What the chat's host here keeps of thread `thread`, which must work in a
@@ -29,13 +30,14 @@ impl Session {
         })
     }
 
-    /// Attach the workspace the thread of `binding` works in, opened if need be; its
-    /// project, which the client named, must still be open here.
-    pub(super) fn attach_bound(&mut self, binding: &ThreadBinding) -> anyhow::Result<Response> {
-        let ide = self.ide()?;
-        let ix = self.project_index(&ide, &binding.project)?;
-        let workspace = ide.update(|ide| ide.thread_workspace(ix, binding))?;
-        Ok(Response::Attached { workspace: self.subscribe(&workspace), revision: Some(binding.revision) })
+    /// The workspace of the project at `path` that `thread` works in, as
+    /// [`Self::binding_of`] finds where, opened if need be.
+    pub(super) fn thread_workspace(&self, path: &Path, thread: String, expected: u64) -> FindingWorkspace {
+        let (found, ide) = (self.binding_of(path, thread, expected), self.ide());
+        Box::pin(async move {
+            let binding = found.await?;
+            Ide::thread_workspace(&ide?, binding).await
+        })
     }
 
     /// The workspaces a new thread of the chat of the project at `path`, open here, can
