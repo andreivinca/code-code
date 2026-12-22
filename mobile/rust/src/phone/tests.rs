@@ -2,6 +2,7 @@
 
 mod changes;
 mod chat;
+mod data;
 mod drawer;
 mod files;
 mod machines;

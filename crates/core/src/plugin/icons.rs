@@ -5,7 +5,7 @@
 
 use serde::{Deserialize, Serialize};
 
-use super::ProjectPlugin;
+use super::{Capabilities, ProjectPlugin};
 
 /// A kind of project, as every program draws its projects.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -16,12 +16,16 @@ pub struct KindLook {
     pub icon: String,
     /// Its color as `0xRRGGBB`, its language's; `None` for the program's accent.
     pub color: Option<u32>,
+    /// What its projects have, which the pages shown of them follow. A code-code too old
+    /// to say it leaves its kinds as projects of files.
+    #[serde(default)]
+    pub capabilities: Capabilities,
 }
 
 impl KindLook {
     /// How the projects of `plugin` are drawn.
     pub fn of(plugin: &dyn ProjectPlugin) -> Self {
-        Self { kind: plugin.kind().to_string(), icon: plugin.icon().to_string(), color: plugin.color() }
+        Self { kind: plugin.kind().to_string(), icon: plugin.icon().to_string(), color: plugin.color(), capabilities: plugin.capabilities() }
     }
 }
 

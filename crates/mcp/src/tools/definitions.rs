@@ -931,7 +931,7 @@ impl Tool {
             Tool::GetTree => json!({
                 "name": name,
                 "title": "Get tree",
-                "description": "The tree a project shows in place of files, as its plugin gives it: the children of item (the top items when omitted), read the first time they are asked for. Each item has an id to pass back, its label, detail, kind (what it is, in the plugin's words) and the actions run_tree_action takes.",
+                "description": "The tree a project shows in place of files, as its plugin gives it: the children of item (the top items when omitted), read the first time they are asked for. Each item has an id to pass back, its label, detail, kind (what it is, in the plugin's words), icon (the shape it is drawn as) and the actions run_tree_action takes.",
                 "inputSchema": schema(json!({ "project": project(), "item": tree_item(), "timeout_seconds": timeout(defaults::TREE_TIMEOUT) }), &[]),
                 "annotations": { "readOnlyHint": true },
             }),
@@ -944,7 +944,7 @@ impl Tool {
             Tool::RunTreeAction => json!({
                 "name": name,
                 "title": "Run tree action",
-                "description": "Do one of the actions get_tree lists for a tree item, by the action's id or label. Waits until it is done; returns the views and documents it opened.",
+                "description": "Do one of the actions get_tree lists for a tree item, by the action's id or label. Waits until it is done; returns the views it opened and, in shows, the document it opened or showed again: a query (kind query, with how many results its run left; get_query reads it) or a view (kind view; get_view reads it).",
                 "inputSchema": schema(json!({
                     "project": project(),
                     "item": tree_item(),
@@ -993,6 +993,25 @@ impl Tool {
                 "description": "Choose the context an open query document runs in.",
                 "inputSchema": schema(json!({ "project": project(), "document": query_document(), "context": query_context() }), &["document", "context"]),
             }),
+            Tool::GetQuery => json!({
+                "name": name,
+                "title": "Get query",
+                "description": "An open query document: its text, the context it runs in, whether it runs now, the views its last run left under it (their rows with get_view) and, in error, why the project's last run or action failed. After run_query returned done false, this says when it is done.",
+                "inputSchema": schema(json!({ "project": project(), "document": query_document() }), &["document"]),
+                "annotations": { "readOnlyHint": true },
+            }),
+            Tool::SetQueryText => json!({
+                "name": name,
+                "title": "Set query text",
+                "description": "Replace the whole text of an open query document, as typing in its tab does. It runs with run_query.",
+                "inputSchema": schema(json!({ "project": project(), "document": query_document(), "text": { "type": "string", "description": "The query's new text." } }), &["document", "text"]),
+            }),
+            Tool::CloseQuery => json!({
+                "name": name,
+                "title": "Close query",
+                "description": "Close an open query document. Its text and its results are lost: a query is never saved.",
+                "inputSchema": schema(json!({ "project": project(), "document": query_document() }), &["document"]),
+            }),
             Tool::GetQueryCompletions => json!({
                 "name": name,
                 "title": "Get query completions",
@@ -1008,7 +1027,7 @@ impl Tool {
             Tool::ListViews => json!({
                 "name": name,
                 "title": "List views",
-                "description": "The grids and texts a project's plugin shows: in the editor (a table's rows to edit, its design) and under a query that ran (its results and messages). Each has the view name the view tools take, whether it is editable and how many rows changed without being applied.",
+                "description": "The grids and texts a project's plugin shows: in the editor (a table's rows to edit, its design) and under a query that ran (its results and messages). Each has the view name the view tools take, the document it shows in, whether it is editable and how many rows changed without being applied; active_document is the document the editor shows.",
                 "inputSchema": schema(json!({ "project": project() }), &[]),
                 "annotations": { "readOnlyHint": true },
             }),

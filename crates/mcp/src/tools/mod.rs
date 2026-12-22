@@ -131,6 +131,9 @@ pub enum Tool {
     CancelQuery,
     ListQueryContexts,
     SetQueryContext,
+    GetQuery,
+    SetQueryText,
+    CloseQuery,
     GetQueryCompletions,
     ListViews,
     GetView,
@@ -185,7 +188,7 @@ impl Tool {
             Tool::SelectTerminal | Tool::MoveTerminal | Tool::SelectTerminalText | Tool::SetBottomPanelVisibility => Class::TERMINALS.ui(),
             Tool::GetTree | Tool::RefreshTree | Tool::RunTreeAction => Class::TREE,
             Tool::OpenQuery | Tool::RunQuery | Tool::CancelQuery | Tool::ListQueryContexts | Tool::SetQueryContext
-            | Tool::GetQueryCompletions => Class::QUERIES,
+            | Tool::GetQuery | Tool::SetQueryText | Tool::CloseQuery | Tool::GetQueryCompletions => Class::QUERIES,
             Tool::ListViews | Tool::GetView | Tool::EditView | Tool::GetViewChanges | Tool::ApplyViewChanges | Tool::RefreshView
             | Tool::CloseView => Class::VIEWS,
             Tool::SelectView => Class::VIEWS.ui(),
@@ -304,8 +307,8 @@ mod tests {
             "get_chat_thread", "stop_chat", "set_chat_thread", "list_chat_models", "answer_chat_request",
             "manage_chat_queue", "retry_chat_turn", "get_chat_agent_info", "list_project_forms", "test_project_form",
             "create_project", "get_tree", "refresh_tree", "run_tree_action", "open_query", "run_query", "cancel_query",
-            "list_query_contexts", "set_query_context", "get_query_completions", "list_views", "get_view", "edit_view",
-            "get_view_changes", "apply_view_changes", "refresh_view", "select_view", "close_view",
+            "list_query_contexts", "set_query_context", "get_query", "set_query_text", "close_query", "get_query_completions",
+            "list_views", "get_view", "edit_view", "get_view_changes", "apply_view_changes", "refresh_view", "select_view", "close_view",
             "export_view", "edit_project", "publish_artifact", "list_artifacts", "get_artifact",
             "copy_to_clipboard",
         ];

@@ -133,7 +133,8 @@ pub trait ProjectPlugin {
 /// What the projects of a plugin have, said before any is open: whether they work in
 /// their folder's files, so Git and the Changes panel look there, and what they show
 /// besides, so agents are offered only the tools some kind of project takes.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default)]
 pub struct Capabilities {
     /// The project is its folder's files (`true` unless the plugin says otherwise); a
     /// folder of settings (a SQL server's) is not, even inside a Git repository.

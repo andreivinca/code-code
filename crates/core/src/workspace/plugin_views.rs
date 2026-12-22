@@ -42,6 +42,10 @@ pub struct PluginWork {
     pub pending: usize,
     /// Why the last task that ended failed; cleared when the next one starts.
     pub error: Option<String>,
+    /// The document the last item's action opened, or showed again; a task started since,
+    /// other than the run of the text it opened, clears it. An older code-code does not say it.
+    #[serde(default)]
+    pub shown: Option<DocumentId>,
 }
 
 /// How a change of an edited grid is asked for.
@@ -161,6 +165,8 @@ impl Workspace {
         let entry = entry.ok_or_else(|| anyhow::anyhow!("{} has no action {action}; it has: {}", tree_item.label, labels(&actions)))?;
         if let Some(ix) = entry.opens.as_deref().and_then(|key| self.docs.tabs.position(|doc| doc.plugin_key() == Some(key))) {
             self.activate_document(ix, true);
+            self.plugin_work.error = None;
+            self.plugin_work.shown = Some(self.docs[ix].id());
             self.changed();
             return Ok(());
         }
@@ -345,6 +351,7 @@ impl Workspace {
         let client = self.frontends.serving();
         self.plugin_work.pending += 1;
         self.plugin_work.error = None;
+        self.plugin_work.shown = None;
         runtime::spawn(async move {
             let result = work.await;
             let _ = this.update(|this| {
@@ -370,35 +377,40 @@ impl Workspace {
     }
 
     fn apply_effects(&mut self, effects: Vec<Effect>, source: Option<DocumentId>) {
-        let mut status = None;
+        let (mut status, mut shown) = (None, None);
         for effect in effects {
             match effect {
-                Effect::OpenView(view) => self.open_view(view),
-                Effect::OpenText { title, key, text, context, run } => {
-                    if let Err(error) = self.open_scratch(title, key, text, context, run) {
-                        self.report_error(format!("{error:#}"));
-                    }
-                }
+                Effect::OpenView(view) => shown = Some(self.open_view(view)),
+                Effect::OpenText { title, key, text, context, run } => match self.open_scratch(title, key, text, context, run) {
+                    Ok(id) => shown = Some(id),
+                    Err(error) => self.report_error(format!("{error:#}")),
+                },
                 Effect::Results(views) => self.show_results(views, source),
                 Effect::RefreshItem(item) => self.refresh_tree_item(item.as_deref()),
                 Effect::Status(text) => status = Some(text),
             }
         }
+        if shown.is_some() {
+            self.plugin_work.shown = shown;
+        }
         self.set_status(status.unwrap_or_default());
     }
 
-    /// Show `view` in an editor tab: the open one with its key, else a new one.
-    fn open_view(&mut self, view: View) {
+    /// Show `view` in an editor tab: the open one with its key, else a new one. Its document.
+    fn open_view(&mut self, view: View) -> DocumentId {
         if let Some(ix) = self.docs.tabs.position(|doc| doc.view().is_some_and(|open| open.key == view.key)) {
             if let Content::View(open) = self.docs[ix].content_mut() {
                 *open = view;
             }
             self.activate_document(ix, true);
-            return;
+            return self.docs[ix].id();
         }
         let path = self.project.as_ref().map(|project| project.dir().join(&view.key)).unwrap_or_default();
-        let ix = self.docs.tabs.push(Document::of_view(path, view));
+        let doc = Document::of_view(path, view);
+        let id = doc.id();
+        let ix = self.docs.tabs.push(doc);
         self.activate_document(ix, true);
+        id
     }
 
     /// Show the results of a run under the document `source` it ran, in place of its

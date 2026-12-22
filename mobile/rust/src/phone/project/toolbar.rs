@@ -14,18 +14,29 @@ use crate::phone::colors::Palette;
 /// The most a badge counts; above it, it says "99+".
 const MOST_COUNTED: u32 = 99;
 
-const TOOLBAR_ITEMS: [(Page, &str, &str, IconName); 4] = [
-    (Page::Explorer, "explorer", "Explorer", IconName::FolderTree),
-    (Page::Changes, "changes", "Changes", IconName::GitCompare),
-    (Page::Run, "run", "Run", IconName::Play),
-    (Page::Chat, "chat", "Chat", IconName::MessageSquare),
-];
-
 impl Page {
+    /// Its tab in the bar: its name, its label and its icon.
+    fn tab(self) -> (&'static str, &'static str, IconName) {
+        match self {
+            Page::Explorer => ("explorer", "Explorer", IconName::FolderTree),
+            Page::Changes => ("changes", "Changes", IconName::GitCompare),
+            Page::Run => ("run", "Run", IconName::Play),
+            Page::Data => ("data", "Data", IconName::Database),
+            Page::Query => ("query", "Query", IconName::FileCode),
+            Page::Results => ("results", "Results", IconName::Table),
+            Page::Chat => ("chat", "Chat", IconName::MessageSquare),
+        }
+    }
+
     /// The composer may keep focus after Android dismisses the keyboard.
     /// Use the IME inset so the toolbar returns as soon as the keyboard closes.
     fn shows_toolbar(self, thread_open: bool, keyboard_height: Pixels) -> bool {
-        self != Page::Chat || (thread_open && keyboard_height <= Pixels::ZERO)
+        let keyboard_closed = keyboard_height <= Pixels::ZERO;
+        match self {
+            Page::Chat => thread_open && keyboard_closed,
+            Page::Query => keyboard_closed,
+            _ => true,
+        }
     }
 }
 
@@ -47,7 +58,9 @@ impl ProjectScreen {
         let reserved = px(2. * TOOLBAR_MARGIN + 2. * PADDING * SCALE);
         let width = (available - reserved).clamp(px(0.), px(400.));
 
-        let pages = TOOLBAR_ITEMS.into_iter().enumerate().map(|(index, (destination, name, label, icon))| {
+        let shown = self.pages(cx);
+        let pages = shown.iter().enumerate().map(|(index, &destination)| {
+            let (name, label, icon) = destination.tab();
             let id = ElementId::NamedChild(ElementId::from("project-pages").into(), name.into());
             let selected = destination == self.page;
             let color = if selected {
@@ -69,7 +82,7 @@ impl ProjectScreen {
             };
             let tab = Tab::new(id.clone())
                 .accessibility_label(label)
-                .set_position(index + 1, TOOLBAR_ITEMS.len())
+                .set_position(index + 1, shown.len())
                 .selected(selected)
                 .flex_1()
                 .min_w_0()
@@ -111,6 +124,8 @@ mod tests {
         assert!(Page::Chat.shows_toolbar(true, px(0.)));
         assert!(!Page::Chat.shows_toolbar(true, px(280.)));
         assert!(Page::Explorer.shows_toolbar(false, px(280.)));
+        assert!(Page::Query.shows_toolbar(false, px(0.)));
+        assert!(!Page::Query.shows_toolbar(false, px(280.)));
     }
 
     #[test]

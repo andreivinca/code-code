@@ -193,7 +193,10 @@ impl ScriptedMachine {
                 state.shells.retain(|shell| shell.id != id);
                 Ok(json!({ "closed": { "id": id } }))
             }
-            _ => Err(anyhow!("No tool {name} here")),
+            _ => match state.server.tool(name, args) {
+                Some(answer) => answer,
+                None => Err(anyhow!("No tool {name} here")),
+            },
         }
     }
 }

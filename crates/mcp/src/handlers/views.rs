@@ -10,9 +10,10 @@ use code_code_core::handle::WorkspaceHandle;
 use code_code_core::plugin::export::ExportFormat;
 use code_code_core::plugin::view::{Grid, ItemAction, TreeNode, View, ViewBody};
 use code_code_core::runtime::Model;
-use code_code_core::workspace::{GridEdit, Unsaved, ViewTarget, Workspace, WorkspaceState, result_view_id};
+use code_code_core::workspace::{Document, GridEdit, Unsaved, ViewTarget, Workspace, WorkspaceState, result_view_id};
 use serde_json::{Value, json};
 
+use super::editing::line_feeds;
 use super::{AGENTS, Target, timeout, wait_until};
 use crate::tools::{defaults, field_text};
 use crate::{Tool, ToolArgs};
@@ -46,7 +47,22 @@ pub(super) async fn run_tree_action(target: &Target, args: &ToolArgs) -> anyhow:
     let done = wait_for_plugin(&workspace, timeout(args, defaults::VIEW_TIMEOUT)).await;
     let w = workspace.read();
     let opened: Vec<Value> = view_targets(&w).into_iter().filter(|target| !before.contains(target)).filter_map(|target| view_summary(&w, target)).collect();
-    Ok(json!({ "done": done, "error": w.plugin_work().error, "opened": opened, "active_document": w.docs().active().map(|doc| doc.title.clone()), "status": w.status() }))
+    Ok(json!({
+        "done": done,
+        "error": w.plugin_work().error,
+        "opened": opened,
+        "shows": shown_json(&w),
+        "active_document": w.docs().active().map(|doc| doc.title.clone()),
+        "status": w.status(),
+    }))
+}
+
+/// The document the last tree item's action opened or showed again: a query, and how many
+/// results its run gave, or a view.
+fn shown_json(w: &Workspace) -> Option<Value> {
+    let doc = w.document(w.plugin_work().shown?)?;
+    let kind = doc.view().map_or("query", |_| "view");
+    Some(json!({ "document": doc.title, "kind": kind, "results": doc.results().len() }))
 }
 
 /// Run a query document, or `text` in `context`, and answer its results once it is done.
@@ -113,6 +129,38 @@ pub(super) fn set_query_context(target: &Target, args: &ToolArgs) -> anyhow::Res
     Ok(json!({ "document": args.required_text("document")?, "context": context }))
 }
 
+/// An open query: its text, whether it runs, and what its last run left.
+pub(super) fn get_query(target: &Target, args: &ToolArgs) -> anyhow::Result<Value> {
+    let workspace = target.workspace()?;
+    let w = workspace.read();
+    let doc = query(&w, args.required_text("document")?)?;
+    let results: Vec<Value> = doc.results().iter().filter_map(|result| view_summary(&w, ViewTarget::Result(result.id))).collect();
+    Ok(json!({
+        "document": doc.title,
+        "context": doc.context(),
+        "text": doc.text(),
+        "running": w.running().is_some_and(|running| running.source == Some(doc.id())),
+        "results": results,
+        "error": w.plugin_work().error,
+    }))
+}
+
+/// Replace a query's whole text, as an editor of it does.
+pub(super) fn set_query_text(target: &Target, args: &ToolArgs) -> anyhow::Result<Value> {
+    let workspace = target.workspace()?;
+    let text = line_feeds(args.required_string("text")?);
+    let (id, title) = query_named(&workspace, args)?;
+    workspace.update(|w| w.set_document_text(id, text, *AGENTS));
+    Ok(json!({ "document": title }))
+}
+
+pub(super) fn close_query(target: &Target, args: &ToolArgs) -> anyhow::Result<Value> {
+    let workspace = target.workspace()?;
+    let (id, title) = query_named(&workspace, args)?;
+    workspace.update(|w| w.close_document(id, Unsaved::Keep, *AGENTS))?;
+    Ok(json!({ "closed": title }))
+}
+
 /// What may be typed at a place of a query.
 pub(super) async fn get_query_completions(target: &Target, args: &ToolArgs) -> anyhow::Result<Value> {
     let workspace = target.workspace()?;
@@ -132,7 +180,7 @@ pub(super) fn list_views(target: &Target) -> anyhow::Result<Value> {
     let workspace = target.workspace()?;
     let w = workspace.read();
     let views: Vec<Value> = view_targets(&w).into_iter().filter_map(|target| view_summary(&w, target)).collect();
-    Ok(json!({ "views": views }))
+    Ok(json!({ "views": views, "active_document": w.docs().active().map(|doc| doc.title.clone()) }))
 }
 
 /// A view's rows (from `offset`, at most `limit`) or text.
@@ -308,6 +356,7 @@ fn node_json(node: &TreeNode) -> Value {
         "label": node.item.label,
         "detail": node.item.detail,
         "kind": node.item.kind,
+        "icon": node.item.icon,
         "expandable": node.item.expandable,
         "actions": node.actions.iter().map(action_json).collect::<Vec<_>>(),
     })
@@ -365,6 +414,15 @@ fn view_targets(w: &Workspace) -> Vec<ViewTarget> {
     documents.chain(results).collect()
 }
 
+/// The title of the document `target` shows in: the query whose run made it, or its own.
+fn shown_in(w: &Workspace, target: ViewTarget) -> Option<String> {
+    let id = match target {
+        ViewTarget::Document(id) => id,
+        ViewTarget::Result(id) => result_place(w, id).ok()?.0,
+    };
+    w.document(id).map(|doc| doc.title.clone())
+}
+
 /// The query whose run made result `id`, and the result's index among its results.
 fn result_place(w: &Workspace, id: u64) -> anyhow::Result<(DocumentId, usize)> {
     w.docs().iter().find_map(|doc| Some((doc.id(), doc.results().position(|result| result.id == id)?))).ok_or_else(|| anyhow::anyhow!("The view closed"))
@@ -393,6 +451,19 @@ fn document(w: &Workspace, name: &str) -> anyhow::Result<DocumentId> {
     doc.map(|doc| doc.id()).ok_or_else(|| anyhow::anyhow!("No document {name} is open; list_query_contexts lists the queries"))
 }
 
+/// The query of this name, by its title.
+fn query<'a>(w: &'a Workspace, name: &str) -> anyhow::Result<&'a Document> {
+    let doc = w.docs().iter().filter(|doc| doc.is_scratch()).find(|doc| doc.title.eq_ignore_ascii_case(name));
+    doc.ok_or_else(|| anyhow::anyhow!("No query {name} is open; list_query_contexts lists the queries"))
+}
+
+/// The query a call's `document` names, and its title.
+fn query_named(workspace: &Model<Workspace>, args: &ToolArgs) -> anyhow::Result<(DocumentId, String)> {
+    let w = workspace.read();
+    let doc = query(&w, args.required_text("document")?)?;
+    Ok((doc.id(), doc.title.clone()))
+}
+
 /// What list_views says of a view.
 fn view_summary(w: &Workspace, target: ViewTarget) -> Option<Value> {
     let view = w.view_at(target)?;
@@ -404,6 +475,7 @@ fn view_summary(w: &Workspace, target: ViewTarget) -> Option<Value> {
     Some(json!({
         "view": view_name(w, target),
         "title": view.title,
+        "document": shown_in(w, target),
         "place": place,
         "kind": grid.map_or("text", |_| "grid"),
         "rows": grid.map(|grid| grid.rows.len()),

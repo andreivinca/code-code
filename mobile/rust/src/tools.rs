@@ -1,6 +1,9 @@
 //! The machine's code-code tools the phone's Explorer, Changes, Files
 //! and Run pages use, typed, and bounded so that a large project sends little;
 //! each on a project there or on the workspace a thread of its chat works in.
+//! [`data`] has those of a project that is a server.
+
+pub mod data;
 
 use std::path::PathBuf;
 

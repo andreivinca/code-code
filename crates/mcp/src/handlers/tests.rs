@@ -1,6 +1,8 @@
 //! Where calls go and what they may touch: projects of several machines, the workspace a
 //! thread's agent works in, and files outside it.
 
+mod data;
+
 use std::path::{Path, PathBuf};
 
 use code_code_chat::bindings::ThreadRecord;

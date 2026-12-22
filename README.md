@@ -206,6 +206,7 @@ MCP Server URL). The port is `mcp_port` in `%APPDATA%\code-code\state.json`.
 | `list_project_forms` / `test_project_form` / `create_project` | The projects added from a form (a SQL server) / try a server's connection / add it |
 | `get_tree` / `refresh_tree` / `run_tree_action` | A SQL server's databases, tables, views, procedures, functions, columns, keys and indexes / read them again / Select Top 1000, Edit Top 200, Design, Script as... |
 | `open_query` / `run_query` / `cancel_query` | Open a query tab / run SQL (or a query's selection) and read its results / stop it |
+| `get_query` / `set_query_text` / `close_query` | An open query's text, results and whether it runs / replace its text / close it |
 | `list_query_contexts` / `set_query_context` / `get_query_completions` | The databases a query runs in / choose one / what its autocomplete offers |
 | `list_views` / `get_view` / `select_view` / `close_view` | Results, a table's rows and its design as grids / read one / show or close one |
 | `edit_view` / `get_view_changes` / `apply_view_changes` / `refresh_view` | Edit a table's rows or design as the grid does / the statements it would run / apply them, all or none / read it again |

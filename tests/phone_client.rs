@@ -10,6 +10,8 @@ use std::path::{Path, PathBuf};
 use std::process::Stdio;
 use std::time::Duration;
 
+use code_code_core::plugin::Capabilities;
+use code_code_core::plugin::view::FormValues;
 use code_code_remote_client::{Event, Session, calls};
 use tokio::process::{Child, Command};
 use tokio::sync::mpsc::UnboundedReceiver;
@@ -258,6 +260,28 @@ async fn the_phone_runs_the_tools_of_a_computer() {
     let listed = session.call(calls::tool("list_projects", serde_json::json!({}))).await.unwrap();
     assert!(listed.to_string().contains("api"), "{listed}");
     assert!(session.call(calls::tool("no_such_tool", serde_json::json!({}))).await.is_err());
+}
+
+/// The phone knows a SQL server's pages from what the computer says as it connects. A
+/// query is opened, written, read and closed there with the phone's tools, though no
+/// server answers at the address.
+#[tokio::test]
+async fn the_phone_writes_a_query_of_a_sql_server() {
+    use serde_json::json;
+    let computer = Computer::start().await;
+    let (session, _, _relay) = computer.connect().await;
+    let look = session.welcome().looks.iter().find(|look| look.kind == "sql").unwrap();
+    assert_eq!(look.capabilities, Capabilities { files: false, tree: true, runs_text: true });
+
+    let values = FormValues::from([("name".into(), "shop".into()), ("connection_string".into(), "postgres://app@127.0.0.1:1/shop".into())]);
+    let project = session.call(calls::create_project("sql".into(), values)).await.unwrap().path;
+    let opened = session.call(calls::tool("open_query", json!({ "project": project }))).await.unwrap();
+    let document = &opened["document"];
+    session.call(calls::tool("set_query_text", json!({ "project": project, "document": document, "text": "select 1" }))).await.unwrap();
+    let query = session.call(calls::tool("get_query", json!({ "project": project, "document": document }))).await.unwrap();
+    assert_eq!((&query["text"], &query["running"]), (&json!("select 1"), &json!(false)));
+    session.call(calls::tool("close_query", json!({ "project": project, "document": document }))).await.unwrap();
+    assert!(session.call(calls::tool("get_query", json!({ "project": project, "document": document }))).await.is_err());
 }
 
 /// A jump addresses the caller even when another device most recently

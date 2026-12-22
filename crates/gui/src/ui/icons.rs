@@ -179,7 +179,7 @@ mod tests {
     #[test]
     fn the_kinds_of_project_are_drawn_as_their_plugins_say() {
         use gpui_kit::AssetSource as _;
-        let look = super::KindLook { kind: "fortran".into(), icon: "<svg/>".into(), color: None };
+        let look = super::KindLook { kind: "fortran".into(), icon: "<svg/>".into(), color: None, capabilities: Default::default() };
         let assets = super::AppAssets::new(std::slice::from_ref(&look));
         assert_eq!(assets.load(&super::kinds::asset("fortran")).unwrap().as_deref(), Some("<svg/>".as_bytes()));
         assert!(assets.load(&super::kinds::asset("cobol")).is_err());

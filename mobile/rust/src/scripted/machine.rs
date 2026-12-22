@@ -6,6 +6,7 @@
 //! all of the phone runs as it will with one, without SSH or a computer.
 
 mod serve;
+mod server;
 mod terminals;
 #[cfg(test)]
 mod tests;
@@ -20,7 +21,7 @@ use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
 use anyhow::{Result, anyhow, bail};
-use code_code_core::plugin::FOLDER_KIND;
+use code_code_core::plugin::{Capabilities, FOLDER_KIND};
 use code_code_core::plugin::icons::KindLook;
 use code_code_core::plugin::remote::RemoteProjectInfo;
 use code_code_remote_client::ssh::{PasswordNeeded, Reached, Untrusted};
@@ -36,6 +37,7 @@ use crate::machine::Dial;
 use crate::profiles::Profile;
 #[cfg(test)]
 use serve::say;
+use server::Server;
 use terminals::Shell;
 
 /// The fingerprint of the machine's host key, trusted on the first connection.
@@ -111,6 +113,8 @@ struct State {
     held: HashMap<String, Arc<Notify>>,
     /// The projects reviewed to close by, by the review's id: nothing is unsaved in them.
     reviews: HashMap<u64, PathBuf>,
+    /// What the SQL servers its form adds hold.
+    server: Server,
     /// Whether `get_git_changes` gives no versions to revert by, as a
     /// code-code from before them.
     #[cfg(test)]
@@ -152,6 +156,7 @@ impl ScriptedMachine {
             calls: HashMap::new(),
             held: HashMap::new(),
             reviews: HashMap::new(),
+            server: Server::default(),
             #[cfg(test)]
             omit_versions: false,
         };
@@ -274,6 +279,18 @@ impl ScriptedMachine {
     #[cfg(test)]
     pub fn typed(&self, id: &str) -> Option<Vec<String>> {
         self.inner.lock().shells.iter().find(|shell| shell.id == id).map(|shell| shell.typed.clone())
+    }
+
+    /// The text of the query titled `document`, if it is open on its server.
+    #[cfg(test)]
+    pub fn query_text(&self, document: &str) -> Option<String> {
+        self.inner.lock().server.text(document)
+    }
+
+    /// Change the text of the query titled `document`, as an agent there does.
+    #[cfg(test)]
+    pub fn write_query(&self, document: &str, text: &str) {
+        self.inner.lock().server.write(document, text);
     }
 
     #[cfg(test)]
@@ -405,8 +422,9 @@ fn project(dir: &Path) -> RemoteProjectInfo {
 /// as a machine with those plugins would say.
 fn looks() -> Vec<KindLook> {
     let square = r##"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><rect x="4" y="4" width="16" height="16" rx="3"/></svg>"##;
-    let look = |kind: &str, color: Option<u32>| KindLook { kind: kind.to_owned(), icon: square.to_owned(), color };
-    vec![look(API_KIND, Some(0xe8936f)), look(PACKAGE_KIND, Some(0x8fcf6e)), look(SOLUTION_KIND, None), look(SQL_KIND, None)]
+    let look = |kind: &str, color: Option<u32>| KindLook { kind: kind.to_owned(), icon: square.to_owned(), color, capabilities: Capabilities::default() };
+    let server = KindLook { capabilities: Capabilities { files: false, tree: true, runs_text: true }, ..look(SQL_KIND, None) };
+    vec![look(API_KIND, Some(0xe8936f)), look(PACKAGE_KIND, Some(0x8fcf6e)), look(SOLUTION_KIND, None), server]
 }
 
 /// The project the folder or solution file at `path` opens as, as code-code

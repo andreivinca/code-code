@@ -12,6 +12,8 @@ use agent_chat_connect::{Link, Linked, Stream, Where};
 use agent_chat_ui::host::Runtime;
 use anyhow::{Context as _, Result, anyhow};
 use code_code_core::events::Question;
+use code_code_core::plugin::Capabilities;
+use code_code_core::plugin::icons::KindLook;
 use code_code_core::plugin::remote::RemoteProjectInfo;
 use code_code_remote_client::ssh::{self, Credentials, DeviceKey, PasswordNeeded, Reached, Untrusted};
 use code_code_remote_client::{Event, Session, calls};
@@ -191,6 +193,8 @@ pub struct Machine {
     connection: Connection,
     /// The session chats open through, while connected.
     current: watch::Sender<Option<Session>>,
+    /// The kinds of project its code-code opens, as it said when it last connected.
+    kinds: Vec<KindLook>,
     /// What was asked and answered last on the way to the connection being made.
     answered: Option<String>,
     /// The failed tries since the last connection, which make the wait longer.
@@ -222,6 +226,7 @@ impl Machine {
             runtime,
             connection: Connection::Connecting { banner: None },
             current: watch::Sender::new(None),
+            kinds: Vec::new(),
             answered: None,
             failures: 0,
             task: None,
@@ -278,6 +283,12 @@ impl Machine {
     /// The session the machine is connected through now, if it is.
     pub fn session(&self) -> Option<Session> {
         self.current.borrow().clone()
+    }
+
+    /// What its projects of `kind` have, as its code-code said when it last connected:
+    /// files alone, while it did not say.
+    pub fn capabilities(&self, kind: &str) -> Capabilities {
+        self.kinds.iter().find(|known| known.kind == kind).map(|known| known.capabilities).unwrap_or_default()
     }
 
     /// Where chats find the agents' host of this machine: through whichever
@@ -483,7 +494,8 @@ impl Machine {
     /// The connection came up and its code-code listed `projects` and the `machines` it added.
     fn connected(&mut self, session: Session, projects: Vec<RemoteProjectInfo>, machines: Vec<String>, cx: &mut Context<Self>) {
         self.failures = 0;
-        assets::learn(&session.welcome().looks);
+        self.kinds = session.welcome().looks.clone();
+        assets::learn(&self.kinds);
         self.current.send_replace(Some(session.clone()));
         self.connection = Connection::Connected { session, projects, machines };
         cx.notify();

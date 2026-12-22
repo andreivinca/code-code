@@ -2,6 +2,7 @@
 //! tap in groups, cards of fields, notes, a bottom bar and the screen's frame,
 //! measured as Sabra2's.
 
+mod data;
 mod forms;
 mod navigation;
 mod project;
@@ -13,6 +14,7 @@ use gpui_kit::{AnyElement, App, ClickEvent, Div, ElementId, FontWeight, Hsla, In
 use crate::phone::colors::Palette;
 
 pub(super) use code_code_touch_kit::icon_segments;
+pub(super) use self::data::{Pill, item_icon, item_shape, pill, pills};
 pub(super) use self::forms::{action, actions, card, choice, code, field, group_label, main_button, switch_field};
 pub(super) use self::navigation::{app_bar, back, header, header_button, icon_action, round_button};
 pub(super) use self::project::{disclosure, folder_icon, tile, tree, tree_row};

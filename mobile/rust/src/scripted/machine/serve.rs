@@ -269,6 +269,7 @@ impl ScriptedMachine {
             Request::CreateProject { kind, values } if kind == SQL_KIND => {
                 let name = values.get("name").cloned().unwrap_or_default();
                 let added = RemoteProjectInfo { path: self.inner.home.join(format!("{name}.sqlserver")), dir: self.inner.home.clone(), name, kind: SQL_KIND.into(), detail: String::new() };
+                std::fs::write(&added.path, "{}")?;
                 state.projects.push(added.clone());
                 state.tell_watchers();
                 Ok(Response::Project(added))

@@ -1,10 +1,12 @@
 //! A project opens on its list of threads. A thread has Artifacts in its
 //! header and project icons below its composer. Explorer, Changes and
-//! Run use the thread's workspace. The machine's Lead has only its chat.
+//! Run use the thread's workspace, as do the pages a server of data has in
+//! their place ([`data`]). The machine's Lead has only its chat.
 
 mod branches;
 mod changes;
 mod chat;
+mod data;
 mod explorer;
 mod route;
 mod run;
@@ -15,6 +17,7 @@ use std::time::Duration;
 use agent_chat_ui::chat::ChatView;
 use agent_chat_ui::store::{AppStore, ProjectGit, ProjectPage};
 use code_code_core::plugin::remote::RemoteProjectInfo;
+use code_code_remote_client::Session;
 use code_code_touch_kit::with_rem_size;
 use gpui_kit::component::v_flex;
 use gpui_kit::{AnyElement, App, AppContext as _, Context, ElementId, Entity, EventEmitter, InteractiveElement as _, IntoElement, ParentElement as _, Pixels, Render, Styled as _, Task, TestSupportExt as _, Window, div, px};
@@ -23,6 +26,7 @@ use loft_protocol::ThreadId;
 
 use self::changes::ChangesView;
 use self::chat::Chat;
+use self::data::DataPages;
 use self::explorer::ExplorerView;
 use self::route::Route;
 use self::run::RunView;
@@ -48,9 +52,21 @@ pub enum Page {
     Explorer,
     Changes,
     Run,
+    /// The tree of a server of data: its databases, their tables.
+    Data,
+    /// A query of a server of data.
+    Query,
+    /// What the queries of a server of data returned, and the rows opened from its tree.
+    Results,
 }
 
 impl Page {
+    /// The pages of a project of files, in the order of the bar.
+    const OF_FILES: [Page; 4] = [Page::Explorer, Page::Changes, Page::Run, Page::Chat];
+
+    /// The pages of a project that is a server of data.
+    const OF_DATA: [Page; 4] = [Page::Data, Page::Query, Page::Results, Page::Chat];
+
     /// The page that shows `page` of a project.
     fn of(page: ProjectPage) -> Self {
         match page {
@@ -89,6 +105,9 @@ pub struct ProjectScreen {
     /// screen is seen.
     counting: Option<Task<()>>,
     navigation: Option<Task<()>>,
+    /// The machine's connection as last heard of: through a new one, what a page of data
+    /// shows is read again, as what is done on it goes through the connection it was read by.
+    session: Option<Session>,
     /// The artifact being read, to open in the browser; a newer one replaces it.
     opening: Option<Task<()>>,
 }
@@ -99,6 +118,7 @@ struct Tools {
     explorer: Option<Entity<ExplorerView>>,
     changes: Option<Entity<ChangesView>>,
     run: Option<Entity<RunView>>,
+    data: DataPages,
 }
 
 impl EventEmitter<Ask> for ProjectScreen {}
@@ -108,18 +128,23 @@ impl PhoneScreen for ProjectScreen {
 
     fn set_visible(&mut self, visible: bool, cx: &mut Context<Self>) {
         self.visible = visible;
-        self.follow_run(cx);
+        self.tell_shown(cx);
         self.counting = visible.then(|| self.count_changes(cx)).flatten();
         self.navigation = self.target().filter(|_| visible).map(|target| follow_navigation(&self.machine, target, cx));
     }
 
-    /// Explorer clears the query before going up a folder. From its
-    /// top, and from the other pages, Back goes to the chat. A thread of the
-    /// chat goes back to its list of threads.
+    /// Explorer clears the query before going up a folder, and a server's tree
+    /// its filter before going up a level; a row of Results shown whole goes back to
+    /// its grid. From their top, and from the other pages, Back goes to the chat. A
+    /// thread of the chat goes back to its list of threads.
     fn go_back(&mut self, window: &mut Window, cx: &mut Context<Self>) -> bool {
-        if let (Some(explorer), Page::Explorer) = (&self.tools.explorer, self.page)
-            && explorer.update(cx, |explorer, cx| explorer.go_up(window, cx))
-        {
+        let went_up = match self.page {
+            Page::Explorer => self.tools.explorer.as_ref().is_some_and(|explorer| explorer.update(cx, |explorer, cx| explorer.go_up(window, cx))),
+            Page::Data => self.tools.data.tree.as_ref().is_some_and(|tree| tree.update(cx, |tree, cx| tree.go_up(window, cx))),
+            Page::Results => self.tools.data.results.as_ref().is_some_and(|results| results.update(cx, |results, cx| results.close_row(cx))),
+            Page::Chat | Page::Changes | Page::Run | Page::Query => false,
+        };
+        if went_up {
             return true;
         }
         if self.page != Page::Chat {
@@ -146,11 +171,12 @@ impl ProjectScreen {
     }
 
     /// `project` of `machine`, on its chat, where its agents work in its
-    /// folder, its threads kept in `chats`; its explorer, changes and
-    /// run in the bar.
+    /// folder, its threads kept in `chats`; its other pages in the bar.
     pub(super) fn project(machine: Entity<Machine>, project: RemoteProjectInfo, chats: SharedChats, draft: Option<Draft>, window: &mut Window, cx: &mut Context<Self>) -> Self {
         let key = ChatKey::project(machine.read(cx).id(), &project);
-        let mut screen = Self::new(machine, key, Some(project), chats);
+        cx.observe_in(&machine, window, |screen, _, window, cx| screen.follow_machine(window, cx)).detach();
+        let session = machine.read(cx).session();
+        let mut screen = Self { session, ..Self::new(machine, key, Some(project), chats) };
         screen.open_chat(draft, window, cx);
         screen
     }
@@ -172,18 +198,48 @@ impl ProjectScreen {
             git: None,
             counting: None,
             navigation: None,
+            session: None,
             opening: None,
         }
     }
 
-    /// Show `page`, made the first time, its view loading what it shows; while
-    /// the pages act nowhere, it says why. The Lead shows only its chat.
-    fn show(&mut self, page: Page, window: &mut Window, cx: &mut Context<Self>) {
-        let (machine, target) = (self.machine.clone(), self.target());
-        self.page = match self.project {
-            Some(_) => page,
-            None => Page::Chat,
+    /// The pages it has, as what its project's kind has on its machine asks; the Lead has
+    /// only its chat.
+    fn pages(&self, cx: &App) -> &'static [Page] {
+        let Some(project) = &self.project else {
+            return &[Page::Chat];
         };
+        let has = self.machine.read(cx).capabilities(&project.kind);
+        match has.tree || has.runs_text {
+            true => &Page::OF_DATA,
+            false => &Page::OF_FILES,
+        }
+    }
+
+    /// The machine connected, or was lost: the pages of the project may only now be
+    /// known, and a page of data is read again through a new connection.
+    fn follow_machine(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if !self.pages(cx).contains(&self.page) {
+            self.show(Page::Chat, window, cx);
+        }
+        let session = self.machine.read(cx).session();
+        let reconnected = session.is_some() && session != self.session;
+        self.session = session.or(self.session.take());
+        if reconnected && matches!(self.page, Page::Data | Page::Query | Page::Results) {
+            self.show(self.page, window, cx);
+        }
+        cx.notify();
+    }
+
+    /// Show `page`, made the first time, its view loading what it shows; while
+    /// the pages act nowhere, it says why. A page the project doesn't have leaves the
+    /// one shown.
+    fn show(&mut self, page: Page, window: &mut Window, cx: &mut Context<Self>) {
+        if !self.pages(cx).contains(&page) {
+            return;
+        }
+        let (machine, target) = (self.machine.clone(), self.target());
+        self.page = page;
         match (self.page, target) {
             (Page::Explorer, Some(target)) => {
                 let explorer = made(&mut self.tools.explorer, |cx| cx.new(|cx| ExplorerView::new(machine, target, window, cx)), cx);
@@ -196,18 +252,26 @@ impl ProjectScreen {
             (Page::Run, Some(target)) => {
                 made(&mut self.tools.run, |cx| cx.new(|cx| RunView::new(machine, target, window, cx)), cx);
             }
+            (Page::Data, Some(target)) => self.tree_page(target, window, cx).update(cx, |tree, cx| tree.load(cx)),
+            (Page::Query, Some(target)) => self.query_page(target, window, cx).update(cx, |query, cx| query.load(window, cx)),
+            (Page::Results, Some(target)) => self.results_page(target, window, cx).update(cx, |results, cx| results.load(cx)),
             (Page::Chat, _) => self.open_chat(None, window, cx),
-            (Page::Explorer | Page::Changes | Page::Run, None) => {}
+            (Page::Explorer | Page::Changes | Page::Run | Page::Data | Page::Query | Page::Results, None) => {}
         }
-        self.follow_run(cx);
+        self.tell_shown(cx);
         cx.notify();
     }
 
-    /// Tell the Run page whether the user sees it: while the screen is seen, on that page.
-    fn follow_run(&self, cx: &mut Context<Self>) {
+    /// Tell the Run and Query pages whether the user sees them: while the screen is
+    /// seen, on that page.
+    fn tell_shown(&self, cx: &mut Context<Self>) {
         if let Some(run) = &self.tools.run {
             let shown = self.visible && self.page == Page::Run;
             run.update(cx, |run, cx| run.set_shown(shown, cx));
+        }
+        if let Some(query) = &self.tools.data.query {
+            let shown = self.visible && self.page == Page::Query;
+            query.update(cx, |query, cx| query.set_shown(shown, cx));
         }
     }
 
@@ -263,9 +327,9 @@ impl ProjectScreen {
     }
 
     /// Read the workspace branch for Artifacts and the changed file count
-    /// for the header and bottom bar badges.
+    /// for the header and bottom bar badges; nothing for a project without Changes.
     fn count(&self, cx: &mut Context<Self>) -> Option<Task<()>> {
-        let target = self.target()?;
+        let target = self.target().filter(|_| self.pages(cx).contains(&Page::Changes))?;
         let generation = self.route_generation;
         let counting = self.machine.read(cx).with_session(move |session| tools::project_git(session, target));
         Some(cx.spawn(async move |this, cx| {
@@ -320,6 +384,9 @@ impl Render for ProjectScreen {
             Page::Explorer => self.tools.explorer.clone().map(IntoElement::into_any_element),
             Page::Changes => self.tools.changes.clone().map(IntoElement::into_any_element),
             Page::Run => self.tools.run.clone().map(IntoElement::into_any_element),
+            Page::Data => self.tools.data.tree.clone().map(IntoElement::into_any_element),
+            Page::Query => self.tools.data.query.clone().map(IntoElement::into_any_element),
+            Page::Results => self.tools.data.results.clone().map(IntoElement::into_any_element),
             Page::Chat => self.chat.as_ref().map(|chat| with_rem_size(CHAT_REM_SIZE, chat.view.clone()).into_any_element()),
         };
         let shown = shown.or_else(|| {

@@ -301,8 +301,14 @@ Open a nested folder separately to use its own Makefile.
   without one is read-only); the statements icon opens them as a query first; **Revert** drops
   them. **Design** shows a table's columns the same way: change a name, type, nullability or
   default, add or delete columns, then apply.
+- On the phone, a thread of a server's chat has **Data**, **Query** and **Results** in place of
+  Explorer, Changes and Run: the tree, a query to write and run, and the rows it returned, in the
+  thread's own session, with the tabs its agent opened. Rows are edited on the computer. The
+  computer's code-code must be as new as the phone's app; with an older one the phone shows the
+  pages of files.
 - Agents do all of it with the MCP tools `create_project`, `get_tree`, `run_tree_action`,
-  `run_query`, `edit_view` and `apply_view_changes` (see the MCP reference).
+  `get_query`, `set_query_text`, `run_query`, `edit_view` and `apply_view_changes` (see the MCP
+  reference).
 
 ### Other machines
 

@@ -1,5 +1,5 @@
 //! The icons the phone draws: the chat's (`agent-chat-ui`), the few more the
-//! desktop's Projects and Changes panels show that the chat's bundle doesn't carry, and
+//! desktop's Projects and Changes panels and a server's tree show that the chat's bundle doesn't carry, and
 //! the icons of the kinds of project, as the machines connected said them.
 
 use std::borrow::Cow;
@@ -10,7 +10,7 @@ use code_code_core::plugin::icons::{self, KindLook};
 use gpui_kit::assets::icon_assets;
 use gpui_kit::{AssetSource, Result, SharedString};
 
-icon_assets!(PhoneIcons, [Crown, Image, Share2]);
+icon_assets!(PhoneIcons, [Crown, Image, ListOrdered, Share2, SquareFunction, Workflow]);
 
 /// How the kinds of project are drawn, as the machines connected said: the phone has
 /// none of the plugins.
@@ -82,6 +82,8 @@ mod tests {
             IconName::FolderTree, IconName::Search, IconName::GitCompare, IconName::Play, IconName::MessageSquare, IconName::Crown, IconName::Monitor,
             IconName::Code, IconName::Eye, IconName::ExternalLink, IconName::ZoomIn, IconName::ZoomOut,
             IconName::Image, IconName::Copy, IconName::Download, IconName::Share2,
+            IconName::Database, IconName::Folder, IconName::Table, IconName::Workflow, IconName::SquareFunction, IconName::Columns3,
+            IconName::KeyRound, IconName::Link, IconName::ListOrdered, IconName::File, IconName::FileCode, IconName::Square, IconName::X,
         ] {
             assert!(assets.load(&icon.path()).unwrap().is_some(), "missing {}", icon.path());
         }
@@ -95,7 +97,7 @@ mod tests {
 
     #[test]
     fn a_project_of_a_kind_a_machine_drew_shows_its_icon() {
-        learn(&[KindLook { kind: "fortran".into(), icon: "<svg/>".into(), color: Some(0x123456) }]);
+        learn(&[KindLook { kind: "fortran".into(), icon: "<svg/>".into(), color: Some(0x123456), capabilities: Default::default() }]);
         let icon = project_icon("fortran").unwrap();
         assert_eq!(Assets.load(&icon).unwrap().as_deref(), Some("<svg/>".as_bytes()));
         assert_eq!(look("fortran").and_then(|look| look.color), Some(0x123456));
