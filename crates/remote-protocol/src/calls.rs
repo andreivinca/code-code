@@ -20,7 +20,7 @@ pub struct Call<T> {
     pub wait: Wait,
     /// The protocol the machine must speak, and what for.
     needs: Option<(u32, &'static str)>,
-    answer: fn(Response) -> Result<T, Response>,
+    answer: fn(Response) -> anyhow::Result<T>,
 }
 
 /// How long the answer to a request may take.
@@ -45,7 +45,7 @@ impl Wait {
 }
 
 impl<T> Call<T> {
-    fn new(request: Request, wait: Wait, answer: fn(Response) -> Result<T, Response>) -> Self {
+    fn new(request: Request, wait: Wait, answer: fn(Response) -> anyhow::Result<T>) -> Self {
         Self { request, wait, needs: None, answer }
     }
 
@@ -69,9 +69,8 @@ impl<T> Call<T> {
     }
 
     /// The request, and what reads the answer to it.
-    pub fn split(self) -> (Request, impl FnOnce(Response) -> anyhow::Result<T>) {
-        let answer = self.answer;
-        (self.request, move |response| answer(response).map_err(|other| unexpected(&other)))
+    pub fn split(self) -> (Request, fn(Response) -> anyhow::Result<T>) {
+        (self.request, self.answer)
     }
 }
 
@@ -85,16 +84,16 @@ macro_rules! holding {
     ($kind:path) => {
         |response| match response {
             $kind(held) => Ok(held),
-            other => Err(other),
+            other => Err(unexpected(&other)),
         }
     };
 }
 
 /// What reads an answer that only says the request was done.
-fn done(response: Response) -> Result<(), Response> {
+fn done(response: Response) -> anyhow::Result<()> {
     match response {
         Response::Reply(_) => Ok(()),
-        other => Err(other),
+        other => Err(unexpected(&other)),
     }
 }
 

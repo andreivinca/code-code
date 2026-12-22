@@ -56,7 +56,7 @@ const CHAT_BACKLOG: usize = 64 * 1024 * 1024;
 /// What the other code-code says unasked.
 #[derive(Clone, Debug, PartialEq)]
 pub enum Event {
-    /// Its list of projects, whole, each time it changes (after [`Session::watch_projects`]).
+    /// Its list of projects, whole, each time it changes (after [`calls::watch_projects`]).
     Projects(Vec<RemoteProjectInfo>),
     /// The connection ended, for this reason. Nothing follows.
     Ended(String),

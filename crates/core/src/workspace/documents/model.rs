@@ -96,7 +96,7 @@ pub enum Content {
     Diff { change: Change, root: PathBuf, patch: Option<String> },
     /// A grid or text of the project's plugin (a table's rows to edit, its design).
     View(View),
-    /// An image file, shown as a picture; frontends read its bytes ([`Workspace::image_bytes`]).
+    /// An image file, shown as a picture; frontends read its bytes ([`Workspace::image_bytes`](crate::workspace::Workspace::image_bytes)).
     Image,
 }
 

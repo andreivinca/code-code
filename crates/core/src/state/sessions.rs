@@ -89,7 +89,7 @@ mod tests {
 
     use serde_json::json;
 
-    use super::{AppState, ProjectState};
+    use super::AppState;
 
     #[test]
     fn plugin_choices_round_trip_beside_the_session() {
@@ -120,7 +120,8 @@ mod tests {
     fn a_session_saved_under_a_lowercased_key_is_found_again() {
         let path = Path::new("/code-code-test-missing/Api");
         let mut state = AppState::first();
-        state.sessions.insert("/code-code-test-missing/api".into(), ProjectState { watches: vec!["kept".into()], ..Default::default() });
+        let saved = super::ProjectState { watches: vec!["kept".into()], ..Default::default() };
+        state.sessions.insert("/code-code-test-missing/api".into(), saved);
         assert_eq!(state.project(path).unwrap().watches, ["kept"]);
         state.project_mut(path).watches.push("added".into());
         assert_eq!(state.sessions.len(), 1);

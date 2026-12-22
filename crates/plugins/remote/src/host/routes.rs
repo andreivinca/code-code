@@ -80,7 +80,7 @@ impl Host {
         let answer = self.request(request);
         let to = to.clone();
         runtime::spawn(async move {
-            if let Some(list) = Self::ask(answer).await.and_then(read).ok() {
+            if let Ok(list) = Self::ask(answer).await.and_then(read) {
                 let _ = to.try_send(list);
             }
         })

@@ -166,8 +166,7 @@ fn a_cell_typed_in_a_grid_is_kept_until_applied(cx: &mut TestAppContext) {
     drop(current.send(Command::NewText { text: "select".into(), context: None, run: true }));
     let grid = |this: &Fixture| {
         let current = this.ide.read().current()?;
-        let grid = current.read().docs().iter().find_map(|doc| doc.view()?.grid().cloned());
-        grid
+        current.read().docs().iter().find_map(|doc| doc.view()?.grid().cloned())
     };
     fixture.until("the table shows", cx, |this, _| grid(this).is_some());
     let press = |key: &str, cx: &mut TestAppContext| {

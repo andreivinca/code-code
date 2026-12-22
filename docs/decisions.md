@@ -672,7 +672,7 @@ Short records of choices that are not obvious from the code. Newest last.
   A move before the first message
   (`ChooseThreadWorkspace`, which makes a worktree chosen at once), the first message
   (`SendMessageAt`) and an action on the thread's workspace from another machine (`AttachThread`,
-  `ThreadTool`, remote protocol 3) name the revision they were made for, and are refused, changing
+  `ThreadTool`, remote protocol 2) name the revision they were made for, and are refused, changing
   nothing, once it is stale; a client looks again rather than guessing. The engine keeps each
   project's workspaces by what they are (the original, a checkout two of its threads share, a
   plugin's instance of one thread, a destination on another machine), finds a thread's without

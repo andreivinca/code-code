@@ -38,6 +38,7 @@ crates/mcp/   the MCP server and its tools
 crates/gui/   the desktop app
 crates/storage/  file replacement shared by the engine, phone, chat host and SQL plugin
 crates/checkout/  shared Git checkout locks
+crates/document-ui/  document views shared by the desktop and phone
 crates/form-ui/  shared editing state for plugin forms
 crates/terminal-ui/  terminal views
 crates/touch-kit/  controls shared by the phone and chat
@@ -72,7 +73,7 @@ are not committed.
   If the window and an MCP tool would both need it, it is engine code. The engine never depends
   on a UI crate and never asks the user anything.
 - A frontend that changes the engine reads it again when the engine says so (`Event`), rather
-  than keeping its own copy. The desktop app's `WorkspaceView::update_model` changes the
+  than keeping its own copy. The desktop app's `WorkspaceView::send` changes the
   workspace and reconciles the view at once.
 - Workspace views reach the shell by emitting a `WorkspaceEvent`, never by calling it.
 - A new concern gets its own file next to its siblings (`workspace/`, `panels/`, `ui/`), not more
@@ -95,11 +96,15 @@ are not committed.
 
 ## Adding an MCP tool
 
-1. Add it to `Tool` in `crates/mcp/src/tools/mod.rs`: the variant, its entry in `Tool::ALL`, its
-   name, its definition (description, JSON schema) and its `Scope` in `Tool::scope`, which
-   decides what a call acts on: nothing of a project, a project's entry, its owner, the
-   workspace the caller's thread works in, or what a workspace shows here.
-2. Handle it in `call_tool` in `crates/mcp/src/handlers/mod.rs`, with a function of its own in
+1. Add its variant to `Tool` in `crates/mcp/src/tools/mod.rs`; the tool's name is the variant's
+   in snake_case. The compiler then asks for the rest:
+   - its `Class` in `Tool::class`: what a call acts on (nothing of a project, a project's
+     entry, its owner, the workspace the caller's thread works in, or what a workspace shows
+     here), what it needs of the project, and `.ui()` when it only changes what the window
+     shows. `tools/class.rs` names the classes there are;
+   - its title, description and JSON schema in `tools/definitions.rs`. What an argument is when
+     a call leaves it out goes in `tools/defaults.rs`, which the schema and the handler share.
+2. Handle it in `server_tool` in `crates/mcp/src/handlers/mod.rs`, with a function of its own in
    the handler file for what it acts on, reading the arguments through `ToolArgs` and acting
    on the `Target` the call was routed to, never on the project the IDE shows. Paths go
    through the target (`Target::path`, `Target::file`), which refuses one outside it. A call
@@ -117,18 +122,20 @@ temporary folders and fake agents, never on the user's chat home:
   message, refusals once it started, branch switches of shared checkouts;
 - the engine (`ide/thread_workspaces`, `ide/close.rs`): which workspace a thread resolves to,
   sharing a checkout, retargeting, closing what was reviewed;
-- the MCP server (`handlers/mod.rs`): what a thread's agent acts on whatever the IDE shows, and
+- the MCP server (`handlers/tests.rs`): what a thread's agent acts on whatever the IDE shows, and
   what an external client acts on;
 - the remote plugin and protocol: old and new layouts, two clients, late answers;
-- the window (`crates/gui/src/shell/tests.rs`): clicked through on GPUI's test platform, no
-  display needed, with a host inside the test (`Ide::reach_chat_here`) whose agent answers at
-  once: the chat and the IDE below it show the same thread, the last one picked, in the folder
-  it works in, with its Changes, files and commands there, and a notice where it cannot;
+- the window (`crates/gui/src/shell/tests.rs` holds the fixture, `shell/tests/` a file per
+  topic): clicked through on GPUI's test platform, no display needed, with a host inside the
+  test (`Ide::reach_chat_here`) whose agent answers at once: the chat and the IDE below it show
+  the same thread, the last one picked, in the folder it works in, with its Changes, files and
+  commands there, and a notice where it cannot;
 - the window shortcuts (`crates/gui/src/shell/tests/program.rs`) use a test plugin. Build and
   Run execute Git in the selected checkout. F5 reaches debugger setup there and stops before
   starting an adapter. Both run shortcuts are blocked behind a workspace notice.
-- the phone (`mobile/rust/src/phone/tests.rs`): tapped through on the scripted machine, which
-  answers threads' requests as code-code does, with core's own choices and checks.
+- the phone (`mobile/rust/src/phone/tests.rs` holds the fixture, `phone/tests/` a file per
+  topic): tapped through on the scripted machine, which answers threads' requests as code-code
+  does, with core's own choices and checks.
 
 Before handing work over, run:
 
@@ -137,6 +144,7 @@ cargo check --locked -p code-code --no-default-features
 cargo clippy --locked --workspace --all-targets
 cargo test --locked --workspace -j 3 --no-fail-fast
 cargo test --locked -p code-code-mobile --features preview --lib
+RUSTDOCFLAGS="-D warnings" cargo doc --locked --workspace --no-deps --exclude agent-chat-core
 git diff --check
 ```
 
@@ -157,7 +165,7 @@ MCP checks the paths against the thread's workspace before invoking the tool.
 
 - A Ctrl+P-style popup is a `PaletteDelegate` (`crates/gui/src/ui/palette.rs`): it supplies the
   rows for a query and the type of a choice. Show it with `WorkspaceView::show_palette`.
-  `panels/quick_open.rs` is the example.
+  `palettes/quick_open.rs` is the example.
 - A status bar button is `ui::status_bar::button`. One that opens a popup above itself keeps a
   `PopupAnchor` on the view, opened and closed with `WorkspaceView::open_status_popup` /
   `close_status_popup`. The status message's details (`workspace/status_bar.rs`) are the example.

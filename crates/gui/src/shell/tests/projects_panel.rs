@@ -1,0 +1,87 @@
+//! The threads under a project's row in the Projects panel.
+
+use super::*;
+
+#[gpui_kit::test]
+fn project_rows_resume_the_last_thread_and_its_worktree(cx: &mut TestAppContext) {
+    let fixture = Fixture::start(cx);
+    let (first, worktree, second) = fixture.two_threads(cx);
+    fixture.show_active_threads(cx);
+    fixture.click(format!("active-{first}"), cx);
+    fixture.until_both_show(&first, &worktree, cx);
+    fixture.click(fixture.project_row(&fixture.notes), cx);
+    fixture.until("first visit starts a notes thread", cx, |this, cx| this.shows_new_thread(&this.notes, cx));
+    fixture.show_active_threads(cx);
+    fixture.click(format!("close-active-{first}"), cx);
+    fixture.until("the background worktree thread closed", cx, |this, cx| this.chat_thread(&this.app, cx).is_none());
+    fixture.click(fixture.project_row(&fixture.app), cx);
+    fixture.until_both_show(&first, &worktree, cx);
+    let ix = fixture.ide.read().projects().iter().position(|project| project.path() == fixture.app).unwrap();
+    fixture.click(format!("thread-row-{ix}-{second}"), cx);
+    fixture.until_both_show(&second, &fixture.app, cx);
+}
+
+#[gpui_kit::test]
+fn closing_the_selected_project_row_switches_threads_then_hides_chat(cx: &mut TestAppContext) {
+    let fixture = Fixture::start(cx);
+    let (first, worktree, second) = fixture.two_threads(cx);
+    let ix = fixture.ide.read().active().unwrap();
+    let close = |id: &ThreadId, cx: &mut TestAppContext| {
+        cx.update_window(fixture.window, |_, window, cx| window.hover(format!("thread-row-{ix}-{id}"), cx)).unwrap();
+        fixture.click(format!("thread-close-{ix}-{id}"), cx);
+    };
+    close(&second, cx);
+    fixture.until_both_show(&first, &worktree, cx);
+    assert!(cx.update(|cx| fixture.shell.read(cx).chat.read(cx).is_visible()));
+    close(&first, cx);
+    fixture.until("the last thread closes without leaving the worktree", cx, |this, cx| {
+        this.ide.read().chat_shown().is_none() && this.chat_thread(&this.app, cx).is_none() && this.shown_dir().as_ref() == Some(&worktree)
+    });
+}
+
+#[gpui_kit::test]
+fn only_the_hovered_project_thread_shows_a_close_button(cx: &mut TestAppContext) {
+    let fixture = Fixture::start(cx);
+    let (first, _, second) = fixture.two_threads(cx);
+    let ix = fixture.ide.read().active().unwrap();
+    let row = |id: &ThreadId| format!("thread-row-{ix}-{id}");
+    let close = |id: &ThreadId| format!("thread-close-{ix}-{id}");
+    for (hovered, other) in [(&second, &first), (&first, &second)] {
+        cx.update_window(fixture.window, |_, window, cx| window.hover(row(hovered), cx)).unwrap();
+        cx.update_window(fixture.window, |_, window, cx| {
+            window.render_frame(cx);
+            assert!(window.find(close(hovered)).visible());
+            assert!(!window.find(close(other)).visible());
+            let bounds = window.find(row(hovered)).bounds();
+            let button = window.find(close(hovered)).bounds();
+            assert!(button.left() > bounds.center().x && button.right() <= bounds.right());
+            assert!(button.top() >= bounds.top() && button.bottom() <= bounds.bottom());
+        }).unwrap();
+    }
+    fixture.click(close(&first), cx);
+    fixture.until("the other thread closed", cx, |this, cx| {
+        cx.update_window(this.window, |_, window, _| window.try_find(row(&first)).is_none()).unwrap()
+    });
+    fixture.until_both_show(&second, &fixture.app, cx);
+    assert_eq!(fixture.thread(&first).active_at_ms, Some(0));
+}
+
+#[gpui_kit::test]
+fn hovering_a_thread_shows_its_own_branch_and_changes(cx: &mut TestAppContext) {
+    let fixture = Fixture::start(cx);
+    let (first, worktree, second) = fixture.two_threads(cx);
+    git(&worktree, &["switch", "-c", "hover-test"]);
+    std::fs::write(worktree.join("sample.txt"), "changed").unwrap();
+    let ix = fixture.ide.read().active().unwrap();
+    let row = format!("thread-row-{ix}-{first}");
+    assert!(fixture.shows(row.clone(), cx));
+    cx.update_window(fixture.window, |_, window, cx| window.hover(row, cx)).unwrap();
+    cx.run_until_parked();
+    cx.executor().advance_clock(Duration::from_secs(1));
+    fixture.until("the background thread's checkout in the tooltip", cx, |this, cx| {
+        cx.update_window(this.window, |_, window, _| {
+            window.try_find("thread-tooltip-git").is_some_and(|git| git.label() == Some("hover-test · 1 file changed"))
+        }).unwrap()
+    });
+    fixture.until_both_show(&second, &fixture.app, cx);
+}

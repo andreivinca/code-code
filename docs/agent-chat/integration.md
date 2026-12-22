@@ -41,7 +41,7 @@ behavior to take effect.
    The chat reads the application theme through `Palette::of`.
 3. Give `AppStore::new` the runtime, connection, `ChatDefaults` (folder and fallback
    agent) and `ChatScope`. Construct `ChatView` from the store and call `windows::embed`
-   to route file and image links. See [desktop panels](../../crates/gui/src/shell/agent_chat.rs)
+   to route file and image links. See [desktop panels](../../crates/gui/src/shell/chats/agent_chat.rs)
    and [phone projects](../../mobile/rust/src/phone/project.rs).
 
 [AppStore](../../crates/agent-chat/chat-ui/src/store.rs) owns the connection, selection

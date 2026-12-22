@@ -116,7 +116,7 @@ impl Plugins {
     }
 
     /// The model of the project at `path`, of `kind`, for a thread that has one of its
-    /// own ([`Provisioning::NewInstance`]).
+    /// own ([`Provisioning::NewInstance`](super::thread_workspace::Provisioning::NewInstance)).
     pub fn open_thread(&self, path: &Path, kind: &str, context: &ThreadContext) -> anyhow::Result<Project> {
         let plugin = self.of_kind(kind)?;
         Ok(Project::new(plugin.kind(), plugin.open_thread(path, context)?))
