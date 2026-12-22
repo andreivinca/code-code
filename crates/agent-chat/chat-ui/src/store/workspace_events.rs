@@ -66,7 +66,8 @@ impl AppStore {
     }
 
     fn on_thread_updated(&mut self, thread: &Thread, changes: ThreadChanges, cx: &mut Context<Self>) {
-        if changes.activity && thread.active_at_ms == Some(0) && self.selected.as_ref() == Some(&thread.id) {
+        let closed = thread.active_at_ms == Some(0) && !self.closed_before_reopening(&thread.id);
+        if closed && changes.activity && self.selected.as_ref() == Some(&thread.id) {
             self.follow_close(cx);
         }
         if thread.active_at_ms != Some(0) {

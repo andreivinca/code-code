@@ -172,6 +172,25 @@ fn opening_another_projects_thread_never_subscribes_or_sends_to_it(cx: &mut Test
 }
 
 #[gpui_kit::test]
+fn an_empty_thread_left_and_opened_again_at_once_stays_open(cx: &mut TestAppContext) {
+    let fixture = Fixture::start(cx);
+    let id = fixture.new_thread(cx);
+    fixture.until_both_show(&id, &fixture.app, cx);
+    let store = cx.update(|cx| fixture.store(&fixture.app, cx).unwrap());
+    let opened_at = |cx: &App| store.read(cx).listed_threads().find(|thread| thread.id == id).and_then(|thread| thread.active_at_ms).unwrap_or_default();
+    fixture.until("the host opened the thread", cx, |_, cx| opened_at(cx) > 0);
+    let before = cx.update(|cx| opened_at(cx));
+    std::thread::sleep(Duration::from_millis(2));
+    cx.update(|cx| store.update(cx, |store, cx| {
+        store.clear_selection(cx);
+        store.select_thread(id.clone(), cx);
+    }));
+    fixture.until("the host closed the thread and opened it again", cx, |_, cx| opened_at(cx) > before);
+    assert_eq!(cx.update(|cx| fixture.chat_thread(&fixture.app, cx)), Some(id.clone()));
+    assert!(cx.update(|cx| fixture.shell.read(cx).chat.read(cx).is_visible()));
+}
+
+#[gpui_kit::test]
 fn the_chat_header_shows_the_local_branch_once(cx: &mut TestAppContext) {
     let fixture = Fixture::start(cx);
     let id = fixture.new_thread(cx);

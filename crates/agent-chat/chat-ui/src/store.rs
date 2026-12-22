@@ -209,6 +209,8 @@ pub struct AppStore {
     start_when_empty: bool,
     /// Draft moves in flight. No send or editor action may target the previous checkout.
     pub(crate) moving: HashSet<ThreadId>,
+    /// The closes asked of the host that have not come back yet, in the order asked.
+    pub(crate) closing: Vec<crate::active::Closing>,
     /// Commands an agent offers in a folder, asked without a session
     /// (Codex's skills), by (harness, folder); `None` while asking.
     pub commands: HashMap<(String, String), Option<Vec<loft_protocol::SlashCommandInfo>>>,
@@ -360,6 +362,7 @@ impl AppStore {
             selected: None,
             selection: Selection::Immediate,
             moving: Default::default(),
+            closing: Vec::new(),
             commands: HashMap::new(),
             unsent: HashMap::new(),
             forking: false,
@@ -696,6 +699,7 @@ impl AppStore {
         self.return_check = None;
         self.offered = None;
         self.client = None;
+        self.closing.clear();
         self.ws_ready = false;
         if let Some(subs) = &mut self.request_subs {
             subs.clear();
@@ -1395,6 +1399,7 @@ impl AppStore {
         }
         self.threads.remove(thread_id);
         self.unsent.remove(thread_id);
+        self.closing.retain(|closing| closing.thread != *thread_id);
         let subs: Vec<u64> = self
             .subs
             .iter()

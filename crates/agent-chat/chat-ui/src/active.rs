@@ -209,6 +209,14 @@ pub fn dot(state: DotState, p: &Palette) -> AnyElement {
     }
 }
 
+/// A close asked of the host, until it comes back as a change of the thread. The host
+/// takes a chat's opens and closes in the order asked.
+pub(crate) struct Closing {
+    pub(crate) thread: ThreadId,
+    /// The chat opened the thread again since: this close is over by the time it comes.
+    reopened: bool,
+}
+
 /// Active threads kept for as long as the chat is open: for a program that keeps none.
 #[derive(Default)]
 pub struct KeptInMemory(RefCell<Vec<ActiveThread>>);
@@ -317,7 +325,31 @@ impl AppStore {
     }
 
     pub(crate) fn publish_active(&mut self, id: &ThreadId, activity: ThreadActivity, cx: &mut Context<Self>) {
+        self.note_closing(id, activity);
         self.request(loft_protocol::Request::SetThreadActive { thread_id: id.clone(), activity }, cx, |_, _, _| {});
+    }
+
+    /// Remember a close sent to the host, and that an open sent after it undoes it.
+    fn note_closing(&mut self, id: &ThreadId, activity: ThreadActivity) {
+        if self.client().is_none() {
+            return;
+        }
+        match activity {
+            ThreadActivity::Close => self.closing.push(Closing { thread: id.clone(), reopened: false }),
+            ThreadActivity::Open => {
+                for closing in self.closing.iter_mut().filter(|closing| closing.thread == *id) {
+                    closing.reopened = true;
+                }
+            }
+            ThreadActivity::Import => {}
+        }
+    }
+
+    /// The host says that thread `id` is closed. Returns whether this chat asked for it
+    /// and opened the thread again since.
+    pub(crate) fn closed_before_reopening(&mut self, id: &ThreadId) -> bool {
+        let asked = self.closing.iter().position(|closing| closing.thread == *id);
+        asked.is_some_and(|ix| self.closing.remove(ix).reopened)
     }
 
     /// Close the active thread `id`: it stays in the list of threads.
