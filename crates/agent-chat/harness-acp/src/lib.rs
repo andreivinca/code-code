@@ -1,4 +1,4 @@
-// Taken from Agentloft (https://github.com/agentloft/agentloft, Apache-2.0) at 2413b70: crates/loft-harness-acp/src/lib.rs, unchanged.
+// Taken from Agentloft (https://github.com/agentloft/agentloft, Apache-2.0) at 2413b70: crates/loft-harness-acp/src/lib.rs, and changed: the tests write the agents they run with `write_program`.
 //! ACP harnesses (PLAN §2.6, M6): agents that speak the Agent Client Protocol
 //! (JSON-RPC 2.0 over newline-delimited stdio) — OpenCode (`opencode acp`),
 //! Antigravity (`agy acp`) and Kiro (`kiro-cli acp`).
@@ -1049,6 +1049,27 @@ mod tests {
         }
     }
 
+    /// Write the program `script` to `path`, for the test to run. A program of its own
+    /// writes it: were the file open here, a process that another test starts just then
+    /// would hold it open too, and Linux runs no file that is open for writing.
+    #[cfg(unix)]
+    fn write_program(path: &Path, script: impl AsRef<[u8]>) {
+        use std::io::Write as _;
+        let mut writer = std::process::Command::new("sh")
+            .args(["-c", r#"cat > "$0" && chmod 755 "$0""#])
+            .arg(path)
+            .stdin(std::process::Stdio::piped())
+            .spawn()
+            .unwrap();
+        writer
+            .stdin
+            .take()
+            .unwrap()
+            .write_all(script.as_ref())
+            .unwrap();
+        assert!(writer.wait().unwrap().success());
+    }
+
     #[test]
     fn presets() {
         let oc = AcpHarness::opencode();
@@ -1116,7 +1137,6 @@ mod tests {
     #[cfg(unix)]
     #[tokio::test]
     async fn antigravity_sign_in_error_ends_the_failed_session() {
-        use std::os::unix::fs::PermissionsExt as _;
         let dir = loft_config::private_temp_dir(&format!(
             "agentloft-acp-auth-test-{}",
             std::process::id()
@@ -1131,8 +1151,7 @@ mod tests {
             ));
         }
         script.push_str("read -r request\n");
-        std::fs::write(&binary, script).unwrap();
-        std::fs::set_permissions(&binary, std::fs::Permissions::from_mode(0o755)).unwrap();
+        write_program(&binary, script);
         let mut config = cfg(Vec::new());
         config.cwd = dir.clone();
         config.binary = Some(binary);
@@ -1172,7 +1191,6 @@ mod tests {
     #[cfg(unix)]
     #[test]
     fn lists_models_from_a_short_lived_session() {
-        use std::os::unix::fs::PermissionsExt as _;
         let dir = std::env::temp_dir().join(format!(
             "agentloft-acp-models-{}-{:?}",
             std::process::id(),
@@ -1181,7 +1199,7 @@ mod tests {
         std::fs::create_dir_all(&dir).unwrap();
         let log = dir.join("after.txt");
         let agent = dir.join("agent");
-        std::fs::write(
+        write_program(
             &agent,
             format!(
                 r#"#!/bin/sh
@@ -1193,9 +1211,7 @@ read l
 "#,
                 log.display()
             ),
-        )
-        .unwrap();
-        std::fs::set_permissions(&agent, std::fs::Permissions::from_mode(0o755)).unwrap();
+        );
         let env: HashMap<String, String> = [("PATH".into(), "/usr/bin:/bin".into())].into();
         let models = AcpHarness::opencode()
             .list_models(&env, Some(agent))
@@ -1225,21 +1241,18 @@ read l
     #[cfg(unix)]
     #[test]
     fn antigravity_plan_limits_parses_usage_json() {
-        use std::os::unix::fs::PermissionsExt as _;
         let dir =
             loft_config::private_temp_dir(&format!("agentloft-agy-limits-{}", std::process::id()))
                 .unwrap();
         let fake = dir.join("agy");
         let fixture = include_str!("../fixtures/antigravity-1.5.14-usage.json").trim();
-        std::fs::write(
+        write_program(
             &fake,
             format!(
                 "#!/bin/sh\n[ \"$ANTIGRAVITY_REMOTE_OOB_AUTH\" = 1 ] || exit 9\n[ \"$1\" = --print ] && [ \"$2\" = /usage ] || exit 1\nprintf '%s\\n' '{}'\n",
                 fixture.replace('\'', "'\\''")
             ),
-        )
-        .unwrap();
-        std::fs::set_permissions(&fake, std::fs::Permissions::from_mode(0o755)).unwrap();
+        );
         let env: HashMap<String, String> = [("PATH".into(), "/usr/bin:/bin".into())].into();
         let info = AcpHarness::antigravity()
             .plan_limits(&env, Some(fake))
@@ -1263,19 +1276,16 @@ read l
     #[cfg(unix)]
     #[test]
     fn antigravity_plan_limits_aborts_on_auth_prompt() {
-        use std::os::unix::fs::PermissionsExt as _;
         let dir = loft_config::private_temp_dir(&format!(
             "agentloft-agy-auth-limits-{}",
             std::process::id()
         ))
         .unwrap();
         let fake = dir.join("agy");
-        std::fs::write(
+        write_program(
             &fake,
             "#!/bin/sh\necho 'Authentication required. Please visit the URL to log in:'\nsleep 30\n",
-        )
-        .unwrap();
-        std::fs::set_permissions(&fake, std::fs::Permissions::from_mode(0o755)).unwrap();
+        );
         let env: HashMap<String, String> = [("PATH".into(), "/usr/bin:/bin".into())].into();
         let err = AcpHarness::antigravity()
             .plan_limits(&env, Some(fake))
@@ -1289,17 +1299,14 @@ read l
     #[cfg(unix)]
     #[test]
     fn antigravity_plan_limits_api_key_exit_code_2_has_no_limits() {
-        use std::os::unix::fs::PermissionsExt as _;
         let dir =
             loft_config::private_temp_dir(&format!("agentloft-agy-apikey-{}", std::process::id()))
                 .unwrap();
         let fake = dir.join("agy");
-        std::fs::write(
+        write_program(
             &fake,
             "#!/bin/sh\necho 'No account quota when using GEMINI_API_KEY' >&2\nexit 2\n",
-        )
-        .unwrap();
-        std::fs::set_permissions(&fake, std::fs::Permissions::from_mode(0o755)).unwrap();
+        );
         let env: HashMap<String, String> = [("PATH".into(), "/usr/bin:/bin".into())].into();
         let info = AcpHarness::antigravity()
             .plan_limits(&env, Some(fake))
@@ -1317,7 +1324,6 @@ read l
     #[cfg(unix)]
     #[tokio::test]
     async fn antigravity_autonomous_turn_completes_after_settle_timeout() {
-        use std::os::unix::fs::PermissionsExt as _;
         let dir = loft_config::private_temp_dir(&format!(
             "agentloft-acp-autonomous-{}",
             std::process::id()
@@ -1339,8 +1345,7 @@ read l
             script.push_str(&format!("printf '%s\\n' '{response}'\n"));
         }
         script.push_str("read -r request\n");
-        std::fs::write(&binary, script).unwrap();
-        std::fs::set_permissions(&binary, std::fs::Permissions::from_mode(0o755)).unwrap();
+        write_program(&binary, script);
         let mut config = cfg(Vec::new());
         config.cwd = dir.clone();
         config.binary = Some(binary);
@@ -1383,7 +1388,6 @@ read l
     #[cfg(unix)]
     #[tokio::test]
     async fn antigravity_session_forwards_elicitation_reply() {
-        use std::os::unix::fs::PermissionsExt as _;
         let dir =
             loft_config::private_temp_dir(&format!("agentloft-acp-elicit-{}", std::process::id()))
                 .unwrap();
@@ -1412,8 +1416,7 @@ read l
             script.push_str(&format!("printf '%s\\n' '{response}'\n"));
         }
         script.push_str("read -r request\n");
-        std::fs::write(&binary, script).unwrap();
-        std::fs::set_permissions(&binary, std::fs::Permissions::from_mode(0o755)).unwrap();
+        write_program(&binary, script);
         let mut config = cfg(Vec::new());
         config.cwd = dir.clone();
         config.binary = Some(binary);
@@ -1577,7 +1580,6 @@ read l
     #[cfg(unix)]
     #[test]
     fn list_commands_probes_opencode_and_deletes_session() {
-        use std::os::unix::fs::PermissionsExt as _;
         let dir =
             loft_config::private_temp_dir(&format!("agentloft-acp-cmds-oc-{}", std::process::id()))
                 .unwrap();
@@ -1605,8 +1607,7 @@ done
 "#,
             log = log.display()
         );
-        std::fs::write(&binary, script).unwrap();
-        std::fs::set_permissions(&binary, std::fs::Permissions::from_mode(0o755)).unwrap();
+        write_program(&binary, script);
 
         let env = HashMap::new();
         let cmds = AcpHarness::opencode()
@@ -1622,7 +1623,6 @@ done
     #[cfg(unix)]
     #[test]
     fn list_commands_probes_antigravity_adds_usage_and_closes_session() {
-        use std::os::unix::fs::PermissionsExt as _;
         let dir = loft_config::private_temp_dir(&format!(
             "agentloft-acp-cmds-agy-{}",
             std::process::id()
@@ -1652,8 +1652,7 @@ done
 "#,
             log = log.display()
         );
-        std::fs::write(&binary, script).unwrap();
-        std::fs::set_permissions(&binary, std::fs::Permissions::from_mode(0o755)).unwrap();
+        write_program(&binary, script);
 
         let env = HashMap::new();
         let cmds = AcpHarness::antigravity()
@@ -1669,7 +1668,6 @@ done
     #[cfg(unix)]
     #[test]
     fn list_commands_waits_for_kiro_followup_skill_update() {
-        use std::os::unix::fs::PermissionsExt as _;
         let dir = loft_config::private_temp_dir(&format!(
             "agentloft-acp-cmds-kiro-{}",
             std::process::id()
@@ -1696,8 +1694,7 @@ while IFS= read -r line; do
   esac
 done
 "#;
-        std::fs::write(&binary, script).unwrap();
-        std::fs::set_permissions(&binary, std::fs::Permissions::from_mode(0o755)).unwrap();
+        write_program(&binary, script);
 
         let env = HashMap::new();
         let cmds = AcpHarness::kiro()
@@ -1739,7 +1736,6 @@ done
     #[cfg(unix)]
     #[tokio::test]
     async fn antigravity_session_tails_subagent_transcripts() {
-        use std::os::unix::fs::PermissionsExt as _;
         let dir =
             loft_config::private_temp_dir(&format!("agentloft-acp-sub-{}", std::process::id()))
                 .unwrap();
@@ -1773,8 +1769,7 @@ while IFS= read -r line; do
   esac
 done
 "#;
-        std::fs::write(&binary, script).unwrap();
-        std::fs::set_permissions(&binary, std::fs::Permissions::from_mode(0o755)).unwrap();
+        write_program(&binary, script);
 
         let mut env = HashMap::new();
         env.insert(

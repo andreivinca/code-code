@@ -290,14 +290,24 @@ impl Fixture {
         .unwrap()
     }
 
+    /// Wait until `id` is drawn, or, with `gone`, no longer is.
+    fn wait(&self, id: impl Into<ElementId>, gone: bool, cx: &mut TestAppContext) {
+        let id = id.into();
+        let deadline = Instant::now() + PATIENCE;
+        while self.shows(id.clone(), cx) == gone {
+            assert!(Instant::now() < deadline, "{id:?} was not {} in time", if gone {
+                "gone"
+            } else {
+                "drawn"
+            });
+            std::thread::sleep(Duration::from_millis(10));
+        }
+    }
+
     /// Click `id`, once it is drawn.
     fn click(&self, id: impl Into<ElementId>, cx: &mut TestAppContext) {
         let id = id.into();
-        let deadline = Instant::now() + PATIENCE;
-        while !self.shows(id.clone(), cx) {
-            assert!(Instant::now() < deadline, "{id:?} was not drawn in time");
-            std::thread::sleep(Duration::from_millis(10));
-        }
+        self.wait(id.clone(), false, cx);
         cx.update_window(self.window, |_, window, cx| window.click(id, cx)).unwrap();
         cx.run_until_parked();
     }

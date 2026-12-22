@@ -20,7 +20,7 @@ fn a_new_thread_is_made_where_the_person_chose_it_works(cx: &mut TestAppContext)
     fixture.tap("input-state", cx);
     fixture.type_text("orders", cx);
     fixture.tap("thread-form-submit", cx);
-    fixture.wait("thread-form", true, cx);
+    fixture.wait("thread-form-submit", true, cx);
     fixture.tap("input-state", cx);
     fixture.type_text("Look around", cx);
     fixture.tap("send", cx);

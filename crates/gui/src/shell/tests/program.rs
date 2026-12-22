@@ -40,9 +40,10 @@ impl ProjectPlugin for ProgramPlugin {
 
 struct Program(ProjectFolder);
 
-/// Use the Git executable already required by the fixture to write a diff in cwd.
+/// Use the Git executable already required by the fixture to write a diff in cwd. Its
+/// pager, which it starts in a terminal, may wait for a key.
 fn diff(file: &str) -> CommandLine {
-    CommandLine::new("git", vec!["diff".into(), format!("--output={file}"), "--".into(), "lib.rs".into()])
+    CommandLine::new("git", vec!["--no-pager".into(), "diff".into(), format!("--output={file}"), "--".into(), "lib.rs".into()])
 }
 
 impl ProjectModel for Program {

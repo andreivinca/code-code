@@ -59,7 +59,7 @@ fn the_thread_project_picker_moves_an_unsent_message_and_closes_the_empty_source
     let id = fixture.new_thread(cx);
     fixture.until_both_show(&id, &fixture.app, cx);
     let ix = fixture.ide.read().index_of(&Fixture::owner(&fixture.notes)).unwrap();
-    assert!(fixture.shows("thread-project", cx));
+    fixture.wait("thread-project", false, cx);
     fixture.click(format!("thread-composer-{id}"), cx);
     cx.update_window(fixture.window, |_, window, cx| window.input("draft", cx)).unwrap();
     fixture.click("thread-project", cx);
@@ -69,15 +69,17 @@ fn the_thread_project_picker_moves_an_unsent_message_and_closes_the_empty_source
         this.shows_new_thread(&this.notes, cx)
             && this.chat_thread(&this.notes, cx).is_some_and(|id| this.thread(&id).draft_text() == Some("draft"))
     });
+    fixture.until("the empty source closes", cx, |this, _| {
+        let source = this.thread(&id);
+        source.active_at_ms == Some(0) && source.draft_text().is_none()
+    });
     let target = cx.update(|cx| fixture.chat_thread(&fixture.notes, cx).unwrap());
-    assert_eq!(fixture.thread(&id).active_at_ms, Some(0));
-    assert!(fixture.thread(&id).draft_text().is_none());
     assert_eq!(canonical(Path::new(&fixture.thread(&target).cwd)).unwrap(), fixture.notes);
-    assert!(fixture.shows("thread-project", cx));
+    fixture.wait("thread-project", false, cx);
     fixture.click(format!("thread-composer-{target}"), cx);
     cx.update_window(fixture.window, |_, window, cx| window.press("enter", cx)).unwrap();
     fixture.until("the new project receives the message", cx, |this, _| this.thread(&target).is_started());
-    assert!(!fixture.shows("thread-project", cx));
+    fixture.wait("thread-project", true, cx);
     assert!(!fixture.thread(&id).is_started());
 }
 
