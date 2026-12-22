@@ -40,6 +40,24 @@ impl ChangeKind {
             ChangeKind::Conflicted => "!",
         }
     }
+
+    /// Its name for programs: agents, and the phone.
+    pub fn name(self) -> &'static str {
+        match self {
+            ChangeKind::Modified => "modified",
+            ChangeKind::Added => "added",
+            ChangeKind::Deleted => "deleted",
+            ChangeKind::Renamed => "renamed",
+            ChangeKind::Untracked => "untracked",
+            ChangeKind::Conflicted => "conflicted",
+        }
+    }
+
+    /// The kind `name` names ([`Self::name`]).
+    pub fn named(name: &str) -> Option<Self> {
+        let kinds = [ChangeKind::Modified, ChangeKind::Added, ChangeKind::Deleted, ChangeKind::Renamed, ChangeKind::Untracked, ChangeKind::Conflicted];
+        kinds.into_iter().find(|kind| kind.name() == name)
+    }
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -405,6 +423,15 @@ pub fn change_tree<'a>(paths: impl IntoIterator<Item = (usize, &'a str)>) -> Vec
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn changes_keep_the_names_agents_know() {
+        for name in ["modified", "added", "deleted", "renamed", "untracked", "conflicted"] {
+            let kind = ChangeKind::named(name).unwrap();
+            assert_eq!((kind.name(), format!("{kind:?}").to_lowercase().as_str()), (name, name));
+        }
+        assert_eq!(ChangeKind::named("copied"), None);
+    }
 
     #[test]
     fn diff_previews_end_at_complete_lines() {

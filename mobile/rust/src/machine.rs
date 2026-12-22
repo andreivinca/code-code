@@ -85,6 +85,29 @@ pub enum Connection {
     Unreachable { reason: String, retrying: bool },
 }
 
+impl Connection {
+    pub fn is_online(&self) -> bool {
+        matches!(self, Connection::Connected { .. })
+    }
+
+    /// The machine's projects; none while it isn't online.
+    pub fn projects(&self) -> &[RemoteProjectInfo] {
+        match self {
+            Connection::Connected { projects, .. } => projects,
+            _ => &[],
+        }
+    }
+
+    /// The folder the machine's Lead works in, its home folder, as the chat names
+    /// folders; `None` when it has none, or while it isn't online.
+    pub fn lead_home(&self) -> Option<String> {
+        match self {
+            Connection::Connected { session, .. } => session.welcome().home.as_deref().map(|home| home.to_string_lossy().into_owned()),
+            _ => None,
+        }
+    }
+}
+
 /// The machine's host key was trusted on the first connection: the
 /// fingerprint to keep for it.
 pub struct Pinned(pub String);

@@ -30,7 +30,7 @@ impl PhoneScreen for MachineScreen {}
 impl MachineScreen {
     pub(super) fn new(fleet: Entity<Fleet>, machine: Entity<Machine>, window: &mut Window, cx: &mut Context<Self>) -> Self {
         cx.observe_in(&machine, window, |this, machine, window, cx| {
-            if matches!(machine.read(cx).connection(), Connection::Connected { .. }) {
+            if machine.read(cx).connection().is_online() {
                 cx.emit(Ask::Reached);
             }
             this.focus_password(window, cx);

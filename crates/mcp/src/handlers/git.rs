@@ -13,7 +13,6 @@ use serde_json::{Value, json};
 
 use super::{AGENTS, Target};
 use crate::ToolArgs;
-use crate::reports;
 
 /// The working tree's changes, as the Source Control panel lists them, with their diffs
 /// and the versions to revert them by when asked.
@@ -59,7 +58,7 @@ async fn changes_of(workspace: &Model<Workspace>, with_diffs: bool, with_version
         .iter()
         .enumerate()
         .map(|(ix, change)| {
-            let mut entry = json!({ "path": change.path, "relative_path": change.rel, "kind": reports::change_kind_name(change.kind) });
+            let mut entry = json!({ "path": change.path, "relative_path": change.rel, "kind": change.kind.name() });
             if let Some(original) = &change.original {
                 entry["original_relative_path"] = json!(original);
             }

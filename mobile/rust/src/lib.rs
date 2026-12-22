@@ -12,7 +12,7 @@ pub mod fleet;
 pub mod fonts;
 mod kept;
 pub mod machine;
-pub mod pages;
+pub mod page_server;
 pub mod phone;
 pub mod profiles;
 #[cfg(any(test, feature = "preview"))]

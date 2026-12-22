@@ -4,12 +4,9 @@
 //! dots of its chat's threads; and the header's + to add a machine. A long
 //! press on a band removes the machine.
 
-pub(super) mod agents;
-
-use std::collections::{HashMap, HashSet};
+use std::collections::HashSet;
 
 use agent_chat_ui::active::{dot as thread_dot, shown_dots};
-use code_code_core::kept_chats::ChatOwner;
 use code_code_core::plugin::remote::RemoteProjectInfo;
 use code_code_touch_kit::GROUP_RADIUS;
 use gpui_kit::assets::IconName;
@@ -27,11 +24,12 @@ use gpui_kit_material::icons::Icon as MaterialIcon;
 use gpui_material_symbols::Symbol;
 use loft_protocol::ThreadId;
 
-use self::agents::AgentWatch;
+use super::agents::AgentWatch;
+use super::colors::Palette;
 use super::{Ask, PhoneScreen, ui};
+use crate::chats::ChatKey;
 use crate::fleet::Fleet;
 use crate::machine::Connection;
-use crate::phone::colors::Palette;
 use crate::profiles::Profile;
 
 /// The height of a machine's band: a row of Sabra2's grouped lists.
@@ -57,7 +55,7 @@ pub(super) struct HomeScreen {
     /// Why removing a machine failed, to say it.
     error: Option<String>,
     /// How the threads stand on the machines connected, for the projects' dots.
-    pub(super) agents: AgentWatch,
+    agents: Entity<AgentWatch>,
 }
 
 impl EventEmitter<Ask> for HomeScreen {}
@@ -65,43 +63,17 @@ impl EventEmitter<Ask> for HomeScreen {}
 impl PhoneScreen for HomeScreen {}
 
 impl HomeScreen {
-    pub(super) fn new(fleet: Entity<Fleet>, cx: &mut Context<Self>) -> Self {
-        cx.observe(&fleet, |home, _, cx| {
-            home.watch_agents(cx);
-            cx.notify();
-        })
-        .detach();
-        let mut home = Self { fleet, collapsed: HashSet::new(), error: None, agents: AgentWatch::new() };
-        home.watch_agents(cx);
-        home
-    }
-
-    /// Watch how the threads stand on each machine connected, from its home
-    /// folder or else one of its projects', and on no others.
-    fn watch_agents(&mut self, cx: &mut Context<Self>) {
-        let fleet = self.fleet.read(cx);
-        let folders: HashMap<_, _> = fleet
-            .profiles()
-            .machines()
-            .iter()
-            .filter_map(|profile| {
-                let machine = fleet.connected(&profile.id)?;
-                let Connection::Connected { session, projects } = machine.read(cx).connection() else {
-                    return None;
-                };
-                let dir = super::lead_folder(session).or_else(|| Some(projects.first()?.dir.to_string_lossy().into_owned()))?;
-                Some((profile.id.clone(), (machine.clone(), dir)))
-            })
-            .collect();
-        self.agents.watch(folders, cx);
+    pub(super) fn new(fleet: Entity<Fleet>, agents: Entity<AgentWatch>, cx: &mut Context<Self>) -> Self {
+        cx.observe(&fleet, |_, _, cx| cx.notify()).detach();
+        cx.observe(&agents, |_, _, cx| cx.notify()).detach();
+        Self { fleet, collapsed: HashSet::new(), error: None, agents }
     }
 
     /// Open `thread` in the chat of `project` of machine `id`.
     fn open_thread(&mut self, id: &str, project: RemoteProjectInfo, thread: ThreadId, cx: &mut Context<Self>) {
-        let dir = project.dir.to_string_lossy().into_owned();
-        let owner = ChatOwner::Project(project.path.clone());
-        if let Err(err) = self.fleet.read(cx).chats().borrow_mut().set_shown(id, &dir, &owner, Some(thread)) {
-            tracing::warn!("couldn't keep the thread to show in the chat of {dir}: {err:#}");
+        let chat = ChatKey::project(id, &project);
+        if let Err(err) = self.fleet.read(cx).chats().borrow_mut().set_shown(&chat, Some(thread)) {
+            tracing::warn!("couldn't keep the thread to show in the chat of {}: {err:#}", chat.dir);
         }
         cx.emit(Ask::Project { machine: id.to_owned(), project });
     }
@@ -131,18 +103,14 @@ impl HomeScreen {
     /// does when right-clicked.
     fn band(&self, profile: &Profile, connection: Option<&Connection>, expanded: bool, p: &Palette, cx: &mut Context<Self>) -> AnyElement {
         let id = profile.id.clone();
-        let online = matches!(connection, Some(Connection::Connected { .. }));
+        let online = connection.is_some_and(Connection::is_online);
         let (state, state_color) = state(connection, p);
         let name_color = if online {
             p.foreground
         } else {
             p.muted_foreground
         };
-        let home = match connection {
-            Some(Connection::Connected { session, .. }) => super::lead_folder(session),
-            _ => None,
-        };
-        let lead = home.map(|home| {
+        let lead = connection.and_then(Connection::lead_home).map(|home| {
             let ask = Ask::Lead { machine: id.clone(), home };
             ui::icon_action(SharedString::from(format!("lead-of-{id}")), MaterialIcon::new(IconName::Crown.path()), "Lead", p, cx.listener(move |_, _, _, cx| {
                 cx.stop_propagation();
@@ -237,7 +205,7 @@ impl HomeScreen {
     /// and the others counted after them; `None` without threads. Tapped, a dot
     /// opens its thread in the project's chat.
     fn thread_dots(&self, id: &str, ix: usize, project: &RemoteProjectInfo, p: &Palette, cx: &mut Context<Self>) -> Option<AnyElement> {
-        let threads = self.agents.dots(id, Some(project), &project.dir, &self.fleet.read(cx).chats().borrow(), true, cx);
+        let threads = self.agents.read(cx).active_and_shown(&ChatKey::project(id, project), cx);
         if threads.is_empty() {
             return None;
         }

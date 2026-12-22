@@ -124,6 +124,15 @@ impl Place {
             Place::Machine { machine } | Place::Lead { machine, .. } | Place::Project { machine, .. } => machine,
         }
     }
+
+    /// Whether it is where `other` is: a project stays the same place when what its
+    /// machine says of it changes, as its branch does.
+    pub fn is(&self, other: &Place) -> bool {
+        match (self, other) {
+            (Place::Project { machine, project }, Place::Project { machine: other_machine, project: other_project }) => machine == other_machine && project.path == other_project.path,
+            _ => self == other,
+        }
+    }
 }
 
 /// A new profile id.
@@ -169,6 +178,16 @@ mod tests {
         profiles.remove(&profile.id).unwrap();
         assert!(profiles.machines().is_empty());
         assert_eq!(profiles.last(), None);
+    }
+
+    #[test]
+    fn a_project_is_the_same_place_on_another_branch() {
+        let on = |machine: &str, project: RemoteProjectInfo| Place::Project { machine: machine.to_owned(), project };
+        let main = on("pc", api());
+        assert!(main.is(&on("pc", RemoteProjectInfo { detail: "feature".into(), ..api() })));
+        assert!(!main.is(&on("laptop", api())));
+        assert!(!main.is(&on("pc", RemoteProjectInfo { path: "C:\\work\\api".into(), ..api() })));
+        assert!(!main.is(&Place::Lead { machine: "pc".into(), home: "C:\\work\\api".into() }));
     }
 
     /// A host key that can't be written isn't kept: the phone doesn't go by

@@ -15,6 +15,7 @@ use gpui_kit::component::{h_flex, v_flex};
 use gpui_kit::{AnyElement, AppContext as _, Context, Entity, EventEmitter, Global, Image, InteractiveElement as _, IntoElement, ParentElement as _, Render, SharedString, Styled as _, Task, TestSupportExt as _, Window, div, img};
 use gpui_material_symbols::Symbol;
 
+use super::navigation::follow_navigation;
 use super::{Ask, PhoneScreen, image, ui};
 use preview::TextFile;
 use crate::machine::Machine;
@@ -68,7 +69,7 @@ impl EventEmitter<Ask> for FileScreen {}
 
 impl PhoneScreen for FileScreen {
     fn set_visible(&mut self, visible: bool, cx: &mut Context<Self>) {
-        self.navigation = self.target().filter(|_| visible).map(|target| super::follow_navigation(&self.machine, target.clone(), cx));
+        self.navigation = self.target().filter(|_| visible).map(|target| follow_navigation(&self.machine, target.clone(), cx));
     }
 }
 

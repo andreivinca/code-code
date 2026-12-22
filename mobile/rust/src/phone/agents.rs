@@ -1,0 +1,143 @@
+//! Which chats have coding agents at work: a client of agent-chat's host on
+//! each machine online, which hears how every thread there stands, whatever
+//! its folder, as the desktop's Projects panel hears it. The projects' dots, the
+//! drawer of threads and the notices of requests all go by it.
+
+use std::collections::{HashMap, HashSet};
+
+use agent_chat_ui::active::ActiveDot;
+use agent_chat_ui::project_threads::ChatScope;
+use agent_chat_ui::store::{AppStore, ChatDefaults};
+use agent_chat_ui::windows::AppEnv;
+use gpui_kit::{App, AppContext as _, Context, Entity, Subscription};
+use loft_protocol::{HarnessId, Project, Thread};
+
+use crate::chats::ChatKey;
+use crate::fleet::Fleet;
+use crate::machine::Machine;
+use crate::profiles::Place;
+
+/// The hosts of the machines online. It changes when one of them says something,
+/// and when the fleet does.
+pub(super) struct AgentWatch {
+    fleet: Entity<Fleet>,
+    /// By the machine's profile id.
+    hosts: HashMap<String, Watched>,
+}
+
+/// A machine's host, as its client hears it.
+struct Watched {
+    store: Entity<AppStore>,
+    _changed: Subscription,
+}
+
+/// A chat of a machine online: a project's, or its Lead's.
+pub(super) struct MachineChat {
+    /// What it is called among the chats of every machine: `code-code · Work PC`.
+    pub title: String,
+    /// What the user calls its machine.
+    pub machine: String,
+    pub place: Place,
+    pub key: ChatKey,
+}
+
+impl MachineChat {
+    /// The chats of `machine`: its projects', in its order, then its Lead's.
+    pub fn all(machine: &Machine) -> Vec<Self> {
+        let profile = machine.profile();
+        let id = &profile.id;
+        let projects = machine.connection().projects().iter().map(|project| Self {
+            title: format!("{} · {}", project.name, profile.name),
+            machine: profile.name.clone(),
+            place: Place::Project { machine: id.clone(), project: project.clone() },
+            key: ChatKey::project(id, project),
+        });
+        let lead = machine.connection().lead_home().map(|home| Self {
+            title: format!("Lead · {}", profile.name),
+            machine: profile.name.clone(),
+            place: Place::Lead { machine: id.clone(), home: home.clone() },
+            key: ChatKey::lead(id, home),
+        });
+        projects.chain(lead).collect()
+    }
+
+    /// The chat of `machine` that lists `thread`, one of `folder` there.
+    pub fn of_thread(machine: &Machine, thread: &Thread, folder: &Project) -> Option<Self> {
+        Self::all(machine).into_iter().find(|chat| chat.key.scope.holds(thread) && chat.key.in_folder(folder))
+    }
+}
+
+impl AgentWatch {
+    pub fn new(fleet: Entity<Fleet>, cx: &mut Context<Self>) -> Self {
+        cx.observe(&fleet, |agents, _, cx| {
+            agents.watch_online(cx);
+            cx.notify();
+        })
+        .detach();
+        let mut agents = Self { fleet, hosts: HashMap::new() };
+        agents.watch_online(cx);
+        agents
+    }
+
+    /// Watch the host of each machine online, its client opened in the machine's home
+    /// folder or else in one of its projects', and stop watching the others.
+    fn watch_online(&mut self, cx: &mut Context<Self>) {
+        let mut online = HashSet::new();
+        let mut new = Vec::new();
+        for machine in self.fleet.read(cx).online(cx) {
+            let (id, connection) = (&machine.profile().id, machine.connection());
+            let first_project = || Some(connection.projects().first()?.dir.to_string_lossy().into_owned());
+            let Some(dir) = connection.lead_home().or_else(first_project) else {
+                continue;
+            };
+            online.insert(id.clone());
+            if !self.hosts.contains_key(id) {
+                new.push((id.clone(), machine.place(), dir));
+            }
+        }
+        self.hosts.retain(|machine, _| online.contains(machine));
+        for (id, place, dir) in new {
+            let runtime = cx.global::<AppEnv>().runtime.clone();
+            let defaults = ChatDefaults { dir, harness: HarnessId(HarnessId::CLAUDE.to_owned()) };
+            let store = cx.new(|cx| AppStore::new(runtime, place, defaults, ChatScope::Standalone, cx));
+            store.update(cx, |store, _| store.watch_requests());
+            let changed = cx.observe(&store, |_, _, cx| cx.notify());
+            self.hosts.insert(id, Watched { store, _changed: changed });
+        }
+    }
+
+    /// What the host of `machine` says, while it is watched.
+    pub fn store(&self, machine: &str) -> Option<&Entity<AppStore>> {
+        Some(&self.hosts.get(machine)?.store)
+    }
+
+    /// The dots of the active threads of `chat`, none marked as the one shown: how the
+    /// agent stands comes before what was seen last.
+    pub fn active(&self, chat: &ChatKey, cx: &App) -> Vec<ActiveDot> {
+        self.dots(chat, false, cx)
+    }
+
+    /// The dots of the active threads of `chat`, the one it shows marked.
+    pub fn active_and_shown(&self, chat: &ChatKey, cx: &App) -> Vec<ActiveDot> {
+        self.dots(chat, true, cx)
+    }
+
+    fn dots(&self, chat: &ChatKey, mark_shown: bool, cx: &App) -> Vec<ActiveDot> {
+        let Some(store) = self.store(&chat.machine) else {
+            return Vec::new();
+        };
+        let store = store.read(cx);
+        let chats = self.fleet.read(cx).chats().borrow();
+        let shown = chats.shown(chat);
+        let active = store.live_active_threads(chats.active(chat), shown.as_ref());
+        store.dots_of(&chat.scope, |folder| chat.in_folder(folder), &active, &[], shown.as_ref().filter(|_| mark_shown))
+    }
+
+    /// The threads of `chat` that are active no longer.
+    pub fn history(&self, chat: &ChatKey, cx: &App) -> Vec<ActiveDot> {
+        match self.store(&chat.machine) {
+            Some(store) => store.read(cx).history_of(&chat.scope, |folder| chat.in_folder(folder), &[]),
+            None => Vec::new(),
+        }
+    }
+}

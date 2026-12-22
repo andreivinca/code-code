@@ -8,7 +8,7 @@ use std::sync::Arc;
 
 use agent_chat_ui::host::Runtime;
 use anyhow::Result;
-use gpui_kit::{AppContext as _, Context, Entity, Subscription};
+use gpui_kit::{App, AppContext as _, Context, Entity, Subscription};
 
 use crate::chats::{Chats, SharedChats};
 use crate::machine::{Dial, Machine, Pinned};
@@ -56,6 +56,11 @@ impl Fleet {
     /// Machine `id`, if the phone has connected to it since the app started.
     pub fn connected(&self, id: &str) -> Option<&Entity<Machine>> {
         self.machines.get(id).map(|joined| &joined.machine)
+    }
+
+    /// The machines online now, in the order of the list of them.
+    pub fn online<'a>(&'a self, cx: &'a App) -> impl Iterator<Item = &'a Machine> {
+        self.profiles.machines().iter().filter_map(|profile| Some(self.connected(&profile.id)?.read(cx))).filter(|machine| machine.connection().is_online())
     }
 
     /// Connect to every machine, as the list of them shows them all.

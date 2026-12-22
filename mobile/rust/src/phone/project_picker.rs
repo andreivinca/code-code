@@ -16,8 +16,10 @@ use gpui_kit::{
 use gpui_kit_material::components::Ripple;
 use loft_protocol::{HarnessId, ThreadId};
 
-use super::{Fleet, Phone, Place, colors::Palette, project::ProjectScreen};
-use crate::machine::{Connection, Machine};
+use super::{Phone, colors::Palette, project::ProjectScreen};
+use crate::fleet::Fleet;
+use crate::machine::Machine;
+use crate::profiles::Place;
 
 fn button(id: impl Into<gpui_kit::ElementId>, content: Div, label: String) -> Stateful<Div> {
     content.id(id).role(Role::Button).aria_label(label).min_h(code_code_touch_kit::TOUCH_TARGET).cursor_pointer()
@@ -51,9 +53,7 @@ pub(super) struct Draft {
 impl Phone {
     /// An unfinished destination has no conversation to return to.
     pub(super) fn cancel_project_switch(&mut self, cx: &mut Context<Self>) {
-        if let Some(top) = self.screens.last()
-            && let Ok(project) = top.view.clone().downcast::<ProjectScreen>()
-            && let Some(view) = project.read(cx).chat_view().cloned()
+        if let Some((_, view)) = self.shown_chat(cx)
             && view.read(cx).awaiting_draft()
         {
             view.update(cx, |chat, _| chat.cancel_draft_move());
@@ -154,12 +154,10 @@ impl Picker {
     fn initial_height(&self, cx: &App) -> gpui_kit::Pixels {
         let fleet = self.fleet.read(cx);
         let mut height = px(80.);
-        for profile in fleet.profiles().machines() {
-            if let Some(machine) = fleet.connected(&profile.id)
-                && let Connection::Connected { projects, .. } = machine.read(cx).connection()
-                && !projects.is_empty()
-            {
-                height += px(76. + 52. * projects.len() as f32);
+        for machine in fleet.online(cx) {
+            let projects = machine.connection().projects().len();
+            if projects > 0 {
+                height += px(76. + 52. * projects as f32);
             }
         }
         height.clamp(px(220.), px(490.))
@@ -169,10 +167,7 @@ impl Picker {
         let Some(machine) = self.fleet.read(cx).connected(id).cloned() else {
             return;
         };
-        let Connection::Connected { projects, .. } = machine.read(cx).connection() else {
-            return;
-        };
-        let Some(project) = projects.iter().find(|project| project.path == path).cloned() else {
+        let Some(project) = machine.read(cx).connection().projects().iter().find(|project| project.path == path).cloned() else {
             return;
         };
         close_bottom_sheet(window, cx);
@@ -211,16 +206,11 @@ impl Render for Picker {
         let query = self.input.read(cx).value().trim().to_lowercase();
         let searching = !query.is_empty();
         let fleet = self.fleet.read(cx);
-        let mut machines = fleet.profiles().machines().iter().collect::<Vec<_>>();
-        machines.sort_by_key(|profile| profile.id != self.machine);
+        let mut machines = fleet.online(cx).collect::<Vec<_>>();
+        machines.sort_by_key(|machine| machine.profile().id != self.machine);
         let mut groups = Vec::new();
-        for profile in machines {
-            let Some(machine) = fleet.connected(&profile.id) else {
-                continue;
-            };
-            let Connection::Connected { projects, .. } = machine.read(cx).connection() else {
-                continue;
-            };
+        for machine in machines {
+            let (profile, projects) = (machine.profile(), machine.connection().projects());
             let account = format!("{}@{}", profile.user, profile.host);
             let all = !searching || profile.name.to_lowercase().contains(&query) || account.to_lowercase().contains(&query);
             let matching = projects.iter().filter(|project| all || project.name.to_lowercase().contains(&query)).collect::<Vec<_>>();

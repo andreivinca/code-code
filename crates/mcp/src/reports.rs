@@ -5,7 +5,6 @@ use std::path::Path;
 
 use code_code_core::Ide;
 use code_code_core::explorer::NodeKind;
-use code_code_core::git::ChangeKind;
 use code_code_core::ide::{Happening, What};
 use code_code_core::machine_name::reached_through;
 use code_code_core::plugin::remote::{Connection, Opening, this_computer};
@@ -366,18 +365,6 @@ pub fn node_kind_name(kind: NodeKind) -> &'static str {
     }
 }
 
-/// The kind of a change of the working tree, as `get_git_changes` names it.
-pub fn change_kind_name(kind: ChangeKind) -> &'static str {
-    match kind {
-        ChangeKind::Modified => "modified",
-        ChangeKind::Added => "added",
-        ChangeKind::Deleted => "deleted",
-        ChangeKind::Renamed => "renamed",
-        ChangeKind::Untracked => "untracked",
-        ChangeKind::Conflicted => "conflicted",
-    }
-}
-
 /// A file's outline, `max_depth` levels of it at most.
 pub fn outline_json(symbols: &[OutlineSymbol], max_depth: Option<usize>) -> Value {
     json!({ "symbols": outline_symbols_json(symbols, max_depth.unwrap_or(usize::MAX)) })
@@ -676,11 +663,10 @@ pub fn happening_json(happening: &Happening) -> Value {
 
 #[cfg(test)]
 mod tests {
-    use code_code_core::git::ChangeKind;
     use code_code_core::workspace::{LiveDiagnostic, LiveDiagnostics, LiveSeverity};
     use serde_json::json;
 
-    use super::{LiveFilter, Severity, change_kind_name, live_diagnostics_json, output_tail};
+    use super::{LiveFilter, Severity, live_diagnostics_json, output_tail};
 
     #[test]
     fn the_language_servers_diagnostics_are_listed_by_severity_under_their_files() {
@@ -730,16 +716,6 @@ mod tests {
         assert!(errors.includes(true) && !errors.includes(false));
         assert!(!warnings.includes(true) && warnings.includes(false));
         assert!(Severity::named("info").is_err());
-    }
-
-    #[test]
-    fn changes_keep_the_names_agents_know() {
-        let kinds = [ChangeKind::Modified, ChangeKind::Added, ChangeKind::Deleted, ChangeKind::Renamed, ChangeKind::Untracked, ChangeKind::Conflicted];
-        let names: Vec<&str> = kinds.into_iter().map(change_kind_name).collect();
-        assert_eq!(names, ["modified", "added", "deleted", "renamed", "untracked", "conflicted"]);
-        for kind in kinds {
-            assert_eq!(change_kind_name(kind), format!("{kind:?}").to_lowercase());
-        }
     }
 
     #[test]

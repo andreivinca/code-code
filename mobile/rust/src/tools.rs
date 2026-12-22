@@ -8,12 +8,13 @@ use agent_chat_ui::project_threads::CreationState;
 use agent_chat_ui::store::ProjectGit;
 use anyhow::Result;
 use code_code_chat::bindings::{self, Proposal};
+use code_code_core::git::ChangeKind;
 use code_code_core::plugin::remote::RemoteProjectInfo;
 use code_code_core::plugin::view::FormValues;
 use code_code_remote_client::{Session, calls};
 use code_code_remote_protocol::files;
 pub use code_code_remote_protocol::files::FileText;
-use serde::{Deserialize, Serialize};
+use serde::{Deserialize, Deserializer, Serialize};
 use serde::de::DeserializeOwned;
 use serde_json::{Value, json};
 
@@ -78,8 +79,8 @@ pub struct Change {
     /// rename brings it back there.
     #[serde(default)]
     pub original_relative_path: Option<String>,
-    /// `modified`, `added`, `deleted`, `renamed`, `untracked` or `conflicted`.
-    pub kind: String,
+    #[serde(deserialize_with = "change_kind")]
+    pub kind: ChangeKind,
     /// The machine's version of the change as the phone was given it, which
     /// a revert of it checks; `None` from a machine that gives none.
     #[serde(default)]
@@ -87,6 +88,12 @@ pub struct Change {
     /// Why the machine gave the change no version, when it says.
     #[serde(default)]
     pub revert_unavailable: Option<String>,
+}
+
+/// The kind of a change; one that only a newer machine knows is taken for a modified file.
+fn change_kind<'de, D: Deserializer<'de>>(deserializer: D) -> Result<ChangeKind, D::Error> {
+    let name = String::deserialize(deserializer)?;
+    Ok(ChangeKind::named(&name).unwrap_or(ChangeKind::Modified))
 }
 
 /// A change as the phone showed it before reverting it.

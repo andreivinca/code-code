@@ -12,7 +12,7 @@ use std::collections::HashSet;
 use std::path::Path;
 
 use code_code_core::document;
-use code_code_core::git::{ChangeNode, change_tree};
+use code_code_core::git::{ChangeKind, ChangeNode, change_tree};
 use code_code_remote_client::Session;
 use gpui_kit::assets::IconName;
 use gpui_kit::component::button::ButtonVariant;
@@ -309,7 +309,7 @@ impl ChangesView {
     /// or the current picture. A long press offers to revert it.
     fn file_row(&self, ix: usize, change: &Change, depth: Option<usize>, p: &Palette, cx: &mut Context<Self>) -> AnyElement {
         let (folder, name) = change.relative_path.rsplit_once('/').unwrap_or(("", &change.relative_path));
-        let deleted = change.kind == "deleted";
+        let deleted = change.kind == ChangeKind::Deleted;
         let machine = self.machine.read(cx).profile().id.clone();
         let ask = if !deleted && document::is_image(Path::new(&change.path)) {
             Ask::File { machine, target: Some(self.target.clone()), path: change.path.clone() }
@@ -322,7 +322,7 @@ impl ChangesView {
             .child(Icon::new(IconName::File).flex_none().text_color(p.muted_foreground))
             .child(div().whitespace_nowrap().when(deleted, |d| d.line_through().text_color(p.muted_foreground)).child(name.to_owned()))
             .when(in_list, |row| row.child(ui::detail(folder.to_owned(), p.muted_foreground).whitespace_nowrap()))
-            .child(ui::detail(kind_letter(&change.kind), kind_color(&change.kind)).ml_auto().flex_none())
+            .child(ui::detail(change.kind.letter(), kind_color(change.kind)).ml_auto().flex_none())
             .on_click(cx.listener(move |_, _, _, cx| cx.emit(ask.clone())))
             .test_support()
             .context_sheet(self.revert_menu(name.to_owned(), Picked::File(change.relative_path.clone()), cx))
@@ -374,9 +374,9 @@ fn reviewed(targets: &[Change]) -> Result<Vec<Reviewed>, String> {
 /// What reverting `change` does to its files.
 fn effect(change: &Change) -> String {
     let rel = &change.relative_path;
-    match (change.kind.as_str(), &change.original_relative_path) {
-        ("renamed", Some(original)) => format!("restore {original} and remove {rel}"),
-        ("added" | "untracked" | "renamed", _) => format!("remove {rel}"),
+    match (change.kind, &change.original_relative_path) {
+        (ChangeKind::Renamed, Some(original)) => format!("restore {original} and remove {rel}"),
+        (ChangeKind::Added | ChangeKind::Untracked | ChangeKind::Renamed, _) => format!("remove {rel}"),
         _ => format!("restore {rel}"),
     }
 }
@@ -384,7 +384,7 @@ fn effect(change: &Change) -> String {
 /// What the confirmation of reverting `targets` says: how many files, what
 /// happens to which, and what is lost.
 fn revert_detail(targets: &[Change]) -> String {
-    let removes = targets.iter().any(|change| matches!(change.kind.as_str(), "added" | "untracked" | "renamed"));
+    let removes = targets.iter().any(|change| matches!(change.kind, ChangeKind::Added | ChangeKind::Untracked | ChangeKind::Renamed));
     let lost = match removes {
         true => "Their changes are lost; removed files are deleted permanently.",
         false => "Their changes are lost: the files go back to their last commit.",
@@ -416,26 +416,14 @@ fn count_title(kept: usize, total: usize) -> String {
     }
 }
 
-/// The letter the desktop's Changes panel shows for a change of `kind`.
-fn kind_letter(kind: &str) -> &'static str {
-    match kind {
-        "added" => "A",
-        "deleted" => "D",
-        "renamed" => "R",
-        "untracked" => "U",
-        "conflicted" => "!",
-        _ => "M",
-    }
-}
-
 /// The color of the letter of a change of `kind`, the desktop's.
-fn kind_color(kind: &str) -> Hsla {
+fn kind_color(kind: ChangeKind) -> Hsla {
     rgb(match kind {
-        "added" | "untracked" => ADDED,
-        "deleted" => DELETED,
-        "renamed" => RENAMED,
-        "conflicted" => CONFLICTED,
-        _ => MODIFIED,
+        ChangeKind::Modified => MODIFIED,
+        ChangeKind::Added | ChangeKind::Untracked => ADDED,
+        ChangeKind::Deleted => DELETED,
+        ChangeKind::Renamed => RENAMED,
+        ChangeKind::Conflicted => CONFLICTED,
     })
     .into()
 }
@@ -456,11 +444,11 @@ impl Render for ChangesView {
 
 #[cfg(test)]
 mod tests {
-    use super::{NAMED_PATHS, count_title, revert_detail, reviewed};
+    use super::{ChangeKind, NAMED_PATHS, count_title, revert_detail, reviewed};
     use crate::tools::Change;
 
     fn change(path: &str, kind: &str) -> Change {
-        Change { path: format!("/repo/{path}"), relative_path: path.to_owned(), original_relative_path: None, kind: kind.to_owned(), revert_version: Some(format!("v1:{path}")), revert_unavailable: None }
+        Change { path: format!("/repo/{path}"), relative_path: path.to_owned(), original_relative_path: None, kind: ChangeKind::named(kind).unwrap(), revert_version: Some(format!("v1:{path}")), revert_unavailable: None }
     }
 
     #[test]

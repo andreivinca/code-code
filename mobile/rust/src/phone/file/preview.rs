@@ -108,7 +108,7 @@ impl FileScreen {
             return;
         };
         let key = format!("file/{}/{}", self.machine.read(cx).profile().id, self.path);
-        file.browser_error = match crate::pages::serve(&key, file.editor.read(cx).value().to_string(), cx) {
+        file.browser_error = match crate::page_server::serve(&key, file.editor.read(cx).value().to_string(), cx) {
             Ok(url) => {
                 cx.open_url(&url);
                 None

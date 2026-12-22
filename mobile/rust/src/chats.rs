@@ -10,9 +10,12 @@ use std::path::{Path, PathBuf};
 use std::rc::Rc;
 
 use agent_chat_ui::active::{ActiveThread, ActiveThreads};
+use agent_chat_ui::project_threads::ChatScope;
 use anyhow::Result;
 use code_code_core::kept_chats::{ChatOwner, KeptActiveThread, KeptChat, KeptChats};
-use loft_protocol::ThreadId;
+use code_code_core::paths::same_remote_folder;
+use code_code_core::plugin::remote::RemoteProjectInfo;
+use loft_protocol::{Project, ThreadId};
 use serde::{Deserialize, Serialize};
 
 use crate::kept;
@@ -22,6 +25,37 @@ const FILE: &str = "chats.json";
 
 /// The chats, shared by the screens that show them and the rows that show their dots.
 pub type SharedChats = Rc<RefCell<Chats>>;
+
+/// Which chat of which machine: the Lead's, or a project's, of a folder there.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct ChatKey {
+    /// The machine's profile id.
+    pub machine: String,
+    /// The folder its agents work in.
+    pub dir: String,
+    /// Which threads of the folder it lists.
+    pub scope: ChatScope,
+    /// Whose chat it is, as the phone keeps it.
+    owner: ChatOwner,
+}
+
+impl ChatKey {
+    /// The chat of the Lead of `machine`, in its home folder `home`.
+    pub fn lead(machine: &str, home: String) -> Self {
+        Self { machine: machine.to_owned(), dir: home, scope: ChatScope::Lead, owner: ChatOwner::Lead }
+    }
+
+    /// The chat of `project` of `machine`.
+    pub fn project(machine: &str, project: &RemoteProjectInfo) -> Self {
+        let scope = ChatScope::Project { project_path: project.path.to_string_lossy().into_owned(), kind: project.kind.clone() };
+        Self { machine: machine.to_owned(), dir: project.dir.to_string_lossy().into_owned(), scope, owner: ChatOwner::Project(project.path.clone()) }
+    }
+
+    /// Whether `folder`, a project of the machine's agent-chat host, is the chat's folder.
+    pub fn in_folder(&self, folder: &Project) -> bool {
+        same_remote_folder(&folder.root_path, Path::new(&self.dir))
+    }
+}
 
 /// An active thread of the chat of folder `dir` of machine `machine` (a profile
 /// id), as kept before chats were told apart by owner.
@@ -63,16 +97,15 @@ struct Saved {
 }
 
 impl Saved {
-    /// What the chat of `owner` of folder `dir` of `machine` keeps.
-    fn chat(&self, machine: &str, dir: &str, owner: &ChatOwner) -> KeptChat {
-        self.chats.get(&machine.to_owned(), dir, owner, || self.folder_chat(machine, dir))
+    /// What `chat` keeps.
+    fn chat(&self, chat: &ChatKey) -> KeptChat {
+        self.chats.get(&chat.machine, &chat.dir, &chat.owner, || self.folder_chat(&chat.machine, &chat.dir))
     }
 
-    /// Change what the chat of `owner` of folder `dir` of `machine` keeps as
-    /// `change` says.
-    fn change_chat(&mut self, machine: &str, dir: &str, owner: &ChatOwner, change: impl FnOnce(&mut KeptChat)) {
-        let folder_chat = self.folder_chat(machine, dir);
-        self.chats.change(&machine.to_owned(), dir, owner, || folder_chat, change);
+    /// Change what `chat` keeps as `change` says.
+    fn change_chat(&mut self, chat: &ChatKey, change: impl FnOnce(&mut KeptChat)) {
+        let folder_chat = self.folder_chat(&chat.machine, &chat.dir);
+        self.chats.change(&chat.machine, &chat.dir, &chat.owner, || folder_chat, change);
     }
 
     /// What the chat of folder `dir` of `machine` kept before chats were told
@@ -114,34 +147,30 @@ impl Chats {
         })
     }
 
-    /// The active threads of the chat of `owner` of folder `dir` of `machine`,
-    /// the latest to become active first.
-    pub fn active(&self, machine: &str, dir: &str, owner: &ChatOwner) -> Vec<ActiveThread> {
+    /// The active threads of `chat`, the latest to become active first.
+    pub fn active(&self, chat: &ChatKey) -> Vec<ActiveThread> {
         self.saved
-            .chat(machine, dir, owner)
+            .chat(chat)
             .active
             .into_iter()
             .map(|active| ActiveThread { id: ThreadId(active.thread), unread: active.unread, touched_at_ms: active.touched_at_ms })
             .collect()
     }
 
-    /// Make `threads` the active threads of the chat of `owner` of folder `dir`
-    /// of `machine`; the other chats' stay as they are.
-    pub fn set_active(&mut self, machine: &str, dir: &str, owner: &ChatOwner, threads: Vec<ActiveThread>) -> Result<()> {
+    /// Make `threads` the active threads of `chat`; the other chats' stay as they are.
+    pub fn set_active(&mut self, chat: &ChatKey, threads: Vec<ActiveThread>) -> Result<()> {
         let threads = threads.into_iter().map(|thread| KeptActiveThread { thread: thread.id.0, unread: thread.unread, touched_at_ms: thread.touched_at_ms }).collect();
-        self.change(|saved| saved.change_chat(machine, dir, owner, |chat| chat.active = threads))
+        self.change(|saved| saved.change_chat(chat, |chat| chat.active = threads))
     }
 
-    /// The thread the chat of `owner` of folder `dir` of `machine` shows; `None`
-    /// while it shows its list.
-    pub fn shown(&self, machine: &str, dir: &str, owner: &ChatOwner) -> Option<ThreadId> {
-        self.saved.chat(machine, dir, owner).shown.map(ThreadId)
+    /// The thread `chat` shows; `None` while it shows its list.
+    pub fn shown(&self, chat: &ChatKey) -> Option<ThreadId> {
+        self.saved.chat(chat).shown.map(ThreadId)
     }
 
-    /// The chat of `owner` of folder `dir` of `machine` shows `thread`, or its
-    /// list for `None`.
-    pub fn set_shown(&mut self, machine: &str, dir: &str, owner: &ChatOwner, thread: Option<ThreadId>) -> Result<()> {
-        self.change(|saved| saved.change_chat(machine, dir, owner, |chat| chat.shown = thread.map(|thread| thread.0)))
+    /// `chat` shows `thread`, or its list for `None`.
+    pub fn set_shown(&mut self, chat: &ChatKey, thread: Option<ThreadId>) -> Result<()> {
+        self.change(|saved| saved.change_chat(chat, |chat| chat.shown = thread.map(|thread| thread.0)))
     }
 
     /// Forget the chats of `machine`, which the phone forgets.
@@ -180,29 +209,26 @@ impl Chats {
     }
 }
 
-/// The active threads of the chat of `owner` of folder `dir` of `machine`, as
-/// [`Chats`] keeps them.
+/// The active threads of `chat`, as [`Chats`] keeps them.
 pub struct KeptActiveThreads {
     chats: SharedChats,
-    machine: String,
-    dir: String,
-    owner: ChatOwner,
+    chat: ChatKey,
 }
 
 impl KeptActiveThreads {
-    pub fn new(chats: SharedChats, machine: String, dir: String, owner: ChatOwner) -> Self {
-        Self { chats, machine, dir, owner }
+    pub fn new(chats: SharedChats, chat: ChatKey) -> Self {
+        Self { chats, chat }
     }
 }
 
 impl ActiveThreads for KeptActiveThreads {
     fn list(&self) -> Vec<ActiveThread> {
-        self.chats.borrow().active(&self.machine, &self.dir, &self.owner)
+        self.chats.borrow().active(&self.chat)
     }
 
     fn set(&self, threads: Vec<ActiveThread>) {
-        if let Err(err) = self.chats.borrow_mut().set_active(&self.machine, &self.dir, &self.owner, threads) {
-            tracing::warn!("couldn't keep the active threads of {}: {err:#}", self.dir);
+        if let Err(err) = self.chats.borrow_mut().set_active(&self.chat, threads) {
+            tracing::warn!("couldn't keep the active threads of {}: {err:#}", self.chat.dir);
         }
     }
 }
@@ -211,12 +237,14 @@ impl ActiveThreads for KeptActiveThreads {
 mod tests {
     use super::*;
 
-    fn api() -> ChatOwner {
-        ChatOwner::Project("/api/Api.slnx".into())
+    /// The chat of the solution of `/api` on `machine`.
+    fn api(machine: &str) -> ChatKey {
+        ChatKey::project(machine, &RemoteProjectInfo { name: "Api".into(), path: "/api/Api.slnx".into(), dir: "/api".into(), kind: "dotnet".into(), detail: "main".into() })
     }
 
-    fn web() -> ChatOwner {
-        ChatOwner::Project("/web".into())
+    /// The chat of the folder `/web` on `machine`.
+    fn web(machine: &str) -> ChatKey {
+        ChatKey::project(machine, &RemoteProjectInfo { name: "web".into(), path: "/web".into(), dir: "/web".into(), kind: "folder".into(), detail: String::new() })
     }
 
     fn thread(id: &str, unread: bool) -> ActiveThread {
@@ -227,28 +255,40 @@ mod tests {
     fn a_chat_keeps_its_threads_after_a_restart_and_apart_from_the_others() {
         let dir = tempfile::tempdir().unwrap();
         let mut chats = Chats::load(dir.path()).unwrap();
-        chats.set_active("pc", "/api", &api(), vec![thread("a", false), thread("b", true)]).unwrap();
-        chats.set_active("pc", "/web", &web(), vec![thread("c", false)]).unwrap();
-        chats.set_shown("pc", "/api", &api(), Some(ThreadId("b".into()))).unwrap();
+        chats.set_active(&api("pc"), vec![thread("a", false), thread("b", true)]).unwrap();
+        chats.set_active(&web("pc"), vec![thread("c", false)]).unwrap();
+        chats.set_shown(&api("pc"), Some(ThreadId("b".into()))).unwrap();
 
         let again = Chats::load(dir.path()).unwrap();
-        assert_eq!(again.active("pc", "/api", &api()), vec![thread("a", false), thread("b", true)]);
-        assert_eq!(again.active("pc", "/web", &web()), vec![thread("c", false)]);
-        assert_eq!(again.shown("pc", "/api", &api()), Some(ThreadId("b".into())));
-        assert_eq!(again.shown("pc", "/web", &web()), None);
+        assert_eq!(again.active(&api("pc")), vec![thread("a", false), thread("b", true)]);
+        assert_eq!(again.active(&web("pc")), vec![thread("c", false)]);
+        assert_eq!(again.shown(&api("pc")), Some(ThreadId("b".into())));
+        assert_eq!(again.shown(&web("pc")), None);
+    }
+
+    /// A Windows machine's host spells a folder with the prefix its canonical paths
+    /// have, which the project's own folder is without.
+    #[test]
+    fn a_chat_knows_its_folder_however_the_host_spells_it() {
+        let project = RemoteProjectInfo { name: "api".into(), path: r"C:\work\api\api.sln".into(), dir: r"C:\work\api".into(), kind: "dotnet".into(), detail: "main".into() };
+        let chat = ChatKey::project("pc", &project);
+        let folder = |root: &str| Project { id: loft_protocol::ProjectId("1".into()), name: "api".into(), root_path: root.into(), created_at_ms: 0, defaults: Default::default(), icon: None };
+        assert!(chat.in_folder(&folder(r"\\?\C:\work\api")));
+        assert!(chat.in_folder(&folder("c:/Work/api")));
+        assert!(!chat.in_folder(&folder(r"\\?\C:\work\web")));
     }
 
     #[test]
     fn forgetting_a_machine_forgets_its_chats() {
         let dir = tempfile::tempdir().unwrap();
         let mut chats = Chats::load(dir.path()).unwrap();
-        chats.set_active("pc", "/api", &api(), vec![thread("a", false)]).unwrap();
-        chats.set_shown("pc", "/api", &api(), Some(ThreadId("a".into()))).unwrap();
-        chats.set_active("laptop", "/api", &api(), vec![thread("b", false)]).unwrap();
+        chats.set_active(&api("pc"), vec![thread("a", false)]).unwrap();
+        chats.set_shown(&api("pc"), Some(ThreadId("a".into()))).unwrap();
+        chats.set_active(&api("laptop"), vec![thread("b", false)]).unwrap();
         chats.forget("pc").unwrap();
-        assert!(chats.active("pc", "/api", &api()).is_empty());
-        assert_eq!(chats.shown("pc", "/api", &api()), None);
-        assert_eq!(chats.active("laptop", "/api", &api()), vec![thread("b", false)]);
+        assert!(chats.active(&api("pc")).is_empty());
+        assert_eq!(chats.shown(&api("pc")), None);
+        assert_eq!(chats.active(&api("laptop")), vec![thread("b", false)]);
     }
 
     /// The chats of a machine forgotten while they couldn't be written are
@@ -257,12 +297,12 @@ mod tests {
     fn the_chats_of_machines_no_longer_known_are_forgotten() {
         let dir = tempfile::tempdir().unwrap();
         let mut chats = Chats::load(dir.path()).unwrap();
-        chats.set_active("pc", "/api", &api(), vec![thread("a", false)]).unwrap();
-        chats.set_shown("old", "/api", &api(), Some(ThreadId("b".into()))).unwrap();
+        chats.set_active(&api("pc"), vec![thread("a", false)]).unwrap();
+        chats.set_shown(&api("old"), Some(ThreadId("b".into()))).unwrap();
         chats.forget_unknown(|machine| machine == "pc").unwrap();
         let again = Chats::load(dir.path()).unwrap();
-        assert_eq!(again.active("pc", "/api", &api()), vec![thread("a", false)]);
-        assert_eq!(again.shown("old", "/api", &api()), None);
+        assert_eq!(again.active(&api("pc")), vec![thread("a", false)]);
+        assert_eq!(again.shown(&api("old")), None);
     }
 
     /// A change that can't be written isn't kept: the chats stay as the
@@ -273,13 +313,13 @@ mod tests {
         use std::os::unix::fs::PermissionsExt as _;
         let dir = tempfile::tempdir().unwrap();
         let mut chats = Chats::load(dir.path()).unwrap();
-        chats.set_active("pc", "/api", &api(), vec![thread("a", false)]).unwrap();
+        chats.set_active(&api("pc"), vec![thread("a", false)]).unwrap();
         std::fs::set_permissions(dir.path(), std::fs::Permissions::from_mode(0o500)).unwrap();
         let forgotten = chats.forget("pc");
-        let shown = chats.set_shown("pc", "/api", &api(), Some(ThreadId("a".into())));
+        let shown = chats.set_shown(&api("pc"), Some(ThreadId("a".into())));
         std::fs::set_permissions(dir.path(), std::fs::Permissions::from_mode(0o700)).unwrap();
         assert!(forgotten.is_err() && shown.is_err());
-        assert_eq!(chats.active("pc", "/api", &api()), vec![thread("a", false)]);
-        assert_eq!(chats.shown("pc", "/api", &api()), None);
+        assert_eq!(chats.active(&api("pc")), vec![thread("a", false)]);
+        assert_eq!(chats.shown(&api("pc")), None);
     }
 }

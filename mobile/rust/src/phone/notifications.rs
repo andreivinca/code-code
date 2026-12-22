@@ -1,11 +1,9 @@
 //! In-app requests across all connected machines. The host owns the request.
 //! Dismissing a banner only hides it here and never sends an answer.
 
-use std::path::Path;
 use std::time::Duration;
 
 use agent_chat_ui::store::request_in;
-use code_code_core::paths::same_path;
 use code_code_touch_kit::swipe_up_to_dismiss;
 use gpui_kit::component::{WindowExt as _, h_flex, v_flex};
 use gpui_kit::{
@@ -16,8 +14,9 @@ use gpui_kit_material::components::{ButtonSize, ButtonVariant, MaterialButton, T
 use gpui_material_symbols::Symbol;
 use loft_protocol::{DecisionKind, Request, RequestKind, RuntimeRequest};
 
-use super::{Phone, colors::Palette, lead_folder, project::ProjectScreen, ui};
-use crate::machine::Connection;
+use super::agents::MachineChat;
+use super::colors::Palette;
+use super::{Phone, ui};
 use crate::profiles::Place;
 
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -73,16 +72,10 @@ impl Phone {
     pub(super) fn refresh_notices(&mut self, cx: &mut Context<Self>) {
         let fleet = self.fleet.read(cx);
         let chats = fleet.chats().borrow();
-        let agents = &self.home.read(cx).agents;
+        let agents = self.agents.read(cx);
         let mut notices = Vec::new();
-        for profile in fleet.profiles().machines() {
-            let id = &profile.id;
-            let Some(machine) = fleet.connected(id) else {
-                continue;
-            };
-            let Connection::Connected { session, projects } = machine.read(cx).connection() else {
-                continue;
-            };
+        for machine in fleet.online(cx) {
+            let id = &machine.profile().id;
             let Some(store) = agents.store(id) else {
                 continue;
             };
@@ -97,23 +90,13 @@ impl Phone {
                 let Some(folder) = store.workspace.projects.iter().find(|p| p.id == thread.project_id) else {
                     continue;
                 };
-                let root = Path::new(&folder.root_path);
-                let project = projects.iter().find(|p| {
-                    same_path(root, &p.dir) && thread.belongs_to_project(&p.path.to_string_lossy(), Some(&p.kind))
-                });
-                let (name, place) = if let Some(project) = project {
-                    (project.name.as_str(), Place::Project { machine: id.clone(), project: project.clone() })
-                } else if let Some(home) = lead_folder(session)
-                    && thread.belongs_to_lead() && same_path(root, Path::new(&home))
-                {
-                    ("Lead", Place::Lead { machine: id.clone(), home })
-                } else {
+                let Some(chat) = MachineChat::of_thread(machine, thread, folder) else {
                     continue;
                 };
                 let key = SharedString::from(format!("{id}/{}/{}", thread.id, request.id));
                 let state = self.notices.iter().find(|n| n.key == key && n.request == *request).map_or(State::Ready, |n| n.state);
                 notices.push(Notice {
-                    key, place, source: format!("{name} · {}", profile.name).into(),
+                    key, place: chat.place, source: chat.title.into(),
                     title: thread.title.clone().into(), preview: summary(request), request: request.clone(), state,
                 });
             }
@@ -145,7 +128,7 @@ impl Phone {
         let Some(n) = self.notices.iter_mut().find(|n| n.key == *key && n.state == State::Ready) else {
             return;
         };
-        let Some(store) = self.home.read(cx).agents.store(n.place.machine()).cloned() else {
+        let Some(store) = self.agents.read(cx).store(n.place.machine()).cloned() else {
             return;
         };
         // Recheck the live host and the exact options of the displayed request.
@@ -184,11 +167,7 @@ impl Phone {
     pub(super) fn notification(&mut self, p: &Palette, window: &mut Window, cx: &mut Context<Self>) -> (Pixels, Option<AnyElement>) {
         // Filter at render time so navigating away can reveal a still-open
         // request without waiting for another event from the host.
-        let shown = self.screens.last().and_then(|screen| {
-            let machine = screen.place.as_ref()?.machine();
-            let project = screen.view.clone().downcast::<ProjectScreen>().ok()?;
-            Some((machine, project.read(cx).shown_thread(cx)?))
-        });
+        let shown = self.shown_project().and_then(|(place, project)| Some((place.machine().to_owned(), project.read(cx).shown_thread(cx)?)));
         let mut pending = self.notices.iter().filter(|n| {
             n.state != State::Dismissed && !shown.as_ref().is_some_and(|(machine, thread)| {
                 *machine == n.place.machine() && *thread == n.request.thread_id
