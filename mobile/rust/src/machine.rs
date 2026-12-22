@@ -549,10 +549,11 @@ impl Machine {
     /// the user saw what they change through: refused at once unless the
     /// machine is still connected through it, so that what the user confirmed
     /// applies only to what they saw. Once started, it goes on to its end.
-    pub fn change<T, F>(&self, seen: &Session, work: impl FnOnce(Session) -> F + Send + 'static) -> impl Future<Output = Result<T>> + 'static
+    pub fn change<T, F, W>(&self, seen: &Session, work: W) -> impl Future<Output = Result<T>> + 'static + use<T, F, W>
     where
         T: Send + 'static,
         F: Future<Output = Result<T>> + Send + 'static,
+        W: FnOnce(Session) -> F + Send + 'static,
     {
         let running = match self.session() {
             Some(session) if session == *seen => Ok(self.runtime.spawn(async move { work(session).await })),

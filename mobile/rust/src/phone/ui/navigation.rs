@@ -22,9 +22,9 @@ pub(in crate::phone) fn round_button(id: impl Into<ElementId>, icon: impl Into<M
 }
 
 /// A small Material app bar with the same title and action insets as the
-/// phone's headers. The library supplies 16dp before the title and 4dp after
-/// the action at the default scale.
-pub(in crate::phone) fn app_bar(id: &'static str, title: &'static str, action: impl IntoElement) -> impl IntoElement {
+/// phone's headers, its `actions` as far apart as theirs. The library supplies
+/// 16dp before the title and 4dp after the actions at the default scale.
+pub(in crate::phone) fn app_bar(id: &'static str, title: &'static str, actions: impl IntoIterator<Item = AnyElement>) -> impl IntoElement {
     let scale = f32::from(TOUCH_TARGET + SM * 2.) / TOP_APP_BAR_HEIGHT;
     let title = div()
         .id((ElementId::from(id), "title"))
@@ -35,7 +35,7 @@ pub(in crate::phone) fn app_bar(id: &'static str, title: &'static str, action: i
         .font_semibold()
         .text_size(TITLE_SIZE)
         .child(title);
-    let bar = TopAppBar::new(id, TopAppBarVariant::Small).title_content(title).action(div().mr(MD - px(4. * scale)).child(action));
+    let bar = TopAppBar::new(id, TopAppBarVariant::Small).title_content(title).action(h_flex().gap(SM).mr(MD - px(4. * scale)).children(actions));
     with_rem_size(px(BASE_PX * scale), bar)
 }
 
@@ -55,7 +55,12 @@ pub(in crate::phone) fn icon_action(
 
 /// The top row, as Sabra2's: the way back (`back`) and what the screen does
 /// (`end`) as round buttons, the screen's `title` between them.
-pub(in crate::phone) fn header(back: Option<IconButton>, title: impl Into<SharedString>, end: Option<AnyElement>, p: &Palette) -> Div {
+pub(in crate::phone) fn header(back: Option<IconButton>, title: impl Into<SharedString>, end: impl IntoIterator<Item = AnyElement>, p: &Palette) -> Div {
+    header_row(back, div().flex_1().min_w_0().px(LG).truncate().text_size(TITLE_SIZE).font_semibold().text_color(p.foreground).child(title.into()), end)
+}
+
+/// The top row with `middle` in place of the screen's title.
+pub(in crate::phone) fn header_row(back: Option<IconButton>, middle: Div, end: impl IntoIterator<Item = AnyElement>) -> Div {
     h_flex()
         .flex_none()
         .px(MD)
@@ -63,7 +68,7 @@ pub(in crate::phone) fn header(back: Option<IconButton>, title: impl Into<Shared
         .gap(SM)
         .items_center()
         .children(back)
-        .child(div().flex_1().min_w_0().px(LG).truncate().text_size(TITLE_SIZE).font_semibold().text_color(p.foreground).child(title.into()))
+        .child(middle)
         .children(end)
 }
 
@@ -75,7 +80,17 @@ pub(in crate::phone) fn back<T: EventEmitter<Ask>>(cx: &mut Context<T>) -> IconB
 
 /// A header action with a 20dp icon in the phone's round touch target.
 pub(in crate::phone) fn header_button(id: impl Into<ElementId>, icon: IconName, label: &'static str, p: &Palette) -> IconButton {
-    round_button(id, MaterialIcon::new(icon.path()), label, p.elevated).button_size(ButtonSize::ExtraSmall).size(TOUCH_TARGET)
+    top_button(id, MaterialIcon::new(icon.path()), label, p)
+}
+
+/// A header action whose icon has a `color` that says something.
+pub(in crate::phone) fn colored_button(id: impl Into<ElementId>, icon: IconName, color: Hsla, label: &'static str, p: &Palette) -> IconButton {
+    top_button(id, MaterialIcon::new(icon.path()).color(color), label, p)
+}
+
+/// What the header's actions share: the round target of `icon`.
+fn top_button(id: impl Into<ElementId>, icon: MaterialIcon, label: &'static str, p: &Palette) -> IconButton {
+    round_button(id, icon, label, p.elevated).button_size(ButtonSize::ExtraSmall).size(TOUCH_TARGET)
 }
 
 #[cfg(test)]

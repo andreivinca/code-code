@@ -16,7 +16,7 @@ use crate::tools::{Target, WorkingThread};
 pub(super) enum Route {
     /// Not known yet: the chat shows this thread, which its host has not listed yet.
     Loading(String),
-    /// The project's own workspace: before the chat showed a thread, or for one made
+    /// The project's own workspace: while the chat lists its threads, or for one made
     /// before threads worked in workspaces of their own, which works in its folder.
     Original,
     /// The workspace this thread works in, as of the revision the chat heard.

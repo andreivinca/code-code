@@ -49,7 +49,7 @@ pub use find::SearchResults;
 pub use frontends::Navigate;
 pub use git::{RepoBranches, RepoChanges};
 pub use navigation::NavigationStatus;
-pub use plugin_views::{GridEdit, PluginWork, Running, ViewTarget, result_view_id};
+pub use plugin_views::{GridEdit, PluginWork, Running, ViewTarget, document_name, result_view_id};
 pub use run::{BuildReport, BuildState, RunState};
 pub use state::{ProjectInfo, RowInfo, TerminalTab, WorkspaceState};
 pub use tab_list::TabList;

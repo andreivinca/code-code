@@ -153,6 +153,7 @@ mod a11y;
 pub mod dispatcher;
 pub mod display;
 mod document_picker;
+pub mod files;
 pub mod images;
 pub(crate) mod frame_source;
 pub mod host;

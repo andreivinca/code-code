@@ -5,7 +5,7 @@ use std::collections::HashSet;
 use std::time::Duration;
 
 use gpui_kit::assets::IconName;
-use gpui_kit::component::button::{Button, ButtonVariants as _};
+use gpui_kit::component::button::{Button, ButtonCustomVariant, ButtonVariants as _};
 use gpui_kit::component::input::{Input, InputEvent, InputState};
 use gpui_kit::component::popover::Popover;
 use gpui_kit::component::scroll::{Scrollbar, ScrollbarMode};
@@ -40,19 +40,37 @@ const DOTS_PADDING: gpui_kit::Pixels = px(9.);
 const PHONE_DOTS_PADDING: gpui_kit::Pixels = px(14.);
 const PHONE_ICON_SIZE: gpui_kit::Pixels = px(20.);
 
-/// How big the switch's buttons are: as the header's other buttons on a desktop,
-/// as a finger on a phone.
-struct SwitchSize {
+/// How the switch's buttons look: as big as the header's other buttons on a desktop, as a
+/// finger on a phone, on a surface of their own.
+struct SwitchLook {
     height: gpui_kit::Pixels,
     dots_padding: gpui_kit::Pixels,
+    fill: gpui_kit::Hsla,
+    colors: ButtonCustomVariant,
 }
 
-impl SwitchSize {
+impl SwitchLook {
     fn of(p: &Palette) -> Self {
-        match p.phone {
-            true => Self { height: p.touch, dots_padding: PHONE_DOTS_PADDING },
-            false => Self { height: SWITCH_HEIGHT, dots_padding: DOTS_PADDING },
-        }
+        let (height, dots_padding, fill, pressed) = match p.phone {
+            true => (p.touch, PHONE_DOTS_PADDING, p.background, p.hover),
+            false => (SWITCH_HEIGHT, DOTS_PADDING, p.foreground.opacity(DESKTOP_FILL_OPACITY), p.foreground.opacity(DESKTOP_PRESSED_OPACITY)),
+        };
+        let colors = p.ghost.color(fill).foreground(p.foreground).hover(pressed).active(pressed);
+        Self { height, dots_padding, fill, colors }
+    }
+
+    /// `button`, the `ix`th of the `count` standing together.
+    fn shaped(&self, button: Button, ix: usize, count: usize) -> Button {
+        code_code_touch_kit::grouped_button(button.custom(self.colors).bg(self.fill), ix, count, self.height)
+    }
+
+    /// The button `id` of the threads whose `dots` it shows, the first of the `count`
+    /// standing together.
+    fn dots(&self, id: &'static str, dots: &[DotState], count: usize, p: &Palette) -> Button {
+        let button = Button::new(id)
+            .accessibility_label(format!("Switch threads ({} active)", dots.len()))
+            .px(self.dots_padding).min_w(self.height).child(dots_label(dots, p));
+        self.shaped(button, 0, count)
     }
 }
 
@@ -160,6 +178,16 @@ pub struct SwitchRow<T> {
     pub key: String,
 }
 
+/// The phone's button of the active threads, whose `dots` it shows, standing alone: it
+/// opens their drawer.
+pub fn drawer_button(dots: &[DotState], p: &Palette) -> Button {
+    opens_drawer(SwitchLook::of(p).dots("active-threads", dots, 1, p))
+}
+
+fn opens_drawer(button: Button) -> Button {
+    button.on_click(|_, window, cx| window.dispatch_action(Box::new(crate::workspace::ShowActiveThreads), cx))
+}
+
 pub fn thread_buttons<T: 'static>(
     dots: &[DotState],
     header: bool,
@@ -168,34 +196,18 @@ pub fn thread_buttons<T: 'static>(
     create: impl FnOnce(Button, &mut Context<T>) -> Button,
     cx: &mut Context<T>,
 ) -> AnyElement {
-    let size = SwitchSize::of(p);
+    let look = SwitchLook::of(p);
     let show_switch = !p.phone || !dots.is_empty();
     let count = usize::from(show_switch) + 1;
-    let fill = match p.phone {
-        true => p.background,
-        false => p.foreground.opacity(DESKTOP_FILL_OPACITY),
-    };
-    let pressed = match p.phone {
-        true => p.hover,
-        false => p.foreground.opacity(DESKTOP_PRESSED_OPACITY),
-    };
-    let look = p.ghost.color(fill).foreground(p.foreground).hover(pressed).active(pressed);
-    let shaped = |button: Button, ix: usize| code_code_touch_kit::grouped_button(button.custom(look).bg(fill), ix, count, size.height);
     let (switch_id, new_id) = match header {
         true => ("header-active-threads", "header-new-thread"),
         false => ("active-threads", "new-thread-button"),
     };
     let dots = show_switch.then(|| {
-        let trigger = Button::new(switch_id)
-            .accessibility_label(format!("Switch threads ({} active)", dots.len()))
-            .px(size.dots_padding).min_w(size.height).child(dots_label(dots, p));
-        let trigger = shaped(trigger, 0);
-        if p.phone {
-            trigger.on_click(|_, window, cx| {
-                window.dispatch_action(Box::new(crate::workspace::ShowActiveThreads), cx);
-            }).into_any_element()
-        } else {
-            open(trigger, cx)
+        let trigger = look.dots(switch_id, dots, count, p);
+        match p.phone {
+            true => opens_drawer(trigger).into_any_element(),
+            false => open(trigger, cx),
         }
     });
     let plus = Icon::new(IconName::Plus);
@@ -203,10 +215,10 @@ pub fn thread_buttons<T: 'static>(
         true => plus.size(PHONE_ICON_SIZE),
         false => plus.small(),
     };
-    let new_thread = shaped(Button::new(new_id).icon(plus).w(size.height), count - 1);
+    let new_thread = look.shaped(Button::new(new_id).icon(plus).w(look.height), count - 1, count);
     let new_thread = create(new_thread, cx).into_any_element();
     let parts: Vec<_> = dots.into_iter().chain([new_thread]).collect();
-    code_code_touch_kit::button_group(parts, size.height).into_any_element()
+    code_code_touch_kit::button_group(parts, look.height).into_any_element()
 }
 
 impl ChatView {

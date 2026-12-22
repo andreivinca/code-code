@@ -8,15 +8,16 @@ mod navigation;
 mod project;
 
 use gpui_kit::assets::IconName;
+use gpui_kit::component::scroll::{Scrollbar, ScrollbarMode};
 use gpui_kit::component::{Icon, Sizable as _, StyledExt as _, h_flex, v_flex};
-use gpui_kit::{AnyElement, App, ClickEvent, Div, ElementId, FontWeight, Hsla, InteractiveElement as _, IntoElement, ParentElement as _, Pixels, SharedString, StatefulInteractiveElement as _, Styled, TestSupportExt as _, Window, div, px};
+use gpui_kit::{AnyElement, App, ClickEvent, Div, ElementId, FontWeight, Hsla, InteractiveElement as _, IntoElement, ParentElement as _, Pixels, ScrollHandle, SharedString, StatefulInteractiveElement as _, Styled, TestSupportExt as _, Window, div, px};
 
 use crate::phone::colors::Palette;
 
 pub(super) use code_code_touch_kit::icon_segments;
-pub(super) use self::data::{Pill, item_icon, item_shape, pill, pills};
+pub(super) use self::data::item_icon;
 pub(super) use self::forms::{action, actions, card, choice, code, field, group_label, main_button, switch_field};
-pub(super) use self::navigation::{app_bar, back, header, header_button, icon_action, round_button};
+pub(super) use self::navigation::{app_bar, back, colored_button, header, header_button, header_row, icon_action, round_button};
 pub(super) use self::project::{disclosure, folder_icon, tile, tree, tree_row};
 
 /// Sabra2's spacing scale (its `SabraSpacing`): every padding and gap of the
@@ -42,7 +43,7 @@ const ROW_ICON_SIZE: Pixels = px(18.);
 
 /// The size of the icon in a round action (Material's extra-small icon
 /// button's), and of the icons beside them: a machine's on its band, a
-/// project's in its tile, a band's chevron.
+/// project's in its tile.
 pub(super) const ICON_SIZE: Pixels = px(20.);
 
 /// Where the line between a group's rows starts: under the text, clear of the icon.
@@ -55,6 +56,14 @@ const TOAST_BOTTOM: Pixels = px(48.);
 /// a finger's sideways swipe doesn't move it.
 pub(super) fn screen(id: &'static str, header: impl IntoElement, body: impl IntoElement) -> Div {
     v_flex().size_full().child(header).child(div().id(id).flex_1().min_h_0().overflow_y_scroll().restrict_scroll_to_axis().child(body))
+}
+
+/// A [`screen`] of a list kept at `scroll`: it comes back where it was left once the screens
+/// above it are gone, and a bar beside it shows how much more there is.
+pub(super) fn list_screen(id: &'static str, header: impl IntoElement, body: impl IntoElement, scroll: &ScrollHandle) -> Div {
+    let list = div().id(id).size_full().overflow_y_scroll().track_scroll(scroll).restrict_scroll_to_axis().child(body);
+    let bar = Scrollbar::vertical(scroll).mode(ScrollbarMode::Always);
+    v_flex().size_full().child(header).child(div().relative().flex_1().min_h_0().child(list).child(bar))
 }
 
 /// A row of a group, `id`, its `icon` in a tinted circle, saying `title`

@@ -15,19 +15,20 @@ import java.io.FileInputStream;
 import java.io.FileOutputStream;
 import java.io.IOException;
 import java.io.OutputStream;
+import java.util.Locale;
 import java.util.concurrent.TimeUnit;
 
 /** Only copies made for an explicit export are accessible through the provider. */
-public final class GpuiImages extends Activity {
+public final class GpuiExport extends Activity {
     private static final int SAVE = 1;
 
     /** Called on a Rust worker. Only the URI crosses process boundaries. */
-    public static void exportImage(Activity host, String action, String name,
-                                   String mime, String extension, byte[] bytes) {
-        File directory = new File(host.getCacheDir(), "image-exports");
+    public static void export(Activity host, String action, String name,
+                              String mime, String extension, byte[] bytes) {
+        File directory = new File(host.getCacheDir(), "exports");
         try {
             if (!directory.isDirectory() && !directory.mkdirs() && !directory.isDirectory()) {
-                throw new IOException("Cannot create image cache");
+                throw new IOException("Cannot create export cache");
             }
             File[] old = directory.listFiles();
             long cutoff = System.currentTimeMillis() - TimeUnit.DAYS.toMillis(1);
@@ -38,7 +39,7 @@ public final class GpuiImages extends Activity {
                     }
                 }
             }
-            File file = File.createTempFile("image-", "." + extension, directory);
+            File file = File.createTempFile("export-", "." + extension, directory);
             try (FileOutputStream stream = new FileOutputStream(file)) {
                 stream.write(bytes);
             }
@@ -47,26 +48,26 @@ public final class GpuiImages extends Activity {
             if (dot > 0) {
                 base = base.substring(0, dot);
             }
-            String title = (base.isEmpty() ? "image" : base) + "." + extension;
+            String title = (base.isEmpty() ? noun(mime).toLowerCase(Locale.ROOT) : base) + "." + extension;
             host.runOnUiThread(() -> present(host, file, action, title, mime));
         } catch (IOException | RuntimeException error) {
-            failed(host, error);
+            failed(host, mime, error);
         }
     }
 
     private static void present(Activity host, File file, String action, String title, String mime) {
         try {
             if ("save".equals(action)) {
-                host.startActivity(new Intent(host, GpuiImages.class)
+                host.startActivity(new Intent(host, GpuiExport.class)
                     .putExtra("file", file.getName()).putExtra(Intent.EXTRA_TITLE, title).setType(mime));
                 return;
             }
-            Uri uri = FileProvider.getUriForFile(host, host.getPackageName() + ".images", file, title);
+            Uri uri = FileProvider.getUriForFile(host, host.getPackageName() + ".exports", file, title);
             ClipData clip = ClipData.newUri(host.getContentResolver(), title, uri);
             if ("copy".equals(action)) {
                 host.getSystemService(ClipboardManager.class).setPrimaryClip(clip);
                 if (Build.VERSION.SDK_INT < 33) {
-                    Toast.makeText(host, "Image copied", Toast.LENGTH_SHORT).show();
+                    Toast.makeText(host, noun(mime) + " copied", Toast.LENGTH_SHORT).show();
                 }
                 return;
             }
@@ -76,10 +77,10 @@ public final class GpuiImages extends Activity {
                 : new Intent(Intent.ACTION_VIEW).setDataAndType(uri, mime);
             intent.setClipData(clip);
             intent.addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION);
-            host.startActivity(Intent.createChooser(intent, share ? "Share image" : "Open image"));
+            host.startActivity(Intent.createChooser(intent, (share ? "Share " : "Open ") + noun(mime).toLowerCase(Locale.ROOT)));
         } catch (RuntimeException error) {
             file.delete();
-            failed(host, error);
+            failed(host, mime, error);
         }
     }
 
@@ -95,14 +96,14 @@ public final class GpuiImages extends Activity {
         try {
             startActivityForResult(picker, SAVE);
         } catch (RuntimeException error) {
-            failed(this, error);
+            failed(this, getIntent().getType(), error);
             source().delete();
             finish();
         }
     }
 
     private File source() {
-        return new File(new File(getCacheDir(), "image-exports"), getIntent().getStringExtra("file"));
+        return new File(new File(getCacheDir(), "exports"), getIntent().getStringExtra("file"));
     }
 
     @Override protected void onActivityResult(int code, int result, Intent data) {
@@ -119,16 +120,16 @@ public final class GpuiImages extends Activity {
                 try (FileInputStream in = new FileInputStream(file);
                      OutputStream out = getContentResolver().openOutputStream(destination, "w")) {
                     if (out == null) {
-                        throw new IOException("Cannot write image");
+                        throw new IOException("Cannot write file");
                     }
                     byte[] buffer = new byte[65536];
                     for (int n; (n = in.read(buffer)) != -1;) {
                         out.write(buffer, 0, n);
                     }
                 }
-                runOnUiThread(() -> Toast.makeText(this, "Image saved", Toast.LENGTH_SHORT).show());
+                runOnUiThread(() -> Toast.makeText(this, noun(getIntent().getType()) + " saved", Toast.LENGTH_SHORT).show());
             } catch (IOException | RuntimeException error) {
-                failed(this, error);
+                failed(this, getIntent().getType(), error);
             } finally {
                 file.delete();
                 runOnUiThread(this::finish);
@@ -136,8 +137,14 @@ public final class GpuiImages extends Activity {
         }).start();
     }
 
-    private static void failed(Activity host, Exception error) {
-        Log.w("GpuiImages", "Image export failed", error);
-        host.runOnUiThread(() -> Toast.makeText(host, "Could not export image", Toast.LENGTH_LONG).show());
+    private static void failed(Activity host, String mime, Exception error) {
+        Log.w("GpuiExport", "Export failed", error);
+        String text = "Could not export " + noun(mime).toLowerCase(Locale.ROOT);
+        host.runOnUiThread(() -> Toast.makeText(host, text, Toast.LENGTH_LONG).show());
+    }
+
+    /** What the user is told a file of the type mime is. */
+    private static String noun(String mime) {
+        return mime.startsWith("image/") ? "Image" : "File";
     }
 }

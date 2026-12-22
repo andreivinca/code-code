@@ -71,22 +71,31 @@ their content and actions. Each screen owns its selection and navigation state.
 
 Run `cargo test -p code-code-touch-kit` for the controls. Try them in context
 with `cargo run -p code-code-mobile --features preview --bin code-code-mobile-preview`.
-The project toolbar switches between Explorer, Changes, Run and Chat. In chat
+The project toolbar switches between Explorer, Changes, Run and Chat. In a thread
 it shares the conversation's background and shows just the icons below the
-composer. It hides while the keyboard is open and returns when the
+composer. On the list of threads it floats, as on the other pages. It hides while the
+keyboard is open and returns when the
 keyboard closes, even if the composer retains focus. The Changes badge
 counts modified files. Artifacts in the header lists published items and
 subagents, with their combined count on its badge. Explorer's search bar
 finds text across the thread's workspace. Select a match to open its file.
+From the list of threads the pages act on the project's own folder, on the branch it
+is on, and Chat starts a new thread.
 
-A SQL server has Data, Query, Results and Chat instead. Data shows its
-databases a level at a time; tap a table to see its columns, its button to
-read its rows, and long-press an item for its other actions. Query edits one
-of the open queries, with its database and **Run** above it. A finished run
-opens Results: a grid for each result, and Messages. Swipe a grid up for more
-rows and sideways for more columns, and tap a row to read it whole. The rows
-are read-only on the phone. These pages show the same tabs as the thread's
-session on the computer, so a query its agent opened or ran is there too.
+A SQL server has Data, Query and Chat instead. Data shows its databases a
+level at a time; tap a table to see its columns, its button to read its rows,
+and long-press an item for its other actions. Query is the editor area of the
+computer: the documents of the thread's session, under the titles they have
+there, so a query its agent opened or ran is there too. At its top are the
+database the query runs in, **+** for a new query, **Run**, and **…** with the
+open documents and what closes the one shown. The results of a run show under
+the query, drawn by the desktop's components
+([view-ui](../crates/view-ui/src/lib.rs)): a tab for each and **Messages**,
+the same **Export** buttons, an X that closes them. Drag the line above them to
+share the page otherwise; the keyboard hides them while you type. **Edit Top
+200 Rows** and **Design** open their grid as on the computer: double-tap a cell
+to type in it, or long-press it for its menu, then **Apply**. Doing an action
+again shows the document it opened.
 
 Tap a picture in chat to open the gallery on its own screen. Use the header
 buttons to zoom out, fit the picture or zoom in. When several pictures are
@@ -136,8 +145,8 @@ finger in either direction. Release it to settle at the nearer edge, or
 flick to finish in the direction of travel. Tapping outside or using Back
 also closes it. An open dialog or sheet takes priority.
 
-The dots in a conversation header cover the same active threads as the
-drawer, across all connected machines, projects and Lead chats. The current
+The dots in a conversation header, and beside the + of Projects, cover the same
+active threads as the drawer, across all connected machines, projects and Lead chats. The current
 thread comes first. The header shows up to six dots and counts the rest
 as +N. Tap the dots to open the drawer. In the flat list the first rows
 match the dots from left to right, followed by the threads counted in +N.
@@ -254,10 +263,10 @@ and [crates/remote-client](../crates/remote-client/src); the Android host in
 | SSH | as the desktop reaches a machine: the running code-code at the port of its `remote.json` (a forwarded channel, as `ssh -W`), else russh exec of `code-code --remote-stdio` without a PTY; host key trusted first and pinned by fingerprint, Ed25519 device key added with the account's password once, stderr kept apart, exit 127 explained | A private OpenSSH `sshd` (`cargo test -p code-code-remote-client -- --ignored`) |
 | Mobile Link | [machine.rs](../mobile/rust/src/machine.rs): chats open through whichever connection is up, waiting for one | The phone's chat tests over the scripted machine |
 | Profiles and secrets | [profiles.rs](../mobile/rust/src/profiles.rs): metadata and the last place as JSON, written whole; the key in [secrets.rs](../mobile/rust/src/secrets.rs) (Keychain on iOS, a 0600 file elsewhere) | Unit tests |
-| Screens | [phone](../mobile/rust/src/phone.rs) and its [stack of screens](../mobile/rust/src/phone/navigation.rs): Projects (the machines' bands and their projects, as the desktop's panel, each project with the dots of its chat's threads: the active ones the phone keeps for that chat, then those at work that the machine's host tells; a dot opens its thread; under them the machines that machine added, as bands of their own without Edit or Remove, connected through it once tapped), Add machine (grouped fields, also to edit one, from a long press on its band), a machine not online yet (its connection state, the link to approve the phone at when the machine gives one, the password once, or the password `ssh` asks for on the machine that added it, which shows by itself once the user connects to it, Edit, Trust for a changed host key, Forget; it leaves for Projects once the machine is online), folders (from a band's +), a project, opening on its chat's list of threads (a thread's dot opens its thread), a thread without the chat's Threads button (Back goes to the list), where its title row says where it works (the Work in menu for a thread made with its project's commit pinned, as the machine proposes each new thread's workspace) with Artifacts in the header and icons under the composer for Explorer (with search), Changes, Run and Chat in the thread's workspace, or, for a kind of project that has a tree or runs text (`KindLook::capabilities`, said as the machine connects; files alone from an older code-code), for its tree, its queries and their results ([data.rs](../mobile/rust/src/phone/project/data.rs)), a file with line numbers; a new thread whose project's plugin offers more than one place, or settings, asks where it works, then that place's settings, on a screen of the plugin's fields ([thread_form.rs](../mobile/rust/src/phone/thread_form.rs), the fields shared with adding a project in [form_fields.rs](../mobile/rust/src/phone/form_fields.rs)), and the machine sets it up before the chat makes it. The pages act where the thread shown works ([route.rs](../mobile/rust/src/phone/project/route.rs): loading while the machine hasn't said, the project's own files for a thread working there or made before threads had workspaces, the thread's workspace, or nowhere, saying why); each tool names the revision of where the thread works it was made for, and the machine refuses it once the thread works elsewhere. Changing thread drops the pages' views and the Changes badge, and a count asked for the thread before is dropped | [Tapped through](../mobile/rust/src/phone/tests.rs) on a [scripted machine](../mobile/rust/src/scripted/machine.rs): a code-code inside the app that speaks the protocol with the scripted host behind `OpenChat`, which offers new threads what code-code's plugins would (a Git project's checkout and worktrees; the folder `notes` a sandbox asking its name) and refuses a thread's tool once the thread works elsewhere. New threads there need the scripted agent picked first in the model sheet, as the phone's default agent is not on that host |
+| Screens | [phone](../mobile/rust/src/phone.rs) and its [stack of screens](../mobile/rust/src/phone/navigation.rs): Projects (the machines' bands and their projects, as the desktop's panel, each project with the dots of its chat's threads: the active ones the phone keeps for that chat, then those at work that the machine's host tells; a dot opens its thread; in the header, beside its +, the dots of the active threads of all the machines, which open the drawer; under them the machines that machine added, as bands of their own without Edit or Remove, connected through it once tapped), the same list of one machine alone, below its Lead, Add machine (grouped fields, also to edit one, from a long press on its band), a machine not online yet (its connection state, the link to approve the phone at when the machine gives one, the password once, or the password `ssh` asks for on the machine that added it, which shows by itself once the user connects to it, Edit, Trust for a changed host key, Forget; it leaves for the list it was opened from once the machine is online), folders (from a band's +), a project, opening on its chat's list of threads (a thread's dot opens its thread), a thread without the chat's Threads button (Back goes to the list), where its title row says where it works (the Work in menu for a thread made with its project's commit pinned, as the machine proposes each new thread's workspace) with Artifacts in the header and icons under the composer for Explorer (with search), Changes, Run and Chat in the thread's workspace (the list of threads has the same icons, for the project's own folder, its Chat starting a thread), or, for a kind of project that has a tree or runs text (`KindLook::capabilities`, said as the machine connects; files alone from an older code-code), for its tree ([tree.rs](../mobile/rust/src/phone/project/data/tree.rs)) and its open documents, each a query over its results or a grid to edit ([documents.rs](../mobile/rust/src/phone/project/data/documents.rs)), a file with line numbers; a new thread whose project's plugin offers more than one place, or settings, asks where it works, then that place's settings, on a screen of the plugin's fields ([thread_form.rs](../mobile/rust/src/phone/thread_form.rs), the fields shared with adding a project in [form_fields.rs](../mobile/rust/src/phone/form_fields.rs)), and the machine sets it up before the chat makes it. The pages act where the thread shown works ([route.rs](../mobile/rust/src/phone/project/route.rs): loading while the machine hasn't said, the project's own files for the list of threads and for a thread working there or made before threads had workspaces, the thread's workspace, or nowhere, saying why); each tool names the revision of where the thread works it was made for, and the machine refuses it once the thread works elsewhere. Changing thread drops the pages' views and the Changes badge, and a count asked for the thread before is dropped | [Tapped through](../mobile/rust/src/phone/tests.rs) on a [scripted machine](../mobile/rust/src/scripted/machine.rs): a code-code inside the app that speaks the protocol with the scripted host behind `OpenChat`, which offers new threads what code-code's plugins would (a Git project's checkout and worktrees; the folder `notes` a sandbox asking its name) and refuses a thread's tool once the thread works elsewhere. New threads there need the scripted agent picked first in the model sheet, as the phone's default agent is not on that host |
 | Recovery | Reconnect after 1 s doubling to 30 s, a machine reached through another once that one is back, watches restored on each connection, the chat's store reconnecting through the Link; a send that fails goes back to the composer, never replayed; `Phone::resume` on foreground | A machine that hangs up |
 | Review and run | Typed, bounded tools: `list_files` (one level at a time), `search_files` (200 matches), `get_git_changes` (metadata, then a single patch on tap), `revert_git_changes`, `read_file` (2000 lines per request), `get_status`, `start` (not waiting for the build), `stop`, `get_terminal_output` (200 lines, every 2 s while shown) | The scripted machine's tools |
-| Data | [tools/data.rs](../mobile/rust/src/tools/data.rs): `get_tree` and `refresh_tree` (one level at a time), `run_tree_action` (what it `shows` picks the page), `get_query`, `set_query_text` (at each pause in typing, and before a run), `run_query` (answers after 20 s at most, then `get_query` every second until it ends), `cancel_query`, `list_views`, `get_view` (100 rows, more as they come into view) | [A scripted server](../mobile/rust/src/scripted/machine/server.rs) of one table, whose queries succeed, fail or run until stopped |
+| Data | [tools/data.rs](../mobile/rust/src/tools/data.rs): `get_tree` and `refresh_tree` (one level at a time), `run_tree_action` (the page goes to the document it `shows`), `list_views` (the documents open, named to the tools by their ids), `open_query`, `close_query`, `list_query_contexts`, `set_query_context`, `get_query` (with what its last run left), `set_query_text` (at each pause in typing, and before a run), `run_query` (answers after 20 s at most, then `get_query` every second until it ends), `cancel_query`, `get_view` (100 rows to show soon, then the rest 500 at a time, which editing and exporting wait for), `edit_view`, `get_view_changes`, `apply_view_changes`, `refresh_view`, `close_view` | [A scripted server](../mobile/rust/src/scripted/machine/server.rs) of two databases with a table each, whose queries succeed, fail or run until stopped, and whose rows are edited and applied |
 
 `cargo run -p code-code-mobile --features preview --bin code-code-mobile-preview` shows it all
 in a 390×844 window on the scripted machine, which asks for its password
@@ -322,9 +331,9 @@ Keep the same hierarchy and vocabulary. Put the current machine and project in t
 header so the user always knows where a message or action goes.
 
 ```text
-Projects          +       Add remote machine      api · Work PC
+Projects    [● ●] +       Add remote machine      api · Work PC
                           ‹                       ‹ Threads       ⋯
-▭ ● Work PC   ⚇ + ⌄       ┌ Name   Work PC  ┐     Fix login
+▭ ● Work PC   ⚇ +         ┌ Name   Work PC  ┐     Fix login
   ▣ api       main        │ Host   workpc   │     Agent response
   ▣ web       feature/a   └ Port   22       ┘     Code / tool details
 ▭ Buildbox  Offline       ┌ User   andrei   ┘     Review request
@@ -334,8 +343,13 @@ Projects          +       Add remote machine      api · Work PC
 
 - The first screen is the desktop's Projects panel: each machine as a band (a
   green dot while online, otherwise what keeps it from being; its Lead and
-  Open buttons), its projects under it with their tiles; the header's + adds
-  a machine on a form of grouped fields. Connect to every machine, restore
+  Open buttons), its projects under it with their tiles, or a line saying that none is
+  open; tapping the band hides and shows them. The header's + adds
+  a machine on a form of grouped fields, and the dots beside it open the drawer of the
+  active threads. The list keeps its place while other screens are above it. Back from
+  a machine's Lead shows the list of that machine alone, as the desktop's panel follows
+  the Lead: its name and a way back in the header, with the + that opens a project there.
+  Another Back returns to all the machines. Connect to every machine, restore
   the last location. Removing a profile only forgets the connection. Going
   back never closes a project on the computer.
 - A machine's band shows its host, or the machine it is reached through. The
@@ -348,10 +362,12 @@ Projects          +       Add remote machine      api · Work PC
   and remains useful with zero projects. If home is missing, explain why Lead is
   unavailable. Project chat uses the remote `dir`, which may differ from the
   project file `path`. Treat both as opaque strings, including Windows paths.
-- A project opens to its chat's list of threads. Its other pages belong to a
-  thread. An open thread shows only navigation icons below the composer.
-  Explorer, Changes and Run (Data, Query and Results on a SQL server) show a
-  floating toolbar with Chat on the right to return to the thread. Back in the conversation returns to the list. In Explorer, Back clears the search first, then goes up a
+- A project opens to its chat's list of threads. An open thread shows only navigation
+  icons below the composer. The list, Explorer, Changes and Run (Data and Query on a SQL
+  server) show a floating toolbar with Chat on the right. Opened from a thread, the pages
+  act where it works and Chat returns to it; opened from the list, they act on the
+  project's own folder, whatever branch is there, and Chat starts a new thread.
+  Back in the conversation returns to the list. In Explorer, Back clears the search first, then goes up a
   folder and leaves the page from the project's top. Changes is the desktop's panel: a tree of
   the folders (or a list, the desktop's switch and icons), the letter of
   each change in its color, a long press reverting a file or a folder's

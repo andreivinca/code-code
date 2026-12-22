@@ -9,7 +9,7 @@ use std::borrow::Cow;
 
 use agent_chat_ui::assets::Assets as ChatAssets;
 use code_code_core::plugin::icons::{self as kinds, KindLook};
-use code_code_core::plugin::view::ItemIcon;
+pub use code_code_view_ui::icons::tree_icon;
 use gpui_kit::assets::{IconName, icon_assets};
 use gpui_kit::component::Icon;
 use gpui_kit::{App, AssetSource, Global, Hsla, Result, SharedString, rgb};
@@ -131,26 +131,6 @@ pub fn file_icon(name: &str) -> (IconName, Hsla) {
     (icon, rgb(hex).into())
 }
 
-/// Icon and color of an item of a plugin's tree, by the shape its plugin picked; a
-/// folder is open while `expanded`.
-pub fn tree_icon(shape: ItemIcon, expanded: bool) -> (IconName, Hsla) {
-    let (icon, hex) = match shape {
-        ItemIcon::Database => (IconName::Database, theme::ACCENT),
-        ItemIcon::Folder if expanded => (IconName::FolderOpen, theme::FOLDER),
-        ItemIcon::Folder => (IconName::Folder, theme::FOLDER),
-        ItemIcon::Table => (IconName::Table, theme::RENAMED),
-        ItemIcon::Eye => (IconName::Eye, theme::ADDED),
-        ItemIcon::Workflow => (IconName::Workflow, 0xc586c0),
-        ItemIcon::Function => (IconName::SquareFunction, 0xc586c0),
-        ItemIcon::Column => (IconName::Columns3, theme::FILE),
-        ItemIcon::Key => (IconName::KeyRound, theme::MODIFIED),
-        ItemIcon::Link => (IconName::Link, theme::RENAMED),
-        ItemIcon::List => (IconName::ListOrdered, theme::FILE),
-        ItemIcon::Other => (IconName::File, theme::FILE),
-    };
-    (icon, rgb(hex).into())
-}
-
 #[cfg(test)]
 mod tests {
     use super::file_icon;
@@ -189,7 +169,7 @@ mod tests {
     fn every_icon_of_the_plugin_views_is_embedded() {
         use gpui_kit::AssetSource as _;
         let assets = super::AppAssets { project_icons: Vec::new() };
-        use super::ItemIcon;
+        use code_code_core::plugin::view::ItemIcon;
         let shapes = [ItemIcon::Database, ItemIcon::Folder, ItemIcon::Table, ItemIcon::Eye, ItemIcon::Workflow, ItemIcon::Function, ItemIcon::Column, ItemIcon::Key, ItemIcon::Link, ItemIcon::List, ItemIcon::Other];
         let tree = shapes.into_iter().flat_map(|shape| [super::tree_icon(shape, false).0, super::tree_icon(shape, true).0]);
         let views = [IconName::ListPlus, IconName::Trash, IconName::Undo2, IconName::ScrollText, IconName::Check, IconName::RefreshCw, IconName::Play, IconName::CircleStop, IconName::KeyRound, IconName::Plus];

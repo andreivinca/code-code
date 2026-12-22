@@ -66,7 +66,10 @@ fn projects_keeps_the_machine_actions_separate_from_expanding_the_list(cx: &mut 
     assert!(!fixture.shows(&project.clone().into(), cx));
     fixture.tap(lead, cx);
     fixture.tap("chat-back", cx);
-    assert!(!fixture.shows(&project.clone().into(), cx));
+    fixture.wait(project.clone(), false, cx);
+    fixture.tap("back", cx);
+    fixture.wait(band.clone(), false, cx);
+    assert!(!fixture.shows(&project.clone().into(), cx), "the list lost what was collapsed in it");
     fixture.tap(open, cx);
     fixture.wait("entry-2", false, cx);
     fixture.tap("back", cx);
@@ -74,6 +77,33 @@ fn projects_keeps_the_machine_actions_separate_from_expanding_the_list(cx: &mut 
     assert!(!fixture.shows(&project.clone().into(), cx));
     fixture.tap(band, cx);
     fixture.wait(project, false, cx);
+}
+
+#[gpui_kit::test]
+fn projects_has_the_dots_of_the_active_threads_beside_adding_a_machine(cx: &mut TestAppContext) {
+    use gpui_kit::{px, size};
+
+    let fixture = Fixture::for_navigation(cx);
+    fixture.wait("active-threads", false, cx);
+    for width in [320., 360.] {
+        cx.simulate_window_resize(fixture.window, size(px(width), px(780.)));
+        cx.run_until_parked();
+        cx.update_window(fixture.window, |_, window, cx| {
+            window.render_frame(cx);
+            let threads = window.find("active-threads");
+            assert_eq!(threads.label(), Some("Switch threads (1 active)"));
+            let (threads, add) = (threads.bounds(), window.find("add-machine").bounds());
+            assert_eq!(threads.center().y, add.center().y);
+            assert_eq!(threads.size.height, code_code_touch_kit::TOUCH_TARGET);
+            assert!(add.left() - threads.right() >= px(8.), "the two buttons touch");
+        }).unwrap();
+    }
+    fixture.tap("active-threads", cx);
+    fixture.wait("thread-drawer-panel", false, cx);
+    assert!(fixture.drawer_open(cx));
+    assert!(fixture.back(cx));
+    assert!(!fixture.drawer_open(cx));
+    assert_eq!(fixture.screens(cx), 1);
 }
 
 #[gpui_kit::test]
@@ -275,6 +305,9 @@ fn the_phone_comes_back_to_the_project_the_user_was_in(cx: &mut TestAppContext) 
     fixture.wait("chat-back", false, cx);
     assert!(!fixture.shows(&destination("changes"), cx), "the Lead has no changes of its own");
     fixture.tap("chat-back", cx);
+    fixture.wait(fixture.of_machine("{id}-project-0"), false, cx);
+    assert!(!fixture.shows(&fixture.of_machine("machine-{id}").into(), cx), "the Lead is not above its machine's list");
+    fixture.tap("back", cx);
     fixture.wait(fixture.of_machine("machine-{id}"), false, cx);
     assert_eq!(fixture.last(cx), None);
 }
@@ -423,6 +456,60 @@ fn a_machine_another_one_added_shows_under_it_and_opens_through_it(cx: &mut Test
     fixture.wait("explorer-src", false, cx);
     assert!(behind.calls("list_files") > 0);
     assert_eq!(fixture.machine.calls("list_files"), 0, "its files were read on the machine that added it");
+}
+
+/// Below a Lead is the list of its machine alone, as the desktop's Projects panel follows
+/// the Lead: Back from the Lead shows it, and another one all the machines.
+#[gpui_kit::test]
+fn back_from_a_lead_lists_its_machine_alone(cx: &mut TestAppContext) {
+    let fixture = Fixture::for_navigation(cx);
+    let (_behind, id) = add_behind(&fixture);
+    let band = SharedString::from(format!("machine-{id}"));
+    let project = SharedString::from(format!("{id}-project-0"));
+    let above = fixture.of_machine("{id}-project-0");
+    fixture.tap(band.clone(), cx);
+    fixture.wait(project.clone(), false, cx);
+    fixture.tap("request-dismiss", cx);
+    fixture.tap(SharedString::from(format!("lead-of-{id}")), cx);
+    fixture.tap("chat-back", cx);
+    fixture.wait(project.clone(), false, cx);
+    for other in [above.clone(), fixture.of_machine("machine-{id}"), band.clone(), "add-machine".into()] {
+        assert!(!fixture.shows(&other.clone().into(), cx), "{other} shows on the machine's own list");
+    }
+    assert!(fixture.shows(&"active-threads".into(), cx));
+
+    fixture.tap(SharedString::from(format!("open-on-{id}")), cx);
+    fixture.wait("entry-2", false, cx);
+    fixture.tap("back", cx);
+    fixture.tap(project.clone(), cx);
+    fixture.wait("chat-back", false, cx);
+    assert!(fixture.back(cx));
+    fixture.wait(project.clone(), false, cx);
+    assert!(!fixture.shows(&above.clone().into(), cx), "Back from its project left the machine's list");
+    assert!(fixture.back(cx));
+    fixture.wait(above, false, cx);
+    assert!(fixture.shows(&band.into(), cx));
+    assert_eq!(fixture.screens(cx), 1);
+}
+
+/// The list of a machine alone says what keeps it from being online, as its band does,
+/// and leaves for all the machines once the machine is removed.
+#[gpui_kit::test]
+fn the_list_of_a_machine_offline_shows_its_band(cx: &mut TestAppContext) {
+    let fixture = Fixture::start(cx, Layout::Phone, Some("SHA256:before"), None, |profile| Some(Place::Lead { machine: profile.id.clone(), home: "/home/me".into() }));
+    fixture.wait_connection("refused for its key", |connection| matches!(connection, Connection::Untrusted(_)), cx);
+    fixture.tap("chat-back", cx);
+    let band = fixture.of_machine("machine-{id}");
+    fixture.wait(band.clone(), false, cx);
+    assert!(!fixture.shows(&fixture.of_machine("open-on-{id}").into(), cx));
+    fixture.tap(band.clone(), cx);
+    fixture.wait("trust", false, cx);
+    assert!(fixture.back(cx));
+    fixture.wait(band.clone(), false, cx);
+    fixture.long_press(band, cx);
+    fixture.tap_label("Remove Scripted", cx);
+    fixture.wait("add-first-machine", false, cx);
+    assert_eq!(fixture.screens(cx), 1);
 }
 
 #[gpui_kit::test]

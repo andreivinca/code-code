@@ -1,0 +1,17 @@
+//! What plugins show beside files, drawn alike by the desktop's window and the phone's: a
+//! grid of rows to read, edit and export, or text; the results of a run, a tab each; and
+//! the buttons, tabs, icons and colors they are made of.
+
+pub mod buttons;
+pub mod colors;
+mod export;
+pub mod icons;
+mod pointer;
+mod results;
+pub mod tabs;
+mod view;
+
+pub use export::exported;
+pub use pointer::Pointer;
+pub use results::{ResultTab, ResultsPanel};
+pub use view::{PluginView, PluginViewEvent, ViewSource};

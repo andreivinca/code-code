@@ -37,6 +37,15 @@ impl ExportFormat {
         }
     }
 
+    /// The MIME type of a file in this format.
+    pub fn mime_type(self) -> &'static str {
+        match self {
+            Self::Csv => "text/csv",
+            Self::Json => "application/json",
+            Self::Text => "text/plain",
+        }
+    }
+
     /// The grid's columns and rows in this format.
     pub fn write(self, grid: &Grid) -> String {
         match self {

@@ -2,15 +2,18 @@
 //! knows as a band (how its connection is, the buttons to its Lead and to
 //! open a project there), its projects under it while expanded, each with the
 //! dots of its chat's threads, then the machines that machine added, as bands
-//! of their own; and the header's + to add a machine. A long press on the band
-//! of a machine added on the phone edits or removes it.
+//! of their own; and in the header the dots of the active threads of them all, which
+//! open their drawer, and the + to add a machine. A long press on the band
+//! of a machine added on the phone edits or removes it. The same list of one machine
+//! alone, under its name and a way back, is what is below its Lead.
 
 use std::collections::HashSet;
 
-use agent_chat_ui::active::{dot as thread_dot, shown_dots};
+use agent_chat_ui::active::{DotState, dot as thread_dot, shown_dots};
+use agent_chat_ui::chat::drawer_button;
 use code_code_core::machine_name::{is_within, joined, reached_through};
 use code_code_core::plugin::remote::RemoteProjectInfo;
-use code_code_touch_kit::GROUP_RADIUS;
+use code_code_touch_kit::{GROUP_RADIUS, with_rem_size};
 use gpui_kit::assets::IconName;
 use gpui_kit::base::Button;
 use code_code_touch_kit::{ContextSheetExt as _, SheetHeader, open_menu};
@@ -18,7 +21,7 @@ use gpui_kit::component::menu::PopupMenuItem;
 use gpui_kit::component::{Icon, Sizable as _, StyledExt as _, h_flex, v_flex};
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::{
-    AnyElement, App, Context, ElementId, Entity, EventEmitter, FontWeight, Hsla, IntoElement, ParentElement as _, Pixels, Render, SharedString, StatefulInteractiveElement as _, Styled as _,
+    AnyElement, App, Context, ElementId, Entity, EventEmitter, FontWeight, Hsla, IntoElement, ParentElement as _, Pixels, Render, ScrollHandle, SharedString, StatefulInteractiveElement as _, Styled as _,
     Window, div, px, relative,
 };
 use gpui_kit_material::components::{MaterialButton, Ripple, TileScale};
@@ -28,10 +31,11 @@ use loft_protocol::ThreadId;
 
 use super::agents::AgentWatch;
 use super::colors::Palette;
+use super::project::CHAT_REM_SIZE;
 use super::{Ask, PhoneScreen, ui};
 use crate::chats::ChatKey;
 use crate::fleet::Fleet;
-use crate::machine::Connection;
+use crate::machine::{Connection, Machine};
 
 /// The height of a machine's band: a row of Sabra2's grouped lists.
 const BAND_HEIGHT: f32 = 60.;
@@ -48,9 +52,14 @@ const DOT_PADDING: Pixels = px(4.);
 /// The height of a project's row.
 const ROW_HEIGHT: f32 = 56.;
 
+/// What the buttons that add a machine say.
+const ADD: &str = "Add remote code-code machine";
+
 /// The machines and their projects.
 pub(super) struct HomeScreen {
     fleet: Entity<Fleet>,
+    /// The machine it lists alone; `None` for all of them.
+    root: Option<Entity<Machine>>,
     /// The machines whose projects and machines are hidden, by id.
     collapsed: HashSet<String>,
     /// Why removing a machine failed, to say it.
@@ -62,6 +71,10 @@ pub(super) struct HomeScreen {
     visible: bool,
     /// How the threads stand on the machines connected, for the projects' dots.
     agents: Entity<AgentWatch>,
+    /// How the active threads of all the machines stand, in the drawer's order.
+    dots: Vec<DotState>,
+    /// Where the list is scrolled to, kept while other screens are above it.
+    scroll: ScrollHandle,
 }
 
 /// A machine as the list shows it.
@@ -82,6 +95,15 @@ impl Listed {
         fleet.profiles().machines().iter().map(|profile| Self::new(fleet, profile.id.clone(), profile.name.clone(), profile.address(), cx)).collect()
     }
 
+    /// `machine`, with those reached through it.
+    fn of(machine: &Machine, fleet: &Fleet, cx: &App) -> Self {
+        Self::new(fleet, machine.id().to_owned(), machine.name().to_owned(), machine.address(cx), cx)
+    }
+
+    fn is_online(&self) -> bool {
+        self.connection.as_ref().is_some_and(Connection::is_online)
+    }
+
     /// Machine `id`, named `name`, reached at `address`, with those reached through it.
     fn new(fleet: &Fleet, id: String, name: String, address: String, cx: &App) -> Self {
         let connection = fleet.connected(&id).map(|machine| machine.read(cx).connection().clone());
@@ -99,14 +121,28 @@ impl PhoneScreen for HomeScreen {
 }
 
 impl HomeScreen {
-    pub(super) fn new(fleet: Entity<Fleet>, agents: Entity<AgentWatch>, cx: &mut Context<Self>) -> Self {
+    /// The list of the machine `root` alone, or of all the machines of `fleet`.
+    pub(super) fn new(fleet: Entity<Fleet>, agents: Entity<AgentWatch>, root: Option<Entity<Machine>>, cx: &mut Context<Self>) -> Self {
         cx.observe(&fleet, |home, _, cx| {
             home.show_question(cx);
             cx.notify();
         })
         .detach();
         cx.observe(&agents, |_, _, cx| cx.notify()).detach();
-        Self { fleet, collapsed: HashSet::new(), error: None, connecting: None, visible: false, agents }
+        Self { fleet, root, collapsed: HashSet::new(), error: None, connecting: None, visible: false, agents, dots: Vec::new(), scroll: ScrollHandle::new() }
+    }
+
+    /// Whether it lists `machine` alone.
+    pub(super) fn is_of(&self, machine: &Entity<Machine>) -> bool {
+        self.root.as_ref() == Some(machine)
+    }
+
+    /// Show `dots`, those of the active threads of all the machines, in the header.
+    pub(super) fn set_thread_dots(&mut self, dots: Vec<DotState>, cx: &mut Context<Self>) {
+        if self.dots != dots {
+            self.dots = dots;
+            cx.notify();
+        }
     }
 
     /// Open `thread` in the chat of `project` of machine `id`.
@@ -127,10 +163,14 @@ impl HomeScreen {
     }
 
     /// Remove machine `id` from the phone: it no longer reaches it, nothing
-    /// changes there.
+    /// changes there. The list of one machine offers it only for that one, and
+    /// has nothing to show once it is gone.
     fn remove(&mut self, id: &str, cx: &mut Context<Self>) {
         self.collapsed.retain(|collapsed| !is_within(collapsed, id));
         self.error = self.fleet.update(cx, |fleet, cx| fleet.forget(id, cx)).err().map(|err| format!("{err:#}"));
+        if self.root.is_some() && self.error.is_none() {
+            cx.emit(Ask::Forgotten);
+        }
         cx.notify();
     }
 
@@ -158,12 +198,27 @@ impl HomeScreen {
     fn machine(&self, machine: Listed, p: &Palette, cx: &mut Context<Self>) -> Vec<AnyElement> {
         let expanded = !self.collapsed.contains(&machine.id);
         let mut items = vec![self.band(&machine, expanded, p, cx)];
-        let Some(Connection::Connected { projects, .. }) = machine.connection else {
-            return items;
-        };
-        if !expanded {
-            return items;
+        if expanded && machine.is_online() {
+            items.push(branch(self.inside(machine, p, cx), p));
         }
+        items
+    }
+
+    /// The list of `machine` alone: what it has or, while it isn't online, its band, which
+    /// says what keeps it from being.
+    fn alone(&self, machine: Listed, p: &Palette, cx: &mut Context<Self>) -> Vec<AnyElement> {
+        if machine.is_online() {
+            return self.inside(machine, p, cx);
+        }
+        vec![self.band(&machine, true, p, cx)]
+    }
+
+    /// What `machine` has while it is online: its projects, or a line saying that none is
+    /// open, then the machines it added.
+    fn inside(&self, machine: Listed, p: &Palette, cx: &mut Context<Self>) -> Vec<AnyElement> {
+        let Some(Connection::Connected { projects, .. }) = machine.connection else {
+            return Vec::new();
+        };
         let mut rows = Vec::new();
         if projects.is_empty() {
             rows.push(div().pl_3().py_2().text_sm().text_color(p.muted_foreground).child("No projects open").into_any_element());
@@ -174,14 +229,30 @@ impl HomeScreen {
         for added in machine.added {
             rows.extend(self.machine(added, p, cx));
         }
-        items.push(branch(rows, p));
-        items
+        rows
+    }
+
+    /// The button that opens a project on machine `id`.
+    fn open_button(&self, id: &str, p: &Palette, cx: &mut Context<Self>) -> AnyElement {
+        let machine = id.to_owned();
+        let open = ui::icon_action(SharedString::from(format!("open-on-{id}")), Symbol::ADD, "Open a project", p, cx.listener(move |_, _, _, cx| {
+            cx.stop_propagation();
+            cx.emit(Ask::Browse(machine.clone()));
+        }));
+        open.into_any_element()
+    }
+
+    /// The dots of the active threads of all the machines, which open their drawer; `None`
+    /// while there are none.
+    fn threads_button(&self, cx: &App) -> Option<AnyElement> {
+        let drawn_as_in_chat = agent_chat_ui::theme::Palette::of(cx);
+        (!self.dots.is_empty()).then(|| with_rem_size(CHAT_REM_SIZE, drawer_button(&self.dots, &drawn_as_in_chat)).into_any_element())
     }
 
     /// `machine`'s band: the computer it is, a green dot while online, its name
     /// and otherwise what keeps it from being, over the address it is reached
-    /// at; then, online, the buttons to its Lead and to open a project there,
-    /// and the chevron. Tapped, it shows or hides what is under it while online,
+    /// at; then, online, the buttons to its Lead and to open a project there.
+    /// Tapped, it shows or hides what is under it while online,
     /// connects to the machine when the phone has not yet, and otherwise shows
     /// the machine's screen, which says what to do. Long-pressed, one added on
     /// the phone offers to edit or remove the machine, as the desktop's band
@@ -202,18 +273,7 @@ impl HomeScreen {
                 cx.emit(ask.clone());
             }))
         });
-        let open = online.then(|| {
-            let id = id.clone();
-            ui::icon_action(SharedString::from(format!("open-on-{id}")), Symbol::ADD, "Open a project", p, cx.listener(move |_, _, _, cx| {
-                cx.stop_propagation();
-                cx.emit(Ask::Browse(id.clone()));
-            }))
-        });
-        let chevron = (online || connection.is_none()).then(|| Icon::new(if online && expanded {
-            IconName::ChevronDown
-        } else {
-            IconName::ChevronRight
-        }).with_size(ui::ICON_SIZE).text_color(p.muted_foreground));
+        let open = online.then(|| self.open_button(&id, p, cx));
         let tapped = id.clone();
         let unmet = connection.is_none();
         let band = TileScale::Regular
@@ -247,7 +307,6 @@ impl HomeScreen {
             )
             .children(lead)
             .children(open)
-            .children(chevron.map(|chevron| div().px_2().child(chevron)))
             .on_click(cx.listener(move |home, _, _, cx| {
                 if online {
                     home.toggle(&tapped, cx);
@@ -353,7 +412,8 @@ fn branch(rows: Vec<AnyElement>, p: &Palette) -> AnyElement {
 fn state(connection: Option<&Connection>, p: &Palette) -> (&'static str, Hsla) {
     match connection {
         Some(Connection::Connected { session, .. }) if session.welcome().peer.mismatch().is_some() => ("Other version", p.warning),
-        None | Some(Connection::Connected { .. }) => ("", p.muted_foreground),
+        Some(Connection::Connected { .. }) => ("", p.muted_foreground),
+        None => ("Not connected", p.muted_foreground),
         Some(connecting @ Connection::Connecting { .. }) if connecting.approval_link().is_some() => ("Approve sign-in", p.accent),
         Some(Connection::Connecting { .. }) => ("Connecting…", p.muted_foreground),
         Some(Connection::PasswordNeeded { .. } | Connection::Asking { .. }) => ("Sign in", p.accent),
@@ -365,13 +425,20 @@ fn state(connection: Option<&Connection>, p: &Palette) -> (&'static str, Hsla) {
 impl Render for HomeScreen {
     fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let p = Palette::of(cx);
-        let mut items: Vec<AnyElement> = Vec::new();
-        for machine in Listed::all(self.fleet.read(cx), cx) {
-            items.extend(self.machine(machine, &p, cx));
-        }
-        const ADD: &str = "Add remote code-code machine";
-        let add = ui::icon_action("add-machine", Symbol::ADD, ADD, &p, cx.listener(|_, _, _, cx| cx.emit(Ask::AddMachine)));
-        let header = ui::app_bar("projects-header", "Projects", add);
+        let (header, items) = match &self.root {
+            Some(root) => {
+                let machine = Listed::of(root.read(cx), self.fleet.read(cx), cx);
+                let open = machine.is_online().then(|| self.open_button(&machine.id, &p, cx));
+                let header = ui::header(Some(ui::back(cx)), machine.name.clone(), self.threads_button(cx).into_iter().chain(open), &p);
+                (header.into_any_element(), self.alone(machine, &p, cx))
+            }
+            None => {
+                let machines = Listed::all(self.fleet.read(cx), cx);
+                let add = ui::icon_action("add-machine", Symbol::ADD, ADD, &p, cx.listener(|_, _, _, cx| cx.emit(Ask::AddMachine)));
+                let header = ui::app_bar("projects-header", "Projects", self.threads_button(cx).into_iter().chain([add.into_any_element()]));
+                (header.into_any_element(), machines.into_iter().flat_map(|machine| self.machine(machine, &p, cx)).collect())
+            }
+        };
         let error = self.error.clone().map(|error| ui::note(error, p.danger, &p));
         let body = if items.is_empty() {
             let add = MaterialButton::new("add-first-machine").w_full().h(px(48.)).accessibility_label(ADD).child(ADD).on_click(cx.listener(|_, _, _, cx| cx.emit(Ask::AddMachine)));
@@ -379,6 +446,6 @@ impl Render for HomeScreen {
         } else {
             v_flex().px(p.gutter).pt_2().pb_6().gap_2().children(items)
         };
-        ui::screen("home", header, v_flex().children(error).child(body))
+        ui::list_screen("home", header, v_flex().children(error).child(body), &self.scroll)
     }
 }

@@ -12,7 +12,7 @@ use gpui_kit::component::{ActiveTheme as _, Icon, InteractiveElementExt as _, Si
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::{
     AnyElement, App, Context, DispatchPhase, FocusHandle, HitboxBehavior, InteractiveElement, IntoElement,
-    LongPressEvent, MouseButton, ParentElement, Pixels, Render, Role, ScrollDelta, ScrollEvent, ScrollHandle, ScrollSource,
+    LongPressEvent, MouseButton, ParentElement, Pixels, Point, Render, Role, ScrollDelta, ScrollEvent, ScrollHandle, ScrollSource,
     StatefulInteractiveElement as _, Styled, TestSupportExt as _, TouchPhase, WeakFocusHandle, Window, canvas, div, px,
 };
 
@@ -318,29 +318,33 @@ pub trait ContextSheetExt: InteractiveElement + ParentElement + Styled + Sized {
     fn context_sheet(self, show: impl Fn(&mut Window, &mut App) + 'static) -> Self {
         let show = Rc::new(show);
         let (keyboard, mouse) = (show.clone(), show.clone());
-        self.relative()
-            .on_action(move |_: &ShowContextMenu, window, cx| keyboard(window, cx))
+        self.on_action(move |_: &ShowContextMenu, window, cx| keyboard(window, cx))
             .on_mouse_down(MouseButton::Right, move |_, window, cx| {
                 cx.stop_propagation();
                 mouse(window, cx);
             })
-            .child(
-                canvas(
-                    |bounds, window, _| window.insert_hitbox(bounds, HitboxBehavior::Normal),
-                    move |_, hit, window, _| {
-                        window.on_mouse_event(move |event: &LongPressEvent, phase, window, cx| {
-                            if phase.bubble() && event.phase == TouchPhase::Started && !window.default_prevented() && hit.is_hovered(window)
-                            {
-                                window.prevent_default();
-                                cx.stop_propagation();
-                                show(window, cx);
-                            }
-                        });
-                    },
-                )
-                .absolute()
-                .inset_0(),
+            .on_long_press(move |_, window, cx| show(window, cx))
+    }
+
+    /// `act` on a long press on touch, given where it was, from the element's top left corner.
+    fn on_long_press(self, act: impl Fn(Point<Pixels>, &mut Window, &mut App) + 'static) -> Self {
+        self.relative().child(
+            canvas(
+                |bounds, window, _| window.insert_hitbox(bounds, HitboxBehavior::Normal),
+                move |bounds, hit, window, _| {
+                    window.on_mouse_event(move |event: &LongPressEvent, phase, window, cx| {
+                        if phase.bubble() && event.phase == TouchPhase::Started && !window.default_prevented() && hit.is_hovered(window)
+                        {
+                            window.prevent_default();
+                            cx.stop_propagation();
+                            act(event.start_position - bounds.origin, window, cx);
+                        }
+                    });
+                },
             )
+            .absolute()
+            .inset_0(),
+        )
     }
 }
 

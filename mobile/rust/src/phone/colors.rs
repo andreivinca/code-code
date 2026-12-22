@@ -111,6 +111,7 @@ pub(super) fn apply(cx: &mut App) {
         colors.overlay = c(0x000000).opacity(0.6);
         colors.foreground = c(FOREGROUND);
         colors.muted_foreground = c(MUTED_FOREGROUND);
+        colors.title_bar = c(CARD);
         colors.sidebar = c(CARD);
         colors.sidebar_foreground = c(FOREGROUND);
         colors.sidebar_border = c(BORDER);

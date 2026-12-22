@@ -1,35 +1,18 @@
 //! The Visual Studio dark look: the component theme, and the colors views share
 //! that have a meaning of their own.
 
+pub use code_code_view_ui::colors::{ACCENT, ADDED, DELETED, ERROR, FILE, FOLDER, MODIFIED, RENAMED, RUNNING};
 use gpui_kit::component::Theme;
 use gpui_kit::*;
 
-/// The accent: the app's name, the selection border, solutions and projects.
-pub const ACCENT: u32 = 0x8f7fe5;
-/// Something runs: the Start button, a live terminal, a running project.
-pub const RUNNING: u32 = 0x4ec94e;
 /// Work in progress: the status bar while building or running, a building project.
 pub const BUSY: u32 = 0xca5100;
 /// A machine is not reached: the status bar of a project on it.
 pub const AWAY: u32 = 0xa87900;
-/// Something failed or ends things: Stop, a failed process, a merge conflict.
-pub const ERROR: u32 = 0xe51400;
-/// Folders in the trees.
-pub const FOLDER: u32 = 0xdcb67a;
-/// Modified files, and the tabs that show their changes.
-pub const MODIFIED: u32 = 0xe2c08d;
 /// Breakpoints in the editor's gutter.
 pub const BREAKPOINT: u32 = 0xe51400;
 /// The line where the debugger stopped: its arrow, and (faint) its background.
 pub const CURRENT_STATEMENT: u32 = 0xffcc00;
-/// Files in the trees whose kind has no color of its own.
-pub const FILE: u32 = 0xc5c5c5;
-/// Files git sees as new: added, or not tracked yet.
-pub const ADDED: u32 = 0x73c991;
-/// Files git sees as deleted.
-pub const DELETED: u32 = 0xc74e39;
-/// Files git sees as renamed.
-pub const RENAMED: u32 = 0x6fa8dc;
 /// The chats' background, with the panels that show them: a shade darker than the panels around them.
 pub const CHAT_BACKGROUND: u32 = 0x181818;
 /// The filled buttons (the run target chip).

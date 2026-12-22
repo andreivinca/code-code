@@ -21,6 +21,12 @@ pub enum ViewTarget {
     Result(u64),
 }
 
+/// The stable name callers use for the document `id`: two documents may have one title (a
+/// table's rows in two databases).
+pub fn document_name(id: DocumentId) -> String {
+    format!("doc:{}", id.as_u64())
+}
+
 /// The stable name callers use for the result `id` of a document's run.
 pub fn result_view_id(id: u64) -> String {
     format!("view:{id}")
@@ -56,6 +62,21 @@ pub enum GridEdit {
     AddRow,
     DeleteRows { rows: Vec<usize> },
     Revert,
+}
+
+impl GridEdit {
+    /// Change the rows of `grid` so.
+    pub fn apply(self, grid: &mut Grid) -> anyhow::Result<()> {
+        match self {
+            GridEdit::SetCell { row, column, value } => grid.set_cell(row, column, value)?,
+            GridEdit::AddRow => {
+                grid.add_row()?;
+            }
+            GridEdit::DeleteRows { rows } => grid.delete_rows(&rows)?,
+            GridEdit::Revert => grid.revert(),
+        }
+        Ok(())
+    }
 }
 
 impl Workspace {
@@ -283,15 +304,7 @@ impl Workspace {
 
     /// Change the rows of an edited grid; nothing reaches the plugin until applied.
     pub fn edit_grid(&mut self, target: ViewTarget, edit: GridEdit) -> anyhow::Result<()> {
-        let grid = self.grid_mut(target)?;
-        match edit {
-            GridEdit::SetCell { row, column, value } => grid.set_cell(row, column, value)?,
-            GridEdit::AddRow => {
-                grid.add_row()?;
-            }
-            GridEdit::DeleteRows { rows } => grid.delete_rows(&rows)?,
-            GridEdit::Revert => grid.revert(),
-        }
+        edit.apply(self.grid_mut(target)?)?;
         self.changed();
         Ok(())
     }

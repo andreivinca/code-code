@@ -293,6 +293,12 @@ impl ScriptedMachine {
         self.inner.lock().server.write(document, text);
     }
 
+    /// The cell of `row` in `column` of the rows titled `document`, open there to edit.
+    #[cfg(test)]
+    pub fn cell(&self, document: &str, row: usize, column: usize) -> Option<String> {
+        self.inner.lock().server.cell(document, row, column)
+    }
+
     #[cfg(test)]
     pub fn terminal_line(&self, id: &str) -> Option<String> {
         self.inner.lock().shells.iter().find(|shell| shell.id == id).map(|shell| shell.line.clone())

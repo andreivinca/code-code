@@ -4,6 +4,7 @@
 
 use code_code_remote_client::Session;
 use code_code_touch_kit::{ContextSheetExt as _, SheetHeader, open_menu, page_scroll_guard};
+use code_code_view_ui::icons::tree_icon;
 use gpui_kit::assets::IconName;
 use gpui_kit::component::input::{Input, InputEvent, InputState};
 use gpui_kit::component::menu::PopupMenuItem;
@@ -13,7 +14,6 @@ use gpui_kit::{
     TestSupportExt as _, Window, div,
 };
 
-use super::DataAsk;
 use crate::machine::Machine;
 use crate::phone::colors::Palette;
 use crate::phone::{Ask, ui};
@@ -52,6 +52,9 @@ struct Doing {
     _task: Task<()>,
 }
 
+/// The user did what opened the document of this id there, or showed it again.
+pub(super) struct ShowDocument(pub(super) String);
+
 /// How a level is asked for.
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum Listing {
@@ -64,7 +67,7 @@ enum Listing {
 }
 
 impl EventEmitter<Ask> for TreeView {}
-impl EventEmitter<DataAsk> for TreeView {}
+impl EventEmitter<ShowDocument> for TreeView {}
 
 impl TreeView {
     pub(super) fn new(machine: Entity<Machine>, target: Target, window: &mut Window, cx: &mut Context<Self>) -> Self {
@@ -164,7 +167,7 @@ impl TreeView {
             let _ = this.update(cx, |this, cx| {
                 this.doing = None;
                 match acted {
-                    Ok(Some(shown)) => cx.emit(DataAsk::of(shown)),
+                    Ok(Some(document)) => cx.emit(ShowDocument(document)),
                     Ok(None) => this.list_again(Listing::Again, cx),
                     Err(err) => this.error = Some(format!("{err:#}")),
                 }
@@ -185,7 +188,7 @@ impl TreeView {
                     let _ = view.update(cx, |this, cx| this.act(&item, &doing, cx));
                 })
             };
-            let header = SheetHeader::new(item.label.clone(), ui::item_shape(item.icon).0);
+            let header = SheetHeader::new(item.label.clone(), tree_icon(item.icon, false).0);
             let header = match item.detail.is_empty() {
                 true => header,
                 false => header.subtitle(None, item.detail.clone()),

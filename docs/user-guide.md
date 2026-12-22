@@ -83,7 +83,8 @@ Open a nested folder separately to use its own Makefile.
   computer icon, its name, whether it is online and the address it is reached at (and
   through which machine); its projects and the machines it added hang below it, further in, with a line
   down from its icon. A machine starts collapsed; click it to expand it, which connects to it
-  and shows its projects, then the machines it added, as deep as they go; **Reconnect**
+  and shows its projects (or says that none is open), then the machines it added, as deep as
+  they go; click it again to collapse it; **Reconnect**
   shows on a machine gone offline. **+** (on the heading for the Lead's machine, on its row
   for another) opens a project there; the crown on a machine's row shows its Lead, and the
   list then starts at that machine, showing its first project unless one of its projects
@@ -301,11 +302,13 @@ Open a nested folder separately to use its own Makefile.
   without one is read-only); the statements icon opens them as a query first; **Revert** drops
   them. **Design** shows a table's columns the same way: change a name, type, nullability or
   default, add or delete columns, then apply.
-- On the phone, a thread of a server's chat has **Data**, **Query** and **Results** in place of
-  Explorer, Changes and Run: the tree, a query to write and run, and the rows it returned, in the
-  thread's own session, with the tabs its agent opened. Rows are edited on the computer. The
+- On the phone, a thread of a server's chat has **Data** and **Query** in place of Explorer,
+  Changes and Run: the tree, and the documents open in the thread's own session, with those its
+  agent opened. A query shows over its results, with the same **Export**; the grids of **Edit
+  Top 200 Rows** and **Design** are edited and applied there too: double-tap a cell to type in
+  it, or long-press it for its menu. **…** lists the open documents and closes the one shown. The
   computer's code-code must be as new as the phone's app; with an older one the phone shows the
-  pages of files.
+  pages of files, or asks you to update it.
 - Agents do all of it with the MCP tools `create_project`, `get_tree`, `run_tree_action`,
   `get_query`, `set_query_text`, `run_query`, `edit_view` and `apply_view_changes` (see the MCP
   reference).

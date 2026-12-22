@@ -8,6 +8,7 @@ use gpui_kit::{AnyElement, AnyView, App, AppContext as _, Context, Entity, Event
 use gpui_kit_material::motion::page_enter;
 use loft_protocol::ThreadId;
 
+use super::home::HomeScreen;
 use super::project::ProjectScreen;
 use super::{Phone, browse, create, file, machine, machine_form, subagent, terminal, thread_form};
 use crate::machine::Machine;
@@ -26,7 +27,7 @@ pub enum Ask {
     Added(String),
     /// The screen of a machine not online yet: what keeps it from being.
     Machine(String),
-    /// The machine shown came online: the Projects panel, where its band shows it.
+    /// The machine shown came online: the list it was opened from, which shows it.
     Reached,
     /// The machine was forgotten: the machines.
     Forgotten,
@@ -36,7 +37,8 @@ pub enum Ask {
     Create { machine: String, kind: String },
     /// A project made from a form: its screen, in place of the form and the folders.
     Created { machine: String, project: RemoteProjectInfo },
-    /// The chat of the machine's Lead, in its home folder `home`.
+    /// The chat of the machine's Lead, in its home folder `home`, above the list of that
+    /// machine alone, as the desktop's Projects panel follows the Lead.
     Lead { machine: String, home: String },
     /// A project, on its chat.
     Project { machine: String, project: RemoteProjectInfo },
@@ -160,7 +162,8 @@ impl Phone {
                     self.push(screen, Some(Place::Machine { machine: id }), window, cx);
                 }
             }
-            Ask::Forgotten | Ask::Reached => {
+            Ask::Reached => self.pop(cx),
+            Ask::Forgotten => {
                 self.keep_screens(1, cx);
                 self.visited(cx);
             }
@@ -185,6 +188,7 @@ impl Phone {
             }
             Ask::Lead { machine: id, home } => {
                 let machine = self.machine(&id, cx)?;
+                self.list_machine(&machine, window, cx);
                 let place = Place::Lead { machine: id, home: home.clone() };
                 let chats = self.fleet.read(cx).chats().clone();
                 self.push(cx.new(|cx| ProjectScreen::lead(machine, home, chats, window, cx)), Some(place), window, cx);
@@ -226,6 +230,15 @@ impl Phone {
     fn shows_jump(&self, cx: &App) -> bool {
         let shown = self.screens.last().and_then(|screen| screen.view.clone().downcast::<file::FileScreen>().ok());
         shown.is_some_and(|file| file.read(cx).is_jump())
+    }
+
+    /// Show the list of `machine` alone, unless it shows already.
+    fn list_machine(&mut self, machine: &Entity<Machine>, window: &mut Window, cx: &mut Context<Self>) {
+        if self.shown_home().is_some_and(|home| home.read(cx).is_of(machine)) {
+            return;
+        }
+        let (fleet, agents, root) = (self.fleet.clone(), self.agents.clone(), Some(machine.clone()));
+        self.push(cx.new(|cx| HomeScreen::new(fleet, agents, root, cx)), None, window, cx);
     }
 
     /// Machine `id`, connecting to it the first time.
@@ -310,6 +323,11 @@ impl Phone {
     /// Where the user is.
     pub(super) fn place(&self) -> Option<Place> {
         self.screens.last().and_then(|screen| screen.place.clone())
+    }
+
+    /// The list of the machines, or of one, while the user is on it; `None` on another screen.
+    pub(super) fn shown_home(&self) -> Option<Entity<HomeScreen>> {
+        self.screens.last()?.view.clone().downcast().ok()
     }
 
     /// The project or Lead the user is on, and where that is; `None` on another screen.

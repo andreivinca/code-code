@@ -2,17 +2,17 @@
 
 use super::*;
 
-/// A project opens on its chat's list of threads, without the bar of its
+/// A project opens on its chat's list of threads, over the bar of its
 /// other pages, and its pages and files open no chat of their own.
 #[gpui_kit::test]
-fn a_project_opens_on_its_chat_s_threads_without_the_bar(cx: &mut TestAppContext) {
+fn a_project_opens_on_its_chat_s_threads_over_the_bar(cx: &mut TestAppContext) {
     let fixture = Fixture::for_navigation(cx);
     fixture.wait(fixture.of_machine("{id}-project-0"), false, cx);
     fixture.wait_until("the home agent watch", || fixture.machine.calls("OpenChat") > 0, cx);
     let at_home = fixture.machine.calls("OpenChat");
     fixture.tap(fixture.of_machine("{id}-project-0"), cx);
     fixture.wait("chat-back", false, cx);
-    assert!(!fixture.shows(&destination("explorer"), cx), "the chat's list of threads shows the bar");
+    assert!(fixture.shows(&destination("explorer"), cx), "the chat's list of threads has no bar");
     fixture.wait_until("the project chat", || fixture.machine.calls("OpenChat") > at_home, cx);
     fixture.open_page("explorer", cx);
     fixture.tap("explorer-src", cx);
@@ -186,8 +186,8 @@ fn project_icons_keep_their_shape_and_position_across_pages(cx: &mut TestAppCont
     }
 }
 
-/// Navigate from a conversation to Explorer and back. The toolbar follows
-/// the open thread and disappears when Back returns to the list.
+/// Navigate from a conversation to Explorer and back. The toolbar sits below the
+/// composer of the open thread and floats when Back returns to the list.
 #[gpui_kit::test]
 fn the_project_toolbar_follows_the_open_thread(cx: &mut TestAppContext) {
     let fixture = Fixture::for_navigation(cx);
@@ -215,7 +215,7 @@ fn the_project_toolbar_follows_the_open_thread(cx: &mut TestAppContext) {
     assert!(!fixture.shows(&"show-threads".into(), cx), "a phone's thread shows a Threads button");
     assert!(fixture.back(cx));
     fixture.wait(thread.clone(), false, cx);
-    assert!(!fixture.shows(&destination("run"), cx), "the chat's list of threads shows the bar");
+    assert!(fixture.shows(&"project-toolbar".into(), cx), "the chat's list of threads has no bar");
     fixture.open_page("explorer", cx);
     fixture.wait("explorer-src", false, cx);
     fixture.tap("back", cx);
@@ -364,6 +364,66 @@ fn the_pages_of_a_thread_act_on_the_workspace_it_works_in(cx: &mut TestAppContex
     fixture.tap(destination("explorer"), cx);
     fixture.wait_until("the project listed", || fixture.machine.calls("list_files") > listed, cx);
     assert_eq!(fixture.machine.calls("list_files in a thread"), in_thread, "the project was listed through a thread");
+}
+
+/// The pages opened from the list of threads act on the project's own folder, whichever
+/// thread the chat showed before; Back returns to the list.
+#[gpui_kit::test]
+fn the_pages_of_the_list_of_threads_act_on_the_project(cx: &mut TestAppContext) {
+    let fixture = Fixture::for_navigation(cx);
+    let api = fixture.the_project_named(PROJECT);
+    let thread = SharedString::from(format!("thread-{}", fixture.draft_in(&api, "Look around")));
+    fixture.ask(Ask::Project { machine: fixture.profile.id.clone(), project: api }, cx);
+    fixture.tap(thread.clone(), cx);
+    fixture.tap(destination("explorer"), cx);
+    fixture.wait("explorer-src", false, cx);
+    let in_thread = fixture.machine.calls("list_files in a thread");
+    assert!(in_thread >= 1, "the Explorer didn't list the thread's workspace");
+    fixture.tap(destination("chat"), cx);
+    fixture.tap("chat-back", cx);
+    fixture.wait(thread.clone(), false, cx);
+
+    let listed = fixture.machine.calls("list_files");
+    fixture.tap(destination("explorer"), cx);
+    fixture.wait("explorer-src", false, cx);
+    fixture.wait_until("the project listed", || fixture.machine.calls("list_files") > listed, cx);
+    assert_eq!(fixture.machine.calls("list_files in a thread"), in_thread, "the project was listed through the thread left");
+    fixture.tap("back", cx);
+    fixture.wait(thread, false, cx);
+}
+
+/// While the chat lists its threads, the bar's Chat starts a new one, from the list as
+/// from a page opened there; in a thread it returns to it.
+#[gpui_kit::test]
+fn chat_starts_a_thread_from_the_list_and_returns_to_the_one_shown(cx: &mut TestAppContext) {
+    let fixture = Fixture::for_navigation(cx);
+    let api = fixture.the_project_named(PROJECT);
+    let dir = api.dir.to_string_lossy().into_owned();
+    fixture.open_with_the_scripted_agent(api, cx);
+    let before = fixture.threads_in(&dir).len();
+    let label = |cx: &mut TestAppContext| cx.update_window(fixture.window, |_, window, cx| {
+        window.render_frame(cx);
+        window.find(destination("chat")).label().map(str::to_owned)
+    }).unwrap();
+    assert_eq!(label(cx).as_deref(), Some("New thread"));
+    fixture.tap(destination("chat"), cx);
+    fixture.wait("input-state", false, cx);
+    fixture.wait_until("a new thread", || fixture.threads_in(&dir).len() == before + 1, cx);
+    fixture.tap("input-state", cx);
+    fixture.type_text("Keep this one", cx);
+    assert_eq!(label(cx).as_deref(), Some("Chat"));
+
+    fixture.tap(destination("explorer"), cx);
+    fixture.tap(destination("chat"), cx);
+    fixture.wait("input-state", false, cx);
+    fixture.settle(cx);
+    assert_eq!(fixture.threads_in(&dir).len(), before + 1, "Chat left the thread for a new one");
+
+    fixture.tap("chat-back", cx);
+    fixture.tap(destination("explorer"), cx);
+    fixture.tap(destination("chat"), cx);
+    fixture.wait("input-state", false, cx);
+    fixture.wait_until("another thread", || fixture.threads_in(&dir).len() == before + 2, cx);
 }
 
 /// The Search button seeks as the keyboard's Search key does.

@@ -26,6 +26,7 @@ preview = ["dep:agent-chat-host", "dep:loft-client", "dep:loft-config", "dep:lof
 code-code-storage.workspace = true
 code-code-document-ui.workspace = true
 code-code-form-ui.workspace = true
+code-code-view-ui.workspace = true
 code-code-terminal-ui.workspace = true
 agent-chat-ui.workspace = true
 agent-chat-connect.workspace = true

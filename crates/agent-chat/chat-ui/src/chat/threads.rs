@@ -283,6 +283,11 @@ impl ChatView {
         }
     }
 
+    /// Whether the window shows the list of threads.
+    pub fn lists_threads(&self) -> bool {
+        self.screen == Screen::Threads
+    }
+
     /// Phone Back returns to the list. Desktop stays on the conversation surface.
     pub fn show_threads(&mut self, cx: &mut Context<Self>) {
         if self.search.is_none() {

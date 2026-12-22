@@ -40,6 +40,7 @@ crates/storage/  file replacement shared by the engine, phone, chat host and SQL
 crates/checkout/  shared Git checkout locks
 crates/document-ui/  document views shared by the desktop and phone
 crates/form-ui/  shared editing state for plugin forms
+crates/view-ui/  a plugin's grids, texts and results, shared by the desktop and phone
 crates/terminal-ui/  terminal views
 crates/touch-kit/  controls shared by the phone and chat
 crates/remote-protocol/  messages and framing shared by remote clients and hosts

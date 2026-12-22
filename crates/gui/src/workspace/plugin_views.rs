@@ -3,20 +3,50 @@
 
 use std::collections::HashMap;
 
+use code_code_core::handle::WeakWorkspaceHandle;
+use code_code_core::plugin::export::ExportFormat;
+use code_code_core::plugin::view::View;
 use code_code_core::workspace::{Command, Reply, ViewTarget};
+use code_code_view_ui::{PluginView, PluginViewEvent, Pointer, ViewSource, exported};
 use gpui_kit::*;
 
 use super::WorkspaceView;
-use crate::panels::plugin_view::{PluginView, PluginViewEvent};
+use crate::ui::prompts;
+
+/// A view as its workspace has it now.
+pub(super) struct WorkspaceSource {
+    workspace: WeakWorkspaceHandle,
+    /// Where the workspace shows it.
+    target: ViewTarget,
+}
+
+impl ViewSource for WorkspaceSource {
+    fn read<R>(&self, read: impl FnOnce(&View) -> R) -> Option<R> {
+        let workspace = self.workspace.upgrade()?;
+        let workspace = workspace.read();
+        workspace.view_at(self.target).map(read)
+    }
+
+    fn id(&self) -> String {
+        match self.target {
+            ViewTarget::Document(id) => format!("doc-{id:?}"),
+            ViewTarget::Result(id) => format!("result-{id}"),
+        }
+    }
+
+    fn refreshes(&self) -> bool {
+        matches!(self.target, ViewTarget::Document(_))
+    }
+}
 
 /// The views open, by where the workspace shows them, each with the subscription that
 /// hears what it asks.
 #[derive(Default)]
-pub(super) struct PluginViews(HashMap<ViewTarget, (Entity<PluginView>, Subscription)>);
+pub(super) struct PluginViews(HashMap<ViewTarget, (Entity<PluginView<WorkspaceSource>>, Subscription)>);
 
 impl PluginViews {
     /// The view at `target`, while it is open.
-    pub(super) fn at(&self, target: ViewTarget) -> Option<Entity<PluginView>> {
+    pub(super) fn at(&self, target: ViewTarget) -> Option<Entity<PluginView<WorkspaceSource>>> {
         self.0.get(&target).map(|(view, _)| view.clone())
     }
 }
@@ -35,7 +65,7 @@ impl WorkspaceView {
             if self.plugin_views.0.contains_key(&target) {
                 continue;
             }
-            let view = cx.new(|cx| PluginView::new(self.model.downgrade(), target, cx));
+            let view = cx.new(|cx| PluginView::new(WorkspaceSource { workspace: self.model.downgrade(), target }, Pointer::Mouse, cx));
             let events = cx.subscribe_in(&view, window, move |this, _, event: &PluginViewEvent, window, cx| this.on_plugin_view_event(target, event, window, cx));
             self.plugin_views.0.insert(target, (view, events));
         }
@@ -52,7 +82,31 @@ impl WorkspaceView {
                     this.send(Command::NewText { text, context: None, run: false }, window, cx);
                 }
             }),
-            PluginViewEvent::Failed(error) => self.report(error),
+            PluginViewEvent::Export(format) => self.export_view(target, *format, window, cx),
         }
+    }
+
+    /// Write the grid of the view at `target` in `format` to a file the user picks.
+    fn export_view(&mut self, target: ViewTarget, format: ExportFormat, window: &mut Window, cx: &mut Context<Self>) {
+        let file = {
+            let workspace = self.model.read();
+            let runs = workspace.text_runner().map(|runner| runner.extension);
+            workspace.view_at(target).and_then(|view| exported(view, format, runs.as_deref()))
+        };
+        let Some((text, name)) = file else {
+            return;
+        };
+        let directory = dirs::download_dir().or_else(dirs::home_dir).unwrap_or_default();
+        let picked = prompts::pick_new_path(&directory, &name, cx);
+        cx.spawn_in(window, async move |this, cx| {
+            let Some(path) = picked.await else {
+                return;
+            };
+            if let Err(error) = std::fs::write(&path, text) {
+                let error = anyhow::anyhow!("Could not write {}: {error}", path.display());
+                let _ = this.update(cx, |this, _| this.report(&error));
+            }
+        })
+        .detach();
     }
 }

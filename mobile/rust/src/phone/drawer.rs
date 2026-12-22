@@ -141,8 +141,9 @@ impl Phone {
     /// polling are only needed while the drawer is visible.
     pub(super) fn refresh_thread_switch(&mut self, cx: &mut Context<Self>) {
         let chat = self.shown_chat(cx).map(|(place, chat)| (place.machine().to_owned(), chat));
+        let home = self.shown_home();
         let listed = self.drawer.slide.visible();
-        if !listed && chat.is_none() {
+        if !listed && chat.is_none() && home.is_none() {
             return;
         }
         let mut active = self.thread_rows(AgentWatch::active, cx);
@@ -156,6 +157,10 @@ impl Phone {
         if let Some((machine, chat)) = &chat {
             let dots = active.iter().map(|row| ((row.machine() == machine).then(|| row.thread.id.clone()), row.thread.state)).collect();
             chat.update(cx, |chat, cx| chat.set_drawer_dots(dots, cx));
+        }
+        if let Some(home) = &home {
+            let dots = active.iter().map(|row| row.thread.state).collect();
+            home.update(cx, |home, cx| home.set_thread_dots(dots, cx));
         }
         if !listed {
             return;

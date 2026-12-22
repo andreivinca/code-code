@@ -58,6 +58,10 @@ impl DocumentId {
     pub(crate) fn next() -> Self {
         Self(next_id())
     }
+
+    pub fn as_u64(self) -> u64 {
+        self.0
+    }
 }
 
 impl TerminalId {

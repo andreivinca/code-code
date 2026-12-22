@@ -1,7 +1,9 @@
 //! A project opens on its list of threads. A thread has Artifacts in its
 //! header and project icons below its composer. Explorer, Changes and
 //! Run use the thread's workspace, as do the pages a server of data has in
-//! their place ([`data`]). The machine's Lead has only its chat.
+//! their place ([`data`]); opened from the list of threads, which has the same
+//! icons, they use the project's own folder, on the branch it is on. The machine's
+//! Lead has only its chat.
 
 mod branches;
 mod changes;
@@ -54,10 +56,8 @@ pub enum Page {
     Run,
     /// The tree of a server of data: its databases, their tables.
     Data,
-    /// A query of a server of data.
+    /// The queries of a server of data with their results, and the rows opened from its tree.
     Query,
-    /// What the queries of a server of data returned, and the rows opened from its tree.
-    Results,
 }
 
 impl Page {
@@ -65,7 +65,7 @@ impl Page {
     const OF_FILES: [Page; 4] = [Page::Explorer, Page::Changes, Page::Run, Page::Chat];
 
     /// The pages of a project that is a server of data.
-    const OF_DATA: [Page; 4] = [Page::Data, Page::Query, Page::Results, Page::Chat];
+    const OF_DATA: [Page; 3] = [Page::Data, Page::Query, Page::Chat];
 
     /// The page that shows `page` of a project.
     fn of(page: ProjectPage) -> Self {
@@ -86,7 +86,7 @@ pub struct ProjectScreen {
     chats: SharedChats,
     /// The project; `None` for the Lead, which has only its chat.
     project: Option<RemoteProjectInfo>,
-    /// Where the pages act: the workspace of the thread the chat showed last, as
+    /// Where the pages act: the workspace of the thread the chat is on, as
     /// of where it was heard to work, else the project's own.
     route: Route,
     /// How many times the pages followed the chat elsewhere: what was read for
@@ -134,14 +134,12 @@ impl PhoneScreen for ProjectScreen {
     }
 
     /// Explorer clears the query before going up a folder, and a server's tree
-    /// its filter before going up a level; a row of Results shown whole goes back to
-    /// its grid. From their top, and from the other pages, Back goes to the chat. A
-    /// thread of the chat goes back to its list of threads.
+    /// its filter before going up a level. From their top, and from the other pages, Back
+    /// goes to the chat. A thread of the chat goes back to its list of threads.
     fn go_back(&mut self, window: &mut Window, cx: &mut Context<Self>) -> bool {
         let went_up = match self.page {
             Page::Explorer => self.tools.explorer.as_ref().is_some_and(|explorer| explorer.update(cx, |explorer, cx| explorer.go_up(window, cx))),
             Page::Data => self.tools.data.tree.as_ref().is_some_and(|tree| tree.update(cx, |tree, cx| tree.go_up(window, cx))),
-            Page::Results => self.tools.data.results.as_ref().is_some_and(|results| results.update(cx, |results, cx| results.close_row(cx))),
             Page::Chat | Page::Changes | Page::Run | Page::Query => false,
         };
         if went_up {
@@ -225,7 +223,7 @@ impl ProjectScreen {
         let session = self.machine.read(cx).session();
         let reconnected = session.is_some() && session != self.session;
         self.session = session.or(self.session.take());
-        if reconnected && matches!(self.page, Page::Data | Page::Query | Page::Results) {
+        if reconnected && matches!(self.page, Page::Data | Page::Query) {
             self.show(self.page, window, cx);
         }
         cx.notify();
@@ -253,10 +251,9 @@ impl ProjectScreen {
                 made(&mut self.tools.run, |cx| cx.new(|cx| RunView::new(machine, target, window, cx)), cx);
             }
             (Page::Data, Some(target)) => self.tree_page(target, window, cx).update(cx, |tree, cx| tree.load(cx)),
-            (Page::Query, Some(target)) => self.query_page(target, window, cx).update(cx, |query, cx| query.load(window, cx)),
-            (Page::Results, Some(target)) => self.results_page(target, window, cx).update(cx, |results, cx| results.load(cx)),
+            (Page::Query, Some(target)) => self.documents_page(target, cx).update(cx, |documents, cx| documents.load(window, cx)),
             (Page::Chat, _) => self.open_chat(None, window, cx),
-            (Page::Explorer | Page::Changes | Page::Run | Page::Data | Page::Query | Page::Results, None) => {}
+            (Page::Explorer | Page::Changes | Page::Run | Page::Data | Page::Query, None) => {}
         }
         self.tell_shown(cx);
         cx.notify();
@@ -269,33 +266,36 @@ impl ProjectScreen {
             let shown = self.visible && self.page == Page::Run;
             run.update(cx, |run, cx| run.set_shown(shown, cx));
         }
-        if let Some(query) = &self.tools.data.query {
+        if let Some(documents) = &self.tools.data.documents {
             let shown = self.visible && self.page == Page::Query;
-            query.update(cx, |query, cx| query.set_shown(shown, cx));
+            documents.update(cx, |documents, cx| documents.set_shown(shown, cx));
         }
     }
 
-    /// What the pages act on: the workspace of the thread the chat showed
-    /// last, when it was made in one of the project, else the project; `None`
+    /// What the pages act on: the workspace of the thread the chat is
+    /// on, when it was made in one of the project, else the project; `None`
     /// for the Lead, and while they act nowhere.
     fn target(&self) -> Option<Target> {
         self.route.target(self.project.clone()?)
     }
 
     /// Follow the thread the chat shows to where it works, as its store keeps
-    /// it: when that is not where the pages act, they are made again for it, as
+    /// it, or to the project's own folder while the chat shows none: when that is
+    /// not where the pages act, they are made again for it, as
     /// they show, the branch and changes read for where they acted forgotten and
-    /// read again. Nothing while the chat lists its threads.
+    /// read again.
     fn follow_thread(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let Some(chat) = &self.chat else {
             return;
         };
-        let Some(shown) = chat.view.read(cx).shown_thread(cx) else {
-            return;
-        };
         let store = chat.store.read(cx);
-        let thread = store.listed_threads().find(|thread| thread.id == shown);
-        let route = Route::of(&shown, thread.filter(|_| !store.workspace_moving(&shown)));
+        let route = match chat.view.read(cx).shown_thread(cx) {
+            Some(shown) => {
+                let thread = store.listed_threads().find(|thread| thread.id == shown);
+                Route::of(&shown, thread.filter(|_| !store.workspace_moving(&shown)))
+            }
+            None => Route::Original,
+        };
         if self.project.is_none() || route == self.route {
             return;
         }
@@ -356,6 +356,11 @@ impl ProjectScreen {
         self.chat.as_ref().map(|chat| &chat.store)
     }
 
+    /// Whether the chat, on screen or under a tool page, lists its threads.
+    fn lists_threads(&self, cx: &App) -> bool {
+        self.chat.as_ref().is_some_and(|chat| chat.view.read(cx).lists_threads())
+    }
+
     /// The conversation on screen. Tool pages keep the chat alive underneath.
     pub(super) fn shown_thread(&self, cx: &App) -> Option<ThreadId> {
         if self.page != Page::Chat {
@@ -385,8 +390,7 @@ impl Render for ProjectScreen {
             Page::Changes => self.tools.changes.clone().map(IntoElement::into_any_element),
             Page::Run => self.tools.run.clone().map(IntoElement::into_any_element),
             Page::Data => self.tools.data.tree.clone().map(IntoElement::into_any_element),
-            Page::Query => self.tools.data.query.clone().map(IntoElement::into_any_element),
-            Page::Results => self.tools.data.results.clone().map(IntoElement::into_any_element),
+            Page::Query => self.tools.data.documents.clone().map(IntoElement::into_any_element),
             Page::Chat => self.chat.as_ref().map(|chat| with_rem_size(CHAT_REM_SIZE, chat.view.clone()).into_any_element()),
         };
         let shown = shown.or_else(|| {

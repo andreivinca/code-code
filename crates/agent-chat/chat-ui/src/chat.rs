@@ -9,7 +9,7 @@ mod find;
 pub(crate) mod threads;
 mod work;
 
-pub use active::{ActiveList, SwitchRow, ThreadSearch, ThreadSwitch, thread_buttons};
+pub use active::{ActiveList, SwitchRow, ThreadSearch, ThreadSwitch, drawer_button, thread_buttons};
 
 use self::threads::Screen;
 use crate::items::render_row;

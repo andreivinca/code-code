@@ -24,7 +24,7 @@ use gpui_kit::component::input::AnyInputState;
 use gpui_kit::{Bounds, Corners, KeyDownEvent, KeyUpEvent, ScaledPixels, TextInputAction, TextInputConfiguration, VisualTestContext};
 use gpui_kit::test::{TestQueryExt as _, TestWindowExt as _};
 use gpui_kit::{AnyWindowHandle, ElementId, Keystroke, LongPressEvent, Modifiers, MouseButton, MouseDownEvent, MouseMoveEvent, MouseUpEvent, Pixels, PlatformInput, Point, SharedString, TestAppContext, TouchPhase};
-use loft_protocol::{HarnessId, IdeBinding, LOCAL_CHOICE, PermissionMode, REUSE_ORIGINAL, ThreadWorkspace, TurnStatus, WorkIn};
+use loft_protocol::{HarnessId, IdeBinding, LOCAL_CHOICE, PermissionMode, REUSE_ORIGINAL, ThreadId, ThreadWorkspace, TurnStatus, WorkIn};
 
 use super::*;
 use crate::chats::{ChatKey, Chats};
@@ -329,7 +329,8 @@ impl Fixture {
         self.phone.read_with(cx, |phone, cx| phone.fleet().read(cx).profiles().last().cloned())
     }
 
-    fn open_scripted_draft(&self, project: RemoteProjectInfo, text: &str, cx: &mut TestAppContext) {
+    /// A thread of `project` made in its own workspace, `text` its draft.
+    fn draft_in(&self, project: &RemoteProjectInfo, text: &str) -> ThreadId {
         let binding = IdeBinding {
             project_path: project.path.to_string_lossy().into_owned(),
             project_kind: project.kind.clone(),
@@ -342,7 +343,11 @@ impl Fixture {
             made_as: None,
         };
         let dir = project.dir.to_string_lossy().into_owned();
-        let drafted = self.runtime.block_on(self.machine.host().draft_thread(dir, Some(binding), text)).unwrap();
+        self.runtime.block_on(self.machine.host().draft_thread(dir, Some(binding), text)).unwrap()
+    }
+
+    fn open_scripted_draft(&self, project: RemoteProjectInfo, text: &str, cx: &mut TestAppContext) {
+        let drafted = self.draft_in(&project, text);
         self.ask(Ask::Project { machine: self.profile.id.clone(), project }, cx);
         self.tap(SharedString::from(format!("thread-{drafted}")), cx);
     }

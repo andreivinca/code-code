@@ -1524,6 +1524,7 @@ dependencies = [
  "code-code-remote-protocol",
  "code-code-terminal-ui",
  "code-code-touch-kit",
+ "code-code-view-ui",
  "dirs 6.0.0",
  "fontconfig",
  "futures",
@@ -1577,6 +1578,7 @@ dependencies = [
  "code-code-storage",
  "code-code-terminal-ui",
  "code-code-touch-kit",
+ "code-code-view-ui",
  "futures",
  "getrandom 0.3.4",
  "gpui-kit",
@@ -1715,6 +1717,15 @@ dependencies = [
  "gpui-kit",
  "gpui-kit-material",
  "gpui-mobile",
+]
+
+[[package]]
+name = "code-code-view-ui"
+version = "0.0.33"
+dependencies = [
+ "code-code-core",
+ "code-code-touch-kit",
+ "gpui-kit",
 ]
 
 [[package]]

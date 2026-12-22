@@ -21,7 +21,7 @@ use code_code_core::machine_name::{is_under, own_name, reached_through};
 use code_code_core::plugin::remote::Connection;
 
 use crate::theme;
-use crate::ui::{buttons, sliding, tree_row};
+use crate::ui::{buttons, sliding};
 
 /// The height of a machine's row.
 const MACHINE_HEIGHT: Pixels = px(34.);
@@ -152,10 +152,9 @@ impl<'a> Tree<'a> {
     /// reached at, unless that is its name, and through which machine, when it is not the
     /// root (hovered, it says how this engine
     /// reaches it, or the warning in full); then a button that connects
-    /// again once it is offline, the buttons that show its Lead, unless the Lead panel
-    /// shows it, and open a project on it, and last the chevron saying whether it is
-    /// expanded (`expanded`). Clicked, it expands or collapses. Right-clicked, the row of a
-    /// machine added here edits or removes it.
+    /// again once it is offline, and the buttons that show its Lead, unless the Lead panel
+    /// shows it, and open a project on it. Clicked, it expands or collapses (`expanded`
+    /// says which it is). Right-clicked, the row of a machine added here edits or removes it.
     fn machine_row(&self, machine: &Machine, expanded: bool, cx: &App) -> AnyElement {
         let theme = cx.theme();
         let (fg, muted, hover, border) = (theme.foreground, theme.muted_foreground, theme.list_hover, theme.border);
@@ -171,11 +170,11 @@ impl<'a> Tree<'a> {
         let reached = address.into_iter().chain(via).collect::<Vec<_>>().join(" ");
         let name = machine.name.clone();
         let (panel, toggled) = (self.panel.clone(), name.clone());
-        let toggle = move |_: &ClickEvent, _: &mut Window, cx: &mut App| {
-            let _ = panel.read_with(cx, |panel, _| panel.toggle_machine(&toggled));
-        };
         let label = h_flex()
             .id(SharedString::from(format!("expand-{name}")))
+            .role(Role::Button)
+            .aria_label(machine.label.clone())
+            .aria_expanded(expanded)
             .flex_1()
             .min_w_0()
             .h_full()
@@ -192,14 +191,15 @@ impl<'a> Tree<'a> {
             .children(warning)
             .child(div().flex_1().min_w_0().truncate().text_sm().text_color(muted).child(reached))
             .tooltip(move |window, cx| Tooltip::new(state.clone()).build(window, cx))
-            .on_click(toggle.clone());
+            .on_click(move |_, _, cx| {
+                let _ = panel.read_with(cx, |panel, _| panel.toggle_machine(&toggled));
+            });
         let reconnect = matches!(machine.connection, Connection::Offline(_)).then(|| {
             let (shell, name) = (self.shell.clone(), name.clone());
             buttons::ghost_button(Button::new(SharedString::from(format!("reconnect-{name}"))), cx).label("Reconnect").xsmall().on_click(move |_, window, cx| {
                 let _ = shell.update(cx, |s, cx| s.connect_machine(Some(&name), window, cx));
             })
         });
-        let chevron = buttons::icon_button(SharedString::from(format!("chevron-{name}")), tree_row::chevron_icon(expanded), "Expand or Collapse", cx).on_click(toggle);
         let border = match self.numbered.is_some_and(|numbered| numbered.numbers(Some(&name))) {
             true => theme.ring,
             false => border,
@@ -224,7 +224,6 @@ impl<'a> Tree<'a> {
             .children(reconnect)
             .children((self.lead != Some(name.as_str())).then(|| lead_button(SharedString::from(format!("lead-of-{name}")), Some(name.clone()), self.shell, cx)))
             .child(open_button(SharedString::from(format!("open-on-{name}")), Some(name.clone()), &[], self.shell, cx))
-            .child(chevron)
             .map(|row| match removable {
                 Some((name, label)) => row
                     .context_menu(move |menu, _, _| {

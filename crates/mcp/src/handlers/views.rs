@@ -8,9 +8,9 @@ use std::time::Duration;
 use code_code_core::events::DocumentId;
 use code_code_core::handle::WorkspaceHandle;
 use code_code_core::plugin::export::ExportFormat;
-use code_code_core::plugin::view::{Grid, ItemAction, TreeNode, View, ViewBody};
+use code_code_core::plugin::view::{Cell, Grid, GridRow, ItemAction, TreeNode, View, ViewBody};
 use code_code_core::runtime::Model;
-use code_code_core::workspace::{Document, GridEdit, Unsaved, ViewTarget, Workspace, WorkspaceState, result_view_id};
+use code_code_core::workspace::{Document, GridEdit, Unsaved, ViewTarget, Workspace, WorkspaceState, document_name, result_view_id};
 use serde_json::{Value, json};
 
 use super::editing::line_feeds;
@@ -61,8 +61,12 @@ pub(super) async fn run_tree_action(target: &Target, args: &ToolArgs) -> anyhow:
 /// results its run gave, or a view.
 fn shown_json(w: &Workspace) -> Option<Value> {
     let doc = w.document(w.plugin_work().shown?)?;
-    let kind = doc.view().map_or("query", |_| "view");
-    Some(json!({ "document": doc.title, "kind": kind, "results": doc.results().len() }))
+    Some(json!({ "id": document_name(doc.id()), "document": doc.title, "kind": document_kind(doc), "results": doc.results().len() }))
+}
+
+/// What a document of a server's project is: a text that runs, or a view.
+fn document_kind(doc: &Document) -> &'static str {
+    doc.view().map_or("query", |_| "view")
 }
 
 /// Run a query document, or `text` in `context`, and answer its results once it is done.
@@ -98,7 +102,7 @@ pub(super) fn open_query(target: &Target, args: &ToolArgs) -> anyhow::Result<Val
     let id = workspace.update(|w| w.new_text(text, args.text("context").map(str::to_string), false))?;
     let w = workspace.read();
     let doc = w.document(id).ok_or_else(|| anyhow::anyhow!("The query closed at once"))?;
-    Ok(json!({ "document": doc.title, "context": doc.context() }))
+    Ok(json!({ "id": document_name(id), "document": doc.title, "context": doc.context() }))
 }
 
 pub(super) fn cancel_query(target: &Target) -> anyhow::Result<Value> {
@@ -117,7 +121,7 @@ pub(super) async fn list_query_contexts(target: &Target) -> anyhow::Result<Value
     let runner = runner.ok_or_else(|| anyhow::anyhow!("This project does not run queries"))?;
     let contexts = contexts.await?;
     let w = workspace.read();
-    let queries: Vec<Value> = w.docs().iter().filter(|doc| doc.is_scratch()).map(|doc| json!({ "document": doc.title, "context": doc.context() })).collect();
+    let queries: Vec<Value> = w.docs().iter().filter(|doc| doc.is_scratch()).map(|doc| json!({ "id": document_name(doc.id()), "document": doc.title, "context": doc.context() })).collect();
     Ok(json!({ "context_label": runner.context_label, "contexts": contexts, "queries": queries }))
 }
 
@@ -175,12 +179,28 @@ pub(super) async fn get_query_completions(target: &Target, args: &ToolArgs) -> a
     Ok(json!({ "completions": completions.iter().take(limit).map(|c| json!({ "label": c.label, "kind": c.kind, "detail": c.detail, "insert": c.insert })).collect::<Vec<_>>(), "total": completions.len() }))
 }
 
-/// The views open: in the editor (a table's rows, its design) and the bottom panel (results).
+/// The views open: in the editor (a table's rows, its design) and the bottom panel
+/// (results); and the documents open, the queries that show no view yet too.
 pub(super) fn list_views(target: &Target) -> anyhow::Result<Value> {
     let workspace = target.workspace()?;
     let w = workspace.read();
     let views: Vec<Value> = view_targets(&w).into_iter().filter_map(|target| view_summary(&w, target)).collect();
-    Ok(json!({ "views": views, "active_document": w.docs().active().map(|doc| doc.title.clone()) }))
+    let active = w.docs().active();
+    let documents: Vec<Value> = w
+        .docs()
+        .iter()
+        .filter(|doc| doc.is_scratch() || doc.view().is_some())
+        .map(|doc| {
+            json!({
+                "id": document_name(doc.id()),
+                "document": doc.title,
+                "kind": document_kind(doc),
+                "context": doc.context(),
+                "active": active.is_some_and(|active| active.id() == doc.id()),
+            })
+        })
+        .collect();
+    Ok(json!({ "documents": documents, "views": views, "active_document": active.map(|doc| doc.title.clone()) }))
 }
 
 /// A view's rows (from `offset`, at most `limit`) or text.
@@ -414,13 +434,13 @@ fn view_targets(w: &Workspace) -> Vec<ViewTarget> {
     documents.chain(results).collect()
 }
 
-/// The title of the document `target` shows in: the query whose run made it, or its own.
-fn shown_in(w: &Workspace, target: ViewTarget) -> Option<String> {
+/// The document `target` shows in: the query whose run made it, or its own.
+fn shown_in(w: &Workspace, target: ViewTarget) -> Option<&Document> {
     let id = match target {
         ViewTarget::Document(id) => id,
         ViewTarget::Result(id) => result_place(w, id).ok()?.0,
     };
-    w.document(id).map(|doc| doc.title.clone())
+    w.document(id)
 }
 
 /// The query whose run made result `id`, and the result's index among its results.
@@ -436,24 +456,29 @@ fn view_name(w: &Workspace, target: ViewTarget) -> String {
     }
 }
 
-/// The view a call names: a result's id (`view:3`), else a document's title.
+/// The view a call names: a result's id (`view:3`), else a document's id or title.
 fn view_target(w: &dyn WorkspaceState, name: &str) -> anyhow::Result<ViewTarget> {
     if let Some(result) = w.docs().iter().flat_map(|doc| doc.results().iter()).find(|result| result_view_id(result.id) == name) {
         return Ok(ViewTarget::Result(result.id));
     }
-    let doc = w.docs().iter().filter(|doc| doc.view().is_some()).find(|doc| doc.title.eq_ignore_ascii_case(name));
+    let doc = named(w.docs().iter().filter(|doc| doc.view().is_some()), name);
     doc.map(|doc| ViewTarget::Document(doc.id())).ok_or_else(|| anyhow::anyhow!("No view {name}; list_views lists them"))
 }
 
-/// The query document a call names, by its title or its path.
+/// The one of `docs` a call names, by its id, else the first with that title.
+fn named<'a>(mut docs: impl Iterator<Item = &'a Document> + Clone, name: &str) -> Option<&'a Document> {
+    docs.clone().find(|doc| document_name(doc.id()) == name).or_else(|| docs.find(|doc| doc.title.eq_ignore_ascii_case(name)))
+}
+
+/// The query document a call names, by its id, its title or its path.
 fn document(w: &Workspace, name: &str) -> anyhow::Result<DocumentId> {
-    let doc = w.docs().iter().find(|doc| doc.title.eq_ignore_ascii_case(name) || doc.path.to_string_lossy() == name);
+    let doc = named(w.docs().iter(), name).or_else(|| w.docs().iter().find(|doc| doc.path.to_string_lossy() == name));
     doc.map(|doc| doc.id()).ok_or_else(|| anyhow::anyhow!("No document {name} is open; list_query_contexts lists the queries"))
 }
 
-/// The query of this name, by its title.
+/// The query of this name, by its id or its title.
 fn query<'a>(w: &'a Workspace, name: &str) -> anyhow::Result<&'a Document> {
-    let doc = w.docs().iter().filter(|doc| doc.is_scratch()).find(|doc| doc.title.eq_ignore_ascii_case(name));
+    let doc = named(w.docs().iter().filter(|doc| doc.is_scratch()), name);
     doc.ok_or_else(|| anyhow::anyhow!("No query {name} is open; list_query_contexts lists the queries"))
 }
 
@@ -472,10 +497,12 @@ fn view_summary(w: &Workspace, target: ViewTarget) -> Option<Value> {
         ViewTarget::Result(_) => "results",
     };
     let grid = view.grid();
+    let shown_in = shown_in(w, target);
     Some(json!({
         "view": view_name(w, target),
         "title": view.title,
-        "document": shown_in(w, target),
+        "document": shown_in.map(|doc| doc.title.clone()),
+        "document_id": shown_in.map(|doc| document_name(doc.id())),
         "place": place,
         "kind": grid.map_or("text", |_| "grid"),
         "rows": grid.map(|grid| grid.rows.len()),
@@ -498,7 +525,7 @@ fn view_json(view: &View, target: ViewTarget, offset: usize, limit: usize) -> Va
             let columns: Vec<Value> = grid
                 .columns
                 .iter()
-                .map(|c| json!({ "name": c.name, "type": c.type_name, "key": c.key, "editable": grid.editable && c.editable }))
+                .map(|c| json!({ "name": c.name, "type": c.type_name, "numeric": c.numeric, "key": c.key, "editable": grid.editable && c.editable }))
                 .collect();
             let rows: Vec<Value> = grid
                 .rows
@@ -506,10 +533,7 @@ fn view_json(view: &View, target: ViewTarget, offset: usize, limit: usize) -> Va
                 .enumerate()
                 .skip(offset)
                 .take(limit)
-                .map(|(index, row)| {
-                    let cells: Vec<Value> = row.cells.iter().map(cell_json).collect();
-                    json!({ "row": index, "state": format!("{:?}", row.state).to_lowercase(), "cells": cells })
-                })
+                .map(|(index, row)| row_json(index, row))
                 .collect();
             json!({
                 "view": name,
@@ -527,8 +551,18 @@ fn view_json(view: &View, target: ViewTarget, offset: usize, limit: usize) -> Va
     }
 }
 
+/// The row of a grid at `index`: its cells, and as they were read once it was changed or deleted.
+fn row_json(index: usize, row: &GridRow) -> Value {
+    let cells = |cells: &[Cell]| cells.iter().map(cell_json).collect::<Vec<_>>();
+    let mut json = json!({ "row": index, "state": format!("{:?}", row.state).to_lowercase(), "cells": cells(&row.cells) });
+    if let Some(original) = &row.original {
+        json["original"] = json!(cells(original));
+    }
+    json
+}
+
 /// A cell as JSON: `null` for no value.
-fn cell_json(cell: &code_code_core::plugin::view::Cell) -> Value {
+fn cell_json(cell: &Cell) -> Value {
     match cell.null {
         true => Value::Null,
         false => json!(cell.text),

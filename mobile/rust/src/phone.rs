@@ -150,7 +150,7 @@ impl Phone {
             phone.refresh_notices(cx);
             phone.refresh_thread_switch(cx);
         }).detach();
-        let home = cx.new(|cx| home::HomeScreen::new(fleet.clone(), agents.clone(), cx));
+        let home = cx.new(|cx| home::HomeScreen::new(fleet.clone(), agents.clone(), None, cx));
         let mut phone = Self {
             fleet,
             agents,

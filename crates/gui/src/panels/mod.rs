@@ -4,7 +4,6 @@
 pub mod changes;
 pub mod debug;
 pub mod find_bar;
-pub mod plugin_view;
 pub mod search;
 
 /// Which of `count` matches comes after the `current` one (before it, not `forward`), going

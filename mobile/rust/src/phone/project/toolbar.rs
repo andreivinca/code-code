@@ -1,4 +1,5 @@
-//! The bar of a project's pages: below the composer in a thread, floating on the others.
+//! The bar of a project's pages: below the composer in a thread, floating on the others
+//! and on the list of threads.
 
 use code_code_touch_kit::with_rem_size;
 use gpui_kit::assets::IconName;
@@ -23,28 +24,36 @@ impl Page {
             Page::Run => ("run", "Run", IconName::Play),
             Page::Data => ("data", "Data", IconName::Database),
             Page::Query => ("query", "Query", IconName::FileCode),
-            Page::Results => ("results", "Results", IconName::Table),
             Page::Chat => ("chat", "Chat", IconName::MessageSquare),
         }
     }
 
     /// The composer may keep focus after Android dismisses the keyboard.
     /// Use the IME inset so the toolbar returns as soon as the keyboard closes.
-    fn shows_toolbar(self, thread_open: bool, keyboard_height: Pixels) -> bool {
-        let keyboard_closed = keyboard_height <= Pixels::ZERO;
+    fn shows_toolbar(self, keyboard_height: Pixels) -> bool {
         match self {
-            Page::Chat => thread_open && keyboard_closed,
-            Page::Query => keyboard_closed,
+            Page::Chat | Page::Query => keyboard_height <= Pixels::ZERO,
             _ => true,
         }
     }
 }
 
 impl ProjectScreen {
+    /// Go to `destination`, as its tab was tapped. The chat's starts a new thread while the
+    /// chat lists its threads, none of them being the one to go back to.
+    fn go_to(&mut self, destination: Page, window: &mut Window, cx: &mut Context<Self>) {
+        if destination != Page::Chat || self.page != Page::Chat {
+            self.show(destination, window, cx);
+        }
+        if destination == Page::Chat && self.lists_threads(cx) && let Some(chat) = &self.chat {
+            chat.view.update(cx, |view, cx| view.start_new(cx));
+        }
+    }
+
     /// Keep the same icon tabs in chat and on the floating project toolbar.
     pub(super) fn bar(&self, window: &Window, p: &Palette, cx: &mut Context<Self>) -> Option<AnyElement> {
         let insets = window.insets();
-        if self.project.is_none() || !self.page.shows_toolbar(self.shown_thread(cx).is_some(), insets.ime.bottom) {
+        if self.project.is_none() || !self.page.shows_toolbar(insets.ime.bottom) {
             return None;
         }
         // The floating Material toolbar hugs its contents. Reserve width
@@ -58,11 +67,18 @@ impl ProjectScreen {
         let reserved = px(2. * TOOLBAR_MARGIN + 2. * PADDING * SCALE);
         let width = (available - reserved).clamp(px(0.), px(400.));
 
+        let listing = self.lists_threads(cx);
         let shown = self.pages(cx);
         let pages = shown.iter().enumerate().map(|(index, &destination)| {
             let (name, label, icon) = destination.tab();
+            let starts_thread = destination == Page::Chat && listing;
+            let label = if starts_thread {
+                "New thread"
+            } else {
+                label
+            };
             let id = ElementId::NamedChild(ElementId::from("project-pages").into(), name.into());
-            let selected = destination == self.page;
+            let selected = destination == self.page && !starts_thread;
             let color = if selected {
                 p.foreground
             } else {
@@ -91,17 +107,13 @@ impl ProjectScreen {
                 .styles(|styles| styles.selected(|style| style.bg(p.hover)))
                 .cursor_pointer()
                 .child(icon)
-                .on_click(cx.listener(move |this, _, window, cx| {
-                    if destination != Page::Chat || this.page != Page::Chat {
-                        this.show(destination, window, cx);
-                    }
-                }));
+                .on_click(cx.listener(move |this, _, window, cx| this.go_to(destination, window, cx)));
             Ripple::new((id, "ripple"), tab).round().ink(p.foreground.into())
         });
         let tabs = Tabs::new("project-pages").aria_label("Project pages").flex().w(width).children(pages);
         let row = h_flex().flex_none().justify_center().h(px(HEIGHT + 2. * MARGIN_Y));
         let rem = px(BASE_PX * SCALE);
-        if self.page == Page::Chat {
+        if self.page == Page::Chat && !listing {
             return Some(row.w_full().bg(p.elevated).child(with_rem_size(rem, tabs)).into_any_element());
         }
         let bar = Toolbar::new("project-toolbar", "Project tools").item(tabs);
@@ -120,12 +132,11 @@ mod tests {
 
     #[test]
     fn the_toolbar_leaves_room_for_the_chat_keyboard() {
-        assert!(!Page::Chat.shows_toolbar(false, px(0.)));
-        assert!(Page::Chat.shows_toolbar(true, px(0.)));
-        assert!(!Page::Chat.shows_toolbar(true, px(280.)));
-        assert!(Page::Explorer.shows_toolbar(false, px(280.)));
-        assert!(Page::Query.shows_toolbar(false, px(0.)));
-        assert!(!Page::Query.shows_toolbar(false, px(280.)));
+        assert!(Page::Chat.shows_toolbar(px(0.)));
+        assert!(!Page::Chat.shows_toolbar(px(280.)));
+        assert!(Page::Explorer.shows_toolbar(px(280.)));
+        assert!(Page::Query.shows_toolbar(px(0.)));
+        assert!(!Page::Query.shows_toolbar(px(280.)));
     }
 
     #[test]

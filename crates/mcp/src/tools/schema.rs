@@ -141,12 +141,12 @@ pub(super) fn query_context() -> Value {
 
 /// The `document` argument of the query tools.
 pub(super) fn query_document() -> Value {
-    json!({ "type": "string", "description": "An open query's title, as open_query and list_query_contexts return it." })
+    json!({ "type": "string", "description": "An open query's id (doc:3) or title, as open_query and list_query_contexts return them; the title names the first query that has it." })
 }
 
 /// The `view` argument of the view tools.
 pub(super) fn view() -> Value {
-    json!({ "type": "string", "description": "A view's name as list_views returns it: an editor view's title (Customers (edit)), or a bottom panel tab's id (view:3)." })
+    json!({ "type": "string", "description": "A view's name as list_views returns it: an editor view's title (Customers (edit)), or a bottom panel tab's id (view:3); an editor view's document_id (doc:3) names it even when another has its title." })
 }
 
 pub(super) fn schema(properties: Value, required: &[&str]) -> Value {

@@ -81,7 +81,6 @@ struct TabStrip {
 enum TabKind {
     Documents,
     Terminals,
-    Results,
 }
 
 /// What a workspace asks of the shell, which owns the list of projects.

@@ -10,7 +10,7 @@ use code_code_core::plugin::icons::{self, KindLook};
 use gpui_kit::assets::icon_assets;
 use gpui_kit::{AssetSource, Result, SharedString};
 
-icon_assets!(PhoneIcons, [Crown, Image, ListOrdered, Share2, SquareFunction, Workflow]);
+icon_assets!(PhoneIcons, [Crown, Image, ListOrdered, ListPlus, Share2, SquareFunction, Workflow]);
 
 /// How the kinds of project are drawn, as the machines connected said: the phone has
 /// none of the plugins.
@@ -64,6 +64,7 @@ impl AssetSource for Assets {
 #[cfg(test)]
 mod tests {
     use gpui_kit::assets::IconName;
+    use gpui_kit::component::IconNamed as _;
 
     use super::*;
 
@@ -84,9 +85,13 @@ mod tests {
             IconName::Image, IconName::Copy, IconName::Download, IconName::Share2,
             IconName::Database, IconName::Folder, IconName::Table, IconName::Workflow, IconName::SquareFunction, IconName::Columns3,
             IconName::KeyRound, IconName::Link, IconName::ListOrdered, IconName::File, IconName::FileCode, IconName::Square, IconName::X,
+            IconName::Plus, IconName::Ellipsis, IconName::ChevronDown, IconName::Check, IconName::FolderOpen,
+            IconName::ListPlus, IconName::Trash, IconName::Undo2, IconName::ScrollText, IconName::RefreshCw,
         ] {
             assert!(assets.load(&icon.path()).unwrap().is_some(), "missing {}", icon.path());
         }
+        let close = gpui_kit::component::IconName::Close.path();
+        assert!(assets.load(&close).unwrap().is_some(), "missing {close}");
     }
 
     #[test]

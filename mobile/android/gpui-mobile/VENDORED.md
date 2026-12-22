@@ -25,9 +25,10 @@ Changed to fix what code-code's app ran into:
 - `src/pinch.rs` and `src/android/window.rs` offer a pinch to GPUI at the
   midpoint of two contacts. A listener claims it with `stop_propagation`
   on the start event. Only then is the pending single contact cancelled.
-- `src/android/images.rs` and `GpuiImages.java` export encoded pictures.
+- `src/android/files.rs`, `src/android/images.rs` and `GpuiExport.java` save
+  files the app made and export encoded pictures.
   The application registers a private activity for the document picker
-  and a FileProvider scoped to `cache/image-exports/`. The clipboard,
+  and a FileProvider scoped to `cache/exports/`. The clipboard,
   share sheet and external viewer receive read access to one URI.
   `platform.rs` handles image clipboard writes. `GpuiInputActivity.java`
   uses the same bounded reader for keyboard images and pasted content URIs.

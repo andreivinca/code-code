@@ -8,6 +8,7 @@ license.workspace = true
 [dependencies]
 code-code-document-ui.workspace = true
 code-code-form-ui.workspace = true
+code-code-view-ui.workspace = true
 code-code-terminal-ui.workspace = true
 code-code-core.workspace = true
 code-code-remote-protocol.workspace = true

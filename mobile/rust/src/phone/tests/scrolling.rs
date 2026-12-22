@@ -116,3 +116,33 @@ fn sideways_swipes_and_drawer_momentum_leave_the_thread_list_in_place(cx: &mut T
     }).unwrap();
     assert_eq!(fixture.thread_list_top(cx), scrolled, "closing the drawer moved the list");
 }
+
+#[gpui_kit::test]
+fn the_machines_scroll_and_keep_their_place_through_a_project(cx: &mut TestAppContext) {
+    use gpui_kit::{px, size};
+
+    let fixture = Fixture::for_navigation(cx);
+    cx.simulate_window_resize(fixture.window, size(px(360.), px(480.)));
+    for ix in 0..6 {
+        let machine = Profile { id: new_id(), name: format!("Machine {ix}"), ..fixture.profile.clone() };
+        fixture.phone.update(cx, |phone, cx| phone.fleet().update(cx, |fleet, cx| fleet.put(machine, cx))).unwrap();
+    }
+    fixture.wait(fixture.of_machine("{id}-project-0"), false, cx);
+    fixture.finish_page_entrance(cx);
+    let first = fixture.of_machine("machine-{id}");
+    let top = |cx: &mut TestAppContext| cx.update_window(fixture.window, |_, window, cx| {
+        window.render_frame(cx);
+        window.find(first.clone()).bounds().top()
+    }).unwrap();
+    let start = top(cx);
+    fixture.pan(180., 0., -150., TouchPhase::Ended, cx);
+    let scrolled = top(cx);
+    assert!(scrolled < start, "the machines don't scroll");
+
+    fixture.ask(Ask::AddMachine, cx);
+    fixture.wait("add", false, cx);
+    assert!(fixture.back(cx));
+    fixture.wait("add-machine", false, cx);
+    fixture.finish_page_entrance(cx);
+    assert_eq!(top(cx), scrolled, "Back lost the place in the list");
+}
